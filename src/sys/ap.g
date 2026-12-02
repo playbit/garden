@@ -502,14 +502,12 @@ fn conversation t ref Transfer, p ref Profile, s ref std.quic.Stream, r ref std.
 -- the confirmation. Nothing of the proof's connection is kept: the first
 -- session signs in again, as after a boot.
 fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment -> bool = {
-  if e.slot == active.slot then return false
   var candidate = account.attempt q v active e.slot e.email 0
   if candidate.status == std.account.OFFER && std.ap.equal candidate.profile.account e.account && account.confirm v candidate then {
     active.token = arr 32 byte
     active.scope = arr 32 byte
     return true
   }
-  account.retire v e.slot
   false
 }
 
@@ -524,13 +522,15 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
   var v = keeper
   var e = enrolling
   var done = Provision { }
-  if !active.enrolled then done.status = account.reload v done.changed e.slot
+  let mine = account.claim e.slot
+  if !active.enrolled then done.status = account.reload v done.changed
   if e.slot != 0 && (done.status == std.vault.Ok || done.status == std.vault.Absent) then {
-    if enroll q v e then {
+    if mine && e.slot != active.slot && enroll q v e then {
       done.changed = true
       print "Garden AP enrolled\n"
     } else print "Garden AP enrollment refused\n"
   }
+  if mine then account.release v e.slot
   done
 }
 
@@ -716,7 +716,7 @@ fn status -> arr byte = {
 fn refresh keeper std.vault.Link -> bool = {
   var v = keeper
   var changed = false
-  let _ = account.reload v changed 0
+  let _ = account.reload v changed
   changed
 }
 

@@ -175,11 +175,23 @@ def run(host, native):
         label("Email or account key was refused.")
         paste(keys["alice"])
         label("*" * 23)
+        # A profile record while the relay holds the proof has the AP client
+        # read the vault again. The attempt's key must still be there after.
+        (private / "hold-email.seen").unlink(missing_ok=True)
+        (private / "hold-email").touch()
         key(28)
+        deadline = time.monotonic() + 15
+        while not (private / "hold-email.seen").exists():
+            if time.monotonic() > deadline: raise RuntimeError("fixture did not receive the proof")
+            time.sleep(.05)
+        subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
+                        host, port, "garden.test", private / "tls.crt", unlock], check=True, timeout=25)
+        time.sleep(.5)
+        (private / "hold-email").unlink()
         label("alice")
         assert (private / "capture").stat().st_size == 0
         cli("shot", "-f", str(private / "signed-in.png"))
-        print("Wrong key refused. Corrected key admitted with no topic join", flush=True)
+        print("Wrong key refused. Corrected key admitted with no topic join, a profile record during its verification notwithstanding", flush=True)
         halt()
         boot()
         label("alice")

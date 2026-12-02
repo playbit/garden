@@ -49,12 +49,33 @@ fn discard v ref std.vault.Link, slot byte = {
 -- account key goes first: a late expand then finds nothing to expand.
 fn retire v ref std.vault.Link, slot byte = if slot != 0 && slot != active.slot then discard v slot
 
+-- The key slots an attempt holds, the first at 0. The identity names
+-- neither pair while a sign-in runs, so reading the vault again would
+-- forget them: it leaves a claimed slot's pair alone.
+global claimed arr 2 bool = arr 2 bool
+
+-- Claims a slot for an attempt. Not one that an attempt holds or the
+-- identity names.
+fn claim slot byte -> bool = {
+  if slot < 1 || int slot > std.account.KEYSLOTS || slot == active.slot || claimed[int slot - 1] then return false
+  claimed[int slot - 1] = true
+  true
+}
+
+-- The end of the attempt that claimed a slot: its pair goes unless the
+-- identity names it by now, and the slot is free.
+fn release v ref std.vault.Link, slot byte = {
+  if slot < 1 || int slot > std.account.KEYSLOTS then return
+  retire v slot
+  claimed[int slot - 1] = false
+}
+
 -- What the vault holds is what this cell is. Read after the vault's last
 -- put, so a confirmation whose reply was lost is seen, and then forget
--- every pair the identity does not name, but the one a headless
--- enrollment deposited before this cell heard of it (sparing, or 0). The
+-- every pair that neither the identity names nor an attempt holds: a
+-- depositor that ended before this cell heard of its key left one. The
 -- caller advances the epoch when the account changed under a session.
-fn reload v ref std.vault.Link, changed ref bool, sparing byte -> std.vault.Status = {
+fn reload v ref std.vault.Link, changed ref bool -> std.vault.Status = {
   use std.vault
   let status, kept = vault.get v IDENTITY
   if status != vault.Ok && status != vault.Absent then return status
@@ -71,7 +92,7 @@ fn reload v ref std.vault.Link, changed ref bool, sparing byte -> std.vault.Stat
     forgotten ()
     changed = true
   }
-  for slot in 1..std.account.KEYSLOTS + 1 { if byte slot != sparing then retire v (byte slot) }
+  for slot in 1..std.account.KEYSLOTS + 1 { if !claimed[slot - 1] then retire v (byte slot) }
   status
 }
 
@@ -195,11 +216,11 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             serial = generation
             pending = true
             job.worker = None
-            retire v slot
+            release v slot
             slot = 0
             candidate = Candidate { }
             let named = if command.len > 10 then command[9] else byte 0
-            if (named == 1 || named == 2) && named != active.slot && command.len <= 264 then {
+            if command.len <= 264 && claim named then {
               slot = named
               job.worker = Some (go prove std.quic.Service { clone q.out } (std.vault.share v) active slot (copy command[10..command.len]) serial (clone out))
             } else {
@@ -207,19 +228,20 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             }
           } else if op == account.CONFIRM && generation == serial && pending && candidate.status == account.OFFER then {
             pending = false
-            if confirm v candidate then {
+            let confirmed = confirm v candidate
+            release v slot
+            slot = 0
+            if confirmed then {
               accountchanged ()
               let _ = send tx (account.packet account.STATUS serial active.display)
               let _ = send wake (copy "\0")
             } else {
-              retire v slot
               let _ = send tx (account.packet account.OFFLINE serial "")
             }
-            slot = 0
             candidate = Candidate { }
           } else if op == account.CANCEL && generation == serial || op == account.SIGNOUT && generation > serial then {
             job.worker = None
-            retire v slot
+            release v slot
             slot = 0
             candidate = Candidate { }
             serial = generation
@@ -237,7 +259,7 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
       }
       recv stop _ => {
         job.worker = None
-        retire v slot
+        release v slot
         return
       }
       recv results value => {
@@ -245,7 +267,7 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
           job.worker = None
           candidate = value
           if value.status != account.OFFER then {
-            retire v slot
+            release v slot
             slot = 0
           }
           let _ = send tx (account.packet value.status serial "")
