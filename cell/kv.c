@@ -14,8 +14,8 @@ _Static_assert(KV_BLOCKS_MAX <= SYS_SPACE_BLOCKS_MAX, "a store fits a space");
 /* sv writes SPACE_MAP's report here: it has to be in the cell's RAM. */
 static struct sys_space_info kv_info;
 
-/* Each KV view reserves KV_BLOCKS_MAX slots. Remember its Space identity
- * across independent handles and distinguish live writers from snapshots. */
+/* Each writable KV reserves KV_BLOCKS_MAX slots. Only writers need a
+ * registration. Callers may release a read snapshot with cell_space_unmap. */
 #define KV_VIEWS_MAX (SYS_SPACE_SLOTS / KV_BLOCKS_MAX)
 static struct kv_view {
     struct kv* store;
@@ -119,23 +119,22 @@ void cell_sync_init(int64_t handle) {
     sync.space = store_handle;
 }
 
-/* Keep the lazy default KV available even if the caller owns a second
- * writable handle to it. Query its id without opening or formatting it. */
-static int64_t default_alias(const struct kv_view* view) {
-    if (default_store_open || view->store == &default_store)
-        return 0;
-    if (view->handle == store_handle)
-        return SYS_E_BUSY;
-    int64_t h = cell_cap_clone(store_handle, SYS_RIGHT_READ);
-    if (h < 0)
-        return h;
-    uint64_t              va = cell_space_reserve(h, 1);
-    struct sys_space_info info;
-    int64_t               r = va ? cell_space_map_at(h, 0, 1, va, &info) : SYS_E_FULL;
-    cell_assert(cell_space_close(h) == 0);
-    if (!r && !memcmp(view->id, info.id, sizeof view->id))
-        return SYS_E_BUSY;
-    return r;
+/* The boot binding reserves its default Space even before the KV opens.
+ * Obtain the id without formatting the store or disturbing its mappings. */
+static int64_t default_alias(const uint64_t id[2]) {
+    if (!(default_store_id[0] | default_store_id[1])) {
+        int64_t h = cell_cap_clone(store_handle, SYS_RIGHT_READ);
+        if (h < 0)
+            return h;
+        uint64_t              va = cell_space_reserve(h, 1);
+        struct sys_space_info info;
+        int64_t               r = va ? cell_space_map_at(h, 0, 1, va, &info) : SYS_E_FULL;
+        cell_assert(cell_space_close(h) == 0);
+        if (r < 0)
+            return r;
+        memcpy(default_store_id, info.id, sizeof default_store_id);
+    }
+    return !memcmp(id, default_store_id, sizeof default_store_id) ? SYS_E_BUSY : 0;
 }
 
 int64_t cell_sync_bind(struct kv* store) {
@@ -146,11 +145,9 @@ int64_t cell_sync_bind(struct kv* store) {
     struct kv_view* view = view_of(store);
     if (!view || view->handle != store->host)
         return SYS_E_INVALID;
-    if (view->needs_reopen || has_other_writer(view))
+    if ((store != &default_store && store->host == store_handle) || view->needs_reopen
+        || has_other_writer(view))
         return SYS_E_BUSY;
-    int64_t r = default_alias(view);
-    if (r < 0)
-        return r;
     /* One APPLY outstanding: one buffered ACK must fit even when the cell
      * has exhausted its pending sends and the peer has no receive credit. */
     uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
@@ -410,10 +407,8 @@ int cell_sync_event(const struct sys_event* e) {
         int64_t r = default_store_open ? 0 : default_open(1);
         if (r < 0)
             return sync_ack(r, 0);
-        /* A writable alias might predate the boot store's lazy first open. */
-        struct kv_view* view = view_of(sync.store);
-        if (view->needs_reopen || has_other_writer(view))
-            return sync_ack(SYS_E_BUSY, 0);
+        if (!sync.store->writable)
+            return sync_ack(KV_E_READONLY, 0);
     }
     int64_t r = copy_batch(m.bytes);
     return r < 0 ? sync_ack(r, 0) : sync_take(&m);
@@ -469,14 +464,14 @@ static int64_t open_view(
      * any slots, so that a failed second open cannot unmap the first. */
     if (!s)
         return SYS_E_INVALID;
+    if (sync.boot && s != &default_store && handle == store_handle)
+        return SYS_E_BUSY;
     for (size_t i = 0; i < KV_VIEWS_MAX; i++)
         if (views[i].store == s || (views[i].store && views[i].handle == handle))
             return SYS_E_BUSY;
     uint64_t va = cell_space_reserve(handle, KV_BLOCKS_MAX);
     if (!va)
         return SYS_E_FULL;
-    struct kv_view* view = view_of(NULL);
-    cell_assert(view != NULL);
     int64_t (*map)(int64_t, uint64_t, uint64_t, uint64_t, struct sys_space_info*) =
         snapshot ? cell_space_snapshot_at : cell_space_map_at;
     int64_t r = map(handle, 0, 1, va, &kv_info);
@@ -484,8 +479,13 @@ static int64_t open_view(
         r = SYS_E_INVALID;
     int             writable = r == 0 && !snapshot && (kv_info.rights & SYS_RIGHT_WRITE);
     struct kv_view* bound = sync.endpoint ? view_of(sync.store) : NULL;
-    if (writable && bound && !memcmp(bound->id, kv_info.id, sizeof bound->id))
+    if (writable && bound && !memcmp(bound->id, kv_info.id, sizeof bound->id)) {
         r = SYS_E_BUSY;
+    } else if (writable && s != &default_store && handle != store_handle) {
+        /* The permanent default KV cannot be reopened to catch up with an
+         * alias that grew past its mapping. Keep its writable view unique. */
+        r = default_alias(kv_info.id);
+    }
     if (r == 0 && kv_info.blocks > 1) {
         struct sys_space_info rest;
         r = map(handle, 1, kv_info.blocks - 1, va + SYS_BLOCK_SIZE, &rest);
@@ -507,7 +507,9 @@ static int64_t open_view(
     }
     if (r < 0) {
         cell_space_unmap(handle);
-    } else {
+    } else if (writable) {
+        struct kv_view* view = view_of(NULL);
+        cell_assert(view != NULL); /* each writer reserved a full slot run */
         view->store = s;
         view->handle = handle;
         memcpy(view->id, kv_info.id, sizeof view->id);
@@ -522,20 +524,21 @@ int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_inf
 int64_t cell_kv_close(struct kv* s) {
     if (s == &default_store)
         return SYS_E_BUSY;
-    struct kv_view* view = view_of(s);
-    if (!s || !view)
+    if (!s || !s->base || s->host <= 0)
         return SYS_E_INVALID;
-    cell_assert(s->host == view->handle && !s->writer.open && s->readers_open == 0);
+    cell_assert(!s->writer.open && s->readers_open == 0);
     if (sync.endpoint && sync.store == s)
         sync_release();
     int64_t handle = s->host;
     if (s->writable) {
+        struct kv_view* view = view_of(s);
+        cell_assert(view && view->handle == handle);
         for (size_t i = 0; i < KV_VIEWS_MAX; i++)
             if (views[i].store && views[i].store->writable && views[i].store->blocks < s->blocks
                 && !memcmp(views[i].id, view->id, sizeof view->id))
                 views[i].needs_reopen = 1;
+        memset(view, 0, sizeof *view);
     }
-    memset(view, 0, sizeof *view);
     s->base = NULL;
     s->blocks = 0;
     s->host = 0;
@@ -547,12 +550,17 @@ int64_t cell_kv_close(struct kv* s) {
 }
 
 int64_t kv_host_grow(struct kv* s) {
-    int64_t n = cell_space_grow(s->host, 1);
-    if (n < 0) {
-        return n;
-    }
-    cell_assert((uint64_t)n == (uint64_t)s->blocks + 1); /* one cell maps a store */
     uint64_t va = (uint64_t)(uintptr_t)s->base + (uint64_t)s->blocks * SYS_BLOCK_SIZE;
+    /* GROW can succeed while MAP has no free window. Map that existing
+     * block on retry. An out-of-range block gives INVALID before sv checks
+     * its window quota (SYS_OP_SPACE_MAP). */
+    int64_t r = cell_space_map_at(s->host, s->blocks, 1, va, NULL);
+    if (r != SYS_E_INVALID)
+        return r;
+    int64_t n = cell_space_grow(s->host, 1);
+    if (n < 0)
+        return n;
+    cell_assert((uint64_t)n == (uint64_t)s->blocks + 1);
     return cell_space_map_at(s->host, s->blocks, 1, va, NULL);
 }
 

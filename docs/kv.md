@@ -383,11 +383,12 @@ flowchart LR
 - **`cell/kv.c`**: `cell_kv_open(handle, &store)` reserves `KV_BLOCKS_MAX`
   slots, maps block 0, whose report says how many blocks the space has, as
   the heap's does (cell/heap.c), then the rest, and calls `kv_open` with
-  the report's rights and the mapping; `kv_host_grow` is `cell_space_grow`
-  of one block and `cell_space_map_at` of it; `kv_host_fail` is the
-  runtime's fault path (`cell_assert`'s). `cell_kv_close(&store)` is
-  `cell_space_close`. The map loads nothing: `sv` loads each block at
-  its first access (docs/project.md 10), so an open costs the blocks the
+  the report's rights and the mapping. `kv_host_grow` maps the next block,
+  growing the Space by one if the block is outside its extent. A retry
+  after a refused map can reuse the block already grown. `kv_host_fail`
+  uses the runtime's fault path (`cell_assert`). `cell_kv_close(&store)`
+  releases the view. The default KV lives until exit. `sv` loads each block
+  at its first access (docs/project.md 10), so an open costs the blocks the
   open reads, and a scan the blocks it reaches
   (docs/measurements/demand-loading.md); that is `sv`'s, not the
   store's.

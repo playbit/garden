@@ -68,6 +68,11 @@ static uint64_t bind_child(void) {
     kvt_attach(&selected, &child);
     CHECK(kvt_init(&selected, 0, hash_key, id[0], KVT_BRANCH_FACTOR) == 0);
     CHECK(cell_commit(&space, 1, 0) > 0);
+    int64_t ro = cell_cap_clone(space, SYS_RIGHT_READ);
+    CHECK(ro > 0 && cell_kv_open_snapshot(ro, &committed, NULL) == 0);
+    cell_space_unmap(ro);
+    CHECK(cell_kv_open_snapshot(ro, &committed, NULL) == 0);
+    CHECK(cell_kv_close(&committed) == 0);
     int64_t alias = cell_space_open(cell_store_handle(), id);
     CHECK(alias > 0 && cell_kv_open(alias, &committed) == 0);
     CHECK(cell_sync_bind(&child) == SYS_E_BUSY);
@@ -105,6 +110,22 @@ static void lazy_default(void) {
     CHECK(cell_commit(&h, 1, 0) > 0 && cell_kv_close(&child) == 0);
     h = cell_space_open(cell_store_handle(), id);
     CHECK(h > 0 && cell_kv_open(h, &child) == 0);
+    /* GROW has already succeeded; the KV still needs the new block's map. */
+    int64_t extent = cell_space_grow(h, 1);
+    CHECK(extent == child.blocks + 1);
+    for (uint64_t next = 20; child.blocks < (uint64_t)extent && next < 24; next++) {
+        int64_t w = kv_begin_write(&child, 0);
+        CHECK(
+            w >= 0
+            && kv_put(&child, w, (const uint8_t*)&next, sizeof next, large, sizeof large) == 0);
+        CHECK(kv_commit(&child, w) >= 0);
+    }
+    CHECK(child.blocks == (uint64_t)extent);
+    struct sys_space_info info;
+    int64_t               ro = cell_cap_clone(h, SYS_RIGHT_READ);
+    uint64_t              va = cell_space_reserve(ro, 1);
+    CHECK(va && cell_space_map_at(ro, 0, 1, va, &info) == 0);
+    CHECK(info.blocks == (uint64_t)extent && cell_space_close(ro) == 0);
     int64_t peer = cell_sync_bind(&child);
     CHECK(peer > 0 && cell_kv_close(&child) == 0 && cell_cap_drop(peer) == 0);
 }
@@ -430,6 +451,7 @@ void cell_main(const struct sys_boot_info* boot) {
     uint8_t  hash_key[SHA256_SIZE], before[SHA256_SIZE], after[SHA256_SIZE];
     uint64_t replica;
     if (boot->sync) {
+        CHECK(cell_kv_open(cell_store_handle(), &child) == SYS_E_BUSY);
         CHECK(cell_sync_close() == SYS_E_BUSY && cell_kv_close(cell_store()) == SYS_E_BUSY);
         CHECK(cell_sync_endpoint() == (int64_t)boot->sync);
         SAY("kvrowner: boot binding retained until exit\n");

@@ -268,7 +268,10 @@ uint64_t cell_space_run_unmap(int64_t handle);
  * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens
  * the store in it, s the app's own struct kv: 0, or SYS_E_FULL for no
  * run, SYS_E_INVALID for a space larger than a store, sv's error for the
- * map, or kv_open's; the handle stays the app's. The store grows the
+ * map, or kv_open's; the handle stays the app's. SYS_E_BUSY protects
+ * the selected writer and the default Space's permanent writable view.
+ * A caller can release a read-only snapshot with cell_space_unmap and
+ * retain its handle. Close writable views with cell_kv_close. The store grows the
  * space by a block as it needs one. cell_kv_close, with no transaction
  * open: the mapping removed and the handle dropped. The store's
  * durability is cell_commit of its handle, with whatever belongs in the
