@@ -201,10 +201,10 @@ def main():
 
             waiting = call("push", {"binary": "_build/tests/wait.bin"})["hash"]
 
-            def concurrent_start(_):
+            def start_from_client(options):
                 request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                            "params": {"name": "garden_start", "arguments":
-                                      {"instance": name, "hash": waiting, "label": "same"}}}
+                                      {"instance": name, **options}}}
                 process = subprocess.run([BUILD / "garden", "mcp"], cwd=ROOT, env=env,
                                          input=json.dumps(request) + "\n", text=True,
                                          capture_output=True, timeout=30, check=True)
@@ -214,16 +214,37 @@ def main():
                 assert not result.get("isError"), result
                 return result["structuredContent"]
 
+            same = {"hash": waiting, "label": "same"}
             with ThreadPoolExecutor(3) as pool:
-                targets = {(r["cell"], r["incarnation"]) for r in pool.map(concurrent_start, range(3))}
+                targets = {(r["cell"], r["incarnation"]) for r in pool.map(start_from_client, [same] * 3)}
             assert len(targets) == 3, targets
-            current = next(c for c in call("cells")["cells"] if c["name"] == "same" and c["state"] == "waiting")
+            current = next(c for c in call("cells")["cells"] if c["name"] == "same" and c["state"] in ("runnable", "waiting"))
             winner = (current["index"], current["incarnation"])
             assert winner in targets, (winner, targets)
             for cell, incarnation in targets - {winner}:
                 call("stop", {"cell": cell, "incarnation": incarnation}, error=True)
             call("stop", {"cell": winner[0], "incarnation": winner[1]})
             print("three concurrent starts returned distinct guarded targets", flush=True)
+
+            tile = next(c for c in call("cells")["cells"] if c["name"] == "tile-0")
+            call("stop", {"cell": tile["index"], "incarnation": tile["incarnation"]})
+
+            # A silent client's exit can arrive during TREE, before the caller
+            # begins waiting for EXITED. Another caller reuses the label.
+            with ThreadPoolExecutor(1) as pool:
+                original = pool.submit(start_from_client, {"label": "waited", "hash": waiting,
+                                                           "client": True, "wait": 5})
+                deadline = time.monotonic() + 5
+                while not any(c["name"] == "waited" and c["state"] in ("runnable", "waiting")
+                              for c in call("cells")["cells"]):
+                    assert time.monotonic() < deadline
+                successor = start("plain.main", "waited", wait=5)
+                old = original.result()
+            assert old["how"] == "stopped" and successor["code"] == 0, (old, successor)
+            assert (old["cell"], old["incarnation"]) != (successor["cell"], successor["incarnation"])
+            quiet = start("plain.main", "quiet", client=True, wait=5)
+            assert quiet["code"] == 0 and "first_frame" not in quiet, quiet
+            print("wait reported both the replaced silent client and the immediate exit", flush=True)
         finally:
             mcp.stdin.close()
             mcp.wait(timeout=15)

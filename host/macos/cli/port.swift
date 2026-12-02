@@ -149,9 +149,33 @@ struct Instance {
 // a subcommand connects for its requests and closes, garden mcp holds one
 // per instance while it serves, so that EXITED records reach it, and so does
 // garden agent (docs/m6.md 7).
-struct Connection {
+final class Connection {
     let instance: Instance
     let fd: Int32
+
+    // EXITED is unsolicited. Remember this start's end even if it arrives
+    // during START or TREE. Before STARTED there is at most one latest
+    // init-owned exit per slot; the gateway serializes start requests.
+    var earlyEnds: [UInt32: Exited]?
+    var started: (cell: UInt32, incarnation: UInt64)?
+    var startEnd: Exited?
+
+    init(instance: Instance, fd: Int32) {
+        self.instance = instance
+        self.fd = fd
+    }
+
+    func receivedExit(_ bytes: [UInt8]) throws -> Exited {
+        let end = try parseExited(bytes)
+        if end.incarnation != 0 {
+            if let started, started.cell == end.cell && started.incarnation == end.incarnation {
+                startEnd = end
+            } else if earlyEnds != nil {
+                earlyEnds?[end.cell] = end
+            }
+        }
+        return end
+    }
 }
 
 // ---- The socket and the records --------------------------------------------
@@ -315,6 +339,7 @@ var runsAsked: [[UInt8]] = []
 // (cell/agent.h, AGENT_EXITED_START).
 struct Exited {
     let cell: UInt32
+    let incarnation: UInt64
     let fault: Bool
     let start: Bool
     let code: Int64
@@ -329,10 +354,10 @@ struct Exited {
 let AGENT_EXITED_FAULT: UInt32 = 1, AGENT_EXITED_START: UInt32 = 2
 
 func parseExited(_ p: [UInt8]) throws -> Exited {
-    if p.count != 248 { throw Failure("an EXITED record of \(p.count) bytes") }
+    if p.count != 256 { throw Failure("an EXITED record of \(p.count) bytes") }
     let flags = u32(p[4..<8])
-    return Exited(cell: u32(p[0..<4]), fault: flags & AGENT_EXITED_FAULT != 0, start: flags & AGENT_EXITED_START != 0,
-                  code: Int64(bitPattern: u64(p[8..<16])), name: cstring(p[16...]))
+    return Exited(cell: u32(p[0..<4]), incarnation: u64(p[248..<256]), fault: flags & AGENT_EXITED_FAULT != 0, start: flags & AGENT_EXITED_START != 0,
+                  code: Int64(bitPattern: u64(p[8..<16])), name: cstring(p[16..<248]))
 }
 
 // The default CLI exit notice. src build writes notices to stderr to keep
@@ -364,7 +389,7 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRec
         if now >= deadline { return nil }
         guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
         switch r.type {
-        case AGENT_EXITED: exitedHandler(c.instance, try parseExited(r.payload))
+        case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(r.payload))
         case AGENT_DONE:
             if r.payload.count != 16 { throw Failure("a DONE of \(r.payload.count) bytes", lost: true) }
             if let request, u32(r.payload[0..<4]) != request {
@@ -397,7 +422,7 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? 
         }
         guard let r = try recvRecord(c, timeoutMs: wait) else { throw Failure("no DONE from \(c.instance.name) within \((10000 + othersMs) / 1000) s", lost: true) }
         switch r.type {
-        case AGENT_EXITED: exitedHandler(c.instance, try parseExited(r.payload))
+        case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(r.payload))
         case AGENT_DONE:
             if r.payload.count != 16 { throw Failure("a DONE of \(r.payload.count) bytes", lost: true) }
             return (records, Int64(bitPattern: u64(r.payload[8..<16])))
@@ -410,7 +435,8 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? 
 // EXITED records for seconds: the one for the cell asked about is returned
 // when it comes, every other one goes to the handler; nil at the deadline.
 // With no cell, every EXITED goes to the handler until the deadline (-w).
-func watchExited(_ c: Connection, seconds: Double, cell: UInt32?) throws -> Exited? {
+func watchExited(_ c: Connection, seconds: Double, cell: UInt32?, incarnation: UInt64? = nil) throws -> Exited? {
+    if let incarnation, let end = c.startEnd, end.cell == cell && end.incarnation == incarnation { return end }
     let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1_000_000_000)
     // One sample of the clock for the comparison and the subtraction: with
     // two, the deadline can pass between them and the unsigned difference
@@ -419,8 +445,8 @@ func watchExited(_ c: Connection, seconds: Double, cell: UInt32?) throws -> Exit
         let left = Int((deadline - now) / 1_000_000) + 1
         guard let r = try recvRecord(c, timeoutMs: left) else { return nil }
         if r.type != AGENT_EXITED { throw Failure("a record of type \(r.type) while watching for a cell's end", lost: true) }
-        let x = try parseExited(r.payload)
-        if let want = cell, x.cell == want { return x }
+        let x = try c.receivedExit(r.payload)
+        if let want = cell, x.cell == want && (incarnation == nil || x.incarnation == incarnation) { return x }
         exitedHandler(c.instance, x)
     }
     return nil
@@ -439,7 +465,7 @@ func ping(_ c: Connection, timeoutMs: Int) throws -> UInt64? {
         if now >= deadline { return nil }
         guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
         if r.type == AGENT_EXITED {
-            exitedHandler(c.instance, try parseExited(r.payload))
+            exitedHandler(c.instance, try c.receivedExit(r.payload))
         } else if r.type == AGENT_PONG && r.payload.count == 8 && u64(r.payload[0..<8]) == start {
             return (DispatchTime.now().uptimeNanoseconds - start) / 1000
         }
@@ -1165,7 +1191,7 @@ func rootsWithin(_ c: Connection, timeoutMs: Int) throws -> [RootInfo]? {
         if now >= deadline { return nil }
         guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
         switch r.type {
-        case AGENT_EXITED: exitedHandler(c.instance, try parseExited(r.payload))
+        case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(r.payload))
         case AGENT_ROOT: list.append(try parseRoot(r.payload))
         case AGENT_DONE:
             let p = r.payload
@@ -1407,18 +1433,24 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0) | (clipboard ? 8 : 0)
     let payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
     let start = DispatchTime.now().uptimeNanoseconds
+    c.started = nil
+    c.startEnd = nil
+    c.earlyEnds = [:]
+    defer { c.earlyEnds = nil }
     try sendRecord(c, AGENT_START, payload)
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
     var reason = ""
-    var started: (cell: UInt32, incarnation: UInt64)?
     guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 210000, onRecord: { type, bytes in
         if type == AGENT_SOURCE_ERR {
             reason = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
-            guard started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
+            guard c.started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
                 throw Failure("invalid STARTED target", lost: true)
             }
-            started = (u32(bytes[0..<4]), u64(bytes[8..<16]))
+            let cell = u32(bytes[0..<4]), incarnation = u64(bytes[8..<16])
+            c.started = (cell, incarnation)
+            if let end = c.earlyEnds?[cell], end.incarnation == incarnation { c.startEnd = end }
+            c.earlyEnds = nil
         }
     }) else { throw Failure("no DONE for the start within 210 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
@@ -1434,7 +1466,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case -35: throw Failure("the start was refused: required executable resources could not be verified")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with a flag at byte 4 this sv does not know, is -1)")
     default:
-        guard let started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
+        guard let started = c.started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
         return StartResult(cell: started.cell, incarnation: started.incarnation, label: label, us: us)
     }
 }
@@ -1565,6 +1597,7 @@ func firstFrame(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UIn
         let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
         if t.nodes.contains(where: { $0.cell == cell && $0.incarnation == incarnation && $0.shown }) { return FirstFrame(frame: t.header.frame, us: us, shown: true) }
         if hidden == nil && t.nodes.contains(where: { $0.cell == cell && $0.incarnation == incarnation }) { hidden = FirstFrame(frame: t.header.frame, us: us, shown: false) }
+        if let end = c.startEnd, end.cell == cell && end.incarnation == incarnation { break }
         usleep(2000)
     }
     return hidden
@@ -1749,7 +1782,7 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
         case AGENT_SOURCE_BASE:
             let length = q.kind == SOURCE_EXPORT && q.flags & SOURCE_EXPORT_TEXT != 0 ? 64 : 32
             if p.count == length { base(p) } else { bad = bad ?? "a BASE record of \(p.count) bytes" }
-        case AGENT_EXITED: exitedHandler(c.instance, try parseExited(p))
+        case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(p))
         case AGENT_DONE:
             if p.count != 16 || u32(p[0..<4]) != AGENT_SOURCE {
                 throw Failure("a DONE of \(p.count) bytes for type \(p.count >= 4 ? u32(p[0..<4]) : 0) in a source answer", lost: true)

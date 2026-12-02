@@ -3993,7 +3993,9 @@ static void exited(const struct sys_boot_message* m) {
     struct cell* c = cell_of(k);
     int          ours = c != NULL && c->live && m->incarnation == (uint32_t)c->incarnation;
     if (to_gateway != 0 && !(ours && k == gateway)) {
-        tell_or_say(to_gateway, 0, k, m);
+        struct init_exited end = { .event = *m, .incarnation = ours ? c->incarnation : 0 };
+        if (cell_msg_send(to_gateway, &end, sizeof end, NULL, 0, 0) < 0)
+            SAY("init: a message to the gateway dropped\n");
     }
     if (!ours) {
         if (to_replicator != 0 && (c == NULL || !c->live) && spawned_named(m)) {

@@ -89,7 +89,7 @@ func log(_ level: String, _ data: [String: Any]) {
 func noteExited(_ instance: Instance, _ x: Exited) {
     let level = x.fault ? "error" : x.code == 0 || x.code == EXIT_STOPPED ? "info" : "warning"
     log(level, ["instance": instance.name, "cell": Int(x.cell), "name": x.name, "how": x.how, "code": Int(x.code),
-                "fault": x.fault, "start": x.start, "text": "\(instance.name): " + x.line])
+                "fault": x.fault, "start": x.start, "incarnation": Int(truncatingIfNeeded: x.incarnation), "text": "\(instance.name): " + x.line])
 }
 
 // ---- The connections ---------------------------------------------------------
@@ -1052,13 +1052,13 @@ func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Boo
         }
     }
     if wait > 0 {
-        if let x = try watchExited(c, seconds: wait, cell: cell) {
+        if let x = try watchExited(c, seconds: wait, cell: cell, incarnation: incarnation) {
             lines.append(x.line)
             structured["how"] = x.how
             structured["code"] = Int(x.code)
             structured["start"] = x.start
         } else {
-            lines.append("cell \(cell) is still running after \(wait) s")
+            lines.append("no exit notice for cell \(cell), incarnation \(incarnation), within \(wait) s")
         }
     }
     return ToolResult(lines: lines, structured: structured)

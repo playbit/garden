@@ -1941,10 +1941,12 @@ static void thread_relay(const struct agent_header* h, const uint8_t* payload) {
 
 static void boot_message(const struct sys_event* e) {
     struct sys_boot_message m;
-    if (e->size != sizeof m) {
+    if (e->size != sizeof m && e->size != sizeof(struct init_exited)) {
         fail("a message on the boot endpoint that is not init's: run with gateway=<this cell>");
     }
     memcpy(&m, e->payload, sizeof m);
+    if ((m.kind == SYS_BOOT_EXITED) != (e->size == sizeof(struct init_exited)))
+        fail("unexpected gateway boot record size");
     switch (m.kind) {
         case SYS_BOOT_AGENT:
             port = (int64_t)e->caps[0];
@@ -1996,6 +1998,10 @@ static void boot_message(const struct sys_event* e) {
             x.flags = ((m.flags & SYS_BOOT_EXITED_FAULT) != 0 ? AGENT_EXITED_FAULT : 0)
                     | ((m.flags & SYS_BOOT_EXITED_START) != 0 ? AGENT_EXITED_START : 0);
             x.code = m.code;
+            memcpy(
+                &x.incarnation,
+                e->payload + offsetof(struct init_exited, incarnation),
+                sizeof x.incarnation);
             memcpy(x.name, m.path, sizeof x.name);
             int served = to_home; /* EXITED is the port's, unasked, whoever is being served */
             to_home = 0;

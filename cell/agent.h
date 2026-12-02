@@ -311,7 +311,9 @@ struct agent_exited {
     uint32_t flags; /* AGENT_EXITED_* */
     int64_t  code;  /* its exit code, or SYS_EXIT_STOPPED, SYS_EXIT_FAULTED */
     char     name[SYS_BOOT_PATH_MAX];
+    uint64_t incarnation; /* full for a cell init started, zero for a spawned cell */
 };
+_Static_assert(sizeof(struct agent_exited) == 256, "one agent exit record");
 #define AGENT_EXITED_FAULT 1 /* a fault record ended it; code is SYS_EXIT_FAULTED */
 #define AGENT_EXITED_START 2 /* it ended in its start, before it rang STARTED */
 

@@ -166,6 +166,14 @@ struct init_reply {
     uint8_t  hash[SHA256_SIZE]; /* PUSH: the binary's; STAGE: the root's */
 };
 
+/* Init forwards EXITED to the gateway with the full incarnation of a cell
+ * it started. A spawned cell has no launch record in init. */
+struct init_exited {
+    struct sys_boot_message event;
+    uint64_t                incarnation; /* zero when init has no matching record */
+};
+_Static_assert(sizeof(struct init_exited) <= SYS_MSG_MAX, "one gateway exit notice");
+
 /* A failed checked START may append diagnostic bytes to the fixed reply. */
 struct init_start_error {
     struct init_reply reply;
