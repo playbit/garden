@@ -234,7 +234,7 @@ fn channels secret str = {
   try send toport (copy record[9..39])
   let opened = try recv fromport
   assert opened.len == 8 && opened[1] == 6 && opened[2] == sys.vault.PORT_DEVICE && opened[3] == 0 && sys.vault.same opened[4..8] "tag1"
-  assert try await early
+  assert try await early == vault.Ok
   var other = buffer 64 byte
   push other 0
   push other 37
@@ -311,13 +311,13 @@ fn nosecret = {
   let answer = try recv fromport
   assert answer.len == 8 && answer[2] == vault.PORT_DEVICE && answer[3] == byte (u32 std.vault.Locked) && vault.same answer[4..8] "tag0"
   assert vault.state == vault.Shut
-  assert !try await held
+  assert try await held == std.vault.Locked
 }
 
-fn waits v std.vault.Link -> bool = {
+fn waits v std.vault.Link -> std.vault.Status = {
   var link = v
   let status, _ = std.vault.get link "note"
-  status == std.vault.Ok
+  status
 }
 
 fn first = {
