@@ -11,7 +11,7 @@ Settled here unless marked as open.
 
 - **The compiler is shared.** The Mac tool uses the host's libc.
   The Makefile builds `_build/lang` with `-Wall -Wextra -Werror`, no
-  third-party code, one arena per compile released at exit, and UBSan.
+  third-party code, one arena per compile released at exit, and trapping UBSan.
   The internal native unit tests also run with ASan. It is Tier B (AGENTS.md 2.6): plain code with
   bounded recursion. The source cell links the G compiler front end and
   graph library with the freestanding shim in `lang/cell/`. The Mac

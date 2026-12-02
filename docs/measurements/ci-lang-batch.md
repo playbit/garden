@@ -12,7 +12,7 @@ the normal machine-wide blob cache and the same tools. As in CI, building
 | UBSan only | 28.36 | 23.71 | 24.92 | 24.92 |
 | UBSan only, batched fixtures | 23.66 | 23.80 | 31.17 | 23.80 |
 
-All three builds used `-O1 -g`. Removing ASan from the CLI saved 8.90 s
+All three experimental builds used `-O1 -g` and the reporting UBSan runtime. Removing ASan from the CLI saved 8.90 s
 between medians. Together the changes saved 10.03 s (30%). The order
 rotated in each round on this shared machine. The baseline was `2143532`
 and the batched revision was `545c42a`.
@@ -37,9 +37,10 @@ gain from the compiler flags and a less predictable gain from batching.
 [Paired Actions benchmark](https://github.com/playbit/garden/actions/runs/46967958513/job/143774190272)
 
 The standalone program fixtures, tree expectations and source read-back
-checks issue 1,257 file-based compiler commands. With 14 workers for each
-of those three groups, the harness starts the compiler 42 times and forks
-one isolated child per command. The source-graph round trip still exercises
+checks issue 1,257 file-based compiler commands. In the batching experiment, 14 workers for
+each of those three groups started the compiler 42 times and forked one
+isolated child per command. Garden kept the original direct CLI harness
+and switched `_build/lang` to trapping UBSan after these measurements. The source-graph round trip still exercises
 the regular CLI on the full tree. Native tests remain separate. The C
 unit test build retains `-O1 -g -fsanitize=address,undefined`.
 

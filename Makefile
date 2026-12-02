@@ -151,9 +151,9 @@ SV_TARGET := --target=aarch64-linux-gnu
 CELL_FLAGS := $(CELL_TARGET) $(COMMON) -ffunction-sections -fdata-sections
 SV_FLAGS := $(SV_TARGET) $(COMMON)
 # Keep ASan and UBSan for the native C tests. The frequently launched G
-# compiler uses the same optimization and debug info with UBSan alone.
-HOST_COMMON := -std=c11 -O1 -g -Wall -Wextra -Werror -fno-sanitize-recover=all -I.
-HOST_FLAGS := $(HOST_COMMON) -fsanitize=address,undefined
+# compiler uses trapping UBSan so each launch needs only the system runtime.
+HOST_COMMON := -std=c11 -O1 -g -Wall -Wextra -Werror -I.
+HOST_FLAGS := $(HOST_COMMON) -fsanitize=address,undefined -fno-sanitize-recover=all
 
 # compile: the recipe of every object, $(1) its flags.
 define compile
@@ -215,11 +215,11 @@ endif
 LANG_LIB := lib/sha256.c lib/kv.c lib/kv_memory.c lib/kvt.c lib/schema.c lib/civil.c
 LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h lib/schema.h lib/civil.h
 LANG_SOURCES := $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H)
-_build/lang: $(LANG_SOURCES) lang/test/batch.c Makefile
+_build/lang: $(LANG_SOURCES) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -DLANG_TEST_BATCH -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
 # Standalone compiler tests load the prelude and the device bindings.
 G_BINDINGS := src/prelude.g src/std/display.g src/std/input.g src/std/clipboard/device.g

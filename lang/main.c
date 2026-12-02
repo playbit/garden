@@ -271,7 +271,7 @@ static int read_out(
     return status != 0 ? status : write_out(u, name != NULL ? name : "the root namespace");
 }
 
-static int command(int argc, char** argv) {
+int main(int argc, char** argv) {
     enum command cmd = C_FMT;
     struct stat  sb;
     struct out   answer = { stream_write, stdout };
@@ -426,16 +426,4 @@ static int command(int argc, char** argv) {
     }
     free(arena);
     return written(status);
-}
-
-#ifdef LANG_TEST_BATCH
-int lang_test_batch(char* program, int (*run)(int, char**));
-#endif
-
-int main(int argc, char** argv) {
-#ifdef LANG_TEST_BATCH
-    if (argc == 2 && strcmp(argv[1], "--test-batch") == 0)
-        return lang_test_batch(argv[0], command);
-#endif
-    return command(argc, argv);
 }
