@@ -8,7 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| `tests/hello`, one synchronous NOP / batched NOP | 23.956 µs / 27 ns, medians of 14 boots on the shared Mac (22.144–32.984 µs / 26–41 ns). G3 single boot 71.361 µs / 69 ns. Selected KV, two boots 46.598–50.517 µs / 41 ns. | [Dec 2, selected KV](kvr-owner-mapping.md) · [Dec 2, G3](g3-label-replacement.md#guest-hello) · [Dec 1, the ring as bytes](sv-a2-ring-bytes.md#testshello) |
+| `tests/hello`, one synchronous NOP / batched NOP | 23.956 µs / 27 ns, medians of 14 boots on the shared Mac (22.144–32.984 µs / 26–41 ns). G3 single boot 71.361 µs / 69 ns. Snapshot grants, two boots 24.933–25.244 µs / 30–31 ns. | [Dec 2, snapshot grants](kvr-snapshot-grant.md) · [Dec 2, selected KV](kvr-owner-mapping.md) · [Dec 2, G3](g3-label-replacement.md#guest-hello) · [Dec 1, the ring as bytes](sv-a2-ring-bytes.md#testshello) |
 | Same benchmark, larger reference series | 22.044 µs / 26 ns, medians across 82 boots (21.503–23.367 µs / 25–30 ns). | [Nov 27, huge pages off](huge-pages-off.md#testshello) |
 | Same benchmark, A3 mailbox close | 63.091 µs / 60 ns, medians of three boots on the shared Mac (38.865–64.592 µs / 42–67 ns). | [Dec 2, last SEND drop](sv-mailbox-close.md) |
 | Browser synchronous / batched NOP | 9.78 µs / 122.5 ns, medians of 16 runs, measured by the host clock in headless Chromium 149. | [Nov 29, unkernel](unkernel-df6d726.md) |

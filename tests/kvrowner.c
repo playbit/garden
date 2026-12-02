@@ -1,8 +1,8 @@
-/* KVR owner binding (docs/kvr.md). Alone, exercise deferred APPLY and
- * close/rebind. With peer=, pull one leaf each way between private children
- * over the test link. The fixture sends real owner messages on a local Channel.
- */
+/* Alone, exercise snapshot attenuation and the selected owner's APPLY binding.
+ * Beside apps/replicator, act as its local store owner and a fixture AP peer.
+ * See docs/kvr.md, "One selected replica". */
 #include "cell/cell.h"
+#include "cell/kvr.h"
 
 #define SAY(s) cell_write(s, sizeof(s) - 1)
 #define CHECK(expr)                              \
@@ -59,14 +59,17 @@ static void connect_child(void) {
     CHECK(ro > 0 && cell_msg_send(sender, &hello, sizeof hello, &ro, 1, 0) == 0);
 }
 
-static uint64_t bind_child(void) {
+static void bind_child(int fixture_owner) {
     uint64_t id[2], replica;
     uint8_t  hash_key[SHA256_SIZE];
     int64_t  space = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, id);
     CHECK(space > 0 && cell_kv_open(space, &child) == 0);
     cell_space_tree_key(logical_id, hash_key, &replica);
     kvt_attach(&selected, &child);
-    CHECK(kvt_init(&selected, 0, hash_key, id[0], KVT_BRANCH_FACTOR) == 0);
+    do {
+        CHECK(!hcall(SYS_OP_RANDOM, (uintptr_t)&replica, sizeof replica, 0, 0, 0, 0));
+    } while (!replica);
+    CHECK(kvt_init(&selected, 0, hash_key, replica, KVT_BRANCH_FACTOR) == 0);
     CHECK(cell_commit(&space, 1, 0) > 0);
     int64_t ro = cell_cap_clone(space, SYS_RIGHT_READ);
     CHECK(ro > 0 && cell_kv_open_snapshot(ro, &committed, NULL) == 0);
@@ -77,11 +80,15 @@ static uint64_t bind_child(void) {
     CHECK(alias > 0 && cell_kv_open(alias, &committed) == 0);
     CHECK(cell_sync_bind(&child) == SYS_E_BUSY);
     CHECK(cell_kv_close(&committed) == 0);
-    connect_child();
+    if (fixture_owner)
+        connect_child();
+    else {
+        sender = cell_sync_bind(&child);
+        CHECK(sender > 0);
+    }
     alias = cell_space_open(cell_store_handle(), id);
     CHECK(alias > 0 && cell_kv_open(alias, &committed) == SYS_E_BUSY);
     CHECK(cell_space_close(alias) == 0);
-    return id[0];
 }
 
 /* A caller may open the boot handle directly before using cell_store.
@@ -144,9 +151,81 @@ static void send_leaf(const uint8_t* key, uint32_t klen, const uint8_t* entry, u
 /* Read the committed Space independently of the live KV and the ACK. */
 static uint64_t snapshot(int64_t space, struct kv* db) {
     struct sys_space_info info;
-    int64_t               ro = cell_cap_clone(space, SYS_RIGHT_READ);
+    int64_t               ro = cell_cap_clone(space, SYS_RIGHT_SNAPSHOT);
     CHECK(ro > 0 && cell_kv_open_snapshot(ro, db, &info) == 0);
     return info.generation;
+}
+
+/* Exercise both sides of the transfer, including a child opened through
+ * each snapshot handle. The live writer stays open throughout both maps. */
+static void snapshot_grants(void) {
+    const uint32_t snap = SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE;
+    uint64_t       sub_id[2];
+    int64_t        sub = cell_space_create(child.host, 1, SYS_SPACE_PRIVATE, sub_id);
+    CHECK(sub > 0 && cell_commit(&sub, 1, 0) > 0);
+    int64_t rx;
+    int64_t tx = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &rx);
+    int64_t ro = cell_cap_clone(child.host, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
+    CHECK(tx > 0 && ro > 0 && cell_cap_clone(ro, snap | SYS_RIGHT_TRANSFER) == SYS_E_RIGHTS);
+    int64_t grant = cell_cap_clone(ro, snap);
+    CHECK(grant > 0 && cell_cap_drop(grant) == 0 && cell_cap_drop(ro) == 0);
+    ro = cell_cap_clone(child.host, SYS_RIGHT_READ);
+    CHECK(ro > 0 && cell_cap_clone(ro, SYS_RIGHT_SNAPSHOT) == SYS_E_RIGHTS);
+    CHECK(cell_cap_drop(ro) == 0);
+    CHECK(cell_cap_clone(child.host, snap | SYS_RIGHT_READ) == SYS_E_RIGHTS);
+    CHECK(cell_cap_clone(child.host, snap | SYS_RIGHT_WRITE) == SYS_E_RIGHTS);
+    grant = cell_cap_clone(child.host, snap | SYS_RIGHT_TRANSFER);
+    CHECK(grant > 0);
+    struct sys_attachment a = { (uint64_t)grant, SYS_RIGHT_READ, SYS_CAP_MOVE };
+    CHECK(cell_msg_send_attached(tx, NULL, 0, &a, 1, 0) == SYS_E_RIGHTS);
+    a.rights = snap;
+    CHECK(cell_msg_send_attached(tx, NULL, 0, &a, 1, 0) == 0);
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_MESSAGE) {
+            CHECK(e->endpoint == (uint64_t)rx && e->ncaps == 1);
+            grant = (int64_t)e->caps[0];
+            cell_event_done();
+            break;
+        }
+        cell_event_done();
+    }
+    uint8_t before[32], after[32];
+    root_hash(&selected, before);
+    int64_t  w = kvt_begin_write(&selected, 0, kvt_now_ms(cell_time()));
+    uint64_t marker = 99;
+    CHECK(w == KV_WRITER && !kvt_put(&selected, w, (uint8_t*)&marker, 8, (uint8_t*)&marker, 8));
+    int64_t handles[] = { cell_cap_clone(grant, snap), cell_cap_clone(grant, snap) };
+    for (uint32_t i = 0; i < 2; i++) {
+        int64_t h = handles[i];
+        CHECK(h > 0 && cell_cap_clone(h, SYS_RIGHT_READ) == SYS_E_RIGHTS);
+        CHECK(cell_cap_clone(h, SYS_RIGHT_WRITE) == SYS_E_RIGHTS);
+        CHECK(cell_cap_clone(h, snap | SYS_RIGHT_TRANSFER) == SYS_E_RIGHTS);
+        CHECK(cell_msg_send(tx, NULL, 0, &h, 1, 0) == SYS_E_RIGHTS);
+        int64_t descendant = cell_space_open(h, sub_id);
+        CHECK(descendant > 0 && cell_cap_clone(descendant, SYS_RIGHT_READ) == SYS_E_RIGHTS);
+        CHECK(cell_space_grow(descendant, 1) == SYS_E_RIGHTS);
+        uint64_t va = cell_space_reserve(descendant, 1);
+        CHECK(va && cell_space_map_at(descendant, 0, 1, va, NULL) == SYS_E_RIGHTS);
+        CHECK(!cell_space_snapshot_at(descendant, 0, 1, va, NULL) && !cell_space_close(descendant));
+        va = cell_space_reserve(h, 1);
+        CHECK(va && cell_space_map_at(h, 0, 1, va, NULL) == SYS_E_RIGHTS);
+        CHECK(!cell_space_snapshot_at(h, 0, 1, va, NULL));
+        uint32_t flags;
+        CHECK(!kv_root_hash((uint8_t*)va, 0, &flags, after) && !memcmp(before, after, 32));
+    }
+    CHECK(!kvt_abort(&selected, w));
+    snapshot(grant, &committed);
+    struct kvt t;
+    kvt_attach(&t, &committed);
+    root_hash(&t, after);
+    CHECK(!memcmp(before, after, 32));
+    check_row(&t, marker, 0);
+    CHECK(!cell_kv_close(&committed));
+    CHECK(!cell_space_close(handles[0]) && !cell_space_close(handles[1]));
+    CHECK(!cell_cap_drop(grant) && !cell_space_close(sub));
+    CHECK(!cell_cap_drop(tx) && !cell_cap_drop(rx));
+    SAY("kvrowner: watch and session saw only the previous commit across an aborted edit\n");
 }
 
 static struct sync_message receive_ack(int deferred) {
@@ -264,7 +343,7 @@ static void retry_and_rebind(void) {
     CHECK(cell_kv_close(&child) == 0);
     CHECK(cell_cap_drop(sender) == 0 && cell_cap_drop(memory) == 0);
     /* Same KV address and hash key, new Space, Channel and Memory. */
-    bind_child();
+    bind_child(1);
     no_message();
     check_row(&selected, 2, 0);
     w = send_while_busy(3);
@@ -280,7 +359,7 @@ static void retry_and_rebind(void) {
     no_message();
     check_row(&selected, 6, 1);
     CHECK(cell_kv_close(&child) == 0 && cell_cap_drop(memory) == 0);
-    bind_child(); /* Close with HELLO delivered but still unread. */
+    bind_child(1); /* Close with HELLO delivered but still unread. */
     const struct sys_event* hello = NULL;
     for (uint32_t i = 0; (hello = cell_event_peek(i)) != NULL; i++) {
         if (hello->kind == SYS_EVENT_MESSAGE && (int64_t)hello->endpoint == cell_sync_endpoint())
@@ -361,90 +440,280 @@ static void refused_publication(void) {
     SAY("kvrowner: refused publication preserved the prior root; retry committed\n");
 }
 
-/* Read exactly n stream bytes. A peer message may split or join frames. */
-static void read_peer(int64_t peer, void* dst, uint32_t n) {
-    static uint8_t  bytes[SYS_MSG_MAX];
-    static uint32_t pos, end;
-    uint8_t*        out = dst;
-    while (n) {
-        if (pos == end) {
-            const struct sys_event* e = cell_event_wait();
-            if (e->kind == SYS_EVENT_MESSAGE) {
-                CHECK((int64_t)e->endpoint == peer && e->size > 0);
-                pos = 0;
-                end = e->size;
-                memcpy(bytes, e->payload, end);
-            }
+/* A fixture AP and KVTS peer on the other end of the production KVR cell.
+ * Inspect every outgoing OPEN and CHANGED, including those between turns. */
+static int64_t    control, data;
+static uint8_t    wire[KVTS_FRAME_MAX];
+static struct kv  remote_db, sentinel_db;
+static struct kvt remote_tree, sentinel_tree;
+static uint64_t   sentinel_id[2];
+static int        hints;
+
+static void send_data(const void* bytes, uint32_t n) {
+    if (n <= SYS_MSG_MAX) {
+        CHECK(cell_msg_send(data, bytes, n, NULL, 0, 0) >= 0);
+        return;
+    }
+    int64_t  mem = cell_mem_create((n + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1));
+    uint8_t* dst = cell_mem_map(mem, NULL);
+    CHECK(dst != NULL);
+    memcpy(dst, bytes, n);
+    struct sys_attachment a = { (uint64_t)mem, SYS_RIGHT_READ, SYS_CAP_MOVE };
+    CHECK(cell_msg_send_attached(data, &n, sizeof n, &a, 1, 0) >= 0);
+}
+
+static void control_frame(uint16_t type, const void* payload, uint32_t bytes) {
+    uint8_t  frame[64] = { 0 };
+    uint32_t n = bytes + 8;
+    CHECK(n <= sizeof frame);
+    memcpy(frame, &n, 4);
+    memcpy(frame + 4, &type, 2);
+    memcpy(frame + 8, payload, bytes);
+    send_data(frame, n);
+}
+
+static uint32_t receive_frame(void) {
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint == cell_sync_endpoint()) {
             cell_event_done();
             continue;
         }
-        uint32_t take = n < end - pos ? n : end - pos;
-        memcpy(out, bytes + pos, take);
-        out += take;
-        pos += take;
-        n -= take;
+        CHECK((int64_t)e->endpoint == data);
+        uint32_t n = e->size;
+        if (e->ncaps) {
+            CHECK(e->ncaps == 1 && n == 4);
+            memcpy(&n, e->payload, 4);
+            struct sys_mem_info info;
+            const uint8_t*      p = cell_mem_map((int64_t)e->caps[0], &info);
+            CHECK(
+                p && info.rights == SYS_RIGHT_READ && n > SYS_MSG_MAX && n <= sizeof wire
+                && n <= info.size);
+            memcpy(wire, p, n);
+            CHECK(!cell_cap_drop((int64_t)e->caps[0]));
+        } else {
+            memcpy(wire, e->payload, n);
+        }
+        cell_event_done();
+        uint32_t size;
+        memcpy(&size, wire, 4);
+        CHECK(n >= 8 && n == size);
+        if (wire[4] == 101 || wire[4] == 105)
+            CHECK(n >= 24 && !memcmp(wire + 8, logical_id, 16));
+        if (wire[4] != 105)
+            return n;
+        CHECK(n == 56);
+        hints++;
     }
 }
 
-/* The single-row fixture's frames fit one message. Each session reads a
- * committed snapshot. A collected leaf goes through the bound live owner. */
-static void session(int64_t peer, int pulling, uint64_t mine, uint64_t theirs) {
-    static struct kvts_pull  pull;
-    static struct kvts_serve serve;
-    static struct kv         db;
-    struct kvt               tree;
-    snapshot(child.host, &db);
-    kvt_attach(&tree, &db);
-    if (pulling)
-        CHECK(kvts_pull_begin_collect(&pull, &tree, 0, kvt_now_ms(cell_time()), mine) == 0);
-    else
-        CHECK(kvts_serve_begin(&serve, &tree, 0) == 0);
-    uint8_t frame[SYS_MSG_MAX];
+static void expect_frame(uint16_t type, uint32_t size) {
+    CHECK(receive_frame() == size && wire[4] == type && !wire[5]);
+}
+
+static void pair(uint64_t generation, uint8_t claimed_peer) {
+    int64_t  end;
+    uint32_t both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    data = cell_channel_create(4, both, both | SYS_RIGHT_TRANSFER, &end);
+    CHECK(data > 0);
+    struct kvr_pair m = { .header = { KVR_PAIR, 0, generation } };
+    for (uint8_t i = 0; i < 16; i++) {
+        m.local[i] = i;
+        m.remote[i] = i + 16;
+    }
+    struct sys_attachment a = { (uint64_t)end, both, SYS_CAP_MOVE };
+    CHECK(cell_msg_send_attached(control, &m, sizeof m, &a, 1, 0) >= 0);
+    uint8_t hello[18] = { 0 };
+    memcpy(hello, m.remote, 16);
+    hello[0] = claimed_peer;
+    hello[16] = 2;
+    control_frame(100, hello, sizeof hello);
+}
+
+static void end_pair(uint64_t generation) {
+    struct kvr_control m = { KVR_END, 0, generation };
+    CHECK(cell_msg_send(control, &m, sizeof m, NULL, 0, 0) >= 0);
+}
+
+static void hello_open(void) {
+    expect_frame(100, 26);
+    for (uint8_t i = 0; i < 16; i++)
+        CHECK(wire[8 + i] == i);
+    CHECK(wire[24] == 2 && !wire[25]);
+    expect_frame(101, 24);
+}
+
+static void fixture_tree(struct kv* db, struct kvt* tree, uint64_t id[2]) {
+    int64_t h = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, id);
+    CHECK(h > 0 && !cell_kv_open(h, db));
+    uint64_t replica;
+    uint8_t  key[32];
+    cell_space_tree_key(logical_id, key, &replica);
+    kvt_attach(tree, db);
+    CHECK(!kvt_init(tree, 0, key, id[0], KVT_BRANCH_FACTOR));
+}
+
+/* End with the KVR batch outstanding while this owner still holds its writer. */
+static void remote_serves(void) {
+    static struct kvts_serve server;
+    CHECK(!kvts_serve_begin(&server, &remote_tree, 0));
+    control_frame(102, NULL, 0);
+    while (kvts_serve_status(&server) == KVTS_WORKING) {
+        uint32_t n = receive_frame();
+        CHECK(!kvts_serve_in(&server, wire, n));
+        while ((n = kvts_serve_out(&server, wire, sizeof wire)))
+            send_data(wire, n);
+    }
+    CHECK(!kvts_serve_end(&server));
+}
+
+static void remote_pulls(void) {
+    static struct kvts_pull puller;
+    control_frame(101, logical_id, 16);
+    expect_frame(102, 8);
+    CHECK(!kvts_pull_begin(&puller, &remote_tree, 0, kvt_now_ms(cell_time()), 1));
     for (;;) {
-        uint32_t n = pulling ? kvts_pull_out(&pull, frame, sizeof frame)
-                             : kvts_serve_out(&serve, frame, sizeof frame);
-        if (n)
-            CHECK(cell_msg_send(peer, frame, n, NULL, 0, 0) == 0);
-        int64_t status = pulling ? kvts_pull_status(&pull) : kvts_serve_status(&serve);
-        if (status == KVTS_DONE)
+        uint32_t n;
+        while ((n = kvts_pull_out(&puller, wire, sizeof wire)))
+            send_data(wire, n);
+        if (kvts_pull_status(&puller) != KVTS_WORKING)
             break;
-        if (status == KVTS_LEAF) {
-            send_leaf(pull.leaf.key, pull.leaf.key_len, pull.leaf.entry, pull.leaf.entry_len);
-            check_ack(theirs, 0);
-            CHECK(kvts_pull_resume(&pull) == 0);
+        n = receive_frame();
+        CHECK(!kvts_pull_in(&puller, wire, n));
+    }
+    CHECK(kvts_pull_finish(&puller) == 1);
+    CHECK(cell_commit(&remote_db.host, 1, SYS_COMMIT_SYNC) > 0);
+}
+
+static void select_child(int64_t selection, uint64_t generation) {
+    int64_t grant = cell_cap_clone(child.host, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE);
+    struct sys_attachment caps[] = {
+        { (uint64_t)grant, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE, SYS_CAP_MOVE },
+        { (uint64_t)sender, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE }
+    };
+    struct kvr_select select = { .header = { KVR_SELECT, 0, generation } };
+    memcpy(select.id, logical_id, 16);
+    CHECK(grant > 0 && cell_msg_send_attached(selection, &select, sizeof select, caps, 2, 0) >= 0);
+}
+
+static void wait_closed(void) {
+    cell_msg_recv(data, 1);
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        int closed = e->kind == SYS_EVENT_CLOSED && (int64_t)e->endpoint == data;
+        CHECK(e->kind != SYS_EVENT_MESSAGE);
+        cell_event_done();
+        if (closed)
+            break;
+    }
+    CHECK(!cell_cap_drop(data));
+}
+
+static void paired(int64_t bootstrap) {
+    uint64_t remote_id[2];
+    fixture_tree(&remote_db, &remote_tree, remote_id);
+    fixture_tree(&sentinel_db, &sentinel_tree, sentinel_id);
+    write_row(&sentinel_tree, 77);
+    CHECK(cell_commit(&sentinel_db.host, 1, 0) > 0);
+    /* This leaf exercises the one-Memory frame in both directions. */
+    uint64_t large_key = 88;
+    int64_t  w = kvt_begin_write(&remote_tree, 0, kvt_now_ms(cell_time()));
+    CHECK(
+        w == KV_WRITER && !kvt_put(&remote_tree, w, (uint8_t*)&large_key, 8, large, sizeof large));
+    CHECK(kvt_commit(&remote_tree, w) > 0 && cell_commit(&remote_db.host, 1, 0) > 0);
+    write_row(&selected, 42);
+    CHECK(cell_commit(&child.host, 1, 0) > 0);
+
+    int64_t  ends[2];
+    uint32_t recv = SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER;
+    int64_t  selection = cell_channel_create(1, SYS_RIGHT_SEND, recv, &ends[0]);
+    control = cell_channel_create(1, SYS_RIGHT_SEND, recv, &ends[1]);
+    struct sys_attachment ports[] = {
+        { (uint64_t)ends[0], SYS_RIGHT_RECV, SYS_CAP_MOVE },
+        { (uint64_t)ends[1], SYS_RIGHT_RECV, SYS_CAP_MOVE }
+    };
+    CHECK(selection > 0 && control > 0);
+    CHECK(cell_msg_send_attached(bootstrap, NULL, 0, ports, 2, 0) >= 0);
+    pair(6, 17); /* no selection yet, and HELLO contradicts the admitted peer */
+    wait_closed();
+    pair(7, 16);
+    select_child(selection, 1);
+    hello_open();
+    int64_t busy = kvt_begin_write(&selected, 0, kvt_now_ms(cell_time()));
+    CHECK(busy == KV_WRITER);
+    remote_serves();
+    /* BYE precedes the final APPLY. Wait until that actual message is in
+     * the owner CQ, leaving its ACK pending through End and the new OPEN. */
+    for (;;) {
+        const struct sys_event* e = cell_event_peek(0);
+        if (!e) {
+            cell_wait();
             continue;
         }
-        CHECK(status == KVTS_WORKING);
-        read_peer(peer, &n, sizeof n);
-        CHECK(n >= KVTS_HEADER && n <= sizeof frame);
-        memcpy(frame, &n, sizeof n);
-        read_peer(peer, frame + sizeof n, n - sizeof n);
-        CHECK((pulling ? kvts_pull_in(&pull, frame, n) : kvts_serve_in(&serve, frame, n)) == 0);
+        if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == cell_sync_endpoint()
+            && e->size == sizeof(struct sync_message)
+            && ((const struct sync_message*)e->payload)->kind == SYNC_APPLY)
+            break;
+        CHECK(e->kind != SYS_EVENT_MESSAGE);
+        cell_event_done();
     }
-    if (pulling)
-        CHECK(kvts_pull_finish(&pull) == 1);
-    else
-        CHECK(kvts_serve_end(&serve) == 0);
-    CHECK(cell_kv_close(&db) == 0);
-}
-
-static void linked(int64_t peer, uint64_t mine) {
-    uint64_t theirs;
-    write_row(&selected, mine);
-    CHECK(cell_commit(&child.host, 1, 0) > 0);
-    CHECK(cell_msg_send(peer, &mine, sizeof mine, NULL, 0, 0) == 0);
-    read_peer(peer, &theirs, sizeof theirs);
-    CHECK(mine != theirs);
-    session(peer, mine < theirs, mine, theirs);
-    session(peer, mine > theirs, mine, theirs);
-    check_row(&selected, mine, 1);
-    check_row(&selected, theirs, 1);
-    uint8_t root[SHA256_SIZE], other[SHA256_SIZE];
+    end_pair(7);
+    CHECK(!cell_cap_drop(data));
+    pair(8, 16);
+    hello_open();
+    end_pair(7); /* a stale End cannot retire the replacement */
+    CHECK(!kvt_abort(&selected, busy));
+    remote_serves();
+    expect_frame(104, 8);
+    write_row(&sentinel_tree, 78);
+    CHECK(cell_commit(&sentinel_db.host, 1, 0) > 0);
+    uint8_t sentinel_root[32], root[32], other[32];
+    root_hash(&sentinel_tree, sentinel_root);
+    uint8_t hint[48];
+    memcpy(hint, sentinel_id, 16);
+    memcpy(hint + 16, sentinel_root, 32);
+    control_frame(105, hint, sizeof hint);
+    control_frame(101, sentinel_id, 16);
+    expect_frame(103, 8);
+    remote_pulls();
+    control_frame(104, NULL, 0);
+    /* Wait for a protocol barrier before withdrawing the selection. */
+    CHECK(hints > 0);
+    expect_frame(104, 8);
+    control_frame(104, NULL, 0);
+    check_row(&selected, 77, 0);
     root_hash(&selected, root);
-    CHECK(cell_msg_send(peer, root, sizeof root, NULL, 0, 0) == 0);
-    read_peer(peer, other, sizeof other);
-    CHECK(memcmp(root, other, sizeof root) == 0);
-    SAY("kvrowner: selected roots match after a pull and a serve\n");
+    root_hash(&remote_tree, other);
+    CHECK(!memcmp(root, other, 32));
+    snapshot(child.host, &committed);
+    struct kvt disk;
+    kvt_attach(&disk, &committed);
+    root_hash(&disk, other);
+    CHECK(!memcmp(root, other, 32) && !cell_kv_close(&committed));
+    snapshot(sentinel_db.host, &committed);
+    kvt_attach(&disk, &committed);
+    root_hash(&disk, other);
+    CHECK(!memcmp(other, sentinel_root, 32));
+    check_row(&disk, 77, 1);
+    check_row(&disk, large_key, 0);
+    CHECK(!cell_kv_close(&committed));
+    /* With a new owner binding, a fresh Pair works at this same account
+     * generation. Last round's endpoints and selection cannot advance it. */
+    CHECK(!cell_sync_close());
+    wait_closed();
+    sender = cell_sync_bind(&child);
+    CHECK(sender > 0);
+    select_child(selection, 1);
+    pair(9, 16);
+    hello_open();
+    remote_serves();
+    expect_frame(104, 8);
+    control_frame(104, NULL, 0);
+    end_pair(9);
+    CHECK(!cell_cap_drop(data) && !cell_cap_drop(selection) && !cell_cap_drop(control));
+    CHECK(!cell_kv_close(&remote_db) && !cell_kv_close(&sentinel_db));
+    SAY("kvrowner: both selected pulls, pending ACK across Pair, equal committed roots and "
+        "isolated sentinel\n");
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -467,14 +736,16 @@ void cell_main(const struct sys_boot_info* boot) {
     CHECK(generation > 0);
     write_row(&original, 1); /* live default edit, deliberately unpublished */
     root_hash(&original, before);
-    uint64_t mine = bind_child();
-    if (boot->boot_cap)
-        linked((int64_t)boot->boot_cap, mine);
-    else
+    bind_child(!boot->boot_cap);
+    if (boot->boot_cap) {
+        paired((int64_t)boot->boot_cap);
+    } else {
+        snapshot_grants();
         retry_and_rebind();
+    }
     CHECK(cell_kv_close(&child) == 0 && cell_sync_endpoint() == 0);
-    CHECK(cell_cap_drop(sender) == 0 && cell_cap_drop(memory) == 0);
     if (!boot->boot_cap) {
+        CHECK(cell_cap_drop(sender) == 0 && cell_cap_drop(memory) == 0);
         refused_publication();
         int64_t peer = cell_sync_bind(cell_store());
         CHECK(peer > 0 && cell_kv_close(cell_store()) == SYS_E_BUSY);

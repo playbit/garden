@@ -1118,7 +1118,11 @@ int64_t read_handles(
             return SYS_E_RIGHTS;
         }
         uint32_t kind = object_at(k->object)->kind;
-        if ((kind == SYS_OBJ_MEMORY || kind == SYS_OBJ_SPACE || kind == SYS_OBJ_DISPLAY)
+        if (kind == SYS_OBJ_SPACE && (k->rights & SYS_RIGHT_SNAPSHOT)) {
+            if ((rights & ~SYS_RIGHT_DELEGATE) != SYS_RIGHT_SNAPSHOT)
+                return SYS_E_RIGHTS;
+        } else if (
+            (kind == SYS_OBJ_MEMORY || kind == SYS_OBJ_SPACE || kind == SYS_OBJ_DISPLAY)
             && (rights & SYS_RIGHT_READ) == 0)
         {
             return SYS_E_RIGHTS; /* A writable mapping is necessarily readable. */
