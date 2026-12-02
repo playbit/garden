@@ -119,6 +119,12 @@ holds the account key unprotected.
 
 ## 5. Add the account tier and sync
 
+**2026-12-02 · Custody confirmed.** Step 5 can proceed for ordinary
+production Playbit accounts. Rasmus Andersson confirmed that the user
+holds the account key and that material retained by Playbit and its
+operators cannot open the credential backup, reconstruct the account key,
+or derive the proposed vault tier key. [Owner confirmation and supporting evidence](sharing.md#production-authority-review)
+
 An item is local unless its cell marks it for the account. `put` and `keep`
 gain that mark in this step. A local item is sealed under the instance key
 and stays in the vault's local root. A marked item is sealed under the
@@ -140,14 +146,15 @@ client, so neither `derive` nor `expand` reaches the tier key.
 The account key is the only factor. Signing in on a new instance opens the
 account's items, and so does a stolen account key. This step therefore
 requires an account authority that keeps a public verifier and nothing
-from which the account key or the tier key follows. Confirm that before
-building the step. A person who loses the account key while no instance is
-signed in loses the account's items.
+from which the account key or the tier key follows. A person who loses
+the account key while no instance is signed in loses the account's items.
 
 This step needs an account's instances to sync at all. Today the
 replicator pairs two instances by a socket on one Mac and knows no account.
-Deriving the tier key means a changed account key reseals every synced
-item. That is debt, and a wrapped random tier key is the cure.
+Production accounts currently have no key rotation. If rotation is
+introduced, deriving the tier key from the account key would require
+resealing every synced item. A wrapped random tier key would avoid that
+rewrite. [Account-key rotation](sharing.md#account-key-rotation)
 [Replicator](kvr.md#3-the-replicator) ·
 [Replicated data](concurrency.md#51-replicated-data-the-playbit-way-primary) ·
 [Account authority checks](../ap/protocol.md#sign-in-from-home)

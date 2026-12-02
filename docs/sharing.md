@@ -314,12 +314,60 @@ owner what enrollment, verification, recovery and backups retain. The AP
 must get the canonical account ID, current Ed25519 public verifier and
 admission status. The authority and relay must hold no account secret or
 recoverable material from which the account key or vault tier key can be
-derived. Check rotation and revocation invalidate admission under the old
-key. A successful challenge or a disposable fixture proves only admission.
+derived. Check how revocation ends admission and what the relay does if
+the registered verifier changes. A successful challenge or a disposable
+fixture proves only admission.
 Record the authority owner's confirmation before implementing vault step 5.
 A changed account key requires resealing the rows under the vault plan.
 [Sign-in proof and key derivation](../ap/protocol.md#email-sign-in) ·
 [Vault key assumption](vault_plan.md#5-add-the-account-tier-and-sync)
+
+#### Production authority review
+
+**2026-12-02 · Confirmed for ordinary production Playbit accounts.**
+Rasmus Andersson, the production account authority owner, confirmed that
+“recovery key” was the earlier name for the account key. Its derivation
+and use have always been client-side. Without the user's device or saved
+account key, neither Playbit nor its operators can use retained material
+to decrypt the credential backup, reconstruct the account key, or derive
+the proposed vault tier key. The confirmation covers historical backups,
+logs, support records and escrow. Vault step 5 can proceed. Fixture-based
+KVR and AP work can proceed independently. The dated owner exchange and
+deployment evidence are in the private operations record
+`garden-authority-custody/2026-12-02.md`.
+
+- **Relay.** The deployed role can read the canonical account ID, current
+  Ed25519 verifier, committed ban decision, format flag and record keys.
+  The owner-side projector reads native records. The relay sees the email,
+  nonce, signature and its own grants. Its deployment record includes
+  denied reads of native values and whole rows. [Admission projection](https://github.com/playbit/garden-ap/blob/ec1a8c4fa5c7a91601e784ac8c5d9be6def4fe4a/deploy/admission-projection.md) · [Deployment check](https://github.com/playbit/garden-ap/blob/ec1a8c4fa5c7a91601e784ac8c5d9be6def4fe4a/deploy/README.md#ordinary-sign-in-on-the-deployed-dynamodb-backed-relay)
+- **Issuer and recovery.** The reviewed source matched the running
+  production authority. Enrollment retains a retry response with a service
+  bearer and certificates. Email verification can authorize fetching a
+  recovery backup. Its ciphertext and earlier copies in operation receipts
+  need a separate decryption key that the client derives from the user's
+  random 16-byte secret and the account ID. Neither the verifier, the bearer,
+  the issuer's signing keys nor the ciphertext supplies that secret or the
+  proposed tier key. Restoring service records preserves this encryption.
+  Production backup settings establish that earlier records can survive.
+  [Enrollment contract](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/service/ap/auth-contract.md) · [Vault writes](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/service/ap/src/credentials.rs) · [Client key derivation](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/playbit/src/store/account_key.rs)
+- **Revocation.** A committed support ban denies new proofs. Lifting the
+  ban admits the same key again. If the authority replaces or removes the
+  verifier, a fresh proof under the old key fails. A native replacement
+  clears its published fields atomically. The projector checks the record generation before it
+  republishes. Live relay sessions recheck at 45 seconds. An observed ban,
+  key change or failed recheck closes the session with code 5 and invalidates
+  its tokens. A cached token can work until invalidation or expiry, at most
+  60 seconds from the start of the last successful check. Resume cannot
+  extend that limit. [Support contract](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/service/ap/support.md) · [Relay grant handling](https://github.com/playbit/garden-ap/blob/ec1a8c4fa5c7a91601e784ac8c5d9be6def4fe4a/account_watch.go) · [Wire contract](../ap/protocol.md#token-lifetime-and-reconnect)
+
+#### Account-key rotation
+
+Ordinary production accounts have no key-rotation operation. The
+credential API rejects a replacement public key. Updating a backup
+advances its revision and keeps the verifier. If rotation is introduced,
+vault step 5's proposed derivation will require resealing synced rows under
+the new key. [Credential write check](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/service/ap/src/credentials.rs) · [Vault step 5](vault_plan.md#5-add-the-account-tier-and-sync)
 
 ## The QUIC cell
 
