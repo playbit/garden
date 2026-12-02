@@ -56,10 +56,8 @@ static uint64_t bind_child(void) {
     CHECK(kvt_init(&selected, 0, hash_key, id[0], KVT_BRANCH_FACTOR) == 0);
     CHECK(cell_commit(&space, 1, 0) > 0);
 
-    int64_t  endpoint;
-    uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
-    sender = cell_channel_create(0, rights, rights, &endpoint);
-    CHECK(sender > 0 && cell_sync_bind(endpoint, &child) == 0);
+    sender = cell_sync_bind(&child);
+    CHECK(sender > 0);
     memory = cell_mem_create(SYNC_BATCH_SIZE);
     CHECK(memory > 0);
     batch = cell_mem_map(memory, NULL);
@@ -110,7 +108,7 @@ static struct sync_message receive_ack(int deferred) {
     return ack;
 }
 
-static uint64_t check_ack(uint64_t key, int deferred) {
+static void check_ack(uint64_t key, int deferred) {
     struct sync_message ack = receive_ack(deferred);
     struct kvt          tree;
     CHECK(ack.applied == 1);
@@ -118,7 +116,6 @@ static uint64_t check_ack(uint64_t key, int deferred) {
     kvt_attach(&tree, &committed);
     check_row(&tree, key, 1);
     CHECK(cell_kv_close(&committed) == 0);
-    return ack.generation;
 }
 
 static void no_message(void) {
@@ -146,13 +143,14 @@ static int64_t send_while_busy(uint64_t key) {
 /* A one-block KV fits either large leaf alone. The local writer takes
  * the space the incoming leaf needs before the deferred APPLY retries. */
 static void full_child(void) {
-    static const uint8_t large[KVT_VALUE_MAX];
+    static uint8_t large[KVT_VALUE_MAX];
     CHECK(child.blocks == 1);
     child.capacity = 1;
     int64_t w = defer_leaf(4, large, sizeof large);
     CHECK(kvt_abort(&selected, w) == 0);
     w = kvt_begin_write(&selected, 0, kvt_now_ms(cell_time()));
     uint64_t local = 5;
+    large[0] = (uint8_t)local;
     CHECK(w == KV_WRITER);
     CHECK(kvt_put(&selected, w, (const uint8_t*)&local, sizeof local, large, sizeof large) == 0);
     CHECK(kvt_commit(&selected, w) > 0);
@@ -162,9 +160,8 @@ static void full_child(void) {
     SAY("kvrowner: full child refused the batch\n");
 }
 
-/* Refuse the ACK after commit by filling the owner's pending-send table.
- * Once room returns it can queue on the depth-zero sync Channel until the
- * receiver grants a credit. Only the original commit may be acknowledged. */
+/* Fill the owner's pending-send table and withhold receive credit for the
+ * ACK. The peer must be able to take it without another owner event poll. */
 static void deferred_ack(void) {
     int64_t w = send_while_busy(1);
     CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, sender, 0, 0, 0, 0, 0) == 0);
@@ -177,22 +174,23 @@ static void deferred_ack(void) {
             CHECK(cell_msg_send(tx, NULL, 0, NULL, 0, 0) > 0);
         CHECK(cell_cap_drop(tx) == 0);
     }
-    CHECK(cell_msg_send(cell_sync_endpoint(), NULL, 0, NULL, 0, 0) == SYS_E_FULL);
 
     CHECK(kvt_abort(&selected, w) == 0);
     no_message();
-    uint64_t   generation = snapshot(child.host, &committed);
-    struct kvt disk;
-    kvt_attach(&disk, &committed);
-    check_row(&disk, 1, 1); /* committed even though its ACK could not queue */
-    CHECK(cell_kv_close(&committed) == 0);
-
-    for (size_t i = 0; i < sizeof receivers / sizeof receivers[0]; i++)
+    /* A synchronous receive returns zero credits left: it delivered the
+     * buffered ACK while every unrelated send is still pending. */
+    CHECK(hcall(SYS_OP_MSG_RECV, sender, 1, 0, 0, 0, 0) == 0);
+    check_ack(1, 1);
+    for (size_t i = 0; i < sizeof receivers / sizeof receivers[0]; i++) {
         CHECK(cell_cap_drop(receivers[i]) == 0);
-    no_message();
-    cell_msg_recv(sender, 1);
-    CHECK(check_ack(1, 1) == generation);
-    SAY("kvrowner: deferred leaf and retried ACK verified against the committed child\n");
+        for (uint32_t closed = 0; closed < SYS_CHANNEL_DEPTH;) {
+            const struct sys_event* e = cell_event_wait();
+            CHECK(e->kind != SYS_EVENT_MESSAGE);
+            closed += e->kind == SYS_EVENT_CLOSED;
+            cell_event_done();
+        }
+    }
+    SAY("kvrowner: deferred leaf and buffered ACK verified against the committed child\n");
 }
 
 static void retry_and_rebind(void) {

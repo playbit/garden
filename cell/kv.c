@@ -93,15 +93,22 @@ void cell_sync_init(int64_t handle) {
     sync.space = store_handle;
 }
 
-int64_t cell_sync_bind(int64_t endpoint, struct kv* store) {
+int64_t cell_sync_bind(struct kv* store) {
     if (sync.endpoint != 0)
         return SYS_E_BUSY;
-    if (endpoint <= 0 || !store || !store->base || store->host <= 0 || !store->writable)
+    if (!store || !store->base || store->host <= 0 || !store->writable)
         return SYS_E_INVALID;
+    /* One APPLY outstanding: one buffered ACK must fit even when the cell
+     * has exhausted its pending sends and the peer has no receive credit. */
+    uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    int64_t  peer;
+    int64_t  endpoint = cell_channel_create(1, rights, rights | SYS_RIGHT_TRANSFER, &peer);
+    if (endpoint < 0)
+        return endpoint;
     sync.endpoint = endpoint;
     sync.store = store;
     sync.space = store->host;
-    return 0;
+    return peer;
 }
 
 int64_t cell_sync_close(void) {
@@ -138,15 +145,10 @@ int64_t cell_sync_endpoint(void) {
     return sync.endpoint;
 }
 
-/* A refused send keeps the completed ACK for the next event poll. A positive
- * seq means the ACK is queued. Neither case calls for another merge. */
-static void sync_ack(void) {
-    cell_assert(sync.pending.kind == SYNC_ACK);
-    int64_t r = cell_msg_send(sync.endpoint, &sync.pending, sizeof sync.pending, NULL, 0, 0);
-    if (r == SYS_E_FULL)
-        return;
-    cell_assert(r >= 0 || r == SYS_E_CLOSED);
-    sync.pending.kind = 0;
+static void sync_ack(int64_t applied, uint64_t generation) {
+    struct sync_message ack = { .kind = SYNC_ACK, .applied = applied, .generation = generation };
+    int64_t             r = cell_msg_send(sync.endpoint, &ack, sizeof ack, NULL, 0, 0);
+    cell_assert(r >= 0 || r == SYS_E_CLOSED); /* the peer may have exited during a deferred APPLY */
 }
 
 /* Entry i of the batch at *at: its key and entry bytes checked against
@@ -280,9 +282,8 @@ static int sync_take(const struct sync_message* m) {
         sync.pending = *m;
         return 2; /* no notice: it was not applied yet */
     }
-    sync.pending =
-        (struct sync_message){ .kind = SYNC_ACK, .applied = applied, .generation = generation };
-    sync_ack();
+    sync.pending.kind = 0;
+    sync_ack(applied, generation);
     return 1;
 }
 
@@ -314,9 +315,7 @@ int cell_sync_event(const struct sys_event* e) {
 }
 
 void cell_sync_idle(void) {
-    if (sync.pending.kind == SYNC_ACK)
-        sync_ack();
-    else if (sync.pending.kind == SYNC_APPLY && !sync.store->writer.open)
+    if (sync.pending.kind && !sync.store->writer.open)
         (void)sync_take(&sync.pending);
 }
 
