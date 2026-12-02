@@ -11,17 +11,59 @@ permissions:
 
 jobs:
   tests:
-    runs-on: macos-latest
+    # Run fork contributions on a fresh VM. The Playbit Macs also serve private repositories.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-latest' || 'playbit-mac' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Install build dependencies
+      - name: Check installed Playbit tools
+        if: runner.environment == 'self-hosted'
         run: |
-          for formula in make llvm lld; do
-            brew list --versions "$formula" >/dev/null || brew install "$formula"
-          done
+          /opt/homebrew/opt/make/bin/gmake --version
+          /opt/homebrew/opt/llvm/bin/clang --version
+          /opt/homebrew/opt/lld/bin/ld.lld --version
+          echo /opt/homebrew/opt/make/bin >> "$GITHUB_PATH"
+      - name: Check Homebrew toolchain
+        if: runner.environment == 'github-hosted'
+        id: brew
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          prefix=$(brew --prefix)
+          echo "$prefix/opt/make/bin" >> "$GITHUB_PATH"
+          if [[ -x "$prefix/opt/make/bin/gmake" && -x "$prefix/opt/llvm/bin/clang" &&
+                -x "$prefix/opt/lld/bin/ld.lld" ]]; then
+            exit 0
+          fi
+          # Installing lld can upgrade an existing LLVM. Cache the complete
+          # runtime dependency set so the restored dylibs match the tools.
+          deps=$(brew deps --union make llvm lld)
+          formulae=$(printf '%s\n' make llvm lld $deps | sort -u)
+          brew info --json=v2 $formulae > "$RUNNER_TEMP/formulae.json"
+          bottles=$(jq -cS '[.formulae[] | [.name, .bottle.stable]] | sort' "$RUNNER_TEMP/formulae.json" | shasum -a 256)
+          echo "key=brew-${{ runner.arch }}-$ImageOS-$ImageVersion-${bottles%% *}" >> "$GITHUB_OUTPUT"
+          {
+            echo 'paths<<END'
+            for formula in $formulae; do
+              echo "$prefix/Cellar/$formula"
+              echo "$prefix/opt/$formula"
+            done
+            echo END
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore Homebrew tools
+        if: steps.brew.outputs.key != ''
+        uses: actions/cache@v6
+        id: cache
+        with:
+          key: ${{ steps.brew.outputs.key }}
+          path: ${{ steps.brew.outputs.paths }}
+      - name: Install missing tools
+        if: steps.brew.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: brew install make llvm lld
       - name: Check formatting
         run: |
           gmake _build/lang
