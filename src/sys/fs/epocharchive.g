@@ -273,6 +273,21 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
   receive bytes[0..end] saved false
 }
 
+-- A verified local body statement already binds the descriptor's timestamps.
+-- Preserve the file's creation time and seal with the approved modification
+-- time. The final byte comparison also binds the payload, operation and base.
+fn savetime root int, file int -> int = {
+  if approvedroot == root && root > 0 && saves.len == kept.saves + 1 then {
+    let s = ref saves[kept.saves]
+    for i in s.start..s.start + s.count {
+      let f = ref publication.facts[i]
+      let b = f.fields.body
+      if f.id == file && resolver.same b.stamp s.edit.stamp && b.bytes.len == blobs.HEADER then return load int b.bytes 24
+    }
+  }
+  walltime ()
+}
+
 fn author c ref publication.Command, saved ref Saved -> std.fs.Status = {
   use std.fs
   if waiting then return fs.Conflict

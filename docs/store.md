@@ -1129,7 +1129,9 @@ File IDs, the two uint64 words of the request ID and a uint64 save-pin flag
 (0 or 1). Received evidence has 40 zero bytes. A local publishing close can
 record its own receipt in that commit. Before local publication the mounted
 service requires the verifier’s prepared statement for the grant root. It
-compares the complete edit and dependencies after checking the client token. Replaying the slot recovers the reply
+seals the supplied bytes with the modification time bound by that statement,
+preserves the existing creation time, and compares the complete edit and
+dependencies after checking the client token. Replaying the slot recovers the reply
 at its original generation.
 
 **Bounds.** A journal holds one founding record, up to 16 closes, 64 distinct

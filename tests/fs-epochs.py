@@ -48,12 +48,6 @@ def fixture_owner(tmp):
     print "epoch: durable close before acknowledgment\\n"
     tests.blobs.stop ()
   }'''))
-    # This preverified local statement names a descriptor with known content times.
-    fs = tree / "sys/fs.g"
-    source = fs.read_text()
-    anchor = "let now = walltime ()\n    let created"
-    assert source.count(anchor) == 2
-    fs.write_text(source.replace(anchor, "let now = 0\n    let created"))
     generated = tmp / "cut.c"
     with generated.open("wb") as out:
         subprocess.run([BUILD / "lang", "build", tree, "tests.fsepochmount.main"],
@@ -91,7 +85,7 @@ def main():
         expected = re.search(signature, late_log)[0]
         assert re.search(signature, early_log)[0] == expected
         boot(early, 22, expected, "/apps/fs.g.bin")
-        boot(withdrawal, 30, "both stale opens and closes conflicted, fresh close published", owner)
+        boot(withdrawal, 30, "both stale opens and closes conflicted, fresh close published")
         boot(withdrawal, 31, "epoch: fresh close receipt recovered", "/apps/fs.g.bin")
 
 

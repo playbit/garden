@@ -265,7 +265,7 @@ fn release i int -> std.fs.Status = {
   if code < 0 then status (blobs.failure code) else std.fs.Ok
 }
 
-fn sealstage i int, info ref std.fs.FileInfo, sync bool, preparation blobs.Preparation -> std.fs.Status = {
+fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation blobs.Preparation -> std.fs.Status = {
   use std.fs
   let f = ref files[i]
   if f.writeerror != fs.Ok then return f.writeerror
@@ -297,7 +297,6 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, preparation blobs.Prepa
     }
   }
   let sealed = if let p = preparation.pin then blobs.install p sync else {
-    let now = walltime ()
     let created = if fs.hasblob (copy info) then load int info.descriptor 16 else now
     blobs.finish created now sync
   }
@@ -366,9 +365,9 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     let copied = writeat i 0 body
     if copied.status != fs.Ok then return copied
   }
+  let now = if f.fields & archive.BODY != 0 then epocharchive.savetime tree.nodes[scope].id info.file else 0
   var preparation = blobs.Preparation { }
   if f.spilled && f.size > blobs.EXTENT then {
-    let now = walltime ()
     let created = if fs.hasblob info then load int info.descriptor 16 else now
     let checked, exists = blobs.prepare i f.size created now
     if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
@@ -378,7 +377,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     if fresh != fs.Ok then return fs.Reply { status = fresh }
   }
   if f.fields & archive.BODY != 0 then {
-    let sealed = sealstage i info sync preparation
+    let sealed = sealstage i info sync now preparation
     if sealed != fs.Ok then return fs.Reply { status = sealed }
   }
   finishclose f info first owner scope id flags sync

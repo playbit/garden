@@ -78,19 +78,21 @@ fn checkfinal generation int = {
   print "epoch: recovered generation " generation " journal 5; duplicate replay unchanged\n"
 }
 
+fn checkedbody -> std.fs.BlobInfo = std.fs.blobinfo 7 0 1701000000123 (sha256 "checked")
+
 -- Supply the exact locally verified body statement. A normal client
 -- still has to pass conditional open and close and publish the matching edit.
 fn approve = {
-  use sys.fs fsresolver.epochs
+  use sys.fs
   let row = fs.publication.rows[1]
-  let k = epochs.key 0 "B1"
+  let k = fsresolver.epochs.key 0 "B1"
   var deps = buffer fs.epochs.Key
   push deps k
   let token = std.fs.Token { fs.epoch, u64 (fs.history.len + 1) }
   let ctx = fs.publication.context ()
   let edit = fs.publication.event token ctx
   var fields = row.fields
-  fields.body = fs.resolver.Value { edit.stamp, epochs.descriptor "checked" }
+  fields.body = fs.resolver.Value { edit.stamp, checkedbody () }
   let fact = fs.resolver.Fact { op = fs.resolver.Change, id = 2, fields = fields }
   var changes = buffer fs.resolver.Fact
   push changes fact

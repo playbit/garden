@@ -900,8 +900,9 @@ The harness clones a 256 MiB Team disk at genesis. The test owner supplies
 verified membership and statement evidence inside the mounted filesystem
 cell. A separate root client uses the ordinary file protocol. For deterministic
 cuts the harness builds a temporary owner that stops immediately before or
-after the synchronous journal finish. It also fixes the test save's descriptor
-times so the fixture can provide the exact verified body statement in advance.
+after the synchronous journal finish. The withdrawal run uses the unmodified
+image. Its verifier supplies the exact body statement, including its descriptor
+times, before the client publishes.
 
 On the first disk C, A2 and B2 leave generation 1 fenced through reboot.
 Publishing B1 completes generation 2. The second disk reboots with B2 visible,

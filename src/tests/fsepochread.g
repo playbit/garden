@@ -32,7 +32,7 @@ fn main = {
   let text = got.data[0..got.count]
   for i in 0..4 {
     let name = if i == 0 then "draft" else if i == 1 then "field notes" else if i == 2 then "final" else "checked"
-    let blob = sha256 (fsresolver.epochs.descriptor name)
+    let blob = sha256 (if i == 3 then fsepochmount.checkedbody () else fsresolver.epochs.descriptor name)
     fsrefs.members (ref s) blob (if blobs.same name text then 2 else 0) 0 0 0
   }
   let status, body = fs.head s report.file 0
