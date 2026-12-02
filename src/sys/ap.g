@@ -36,6 +36,11 @@ type Profile = rec
 global active Profile = Profile { }
 global epoch int = 0
 
+-- True once main has the profile. Until then no session runs and no
+-- upload signs in: the account read from the vault may yet be replaced by
+-- the first record's enrollment, and that change advances no epoch.
+global serving bool = false
+
 -- Account changes close the parent of the stream on loan to the filesystem.
 global uploadconnection opt std.quic.Connection = None
 
@@ -515,12 +520,11 @@ fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment, live b
 -- What a profile record asks of the vault: the identity, read until this
 -- cell is enrolled, and a headless enrollment's sign-in. An identity that
 -- does not read is no bar to the enrollment, whose confirmation replaces
--- it as one from Home does. live is true once the profile is ready and
--- sessions may run: a change before that advances no epoch, since no wake
--- would follow it, and an upload the blob worker took up before it is not
--- told. A coroutine of its own, so that the stacks of a sign-in are held
--- only while one runs: a cell has 64, and the one that reads the port
--- stays for good.
+-- it as one from Home does. live is true once the profile is ready: a
+-- change before that advances no epoch, since no wake would follow it and
+-- nothing holds the account yet. A coroutine of its own, so that the
+-- stacks of a sign-in are held only while one runs: a cell has 64, and
+-- the one that reads the port stays for good.
 type Provision = rec status std.vault.Status, changed bool
 
 fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollment, live bool -> Provision = {
@@ -573,7 +577,10 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
           unlocked = true
           print "Garden AP profile unlocked\n"
         }
-        if !ready && (open || home) then ready = send out (Some active)
+        if !ready && (open || home) then {
+          ready = send out (Some active)
+          serving = ready
+        }
       } else print "Garden AP profile refused\n"
     }
   }
@@ -584,7 +591,7 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
 -- handoff to the same active account that accepted the request.
 fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open ref fs.transfer.Open -> bool = {
   let version = epoch
-  if p.blobport == 0 || open.upload && !p.enrolled then return false
+  if p.blobport == 0 || open.upload && (!p.enrolled || !serving) then return false
   let name = p.name[0..p.namesize]
   let _, connected = std.quic.connect q p.ip p.blobport name "garden-blob/2" p.ca[0..p.casize]
   if let c = connected then {

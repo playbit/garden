@@ -77,9 +77,10 @@ fn release v ref std.vault.Link, slot byte = {
 -- put, so a confirmation whose reply was lost is seen, and then forget
 -- every pair that neither the identity names nor an attempt holds: a
 -- depositor that ended before this cell heard of its key left one, and
--- an identity that does not read names none. With live, a session may
--- hold the account, and a change of it advances the epoch before the next
--- channel operation, as confirm and signout do: a session of the earlier
+-- an identity that does not read names none, though a cell that is signed
+-- in keeps the pair it uses. With live, a session or an upload may hold
+-- the account, and a change of it advances the epoch before the next
+-- channel operation, as confirm and signout do: what holds the earlier
 -- account then writes nothing into the new one.
 fn reload v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status = {
   use std.vault
