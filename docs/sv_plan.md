@@ -1,7 +1,9 @@
 # A small supervisor: a checked core, and what leaves `sv`
 
-The capability core has a checked host interface and a seeded host test
-(A0–A1). Init supplies starts with data grants (B1). A2, the ring model, is next.
+The capability table and the ring's ops are the core. They make no Linux
+call and run on the Mac over a model host, in seeded tests that gate the
+build and under a fuzzer (A0–A2). Init supplies starts with data grants
+(B1). A3, the order of delivery, is next.
 
 [Project design](project.md) · [Shared ABI](../cell/sys.h) ·
 [Mailbox Channels](mailbox.md) · [The store's model test](../lib/test/ostore_test.c)
@@ -35,10 +37,10 @@ delivery of a message. Run `gmake sv-reachable` for the count by file.
 
 A supervisor lock serializes the core between calls that release the
 lock. The Linux shell implements the host interface used by the core.
-The Mac model links the same capability code and checks its invariants
-under ASan and UBSan before `sv` links. Ring parsing, mailbox delivery
-and mapping lifetimes still need model coverage (A2–A4).
-[Capability test](../sv/test/cap_test.c) · [Reachability baseline](measurements/sv-host-seam.md#reachability-baseline)
+The Mac model links the same capability and ring code and checks its
+invariants under ASan and UBSan before `sv` links. The order of mailbox
+delivery and mapping lifetimes still need model coverage (A3–A4).
+[Capability test](../sv/test/cap_test.c) · [Ring test](../sv/test/ring_test.c) · [Reachability baseline](measurements/sv-host-seam.md#reachability-baseline) · [Reachable lines with A2](measurements/sv-a2-ring-bytes.md#reachable-lines)
 
 Both the Mac VM and the browser host run the Linux supervisor. It opens
 the store to select a root before starting any cell. These boot and
@@ -64,8 +66,25 @@ The core keeps its files and its direct calls. `sv/host.h` declares what
 it asks of the host. The shell defines those functions for Linux and the
 model defines them for the Mac, chosen at link, so there is no function
 pointer and no cost on the ring's path. A Makefile list names the core's
-files, and a check on their objects fails the build when one refers to a
-symbol that `sv/host.h` does not declare.
+files, `SV_CORE`, and three checks hold them to the seam:
+
+- No core file reads `sv/linux.h`, whose calls are inline and leave no
+  symbol.
+- Every symbol the core leaves unresolved is declared by `sv/host.h` or
+  by the header of a shell module the Makefile lists, `SV_SEAM`.
+- The host tests link the core with the model alone, so a call the model
+  does not define fails the build.
+
+The core leaves 109 symbols for the shell, which a build lists in
+`_build/sv-core.names`. `sv/host.h` declares 19 of them, the host's own.
+The rest are the shell's modules': `main.c`'s table, states, starts and
+lock, the task's grants, the spaces, the devices.
+
+Named debt: `SV_SEAM` lists whole headers, `sv/sv.h` among them, so the
+second check admits more than the core uses. The exact list is what the
+model defines. Moving the other 90 declarations into `sv/host.h` would
+make the header the list. It waits for A3 and A4, which take the spaces'
+18 and others off it.
 
 ## Track A: the core under test
 
@@ -74,8 +93,8 @@ before and after, turn and turn about (AGENTS.md 2.5). Record the host and guest
 
 **A0. Host interface and reachability count.** Run `gmake sv-reachable`
 for the count by file. The build checks every unresolved symbol of the
-core against [the host interface](../sv/host.h). The first core file is
-[`sv/cap.c`](../sv/cap.c).
+core against the seam, [the host interface](../sv/host.h) first. The
+core's files are [`sv/cap.c`](../sv/cap.c) and [`sv/cell.c`](../sv/cell.c).
 
 **A1. Capabilities and objects.** The [seeded host test](../sv/test/cap_test.c)
 compiles the same core under ASan and UBSan. After every operation it
@@ -83,17 +102,62 @@ checks handle generations, granted rights, object reference counts,
 receiver lists and per-slot charges. Its four-byte input records and
 answer hash also define a replay format for fuzzing and the G port.
 
-**A2. The ring as bytes.** `serve_slots`, `dispatch`, `read_handles` and
-each op's argument checks run against a buffer that stands for a cell's
-RAM. This is the fuzz target that decision 9 promises. In the model
-`sv_die` is a failure: `cell.c` calls it 99 times, and no bytes of a
-cell's may reach one. ASan finds a read outside the buffer. A hook
-rewrites shared memory between two reads of it, since another cell can
-write a Memory object while `sv` reads a payload there.
+**A2. The ring as bytes.** The [ring test](../sv/test/ring_test.c) runs
+`sv/cell.c` whole over a model of the shell: the doorbell, the fault and
+the fault slot, every op's argument checks, delivery, and a cell's start
+and end. This is the fuzz target that decision 9 promises.
+
+```mermaid
+flowchart LR
+  bytes["a byte string"] --> sched["which slot's thread steps"]
+  sched --> step["cell_step, the core"]
+  step -- "vm_run" --> task["the model's task: slots, ring header, faults, from the bytes"]
+  task --> step
+  step -- "the seam" --> model["the model: cells' table, grants, starts, devices"]
+  step --> checks["after the step: counts, lists, ring rules"]
+```
+
+- **Bytes in.** A byte picks the thread that steps. Where the step enters
+  `vm_run`, the next bytes are what the cell's task did: slots with
+  arguments an op may accept, some with one hostile field, a write to
+  the ring's header, a fault, or the task's end.
+- **A cell's RAM is a buffer** of its first GiB in which only what the
+  task was granted is mapped. A read or a write by `sv` past what
+  `cell_in_ram` admits is a fault in the test.
+- **A failure** is `sv_die` or one of the core's own checks, a
+  sanitizer's report, or a check of the test's: each object's counts
+  against the capabilities in the tables and the queues, one writer an
+  object, whole receiver lists, a cell ended for a ring out of protocol,
+  and at a run's end no object, promise or charge left. `cell.c` calls
+  `sv_die` 98 times, and no bytes of a cell's may reach one.
+- **Shared memory changes under `sv`.** While a step runs, the other
+  cells' tasks write Memory objects they hold with WRITE, a binary's
+  words among them, and release events. They write wherever the core
+  asks whether it holds the lock, which is at every change of a table or
+  a queue, and between a start's read of a binary and its copy.
+- **The thread is a step.** `cell_step` is one turn of a slot's thread
+  and says when to sleep. The shell's loop calls it for good
+  ([`sv/host.c`](../sv/host.c)), and the test calls it in the order the
+  bytes say.
+
+Ten bugs planted in `cell.c` one at a time, among them a dropped bounds
+check, a hold not taken, a clone that gives WRITE and an unchecked
+`cq_tail`, each failed the test: nine in the build's 32 streams, the
+tenth after seconds of fuzzing. The streams reach 74% of `cell.c`'s
+lines. Twenty minutes of fuzzing from them found no failure in the core.
+[Coverage, the planted bugs and hello](measurements/sv-a2-ring-bytes.md)
+
+Named debt, each a part the model stands in for, so no run reaches the
+code behind it: the spaces' ops and windows (A4), the ports, UDP and the
+clipboard, the inspector's records, the program catalog, init and its
+`EXITED` messages, RAM past the first GiB, and every interleaving finer
+than a step. The model's starts and spawns are a second, smaller
+`sv_cell_start` and `sv_cell_spawn`, and can differ from `main.c`'s.
 
 **A3. Channels and delivery.** The mailbox code moves out of `cell.c`
-into a file of its own as it joins the core (`holder_enter` to
-`op_msg_recv`, about 1,300 lines). After every op: a message sent is
+into a file of its own (`holder_enter` to `op_msg_recv`, about 1,300
+lines). It runs under A2's test already, which checks its counts and
+not yet its order. After every op: a message sent is
 taken once or discarded under the close rule; a taker gets its messages
 in send order; a credit is never spent twice; a pending sender hears
 `TAKEN` or `CLOSED` once; capabilities in transit are conserved; a
@@ -114,14 +178,14 @@ two calls of the core, a begin and an end, so that the test can run
 other cells' ops between them.
 
 **A5. What runs when.** One harness turns a byte string into ops on the
-core over the model host. The planned verification and fuzz targets run on occasion and
-their tools are optional: a Mac without Lean builds
-and boots Garden, and a target that lacks its tool says so.
+core over the model host. The fuzz target and the planned verification
+targets run on occasion and their tools are optional: a Mac without Lean
+builds and boots Garden, and a target that lacks its tool says so.
 
 | Run | When | Needs |
 |---|---|---|
-| The invariant test: fixed seeds, the checks of A1 to A4 after every op, under ASan and UBSan | in `gmake`, when a core file changed: it is a regression test, and `sv` is not linked unless it passes | nothing new |
-| `gmake fuzz`: the harness under libFuzzer | on occasion | Homebrew LLVM, which the build has (`libclang_rt.fuzzer_osx.a`) |
+| The invariant tests, `captest` and `ringtest`: fixed seeds, the checks of A1 and A2 after every op, under ASan and UBSan. A3's and A4's checks join them | in `gmake`, when a core file changed: they are regression tests, and `sv` is not linked unless they pass | nothing new |
+| `gmake fuzz`: the ring test's harness under libFuzzer, for `FUZZ_SECONDS`, 300 unless given. [Recipes](running.md#tests-by-subsystem) | on occasion | Homebrew LLVM, which the build has (`libclang_rt.fuzzer_osx.a`) |
 | `gmake conform`: the same op streams through the Lean model and the core, their results compared | on occasion | Lean |
 | `gmake prove`: the theorems about the Lean model | on occasion, and when the model changes | Lean |
 
@@ -158,9 +222,9 @@ find under the fuzzer until then.
 written, section 6 gets this work as an item, and docs/running.md gets
 the recipes.
 
-A0, A1 and the C0 trial are complete. Next exercise ring parsing (A2),
-then channel delivery (A3) and grants (A4). The optional Lean emitter
-(C1) depends on a decision to port the core.
+A0, A1, A2 and the C0 trial are complete. Next are the order of channel
+delivery (A3) and grants (A4). The optional Lean emitter (C1) depends on
+a decision to port the core.
 
 ## Track B: what leaves `sv`
 
@@ -335,8 +399,8 @@ and distinct labels must receive distinct spaces.
 ## Decisions
 
 - Track A first.
-- The planned verification and fuzz targets run on occasion, and their tools are
-  optional.
+- The fuzz target and the planned verification targets run on occasion,
+  and their tools are optional.
 - The invariant test runs in `gmake` and gates `sv`'s link.
 - G is the destination, for `sv` and for init.
 - B1: the starter decides which data a cell gets. Init implements B1 in `apps/init.c`.

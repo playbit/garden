@@ -1,0 +1,1837 @@
+/* A2, docs/sv_plan.md: the ring as bytes. The ring's ops (sv/cell.c) and
+ * the capability table (sv/cap.c) run here on the Mac under ASan and
+ * UBSan, over a model of the shell and the host, driven by a byte string.
+ *
+ * The world is CELLS slots. A run boots cells 0 and 1 from one binary and
+ * gives them the root capabilities (boot), again whenever no cell is
+ * left; the rest start by CELL_START and SPAWN. A cell's RAM is a mapping
+ * of its first GiB in which only what its task was granted can be read or
+ * written, so an access by sv past what cell_in_ram admits is a fault
+ * here. The threads are steps (cell_step) taken one at a time, in the
+ * order the bytes say.
+ *
+ * A run reads its bytes in order; past the end every byte is 0 and the
+ * run ends at the next step. A step is:
+ *
+ *   byte 0   the slot whose thread steps (% CELLS), or the next after it
+ *            that is not asleep. Bits 2..7: at 63 the next byte arms a
+ *            refusal by the host (% 8, + 1 refusable calls from now); at
+ *            62 it is how often (% 8) the other cells' tasks write memory
+ *            they share with sv while the step runs (other_tasks); at 61,
+ *            and when every thread is asleep, the step is the main
+ *            thread's and the next byte an event no cell's op made
+ *            (device_event)
+ *   then     nothing more for a thread that is lent, to stop, or serves
+ *            the rest of a drain; else what its cell's task did before it
+ *            left (task_runs): the low nibble of a byte selects a
+ *            doorbell (0..9, 12, 15; 9 a longer batch, 15 one that ends
+ *            in a WAIT; 1 + bits 4..5 slots), a fault (10), a call from
+ *            the fault slot (11), the task's end (13, on a second byte
+ *            below 32) or a doorbell after a write to the ring's header
+ *            (14, on a second byte below 32)
+ *   a slot   a byte selects the op (ops[]), then the op's arguments take
+ *            what they need (make_op): handles are chosen from the
+ *            cell's table by kind, buffers lie in a scratch area of its
+ *            RAM; a last byte below 40 replaces one field by a hostile
+ *            value (hostile)
+ *
+ * After every step: each object's counts of holders, senders, receivers,
+ * writers and snapshot holders are those of the capabilities in the
+ * tables, in the queues and of sv's own; no object but the System and the
+ * Clipboard has two capabilities with WRITE that are not a lender's
+ * (CAP_CLONE gives none); every endpoint's list of receivers is whole
+ * (endpoint_check) and no record's credit is past the CQ; no object is
+ * live that the count does not reach. A cell that rang with a ring
+ * cell/sys.h does not allow (a head out of range or at the tail, a tail or
+ * a cq_head that is not sv's, more unread events than the CQ holds) was
+ * ended for it. At a run's end every cell is stopped and the world must
+ * be empty: no object, no promise, no charge on any share.
+ *
+ * A failure is a check here, a message through sv_die or the core's own
+ * checks, or a sanitizer's report. No bytes of a cell's may reach one.
+ * Replay a failing input with `_build/ringtest <file>`, which also shows
+ * what sv printed. `_build/ringtest seeds <dir>` writes the build's
+ * streams as files, a fuzzer's first corpus (gmake fuzz).
+ *
+ * What the model leaves out, so no run reaches the code behind it: the
+ * spaces' ops and windows (A4; SPACE_CREATE makes a capability with
+ * nothing behind it), the ports, UDP and the clipboard, the inspector's
+ * records, the program catalog (SPAWN_PROG, PROGRAM_ASSETS), init and its
+ * EXITED messages, RAM past the first GiB, and every interleaving finer
+ * than a step. A named cell's table and the one-writer rule are the
+ * spaces' and the shell's, and not modelled. The model's starts and
+ * spawns are its own, smaller than sv/main.c's.
+ *
+ * A run's answer is a hash, FNV-1a-64, of every result sv wrote into a
+ * slot, a pending send's seq relative to the run's first, and of each
+ * cell's state and events after each step. A build runs SEEDS streams of
+ * STREAM bytes, each twice, which must answer the same, and prints the
+ * hash of the answers.
+ */
+#define _DEFAULT_SOURCE  1
+#define _DARWIN_C_SOURCE 1
+#include "sv/cell.h"
+#include "sv/clipboard.h"
+#include "sv/display.h"
+#include "sv/host.h"
+#include "sv/input.h"
+#include "sv/inspect.h"
+#include "sv/port.h"
+#include "sv/print.h"
+#include "sv/room.h"
+#include "sv/space.h"
+#include "sv/store.h"
+#include "sv/sv.h"
+#include "sv/test/host.h"
+#include "sv/time.h"
+#include "sv/udp.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+
+enum {
+    CELLS = 4,        /* the slots, all of the table's first chunk that exist */
+    STEPS = 4096,     /* a run's most steps */
+    GRANTS = 1024,    /* the grants of one task the model records at once */
+    SHARED = 16,      /* the Memory objects a step's other tasks may write */
+    SHARE_BLOCKS = 8, /* a slot's share of memory */
+    IMAGE = 4096,     /* a binary's bytes */
+    SEEDS = 32,       /* the streams a build runs */
+    STREAM = 16384,   /* and their bytes */
+    NO_THREAD = UINT32_MAX,
+};
+/* Where a task keeps what its ops point at: inside a start's first two
+ * blocks, past the binary. */
+#define SCRATCH_IPA  (SYS_CELL_RAM_IPA + 0x100000)
+#define SCRATCH_SIZE UINT64_C(0x80000)
+
+struct grant {
+    uint64_t va, size;
+};
+struct shared {
+    struct object* o;
+    uint8_t*       host;
+    uint64_t       size;
+};
+
+static struct sv_slot slots[CELLS];
+static struct {
+    const uint8_t* bytes;
+    size_t         size, at;
+    uint32_t       seed;
+    uint32_t       prng;
+    uint32_t       thread;        /* the slot whose thread steps */
+    bool           asleep[CELLS]; /* a thread asleep on its wake word, as it was */
+    uint32_t       seen[CELLS];
+    uint32_t       runnable, waiting, parked;
+    uint64_t       clock;
+    uint64_t       promised; /* room_ram_promise less room_ram_release */
+    jmp_buf        halted;
+    uint32_t       binary; /* the fixture's image, sv's own */
+    uint64_t       binary_size;
+    struct object* objects; /* the core's table, from an entry's address */
+    uint32_t       spaces;  /* the next space's index: an object for each, and no more */
+    uint64_t       seq_base;
+    uint64_t       hash;
+    uint64_t       scratch; /* the next free byte of the running task's scratch area */
+    struct cell*   rang;    /* the cell that rang in this step with a ring out of protocol */
+    uint32_t       writes;  /* what the other tasks still write in this step */
+    uint32_t       nshared;
+    struct shared  shared[SHARED];
+    uint32_t       ngrants[CELLS];
+    struct grant   grants[CELLS][GRANTS];
+} m;
+
+static _Noreturn void fail(const char* what, int line) {
+    fprintf(stderr, "ringtest: seed %u, byte %zu, line %d: %s\n", m.seed, m.at, line, what);
+    abort();
+}
+#define CHECK(expr) ((expr) ? (void)0 : fail(#expr, __LINE__))
+
+static uint8_t next(void) {
+    return m.at < m.size ? m.bytes[m.at++] : 0;
+}
+
+static uint64_t next64(void) {
+    uint64_t v = 0;
+    for (unsigned i = 0; i < 8; i++)
+        v |= (uint64_t)next() << (8 * i);
+    return v;
+}
+
+static uint32_t rnd(void) {
+    m.prng ^= m.prng << 13;
+    m.prng ^= m.prng >> 17;
+    m.prng ^= m.prng << 5;
+    return m.prng;
+}
+
+static bool live(const struct cell* c) {
+    return c->state == CELL_RUNNABLE || c->state == CELL_WAITING;
+}
+
+/* ---- sv/main.c's part: the table, the states, starts and stops ---------- */
+
+uint64_t        sv_start_ns;
+struct sv_slot* sv_chunks[SV_CHUNKS_MAX];
+uint32_t        sv_cell_count;
+struct cell*    sv_display_holder;
+struct cell*    sv_input_holder;
+struct cell*    sv_init_cell; /* NULL: the bare form, where nobody hears an exit */
+
+_Noreturn void sv_die(const char* msg) {
+    fprintf(stderr, "sv: %s\n", msg);
+    fail("sv_die", 0);
+}
+
+_Noreturn void sv_exit(int64_t code) {
+    (void)code;
+    fail("sv_exit", 0);
+}
+
+void sv_init_dead(void) {
+    fail("sv_init_dead with no init", 0);
+}
+
+/* HALT ends the run from inside an op: back to run, which ends the world. */
+_Noreturn void sv_halt(int again) {
+    (void)again;
+    longjmp(m.halted, 1);
+}
+
+uint64_t sv_now_ns(void) {
+    return m.clock += 1000;
+}
+
+uint64_t sv_wall_ns(void) {
+    return UINT64_C(1700000000000000000) + sv_now_ns();
+}
+
+uint64_t sv_thread(void) {
+    return m.thread == NO_THREAD ? 0 : (uint64_t)1 + m.thread;
+}
+
+static uint32_t* state_count(enum cell_state state) {
+    return state == CELL_RUNNABLE ? &m.runnable : state == CELL_WAITING ? &m.waiting : NULL;
+}
+
+void sv_cell_state_set(struct cell* c, enum cell_state state) {
+    CHECK(sv_locked() && !c->pause_parked);
+    uint32_t* from = state_count(c->state);
+    uint32_t* to = state_count(state);
+    if (from != NULL) {
+        CHECK(*from != 0);
+        (*from)--;
+    }
+    if (to != NULL)
+        (*to)++;
+    if ((from == NULL) != (to == NULL)) {
+        struct share* share = &sv_cell_slot(c->charged)->share;
+        CHECK(to != NULL || share->cells != 0);
+        share->cells = to != NULL ? share->cells + 1 : share->cells - 1;
+    }
+    c->state = state;
+}
+
+void sv_cell_park(struct cell* c, bool parked) {
+    CHECK(sv_locked() && c->pause_parked != parked && c->state == CELL_RUNNABLE);
+    CHECK(!parked || c->paused);
+    CHECK(parked || m.parked != 0);
+    m.parked = parked ? m.parked + 1 : m.parked - 1;
+    c->pause_parked = parked;
+    CHECK(m.parked <= m.runnable);
+}
+
+void sv_cell_stopped(void) {}
+
+void sv_thread_policy(struct cell* c) {
+    (void)c;
+}
+
+void sv_queue_left(uint32_t endpoint) {
+    (void)endpoint;
+}
+
+void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
+    CHECK(c->state == CELL_DONE && !c->exit_owed && c->exit_code == code);
+    CHECK((fault != 0) == (code == SYS_EXIT_FAULTED));
+}
+
+int64_t sv_cell_stop(uint64_t index) {
+    CHECK(sv_locked());
+    if (index >= sv_cell_count)
+        return SYS_E_INVALID;
+    struct cell* c = sv_cell(index);
+    if (!live(c) || c->stopping || c == sv_init_cell)
+        return SYS_E_INVALID;
+    c->stopping = 1;
+    if (c->pause_parked)
+        sv_cell_park(c, false);
+    if (c->state == CELL_WAITING) {
+        sv_cell_state_set(c, CELL_RUNNABLE);
+        cell_wake(c);
+    } else {
+        cell_kick(c);
+        if (c->paused)
+            cell_wake(c);
+    }
+    return 0;
+}
+
+static bool slot_held(const struct cell* c) {
+    const struct share* s = &c->share;
+    return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0;
+}
+
+/* The lowest free slot, for a start one whose share nothing holds. */
+static int64_t free_slot(bool start) {
+    for (uint32_t i = 0; i < CELLS; i++)
+        if (sv_cell(i)->state == CELL_FREE && !(start && slot_held(sv_cell(i))))
+            return i;
+    return SYS_E_FULL;
+}
+
+static void other_tasks(void);
+
+int64_t sv_cell_start(
+    struct cell*                 parent,
+    uint32_t                     binary_object,
+    const struct sys_cell_start* a,
+    struct cap*                  boot,
+    struct cap*                  sync,
+    struct cap*                  heap,
+    struct cap*                  store,
+    uint32_t                     assets) {
+    CHECK(sv_locked());
+    uint32_t flags = 0;
+    uint32_t blocks = cell_binary_blocks(binary_object, a->size, &flags);
+    if (blocks == 0)
+        return SYS_E_INVALID;
+    int64_t index;
+    if (a->slot == SYS_CELL_ANY)
+        index = free_slot(true);
+    else if (a->slot >= CELLS)
+        index = a->slot == CELLS ? SYS_E_FULL : SYS_E_INVALID;
+    else if (sv_cell(a->slot)->state != CELL_FREE)
+        index = SYS_E_INVALID;
+    else
+        index = slot_held(sv_cell(a->slot)) ? SYS_E_FULL : (int64_t)a->slot;
+    if (index < 0)
+        return index;
+    struct cell* c = sv_cell((uint64_t)index);
+    uint32_t     named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
+    uint64_t     bytes;
+    if (cell_ram_start_room(blocks, &c->share, named != 0 ? named : cell_ram_share, 0, &bytes) < 0
+        || !room_has(bytes, ROOM_CELL))
+        return SYS_E_FULL;
+    other_tasks(); /* between the read of the binary's words and its copy */
+    char by[32];
+    snprintf(by, sizeof by, "started by cell %u", parent->index);
+    int64_t r = cell_prepare(
+        c,
+        c->index,
+        binary_object,
+        a->size,
+        blocks,
+        (struct cell_entry){ .one_writer = flags != 0, .assets = assets },
+        a->name,
+        by);
+    if (r < 0)
+        return r;
+    c->share.ram_named = named;
+    memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
+    cell_set_heap(c, cell_cap_move(parent, heap, c));
+    cell_set_store(c, cell_cap_move(parent, store, c));
+    if (boot != NULL)
+        cell_set_boot_cap(c, cell_cap_move(parent, boot, c));
+    if (sync != NULL)
+        cell_set_sync(c, cell_cap_move(parent, sync, c));
+    c->client = (a->flags & SYS_CELL_CLIENT) != 0;
+    c->one_writer = flags != 0;
+    if ((a->flags & SYS_CELL_DISCARD) != 0)
+        cell_set_discard(c);
+    cell_wake(c);
+    return index;
+}
+
+int64_t sv_cell_spawn(
+    struct cell*          parent,
+    struct cell_entry     entry,
+    const char*           word,
+    uint32_t              binding,
+    const uint8_t*        payload,
+    uint64_t              size,
+    const struct msg_cap* caps,
+    uint32_t              ncaps) {
+    CHECK(sv_locked() && entry.program == NULL); /* the catalog is empty */
+    if (word != NULL && parent->unnamed)
+        return SYS_E_INVALID;
+    char name[SYS_BOOT_PATH_MAX];
+    int  n = word != NULL ? snprintf(name, sizeof name, "%s.%s", parent->path, word)
+                          : snprintf(name, sizeof name, "%s#%" PRIu64, parent->path, entry.index);
+    if (n < 0 || n >= SYS_BOOT_PATH_MAX)
+        return SYS_E_INVALID;
+    struct share* share = cell_share(parent);
+    if (objects_room(share) == 0)
+        return SYS_E_FULL; /* for its Cell object */
+    int64_t index = free_slot(false);
+    if (index < 0)
+        return index;
+    uint64_t bytes;
+    if (cell_ram_start_room(parent->ram_start, share, cell_ram_limit(share), 0, &bytes) < 0
+        || !room_has(bytes, ROOM_CELL))
+        return SYS_E_FULL;
+    struct cell* c = sv_cell((uint64_t)index);
+    char         by[32];
+    snprintf(by, sizeof by, "spawned by cell %u", parent->index);
+    entry.assets = parent->assets;
+    int64_t r = cell_prepare(
+        c,
+        c->index,
+        parent->binary_object,
+        parent->binary_size,
+        parent->ram_start,
+        entry,
+        name,
+        by);
+    if (r < 0)
+        return r;
+    /* One share for a cell and all it spawns: the spawner's. */
+    CHECK(c->charged == c->index && c->state == CELL_RUNNABLE && c->share.cells != 0);
+    c->share.cells--;
+    cell_ram_recharge(c, &c->share, share);
+    c->charged = parent->charged;
+    share->cells++;
+    c->unnamed = word == NULL;
+    c->named = word != NULL;
+    c->one_writer = entry.one_writer;
+    cell_set_entry(c, entry.index);
+    if (parent->discard)
+        cell_set_discard(c);
+    if (binding != CELL_NO_OBJECT)
+        cell_set_binding(c, binding);
+    cell_first_message(c, payload, size, caps, ncaps);
+    int64_t object = object_create_cell(c->index, c->incarnation, parent->charged, share);
+    CHECK(object >= 0);
+    c->cell_object = (uint32_t)object;
+    cell_wake(c);
+    return object;
+}
+
+/* ---- sv/task.c's part: a task, its grants and its exits ----------------- */
+
+static struct cell* cell_of(const struct vm* vm) {
+    return (struct cell*)(void*)((char*)(uintptr_t)vm - offsetof(struct cell, vm));
+}
+
+static void grant_add(uint32_t i, uint64_t va, uint64_t size) {
+    CHECK(m.ngrants[i] < GRANTS);
+    m.grants[i][m.ngrants[i]++] = (struct grant){ va, size };
+}
+
+int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why) {
+    void* p = MAP_FAILED;
+    if (!host_refused())
+        p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) {
+        *why = (struct vm_refusal){ VM_PART_RAM, "mmap of a cell's RAM", -ENOMEM };
+        return -1;
+    }
+    *host = p;
+    return 0;
+}
+
+/* A sealed task with its first grants. From here sv reaches the RAM only
+ * where the task was granted it: the rest is no access. */
+int64_t vm_make(
+    struct vm*              vm,
+    const struct vm_region* regions,
+    uint32_t                count,
+    uint64_t                pc,
+    uint64_t                x0,
+    struct vm_refusal*      why) {
+    CHECK(count == 2 && pc == SYS_CELL_ENTRY_IPA && x0 == SYS_BOOT_INFO_IPA);
+    struct cell* c = cell_of(vm);
+    if (host_refused()) {
+        *why = (struct vm_refusal){ VM_PART_TASK, "clone for a cell", -ENOMEM };
+        return -1;
+    }
+    CHECK(mprotect(c->ram, CELL_RAM_OWN, PROT_NONE) == 0);
+    m.ngrants[c->index] = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        CHECK(mprotect(regions[i].host, regions[i].size, PROT_READ | PROT_WRITE) == 0);
+        grant_add(c->index, regions[i].ipa, regions[i].size);
+    }
+    *vm = (struct vm){
+        .pid = 1,
+        .pidfd = (int)c->index,
+        .command = -1,
+        .response = -1,
+        .interrupt = -1,
+        .stopped = 1,
+        .reply = 1
+    };
+    return 0;
+}
+
+void vm_refusal_print(const struct vm_refusal* why) {
+    (void)why;
+}
+
+void vm_reap(struct vm* vm) {
+    if (vm->pid > 0 && !vm->reaped) {
+        vm->reaped = 1;
+        m.ngrants[cell_of(vm)->index] = 0;
+    }
+}
+
+void vm_destroy(struct vm* vm) {
+    vm_reap(vm);
+    *vm = (struct vm){ .command = -1, .response = -1, .interrupt = -1, .pidfd = -1 };
+}
+
+void vm_kick(struct vm* vm) {
+    vm->kicked = 1;
+}
+
+void vm_unkick(struct vm* vm) {
+    vm->kicked = 0;
+}
+
+void vm_deny_fault(struct vm* vm) {
+    CHECK(vm->stopped && vm->reply == 1);
+    vm->reply = 2;
+}
+
+/* linux/task-map.inc: MAP_FIXED_NOREPLACE, so a range that meets a grant
+ * is refused; 1 for a task that has exited. A unit of RAM becomes memory
+ * sv can reach. */
+int64_t task_map(int pidfd, uint64_t va, uint64_t size, const uint8_t* host, int prot) {
+    (void)prot;
+    uint32_t i = (uint32_t)pidfd;
+    CHECK(i < CELLS && size != 0 && va % SYS_PAGE_SIZE == 0 && size % SYS_PAGE_SIZE == 0);
+    struct cell* c = sv_cell(i);
+    if (c->vm.reaped)
+        return 1;
+    if (host_refused())
+        return TASK_E_NOMEM;
+    for (uint32_t g = 0; g < m.ngrants[i]; g++) {
+        const struct grant* k = &m.grants[i][g];
+        if (va < k->va + k->size && k->va < va + size)
+            return -EEXIST;
+    }
+    grant_add(i, va, size);
+    if (va >= SYS_CELL_RAM_IPA && va < SYS_CELL_RAM_IPA + CELL_RAM_OWN) {
+        CHECK(host == c->ram + (va - SYS_CELL_RAM_IPA) && size <= CELL_RAM_OWN);
+        CHECK(mprotect((void*)(uintptr_t)host, size, PROT_READ | PROT_WRITE) == 0);
+    }
+    return 0;
+}
+
+/* The pages of the grants the range meets, each cut to what is left. A
+ * revoke the host cannot make ends the task (sv/task_mem.c). */
+int64_t task_unmap(int pidfd, uint64_t va, uint64_t size) {
+    uint32_t i = (uint32_t)pidfd;
+    CHECK(i < CELLS);
+    struct cell* c = sv_cell(i);
+    if (c->vm.reaped)
+        return 0;
+    if (host_refused()) {
+        c->vm.reaped = 1;
+        m.ngrants[i] = 0;
+        return TASK_E_NOMEM;
+    }
+    uint64_t end = va + size, pages = 0;
+    for (uint32_t g = 0; g < m.ngrants[i];) {
+        struct grant k = m.grants[i][g];
+        uint64_t     lo = k.va > va ? k.va : va;
+        uint64_t     hi = k.va + k.size < end ? k.va + k.size : end;
+        if (lo >= hi) {
+            g++;
+            continue;
+        }
+        pages += (hi - lo) / SYS_PAGE_SIZE;
+        m.grants[i][g] = m.grants[i][--m.ngrants[i]];
+        if (lo > k.va)
+            grant_add(i, k.va, lo - k.va);
+        if (hi < k.va + k.size)
+            grant_add(i, hi, k.va + k.size - hi);
+    }
+    return (int64_t)pages;
+}
+
+static void task_runs(struct cell* c, struct vm_exit* e);
+
+void vm_run(struct vm* vm, struct vm_exit* e) {
+    CHECK(!sv_locked());
+    *e = (struct vm_exit){ .kind = VM_EXIT_FAILED };
+    if (vm->reaped)
+        return;
+    CHECK(vm->stopped);
+    if (vm->kicked) {
+        e->kind = VM_EXIT_INTR;
+        return;
+    }
+    vm->reply = 0;
+    vm->stopped = 0;
+    task_runs(cell_of(vm), e);
+    if (vm->reaped)
+        return;
+    vm->stopped = 1;
+    vm->reply = 1;
+}
+
+/* ---- The host, and the modules A2 leaves outside the core --------------- */
+
+uint32_t host_file_load(const char* path, uint64_t* size, uint64_t max, bool optional) {
+    if (optional)
+        return UINT32_MAX;
+    CHECK(strcmp(path, "model") == 0 && IMAGE <= max);
+    int64_t object = object_create_memory(IMAGE, OBJECT_OWNER_SV, NULL, 0);
+    CHECK(object >= 0);
+    uint64_t word = SYS_RAM_START_LEAST; /* flags 0: no namespace, any entry */
+    memcpy(object_at((uint32_t)object)->host + SYS_BINARY_RAM, &word, sizeof word);
+    *size = IMAGE;
+    return (uint32_t)object;
+}
+
+int64_t host_random(void* buf, uint64_t n) {
+    if (host_refused())
+        return -EIO;
+    for (uint64_t i = 0; i < n; i++)
+        ((uint8_t*)buf)[i] = (uint8_t)rnd();
+    return (int64_t)n;
+}
+
+int64_t host_thread_start(struct cell* c) {
+    return host_refused() ? -ENOMEM : (int64_t)1 + c->index;
+}
+
+void host_wake(volatile uint32_t* word) {
+    (void)word; /* the word moved: a step of its thread sees it */
+}
+
+/* Every byte is read, so that one sv may not reach is a fault here. */
+int64_t write_all(int64_t fd, const void* buf, uint64_t n) {
+    CHECK(fd == SV_STDOUT);
+    volatile uint8_t sum = 0;
+    for (uint64_t i = 0; i < n; i++)
+        sum = (uint8_t)(sum + ((const uint8_t*)buf)[i]);
+    return host_refused() ? -EIO : 0;
+}
+
+void print_i64(int64_t fd, int64_t v) {
+    (void)fd;
+    (void)v;
+}
+
+void print_hex(int64_t fd, uint64_t v) {
+    (void)fd;
+    (void)v;
+}
+
+uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
+    (void)least;
+    (void)use;
+    return host_refused() ? 0 : bytes;
+}
+
+void room_ram_promise(uint64_t bytes) {
+    m.promised += bytes;
+}
+
+void room_ram_release(uint64_t bytes) {
+    CHECK(m.promised >= bytes);
+    m.promised -= bytes;
+}
+
+void store_identity(uint64_t id[2]) {
+    id[0] = 1;
+    id[1] = 2;
+}
+
+void time_zone(struct sys_zone* out) {
+    memset(out, 0, sizeof *out);
+}
+
+static const struct display_mode mode = { .w = 64, .h = 64, .pitch = 256, .period_ns = 16666667 };
+static _Alignas(16384) uint8_t pixels[2][SYS_MAP_ALIGN];
+static uint64_t frames;
+
+const struct display_mode* display_mode(void) {
+    return &mode;
+}
+
+uint8_t* display_buffer(uint32_t i) {
+    CHECK(i < 2);
+    return pixels[i];
+}
+
+uint64_t display_buffer_size(void) {
+    return SYS_MAP_ALIGN;
+}
+
+int display_busy(void) {
+    return host_refused();
+}
+
+void display_cancel(void) {}
+
+uint64_t display_present(uint32_t i) {
+    CHECK(i < 2);
+    return ++frames;
+}
+
+uint64_t display_frame(uint64_t* when_ns) {
+    *when_ns = m.clock;
+    return frames;
+}
+
+static int32_t pointer[2];
+
+void input_holder_gone(const struct cell* c) {
+    (void)c;
+}
+
+void input_pointer_set(int32_t x, int32_t y) {
+    pointer[0] = x;
+    pointer[1] = y;
+}
+
+void input_pointer(int32_t* x, int32_t* y) {
+    *x = pointer[0];
+    *y = pointer[1];
+}
+
+void input_inject(const struct sys_input* r) {
+    if (sv_input_holder != NULL)
+        cell_input(sv_input_holder, r);
+}
+
+/* The inspector writes whole records into what it is given: all of it
+ * here, so that a buffer sv may not reach is a fault. */
+static int64_t inspect_fill(uint8_t* dst, uint64_t size) {
+    memset(dst, 0, size);
+    return 0;
+}
+
+int64_t inspect_cells(uint64_t start, uint8_t* dst, uint64_t size) {
+    (void)start;
+    return inspect_fill(dst, size);
+}
+
+int64_t inspect_caps(uint64_t index, uint64_t start, uint8_t* dst, uint64_t size) {
+    (void)index;
+    (void)start;
+    return inspect_fill(dst, size);
+}
+
+int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size) {
+    (void)start;
+    return inspect_fill(dst, size);
+}
+
+int64_t inspect_display(uint64_t rectangle, uint8_t* dst, uint64_t size) {
+    (void)rectangle;
+    return inspect_fill(dst, size);
+}
+
+/* No port, no UDP socket and no clipboard: no endpoint is a device's. */
+uint32_t port_of_endpoint(uint32_t endpoint) {
+    (void)endpoint;
+    return PORT_COUNT;
+}
+
+int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n) {
+    (void)which;
+    (void)bytes;
+    (void)n;
+    fail("port_send with no port", 0);
+}
+
+void port_closed(uint32_t endpoint) {
+    (void)endpoint;
+}
+
+void port_resume(void) {}
+
+int udp_peer(uint32_t object) {
+    (void)object;
+    return 0;
+}
+
+int64_t udp_send(const uint8_t* bytes, uint64_t size) {
+    (void)bytes;
+    (void)size;
+    fail("udp_send with no socket", 0);
+}
+
+void udp_closed(uint32_t endpoint) {
+    (void)endpoint;
+}
+
+void udp_resume(void) {}
+
+int clipboard_peer(uint32_t object) {
+    (void)object;
+    return 0;
+}
+
+int64_t clipboard_open(struct cell* c, const struct sys_slot* s) {
+    (void)c;
+    (void)s;
+    return SYS_E_UNSUPPORTED;
+}
+
+int64_t clipboard_send(
+    struct cell* c, const struct sys_slot* slot, uint32_t peer, const uint8_t* bytes) {
+    (void)c;
+    (void)slot;
+    (void)peer;
+    (void)bytes;
+    fail("clipboard_send with no clipboard", 0);
+}
+
+void clipboard_closed(uint32_t endpoint) {
+    (void)endpoint;
+}
+
+void clipboard_grant_left(struct cell* c, uint64_t handle) {
+    (void)c;
+    (void)handle;
+}
+
+void clipboard_resume(void) {}
+
+/* The spaces (A4): a Space capability is made, held, moved and dropped,
+ * and nothing is behind it. */
+static int64_t space_op(struct cell* c, const struct sys_slot* s) {
+    (void)c;
+    (void)s;
+    return SYS_E_FULL;
+}
+
+int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
+    (void)s;
+    if (objects_room(cell_share(c)) == 0 || cell_cap_reserve(c, 1) < 0)
+        return SYS_E_FULL;
+    int64_t object = object_create_space(m.spaces++, c->charged, cell_share(c));
+    CHECK(object >= 0);
+    return cell_cap_give(
+        c, (uint32_t)object, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE);
+}
+
+int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
+    return space_op(c, s);
+}
+
+int64_t space_op_prepare(struct cell* c, const struct sys_slot* s) {
+    return space_op(c, s);
+}
+
+int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
+    return space_op(c, s);
+}
+
+int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
+    return space_op(c, s);
+}
+
+int64_t space_op_grow(struct cell* c, const struct sys_slot* s) {
+    return space_op(c, s);
+}
+
+int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
+    return space_op(c, s);
+}
+
+enum space_access space_store(struct cell* c, uint64_t ipa) {
+    (void)c;
+    (void)ipa;
+    return SPACE_ACCESS_DEAD;
+}
+
+enum space_access space_load(struct cell* c, uint64_t ipa) {
+    (void)c;
+    (void)ipa;
+    return SPACE_ACCESS_DEAD;
+}
+
+void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why) {
+    (void)c;
+    (void)ipa;
+    (void)why;
+}
+
+void space_release_cap(struct cell* c, uint32_t cap_index) {
+    (void)c;
+    (void)cap_index;
+}
+
+void space_cap_gone(uint32_t object) {
+    (void)object;
+}
+
+void space_release_cell(struct cell* c) {
+    (void)c;
+}
+
+void space_vm_busy(struct cell* c, bool busy) {
+    CHECK(sv_locked() && c->vm_busy != busy);
+    c->vm_busy = busy;
+}
+
+void space_discard(uint32_t space) {
+    (void)space;
+}
+
+void space_unheld(uint32_t space) {
+    (void)space;
+}
+
+void space_snapshot(struct cell* c) {
+    (void)c;
+}
+
+/* ---- The other cells' tasks, which run while sv serves one -------------- */
+
+/* The Memory objects a live cell holds with WRITE: what a task may write
+ * at any moment through a mapping, whatever sv is reading there. */
+static void shared_gather(void) {
+    m.nshared = 0;
+    for (uint32_t i = 0; i < CELLS && m.nshared < SHARED; i++) {
+        struct cell* c = sv_cell(i);
+        if (!live(c))
+            continue;
+        for (uint32_t s = 1; s < c->caps.top && m.nshared < SHARED; s++) {
+            const struct cap* k = &c->caps.slots[s];
+            if (k->generation == 0 || !(k->rights & SYS_RIGHT_WRITE))
+                continue;
+            struct object* o = object_at(k->object);
+            if (o->kind == SYS_OBJ_MEMORY)
+                m.shared[m.nshared++] = (struct shared){ o, o->host, o->size };
+        }
+    }
+}
+
+/* One write by another task: a bit of such an object, in its first bytes
+ * where a binary's words are, if the object is what it was; or a cell that
+ * runs releases an event. The cell being served is stopped and writes
+ * nothing. */
+static void other_tasks(void) {
+    if (m.writes == 0)
+        return;
+    m.writes--;
+    uint32_t r = rnd();
+    if (m.nshared != 0 && (r & 3) != 0) {
+        const struct shared* s = &m.shared[(r >> 2) % m.nshared];
+        if (s->o->kind == SYS_OBJ_MEMORY && s->o->host == s->host && s->o->size == s->size
+            && s->o->writers != 0)
+            s->host[(r >> 8) % 256] ^= (uint8_t)(1u << (r >> 28 & 7));
+        return;
+    }
+    struct cell* k = sv_cell((r >> 2) % CELLS);
+    if (k->index == m.thread || (m.thread != NO_THREAD && k == sv_cell(m.thread)->lent)
+        || k->state != CELL_RUNNABLE || k->parked || k->stopping || k->paused || !k->vm_made
+        || k->exit_count == 0) /* it has not run yet: a start may be writing it */
+        return;
+    if (k->ring->cq_tail != k->cq_head)
+        k->ring->cq_tail = k->ring->cq_tail + 1;
+}
+
+/* ---- A task: what a cell writes before it leaves ------------------------ */
+
+static uint64_t out(uint64_t n) {
+    n = (n + 15) & ~UINT64_C(15);
+    CHECK(n <= SCRATCH_SIZE);
+    if (m.scratch + n > SCRATCH_SIZE)
+        m.scratch = 0;
+    m.scratch += n;
+    return SCRATCH_IPA + m.scratch - n;
+}
+
+static uint64_t put(struct cell* c, const void* bytes, uint64_t n) {
+    uint64_t ipa = out(n);
+    memcpy(cell_ram_at(c, ipa), bytes, n);
+    return ipa;
+}
+
+/* A handle of c's to an object of kind, or to any when it holds none of
+ * the kind or kind is 0: the first in use at or after a slot the input
+ * picks. 0 for an empty table. */
+static uint64_t handle(struct cell* c, uint32_t kind) {
+    struct cap_table* t = &c->caps;
+    uint32_t          n = t->top - 1, from = next();
+    uint64_t          any = 0;
+    for (uint32_t j = 0; j < n; j++) {
+        struct cap* k = &t->slots[1 + (from + j) % n];
+        if (k->generation == 0)
+            continue;
+        if (kind == 0 || object_at(k->object)->kind == kind)
+            return (uint64_t)cap_handle(t, k);
+        if (any == 0)
+            any = (uint64_t)cap_handle(t, k);
+    }
+    return any;
+}
+
+/* A value an op does not expect where it is put. */
+static uint64_t hostile(struct cell* c) {
+    switch (next() % 16) {
+        case 0:  return 0;
+        case 1:  return (uint64_t)next() << next() % 24;
+        case 2:  return UINT64_MAX;
+        case 3:  return handle(c, 0);
+        case 4:  return handle(c, 0) + (UINT64_C(1) << SYS_HANDLE_INDEX_BITS);
+        case 5:  return handle(c, 0) | UINT64_C(1) << 63;
+        case 6:  return SYS_CELL_RAM_IPA + next();
+        case 7:  return SYS_RING_IPA + (uint64_t)next() * 8;
+        case 8:  return SYS_CQ_IPA + (uint64_t)next() * 16;
+        case 9:  return SYS_FAULT_SLOT_IPA - 64 + next();
+        case 10: return SYS_BOOT_BLOCK_IPA - 128 + next();
+        case 11: return SYS_CELL_RAM_IPA + (uint64_t)c->ram_next * SYS_BLOCK_SIZE - 128 + next();
+        case 12: return SYS_BOOT_END - 128 + next();
+        case 13: return SYS_STACK_BOTTOM - 128 + next();
+        case 14: return SYS_WINDOW_IPA + (uint64_t)next() * SYS_PAGE_SIZE;
+        default: return next64();
+    }
+}
+
+/* A binary as a cell writes one into a Memory object it holds with WRITE:
+ * the word of its blocks, and flags that declare nothing, one writer, or a
+ * table of two namespaces and two entries, the second reading the other
+ * name. */
+static void image_write(uint8_t* at, uint8_t v) {
+    memset(at, 0, 512);
+    uint32_t flags = v & 1;
+    uint64_t word = 1 + (v >> 1) % 3;
+    if ((v & 8) != 0) {
+        flags = (uint32_t)(SYS_CELL_RAM_IPA + 64);
+        struct sys_namespace_header h = { .count = 2, .entries = 2 };
+        struct sys_namespace_access rows[2] = { { v & 1, v & 1 }, { 2 | (v & 1), 0 } };
+        memcpy(at + 64, &h, sizeof h);
+        memcpy(at + 64 + sizeof h, rows, sizeof rows);
+        memcpy(at + 64 + sizeof h + sizeof rows, "other", 6);
+    }
+    memcpy(at + SYS_BINARY_FLAGS, &flags, sizeof flags);
+    memcpy(at + SYS_BINARY_RAM, &word, sizeof word);
+}
+
+static uint64_t attachments(struct cell* c, uint64_t* count) {
+    struct sys_attachment a[SYS_MSG_CAPS];
+    uint32_t              n = next() % 4;
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t rights = next(), how = next();
+        a[i].handle = handle(c, 0);
+        a[i].rights = rights < 128 ? SYS_RIGHT_SAME : (uint32_t)rights - 128;
+        a[i].disposition = how < 160 ? SYS_CAP_MOVE : how < 250 ? SYS_CAP_LEND : how;
+    }
+    *count = n;
+    return n != 0 ? put(c, a, n * sizeof a[0]) : 0;
+}
+
+static uint64_t start_struct(struct cell* c) {
+    struct sys_cell_start a = { .binary = handle(c, SYS_OBJ_MEMORY), .size = IMAGE };
+    struct cap*           k = cap_lookup(&c->caps, a.binary, SYS_OBJ_MEMORY);
+    uint8_t               v = next();
+    if (k != NULL && (k->rights & SYS_RIGHT_WRITE) != 0 && object_at(k->object)->size >= IMAGE)
+        image_write(object_at(k->object)->host, v); /* a store through its mapping */
+    uint8_t pick = next();
+    a.boot = (pick & 1) != 0 ? handle(c, SYS_OBJ_CHANNEL) : 0;
+    a.sync = (pick & 6) == 6 ? handle(c, SYS_OBJ_CHANNEL) : 0;
+    a.flags = (pick >> 3) % 4 == 3 ? SYS_CELL_CLIENT | SYS_CELL_DISCARD : 0;
+    a.slot = (pick & 32) != 0 ? next() % (CELLS + 2) : SYS_CELL_ANY;
+    a.ram_share = (uint64_t)(pick >> 6) * 4 * SYS_BLOCK_SIZE;
+    a.heap = handle(c, SYS_OBJ_SPACE);
+    a.store = handle(c, SYS_OBJ_SPACE);
+    memcpy(a.name, "started", 8);
+    return put(c, &a, sizeof a);
+}
+
+static uint64_t input_records(struct cell* c, uint64_t* count) {
+    struct sys_input r[4];
+    uint32_t         n = 1 + next() % 4;
+    memset(r, 0, sizeof r);
+    for (uint32_t i = 0; i < n; i++) {
+        r[i].kind = 1 + next() % 5;
+        r[i].code = next() % 4;
+        r[i].value = (int32_t)(next() % 4) - 1;
+        r[i].x = next() % 80;
+        r[i].y = next() % 80;
+    }
+    *count = n;
+    return put(c, r, n * sizeof r[0]);
+}
+
+enum { OP_UNKNOWN = 255 };
+/* The ops a task picks from, the common ones more often. EXIT, PANIC and
+ * HALT end a cell or the run, and are a NOP but for one draw in eight, or
+ * for HALT in 64 (make_op). */
+static const uint8_t ops[] = {
+    SYS_OP_NOP,
+    SYS_OP_WRITE,
+    SYS_OP_CLOCK,
+    SYS_OP_TIME,
+    SYS_OP_RANDOM,
+    SYS_OP_MEM_CREATE,
+    SYS_OP_MEM_CREATE,
+    SYS_OP_MEM_CREATE,
+    SYS_OP_MEM_COPY,
+    SYS_OP_MEM_COPY,
+    SYS_OP_MEM_MAP,
+    SYS_OP_MEM_MAP,
+    SYS_OP_CHANNEL_CREATE,
+    SYS_OP_CHANNEL_CREATE,
+    SYS_OP_CHANNEL_CREATE,
+    SYS_OP_CHANNEL_CREATE,
+    SYS_OP_MSG_SEND,
+    SYS_OP_MSG_SEND,
+    SYS_OP_MSG_SEND,
+    SYS_OP_MSG_SEND,
+    SYS_OP_MSG_SEND,
+    SYS_OP_MSG_SEND,
+    SYS_OP_MSG_SEND,
+    SYS_OP_MSG_SEND,
+    SYS_OP_MSG_RECV,
+    SYS_OP_MSG_RECV,
+    SYS_OP_MSG_RECV,
+    SYS_OP_MSG_RECV,
+    SYS_OP_WAIT,
+    SYS_OP_WAIT,
+    SYS_OP_CAP_DROP,
+    SYS_OP_CAP_DROP,
+    SYS_OP_CAP_DROP,
+    SYS_OP_CAP_CLONE,
+    SYS_OP_CAP_CLONE,
+    SYS_OP_CAP_CLONE,
+    SYS_OP_CAP_CLONE,
+    SYS_OP_SPAWN,
+    SYS_OP_SPAWN,
+    SYS_OP_SPAWN,
+    SYS_OP_SPAWN,
+    SYS_OP_STARTED,
+    SYS_OP_CELL_START,
+    SYS_OP_CELL_START,
+    SYS_OP_CELL_START,
+    SYS_OP_CELL_STOP,
+    SYS_OP_CELL_PAUSE,
+    SYS_OP_CELL_PAUSE,
+    SYS_OP_CELL_PAUSE,
+    SYS_OP_STACK_MAP,
+    SYS_OP_STACK_MAP,
+    SYS_OP_STACK_UNMAP,
+    SYS_OP_DISPLAY_INFO,
+    SYS_OP_DISPLAY_MAP,
+    SYS_OP_DISPLAY_PRESENT,
+    SYS_OP_INPUT_WRITE,
+    SYS_OP_INSPECT,
+    SYS_OP_SPACE_CREATE,
+    SYS_OP_SPACE_OPEN,
+    SYS_OP_SPACE_MAP,
+    SYS_OP_SPACE_GROW,
+    SYS_OP_SPACE_DISCARD,
+    SYS_OP_SPACE_PREPARE,
+    SYS_OP_SPACE_UNMAP,
+    SYS_OP_COMMIT,
+    SYS_OP_CLIPBOARD_OPEN,
+    SYS_OP_SPAWN_PROG,
+    SYS_OP_PROGRAM_ASSETS,
+    SYS_OP_EXIT,
+    SYS_OP_PANIC,
+    SYS_OP_HALT,
+    OP_UNKNOWN,
+};
+
+static uint64_t stack_va(void) {
+    return SYS_DATA_STACK_VA + (uint64_t)(next() % 3) * SYS_DATA_STACK_STRIDE
+         + (uint64_t)(next() % 8) * SYS_PAGE_SIZE;
+}
+
+/* The slot of an op with arguments it may accept, then perhaps one field
+ * it does not expect. */
+static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
+    uint8_t b = next();
+    *s = (struct sys_slot){ .op = op };
+    switch (op) {
+        case SYS_OP_NOP:
+        case SYS_OP_CLOCK:
+        case SYS_OP_WAIT:
+        case SYS_OP_STARTED: break;
+        case SYS_OP_EXIT:
+        case SYS_OP_PANIC:
+        case SYS_OP_HALT:
+            if (b >= (op == SYS_OP_HALT ? 4 : 32)) {
+                s->op = SYS_OP_NOP;
+                break;
+            }
+            s->a = op == SYS_OP_EXIT ? next()
+                 : op == SYS_OP_PANIC
+                     ? out(SYS_FAULT_SIZE)
+                     : handle(c, SYS_OBJ_SYSTEM);
+            break;
+        case SYS_OP_WRITE:
+            s->b = b;
+            s->a = out(s->b);
+            memset(cell_ram_at(c, s->a), b % 2 != 0 ? '\n' : 'x', s->b);
+            break;
+        case SYS_OP_TIME: s->a = (b & 1) != 0 ? out(sizeof(struct sys_zone)) : 0; break;
+        case SYS_OP_RANDOM:
+            s->b = (uint64_t)b + 1;
+            s->a = out(s->b);
+            break;
+        case SYS_OP_MEM_CREATE:
+            s->a = b < 192 ? (uint64_t)(1 + b % 4) * SYS_PAGE_SIZE
+                 : b < 224 ? (uint64_t)(1 + b % 3) * SYS_MAP_ALIGN
+                           : SYS_BLOCK_SIZE;
+            break;
+        case SYS_OP_MEM_COPY:
+            s->a = handle(c, SYS_OBJ_MEMORY);
+            s->b = (uint64_t)next() * 16;
+            s->d = (uint64_t)b * 4;
+            s->c = out(s->d);
+            s->e = (next() & 1) != 0 ? SYS_RIGHT_READ : SYS_RIGHT_WRITE;
+            break;
+        case SYS_OP_MEM_MAP:
+            s->a = handle(c, SYS_OBJ_MEMORY);
+            s->b = (b & 3) != 0 ? out(sizeof(struct sys_mem_info)) : 0;
+            s->c = (b & 28) == 28 ? SYS_MAP_FROZEN : 0;
+            break;
+        case SYS_OP_CHANNEL_CREATE: {
+            const uint64_t all = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
+            uint8_t        rights = next();
+            s->a = out(sizeof(uint64_t));
+            s->b = b % 19;
+            s->c = (rights & 64) != 0 ? all : (uint64_t)(rights & 63);
+            s->d = (rights & 128) != 0 ? all : (uint64_t)(next() & 63);
+            break;
+        }
+        case SYS_OP_MSG_SEND:
+        case SYS_OP_SPAWN:
+            s->a = op == SYS_OP_SPAWN ? b % 3u : handle(c, SYS_OBJ_CHANNEL);
+            s->c = b < 16 ? SYS_MSG_MAX : next();
+            s->b = s->c != 0 ? out(s->c) : 0;
+            s->d = attachments(c, &s->e);
+            if (op == SYS_OP_MSG_SEND) {
+                s->flags = (b & 96) == 96 ? SYS_MSG_NOW : 0;
+            } else {
+                s->flags = (b & 96) == 96 ? 2 : 0;
+                static const char word[SYS_SPAWN_WORD_MAX] = "w";
+                s->f = (b & 24) == 24 ? put(c, word, sizeof word) : 0;
+            }
+            break;
+        case SYS_OP_MSG_RECV:
+            s->a = handle(c, SYS_OBJ_CHANNEL);
+            s->b = 1 + b % 4u;
+            if (b >= 240) {
+                s->b = 0;
+                s->flags = SYS_RECV_CANCEL;
+            }
+            break;
+        case SYS_OP_CAP_DROP: s->a = handle(c, 0); break;
+        case SYS_OP_CAP_CLONE:
+            s->a = handle(c, 0);
+            s->b = b & 127;
+            break;
+        case SYS_OP_CELL_START:
+            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->b = start_struct(c);
+            s->c = sizeof(struct sys_cell_start);
+            break;
+        case SYS_OP_CELL_STOP:
+            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->b = b % (CELLS + 1u);
+            s->c = (b & 128) != 0 && s->b < CELLS ? sv_cell(s->b)->incarnation : 0;
+            break;
+        case SYS_OP_CELL_PAUSE:
+            s->a = handle(c, (b & 1) != 0 ? SYS_OBJ_SYSTEM : SYS_OBJ_CELL);
+            s->b = (b & 1) != 0 ? (b >> 1) % (CELLS + 1u) : 0;
+            s->c = (b & 64) != 0 ? SYS_PAUSE : SYS_RESUME;
+            break;
+        case SYS_OP_STACK_MAP:
+            s->a = stack_va();
+            s->b = SYS_CELL_RAM_IPA + 0x180000 + (uint64_t)(b % 16) * SYS_PAGE_SIZE;
+            s->c = 1 + (b >> 4) % 4u;
+            break;
+        case SYS_OP_STACK_UNMAP:
+            s->a = stack_va();
+            s->b = (uint64_t)(1 + b % 8) * SYS_PAGE_SIZE;
+            break;
+        case SYS_OP_DISPLAY_INFO:
+            s->a = handle(c, SYS_OBJ_DISPLAY);
+            s->b = out(sizeof(struct sys_display_info));
+            break;
+        case SYS_OP_DISPLAY_MAP:
+            s->a = handle(c, SYS_OBJ_DISPLAY);
+            s->b = b & 1;
+            s->c = out(sizeof(struct sys_mem_info));
+            break;
+        case SYS_OP_DISPLAY_PRESENT:
+            s->a = handle(c, SYS_OBJ_DISPLAY);
+            s->b = b & 1;
+            break;
+        case SYS_OP_INPUT_WRITE:
+            s->a = handle(c, SYS_OBJ_INPUT);
+            s->b = input_records(c, &s->c);
+            break;
+        case SYS_OP_INSPECT:
+            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->c = 64 + (uint64_t)b * 4;
+            s->b = out(s->c);
+            s->d = 1 + next() % 4u;
+            s->e = next() % 4u;
+            break;
+        case SYS_OP_SPAWN_PROG:
+            s->a = out(sizeof(struct sys_program_key));
+            s->d = handle(c, SYS_OBJ_CHANNEL);
+            s->e = (b & 1) != 0 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;
+            break;
+        case SYS_OP_PROGRAM_ASSETS:
+            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->b = b % 2u;
+            s->c = (b & 2) != 0 ? handle(c, SYS_OBJ_MEMORY) : 0;
+            s->d = (b & 2) != 0 ? 0 : out(sizeof(uint64_t));
+            break;
+        case SYS_OP_CLIPBOARD_OPEN: s->a = handle(c, SYS_OBJ_CLIPBOARD); break;
+        case SYS_OP_SPACE_CREATE:
+        case SYS_OP_SPACE_OPEN:
+        case SYS_OP_SPACE_MAP:
+        case SYS_OP_SPACE_GROW:
+        case SYS_OP_SPACE_DISCARD:
+        case SYS_OP_SPACE_PREPARE:
+        case SYS_OP_SPACE_UNMAP:
+        case SYS_OP_COMMIT:
+            s->a = handle(c, SYS_OBJ_SPACE);
+            s->b = b % 4u;
+            break;
+        default:
+            s->op = 40u + b;
+            s->a = next64();
+            s->b = next();
+            break;
+    }
+    uint8_t mu = next();
+    if (mu >= 40)
+        return;
+    switch (mu % 9) {
+        case 0:  s->op = next(); break;
+        case 1:  s->flags = next(); break;
+        case 2:  s->a = hostile(c); break;
+        case 3:  s->b = hostile(c); break;
+        case 4:  s->c = hostile(c); break;
+        case 5:  s->d = hostile(c); break;
+        case 6:  s->e = hostile(c); break;
+        case 7:  s->f = hostile(c); break;
+        default: s->flags = 1; break;
+    }
+}
+
+static void make_slot(struct cell* c, struct sys_slot* s) {
+    make_op(c, s, ops[next() % sizeof ops]);
+}
+
+/* A fault: at the next unit of RAM, which commits it, or where no grant
+ * comes: a unit past it, the guard, the boot state, a window, a data
+ * stack, anywhere. */
+static void task_fault(struct cell* c, struct vm_exit* e) {
+    uint8_t b = next();
+    e->kind = VM_EXIT_FAULT;
+    e->is_write = b & 1;
+    uint64_t page = (uint64_t)next() * SYS_PAGE_SIZE;
+    switch ((b >> 1) % 16) {
+        case 0:
+            e->addr = SYS_CELL_RAM_IPA + sys_ram_unit_offset(c->ram_next + 1 + (b >> 5) % 4u);
+            break;
+        case 1:  e->addr = SYS_BOOT_BLOCK_IPA + page; break;
+        case 2:  e->addr = next64() & ((UINT64_C(1) << 48) - 1); break;
+        case 3:
+        case 4:  e->addr = SYS_STACK_BOTTOM + page; break;
+        case 5:
+        case 6:  e->addr = SYS_WINDOW_IPA + page; break;
+        case 7:
+        case 8:  e->addr = SYS_DATA_STACK_VA + page; break;
+        default: e->addr = SYS_CELL_RAM_IPA + sys_ram_unit_offset(c->ram_next) + page; break;
+    }
+}
+
+/* The fault slot: one of the ops a fault handler may ask, or any. */
+static void fault_call(struct cell* c, struct vm_exit* e) {
+    static const uint8_t allowed[] = {
+        SYS_OP_STACK_MAP,  SYS_OP_STACK_UNMAP, SYS_OP_SPACE_MAP,
+        SYS_OP_SPACE_GROW, SYS_OP_WRITE,       SYS_OP_PANIC
+    };
+    struct sys_slot s;
+    uint8_t         b = next();
+    if (b % 8 < 6)
+        make_op(c, &s, allowed[b % 8]);
+    else
+        make_slot(c, &s);
+    memcpy(cell_ram_at(c, SYS_FAULT_SLOT_IPA), &s, sizeof s);
+    e->kind = VM_EXIT_FAULT_CALL;
+}
+
+/* A write to the ring's header that an honest task does not make. */
+static void header_write(struct cell* c) {
+    volatile struct sys_ring* ring = c->ring;
+    uint32_t                  near = (uint32_t)next() - 128;
+    switch (next() % 8) {
+        case 0:  ring->head = (uint32_t)next64(); break;
+        case 1:  ring->head = SYS_RING_SLOT_COUNT + near; break;
+        case 2:  ring->tail = c->ring_tail + near; break;
+        case 3:  ring->cq_head = c->cq_head + near; break;
+        case 4:  ring->cq_tail = c->cq_head + near; break;
+        case 5:  ring->cq_tail = (uint32_t)next64(); break;
+        case 6:  ring->magic = near; break;
+        default: ring->slot_count = near; break;
+    }
+}
+
+/* The task ran: what it wrote into its RAM, and how it left. */
+static void task_runs(struct cell* c, struct vm_exit* e) {
+    volatile struct sys_ring* ring = c->ring;
+    uint8_t                   b = next();
+    uint32_t                  how = b & 15;
+    m.scratch = 0;
+    if (how == 10) {
+        task_fault(c, e);
+        return;
+    }
+    if (how == 11) {
+        fault_call(c, e);
+        return;
+    }
+    if (how == 13 && next() < 32) {
+        c->vm.reaped = 1; /* the task ended: its grants went with it */
+        m.ngrants[c->index] = 0;
+        return;
+    }
+    uint32_t n = 1 + (b >> 4) % 4u + (how == 9 ? 4 : 0);
+    uint32_t head = ring->head < SYS_RING_SLOT_COUNT ? ring->head : c->ring_tail;
+    for (uint32_t i = 0; i < n; i++) {
+        struct sys_slot s;
+        make_slot(c, &s);
+        if (how == 15 && i == n - 1)
+            s = (struct sys_slot){ .op = SYS_OP_WAIT };
+        memcpy((void*)(uintptr_t)&ring->slots[head], &s, sizeof s);
+        head = head + 1 == SYS_RING_SLOT_COUNT ? 0 : head + 1;
+    }
+    ring->head = head;
+    uint8_t release = next(); /* the events it read: all, one or none */
+    if ((release & 3) != 0)
+        ring->cq_tail = c->cq_head;
+    else if ((release & 4) != 0 && ring->cq_tail != c->cq_head)
+        ring->cq_tail = ring->cq_tail + 1;
+    if (how == 14 && next() < 32)
+        header_write(c);
+    e->kind = VM_EXIT_DOORBELL;
+    if (ring->head >= SYS_RING_SLOT_COUNT || ring->head == c->ring_tail
+        || ring->tail != c->ring_tail || ring->cq_head != c->cq_head
+        || c->cq_head - ring->cq_tail > SYS_CQ_ENTRIES)
+        m.rang = c;
+}
+
+/* ---- The checks after a step -------------------------------------------- */
+
+struct counts {
+    uint32_t holds, senders, receivers, writers, snapshots;
+    uint32_t active; /* with WRITE, in a slot that is not a lender's or in a message */
+};
+static struct counts want[SYS_OBJECTS_MAX];
+
+static void count(uint32_t id, uint32_t rights, bool dormant) {
+    CHECK(id < SYS_OBJECTS_MAX && m.objects[id].kind != 0 && rights != 0);
+    uint32_t       kind = m.objects[id].kind;
+    struct counts* n = &want[id];
+    n->holds++;
+    n->active += !dormant && (rights & SYS_RIGHT_WRITE) != 0;
+    if (kind == SYS_OBJ_CHANNEL) {
+        n->senders += (rights & SYS_RIGHT_SEND) != 0;
+        n->receivers += (rights & SYS_RIGHT_RECV) != 0;
+    }
+    if (kind == SYS_OBJ_SPACE || kind == SYS_OBJ_MEMORY)
+        n->writers += (rights & SYS_RIGHT_WRITE) != 0;
+    if (kind == SYS_OBJ_SPACE)
+        n->snapshots += (rights & SYS_RIGHT_SNAPSHOT) != 0;
+}
+
+static void audit(void) {
+    memset(want, 0, sizeof want);
+    count(m.binary, SYS_RIGHT_READ, false);
+    for (uint32_t i = 0; i < CELLS; i++) {
+        struct cell* c = sv_cell(i);
+        if (!live(c))
+            continue;
+        count(c->binary_object, SYS_RIGHT_READ, false);
+        if (c->assets != 0)
+            count(c->assets - 1, SYS_RIGHT_READ, false);
+        for (uint32_t s = 1; s < c->caps.top; s++) {
+            const struct cap* k = &c->caps.slots[s];
+            if (k->generation != 0)
+                count(k->object, k->rights, k->dormant);
+        }
+        uint32_t records = 0;
+        for (struct receiver* r = cap_records_first(&c->caps); r != NULL;
+             r = cap_records_next(&c->caps, r))
+        {
+            CHECK(records++ < c->caps.top - 1 + CAP_AHEAD_MAX);
+            CHECK(r->cell == i && r->credit <= SYS_CQ_ENTRIES);
+        }
+    }
+    uint32_t alive = 0;
+    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) {
+        if (m.objects[id].kind == 0)
+            continue;
+        alive++;
+        if (m.objects[id].kind != SYS_OBJ_CHANNEL)
+            continue;
+        endpoint_check(id);
+        struct queue* q = object_queue(id);
+        CHECK(q->count <= SYS_CHANNEL_DEPTH);
+        for (uint32_t j = 0; j < q->count; j++) {
+            const struct message* msg = queue_at(q, j);
+            CHECK(msg->ncaps <= SYS_MSG_CAPS && msg->size <= SYS_MSG_MAX);
+            for (uint32_t k = 0; k < msg->ncaps; k++)
+                count(msg->caps[k].object, msg->caps[k].rights, false);
+        }
+    }
+    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX - alive);
+    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) {
+        const struct object* o = &m.objects[id];
+        const struct counts* n = &want[id];
+        if (o->kind == 0) {
+            CHECK(n->holds == 0);
+            continue;
+        }
+        CHECK(o->holds == n->holds);
+        CHECK(o->writers == n->writers && o->snapshot_holds == n->snapshots);
+        if (o->kind == SYS_OBJ_CHANNEL)
+            CHECK(o->senders == n->senders && o->receivers == n->receivers);
+        CHECK(o->holds != 0 || (o->kind == SYS_OBJ_CHANNEL && m.objects[o->peer].holds != 0));
+        CHECK(n->active <= 1 || o->kind == SYS_OBJ_SYSTEM || o->kind == SYS_OBJ_CLIPBOARD);
+    }
+}
+
+/* The cell that rang in this step with a ring the protocol does not
+ * allow: sv ended it, or is about to. */
+static void ring_check(void) {
+    const struct cell* c = m.rang;
+    m.rang = NULL;
+    CHECK(c == NULL || !live(c) || c->stopping);
+}
+
+static void hash_word(uint64_t v) {
+    for (unsigned j = 0; j < 8; j++) {
+        m.hash ^= (uint8_t)(v >> (8 * j));
+        m.hash *= UINT64_C(1099511628211);
+    }
+}
+
+/* ---- A run --------------------------------------------------------------- */
+
+static int64_t give(struct cell* c, uint32_t object, uint32_t rights) {
+    CHECK(cell_cap_reserve(c, 1) == 0);
+    int64_t h = cell_cap_give(c, object, rights);
+    CHECK(h > 0);
+    return h;
+}
+
+static uint32_t made(int64_t object) {
+    CHECK(object >= 0);
+    return (uint32_t)object;
+}
+
+/* A cell of the fixture's binary in slot i, as a boot makes one. */
+static struct cell* boot_cell(uint32_t i) {
+    struct cell* c = sv_cell(i);
+    uint32_t     flags = 0;
+    uint32_t     blocks = cell_binary_blocks(m.binary, m.binary_size, &flags);
+    CHECK(blocks == SYS_RAM_START_LEAST && flags == 0);
+    CHECK(
+        cell_prepare(
+            c,
+            i,
+            m.binary,
+            m.binary_size,
+            blocks,
+            (struct cell_entry){ 0 },
+            "model",
+            "by the model")
+        == 0);
+    return c;
+}
+
+/* Cells 0 and 1, as a boot makes them, with the root capabilities: a
+ * Channel between them, the System each, and for cell 0 the devices, the
+ * spaces a start gives away and a Memory object for a binary. A byte
+ * says how: one boot in four fills most of cell 0's first step, so that
+ * its table grows, and one in two leaves the Display out, whose holder
+ * takes no hand-off. */
+static void boot(void) {
+    const uint32_t all = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE;
+    const uint32_t both = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
+    struct cell*   root = boot_cell(0);
+    struct cell*   peer = boot_cell(1);
+    uint32_t       e0, e1, system = made(object_create_system());
+    object_create_channel(4, 0, &root->share, &e0, &e1);
+    cell_set_boot_cap(root, give(root, e0, both));
+    cell_set_boot_cap(peer, give(peer, e1, both));
+    give(root, system, all);
+    give(peer, system, all);
+    uint8_t how = next();
+    if ((how & 4) != 0)
+        give(root, made(object_create_display()), all);
+    give(root, made(object_create_input()), all);
+    give(root, made(object_create_clipboard()), all);
+    for (uint32_t i = 0; i < 4; i++)
+        give(root, made(object_create_space(m.spaces++, 0, &root->share)), all);
+    give(
+        root,
+        made(object_create_space(m.spaces++, 0, &root->share)),
+        SYS_RIGHT_READ | SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE);
+    give(root, made(object_create_memory(IMAGE, 0, &root->share, SHARE_BLOCKS)), all);
+    give(peer, made(object_create_memory(2 * IMAGE, 1, &peer->share, SHARE_BLOCKS)), all);
+    give(peer, made(object_create_space(m.spaces++, 1, &peer->share)), all);
+    if ((how & 3) == 0)
+        for (uint32_t i = 0; i < 110; i++)
+            give(root, e0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+    cell_wake(root);
+    cell_wake(peer);
+}
+
+static void world_make(void) {
+    static bool once;
+    if (!once) {
+        CHECK(cap_tables_init() == 0 && objects_init() == 0);
+        cell_host_isa(UINT64_MAX);
+        cell_ram_check();
+        cell_ram_share = SHARE_BLOCKS;
+        sv_chunks[0] = slots;
+        sv_cell_count = CELLS;
+        host_between = other_tasks;
+        once = true;
+    }
+    m.thread = NO_THREAD;
+    m.prng = 1;
+    m.hash = UINT64_C(14695981039346656037);
+    frames = 0;
+    pointer[0] = pointer[1] = 0;
+    for (uint32_t i = 0; i < CELLS; i++) {
+        struct cell* c = &slots[i].cell;
+        memset(c, 0, sizeof *c);
+        c->index = i;
+        c->stack = slots[i].stack;
+        c->windows = slots[i].windows;
+        cap_table_place(&c->caps, i);
+        CHECK(cell_thread_start(c) == 0);
+    }
+    m.binary = cell_binary_load("model", &m.binary_size);
+    m.objects = object_at(m.binary) - m.binary;
+    object_hold(m.binary, SYS_RIGHT_READ);
+    boot();
+    m.seq_base = message_seq_next();
+    audit();
+}
+
+/* Every cell stopped and ended by its thread, sv's own capability gone:
+ * nothing is left, of objects, of promises, or on a share. */
+static void world_end(void) {
+    host_refuse = 0;
+    m.writes = 0;
+    m.thread = NO_THREAD;
+    for (uint32_t i = 0; i < CELLS; i++)
+        (void)sv_cell_stop(i);
+    for (uint32_t turn = 0; turn < 4 * CELLS && m.runnable + m.waiting != 0; turn++) {
+        m.thread = turn % CELLS;
+        (void)cell_step(sv_cell(m.thread));
+    }
+    m.thread = NO_THREAD;
+    audit();
+    CHECK(m.runnable == 0 && m.waiting == 0 && m.parked == 0);
+    CHECK(sv_display_holder == NULL && sv_input_holder == NULL);
+    (void)object_release(m.binary, SYS_RIGHT_READ);
+    CHECK(object_unheld(m.binary));
+    object_free(m.binary, NULL);
+    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX && memory_owed() == 0 && m.promised == 0);
+    for (uint32_t i = 0; i < CELLS; i++) {
+        struct cell*        c = sv_cell(i);
+        const struct share* s = &c->share;
+        CHECK(c->state == CELL_FREE && !c->vm_made && m.ngrants[i] == 0);
+        CHECK(s->bytes == 0 && s->objects == 0 && s->cells == 0 && s->ram == 0);
+        CHECK(s->cap_bytes == 0 && s->stack_pages == 0);
+        if (c->ram != NULL)
+            CHECK(munmap(c->ram, CELL_RAM_OWN) == 0);
+    }
+}
+
+static bool awake(uint32_t i) {
+    return !m.asleep[i] || sv_cell(i)->wake != m.seen[i];
+}
+
+/* The main thread's part: an event for a cell that no cell's op made. An
+ * input record for the Input's holder, a frame for the Display's, or a
+ * flush's end for the cell the byte picks, which wakes it from a WAIT. */
+static void device_event(uint8_t b) {
+    switch (b % 4) {
+        case 0:
+            if (sv_input_holder != NULL) {
+                struct sys_input r = { .kind = 1 + (b >> 2) % 4u, .code = 1, .value = 1 };
+                cell_input(sv_input_holder, &r);
+            }
+            break;
+        case 1:
+            if (sv_display_holder != NULL)
+                cell_frame(sv_display_holder, ++frames, m.clock);
+            break;
+        case 2:  cell_committed(sv_cell((b >> 2) % CELLS), 1 + (uint64_t)b); break;
+        default: { /* a commit of a space the cell holds: its REVISION */
+            struct cell* c = sv_cell((b >> 2) % CELLS);
+            for (uint32_t i = 1; live(c) && i < c->caps.top; i++) {
+                const struct cap* k = &c->caps.slots[i];
+                if (k->generation != 0 && !k->dormant
+                    && object_at(k->object)->kind == SYS_OBJ_SPACE)
+                {
+                    if (cell_revision(c, i, 1 + (uint64_t)(b >> 4)))
+                        cell_deliver(c);
+                    break;
+                }
+            }
+            break;
+        }
+    }
+}
+
+static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
+    memset(&m, 0, offsetof(__typeof__(m), ngrants));
+    memset(m.ngrants, 0, sizeof m.ngrants);
+    m.bytes = bytes;
+    m.size = size;
+    m.seed = seed;
+    world_make();
+    if (setjmp(m.halted) == 0) {
+        for (uint32_t steps = 0; steps < STEPS && m.at < m.size; steps++) {
+            uint8_t  b = next();
+            uint32_t i = b % CELLS, asleep = 0;
+            while (asleep < CELLS && !awake(i)) { /* a thread asleep takes no step */
+                i = (i + 1) % CELLS;
+                asleep++;
+            }
+            uint32_t tail[CELLS];
+            uint64_t incarnation[CELLS];
+            for (uint32_t k = 0; k < CELLS; k++) {
+                tail[k] = sv_cell(k)->ring_tail;
+                incarnation[k] = live(sv_cell(k)) ? sv_cell(k)->incarnation : 0;
+            }
+            if (asleep == CELLS || b >> 2 == 61) {
+                /* With every thread asleep, the flush's end for a cell that
+                 * waits, so that the run goes on while one can. */
+                uint8_t event = next();
+                for (uint32_t k = 0; asleep == CELLS && k < CELLS; k++)
+                    if (sv_cell(k)->state == CELL_WAITING && !sv_cell(k)->paused)
+                        event = (uint8_t)(k << 2 | 2);
+                device_event(event);
+                if (asleep == CELLS && !awake(0) && !awake(1) && !awake(2) && !awake(3))
+                    break; /* every cell that lives is paused in its WAIT */
+            } else {
+                host_refuse = b >> 2 == 63 ? 1 + next() % 8u : 0;
+                m.writes = b >> 2 == 62 ? next() % 8u : 0;
+                if (m.writes != 0)
+                    shared_gather();
+                m.thread = i;
+                m.asleep[i] = cell_step(sv_cell(i));
+                m.seen[i] = sv_cell(i)->wake;
+                m.thread = NO_THREAD;
+                host_refuse = 0;
+                m.writes = 0;
+            }
+            for (uint32_t k = 0; k < CELLS; k++) {
+                struct cell* served = sv_cell(k);
+                hash_word(served->state);
+                if (!live(served) || served->incarnation != incarnation[k])
+                    continue;
+                hash_word(served->cq_head);
+                for (uint32_t pos = tail[k]; pos != served->ring_tail;
+                     pos = pos + 1 == SYS_RING_SLOT_COUNT ? 0 : pos + 1)
+                {
+                    volatile struct sys_slot* slot = &served->ring->slots[pos];
+                    int64_t                   result = slot->result;
+                    if (slot->op == SYS_OP_MSG_SEND && result > 0)
+                        result -= (int64_t)m.seq_base;
+                    hash_word((uint64_t)result);
+                }
+            }
+            ring_check();
+            audit();
+            if (m.runnable + m.waiting == 0) { /* every cell ended: a boot again */
+                boot();
+                audit();
+            }
+        }
+    }
+    world_end();
+    return m.hash;
+}
+
+#ifdef RING_FUZZ
+int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size);
+int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+    host_quiet = true;
+    run(data, size, 0);
+    return 0;
+}
+#else
+/* A seed's stream: xorshift32 from the seed, bits 7 to 14 of each state. */
+static void stream(uint32_t seed, uint8_t* bytes, size_t size) {
+    uint32_t x = seed;
+    for (size_t i = 0; i < size; i++) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        bytes[i] = (uint8_t)(x >> 7);
+    }
+}
+
+int main(int argc, char** argv) {
+    static uint8_t seeded[STREAM];
+    if (argc == 3 && strcmp(argv[1], "seeds") == 0) { /* the streams as a fuzzer's first corpus */
+        for (uint32_t seed = 1; seed <= SEEDS; seed++) {
+            char path[1024];
+            snprintf(path, sizeof path, "%s/seed-%u", argv[2], seed);
+            FILE* f = fopen(path, "wb");
+            stream(seed, seeded, sizeof seeded);
+            if (f == NULL || fwrite(seeded, 1, sizeof seeded, f) != sizeof seeded || fclose(f) != 0)
+            {
+                perror(path);
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (argc == 2) { /* replay one input, with what sv prints */
+        static uint8_t bytes[1 << 20];
+        FILE*          f = fopen(argv[1], "rb");
+        if (f == NULL) {
+            perror(argv[1]);
+            return 1;
+        }
+        size_t size = fread(bytes, 1, sizeof bytes, f);
+        fclose(f);
+        printf("ringtest: %s: %016" PRIx64 "\n", argv[1], run(bytes, size, 0));
+        return 0;
+    }
+    host_quiet = true;
+    uint64_t all = UINT64_C(14695981039346656037);
+    for (uint32_t seed = 1; seed <= SEEDS; seed++) {
+        stream(seed, seeded, sizeof seeded);
+        uint64_t answer = run(seeded, sizeof seeded, seed);
+        /* The world a run leaves is the one it found: the same again. */
+        CHECK(run(seeded, sizeof seeded, seed) == answer);
+        all = (all ^ answer) * UINT64_C(1099511628211);
+    }
+    printf("ringtest: %d seeds of %d bytes: %016" PRIx64 "\n", SEEDS, STREAM, all);
+    return 0;
+}
+#endif
