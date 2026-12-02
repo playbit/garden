@@ -10,7 +10,7 @@
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <binary> [client] [clipboard] [discard] [ram=<MiB>]
 //   garden push [-n <name>] <binary>
-//   garden start [-n <name>] [-w <seconds>] <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]
+//   garden start [-n <name>] [-w <seconds>] <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]
 //   garden binaries|collect [-n <name>]
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
@@ -249,9 +249,9 @@ func loadCommand(_ instance: Instance) throws {
     try followStart(c, cell: r.cell, client: w.client)
 }
 
-// garden start <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]: a cell from the cache.
+// garden start <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]: a cell from the cache.
 func startCommand(_ instance: Instance) throws {
-    guard rest.count >= 2 else { throw Failure("garden start <hash> <label> [client] [clipboard] [discard] [ram=<MiB>]") }
+    guard rest.count >= 2 else { throw Failure("garden start <hash-or-name> <label> [client] [clipboard] [discard] [ram=<MiB>]") }
     let w = try startWords(rest.dropFirst(2))
     let c = try connect(instance)
     defer { close(c.fd) }

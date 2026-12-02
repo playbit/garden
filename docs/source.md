@@ -6,7 +6,7 @@ index. Linked instances exchange graph changes. On a trusted Mac,
 Home can also export a revision to the Mac SDK and push the binary to
 init, which starts it by byte hash. Boot slots and fallback are in use.
 A start by code hash uses init's verified build cache and builds on a miss.
-Label replacement and booting a G root function remain open. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
+A start replaces the cell at its label. Booting a G root function remains open. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -957,7 +957,7 @@ sequenceDiagram
   | key | value |
   |---|---|
   | `i`, a hash, a toolchain id | the count and list of program hashes this binary starts, the `sv` hash it requires or zero, the binary |
-  | `p`, a name | a pinned hash, by `pin`; from G3 also `app/<label>`. What the boot space's three slots name needs no pin: a collection reads the slots |
+  | `p`, a name | a hash retained by a named pin, including `app/<label>`. What the boot space's three slots name needs no pin: a collection reads the slots |
 
   The hash is a program's code hash with the toolchain id of section
   10, or a binary's content hash with a zero id.
@@ -1047,19 +1047,30 @@ sequenceDiagram
   and powers off instead, saying so, when it does not (docs/m7.md 4). A
   root older than good is staged again from its
   parts; keeping the last few activated waits for a use.
-- **A changed app is not a changed root.** An app is started from a
-  hash that arrived as data, under a label that names its state. From
-  the step that replaces a running app (G3), a label is one cell: init
-  pins `app/<label>` to the hash it started there, a start of a new
-  hash under a label that runs stops that cell first, and the old
-  build, no longer pinned, is what a collection deletes. Until then
-  nothing reads such a pin, so a start pins nothing, a second start
-  under a label is a second cell on the same heap as two cells of one
-  binary are, or, for a program with persistent roots, refused while
-  the first runs (docs/kv.md 5), and a binary that no pin names and no
-  cell runs is deleted
-  by the next collection and pushed again by the next load. Only a
-  change to what the root itself names restarts the instance.
+- **Replacing an app.** A label names its heap and default store.
+  Init prepares the requested executable and its resources, stops the
+  previous cell by slot and incarnation, and waits for its exit before
+  starting the replacement. An explicit start of the same hash also starts
+  a new incarnation with the requested wiring. After wiring succeeds, init
+  pins the requested hash as `app/<label>`. The pin survives exit and an
+  orderly reboot. A failed start leaves the previous pin in place. An
+  explicit unpin releases it. Collection removes builds no root reaches.
+
+  ```mermaid
+  sequenceDiagram
+      participant Caller
+      participant Init
+      participant Old as Previous cell
+      Caller->>Init: START hash, label, wiring
+      Init->>Init: Verify build, resources and pin capacity
+      opt Label is live
+          Init->>Old: STOP slot and incarnation
+          Old-->>Init: EXITED
+      end
+      Init->>Init: Start and wire cell
+      Init->>Init: Pin app/label to requested hash
+      Init-->>Caller: Cell index
+  ```
 - **Trying a change** uses what exists. The root is staged, which
   writes the trial slot; an instance booted `incognito=1` with
   `system=<hash>` then runs it on a clone of the store image and throws
@@ -1275,9 +1286,9 @@ flowchart LR
   apps <directory>` the same of a directory, by the scan. In an
   instance `garden src apps <ref>` prints the index for that ref.
   Standalone and graph-only MCP sessions answer `garden_apps` from the
-  instance's index at `main`. The ordinary repository server lists local
-  apps. [MCP implementation](../host/macos/cli/mcp.swift)
-- **Starting (G3 design).** What the list gives is started by its hash as a
+  instance's index at `main`. The repository server reads the same index
+  when the call names an instance. With the argument omitted it lists local apps. [MCP implementation](../host/macos/cli/mcp.swift)
+- **Starting.** What the list gives is started by its hash as a
   compositor's client, `start hash label` of section 9, since the list
   holds clients alone. A program with no record is started by its hash,
   or by its full name: `hash name` (section 6) and then the same
@@ -1405,8 +1416,9 @@ step:
     edited changes the line and not the hash; and a constant of a record
     of `App`'s fields that names a program of no endpoint, a `prog arr
     byte`, for its `prog Msg` is `E008` (lang/test/err_const_app.g).
-    The instance list is available through standalone and graph-only MCP.
-    Starting by the listed code hash or by a full name remains G3 work.
+    The [G3 VM test](../tests/label-replacement.py) exercises the instance
+    index through MCP, replacement by its listed hash, full-name starts
+    for unlisted G and C programs, persisted state and collection.
 
 Open:
 

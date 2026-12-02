@@ -1373,12 +1373,28 @@ struct StartResult {
 let ramShareRule = "a share of memory is a number of MiB, a multiple of 2 from 2 to 523264"
 func ramShareValid(_ mib: UInt32) -> Bool { mib >= 2 && mib % 2 == 0 && mib <= 523264 }
 
-// A cell from the cached binary under the label, which names its heap and
-// its default store; the cell's index comes back. A start pins nothing.
-// ramMiB is its slot's share of memory, 0 for the default (cell/agent.h,
-// struct agent_start).
-func start(_ c: Connection, hash: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, ramMiB: UInt32 = 0) throws -> StartResult {
-    let h = try parseHash(hash)
+// A literal digest can start on a boot without source. Names select the code
+// hash at main, or the content hash of a C binary leaf.
+func startHash(_ c: Connection, _ program: String) throws -> [UInt8] {
+    if let digest = try? parseHash(program) { return digest }
+    var out: [UInt8] = [], err: [UInt8] = []
+    let status = try sourceRequest(c, SourceRequest(kind: SOURCE_HASH, at: "main", name: program),
+                                   out: { out += $0 }, err: { err += $0 })
+    if status != 0 {
+        let reason = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        throw Failure("\(program) at main: " + (reason.isEmpty ? sourceRefusal(c, status) : reason))
+    }
+    let fields = String(decoding: out, as: UTF8.self).split(whereSeparator: { $0.isWhitespace })
+    guard fields.count == 3, fields[2] == program, let hash = try? parseHash(String(fields[1])) else {
+        throw Failure("\(program) at main has no program hash")
+    }
+    return hash
+}
+
+// Init replaces the cell at label and pins the requested identity after wiring.
+func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, ramMiB: UInt32 = 0) throws -> StartResult {
+    let h = try startHash(c, program)
+    let hash = hashHex(h[...])
     let labelBytes = Array(label.utf8)
     if labelBytes.isEmpty || labelBytes.count >= BOOT_PATH_MAX || labelBytes.contains(0) {
         throw Failure("\(label): a label is 1 to \(BOOT_PATH_MAX - 1) bytes")
@@ -1399,7 +1415,7 @@ func start(_ c: Connection, hash: String, label: String, client: Bool, discard: 
     case -37: throw Failure("\(hash): checked build failed verification")
     case INIT_E_TOOBIG: throw Failure("\(hash): compiled cache entry exceeds 1 MiB")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
-    case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot or requested clipboard port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
+    case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested clipboard port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("corrupt cache entry for \(hash) deleted; retry the code start or push the binary again")
     case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
     case -35: throw Failure("the start was refused: required executable resources could not be verified")
