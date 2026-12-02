@@ -57,10 +57,13 @@ def boot(disk, grant, restart=False, program="fsclient", service="/apps/fs.g.bin
                 if restart and not stopped and "fs: waiting for service restart" in log:
                     # Gateway, fs, its client and init own four of twelve slots:
                     # cells=12 is init's slot, SYS_BOOT_BINARIES_MAX, and those below.
+                    pushed = subprocess.check_output([BUILD / "garden", "push", "-n", name,
+                                                      "_build/tests/wait.bin"], cwd=ROOT, text=True)
+                    binary = re.search(r"\b[0-9a-f]{64}\b", pushed)[0]
                     for slot in range(3, 11):
-                        loaded = subprocess.check_output([BUILD / "garden", "load", "-n", name,
-                                                         "_build/tests/wait.bin"], cwd=ROOT, text=True)
-                        assert f"cell {slot}" in loaded, loaded
+                        started = subprocess.check_output([BUILD / "garden", "start", "-n", name,
+                                                          binary, f"fs-wait-{slot}"], cwd=ROOT, text=True)
+                        assert f"cell {slot} runs " in started, started
                     subprocess.run([BUILD / "garden", "stop", "-n", name, "-w", "3", "0"], cwd=ROOT, check=True)
                     stopped = True
                 if stopped and not released and "waiting for a filesystem restart slot" in log:
