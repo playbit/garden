@@ -829,84 +829,55 @@ else
   fail mains "expected only rsms.pong.main"
 fi
 
-# The app index (docs/source.md 11; docs/source_plan.md L5), of src/ in a
-# graph of its own: after the import, the line of tests.clicker.APP, whose
-# hash is the code hash of tests.clicker.main, its prog's value, beside the
-# lines of the tree's other apps, which lang apps src prints and no edit
-# below changes, and no line of tests.hello; lang apps src the same. The
-# program edited and committed: the line's hash changes and nothing else
-# in it; the about edited: the line changes and the hash does not. A ref
-# branched by a fast-forward lists the same lines, and a ref with no commit
-# is refused. The reader of lang/apps.c decodes src/prelude.g's App: its
-# APP_SCHEMA is that App's code hash, so that App changed without its
-# reader fails here.
-say "the app index of src/"
+# App-index updates (docs/source.md 11). The other app keeps its entry
+# through each edit and the branch. roundtrip.sh checks the real src/ index.
+say "the app index fixture"
 APPS="$OUT/apps"
 rm -rf "$APPS"
-mkdir -p "$APPS"
-app_graph() { # <operation> [arguments]: lang graph on the store, its stdout in $APPS/out
-  "$lang" graph "$APPS/store" "$@" > "$APPS/out" 2> "$APPS/err" || {
-    cat "$APPS/err" >&2
-    return 1
-  }
+mkdir -p "$APPS/src/std"
+cp src/prelude.g "$APPS/src/prelude.g"
+echo 'type Msg = arr byte' > "$APPS/src/std/scene.g"
+cat > "$APPS/src/demo.g" <<'G'
+fn main = { let _, _ = endpoint std.scene.Msg; exit 0 }
+const APP App = App { name = "Demo", about = "Original", main = prog main }
+fn other = { let _, _ = endpoint std.scene.Msg; exit 2 }
+const OTHER App = App { name = "Other", about = "Stable", main = prog other }
+G
+app_graph() {
+  "$lang" graph "$APPS/store" "$@"
 }
-app_lines() { # <what> <ref> <expected line>: apps of the ref prints the line and the others'
-  { printf '%s\n' "$3" && cat "$APPS/others"; } | sort > "$APPS/want"
-  if ! app_graph apps "$2"; then
-    fail apps "$1: lang graph apps $2 failed"
-  elif ! sort "$APPS/out" | cmp -s "$APPS/want" -; then
-    diff "$APPS/want" "$APPS/out" >&2 || true
-    fail apps "$1: the lines of apps $2 differ"
-  else
+app_lines() { # <ref> <program hash> <about>
+  printf '%s\n' "demo.APP $2 Demo -- $3" "demo.OTHER $other_hash Other -- Stable" > "$APPS/want"
+  app_graph apps "$1" > "$APPS/out"
+  if diff -u "$APPS/want" "$APPS/out"; then
     passed=$((passed + 1))
+  else
+    fail apps "unexpected index of $1"
   fi
 }
-about="Twelve rects that turn on and off at a click"
-hash_src="$("$lang" hash src tests.clicker.main 2> /dev/null | cut -d ' ' -f 2)"
-line="tests.clicker.APP $hash_src Clicker -- $about"
-"$lang" apps src > "$APPS/scan" 2>&1 || true
-grep -v '^tests\.clicker\.APP ' "$APPS/scan" > "$APPS/others" || true
-if grep -q '^tests\.hello\.' "$APPS/scan"; then
-  fail apps "lang apps src printed a line of tests.hello, which is no app"
-fi
-if app_graph open main w && app_graph import w src --source && app_graph commit w "src"; then
-  app_lines "the import" main "$line"
-  if grep -qxF "$line" "$APPS/scan"; then
-    passed=$((passed + 1))
-  else
-    fail apps "lang apps src printed '$(cat "$APPS/scan")', expected '$line' among its lines"
-  fi
-  # one statement more in main
-  "$lang" fmt src tests.clicker.main |
-    awk '/^  exit 0$/ { print "  print \"edited\\n\"" } { print }' > "$APPS/main.g"
-  if app_graph put w tests.clicker < "$APPS/main.g" && app_graph commit w "main edited" &&
-    app_graph hash main tests.clicker.main; then
-    hash_edited="$(cut -d ' ' -f 2 "$APPS/out")"
-    differ "apps: the program's hash, edited" "$hash_src" "$hash_edited"
-    app_lines "main edited" main "tests.clicker.APP $hash_edited Clicker -- $about"
-  else
-    fail apps "the edit of tests.clicker.main was not committed"
-  fi
-  "$lang" fmt src tests.clicker.APP | sed "s/about = \"$about\"/about = \"Twelve rects, edited\"/" > "$APPS/app.g"
-  if app_graph put w tests.clicker < "$APPS/app.g" && app_graph commit w "about edited"; then
-    app_lines "the about edited" main "tests.clicker.APP ${hash_edited:-} Clicker -- Twelve rects, edited"
-  else
-    fail apps "the edit of tests.clicker.APP was not committed"
-  fi
-  if app_graph merge other main; then
-    app_lines "a ref branched" other "tests.clicker.APP ${hash_edited:-} Clicker -- Twelve rects, edited"
-  else
-    fail apps "the ref other was not branched from main"
-  fi
-  status=0
-  "$lang" graph "$APPS/store" apps nothing > /dev/null 2> "$APPS/err" || status=$?
-  if [ "$status" = 2 ] && [ "$(cat "$APPS/err")" = "lang: no ref is named nothing" ]; then
-    passed=$((passed + 1))
-  else
-    fail apps "apps of a ref with no commit: status $status, $(cat "$APPS/err")"
-  fi
+original=$("$lang" hash "$APPS/src" demo.main | cut -d ' ' -f 2)
+other_hash=$("$lang" hash "$APPS/src" demo.other | cut -d ' ' -f 2)
+app_graph open main w > /dev/null
+app_graph import w "$APPS/src" --source > /dev/null
+app_graph commit w initial > /dev/null
+app_lines main "$original" Original
+echo 'fn main = { let _, _ = endpoint std.scene.Msg; exit 1 }' | app_graph put w demo > /dev/null
+app_graph commit w "program edited" > /dev/null
+edited=$(app_graph hash main demo.main | cut -d ' ' -f 2)
+differ "apps: the edited program's hash" "$original" "$edited"
+app_lines main "$edited" Original
+echo 'const APP App = App { name = "Demo", about = "Edited", main = prog main }' |
+  app_graph put w demo > /dev/null
+app_graph commit w "about edited" > /dev/null
+app_lines main "$edited" Edited
+app_graph merge other main > /dev/null
+app_lines other "$edited" Edited
+status=0
+app_graph apps nothing > /dev/null 2> "$APPS/err" || status=$?
+if [ "$status" = 2 ] && [ "$(cat "$APPS/err")" = "lang: no ref is named nothing" ]; then
+  passed=$((passed + 1))
 else
-  fail apps "src/ was not imported and committed"
+  fail apps "apps of a missing ref: status $status, $(cat "$APPS/err")"
 fi
 same "apps: APP_SCHEMA, the code hash of src's App" \
   "$(tr -d '\n' < lang/apps.c | sed -n 's/.*APP_SCHEMA\[\] = *"\([0-9a-f]*\)".*/\1/p')" \
