@@ -22,7 +22,7 @@ static const struct builtin builtins[] = {
     { "nop", "-> int", SB_NONE }, /* Decision: the slot's result, 0, so that a program can read
                                      it, which makes the call synchronous (lang/ccall.c) */
     { "cpuTicks", "-> int", SB_NONE },
-    { "std.start.hasgrants", "-> bool", SB_NONE },
+    { "std.start.envelope", "-> opt rchan T", SB_ENVELOPE },
     { "cpuHz", "-> int", SB_NONE },
     /* Decision: opt, None for any refusal of sv's: another cell's use of sv's
      * pool, or the size of an object another cell sent, must not end this

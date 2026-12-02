@@ -27,7 +27,7 @@ def run(secret, alternate):
     def boot(unlock=True, vault="_build/apps/vault.g.bin"):
         garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1", "quic=2",
                "quic_client=3", "peer=3", "vault=4", "clipboard=5",
-               "prog0=/garden/_build/tests/vaultclient/first.g.bin", "_build/apps/gateway.bin",
+               "prog0=/garden/_build/tests/vaultclient/reader.g.bin", "_build/apps/gateway.bin",
                "_build/apps/source.bin", "_build/apps/quic.bin", "_build/apps/gardenap.g.bin",
                vault, "_build/apps/clipboard.g.bin")
         if not unlock:
@@ -71,6 +71,10 @@ def run(secret, alternate):
         one = start(first, a, "vault", "clipboard", marker=b"vault fixture build 1 reads owner 1")
         adapter.wait_log(instance, b"vault fixture opened clipboard second")
         adapter.wait_log(instance, b"vault fixture quotas passed")
+        # The boot envelope and service ends all belong to the started cell.
+        channel_rights = re.findall(r"^slot \d+: Channel ([^,]+),", garden("caps", one).stdout, re.M)
+        assert "RECV" in channel_rights and "SEND" in channel_rights
+        assert all(r in ("SEND", "RECV") for r in channel_rights), channel_rights
         two = start(other, b, "clipboard", "vault", marker=b"vault fixture build 2 reads owner 2")
         adapter.wait_log(instance, b"vault fixture also has clipboard")
         three = start(other, "third", "vault", marker=b"vault fixture build 2 reads owner 2")

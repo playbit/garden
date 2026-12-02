@@ -1,6 +1,6 @@
 -- Optional service grants queued by init for an ordinary program. Each
 -- service can take its grant once, in either order.
-fn hasgrants -> bool
+fn envelope -> opt rchan T
 
 global readboot bool
 
@@ -13,30 +13,40 @@ type Grants = rec
 
 global grants Grants
 
+-- Init queues the scene record and the indicated services before start.
+-- A select still waits for its record if this coroutine was canceled.
 fn read = {
-  if readboot || !hasgrants () then return
+  if readboot then return
   let state = ref grants
   if let waiting = state.reading then {
     state.reading = Some (clone waiting)
     let _ = recv waiting
     return
   }
-  let done, waiting = channel bool
-  state.reading = Some waiting
-  let _, boot = endpoint gateway.Boot
-  for next in boot {
-    var g = next
-    if g.kind != u32 sys.BootClient then break
-    if g.flags == 0 then {
-      grants.sceneout = g.send
-      grants.scenein = g.recv
-    } else if let tx = g.gpusend then if let rx = g.gpurecv then {
-      if g.flags == 0x80000000 then {
-        grants.clip = Some clipboard.Link { tx, rx }
-      } else if g.flags == 0x20000000 then grants.compartment = Some clipboard.Link { tx, rx }
+  if let boot = envelope gateway.Boot then {
+    let done, waiting = channel bool
+    state.reading = Some waiting
+    var left = 1
+    while left > 0 {
+      select {
+        recv boot next => {
+          var g = next
+          assert g.kind == u32 sys.BootClient
+          left = left - 1
+          if g.flags == 0 then {
+            left = g.code
+            grants.sceneout = g.send
+            grants.scenein = g.recv
+          } else if let tx = g.gpusend then if let rx = g.gpurecv then {
+            if g.flags == 0x80000000 then {
+              grants.clip = Some clipboard.Link { tx, rx }
+            } else if g.flags == 0x20000000 then grants.compartment = Some clipboard.Link { tx, rx }
+          }
+        }
+      }
     }
+    state.reading = None
+    drop done
   }
   readboot = true
-  state.reading = None
-  drop done
 }

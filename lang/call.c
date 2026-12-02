@@ -1006,6 +1006,7 @@ static uint32_t call_builtin(
         case SB_CHANNEL:
         case SB_DECODE:
         case SB_DISPLAYINFO:
+        case SB_ENVELOPE:
         case SB_FRAMES:
         case SB_INPUTS:      {
             uint32_t c = args;
@@ -1056,6 +1057,8 @@ static uint32_t call_builtin(
             if (bi->special == SB_DECODE || bi->special == SB_DISPLAYINFO) {
                 return type_new(ck, TY_OPT, t, 0);
             }
+            if (bi->special == SB_ENVELOPE)
+                return type_new(ck, TY_OPT, type_new(ck, TY_RCHAN, t, 0), 0);
             if (bi->special == SB_FRAMES || bi->special == SB_INPUTS) {
                 return type_new(ck, TY_RCHAN, t, 0); /* the cell's events of a kind, typed */
             }

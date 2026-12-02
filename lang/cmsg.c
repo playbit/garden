@@ -1091,19 +1091,29 @@ void xendpoint(struct emitter* em, uint32_t n, char* out) {
     char     h[CX_MAX];
     char     init[64];
     strcpy(out, "0");
-    if (t == TY_ERR || ty(em, t)->kind != TY_TUPLE) {
+    if (t == TY_ERR)
+        return;
+    int      envelope = ty(em, t)->kind == TY_OPT;
+    uint32_t msg = envelope ? ty(em, ty(em, t)->a)->a : ty(em, ty(em, ty(em, t)->a)->a)->a;
+    if (!msg_sv_ok(em, msg, elem, 1))
+        return;
+    /* Each protocol is registered before main, so a message received before its
+     * first use is retained with the right type. The supervisor selects which
+     * protocol this start actually carries. */
+    uint32_t tag = msg_tag(em, msg);
+    if (envelope) {
+        if (em->envelope_tag && em->envelope_tag != tag) {
+            refuse(em, 8, "Type", "the grant envelope has two message types in this program");
+            return;
+        }
+        em->envelope_tag = tag;
+        temp_new(em, t, out);
+        eline(em, "%s.tag = g_envelope_chan != 0;", out);
+        eline(em, "%s.v = g_envelope_chan;", out);
         return;
     }
-    uint32_t msg = ty(em, ty(em, ty(em, t)->a)->a)->a; /* the wchan's element */
-    if (!msg_sv_ok(em, msg, elem, 1)) {
-        return;
-    }
-    /* Decision: the boot channel has one message type in a program, so that
-     * its record can be made before main runs, with that type's check
-     * (lang/crtsv.c g_boot_start): what the peer sent before the program's
-     * first use of the endpoint is kept, not met by a record of no type. */
     if (em->boot_tag == 0) {
-        em->boot_tag = msg_tag(em, msg);
+        em->boot_tag = tag;
         em->boot_type = msg;
     } else if (em->boot_type != msg) {
         char want[TYPE_STR_MAX];

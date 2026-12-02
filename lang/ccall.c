@@ -697,7 +697,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 xdrop(em, n);
             }
             return;
-        case SB_ENDPOINT:    xendpoint(em, n, out); return;
+        case SB_ENDPOINT:
+        case SB_ENVELOPE:    xendpoint(em, n, out); return;
         case SB_FRAMES:
         case SB_INPUTS:      xevents(em, n, out); return;
         case SB_DECODE:      xdecode(em, n, out, NULL); return;
@@ -710,10 +711,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     }
     if (sys_op_name(bi->name) != NULL) {
         xsys(em, bi->name, n, out);
-        return;
-    }
-    if (!strcmp(bi->name, "std.start.hasgrants")) {
-        temp_init(em, TY_BOOL, "g_boot->boot_grants != 0", out);
         return;
     }
     if (strcmp(bi->name, "cpuTicks") == 0 || strcmp(bi->name, "cpuHz") == 0) {

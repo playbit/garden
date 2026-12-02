@@ -646,6 +646,9 @@ void cell_set_boot_cap(struct cell* c, int64_t handle, bool grants) {
     if (grants) {
         if (boot->boot_rights != SYS_RIGHT_RECV)
             sv_die("bug: a service envelope requires a receive-only boot channel");
+        /* Only init needs TRANSFER to install this endpoint. The cell must
+         * not be able to hand on the envelope with its grants still queued. */
+        k->rights = SYS_RIGHT_RECV;
         boot->boot_grants = 1;
     }
     boot->boot_cap = (uint64_t)handle;

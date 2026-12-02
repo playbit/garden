@@ -1794,8 +1794,12 @@ static int64_t program_boot(
     /* The caller still owns scene if this start fails or must be retried. */
     int64_t copy =
         scene ? cell_cap_clone(scene, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) : 0;
-    if (r >= 0)
-        r = copy < 0 ? copy : tell(mine, SYS_BOOT_CLIENT, display_owner, 0, NULL, copy, 0);
+    if (r >= 0) {
+        /* All these records are queued before CELL_START. The reader can wait
+         * for the exact number even if its calling coroutine was canceled. */
+        uint64_t services = !!(flags & INIT_START_CLIPBOARD) + !!(flags & INIT_START_VAULT);
+        r = copy < 0 ? copy : tell(mine, SYS_BOOT_CLIENT, display_owner, 0, NULL, copy, services);
+    }
     if (r < 0 && copy > 0)
         drop(copy);
     if (r >= 0 && (flags & INIT_START_CLIPBOARD))

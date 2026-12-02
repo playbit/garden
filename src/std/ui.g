@@ -1398,8 +1398,11 @@ fn begin = {
   pending = 0
 }
 
--- The window on the boot endpoint, a client's Channel to the compositor.
+-- The window on the compositor channel, direct or inside init's service grants.
 fn window -> Window = {
+  std.start.read ()
+  let grants = ref std.start.grants
+  if let tx = grants.sceneout then if let rx = grants.scenein then return windowon tx rx
   let out, inbox = endpoint scene.Msg
   windowon out inbox
 }

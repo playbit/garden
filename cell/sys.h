@@ -1152,6 +1152,9 @@
 #define SYS_UDP_TIMER       2
 #define SYS_UDP_ROUTE       3
 #define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
+/* In an ordinary service envelope the first CLIENT carries the scene ends
+ * when present, flags zero and the count of following service CLIENTs in code.
+ * Init queues the complete envelope before starting the cell. */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
@@ -1601,7 +1604,7 @@ struct sys_boot_slot {
      * machine memory. Init uses this before retiring a label's current writer.
      * The subsequent start repeats admission on the bytes that will run. */
     #define SYS_START_CHECK_IMAGE 1
-    /* Only booted init marks a receive-only service envelope on an actual start. */
+    /* Only booted init marks a service envelope. Its actual start installs just RECV. */
     #define SYS_CELL_GRANTS 32
 /* A nonzero CELL_START d must be the sole capability to frozen startup Memory.
  * After admission the allocation is charged to the new slot. */
