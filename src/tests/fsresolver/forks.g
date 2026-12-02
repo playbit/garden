@@ -58,20 +58,6 @@ fn visible b ref Branch, right bool = {
   invariants rows
 }
 
-fn rejected r ref epochs.Replica, close epochs.Close = {
-  use sys.fs
-  var before = fs.epochs.Selection { }
-  assert epochs.attempt r before == fs.epochs.Applied
-  let selected = before
-  var tree = rows
-  var bodies = heads
-  var proposal = copy r
-  epochs.receive proposal epochs.Closed { close }
-  assert epochs.attempt proposal before == fs.epochs.Invalid
-  assert fs.resolver.equal selected.head before.head && epochs.sameset selected.admitted before.admitted && epochs.sameset selected.open before.open
-  agree tree bodies
-}
-
 -- A, its save, its alias, then the other branch in reverse. Swapping
 -- the branches reverses this six-record history, including causal gaps.
 fn order a ref Branch, b ref Branch, right bool, kept epochs.Input, invalid epochs.Input, keptkey sys.fs.epochs.Key -> epochs.Replica = {
@@ -99,10 +85,10 @@ fn order a ref Branch, b ref Branch, right bool, kept epochs.Input, invalid epoc
   expect 9 1 "unrelated" (epochs.descriptor "kept")
   assert heads[0].id == 9 && sys.fs.resolver.samevalue heads[0].body (get 9).fields.body
   assert (epochs.refs "kept").len == 1 && (epochs.refs "right save").len == 0 && (epochs.refs "left save").len == 0
-  rejected r epochs.Close { sha256 "both branches", expected }
+  epochs.rejected r epochs.Close { sha256 "both branches", expected }
   var unbased = b.keys
   unbased[0] = a.keys[0]
-  rejected r epochs.Close { sha256 "save with the other root", unbased }
+  epochs.rejected r epochs.Close { sha256 "save with the other root", unbased }
   r
 }
 

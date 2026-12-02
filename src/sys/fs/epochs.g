@@ -138,7 +138,12 @@ fn project fs int, first std.fs.Digest, closes view Close, saves view Save, fact
           if std.fs.same members[j].publication members[k].publication then return Invalid
         }
       }
-      if order.len != members.len then return Waiting
+      if order.len != members.len then {
+        for s in saves {
+          if !resolver.equal s.epoch epoch && contains members s.key then return Invalid
+        }
+        return Waiting
+      }
     }
     for i in order {
       let ok = check fs i saves facts checked past (e < closes.len)

@@ -98,6 +98,20 @@ fn equivalent a ref Replica, b ref Replica = {
   }
 }
 
+fn rejected r ref Replica, close Close = {
+  use sys.fs.epochs
+  var before = epochs.Selection { }
+  assert attempt r before == epochs.Applied
+  let selected = before
+  var tree = rows
+  var bodies = heads
+  var proposal = copy r
+  receive proposal Closed { close }
+  assert attempt proposal before == epochs.Invalid
+  assert sys.fs.resolver.equal selected.head before.head && sameset selected.admitted before.admitted && sameset selected.open before.open
+  agree tree bodies
+}
+
 const REPORT int = 2
 
 fn descriptor text str -> std.fs.BlobInfo = std.fs.blobinfo text.len 0 0 (sha256 text)
@@ -169,6 +183,9 @@ fn cases = {
   equivalent early restarted
   receive restarted a2
   equivalent early restarted
+  var wrongmembers = base
+  push wrongmembers (key 2 "A2")
+  rejected restarted Close { successor, wrongmembers }
   receive restarted c
   equivalent late restarted
   var closed = project restarted
