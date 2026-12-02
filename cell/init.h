@@ -22,17 +22,20 @@
  * and commits it with SYNC, with its own store, at every change. A
  * root's line is words one space apart, each a role and a binary's hash,
  * 64 lowercase hexadecimal digits: compositor=, gateway=, replicator=,
- * source=, gpu=, home=, clipboard=, quic= and gardenap=, each at most once. A root
- * requires a gateway. The AP pair requires source and shares a slot with
- * the alternative replicator. The line fits below SYS_BOOT_LINE_MAX
- * bytes (docs/store.md, "The boot space").
+ * source=, gpu=, home=, clipboard=, quic=, gardenap=, vault=, fs= and
+ * fsclient=, each at most once. A root requires a gateway. The AP pair
+ * requires source and the vault, which no other root names, and shares a
+ * slot with the alternative replicator. A filesystem client requires the
+ * filesystem. The line fits below SYS_BOOT_LINE_MAX bytes (docs/store.md,
+ * "The boot space").
  *
  * A root's home is the one cell beside the gateway that reaches what the
  * gateway serves: init makes a Channel between the two, the gateway's end
  * in a CLIENT naming the home after INIT and SOURCE, the home's in the
  * second message on the home's boot endpoint. The first carries display-owner
  * control or the remote compositor Channel. Init then sends the clipboard
- * Channel if configured, followed by the account Channel if configured.
+ * Channel if configured, followed by the account Channel and the vault's
+ * control Channel if configured.
  * It queues these grants before starting Home (apps/init.c, make_home_boot). */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H

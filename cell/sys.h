@@ -1091,8 +1091,11 @@
  * Memory object holding it, READ, for CELL_START. */
 #define SYS_BOOT_BINARY 12
 /* Init takes its root grants into its CQ before sv queues the binary
- * messages. Eight binary slots accommodate the desktop's clipboard and AP. */
-#define SYS_BOOT_BINARIES_MAX 8
+ * messages. 11: a slot for each role a root's line can name at once, the
+ * twelve of apps/init.c less one, since the QUIC provider and the
+ * replicator share a slot and no line names both. Init's own slot is the
+ * next (sv/main.c, SV_INIT_SLOT). */
+#define SYS_BOOT_BINARIES_MAX 11
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
  * records are cell/init.h's: the starts, stops and halts the agent asks for. */
 #define SYS_BOOT_INIT 13
@@ -1133,13 +1136,18 @@
           that grant. */
 #define SYS_BOOT_SYSTEM_ASSETS 23 /* immutable public asset catalog, code is the byte length */
 #define SYS_BOOT_FS_PEER       24 /* path: NUL-terminated paired test grants, validated by init */
-#define SYS_BOOT_FS_PAYLOAD    21 /* restrict fsclient to this hex descriptor ID */
-#define SYS_BOOT_CLIPBOARD     18 /* untagged capability for init, when a host offers a clipboard */
-#define SYS_BOOT_GPU_CELL      17
-#define SYS_UDP_DATAGRAM       1
-#define SYS_UDP_TIMER          2
-#define SYS_UDP_ROUTE          3
-#define SYS_UDP_MAX            1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
+/* VAULT, to init on a line or root that names vault=, when the host has an
+ * unlock source: the cell's end of the Channel whose peer is the vault
+ * port, SEND and RECV, which init moves to the vault's cell and to no
+ * other (docs/vault.md). Its bytes are the device secret's records. */
+#define SYS_BOOT_VAULT      26
+#define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
+#define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
+#define SYS_BOOT_GPU_CELL   17
+#define SYS_UDP_DATAGRAM    1
+#define SYS_UDP_TIMER       2
+#define SYS_UDP_ROUTE       3
+#define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
@@ -1147,9 +1155,10 @@
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
 #define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang STARTED */
 #define SYS_BOOT_CLIENT_CLIPBOARD \
-    (1u << 31)                 /* CLIENT to Home: its private clipboard service channel */
-#define SYS_BOOT_INPUT_WRITE 1 /* INPUT: the capability has WRITE, not READ */
-#define SYS_BOOT_WORDS_ROOT  1 /* WORDS: a boot from the boot space; cell is the slot */
+    (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
+#define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
+#define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
+#define SYS_BOOT_WORDS_ROOT   1          /* WORDS: a boot from the boot space; cell is the slot */
 
 /* ---- The boot space (docs/store.md, "The boot space") -------------------
  *

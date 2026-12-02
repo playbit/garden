@@ -138,6 +138,7 @@ struct Instance {
     var peerSocketPath: String { "\(home)/\(name).peer.sock" } // every boot of a repository's has it (docs/kvts.md 5)
     // A distinct suffix keeps dotted instance names disjoint and fits the peer socket path budget.
     var accountSocketPath: String { "\(home)/\(name).account" }
+    var vaultSocketPath: String { "\(home)/\(name).vault" }
     var consolePath: String { "\(home)/\(name).console" }
     var pidPath: String { "\(home)/\(name).pid" }
     // The default instance shares run.sh's store; a named one has its own.
@@ -603,7 +604,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
     // No binary boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
-    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home=", "quic=", "quic_client=", "clipboard=", "fs=", "fsclient="]
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home=", "quic=", "quic_client=", "clipboard=", "fs=", "fsclient=", "vault="]
     if spec.binaries.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         throw Failure("a role names a cell of the line, and there is no binary: give the binaries, or none and no role")
     }
@@ -682,6 +683,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     // GPU cell, gpu=<cell> or a root's gpu=<hash>.
     argv.append("peer=" + instance.peerSocketPath)
     argv.append("account=" + instance.accountSocketPath)
+    argv.append("vault=" + instance.vaultSocketPath)
     argv.append("gpu=1")
     // A staged root can request QUIC after a restart of this same VM.
     // Init grants the UDP endpoint only to the root’s QUIC provider.

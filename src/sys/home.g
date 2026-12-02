@@ -86,7 +86,18 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
     }
     let tx, rx = channel std.scene.Msg
     let _ = go accountreplies accountin tx
-    serve w (ref g) accountout rx (ref clipport)
+    let closed, never = channel std.scene.Msg
+    var vaultout = closed
+    var vaultin = never
+    if let k = h.vault then {
+      var owner = k
+      signin.keeps = true
+      vaultout = clone owner.out
+      vaultin = clone owner.inbox
+    }
+    let ktx, krx = channel std.scene.Msg
+    let _ = go accountreplies vaultin ktx
+    serve w (ref g) accountout rx vaultout krx (ref clipport)
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
   data.begin ()
@@ -103,7 +114,8 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
 }
 
 -- A closed channel does not wake a select. Forward EOF as an empty reply
--- so loss of the AP also releases a dialog waiting for its final receipt.
+-- so loss of the AP, or of the vault, also releases a dialog waiting for
+-- its final receipt.
 fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
   for packet in inbox { if !send out packet then return }
   let _ = send out (copy "")
@@ -112,9 +124,16 @@ fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
 -- The loop with a gateway: the requests that wait sent, then the window
 -- described when it is due, else the next message, the compositor's or
 -- the gateway's, whichever comes first.
-fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, clipboard ref std.clipboard.Link = {
+-- The vault's request first: a deposit comes before the BEGIN that names it.
+fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, vaultout wchan std.scene.Msg, kept rchan std.scene.Msg, clipboard ref std.clipboard.Link = {
   var frames = 0
   loop {
+    if signin.outgoing.len > 0 then {
+      let sent = send vaultout (copy signin.outgoing[0..signin.outgoing.len])
+      for i in 0..signin.outgoing.len { signin.outgoing[i] = 0 }
+      trim signin.outgoing
+      if !sent then signin.kept ""
+    }
     if signin.command.len > 0 then {
       let sent = send accountout (copy signin.command[0..signin.command.len])
       for i in 0..signin.command.len { signin.command[i] = 0 }
@@ -134,6 +153,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
         recv w.inbox m => std.ui.handle m
         recv g.inbox a => real.take g a
         recv inbox reply => signin.reply reply
+        recv kept reply => signin.kept reply
         recv clipboard.inbox packet => clip.reply clipboard packet
       }
     }

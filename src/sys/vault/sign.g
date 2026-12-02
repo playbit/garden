@@ -1,7 +1,8 @@
--- Ed25519 account proofs. Field operations and SHA-512 are shared with
--- Garden's TLS verifier. Signing always visits every bit and table index.
+-- Ed25519 signing (RFC 8032 section 5.1.6) for the vault's key items.
+-- Field operations and SHA-512 are shared with Garden's TLS verifier.
+-- Signing always visits every bit and table index.
 fn basepoint scalar str -> arr 32 byte = {
-  use quic.x25519 quic.ed25519
+  use std.quic.x25519 std.quic std.quic.ed25519
   assert scalar.len == 32
   var q = ed25519.identity ()
   for i in 0..256 {
@@ -36,7 +37,7 @@ fn reduce wide str -> arr 32 byte = {
       let next = r[k] >> 7
       r[k] = r[k] << 1 | carry
       carry = next
-      let d = 256 + int r[k] - int quic.ed25519.order[k] - borrow
+      let d = 256 + int r[k] - int std.quic.ed25519.order[k] - borrow
       sub[k] = byte (d % 256)
       borrow = 1 - d / 256
     }
@@ -46,16 +47,12 @@ fn reduce wide str -> arr 32 byte = {
   r
 }
 
+-- seed is the 32-byte private key of RFC 8032 section 5.1.5.
 fn signature seed str, message str -> arr 64 byte = {
-  use quic.sha512
-  assert seed.len == 16
-  let prk = quic.crypto.hmac "app.playbit.account-key.v1" seed
-  var info = buffer 64 byte
-  for b in "app.playbit.account.signing.v1" { push info b }
-  push info 1
-  let signingseed = quic.crypto.hmac prk info
+  use std.quic.sha512
+  assert seed.len == 32
   var hash = sha512.start ()
-  sha512.update hash signingseed
+  sha512.update hash seed
   var expanded = sha512.finish hash
   expanded[0] = expanded[0] & 248
   expanded[31] = expanded[31] & 63 | 64

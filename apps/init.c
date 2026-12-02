@@ -126,17 +126,21 @@ static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its
 static int64_t       home_account;                        /* Private Channel to the AP client. */
 static int64_t       quic = NONE, quic_client = NONE;
 static int           ap_client;
-static int64_t       ap_source;          /* local end of the codec channel for a Garden AP client */
-static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) */
-static int64_t       home_cell = NONE;   /* the home, home=: the compositor's client that is on */
-                                         /* screen when nothing else is (start_home) */
-static int64_t source_end;               /* the gateway's end of the source cell's Channel */
+/* The vault (docs/vault.md): its cell, the unlock source's Channel from sv,
+ * init's end of its boot Channel, on which every later grant goes, and the
+ * ends of the Channels it serves, each until it is sent to its holder. */
+static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault;
+static int64_t ap_source;          /* local end of the codec channel for a Garden AP client */
+static int64_t source_cell = NONE; /* the source cell (docs/source.md 6) */
+static int64_t home_cell = NONE;   /* the home, home=: the compositor's client that is on */
+                                   /* screen when nothing else is (start_home) */
+static int64_t source_end;         /* the gateway's end of the source cell's Channel */
 static int64_t gateway_home; /* gateway's end, delivered after all desktop clients have started */
 static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
                              /* sent (start_gateway, start_home) */
 #define ROLES                                                                                      \
-    11 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
-          clipboard */
+    12 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
+          clipboard, vault */
 static int64_t to_display, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
@@ -743,8 +747,9 @@ static void tell_or_say(
 static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     int64_t o0 = 0;
     int64_t o1 = 0;
-    /* The local clipboard has no replication owner channel. */
-    if (to_replicator != 0 && k != clipboard) {
+    /* The local clipboard has no replication owner channel, and neither has
+     * the vault, whose root another instance's device secret does not open. */
+    if (to_replicator != 0 && k != clipboard && k != vault) {
         pair_or_fail(&o0, &o1);
     }
     /* Public allocations can become available between two boot-line parents.
@@ -882,6 +887,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
         case SYS_BOOT_CLIPBOARD: clipboard_device = cap; return;
         case SYS_BOOT_AGENT:     agent = cap; return;
         case SYS_BOOT_PEER:      peer = cap; return;
+        case SYS_BOOT_VAULT:     vault_port = cap; return;
         case SYS_BOOT_GPU_RING:  gpu_ring = cap; return;
         case SYS_BOOT_GPU:       gpu = cap; return;
         case SYS_BOOT_WORDS:
@@ -1017,6 +1023,7 @@ static void roles(void) {
         fail("sourceassets= needs source= and fs=");
     quic = role("quic=");
     quic_client = role("quic_client=");
+    vault = role("vault=");
     home_cell = role("home="); /* a root's too, as root_binaries wrote the words */
     if (source_cell != NONE) { /* its label, before system_labels takes the names (start_source) */
         memset(binaries[source_cell].path, 0, sizeof binaries[source_cell].path);
@@ -1027,10 +1034,14 @@ static void roles(void) {
     ap_client = peer_cell != NONE && peer_cell == quic_client;
     if (ap_client && source_cell == NONE)
         fail("the Garden AP client needs a source owner");
+    /* The AP client keeps its credential in the vault and nowhere else, and
+     * is the one cell with a compartment (docs/vault.md). */
+    if ((vault != NONE) != ap_client)
+        fail("vault= and the Garden AP client come together");
     int64_t plain_peer = peer_cell == source_cell || ap_client ? NONE : peer_cell;
     int64_t r[ROLES] = {
-        display_owner, gateway,     plain_peer, replicator, gpu_cell, source_cell,
-        quic,          quic_client, clipboard,  fs,         fs_client
+        display_owner, gateway,     plain_peer, replicator, gpu_cell,  source_cell,
+        quic,          quic_client, clipboard,  fs,         fs_client, vault
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
@@ -1102,8 +1113,8 @@ static void system_labels(void) {
         fail("bug: the system's names before init's own");
     }
     int64_t r[ROLES] = {
-        display_owner, gateway,     peer_cell, replicator, gpu_cell, source_cell,
-        quic,          quic_client, clipboard, fs,         fs_client
+        display_owner, gateway,     peer_cell, replicator, gpu_cell,  source_cell,
+        quic,          quic_client, clipboard, fs,         fs_client, vault
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
@@ -1186,7 +1197,7 @@ static void start_replicator(void) {
 static int plain(int64_t k) {
     return binaries[k].present && k != display_owner && k != gateway && k != peer_cell
         && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client
-        && k != clipboard && k != fs && k != fs_client;
+        && k != clipboard && k != fs && k != fs_client && k != vault;
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
@@ -1587,7 +1598,8 @@ static void start_clipboard(void) {
  * gives a direct Home its display control and acknowledgement channels, or gives
  * a separate Home its scene channel. The second names the gateway and carries Home's
  * end of that channel (start_gateway), or no capability when there is no gateway.
- * Optional CLIENT grants carry the private session clipboard and the Garden AP account channel.
+ * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel and
+ * the vault's control channel.
  * Init then drops its end, which never takes: what the home sends on its boot endpoint is refused.
  * All are sent before the start, into the queue of the cell's end, on which init is counted with
  * no credit so that it never takes them, as sv gives init a port's end (sv/main.c, give_port):
@@ -1626,6 +1638,10 @@ static int64_t make_home_boot(int64_t end, int direct) {
             mine, SYS_BOOT_CLIENT, quic_client, 0, binaries[quic_client].path, home_account);
         home_account = 0;
     }
+    if (home_vault != 0) {
+        tell_or_fail(mine, SYS_BOOT_CLIENT, vault, SYS_BOOT_CLIENT_VAULT, NULL, home_vault);
+        home_vault = 0;
+    }
     drop(mine);
     return child;
 }
@@ -1641,6 +1657,109 @@ static void start_home(void) {
         home_cell,
         gateway != NONE ? "is the home: the compositor's client, with a Channel to the gateway"
                         : "is the home: the compositor's client, with no gateway");
+}
+
+/* A grant to the vault, on its boot Channel (src/sys/vault.g, Grant): the
+ * unlock source's Channel, a client's compartment or Home's control
+ * Channel, as the vault's two directions of its end. */
+struct vault_grant {
+    int64_t             kind, account;
+    struct sys_cap_slot tx, rx;
+    char                label[SYS_BOOT_PATH_MAX];
+};
+#define VAULT_GRANT_PORT    1
+#define VAULT_GRANT_CLIENT  2
+#define VAULT_GRANT_CONTROL 3
+
+/* end goes to the vault as a clone with SEND and one with RECV and is
+ * dropped; 0 sends the grant bare, which says of the port that there is
+ * none. 0, or the error with end dropped all the same. */
+static int64_t vault_grant(int64_t kind, int64_t end, const char* label, int account) {
+    struct vault_grant g = { .kind = kind, .account = account };
+    int64_t            caps[2] = { 0, 0 };
+    int64_t            r = 0;
+    if (label != NULL)
+        memcpy(g.label, label, length(label, sizeof g.label - 1));
+    if (end != 0) {
+        g.tx.tag = g.rx.tag = 1;
+        caps[0] = cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        caps[1] = cell_cap_clone(end, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        r = caps[0] < 0 ? caps[0] : caps[1] < 0 ? caps[1] : 0;
+    }
+    if (r == 0)
+        r = cell_msg_send(to_vault, &g, sizeof g, end != 0 ? caps : NULL, end != 0 ? 2 : 0, 0);
+    if (r < 0) {
+        if (caps[0] > 0)
+            drop(caps[0]);
+        if (caps[1] > 0)
+            drop(caps[1]);
+    }
+    drop(end);
+    return r < 0 ? r : 0;
+}
+
+/* Home's control Channel to the vault: Home's end in home_vault until its
+ * boot carries it (make_home_boot). A vault that has ended gives none, and
+ * neither does one whose boot endpoint is closed: its cell ended and its
+ * EXITED is still queued. The run goes on without it, as after role_ended.
+ * Any other error is init's own, and ends it. */
+static void vault_control(void) {
+    int64_t end;
+    if (to_vault == 0)
+        return;
+    pair_or_fail(&home_vault, &end);
+    int64_t r = vault_grant(VAULT_GRANT_CONTROL, end, NULL, 0);
+    if (r == SYS_E_CLOSED) {
+        SAY("init: the vault has ended: Home has no control Channel to it\n");
+        drop(home_vault);
+        home_vault = 0;
+    } else if (r < 0)
+        fail("the vault's control grant");
+}
+
+/* The vault, before the AP client: its first message is the unlock source's
+ * Channel, or says that the host has none, and then the AP client's
+ * compartment, named by that cell's data label and marked as the
+ * account's. The vault gets no other capability: no network, no System. */
+static void start_vault(void) {
+    int64_t child, end;
+    to_vault = boot_channel(&child);
+    if (uncounted(child) < 0)
+        fail("MSG_RECV with no credit on the vault's boot endpoint");
+    start_binary(vault, 0, child);
+    if (vault_grant(VAULT_GRANT_PORT, vault_port, NULL, 0) < 0)
+        fail("the vault's unlock source");
+    vault_port = 0;
+    pair_or_fail(&ap_vault, &end);
+    if (vault_grant(VAULT_GRANT_CLIENT, end, binaries[quic_client].path, 1) < 0)
+        fail("the AP client's compartment");
+    if (home_cell != NONE)
+        vault_control();
+    say_cell(vault, "is the vault: the unlock source and one compartment");
+}
+
+/* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
+ * Channel's two directions, the profile port, Home's account Channel's two
+ * and the blob requests in its boot message, then its compartment Channel's
+ * two in a message of their own. A message moves SYS_MSG_CAPS capabilities,
+ * and the nine are one too many for it. */
+#define AP_GRANTS       9
+#define AP_VAULT_GRANTS 2
+_Static_assert(
+    AP_GRANTS - AP_VAULT_GRANTS <= SYS_MSG_CAPS, "the AP client's boot message moves its grants");
+
+/* The second message of the AP client's boot: its compartment Channel. */
+static void ap_compartment(int64_t boot) {
+    struct sys_cap_slot slots[AP_GRANTS] = { [7].tag = 1, [8].tag = 1 };
+    int64_t             ends[AP_VAULT_GRANTS] = {
+        cell_cap_clone(ap_vault, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(ap_vault, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
+    };
+    if (ends[0] < 0 || ends[1] < 0
+        || cell_msg_send(boot, slots, sizeof slots, ends, AP_VAULT_GRANTS, 0) < 0)
+        fail("the AP client's compartment Channel");
+    drop(ap_vault);
+    ap_vault = 0;
 }
 
 static void start_quic(void) {
@@ -1675,8 +1794,10 @@ static void start_quic(void) {
     int64_t inbox;
     boot = boot_channel(&inbox);
     start_binary(quic_client, 0, inbox);
-    struct sys_cap_slot slots[7] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
-    int64_t             grants[7] = {
+    struct sys_cap_slot slots[AP_GRANTS] = {
+        { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }
+    };
+    int64_t grants[AP_GRANTS - AP_VAULT_GRANTS] = {
         client,
         cell_cap_clone(ap_source, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
         cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
@@ -1704,6 +1825,7 @@ static void start_quic(void) {
     }
     if (cell_msg_send(boot, slots, sizeof slots, grants, count, 0) < 0)
         fail("AP client boot");
+    ap_compartment(boot);
     drop(ap_source);
     drop(peer);
     if (home_cell != NONE)
@@ -1833,6 +1955,9 @@ static void wire(void) {
     }
     if (gpu_cell != NONE) {
         start_gpu();
+    }
+    if (vault != NONE) {
+        start_vault();
     }
     if (quic != NONE) {
         start_quic();
@@ -3070,14 +3195,14 @@ static int64_t pin_request(const struct init_request* q) {
  * binary that is on screen when nothing else is (src/sys/home.g), the
  * compositor's client as a plain binary is, with a Channel to the gateway
  * (start_home); a test run's line names it with the same word. */
-#define ROOT_ROLES 11
+#define ROOT_ROLES 12
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=",  "replicator=", "source=", "gpu=",     "home=",
-    "quic=",       "gardenap=", "clipboard=",  "fs=",     "fsclient="
+    "compositor=", "gateway=",  "replicator=", "source=", "gpu=",      "home=",
+    "quic=",       "gardenap=", "clipboard=",  "fs=",     "fsclient=", "vault="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway",  "replicator", "source", "gpu",     "home",
-    "quic",       "gardenap", "clipboard",  "fs",     "fsclient"
+    "compositor", "gateway",  "replicator", "source", "gpu",      "home",
+    "quic",       "gardenap", "clipboard",  "fs",     "fsclient", "vault"
 };
 #define ROLE_COMPOSITOR 0
 #define ROLE_GATEWAY    1
@@ -3089,6 +3214,7 @@ static const char* const root_labels[ROOT_ROLES] = {
 #define ROLE_GARDENAP   7
 #define ROLE_FS         9
 #define ROLE_FS_CLIENT  10
+#define ROLE_VAULT      11
 
 struct root_line {
     uint8_t has[ROOT_ROLES];
@@ -3142,6 +3268,7 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
     if (count > SYS_BOOT_BINARIES_MAX || (r->has[ROLE_FS_CLIENT] && !r->has[ROLE_FS]))
         return SYS_E_INVALID;
     if (i != len || !r->has[ROLE_GATEWAY] || r->has[ROLE_QUIC] != r->has[ROLE_GARDENAP]
+        || r->has[ROLE_VAULT] != r->has[ROLE_GARDENAP]
         || (r->has[ROLE_GARDENAP] && (r->has[ROLE_REPLICATOR] || !r->has[ROLE_SOURCE])))
         return SYS_E_INVALID;
     return 0;
@@ -3182,9 +3309,14 @@ static int slot_root(uint32_t k) {
  * cell's record (start_binary). */
 /* An AP root uses the replicator's slot for its QUIC provider. The two
  * topologies are mutually exclusive and share one logical peer Channel.
- * Keep the six original role slots stable when booting older roots. */
-static const uint8_t root_slot_for_role[ROOT_ROLES] = { 0, 1, 2, 3, 4, 5, 2, 6, 7 };
-_Static_assert(SYS_BOOT_BINARIES_MAX >= 8, "the AP desktop and the clipboard occupy eight slots");
+ * Keep the six original role slots stable when booting older roots. The
+ * filesystem's two roles take the lowest slots that no role of the line
+ * with a slot of its own has, so they come last. */
+#define ROOT_SLOT_FREE 255
+static const uint8_t root_slot_for_role[ROOT_ROLES] = {
+    0, 1, 2, 3, 4, 5, 2, 6, 7, ROOT_SLOT_FREE, ROOT_SLOT_FREE, 8
+};
+_Static_assert(SYS_BOOT_BINARIES_MAX >= 11, "nine slots of fixed roles and the filesystem's two");
 static void root_binaries(void) {
     if (slots_map() == NULL || !slot_root(root_slot)) {
         fail("the slot sv booted is not a root in the boot space");
@@ -3196,8 +3328,9 @@ static void root_binaries(void) {
     }
     memset(words, 0, sizeof words);
     uint64_t n = 0;
-    for (uint32_t k = 0; k < ROOT_ROLES; k++) {
-        if (!r.has[k]) {
+    for (uint32_t i = 0; i < 2 * ROOT_ROLES; i++) { /* Bound: the fixed roles, then the free */
+        uint32_t k = i % ROOT_ROLES;
+        if (!r.has[k] || (root_slot_for_role[k] == ROOT_SLOT_FREE) != (i >= ROOT_ROLES)) {
             continue;
         }
         int64_t o = object_for(r.hash[k]);
@@ -3208,7 +3341,7 @@ static void root_binaries(void) {
             cell_exit(1);
         }
         uint32_t slot = root_slot_for_role[k];
-        if (k >= ROLE_FS) {
+        if (slot == ROOT_SLOT_FREE) {
             for (slot = 0; slot < SYS_BOOT_BINARIES_MAX && binaries[slot].present; slot++) {}
             if (slot == SYS_BOOT_BINARIES_MAX)
                 fail("no binary slot for fs role");
@@ -3222,7 +3355,9 @@ static void root_binaries(void) {
         const char* word = k == ROLE_GARDENAP ? "quic_client=" : root_keys[k];
         memcpy(words + n, word, length(word, 16));
         n += length(word, 16);
-        words[n++] = (char)('0' + slot);
+        if (slot >= 10)
+            words[n++] = (char)('0' + slot / 10);
+        words[n++] = (char)('0' + slot % 10);
         words[n++] = ' ';
         if (k == ROLE_GARDENAP) {
             memcpy(words + n, "peer=6 ", 7);
@@ -3564,6 +3699,8 @@ static void tell_or_say(
 static void role_ended(int64_t k, int64_t code) {
     if (code < 0 && ap_client && (k == quic || k == quic_client)) {
         say_cell(k, "stopped serving Garden AP, local source stays available");
+    } else if (code < 0 && k == vault) {
+        say_cell(k, "was the vault: its items stay sealed until the next boot");
     } else if (code < 0) {
         say_cell(
             k,
@@ -3608,6 +3745,10 @@ static void role_ended(int64_t k, int64_t code) {
         drop(clipboard_admin);
         clipboard_admin = 0;
         clipboard = NONE;
+    } else if (k == vault) {
+        drop(to_vault);
+        to_vault = 0;
+        vault = NONE;
     } else if (k == home_cell) {
         home_cell = NONE; /* the compositor heard GONE, as of any client */
     } else {
@@ -3901,7 +4042,7 @@ static void rebind_account(void) {
         return;
     int64_t account;
     pair_or_fail(&home_account, &account);
-    struct sys_cap_slot slots[7] = { [4].tag = 1, [5].tag = 1 };
+    struct sys_cap_slot slots[AP_GRANTS] = { [4].tag = 1, [5].tag = 1 };
     int64_t             ends[] = { cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
                                    cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) };
     if (ends[0] < 0 || ends[1] < 0 || cell_msg_send(to_ap, slots, sizeof slots, ends, 2, 0) < 0)
@@ -3931,6 +4072,7 @@ static void prepare_restart(struct restart* r) {
         if (to_gateway && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
             fail("new Home gateway Channel");
         rebind_account();
+        vault_control();
         restarting.boot = make_home_boot(restarting.boot, desktop_next == 0);
     } else if ((r->launch.flags & INIT_START_CLIPBOARD) && clipboard_boot(&restarting.boot) < 0) {
         fail("could not restore a client clipboard port");
@@ -4067,8 +4209,8 @@ static void exited(const struct sys_boot_message* m) {
     }
     if (!recovering
         && (k == display_owner || k == gateway || k == replicator || k == gpu_cell
-            || k == source_cell || k == home_cell || k == quic || k == quic_client
-            || k == clipboard))
+            || k == source_cell || k == home_cell || k == quic || k == quic_client || k == clipboard
+            || k == vault))
     {
         role_ended(k, m->code);
     }
@@ -4241,8 +4383,8 @@ static int holds_role(uint64_t cell) {
     int64_t c = (int64_t)cell;
     return c >= 0
         && (c == display_owner || c == gateway || c == replicator || c == gpu_cell
-            || c == source_cell || c == home_cell || c == quic || c == quic_client
-            || c == clipboard);
+            || c == source_cell || c == home_cell || c == quic || c == quic_client || c == clipboard
+            || c == vault);
 }
 
 /* Whether the fields the request's kind does not use are zero, and a used

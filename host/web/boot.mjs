@@ -20,7 +20,7 @@ export function bootArgs(names, options, manifests) {
 	const parsed = (words.join(" ").match(/(?:[^" \t-\r]+|"[^"]*"?)+/g) || []).map(unquote);
 	const paths = names
 		.map(name => `/garden/_build/${name.includes("/") ? name : "tests/" + name}.bin`);
-	const roles = parsed.some(w => /^(compositor|gateway|peer|replicator|gpu|source|home|quic|quic_client|clipboard|fs|fsclient)=/.test(w));
+	const roles = parsed.some(w => /^(compositor|gateway|peer|replicator|gpu|source|home|quic|quic_client|clipboard|fs|fsclient|vault)=/.test(w));
 	const raw = parsed.some(w => /^(first|fork|snapshot|discard)=/.test(w));
 	const programs = parsed.filter(w => /^prog\d+=/.test(w)).map(w => unquote(w.slice(w.indexOf("=") + 1)));
 	const resources = new Set(manifests.split("\n"));
