@@ -452,8 +452,9 @@ and global graph beyond today's linked instances.
     Home can publish, fetch and pin a function by source hash through the
     Garden AP. A recipient can build and run the pin with the author
     offline. The [sharing plan](sharing_plan.md) tracks release qualification.
-    The [vault plan](vault_plan.md) covers custody of the account key and
-    other cell secrets. The replicator pairs two instances explicitly. Account-wide discovery,
+    The [vault](vault.md) keeps the account key and signs its proofs. Its
+    [plan](vault_plan.md) covers the Mac's Keychain, other cells' secrets,
+    a password on hardware and sync. The replicator pairs two instances explicitly. Account-wide discovery,
     selection of stores, published symbols and the account index remain open.
     Two paired filesystems can already sync complete edit groups. Encrypted
     membership between accounts is [filesystem step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts).

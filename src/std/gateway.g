@@ -1,4 +1,4 @@
--- Home's scene, gateway, account and clipboard channels.
+-- Home's scene, gateway, account, vault and clipboard channels.
 -- A request sends one record. Its ordered reply ends in MsgDone or MsgError
 -- (ping replies with MsgPong). Read both channels in the same select.
 -- Before consuming an answer, handle incoming thread requests (asked) and
@@ -10,6 +10,7 @@ type Home = rec
   inbox rchan scene.Msg,
   gateway opt Gateway,
   account opt Gateway,
+  vault opt Gateway,
   clipboard opt clipboard.Link
 
 -- The Channel to the gateway.
@@ -50,15 +51,19 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
   if optionalgrants boot home then Some home else None
 }
 
--- Init queues the optional account and clipboard grants before starting either Home.
+-- Init queues the optional account, vault and clipboard grants before
+-- starting either Home. The vault's is its control Channel, whose packets
+-- are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
-  for _ in 0..2 {
+  for _ in 0..3 {
     select {
       recv boot next => {
         var grant = next
         if grant.kind != u32 sys.BootClient then return false
         if grant.flags == 0x80000000 then {
           if let tx = grant.gpusend then if let rx = grant.gpurecv then home.clipboard = Some clipboard.Link { out = tx, inbox = rx }
+        } else if grant.flags == 0x40000000 then {
+          if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
         } else if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
       }
       default => { }

@@ -5,7 +5,7 @@ _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service"
-  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [quic=<cell> quic_client=<cell> [mac=<address>]] [prog=<G binary>]... [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
+  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [quic=<cell> quic_client=<cell> [vault=<cell>] [mac=<address>]] [prog=<G binary>]... [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
   exit 0
 elif [ $# -eq 0 ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
@@ -21,7 +21,8 @@ fi
 # sv's cell holding the peer Channel. For a QUIC client with that role, the
 # host provides _build/garden.account. A raw peer uses _build/garden.peer.sock
 # (docs/kvts.md 5), as does replicator=<cell>, which syncs stores through that port
-# (docs/kvr.md 3); gpu=<cell> likewise: sv's, naming the cell that holds
+# (docs/kvr.md 3); vault=<cell> is sv's cell holding the vault port, whose
+# socket is _build/garden.vault (docs/vault.md); gpu=<cell> likewise: sv's, naming the cell that holds
 # the GPU ring, and vzrun's gpu=1, the GPU port and the device through
 # which it maps the ring (docs/m7.md 3), and wgpu=null, vzrun's alone:
 # every stream of the ring on Dawn's Null backend, whatever it asks for
@@ -36,7 +37,7 @@ fi
 # eighth of it a slot's share, so a test that grows a cell past a GiB
 # asks for a larger machine (tests/grown.c). Everything else
 # is a binary to run as a cell. A line with a role word (compositor=,
-# gateway=, peer=, replicator=, gpu=, source=, home=, quic=, quic_client=) gets init last, _build/apps/init.bin, and
+# gateway=, peer=, replicator=, gpu=, source=, home=, quic=, quic_client=, vault=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles
 # (docs/source.md 8), and every index typed is the cell's.
 options=""
@@ -66,6 +67,10 @@ for arg; do
   peer=* | replicator=*)
     roles=1
     vzrun_opts="$vzrun_opts peer=$PWD/_build/garden.peer.sock account=$PWD/_build/garden.account"
+    options="$options $arg" ;;
+  vault=*)
+    roles=1
+    vzrun_opts="$vzrun_opts vault=$PWD/_build/garden.vault"
     options="$options $arg" ;;
   mac=*)
     [ -z "$network_mac" ] || _err "duplicate mac="
