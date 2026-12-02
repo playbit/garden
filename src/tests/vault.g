@@ -99,7 +99,7 @@ fn format = {
   unhex "04d811c1df79a69e66dd51371d7463ef8fe4da356979bd3fdb351c830acebc3999f96e1733d8fd9f4a2e20bb6b59882b" slot.wrapped[0..48]
   assert vault.unwrap slot
   for i in 0..32 { assert vault.instance[i] == byte (64 + i) }
-  var c = vault.Compartment { live = true }
+  var c = vault.Compartment { live = true, account = true }
   for b in "account" { push c.label b }
   vault.enter c
   assert hexsame c.key "c092dda8c7f7a45c4e867b240189e0d8b14b33d69e8ca77b96351f14cb358d2f"
@@ -280,7 +280,7 @@ fn channels secret str = {
   let replies, fromvault = channel arr byte 2
   let tocontrol, commands = channel arr byte 2
   let answers, fromcontrol = channel arr byte 2
-  let _ = go sys.vault.client 0 requests replies (clone waiting)
+  let _ = go sys.vault.client 0 sys.vault.compartments[0].generation requests replies (clone waiting)
   let _ = go sys.vault.control commands answers waiting
   let _ = go sys.vault.host portin portout
   var link = vault.link (clone tovault) (clone fromvault)
@@ -360,7 +360,7 @@ fn nosecret = {
   vault.gate = Some opening
   let tovault, requests = channel arr byte 2
   let replies, fromvault = channel arr byte 2
-  let _ = go vault.client 0 requests replies waiting
+  let _ = go vault.client 0 vault.compartments[0].generation requests replies waiting
   let _ = go vault.host portin portout
   var link = std.vault.link tovault fromvault
   let held = go waits (std.vault.share link)
@@ -398,7 +398,7 @@ fn portends = {
   vault.gate = Some opening
   let tovault, requests = channel arr byte 2
   let replies, fromvault = channel arr byte 2
-  let _ = go vault.client 0 requests replies waiting
+  let _ = go vault.client 0 vault.compartments[0].generation requests replies waiting
   let _ = go vault.host portin portout
   var link = std.vault.link tovault fromvault
   let held = go waits (std.vault.share link)
@@ -409,47 +409,6 @@ fn portends = {
   yield ()
   assert vault.state == vault.Shut
   assert try await held == std.vault.Locked
-}
-
-fn grant label str, account int, tx wchan arr byte, rx rchan arr byte -> sys.vault.Grant = {
-  var g = sys.vault.Grant { kind = sys.vault.GRANT_CLIENT, account = account, tx = Some tx, rx = Some rx }
-  for i in 0..label.len { g.label[i] = label[i] }
-  g
-}
-
--- Init's client grants. A label names one compartment, a grant with no
--- label gets none, the slot of a client that ended is taken again, and
--- the fifth client gets none. The scenarios before this one ended the
--- first compartment's reader, so its slot and the fourth are free.
-fn admits = {
-  use sys.vault
-  yield ()
-  yield ()
-  assert !vault.compartments[0].live && vault.compartments[1].live && vault.compartments[2].live && !vault.compartments[3].live
-  let opening, waiting = channel bool
-  drop opening
-  let _, unread = channel arr byte 2
-  let unsent, _ = channel arr byte 2
-  var same = grant "other" 0 (clone unsent) (clone unread)
-  vault.admit same (clone waiting)
-  var unnamed = grant "" 0 (clone unsent) (clone unread)
-  vault.admit unnamed (clone waiting)
-  assert !vault.compartments[0].live && !vault.compartments[3].live
-  let tovault, requests = channel arr byte 2
-  let replies, fromvault = channel arr byte 2
-  var again = grant "again" 0 replies requests
-  vault.admit again (clone waiting)
-  assert vault.compartments[0].live && !vault.compartments[0].account && vault.same vault.compartments[0].label "again"
-  var fourth = grant "fourth" 1 (clone unsent) (clone unread)
-  vault.admit fourth (clone waiting)
-  assert vault.compartments[3].live && vault.compartments[3].account && vault.same vault.compartments[3].label "fourth"
-  var fifth = grant "fifth" 0 unsent unread
-  vault.admit fifth waiting
-  for i in 0..vault.CLIENTS {
-    assert vault.compartments[i].live && !vault.same vault.compartments[i].label "fifth"
-  }
-  var link = std.vault.link tovault fromvault
-  assert std.vault.put link "note" "x" == std.vault.Locked
 }
 
 fn waits v std.vault.Link -> std.vault.Status = {
@@ -474,7 +433,6 @@ fn first = {
   channels (devicesecret 1)
   nosecret ()
   portends ()
-  admits ()
   print "vault: first boot passed\n"
 }
 

@@ -132,7 +132,7 @@ def run(host, native):
         assert "installed locally" in pong.src(name, "add", root)
         label("Sign in")
         paste()  # a Command-V outside an account field never requests the clipboard
-        staged = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "sv=_build/sv",
+        saved_root = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "sv=_build/sv",
             "init=_build/apps/init.bin", "gateway=_build/apps/gateway.bin",
             "source=_build/apps/source.bin", "gpu=_build/apps/gpu.bin", "home=_build/apps/home.g.bin",
             "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin",
@@ -195,6 +195,11 @@ def run(host, native):
         halt()
         boot()
         label("alice")
+        halt()
+        staged = saved_root
+        boot()
+        label("alice")
+        print("The staged root retained the account enrolled on a direct boot", flush=True)
         pong.src(name, "publish", root)
         adapter.wait_log(name, b"Garden AP joined")
         relay.terminate()

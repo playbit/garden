@@ -389,7 +389,7 @@ int64_t sv_cell_start(
     cell_set_heap(c, cell_cap_move(parent, heap, c));
     cell_set_store(c, cell_cap_move(parent, store, c));
     if (boot != NULL)
-        cell_set_boot_cap(c, cell_cap_move(parent, boot, c));
+        cell_set_boot_cap(c, cell_cap_move(parent, boot, c), (a->flags & SYS_CELL_GRANTS) != 0);
     if (sync != NULL)
         cell_set_sync(c, cell_cap_move(parent, sync, c));
     c->client = (a->flags & SYS_CELL_CLIENT) != 0;
@@ -1745,8 +1745,8 @@ static void boot(void) {
     m.booting = false;
     uint32_t e0, e1, system = made(object_create_system());
     object_create_channel(4, 0, &root->share, &e0, &e1);
-    cell_set_boot_cap(root, give(root, e0, both));
-    cell_set_boot_cap(peer, give(peer, e1, both));
+    cell_set_boot_cap(root, give(root, e0, both), false);
+    cell_set_boot_cap(peer, give(peer, e1, both), false);
     give(root, system, all);
     give(peer, system, all);
     uint8_t how = next();

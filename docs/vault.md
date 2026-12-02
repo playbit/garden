@@ -1,7 +1,8 @@
 # The vault
 
 The vault keeps what a copy of an instance's disk must not reveal. Today
-that is the Playbit account key and the Garden AP client's identity. One G
+that includes the Playbit account key, the Garden AP client's identity,
+and per-program data and keys. One G
 cell, `sys.vault`, holds the instance key, seals each item by itself and
 serves fixed-size requests from cells of its own instance. `sv` and the
 store do no cryptography. What comes next is in the
@@ -17,6 +18,7 @@ store do no cryptography. What comes next is in the
 | Init | Which cell gets which compartment | Keys |
 | Home | The control Channel, and an account key while the person types it | Items, the instance key |
 | `sys.vault` | The instance key, compartment keys, the secrets of key items, and the device secret it was given, kept for a reset | A network Channel, the System, an access list |
+| Ordinary program | A private compartment Channel when granted at start | Home’s control Channel, another label’s items |
 | `sys.ap` | Its compartment Channel and its identity | The account key, the signing seed, the instance key |
 
 ```mermaid
@@ -26,14 +28,17 @@ flowchart LR
     I["init"] -->|unlock port, compartment and control Channels| V
     I -->|compartment Channel| A["sys.ap"]
     A <-->|expand, sign, derive, put, get, forget| V
+    I -->|requested vault grant| P["Program under its data label"]
+    P <-->|items in this label| V
     V --> S["Sealed rows in the vault's own root"]
 ```
 
 `sv`, init, the kernel and the host are in the trust set, as they are for
 everything. Init starts the vault under the role `vault=`, before the AP
-client, and gives it three kinds of Channel and nothing else. A line or a
-root names `vault=` exactly when it names the AP client, the one cell with
-a compartment.
+client when present. A line or root can name the vault independently. The AP
+client requires it. The raw replicator and vault cannot share a boot.
+Init holds the private boot Channel for binding and retiring compartments
+and granting Home its control Channel.
 [Init's wiring](../apps/init.c) · [Roles of a root](store.md#the-boot-space)
 
 ## Keys
@@ -66,7 +71,8 @@ then the data, so no use of a key gives the output of another.
 | Value | Key | Label, then data |
 | --- | --- | --- |
 | Slot key | Device secret | `garden.vault.slot.v1`, the slot's salt |
-| Compartment key | Instance key | `garden.vault.compartment.v1`, the label |
+| AP compartment key | Instance key | `garden.vault.compartment.v1`, the role name `gardenap` |
+| Ordinary compartment key | Instance key | `garden.vault.program.v1`, the program’s data label |
 | Row's owner, first 16 bytes | Compartment key | `garden.vault.owner.v1` |
 | Row's name | Compartment key | `garden.vault.name.v1`, the item's name |
 | Item key | Compartment key | `garden.vault.item.v1`, the row's salt |
@@ -92,11 +98,68 @@ A compartment belongs to a cell's data label, the name init uses to open
 that cell's heap and default store. Init makes one Channel per client,
 gives the client one end and sends the vault the other with the label. The
 vault keeps no access list. Its whole rule is that a request arriving on a
-Channel acts on that Channel's compartment. The AP client's compartment is
-also marked as the account's, which is where a deposit goes. The AP
+Channel acts on that Channel's compartment. The AP grant uses the stable role name `gardenap` on both
+direct and staged boots. Home's deposits go to that account. The AP
 client's end comes in a boot message of its own after its other grants: a
 message moves eight capabilities and the AP client can be granted nine.
 [Starts by label](project.md#5-direction-volatile-and-persistent-halves-of-the-address-space)
+
+Start an ordinary program with `garden start HASH LABEL vault` or
+`garden load BINARY vault`. Its `std.vault.open ()` returns an optional
+`std.vault.Link`. The first open takes the grant. Use `std.vault.share`
+to give another coroutine a link with the same request token.
+With both services, `std.clipboard.open` and
+`std.vault.open` can be called in either order. A graphical vault client can use
+`std.ui.window`. The clipboard client also carries the scene ends for
+callers using `std.ui.windowon`.
+Init marks the grant envelope with `SYS_CELL_GRANTS`. The supervisor
+gives the program only receive rights to the envelope itself. A
+spawned program’s own boot channel has its caller’s protocol and remains
+available to that program. Item requests have no compartment selector.
+
+Init admits four simultaneous compartments. The AP client takes one on
+an AP boot. A live replacement reuses the outgoing incarnation’s slot. An additional
+label at capacity returns Full. Init revokes the slot on the owning
+incarnation’s exit, including a stopped cell. When the vault's queue is
+full, init keeps the slot until it can queue the end message. Init stages
+the binary pin before publishing a start's vault grant and commits the pin
+when the grant succeeds. Restart and replacement get a fresh Channel to the
+same items.
+
+### Retiring a program’s stored data
+
+`garden retire LABEL` on the operator port removes the inactive label’s
+heap, default store and vault items. Stop the program first. Init refuses
+system labels and the supervisor refuses roots another holder still uses.
+Init keeps the vault’s first data label in its own heap. A later boot
+under another vault binary path or from a staged root opens the same
+vault storage, including any existing account rows. Unpinning a binary, stopping a cell and a development `discard` start
+all preserve the compartment.
+
+```mermaid
+sequenceDiagram
+    participant I as Init
+    participant S as Store
+    participant V as Vault
+    I->>S: Open the two inactive label roots for retirement
+    I->>S: Commit the pending label in init’s heap
+    I->>V: Erase this ordinary compartment
+    V->>S: Commit removal of its sealed rows
+    V-->>I: Erased
+    I->>S: Commit both root deletions and clear the pending label
+```
+
+An interrupted retirement survives reboot. Init fences the label until
+the open vault confirms erasure and both roots retire in one commit.
+The operator sees `retirement pending (-38)` once the intent is durable.
+Retry `garden retire LABEL` after unlock. A subsequent start at the
+label can also finish a pending retirement before opening fresh roots.
+While waiting for the acknowledgement, init handles lifecycle events and
+answers competing cache operations with Busy.
+Other labels keep their items. The store’s owner walk reclaims the
+retired roots’ owned children. On historical v3 disks a [named worker
+table created before ownership](store.md#objects) remains independently
+addressable. It holds no vault rows.
 
 ## Items and operations
 
@@ -184,8 +247,9 @@ a worker that ends.
 ## The stored root
 
 The vault's persistent root `kept` is one fixed-size entry of 72,520
-bytes in its own table. Init gives the vault no replication Channel, so
-the entry stays on this instance. It is part of the
+bytes in its own table. Init opens an ownerless PRIVATE Space as the
+vault's default store. The raw replicator skips private spaces on every
+boot. See the
 [stored-data contract](store.md#the-vaults-root).
 
 | `kept` | Offset | Size |
@@ -359,8 +423,10 @@ deposit and its BEGIN.
 
 When the vault's cell ends, init says so and the run goes on. The AP
 client's requests then get Closed, and what it holds in memory still
-serves: a resume token joins without a proof. The next boot finds every
-item.
+serves: a resume token joins without a proof. During desktop recovery,
+init skips a program whose requested vault grant is unavailable and
+continues restoring Home and the other programs. The next vault boot
+finds every item.
 
 ## What the vault does not protect
 
@@ -380,7 +446,8 @@ item.
 
 | Check | Where |
 | --- | --- |
-| Operations, limits, tag checks, the unlock port's records, the client over Channels and init's client grants, across two boots. Opens a slot and an item that Node's crypto sealed by the [key table](#keys). Signs the published account-key vector through `expand` and `sign`. | `./run.sh _build/tests/vault.g.bin`, twice. [Test](../src/tests/vault.g) |
+| Operations, limits, tag checks, the unlock port's records, the client over Channels, across two boots. Opens a slot and an item that Node's crypto sealed by the [key table](#keys). Signs the published account-key vector through `expand` and `sign`. | `./run.sh _build/tests/vault.g.bin`, twice. [Test](../src/tests/vault.g) |
+| Normal starts, optional grants, same-name data and keys, reboot and build replacement, quota refusals, live slot reuse, interrupted retirement and label reuse | `python3 tools/sharing/test-vault-clients.py` using a private development unlock file. [Guest harness](../tools/sharing/test-vault-clients.py) |
 | A refused replacement, power cuts around the confirming `put`, a vault cell that ends, an enrollment over an identity that does not read, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |
 | Sign-in, cancel, refusal, offline reboot, a wrong device secret, the earlier credential under the right one, and reset | [Home harness](../tools/sharing/test-home-signin.py) |
 | A Home that faults and restarts nine times beside the AP client and the filesystem, then signs in with a typed key, and the disk image scanned after it | [Home restart harness](../tools/sharing/test-home-restart.py) |

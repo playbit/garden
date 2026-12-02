@@ -244,16 +244,17 @@ static void rt_xfer(struct emitter* em) {
         " * before main runs (g_boot_start) when the program has an endpoint T\n"
         " * (lang.md 4), so that what the peer sent before the first use of it is\n"
         " * kept for its first recv, whatever else the cell received on first. */\n"
-        "G_RT void g_boot_open(uint32_t tag) {\n"
+        "G_RT int64_t g_boot_open(uint32_t tag) {\n"
         "    int recv = (g_boot->boot_rights & SYS_RIGHT_RECV) != 0;\n"
         "    int send = (g_boot->boot_rights & SYS_RIGHT_SEND) != 0;\n"
-        "    g_boot_chan = g_chan_import(g_boot->boot_cap, recv, tag);\n"
-        "    struct g_chan* ch = &g_chans[g_boot_chan];\n"
+        "    int64_t index = g_chan_import(g_boot->boot_cap, recv, tag);\n"
+        "    struct g_chan* ch = &g_chans[index];\n"
         "    if (send) ch->sv_w = (int64_t)g_boot->boot_cap;\n"
         "    ch->closed_r |= !recv;\n"
         "    ch->closed_w = !send;\n"
         "    ch->writers = G_HELD_FOR_LIFE;\n"
         "    ch->readers = G_HELD_FOR_LIFE;\n"
+        "    return index;\n"
         "}\n"
         "\n"
         "/* The record of the cell's frame or input events (std.display.frames T, std.input.events "
@@ -1304,11 +1305,16 @@ void emit_runtime_enter(struct emitter* em) {
      * endpoint T and sv gave the cell a boot Channel (lang/cmsg.c xendpoint
      * keeps the one message type of it). */
     ebuf_put(b, "static void g_boot_start(void) {\n");
+    if (em->envelope_tag)
+        ebuf_printf(
+            b,
+            "    if (g_boot->boot_grants) g_envelope_chan = g_boot_open(%u);\n",
+            em->envelope_tag);
     if (em->boot_tag != 0) {
         ebuf_printf(
             b,
-            "    if (g_boot->boot_cap != 0) {\n"
-            "        g_boot_open(%u);\n"
+            "    if (!g_envelope_chan && g_boot->boot_cap != 0) {\n"
+            "        g_boot_chan = g_boot_open(%u);\n"
             "    }\n",
             em->boot_tag);
     }

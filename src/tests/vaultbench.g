@@ -25,7 +25,7 @@ fn keeper inbox rchan arr byte, out wchan arr byte = {
   assert vault.state == vault.Open
   let opening, waiting = channel bool
   drop opening
-  let _ = vault.client 0 inbox out waiting
+  let _ = vault.client 0 vault.compartments[0].generation inbox out waiting
 }
 
 fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq

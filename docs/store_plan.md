@@ -254,9 +254,9 @@ the walk catches up. [Owner tests](../tests/owner.c)
 
 ### What waits, each for its caller
 
-Cross-owner moves, deleting a named worker's table, a user command to
-retire an app's heap and store, shrinking an object and merging index
-buckets need callers. G already refuses a second writer on a persistent
+Init retires an inactive program’s heap and store with its [vault compartment](vault.md#retiring-a-programs-stored-data).
+Cross-owner moves, deleting a named worker’s table, shrinking an object
+and merging index buckets need callers. G already refuses a second writer on a persistent
 program's default store. General exclusive WRITE on each object remains
 open. Evicting a closed object's local copy needs evidence that another
 machine holds it. [Persistent memory milestone](project.md#6-milestones-after-m0)

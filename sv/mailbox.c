@@ -1312,7 +1312,7 @@ void cell_program_endpoint(struct cell* c, const struct msg_cap* boot) {
     int64_t h = cap_enter(c, boot->object, boot->rights);
     if (h < 0)
         sv_die("bug: no slot for a spawned program's endpoint");
-    cell_set_boot_cap(c, h);
+    cell_set_boot_cap(c, h, false);
 }
 
 void cell_first_message(

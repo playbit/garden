@@ -985,7 +985,11 @@ static void cache_ask(const struct agent_header* h, const uint8_t* payload) {
     struct init_request q;
     struct init_reply   r;
     memset(&q, 0, sizeof q);
-    q.kind = h->type == AGENT_START ? INIT_START : h->type == AGENT_PIN ? INIT_PIN : INIT_UNPIN;
+    q.kind = h->type == AGENT_START ? INIT_START
+           : h->type == AGENT_PIN   ? INIT_PIN
+           : h->type == AGENT_RETIRE
+               ? INIT_RETIRE
+               : INIT_UNPIN;
     uint64_t n = 0;
     if (h->type == AGENT_START) {
         struct agent_start a;
@@ -1035,6 +1039,7 @@ static int cache_record(const struct agent_header* h, const uint8_t* payload) {
         case AGENT_PUSH:     ok = h->size != 0; break;
         case AGENT_START:
         case AGENT_PIN:      ok = h->size == want; break;
+        case AGENT_RETIRE:   ok = h->size != 0 && h->size < SYS_BOOT_PATH_MAX; break;
         case AGENT_UNPIN:    ok = h->size != 0 && h->size <= INIT_PIN_NAME_MAX; break;
         case AGENT_BINARIES:
         case AGENT_COLLECT:

@@ -2681,6 +2681,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             return;
         case SB_CHANNEL:
         case SB_ENDPOINT:
+        case SB_ENVELOPE:
         case SB_FRAMES:
         case SB_INPUTS:
         case SB_DECODE:

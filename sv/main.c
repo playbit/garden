@@ -625,7 +625,7 @@ static void give_init(
     if (h < 0) {
         sv_die("no room for init's boot endpoint");
     }
-    cell_set_boot_cap(c, h);
+    cell_set_boot_cap(c, h, false);
     sv_init_cell = c;
     init_endpoint = b1;
     int64_t display = object_create_display();
@@ -1469,7 +1469,7 @@ int64_t sv_cell_start(
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     space_start_move(parent, c, heap, store);
     if (boot != NULL) { /* checked by op_cell_start before anything moved */
-        cell_set_boot_cap(c, cell_cap_move(parent, boot, c));
+        cell_set_boot_cap(c, cell_cap_move(parent, boot, c), (a->flags & SYS_CELL_GRANTS) != 0);
     }
     if (sync != NULL) {
         cell_set_sync(c, cell_cap_move(parent, sync, c));
@@ -2568,8 +2568,8 @@ static void boot_bare(
     if (h0 < 0 || h1 < 0) {
         sv_die("no room for the boot channel capabilities");
     }
-    cell_set_boot_cap(sv_cell(0), h0);
-    cell_set_boot_cap(sv_cell(1), h1);
+    cell_set_boot_cap(sv_cell(0), h0, false);
+    cell_set_boot_cap(sv_cell(1), h1, false);
     print_str(SV_STDERR, "sv: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
 }
 

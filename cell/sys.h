@@ -346,7 +346,14 @@
 
 /* SPACE_OPEN with d != 0: booted init's System WRITE at a, label at b of
  * c bytes excluding NUL (1..SYS_BOOT_PATH_MAX-1), kind at d, e=f=0.
- * Returns the labelled root with READ, WRITE and DELEGATE. */
+ * Returns the labelled root with READ, WRITE and DELEGATE. With RETIRE,
+ * require an existing, unheld root and return only WRITE. Init can name
+ * that handle in COMMIT's deletion list while it is the sole holder. */
+/* PRIVATE_STORE selects an ownerless PRIVATE store in its own ID domain.
+ * Only init can open one by label; a raw replicator cannot open it through
+ * either an ID or an owner. */
+#define SYS_SPACE_OPEN_PRIVATE_STORE 8
+#define SYS_SPACE_OPEN_RETIRE        4
 #define SYS_SPACE_OPEN_HEAP          1
 #define SYS_SPACE_OPEN_DEFAULT_STORE 2
 
@@ -695,8 +702,9 @@
 /* COMMIT: a/b are the IPA/count of WRITE handles to publish (at most
  * SYS_TX_SPACES_MAX), c/d those to retire (at most SYS_TX_DELETES_MAX).
  * At least one list is nonempty. Only SYS_COMMIT_SYNC is a flag.
- * Each retirement names a distinct SYS_SPACE_DELETABLE space outside the
- * publish list. Success consumes those handles. Other handles keep their
+ * Each retirement names a distinct space outside the publish list with
+ * SYS_SPACE_DELETABLE, or init's exclusive SYS_SPACE_OPEN_RETIRE grant.
+ * Success consumes those handles. Other handles keep their
  * mappings but the retired id no longer opens. Births, dirty blocks and
  * retirements publish in one generation. New owners must exist by then.
  * SYS_E_INVALID for a bad handle, owner or list, SYS_E_RIGHTS without
@@ -1148,6 +1156,9 @@
 #define SYS_UDP_TIMER       2
 #define SYS_UDP_ROUTE       3
 #define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
+/* In an ordinary service envelope the first CLIENT carries the scene ends
+ * when present, flags zero and the count of following service CLIENTs in code.
+ * Init queues the complete envelope before starting the cell. */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
@@ -1155,7 +1166,8 @@
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
 #define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang STARTED */
 #define SYS_BOOT_CLIENT_CLIPBOARD \
-    (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
+    (1u << 31) /* CLIENT to Home: its private clipboard service channel */
+#define SYS_BOOT_CLIENT_COMPARTMENT (1u << 29) /* CLIENT to a program: its private vault port */
 #define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
 #define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
 #define SYS_BOOT_WORDS_ROOT   1          /* WORDS: a boot from the boot space; cell is the slot */
@@ -1355,6 +1367,7 @@ struct sys_boot_info {
     uint64_t binding;     /* snapshot-only Space for the bound namespaces, zero without a binding */
     uint64_t boot_rights; /* SEND and/or RECV supplied by the starter */
     uint64_t assets;      /* read-only Memory of the ordered resource payloads, or zero */
+    uint64_t boot_grants; /* 1 for init's service envelope, 0 for other boot channels */
 };
 
 /* Messages of the UDP Channel. The event size supplies the payload length.
@@ -1538,8 +1551,10 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
         if (n != 2) {
             return -1;
         }
-        /* The byte-stream pair also carries the desktop clipboard channel. */
-        if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD) {
+        /* Byte-stream services use GPU_CELL's two byte-channel slots. */
+        if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD
+            && m->flags != SYS_BOOT_CLIENT_COMPARTMENT)
+        {
             m->send.tag = 1;
             m->recv.tag = 1;
         } else {
@@ -1593,6 +1608,8 @@ struct sys_boot_slot {
      * machine memory. Init uses this before retiring a label's current writer.
      * The subsequent start repeats admission on the bytes that will run. */
     #define SYS_START_CHECK_IMAGE 1
+    /* Only booted init marks a service envelope. Its actual start installs just RECV. */
+    #define SYS_CELL_GRANTS 32
 /* A nonzero CELL_START d must be the sole capability to frozen startup Memory.
  * After admission the allocation is charged to the new slot. */
 struct sys_cell_start {     /* 328 bytes */
@@ -1601,7 +1618,7 @@ struct sys_cell_start {     /* 328 bytes */
     uint64_t boot;          /* a Channel endpoint handle that becomes the cell's boot_cap, moved */
                             /* with its rights, or 0 */
     uint64_t sync;          /* one that becomes its sync word, moved, or 0 */
-    uint64_t flags;         /* SYS_CELL_CLIENT, SYS_CELL_REPLICATOR, SYS_CELL_DISCARD */
+    uint64_t flags;         /* CLIENT, REPLICATOR, DISCARD or GRANTS bits (SYS_CELL_*) */
     uint64_t slot;          /* the slot to run in, which must be free, or SYS_CELL_ANY */
     uint64_t incarnation;   /* out: 0 on entry; on success sv writes the new cell's */
                             /* incarnation, which its EXITED carries (low 32 bits) */
@@ -1767,7 +1784,7 @@ struct sys_ended {
 
 _Static_assert(
     SYS_CAP_SLOTS <= SYS_U64(1) << SYS_HANDLE_INDEX_BITS, "a slot's index fits a handle's");
-_Static_assert(sizeof(struct sys_boot_info) == 128, "boot info is 128 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 136, "boot info is 136 bytes");
 _Static_assert(
     SYS_BOOT_INFO_IPA + sizeof(struct sys_boot_info) <= SYS_FAULT_SLOT_IPA
         && SYS_FAULT_SLOT_IPA % SYS_SLOT_SIZE == 0,

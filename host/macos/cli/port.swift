@@ -15,6 +15,7 @@ import Foundation
 
 let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_STOP: UInt32 = 4, AGENT_HALT: UInt32 = 8
 let AGENT_CELLS: UInt32 = 5, AGENT_CAPS: UInt32 = 6, AGENT_TREE: UInt32 = 7, AGENT_SPACES: UInt32 = 9
+let AGENT_RETIRE: UInt32 = 32
 let AGENT_PUSH: UInt32 = 10, AGENT_START: UInt32 = 11, AGENT_PIN: UInt32 = 12, AGENT_UNPIN: UInt32 = 13
 let AGENT_BINARIES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
 let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 18, AGENT_ROOTS: UInt32 = 19
@@ -1425,14 +1426,14 @@ func startHash(_ c: Connection, _ program: String) throws -> [UInt8] {
 }
 
 // Init replaces the cell at label and pins the requested identity after wiring.
-func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, ramMiB: UInt32 = 0) throws -> StartResult {
+func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0) throws -> StartResult {
     let h = try startHash(c, program)
     let hash = hashHex(h[...])
     let labelBytes = Array(label.utf8)
     if labelBytes.isEmpty || labelBytes.count >= BOOT_PATH_MAX || labelBytes.contains(0) {
         throw Failure("\(label): a label is 1 to \(BOOT_PATH_MAX - 1) bytes")
     }
-    let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0) | (clipboard ? 8 : 0)
+    let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0) | (clipboard ? 8 : 0) | (vault ? 16 : 0)
     let payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
     let start = DispatchTime.now().uptimeNanoseconds
     c.started = nil
@@ -1458,11 +1459,12 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case ..<0 where !reason.isEmpty: throw Failure("\(hash): \(reason)")
+    case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case -36: throw Failure("\(hash): compiler unavailable on this boot")
     case -37: throw Failure("\(hash): checked build failed verification")
     case INIT_E_TOOBIG: throw Failure("\(hash): compiled cache entry exceeds 1 MiB")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
-    case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested clipboard port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
+    case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested service port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
     case KV_E_CORRUPT: throw Failure("corrupt cache entry for \(hash) deleted; retry the code start or push the binary again")
     case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
     case -35: throw Failure("the start was refused: required executable resources could not be verified")
@@ -1564,12 +1566,12 @@ struct LoadResult {
 // A push and a start under the name a boot would give the binary,
 // /garden/<path>, so that it finds the heap a boot-time run of the same
 // binary made; the cell's index comes back.
-func load(_ c: Connection, binary: String, client: Bool, discard: Bool, clipboard: Bool = false, ramMiB: UInt32 = 0) throws -> LoadResult {
+func load(_ c: Connection, binary: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0) throws -> LoadResult {
     let cellName = "/garden/" + (try repoPath(binary))
     if Array(cellName.utf8).count >= BOOT_PATH_MAX { throw Failure("\(cellName): longer than a name may be") }
     let start0 = DispatchTime.now().uptimeNanoseconds
     let p = try push(c, binary: binary)
-    let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard, clipboard: clipboard, ramMiB: ramMiB)
+    let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard, clipboard: clipboard, vault: vault, ramMiB: ramMiB)
     return LoadResult(cell: s.cell, incarnation: s.incarnation, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
 }
 

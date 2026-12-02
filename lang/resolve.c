@@ -674,6 +674,7 @@ static int types_follow(uint32_t s) {
         case SB_ENDPOINT:
         case SB_DECODE:
         case SB_DISPLAYINFO:
+        case SB_ENVELOPE:
         case SB_FRAMES:
         case SB_INPUTS:
         case SB_LOAD:        return 1;
