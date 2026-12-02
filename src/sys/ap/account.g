@@ -85,6 +85,10 @@ fn forgotten = {
   active.enrolled = false
 }
 
+-- The vault's signature over a login transcript, by the slot's signing
+-- key. The transcript's bytes stay in here, off the caller's data stacks.
+fn proof v ref std.vault.Link, slot byte, name str, identity str, login std.ap.Login, nonce str -> bool, arr 64 byte = std.vault.sign v (std.account.signername slot) (std.ap.transcript name identity login nonce)
+
 -- One sign-in with the key deposited under the attempt's slot. The vault
 -- expands that key into the signing seed and signs the challenge.
 fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, email str, serial u64 -> Candidate = {
@@ -106,20 +110,20 @@ fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, e
         var session = ap.Session { }
         let nonce = ap.emailchallenge reader s email
         if nonce.len == 32 then {
-          let signature = vault.sign v signer (ap.transcript p.name[0..p.namesize] email ap.EmailLogin nonce)
-          if signature.len == 64 && ap.writebytes s (ap.proofframe signature) then {
+          let signed, signature = proof v slot p.name[0..p.namesize] email ap.EmailLogin nonce
+          if signed && ap.writebytes s (ap.proofframe signature) then {
             let admission = ap.signedin reader s session
             if admission == ap.Refused then answer.status = account.REFUSED
             if admission == ap.Admitted then {
-              let scope = vault.derive v (account.keyname slot) session.token
-              if scope.len == 32 then {
+              let scoped, scope = vault.derive v (account.keyname slot) session.token
+              if scoped then {
                 answer.profile = p
                 answer.profile.slot = slot
                 answer.profile.enrolled = true
                 answer.profile.account = session.account
                 answer.profile.display = session.display
                 answer.profile.token = session.token
-                for i in 0..32 { answer.profile.scope[i] = scope[i] }
+                answer.profile.scope = scope
                 trim answer.profile.email
                 for b in email { push answer.profile.email b }
                 answer.peer = session.id
@@ -168,8 +172,11 @@ fn signout v ref std.vault.Link -> bool = {
   true
 }
 
--- Acknowledge durable changes to Home before waiting for a sharing session to wake.
-fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte = {
+-- Acknowledge durable changes to Home before waiting for a sharing session
+-- to wake. A word on stop ends this loop: a select never hears that it was
+-- canceled, and would hold its data stacks for good. An attempt its Home
+-- left unconfirmed goes with it.
+fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, stop rchan bool = {
   var v = keeper
   let out, results = channel Candidate 1
   var job = HomeWork { }
@@ -227,6 +234,11 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             }
           }
         }
+      }
+      recv stop _ => {
+        job.worker = None
+        retire v slot
+        return
       }
       recv results value => {
         if value.serial == serial && pending then {

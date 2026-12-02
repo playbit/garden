@@ -170,10 +170,14 @@ Invalid with serial 0.
 
 A client cell's coroutines share one Channel. `std.vault` passes a token
 between them so one request is out at a time, and builds and reads the
-records in functions that do not suspend. A caller carries byte arrays,
-which live on data stacks: held in a suspending caller, the two records
-would be part of every coroutine frame of the cell.
-[Frame cost](measurements/vault-signing.md#static-data)
+records in functions that do not suspend: held in a suspending caller,
+the two records would be part of every coroutine frame of the cell. One
+function sends a request and another takes its reply, so the two byte
+arrays share a data stack, and a signature or a derived key comes back
+as a fixed array. A cell has 64 data stacks and a coroutine keeps its
+deepest chain's for life. A coroutine that stays does its vault work in
+a worker that ends.
+[Frame and stack cost](measurements/vault-signing.md#static-data)
 
 ## The stored root
 
@@ -304,6 +308,12 @@ credential in use. A tool that ends between its deposit and its profile
 record leaves a key the AP client forgets at its next start.
 [Running two Gardens](../ap/guest.md#run-two-gardens)
 
+When Home restarts, the AP client tells the old Home's worker to stop
+and waits for its end before it serves the new Home. The worker forgets
+the key of an attempt its Home left unconfirmed. The AP client then reads
+the vault again, which forgets a key from a Home that ended between its
+deposit and its BEGIN.
+
 When the vault's cell ends, init says so and the run goes on. The AP
 client's requests then get Closed, and what it holds in memory still
 serves: a resume token joins without a proof. The next boot finds every
@@ -330,6 +340,7 @@ item.
 | Operations, limits, tag checks, the unlock port's records and the client over Channels, across two boots. Signs the published account-key vector through `expand` and `sign`. | `./run.sh _build/tests/vault.g.bin`, twice. [Test](../src/tests/vault.g) |
 | A refused replacement, power cuts around the confirming `put`, a vault cell that ends, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |
 | Sign-in, cancel, refusal, offline reboot, a wrong device secret, the earlier credential under the right one, and reset | [Home harness](../tools/sharing/test-home-signin.py) |
+| A Home that faults and restarts nine times, then signs in with a typed key, and the disk image scanned after it | [Home restart harness](../tools/sharing/test-home-restart.py) |
 | Two accounts on both QUIC providers, with a wrong device secret before the right one | [AP harness](../tools/sharing/test-ap.py) |
 | A blob upload whose login proof the vault signs | [Blob harness](../tests/blob-transfer.py) |
 | What a signature costs through the vault | [Measurement](measurements/vault-signing.md) |

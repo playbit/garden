@@ -75,16 +75,16 @@ fn main = {
   report "signature in the caller's cell" samples
   for i in 0..SAMPLES + 1 {
     let t0 = cpuTicks ()
-    let signed = vault.sign link "signer" message
+    let signed, _ = vault.sign link "signer" message
     if i > 0 then samples[i - 1] = ns (cpuTicks () - t0) freq
-    assert signed.len == 64
+    assert signed
   }
   report "sign through the vault" samples
   for i in 0..SAMPLES + 1 {
     let t0 = cpuTicks ()
-    let derived = vault.derive link "key" message[0..32]
+    let derived, _ = vault.derive link "key" message[0..32]
     if i > 0 then samples[i - 1] = ns (cpuTicks () - t0) freq
-    assert derived.len == 32
+    assert derived
   }
   report "derive through the vault" samples
   for i in 0..SAMPLES + 1 {

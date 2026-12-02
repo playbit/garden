@@ -410,14 +410,14 @@ fn conversation t ref Transfer, p ref Profile, s ref std.quic.Stream, r ref std.
     if p.email.len == 0 then return
     let nonce = ap.emailchallenge r s p.email
     if nonce.len != 32 || epoch != version then return
-    let signature = std.vault.sign v (std.account.signername p.slot) (ap.transcript p.name[0..p.namesize] p.email ap.EmailLogin nonce)
-    if signature.len != 64 || epoch != version then return
+    let signed, signature = account.proof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
+    if !signed || epoch != version then return
     if !writecurrent s (ap.proofframe signature) version r.deadline || ap.signedin r s state != ap.Admitted || epoch != version || !ap.equal state.account p.account then return
     active.token = state.token
     if ap.equal p.scope (arr 32 byte) then {
-      let scope = std.vault.derive v (std.account.keyname p.slot) state.token
-      if scope.len != 32 || epoch != version then return
-      for i in 0..32 { active.scope[i] = scope[i] }
+      let scoped, scope = std.vault.derive v (std.account.keyname p.slot) state.token
+      if !scoped || epoch != version then return
+      active.scope = scope
     }
   } else {
     let n, op = ap.prefix r s
@@ -513,12 +513,33 @@ fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment -> bool
   false
 }
 
+-- What a profile record asks of the vault: the identity, read until this
+-- cell is enrolled, and a headless enrollment's sign-in. A coroutine of
+-- its own, so that the stacks of a sign-in are held only while one runs:
+-- a cell has 64, and the one that reads the port stays for good.
+type Provision = rec status std.vault.Status, changed bool
+
+fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollment -> Provision = {
+  var q = service
+  var v = keeper
+  var e = enrolling
+  var done = Provision { }
+  if !active.enrolled then done.status = account.reload v done.changed e.slot
+  if e.slot != 0 && (done.status == std.vault.Ok || done.status == std.vault.Absent) then {
+    if enroll q v e then {
+      done.changed = true
+      print "Garden AP enrolled\n"
+    } else print "Garden AP enrollment refused\n"
+  }
+  done
+}
+
 -- The profile port names the relay. The identity comes from the vault,
 -- which a headless Garden cannot do without. With Home, a locked vault
 -- leaves this cell signed out, and Home asks the person about a reset.
 -- The first identity read is no account change: no session ran before it.
 -- Only a Home reads notify: without one, a send there would never end.
-fn unlock provision rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
+fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var q = service
   var v = keeper
   var closed = false
@@ -526,23 +547,17 @@ fn unlock provision rchan arr byte, service std.quic.Service, keeper std.vault.L
   var ready = false
   var unlocked = false
   while !closed {
-    if let record = portrecord (clone provision) closed carry then {
+    if let record = portrecord (clone records) closed carry then {
       var enrolling = Enrollment { }
       if record[2] == 2 && record.len == 7 then {
         if ready then { for i in 0..4 { active.ip[i] = record[3 + i] } }
       } else if let named = profile record enrolling then {
         if !ready then active = named
-        var changed = false
-        var status = std.vault.Ok
-        if !active.enrolled then status = account.reload v changed enrolling.slot
-        let open = status == std.vault.Ok || status == std.vault.Absent
-        if enrolling.slot != 0 && open then {
-          if enroll q v enrolling then {
-            changed = true
-            print "Garden AP enrolled\n"
-          } else print "Garden AP enrollment refused\n"
-        }
-        if ready && changed then {
+        let work = go provision std.quic.Service { clone q.out } (std.vault.share v) enrolling
+        var done = Provision { status = std.vault.Closed }
+        if let ended = await work then done = ended
+        let open = done.status == std.vault.Ok || done.status == std.vault.Absent
+        if ready && done.changed then {
           accountchanged ()
           let _ = send wake (copy "\0")
           if home then { let _ = send notify (copy "") }
@@ -576,8 +591,8 @@ fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open 
         if !writecurrent stream (ap.identify p.account) version r.deadline then return false
         let nonce = ap.challenge r stream
         if nonce.len != 32 || epoch != version then return false
-        let signature = std.vault.sign v (std.account.signername p.slot) (ap.transcript name p.account ap.BlobLogin nonce)
-        if signature.len != 64 || epoch != version then return false
+        let signed, signature = account.proof v p.slot name p.account ap.BlobLogin nonce
+        if !signed || epoch != version then return false
         if !writecurrent stream (ap.proofframe signature) version r.deadline then return false
         var state = ap.Session { }
         if ap.welcome r stream state != ap.Admitted || epoch != version then return false
@@ -680,8 +695,8 @@ fn main = {
   }
 }
 
-fn homeaccount q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte -> int = {
-  account.serve q keeper rx tx wake
+fn homeaccount q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, stop rchan bool -> int = {
+  account.serve q keeper rx tx wake stop
   0
 }
 
@@ -697,31 +712,44 @@ fn status -> arr byte = {
   std.account.packet std.account.STATUS 0 label
 }
 
--- The profile port and sharing session outlive the desktop. Dropping the
--- old worker cancels pending account operations before accepting a new
--- Home. The old Home's attempt ended with it, so the vault is read again.
+-- The vault read again, in a coroutine of its own as provision is.
+fn refresh keeper std.vault.Link -> bool = {
+  var v = keeper
+  var changed = false
+  let _ = account.reload v changed 0
+  changed
+}
+
+-- The profile port and sharing session outlive the desktop. The old
+-- Home's worker is told to stop and has ended before a new Home is
+-- accepted, so what it was writing to the vault is whole. The vault is
+-- then read again: a Home that ended between its deposit and its BEGIN
+-- left a key this cell never heard of.
 fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, keeper std.vault.Link, input rchan arr byte, output wchan arr byte, wake wchan arr byte -> int = {
   var v = keeper
   var dest = output
-  var job = HomeWork { }
   var ready = false
-  job.worker = Some (go homeaccount std.quic.Service { clone q.out } (std.vault.share v) input (clone dest) (clone wake))
+  let first, stopped = channel bool
+  var halt = first
+  var worker = go homeaccount std.quic.Service { clone q.out } (std.vault.share v) input (clone dest) (clone wake) stopped
   loop {
     select {
       recv bindings grant => {
         var next = grant
         if let tx = next.tohome then if let rx = next.home then {
-          job.worker = None
+          let _ = send halt true
+          let _ = await worker
           dest = tx
           if ready then {
-            var changed = false
-            let _ = account.reload v changed 0
-            if changed then {
+            let work = go refresh (std.vault.share v)
+            if let changed = await work then if changed then {
               accountchanged ()
               let _ = send wake (copy "\0")
             }
           }
-          job.worker = Some (go homeaccount std.quic.Service { clone q.out } (std.vault.share v) rx (clone dest) (clone wake))
+          let again, ended = channel bool
+          halt = again
+          worker = go homeaccount std.quic.Service { clone q.out } (std.vault.share v) rx (clone dest) (clone wake) ended
           if ready then { let _ = send dest (status ()) }
         }
       }

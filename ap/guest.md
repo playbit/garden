@@ -172,11 +172,14 @@ restarts.
 The Home acceptance boots a real desktop with a local relay and disposable
 identities. It exercises the form, interrupted admission, retry, local
 persistence, a second sign-in, a device secret that does not open the
-vault, and a reset. The headless acceptance replaces a credential, cuts
-power around the confirming write and ends the vault's cell.
+vault, and a reset. The restart acceptance faults Home, signs in from
+its replacement with typed keys and scans the disk. The headless
+acceptance replaces a credential, cuts power around the confirming write
+and ends the vault's cell.
 
 ```sh
 python3 tools/sharing/test-home-signin.py --host "$(ipconfig getifaddr en0)"
+python3 tools/sharing/test-home-restart.py --host "$(ipconfig getifaddr en0)"
 python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"
 ```
 

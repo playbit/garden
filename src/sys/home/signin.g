@@ -71,12 +71,10 @@ fn unavailable = {
 }
 
 fn ask request arr byte = {
-  var packet = request
-  asked = asked + 1
-  if asked == 0 then asked = 1
-  store packet 0 asked
+  if request.len < 4 then return
+  asked = load u32 request 0
   trim outgoing
-  for b in packet { push outgoing b }
+  for b in request { push outgoing b }
 }
 
 fn deposit = {

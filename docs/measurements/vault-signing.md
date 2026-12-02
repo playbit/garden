@@ -64,8 +64,8 @@ call site cost several KiB a frame.
 
 | Program | Static data on main | Records in callers' frames | Bytes on data stacks, as merged |
 |---|---|---|---|
-| `sys.ap` | 70,631,184 | 74,270,768 | 70,319,240 |
-| `tests.blobtransfer` | 94,591,568 | 120,533,320 | 95,438,168 |
+| `sys.ap` | 70,631,184 | 74,270,768 | 70,420,376 |
+| `tests.blobtransfer` | 94,591,568 | 120,533,320 | 95,852,008 |
 | `sys.home` | 131,121,600 | | 131,123,440 |
 | `sys.vault` | none | | 3,129,936 |
 
@@ -73,6 +73,40 @@ With the records in frames, the blob transfer test's cell and its worker
 no longer fit one share, and `sv` refused the worker's spawn. As merged
 the AP client is 0.3 MiB smaller than before the vault, and the test's
 cell takes the same 48 blocks.
+
+## Data stacks
+
+A G cell has 64 data stacks. A coroutine takes those of its deepest call
+chain when it starts and keeps them until it ends, and a variable-size
+value in a suspending function is one. With the requests as byte arrays
+in the callers, every coroutine that reached the vault kept three to ten
+more, and those that stay kept them for good. The counts are the stack
+report's, `lang check src sys.ap.main`.
+
+| Coroutine of `sys.ap` | Lives | On main | Byte arrays in the callers | As merged |
+|---|---|---|---|---|
+| `main` | The cell's run | 13 | 15 | 13 |
+| `blobstreams` | The cell's run, with a file system | 9 | 11 | 9 |
+| `forward` | The cell's run | 1 | 1 | 1 |
+| `homes` | The cell's run, with Home | 2 | 11 | 2 |
+| `unlock` | The cell's run | 2 | 12 | 3 |
+| `homeaccount` | One Home's run | 2 | 11 | 5 |
+| `prove` | One sign-in | 9 | 12 | 9 |
+| `provision` | One profile record | | | 8 |
+| `refresh` | One Home restart | | | 4 |
+| Those that stay | | 29 | 61 | 33 |
+| With each worker at once | | 38 | 73 | 54 |
+
+At 61 a sign-in on a desktop with a file system found no stacks and the
+cell ended. So did a sign-in after Home restarted without one, since the
+old Home's `homeaccount` was canceled inside a `select`, which never
+hears of it, and kept its 11. As merged, `std.vault` sends a request in
+one function and takes the reply in another, on the same stack, and
+returns a signature as a fixed array. The port reader and the Home
+binder start a worker for what touches the vault, and the old Home's
+`homeaccount` ends on a word from the binder, which waits for it. On
+main it stayed behind too, with 2 stacks at each Home restart.
+[Home restart harness](../../tools/sharing/test-home-restart.py)
 
 ## The profile tool
 

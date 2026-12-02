@@ -29,8 +29,8 @@ fn exchange q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile, 
         if !ap.writebytes stream (ap.identify p.account) then return blobs.Unavailable
         let nonce = ap.challenge r stream
         if nonce.len != 32 then return blobs.Unavailable
-        let signature = std.vault.sign v (std.account.signername p.slot) (ap.transcript name p.account ap.BlobLogin nonce)
-        if signature.len != 64 || !ap.writebytes stream (ap.proofframe signature) then return blobs.Unavailable
+        let signed, signature = std.vault.sign v (std.account.signername p.slot) (ap.transcript name p.account ap.BlobLogin nonce)
+        if !signed || !ap.writebytes stream (ap.proofframe signature) then return blobs.Unavailable
         var state = ap.Session { }
         if ap.welcome r stream state != ap.Admitted then return blobs.Unavailable
       }

@@ -239,15 +239,16 @@ fn channels secret str = {
   let _, wire = vault.get link "wire"
   assert sys.vault.same wire "over a Channel"
   assert vault.forget link "wire" == vault.Ok
-  assert vault.status (vault.call admin (vault.deposit "wired" (accountkey ()))) == vault.Ok
-  assert vault.status (vault.call admin (vault.deposit "wired" (accountkey ()))) == vault.Exists
+  assert vault.outcome admin (vault.submit admin vault.Deposit vault.Plain "wired" "" (accountkey ()) "") == vault.Ok
+  assert vault.outcome admin (vault.submit admin vault.Deposit vault.Plain "wired" "" (accountkey ()) "") == vault.Exists
   assert vault.expand link "wired" "salt" "info" "wiredseed" vault.Signs == vault.Ok
-  assert (vault.sign link "wiredseed" "message").len == 64
-  assert (vault.derive link "wired" "context").len == 32
-  assert (vault.sign link "wired" "message").len == 0
+  let signed, _ = vault.sign link "wiredseed" "message"
+  let derived, _ = vault.derive link "wired" "context"
+  let misused, _ = vault.sign link "wired" "message"
+  assert signed && derived && !misused
   assert vault.put link "a name longer than sixty-four bytes is no name the vault will ever keep" "x" == vault.Invalid
   assert vault.forget link "wired" == vault.Ok && vault.forget link "wiredseed" == vault.Ok
-  assert vault.status (vault.call admin (vault.packet vault.Put vault.Plain "wire" "" "refused" "")) == vault.Invalid
+  assert vault.outcome admin (vault.submit admin vault.Put vault.Plain "wire" "" "refused" "") == vault.Invalid
   try send tovault (copy "not a request")
   let refused = try decode vault.Reply (try recv fromvault)
   assert refused.status == vault.Invalid
@@ -264,8 +265,8 @@ fn channels secret str = {
   assert stored[2] == sys.vault.PORT_DEPOSIT && stored[3] == byte (u32 vault.Ok) && sys.vault.same stored[4..8] "tag2"
   try send toport (copy headless[0..headless.len])
   assert (try recv fromport)[3] == byte (u32 vault.Exists)
-  assert (vault.derive link "port" "context").len == 32
-  assert vault.forget link "port" == vault.Ok
+  let ported, _ = vault.derive link "port" "context"
+  assert ported && vault.forget link "port" == vault.Ok
 }
 
 fn waits v std.vault.Link -> bool = {
