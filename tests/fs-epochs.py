@@ -78,7 +78,8 @@ def main():
         boot(damaged, 40, "epoch: installed unknown record version")
         boot(damaged, 41, "epoch: damaged archive refused", "/apps/fs.g.bin")
         owner = fixture_owner(tmp)
-        boot(late, 10, "epoch: staged B1 before publication", owner, cut=True)
+        before = boot(late, 10, "epoch: staged B1 before publication", owner, cut=True)
+        assert "epoch: refused malformed successor while waiting for B1" in before
         boot(late, 11, "epoch: recovered fenced generation 1 journal 4")
         boot(late, 11, "epoch: current view fenced", "/apps/fs.g.bin")
         boot(late, 12, "epoch: recovered generation 2 journal 5")

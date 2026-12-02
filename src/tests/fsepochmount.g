@@ -49,6 +49,21 @@ fn fenced = {
   assert (result fs.Request { op = fs.REFS, count = 32 }).status == fs.Unavailable
 }
 
+-- The predecessor is still waiting for B1. This close has two distinct
+-- statement digests for the same publication, even after key sorting.
+fn invalidsuccessor = {
+  use sys.fs
+  let key = fsresolver.epochs.key 1 "B2"
+  var members = buffer fs.epochs.Key
+  push members key
+  push members fs.epochs.Key { key.publication, sha256 "other statement" }
+  let bytes = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "bad successor", members }
+  var remote = fs.Saved { }
+  assert fs.epocharchive.receive bytes remote true == std.fs.Damaged
+  fenced ()
+  print "epoch: refused malformed successor while waiting for B1\n"
+}
+
 fn checkfinal generation int = {
   use sys.fs fsresolver.epochs
   let s = fs.epocharchive.selected
@@ -163,6 +178,7 @@ fn main = {
     receive 3
     receive 2
     fenced ()
+    invalidsuccessor ()
     assert (close edit.file 90).status == fs.Conflict
     receive 1
     checkfinal 2

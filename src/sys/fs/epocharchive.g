@@ -40,6 +40,8 @@ type Receipt = rec
 
 fn active -> bool = records.len != 0
 
+-- The publication prefix alone must strictly increase. Check even a
+-- successor that epochs.project cannot visit until an earlier close completes.
 fn extend h epochwire.Header, tail str -> std.fs.Status = {
   use std.fs
   if h.kind == 0 then {
@@ -57,7 +59,7 @@ fn extend h epochwire.Header, tail str -> std.fs.Status = {
     for i in 0..tail.len / 56 {
       let pos = i * 56
       let bytes = tail[pos..pos + 56]
-      if i != 0 && resolver.names.compare tail[pos - 56..pos] bytes >= 0 then return fs.Damaged
+      if i != 0 && resolver.names.compare tail[pos - 56..pos - 32] bytes[0..24] >= 0 then return fs.Damaged
       let k = try decode epochs.Key bytes
       if k.publication.serial == 0 then return fs.Damaged
       push members k
