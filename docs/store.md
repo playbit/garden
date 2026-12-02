@@ -1106,11 +1106,11 @@ copies out of an entry to start a cell and refuses the start, deleting
 the entry, when they are not the key's binary, and a push of the binary
 replaces an entry under its hash unless the entry holds those bytes. An
 entry whose version, flags or size is not as the table says is not one
-of this version: init does not list or start it, and a collection
-deletes it whatever names its hash, with every entry no pin names, no
-running cell was started from and no slot of the boot space (below)
-names, the newest build of an app that has exited included; a load
-pushes it again. The 65-byte compiled key selects this layout. Offsets are bytes.
+of this version. Init skips it when listing and refuses to start it.
+Collection deletes malformed rows and follows the roots and edges below
+for valid rows. After an app exits, its last successful start is still reachable
+through its label pin until the pin changes or is removed.
+The 65-byte compiled key selects this layout. Offsets are bytes.
 
 | Offset | Bytes | Value |
 |---:|---:|---|

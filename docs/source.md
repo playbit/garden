@@ -1048,13 +1048,16 @@ sequenceDiagram
   root older than good is staged again from its
   parts; keeping the last few activated waits for a use.
 - **Replacing an app.** A label names its heap and default store.
-  Init prepares the requested executable and its resources, stops the
-  previous cell by slot and incarnation, and waits for its exit before
+  Init prepares the executable and its resources. At a live label it asks
+  the supervisor to check the image for this CPU, its direct entry and its
+  RAM share before stopping the previous cell by slot and incarnation.
+  Init waits for its exit before
   starting the replacement. An explicit start of the same hash also starts
   a new incarnation with the requested wiring. After wiring succeeds, init
   pins the requested hash as `app/<label>`. The pin survives exit and an
-  orderly reboot. A failed start leaves the previous pin in place. An
-  explicit unpin releases it. Collection removes builds no root reaches.
+  orderly reboot. If final slot allocation or wiring fails after retirement,
+  the label becomes idle and the previous pin stays in place. An explicit
+  unpin releases it. Collection removes builds no root reaches.
 
   ```mermaid
   sequenceDiagram

@@ -654,7 +654,12 @@ static int64_t cell_start(
     }
     a.heap = (uint64_t)heap;
     a.store = (uint64_t)store;
-    int64_t r = replace_hash ? retire_label(name, replace_hash) : 0;
+    int64_t r = 0;
+    if (replace_hash && live_label(name))
+        r = hcall(
+            SYS_OP_CELL_START, system_, (uint64_t)&a, sizeof a, assets, SYS_START_CHECK_IMAGE, 0);
+    if (r == 0 && replace_hash)
+        r = retire_label(name, replace_hash);
     if (r == 0)
         r = hcall(
             SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, sizeof a, (uint64_t)assets, 0, 0);
