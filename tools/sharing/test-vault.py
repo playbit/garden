@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import socket
 import ssl
@@ -69,11 +70,12 @@ class Garden:
         self.private, self.host, self.port, self.vault = private, host, port, vault
         self.live = False
         self.root = None
+        self.client = "_build/apps/gardenap.g.bin"
 
     def boot(self):
         cells = ["offscreen=1", "service=0", "gateway=0", "source=1", "quic=2", "quic_client=3", "peer=3", "vault=4"]
         binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/quic.bin",
-                    "_build/apps/gardenap.g.bin", self.vault]
+                    self.client, self.vault]
         # VZ releases a killed VM's disk attachment asynchronously.
         for attempt in range(12):
             r = pong.garden("boot", self.name, *cells, *binaries, check=False)
@@ -101,10 +103,13 @@ class Garden:
             time.sleep(.02)
         self.live = False
 
+    def tool(self):
+        return ["node", "host/macos/profile.mjs", BUILD / (self.name + ".account"), self.host, self.port,
+                "garden.test", self.private / "tls.crt", self.private / "device.secret"]
+
     def profile(self, actor=None, key=None, outcome=b"Garden AP enrolled", wait=True):
         """Unlock the vault, and enroll actor with key's account key when one is named."""
-        command = ["node", "host/macos/profile.mjs", BUILD / (self.name + ".account"), self.host, self.port,
-                   "garden.test", self.private / "tls.crt", self.private / "device.secret"]
+        command = self.tool()
         if actor:
             command += [(self.private / (actor + ".id")).read_text(), self.private / ((key or actor) + ".seed"),
                         actor + "@example.invalid"]
@@ -197,6 +202,9 @@ def run(host, cuts):
     relay, port = adapter.start_relay(private, host, "0")
     g = Garden(private, host, port, "_build/apps/vault.g.bin")
     ending = Garden(private, host, port, "_build/tests/vaultend.g.bin")
+    spoiled = Garden(private, host, port, "_build/apps/vault.g.bin")
+    # A compartment goes by its client's path: the stand-in and the AP client take turns at one.
+    spoiled.client = "_build/" + spoiled.name + ".client.bin"
     hold = private / "hold-email"
 
     def held():
@@ -280,12 +288,28 @@ def run(host, cuts):
         assert ending.reopen() == "alice"
         ending.halt()
         print("The vault's cell ended while the AP client ran on; the next boot found every item", flush=True)
+
+        shutil.copy(BUILD / "tests/spoil.g.bin", pong.REPO / spoiled.client)
+        spoiled.boot()
+        subprocess.run(spoiled.tool(), cwd=pong.REPO, check=True, timeout=25)
+        adapter.wait_log(spoiled.name, b"spoil: the identity does not read")
+        spoiled.halt()
+        shutil.copy(BUILD / "apps/gardenap.g.bin", pong.REPO / spoiled.client)
+        spoiled.boot()
+        spoiled.profile("alice")
+        spoiled.author()
+        assert spoiled.joined() == "alice"
+        spoiled.halt()
+        assert spoiled.reopen() == "alice"
+        spoiled.halt()
+        print("An enrollment replaced an identity that did not read, and the next boot found it", flush=True)
     finally:
         relay.terminate()
         relay.wait(timeout=5)
-        for garden in (g, ending):
+        for garden in (g, ending, spoiled):
             if garden.live:
                 pong.garden("halt", garden.name, check=False)
+        (pong.REPO / spoiled.client).unlink(missing_ok=True)
         print("VM consoles", BUILD / (g.name + ".console"), BUILD / (ending.name + ".console"), flush=True)
 
 

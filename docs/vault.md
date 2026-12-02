@@ -317,7 +317,8 @@ account key on the vault's socket and sends the slot, the account ID and
 the email on the profile socket. The AP client signs in through the relay
 and puts the identity when the relay admits the account the host named.
 It keeps no token from that connection. An enrollment may replace a
-credential in use. A tool that ends between its deposit and its profile
+credential in use, or an identity that no longer reads, as a confirmation
+from Home does. A tool that ends between its deposit and its profile
 record leaves a key the AP client forgets at its next start.
 [Running two Gardens](../ap/guest.md#run-two-gardens)
 
@@ -351,7 +352,7 @@ item.
 | Check | Where |
 | --- | --- |
 | Operations, limits, tag checks, the unlock port's records and the client over Channels, across two boots. Signs the published account-key vector through `expand` and `sign`. | `./run.sh _build/tests/vault.g.bin`, twice. [Test](../src/tests/vault.g) |
-| A refused replacement, power cuts around the confirming `put`, a vault cell that ends, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |
+| A refused replacement, power cuts around the confirming `put`, a vault cell that ends, an enrollment over an identity that does not read, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |
 | Sign-in, cancel, refusal, offline reboot, a wrong device secret, the earlier credential under the right one, and reset | [Home harness](../tools/sharing/test-home-signin.py) |
 | A Home that faults and restarts nine times beside the AP client and the filesystem, then signs in with a typed key, and the disk image scanned after it | [Home restart harness](../tools/sharing/test-home-restart.py) |
 | Two accounts on both QUIC providers, with a wrong device secret before the right one | [AP harness](../tools/sharing/test-ap.py) |

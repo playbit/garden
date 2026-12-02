@@ -513,10 +513,12 @@ fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment, live b
 }
 
 -- What a profile record asks of the vault: the identity, read until this
--- cell is enrolled, and a headless enrollment's sign-in. live is true
--- once sessions may run. A coroutine of its own, so that the stacks of a
--- sign-in are held only while one runs: a cell has 64, and the one that
--- reads the port stays for good.
+-- cell is enrolled, and a headless enrollment's sign-in. An identity that
+-- does not read is no bar to the enrollment, whose confirmation replaces
+-- it as one from Home does. live is true once sessions may run. A
+-- coroutine of its own, so that the stacks of a sign-in are held only
+-- while one runs: a cell has 64, and the one that reads the port stays
+-- for good.
 type Provision = rec status std.vault.Status, changed bool
 
 fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollment, live bool -> Provision = {
@@ -526,9 +528,10 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
   var done = Provision { }
   let mine = account.claim e.slot
   if !active.enrolled then done.status = account.reload v live done.changed
-  if e.slot != 0 && (done.status == std.vault.Ok || done.status == std.vault.Absent) then {
+  if e.slot != 0 && (done.status == std.vault.Ok || done.status == std.vault.Absent || done.status == std.vault.Damaged) then {
     if mine && e.slot != active.slot && enroll q v e live then {
       done.changed = true
+      done.status = std.vault.Ok
       print "Garden AP enrolled\n"
     } else print "Garden AP enrollment refused\n"
   }
