@@ -33,7 +33,8 @@ def base58(data):
 def run(host, native):
     os.umask(0o077)
     tag = secrets.token_hex(3)
-    author, friend = "shareauthor" + tag, "sharefriend" + tag
+    # Short: an instance's sockets are paths, and a worktree's _build is deep.
+    author, friend = "sha" + tag, "shf" + tag
     private = Path(tempfile.mkdtemp(prefix="garden-home-share-"))
     clipboard = Clipboard(pong.BUILD, native)
     pong.CLI = clipboard.cli
