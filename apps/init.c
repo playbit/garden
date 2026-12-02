@@ -2855,6 +2855,7 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
     (void)kv_end_read(s, t);
     if (o == KV_E_CORRUPT) {
         int64_t removed = cache_write(key, COMPILED_KEY, NULL, 0);
+        garbage |= removed >= 0; /* compaction can reclaim the rejected row */
         return removed < 0 ? removed : KV_E_CORRUPT;
     }
     if (o >= 0)
