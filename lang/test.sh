@@ -719,6 +719,9 @@ differ "types: B1 and B2" "$(code_of hash_types t.B1)" "$(code_of hash_types t.B
 same "types: R1 and R2" "$(code_of hash_types t.R1)" "$(code_of hash_types t.R2)"
 differ "types: a field read by name at two positions" "$(code_of hash_types p.get)" "$(code_of hash_types q.get)"
 same "types: a template has no code hash" - "$(code_of hash_types t.first)"
+same "types: tagged variants renamed, tags respelled" "$(code_of hash_types t.T8)" "$(code_of hash_types t.T8n)"
+differ "types: an enum's tag type" "$(code_of hash_types t.T8)" "$(code_of hash_types t.T16)"
+differ "types: a tag's high half" "$(code_of hash_types t.T64)" "$(code_of hash_types t.T64h)"
 
 # A changed function changes the code hash of every program that reaches
 # it and of no other, and no text but its own.
