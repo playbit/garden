@@ -48,3 +48,7 @@ Every timed sample passed 924 language fixture checks and 19 documentation
 checks. Within each experiment, all 130 generated fixture C files and
 both object manifests matched the baseline byte for byte. All 208 guest
 ELF paths and all 16 top-level build and test stamp names matched.
+
+With direct fixture calls and trapping UBSan (`ee75bce`), the normal PR job
+on `pbmini2-garden-2` recorded 31 s for `Run host tests`. This is a single
+Actions step timing. [Trap-mode CI run](https://github.com/playbit/garden/actions/runs/46972357554/job/143790267853)

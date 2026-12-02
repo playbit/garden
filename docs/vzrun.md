@@ -204,10 +204,8 @@ or for USB.
   explicit binaries starts it; beside it in
   `Contents/MacOS`, `garden` (docs/m6.md 7), which launches the bundle
   it is in, with `_build/garden` a link to it; and `lang`, the app
-  language's compiler built from `_build/lang`'s sources without the
-  sanitizers, whose runtime is a library of the toolchain that built
-  it, for a `Garden.app` by itself to build programs with (section
-  9). The bundle's identifier
+  language's compiler built at `-O2` from the same sources as
+  `_build/lang`. Garden.app uses it to build programs (section 9). The bundle's identifier
   is `playbit.garden`, and its icon is `host/macos/Garden.icon`. `make`
   signs `garden` and `lang` ad hoc, then the bundle with the
   virtualization entitlement, which is
