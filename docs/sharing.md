@@ -112,14 +112,214 @@ encodings, key derivations and interoperability vectors with the first client.
 [MQTT topics](https://mqtt.org/mqtt-specification/) ·
 [ZeroMQ snapshot and live update pattern](https://zguide.zeromq.org/docs/chapter5/)
 
-**Mutable stores can use the same relay later.** Subscribe to a store's topic
-before asking a present peer for a snapshot. Accept live committed records,
-with original clocks and tombstones, during catch-up. Apply both through
-Garden's existing merge rule and owner path. After a gap, reconnect or root
-mismatch, compare roots and pull differing subtrees again. A caught-up edit
-can reach another peer in one relay delivery. Measure commit-to-remote-apply
-latency on the actual link. Store subscriptions and conflict resolution are
-independent of adding Pong by hash. [Tree pull](kvts.md) · [Replicator and live owners](kvr.md)
+## Account sync for one selected store
+
+**Milestone 13 proposal.** Two instances signed in to the same account each
+select the vault's account-item tree. A marked data item written on A can
+be read on B, and a marked signing key can sign on B. Both instances can
+edit offline. The vault owns the choice of rows, their opaque names and their
+sealing. The replicator sees KVT leaves containing ciphertext or tombstones.
+Filesystem membership and source publication have their own protocols.
+[Acceptance matrix](sharing_plan.md#acceptance-for-one-account-store) ·
+[Vault step 5](vault_plan.md#5-add-the-account-tier-and-sync) ·
+[Filesystem membership](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts)
+
+### Select the replica and find the peer
+
+Today an operator runs `garden link a b` to join two Mac peer sockets.
+KVR exchanges `HELLO` with the two disk identities. The lower identity
+leads a round over committed, non-private root-0 trees found by scanning
+local spaces. It sends `OPEN(space id)` and gets `HAVE` or `NONE`. Each
+side pulls in turn. Init's matching default store labels produce matching
+space IDs. An absent space is skipped. Later commits trigger `REVISION`
+and root-change hints. The operator's link admits the peer to all matching
+trees discovered this way, irrespective of either account. AP source sharing
+does authenticate accounts, but selects a publisher by source hash and can
+connect different accounts. [KVR rounds and discovery](kvr.md#3-the-replicator) ·
+[AP source discovery](../ap/guest.md#discovery-and-recovery)
+
+For account sync, init gives the vault a local selection Channel to the
+replicator. After confirmed sign-in, the vault opens or creates the account
+tree on this instance and grants access to that one tree. It can do this on
+a fresh B before B has written an item. On restart the owner reopens the
+replica belonging to the confirmed account and grants it again. A peer
+message cannot create a local selection. The grant covers only the account
+tree. [Local binding](kvr.md#one-selected-replica)
+
+Both instances need the same logical store ID even when their local space
+IDs differ. For this caller use the first 16 bytes of
+`SHA256("garden.store.v1" || 00 || canonicalAccountID[16] || "vault.account.v1")`.
+Labels are ASCII and `00` is one zero byte. Use this logical ID in `OPEN`
+and `CHANGED`. It identifies a tree and conveys no rights.
+
+For the selected store, `sys.ap` requests a transport secret from the
+vault's account compartment. Using the Home-deposited key for this
+sign-in, the compartment computes
+`HMAC-SHA256(accountKey, "garden.store.transport.v1" || 00 || logicalID)`.
+Use `SHA256("garden.store.topic.v1" || 00 || transportSecret)` as the AP
+topic. For each sender use the AP envelope with the transport secret as
+HKDF input, salt `garden.store.envelope.v1`, and the sender's AP peer ID
+as info. Keep the existing nonce, authenticated routing fields and tag.
+Only the AP client needs the transport secret. The vault's row key uses
+its own reserved derivation. Record byte vectors with the first adapter.
+[AP envelope](../ap/protocol.md#source-hash-envelope-and-quic-packet-protection)
+
+Use a dedicated `garden-ap/2` connection, since one connection can join
+one topic. Join only when the local selection matches the admitted account
+and current sign-in generation. Process the ordered `Joined` snapshot
+and `Presence` updates. Choose another present peer whose AP-supplied
+account ID equals the locally confirmed canonical ID.
+Peer IDs identify connections and change on reconnect. Send store frames
+only by unicast. On receive require the current account generation, selected
+topic, selected sender, its same-account membership, self as destination
+and a verified envelope. An email, a claimed account ID or knowledge of
+the topic cannot admit a peer. If several eligible peers are present,
+wait until the membership identifies a single pair.
+[AP membership and directed delivery](../ap/protocol.md#topic-membership)
+
+Init wires a local control Channel from AP to KVR. For each newly admitted
+pair, AP sends `Pair` with a fresh local generation, both AP peer IDs and a
+new bidirectional data endpoint. AP delivers verified frames for this pair
+only on that endpoint. Both KVRs send an account-mode `HELLO` there with
+the protocol version and their own AP peer ID. Check the ID against the
+one supplied by AP. The lower peer ID in byte order leads. Two copies of
+the same packaged disk can thus elect a leader even with identical
+superblocks. The raw-link HELLO continues to use disk identities.
+
+### Reconcile two replicas
+
+```mermaid
+sequenceDiagram
+    participant A as Instance A (lower AP peer ID)
+    participant R as Garden AP
+    participant B as Instance B
+    A->>R: Join selected store topic after admission
+    R-->>A: Joined, room empty
+    B->>R: Join same topic after admission
+    R-->>B: Joined, A present with canonical account ID
+    R-->>A: Presence, B present with canonical account ID
+    Note over A,B: Each checks membership. All following arrows use directed envelopes via the AP.
+    A->>B: HELLO with A's admitted peer ID and version
+    B->>A: HELLO with B's admitted peer ID and version
+    A->>B: OPEN selected store
+    B-->>A: HAVE
+    A->>B: PULL with committed root and tree fingerprint
+    B-->>A: ROOT, then requested differing members or snapshot leaves
+    A->>B: BYE
+    Note over A: Finish local apply and wait for any outstanding owner ACK
+    A->>B: OVER
+    B->>A: Pull in reverse from A's current committed snapshot
+    B->>A: OVER after local apply
+    Note over A,B: Each owner confirms its advertised root is durable
+    A->>B: DURABLE for this round and root
+    B->>A: DURABLE for this round and root
+```
+
+Subscribe before the first snapshot. Send one bounded KVR or KVTS frame
+per authenticated message. Stage at most `KVTS_FRAME_MAX` bytes and verify
+the tag before feeding a frame to the engine. The source adapter's 4 KiB
+record buffer is too small for a maximum KVTS leaf. Reject malformed or
+out-of-turn input by ending this conversation. AP `Accepted` acknowledges
+relay queuing. An applied batch requires the owner's successful commit and
+ACK. [KVTS frames and limits](kvts.md#2-the-frames) · [Live apply](kvr.md#5-owners)
+
+The vault tree is its own inventory, with one leaf per row. Source packs
+inventory the objects reachable from a hash. The paired filesystem builds
+a temporary tree of granted edit records and transfers the missing records
+after comparison. Account sync can serve its leaves directly.
+[Paired filesystem inventory](kvts.md#paired-filesystem-inventory)
+
+KVTS serves one committed snapshot per pull, skips subtrees with equal
+hash and extent, and streams leaves to an empty replica. Each direction
+keeps entries present only at the receiver. For a shared row, the higher
+hybrid logical clock wins, then the higher leaf hash on a tie. Keep the
+winning leaf's original clock. This applies to tombstones too.
+A write committed during a pull raises
+`REVISION`. Keep the latest committed root pending and send `CHANGED`.
+After both turns, each KVR asks its owner to confirm the current root
+and its local space generation. An APPLY ACK covers an asynchronous commit.
+Between writes, wait for `SYS_EVENT_COMMITTED` at or above that generation
+(remember the highest already seen), or commit the selected space with
+`SYS_COMMIT_SYNC`. Recheck the root and generation before replying. A
+revision during the wait requires another comparison. Each peer sends
+`DURABLE(round, root)` only after this check. Treat the row as synced
+when both reports match for this pair and round and no revision is pending.
+Generation comparisons are local to one disk. A flush error leaves the
+round incomplete. [Commit durability](m2.md#3-transactions-and-the-flush)
+
+**Compartment full.** The vault owner enforces its item and byte limits
+on incoming winners as on local writes. If a winning import would exceed
+either limit, retain the local row (or its absence) and set a `Full` bit
+in the selected owner's ACK alongside its applied count and generation.
+Apply other winners that fit, including tombstones and
+size-reducing replacements. Finish both directions so an edit that frees
+capacity can travel even when another row is refused. For a round with a
+refusal, send `Full(round, root)` as the final report. Leave the peer
+root wanted and report incomplete sync to the caller on both instances.
+Both disks retain their accepted offline edits. Remember the roots and
+available capacity at refusal. Retry if either side edits, capacity is
+freed (even later in the same round), or a new pairing starts. Otherwise
+wait. A local-only change that frees capacity can wake KVR through the owner.
+For two different offline puts in the last slot, completion needs an
+explicit forget or enough space freed elsewhere. Recompare until every
+winner fits and both durable roots agree. The owner can report counts and
+capacity changes locally without putting compartment names on the wire.
+
+Later commits trigger another round. A later live path
+can push committed leaves through the same merge during catch-up. Measure
+commit-to-remote-apply latency on the link before adding it.
+[Tree merge](kvt.md#4-diff-and-merge) ·
+[KVTS inventory](kvts.md#3-the-puller)
+
+On peer departure AP sends `End(pair generation)` over the control Channel
+and retires the data endpoint. KVR consumes control even while waiting
+for HAVE, OVER, a flush or an owner ACK. It aborts the old round, releases
+its snapshots and discards partial frames, remembered roots and late
+messages for that generation. Drain or cancel the old owner request before
+reusing its batch memory. An old ACK can release that memory but cannot
+advance a new round. Keep committed rows, including batches whose ACK
+was lost. A surviving subscriber waits for fresh `Presence` and supplies
+a new `Pair` even if its own AP peer ID and local selection stayed valid.
+On stream loss, `Unavailable`, a delivery timeout, a local queue gap or a
+protocol or apply error, end the pair and close the affected connection.
+Handle quota `Full` on the existing connection. Rejoin with bounded backoff
+while selected and admitted. The reconnecting end gets a fresh peer ID
+and membership snapshot. Start both pulls for the new pair even if neither
+side writes again. A jump in AP send sequence alone can be a send to
+another destination. Recovery reads the current trees on both disks.
+
+### Sign-out and the authority gate
+
+Sign-out and account replacement retire the local selection. First fence
+the old account generation at the AP, replicator and owner. Stop new sends
+and applies, close the conversation, cancel or finish any outstanding owner
+batch against the old replica, and release its watches and snapshots. Bind
+every queued apply, ACK and retry to its original selection. Sign-out must
+also complete offline.
+
+The owner then removes its local replica reference and retires the **whole
+space** in the same local commit. The vault drops the tier key and access
+to the credential that could rederive it. The AP drops the old transport
+and resume credentials. Acknowledge sign-out only after local cleanup is
+durable. If those steps span commits, record the pending sign-out
+durably first and finish it on restart before offering either account's
+items or rejoining. Emit no KVT delete, tombstone or empty replacement tree.
+B sees a peer leave and keeps its durable rows. Offline sign-out does not
+wait for B. Any edit without a matching durable report may be lost when A
+discards its replica. A later confirmed sign-in on A can select an
+empty replica and pull B's rows. [Local space retirement](kvr.md#one-selected-replica)
+
+**Gate before vault step 5.** Confirm with the production account authority
+owner what enrollment, verification, recovery and backups retain. The AP
+must get the canonical account ID, current Ed25519 public verifier and
+admission status. The authority and relay must hold no account secret or
+recoverable material from which the account key or vault tier key can be
+derived. Check rotation and revocation invalidate admission under the old
+key. A successful challenge or a disposable fixture proves only admission.
+Record the authority owner's confirmation before implementing vault step 5.
+A changed account key requires resealing the rows under the vault plan.
+[Sign-in proof and key derivation](../ap/protocol.md#email-sign-in) ·
+[Vault key assumption](vault_plan.md#5-add-the-account-tier-and-sync)
 
 ## The QUIC cell
 
