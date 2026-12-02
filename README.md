@@ -7,58 +7,49 @@ they made to each other by a hash.
 
 ## The idea
 
-- **Every program runs as a cell**, an isolated EL0 process whose
-  mappings the supervisor controls. A running Garden is an **instance**, virtualized or on hardware,
-  and an instance is a tree of running cells under a small
-  capability-based supervisor, `sv`.
-- **A substrate, not a desktop with apps on it.** Garden's compositor
-  and its home are programs like any other, and a person's own can take
-  their place:
-  [Historical PR 89](https://playbit.garden/historical/pr89.md) is an
-  experiment that does: a desktop in the look of Mac OS 9, its
-  applications cells of their own.
-- **Source and data are an account's, not a computer's.** The source
-  graph and a person's data are associated with their user account, so
-  the source of a cell can be changed on one instance and its running
-  cell reloaded on another machine.
-- **The source graph is global.** The data of a leaf of it is an
-  immutable blob, identified by its content hash. All source is public
-  but not indexed: its hash reveals it.
-- **Software is passed on by a hash.** I make something as a cell and
-  send a friend the hash of its program. They choose "Add by hash...",
-  enter it, and their account's index includes the cell I made and
-  everything it depends on.
-- **Built for AI tools, by AI tools.** The people who use Garden are the
-  people who make its software. What is on screen is a graph of typed
-  records that an agent reads without a screenshot, and the source is
-  read and changed by name.
-- **Ours to the foundation.** Freestanding C and assembly, no libc and
-  no third-party code in the supervisor, the cell runtime or a cell, and
-  an app language made for it.
+- **You can replace the desktop.** Home and the compositor are programs written in
+  Garden’s own language, G. They use the same display and input mechanisms available
+  to other programs. An early experiment replaced the compositor with a Mac OS
+  9-style desktop. [Historical PR 89](https://playbit.garden/historical/pr89.md)
+- **Programs run in cells.** A cell is an isolated, single-threaded aarch64 process.
+  The supervisor, `sv`, controls its memory mappings. Capabilities let cells
+  exchange messages, share memory and use devices. The supervisor and cell runtime
+  are written in freestanding C and assembly.
+- **Source is part of a running Garden.** An instance keeps G definitions in a
+  versioned source graph. You can browse and edit a function by name. Its source
+  hash identifies a particular version and the definitions it depends on, so someone
+  else can fetch the same program and build it.
+- **People and agents can work on the same system.** Home lets a person explore the
+  source and running cells. The CLI and MCP server let an agent inspect the scene as
+  typed records, send input, and read or change the source by name.
 
-[docs/project.md](docs/project.md) is the vision in full, the design and
-the plan. [AGENTS.md](AGENTS.md) is how to work on Garden.
+The goal is to share software by sending someone its hash, and to take your own
+source and data with you when you change machines. [Project design](docs/project.md)
+· [Working on Garden](AGENTS.md)
 
-## Where it stands
+## Project status
 
-Garden boots on a Mac with Apple silicon, as a VM under
-Virtualization.framework, and runs cells that talk over capabilities,
-keep persistent memory in a store of its own, draw with WebGPU through a
-compositor written in the app language, and are driven by an agent over
-MCP. An instance holds its source as a graph in its store, and two
-instances joined by `garden link` keep their graphs, and the key-value
-stores of their programs, in step.
+Garden boots on Apple silicon in a Linux VM under Virtualization.framework. Home and
+the compositor draw through WebGPU, and cells can keep state across reboots. The web
+host runs the same supervisor and cells in a browser with WebGPU and WebAssembly
+JSPI. The browser demo starts with Garden’s source graph and gives each page load a
+fresh disk. [Try Garden in your browser](https://playbit.garden/garden/)
 
-Not there yet: accounts, a graph beyond the instances that are joined,
-and "Add by hash..." have no design; building a program inside an
-instance and replacing a running cell with its new build are the next
-steps of the source graph's plan; and hardware, the Raspberry Pi 5, has
-a milestone of its own. The table in docs/project.md, "The vision", says
-for each part of the idea what is built.
+Two instances on one Mac can synchronize their source graphs and their programs’
+tree stores with `garden link`. Gardens signed in to separate accounts can also
+share a program by hash through a configured access point. Once the recipient has
+fetched and pinned the source, it can build and run the program with the author
+offline. Builds use a compiler on a trusted Mac. [Sharing a program](docs/sharing.md)
+
+Account-wide sync across machines, automatically restarting a cell with edited code,
+and booting on a Raspberry Pi 5 are planned.
+[Milestones](docs/project.md#6-milestones-after-m0)
 
 ## Build and run
 
-On an Apple silicon Mac running macOS 27 or later:
+On an Apple silicon Mac with macOS 27 or later and the Xcode Command Line Tools
+installed, run these commands from the checkout. Use matching Homebrew versions of
+LLVM and LLD.
 
 ```sh
 brew install llvm lld make gnu-sed
@@ -66,10 +57,53 @@ gmake
 ./run.sh
 ```
 
-- Build an app written in C with `tools/build-app.sh tests/hello.c` or, for a program in the G language, `tools/build-app.sh tests.hello.main` (`gmake` is for Garden itself)
-- Run work-in-progress GUI compositor with `./run.sh compositor=0 gpu=2 display=800x600 _build/apps/compositor.g.bin _build/tests/rects.bin _build/apps/gpu.bin` (`compositor=0` means "give cell #0 the capability to control displays", `gpu=2` "cell #2 is the GPU's cell, which the compositor draws with")
+`./run.sh` opens Home and leaves the instance running. On the first boot, import the
+checkout’s G sources into that instance. You can then select **Source → main** in
+Home or inspect a definition from the shell.
 
-See the [build dependencies and run recipes](docs/running.md) for other setups.
+```sh
+_build/garden src import src
+_build/garden src list main
+_build/garden src show main tests.hello.main
+```
+
+The graph stays on the instance’s disk across reboots. Import again after editing
+files in `src/`, or run `_build/garden src export src` to copy edits from the graph
+back to the checkout. Stop the instance with `_build/garden halt` before starting a
+standalone demo.
+
+**Animated type.** Each letter in “Waveform” changes weight independently. Press
+Space to switch between one and sixteen specimens, or Escape to quit.
+
+```sh
+./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
+    _build/tests/textwave.g.bin _build/apps/gpu.bin
+```
+
+**The EXIT room.** Walk with W/S, strafe with A/D and turn with Q/E. Press Space to
+slide the door open, then walk through it.
+
+```sh
+./run.sh display=800x600 incognito=1 compositor=0 gpu=1 \
+    _build/tests/worldtext.g.bin _build/apps/gpu.bin
+```
+
+**The compositor.** Run the rectangles, clipping and image test below, or substitute
+`_build/tests/slide.bin` to watch the compositor animate a rectangle and scroll a
+clipped list.
+
+```sh
+./run.sh display=800x600 incognito=1 compositor=0 gpu=2 \
+    _build/apps/compositor.g.bin _build/tests/rects.bin _build/apps/gpu.bin
+```
+
+Role numbers are zero-based positions in the list of binaries. In the compositor
+example, the first cell owns the display and the third serves the GPU. `incognito=1`
+gives each demo a disposable copy of the disk.
+
+After the first full build, use `tools/build-app.sh tests/hello.c` to rebuild one
+C app, or `tools/build-app.sh tests.hello.main` to rebuild one G program.
+[Build dependencies and more run recipes](docs/running.md)
 
 ## Where to read
 
