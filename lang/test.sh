@@ -82,6 +82,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 lang=_build/lang
+batch_pid=
 case "$#:${1-}" in
     0:) OUT=${GARDEN_BUILD:-_build}/lang-test ;;
     1:--docs) OUT=${GARDEN_BUILD:-_build}/lang-docs-test ;;
@@ -167,6 +168,25 @@ collect() {
   fi
 }
 
+# The standalone programs, tree expectations and read-back fixtures use only
+# file inputs. Each parallel shell owns one compiler and waits for each result
+# before comparing files or feeding its output to the next command.
+capture() { # <stdout> <stderr> <command> <source> [name [width]]
+    if [ "$#" -lt 4 ] || [ "$#" -gt 6 ]; then exit 125; fi
+    if [ "${batch_pid:-}" ]; then
+        printf '%s\0' "$1" "$2" "$3" "$4" "${5-}" "${6-}" >&5 || exit 125
+        IFS= read -r batch_status <&6 || exit 125
+        return "$batch_status"
+    fi
+    capture_out=$1 capture_err=$2
+    shift 2
+    if [ "$capture_out" = "$capture_err" ]; then
+        "$lang" "$@" > "$capture_out" 2>&1
+    else
+        "$lang" "$@" > "$capture_out" 2> "$capture_err"
+    fi
+}
+
 # every <n> <i> <function> <argument>...: the function on argument i and
 # each n-th after it, in the list's order
 every() {
@@ -174,6 +194,13 @@ every() {
   ev_i="$2"
   ev_fn="$3"
   shift 3
+  batch_dir=$(mktemp -d "$OUT/batch.XXXXXXXX")
+  mkfifo "$batch_dir/in" "$batch_dir/out"
+  "$lang" --test-batch < "$batch_dir/in" > "$batch_dir/out" &
+  batch_pid=$!
+  exec 5> "$batch_dir/in" 6< "$batch_dir/out"
+  rm "$batch_dir/in" "$batch_dir/out"
+  rmdir "$batch_dir"
   ev_at=0
   for ev_arg; do
     if [ $((ev_at % ev_n)) = "$ev_i" ]; then
@@ -181,6 +208,9 @@ every() {
     fi
     ev_at=$((ev_at + 1))
   done
+  exec 5>&-
+  wait "$batch_pid"
+  exec 6<&-
 }
 
 # spread <function> <argument>...: the function once on each argument, the
@@ -211,7 +241,7 @@ spread() {
 
 # fixed_point <test> <rendering>: rendering the rendering changes nothing
 fixed_point() {
-  if ! "$lang" fmt "$2" > "$2.again" 2> "$2.again.err"; then
+  if ! capture "$2.again" "$2.again.err" fmt "$2"; then
     cat "$2.again.err" >&2
     fail "$1" "its rendering does not parse"
   elif ! cmp -s "$2" "$2.again"; then
@@ -224,7 +254,7 @@ fixed_point() {
 
 # render <test> <file> <ok|same>: the file renders, as a fixed point or to itself
 render() {
-  if ! "$lang" fmt "$2" > "$OUT/$1.out" 2> "$OUT/$1.err"; then
+  if ! capture "$OUT/$1.out" "$OUT/$1.err" fmt "$2"; then
     cat "$OUT/$1.err" >&2
     fail "$1" "does not render"
   elif [ "$3" = same ] && ! cmp -s "$2" "$OUT/$1.out"; then
@@ -239,7 +269,7 @@ render() {
 # stdout are kept in $OUT/<test>.stacks for the -- stacks: and -- suspends:
 # lines
 clean() {
-  if ! "$lang" check "$2" ${3:-} > "$OUT/$1.stacks" 2> "$OUT/$1.check" || [ -s "$OUT/$1.check" ]
+  if ! capture "$OUT/$1.stacks" "$OUT/$1.check" check "$2" ${3:-} || [ -s "$OUT/$1.check" ]
   then
     cat "$OUT/$1.check" >&2
     fail "$1" "expected check to be silent"
@@ -321,7 +351,7 @@ docs_examples() {
         clean "$name" "$file" && render "$name" "$file" ok || continue
         grep -q '^fn main' "$file" || continue
         status=0
-        "$lang" build "$file" > "$OUT/$name.c" 2> "$OUT/$name.build" || status=$?
+        capture "$OUT/$name.c" "$OUT/$name.build" build "$file" || status=$?
         if [ "$status" = 0 ] && [ ! -s "$OUT/$name.build" ]; then
             compiles "$name"
         elif [ "$status" = 1 ] && ! grep -q -v '^E0\(29\|3[0-2]\) ' "$OUT/$name.build"; then
@@ -343,7 +373,7 @@ fi
 # prints exactly the refusal lines
 builds() {
   status=0
-  "$lang" build "$2" > "$OUT/$1.c" 2> "$OUT/$1.build" || status=$?
+  capture "$OUT/$1.c" "$OUT/$1.build" build "$2" || status=$?
   if [ -n "${3:-}" ]; then
     printf '%s\n' "$3" > "$OUT/$1.build.expect"
     if [ "$status" != 1 ]; then
@@ -393,7 +423,7 @@ program() {
   *)
     printf '%s\n' "$expect" > "$OUT/$name.expect"
     status=0
-    "$lang" check "$file" $only > /dev/null 2> "$OUT/$name.err" || status=$?
+    capture /dev/null "$OUT/$name.err" check "$file" $only || status=$?
     if [ "$status" != 1 ]; then
       cat "$OUT/$name.err" >&2
       fail "$name" "expected exit status 1, got $status"
@@ -446,7 +476,7 @@ tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
   t_status=0
   case "$t_cmd" in
   cc)
-    "$lang" build "$2" $t_arg > "$OUT/$t.c" 2> "$OUT/$t.err" || t_status=$?
+    capture "$OUT/$t.c" "$OUT/$t.err" build "$2" $t_arg || t_status=$?
     : > "$OUT/$t.out"
     if [ "$t_status" = 0 ] && ! $CELL_CC -c "$OUT/$t.c" -o "$OUT/$t.o" 2>> "$OUT/$t.err"; then
       t_status=cc
@@ -455,10 +485,10 @@ tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
     fi
     ;;
   build)
-    "$lang" build "$2" $t_arg > "$OUT/$t.c" 2> "$OUT/$t.err" || t_status=$?
+    capture "$OUT/$t.c" "$OUT/$t.err" build "$2" $t_arg || t_status=$?
     : > "$OUT/$t.out"
     ;;
-  *) "$lang" "$t_cmd" "$2" $t_arg > "$OUT/$t.out" 2> "$OUT/$t.err" || t_status=$? ;;
+  *) capture "$OUT/$t.out" "$OUT/$t.err" "$t_cmd" "$2" $t_arg || t_status=$? ;;
   esac
   cat "$OUT/$t.err" "$OUT/$t.out" > "$OUT/$t.got"
   if [ "$t_status" != "$5" ]; then
@@ -537,7 +567,7 @@ spread tree "$@"
 # under the tree.
 files_of() {
   fo_status=0
-  "$lang" "$2" "$3" "$3/" > "$4.all" 2> "$4.err" || fo_status=$?
+  capture "$4.all" "$4.err" "$2" "$3" "$3/" || fo_status=$?
   if [ "$fo_status" != 0 ]; then
     cat "$4.err" >&2
     fail "$1" "$6: lang $2 $3 $3/ ended with status $fo_status"
@@ -600,8 +630,8 @@ alike() {
 
 # checks_alike <tree> <dir> <copy>: the copy checks as the tree does
 checks_alike() {
-  "$lang" check "$2" > "$OUT/$1.tree" 2>&1 || echo "status $?" >> "$OUT/$1.tree"
-  "$lang" check "$3" > "$OUT/$1.tree.full" 2>&1 || echo "status $?" >> "$OUT/$1.tree.full"
+  capture "$OUT/$1.tree" "$OUT/$1.tree" check "$2" || echo "status $?" >> "$OUT/$1.tree"
+  capture "$OUT/$1.tree.full" "$OUT/$1.tree.full" check "$3" || echo "status $?" >> "$OUT/$1.tree.full"
   if ! cmp -s "$OUT/$1.tree" "$OUT/$1.tree.full"; then
     diff "$OUT/$1.tree" "$OUT/$1.tree.full" >&2 || true
     fail "$1" "the tree in its full form does not check as the tree does"
