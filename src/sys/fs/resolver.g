@@ -140,15 +140,24 @@ fn expanded groups view Group, g Group -> Edit = {
   edit
 }
 
--- Append once, or reject an incompatible identity without changing history.
--- Context is an exact set, ordered by stamp. Clocks must exceed all inputs.
-fn receive groups ref buffer Group, facts ref buffer Fact, edit Edit, changes view Fact -> bool = {
+-- Context is an exact set ordered by stamp. Clocks must exceed all inputs.
+fn wellformed edit Edit, changes view Fact -> bool = {
   if edit.fs <= 0 || edit.stamp.clock == 0 || edit.stamp.seq == 0 || changes.len == 0 || !names.utf8 edit.label then return false
   var prior = Stamp { }
   for dep in edit.context {
     if dep.clock == 0 || dep.clock >= edit.stamp.clock || !later dep prior then return false
     prior = dep
   }
+  for i in 0..changes.len {
+    if !valid edit changes[i] then return false
+    for j in 0..i { if changes[i].id == changes[j].id then return false }
+  }
+  true
+}
+
+-- Append once, or reject an incompatible identity without changing history.
+fn receive groups ref buffer Group, facts ref buffer Fact, edit Edit, changes view Fact -> bool = {
+  if !wellformed edit changes then return false
   for g in groups {
     if g.edit.fs != edit.fs then return false
     if g.edit.stamp.replica[0] != edit.stamp.replica[0] || g.edit.stamp.replica[1] != edit.stamp.replica[1] || g.edit.stamp.seq != edit.stamp.seq then continue
@@ -157,10 +166,6 @@ fn receive groups ref buffer Group, facts ref buffer Fact, edit Edit, changes vi
     for i in 0..g.count { if !samefact facts[g.start + i] changes[i] then return false }
     for i in 0..edit.context.len { if !same stored.context[i] edit.context[i] then return false }
     return true
-  }
-  for i in 0..changes.len {
-    if !valid edit changes[i] then return false
-    for j in 0..i { if changes[i].id == changes[j].id then return false }
   }
   let start = facts.len
   for f in changes { push facts f }

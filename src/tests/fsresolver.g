@@ -200,6 +200,8 @@ fn main = {
   admission.cases ()
   admission.operations ()
   epochs.cases ()
+  forks.cases true
+  forks.cases false
   histories.generated ()
   histories.measure false
   histories.measure true
