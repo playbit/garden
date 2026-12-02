@@ -5,7 +5,7 @@
 
 -- Rows the root holds, compartments served at once, and the items and
 -- value bytes of one compartment. The Garden AP client, the first, keeps
--- an identity of at most 529 bytes and two key pairs of 48 bytes each.
+-- an identity of at most 528 bytes and two key pairs of 48 bytes each.
 const ROWS int = 64
 
 const CLIENTS int = 4
@@ -342,8 +342,12 @@ fn govern q ref std.vault.Request -> std.vault.Reply = {
 -- The unlock source's records: a big-endian length, then a kind, a tag of
 -- four bytes and a body. Each is answered on the port with 0, 6, the kind,
 -- a Status and the tag, so a sender knows which of its records an answer
--- is for. A device secret's body is its 32 bytes. A deposit's is a name's
--- length, the name and the secret: a headless enrollment's account key.
+-- is for. A device secret's body is its 32 bytes, and its answer is Ok
+-- when that secret opens this vault, also when the vault is open already:
+-- a tool must not take another secret for the one that opened it. An
+-- empty body says the host has no secret, and the vault stays locked. A
+-- deposit's body is a name's length, the name and the secret: a headless
+-- enrollment's account key.
 const PORT_DEVICE byte = 1
 
 const PORT_DEPOSIT byte = 2
@@ -354,8 +358,13 @@ fn hostrecord record str -> std.vault.Status = {
   if record.len < 5 then return vault.Invalid
   let body = record[5..record.len]
   if record[0] == PORT_DEVICE && body.len == 32 then {
+    if state == Open then return if same body device[0..32] then vault.Ok else vault.Locked
     unlock body
     return if state == Open then vault.Ok else vault.Locked
+  }
+  if record[0] == PORT_DEVICE && body.len == 0 then {
+    if state == Waiting then state = Shut
+    return vault.Locked
   }
   if record[0] == PORT_DEPOSIT && body.len > 1 then {
     let n = int body[0]

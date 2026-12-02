@@ -108,7 +108,8 @@ def run():
         """Send the device secret to the vault and the relay to the AP cell.
 
         An enrollment deposits the account key with the vault and signs in
-        through the relay. The tool exits 2 when the vault stayed locked."""
+        through the relay. The tool exits 2 when the secret does not open
+        the vault."""
         command = ["node", "host/macos/profile.mjs", BUILD / (instance + ".account"),
                    args.host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
@@ -141,6 +142,14 @@ def run():
         halt(author)
         boot(author)
         profile(author, "alice", True)
+        # On the open vault, another secret is not taken for the one that opened it.
+        other = private / "other.unlock"
+        other.write_bytes(secrets.token_bytes(32))
+        other.chmod(0o600)
+        status = subprocess.run(["node", "host/macos/profile.mjs", BUILD / (author + ".account"), args.host, port,
+                                 "garden.test", private / "tls.crt", other], timeout=25).returncode
+        if status != 2:
+            raise RuntimeError(f"profile.mjs exited {status} for a secret that did not open {author}'s vault")
         profile(recipient, "bob", True)
         pong.author(author)
         old, new = pong.ROOTS

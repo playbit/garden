@@ -38,11 +38,14 @@ private let accountQueue = DispatchQueue(label: "Garden account profile")
 private let accountNetwork = NWPathMonitor()
 private let resolverQueue = DispatchQueue(label: "Garden relay DNS")
 // One record for the vault's cell: a length, the kind 1, a tag the answer
-// repeats and the secret (src/sys/vault.g, host).
+// repeats and the secret (src/sys/vault.g, host). With no secret the
+// record has none either, which tells the vault to stay locked: a vault
+// that hears nothing holds every request, and Home would never open.
 func startVaultUnlock(_ output: FileHandle) {
     accountQueue.async {
         guard let secret = deviceSecret() else {
             FileHandle.standardError.write(Data("Garden device secret unavailable: the vault stays locked\n".utf8))
+            try? output.write(contentsOf: Data([0, 5, 1, 0, 0, 0, 0]))
             return
         }
         try? output.write(contentsOf: Data([0, 37, 1, 0, 0, 0, 0]) + secret)

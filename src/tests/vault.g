@@ -211,6 +211,11 @@ fn channels secret str = {
   let portout, fromport = channel arr byte 4
   let opening, waiting = channel bool
   sys.vault.state = sys.vault.Waiting
+  var none = buffer 8 byte
+  push none sys.vault.PORT_DEVICE
+  for b in "tag0" { push none b }
+  assert sys.vault.hostrecord none[0..none.len] == vault.Locked && sys.vault.state == sys.vault.Shut
+  sys.vault.state = sys.vault.Waiting
   sys.vault.gate = Some opening
   let tovault, requests = channel arr byte 2
   let replies, fromvault = channel arr byte 2
@@ -235,6 +240,18 @@ fn channels secret str = {
   let opened = try recv fromport
   assert opened.len == 8 && opened[1] == 6 && opened[2] == sys.vault.PORT_DEVICE && opened[3] == 0 && sys.vault.same opened[4..8] "tag1"
   assert try await early
+  var other = buffer 64 byte
+  push other 0
+  push other 37
+  push other sys.vault.PORT_DEVICE
+  for b in "tag3" { push other b }
+  for i in 0..32 { push other (byte (200 + i)) }
+  try send toport (copy other[0..other.len])
+  let another = try recv fromport
+  assert another[3] == byte (u32 vault.Locked) && sys.vault.same another[4..8] "tag3" && sys.vault.state == sys.vault.Open
+  try send toport (copy record[0..39])
+  let again = try recv fromport
+  assert again[3] == 0 && sys.vault.state == sys.vault.Open
   assert vault.put link "wire" "over a Channel" == vault.Ok
   let _, wire = vault.get link "wire"
   assert sys.vault.same wire "over a Channel"

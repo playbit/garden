@@ -122,8 +122,9 @@ if (opened === OK && accountKey) {
 // Closed whole, as the profile socket is below.
 vault.destroy();
 if (opened === LOCKED) {
-  // The AP cell hears where the relay is and reports its profile locked.
-  console.error('the vault stayed locked: this device secret does not open it');
+  // The AP cell hears where the relay is. Its profile is locked, or open
+  // under the secret that did open the vault.
+  console.error('this device secret does not open the vault');
   process.exitCode = 2;
   enrollment = Buffer.alloc(0);
 }
