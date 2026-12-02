@@ -578,11 +578,10 @@ flowchart LR
   definitions too. A Garden upgraded to bound definitions therefore
   agrees with an older Garden on the exact commit for that history.
 - **Anything else becomes a session** holding the merged namespace, with
-  each conflict listed as a name and its three text hashes: base, ours,
-  theirs (docs/store.md, "A conflict entry"). A conflicted name holds
-  ours, its text or its absence, ours being the side the session's work
-  is on: the ref's head for `merge`, the session's own new commit for a
-  `commit` that found its ref moved. The session's base is the ref's
+  each conflict listed with its name and the hashes from the base and both
+  heads (docs/store.md, "A conflict entry"). The session keeps the value
+  or deletion from our side. For `merge` this is the ref's head. For a
+  `commit` that found its ref moved, it is the session's own new commit. The session's base is the ref's
   head and its other the commit merged in. A person or a model
   resolves each conflict by a write that names it, a `put` or a `delete`
   of the name (a delete of a definition, or of a namespace whose comment
@@ -590,9 +589,10 @@ flowchart LR
   `move` from it, a `replace` of its namespace or an `import`; a delete
   or a replace of a namespace names its comment and the definitions in
   it, not the namespaces under it. It commits with both parents once
-  none is left, and that commit may keep the base's root whole. Binary leaf
-  conflicts record content hashes. Import the chosen mirror or delete the leaf
-  in the merge session to resolve one. There are no conflict markers
+  none is left, and that commit may keep the base's root whole. A merge
+  between a C rebuild and a G port records the executable digest from the C side and the definition's
+  text hash from the G side. Import the chosen mirror or delete the conflicted
+  name in the session to resolve it. There are no conflict markers
   and no merging inside a definition.
 - **When the replicator fills the store** the source cell hears the
   notice, a message on its sync endpoint once the runtime has applied a
