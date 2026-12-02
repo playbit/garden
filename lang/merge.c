@@ -293,11 +293,12 @@ struct merge_tables {
     uint32_t        id_first[ORDER_IDS]; /* an ident of the identity */
     uint8_t         id_held[ORDER_IDS];  /* a bit a side */
     uint8_t         id_hash[ORDER_IDS][3][32];
-    uint8_t         kept[ORDER_IDS];
-    uint32_t        merged[ORDER_IDS];
-    uint8_t         result[ORDER_IDS][32]; /* the text hash a merged definition takes */
-    struct triple   triples[NS_MAX + 1];
-    uint8_t         vanish[NS_MAX + 1]; /* one head does not hold it: gone if it ends empty */
+    uint8_t       leaf_choice[ORDER_IDS]; /* selected side + 1 for a name crossing a binary leaf */
+    uint8_t       kept[ORDER_IDS];
+    uint32_t      merged[ORDER_IDS];
+    uint8_t       result[ORDER_IDS][32]; /* the text hash a merged definition takes */
+    struct triple triples[NS_MAX + 1];
+    uint8_t       vanish[NS_MAX + 1]; /* one head does not hold it: gone if it ends empty */
 };
 
 static struct merge_tables* mt;
@@ -484,6 +485,7 @@ static uint32_t identities(void) {
         if (i == 0 || !same_identity(&mt->idents[i - 1], &mt->idents[i])) {
             mt->id_first[count] = i;
             mt->id_held[count] = 0;
+            mt->leaf_choice[count] = 0;
             memset(mt->id_hash[count], 0, sizeof mt->id_hash[0]);
             count++;
         }
@@ -550,9 +552,8 @@ static int merge_comment(struct graph* g, struct graph_model* m, uint32_t n, con
 
 /* The entries of the three sides, merged by name and then as a list, into
  * model namespace n. 1, or 0 said. */
-static int merge_entries(struct graph* g, uint32_t n, const char* path) {
+static int merge_entries(struct graph* g, uint32_t n, const char* path, uint32_t ids) {
     struct graph_model* m = g->m;
-    uint32_t            ids = identities();
     int                 other = ours_side == SIDE_LO ? SIDE_HI : SIDE_LO;
     for (uint32_t id = 0; id < ids; id++) {
         const struct ident* x = &mt->idents[mt->id_first[id]];
@@ -561,7 +562,9 @@ static int merge_entries(struct graph* g, uint32_t n, const char* path) {
             continue;
         }
         uint8_t (*h)[32] = mt->id_hash[id];
-        int side = three_way(h[SIDE_BASE], h[SIDE_LO], h[SIDE_HI]);
+        int side = mt->leaf_choice[id]
+                     ? mt->leaf_choice[id] - 1
+                     : three_way(h[SIDE_BASE], h[SIDE_LO], h[SIDE_HI]);
         if (side < 0) {
             char    full[FULL_BYTES];
             uint8_t kind =
@@ -621,9 +624,28 @@ static int take(
     return c != 0 && graph_model_load(g, c, hash);
 }
 
+/* Definitions and children have separate storage order but share a name
+ * table. A port from C to G moves one name between those lists. */
+static uint32_t definition_id(uint32_t ids, const uint8_t* name, uint32_t len) {
+    struct ident target = { .key = name, .len = len, .tag = TAG_DEF };
+    uint32_t     lo = 0, hi = ids;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        int      cmp = ident_bytes(&mt->idents[mt->id_first[mid]], &target);
+        if (!cmp)
+            return mid;
+        if (cmp < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return ids;
+}
+
 /* The children of the three sides, by name: those the heads hold alike or
  * one changed taken whole, the others queued at *count. 1, or 0 said. */
-static int merge_children(struct graph* g, uint32_t n, const char* path, uint32_t* count) {
+static int merge_children(
+    struct graph* g, uint32_t n, const char* path, uint32_t ids, uint32_t* count) {
     uint32_t       next[3];
     struct ns_item it[3];
     for (int k = 0; k < 3; k++) {
@@ -662,6 +684,15 @@ static int merge_children(struct graph* g, uint32_t n, const char* path, uint32_
             }
         }
         if (tags[0] == TAG_BINARY || tags[1] == TAG_BINARY || tags[2] == TAG_BINARY) {
+            uint32_t id = definition_id(ids, name, len);
+            if (id < ids) {
+                for (int k = 0; k < 3; k++) {
+                    if (!tags[k] && (mt->id_held[id] & (1u << k))) {
+                        tags[k] = TAG_DEF;
+                        memcpy(h[k], mt->id_hash[id][k], 32);
+                    }
+                }
+            }
             int side = -1;
             if (tags[SIDE_LO] == tags[SIDE_HI] && !memcmp(h[SIDE_LO], h[SIDE_HI], 32))
                 side = SIDE_LO;
@@ -674,11 +705,13 @@ static int merge_children(struct graph* g, uint32_t n, const char* path, uint32_
                 full_name(full, path, name, len);
                 int     other = ours_side == SIDE_LO ? SIDE_HI : SIDE_LO;
                 uint8_t kind = !tags[ours_side] || !tags[other] ? CONFLICT_DELETED : CONFLICT_BOTH;
-                if (!conflict_add(
-                        g, kind, SUBJECT_BINARY, full, h[SIDE_BASE], h[ours_side], h[other]))
+                uint8_t subject = tags[ours_side] == TAG_DEF ? SUBJECT_DEF : SUBJECT_BINARY;
+                if (!conflict_add(g, kind, subject, full, h[SIDE_BASE], h[ours_side], h[other]))
                     return 0;
                 side = ours_side;
             }
+            if (id < ids)
+                mt->leaf_choice[id] = (uint8_t)(side + 1);
             if (tags[side] == TAG_NS && !take(g, n, name, len, h[side]))
                 return 0;
             if (tags[side] == TAG_BINARY) {
@@ -870,8 +903,9 @@ int graph_merge_tree(struct graph* g, const uint8_t roots[3][32], int ours) {
                 return 2;
             }
         }
-        if (!merge_comment(g, m, t->n, path) || !merge_entries(g, t->n, path)
-            || !merge_children(g, t->n, path, &count))
+        uint32_t ids = identities();
+        if (!merge_comment(g, m, t->n, path) || !merge_children(g, t->n, path, ids, &count)
+            || !merge_entries(g, t->n, path, ids))
         {
             return 2;
         }

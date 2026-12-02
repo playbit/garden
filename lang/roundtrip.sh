@@ -74,6 +74,40 @@ graph leaves.store import resolve "$OUT/resolve" --source >/dev/null
 graph leaves.store commit resolve selected >/dev/null
 graph leaves.store hash main c.tool | grep -q "$(printf '%064d' 3)" || fail "leaf not resolved"
 
+# A port and a concurrent C rebuild change the same full name. Both
+# merge directions keep their own representation until the author resolves it.
+graph leaves.store merge port main >/dev/null
+graph leaves.store open port porting >/dev/null
+mkdir -p "$OUT/port"
+echo 'fn tool = {}' > "$OUT/port/c.g"
+graph leaves.store import porting "$OUT/port" --source >/dev/null
+graph leaves.store commit porting port >/dev/null
+printf '%064d\n' 4 > "$leaf"
+graph leaves.store open main rebuild >/dev/null
+graph leaves.store import rebuild "$OUT/leaves" --source >/dev/null
+graph leaves.store commit rebuild rebuilt >/dev/null
+for ours in main port; do
+  theirs=main
+  [ "$ours" = main ] && theirs=port
+  status=0
+  "$lang" graph "$OUT/leaves.store" merge "$ours" "$theirs" "m-$ours" >"$OUT/conflict" || status=$?
+  [ "$status" = 3 ] || fail "C-to-G conflict did not create a session on $ours"
+  graph leaves.store conflicts "m-$ours" >"$OUT/names"
+  [ "$(wc -l < "$OUT/names" | tr -d ' ')" = 1 ] && grep -q '^both .*c.tool ' "$OUT/names" || fail "expected one conflict at c.tool"
+  graph leaves.store export "m-$ours" "$OUT/$ours-result" --source
+  if [ "$ours" = main ]; then
+    cmp "$leaf" "$OUT/main-result/c/tool.binary.g"
+    [ ! -e "$OUT/main-result/c.g" ] || fail "also took the port"
+  else
+    [ ! -e "$OUT/port-result/c/tool.binary.g" ] || fail "also took the binary"
+    graph leaves.store show m-port c.tool | grep -q 'fn tool' || fail "lost the port"
+  fi
+done
+for ours in main port; do
+  graph leaves.store import "m-$ours" "$OUT/$ours-result" --source >/dev/null
+  graph leaves.store commit "m-$ours" resolved >/dev/null
+done
+
 # A directory with no .g descendants disappears from the export. Creating
 # one must leave both the imported root and the resolution of foo unchanged.
 mkdir -p "$OUT/shadow"

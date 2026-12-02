@@ -3,7 +3,7 @@
 [Garden VM on the M5 Max](README.md#november-2026-mac-setups), macOS 27.2
 build 26B123, 16 KiB Mac pages, Linux 7.3.3 with 4 KiB pages, four vCPUs,
 2 GiB RAM and EL0 cells without nesting. The named instance used a disposable
-512 MiB disk and persistent profile key. Development SDK, base `ae11a82`.
+512 MiB disk and persistent profile key. Development SDK, base `ae11a82`, measured change `223e6c9`.
 
 ## Starting a code hash
 
