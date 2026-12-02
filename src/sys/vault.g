@@ -40,7 +40,7 @@ type Kept = rec version u32, slots arr SLOTS Slot, rows arr ROWS Row
 persist kept Kept
 
 -- Waiting holds every request until the unlock source has spoken once.
-type State = enum u32 Waiting#0 | Shut#1 | Open#2
+type State = enum#u32 Waiting#0 | Shut#1 | Open#2
 
 global state State = Waiting
 global instance arr 32 byte

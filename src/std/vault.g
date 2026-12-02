@@ -20,16 +20,16 @@ const SEED int = 32
 
 -- Deposit and Reset are Home's, on its control Channel. The rest are a
 -- client's, on its compartment Channel.
-type Op = enum u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9
+type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9
 
 -- What a key item does, fixed when it is kept. A data item has no use.
-type Use = enum u32 Plain#0 | Signs#1 | Derives#2
+type Use = enum#u32 Plain#0 | Signs#1 | Derives#2
 
 -- Absent answers a read of a name with no item of the kind and use the
 -- operation needs. Exists refuses a store onto a name another item holds.
 -- Damaged is an item whose stored row no longer opens. Closed is the
 -- client's own: the vault's Channel is gone.
-type Status = enum u32 Ok#0 | Absent#1 | Locked#2 | Exists#3 | Full#4 | Invalid#5 | Damaged#6 | Closed#7
+type Status = enum#u32 Ok#0 | Absent#1 | Locked#2 | Exists#3 | Full#4 | Invalid#5 | Damaged#6 | Closed#7
 
 -- data is a put's value, a keep's or deposit's secret, a sign's message,
 -- a derive's context or an expand's salt. to and info are an expand's.

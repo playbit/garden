@@ -158,7 +158,7 @@ const FILL int = -1
 fn fill weight int -> int = -weight
 
 -- Where children go in a box, along its axis and across it.
-type Alignment = enum u32 Start#0 | Center#1 | End#2
+type Alignment = enum#u32 Start#0 | Center#1 | End#2
 
 -- A box: a column of its children, or a row when row is set. Every field
 -- left out is zero: a column that hugs its content, no padding, no gap,
@@ -198,7 +198,7 @@ type Ring = rec ring cap Memory, bytes view byte in ring
 const ELEMENTS int = 4096
 const POOL int = 262144
 
-type ElementKind = enum u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | LatinElement#5
+type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | LatinElement#5
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the

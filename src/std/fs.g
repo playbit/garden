@@ -46,7 +46,7 @@ const PART int = 2048
 const CHUNK int = 256
 const WINDOW int = 2097152
 
-type Status = enum u32 Ok#0 | Missing#1 | Invalid#2 | Conflict#3 | Full#4 | Stale#5 | Denied#6 | Damaged#7 | Offline#8 | Occupied#9 | Unavailable#10 | Busy#11 | End#12 | Cycle#13 | CrossFilesystem#14 | AliasLoop#15 | DanglingAlias#16
+type Status = enum#u32 Ok#0 | Missing#1 | Invalid#2 | Conflict#3 | Full#4 | Stale#5 | Denied#6 | Damaged#7 | Offline#8 | Occupied#9 | Unavailable#10 | Busy#11 | End#12 | Cycle#13 | CrossFilesystem#14 | AliasLoop#15 | DanglingAlias#16
 type RequestId = rec client u64, number u64
 type Epoch = arr 2 u64
 type Token = rec epoch Epoch, serial u64

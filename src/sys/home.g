@@ -562,7 +562,7 @@ const SLOTNAME int = 280
 -- ---- The state ----
 
 -- What the sidebar selects, and with it what the main area shows.
-type Page = enum u32 PageSource#0 | PageNode#1 | PageCell#2 | PageData#3 | PageInstances#4 | PageMachine#5
+type Page = enum#u32 PageSource#0 | PageNode#1 | PageCell#2 | PageData#3 | PageInstances#4 | PageMachine#5
 
 global selected Page = PageSource
 

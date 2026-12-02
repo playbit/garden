@@ -6,9 +6,9 @@
 -- Authenticated QUIC connections and ordered bidirectional streams. A
 -- connection and each stream allow one outstanding operation. A caller
 -- can use separate streams in separate coroutines.
-type Op = enum u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10
+type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10
 
-type Status = enum u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6
+type Status = enum#u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6
 type Header = rec op Op, status Status
 
 -- These records have the Channel wire layout in cell/quic.h. Distinct

@@ -90,7 +90,7 @@ type Target = rec
 
 global targets arr 2 Target = arr 2 Target
 
-type TargetKind = enum u32 DisplayTarget#0 | PictureTarget#1 | SurfaceTarget#2
+type TargetKind = enum#u32 DisplayTarget#0 | PictureTarget#1 | SurfaceTarget#2
 
 -- The resources' textures, one for each client that sent the resource,
 -- at resource * CLIENTS + slot, as the compositor holds their objects.

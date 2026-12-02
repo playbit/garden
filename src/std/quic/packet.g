@@ -1,6 +1,6 @@
 -- QUIC v1 packet headers, variable-length integers and packet numbers.
 -- All offsets and lengths are checked before a slice into a UDP datagram.
-type Level = enum u32 Initial#0 | Early#1 | Handshake#2 | Application#4
+type Level = enum#u32 Initial#0 | Early#1 | Handshake#2 | Application#4
 
 fn varsize n int -> int = {
   assert n >= 0 && n < 0x4000000000000000

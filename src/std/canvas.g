@@ -33,7 +33,7 @@ type Instance = rec
   kind u32,
   pad u32
 
-type QuadKind = enum u32 SolidQuad#0 | ImageQuad#1 | GlyphQuad#2 | OutlineQuad#3
+type QuadKind = enum#u32 SolidQuad#0 | ImageQuad#1 | GlyphQuad#2 | OutlineQuad#3
 
 const FLAG_DIM u32 = 4
 

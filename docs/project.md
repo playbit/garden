@@ -203,7 +203,7 @@ flowchart TB
    heap and default store. Replacing a running cell by label is a
    [remaining source milestone](source_plan.md#g3-the-loop-end-to-end). A stored type can gain fields and variants
    at an end. A fixed-size entry retains fields an earlier reader does
-   not know. A stored `int` can also upgrade to a fieldless `enum u32`
+   not know. A stored `int` can also upgrade to a fieldless `enum#u32`
    when every live value names a declared tag. That upgrade is one-way.
    A change of what the data means is plain code in the program.
    An incompatible stored type ends the cell at normal startup
@@ -454,7 +454,8 @@ and global graph beyond today's linked instances.
     offline. The [sharing plan](sharing_plan.md) tracks release qualification.
     The [vault](vault.md) keeps the account key, signs its proofs and gives
     ordinary programs compartments under their data labels. Its
-    [plan](vault_plan.md) covers the Mac's Keychain, a password on hardware and sync. The replicator pairs two instances explicitly. Account-wide discovery,
+    [plan](vault_plan.md) covers a password on hardware and sync.
+    The replicator pairs two instances explicitly. Account-wide discovery,
     selection of stores, published symbols and the account index remain open.
     Two paired filesystems can already sync complete edit groups. Encrypted
     membership between accounts is [filesystem step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts).

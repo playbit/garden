@@ -358,7 +358,7 @@ static void put_kind(struct line* l, const struct schema* s, uint32_t x) {
     switch (a->kind) {
         case SCHEMA_REC:      puts0(l, "a rec"); return;
         case SCHEMA_ENUM:     puts0(l, "an enum"); return;
-        case SCHEMA_ENUM_U32: puts0(l, "an enum u32"); return;
+        case SCHEMA_ENUM_U32: puts0(l, "an enum#u32"); return;
         case SCHEMA_VARIANT:
             puts0(l, "tag ");
             putu(l, a->n);
@@ -1776,7 +1776,7 @@ static int64_t convert_enter(struct conv* c, struct frame* f) {
                     put(&c->l, "-", 1);
                 }
                 putu(&c->l, value < 0 ? 0 - (uint64_t)value : (uint64_t)value);
-                puts0(&c->l, ", not a declared enum u32 tag");
+                puts0(&c->l, ", not a declared enum#u32 tag");
                 return SCHEMA_E_UNKNOWN;
             }
             if (put_tag(c, f, (uint32_t)value, 4) < 0)

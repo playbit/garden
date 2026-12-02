@@ -1263,7 +1263,7 @@ docs/lang.md 2, "Types":
 | 24 | `packed T` | `T`'s node, an enum |
 | 25 | `slice T` | the fixed-size element type's node. Elements exclude slices, links and owned fields. The header is 16 bytes aligned to 8 |
 | 26 | a back reference | `k`, 2 bytes: the `k`-th rec or enum around this node, 0 the nearest; only under a `link`, which is how a type that reaches itself is written |
-| 27 | `enum u32` | a nonzero variant count, 2 bytes, then the variants described below |
+| 27 | `enum#u32` | a nonzero variant count, 2 bytes, then the variants described below |
 | 28 | `obj T` | the payload type’s node. The value is a 16-byte space id, aligned to 8 bytes. Two zero words denote an empty field. |
 
 For kind 27 a fieldless variant stores its name and its unique four-byte
@@ -1274,7 +1274,7 @@ understands only the fieldless form rejects the zero name length.
 
 Appending a variant or appending fields follows the ordinary enum
 compatibility rules. Existing variants retain their names and tags.
-A stored `int` can upgrade to a fieldless `enum u32`. The reader checks
+A stored `int` can upgrade to a fieldless `enum#u32`. The reader checks
 each live signed 64-bit value against the declared tags before writing its
 four-byte tag in the new layout. On a normal start, a value outside that
 set ends startup with its path and value and preserves the stored roots.
@@ -1295,7 +1295,7 @@ Giving it its first payload changes it to a variable-size type, and
 opening the old entry then fails the root-kind check. The original
 program can still open the entry. An unpacked `E` can gain fixed-size
 fields while keeping its value in the entry.
-If a new field starts at zero and selects a live `enum u32`, it needs a
+If a new field starts at zero and selects a live `enum#u32`, it needs a
 declared zero tag whose fields also admit zero. An enclosing `opt` starts
 at `None`.
 
@@ -1307,7 +1307,7 @@ with one structure write one schema. A schema is at most 4,096 bytes and
 on aarch64 with natural alignment (docs/lang.md 3, "What the compiler
 settles"): a scalar its C type, a `bool` a byte, a `prog` 32 bytes of
 alignment 1, a rec a struct of its fields, a rec of no fields one byte;
-an enum a four-byte tag for `enum u32` or a one-byte ordinal tag, followed
+an enum a four-byte tag for `enum#u32` or a one-byte ordinal tag, followed
 at the widest variant alignment by a union of the variants with fields,
 each a struct of them. A fieldless enum occupies only its tag; an `opt` of a `link` the link, 0 its
 `None`, an `opt` of any other a byte tag, 1 for a value, then the value

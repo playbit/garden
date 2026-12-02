@@ -235,10 +235,10 @@ static void check_type_def(struct checker* ck, uint32_t d) {
             return;
         }
         if (body->b) {
-            uint32_t tag = ck->u->nodes[v].d;
+            uint64_t tag = variant_tag(ck->u, v);
             for (uint32_t p = body->a; p != v; p = ck->u->nodes[p].next) {
-                if (ck->u->nodes[p].d == tag) {
-                    check_error(ck, 8, "Type", "duplicate enum tag %u", tag);
+                if (variant_tag(ck->u, p) == tag) {
+                    check_error(ck, 8, "Type", "duplicate enum tag %llu", (unsigned long long)tag);
                     return;
                 }
             }

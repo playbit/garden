@@ -22,7 +22,7 @@ type Msg = arr byte
 -- The messages of cell/scene.h, as they cross the boot channel: the
 -- leading word says which.
 
-type MessageKind = enum u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10
+type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10
 
 fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 
@@ -59,7 +59,7 @@ type Frame = rec
   composite u64,
   tail u64
 
-type PointerAction = enum u32 PointerEnter#1 | PointerLeave#2 | PointerMove#3 | PointerDown#4 | PointerUp#5 | PointerWheel#6
+type PointerAction = enum#u32 PointerEnter#1 | PointerLeave#2 | PointerMove#3 | PointerDown#4 | PointerUp#5 | PointerWheel#6
 
 const BUTTON_LEFT u32 = 1
 
@@ -74,7 +74,7 @@ type Pointer = rec
   buttons u32,
   time u64
 
-type KeyAction = enum u32 KeyUp#0 | KeyDown#1 | KeyRepeat#2
+type KeyAction = enum#u32 KeyUp#0 | KeyDown#1 | KeyRepeat#2
 
 -- The modifiers held, a bit each, as the compositor counts them from the
 -- keys.
@@ -101,8 +101,8 @@ type Scrolled = rec
   scrollx i32,
   scrolly i32
 
-type RefusalReason = enum u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9 | BadColor#10
-type RefusalKind = enum u32 RefusedRecord#1 | RefusedResource#2 | RefusedRing#3 | RefusedKeys#4
+type RefusalReason = enum#u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9 | BadColor#10
+type RefusalKind = enum#u32 RefusedRecord#1 | RefusedResource#2 | RefusedRing#3 | RefusedKeys#4
 
 -- A record or a resource the compositor did not take, struct
 -- scene_msg_refused: what, the record's seq, and the SCENE_REASON_ why.
@@ -130,12 +130,12 @@ type Ring = rec
   head u64,
   pad arr 48 byte
 
-type RecordKind = enum u32 NodePut#1 | NodeDelete#2 | Pad#3
+type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3
 type Record = rec size u32, kind RecordKind, seq u64
 
 -- The node kinds of cell/scene.h. Cell embeds the named client's tree
 -- at the node's size and is available only to the home.
-type NodeKind = enum u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5 | Outline#6 | GlyphRun#7
+type NodeKind = enum#u32 Group#1 | Rect#2 | Image#3 | Text#4 | Cell#5 | Outline#6 | GlyphRun#7
 
 -- The node's resource is the sfnt hash and srcw is the em size. srch is
 -- the normalized Inter weight plus 16384, or zero for a color font.
@@ -156,7 +156,7 @@ const NODE_INPUT u32 = 2
 const NODE_SCROLL u32 = 4
 const NODE_DIM u32 = 8
 
-type Easing = enum u32 Linear#0 | EaseOut#1
+type Easing = enum#u32 Linear#0 | EaseOut#1
 
 -- Straight RGBA binary16 in memory order, linear extended Display P3.
 -- RGB is finite. 1.0 (0x3C00) is SDR white. Alpha clamps to [0, 1], with NaN transparent.
@@ -260,7 +260,7 @@ fn samename a arr 32 byte, b arr 32 byte -> bool = {
   true
 }
 
-type ResourceKind = enum u32 NoResource#0 | ImageResource#1 | FontResource#2 | OutlineResource#3 | ColorFontResource#4
+type ResourceKind = enum#u32 NoResource#0 | ImageResource#1 | FontResource#2 | OutlineResource#3 | ColorFontResource#4
 
 const FORMAT_RGBA8 u32 = 1
 const FORMAT_RGBA16F u32 = 2

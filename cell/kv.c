@@ -14,6 +14,31 @@ _Static_assert(KV_BLOCKS_MAX <= SYS_SPACE_BLOCKS_MAX, "a store fits a space");
 /* sv writes SPACE_MAP's report here: it has to be in the cell's RAM. */
 static struct sys_space_info kv_info;
 
+/* Each writable KV reserves KV_BLOCKS_MAX slots. Only writers need a
+ * registration. Callers may release a read snapshot with cell_space_unmap. */
+#define KV_VIEWS_MAX (SYS_SPACE_SLOTS / KV_BLOCKS_MAX)
+static struct kv_view {
+    struct kv* store;
+    int64_t    handle;
+    uint64_t   id[2];
+    int        needs_reopen; /* a prior writer grew past this mapping */
+} views[KV_VIEWS_MAX];
+
+static struct kv_view* view_of(const struct kv* s) {
+    for (size_t i = 0; i < KV_VIEWS_MAX; i++)
+        if (views[i].store == s)
+            return &views[i];
+    return NULL;
+}
+
+static int has_other_writer(const struct kv_view* view) {
+    for (size_t i = 0; i < KV_VIEWS_MAX; i++)
+        if (views[i].store && &views[i] != view && views[i].store->writable
+            && !memcmp(views[i].id, view->id, sizeof view->id))
+            return 1;
+    return 0;
+}
+
 /* The default store (cell/cell.h): its handle from the boot info at init,
  * the store itself opened at the first cell_store. */
 static int64_t   store_handle;
@@ -30,13 +55,14 @@ void cell_store_init(int64_t handle, const uint64_t store_identity[2]) {
     identity[1] = store_identity[1];
 }
 
-static int64_t open_live(int64_t handle, struct kv* s, int prepare);
+static int64_t open_view(
+    int64_t handle, struct kv* s, int snapshot, int prepare, struct sys_space_info* info);
 
 static int64_t default_open(int prepare) {
     cell_assert(store_handle > 0);
     if (default_store_open)
         return prepare ? cell_space_prepare(default_store.base) : 0;
-    int64_t r = open_live(store_handle, &default_store, prepare);
+    int64_t r = open_view(store_handle, &default_store, 0, prepare, NULL);
     if (r == 0) {
         memcpy(default_store_id, kv_info.id, sizeof default_store_id);
         default_store_open = 1;
@@ -70,75 +96,172 @@ int64_t cell_store_handle(void) {
 
 /* ---- The sync Channel (docs/kvr.md 5) ---------------------------------- */
 
-static int64_t             sync_endpoint;
-static uint8_t*            sync_batch; /* the Memory object HELLO brought, mapped */
-static uint64_t            sync_batch_size;
-static uint64_t            sync_seen;    /* the seq of the last sync message handled */
-static int                 sync_pending; /* an APPLY waits for the writer to close */
-static struct sync_message sync_pending_msg;
-static struct kvt          sync_tree;
+/* The endpoint owns the pending APPLY and its HELLO Memory handle. The store is
+ * borrowed until close. For the boot endpoint it opens on the first APPLY. */
+static struct {
+    int64_t             endpoint;
+    int                 boot; /* init keeps its owner Channel until the cell exits */
+    struct kv*          store;
+    int64_t             space; /* handle at bind, including its reuse generation */
+    int64_t             memory;
+    int64_t             scratch; /* private stable bytes, allocated on first APPLY */
+    uint8_t*            batch;
+    uint64_t            seen; /* seq of the last message handled */
+    struct sync_message pending;
+} sync;
+static struct kvt sync_tree;
 
 void cell_sync_init(int64_t handle) {
-    cell_assert(handle >= 0 && sync_endpoint == 0);
-    sync_endpoint = handle;
+    cell_assert(handle >= 0 && sync.endpoint == 0);
+    sync.endpoint = handle;
+    sync.boot = handle != 0;
+    sync.store = &default_store;
+    sync.space = store_handle;
+}
+
+/* The boot binding reserves its default Space even before the KV opens.
+ * Obtain the id without formatting the store or disturbing its mappings. */
+static int64_t default_alias(const uint64_t id[2]) {
+    if (!(default_store_id[0] | default_store_id[1])) {
+        int64_t h = cell_cap_clone(store_handle, SYS_RIGHT_READ);
+        if (h < 0)
+            return h;
+        uint64_t              va = cell_space_reserve(h, 1);
+        struct sys_space_info info;
+        int64_t               r = va ? cell_space_map_at(h, 0, 1, va, &info) : SYS_E_FULL;
+        cell_assert(cell_space_close(h) == 0);
+        if (r < 0)
+            return r;
+        memcpy(default_store_id, info.id, sizeof default_store_id);
+    }
+    return !memcmp(id, default_store_id, sizeof default_store_id) ? SYS_E_BUSY : 0;
+}
+
+int64_t cell_sync_bind(struct kv* store) {
+    if (sync.endpoint != 0)
+        return SYS_E_BUSY;
+    if (!store || !store->base || store->host <= 0 || !store->writable)
+        return SYS_E_INVALID;
+    struct kv_view* view = view_of(store);
+    if (!view || view->handle != store->host)
+        return SYS_E_INVALID;
+    if ((store != &default_store && store->host == store_handle) || view->needs_reopen
+        || has_other_writer(view))
+        return SYS_E_BUSY;
+    /* One APPLY outstanding: one buffered ACK must fit even when the cell
+     * has exhausted its pending sends and the peer has no receive credit. */
+    uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    int64_t  peer;
+    int64_t  endpoint = cell_channel_create(1, rights, rights | SYS_RIGHT_TRANSFER, &peer);
+    if (endpoint < 0)
+        return endpoint;
+    sync.endpoint = endpoint;
+    sync.store = store;
+    sync.space = store->host;
+    return peer;
+}
+
+static void sync_release(void) {
+    cell_assert(cell_cap_drop(sync.endpoint) == 0);
+    /* Dropping the endpoint stops delivery. A HELLO already in the CQ owns a
+     * received Memory handle even if the runtime has yet to see it. Leave an
+     * APPLY notice already returned to the program for its cell_event_done. */
+    for (uint32_t k = 0, n = 0; n < SYS_CQ_ENTRIES; n++) {
+        const struct sys_event* e = cell_event_peek(k);
+        if (!e)
+            break;
+        if (e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync.endpoint
+            || e->seq == sync.seen)
+        {
+            k++;
+            continue;
+        }
+        cell_assert(e->ncaps <= SYS_MSG_CAPS);
+        for (uint32_t i = 0; i < e->ncaps; i++)
+            cell_assert(cell_cap_drop((int64_t)e->caps[i]) == 0);
+        cell_event_remove(k);
+    }
+    if (sync.memory)
+        cell_assert(cell_cap_drop(sync.memory) == 0);
+    if (sync.scratch)
+        cell_assert(cell_cap_drop(sync.scratch) == 0);
+    memset(&sync, 0, sizeof sync);
+}
+
+int64_t cell_sync_close(void) {
+    if (!sync.endpoint)
+        return SYS_E_INVALID;
+    if (sync.boot)
+        return SYS_E_BUSY;
+    sync_release();
+    return 0;
 }
 
 int64_t cell_sync_endpoint(void) {
-    return sync_endpoint;
+    return sync.endpoint;
 }
 
-static void sync_ack(int64_t applied, uint64_t generation) {
-    struct sync_message m;
-    memset(&m, 0, sizeof m);
-    m.kind = SYNC_ACK;
-    m.applied = applied;
-    m.generation = generation;
-    cell_assert(cell_msg_send(sync_endpoint, &m, sizeof m, NULL, 0, 0) == 0);
+static int sync_ack(int64_t applied, uint64_t generation) {
+    struct sync_message ack = { .kind = SYNC_ACK, .applied = applied, .generation = generation };
+    int64_t             r = cell_msg_send(sync.endpoint, &ack, sizeof ack, NULL, 0, 0);
+    if (r < 0 && r != SYS_E_CLOSED) {
+        sync_release(); /* the Channel can no longer carry the result */
+        return 2;
+    }
+    return 1;
 }
 
-/* Entry i of the batch at *at: its key and entry bytes checked against
- * the tree's key, parsed into e; *at moves on. 0, or KV_E_CORRUPT. */
+/* Decode the next entry from the private batch copy. Advance by its padded size. */
 static int64_t sync_entry(
     uint64_t*         at,
     uint64_t          bytes,
     const uint8_t     hash_key[SHA256_SIZE],
     const uint8_t**   key,
     uint32_t*         key_len,
-    const uint8_t**   entry,
-    uint32_t*         entry_len,
     struct kvt_entry* e) {
     struct sync_entry h;
-    if (*at + sizeof h > bytes) {
+    if (*at + sizeof h > bytes)
         return KV_E_CORRUPT;
-    }
-    memcpy(&h, sync_batch + *at, sizeof h);
+    memcpy(&h, sync.batch + *at, sizeof h);
     uint64_t n = sizeof h + h.key_len + h.entry_len;
-    if (h.key_len > KVT_KEY_MAX || h.entry_len > KVTS_FRAME_MAX || *at + n > bytes) {
+    if (h.key_len > KVT_KEY_MAX || h.entry_len > KVTS_FRAME_MAX || *at + n > bytes)
         return KV_E_CORRUPT;
-    }
-    *key = sync_batch + *at + sizeof h;
+    *key = sync.batch + *at + sizeof h;
     *key_len = h.key_len;
-    *entry = *key + h.key_len;
-    *entry_len = h.entry_len;
-    if (!kvt_leaf_check(&sync_tree, hash_key, *key, *key_len, *entry, *entry_len, e)) {
+    if (!kvt_leaf_check(&sync_tree, hash_key, *key, h.key_len, *key + h.key_len, h.entry_len, e))
         return KV_E_CORRUPT;
-    }
     *at += (n + 7) & ~(uint64_t)7;
     return 0;
 }
 
+/* Return one for a winner, zero for a leaf already superseded. */
+static int64_t merge_leaf(
+    int64_t w, const uint8_t* key, uint32_t klen, const struct kvt_entry* remote) {
+    struct kvt_entry local;
+    int64_t          r = kvt_get(&sync_tree, w, key, klen, &local);
+    if (r < 0 && r != KV_E_NOTFOUND)
+        return r;
+    if (local.hash
+        && (remote->clock < local.clock
+            || (remote->clock == local.clock
+                && memcmp(remote->hash, local.hash, SHA256_SIZE) <= 0)))
+        return 0;
+    r = kvt_put_clocked(
+        &sync_tree,
+        w,
+        key,
+        klen,
+        remote->value,
+        remote->value_len,
+        remote->clock,
+        remote->tombstone);
+    return r < 0 ? r : 1;
+}
+
 /* The batch by the owner's rule in one merge transaction, the store then
- * committed alone: the entries applied, or an error; KV_E_BUSY when the
- * program holds the writer. Every entry is checked before the
+ * committed alone: the entries applied, or an error. Every entry is checked before the
  * transaction begins, so nothing is half applied. */
-static int64_t sync_apply(const struct sync_message* m, uint64_t* generation) {
-    struct kv* s = cell_store();
-    if (sync_batch == NULL || m->bytes > sync_batch_size) {
-        return KV_E_INVALID;
-    }
-    if (s->writer.open) {
-        return KV_E_BUSY;
-    }
+static int64_t sync_merge(struct kv* s, const struct sync_message* m, uint64_t* generation) {
     kvt_attach(&sync_tree, s);
     int64_t         r = kv_begin_read(s, 0);
     struct kvt_info info;
@@ -154,11 +277,9 @@ static int64_t sync_apply(const struct sync_message* m, uint64_t* generation) {
     uint64_t clock = 0;
     for (uint32_t i = 0; i < m->count; i++) { /* pass 1: whole, well formed, the highest clock */
         const uint8_t*   key;
-        const uint8_t*   entry;
         uint32_t         klen;
-        uint32_t         elen;
         struct kvt_entry e;
-        r = sync_entry(&at, m->bytes, info.meta.hash_key, &key, &klen, &entry, &elen, &e);
+        r = sync_entry(&at, m->bytes, info.meta.hash_key, &key, &klen, &e);
         if (r < 0) {
             return r;
         }
@@ -166,6 +287,8 @@ static int64_t sync_apply(const struct sync_message* m, uint64_t* generation) {
             clock = e.clock;
         }
     }
+    if (at != m->bytes)
+        return KV_E_CORRUPT;
     int64_t w = kvt_begin_merge(&sync_tree, 0, kvt_now_ms(cell_time()), clock);
     if (w < 0) {
         return w;
@@ -174,43 +297,28 @@ static int64_t sync_apply(const struct sync_message* m, uint64_t* generation) {
     int64_t applied = 0;
     for (uint32_t i = 0; i < m->count; i++) { /* pass 2: last writer wins */
         const uint8_t*   key;
-        const uint8_t*   entry;
         uint32_t         klen;
-        uint32_t         elen;
         struct kvt_entry remote;
-        struct kvt_entry local;
-        cell_assert(
-            sync_entry(&at, m->bytes, info.meta.hash_key, &key, &klen, &entry, &elen, &remote)
-            == 0);
-        r = kvt_get(&sync_tree, w, key, klen, &local);
-        cell_assert(r >= 0 || r == KV_E_NOTFOUND);
-        if (r >= 0 || local.hash != NULL) {
-            int wins = remote.clock != local.clock
-                         ? remote.clock > local.clock
-                         : memcmp(remote.hash, local.hash, 32) > 0;
-            if (!wins) {
-                continue;
-            }
+        cell_assert(sync_entry(&at, m->bytes, info.meta.hash_key, &key, &klen, &remote) == 0);
+        r = merge_leaf(w, key, klen, &remote);
+        if (r < 0) {
+            if (sync_tree.w.open)
+                cell_assert(kvt_abort(&sync_tree, w) == 0);
+            return r;
         }
-        cell_assert(
-            kvt_put_clocked(
-                &sync_tree,
-                w,
-                key,
-                klen,
-                remote.value,
-                remote.value_len,
-                remote.clock,
-                remote.tombstone)
-            == 0);
-        applied++;
+        applied += r;
     }
+    uint8_t before[KV_PAGE_SIZE];
+    memcpy(before, s->base, sizeof before);
     r = kvt_commit(&sync_tree, w);
     if (r < 0) {
         return r;
     }
-    int64_t g = cell_commit(&store_handle, 1, 0);
+    int64_t g = cell_commit(&sync.space, 1, 0);
     if (g < 0) {
+        memcpy(s->base, before, sizeof before);
+        w = kv_begin_write(s, 0); /* return any newly grown blocks to the free set */
+        cell_assert(w >= 0 && kv_abort(s, w) == 0);
         return g;
     }
     *generation = (uint64_t)g;
@@ -219,50 +327,96 @@ static int64_t sync_apply(const struct sync_message* m, uint64_t* generation) {
 
 /* An APPLY now, or kept for cell_sync_idle while the writer is open. */
 static int sync_take(const struct sync_message* m) {
-    uint64_t generation = 0;
-    int64_t  applied = sync_apply(m, &generation);
-    if (applied == KV_E_BUSY) {
-        sync_pending_msg = *m;
-        sync_pending = 1;
-        return 2; /* no notice: it was not applied yet */
+    struct kv* s = sync.store;
+    if (s->writer.open) {
+        sync.pending = *m;
+        return 2;
     }
-    sync_ack(applied, generation);
-    return 1;
+    uint64_t generation = 0;
+    int64_t  applied = s->host == sync.space ? cell_space_prepare(s->base) : SYS_E_INVALID;
+    if (applied == 0) {
+        int64_t (*prepare)(const void*) = s->prepare;
+        s->prepare = cell_space_prepare;
+        applied = sync_merge(s, m, &generation);
+        s->prepare = prepare;
+    }
+    sync.pending.kind = 0;
+    return sync_ack(applied, generation);
+}
+
+/* Read the peer's Memory without mapping it. Both validation passes and
+ * deferred retry see only this private copy. A quota refusal is retryable. */
+static int64_t copy_batch(uint64_t bytes) {
+    if (!sync.scratch) {
+        int64_t h = cell_mem_create(SYNC_BATCH_SIZE);
+        if (h < 0)
+            return h;
+        sync.batch = cell_mem_map(h, NULL);
+        if (!sync.batch) {
+            cell_assert(cell_cap_drop(h) == 0);
+            return SYS_E_FULL;
+        }
+        sync.scratch = h;
+    }
+    for (uint64_t off = 0; off < bytes; off += SYS_MEM_COPY_MAX) {
+        uint64_t n = bytes - off;
+        if (n > SYS_MEM_COPY_MAX)
+            n = SYS_MEM_COPY_MAX;
+        if (!cell_mem_copy(sync.memory, (int64_t)off, sync.batch + off, (int64_t)n, SYS_RIGHT_READ))
+            return SYS_E_RIGHTS;
+    }
+    return 0;
+}
+
+static int sync_invalid(const struct sys_event* e) {
+    for (uint32_t i = 0; i < e->ncaps; i++)
+        cell_assert(cell_cap_drop((int64_t)e->caps[i]) == 0);
+    sync_release();
+    return 2;
 }
 
 int cell_sync_event(const struct sys_event* e) {
-    if (sync_endpoint == 0 || e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync_endpoint)
-    {
+    if (!sync.endpoint || e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync.endpoint)
         return 0;
-    }
-    if (sync_seen == e->seq) {
-        return 1; /* handled when it was first seen: the program's notice */
-    }
-    sync_seen = e->seq; /* not its place: cell_event_remove may move it */
+    if (sync.seen == e->seq)
+        return 1;
+    sync.seen = e->seq;
     struct sync_message m;
-    cell_assert(e->size == sizeof m); /* the replicator's: a bug on one side otherwise */
+    if (e->size != sizeof m)
+        return sync_invalid(e);
     memcpy(&m, e->payload, sizeof m);
+    if (m.applied || m.generation)
+        return sync_invalid(e);
     if (m.kind == SYNC_HELLO) {
-        struct sys_mem_info info;
-        cell_assert(e->ncaps != 0 && sync_batch == NULL);
-        sync_batch = cell_mem_map((int64_t)e->caps[0], &info);
-        cell_assert(sync_batch != NULL);
-        sync_batch_size = info.size;
+        if (e->ncaps != 1 || sync.memory || m.count || m.bytes)
+            return sync_invalid(e);
+        int64_t h = (int64_t)e->caps[0];
+        uint8_t byte;
+        if (hcall(SYS_OP_MEM_MAP, h, 0, 0, 0, 0, 0) != SYNC_BATCH_SIZE
+            || !cell_mem_copy(h, 0, &byte, 1, SYS_RIGHT_READ))
+            return sync_invalid(e);
+        sync.memory = h;
         return 2;
     }
-    cell_assert(m.kind == SYNC_APPLY && !sync_pending);
-    return sync_take(&m);
+    if (m.kind != SYNC_APPLY || e->ncaps || !sync.memory || sync.pending.kind)
+        return sync_invalid(e);
+    if (!m.count || m.bytes > SYNC_BATCH_SIZE || m.bytes % 8
+        || m.count > m.bytes / (sizeof(struct sync_entry) + 1 + KVT_HEADER))
+        return sync_ack(KV_E_CORRUPT, 0);
+    if (sync.boot) {
+        int64_t r = default_store_open ? 0 : default_open(1);
+        if (r < 0)
+            return sync_ack(r, 0);
+        if (!sync.store->writable)
+            return sync_ack(KV_E_READONLY, 0);
+    }
+    int64_t r = copy_batch(m.bytes);
+    return r < 0 ? sync_ack(r, 0) : sync_take(&m);
 }
 
 void cell_sync_idle(void) {
-    if (!sync_pending || cell_store()->writer.open) {
-        return;
-    }
-    sync_pending = 0;
-    uint64_t generation = 0;
-    int64_t  applied = sync_apply(&sync_pending_msg, &generation);
-    cell_assert(applied != KV_E_BUSY);
-    sync_ack(applied, generation);
+    if (sync.pending.kind && !sync.store->writer.open)
+        (void)sync_take(&sync.pending);
 }
 
 void cell_store_id(uint64_t id[2]) {
@@ -297,81 +451,116 @@ void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
 }
 
 int64_t cell_kv_open_prepared(int64_t handle, struct kv* s) {
-    return open_live(handle, s, 1);
+    return open_view(handle, s, 0, 1, NULL);
 }
 
 int64_t cell_kv_open(int64_t handle, struct kv* s) {
-    return open_live(handle, s, 0);
+    return open_view(handle, s, 0, 0, NULL);
 }
 
-static int64_t open_live(int64_t handle, struct kv* s, int prepare) {
+static int64_t open_view(
+    int64_t handle, struct kv* s, int snapshot, int prepare, struct sys_space_info* info) {
+    /* Failed opens unmap the whole handle. Reject reuse before reserving
+     * any slots, so that a failed second open cannot unmap the first. */
+    if (!s)
+        return SYS_E_INVALID;
+    if (sync.boot && s != &default_store && handle == store_handle)
+        return SYS_E_BUSY;
+    for (size_t i = 0; i < KV_VIEWS_MAX; i++)
+        if (views[i].store == s || (views[i].store && views[i].handle == handle))
+            return SYS_E_BUSY;
     uint64_t va = cell_space_reserve(handle, KV_BLOCKS_MAX);
-    if (va == 0) {
+    if (!va)
         return SYS_E_FULL;
-    }
-    int64_t r = cell_space_map_at(handle, 0, 1, va, &kv_info); /* block 0's report: the size */
-    if (r == 0 && kv_info.blocks > KV_BLOCKS_MAX) {
-        r = SYS_E_INVALID; /* a space larger than a store may be */
+    int64_t (*map)(int64_t, uint64_t, uint64_t, uint64_t, struct sys_space_info*) =
+        snapshot ? cell_space_snapshot_at : cell_space_map_at;
+    int64_t r = map(handle, 0, 1, va, &kv_info);
+    if (r == 0 && kv_info.blocks > KV_BLOCKS_MAX)
+        r = SYS_E_INVALID;
+    int             writable = r == 0 && !snapshot && (kv_info.rights & SYS_RIGHT_WRITE);
+    struct kv_view* bound = sync.endpoint ? view_of(sync.store) : NULL;
+    if (writable && bound && !memcmp(bound->id, kv_info.id, sizeof bound->id)) {
+        r = SYS_E_BUSY;
+    } else if (writable && s != &default_store && handle != store_handle) {
+        /* The permanent default KV cannot be reopened to catch up with an
+         * alias that grew past its mapping. Keep its writable view unique. */
+        r = default_alias(kv_info.id);
     }
     if (r == 0 && kv_info.blocks > 1) {
-        r = cell_space_map_at(handle, 1, kv_info.blocks - 1, va + SYS_BLOCK_SIZE, NULL);
+        struct sys_space_info rest;
+        r = map(handle, 1, kv_info.blocks - 1, va + SYS_BLOCK_SIZE, &rest);
+        if (r == 0 && snapshot && rest.generation != kv_info.generation)
+            r = KV_E_BUSY;
     }
     if (r == 0 && prepare)
         r = cell_space_prepare((void*)(uintptr_t)va);
     if (r == 0) {
-        uint32_t writable = (kv_info.rights & SYS_RIGHT_WRITE) != 0;
+        if (info)
+            *info = kv_info;
         r = kv_open(
-            s, (void*)(uintptr_t)va, (uint32_t)kv_info.blocks, KV_BLOCKS_MAX, writable, handle);
+            s,
+            (void*)(uintptr_t)va,
+            (uint32_t)kv_info.blocks,
+            KV_BLOCKS_MAX,
+            (uint32_t)writable,
+            handle);
     }
     if (r < 0) {
-        cell_space_unmap(handle); /* the handle stays the caller's */
+        cell_space_unmap(handle);
+    } else if (writable) {
+        struct kv_view* view = view_of(NULL);
+        cell_assert(view != NULL); /* each writer reserved a full slot run */
+        view->store = s;
+        view->handle = handle;
+        memcpy(view->id, kv_info.id, sizeof view->id);
     }
     return r;
 }
 
 int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_info* info) {
-    uint64_t va = cell_space_reserve(handle, KV_BLOCKS_MAX);
-    if (va == 0) {
-        return SYS_E_FULL;
-    }
-    struct sys_space_info rest;
-    int64_t r = cell_space_snapshot_at(handle, 0, 1, va, &kv_info); /* block 0's report: the size */
-    if (r == 0 && kv_info.blocks > KV_BLOCKS_MAX) {
-        r = SYS_E_INVALID;
-    }
-    if (r == 0 && kv_info.blocks > 1) {
-        r = cell_space_snapshot_at(handle, 1, kv_info.blocks - 1, va + SYS_BLOCK_SIZE, &rest);
-        if (r == 0 && rest.generation != kv_info.generation) {
-            r = KV_E_BUSY; /* a commit between the two maps: two revisions, not one */
-        }
-    }
-    if (r == 0) {
-        if (info != NULL)
-            *info = kv_info;
-        r = kv_open(s, (void*)(uintptr_t)va, (uint32_t)kv_info.blocks, KV_BLOCKS_MAX, 0, handle);
-    }
-    if (r < 0) {
-        cell_space_unmap(handle);
-    }
-    return r;
+    return open_view(handle, s, 1, 0, info);
 }
 
 int64_t cell_kv_close(struct kv* s) {
-    cell_assert(s->host > 0 && !s->writer.open && s->readers_open == 0);
+    if (s == &default_store)
+        return SYS_E_BUSY;
+    if (!s || !s->base || s->host <= 0)
+        return SYS_E_INVALID;
+    cell_assert(!s->writer.open && s->readers_open == 0);
+    if (sync.endpoint && sync.store == s)
+        sync_release();
     int64_t handle = s->host;
+    if (s->writable) {
+        struct kv_view* view = view_of(s);
+        cell_assert(view && view->handle == handle);
+        for (size_t i = 0; i < KV_VIEWS_MAX; i++)
+            if (views[i].store && views[i].store->writable && views[i].store->blocks < s->blocks
+                && !memcmp(views[i].id, view->id, sizeof view->id))
+                views[i].needs_reopen = 1;
+        memset(view, 0, sizeof *view);
+    }
     s->base = NULL;
     s->blocks = 0;
     s->host = 0;
+    if (handle == store_handle) {
+        cell_space_unmap(handle);
+        return 0; /* a caller that opened the boot handle borrowed it */
+    }
     return cell_space_close(handle);
 }
 
 int64_t kv_host_grow(struct kv* s) {
-    int64_t n = cell_space_grow(s->host, 1);
-    if (n < 0) {
-        return n;
-    }
-    cell_assert((uint64_t)n == (uint64_t)s->blocks + 1); /* one cell maps a store */
     uint64_t va = (uint64_t)(uintptr_t)s->base + (uint64_t)s->blocks * SYS_BLOCK_SIZE;
+    /* GROW can succeed while MAP has no free window. Map that existing
+     * block on retry. An out-of-range block gives INVALID before sv checks
+     * its window quota (SYS_OP_SPACE_MAP). */
+    int64_t r = cell_space_map_at(s->host, s->blocks, 1, va, NULL);
+    if (r != SYS_E_INVALID)
+        return r;
+    int64_t n = cell_space_grow(s->host, 1);
+    if (n < 0)
+        return n;
+    cell_assert((uint64_t)n == (uint64_t)s->blocks + 1);
     return cell_space_map_at(s->host, s->blocks, 1, va, NULL);
 }
 

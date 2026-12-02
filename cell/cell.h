@@ -268,7 +268,10 @@ uint64_t cell_space_run_unmap(int64_t handle);
  * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens
  * the store in it, s the app's own struct kv: 0, or SYS_E_FULL for no
  * run, SYS_E_INVALID for a space larger than a store, sv's error for the
- * map, or kv_open's; the handle stays the app's. The store grows the
+ * map, or kv_open's; the handle stays the app's. SYS_E_BUSY protects
+ * the selected writer and the default Space's permanent writable view.
+ * A caller can release a read-only snapshot with cell_space_unmap and
+ * retain its handle. Close writable views with cell_kv_close. The store grows the
  * space by a block as it needs one. cell_kv_close, with no transaction
  * open: the mapping removed and the handle dropped. The store's
  * durability is cell_commit of its handle, with whatever belongs in the
@@ -319,13 +322,26 @@ void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store 
 /* The sync Channel (docs/kvr.md 5, cell/sync.h): with a replicator in the
  * Garden, batches of another Garden's entries arrive on it, and the
  * runtime applies each between the program's turns, in cell_event_next
- * and cell_event_wait: by last writer wins into the default store's
+ * and cell_event_wait: by last writer wins into the selected store's
  * tree, the store committed alone, the batch acknowledged, and the APPLY
  * message then handed to the program as it is, a message on
  * cell_sync_endpoint(), so that a program showing its store may refresh.
  * A batch that arrives while the program holds the store's writer is
- * applied at a later call, with no notice. 0 without a replicator. */
+ * applied at a later call, with no notice. The boot endpoint selects the
+ * default store. cell_sync_endpoint returns 0 when no Channel is bound. */
 int64_t cell_sync_endpoint(void);
+/* Bind root 0 of an open writable KV and return the peer endpoint with SEND,
+ * RECV and TRANSFER. The owner keeps the other end of the one-slot Channel.
+ * Bind the default Space with cell_store(). A second writable view prevents
+ * binding. If it grew the Space, reopen the shorter view before binding it.
+ * Closing an explicit binding drops its batch Memory and cancels pending work.
+ * Closing its KV also closes the binding. The default KV and boot binding live
+ * until cell exit and return SYS_E_BUSY on close. Use cell_sync_close to detach
+ * an explicit binding from the default KV. Closing without a binding returns
+ * SYS_E_INVALID. Close removes unread sync messages from the CQ and can
+ * invalidate pointers returned by cell_event_next/peek. */
+int64_t cell_sync_bind(struct kv* store);
+int64_t cell_sync_close(void);
 
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
  * id kvt_init takes, the key from the store's space id, which names the
