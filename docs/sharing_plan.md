@@ -69,12 +69,34 @@ and an already-running Garden into the same Add confirmation. Check Cancel,
 sign-in/resume and successful launch with an actual link delivered to a
 friend. The raw hash remains usable from the clipboard.
 
-Later milestones cover per-store subscriptions, live records and snapshot
-catch-up through KV merge. Exercise subscription during a write, duplicates,
-gaps and concurrent offline edits, then compare final roots on reconnect.
 Published symbols, boot by a system root and range-readable blobs have their
 own acceptance criteria.
 [Source milestones](source_plan.md#sharing-and-boot-from-a-source-root) · [Blobs](blobs.md)
+
+## Acceptance for one account store
+
+These are proposed milestone 13 checks for the [account sync protocol](sharing.md#account-sync-for-one-selected-store).
+Start with the [owner binding fixture](kvr.md#one-selected-replica), then
+unpack the same Garden.app starter disk into two fresh profiles A and B.
+Sign both into one disposable account and C into another. Record durable
+roots and envelope counts per destination. Use
+synthetic items and inspect their cleartext only at the calling endpoint.
+
+| Case | Exercise | Pass condition |
+| --- | --- | --- |
+| Packaged boot | Stage, activate and boot the combined AP, vault and replicator root through Garden.app's packaging path. Also boot saved AP-only and raw-link roots. | Each role has a distinct slot. Source sharing and the selected store both work through AP. KVR has no System capability or id-only store access. Earlier roots boot with their original role slots and ports. |
+| A and B select the same logical store | Check A and B have identical starter disk identities. Start B with an empty account tree. On A mark a data item and a signing key. Commit another item during the first pull. | Distinct AP peer IDs elect one leader. Each independently created tree has a persistent replica ID. B reads both data items and signs a challenge verifiable with the original public key. Both durable roots agree. A repeated pull applies zero leaves. |
+| Another account | In the test fixture give C the topic and the disposable store's transport secret. Join C first, then A. Send a correctly tagged, directed store frame from C, whose real AP membership names the other account. Join B and write a fresh marked item on A while C stays. Separately give C a saved ciphertext row. | Verify the fixture tag independently. A never selects C even when it is the only candidate. Neither A nor B sends inventory, hints or rows to C or applies C's frame. B receives the new item while C is present. C cannot open the supplied row. |
+| Local-only item and unselected tree | Put an unmarked item on A. Put a sentinel in another root-0 tree present on both disks. Try opening that tree over the selected session. | The item works only on A. Neither it nor its name enters the selected inventory. The other store gets no hint or successful open, and B's sentinel tree keeps its original root. The vault refuses an account mark while signed out or in the account compartment. |
+| Disconnect and rejoin | Disconnect only B with an owner batch pending on A. Keep A's subscription alive and release the old ACK during B's rejoin. Repeat with a full relay restart and concurrent offline edits, including a tombstone. | A retires the old endpoint and sends a fresh HELLO for B's new peer ID. The old ACK cannot complete a new request. Both pulls run without a new write. Disjoint edits survive, the shared row has the same clock/hash winner, and both durable roots include the tombstone. |
+| Compartment quota | With one free item slot, A and B each put a different marked item offline. Rejoin, then forget A's item on A. Repeat with disjoint values that together exceed the byte limit. | Both successful offline writes remain on their originating disks. Both sides report incomplete sync with `Full` and stay within quota. They wait without a reconnect loop. The forget propagates, B's item fits on A, and both durable roots agree. |
+| Receiver power loss | Pause B's flush after its final APPLY ACK. Cut B's power before the flush. Repeat, this time letting both peers report the matching durable root before signing A out and cutting B's power. | In the first run the item is still pending on A and catch-up can retry. In the second B reboots with the item readable and the signing key usable. |
+| Sign-out | With a batch pending, sign A out offline. Reboot A, try a late batch or retry, then sign into C's account. Finally sign A back into the original account. | Before re-enrollment A has no old replica and cannot open a saved row. Its local-only item survives. B can still read and use every previously synced item with its original clocks and root. No tombstone was sent. The replacement account receives no old row. Re-enrollment fetches a fresh replica from B. |
+
+Vault step 5 also checks that a client cannot derive the tier key and that
+the production authority retains only a public verifier as key material.
+[Authority gate](sharing.md#sign-out-and-the-authority-gate) ·
+[Vault acceptance](vault_plan.md#5-add-the-account-tier-and-sync)
 
 ## The quic cell and the G replacement
 

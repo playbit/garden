@@ -46,7 +46,10 @@ int64_t task_memory_init(void);
  * that cannot map guest memory by address. */
 int64_t task_memory_fd(void);
 /* MAP returns 0 for a new grant and 1 if the task has exited. UNMAP
- * returns the number of mapped host pages removed. Both return <0 on error. */
+ * returns the number of mapped host pages removed. Both return <0 on error,
+ * the host's negative errno: TASK_E_NOMEM where it has no memory for the
+ * grant (Linux UAPI asm-generic/errno-base.h, ENOMEM). */
+#define TASK_E_NOMEM (-12)
 int64_t task_map(int pidfd, uint64_t va, uint64_t size, const uint8_t* host, int prot);
 int64_t task_unmap(int pidfd, uint64_t va, uint64_t size);
 

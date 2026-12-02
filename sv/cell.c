@@ -15,7 +15,6 @@
 #include "sv/vm.h"
 #include "sv/mem.h"
 #include "sv/print.h"
-#include "sv/linux.h"
 #include "sv/room.h"
 #include "sv/space.h"
 #include "sv/store.h"
@@ -87,54 +86,12 @@ static _Noreturn void binary_dead(const char* path, const char* what) {
     sv_exit(SV_EXIT_SV_ERROR);
 }
 
-static uint32_t file_load(const char* path, uint64_t* size, uint64_t max, bool optional) {
-    int64_t fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
-    if (optional && fd == -LINUX_ENOENT)
-        return UINT32_MAX;
-    if (fd < 0) {
-        binary_dead(path, "cannot open the binary");
-    }
-    int64_t end = linux_lseek(fd, 0, LINUX_SEEK_END);
-    if (end < 0 || linux_lseek(fd, 0, LINUX_SEEK_SET) != 0) {
-        binary_dead(path, "cannot seek in the binary");
-    }
-    if (end == 0) {
-        binary_dead(path, "the binary is empty");
-    }
-    if ((uint64_t)end > max) {
-        binary_dead(path, "file exceeds its boot size limit");
-    }
-    uint64_t n = (uint64_t)end;
-    int64_t  object = object_create_memory(
-        (n + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1), OBJECT_OWNER_SV, NULL, 0);
-    if (object < 0) {
-        sv_die("no room for a binary");
-    }
-    uint8_t* dst = object_at((uint32_t)object)->host;
-    uint64_t got = 0;
-    while (got < n) { /* Bound: every turn adds a byte to got <= n, or ends the run */
-        int64_t r = linux_read(fd, dst + got, n - got);
-        if (r == -LINUX_EINTR) {
-            continue;
-        }
-        if (r <= 0) {
-            binary_dead(path, "cannot read the binary");
-        }
-        got += (uint64_t)r;
-    }
-    if (linux_close(fd) < 0) {
-        binary_dead(path, "cannot close the binary");
-    }
-    *size = n;
-    return (uint32_t)object;
-}
-
 uint32_t cell_system_assets(uint64_t* size) {
-    return file_load("/system-assets", size, SYS_MEMORY_SIZE_MAX, true);
+    return host_file_load("/system-assets", size, SYS_MEMORY_SIZE_MAX, true);
 }
 
 static uint32_t binary_load(const char* path, uint64_t* size) {
-    return file_load(path, size, SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA, false);
+    return host_file_load(path, size, SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA, false);
 }
 
 uint32_t cell_binary_load(const char* path, uint64_t* size) {
@@ -3240,7 +3197,7 @@ static int64_t op_cell_stop(struct cell* c, const struct sys_slot* s) {
  * that may end it. Paused, a runnable cell is kicked as a stop kicks it
  * (sv_cell_stop): out of vm_run on whichever thread serves it, its
  * own or a borrower's, which gives it back (lend_turn), and its own
- * thread parks it (cell_thread); a waiting one stays in WAIT
+ * thread parks it (cell_step); a waiting one stays in WAIT
  * (wake_if_waiting). Resumed, the kick is taken back, a stop's never
  * being among them, and the cell runs; a waiting one with events is
  * woken as an event would have woken it, which may hand it the
@@ -3529,8 +3486,7 @@ static int64_t op_random(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(c, s->a, s->b)) {
         return SYS_E_BOUNDS;
     }
-    /* The kernel generator was initialized when sv made the store IDs. */
-    int64_t got = linux_getrandom(cell_ram_at(c, s->a), s->b);
+    int64_t got = host_random(cell_ram_at(c, s->a), s->b);
     return got == (int64_t)s->b ? 0 : SYS_E_IO;
 }
 
@@ -3712,7 +3668,7 @@ static int ends_in_wait(const struct cell* c) {
  * and then the hand-off ("The hand-off" above). The one cell the slots
  * made runnable, if they left c parked in WAIT, runs on this thread from
  * here: c lends, and the thread's loop turns on that cell's task
- * (cell_thread, lend_turn). In every other case that cell's own thread is
+ * (cell_step, lend_turn). In every other case that cell's own thread is
  * woken, later than where it became runnable by the slots between that
  * one and the WAIT; it could not have run before now, since finishing its
  * own WAIT takes the lock this thread holds. A cell on a borrowed thread
@@ -4208,7 +4164,7 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
      * the admitted span without another Garden fault event. */
     int64_t r = task_map(c->vm.pidfd, va, pages * SYS_PAGE_SIZE, ram_unit_host(c, u) + offset, 3);
     if (r != 0) {
-        return r == -LINUX_ENOMEM ? SYS_E_FULL : SYS_E_INVALID;
+        return r == TASK_E_NOMEM ? SYS_E_FULL : SYS_E_INVALID;
     }
     c->stack_pages += (uint32_t)pages;
     share->stack_pages += pages;
@@ -4434,16 +4390,6 @@ static void cell_turn(struct cell* c) {
     }
 }
 
-/* The thread sleeps until c's wake counter moves from what it is now, read
- * under the lock, so that a wake between the read and the sleep is not
- * lost (docs/m3.md 2). */
-static void cell_sleep(struct cell* c) {
-    uint32_t seen = c->wake;
-    sv_unlock();
-    (void)linux_futex_wait(&c->wake, seen); /* 0, -EAGAIN or -EINTR: woken, or never asleep */
-    sv_lock();
-}
-
 /* c's thread stops running the task of the cell it lent itself to, whose
  * own thread runs it from here: woken when the cell is runnable, or is to
  * stop. When it waits, that thread is asleep as it should be and the
@@ -4506,7 +4452,7 @@ static void lend_turn(struct cell* c) {
         return;
     }
     if (k->paused) {
-        handoffs.paused_ended++; /* k's own thread parks it (cell_thread) */
+        handoffs.paused_ended++; /* k's own thread parks it (cell_step) */
         lend_end(c);
         return;
     }
@@ -4528,67 +4474,56 @@ static void lend_turn(struct cell* c) {
     cell_turn(k);
 }
 
-/* The cell's thread (docs/m3.md 1, 2): the lock is held except around
- * vm_run and the sleep of a WAIT. The thread runs its own cell, sleeps
- * while that cell waits or the slot is free, and in between may run the
- * cell its own cell's last doorbell woke (the hand-off, lend_turn), while
- * the thread of a cell so run sleeps: the first thing it looks at, since
- * every other state of its cell is the borrower's to act on. */
-static _Noreturn void cell_thread(struct cell* c) {
-    sv_lock();
-    /* Bound: each turn is one vm_run, one drain or one sleep; the thread
-     * is the slot's, and sleeps while the slot is free (docs/m6.md 5). */
-    for (;;) {
-        if (c->borrower != NULL) {
-            cell_sleep(
-                c); /* woken when the lend ends with the cell runnable or to stop (lend_end) */
-            continue;
-        }
-        if (c->stopping && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
-            uint32_t fault = c->stopping == 2;
-            c->stopping = 0;
-            if (!fault) {
-                cell_out_flush(c);
-                say(c, "stopped\n");
-            }
-            cell_finish(c, fault ? SYS_EXIT_FAULTED : SYS_EXIT_STOPPED, fault);
-            cell_ended(c);
-            continue;
-        }
-        if (c->lent != NULL) {
-            lend_turn(c);
-            continue;
-        }
-        if (c->state == CELL_DONE && !c->exit_owed) {
-            sv_die("bug: a cell done whose slot the end of its turn left neither free nor owed");
-        }
-        if (c->state != CELL_RUNNABLE) { /* waiting, free, or done with its exit owed */
-            if (c->state == CELL_WAITING) {
-                sv_cell_stopped(); /* a flush due begins now; a deadlock ends the run */
-            }
-            if (c->state != CELL_RUNNABLE) {
-                cell_sleep(c);
-            }
-            continue;
-        }
-        if (c->paused) {
-            /* CELL_PAUSE: out of vm_run by its kick, or never in it. The
-             * thread sleeps, counted as one whose cell cannot run, until a
-             * resume or a stop clears the count and wakes it (cell_pause,
-             * sv_cell_stop); woken for another reason, it sleeps again. */
-            if (!c->pause_parked) {
-                sv_cell_park(c, true);
-            }
-            sv_cell_stopped(); /* a deadlock ends the run */
-            cell_sleep(c);
-            continue;
-        }
-        cell_turn(c);
+/* One step of the slot's thread (docs/m3.md 1, 2), under the lock, which
+ * it gives up around vm_run alone: true when the thread is to sleep until
+ * c's wake moves (cell_wake). The thread runs its own cell, sleeps while
+ * that cell waits or the slot is free, and in between may run the cell its
+ * own cell's last doorbell woke (the hand-off, lend_turn), while the
+ * thread of a cell so run sleeps: the first thing it looks at, since
+ * every other state of its cell is the borrower's to act on. Called for
+ * good by the slot's thread (sv/host.c, host_thread_start), and by the
+ * host test in place of one (sv/test/ring_test.c). */
+bool cell_step(struct cell* c) {
+    if (c->borrower != NULL) {
+        return true; /* woken when the lend ends with the cell runnable or to stop (lend_end) */
     }
-}
-
-static void cell_thread_entry(void* arg) {
-    cell_thread(arg);
+    if (c->stopping && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
+        uint32_t fault = c->stopping == 2;
+        c->stopping = 0;
+        if (!fault) {
+            cell_out_flush(c);
+            say(c, "stopped\n");
+        }
+        cell_finish(c, fault ? SYS_EXIT_FAULTED : SYS_EXIT_STOPPED, fault);
+        cell_ended(c);
+        return false;
+    }
+    if (c->lent != NULL) {
+        lend_turn(c);
+        return false;
+    }
+    if (c->state == CELL_DONE && !c->exit_owed) {
+        sv_die("bug: a cell done whose slot the end of its turn left neither free nor owed");
+    }
+    if (c->state != CELL_RUNNABLE) { /* waiting, free, or done with its exit owed */
+        if (c->state == CELL_WAITING) {
+            sv_cell_stopped(); /* a flush due begins now; a deadlock ends the run */
+        }
+        return c->state != CELL_RUNNABLE;
+    }
+    if (c->paused) {
+        /* CELL_PAUSE: out of vm_run by its kick, or never in it. The
+         * thread sleeps, counted as one whose cell cannot run, until a
+         * resume or a stop clears the count and wakes it (cell_pause,
+         * sv_cell_stop); woken for another reason, it sleeps again. */
+        if (!c->pause_parked) {
+            sv_cell_park(c, true);
+        }
+        sv_cell_stopped(); /* a deadlock ends the run */
+        return true;
+    }
+    cell_turn(c);
+    return false;
 }
 
 int64_t cell_thread_start(struct cell* c) {
@@ -4598,13 +4533,7 @@ int64_t cell_thread_start(struct cell* c) {
     if (c->has_thread) {
         sv_die("bug: a second thread for a slot");
     }
-    uint64_t flags = LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND
-                   | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS;
-    int64_t  r = -LINUX_ENOMEM;
-    if (!vm_refuse()) {
-        r = linux_clone_thread(
-            flags, c->stack + CELL_THREAD_STACK_SIZE, 1 + c->index, cell_thread_entry, c);
-    }
+    int64_t r = host_thread_start(c);
     if (r < 0) {
         return start_refused(START_THREAD, "clone", r);
     }
@@ -4631,9 +4560,7 @@ void cell_wake(struct cell* c) {
         return;
     }
     c->wake++;
-    if (linux_futex_wake(&c->wake, 1) < 0) {
-        sv_die("futex wake failed");
-    }
+    host_wake(&c->wake);
 }
 
 void cell_kick(struct cell* c) {

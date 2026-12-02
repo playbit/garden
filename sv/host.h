@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct cell;
 struct share;
 
 void* memset(void* dst, int c, size_t n);
@@ -21,6 +22,21 @@ _Noreturn void host_exit_group(int64_t code);
  * address or a negative errno. Discard returns whole pages to that state. */
 int64_t host_reserve(uint64_t size);
 int64_t host_discard(void* addr, uint64_t size);
+/* The file at path, at most max bytes, in a new Memory object of sv's own
+ * of whole pages: its index, and its bytes at *size. UINT32_MAX for an
+ * optional file that does not exist. Ends sv with a message for a file it
+ * cannot read, an empty one, one past max, or no room for the object. */
+uint32_t host_file_load(const char* path, uint64_t* size, uint64_t max, bool optional);
+/* Up to n bytes from the host's generator into buf: how many, or a
+ * negative errno. */
+int64_t host_random(void* buf, uint64_t n);
+/* A thread for c's slot on the slot's stack, numbered 1 + c's index
+ * (sv/sv.h, sv_thread): it takes the lock and calls cell_step(c) for good,
+ * asleep on c's wake word wherever a step says so. Its id, or a negative
+ * errno with nothing made. host_wake wakes the thread asleep on word, and
+ * ends sv if the host refuses. */
+int64_t host_thread_start(struct cell* c);
+void    host_wake(volatile uint32_t* word);
 
 /* What the room was asked for: the counts of the report. */
 enum room_use {

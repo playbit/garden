@@ -8,6 +8,8 @@
 #include "sv/sv.h"
 #include "sv/vm.h"
 
+_Static_assert(TASK_E_NOMEM == -LINUX_ENOMEM, "task_map's refusal for memory is the host's");
+
 static int64_t  pages_fd = -1;
 static uint64_t refuse_left;
 
