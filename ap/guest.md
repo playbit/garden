@@ -2,14 +2,16 @@
 
 The milestone 13 source owner and the `sys.ap` client share one conversation at a time.
 The source owner keeps the graph, verified cache and pins. The AP cell
-keeps the Playbit credential, selects peers, and authenticates and encrypts
-messages. It speaks [garden-ap/2](protocol.md) over the
+selects peers, and authenticates and encrypts messages. The
+[vault](../docs/vault.md) keeps the Playbit account key and signs the AP
+cell's proofs. The AP cell speaks [garden-ap/2](protocol.md) over the
 [QUIC cell's public stream interface](../docs/quic.md).
 
 ```mermaid
 flowchart LR
-  M[Mac runner] -->|Profile unlock key| A[Garden AP cell]
-  V[Encrypted record on guest disk] --> A
+  M[Mac runner] -->|Device secret| V[Vault cell]
+  M -->|Relay address and trust anchor| A[Garden AP cell]
+  V <-->|Proofs and identity| A
   S[Source owner and Pong codec] <-->|Local Channel| A
   A <-->|Authenticated stream| Q[QUIC cell]
   Q <-->|UDP| R[Garden AP server]
@@ -40,27 +42,33 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)" --provider g
 ```
 
-For a named profile, boot the gateway, source owner, transport and AP cell.
-Assign the profile port explicitly to the AP client. Init gives the AP
-client receive access to that port, one source Channel and permission to
-request QUIC connections. It gives UDP to the transport cell.
+For a named profile, boot the gateway, source owner, transport, AP cell
+and vault. Assign the profile port explicitly to the AP client. Init gives
+the AP client receive access to that port, one source Channel, its vault
+compartment and permission to request QUIC connections. It gives UDP to
+the transport cell and the vault port to the vault.
 
 ```sh
-_build/garden boot -n alice offscreen=1 service=0 gateway=0 source=1 quic=2 quic_client=3 peer=3 \
-  _build/apps/gateway.bin _build/apps/source.bin _build/apps/quic.bin _build/apps/gardenap.g.bin
+_build/garden boot -n alice offscreen=1 service=0 gateway=0 source=1 quic=2 quic_client=3 peer=3 vault=4 \
+  _build/apps/gateway.bin _build/apps/source.bin _build/apps/quic.bin _build/apps/gardenap.g.bin \
+  _build/apps/vault.g.bin
 node host/macos/profile.mjs _build/alice.account \
-  "$PRIVATE_DIR/alice.unlock" "$ACCOUNT_ID_HEX" "$PRIVATE_SEED_FILE" "$EMAIL"
+  "$PRIVATE_DIR/alice.secret" "$ACCOUNT_ID_HEX" "$PRIVATE_SEED_FILE" "$EMAIL"
 ```
 
 The default profile resolves `ap.garden.playbit.app` on the host and sends its IPv4 address and DNS name to the guest. The guest verifies the public chain against Amazon Root CA 3, checks the name during TLS, and signs the same name in the account challenge. Run the profile command again on the next boot to refresh DNS. A custom test relay takes four additional arguments after the socket, `HOST PORT TLS-NAME CA-PEM`. The Go host client defaults to the same public endpoint using the system trust store.
 
-Use an owner-only directory for the host unlock file and a mode-0600
-seed file containing the 16-byte Playbit account secret in hex. Enrollment
-creates the 32-byte host unlock key exclusively. Supplying the same account ID, seed and unlock key with a
-corrected email replaces the saved selector and preserves the display label.
-On subsequent boots, omit the account ID, seed file and email. The cell reports `Garden AP profile unlocked` after checking
-the tag and committing a first enrollment. Socket write completion alone
-does not establish that the guest accepted the profile.
+Use an owner-only directory for the device secret's file and a mode-0600
+seed file containing the 16-byte Playbit account secret in hex. The tool
+writes the device secret to the vault's socket, `<name>.vault`, and waits
+for the vault's answer. Enrollment creates the 32-byte device secret
+exclusively when the file is missing, deposits the account key with the
+vault and has the AP cell sign in through the relay, which must be
+reachable. The cell reports `Garden AP enrolled`, or `Garden AP enrollment
+refused` with nothing kept, and then `Garden AP profile unlocked`. On
+subsequent boots, omit the account ID, seed file and email. When the
+device secret does not open the vault, the tool exits 2 and the cell
+reports `Garden AP profile locked`.
 
 On the author run `_build/garden src -n alice publish "$ROOT"`. On the
 other Garden run `_build/garden src -n bob add "$ROOT"`, then
@@ -89,47 +97,34 @@ The source store remains usable when the adapter closes.
 An explicit profile can name the two listener ports as
 `RELAY-PORT,PUBLIC-BLOB-PORT`. A profile with a public blob port uses opcode 3
 and appends the port as a big-endian u16. A relay-only profile uses opcode 1. With that port configured, the AP cell opens
-`garden-blob/2` streams for the filesystem. Upload uses a blob login proof.
-Download is anonymous. The filesystem receives stream endpoints while the
-AP cell keeps the account credential. It closes the upload connection on
-account replacement or sign-out.
+`garden-blob/2` streams for the filesystem. Upload uses a blob login proof,
+which the vault signs. Download is anonymous. The filesystem receives
+stream endpoints and no credential. The AP cell closes the upload
+connection on account replacement or sign-out.
 
-## Account custody and vault direction
+## Account custody
 
-The guest signs the Garden login proof. The AP cell stores the encrypted
-credential in a variable-sized persistent root of its named profile. Its
-object blocks stay on this replica. The root table contains the object
-reference. The Mac supplies an unlock key over the profile port at boot.
-The binary, source graph and kernel command line contain no account secret.
-A host process able to control this VM or read both the disk and its
-unlock key can access the credential.
+The vault signs the Garden login proof. The AP cell holds the account ID,
+the display label and the email, and names two key items it never reads:
+the account key and the signing seed. The binary, source graph, kernel
+command line and disk image contain no account secret in the clear. A
+host process able to control this VM, or to read both the disk and the
+device secret, can use the credential.
+[Keys, items and what is stored](../docs/vault.md)
 
-The standalone Mac app creates a mode-0600 unlock key in its own profile.
-The AP cell unlocks offline and accepts DNS updates on the profile port.
-If a restored disk has lost its host unlock key, Home opens signed out. A
-new sign-in must prove the Playbit key and be confirmed before the cell
-replaces the old encrypted credential. A canceled or refused sign-in leaves
-that credential recoverable with the original host key.
-Only Home and the AP cell receive the account Channel. Home submits a
-generation with each attempt. The AP cell offers a confirmed identity after
-SignedIn and saves it only on confirmation of the same pending generation.
-Cancel retires that offer. Sign out empties the credential root and retires
-the sharing conversation. Local source, installed versions and pins belong
-to the source owner.
-
-The original CLI enrollment object is 80 bytes. It contains a
-32-byte random enrollment salt followed by AES-256-GCM ciphertext and
-tag over the 16-byte account ID and 16-byte account secret. Its encryption
-key is HMAC-SHA256(host unlock key, salt). Each newly sealed record gets
-a fresh salt. The nonce is 11 zero bytes followed by 01 and the associated
-data is the ASCII string `garden.ap.profile.v1`. A v2 enrollment appends the
-display label, a zero byte and the normalized sign-in email to the plaintext.
-Headless enrollment uses an empty label. Home derives its salt by HMAC with
-the unlock key over `garden.ap.profile.salt.v1`, the fresh SignedIn peer ID
-and the complete plaintext. CLI reprovisioning checks the enrolled account
-and secret. A selector correction uses the first 16 bytes of the new enrollment salt in place of the peer ID. Older credentials still unlock. A confirmed email stored as the
-old display label can be used for sign-in. For an older ID-only profile,
-supply the email on reenrollment or sign in from Home.
+The standalone Mac app creates a mode-0600 device secret in its own
+profile. The vault opens offline, and the AP cell accepts DNS updates on
+the profile port. If a restored disk has lost its device secret, the
+vault stays locked and Home opens signed out. Home asks before it resets
+the vault, and a sign-in follows a reset. Until then the original device
+secret still opens the earlier credential.
+Only Home and the AP cell receive the account Channel. Home deposits the
+account key with the vault and submits a generation and a key slot with
+each attempt. The AP cell offers a confirmed identity after SignedIn and
+keeps it only on confirmation of the same pending generation. Cancel
+retires that offer and its keys. Sign out forgets the identity and its
+keys and retires the sharing conversation. Local source, installed
+versions and pins belong to the source owner.
 
 Headless Gardens can include Join with Resume in the early prefix. When Home
 manages the account, the guest sends Resume alone and checks the account
@@ -143,12 +138,16 @@ the private scope used for QUIC tickets.
 ```mermaid
 sequenceDiagram
     participant Home
+    participant Vault as Vault cell
     participant Account as Garden AP cell
     participant Relay as Garden relay
     participant Directory as Account authority
-    Home->>Account: Email, account key, attempt
+    Home->>Vault: Account key, under the attempt's slot
+    Home->>Account: Email, slot, attempt
     Account->>Relay: SignIn
     Relay-->>Account: Fresh challenge
+    Account->>Vault: Transcript
+    Vault-->>Account: Signature
     Account->>Relay: Signed proof
     Relay->>Directory: Resolve email and read verifier and status
     Directory-->>Relay: Account ID, current public key and status
@@ -156,30 +155,30 @@ sequenceDiagram
     Relay-->>Account: SignedIn with canonical ID, peer, token and display label
     Account-->>Home: Offer for this attempt
     Home->>Account: Confirm current attempt
-    Account->>Account: Commit encrypted credential
+    Account->>Vault: Put the identity naming the slot
     Account-->>Home: Display identity
 ```
 
-The standalone runner delivers the unlock key on console port 6. Home reads Paste actions through the desktop clipboard service.
+The standalone runner delivers the relay's name and trust anchor on console port 6 and the device secret on port 9. Home reads Paste actions through the desktop clipboard service.
 A named VM keeps a network device across staged-root restarts, and init
 grants the UDP endpoint to a root that names a QUIC provider.
 In a named VM, the supervisor opens port 6 when the root names Garden AP
-or the explicit boot assigns the peer port to the QUIC client. The named
-profile socket (`<name>.account`) supplies only that port. The raw peer
-socket (`<name>.peer.sock`) supplies only port 2, including across restarts.
+or the explicit boot assigns the peer port to the QUIC client, and port 9
+when it names the vault. The named profile socket (`<name>.account`)
+supplies only port 6 and the vault's (`<name>.vault`) only port 9. The raw
+peer socket (`<name>.peer.sock`) supplies only port 2, including across
+restarts.
 
 The Home acceptance boots a real desktop with a local relay and disposable
 identities. It exercises the form, interrupted admission, retry, local
-persistence and a second sign-in.
+persistence, a second sign-in, a device secret that does not open the
+vault, and a reset. The headless acceptance replaces a credential, cuts
+power around the confirming write and ends the vault's cell.
 
 ```sh
 python3 tools/sharing/test-home-signin.py --host "$(ipconfig getifaddr en0)"
+python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"
 ```
-
-Garden's planned vault is a cell of its own that holds the instance key
-and seals items for other cells, the Playbit credential first. In a VM the
-host supplies a device secret at boot without a guest password prompt. On
-hardware an optional password unlocks it. [Vault plan](../docs/vault_plan.md)
 
 ## Retained blob acceptance
 

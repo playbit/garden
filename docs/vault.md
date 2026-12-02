@@ -1,0 +1,339 @@
+# The vault
+
+The vault keeps what a copy of an instance's disk must not reveal. Today
+that is the Playbit account key and the Garden AP client's identity. One G
+cell, `sys.vault`, holds the instance key, seals each item by itself and
+serves fixed-size requests from cells of its own instance. `sv` and the
+store do no cryptography. What comes next is in the
+[vault plan](vault_plan.md).
+[The cell](../src/sys/vault.g) · [Protocol and client](../src/std/vault.g)
+
+## Who holds what
+
+| Part | Holds | Does not hold |
+| --- | --- | --- |
+| Mac runner | The device secret | Items |
+| `sv` | Every cell's memory. It copies the vault port's bytes and parses none. | A decision about items |
+| Init | Which cell gets which compartment | Keys |
+| Home | The control Channel, and an account key while the person types it | Items, the instance key |
+| `sys.vault` | The instance key, compartment keys and the secrets of key items | A network Channel, the System, an access list |
+| `sys.ap` | Its compartment Channel and its identity | The account key, the signing seed, the instance key |
+
+```mermaid
+flowchart LR
+    U["Mac runner"] -->|device secret, port 9| V["sys.vault"]
+    H["Home"] -->|deposit, reset| V
+    I["init"] -->|unlock port, compartment and control Channels| V
+    I -->|compartment Channel| A["sys.ap"]
+    A <-->|expand, sign, derive, put, get, forget| V
+    V --> S["Sealed rows in the vault's own root"]
+```
+
+`sv`, init, the kernel and the host are in the trust set, as they are for
+everything. Init starts the vault under the role `vault=`, before the AP
+client, and gives it three kinds of Channel and nothing else. A line or a
+root names `vault=` exactly when it names the AP client, the one cell with
+a compartment.
+[Init's wiring](../apps/init.c) · [Roles of a root](store.md#the-boot-space)
+
+## Keys
+
+- **Instance key.** 32 bytes from `randombytes`, made at the first unlock
+  and never stored in the clear.
+- **Slot.** The root holds the instance key wrapped once per way of
+  unlocking, as LUKS2 key slots do. It has room for four. A device secret
+  takes one.
+- **Device secret.** 32 bytes the host supplies at boot.
+- **Compartment key.** Derived from the instance key and the compartment's
+  label. The Channel a request arrives on selects it, so a request cannot
+  name another compartment.
+- **Item.** A fresh random salt, then AES-256-GCM under a key derived from
+  the compartment key and the salt. The associated data binds the item's
+  name, kind and use.
+
+```mermaid
+flowchart TB
+    D["Device secret"] -->|HMAC over a slot's salt| W["Slot key"]
+    W -->|unwraps| K["Instance key"]
+    K -->|HMAC over the label| C["Compartment key"]
+    C -->|HMAC over a fresh salt| E["Item key"]
+    C -->|HMAC over the name| N["Row's name"]
+```
+
+Every HMAC is HMAC-SHA256 over an ASCII label that ends in a zero byte and
+then the data, so no use of a key gives the output of another.
+
+| Value | Key | Label, then data |
+| --- | --- | --- |
+| Slot key | Device secret | `garden.vault.slot.v1`, the slot's salt |
+| Compartment key | Instance key | `garden.vault.compartment.v1`, the label |
+| Row's owner, first 16 bytes | Compartment key | `garden.vault.owner.v1` |
+| Row's name | Compartment key | `garden.vault.name.v1`, the item's name |
+| Item key | Compartment key | `garden.vault.item.v1`, the row's salt |
+
+Both sealings are AES-256-GCM with the 12-byte nonce `00` eleven times and
+`01`. Each key seals once. A slot's associated data is
+`garden.vault.slot.v1`, a zero byte and the slot's kind. An item's is
+`garden.vault.item.v1`, a zero byte, the row's 32-byte name, its kind and
+its use. A row copied under another name or into another compartment, or
+with its kind or use changed, fails the tag and gives no plaintext.
+[LUKS2 key slots](https://gitlab.com/cryptsetup/LUKS2-docs) ·
+[GCM](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38d.pdf)
+
+| Host | Where the device secret lives |
+| --- | --- |
+| Garden.app on a Mac | `account.unlock` in the profile, a mode-0600 file made at the first start |
+| Development instance on a Mac | A mode-0600 file the person names to `profile.mjs` |
+| Hardware, a browser tab | None. The vault stays locked. |
+
+## Compartments and authority
+
+A compartment belongs to a cell's data label, the name init uses to open
+that cell's heap and default store. Init makes one Channel per client,
+gives the client one end and sends the vault the other with the label. The
+vault keeps no access list. Its whole rule is that a request arriving on a
+Channel acts on that Channel's compartment. The AP client's compartment is
+also marked as the account's, which is where a deposit goes.
+[Starts by label](project.md#5-direction-volatile-and-persistent-halves-of-the-address-space)
+
+## Items and operations
+
+A data item is a small value its cell reads back. A key item is stored
+once and used by reference. No operation returns a key item's secret, and
+each key item has one use, fixed when it is kept.
+
+| Operation | On | Result |
+| --- | --- | --- |
+| `put name value` | Data item | Stored, replacing an earlier value |
+| `get name` | Data item | The value |
+| `keep name secret use` | Key item | Stored to sign or to derive |
+| `sign name message` | Key item kept to sign | A 64-byte Ed25519 signature |
+| `derive name context` | Key item kept to derive | HMAC-SHA256 of the context, 32 bytes |
+| `expand source salt info to use` | Key item kept to derive | A new key item `to` holding 32 bytes of HKDF-SHA256 of `source` |
+| `forget name` | Either | Removed |
+
+Home's control Channel selects no compartment and has two operations.
+
+| Control operation | Result |
+| --- | --- |
+| `deposit name secret` | A key item kept to derive, in the account's compartment |
+| `reset` | A new instance key under the device secret held, and no item |
+
+Each operation that stores or removes is one commit before its reply. A
+cell that must change several items together writes the new ones under
+new names and then puts the one data item that names them.
+[HKDF](https://www.rfc-editor.org/rfc/rfc5869.html) ·
+[Ed25519](https://www.rfc-editor.org/rfc/rfc8032.html)
+
+| Status | Meaning |
+| --- | --- |
+| Ok 0 | Done |
+| Absent 1 | No item of the kind and use the operation needs under that name. A `get` of a key item's name is Absent. |
+| Locked 2 | No device secret has opened the vault. Every request but `reset` gets this. A `reset` gets it when no device secret is held. |
+| Exists 3 | A store onto a name another item holds. Only `put` onto a data item replaces. |
+| Full 4 | The compartment's items or bytes, or the root's rows, are at their limit. What is kept stays. |
+| Invalid 5 | An empty name, a secret of the wrong length, an operation the Channel does not serve, or bytes that are no request |
+| Damaged 6 | The row no longer opens under its key |
+| Closed 7 | The client's own: the vault's Channel is gone |
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| Name | 64 bytes | |
+| Data value, message to sign, derive context, expand salt | 1,024 bytes | The AP client's identity is at most 528 bytes and a login transcript 562 |
+| Expand info | 256 bytes | |
+| Key item's secret | 16 to 64 bytes, 32 to sign | An account key is 16 bytes and an Ed25519 seed 32 |
+| A compartment's items / value bytes | 16 / 4,096 | The AP client keeps an identity and two key pairs |
+| Rows in the root, compartments served at once | 64 / 4 | |
+
+## Requests on the wire
+
+A request and its reply cross as the bytes of their records, in C layout,
+little-endian. A counted field is its length as 8 bytes, then its room.
+The reply repeats the request's serial. Bytes that are no request get
+Invalid with serial 0.
+
+| Request, 1,456 bytes | Offset | Size |
+| --- | --- | --- |
+| Serial | 0 | 4 |
+| Operation: put 1, get 2, keep 3, sign 4, derive 5, expand 6, forget 7, deposit 8, reset 9 | 4 | 4 |
+| Use: none 0, sign 1, derive 2 | 8 | 4 |
+| Name | 16 | 8 + 64 |
+| Expand's new name | 88 | 8 + 64 |
+| Value, secret, message, context or salt | 160 | 8 + 1,024 |
+| Expand's info | 1,192 | 8 + 256 |
+
+| Reply, 1,040 bytes | Offset | Size |
+| --- | --- | --- |
+| Serial | 0 | 4 |
+| Status | 4 | 4 |
+| Value, signature or derived bytes | 8 | 8 + 1,024 |
+
+A client cell's coroutines share one Channel. `std.vault` passes a token
+between them so one request is out at a time, and builds and reads the
+records in functions that do not suspend. A caller carries byte arrays,
+which live on data stacks: held in a suspending caller, the two records
+would be part of every coroutine frame of the cell.
+[Frame cost](measurements/vault-signing.md#static-data)
+
+## The stored root
+
+The vault's persistent root `kept` is one fixed-size entry of 72,520
+bytes in its own table. Init gives the vault no replication Channel, so
+the entry stays on this instance. It is part of the
+[stored-data contract](store.md#the-vaults-root).
+
+| `kept` | Offset | Size |
+| --- | --- | --- |
+| Version, 1 | 0 | 4 |
+| Four slots | 4 | 4 × 81 |
+| 64 rows | 328 | 64 × 1,128 |
+
+| Slot | Offset | Size |
+| --- | --- | --- |
+| Kind: empty 0, device secret 1 | 0 | 1 |
+| Salt | 1 | 32 |
+| Instance key, sealed, then the tag | 33 | 48 |
+
+| Row | Offset | Size |
+| --- | --- | --- |
+| In use | 0 | 1 |
+| Kind: data 1, key 2 | 1 | 1 |
+| Use: none 0, sign 1, derive 2 | 2 | 1 |
+| Value's length | 4 | 4 |
+| Owner | 8 | 16 |
+| Name | 24 | 32 |
+| Salt | 56 | 32 |
+| Value, sealed, then the tag, then zeros | 88 | 1,040 |
+
+The disk therefore shows how many items each compartment keeps and how
+long each is, and names no cell and no item.
+
+## Unlocking
+
+The vault's unlock source is console port 9, which `sv` binds to a Channel
+only the vault holds. The runner writes records there and the vault
+answers each one. A record is a big-endian 16-bit length, then a kind, a
+4-byte tag and a body. An answer is `00 06`, the kind, a status and the
+record's tag, so a sender tells its own answer from one an earlier sender
+left unread.
+
+| Record | Kind | Body |
+| --- | --- | --- |
+| Device secret | 1 | 32 bytes |
+| Deposit, a headless enrollment's account key | 2 | The name's length, the name and the secret |
+
+The first device secret a new root sees makes the instance key. Later, a
+secret that opens no slot leaves the vault locked and stays held, and a
+further secret may still open it. Requests wait until the unlock source
+has spoken once. With no unlock source the vault is locked from the start.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting: an unlock port
+    [*] --> Locked: no unlock port
+    Waiting --> Open: a secret opens a slot, or the root is new
+    Waiting --> Locked: the secret opens no slot
+    Locked --> Open: the right secret, or a reset
+    Open --> Open: a reset
+```
+
+Garden.app writes its profile's device secret when the VM is made. For a
+named development instance, `profile.mjs` writes it to `<name>.vault`,
+waits for the answer and then tells the AP client where the relay is on
+`<name>.account`. It exits 2 when the vault stayed locked.
+[Runner](../host/macos/account.swift) · [Profile tool](../host/macos/profile.mjs) ·
+[Port](../sv/port.h)
+
+## The account key and the Garden AP client
+
+The account key never reaches `sys.ap`. Home deposits the key the person
+typed with the vault and tells the AP client the email and the key slot.
+The AP client has the vault expand the deposited key into the Ed25519
+seed, and the vault signs the email and blob login proofs and derives the
+QUIC ticket scope.
+
+| Item in the account's compartment | Kind | Holds |
+| --- | --- | --- |
+| `account-key.1`, `account-key.2` | Key, to derive | The 16-byte account key of a slot |
+| `signing-key.1`, `signing-key.2` | Key, to sign | The seed: HKDF with salt `app.playbit.account-key.v1` and info `app.playbit.account.signing.v1` |
+| `identity` | Data | `01`, the slot in use, the 16-byte account ID, then the display label and the email, each after its length as one byte |
+
+An attempt uses the slot the credential in use does not. Confirming a
+sign-in is one `put` of `identity`, which names the new slot. The AP
+client then forgets the pair it replaced. At each start, and when a new
+Home takes over, it reads `identity` again and forgets every pair it does
+not name. Cancel, a refused proof and an unreachable relay forget the
+attempt's pair, the account key first.
+
+```mermaid
+sequenceDiagram
+    participant Home
+    participant AP as sys.ap
+    participant Vault as sys.vault
+    participant Relay as Garden relay
+    Home->>Vault: deposit account-key.N
+    Vault-->>Home: Ok
+    Home->>AP: BEGIN, slot N, email
+    AP->>Vault: expand account-key.N into signing-key.N
+    AP->>Relay: SignIn
+    Relay-->>AP: Fresh challenge
+    AP->>Vault: sign signing-key.N, transcript
+    Vault-->>AP: Signature
+    AP->>Relay: Signed proof
+    Relay-->>AP: SignedIn
+    AP->>Vault: derive account-key.N, token
+    AP-->>Home: Offer for this attempt
+    Home->>AP: Confirm current attempt
+    AP->>Vault: put identity naming slot N
+    AP-->>Home: Display identity
+```
+
+When the device secret does not open the vault, the AP client is signed
+out and Home opens signed out. A sign-in then gets Locked from its
+deposit, and Home asks the person before it resets the vault. After a
+reset the sign-in goes on with the key already typed. Until a reset the
+right device secret still opens the earlier items. Enter never resets.
+[Home's dialog](../src/sys/home/signin.g) · [AP custody](../src/sys/ap/account.g)
+
+A headless enrollment takes the same path. `profile.mjs` deposits the
+account key on the vault's socket and sends the slot, the account ID and
+the email on the profile socket. The AP client signs in through the relay
+and puts the identity when the relay admits the account the host named.
+It keeps no token from that connection. An enrollment may replace a
+credential in use. A tool that ends between its deposit and its profile
+record leaves a key the AP client forgets at its next start.
+[Running two Gardens](../ap/guest.md#run-two-gardens)
+
+When the vault's cell ends, init says so and the run goes on. The AP
+client's requests then get Closed, and what it holds in memory still
+serves: a resume token joins without a proof. The next boot finds every
+item.
+
+## What the vault does not protect
+
+- A host that controls the VM, a changed `sv` or init, or the kernel.
+- The vault cell's memory while it runs, which holds the instance key.
+- A client that is compromised while it runs. It can use its key items
+  and read its data items for as long as it runs. It cannot take a key
+  away.
+- A secret while it is typed. Home and the input path see the account
+  key, and a copy can stay in Home's memory until it is written over.
+- An old copy of a row or of the whole disk written back. Nothing counts
+  generations outside the disk.
+- A disk copied together with the device secret's file.
+- Hardware and the browser, which have no device secret.
+
+## Tests
+
+| Check | Where |
+| --- | --- |
+| Operations, limits, tag checks, the unlock port's records and the client over Channels, across two boots. Signs the published account-key vector through `expand` and `sign`. | `./run.sh _build/tests/vault.g.bin`, twice. [Test](../src/tests/vault.g) |
+| A refused replacement, power cuts around the confirming `put`, a vault cell that ends, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |
+| Sign-in, cancel, refusal, offline reboot, a wrong device secret, the earlier credential under the right one, and reset | [Home harness](../tools/sharing/test-home-signin.py) |
+| Two accounts on both QUIC providers, with a wrong device secret before the right one | [AP harness](../tools/sharing/test-ap.py) |
+| A blob upload whose login proof the vault signs | [Blob harness](../tests/blob-transfer.py) |
+| What a signature costs through the vault | [Measurement](measurements/vault-signing.md) |
+
+No inspector reads a cell's memory, so no test looks into the AP client's
+for the account key. What stands in for it is that no message to that cell
+carries the key and that its program reaches no signing function.

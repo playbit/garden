@@ -85,7 +85,7 @@ def run():
     live = []
     relay = None
     private = Path(tempfile.mkdtemp(prefix="garden-ap-vms-"))
-    print("Test identities and profile unlock keys at", private, flush=True)
+    print("Test identities and device secrets at", private, flush=True)
 
     def boot(instance, network=True):
         cells = ["offscreen=1", "service=0", "gateway=0", "source=1"]
