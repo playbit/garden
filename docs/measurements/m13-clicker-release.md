@@ -92,15 +92,37 @@ verified by SHA-256. Finder opened the quarantined app through Gatekeeper.
 After Open, Garden reported “Virtualization is not available on this
 hardware.” The guest stopped before Home.
 
-**Physical development Mac.** The M1 Max on mbm1 ran macOS 27.0 (26A428)
-with `kern.hv_support=1`, Xcode, Command Line Tools and Homebrew. The
-default Garden profile was absent before launch. Safari downloaded the
-same zip. The extracted app retained Safari quarantine and passed strict
-signature, staple and Gatekeeper assessment. Finder received the Open
-request while the desktop was locked. The profile and Home socket had yet
-to appear. Resume at first launch on the physical desktop, with the author
-online. Recipient transfer, build, click, repeat Add and offline replay
-remain open for this artifact.
+**Physical development Mac.** The supplemental public-AP run passed on
+mbm1, an M1 Max running macOS 27.0 (26A428) with `kern.hv_support=1`,
+Xcode, Command Line Tools and Homebrew. The default Garden profile was
+absent before launch. Safari downloaded the same zip. The extracted app
+retained Safari quarantine and passed strict signature, staple and
+Gatekeeper assessment. After the recipient confirmed Open on the unlocked
+desktop, packaged Home started signed out.
+
+| Recipient check | Observation |
+| --- | --- |
+| Starting state | `main` was `7ae722cd6dec887d9b30c3ddfd1f9099c3f4099fa075be16112a34bcb61b3ebd`. The published hash reported `absent 0 objects 0 bytes 0 us`, and its binary was absent. |
+| Add by hash | The recipient pasted the full published hash via Remote Desktop. Home displayed that hash and offered Cancel or Add. Confirming Add prompted for the second ordinary account and resumed the fetch after sign-in. |
+| Verified public transfer | `installed 4 objects 3559 bytes 1376078 us` |
+| Cold local build | The bundled SDK built a 76,212-byte `program.g.bin`, SHA-256 `5751d8b6785c7f13cf8cdc37944f2a8652628bd4086a1cb5bb3a99f7752a7254`. Garden started those 76,212 bytes under the published source hash. |
+| First click | Rectangle 10 turned cyan. The scene showed `clicked: 10 at +0 ms`, and Clicker exited 0. |
+| Repeat Add | Entering the same hash prompted to play the local version. It reopened, rectangle 10 responded again, and Home listed one Clicker pin. The full `main` history matched the starting history. |
+
+**Offline replay.** After the author shut down, the recipient rebooted
+the same Garden disk with the packaged VM runner and no virtual NIC.
+The first explicit launch omitted the profile lock. Home listed the pin,
+but its build service could not attach. For the successful boot, the
+operator took the usual exclusive `garden.lock` record lock and retained
+it across exec of the packaged runner. The vault unlocked with the
+recipient's existing device secret.
+
+Home reopened the sole pin under the published hash. Rectangle 10 showed
+`clicked: 10 at +3250 ms`, and Clicker exited 0. A further offline replay
+confirmed a rendered pixel inside the rectangle was sRGB `#00FFFF`.
+Source status after reboot was `installed 0 objects 0 bytes 0 us`, and
+the full `main` history still matched. Playbot kept running on the host.
+The stock-tools physical Mac run remains open. [Garden PR #18](https://github.com/playbit/garden/pull/18)
 
 ## Rerun the open acceptance
 
