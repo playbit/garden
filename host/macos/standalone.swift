@@ -235,6 +235,7 @@ func shortVersion(_ version: String?) -> String {
 // The profile's directory: GARDEN_PROFILE's, made whole from where this
 // process was started, or ~/.garden. host/macos/cli/port.swift has the same.
 func profileDirectory() -> String {
+    if let home = standaloneHome { return home } // selected once when this standalone app locked its profile
     if let named = ProcessInfo.processInfo.environment["GARDEN_PROFILE"], !named.isEmpty {
         return URL(fileURLWithPath: named).standardizedFileURL.path
     }
