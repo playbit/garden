@@ -46,3 +46,21 @@ E007 probe.defuse:1 Unresolved maker.zz (final)
 $ check probe.localuse
 = 1
 E007 probe.localuse:2 Unresolved y (final)
+$ check probe.typelocal
+= 1
+E007 probe.typelocal:0 Unresolved sub.T (pending)
+$ check probe.newlocal
+= 1
+E007 probe.newlocal:0 Unresolved yy.T (pending)
+$ check probe.unitlocal
+= 1
+E007 probe.unitlocal:2 Unresolved sub.ms (pending)
+$ check probe.midtype
+= 1
+E007 probe.midtype:0 Unresolved probe.sub.one.T (final)
+$ check probe.usedef
+= 1
+E007 probe.usedef:1 Unresolved probe.sub.one (final)
+$ check probe.slotuse
+= 1
+E007 probe.slotuse:1 Unresolved it (pending)

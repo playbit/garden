@@ -38,3 +38,27 @@ fn localuse -> int = {
   use y
   y
 }
+
+fn typelocal sub int, v sub.T -> int = sub
+
+fn newlocal yy int, v yy.T -> int = yy
+
+fn unitlocal -> int = {
+  let sub = 1
+  let a = 12sub.ms
+  sub + a
+}
+
+fn midtype v probe.sub.one.T -> int = 1
+
+fn usedef -> int = {
+  use probe.sub.one
+  1
+}
+
+fn take x int -> int = x
+
+fn slotuse -> int = take {
+  use it
+  1
+}

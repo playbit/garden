@@ -1515,13 +1515,20 @@ root for a line that names none (`?`).
   - a name whose first word names no namespace yet, or, for a full name,
     one written in the root
   - a text's missing `fn main`
-- **`(final)`:** no definition of N can supply it. That covers a name of
-  another namespace, a name whose first word is a local or a definition,
-  which can take no namespace, a missing asset revision, and a printer
-  that `print` expands to. A namespace the writer could add under N to
-  shadow one the name reaches today is not counted: by that reading
-  nearly every qualified name would be pending, and an invented name
-  could not be told from a missing one.
+- **`(final)`:** no definition of N can supply it. That covers:
+  - a name of another namespace
+  - a qualified name one of whose words names a definition, which can take
+    no namespace (E028)
+  - a `use` path whose first word is a local, or whose last word names a
+    definition
+  - a missing asset revision
+  - a printer that `print` expands to
+
+  A local does not hide a namespace in a type or a unit, so `sub.T` there
+  stays pending. A namespace the writer could add under N to shadow what
+  the name's first word reaches today, a namespace or a definition, is not
+  counted: by that reading nearly every qualified name would be pending,
+  and an invented name could not be told from a missing one.
 
 A model writing N can put off the `(pending)` lines of its own definitions
 until N is complete, and must fix the `(final)` ones. A line naming
