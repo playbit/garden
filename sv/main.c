@@ -499,7 +499,8 @@ static void give_words(const char** envp, uint32_t binaries) {
         if (parse_u64(v, role_words[i]) >= SYS_BOOT_BINARIES_MAX || (v[1] != 0 && v[2] != 0)) {
             print_str(SV_STDERR, "sv: ");
             print_str(SV_STDERR, role_words[i]);
-            sv_die(" names no binary of the line");
+            print_str(SV_STDERR, " names no binary of the line\n");
+            sv_exit(SV_EXIT_SV_ERROR);
         }
         for (uint64_t k = 0; role_words[i][k] != 0; k++) {
             m.path[n++] = role_words[i][k];
