@@ -381,12 +381,14 @@ do {
                                                            fileHandleForWriting: nil)
         consoleDevice.ports[6] = port
         startAccountProfile(input.fileHandleForWriting)
-        // The vault's answers have no reader here: what it says is on the console.
+        // The vault's answers have no reader here: what it says is on the
+        // console. They go to /dev/null opened as a file, since the
+        // attachment refuses FileHandle.nullDevice, which has no descriptor.
         let unlock = VZVirtioConsolePortConfiguration()
         unlock.name = "garden-vault"
         let secret = Pipe()
         unlock.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: secret.fileHandleForReading,
-                                                             fileHandleForWriting: FileHandle.nullDevice)
+                                                             fileHandleForWriting: FileHandle(forWritingAtPath: "/dev/null"))
         consoleDevice.ports[9] = unlock
         startVaultUnlock(secret.fileHandleForWriting)
     } else {
