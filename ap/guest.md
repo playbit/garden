@@ -176,15 +176,10 @@ persistence and a second sign-in.
 python3 tools/sharing/test-home-signin.py --host "$(ipconfig getifaddr en0)"
 ```
 
-Garden's planned vault occupies a dedicated disk partition or segment.
-On hardware, Garden prompts locally and derives the vault unlock key from
-the password with a per-vault salt and a memory-hard password hash. The
-format must retain the salt and KDF parameters. Argon2id provides a
-specified derivation and interoperability vectors. In a VM, the host
-stores a random unlock key and provides it at boot without a guest password
-prompt. The Playbit credential lives inside the unlocked vault in both
-forms. Disk layout, hardware KDF tuning, recovery and rotation remain
-design work. [Argon2 specification](https://www.rfc-editor.org/rfc/rfc9106.html)
+Garden's planned vault is a cell of its own that holds the instance key
+and seals items for other cells, the Playbit credential first. In a VM the
+host supplies a device secret at boot without a guest password prompt. On
+hardware an optional password unlocks it. [Vault plan](../docs/vault_plan.md)
 
 ## Retained blob acceptance
 

@@ -500,7 +500,9 @@ and global graph beyond today's linked instances.
     implementation in [source.md](source.md#sharing-source-by-hash).
     The [sharing design](sharing.md) covers local retention, peer transfer
     and the Garden access point. The [plan](sharing_plan.md) connects the
-    direct-link implementation to the AP and QUIC tracks.
+    direct-link implementation to the AP and QUIC tracks. The
+    [vault plan](vault_plan.md) covers where an instance keeps the account
+    key and other secrets.
     - **Sync.** The replicator keeps every tree store of an instance in
       step with a second instance's, a store whose owner is not running
       among them ([docs/kvr.md](kvr.md)). It pairs two instances by a
