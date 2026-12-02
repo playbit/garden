@@ -229,14 +229,21 @@ static void build_close(struct port* p) {
     build_eof = p->bound;
 }
 
-static void build_notify(void) {
+static uint32_t build_eof_queue(void) {
     struct port* p = &ports[PORT_BUILD];
     if (build_eof && object_queue(p->endpoint)->count < SYS_CHANNEL_DEPTH) {
         build_eof = 0;
         if (!queue_push(object_queue(p->endpoint), NULL, 0, NULL, 0, UINT32_MAX, 0, 0))
             sv_die("build port: close notification did not fit");
-        cell_offer(p->endpoint);
+        return p->endpoint;
     }
+    return UINT32_MAX;
+}
+
+static void build_notify(void) {
+    uint32_t endpoint = build_eof_queue();
+    if (endpoint != UINT32_MAX)
+        cell_offer(endpoint);
 }
 
 void port_closed(uint32_t endpoint) {
@@ -393,8 +400,7 @@ int port_readable(int64_t which, uint32_t events) {
     return 0;
 }
 
-void port_resume(void) {
-    build_notify();
+uint32_t port_resume(void) {
     for (uint32_t i = 0; i < PORT_COUNT; i++) {
         struct port* p = &ports[i];
         if (!p->open || !p->bound || p->reading) {
@@ -405,6 +411,7 @@ void port_resume(void) {
             interest(p);
         }
     }
+    return build_eof_queue();
 }
 
 int port_pending(void) {

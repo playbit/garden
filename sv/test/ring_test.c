@@ -153,6 +153,7 @@ static struct {
     bool           entering;       /* a thread goes on from a step to its task's door */
     uint32_t       wait_at[CELLS]; /* 1 + the slot of the WAIT a cell is parked at; 0: none */
     bool           mailbox;        /* a single prepared mailbox op in vm_run */
+    uint32_t       port_eof;       /* 1 + the endpoint owed a build-port EOF, 0 for none */
     bool           booting;        /* in boot, where the host refuses nothing */
     uint32_t       runnable, waiting, parked;
     uint64_t       clock;
@@ -827,7 +828,15 @@ void port_closed(uint32_t endpoint) {
     (void)endpoint;
 }
 
-void port_resume(void) {}
+uint32_t port_resume(void) {
+    if (!m.port_eof)
+        return UINT32_MAX;
+    uint32_t endpoint = m.port_eof - 1;
+    if (!queue_push(object_queue(endpoint), NULL, 0, NULL, 0, UINT32_MAX, 0, 0))
+        return UINT32_MAX;
+    m.port_eof = 0;
+    return endpoint;
+}
 
 int udp_peer(uint32_t object) {
     (void)object;
@@ -2143,7 +2152,7 @@ static bool can_take(const struct inbox* box, uint32_t t) {
 /* The globally oldest eligible letter, regardless of the endpoint that
  * prompted delivery. A take completes the send previously at position
  * depth, which for a rendezvous is the taken letter itself. */
-static void take_mail(uint32_t t) {
+static void take_mail(uint32_t t, uint32_t offered) {
     uint32_t          slot = SENDERS + t;
     struct event_log* log = &mail.cq[slot];
     while (log->count - log->tail < SYS_CQ_ENTRIES) {
@@ -2173,6 +2182,38 @@ static void take_mail(uint32_t t) {
         if (b->count > b->depth)
             complete_send(best, b->queue[b->depth], SYS_EVENT_TAKEN);
         memmove(b->queue, b->queue + 1, --b->count * sizeof b->queue[0]);
+        if (best == offered && b->count)
+            break;
+    }
+}
+
+/* Choose a recipient for each offered letter. A taker may first need to
+ * receive older letters from another direction. After the offer, takers
+ * that yielded with room can finish receiving from their other direction. */
+static void offer_mail(uint32_t d) {
+    struct inbox* b = &mail.inbox[d];
+    uint32_t      first = b->next_taker;
+    bool          yielded[TAKERS] = { false };
+    while (b->count) {
+        uint32_t count = b->count;
+        for (uint32_t n = 0; n < TAKERS; n++) {
+            uint32_t t = (b->next_taker + n) % TAKERS;
+            if (!can_take(b, t))
+                continue;
+            take_mail(t, d);
+            if (b->count != count) {
+                if (b->count)
+                    yielded[t] = true;
+                break;
+            }
+        }
+        if (b->count == count)
+            break;
+    }
+    for (uint32_t n = 0; n < TAKERS; n++) {
+        uint32_t t = (first + n) % TAKERS;
+        if (yielded[t])
+            take_mail(t, DIRECTIONS);
     }
 }
 
@@ -2206,12 +2247,7 @@ static void send_mail(uint32_t d, uint32_t from, bool now) {
         expected = SYS_E_FULL;
     } else {
         b->queue[b->count++] = (uint32_t)id;
-        uint32_t start = b->next_taker;
-        for (uint32_t n = 0; n < TAKERS && b->count; n++) {
-            uint32_t t = (start + n) % TAKERS;
-            if (can_take(b, t))
-                take_mail(t);
-        }
+        offer_mail(d);
         if (b->count > b->depth && b->queue[b->count - 1] == id) {
             if (now) {
                 b->count--;
@@ -2237,7 +2273,8 @@ static void send_mail(uint32_t d, uint32_t from, bool now) {
 
 static void pull_mail(uint32_t d, uint32_t t, uint32_t credits) {
     struct inbox* b = &mail.inbox[d];
-    int64_t       result = mail_op(
+    take_mail(t, DIRECTIONS); /* the doorbell observes any earlier tail release before the pull */
+    int64_t result = mail_op(
         SENDERS + t,
         (struct sys_slot){
             .op = SYS_OP_MSG_RECV,
@@ -2251,19 +2288,23 @@ static void pull_mail(uint32_t d, uint32_t t, uint32_t credits) {
         b->counted[t] = true;
         b->credits[t] = credits ? b->credits[t] + credits : 0;
         if (credits)
-            take_mail(t);
+            take_mail(t, DIRECTIONS);
         CHECK(result == (credits && closed ? SYS_E_CLOSED : (int64_t)b->credits[t]));
     }
     check_mail();
 }
 
-static void read_mail(uint32_t slot, uint32_t n) {
+static void release_mail(uint32_t slot, uint32_t n) {
     struct event_log* log = &mail.cq[slot];
     uint32_t          unread = posted(log) - log->tail;
     log->tail += n < unread ? n : unread;
     sv_cell(slot)->ring->cq_tail = log->tail;
+}
+
+static void read_mail(uint32_t slot, uint32_t n) {
+    release_mail(slot, n);
     if (slot >= SENDERS)
-        take_mail(slot - SENDERS);
+        take_mail(slot - SENDERS, DIRECTIONS);
     CHECK(mail_op(slot, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
     check_mail();
 }
@@ -2295,7 +2336,7 @@ static void close_send(uint32_t d, uint32_t from) {
     if (!b->send[1 - from])
         for (uint32_t t = 0; t < TAKERS; t++)
             if (b->credits[t])
-                take_mail(t);
+                take_mail(t, DIRECTIONS);
     check_mail();
 }
 
@@ -2355,7 +2396,13 @@ static void reply_after_completion(void) {
     CHECK(answer > sent && a->cq_head == full && a->note_count == 1);
 
     a->ring->cq_tail++;
-    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0 && a->cq_head == full + 1);
+    /* Either A rings, or resuming the port on B's doorbell offers its EOF
+     * to A. In both cases TAKEN has the first freed entry. */
+    bool port = (next() & 1) != 0;
+    if (port)
+        m.port_eof = left + 1;
+    CHECK(mail_op(port ? 1 : 0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
+    CHECK(!m.port_eof && a->cq_head == full + 1);
     const struct sys_event* note = mail_event(a, full);
     uint64_t                seq;
     CHECK(note->kind == SYS_EVENT_TAKEN && note->endpoint == ah && note->size == sizeof seq);
@@ -2371,6 +2418,13 @@ static void reply_after_completion(void) {
     CHECK(done->kind == SYS_EVENT_TAKEN && done->endpoint == bh && done->size == sizeof seq);
     memcpy(&seq, done->payload, sizeof seq);
     CHECK(seq == (uint64_t)answer);
+    if (port) {
+        a->ring->cq_tail++;
+        CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0 && a->cq_head == full + 3);
+        const struct sys_event* eof = mail_event(a, full + 2);
+        CHECK(eof->kind == SYS_EVENT_MESSAGE && eof->endpoint == ah && !eof->size && !eof->ncaps);
+        CHECK(eof->seq > (uint64_t)answer);
+    }
 }
 
 static void mailbox_trace(void) {
@@ -2393,6 +2447,29 @@ static void mailbox_trace(void) {
      * both directions. Reading makes both directions eligible at once. */
     for (uint32_t i = 0; i < 2 * SYS_CQ_ENTRIES; i++)
         send_mail(0, i % SENDERS, false);
+    /* cell_event_done releases a slot without a doorbell. Both takers
+     * release two, then a send offers the queued letter and the new one. */
+    send_mail(0, 0, false);
+    for (uint32_t t = 0; t < TAKERS; t++) {
+        release_mail(SENDERS + t, 2);
+        check_mail();
+    }
+    send_mail(0, 1, false);
+    for (uint32_t t = 0; t < TAKERS; t++)
+        CHECK(sv_cell(SENDERS + t)->cq_head == SYS_CQ_ENTRIES + 1);
+    for (uint32_t from = 0; from < SENDERS; from++)
+        send_mail(0, from, false);
+    /* Both full again. The first taker receives an older letter from the
+     * other endpoint before its turn, and the offer circles more than once. */
+    send_mail(1, 0, false);
+    for (uint32_t i = 0; i < 4; i++)
+        send_mail(0, i % SENDERS, false);
+    for (uint32_t t = 0; t < TAKERS; t++) {
+        release_mail(SENDERS + t, 3);
+        check_mail();
+    }
+    send_mail(0, 0, false);
+    CHECK(!mail.inbox[0].count && !mail.inbox[1].count);
     for (uint32_t i = 0; i < SYS_CHANNEL_DEPTH; i++) {
         send_mail(1, 1 - i % SENDERS, false);
         send_mail(0, i % SENDERS, false);
@@ -2405,7 +2482,14 @@ static void mailbox_trace(void) {
             case 0:
             case 1: send_mail(d, (op >> 6) & 1u, (op & 128) != 0); break;
             case 2: pull_mail(d, t, (op >> 5) & 3u); break;
-            case 3: read_mail(SENDERS + t, 1 + (op >> 5)); break;
+            case 3:
+                if (op & 128) {
+                    release_mail(SENDERS + t, 1 + (op >> 5));
+                    check_mail();
+                } else {
+                    read_mail(SENDERS + t, 1 + (op >> 5));
+                }
+                break;
             case 4: read_mail(d, 1 + (op >> 5)); break;
         }
     }

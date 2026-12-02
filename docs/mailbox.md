@@ -310,7 +310,9 @@ sequenceDiagram
   take waits in the queue until a taker has room or a credit; a cell that
   frees CQ entries or adds credits takes what it may at its next doorbell,
   as delivery fills a CQ. Each message taken advances its endpoint's
-  cursor, including a take on a pull or after freeing CQ entries.
+  cursor, including a take on a pull or after freeing CQ entries. If two
+  takers release several entries without ringing, a subsequent send
+  rotates between them for each queued message.
 - **A record for a cell and an endpoint**, `struct receiver` in
   `sv/cap.h`: how many of the cell's slots hold RECV on the endpoint,
   whether the cell is counted there, its credits, and the handle the
@@ -334,15 +336,13 @@ sequenceDiagram
 - **The endpoint lists its receivers' records**, in the order of the
   cells' indices, linked both ways through the records, with their
   count. A slot that enters a table finds its cell's record, or the
-  place of a new one, by a walk of that list. An offer walks it from the
-  first record of a cell above the cursor, to the end and then from the
-  start up to the cursor's cell, each once: the cells that hold RECV on
-  the endpoint, not the cells there are. A delivery may give a cell a
-  capability, to the same endpoint too, and so change the list under the
-  walk: the walk holds no record across a delivery and goes on from the
-  index of the cell it just served, found again in the list, so a cell
-  that comes to hold the endpoint meanwhile is asked if its index is
-  still ahead.
+  place of a new one, by a walk of that list. For each offered message,
+  start just after the cursor and wrap once. Each candidate takes its
+  higher-priority events and older eligible messages first. When it takes
+  the offered message, the next message starts a new turn. A complete
+  pass without a take leaves the message queued. A delivery may add a
+  receiver, so the walk looks up the next record by cell index after
+  each delivery.
 
 ```mermaid
 flowchart LR

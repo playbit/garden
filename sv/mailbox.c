@@ -911,13 +911,15 @@ static int deliver_message(struct cell* c, struct sys_event* e) {
     return 1;
 }
 
+static void deliver_later(struct cell* c);
+
 /* Appends the cell's events to its CQ while it has room (cell/sys.h,
  * "Protocol"): its own, then the notes it is owed, then messages, oldest
  * first, or a CLOSED for an endpoint it pulls from. The cell may be
  * running on another core (docs/m3.md 2): its cq_tail only grows, so one
  * read of it is a safe bound, and the barriers here pair with the
  * runtime's (cell/hcall.c). A cell that has ended gets nothing. */
-static void deliver_one(struct cell* c) {
+static void deliver_one(struct cell* c, const struct queue* offered) {
     if (c->state == CELL_DONE || c->state == CELL_FREE || c->stopping) {
         return; /* a cell about to end takes nothing more */
     }
@@ -928,6 +930,7 @@ static void deliver_one(struct cell* c) {
         cell_dead(c, "cell moved cq_tail past cq_head");
         return;
     }
+    uint32_t first = offered ? offered->head : 0;
     /* Bound: room is at most SYS_CQ_ENTRIES. */
     for (uint32_t room = SYS_CQ_ENTRIES - (c->cq_head - tail); room > 0; room--) {
         struct sys_event* e = cq_entry(c);
@@ -935,14 +938,18 @@ static void deliver_one(struct cell* c) {
             break;
         }
         c->cq_head++;
+        if (offered && offered->head != first && offered->count) {
+            /* Another taker has the next turn on this endpoint. Finish any
+             * other events for this cell after all the offered messages. */
+            if (room > 1)
+                deliver_later(c);
+            break;
+        }
     }
     __asm__ volatile(
         "dmb ish" ::
             : "memory"); /* the entries are in memory before the head says so */
     ring->cq_head = c->cq_head;
-    clipboard_resume();
-    udp_resume();
-    port_resume(); /* a port's queue may have room again (docs/m6.md 2) */
 }
 
 /* One delivery runs at a time: a take completes a send and so owes
@@ -977,33 +984,6 @@ static void deliver_later(struct cell* c) {
     deliver_last = c;
 }
 
-void mailbox_deliver(struct cell* c) {
-    if (!sv_locked()) {
-        sv_die("bug: delivery without the lock");
-    }
-    if (deliver_depth != 0) {
-        deliver_later(c);
-        return;
-    }
-    if (deliver_first != NULL || deliver_last != NULL) {
-        sv_die("bug: cells queued for a delivery and none runs");
-    }
-    deliver_depth = 1;
-    deliver_one(c);
-    while (deliver_first != NULL) {
-        struct cell* k = deliver_first;
-        deliver_first = k->deliver_next;
-        if (deliver_first == NULL) {
-            deliver_last = NULL;
-        }
-        k->deliver_next = NULL;
-        k->deliver_queued = 0; /* before its turn, which may ask for it again */
-        deliver_one(k);
-        cell_wake_if_waiting(k);
-    }
-    deliver_depth = 0;
-}
-
 /* k's events onto its CQ; asleep in WAIT, its thread wakes once it has one. */
 static void deliver_and_wake(struct cell* k) {
     if (deliver_depth != 0) {
@@ -1018,51 +998,85 @@ void cell_deliver(struct cell* c) {
     deliver_and_wake(c);
 }
 
-/* The messages queued at endpoint e to its takers, the one after the last
- * served first (docs/mailbox.md 4), until the queue is empty or none can
- * take. */
-static void offer(uint32_t e);
-
-void cell_offer(uint32_t endpoint) {
-    offer(endpoint);
-}
-
-/* The cells with an index lo to hi that hold RECV on the endpoint e, in
- * the order of their indices: each that is a taker is delivered to, and a
- * take moves the cursor to it. A delivery may give a cell a capability, to
- * this endpoint too, and so change the list: no record is held across one,
- * and the walk goes on by the index of the cell just served, found again
- * in the list. A cell that comes to hold the endpoint meanwhile is asked
- * if its index is still ahead, as taker decided at a cell's turn when the
- * walk was of the cells' table. */
-static void offer_cells(uint32_t e, uint64_t lo, uint64_t hi) {
-    struct object*   o = object_at(e);
-    struct queue*    q = object_queue(e);
+/* Offer the oldest message to receivers in [lo, hi], in cell index order.
+ * A turn serves higher-priority events and older messages from any endpoint
+ * before this one. A delivery can change the receiver list, so look up the
+ * next record by index after it runs. */
+static bool offer_cells(struct object* o, struct queue* q, uint64_t lo, uint32_t hi) {
     struct receiver* r = endpoint_receiver_from(o, lo);
-    /* Bound: every turn's record is of a cell above the last turn's, so
-     * the turns are at most the cells, asserted. */
-    for (uint32_t turns = 0; q->count != 0 && r != NULL && r->cell <= hi; turns++) {
+    for (uint32_t turns = 0; r != NULL && r->cell <= hi; turns++) {
         if (turns == sv_cell_count) {
             sv_die("bug: an offer went on past the cells there are");
         }
         uint32_t     cell = r->cell;
         struct cell* k = sv_cell(cell);
         if (!taker(r, k)) {
-            r = r->next; /* nothing ran: the list is as it was */
+            r = r->next;
             continue;
         }
-        deliver_and_wake(k);
+        uint32_t first = q->head;
+        deliver_one(k, q);
+        cell_wake_if_waiting(k);
+        if (q->head != first)
+            return true;
         r = endpoint_receiver_from(o, (uint64_t)cell + 1);
+    }
+    return false;
+}
+
+/* Choose a taker anew for each queued message. Only sv_queue_left can add
+ * to this queue under us, at most one EXITED per cell slot. An unsuccessful
+ * lap leaves the oldest message queued for a later credit or CQ release. */
+static void offer(uint32_t e) {
+    struct object* o = object_at(e);
+    struct queue*  q = object_queue(e);
+    for (uint32_t n = 0; q->count; n++) {
+        if (n > SYS_CHANNEL_DEPTH + sv_cell_count)
+            sv_die("bug: more messages offered than queued and owed");
+        uint32_t after = o->cursor;
+        if (!offer_cells(o, q, (uint64_t)after + 1, UINT32_MAX) && !offer_cells(o, q, 0, after))
+            break;
     }
 }
 
-static void offer(uint32_t e) {
-    /* The cursor as the offer begins: a take moves it, and the walk goes
-     * on from where it began, the cells after it first and then those up
-     * to it, each once. */
-    uint32_t after = object_at(e)->cursor;
-    offer_cells(e, (uint64_t)after + 1, UINT32_MAX);
-    offer_cells(e, 0, after);
+/* Finish the offer before serving the cells it reached, so a sender's
+ * completion cannot make it take the next offered message out of turn.
+ * Resuming a port may queue its deferred EOF once (docs/m6.md 2). */
+static void run_delivery(struct cell* c, uint32_t endpoint) {
+    if (!sv_locked() || deliver_depth || deliver_first || deliver_last)
+        sv_die("bug: delivery outside the lock or another delivery still running");
+    deliver_depth = 1;
+    if (c != NULL)
+        deliver_one(c, NULL);
+    do {
+        if (endpoint != UINT32_MAX)
+            offer(endpoint);
+        while (deliver_first != NULL) {
+            struct cell* k = deliver_first;
+            deliver_first = k->deliver_next;
+            if (deliver_first == NULL)
+                deliver_last = NULL;
+            k->deliver_next = NULL;
+            k->deliver_queued = 0;
+            deliver_one(k, NULL);
+            cell_wake_if_waiting(k);
+        }
+        clipboard_resume();
+        udp_resume();
+        endpoint = port_resume();
+    } while (endpoint != UINT32_MAX);
+    deliver_depth = 0;
+}
+
+void mailbox_deliver(struct cell* c) {
+    if (deliver_depth)
+        deliver_later(c);
+    else
+        run_delivery(c, UINT32_MAX);
+}
+
+void cell_offer(uint32_t endpoint) {
+    run_delivery(NULL, endpoint);
 }
 
 /* Validate the e distinct attachment handles at d before moving any.
@@ -1210,7 +1224,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         return SYS_E_FULL;
     }
     uint64_t seq = m->seq;
-    offer(peer);
+    cell_offer(peer);
     int64_t result = 0;
     if (q->count != 0 && queue_at(q, q->count - 1)->seq == seq && q->count - 1 >= o->depth) {
         /* Still queued, past the buffer: pending, unless the sender asked
