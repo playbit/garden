@@ -3,6 +3,7 @@
 The remaining language milestone is A9, porting the cell runtime one file
 at a time. The [G specification](lang.md) defines shipped behavior and the
 [G primer](lang-primer.md) covers building and running an app.
+The [syntax comparisons](historical/lang_research.md) record the original token counts.
 
 ## 1) Decisions the plan rests on
 
@@ -63,7 +64,7 @@ identical input. The [host driver](../lang/main.c) and the
 | A6c–A6e | Boot endpoints, flat messages, checked decoding, named construction and buffered printing. [Definitions](lang.md#definitions) · [Messages](lang.md#messages-are-flat) |
 | B2, A7 | Mailbox channels, capability transfer and same-binary workers. [Supervisor protocol](mailbox.md) · [Actors](lang.md#actors) |
 | A8a–A8c | Fixed and growable persistent roots, stored schemas and conversion. [Persistent roots](lang.md#persistent-roots) · [Schema changes](lang.md#a-type-that-changed) |
-| A8e–A8g | Starter-bound reads, owned object fields, named workers and program spawn. [Bound roots](lang-a8e.md) · [Owned fields](lang-a8f.md) · [Spawn](mailbox.md#6-spawn-and-the-cell-object) |
+| A8e–A8g | Starter-bound reads, owned object fields, named workers and program spawn. [Bound roots](lang.md#persistent-roots) · [Owned fields](lang.md#owned-object-fields) · [Spawn](mailbox.md#6-spawn-and-the-cell-object) |
 | A10 | Source operations live in the [source graph](source.md#6-the-operations). |
 | A11, A12–A12c | Array types and slices in memory, in roots and across cells. [Types](lang.md#types) · [Slices](lang.md#slices) |
 
@@ -94,4 +95,3 @@ Garden already runs cells as isolated EL0 processes. [Project milestones](projec
 
 Other deferred language work includes read-only references, explicit
 `move` on send and timers. The compiler rejects `sleep` with `E035`.
-Requests from app authors are tracked in [Language proposals](lang_proposals.md).

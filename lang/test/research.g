@@ -1,5 +1,5 @@
 -- fmt: ok
--- The snippets of lang_research.md in the chosen syntax, as definitions.
+-- Parser fixtures for the syntax comparisons in docs/historical/lang_research.md.
 fn mul bob int, cat int -> int = bob * cat
 fn send ch cap Channel, msg view byte, gift opt cap Any
 fn loops n int = { var items = buffer Item; for i in 0..n { push items Item { i, 0 } } }

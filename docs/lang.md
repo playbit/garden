@@ -1039,7 +1039,17 @@ when a trim has left the storage object larger. Compatible older object layouts 
 Startup checks that the table generation still matches after copying
 objects. A racing commit can refuse startup. Local edits in the child
 affect its working copy. Later commits by the parent appear in a later
-child's snapshot. [Binary declaration and snapshot protocol](lang-a8e.md)
+child's snapshot. Startup drops the binding before reporting STARTED.
+
+After masking the executable resource flag, the binary declares its
+namespace access with zero (no roots), `SYS_BINARY_ONE_WRITER` (writable
+default table), or an aligned address of a namespace header. Each entry
+has 32-bit read and write masks. Bit zero names the default table. The
+external names follow the rows in slot order. The supervisor checks the
+private executable's entry before moving spawn arguments. For a binding,
+the parent's original table must grant READ, DUPLICATE and TRANSFER.
+The child receives a snapshot-only handle, separate from its message
+arguments. [Binary header and boot ABI](../cell/sys.h)
 
 | Root type | Start and ordinary access | Commit |
 |---|---|---|
@@ -1159,7 +1169,24 @@ documents to publish a transfer between roots. Replacing an occupied
 field retires its former child in the same durable commit. An already-open
 handle can still read that child. Payloads can be fixed-size or growing
 persistent values. Owned fields belong in the document. A payload that
-itself contains an owned field is refused. [Design and limits](lang-a8f.md)
+itself contains an owned field is refused. Bound read-only roots cannot
+open writable children. A borrow from a replaced child remains valid
+until its handle drops. Later writes through that handle have no owner
+through which to commit.
+
+The table remains the store owner when a field moves between roots.
+Committing an unrelated root leaves the move or replacement pending.
+A commit can publish up to 64 spaces, including the table, and retire
+up to 16 children or replaced root objects. A new child displaced before
+its first commit can be reclaimed on last close. Compatible child schemas
+are converted on open and published with the document.
+
+In a program with owned fields, children share half the non-table mapping
+slots. A growing child reserves at least 32 blocks and a guard for growth.
+Of the cell's 64 growing-run descriptors, at most 32 can be permanent
+document roots. Dropping the handle releases its mappings. The pending
+transaction retains the Space handle until commit.
+[Stored field and recovery rules](store.md#a-persistent-fields-object) · [Restart test](../tests/objfields.py)
 
 ## 4) Concurrency: coroutines in a cell, actors across cells
 

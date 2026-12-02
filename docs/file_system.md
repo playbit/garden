@@ -101,7 +101,7 @@ times. A sealed empty blob has a Blob ID, timestamps and length zero.
 Readers can distinguish these states with `info`. Automatically created
 ancestors and ancestors restored solely for a surviving child have no blob.
 
-For E2EE, members encrypt and authenticate descriptors, payloads and
+Under the proposed E2EE protocol, members encrypt and authenticate descriptors, payloads and
 namespace records before transmission. The public Blob ID hashes the stored
 ciphertext representation. Members verify the hash and authenticate
 decryption before serving plaintext. Names, types, alias targets, author
@@ -875,7 +875,8 @@ The results must agree. Every live physical file is reachable once from
 the root. Every sibling name resolves to the ID that listing reports.
 Pinned reads see whole revisions. No lookup grants extra authority.
 Section 7's directly edited parent and its bodyless counterpart must both
-be demonstrated. The plan adds crash, interoperability and E2EE cases.
+be demonstrated. Paired crash recovery and replay have a [guest test](running.md#paired-filesystem-sync).
+[Step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts) extends these cases to encrypted membership.
 
 ## 9. Decisions before freezing formats
 
@@ -886,16 +887,16 @@ children leave.
 These choices give `info` and path traversal defined results even
 when an instance has been offline.
 
-The external behavior above is the target. The first implementation must
-choose and document the canonical descriptor and event encodings, timestamp
-precision, filesystem and edit ID encodings, offline File ID allocation,
-integrity scheme for ranges, and resource limits for
-each request. Before operating a global service, specify who retains the
-only copy of an uploaded blob, how admission and quotas work, and what a
-remote availability acknowledgment promises. Before enabling E2EE, specify
-membership and key distribution, writer authentication, key recovery,
-rotation, and how a revoked writer's offline edits are admitted or refused
-at an epoch boundary. A signed-in upload credential alone cannot authorize
-such edits. Durable layouts used for a person's data acquire Garden's
+The local formats already specify descriptor bytes, timestamps, edit
+groups, disjoint File ID ranges and request limits. The retained-blob
+protocol defines admission and the receipt for a verified upload.
+Independently verifiable remote ranges and production retention and
+quota policy remain open. [Local records](store.md#private-records-and-local-blobs) ·
+[Retained uploads](../ap/protocol.md#retained-blobs-over-garden-blob2)
+
+Before enabling encrypted sharing, specify membership, key distribution
+and recovery, writer authentication, rotation, and the fate of a revoked
+writer's offline edits. A signed-in uploader still needs separate authority
+to publish namespace edits. Durable layouts for personal data have a
 written compatibility contract. [Stored-data contract](store.md) ·
 [Implementation plan](file_system_plan.md)

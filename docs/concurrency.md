@@ -6,22 +6,13 @@ expensive to retrofit.
 
 ## Summary
 
-- Many cores: one thread per cell, many cells. Parallel work that needs shared
-  memory is several cells mapping one Memory object. Data-parallel work goes
-  to GPU compute. No SMP inside a cell for now.
-- A cell's complete state is registers, its RAM, its capability table, its
-  ring, and the ids of the persistent objects it maps. Nothing else. That is
-  what makes a cell movable.
-- One mechanism, write protection per block, gives snapshot, commit,
-  migration, fork-to-another-machine and crash recovery.
-- Remote display falls out of the scene graph: the compositor can be on
-  another machine, including a phone that cannot run cells at all.
-- "Mirrored" means replicated *data*, not replicated execution: the same code
-  on every device, each cell running locally, persistent objects converging by
-  sync. This is what Playbit Archipelago already does with kvdb, and Garden
-  does the same.
-- Deterministic replay is a secondary tool (debugging, simulation testing,
-  recovery), kept possible by routing all nondeterminism through the ring.
+- Linux schedules one task per cell. Cells share Memory through capabilities
+  and submit data-parallel work to the GPU.
+- Paired instances replicate persistent data through KV sync. Each cell
+  executes locally. Account-wide replication is planned.
+- Placement, remote display, live migration and deterministic replay are
+  design directions. A portable snapshot must cover the task, its grants,
+  its pending messages and the exact revisions of its mapped objects.
 
 ## 1) Many cores
 
@@ -69,22 +60,21 @@ that. It re-creates its pipelines and textures on the new host.
 
 ## 3) One mechanism
 
-M2's `COMMIT(spaces)` writes a new revision for every dirty block of each
-space, known because every writable mapping starts read-only in the task until
-the cell's first write (docs/m2.md 3), syncs, and flips the superblock. If a cell's RAM is a space like any other, the same call
-snapshots the cell.
+Write protection lets the supervisor identify dirty persistent blocks.
+Commit publishes their new revisions. A live-cell snapshot would also
+need the execution and supervisor state listed above. Saving the optional
+RAM snapshot at exit does not produce a resumable task. [Commit and RAM snapshot](m2.md#5-operations)
 
 ```mermaid
 flowchart LR
-  D["dirty blocks<br/>(supervisor write protection)"] --> S["snapshot:<br/>pages + registers + cap table"]
-  S --> C["commit<br/>(persistent objects)"]
-  S --> M["migrate:<br/>resume on another host"]
-  S --> F["fork:<br/>resume on two hosts"]
-  S --> R["recover:<br/>resume from last snapshot"]
+  D["Dirty persistent blocks"] --> C["Commit object revisions"]
+  C --> S["Proposed snapshot at pinned revisions"]
+  T["Stopped tasks, RAM, registers, rings and grants"] --> S
+  S --> M["Migration, fork or recovery"]
 ```
 
-The proposed migration pre-copies RAM while the cell runs,
-then stops the task, copies the last dirty set and registers, and resumes it on the destination. The
+The first proposed transfer stops the tasks and copies their state.
+Pre-copying dirty RAM while tasks run is a later optimization. The
 protocol, the lease, and the guarantee that a moved cell sees its objects at
 the same revisions it was frozen with are in [hypercell.md](hypercell.md). The
 destination needs a monotonic clock for portable apps. A cell can read the
@@ -101,25 +91,14 @@ problem.
 
 ## 4) Remote display
 
-Apps never own pixels. They submit scene-graph diffs over a ring, so the
-compositor does not have to be on the same machine: the ring goes over the
-network, input comes back the other way. Bandwidth is diffs, not frames.
+A proposed remote viewer would relay scene updates to a compositor on
+another machine and send input back to the client. Today the client and
+display owner exchange scene records on a local shared ring. The viewer
+would transfer each named resource by hash and run animation and scrolling
+locally. Direct GPU surface presentation is a separate path.
 
-An iPhone viewer can run a native shell that composites scene graphs
-from a Garden instance on another machine. It needs the scene and input
-protocols, while the instance hosts the cells.
-
-Two things to build into the scene graph early so that network latency stays
-out of the parts people feel:
-
-- Declarative animations and scrolling executed by the compositor, so a 50 ms
-  round trip shows up in content updates, not in motion.
-- Resources (images, glyph atlases, GPU surfaces' presented textures)
-  referenced by content hash and transferred once.
-
-**Invariant: the scene-graph protocol is self-contained messages.** It never
-depends on shared memory existing between app and compositor; shared memory
-is an optimization of the transport, not part of the protocol.
+**Invariant.** Scene records must remain self-contained so a transport
+can copy them between machines. [Scene protocol](m4.md#52-cellsceneh-the-protocol)
 
 ## 5) Replication: data, not execution
 
@@ -127,53 +106,18 @@ Two ways to have "the same program on several devices":
 
 ### 5.1 Replicated data (the Playbit way; primary)
 
-Playbit Archipelago already runs N distinct processes, one per device, each
-working locally and offline, with state converging through data
-synchronization in kvdb: a local-first key-value store with a CRDT layer,
-hybrid logical clocks, a Merkle-ized prolly tree so sync cost is proportional
-to the difference, last-writer-wins with a pluggable resolver, and a
-`no_std`, sans-io core. Garden does the same thing one level down:
+A mirrored app runs one independent cell per device. Its structured
+records converge through tree comparison and merge. The replicator syncs
+eligible tree stores on two explicitly paired instances. It reads a
+committed snapshot and delivers batches to a live owner's runtime between
+turns. It can apply updates itself while the owner is absent.
+[Tree merge](kvt.md) · [Peer comparison](kvts.md) · [Owner and replicator](kvr.md)
 
-- A "mirrored" app is the same code on every device, with one cell per device,
-  each running independently.
-- The persistent objects the cells share converge by sync. Nothing about
-  execution is replicated.
-- Works offline, reconciles when reconnected, and no two devices need to agree
-  on timing, scheduling or input order.
-- The devices that run cells are the instances of one account
-  (docs/project.md, "The vision"): what converges is the account's data
-  and its part of the
-  source graph, which is a structured object like any other
-  ([source.md](source.md) 4), so that the code a cell runs is in step
-  across them as its data is.
-
-The consequence for the persistent-memory design (docs/project.md section 5): raw
-pages have no merge semantics. A page edited on two devices cannot be
-reconciled. So persistent objects come in two kinds:
-
-| Kind | Contents | Writers | Sync |
-|---|---|---|---|
-| Structured | records with clocks, kvdb-style, inside the object | any device | merges by record |
-| Raw | pages | one device at a time (single-writer, ownership transfers with a lease) | whole-object, last committed generation wins |
-
-Document state that several devices edit is structured. Caches, indices,
-decoded media and anything one device owns are raw. In the app language
-a persistent root of a fixed size is an entry of a structured object, the
-instance's table, and one that grows is a raw object
-([lang.md](lang.md) 3, "Persistent roots"). The sync engine for
-structured objects can run inside the cell that owns the document (kvdb's core
-is `no_std + alloc` and sans-io, so it can run in a cell as app-level code, or
-its design can be reimplemented in C11 if it needs to be in the foundation).
-[kv.md](kv.md) settles the split: the store is a library in the cell
-runtime over one space, in C11 (K1), with the tree on it (K2,
-[kvt.md](kvt.md)); the sync engine runs in the owning cell, as a pair of
-state machines over a Channel whose far end is a cell in another Garden,
-reached through a console port and a socket on the host (K3,
-[kvts.md](kvts.md)); the replicator, a system cell, keeps every tree
-store in step with the peer's whether its owner runs or not, through a
-snapshot mapping at the committed revision and, for a running owner,
-batches its runtime applies between the program's turns (K4,
-[kvr.md](kvr.md)).
+Raw pages have no general merge rule. A growing G root keeps its bytes in
+a local space, while its ID is held in the document table. Sharing raw
+objects between devices would need a single-writer lease and revision
+transfer. Account-wide store selection and these leases remain open.
+[Persistent roots](lang.md#persistent-roots) · [Account questions](project.md#7-open-questions)
 
 ### 5.2 Replicated execution (deterministic replay; secondary)
 
@@ -186,10 +130,8 @@ sync (5.1 is), but it is too useful to preclude.
 
 **Invariant: all nondeterminism enters a cell through the ring.** Time is a
 value `sv` writes (`CLOCK`, and the wall clock `TIME` of docs/time.md),
-randomness is an operation, input is messages. The one
-known leak is reading `CNTVCT_EL0` directly, which M0's benchmark does for
-good reason; the app-facing time API goes through `sv`. Direct user-mode observations of native CPU features and of shared
-memory can also vary between hosts or runs. Replay of arbitrary native
+randomness is an operation, input is messages. The app-facing time API goes through `sv`. Native code can also read
+`CNTVCT_EL0`, CPU features and concurrently modified shared memory. Replay of arbitrary native
 code is not implemented.
 
 Stack evictions are input in the per-stack offer words at the end of

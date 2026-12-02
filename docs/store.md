@@ -1410,7 +1410,7 @@ A replacement commit publishes the table entry, any containing object
 root and the new child, and unlinks the former child in one generation.
 A move within the table keeps the id and the object's owner. A restart
 sees the selected durable generation in full. The store's dying list
-handles the remaining reclamation. [Field operations](lang-a8f.md)
+handles the remaining reclamation. [Field operations](lang.md#owned-object-fields)
 
 ## The source graph
 

@@ -2,7 +2,8 @@
 
 The [stored-data contract](store.md) defines every disk field, supported
 version and upgrade rule. The current supervisor reads v3 through v6.
-A fresh store starts at v4 up to 64 GiB, then v6 on larger volumes. Creating a private child requires v5.
+A fresh store starts at v4 through 64 GiB and v6 on larger volumes.
+Private children require v5 or later.
 This note covers implementation choices, recovery and the remaining
 work to page the in-memory metadata.
 
@@ -13,7 +14,7 @@ flowchart TB
   subgraph above["above sv: cells"]
     N["names: a namespace is a table<br/>name to object id"]
     K["lib/kv, lib/kvt: a table in one object"]
-    F["a file: a named object, replaced by a commit that moves the name"]
+    F["filesystem: namespace edits and immutable blobs in private storage"]
     G["a guest system's disk: one raw object"]
   end
   subgraph sv["sv: the store"]
@@ -27,10 +28,10 @@ flowchart TB
   O --> P
 ```
 
-`sv`'s store ends at objects (decision 1). It parses no name and reads
-nothing a cell stored. An object is what `cell/sys.h` calls a space;
-the ABI's word does not change. The key-value library stays a library
-in the cell over one object, its pages as docs/store.md has them.
+The store core manages objects (called spaces in `cell/sys.h`) and
+their page trees. Init can open a heap or default store by data label.
+Cells interpret filesystem paths and key-value records. The key-value
+library stores its pages in one space. [Space operations](m2.md#5-operations)
 
 ## 2) The device
 
@@ -148,30 +149,23 @@ releases their backing while existing snapshots stay valid.
 
 ## 12) Debt: memory paid for the limits, not for the store
 
-The core holds a full device bitmap, pending-release maps, the records
-and index. Device bitmap, release, extent and flush tables are now sized
-from the recorded volume geometry at startup. The supervisor
-counts the allocated tables against RAM available to cells. At the
-64 GiB / 16,384-record limit the tables and fixed buffers measured
-23.7 MiB. A sparse 16 GiB store needed about 5 MiB of their contents.
-The store can reclaim records and backing pages. Growing an existing
-device remains open. [Memory and open-cost breakdown](measurements/store-limits.md)
+Device bitmap, release, extent and flush metadata are sized from the
+recorded volume geometry. The supervisor charges those tables to RAM at
+startup. The live record table, ID index, flush snapshot and supervisor
+state grow as records are used, with stable virtual addresses. Growing an
+existing volume remains open. [Geometry costs](measurements/store-limits.md) ·
+[Record-table growth](measurements/store-record-growth.md)
 
-**The way out**, none of which changes the format: the bitmap is on the
-drive as pages hashed one by one under a tree, and the records as
-trees of pages.
+Remaining work:
 
-1. **Object tables now grow with record use.** The live table, ID index,
-   flush snapshot and supervisor state retain stable virtual addresses.
-   Room admission backs each new prefix before a create can use it.
-2. **One bit a page**: the released pages as lists or by the bitmap's
+- **One bit a page**: the released pages as lists or by the bitmap's
    page, and the flush's copies bounded, with a flush that outruns
    them written in parts or under the lock.
-3. **Bitmap pages read when an extent is allocated from**, for drives
+- **Bitmap pages read when an extent is allocated from**, for drives
    whose bitmap is too much to hold: 32 MiB a TiB. It needs the free
    pages an extent counted without the bitmap, which the format does
    not store.
-4. **Pools of record pages** (decision 19), for more
+- **Pools of record pages** (decision 19), for more
    objects than memory should hold records of.
 
 ## 13) Step 3: an owner, a birth and a deletion
@@ -253,7 +247,7 @@ the walk catches up. [Owner tests](../tests/owner.c)
 - Decision 28. A development `fork=` is marked for retirement at
   creation and stays usable while held.
 - Decision 29. `moveobj` between fields of one table keeps the table as
-  store owner. One commit publishes the field changes. [Owned fields](lang-a8f.md)
+  store owner. One commit publishes the field changes. [Owned fields](lang.md#owned-object-fields)
 - Decision 30. A v3 record can lack the owner or retirement marker
   written by newer code. A first rewrite retains an unmarked allocation.
   Special lookup rules preserve old named tables. [Store compatibility](store.md) · [Named spawns](mailbox.md#6-spawn-and-the-cell-object)
