@@ -11,7 +11,7 @@ copy and observed deletion. The shared-filesystem acceptance case adds
 two people editing offline, reconnecting and seeing the same files,
 bytes and names, including work that raced with deletion.
 [Implementation plan](file_system_plan.md) · [Local publications](store.md#local-file-publications) ·
-[Blob storage](blobs.md) · [Source sharing](sharing.md)
+[Blob storage](blobs.md) · [Source sharing](sharing.md) · [Step 7 membership design](#membership-and-epochs-step-7-design)
 
 ## 1. Identities, sharing and authority
 
@@ -75,6 +75,276 @@ flowchart TB
     B <-->|put or fetch by hash| G["Global blob store"]
 ```
 
+### Membership and epochs (step 7 design)
+
+Anne owns Team. She grants Ben write access in epoch 1. Ben saves
+`report` as “draft” in group **B1**. Anne receives and validates B1. Ben
+disconnects, opens that revision and saves “field notes” in **B2**. His
+local close succeeds. Anne removes Ben. She signs the end of epoch 1,
+including B1 and its dependencies, and starts epoch 2 with fresh keys
+for the remaining devices. She edits the same file to “final” in **A2**,
+based on B1. Ben reconnects with B2 and his epoch 1 signature.
+
+| What a continuing Team replica receives | What it does |
+| --- | --- |
+| The epoch change, then A2, then Ben's old groups | Verify Anne's signed history. Fetch any missing group named in the close. Admit B1 even if its first delivery is after Ben's removal. Admit A2 once B1 and the epoch 2 grant and key are available. Refuse B2 because its identity and digest are absent from the signed close. |
+| B1 and B2, then A2, then the epoch change | With epoch 1 still open locally, check Ben's grant and project both saves. A reader can see “field notes”. Hold A2 pending its epoch. On learning the close, withdraw B2 and any group that depends on it. Project B1 and A2. |
+
+Both replicas end with the same File ID and “final” as its sole body head.
+Reverse lookup for the “field notes” blob returns no Team file. An already
+pinned read can finish its revision. Ben's device can verify that the close
+excluded B2 without receiving A2 or a key to epoch 2. Ben could produce
+the same signature tomorrow with his retained key. File times, arrival
+times, local close receipts and relay acknowledgments cannot date that
+signature relative to removal. The close applies to continuing writers
+too. Their unseen saves need recovery on the same terms as Ben's.
+
+#### Who may grant access
+
+One owner device serializes membership changes for a filesystem in this
+version. The invitation authenticates the filesystem ID and its founding
+membership signing key as Anne's, using a verified account-to-key binding.
+The invited device proves possession of its account-bound device keys.
+The owner signs a chain from that founding record. Each successor binds
+the filesystem ID, next epoch number, predecessor digest, previous epoch's
+close, new roster commitment and fresh epoch key commitment. Verify the
+owner signature and every link back to a pinned head before using a grant.
+A membership epoch names this signed policy. In paired sync, init supplies
+the trusted author, subtree and birth interval for a pull. Here the signed
+roster supplies that evidence. The existing **mount epoch** is a replica's
+publication identity prefix and may span membership changes.
+[Paired filesystem sync](running.md#paired-filesystem-sync)
+
+The private roster binds each account and enrolled device to its verification
+and wrapping public keys and role. Readers can open the filesystem and do
+scoped lookup. Writers can also sign complete groups in their granted
+scope. Each writer grant names the device signing key, subtree root and a
+disjoint File ID birth interval for this epoch. Its minimum causal base is
+the union of the verified closes through the start of the epoch (empty at
+genesis). A receiver must be able to reproduce that snapshot from the signed
+groups or a verified equivalent checkpoint. Only the owner key signs policy.
+An AP login establishes an account principal. A topic join, upload, display
+label or device's claim to belong to that account confers no file rights.
+
+An ordinary offline remount keeps the enrolled device key. Init provides
+a fresh mount epoch. For shared groups, derive the resolver's mount author
+from a domain-separated hash of the filesystem ID, device key ID and that
+mount epoch. The device signs that epoch and a never-reused sequence in each group.
+A peer recomputes the prefix and checks the enclosed publication identity.
+Thus one device cannot claim another's prefix simply by copying its mount
+epoch. A remount can edit an existing file while Anne is offline. For
+births it consumes a fresh subrange of its enrolled interval from the
+existing ledger outside the restorable disk. Exhaustion stops births.
+Use fresh disjoint intervals at the next epoch, including for continuing
+writers, so withdrawn births cannot lend their IDs to later files.
+[File ID allocation](store.md#resolver-groups-grdnfil7)
+
+A change to the roster, including a role downgrade, closes the epoch.
+Removing an account excludes **all** its devices. Generate an independent
+random epoch secret and wrap it only for devices on the new roster.
+Bind each authenticated wrap to its recipient, filesystem, epoch record and
+key use. Check the unwrapped secret against the signed commitment before
+use. A new reader receives the read keys and signed history needed to
+replay the filesystem and open its retained revisions. Tell the owner
+that granting membership includes that history. Local subtree handles
+can narrow what an app sees.
+Removal protects records and payloads sealed under epoch 2's keys. A
+continuing writer who has yet to learn of the close can still save and
+send an epoch 1 edit *after* Anne removes Ben. Ben can decrypt its name
+and bytes. Withdrawing it on receipt of the close cannot recall plaintext.
+
+Enroll a replacement device with fresh device keys, explicit owner approval,
+an authenticated current head from the owner, and fresh author and birth
+allocations if writable. For a lost device, remove its enrollment in the
+same transition. The replacement recovers from retained ciphertext and
+its own wraps. Restoring an old disk never licenses a second writer
+with the same allocation. Persist the highest verified policy head and
+refuse to roll it back on replay. After loss of that state, bootstrap
+again. Two owner-signed successors to one predecessor are evidence of a
+fork. Stop advancing the shared view,
+surface both records and require owner reconciliation. A disconnected
+replica can establish only the latest head it has learned.
+
+#### What a recipient admits
+
+1. **Close the old epoch.** The owner commits to the exact set of complete
+   groups it admits at the close, identified by publication ID and digest
+   of the signed statement below. For conflicting claims it may choose one
+   consistent branch or omit them all. A dependency must be in that set
+   or in an earlier close on the same chain. Bind the close to the filesystem
+   and the epoch record it closes. Preserve the owner-signed close and its
+   full set encrypted for the closing epoch. An old member can then verify
+   inclusion or absence without a new roster or key. An incomplete set
+   proves neither. Persist the close, successor and recoverable key wraps
+   before announcing the transition. Retrying it publishes the same successor.
+2. **Authenticate the group.** The author signs a domain-separated,
+   versioned statement binding the filesystem, membership record digest,
+   account/device, mount epoch and sequence, scope, exact causal identities
+   and their statement digests, and digest of the complete group, including
+   its blob references. Verify the roster commitment and device signature
+   for the epoch **of the group**. A group can depend only on eligible
+   groups in its epoch or its predecessors. Its signed base must include
+   every ID and statement digest in the writer grant's minimum base.
+   If the group omits one, refuse it. If the recipient lacks a named
+   dependency or checkpoint, fetch it before evaluating the group.
+   Require a writer grant covering the operation. A reader can construct a
+   valid encryption tag and sign with its own device key. Its group still
+   fails the writer check on every recipient.
+3. **Validate in the author's view.** Decrypt and authenticate the whole
+   record, match all signed fields to the enclosed group, then apply the
+   paired receiver's filesystem, birth interval, digest, structural and
+   causal-base checks. Verify the signed operation root is the device's
+   grant root or a physical descendant of it in that snapshot. Validate
+   the operation's rights and effects under the **operation root**,
+   including the file, affected parent bindings, inherited fields and
+   observed deletes. A local Drafts handle under a Team writer grant can
+   save inside Drafts. A reference through an alias cannot establish
+   physical containment. A move out of Drafts before grant issuance is in
+   the minimum base and prevents a new Drafts writer from editing that file.
+   A valid signature alone cannot introduce a birth outside the allocation.
+   Hold incomplete records, unknown epochs and missing dependencies outside
+   the projection. Bound pending storage and refetch on overflow. Refuse
+   invalid signatures or tags, insufficient rights and groups whose causal
+   base includes a known refused group.
+   Namespace admission can precede fetching the referenced payload.
+4. **Project admitted facts.** In an open epoch a valid group may be visible
+   immediately. Once closed, it also needs a match in the signed set.
+   Duplicate identity and digest have one effect. Validate competing
+   groups independently in their signed bases, even if one arrived first.
+   A birth must be fresh throughout its base, including deleted IDs. In
+   an open epoch, suspend all otherwise valid groups that claim the same
+   publication identity with different digests **or** birth any common
+   File ID. Suspend each whole group and its transitive dependents. Retain
+   the evidence. A valid close selects at most one variant per publication
+   and one birth per File ID across its admitted history. Reject a close
+   that selects both. Replays cannot replace a closed choice. Recompute
+   from the eligible, dependency-closed groups with the section 5 resolver.
+   Publish rows, conditional revisions,
+   body heads and both indexes together. At a close, fence old writes and
+   withdraw excluded effects before serving a new current view. If required
+   evidence is missing, wait for it. Restart resumes at the durable head.
+   Equal authenticated histories yield equal views regardless of delivery.
+   [Paired receiver](../src/sys/fs/peer.g) · [Group admission](../src/sys/fs/groupwire.g) ·
+   [Resolver archive](store.md#resolver-groups-grdnfil7)
+
+**Conditional revisions on encrypted mounts.** Hash the filesystem and
+File ID, verified membership head, open-epoch evidence and selected row
+and body heads in canonical order. Include the selected values, Blob IDs
+and assigning statement digests, even for a direct edit. The open-epoch
+evidence is the sorted set of namespace statement digests validated in
+their own causal bases, including suspended groups and their dependents.
+Keep those digests until the close. Duplicate delivery adds nothing.
+At rotation the new head commits to the closed history. Only evidence for
+the new epoch enters the open set. Replicas therefore agree even if one
+never received the withdrawn save.
+
+At conditional open and again in the serialized publication, compare
+`expected_revision` with the current token. This first version can return
+`Conflict` after an unrelated shared edit or rotation. A pinned reader
+keeps its original bytes. For a wire operation requiring a prior selection,
+sign its row and head digest in the author's exact eligible base. The
+recipient rechecks that witness in the same base. The client's conditional
+token is checked where the client publishes. Selecting different bytes under
+one publication ID changes the token. Withdrawing B2 to expose B1 again
+cannot revive B1's pre-close token.
+
+**Retry receipts.** Keep the client's request ID, original reply and
+recovery pins on the originating device, keyed by filesystem, local grant
+root and `(client, sequence)`. Remount reopens that receipt under the same
+grant. Sync carries the signed operation root and namespace effects. Remote
+admission deduplicates by publication identity and statement digest and
+never consults or installs a client retry receipt. Two devices using the
+same request ID under Drafts can both publish. Recovering a receipt returns
+the original save result even after withdrawal. Its old token still has
+to pass the current precondition for a subsequent edit.
+
+```mermaid
+flowchart LR
+    C["Owner-signed close and grants"] --> V["Verify writer, complete group and base"]
+    G["Encrypted signed group"] --> V
+    V -->|eligible| P["Project with the existing resolver"]
+    V -->|missing evidence| W["Wait or refetch"]
+    C -->|exclude a visible group| P
+    P --> N["One namespace and index generation"]
+    C -->|exclude my save| R["Keep my bytes for private recovery"]
+```
+
+**Recover Ben's work.** When Ben saves offline, retain his authored group,
+base revision and exact edited bytes locally across reboot. A peer ACK
+cannot release the last recovery pin while the epoch is open. On verified
+exclusion, mark that save refused and keep it outside the shared archive,
+listings, heads, indexes and outgoing sync. Show Ben the affected file and
+reason. He can open the retained bytes offline, save a new file in Personal
+under his own grant, or explicitly discard them. Keep the pin until that
+choice is durable. If later granted write access, he can compare with the
+current file and publish a fresh edit with a new identity, current base and
+epoch. Never relabel or automatically retransmit B2 as an epoch 2 edit.
+
+#### What leaves an endpoint
+
+Deliver the roster and policy to authorized devices in encrypted envelopes.
+Seal the signed namespace group, including names, labels, aliases and blob
+references. Seal the canonical descriptor (including content times, length
+and payload identity) and the payload. Hash the stored encrypted descriptor
+for its public Blob ID. The descriptor authenticates the complete payload
+representation. Verify the ID, expected domain, tags and payload binding
+before exposing bytes. Bind version, filesystem, epoch and object kind to
+authenticated encryption, and the position and extent to any encrypted
+chunk. Separate key uses and ensure a fresh key/nonce pair for each seal,
+including after a crash or writable fork. A retry can resend identical
+ciphertext. The current retained-blob service exposes its v1 descriptor
+and raw bytes. An encrypted representation must keep the inner descriptor
+and plaintext digest private even from that provider.
+[Retained-blob wire](../ap/protocol.md#retained-blobs-over-garden-blob2) ·
+[Authenticated encryption](https://www.rfc-editor.org/rfc/rfc5116#section-3)
+
+| Observer | What is visible |
+| --- | --- |
+| Anne and enrolled Team endpoints | Their authorized epoch history, roster, names, types, content, immediate alias pairs and locally derived backlinks. Apps can open files and query `refs` only through their own grants. A reader can retain plaintext and is refused on attempted publication. |
+| Ben after removal | His retained keys and bytes, his refused save and the evidence closing epoch 1. He can still open any epoch 1 traffic he obtains, including a continuing writer's late save. With a known ID he can fetch epoch 2 ciphertext. Its keys, names, contents and derived backlinks remain private to epoch 2 members. |
+| Another account with only a Blob ID | Whether the representation is available, its stored length and ciphertext. Guessing a File ID or knowing a plaintext digest gives no key, path, read handle or reverse lookup. |
+| Relay and retention provider | Opaque envelopes, routing identifiers, communicating peers, authenticated upload accounts where used, requested ciphertext IDs, repeat requests, sizes and timing. They can infer relationships, delay or omit delivery. File names, plaintext hashes and bytes, alias targets, backlink indexes, roster contents and unwrapped keys stay at endpoints. |
+
+For the section 3 copy of `Personal/Drafts` into Team, the copier reads
+the physical subtree under its Personal grant and publishes under a Team
+writer grant. Reseal each distinct selected source descriptor and payload
+once for Team, preserving content times and repeated references. Publish
+all remapped births and indexes together. Team can open the remapped
+internal alias. Its reader sees the private external alias's stored
+Personal pair and its **Team entry name**. Copy, sync and index rebuild
+issue zero requests for that target and transfer no target descriptor,
+payload or key. Traversal without a covering Personal grant conceals the
+target. Grant read access to the target and the same alias opens. Writing
+through it requires Personal write authority. If deleted, an authorized
+lookup can report a dangling alias. Team access alone cannot tell.
+
+#### Operations requested from other owners
+
+**Vault.** Keep the owner signing key, device signing and unwrapping keys,
+and epoch secrets as key items in the filesystem compartment. Generate keys
+and return public keys or handles. Sign by reference. Wrap a secret for an
+authenticated recipient and unwrap directly to an item. Derive separate
+working keys for bulk sealing and opening in `sys.fs`. Reopen retained items
+offline after unlock, report locked or missing items, and retire them when
+pins permit. Keep these membership items device-local. An excluded device
+could recover a new epoch key if it were marked for account-wide vault sync.
+The vault plan specifies compartments, signing and derivation. Generation
+and recipient wrap/import need the vault owner's review.
+[Vault items](vault_plan.md#items) · [Account tier and sync](vault_plan.md#5-add-the-account-tier-and-sync)
+
+**Account admission and sync.** Supply a verified account ID and an
+authenticated binding to each device's public keys, with proof of possession
+and a way to authenticate Anne's invitation. Deliver opaque invitations,
+policy history and closes, recipient wraps and inventories. Let an endpoint
+request missing groups and blob ciphertext by digest after gaps, lost replies
+or reboot. On sign-out, notify `sys.fs` to close that account's sessions and
+drop working keys. A delivery or retention ACK has no bearing on edit
+admission. The AP cell keeps the account credential in its planned vault
+compartment. Account/device binding and account-wide delivery need the
+account-sync owner's review. The filesystem owns the roster, key recipient
+selection, admission and projection.
+[Account admission](../ap/guest.md#account-custody-and-vault-direction)
+
 ## 2. Bytes and metadata
 
 The blob store has one global address space. Any Garden with a Blob ID can
@@ -101,17 +371,9 @@ times. A sealed empty blob has a Blob ID, timestamps and length zero.
 Readers can distinguish these states with `info`. Automatically created
 ancestors and ancestors restored solely for a surviving child have no blob.
 
-Under the proposed E2EE protocol, members encrypt and authenticate descriptors, payloads and
-namespace records before transmission. The public Blob ID hashes the stored
-ciphertext representation. Members verify the hash and authenticate
-decryption before serving plaintext. Names, types, alias targets, author
-labels and backlinks stay within the members' encrypted namespace or their
-local derived indexes. A reader of ciphertext without a key cannot open a
-file. An authorized cross-domain copy decrypts and reseals the revision for
-the destination, preserving its content times. Namespace edits must also be
-attributable to an authorized writer. Removing a member can protect future
-writes under fresh keys. A former member can retain bytes or keys already
-received. Traffic size and access timing can remain visible.
+In the [step 7 design](#what-leaves-an-endpoint), the public Blob ID
+addresses an encrypted descriptor. An authorized cross-domain copy opens
+and reseals the revision for the destination, preserving its content times.
 
 The local store retains every blob needed by a live entry, a dormant alias
 body, a pinned reader or mapping, a retained G source asset, an outstanding
@@ -878,6 +1140,68 @@ Section 7's directly edited parent and its bodyless counterpart must both
 be demonstrated. Paired crash recovery and replay have a [guest test](running.md#paired-filesystem-sync).
 [Step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts) extends these cases to encrypted membership.
 
+### First end-to-end test for step 7
+
+Run the [opening history](#membership-and-epochs-step-7-design) on independent
+Garden stores through a recording relay and retention provider. This is the
+first implementation acceptance test. The paired harness supplies the model
+for controlling delivery and comparing rebooted stores.
+
+1. Seed Team with Anne as owner, Ben as writer, and two enrolled devices of
+   read-only member Ruth. Give a fourth account, Lee, only a ciphertext Blob
+   ID. Start both of Ruth's devices from the same epoch 1 namespace, before
+   B1. Save B1, B2 and A2 through the file interface using the three literal
+   texts above. Deliver B1 to Anne before removal. Disconnect Ben, reboot
+   him, unlock his enrolled device and save B2 under the new mount author
+   while Anne is unreachable. Capture the signed transition **C** and wraps.
+2. Deliver **C, A2, B2, B1** to one Ruth device and **B1, B2, A2, C** to the
+   other. Duplicate the records, lose an acknowledgment and restart the
+   second device after B2 becomes visible. Withhold B1 on the first device
+   long enough to check that A2 cannot publish against an incomplete base.
+   After replay compare the admitted ID/digest set, every visible row and
+   conditional revision, body heads and both indexes on Anne and both Ruth
+   devices. Open `report` offline from retained bytes. Expect “final” on
+   its original ID, one direct `refs` match for A2 and none for B2.
+3. Give Ben the verifiable close and a copy of A2's ciphertext. Verify he
+   cannot open it. Disconnect both the relay and the retention provider,
+   reboot Ben and unlock his local store. With both still unreachable,
+   recover B2 into Personal and read back exactly “field notes”. Reboot
+   again and reopen the copy offline. Replaying B2 at a continuing replica
+   leaves Team untouched. Have Ruth send a correctly signed and sealed edit
+   under her own device key.
+   Each recipient must refuse it. Substitute a group digest or corrupt a
+   tag and check that the current generation and indexes survive intact.
+   Lee can GET A2's stored bytes but cannot open them, list Team or call
+   `refs` on it. Inspect the envelopes, recorded relay/provider traffic
+   after transport decryption, and Lee's cache. Require zero disclosures of
+   the fixture's filenames, file plaintext, plaintext hashes or usable keys.
+4. With a fresh Team-only recipient, have Anne copy `Personal/Drafts` over
+   an existing Team leaf. Use two entries sharing one source descriptor, an
+   internal alias and an external alias to a distinct private target.
+   Interrupt resealing midway. The old leaf and its indexes survive reboot.
+   Retry and check new File IDs, one new destination descriptor for both
+   bodies, preserved times and a working internal alias. Count requests
+   for the external target during copy, sync and denied traversal (expect
+   zero). Inspect transfer and cache for its descriptor, payload and key
+   (all absent). Supply a separate read grant covering the target. The same
+   alias now reads and refuses a write. Delete the target and repeat the
+   lookup under both grants as specified in section 4.
+
+Run these variations on independent copies of the fixture. A negative
+write check uses an otherwise authorized writer so a missing write grant
+cannot mask the result.
+
+| Variation | Required observation |
+| --- | --- |
+| Before C, Anne moves a file out of Drafts. C includes the move and grants another device write access to Drafts. | A signed edit based on a snapshot omitting the move is refused. An edit naming the full base waits for a missing move, then fails scope for the moved file. Editing a file still inside Drafts succeeds. |
+| A second enrolled writer remains on epoch 1 after Anne signs C, saves a new name and bytes, and sends the save to Ben before either learns of C. | Ben reads both. C excludes the save from Team. Ben can still read the epoch 1 ciphertext and cannot open Anne's epoch 2 edit. |
+| Withhold A2. Save B1's conditional token, observe B2, then deliver C restoring B1. Separately, deliver two signed variants X and Y under one publication ID and close on Y. | The pre-close B1 and B2 tokens conflict at both conditional open and publishing close. A token read for X conflicts on Y. A fresh token succeeds from the same final view. Replicas receiving opposite orders agree on the final token, including one that never saw the excluded variant. |
+| Two Team writers save different files through local Drafts handles using the same client and sequence. Deliver both groups in opposite orders, then retry each request after remount. | Both files and body heads appear on each replica. Each device recovers its own original result under Drafts. A claimed operation root outside the device grant, or a write outside the signed operation root, is refused. |
+| A writer signs two groups at different sequences birthing the same File ID from a base without it. Each has a dependent save. Deliver both branches in opposite orders. | While open, both births and both dependents are suspended on both replicas. A close choosing one birth and its save restores exactly that branch. A close choosing both is invalid. Replays preserve rows, heads, tokens and indexes. |
+
+The remaining step 7 fixtures cover the two observed-delete histories and
+private versus explicitly exported G resources. [Step 7 acceptance](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts)
+
 ## 9. Decisions before freezing formats
 
 Two v1 choices deserve review with the first callers. Concurrent content
@@ -894,9 +1218,27 @@ Independently verifiable remote ranges and production retention and
 quota policy remain open. [Local records](store.md#private-records-and-local-blobs) ·
 [Retained uploads](../ap/protocol.md#retained-blobs-over-garden-blob2)
 
-Before enabling encrypted sharing, specify membership, key distribution
-and recovery, writer authentication, rotation, and the fate of a revoked
-writer's offline edits. A signed-in uploader still needs separate authority
-to publish namespace edits. Durable layouts for personal data have a
-written compatibility contract. [Stored-data contract](store.md) ·
+The step 7 policy fixes who can sign a change, which old groups survive
+rotation, and how to recover work. Before using it on personal data,
+resolve these questions with the named owners.
+
+- **Filesystem.** How large can an epoch's close and causal evidence grow?
+  Choose bounds, an exact commitment encoding and a checkpoint or retention
+  rule that still proves late inclusion and exclusion after a reboot.
+  Specify canonical signed bytes, version rejection, replay and crash
+  vectors, and persistent compatibility.
+- **Vault and account owners.** Which authenticated account/device binding
+  and recipient wrapping scheme can enroll a device without exposing a
+  membership key? Agree on AEAD, key separation and nonce allocation across
+  forks. How can Anne replace a lost sole membership signer without two
+  devices signing successors? Until a recovery protocol exists, loss of
+  that signer stops membership changes. An authorized reader can still
+  copy retained files into a newly created filesystem.
+- **Account-sync and retention owners.** How does an offline device discover
+  a current head, fetch a missing close (including after removal), and
+  retrieve opaque records under bounded storage? Agree on the encrypted
+  descriptor envelope, digest verification and what a retention receipt
+  covers before putting private blobs on the provider.
+
+[Stored-data contract](store.md) ·
 [Implementation plan](file_system_plan.md)
