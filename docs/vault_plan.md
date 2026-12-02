@@ -6,8 +6,7 @@ Today `sys.ap` seals one credential record itself and holds the account key
 in memory while it runs. Remove this plan with its last step, after moving
 what is then true into the permanent documents.
 [Account custody today](../ap/guest.md#account-custody-and-vault-direction) ·
-[Accounts milestone](project.md#6-milestones-after-m0) ·
-[Open choices](#open-choices)
+[Accounts milestone](project.md#6-milestones-after-m0)
 
 ## Boundaries and sequence
 
@@ -59,8 +58,9 @@ port to `sv`. Flag both for review.
   secret rewrites one slot and no item.
 - **Device secret.** 32 bytes the host or the hardware supplies at boot.
 - **Password.** Optional. Argon2id stretches it with a salt and parameters
-  the slot records. Where a device secret exists, the slot key mixes both,
-  so a guess needs the device as well as the disk.
+  the slot records. The hash wraps the instance key and seals no item.
+  Where a device secret exists, the slot key mixes both, so a guess needs
+  the device as well as the disk.
 - **Compartment key.** HMAC of the instance key over the compartment's
   label. The Channel a request arrives on selects this key, so a request
   cannot name another compartment and a mix-up fails the tag check.
@@ -152,7 +152,12 @@ label and email become one data item. `sys.ap` loses its `credential` root,
 `decryptcredential`, `save`, the seed and unlock fields of its profile and
 its use of `std.ap.sign`. The blob login proof and the ticket scope go
 through `sign` and `derive`.
-[Sign-in from Home](../ap/protocol.md#sign-in-from-home)
+
+An instance signed in before this step signs in again. Nothing reads or
+converts the old record, and its description leaves the stored-data
+contract and the guest AP document in this change.
+[Sign-in from Home](../ap/protocol.md#sign-in-from-home) ·
+[Stored-data contract](store.md#a-persistent-roots-object)
 
 ```mermaid
 sequenceDiagram
@@ -191,9 +196,10 @@ today's in-cell signature.
 ## 2. Keep the Mac's device secret in the Keychain
 
 Garden.app creates the device secret as a Keychain item that stays on this
-Mac and that only the app's signing identity reads. An existing
-`~/.garden/account.unlock` is imported once and removed. Development
-instances keep their file.
+Mac and that only the app's signing identity reads. Nothing imports an
+existing `~/.garden/account.unlock`. A profile made before this step opens
+signed out, and its next sign-in starts a new vault. Development instances
+keep their file.
 [Runner's unlock key](../host/macos/account.swift) · [Runner](vzrun.md)
 
 **Accept** a fresh profile with no unlock file. Copy `~/.garden` to another
@@ -222,14 +228,22 @@ removes the password over a Channel only it holds, and asks for it at
 boot when a password slot exists. Until then the vault is locked and Home
 is signed out. The vault delays repeated wrong attempts.
 
+The hashed password wraps the instance key, so a change rewrites one slot
+and keeps the key. An old password therefore still opens an earlier copy
+of the header, and with it every item kept since. This is debt. The cure
+is an operation that makes a new instance key and reseals every local
+item.
+
 Without a password, hardware has no device secret in this step, and the
-slot key is stored beside the vault. That protects nothing at rest, and
-Home says so. This is debt. The cure is a device secret the disk does not
-hold. On a Pi 5 that is a device key in OTP, a one-time write to the
-person's board that needs their consent. Without secure boot any system
-booted on the board can read it, so it stops a stolen disk and not a
-stolen board. On a board with a TPM 2.0 the kernel's trusted keys can seal
-it. Confirm the firmware interface on a Pi and cite it in the code.
+slot key is stored beside the vault, so a restart needs no one at the
+keyboard. That protects nothing at rest. The disk of such a board yields
+the account key. Home says so when the person signs in, which is when the
+key reaches the disk. This is debt. The cure is a device secret the disk
+does not hold. On a Pi 5 that is a device key in OTP, a one-time write to
+the person's board that needs their consent. Without secure boot any
+system booted on the board can read it, so it stops a stolen disk and not
+a stolen board. On a board with a TPM 2.0 the kernel's trusted keys can
+seal it. Confirm the firmware interface on a Pi and cite it in the code.
 [Raspberry Pi OTP](https://pip-assets.raspberrypi.com/categories/1260-security/documents/RP-003611-WP-2-Using%20the%20One-time%20programmable%20memory%20on%20Raspberry%20Pi%20single%20board%20computers.pdf) ·
 [Raspberry Pi secure boot provisioner](https://www.raspberrypi.com/documentation/security/secure-boot-provisioner.html)
 
@@ -237,20 +251,33 @@ it. Confirm the firmware interface on a Pi and cite it in the code.
 right one that signs Home in offline. Changing the password leaves every
 item's bytes as they were. Cut power during the change and unlock with the
 old password or the new one. Remove the password and boot without a
-prompt.
+prompt. Sign in with no password set and find Home's notice that the disk
+holds the account key unprotected.
 
 ## 5. Add the account tier and sync
 
-Items sync across an account's instances unless marked local. A local item
-is sealed under the instance key and stays in the vault's local root. A
-synced item is sealed under the account tier key and stored as a ciphertext
-row in a tree store, which the replicator carries without a key. The
-account tier key is derived from the account key, so every signed-in
-instance reaches it and the relay, which holds a public verifier, does
-not. The account key is therefore always local. Init names the item that
-is the account key in the vault's boot message. Sign-out drops the tier
-key and removes the synced rows from this instance. Rows merge as other
-tree stores do, the last writer winning by row.
+An item is local unless its cell marks it for the account. `put` and `keep`
+gain that mark in this step. A local item is sealed under the instance key
+and stays in the vault's local root. A marked item is sealed under the
+account tier key and stored as a ciphertext row in a tree store, which the
+replicator carries without a key. With no account signed in, the vault
+refuses the mark. Sign-out drops the tier key and removes the synced rows
+from this instance. Rows merge as other tree stores do, the last writer
+winning by row.
+
+The account tier key is derived from the account key, so every signed-in
+instance computes the same key without a message. The relay holds a public
+verifier and cannot. The account key is therefore always local: init
+names its item in the vault's boot message and the vault refuses the mark
+on it. The derivation is one `derive` cannot compute, so the AP cell, which
+holds the account key as a `derive` item, cannot ask for the tier key.
+
+The account key is the only factor. Signing in on a new instance opens the
+account's items, and so does a stolen account key. This step therefore
+requires an account authority that keeps a public verifier and nothing
+from which the account key or the tier key follows. Confirm that before
+building the step. A person who loses the account key while no instance is
+signed in loses the account's items.
 
 This step needs an account's instances to sync at all. Today the
 replicator pairs two instances by a socket on one Mac and knows no account.
@@ -260,17 +287,25 @@ item. That is debt, and a wrapped random tier key is the cure.
 [Replicated data](concurrency.md#51-replicated-data-the-playbit-way-primary) ·
 [Account authority checks](../ap/protocol.md#sign-in-from-home)
 
-**Accept** two instances signed in to one account. An item put on one is
-read on the other after sync, and a key item kept on one signs on the
-other. A local item never leaves its instance. The relay and the link
-between the instances carry no plaintext, name or key. A third instance
-signed in to another account receives rows it cannot open. Edit one item
-on both instances offline and find the same value on both after sync.
-After sign-out an instance holds no synced row and cannot open a saved
-copy of one.
+**Accept** two instances signed in to one account. An item put with the
+mark on one is read on the other after sync, and a key item kept with it
+on one signs on the other. An item without the mark never leaves its
+instance. The vault refuses the mark on the account key, and on any item
+while signed out. A `derive` of the tier key's label on the account key
+gives a key that opens no synced row. Nothing the account authority stores
+for the account opens one. The relay and the link between the instances
+carry no plaintext, name or key. A third instance signed in to another
+account receives rows it cannot open. Edit one item on both instances
+offline and find the same value on both after sync. After sign-out an
+instance holds no synced row and cannot open a saved copy of one.
 
 ## After the account tier
 
+- **Approval of a new instance.** An instance already signed in admits a
+  new one after the person confirms there, so a stolen account key opens
+  nothing by itself. It brings a random tier key wrapped for each
+  instance, a rule for two instances that each make one, and an answer for
+  a person who has lost every instance.
 - **Narrowed Channels.** A cell hands another cell a Channel limited to
   one item and one operation, such as signing with one key.
 - **Presence.** An item that needs the person's confirmation before each
@@ -288,30 +323,8 @@ copy of one.
   generations outside the disk.
 - Hardware without a password, until a device secret exists (step 4).
 - An offline guess at a weak password by someone holding the disk.
+- Items kept after a password change, from someone who has the old
+  password and an earlier copy of the disk (step 4).
 - Every synced secret from someone who has the account key (step 5).
-
-## Open choices
-
-Decided: a vault cell that seals items, an optional password on hardware,
-no secure boot requirement, and an account tier that syncs, with items
-that can be marked local and an account key that always is. The choices
-below are this plan's proposals and wait for a decision.
-
-1. **The password's role.** This plan wraps a random instance key under the
-   hashed password. Using the hash as the instance key is less code and
-   reseals every item on a password change.
-2. **Existing signed-in profiles.** Step 1 retires the credential root the
-   [stored-data contract](store.md#a-persistent-roots-object) names. Signing
-   in again loses no data and is the least code. Importing the old record
-   keeps its reader in `sys.ap` for one release.
-3. **The default for a new item.** This plan syncs an item unless it is
-   marked local. Apple's default is the reverse.
-4. **A second factor for a new instance.** With the account key as the only
-   factor, a stolen key opens the account tier. Approval from an instance
-   already signed in is the usual cure.
-5. **The account authority's custody.** The relay checks a proof against
-   a public key. If the authority that issued the account also keeps the
-   16-byte account secret, its operator can open the account tier. This
-   repository does not say whether it does.
-6. **Hardware without a password.** Step 4 stores the slot key on the disk.
-   Refusing to keep secrets there is the alternative.
+- An account's items once its key is lost and no instance is signed in
+  (step 5).
