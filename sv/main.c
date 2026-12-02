@@ -1271,7 +1271,7 @@ static int64_t slot_at(uint32_t index, struct cell** c) {
 
 /* The slot's thread, made at the first start into the slot and before
  * anything of the cell is: on a free slot it sleeps (sv/cell.c,
- * cell_thread), so a start the host refuses after this leaves nothing of
+ * cell_step), so a start the host refuses after this leaves nothing of
  * the thread's to take back, and one it refuses here, SYS_E_FULL, has
  * made nothing. A slot never used (free_slot, named_slot) is counted from
  * here: it has a thread, and slot_make does not make it again. A new

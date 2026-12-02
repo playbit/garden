@@ -46,6 +46,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/* This test links the capability table without the cells: only the share
+ * can run out, and no stack alias is there to reclaim (sv/cell.c). */
+bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) {
+    return bytes <= limit && share_held(share) <= limit - bytes;
+}
+
 enum { TABLES = 3, SHARES = 2, BLOCK_LIMIT = 2, TOP_LIMIT = 3 * CAP_STEP, STREAM_OPS = 1024 };
 _Static_assert(STREAM_OPS >= 2 + SYS_OBJECTS_SHARE, "the quota prefix fits the stream");
 enum operation { TOGGLE, GROW, MAKE_FIRST, MAKE_LAST = 9, LOOKUP, DROP, CLONE, MOVE, PUSH, POP };
