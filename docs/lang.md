@@ -1470,7 +1470,7 @@ failures use the function’s bare name and statement index.
 | E004 | Limit | A bounded compiler table, source unit, layout or app index exceeded its limit. |
 | E005 | UnknownType | Type name does not resolve to a type. |
 | E006 | Duplicate | Duplicate or reserved definition, constructor or binding. |
-| E007 | Unresolved | Unresolved value, constructor or qualified reference. |
+| E007 | Unresolved | Unresolved value, constructor or qualified reference, ending in `(pending)` or `(final)` (below). |
 | E008 | Type | Type mismatch or invalid operation, declaration, field annotation or boot message type. |
 | E009 | Arity | Wrong number of arguments, results, fields or bindings, or a missing field without a zero value. |
 | E010 | Literal | Literal, count, constant expression, string field or spawn word is invalid or out of range. |
@@ -1501,6 +1501,18 @@ failures use the function’s bare name and statement index.
 | E036 | Prog | Program reads a record constant as executable code. |
 | E037 | Deprecated | Write, mutable borrow or construction sets a deprecated field. |
 | E038 | Unused | A named local is never used. |
+
+An E007 line ends in what the name waits for. `(pending)` means a
+definition of the namespace being checked, or of one under it, can still
+supply the name. That covers a name with no qualifier, one whose qualifier
+reaches that namespace or one under it as far as its namespaces exist, and
+one whose first word names no namespace yet. `(final)` means only another
+namespace could supply it. A model writing namespace N can put
+`(pending)` names off until N is complete, and must fix the `(final)`
+ones. It is a reading of one check, and it assumes the writer adds only to
+N or below. A name that resolves outward today, to a definition of an
+enclosing namespace, is checked against that definition. A later
+definition of the same name in N makes such an error stale.
 
 For checkable examples, search by code in the [compiler fixtures](../lang/test).
 

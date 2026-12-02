@@ -413,8 +413,57 @@ static uint32_t qualifier_ns(struct resolver* rs, uint32_t qual) {
     return ns;
 }
 
+/* Whether namespace m is n or one under it. */
+static bool ns_within(const struct unit* u, uint32_t m, uint32_t n) {
+    /* Bound: one turn per level of the namespace, at most NS_DEPTH_MAX. */
+    for (uint32_t i = 0; m != 0 && i <= NS_DEPTH_MAX; i++) {
+        if (m == n) {
+            return true;
+        }
+        m = u->nss[m].parent;
+    }
+    return false;
+}
+
+/* Whether a definition of the namespace being walked, or of one under it,
+ * can still supply the name of nothing at tok with its qualifier qual and
+ * the namespace its alias stands for, prefix (lang.md 5, E007): the
+ * qualifier reaches, as far as its namespaces exist, that namespace or one
+ * under it; or its first word names no namespace, which one under the
+ * walked namespace may still be. */
+static bool unresolved_pending(struct resolver* rs, uint32_t qual, uint32_t tok, uint32_t prefix) {
+    uint32_t ns = 0;
+    uint32_t q = qual;
+    if (prefix != 0) {
+        ns = prefix;
+        q = at(rs, qual)->next;
+    } else if (qual == 0) {
+        if (!rs->u->toks[tok].full) {
+            return true;
+        }
+        ns = NS_ROOT;
+    } else {
+        uint32_t head = at(rs, qual)->tok;
+        ns = namespace_head(rs, head);
+        if (ns == 0) {
+            return !rs->u->toks[head].full;
+        }
+        q = at(rs, qual)->next;
+    }
+    /* Bound: one turn per word of the qualifier. */
+    for (; q != 0; q = at(rs, q)->next) {
+        uint32_t child = ns_child(rs->u, ns, text(rs, at(rs, q)->tok), length(rs, at(rs, q)->tok));
+        if (child == 0) {
+            break;
+        }
+        ns = child;
+    }
+    return ns_within(rs->u, ns, rs->ns);
+}
+
 /* E007 for the qualified or full name at tok, which names no definition. */
 static void unresolved(struct resolver* rs, uint32_t qual, uint32_t tok, int required) {
+    uint32_t qual0 = qual; /* the loop below moves qual past an alias */
     uint32_t prefix = 0;
     if (qual && !rs->u->toks[at(rs, qual)->tok].full) {
         uint32_t head = at(rs, qual)->tok;
@@ -450,7 +499,13 @@ static void unresolved(struct resolver* rs, uint32_t qual, uint32_t tok, int req
         }
         len += (uint32_t)n;
     }
-    check_error(rs->ck, 7, "Unresolved", "%s%.*s", name, tok_len(rs->ck, tok), text(rs, tok));
+    check_unresolved(
+        rs->ck,
+        unresolved_pending(rs, qual0, tok, prefix),
+        "%s%.*s",
+        name,
+        tok_len(rs->ck, tok),
+        text(rs, tok));
 }
 
 /* Bind paths left to right, resolving each target before its own binding

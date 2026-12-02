@@ -316,6 +316,17 @@ void check_structural(struct checker* ck);
  * <kind> <details>. */
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...);
 
+/* E007 for a name that resolves to nothing, with what it waits for at the
+ * end of its details (lang.md 5): "(pending)" when a definition of the
+ * namespace being checked, or of one under it, can still supply it, which
+ * holds of a name with no qualifier; "(final)" when only another
+ * namespace could. */
+void check_unresolved(struct checker* ck, bool pending, const char* fmt, ...);
+
+/* Whether the name at tok is written with no qualifier and no "@": what a
+ * definition of its own namespace can still supply (check_unresolved). */
+bool unqualified(const struct checker* ck, uint32_t tok);
+
 /* The text of a token, for messages: at most 32 characters. */
 int         tok_len(const struct checker* ck, uint32_t tok);
 const char* tok_text(const struct checker* ck, uint32_t tok);

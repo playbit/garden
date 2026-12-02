@@ -86,11 +86,11 @@ fn long.hidden none
 fn lib.scale none
 $ check gone.f
 = 1
-E007 gone.f:0 Unresolved @Memory
-E007 gone.f:1 Unresolved @lib.nothing
-E007 gone.f:1 Unresolved @nowhere
-E007 gone.f:1 Unresolved @no
-E007 gone.f:1 Unresolved @lib.Gone
+E007 gone.f:0 Unresolved @Memory (final)
+E007 gone.f:1 Unresolved @lib.nothing (final)
+E007 gone.f:1 Unresolved @nowhere (final)
+E007 gone.f:1 Unresolved @no (final)
+E007 gone.f:1 Unresolved @lib.Gone (final)
 $ full gone.f
 = 0
 fn f x cap @Memory -> int = @lib.nothing 1 + @nowhere 2 + @no.such.thing + @lib.Gone { 1 }.n
@@ -99,8 +99,8 @@ $ fmt gone.f
 fn f x cap @Memory -> int = @lib.nothing 1 + @nowhere 2 + @no.such.thing + @lib.Gone { 1 }.n
 $ check
 = 1
-E007 gone.f:0 Unresolved @Memory
-E007 gone.f:1 Unresolved @lib.nothing
-E007 gone.f:1 Unresolved @nowhere
-E007 gone.f:1 Unresolved @no
-E007 gone.f:1 Unresolved @lib.Gone
+E007 gone.f:0 Unresolved @Memory (final)
+E007 gone.f:1 Unresolved @lib.nothing (final)
+E007 gone.f:1 Unresolved @nowhere (final)
+E007 gone.f:1 Unresolved @no (final)
+E007 gone.f:1 Unresolved @lib.Gone (final)

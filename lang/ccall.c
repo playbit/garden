@@ -504,7 +504,7 @@ static void prelude_call(struct emitter* em, const char* fn, const char* arg) {
     char     name[CX_MAX];
     uint32_t d = def_named(em, fn);
     if (d == 0) {
-        check_error(em->ck, 7, "Unresolved", "%s, which print expands to", fn);
+        check_unresolved(em->ck, false, "%s, which print expands to", fn);
         return;
     }
     eline(em, "%s(%s);", inst_need(em, inst_of_def(em, d), name), arg);

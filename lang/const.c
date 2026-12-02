@@ -404,7 +404,7 @@ uint32_t check_unit(struct checker* ck, uint32_t n) {
     char               buf[TYPE_STR_MAX];
     char               scalar[TYPE_STR_MAX];
     if (d == 0) {
-        check_error(ck, 7, "Unresolved", "%.*s", tok_len(ck, tok), tok_text(ck, tok));
+        check_unresolved(ck, unqualified(ck, tok), "%.*s", tok_len(ck, tok), tok_text(ck, tok));
         return TY_ERR;
     }
     if (ck->defs[d].kind == D_CONST && ck->defs[d].state == DS_CHECKING) {

@@ -1,16 +1,16 @@
 $ check main
 = 1
-E007 main:1 Unresolved lib.nothere
-E007 main:2 Unresolved lib.Nothere
-E007 main:3 Unresolved lib.NOTHERE
-E007 main:4 Unresolved lib.exit
+E007 main:1 Unresolved lib.nothere (pending)
+E007 main:2 Unresolved lib.Nothere (pending)
+E007 main:3 Unresolved lib.NOTHERE (pending)
+E007 main:4 Unresolved lib.exit (pending)
 $ build typed
 = 1
-E007 typed:0 Unresolved lib.Nope
-E007 typed:0 Unresolved nolib.Item
+E007 typed:0 Unresolved lib.Nope (pending)
+E007 typed:0 Unresolved nolib.Item (pending)
 $ check alone
 = 1
-E007 alone:1 Unresolved lib
+E007 alone:1 Unresolved lib (pending)
 $ check word
 = 1
 E005 word:1 UnknownType "buffer" is a definition here, not a type
