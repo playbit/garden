@@ -147,8 +147,9 @@ static void    end_vault_client(int slot);
 /* The vault's data follows its first role label across binary paths and staged
  * roots. Erase must always reach the same rows as the grant that wrote them. */
 static struct init_data {
-    char vault_label[SYS_BOOT_PATH_MAX];
-    char retiring[SYS_BOOT_PATH_MAX];
+    uint64_t vault_store[2];
+    char     vault_label[SYS_BOOT_PATH_MAX];
+    char     retiring[SYS_BOOT_PATH_MAX];
 }*             init_data;
 static int64_t ap_source;          /* local end of the codec channel for a Garden AP client */
 static int64_t source_cell = NONE; /* the source cell (docs/source.md 6) */
@@ -657,7 +658,8 @@ static int64_t cell_start(
     uint64_t*             inc,
     bool*                 resource_refused,
     const uint8_t*        replace_hash,
-    struct program_offer* reusable) {
+    struct program_offer* reusable,
+    const uint64_t*       private_store) {
     struct sys_cell_start a;
     memset(&a, 0, sizeof a);
     a.binary = (uint64_t)mem;
@@ -701,8 +703,17 @@ static int64_t cell_start(
             r = heap;
             break;
         }
-        int64_t store = hcall(
-            SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_DEFAULT_STORE, 0, 0);
+        int64_t store =
+            private_store
+                ? cell_space_open(cell_heap, private_store)
+                : hcall(
+                      SYS_OP_SPACE_OPEN,
+                      system_,
+                      (uint64_t)a.name,
+                      n,
+                      SYS_SPACE_OPEN_DEFAULT_STORE,
+                      0,
+                      0);
         if (store < 0) {
             drop(heap);
             r = store;
@@ -841,7 +852,8 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         &inc,
         &resource_refused,
         NULL,
-        NULL);
+        NULL,
+        k == vault ? init_data->vault_store : NULL);
     if ((r == SYS_E_BUSY || resource_refused) && plain(k)) {
         if (resource_refused && !first_code)
             first_code = 1;
@@ -1856,52 +1868,28 @@ static int64_t program_boot(
  * boot carries it (make_home_boot). A vault that has ended gives none, and
  * neither does one whose boot endpoint is closed: its cell ended and its
  * EXITED is still queued. The run goes on without it, as after role_ended.
- * Any other error is init's own, and ends it. */
-static void vault_control(void) {
+ * A full queue leaves no offer behind; recovery can try again. */
+static int64_t vault_control(void) {
     int64_t end;
     if (to_vault == 0)
-        return;
+        return 0;
     pair_or_fail(&home_vault, &end);
     int64_t r = vault_grant(VAULT_GRANT_CONTROL, end, NULL, 0);
-    if (r == SYS_E_CLOSED) {
-        SAY("init: the vault has ended: Home has no control Channel to it\n");
+    if (r < 0) {
         drop(home_vault);
         home_vault = 0;
-    } else if (r < 0)
-        fail("the vault's control grant");
-}
-
-/* Keep the compartment of the first AP grant even if a later root names
- * its AP binary differently. The old label remains the key derivation input. */
-static void account_label(char label[SYS_BOOT_PATH_MAX]) {
-    static const uint8_t key[] = "vault.account.1";
-    struct kv*           db = cell_store();
-    int64_t              t = kv_begin_read(db, 0);
-    if (t < 0)
-        fail("open the vault account label");
-    const uint8_t* value;
-    int64_t        n = kv_get(db, t, key, sizeof key - 1, &value);
-    if (n > 0 && n < SYS_BOOT_PATH_MAX && length((const char*)value, (uint64_t)n) == (uint64_t)n) {
-        memcpy(label, value, (uint64_t)n);
-        label[n] = 0;
-    } else if (n != KV_E_NOTFOUND) {
-        fail("invalid stored vault account label");
+        if (r == SYS_E_CLOSED) {
+            SAY("init: the vault has ended: Home has no control Channel to it\n");
+            return 0;
+        }
     }
-    cell_assert(kv_end_read(db, t) == 0);
-    if (n != KV_E_NOTFOUND)
-        return;
-    n = (int64_t)length(label, SYS_BOOT_PATH_MAX);
-    t = kv_begin_write(db, 0);
-    int64_t store = cell_store_handle();
-    if (t < 0 || kv_put(db, t, key, sizeof key - 1, (const uint8_t*)label, (uint32_t)n) < 0
-        || kv_commit(db, t) < 0 || cell_commit(&store, 1, SYS_COMMIT_SYNC) < 0)
-        fail("record the vault account label");
+    return r;
 }
 
 /* The vault, before the AP client: its first message is the unlock source's
  * Channel, or says that the host has none, and then the AP client's
- * compartment, named by that cell's data label and marked as the
- * account's. The vault gets no other capability: no network, no System. */
+ * compartment, named by the stable gardenap role. The vault gets no other capability: no network,
+ * no System. */
 static void start_vault(void) {
     int64_t child, end;
     to_vault = boot_channel(&child);
@@ -1912,15 +1900,12 @@ static void start_vault(void) {
         fail("the vault's unlock source");
     vault_port = 0;
     if (ap_client) {
-        char label[SYS_BOOT_PATH_MAX];
-        memcpy(label, binaries[quic_client].path, sizeof label);
-        account_label(label);
         pair_or_fail(&ap_vault, &end);
-        if (vault_grant(VAULT_GRANT_ACCOUNT, end, label, 1) < 0)
+        if (vault_grant(VAULT_GRANT_ACCOUNT, end, "gardenap", 1) < 0)
             fail("the AP client's compartment");
     }
-    if (home_cell != NONE)
-        vault_control();
+    if (home_cell != NONE && vault_control() < 0)
+        fail("the vault's initial control grant");
     say_cell(vault, "is the vault: the unlock source and compartment Channels");
 }
 
@@ -4117,7 +4102,8 @@ static int64_t restart_slot(
                 inc,
                 NULL,
                 NULL,
-                offer);
+                offer,
+                NULL);
             if (result >= 0)
                 return result;
             if (result != SYS_E_INVALID && result != SYS_E_FULL)
@@ -4311,7 +4297,6 @@ static void prepare_restart(struct restart* r) {
         if (to_gateway && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
             fail("new Home gateway Channel");
         rebind_account();
-        vault_control();
         restarting.boot = make_home_boot(restarting.boot, desktop_next == 0);
     }
 }
@@ -4331,16 +4316,26 @@ static void restore_desktop(void) {
         struct restart* r = &desktop[desktop_next];
         int64_t         k = SYS_E_CLOSED;
         if (!(r->launch.flags & INIT_START_VAULT) || to_vault) {
+            if (restarting.retry_at && cell_ticks() < restarting.retry_at)
+                return;
             if (!restarting.boot) {
                 if (((r->home && clipboard_admin) || (r->launch.flags & INIT_START_CLIPBOARD))
                     && clipboard_slot(r->home) < 0)
                     return;
                 if ((r->launch.flags & INIT_START_VAULT) && vault_ending)
                     return;
+                if (r->home) {
+                    k = vault_control();
+                    if (k == SYS_E_FULL) {
+                        restarting.retry_at = cell_ticks() + cell_ticks_per_second() / 100;
+                        return;
+                    }
+                    if (k < 0)
+                        fail("the vault's control grant");
+                    restarting.retry_at = 0;
+                }
                 prepare_restart(r);
             }
-            if (restarting.retry_at && cell_ticks() < restarting.retry_at)
-                return;
             k = restart_cell(r);
         }
         if (k == SYS_E_BUSY)
@@ -4679,6 +4674,7 @@ static int64_t start_request(const struct init_request* q, int* later, uint64_t*
             &inc,
             &resource_refused,
             q->hash,
+            NULL,
             NULL);
         if (resource_refused)
             r = INIT_E_ASSETS;
@@ -5000,24 +4996,17 @@ void cell_main(const struct sys_boot_info* boot) {
         if (!init_data) {
             init_data = cell_set_root(cell_palloc(sizeof *init_data));
             memcpy(init_data->vault_label, binaries[vault].path, SYS_BOOT_PATH_MAX);
-            if (cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC) < 0)
-                fail("record the vault's data label");
+            uint64_t id[2];
+            int64_t  table = cell_space_create(cell_heap, 1, SYS_SPACE_PRIVATE, id);
+            if (table < 0)
+                fail("create the vault's private table");
+            memcpy(init_data->vault_store, id, sizeof id);
+            int64_t both[2] = { cell_heap, table };
+            if (cell_commit(both, 2, SYS_COMMIT_SYNC) < 0)
+                fail("record the vault's private table");
+            drop(table);
         }
         memcpy(binaries[vault].path, init_data->vault_label, SYS_BOOT_PATH_MAX);
-    }
-    if (init_data && (vault != NONE || replicator != NONE)) {
-        char label[SYS_BOOT_PATH_MAX];
-        memcpy(label, init_data->vault_label, sizeof label);
-        if (hcall(
-                SYS_OP_SPACE_OPEN,
-                system_,
-                (uint64_t)label,
-                length(label, sizeof label),
-                SYS_SPACE_EXCLUDE_STORE,
-                0,
-                0)
-            < 0)
-            fail("exclude the vault store from raw replication");
     }
     system_labels();
     wire();

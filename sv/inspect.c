@@ -12,7 +12,6 @@
 #include "sv/cell.h"
 #include "sv/display.h"
 #include "sv/mem.h"
-#include "sv/space.h"
 #include "sv/store.h"
 #include "sv/sv.h"
 
@@ -186,8 +185,6 @@ int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size) {
         memset(&r, 0, sizeof r);
         store_space_info((uint32_t)s, r.id, &r.blocks, &r.generation, &flags);
         r.flags = (uint32_t)flags;
-        if (space_excluded(r.id))
-            r.flags |= SYS_SPACE_PRIVATE;
         r.index = (uint32_t)s;
         r.object = SYS_INSPECT_NO_OBJECT;
         int64_t owner = store_space_owner((uint32_t)s);

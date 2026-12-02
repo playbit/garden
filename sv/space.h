@@ -56,7 +56,6 @@ void space_report(void);
 
 /* The ops, each validating its slot as cell/sys.h says: the result. */
 int64_t space_op_create(struct cell* c, const struct sys_slot* s);
-bool    space_excluded(const uint64_t store[2]);
 int64_t space_op_open(struct cell* c, const struct sys_slot* s);
 int64_t space_op_prepare(struct cell* c, const struct sys_slot* s);
 int64_t space_op_map(struct cell* c, const struct sys_slot* s);

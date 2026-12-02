@@ -1330,26 +1330,16 @@ person resets it. The Garden AP client keeps no root: its identity is a
 row here. Ordinary programs’ rows use the same layout. Their compartment
 derivation uses the separate domain documented in the vault key table.
 
-Init’s C heap root is zero until the first boot with a vault, then points
-to two consecutive 232-byte NUL-terminated label fields. The first keeps
-the data label of that vault across later boot lines and staged roots.
-The second holds the ordinary label whose retirement is pending, or an
-empty string. Init clears it in the commit that retires the program’s
-heap and default store. See [vault compartments](vault.md#retiring-a-programs-stored-data).
-
-Before the first AP account grant, init stores the AP data label under
-`vault.account.1` in root 0 of its flat default store and commits it
-synchronously. The key and its 1–231 label bytes exclude the NUL.
-Later boots use these same bytes to derive the account compartment.
-
-The vault's table has a permanent exclusion from raw replication. Its
-marker is a one-block, sparse, ownerless space. Its 16-byte ID is the
-first 16 bytes of SHA-256 over `garden local store`, a NUL, and the
-16 ID bytes of the default store. The supervisor reports the marked
-table as private during inspection and refuses a replicator's open by ID.
-The original table retains its ID, record flags and contents on versions
-3–6. Saved supervisors that predate this marker can still read the
-original vault and apply their own replication rules.
+On the first vault boot, init creates a one-block PRIVATE child of its
+heap. It commits the child and the child's ID in its own heap together.
+Init's C heap root points to the 16-byte ID followed by two 232-byte
+NUL-terminated fields. The first holds the vault's heap label and the
+second holds the ordinary label whose retirement is pending, or an
+empty string. Init clears the pending label in the commit that retires
+both ordinary roots. The vault gets the private child as its default
+store on every boot. The AP compartment uses the stable role name
+`gardenap`. Start with a fresh development disk for this layout.
+See [vault compartments](vault.md#retiring-a-programs-stored-data).
 
 ## A persistent root's object
 

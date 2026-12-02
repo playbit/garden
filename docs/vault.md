@@ -71,7 +71,7 @@ then the data, so no use of a key gives the output of another.
 | Value | Key | Label, then data |
 | --- | --- | --- |
 | Slot key | Device secret | `garden.vault.slot.v1`, the slot's salt |
-| AP compartment key | Instance key | `garden.vault.compartment.v1`, the AP cell’s data label |
+| AP compartment key | Instance key | `garden.vault.compartment.v1`, the role name `gardenap` |
 | Ordinary compartment key | Instance key | `garden.vault.program.v1`, the program’s data label |
 | Row's owner, first 16 bytes | Compartment key | `garden.vault.owner.v1` |
 | Row's name | Compartment key | `garden.vault.name.v1`, the item's name |
@@ -98,10 +98,8 @@ A compartment belongs to a cell's data label, the name init uses to open
 that cell's heap and default store. Init makes one Channel per client,
 gives the client one end and sends the vault the other with the label. The
 vault keeps no access list. Its whole rule is that a request arriving on a
-Channel acts on that Channel's compartment. Init saves the AP client's
-first compartment label before handing out the account grant. A direct
-boot and a staged root can then open the same account under different AP
-binary names. Home's deposits go to that account. The AP
+Channel acts on that Channel's compartment. The AP grant uses the stable role name `gardenap` on both
+direct and staged boots. Home's deposits go to that account. The AP
 client's end comes in a boot message of its own after its other grants: a
 message moves eight capabilities and the AP client can be granted nine.
 [Starts by label](project.md#5-direction-volatile-and-persistent-halves-of-the-address-space)
@@ -249,9 +247,9 @@ a worker that ends.
 ## The stored root
 
 The vault's persistent root `kept` is one fixed-size entry of 72,520
-bytes in its own table. Init records that table's exclusion from raw
-replication before starting the vault. The supervisor enforces the
-exclusion on subsequent boots, including boots without a vault. See the
+bytes in its own table. Init creates a PRIVATE child Space for this table and passes it to
+the vault as its default store. The raw replicator skips private spaces
+on every boot. See the
 [stored-data contract](store.md#the-vaults-root).
 
 | `kept` | Offset | Size |
