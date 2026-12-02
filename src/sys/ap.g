@@ -504,31 +504,30 @@ fn conversation t ref Transfer, p ref Profile, s ref std.quic.Stream, r ref std.
 -- proof must name the account the host expects, and the host's word is
 -- the confirmation. Nothing of the proof's connection is kept: the first
 -- session signs in again, as after a boot.
-fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment -> bool = {
+fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment, live bool -> bool = {
   var candidate = account.attempt q v active e.slot e.email 0
-  if candidate.status == std.account.OFFER && std.ap.equal candidate.profile.account e.account && account.confirm v candidate then {
-    active.token = arr 32 byte
-    active.scope = arr 32 byte
-    return true
-  }
-  false
+  if candidate.status != std.account.OFFER || !std.ap.equal candidate.profile.account e.account then return false
+  candidate.profile.token = arr 32 byte
+  candidate.profile.scope = arr 32 byte
+  account.confirm v candidate live
 }
 
 -- What a profile record asks of the vault: the identity, read until this
--- cell is enrolled, and a headless enrollment's sign-in. A coroutine of
--- its own, so that the stacks of a sign-in are held only while one runs:
--- a cell has 64, and the one that reads the port stays for good.
+-- cell is enrolled, and a headless enrollment's sign-in. live is true
+-- once sessions may run. A coroutine of its own, so that the stacks of a
+-- sign-in are held only while one runs: a cell has 64, and the one that
+-- reads the port stays for good.
 type Provision = rec status std.vault.Status, changed bool
 
-fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollment -> Provision = {
+fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollment, live bool -> Provision = {
   var q = service
   var v = keeper
   var e = enrolling
   var done = Provision { }
   let mine = account.claim e.slot
-  if !active.enrolled then done.status = account.reload v done.changed
+  if !active.enrolled then done.status = account.reload v live done.changed
   if e.slot != 0 && (done.status == std.vault.Ok || done.status == std.vault.Absent) then {
-    if mine && e.slot != active.slot && enroll q v e then {
+    if mine && e.slot != active.slot && enroll q v e live then {
       done.changed = true
       print "Garden AP enrolled\n"
     } else print "Garden AP enrollment refused\n"
@@ -556,12 +555,11 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
         if ready then { for i in 0..4 { active.ip[i] = record[3 + i] } }
       } else if let named = profile record enrolling then {
         if !ready then active = named
-        let work = go provision std.quic.Service { clone q.out } (std.vault.share v) enrolling
+        let work = go provision std.quic.Service { clone q.out } (std.vault.share v) enrolling ready
         var done = Provision { status = std.vault.Closed }
         if let ended = await work then done = ended
         let open = done.status == std.vault.Ok || done.status == std.vault.Absent
         if ready && done.changed then {
-          accountchanged ()
           let _ = send wake (copy "\0")
           if home then { let _ = send notify (copy "") }
         }
@@ -720,7 +718,7 @@ fn status -> arr byte = {
 fn refresh keeper std.vault.Link -> bool = {
   var v = keeper
   var changed = false
-  let _ = account.reload v changed
+  let _ = account.reload v true changed
   changed
 }
 
@@ -746,10 +744,7 @@ fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, keeper
           dest = tx
           if ready then {
             let work = go refresh (std.vault.share v)
-            if let changed = await work then if changed then {
-              accountchanged ()
-              let _ = send wake (copy "\0")
-            }
+            if let changed = await work then if changed then { let _ = send wake (copy "\0") }
           }
           let again, ended = channel bool
           halt = again
