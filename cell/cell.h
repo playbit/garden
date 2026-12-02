@@ -319,13 +319,21 @@ void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store 
 /* The sync Channel (docs/kvr.md 5, cell/sync.h): with a replicator in the
  * Garden, batches of another Garden's entries arrive on it, and the
  * runtime applies each between the program's turns, in cell_event_next
- * and cell_event_wait: by last writer wins into the default store's
+ * and cell_event_wait: by last writer wins into the selected store's
  * tree, the store committed alone, the batch acknowledged, and the APPLY
  * message then handed to the program as it is, a message on
  * cell_sync_endpoint(), so that a program showing its store may refresh.
  * A batch that arrives while the program holds the store's writer is
- * applied at a later call, with no notice. 0 without a replicator. */
+ * applied at a later call, with no notice. The boot endpoint selects the
+ * default store. cell_sync_endpoint returns 0 when no Channel is bound. */
 int64_t cell_sync_endpoint(void);
+/* Bind a fresh dedicated SEND | RECV endpoint to root 0 of an open writable
+ * KV. On success the runtime owns the endpoint and borrows the KV. Close
+ * discards any pending APPLY, drops the HELLO mapping and closes the endpoint.
+ * Closing the KV also closes its binding. Close removes unread sync messages
+ * from the CQ, invalidating pointers returned by cell_event_next/peek. */
+int64_t cell_sync_bind(int64_t endpoint, struct kv* store);
+void    cell_sync_close(void);
 
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
  * id kvt_init takes, the key from the store's space id, which names the

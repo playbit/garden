@@ -70,21 +70,66 @@ int64_t cell_store_handle(void) {
 
 /* ---- The sync Channel (docs/kvr.md 5) ---------------------------------- */
 
-static int64_t             sync_endpoint;
-static uint8_t*            sync_batch; /* the Memory object HELLO brought, mapped */
-static uint64_t            sync_batch_size;
-static uint64_t            sync_seen;    /* the seq of the last sync message handled */
-static int                 sync_pending; /* an APPLY waits for the writer to close */
-static struct sync_message sync_pending_msg;
-static struct kvt          sync_tree;
+/* The endpoint owns the pending APPLY and its HELLO mapping. The store is
+ * borrowed until close. For the boot endpoint it opens on the first APPLY. */
+static struct {
+    int64_t             endpoint;
+    struct kv*          store;
+    int64_t             space; /* handle at bind, including its reuse generation */
+    int64_t             memory;
+    const uint8_t*      batch;
+    uint64_t            size;
+    uint64_t            seen; /* seq of the last message handled */
+    struct sync_message pending;
+} sync;
+static struct kvt sync_tree;
 
 void cell_sync_init(int64_t handle) {
-    cell_assert(handle >= 0 && sync_endpoint == 0);
-    sync_endpoint = handle;
+    cell_assert(handle >= 0 && sync.endpoint == 0);
+    sync.endpoint = handle;
+    sync.store = &default_store;
+    sync.space = store_handle;
+}
+
+int64_t cell_sync_bind(int64_t endpoint, struct kv* store) {
+    if (sync.endpoint != 0)
+        return SYS_E_BUSY;
+    if (endpoint <= 0 || !store || !store->base || store->host <= 0 || !store->writable)
+        return SYS_E_INVALID;
+    sync.endpoint = endpoint;
+    sync.store = store;
+    sync.space = store->host;
+    return 0;
+}
+
+void cell_sync_close(void) {
+    cell_assert(sync.endpoint > 0);
+    cell_assert(cell_cap_drop(sync.endpoint) == 0);
+    /* Dropping the endpoint stops delivery. A HELLO already in the CQ owns a
+     * received Memory handle even if the runtime has yet to see it. Leave an
+     * APPLY notice already returned to the program for its cell_event_done. */
+    for (uint32_t k = 0, n = 0; n < SYS_CQ_ENTRIES; n++) {
+        const struct sys_event* e = cell_event_peek(k);
+        if (!e)
+            break;
+        if (e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync.endpoint
+            || e->seq == sync.seen)
+        {
+            k++;
+            continue;
+        }
+        cell_assert(e->ncaps <= SYS_MSG_CAPS);
+        for (uint32_t i = 0; i < e->ncaps; i++)
+            cell_assert(cell_cap_drop((int64_t)e->caps[i]) == 0);
+        cell_event_remove(k);
+    }
+    if (sync.memory)
+        cell_assert(cell_cap_drop(sync.memory) == 0);
+    memset(&sync, 0, sizeof sync);
 }
 
 int64_t cell_sync_endpoint(void) {
-    return sync_endpoint;
+    return sync.endpoint;
 }
 
 static void sync_ack(int64_t applied, uint64_t generation) {
@@ -93,7 +138,7 @@ static void sync_ack(int64_t applied, uint64_t generation) {
     m.kind = SYNC_ACK;
     m.applied = applied;
     m.generation = generation;
-    cell_assert(cell_msg_send(sync_endpoint, &m, sizeof m, NULL, 0, 0) == 0);
+    cell_assert(cell_msg_send(sync.endpoint, &m, sizeof m, NULL, 0, 0) == 0);
 }
 
 /* Entry i of the batch at *at: its key and entry bytes checked against
@@ -111,12 +156,12 @@ static int64_t sync_entry(
     if (*at + sizeof h > bytes) {
         return KV_E_CORRUPT;
     }
-    memcpy(&h, sync_batch + *at, sizeof h);
+    memcpy(&h, sync.batch + *at, sizeof h);
     uint64_t n = sizeof h + h.key_len + h.entry_len;
     if (h.key_len > KVT_KEY_MAX || h.entry_len > KVTS_FRAME_MAX || *at + n > bytes) {
         return KV_E_CORRUPT;
     }
-    *key = sync_batch + *at + sizeof h;
+    *key = sync.batch + *at + sizeof h;
     *key_len = h.key_len;
     *entry = *key + h.key_len;
     *entry_len = h.entry_len;
@@ -131,9 +176,8 @@ static int64_t sync_entry(
  * committed alone: the entries applied, or an error; KV_E_BUSY when the
  * program holds the writer. Every entry is checked before the
  * transaction begins, so nothing is half applied. */
-static int64_t sync_apply(const struct sync_message* m, uint64_t* generation) {
-    struct kv* s = cell_store();
-    if (sync_batch == NULL || m->bytes > sync_batch_size) {
+static int64_t sync_apply(struct kv* s, const struct sync_message* m, uint64_t* generation) {
+    if (s->host != sync.space || sync.batch == NULL || m->bytes > sync.size) {
         return KV_E_INVALID;
     }
     if (s->writer.open) {
@@ -209,7 +253,7 @@ static int64_t sync_apply(const struct sync_message* m, uint64_t* generation) {
     if (r < 0) {
         return r;
     }
-    int64_t g = cell_commit(&store_handle, 1, 0);
+    int64_t g = cell_commit(&sync.space, 1, 0);
     if (g < 0) {
         return g;
     }
@@ -220,49 +264,46 @@ static int64_t sync_apply(const struct sync_message* m, uint64_t* generation) {
 /* An APPLY now, or kept for cell_sync_idle while the writer is open. */
 static int sync_take(const struct sync_message* m) {
     uint64_t generation = 0;
-    int64_t  applied = sync_apply(m, &generation);
+    int64_t  applied = sync_apply(sync.store, m, &generation);
     if (applied == KV_E_BUSY) {
-        sync_pending_msg = *m;
-        sync_pending = 1;
+        sync.pending = *m;
         return 2; /* no notice: it was not applied yet */
     }
+    sync.pending.kind = 0;
     sync_ack(applied, generation);
     return 1;
 }
 
 int cell_sync_event(const struct sys_event* e) {
-    if (sync_endpoint == 0 || e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync_endpoint)
+    if (sync.endpoint == 0 || e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync.endpoint)
     {
         return 0;
     }
-    if (sync_seen == e->seq) {
+    if (sync.seen == e->seq) {
         return 1; /* handled when it was first seen: the program's notice */
     }
-    sync_seen = e->seq; /* not its place: cell_event_remove may move it */
+    sync.seen = e->seq; /* not its place: cell_event_remove may move it */
     struct sync_message m;
     cell_assert(e->size == sizeof m); /* the replicator's: a bug on one side otherwise */
     memcpy(&m, e->payload, sizeof m);
     if (m.kind == SYNC_HELLO) {
         struct sys_mem_info info;
-        cell_assert(e->ncaps != 0 && sync_batch == NULL);
-        sync_batch = cell_mem_map((int64_t)e->caps[0], &info);
-        cell_assert(sync_batch != NULL);
-        sync_batch_size = info.size;
+        cell_assert(e->ncaps != 0 && sync.batch == NULL);
+        sync.memory = (int64_t)e->caps[0];
+        sync.batch = cell_mem_map(sync.memory, &info);
+        cell_assert(sync.batch != NULL);
+        sync.size = info.size;
         return 2;
     }
-    cell_assert(m.kind == SYNC_APPLY && !sync_pending);
+    cell_assert(m.kind == SYNC_APPLY && !sync.pending.kind);
+    if (sync.store == &default_store && !default_store_open)
+        (void)cell_store();
     return sync_take(&m);
 }
 
 void cell_sync_idle(void) {
-    if (!sync_pending || cell_store()->writer.open) {
-        return;
-    }
-    sync_pending = 0;
-    uint64_t generation = 0;
-    int64_t  applied = sync_apply(&sync_pending_msg, &generation);
-    cell_assert(applied != KV_E_BUSY);
-    sync_ack(applied, generation);
+    if (sync.pending.kind && !sync.store->writer.open)
+        (void)sync_take(&sync.pending);
 }
 
 void cell_store_id(uint64_t id[2]) {
@@ -358,6 +399,8 @@ int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_inf
 
 int64_t cell_kv_close(struct kv* s) {
     cell_assert(s->host > 0 && !s->writer.open && s->readers_open == 0);
+    if (sync.endpoint && sync.store == s)
+        cell_sync_close();
     int64_t handle = s->host;
     s->base = NULL;
     s->blocks = 0;

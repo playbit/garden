@@ -240,7 +240,9 @@ frame give `KVTS_E_STATE`.
   remote root once the last ACK is in.
 - **The runtime applies.** `cell_event_next` and `cell_event_wait` look at
   the oldest event before the program does. A message on the sync endpoint
-  is the runtime's: APPLY opens the default store if the program has not,
+  is the runtime's. The boot Channel selects the default store, opened at
+  the first APPLY if needed. An owner can instead bind a fresh Channel to
+  an open writable KV with `cell_sync_bind`. APPLY uses root 0 of that KV,
   checks every entry with `kvt_leaf_check` against the tree's key, begins
   a merge transaction at the batch's highest clock (`kvt_begin_merge`),
   and for every entry reads the local leaf and writes the remote one when
@@ -252,10 +254,12 @@ frame give `KVTS_E_STATE`.
   endpoints it does not know, as tests/kvsync's loop does, loses nothing.
 - **A writer open.** When the program holds the store's writer, the merge
   cannot begin (`KV_E_BUSY`); the runtime keeps the APPLY's two words as
-  the one pending batch, releases the event, and applies at the next
-  `cell_event_next` or `cell_event_wait` with no writer open, with no
+  the one pending batch, releases the event, and retries at the next
+  `cell_event_next` or `cell_event_wait` with that KV's writer closed, with no
   notice to the program. The object's content stands until the ACK,
-  and the replicator sends nothing before it.
+  and the replicator sends nothing before it. Closing the binding drops
+  its endpoint and batch Memory and cancels the pending APPLY. Closing
+  the bound KV also closes the binding.
 - **The store alone.** The runtime's commit is of the store's space only.
   A program whose heap mirrors its store already lives with the store
   changing under it, since that is what sync is; one that commits heap
@@ -372,9 +376,8 @@ Use the existing block-0 revision watch, consistent session snapshots,
 KVTS server and collect-mode puller on clones of the grant. Give this
 selection its own batch Memory object, visible only to its live owner and
 the replicator. Keep one batch outstanding on the bound Channel.
-Today's runtime calls `cell_store()` and commits the default store handle.
-For this caller it must validate the leaves, recheck each winner against
-the current tree, and commit the **bound** store handle. Defer a busy batch
+The owner runtime validates leaves, rechecks each winner against the
+current tree, and commits the bound store handle. A busy batch waits
 until the writer yields. A failed batch or owner exit leaves catch-up
 pending. Report a quota refusal at the end of the round. Drop the binding
 when the owner exits and resume after a new grant. The direct writer
@@ -382,15 +385,14 @@ already handles unheld stores on the explicit
 link in one transaction. The account path has only a snapshot grant and waits
 for its owner. [Runtime apply](../cell/kv.c) · [KVR scheduling](../apps/replicator.c)
 
-**Smallest first change.** Exercise the owner binding locally with the
-existing `SYNC_HELLO`, `APPLY` and `ACK` batch format. Parameterize the
-runtime's apply and deferred retry by the selected open KV and its space
-handle. Give a test owner a populated default tree and a selected private
-child. Apply one fixture leaf while the child's writer is busy, then release
-the writer. Require a successful ACK naming the child's commit generation,
-the leaf in the child and the original root in the default tree. Closing
-the binding must invalidate a deferred retry before another store can bind.
-Then exercise one selected tree in both directions on the test link.
+**Smallest first change.** `tests/kvrowner` exercises the owner binding with
+the existing `SYNC_HELLO`, `APPLY` and `ACK`. Boot it alone on a fresh
+store to check a busy writer, the ACK against the private child's committed
+snapshot, the default tree's original root and a rebind with a pending
+batch. For a two-way KVTS pull between selected children, boot two fresh
+instances with `gateway=0 peer=1 _build/apps/gateway.bin _build/tests/kvrowner.bin`
+and run `garden link` between them. Each owner checks both leaves and
+compares its root hash with its peer's.
 [Batch contract](../cell/sync.h)
 
 **Booting the packaged pair.** Today init's staged-root parser refuses
