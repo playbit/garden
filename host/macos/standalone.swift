@@ -235,6 +235,7 @@ func shortVersion(_ version: String?) -> String {
 // The profile's directory: GARDEN_PROFILE's, made whole from where this
 // process was started, or ~/.garden. host/macos/cli/port.swift has the same.
 func profileDirectory() -> String {
+    if let home = standaloneHome { return home } // selected once when this standalone app locked its profile
     if let named = ProcessInfo.processInfo.environment["GARDEN_PROFILE"], !named.isEmpty {
         return URL(fileURLWithPath: named).standardizedFileURL.path
     }
@@ -305,17 +306,28 @@ func replaceDisk(home: String, have: String?, want: String) {
 // a garden boot that waits for it too. A start that fails before that,
 // with no profile or no lock, has no console: its alert says why, and the
 // file is the last run's still.
-func standaloneArguments() -> [String]? {
+func standaloneArguments() -> (arguments: [String], vaultAccount: String?)? {
     guard let resources = Bundle.main.resourcePath, FileManager.default.fileExists(atPath: resources + "/disk.tar.xz") else {
         return nil
     }
-    let home = profileDirectory()
+    let requested = URL(fileURLWithPath: profileDirectory(), isDirectory: true)
     do {
-        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: requested, withIntermediateDirectories: true)
     } catch {
-        standaloneFail("cannot make \(home): \(error.localizedDescription)")
+        standaloneFail("cannot make \(requested.path): \(error.localizedDescription)")
     }
+    // Resolve a profile symlink once. Its target can change during launch.
+    let directory = requested.resolvingSymlinksInPath()
+    let home = directory.path
     lockProfile(home)
+    let ids = try? directory.resourceValues(forKeys: [.fileIdentifierKey, .volumeUUIDStringKey,
+                                                      .volumeSupportsPersistentIDsKey])
+    let vaultAccount: String?
+    if ids?.volumeSupportsPersistentIDs == true, let volume = ids?.volumeUUIDString, let inode = ids?.fileIdentifier {
+        vaultAccount = "\(volume)/\(inode)"
+    } else {
+        vaultAccount = nil
+    }
     // The console: the guest's and vzrun's own lines, where garden console
     // and the person find them, since a double click gives a process no
     // terminal.
@@ -338,9 +350,9 @@ func standaloneArguments() -> [String]? {
     } else {
         unpackDisk(resources: resources, home: home, version: want)
     }
-    return [
+    return ([
         CommandLine.arguments[0], resources + "/Image", resources + "/initramfs.cpio", standaloneLine, "2048", "4",
         "disk=" + home + "/disk.img", "network=1", "display=1", "gpu=1", "agent=" + home + "/garden.sock", "service=1",
         "pid=" + home + "/garden.pid",
-    ]
+    ], vaultAccount)
 }
