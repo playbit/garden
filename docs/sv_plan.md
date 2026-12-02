@@ -144,7 +144,7 @@ flowchart LR
   ([`sv/host.c`](../sv/host.c)), and the test calls it in the order the
   bytes say.
 
-Fifteen bugs planted in `cell.c` one at a time, among them a dropped
+Sixteen bugs planted in `cell.c` one at a time, among them a dropped
 bounds check, a hold not taken, a clone that gives WRITE, an unchecked
 `cq_tail` and a wake that is lost, each fail in the build's 32 streams.
 The streams reach 75% of `cell.c`'s lines. Fuzzing from them found no
@@ -156,7 +156,11 @@ code behind it: the spaces' ops and windows (A4), the ports, UDP and the
 clipboard, the inspector's records, the program catalog, init and its
 `EXITED` messages, RAM past the first GiB, and every interleaving finer
 than a step. The model's starts and spawns are a second, smaller
-`sv_cell_start` and `sv_cell_spawn`, and can differ from `main.c`'s.
+`sv_cell_start` and `sv_cell_spawn`, and can differ from `main.c`'s. A
+thread of the model always steps again, so a kick that is not sent goes
+unseen. And a check sees only where its inputs go: the build's streams
+do not reach four of the places a wake is made, which are the fuzzer's
+to reach. [Which four](measurements/sv-a2-ring-bytes.md#the-host-tests)
 
 **A3. Channels and delivery.** The mailbox code moves out of `cell.c`
 into a file of its own (`holder_enter` to `op_msg_recv`, about 1,300

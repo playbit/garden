@@ -33,11 +33,11 @@ static void say(const char* s) {
         fputs(s, stderr);
         return;
     }
-    if (said_len != 0 && said[said_len - 1] == '\n')
-        said_len = 0;
     size_t n = strlen(s);
-    if (n > sizeof said - 1 - said_len)
-        n = sizeof said - 1 - said_len;
+    if (n > sizeof said - 1)
+        n = sizeof said - 1;
+    if ((said_len != 0 && said[said_len - 1] == '\n') || n > sizeof said - 1 - said_len)
+        said_len = 0; /* a new line, or one too long to keep whole: its end is kept */
     memcpy(said + said_len, s, n);
     said_len += n;
     said[said_len] = 0;

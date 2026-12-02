@@ -96,13 +96,19 @@ same four files under `-fprofile-instr-generate -fcoverage-mapping`:
 loaders and reports, the program catalog's, a device's completion and
 offer, a recount of RAM, and a table too full for a message's
 capabilities. The eviction of stack aliases in `cell_share_fits` is not
-reached either.
+reached either. Nor are four of the places a wake is made, found by an
+independent review with a trap planted at each: the second cell a
+doorbell that ends in a WAIT makes runnable (`wake_if_waiting`), a
+deferred wake given up before its doorbell ends (`cell_handoff_off`),
+the hand-off refused for a large mapping (`serve`), and a lend ended
+with its cell stopped and then parked (`lend_end`). A wake lost at one
+of those passes the build.
 
-Fifteen bugs planted in a copy of `sv/cell.c`, one at a time, each built
+Sixteen bugs planted in a copy of `sv/cell.c`, one at a time, each built
 with the test: every one fails in the streams. The first version of the
-test let four of the first ten through, and an independent review's
-mutants two more; the checks and the generator's values that catch them
-came from those.
+test let four of the first ten through, and two independent reviews'
+mutants three more; the checks and the generator's values that catch
+them came from those.
 
 | Planted | What failed |
 |---|---|
@@ -121,6 +127,7 @@ came from those.
 | A parked drain resumes without its check of the head | a cell that ran before its WAIT was served |
 | A doorbell with nothing pending is served | a cell alive after it rang with nothing pending |
 | A thread the host refused is taken as made | a thread `sv` counts that the host did not make |
+| `op_wait` parks without its note of the parked drain | a cell that ran before its WAIT was served |
 
 Fuzzing found no failure in the core. On the test as it is, five minutes
 of `gmake fuzz` from the streams, with inputs to 4 KiB, ran 65,162

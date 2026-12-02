@@ -55,7 +55,7 @@
  *
  * A failure is a check here, a message through sv_die or the core's own
  * checks, or a sanitizer's report. No bytes of a cell's may reach one.
- * Replay a failing input, which gmake fuzz writes under _build/fuzz, with
+ * gmake fuzz writes a failing input under _build/fuzz. Replay one with
  * `_build/ringtest <file>`, which also shows what sv printed. `_build/ringtest seeds <dir>` writes
  * the build's streams as files, a fuzzer's first corpus (gmake fuzz).
  *
@@ -64,7 +64,9 @@
  * nothing behind it), the ports, UDP and the clipboard, the inspector's
  * records, the program catalog (SPAWN_PROG, PROGRAM_ASSETS), init and its
  * EXITED messages, RAM past the first GiB, and every interleaving finer
- * than a step. A named cell's table and the one-writer rule are the
+ * than a step. A thread here always steps again, so a kick that is not
+ * sent to a thread in its task goes unseen (cell_wake of a lender,
+ * cell_kick). A named cell's table and the one-writer rule are the
  * spaces' and the shell's, and not modelled. The model's starts and
  * spawns are its own, smaller than sv/main.c's.
  *
@@ -1775,9 +1777,11 @@ static void threads_check(void) {
         parked += c->pause_parked;
         CHECK(!c->pause_parked || (c->paused && c->state == CELL_RUNNABLE));
         CHECK(c->has_thread == m.threads[i]);
-        /* A cell parked at a WAIT does not run before that WAIT is served
-         * (task_runs asks). */
-        m.wait_at[i] = !live(c) ? 0 : c->parked ? c->ring_tail + 1 : m.wait_at[i];
+        /* A cell that waits is at the WAIT its drain stopped at, the slot
+         * at its tail, and does not run before that WAIT is served
+         * (task_runs asks). By its state, not by sv's own note of the
+         * parked drain, which is what a resume goes by. */
+        m.wait_at[i] = !live(c) ? 0 : c->state == CELL_WAITING ? c->ring_tail + 1 : m.wait_at[i];
         if (!live(c))
             continue;
         CHECK(c->has_thread);
