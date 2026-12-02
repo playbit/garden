@@ -1148,6 +1148,10 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
     memset(st->tinfo, 0, sizeof(struct tinfo) * ck->type_count);
     memset(st->ginfo, 0, sizeof(struct ginfo) * ck->gnode_count);
     memset(st->msg_seen, 0, sizeof(uint8_t) * ck->type_count);
+    /* A reused compiler arena can hold marks for a different syntax tree. */
+    size_t node_bytes = (ck->u->node_count + 7u) / 8u;
+    memset(st->take, 0, node_bytes);
+    memset(st->lend, 0, node_bytes);
     st->bind_stack = NO_STACK; /* lang/roots.c walk_let */
     st->pre_node = 0;
     st->item_count = 1; /* index 0 ends a list */
