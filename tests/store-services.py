@@ -82,7 +82,8 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         boot()
         assert "fn anchor = 2" in garden("src", "show", "main", "test.anchor").stdout
         listing = garden("binaries").stdout
-        assert "3 binaries, 4 pins" in listing, listing
+        pins["app/settleroom"] = pins["keep0"]
+        assert "3 binaries, 5 pins" in listing, listing
         for label, digest in pins.items():
             assert f"pin {label}: {digest}" in listing.splitlines(), listing
         garden("halt")

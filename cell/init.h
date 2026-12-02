@@ -63,7 +63,8 @@ _Static_assert(
 #define INIT_START 1    /* CELL_START of the cached binary hash under name, a client of */
                         /* the compositor with SYS_CELL_CLIENT, a development start with */
                         /* SYS_CELL_DISCARD, an owner under a replicator, */
-                        /* as at boot; it pins nothing. The cell's index; SYS_E_INVALID */
+                        /* as at boot. Replaces the cell at name and pins app/<name> */
+                        /* to the requested hash. The cell's index and incarnation; SYS_E_INVALID */
                         /* for a system cell's name or one with '#', KV_E_CORRUPT for an */
                         /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
                         /* no slot, every binary object in use, or as many cells of init's */
@@ -83,7 +84,6 @@ _Static_assert(
                         /* have made room (COLLECT) */
 #define INIT_PIN 5      /* name pinned to hash, which need not be cached: 0; SYS_E_FULL for */
                         /* a 65th pin or at the cache's cap, or that collection's refusal. */
-                        /* Pins are only PIN's */
 #define INIT_UNPIN 6    /* the pin name deleted: 0, or INIT_E_NOBINARY for no such pin; never */
                         /* refused by the cap */
 #define INIT_BINARIES 7 /* the listing into init's object: the count of binaries */
@@ -165,8 +165,17 @@ struct init_reply {
     uint32_t kind; /* the request's */
     uint32_t reserved;
     int64_t  result;            /* the op's result, as each request says, or a negative error */
+    uint64_t incarnation;       /* START success: the exact cell started */
     uint8_t  hash[SHA256_SIZE]; /* PUSH: the binary's; STAGE: the root's */
 };
+
+/* Init forwards EXITED to the gateway with the full incarnation of a cell
+ * it started. A spawned cell has no launch record in init. */
+struct init_exited {
+    struct sys_boot_message event;
+    uint64_t                incarnation; /* zero when init has no matching record */
+};
+_Static_assert(sizeof(struct init_exited) <= SYS_MSG_MAX, "one gateway exit notice");
 
 /* A failed checked START may append diagnostic bytes to the fixed reply. */
 struct init_start_error {
@@ -204,7 +213,7 @@ _Static_assert(sizeof(struct init_request) == 1120, "a request to init is 1,120 
 _Static_assert(sizeof(struct init_request) <= SYS_MSG_MAX, "a request to init is one message");
 _Static_assert(INIT_PIN_NAME_MAX < SYS_BOOT_LINE_MAX, "a pin's name fits a request's name");
 _Static_assert(sizeof(struct init_roots) <= INIT_TRANSFER_SIZE, "the roots fit the listing");
-_Static_assert(sizeof(struct init_reply) == 48, "init's reply is 48 bytes");
+_Static_assert(sizeof(struct init_reply) == 56, "init's reply is 56 bytes");
 _Static_assert(sizeof(struct init_binary) == 48, "a listed binary is 48 bytes");
 _Static_assert(sizeof(struct init_pin) == 280, "a listed pin is 280 bytes");
 _Static_assert(1 + INIT_PIN_NAME_MAX <= KV_KEY_MAX, "a pin's key fits the store's");

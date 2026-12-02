@@ -89,7 +89,7 @@ func log(_ level: String, _ data: [String: Any]) {
 func noteExited(_ instance: Instance, _ x: Exited) {
     let level = x.fault ? "error" : x.code == 0 || x.code == EXIT_STOPPED ? "info" : "warning"
     log(level, ["instance": instance.name, "cell": Int(x.cell), "name": x.name, "how": x.how, "code": Int(x.code),
-                "fault": x.fault, "start": x.start, "text": "\(instance.name): " + x.line])
+                "fault": x.fault, "start": x.start, "incarnation": Int(truncatingIfNeeded: x.incarnation), "text": "\(instance.name): " + x.line])
 }
 
 // ---- The connections ---------------------------------------------------------
@@ -190,21 +190,8 @@ let tools: [Tool] = [
          description: "End an instance: HALT to its gateway, the VM powers off, vzrun exits. The result has the console's tail.",
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_apps",
-         description: graphOnly
-             ? "The apps at the head of main in the instance's source graph, one line each, from its app index: a constant of "
-             + "App names each, the record (docs/source.md 11). The program, <namespace>.main, its name and "
-             + "what it is, the record and its program's hash. Every app listed is a client of the compositor: garden_run it "
-             + "with client true. Read this before writing an app: the one asked for may exist."
-             : standalone
-             ? "The apps at the head of main in the instance's source graph, one line each, from its app index: a constant of "
-             + "App names each, the record (docs/source.md 11). The program, <namespace>.main, its name and "
-             + "what it is, the record and its program's hash, and the binary garden_build writes for it under the profile, "
-             + "with its size when it is built. Every app listed is a client of the compositor: garden_load it with client true. "
-             + "Read this before writing an app: the one asked for may exist."
-             : "The repository's programs and their binary paths and sizes. G programs are named <namespace>.main, "
-             + "for example rsms.pong.main. The C cells live in apps/ and tests/. An app whose "
-             + "line calls it a client of the compositor has a GUI: garden_load it with client true. Read this before writing "
-             + "an app: the one asked for may exist.",
+         description: (standalone || graphOnly ? "" : "Without instance, list the checkout's programs and binary paths. With instance, read its source graph. ")
+             + "The graph lists the App records at main with their program hashes. Use garden_start with the listed hash, a label and client true.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_instances",
          description: servedInstance != nil
@@ -258,8 +245,8 @@ let tools: [Tool] = [
              + "the program and the ref and so the cell's heap and store; the result is the cell's index, and for a client of the "
              + "compositor the first frame that drew it. Then play it with garden_input at the places garden_tree gives (input "
              + "goes to the whole display, and the desktop tiles its clients), look with garden_tree and garden_screenshot, read "
-             + "its lines with garden_console, and end it with garden_stop. A program with persistent roots run again at the same "
-             + "where while the last run's cell lives is refused with -7: garden_stop that cell first.",
+             + "its lines with garden_console, and end it with garden_stop. Run again at the same ref or session to replace the cell "
+             + "at its label and keep its committed state.",
          properties: ["program": prop("string", "<namespace>.main or an installed program’s full source hash"),
                       "where": prop("string", "a ref or a session of the instance's source graph: a thread's ref, thread-2, or its session, thread-2-work; main by default"),
                       "client": prop("boolean", "a client of the compositor, with a tile to draw in; false by default"),
@@ -271,12 +258,10 @@ let tools: [Tool] = [
              + "made. client true makes it a client of the compositor, with a tile to draw in, and the result then also names the "
              + "first frame that drew it, so that garden_input and garden_tree after it see the cell. The result is the cell's index. "
              + "wait is seconds to wait for the cell's end, which is then in the result; otherwise the end comes later as a "
-             + "notification. A loaded cell runs until it exits or garden_stop ends it; the test apps that end on their own are "
+             + "notification. A loaded cell runs until it exits, another start replaces it, or garden_stop ends it; the test apps that end on their own are "
              + "named in the instructions. discard true is a development start, for a program whose persistent roots' types "
              + "changed in a way their stored values cannot be read by: each such root starts as its zero value. Damage still "
-             + "ends the cell. A program with persistent roots is its store's one writer: a load of it while a cell of it still "
-             + "runs under the same label is refused with -7, and the instance's console names that cell, which garden_stop ends "
-             + "first.",
+             + "ends the cell. Loading under the same label replaces its previous cell and retains its heap and default store.",
          properties: ["binary": prop("string", "the binary, " + pathsAre), "client": prop("boolean", "a client of the compositor; false by default"),
                       "clipboard": prop("boolean", "give a program using std.clipboard.open its own session clipboard channel"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
@@ -289,14 +274,11 @@ let tools: [Tool] = [
              + "already. A binary of more than 1,048,560 bytes is refused.",
          properties: ["binary": prop("string", "the binary, " + pathsAre)], required: ["binary"], readOnly: false),
     Tool(name: "garden_start",
-         description: "Start a cell from a binary in the cache by its hash, under a label: the label names the cell, its heap and its "
-             + "default store, so that two starts under one label share them, but for a program with persistent roots, whose "
-             + "start is refused with -7 while a cell under the label holds its store; it pins nothing, and a running cell keeps "
-             + "its binary. "
-             + "client true makes it a client of the compositor and the result names its first frame. A hash the cache does not hold "
-             + "is refused, and so is a label with # or one a system cell runs under (init, the compositor, the gateway, the "
-             + "replicator, the peer cell).",
-         properties: ["hash": prop("string", "64 hexadecimal digits, from garden_push or garden_binaries"),
+         description: "Start a program by the hash garden_apps lists, its full name at main, or a binary's byte hash. "
+             + "Init verifies the cached build or builds it on a miss. A C binary must already be in the cache. "
+             + "The start replaces the cell at the label, retains its heap and default store, and pins the requested hash as app/<label>. "
+             + "Use client true for a compositor client. System labels and labels containing # are reserved.",
+         properties: ["hash": prop("string", "a program or binary hash (64 hexadecimal digits), or a full program name at main"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
                       "client": prop("boolean", "a client of the compositor; false by default"),
                       "clipboard": prop("boolean", "give a program using std.clipboard.open its own session clipboard channel"),
@@ -310,7 +292,7 @@ let tools: [Tool] = [
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_pin",
          description: "Pin a hash under a name, 1 to 240 bytes, so that a collection keeps the binary; the hash need not be cached. "
-             + "Pins are made only here, 64 at most; a binary no pin names and no cell runs is what a collection deletes.",
+             + "There is room for 64 pins including the app/<label> pins made by starts.",
          properties: ["name": prop("string", "the pin's name"), "hash": prop("string", "64 hexadecimal digits")],
          required: ["name", "hash"], readOnly: false),
     Tool(name: "garden_unpin",
@@ -853,8 +835,7 @@ func namespaceMains(_ tree: String) throws -> Set<String> {
 
 // The incarnation a stop, a pause or a resume names (cell/agent.h, struct
 // agent_target): the tools' property, the argument read, and a start's
-// result with the incarnation of the cell it started, when that cell is
-// still the one in its slot.
+// result with the incarnation init returned for that start.
 let incarnationProp = prop("integer", "the cell's incarnation, as garden_cells or the cell's start said it; left out, whichever cell is at the index")
 
 func incarnationArg(_ a: Arguments) throws -> UInt64 {
@@ -863,11 +844,7 @@ func incarnationArg(_ a: Arguments) throws -> UInt64 {
     return UInt64(n)
 }
 
-func started(_ c: Connection, _ cell: UInt32, _ name: String, _ structured: [String: Any]) -> [String: Any] {
-    var out = structured
-    if let n = incarnation(c, cell: cell, name: name) { out["incarnation"] = Int(truncatingIfNeeded: n) }
-    return out
-}
+
 
 func cellJSON(_ c: CellInfo) -> [String: Any] {
     return ["index": Int(c.index), "incarnation": Int(truncatingIfNeeded: c.incarnation), "name": c.name, "state": c.stateName,
@@ -999,6 +976,21 @@ func apps() throws -> [AppInfo] {
     return list
 }
 
+// The SDK output path is shared between revisions. Read the size and the
+// sys_program trailer (cell/sys.h) from the same open file.
+private func graphBinarySize(_ path: String, code: String) -> Int? {
+    guard let file = FileHandle(forReadingAtPath: path) else { return nil }
+    defer { try? file.close() }
+    let trailerSize: UInt64 = 140
+    guard let size = try? file.seekToEnd(), size >= trailerSize,
+          (try? file.seek(toOffset: size - trailerSize)) != nil,
+          let trailer = try? file.read(upToCount: Int(trailerSize)), trailer.count == trailerSize,
+          trailer.prefix(8).elementsEqual("GRNPRG1\0".utf8),
+          let digest = try? parseHash(code), trailer[8..<40].elementsEqual(digest)
+    else { return nil }
+    return Int(exactly: size)
+}
+
 // By itself (docs/vzrun.md 9) the apps are the instance's graph's: the app
 // index of main's head, which the source cell answers (docs/source.md 11),
 // a line a constant of App: its full name, its program's hash, its name and
@@ -1037,8 +1029,9 @@ func graphApps(_ c: Connection) throws -> [AppInfo] {
             let system = try ask(SourceRequest(kind: SOURCE_SHOW, at: "main", name: "sys." + name + ".main"))
             return system.status == 0 && system.lines.first(where: { !$0.hasPrefix("--") })?.split(separator: " ").first == "fn"
         }
-        let binary = home + (graphOnly ? "/at/main/" : "/_build/") + relative
-        list.append(AppInfo(source: program, binary: binary, bytes: (try? FileManager.default.attributesOfItem(atPath: binary))?[.size] as? Int,
+        let binary = home + (standalone && !graphOnly ? "/_build/" : "/at/main/") + relative
+        let bytes = graphBinarySize(binary, code: w[1])
+        list.append(AppInfo(source: program, binary: bytes == nil ? "" : binary, bytes: bytes,
                             description: "\(about), the record \(w[0]), its program's hash \(w[1]).", record: w[0], hash: w[1]))
     }
     return list
@@ -1046,11 +1039,11 @@ func graphApps(_ c: Connection) throws -> [AppInfo] {
 
 // A started cell's first frame, for a client, and its end within wait
 // seconds, added to the start's result.
-func followStart(_ c: Connection, cell: UInt32, client: Bool, wait: Double, lines: [String], structured: [String: Any]) throws -> ToolResult {
+func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool, wait: Double, lines: [String], structured: [String: Any]) throws -> ToolResult {
     var lines = lines
     var structured = structured
     if client {
-        if let f = try firstFrame(c, seconds: 2, cell: cell) {
+        if let f = try firstFrame(c, seconds: 2, cell: cell, incarnation: incarnation) {
             lines.append(f.line)
             structured["first_frame"] = Int(f.frame)
             structured["first_frame_us"] = Int(f.us)
@@ -1060,13 +1053,13 @@ func followStart(_ c: Connection, cell: UInt32, client: Bool, wait: Double, line
         }
     }
     if wait > 0 {
-        if let x = try watchExited(c, seconds: wait, cell: cell) {
+        if let x = try watchExited(c, seconds: wait, cell: cell, incarnation: incarnation) {
             lines.append(x.line)
             structured["how"] = x.how
             structured["code"] = Int(x.code)
             structured["start"] = x.start
         } else {
-            lines.append("cell \(cell) is still running after \(wait) s")
+            lines.append("no exit notice for cell \(cell), incarnation \(incarnation), within \(wait) s")
         }
     }
     return ToolResult(lines: lines, structured: structured)
@@ -1108,10 +1101,8 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         try halt(c)
         return ToolResult(lines: ["\(name) halted", "console:"] + consoleTail(c.instance, 20).map { "  " + $0 })
     case "garden_apps":
-        // The apps of the instance's source graph, for the app by itself and
-        // for a thread's agent, whose server serves one instance and none of
-        // the Mac's files; else the repository's.
-        let graph = standalone || graphOnly
+        let explicit = try a.string("instance") != nil
+        let graph = standalone || graphOnly || explicit
         let list = graph ? try graphApps(try connection(try a.instance)) : try apps()
         if list.isEmpty && graph { return ToolResult(lines: ["no apps at main's head: no constant of App in its tree"], structured: ["apps": []]) }
         return ToolResult(lines: list.map { "\($0.source): \($0.description)" + ($0.binary.isEmpty ? "" : " Binary \($0.binary), " + ($0.bytes.map { "\($0) bytes." } ?? "not built.")) },
@@ -1147,28 +1138,28 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let client = try a.bool("client") ?? false
         let at = try a.string("where") ?? "main"
         let r = try runAt(c, program: program, at: at, client: client)
-        return try followStart(c, cell: r.start.cell, client: client, wait: try a.double("wait") ?? 0,
+        return try followStart(c, cell: r.start.cell, incarnation: r.start.incarnation, client: client, wait: try a.double("wait") ?? 0,
                                lines: r.build.lines + [r.build.line, r.push.line, r.start.line],
-                               structured: started(c, r.start.cell, r.start.label, ["cell": Int(r.start.cell), "label": r.start.label, "binary": r.build.binary, "hash": r.push.hash]))
+                               structured: ["incarnation": Int(truncatingIfNeeded: r.start.incarnation), "cell": Int(r.start.cell), "label": r.start.label, "binary": r.build.binary, "hash": r.push.hash])
     case "garden_load":
         let c = try connection(try a.instance)
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let client = try a.bool("client") ?? false
         let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, ramMiB: try ramMiB(a))
-        return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
-                               structured: started(c, r.cell, r.name, ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)]))
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
+                               structured: ["incarnation": Int(truncatingIfNeeded: r.incarnation), "cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
     case "garden_push":
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let r = try push(try connection(try a.instance), binary: binary)
         return ToolResult(lines: [r.line], structured: ["hash": r.hash, "bytes": r.bytes, "stored": r.stored, "us": Int(r.us)])
     case "garden_start":
         let c = try connection(try a.instance)
-        guard let hash = try a.string("hash") else { throw RPCError(-32602, "hash: 64 hexadecimal digits") }
+        guard let hash = try a.string("hash") else { throw RPCError(-32602, "hash: a digest or full program name") }
         guard let label = try a.string("label") else { throw RPCError(-32602, "label: the cell's name") }
         let client = try a.bool("client") ?? false
         let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, ramMiB: try ramMiB(a))
-        return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
-                               structured: started(c, r.cell, r.label, ["cell": Int(r.cell), "label": r.label, "us": Int(r.us)]))
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
+                               structured: ["incarnation": Int(truncatingIfNeeded: r.incarnation), "cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
     case "garden_binaries":
         let l = try binaries(try connection(try a.instance))
         return ToolResult(lines: l.lines + ["\(l.binaries.count) binaries, \(l.pins.count) pins"],
@@ -1429,6 +1420,11 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
 
 // ---- The server --------------------------------------------------------------
 
+let graphStartInstructions = "Read garden_apps for the instance to get main's app index. Use garden_start with its listed hash, a stable label, "
+    + "and client true for a compositor client. Use a full program name for an unlisted program or C binary. "
+    + "Edit with garden_src, commit to main, list again and start the new hash under the same label. "
+    + "Init replaces the previous cell, keeps its state and pins the new hash as app/<label>. "
+
 let instructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. An instance is a Garden "
     + "VM on this Mac, booted through vzrun by garden_boot. Home owns the display on a root with home and gpu when compositor is omitted. The standalone compositor runs with binaries [\"_build/apps/compositor.g.bin\","
     + "\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
@@ -1451,7 +1447,7 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
     + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
     + "8-bit sRGB preview values; what runs with garden_cells, its printed lines with "
-    + "garden_console, and end the instance with garden_halt. A program of the instance's source graph, as it is at a ref or a "
+    + "garden_console, and end the instance with garden_halt. " + graphStartInstructions + "A program of the instance's source graph, as it is at a ref or a "
     + "session with what was not committed yet, is built with garden_build and where, or built and started in one call with "
     + "garden_run, which names no file of the Mac. garden_boot with no binaries boots the root its boot space "
     + "holds as current. A root contains sv, init and its configured roles, including the gateway: garden_stage puts "
@@ -1486,14 +1482,7 @@ let standaloneInstructions = "Garden is an operating system in which each app ru
     + "<message>, which moves main. A new app has its own namespace, for example rsms.pong, with a fn main. One that draws is a client of the "
     + "compositor, as tests.clicker is, the one to start from (list main tests.clicker): its main speaks std.scene.Msg on its "
     + "boot endpoint, and a const APP App that names it, prog main, puts it in garden_apps' list, which holds clients alone. "
-    + "A program that is no client has no App record, which would not check, and is built and loaded by its name all the "
-    + "same. garden_build rsms.pong.main then writes main's head into \(home)/src and builds the program "
-    + "from it into \(home)/_build/programs/rsms/pong.g.bin, with the bundle's G compiler and LLVM helper. "
-    + "A program that does not compile "
-    + "fails with the compiler's lines. garden_load the binary garden_build names, with client true for a client of the "
-    + "compositor, and garden_tree shows its nodes; after a change, commit, build, garden_stop the cell that runs it, "
-    + "since a program with persistent roots is their one writer and a second load of it beside the first is refused, and "
-    + "load it again, which finds the persistent roots of the run before. garden_run builds a program at a ref or a session, "
+    + graphStartInstructions + "garden_run builds a program at a ref or a session, "
     + "work not committed included, and starts it in one call. \(home)/src is the build's copy of the graph, replaced whole at every build, with "
     + "whatever else was put in it: change the source through garden_src, not there. garden_binaries lists the binary cache, which outlives a boot and names a binary "
     + "by the SHA-256 of its bytes, garden_start starts one of its binaries under a label, and garden_push adds a binary file of "
@@ -1504,7 +1493,7 @@ func dispatch(_ method: String, _ params: [String: Any]) throws -> [String: Any]
     case "initialize":
         return ["protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": ["tools": [:], "resources": [:], "logging": [:]] as [String: Any],
-                "serverInfo": ["name": "garden", "version": "M6"], "instructions": standalone ? standaloneInstructions : instructions]
+                "serverInfo": ["name": "garden", "version": "M6"], "instructions": graphOnly ? "Use garden_src to edit and commit on the thread’s own session and ref. Run that revision with garden_run at the session or ref. The person chooses when to merge it into main. Use garden_apps and garden_start for programs already on main." : standalone ? standaloneInstructions : instructions]
     case "ping": return [:]
     case "tools/list": return ["tools": tools.map(toolJSON)]
     case "tools/call": return try callTool(params)
