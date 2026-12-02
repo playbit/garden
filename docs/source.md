@@ -1412,14 +1412,13 @@ step:
     its description changes the entry and not the program's hash. A
     function with no record is not listed and starts by its full name,
     and so does a C program. An `App` that names a program of another
-    endpoint type is refused by the checker. Met on the Mac in L5, in
-    `lang/test.sh`: `src/` imported into a graph lists
-    `tests.clicker.APP` alongside the other app records, with `lang
-    hash`'s code hash of `tests.clicker.main`; that function edited and
-    committed changes the hash in the line and nothing else, its about
-    edited changes the line and not the hash; and a constant of a record
-    of `App`'s fields that names a program of no endpoint, a `prog arr
-    byte`, for its `prog Msg` is `E008` (lang/test/err_const_app.g).
+    endpoint type is refused by the checker. Met on the Mac in L5.
+    `lang/roundtrip.sh` compares the committed index of `src/` with its
+    directory scan and checks Clicker's program
+    hash and metadata. In `lang/test.sh` a two-app fixture checks the
+    effects of program and description edits and a branch on both entries.
+    An `App` with a program of the wrong endpoint type is `E008`
+    (lang/test/err_const_app.g).
     The [G3 VM test](../tests/label-replacement.py) exercises the instance
     index through MCP, replacement by its listed hash, full-name starts
     for unlisted G and C programs, persisted state and collection.

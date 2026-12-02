@@ -668,7 +668,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     let cmdline = "console=hvc0 share=garden driver_async_probe=virtio-pci" + options + (binaries.isEmpty ? "" : " --" + binaries)
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
     argv += (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv() + compilerEnv
-    if spec.background { argv.append("-g") }
+    if spec.offscreen || spec.background { argv.append("-g") }
     argv += ["-a", bundle, "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
              "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
     if spec.incognito { argv.append("incognito=1") }

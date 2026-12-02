@@ -147,7 +147,7 @@ fn agree tree view sys.fs.resolver.Row, revisions view sys.fs.resolver.Head = {
   for i in 0..rows.len {
     let a = rows[i]
     let b = tree[i]
-    assert resolver.samefile a.file b.file && a.parent == b.parent && resolver.equal a.name b.name && resolver.samefields a.fields b.fields && a.children == b.children && a.active == b.active && resolver.equal a.requested b.requested && a.fallback == b.fallback && a.maxrank == b.maxrank && resolver.same a.origin b.origin
+    assert resolver.samefile a.file b.file && a.parent == b.parent && resolver.equal a.name b.name && resolver.samefields a.fields b.fields && a.children == b.children && a.active == b.active && resolver.equal a.requested b.requested && a.fallback == b.fallback && a.maxrank == b.maxrank && resolver.same a.origin b.origin && resolver.same a.direct b.direct
   }
   for h in heads {
     var found = false
@@ -199,6 +199,7 @@ fn main = {
   aliases.cases ()
   admission.cases ()
   admission.operations ()
+  epochs.cases ()
   histories.generated ()
   histories.measure false
   histories.measure true

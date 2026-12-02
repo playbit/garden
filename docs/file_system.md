@@ -1145,7 +1145,11 @@ be demonstrated. Paired crash recovery and replay have a [guest test](running.md
 Run the [opening history](#membership-and-epochs-step-7-design) on independent
 Garden stores through a recording relay and retention provider. This is the
 first implementation acceptance test. The paired harness supplies the model
-for controlling delivery and comparing rebooted stores.
+for controlling delivery and comparing rebooted stores. The local
+[resolver guest fixture](../src/tests/fsresolver/epochs.g) exercises the two
+delivery orders below with verified epoch evidence, including withdrawal,
+conditional revisions and reconstruction from received inputs. Run it with
+`./run.sh _build/tests/fsresolver.g.bin` after `gmake`.
 
 1. Seed Team with Anne as owner, Ben as writer, and two enrolled devices of
    read-only member Ruth. Give a fourth account, Lee, only a ciphertext Blob
