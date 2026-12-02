@@ -177,11 +177,20 @@ the topic cannot admit a peer. If several eligible peers are present,
 wait until the membership identifies a single pair.
 [AP membership and directed delivery](../ap/protocol.md#topic-membership)
 
+Init wires a local control Channel from AP to KVR. For each newly admitted
+pair, AP sends `Pair` with a fresh local generation, both AP peer IDs and a
+new bidirectional data endpoint. AP delivers verified frames for this pair
+only on that endpoint. Both KVRs send an account-mode `HELLO` there with
+the protocol version and their own AP peer ID. Check the ID against the
+one supplied by AP. The lower peer ID in byte order leads. Two copies of
+the same packaged disk can thus elect a leader even with identical
+superblocks. The raw-link HELLO continues to use disk identities.
+
 ### Reconcile two replicas
 
 ```mermaid
 sequenceDiagram
-    participant A as Instance A (lower disk identity)
+    participant A as Instance A (lower AP peer ID)
     participant R as Garden AP
     participant B as Instance B
     A->>R: Join selected store topic after admission
@@ -190,8 +199,8 @@ sequenceDiagram
     R-->>B: Joined, A present with canonical account ID
     R-->>A: Presence, B present with canonical account ID
     Note over A,B: Each checks membership. All following arrows use directed envelopes via the AP.
-    A->>B: HELLO with disk identity and version
-    B->>A: HELLO with disk identity and version
+    A->>B: HELLO with A's admitted peer ID and version
+    B->>A: HELLO with B's admitted peer ID and version
     A->>B: OPEN selected store
     B-->>A: HAVE
     A->>B: PULL with committed root and tree fingerprint
@@ -201,7 +210,9 @@ sequenceDiagram
     A->>B: OVER
     B->>A: Pull in reverse from A's current committed snapshot
     B->>A: OVER after local apply
-    Note over A,B: Exchange current roots. Repeat on mismatch or a new revision.
+    Note over A,B: Each owner confirms its advertised root is durable
+    A->>B: DURABLE for this round and root
+    B->>A: DURABLE for this round and root
 ```
 
 Subscribe before the first snapshot. Send one bounded KVR or KVTS frame
@@ -225,19 +236,53 @@ hybrid logical clock wins, then the higher leaf hash on a tie. Keep the
 winning leaf's original clock. This applies to tombstones too.
 A write committed during a pull raises
 `REVISION`. Keep the latest committed root pending and send `CHANGED`.
-After both turns, exchange fresh roots using `CHANGED` even if the last hint
-had the same value. Only matching current roots with no pending revision
-establish catch-up. Later commits trigger another round. A later live path
+After both turns, each KVR asks its owner to confirm the current root
+and its local space generation. An APPLY ACK covers an asynchronous commit.
+Between writes, wait for `SYS_EVENT_COMMITTED` at or above that generation
+(remember the highest already seen), or commit the selected space with
+`SYS_COMMIT_SYNC`. Recheck the root and generation before replying. A
+revision during the wait requires another comparison. Each peer sends
+`DURABLE(round, root)` only after this check. Treat the row as synced
+when both reports match for this pair and round and no revision is pending.
+Generation comparisons are local to one disk. A flush error leaves the
+round incomplete. [Commit durability](m2.md#3-transactions-and-the-flush)
+
+**Compartment full.** The vault owner enforces its item and byte limits
+on incoming winners as on local writes. If a winning import would exceed
+either limit, retain the local row (or its absence) and set a `Full` bit
+in the selected owner's ACK alongside its applied count and generation.
+Apply other winners that fit, including tombstones and
+size-reducing replacements. Finish both directions so an edit that frees
+capacity can travel even when another row is refused. For a round with a
+refusal, send `Full(round, root)` as the final report. Leave the peer
+root wanted and report incomplete sync to the caller on both instances.
+Both disks retain their accepted offline edits. Remember the roots and
+available capacity at refusal. Retry if either side edits, capacity is
+freed (even later in the same round), or a new pairing starts. Otherwise
+wait. A local-only change that frees capacity can wake KVR through the owner.
+For two different offline puts in the last slot, completion needs an
+explicit forget or enough space freed elsewhere. Recompare until every
+winner fits and both durable roots agree. The owner can report counts and
+capacity changes locally without putting compartment names on the wire.
+
+Later commits trigger another round. A later live path
 can push committed leaves through the same merge during catch-up. Measure
 commit-to-remote-apply latency on the link before adding it.
 [Tree merge](kvt.md#4-diff-and-merge) ·
 [KVTS inventory](kvts.md#3-the-puller)
 
-On peer departure, drop the pair's partial frames, snapshots and remembered
-roots. Keep committed rows, including a live owner's committed batches
-whose ACK was lost. A surviving subscriber can wait for fresh `Presence`.
+On peer departure AP sends `End(pair generation)` over the control Channel
+and retires the data endpoint. KVR consumes control even while waiting
+for HAVE, OVER, a flush or an owner ACK. It aborts the old round, releases
+its snapshots and discards partial frames, remembered roots and late
+messages for that generation. Drain or cancel the old owner request before
+reusing its batch memory. An old ACK can release that memory but cannot
+advance a new round. Keep committed rows, including batches whose ACK
+was lost. A surviving subscriber waits for fresh `Presence` and supplies
+a new `Pair` even if its own AP peer ID and local selection stayed valid.
 On stream loss, `Unavailable`, a delivery timeout, a local queue gap or a
-refused apply, close the affected connection. Rejoin with bounded backoff
+protocol or apply error, end the pair and close the affected connection.
+Handle quota `Full` on the existing connection. Rejoin with bounded backoff
 while selected and admitted. The reconnecting end gets a fresh peer ID
 and membership snapshot. Start both pulls for the new pair even if neither
 side writes again. A jump in AP send sequence alone can be a send to
@@ -259,8 +304,9 @@ and resume credentials. Acknowledge sign-out only after local cleanup is
 durable. If those steps span commits, record the pending sign-out
 durably first and finish it on restart before offering either account's
 items or rejoining. Emit no KVT delete, tombstone or empty replacement tree.
-B sees a peer leave and keeps its rows. An edit that existed only on A is
-discarded with A's replica. A later confirmed sign-in on A can select an
+B sees a peer leave and keeps its durable rows. Offline sign-out does not
+wait for B. Any edit without a matching durable report may be lost when A
+discards its replica. A later confirmed sign-in on A can select an
 empty replica and pull B's rows. [Local space retirement](kvr.md#one-selected-replica)
 
 **Gate before vault step 5.** Confirm with the production account authority
