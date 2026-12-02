@@ -1,0 +1,5 @@
+(d/"_build/lang").rename(d/"_build/lang.real")
+shutil.copy2(w,d/"_build/lang")
+(t/"host.csv").unlink(missing_ok=True)
+env["HOSTCOST_LOG"]=str(t/"events")
+os.utime(d/"_build/lang",None)

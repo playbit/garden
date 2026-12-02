@@ -1,0 +1,20 @@
+import uuid,shutil
+t=root/("tools-"+name); t.mkdir()
+subprocess.run(["xcrun","clang","-O2",root/("tracer-split.c" if name == "tracesplit" else ("tracer-pair.c" if name == "tracepair" else "tracer.c")),"-o",t/"wrap"],check=True)
+subprocess.run(["xcrun","clang","-O2",'-DPROBE="'+uuid.uuid4().hex+'"',"-c",root/("tracer-split.c" if name == "tracesplit" else ("tracer-pair.c" if name == "tracepair" else "tracer.c")),"-o",t/"entry.o"],check=True)
+(t/"swift-ld").symlink_to(t/"wrap")
+env['HOSTCOST_LD']=subprocess.check_output(["xcrun","-f","ld"],text=True).strip()
+mk=d/"Makefile"; s=mk.read_text()
+w=t/"wrap"; obj=t/"entry.o"
+s=s.replace("HOST_CC := xcrun clang",f"HOST_CC := {w} hostcc xcrun clang -fproc-stat-report={t}/host.csv {obj}")
+s=s.replace("CC := $(LLVM_BIN)/clang",f"CC := {w} cc $(LLVM_BIN)/clang")
+s=s.replace('@CELL_CC="$(APP_CC)" lang/test.sh',f'@CELL_CC="$(APP_CC)" {w} phase lang/test.sh')
+s=s.replace('@lang/roundtrip.sh ',f'@{w} phase lang/roundtrip.sh ')
+s=s.replace('\t@$<\n',f'\t@{w} native $<\n')
+s=s.replace('\t@swiftc -warnings-as-errors $^ -o $(B)/paste-shortcut',f'\t@{w} swift swiftc -ld-path={t}/swift-ld -warnings-as-errors $^ {obj} -o $(B)/paste-shortcut')
+s=s.replace('\t@$(B)/paste-shortcut\n',f'\t@{w} native $(B)/paste-shortcut\n')
+s=s.replace('\t@touch $@\n',f'\t@{w} stamp /usr/bin/touch $@\n')
+if name=="tracesplit":
+    (t/"apple-ld").symlink_to(w)
+    s=s.replace(" hostcc xcrun clang ",f" hostcc xcrun clang --ld-path={t}/apple-ld ")
+mk.write_text(s)
