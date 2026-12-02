@@ -12,6 +12,7 @@
  * the other side's turn. A REVISION at home is a CHANGED hint to the
  * other side, which pulls that tree in its turn. */
 #include "cell/cell.h"
+#include "cell/kvr.h"
 
 #define KVR_STORES_MAX 64
 /* The owners at once: the cells whose sync Channels the replicator holds,
@@ -49,6 +50,7 @@ struct store {
     uint8_t  remote[32]; /* the other side's root, as last hinted */
     uint8_t  pulled[32]; /* the remote root at the last pull */
     uint32_t has_remote;
+    uint32_t has_pulled;
     uint32_t tree; /* root 0 is a tree; a space is watched until it becomes one */
     uint32_t want; /* pull it in my turn */
     uint32_t none; /* the other side has no such store, until a hint says otherwise */
@@ -83,7 +85,13 @@ static struct kvts_pull  pull;
 static struct kvts_serve serve;
 static uint8_t           in[KVTS_FRAME_MAX]; /* the stream's frames, reassembled here */
 static uint32_t          in_len;
-static uint8_t           piece[SYS_MSG_MAX];
+/* Paired transport uses the same engine, but drains one complete frame per message. */
+static uint8_t piece[KVTS_FRAME_MAX];
+static struct {
+    int      enabled, failed, owner_closed, stale_ack, full, served_pull;
+    int64_t  selection, control, grant;
+    uint64_t generation, pair, pair_account_generation, id[2];
+} account;
 /* INSPECT's buffer: a page of 256 spaces or of 341 capabilities. */
 static uint8_t inspect_buf[16384];
 /* The owner path (docs/kvr.md 5): each cell's sync Channel from its OWNER
@@ -103,7 +111,6 @@ static uint64_t     batch_bytes;
 static int          owner_path;    /* the pull in progress goes through an owner */
 static uint32_t     owner_cell;    /* which */
 static int          waiting_ack;   /* an APPLY is out */
-static int          leaf_waiting;  /* a leaf the batch had no room for waits in the engine */
 static int64_t      owner_applied; /* applied count, or the first refused batch's error */
 static uint64_t     session_t0;    /* the pull's OPEN, in ticks */
 
@@ -155,7 +162,41 @@ static void put_us_since(uint64_t t0) {
 
 /* ---- The stream ----------------------------------------------------------- */
 
-static void send_bytes(const uint8_t* p, uint32_t n) {
+/* Transient frame Memory never consumes a permanent VA in either cell's
+ * monotonic Memory window. Both frame buffers live in private cell RAM. */
+static int frame_copy(int64_t h, uint8_t* bytes, uint32_t n, uint32_t right) {
+    for (uint32_t offset = 0; offset < n;) {
+        uint32_t chunk = n - offset;
+        if (chunk > SYS_MEM_COPY_MAX)
+            chunk = SYS_MEM_COPY_MAX;
+        if (!cell_mem_copy(h, offset, bytes + offset, chunk, right))
+            return 0;
+        offset += chunk;
+    }
+    return 1;
+}
+
+static void send_bytes(uint8_t* p, uint32_t n) {
+    if (account.enabled) {
+        if (account.failed)
+            return;
+        int64_t rc;
+        if (n <= SYS_MSG_MAX) {
+            rc = cell_msg_send(peer, p, n, NULL, 0, 0);
+        } else {
+            uint64_t size = (n + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1);
+            int64_t  h = cell_mem_create(size);
+            rc = SYS_E_FULL;
+            if (h > 0 && frame_copy(h, p, n, SYS_RIGHT_WRITE)) {
+                struct sys_attachment a = { (uint64_t)h, SYS_RIGHT_READ, SYS_CAP_MOVE };
+                rc = cell_msg_send_attached(peer, &n, sizeof n, &a, 1, 0);
+            }
+            if (rc < 0 && h > 0)
+                cell_cap_drop(h);
+        }
+        account.failed = rc < 0;
+        return;
+    }
     while (n != 0) { /* Bound: n */
         uint32_t k = n < SYS_MSG_MAX ? n : SYS_MSG_MAX;
         EXPECT(cell_msg_send(peer, p, k, NULL, 0, 0) == 0, "a message to the other Garden");
@@ -193,10 +234,11 @@ static void send_id_frame(uint16_t type, const uint64_t id[2], const uint8_t roo
 /* The engine's bytes out, in pieces. */
 static void flush_engine(void) {
     uint32_t n;
-    while (pulling && (n = kvts_pull_out(&pull, piece, sizeof piece)) != 0) {
+    uint32_t cap = account.enabled ? sizeof piece : SYS_MSG_MAX;
+    while (pulling && (n = kvts_pull_out(&pull, piece, cap)) != 0) {
         send_bytes(piece, n);
     }
-    while (serving && (n = kvts_serve_out(&serve, piece, sizeof piece)) != 0) {
+    while (serving && (n = kvts_serve_out(&serve, piece, cap)) != 0) {
         send_bytes(piece, n);
     }
 }
@@ -224,15 +266,44 @@ static struct store* store_by_watch(int64_t handle) {
     return NULL;
 }
 
+/* Only the raw-link cell can discover a Space by id. Both selected
+ * mappings descend from the owner's committed-only grant. */
+static int64_t snapshot_handle(const uint64_t id[2]) {
+    if (!account.enabled)
+        return cell_space_open(0, id);
+    if (!account.grant || memcmp(id, account.id, sizeof account.id))
+        return SYS_E_RIGHTS;
+    return cell_cap_clone(account.grant, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE);
+}
+
 /* The store at its committed revision, opened for reading into kv: the
  * handle; a commit between the snapshot's maps is tried again. 0, or kv's
  * error for an absent or uncommitted store. Retirement can race an open. */
 static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* kv) {
     for (uint32_t tries = 0; tries < 8; tries++) {
-        *handle = cell_space_open(0, id); /* by the id alone: the replicator's (cell/sys.h) */
+        *handle = snapshot_handle(id);
         if (*handle < 0)
             return *handle;
         int64_t r = cell_kv_open_snapshot(*handle, kv, NULL);
+        if (r == 0 && account.enabled) {
+            struct kvt      tree;
+            struct kvt_info info;
+            uint8_t         key[SHA256_SIZE];
+            uint64_t        replica;
+            cell_space_tree_key(id, key, &replica);
+            kvt_attach(&tree, kv);
+            int64_t reader = kv_begin_read(kv, 0);
+            int valid = reader >= 0 && kvt_info(&tree, reader, &info) == 0 && info.meta.replica_id
+                     && info.meta.branch_factor == KVT_BRANCH_FACTOR
+                     && !memcmp(info.meta.hash_key, key, sizeof key);
+            if (reader >= 0)
+                kv_end_read(kv, reader);
+            if (!valid) {
+                EXPECT(cell_kv_close(kv) == 0, "the incompatible snapshot closes");
+                *handle = 0;
+                return KVTS_E_KEY;
+            }
+        }
         if (r != KV_E_BUSY) {
             if (r < 0) {
                 EXPECT(cell_space_close(*handle) == 0, "the handle closes");
@@ -242,7 +313,8 @@ static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* k
         }
         EXPECT(cell_space_close(*handle) == 0, "the handle closes after a busy open");
     }
-    fail("eight busy snapshot opens in a row");
+    *handle = 0;
+    return KV_E_BUSY;
 }
 
 /* The watch: a snapshot of the store's block 0 through a handle of its
@@ -251,7 +323,7 @@ static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* k
  * with no unit for the committed content, or a block that fails to
  * verify, which the store reports. */
 static int64_t watch_map(struct store* s) {
-    int64_t handle = cell_space_open(0, s->id);
+    int64_t handle = snapshot_handle(s->id);
     if (handle < 0)
         return handle;
     uint64_t page = cell_space_reserve(handle, 1);
@@ -259,6 +331,10 @@ static int64_t watch_map(struct store* s) {
     struct sys_space_info info;
     int64_t               r = cell_space_snapshot_at(handle, 0, 1, page, &info);
     if (r >= 0 && (info.flags & SYS_SPACE_DELETING))
+        r = SYS_E_INVALID;
+    const uint64_t private_child = SYS_SPACE_PRIVATE | SYS_SPACE_DELETABLE;
+    if (r >= 0 && account.enabled
+        && ((info.flags & (SYS_SPACE_NEW | private_child)) != private_child || !info.generation))
         r = SYS_E_INVALID;
     if (r < 0) {
         EXPECT(cell_space_close(handle) == 0, "the handle closes after a failed watch");
@@ -537,19 +613,37 @@ static int64_t store_holder(const struct store* s, enum looked* looked) {
 
 /* SYNC_HELLO to the cell: the Memory object the batches ride in, READ. */
 static void owner_say_hello(struct owner* o) {
-    if (batch == NULL) {
+    if (!batch) {
         batch_handle = cell_mem_create(SYNC_BATCH_SIZE);
-        EXPECT(batch_handle > 0, "the batch object");
-        batch = cell_mem_map(batch_handle, NULL);
-        EXPECT(batch != NULL, "the batch object maps");
+        batch = batch_handle > 0 ? cell_mem_map(batch_handle, NULL) : NULL;
+        if (!batch && account.enabled) {
+            if (batch_handle > 0)
+                cell_cap_drop(batch_handle);
+            batch_handle = 0;
+            account.failed = 1;
+            return;
+        }
+        EXPECT(batch, "the batch object maps");
     }
     struct sync_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYNC_HELLO;
     int64_t ro = cell_cap_clone(
-        batch_handle, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE); /* moves with the message */
+        batch_handle, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER); /* moves with the message */
+    if (ro < 0 && account.enabled) {
+        account.failed = 1;
+        return;
+    }
     EXPECT(ro > 0, "a READ clone of the batch object");
-    EXPECT(cell_msg_send(o->channel, &m, sizeof m, &ro, 1, 0) == 0, "HELLO to the owner");
+    struct sys_attachment a = { (uint64_t)ro, SYS_RIGHT_READ, SYS_CAP_MOVE };
+    int64_t               rc = cell_msg_send_attached(o->channel, &m, sizeof m, &a, 1, 0);
+    if (account.enabled && rc < 0) {
+        cell_cap_drop(ro);
+        account.owner_closed = rc == SYS_E_CLOSED;
+        account.failed = 1;
+        return;
+    }
+    EXPECT(rc >= 0, "HELLO to the owner");
     o->hello = 1;
 }
 
@@ -578,9 +672,13 @@ static void batch_send(void) {
     m.count = batch_count;
     m.bytes = batch_bytes;
     const struct owner* o = owner_of(owner_cell); /* NULL when it ended during the pull */
-    EXPECT(
-        o != NULL && cell_msg_send(o->channel, &m, sizeof m, NULL, 0, 0) == 0,
-        "APPLY to the owner");
+    int64_t             rc = o ? cell_msg_send(o->channel, &m, sizeof m, NULL, 0, 0) : SYS_E_CLOSED;
+    if (account.enabled && rc < 0) {
+        account.owner_closed = rc == SYS_E_CLOSED;
+        account.failed = 1;
+        return;
+    }
+    EXPECT(rc >= 0, "APPLY to the owner");
     waiting_ack = 1;
 }
 
@@ -611,6 +709,7 @@ static void pull_end(void) {
         if (owner_applied < 0)
             applied = owner_applied;
         if (applied >= 0) {
+            s->has_pulled = 1;
             memcpy(s->pulled, session_remote, 32);
             s->want = memcmp(s->remote, s->pulled, 32) != 0; /* a hint mid-session: again */
             SAY("replicator: pulled ");
@@ -650,6 +749,7 @@ static void pull_end(void) {
         int64_t r = kv_begin_read(&skv, 0);
         EXPECT(r >= 0 && kvt_root_hash(&st, r, s->root) == 0, "the root after the pull");
         EXPECT(kv_end_read(&skv, r) == 0, "the reader ends");
+        s->has_pulled = 1;
         memcpy(s->pulled, session_remote, 32);
         s->want = memcmp(s->remote, s->pulled, 32) != 0; /* a hint mid-session: again */
         SAY("replicator: pulled ");
@@ -731,7 +831,6 @@ static void pull_start(void) {
         batch_bytes = 0;
         owner_applied = 0;
         waiting_ack = 0;
-        leaf_waiting = 0;
         struct owner* o = owner_of(owner_cell); /* NULL when it ended since the OPEN */
         if (o != NULL && !o->hello) {
             owner_say_hello(o);
@@ -766,15 +865,22 @@ static void pull_start(void) {
  * the end, after the last batch's ACK on the owner path. */
 static void pull_drain(void) {
     for (;;) { /* Bound: the frame's leaves */
-        flush_engine();
         int64_t status = kvts_pull_status(&pull);
+        if (account.enabled && status < 0) {
+            account.failed = 1;
+            return;
+        }
+        flush_engine();
         if (status == KVTS_LEAF) {
+            if (account.stale_ack)
+                return;             /* The previous Pair still owns the batch bytes. */
             if (!leaf_to_batch()) { /* no room: the batch goes first, the leaf waits */
-                leaf_waiting = 1;
                 batch_send();
                 return;
             }
-            EXPECT(kvts_pull_resume(&pull) == 0, "the pull resumes");
+            /* Resume validates the rest of this frame. Its status at the
+             * top of the loop covers errors after a winning leaf too. */
+            (void)kvts_pull_resume(&pull);
             continue;
         }
         if (status == KVTS_WORKING) {
@@ -799,6 +905,13 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
         "an ACK for the APPLY out");
     waiting_ack = 0;
     if (m.applied < 0) {
+        if (account.enabled) {
+            if (m.applied != SYS_E_FULL && m.applied != KV_E_FULL) {
+                account.failed = 1;
+                return;
+            }
+            account.full = 1;
+        }
         if (owner_applied >= 0)
             owner_applied = m.applied;
         SAY("replicator: cell ");
@@ -811,14 +924,8 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
     }
     batch_count = 0;
     batch_bytes = 0;
-    if (leaf_waiting) {
-        leaf_waiting = 0;
-        EXPECT(leaf_to_batch(), "the waiting leaf fits an empty batch");
-        EXPECT(kvts_pull_resume(&pull) == 0, "the pull resumes after the ACK");
-        pull_drain();
-        return;
-    }
-    pull_end();
+    /* The engine either holds the next leaf or has sent its final BYE. */
+    pull_drain();
 }
 
 /* My turn: the next store wanted and not held is OPENed; none left: OVER. */
@@ -829,7 +936,7 @@ static void turn_step(void) {
         if (!s->watch || !s->want || s->none || (!s->tree && !s->has_remote)) {
             continue; /* a space that is no tree pulls only what a hint names: it adopts */
         }
-        int64_t holder = store_holder(s, &looked);
+        int64_t holder = account.enabled ? 0 : store_holder(s, &looked);
         if (holder == -2 || (holder >= 0 && !s->tree)) {
             SAY("replicator: a cell holds ");
             put_id(s->id);
@@ -842,6 +949,10 @@ static void turn_step(void) {
         session_t0 = cell_ticks();
         send_id_frame(R_OPEN, s->id, NULL);
         return;
+    }
+    if (account.full) {
+        SAY("replicator: selected owner full; catch-up pending\n");
+        account.full = 0;
     }
     send_frame(R_OVER, NULL, 0);
     phase = leader ? THEIR_TURN : IDLE;
@@ -860,7 +971,7 @@ static void round_start(void) {
  * be pulled would turn into a round every few milliseconds; such a store
  * is tried again at the next change. */
 static void round_maybe(void) {
-    if (!leader || phase != IDLE || !heard_hello) {
+    if (!leader || phase != IDLE || !heard_hello || !said_hello) {
         return;
     }
     if (round_wanted) {
@@ -870,6 +981,10 @@ static void round_maybe(void) {
 
 /* OPEN from the other side: serve the store from a snapshot, or NONE. */
 static void serve_start(const uint64_t id[2]) {
+    if (account.enabled && (!account.grant || memcmp(id, account.id, sizeof account.id))) {
+        send_frame(R_NONE, NULL, 0);
+        return;
+    }
     struct store* s = store_by_id(id);
     if (s == NULL || !s->tree) {
         send_frame(R_NONE, NULL, 0);
@@ -899,6 +1014,7 @@ static void serve_start(const uint64_t id[2]) {
     }
     session_store = (uint32_t)(s - stores);
     serving = 1;
+    account.served_pull = 0;
     send_frame(R_HAVE, NULL, 0);
 }
 
@@ -920,30 +1036,58 @@ static void serve_end(void) {
     SAY("\n");
 }
 
+/* A bad paired conversation retires only its endpoint. */
+static void bad_frame(const char* reason) {
+    if (!account.enabled)
+        fail(reason);
+    account.failed = 1;
+    SAY("replicator: ending Pair: ");
+    put_str(reason);
+    SAY("\n");
+}
+
+static void start_peer_rounds(void) {
+    leader = memcmp(identity, peer_identity, 16) < 0;
+    if (leader) {
+        SAY("replicator: the lower identity: leading the rounds\n");
+    } else {
+        SAY("replicator: the higher identity: following\n");
+    }
+    for (uint32_t i = 0; i < store_count; i++) {
+        stores[i].want = stores[i].tree; /* the first round pulls everything */
+        stores[i].none = 0;
+    }
+    round_wanted = 1;
+    round_maybe();
+}
+
 /* A frame of the replicator's own, outside the engine's sessions. */
 static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
     if (type == R_HELLO) {
-        EXPECT(len == 18 && p[16] == KVR_VERSION && p[17] == 0, "the other side's HELLO");
-        memcpy(peer_identity, p, 16);
-        EXPECT(memcmp(identity, peer_identity, 16) != 0, "two Gardens, two identities");
-        leader = memcmp(identity, peer_identity, 16) < 0;
+        if (heard_hello || len != 18 || p[16] != (account.enabled ? KVR_PAIR_VERSION : KVR_VERSION)
+            || p[17] || !memcmp(identity, p, 16)
+            || (account.enabled && memcmp(peer_identity, p, 16)))
+        {
+            bad_frame("invalid HELLO identity or version");
+            return;
+        }
+        if (!account.enabled)
+            memcpy(peer_identity, p, 16);
         heard_hello = 1;
-        if (leader) {
-            SAY("replicator: the lower identity: leading the rounds\n");
-        } else {
-            SAY("replicator: the higher identity: following\n");
-        }
-        for (uint32_t i = 0; i < store_count; i++) {
-            stores[i].want = stores[i].tree; /* the first round pulls everything */
-            stores[i].none = 0;
-        }
-        round_wanted = 1;
-        round_maybe();
+        /* The peer can speak first on a future account's pending endpoint. */
+        if (!account.enabled || said_hello)
+            start_peer_rounds();
         return;
     }
-    EXPECT(heard_hello, "a frame before HELLO");
+    if (!heard_hello || !said_hello) {
+        bad_frame("a frame before HELLO");
+        return;
+    }
     if (type == R_CHANGED) {
-        EXPECT(len == 48, "a CHANGED of an id and a root");
+        if (len != 48) {
+            bad_frame("CHANGED size");
+            return;
+        }
         uint64_t id[2];
         memcpy(id, p, 16);
         struct store* s = store_by_id(id);
@@ -951,18 +1095,23 @@ static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
             memcpy(s->remote, p + 16, 32);
             s->has_remote = 1;
             s->none = 0;
-            s->want = memcmp(s->remote, s->pulled, 32) != 0;
+            s->want = !s->has_pulled || memcmp(s->remote, s->pulled, 32) != 0;
             round_wanted |= s->want;
         }
         round_maybe();
     } else if (type == R_OPEN) {
-        EXPECT(len == 16 && !pulling && !serving, "an OPEN in the other side's turn");
-        EXPECT(phase == (leader ? THEIR_TURN : IDLE), "an OPEN out of turn");
+        if (len != 16 || pulling || serving || phase != (leader ? THEIR_TURN : IDLE)) {
+            bad_frame("OPEN out of turn or wrong size");
+            return;
+        }
         uint64_t id[2];
         memcpy(id, p, 16);
         serve_start(id);
     } else if (type == R_HAVE || type == R_NONE) {
-        EXPECT(phase == MY_TURN && !pulling && !serving, "an answer to no OPEN");
+        if (len || phase != MY_TURN || pulling || serving) {
+            bad_frame("invalid answer to OPEN");
+            return;
+        }
         if (type == R_HAVE) {
             pull_start();
         } else {
@@ -971,19 +1120,20 @@ static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
             turn_step();
         }
     } else if (type == R_OVER) {
-        EXPECT(!pulling && !serving, "an OVER inside a session");
+        if (len || pulling || serving || phase != (leader ? THEIR_TURN : IDLE)) {
+            bad_frame("invalid OVER");
+            return;
+        }
         if (leader) {
-            EXPECT(phase == THEIR_TURN, "the follower's OVER out of turn");
             phase = IDLE;
             round_maybe();
         } else {
-            EXPECT(phase == IDLE, "the leader's OVER out of turn");
             round_start(); /* my turn */
         }
     } else if (type == R_ERROR) {
-        fail("the other side said ERROR");
+        bad_frame("the other side said ERROR");
     } else {
-        fail("a frame of a type the replicator does not know");
+        bad_frame("unknown frame type");
     }
 }
 
@@ -1015,17 +1165,39 @@ static void frame(const uint8_t* f, uint32_t size) {
             return;
         }
         if (pulling) {
-            EXPECT(!waiting_ack, "an engine frame while an APPLY is out");
-            kvts_pull_in(&pull, f, size);
+            if (waiting_ack || kvts_pull_status(&pull) != KVTS_WORKING) {
+                bad_frame("unexpected engine frame");
+                return;
+            }
+            (void)kvts_pull_in(&pull, f, size);
             pull_drain();
         } else if (serving) {
-            kvts_serve_in(&serve, f, size);
+            if (account.enabled && type != KVTS_ERROR
+                && (type == KVTS_PULL) == (account.served_pull != 0))
+            {
+                bad_frame("out-of-turn request to the server");
+                return;
+            }
+            if (account.enabled && type == KVTS_PULL && size >= KVTS_HEADER + 12) {
+                /* Raw KVTS can adopt the sender's tree. A selected peer must
+                 * already have initialized root 0 with its logical store key. */
+                const uint8_t no_key[8] = { 0 };
+                if (f[KVTS_HEADER + 3] && !memcmp(f + KVTS_HEADER + 4, no_key, sizeof no_key)) {
+                    bad_frame("an uninitialized paired puller");
+                    return;
+                }
+            }
+            account.served_pull = 1;
+            if (kvts_serve_in(&serve, f, size) < 0 && account.enabled) {
+                account.failed = 1;
+                return;
+            }
             flush_engine();
             if (kvts_serve_status(&serve) != KVTS_WORKING) {
                 serve_end();
             }
         } else {
-            fail("an engine frame outside a session");
+            bad_frame("an engine frame outside a session");
         }
         return;
     }
@@ -1100,6 +1272,7 @@ static void boot_message(const struct sys_event* e) {
         p[17] = 0;
         send_frame(R_HELLO, p, sizeof p);
         said_hello = 1;
+        round_maybe();
     }
 }
 
@@ -1138,11 +1311,233 @@ static void revision(const struct sys_event* e) {
         SAY(" is a tree now\n");
     }
     memcpy(s->root, root, 32);
-    if (heard_hello) {
+    if (heard_hello && said_hello) {
         hint(s);
         round_wanted = 1; /* the other side wants its turn */
         round_maybe();
     }
+}
+
+static void drop_attachments(const struct sys_event* e) {
+    for (uint32_t i = 0; i < e->ncaps; i++)
+        EXPECT(cell_cap_drop((int64_t)e->caps[i]) == 0, "a discarded attachment drops");
+}
+
+static void pair_end(void) {
+    if (pulling)
+        kvts_pull_finish(&pull); /* collect mode owns only a reader */
+    if (serving)
+        kvts_serve_end(&serve);
+    if (pulling || serving)
+        EXPECT(cell_kv_close(&skv) == 0, "the abandoned session closes");
+    if (stores[0].watch)
+        EXPECT(cell_space_close(stores[0].watch) == 0, "the abandoned watch closes");
+    if (peer)
+        EXPECT(cell_cap_drop(peer) == 0, "the retired endpoint drops");
+    memset(&stores[0], 0, sizeof stores[0]);
+    store_count = 0;
+    peer = 0;
+    account.pair_account_generation = 0;
+    /* The owner may not yet have copied the bytes. Its ACK still owns
+     * this binding's batch, even if several more Pairs come and go. */
+    account.stale_ack |= waiting_ack;
+    waiting_ack = pulling = serving = owner_path = 0;
+    batch_count = batch_bytes = 0;
+    account.full = account.failed = 0;
+    said_hello = heard_hello = leader = round_wanted = 0;
+    phase = IDLE;
+}
+
+static void selection_end(void) {
+    /* A later account's endpoint may already be waiting for its Select. */
+    if (account.pair_account_generation <= account.generation)
+        pair_end();
+    if (owners[0].used)
+        EXPECT(cell_cap_drop(owners[0].channel) == 0, "the old owner endpoint drops");
+    memset(&owners[0], 0, sizeof owners[0]);
+    if (account.grant)
+        EXPECT(cell_cap_drop(account.grant) == 0, "the selection drops");
+    if (batch_handle)
+        EXPECT(cell_cap_drop(batch_handle) == 0, "the binding's batch drops");
+    account.grant = batch_handle = 0;
+    batch = NULL;
+    account.stale_ack = account.owner_closed = 0;
+}
+
+static void pair_ready(void) {
+    if (!peer || !account.grant || said_hello)
+        return;
+    if (account.pair_account_generation < account.generation) {
+        pair_end(); /* Select advanced past a Pair that was waiting. */
+        return;
+    }
+    if (account.pair_account_generation != account.generation)
+        return;
+    store_add(account.id);
+    if (!stores[0].tree) {
+        pair_end();
+        return;
+    }
+    uint8_t hello[18];
+    memcpy(hello, identity, 16);
+    hello[16] = KVR_PAIR_VERSION;
+    hello[17] = 0;
+    send_frame(R_HELLO, hello, sizeof hello);
+    said_hello = 1;
+    if (heard_hello)
+        start_peer_rounds();
+}
+
+static void local_message(const struct sys_event* e) {
+    struct kvr_control h;
+    if (e->size < sizeof h)
+        goto reject;
+    memcpy(&h, e->payload, sizeof h);
+    if (h.reserved || !h.generation)
+        goto reject;
+    if ((int64_t)e->endpoint == account.selection) {
+        struct kvr_select m;
+        if (h.kind != KVR_SELECT || e->size != sizeof m || e->ncaps != 2
+            || h.generation < account.generation)
+            goto reject;
+        memcpy(&m, e->payload, sizeof m);
+        if (h.generation == account.generation && memcmp(m.id, account.id, sizeof m.id))
+            goto reject;
+        if (account.grant)
+            selection_end();
+        account.generation = h.generation;
+        memcpy(account.id, m.id, sizeof account.id);
+        /* Keep only attenuated authority, even if the owner supplied more. */
+        account.grant = cell_cap_clone(
+            (int64_t)e->caps[0], SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE);
+        cell_cap_drop((int64_t)e->caps[0]);
+        if (account.grant < 0) {
+            account.grant = 0;
+            cell_cap_drop((int64_t)e->caps[1]);
+            selection_end();
+            return;
+        }
+        owner_add(0, (int64_t)e->caps[1]);
+        /* Counted receive reports an owner exit even between rounds. */
+        if (hcall(SYS_OP_MSG_RECV, e->caps[1], 1, 0, 0, 0, 0) < 0) {
+            selection_end();
+            return;
+        }
+    } else if (h.kind == KVR_END && e->size == sizeof h && !e->ncaps) {
+        if (h.generation == account.pair)
+            pair_end();
+        return;
+    } else {
+        struct kvr_pair m;
+        uint8_t         zero[16] = { 0 };
+        if (h.kind != KVR_PAIR || e->size != sizeof m || e->ncaps != 1
+            || h.generation <= account.pair)
+            goto reject;
+        memcpy(&m, e->payload, sizeof m);
+        if (!account.selection || !m.account_generation
+            || m.account_generation < account.generation)
+            goto reject;
+        pair_end();
+        account.pair = h.generation;
+        if (!memcmp(m.local, m.remote, 16) || !memcmp(m.local, zero, 16)
+            || !memcmp(m.remote, zero, 16))
+            goto reject;
+        peer = (int64_t)e->caps[0];
+        account.pair_account_generation = m.account_generation;
+        memcpy(identity, m.local, sizeof identity);
+        memcpy(peer_identity, m.remote, sizeof peer_identity);
+        if (hcall(SYS_OP_MSG_RECV, peer, 1, 0, 0, 0, 0) < 0) {
+            pair_end();
+            return;
+        }
+    }
+    pair_ready();
+    return;
+reject:
+    drop_attachments(e);
+}
+
+static void paired_frame(const struct sys_event* e) {
+    uint32_t n = e->size;
+    if (e->ncaps) {
+        if (e->size != sizeof n || e->ncaps != 1)
+            goto invalid;
+        memcpy(&n, e->payload, sizeof n);
+        if (n <= SYS_MSG_MAX || n > sizeof in)
+            goto invalid;
+        if (!frame_copy((int64_t)e->caps[0], in, n, SYS_RIGHT_READ))
+            goto invalid;
+    } else {
+        memcpy(in, e->payload, n);
+    }
+    uint32_t size;
+    if (n < KVTS_HEADER)
+        goto invalid;
+    memcpy(&size, in, sizeof size);
+    uint16_t type = in[4] | (uint16_t)in[5] << 8;
+    uint16_t flags = in[6] | (uint16_t)in[7] << 8;
+    if ((type == KVTS_BYE && n != KVTS_HEADER) || (type == KVTS_ERROR && n != KVTS_HEADER + 2))
+        goto invalid;
+    if (size != n
+        || (flags && (flags != KVTS_MORE || (type != KVTS_LEAVES && type != KVTS_MEMBERS))))
+        goto invalid;
+    drop_attachments(e);
+    frame(in, n);
+    return;
+invalid:
+    drop_attachments(e);
+    bad_frame("invalid paired frame");
+}
+
+static void account_event(const struct sys_event* e) {
+    int64_t endpoint = (int64_t)e->endpoint;
+    if (e->kind == SYS_EVENT_CLOSED) {
+        if (endpoint && (endpoint == owners[0].channel || endpoint == account.selection))
+            selection_end();
+        if (endpoint
+            && (endpoint == peer || endpoint == account.control || endpoint == account.selection))
+            pair_end();
+        if (endpoint && (endpoint == account.control || endpoint == account.selection)) {
+            cell_cap_drop(endpoint);
+            if (endpoint == account.control)
+                account.control = 0;
+            else
+                account.selection = 0;
+        }
+    } else if (e->kind == SYS_EVENT_MESSAGE) {
+        if (endpoint && (endpoint == account.control || endpoint == account.selection)) {
+            cell_msg_recv(endpoint, 1);
+            local_message(e);
+        } else if (endpoint == peer && peer) {
+            cell_msg_recv(endpoint, 1);
+            paired_frame(e);
+        } else if (owners[0].used && endpoint == owners[0].channel) {
+            struct sync_message ack;
+            cell_msg_recv(endpoint, 1);
+            if (e->size == sizeof ack)
+                memcpy(&ack, e->payload, sizeof ack);
+            if (e->size != sizeof ack || e->ncaps || ack.kind != SYNC_ACK
+                || (!waiting_ack && !account.stale_ack))
+            {
+                drop_attachments(e);
+                selection_end();
+            } else if (account.stale_ack) {
+                account.stale_ack = 0;
+                if (pulling && kvts_pull_status(&pull) == KVTS_LEAF)
+                    pull_drain(); /* new leaves now have the batch to themselves */
+            } else {
+                owner_message(0, e);
+            }
+        } else {
+            drop_attachments(e); /* delivered before the endpoint retired */
+        }
+    } else if (e->kind == SYS_EVENT_REVISION) {
+        revision(e);
+    }
+    if (account.owner_closed)
+        selection_end();
+    else if (account.failed)
+        pair_end();
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -1154,8 +1549,20 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("\n");
     for (;;) { /* Bound: the run */
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == boot_cap) {
-            boot_message(e);
+        if (account.enabled) {
+            account_event(e);
+            if (!account.selection && !account.control)
+                return;
+        } else if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == boot_cap) {
+            if (!e->size && e->ncaps == 2 && !peer && !system_) {
+                account.enabled = 1;
+                account.selection = (int64_t)e->caps[0];
+                account.control = (int64_t)e->caps[1];
+                cell_msg_recv(account.selection, 1);
+                cell_msg_recv(account.control, 1);
+            } else {
+                boot_message(e);
+            }
         } else if (e->kind == SYS_EVENT_MESSAGE && peer != 0 && (int64_t)e->endpoint == peer) {
             feed(e->payload, e->size);
         } else if (e->kind == SYS_EVENT_REVISION) {

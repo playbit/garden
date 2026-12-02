@@ -377,7 +377,8 @@ flowchart LR
 
 `DUPLICATE` authorizes `CAP_CLONE`. The caller chooses a subset of its
 rights including at least one object access right. A clone starts without
-mappings. Writable Memory can yield a READ clone. Memory, Space, Cell,
+mappings. On a Space, READ may be attenuated to SNAPSHOT as the sole
+access right, with either held delegation right. Writable Memory can yield a READ clone. Memory, Space, Cell,
 Display and System keep exclusive WRITE on duplication. A [virtual
 clipboard](clipboard.md) permits writable clones. Channel handles use SEND
 and RECV for access. Either delegation right can be withheld
@@ -391,7 +392,8 @@ attachment before accepting any of them. An invalid handle, repeated
 handle, invalid disposition or excess rights refuse the entire operation.
 Accepted moves retire the sender's slot. The receiver gets a new handle
 with the requested rights, including any further delegation the sender
-authorized. Memory, Space and Display require READ for a mapping.
+authorized. Memory, live Space and Display require READ on transfer.
+A snapshot-only Space can transfer SNAPSHOT and held delegation rights.
 
 ```mermaid
 stateDiagram-v2

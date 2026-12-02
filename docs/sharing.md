@@ -178,9 +178,11 @@ wait until the membership identifies a single pair.
 [AP membership and directed delivery](../ap/protocol.md#topic-membership)
 
 Init wires a local control Channel from AP to KVR. For each newly admitted
-pair, AP sends `Pair` with a fresh local generation, both AP peer IDs and a
-new bidirectional data endpoint. AP delivers verified frames for this pair
-only on that endpoint. Both KVRs send an account-mode `HELLO` there with
+pair, AP sends `Pair` with a fresh pair generation, the local account
+generation that admitted it, both AP peer IDs and a new bidirectional
+data endpoint. AP delivers verified frames for this pair only on that
+endpoint. KVR waits for the owner's Select of the same account generation.
+Both KVRs send an account-mode `HELLO` there with
 the protocol version and their own AP peer ID. Check the ID against the
 one supplied by AP. The lower peer ID in byte order leads. Two copies of
 the same packaged disk can thus elect a leader even with identical

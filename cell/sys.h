@@ -843,6 +843,8 @@
 #define SYS_OP_CAP_CLONE 26       /* a = handle with DUPLICATE, b = granted rights. */
                                   /* A nonzero subset of the handle's rights that */
                                   /* its object kind permits for duplication.     */
+                                  /* Space READ may instead grant SNAPSHOT alone  */
+                                  /* plus any held delegation rights.             */
                                   /* Returns a new handle with those rights and   */
                                   /* no mapping. SYS_E_RIGHTS for denied rights,  */
                                   /* SYS_E_FULL if the table cannot grow and has */
