@@ -551,6 +551,10 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
 -- The first identity read is no account change to a session: none ran
 -- before it.
 -- Only a Home reads notify: without one, a send there would never end.
+-- The word that the profile is ready goes to Home's side from here and not
+-- from main. Main waits on no coroutine of this cell, so none that waits
+-- on main to read its inbox, as a Home's worker does with its wake, can
+-- close a ring of waits through it.
 fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var q = service
   var v = keeper
@@ -580,6 +584,7 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
         if !ready && (open || home) then {
           ready = send out (Some active)
           serving = ready
+          if ready && home then { let _ = send notify (copy "") }
         }
       } else print "Garden AP profile refused\n"
     }
@@ -663,7 +668,7 @@ fn main = {
     recover = true
     h.worker = Some (go homes channelin records quic.Service { clone q.out } (vault.share v) commands out (clone queue))
   }
-  let _ = go unlock (try setup) quic.Service { clone q.out } (vault.share v) offer (clone queue) (clone notifyhome) recover
+  let _ = go unlock (try setup) quic.Service { clone q.out } (vault.share v) offer (clone queue) notifyhome recover
   var t = Transfer { }
   var ready = false
   while !ready {
@@ -676,7 +681,6 @@ fn main = {
       }
     }
   }
-  if recover then { let _ = send notifyhome (copy "") }
   var failures = 0
   while true {
     while t.mode == 0 || failures >= 3 || source.epoch != epoch {
