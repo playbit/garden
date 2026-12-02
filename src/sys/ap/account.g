@@ -77,11 +77,11 @@ fn release v ref std.vault.Link, slot byte = {
 -- put, so a confirmation whose reply was lost is seen, and then forget
 -- every pair that neither the identity names nor an attempt holds: a
 -- depositor that ended before this cell heard of its key left one, and
--- an identity that does not read names none. A change of the account
--- advances the epoch before the next channel operation, as confirm and
--- signout do: a session or an upload of the earlier account then writes
--- nothing into the new one.
-fn reload v ref std.vault.Link, changed ref bool -> std.vault.Status = {
+-- an identity that does not read names none. With live, a session may
+-- hold the account, and a change of it advances the epoch before the next
+-- channel operation, as confirm and signout do: a session of the earlier
+-- account then writes nothing into the new one.
+fn reload v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status = {
   use std.vault
   let status, kept = vault.get v IDENTITY
   if status != vault.Ok && status != vault.Absent && status != vault.Damaged then return status
@@ -92,12 +92,12 @@ fn reload v ref std.vault.Link, changed ref bool -> std.vault.Status = {
       active.token = arr 32 byte
       active.scope = arr 32 byte
       changed = true
-      accountchanged ()
+      if live then accountchanged ()
     }
   } else if status == vault.Absent && active.enrolled then {
     forgotten ()
     changed = true
-    accountchanged ()
+    if live then accountchanged ()
   }
   for slot in 1..std.account.KEYSLOTS + 1 { if !claimed[slot - 1] then retire v (byte slot) }
   result
@@ -176,7 +176,7 @@ fn prove service std.quic.Service, keeper std.vault.Link, p Profile, slot byte, 
 
 -- One put names the new pair. The pair it replaced goes after it, so a
 -- power cut on either side leaves an identity whose keys exist.
-fn confirm v ref std.vault.Link, c ref Candidate -> bool = {
+fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   let replaced = active.slot
   if std.vault.put v IDENTITY (identity c.profile) != std.vault.Ok then return false
   active.account = c.profile.account
@@ -186,7 +186,7 @@ fn confirm v ref std.vault.Link, c ref Candidate -> bool = {
   active.token = c.profile.token
   active.scope = c.profile.scope
   active.enrolled = true
-  accountchanged ()
+  if live then accountchanged ()
   if replaced != 0 && replaced != active.slot then discard v replaced
   true
 }
@@ -236,7 +236,7 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             }
           } else if op == account.CONFIRM && generation == serial && pending && candidate.status == account.OFFER then {
             pending = false
-            let confirmed = confirm v candidate
+            let confirmed = confirm v candidate true
             release v slot
             slot = 0
             if confirmed then {
