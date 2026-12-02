@@ -1693,7 +1693,7 @@ int64_t sv_cell_spawn(
     if (object < 0) {
         sv_die("bug: an object counted free was not");
     }
-    c->cell_object = (uint32_t)object; /* its STARTED and its end are told there (sv/cell.c) */
+    c->cell_object = (uint32_t)object; /* its STARTED and its end are told there (sv/mailbox.c) */
     slot_run(c);
     return object;
 }

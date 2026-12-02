@@ -57,7 +57,7 @@ void sv_watch_event(int64_t fd, int64_t op, uint32_t events, uint64_t key);
 /* The Display's holder: the cell whose table has the Display with WRITE,
  * which gets its frame events, on SCHED_FIFO (docs/m4.md 2); the Input's:
  * the last cell whose table got the Input with READ, which gets its
- * records (docs/m5.md 3). Each follows its capability (sv/cell.c, cap_enter
+ * records (docs/m5.md 3). Each follows its capability (sv/mailbox.c, cap_enter
  * and cap_leave); NULL for none. */
 extern struct cell* sv_display_holder;
 extern struct cell* sv_input_holder;
