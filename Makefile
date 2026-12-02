@@ -547,14 +547,15 @@ SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o
 
 # The core (docs/sv_plan.md, Track A): the files that decide, which make no
 # Linux call and are compiled a second time for the Mac's tests. The seam
-# is sv/host.h and the headers of the shell's modules the core calls.
+# is sv/host.h and the headers of the shell's modules the core calls, each
+# named here though sv/sv.h reads some of them itself.
 # Resolve calls within the core first. For each remaining symbol, ask the
 # guest compiler whether its address is declared with only the seam in
 # scope. And no core file reads sv/linux.h, whose calls are inline and
 # leave no symbol to ask about.
 SV_CORE := sv/cap.c sv/cell.c
-SV_SEAM := sv/host.h sv/sv.h sv/store.h sv/display.h sv/input.h sv/inspect.h sv/port.h \
-    sv/udp.h sv/clipboard.h sv/time.h sv/print.h sv/mem.h sv/room.h
+SV_SEAM := sv/host.h sv/sv.h sv/vm.h sv/space.h sv/store.h sv/display.h sv/input.h \
+    sv/inspect.h sv/port.h sv/udp.h sv/clipboard.h sv/time.h sv/print.h sv/mem.h sv/room.h
 SV_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(SV_CORE))
 
 $(B)/sv-core.ok: $(SV_CORE_OBJS) $(SV_SEAM) Makefile
@@ -572,7 +573,7 @@ $(B)/sv: $(B)/sv-core.ok
 
 # The core, linked to the sequential test host under ASan and UBSan: the
 # capability table alone, and the ring's ops over a model of the shell.
-SV_TEST_H := $(wildcard sv/*.h) sv/test/host.h cell/sys.h cell/assets.h lib/ostore.h
+SV_TEST_H := $(wildcard sv/*.h) sv/test/host.h cell/sys.h cell/assets.h lib/ostore.h lib/sha256.h
 $(B)/captest: sv/cap.c sv/test/host.c sv/test/cap_test.c $(SV_TEST_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
@@ -596,8 +597,8 @@ $(B)/sv: $(B)/captest.ok $(B)/ringtest.ok
 # libFuzzer, which Homebrew LLVM has and Apple's clang has not, for
 # FUZZ_SECONDS. The corpus starts as the build's own streams, of which the
 # fuzzer reads the first 4 KiB, some 300 steps, and stays in
-# $(B)/fuzz/ring from run to run. A failing input is written where make
-# ran, as crash-<hash>: replay it with $(B)/ringtest <file>.
+# $(B)/fuzz/ring from run to run. A failing input is written as
+# $(B)/fuzz/crash-<hash>: replay it with $(B)/ringtest <file>.
 FUZZ_SECONDS ?= 300
 $(B)/ringfuzz: $(SV_CORE) sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefile
 	@echo "build $@"
@@ -612,7 +613,7 @@ $(B)/ringfuzz: $(SV_CORE) sv/test/host.c sv/test/ring_test.c $(SV_TEST_H) Makefi
 fuzz: $(B)/ringfuzz $(B)/ringtest
 	@mkdir -p $(B)/fuzz/ring
 	@$(B)/ringtest seeds $(B)/fuzz/ring
-	$(B)/ringfuzz -max_len=4096 -max_total_time=$(FUZZ_SECONDS) $(B)/fuzz/ring
+	$(B)/ringfuzz -max_len=4096 -max_total_time=$(FUZZ_SECONDS) -artifact_prefix=$(B)/fuzz/ $(B)/fuzz/ring
 
 $(SV_C_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o: $(B)/obj/%.o: %.c Makefile
 	$(call compile,$(SV_FLAGS))
@@ -658,7 +659,8 @@ $(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile
 
 test: test-host
 test-host: $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
-    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok
+    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
+    $(B)/captest.ok $(B)/ringtest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
 
 # The trusted Linux launcher executes the flat Garden binary after confinement.

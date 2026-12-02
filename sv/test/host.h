@@ -5,8 +5,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Drop what the core prints. */
+/* Drop what the core prints, but for its last line, which
+ * host_exit_group shows: the message of a failed check of the core's.
+ * host_failed, when set, is called there to say where the test was. */
 extern bool host_quiet;
+extern void (*host_failed)(void);
 /* Refuse the refusable call this many calls from now, as a host short of
  * memory would; 0 refuses none. host_refused counts one such call. */
 extern uint32_t host_refuse;

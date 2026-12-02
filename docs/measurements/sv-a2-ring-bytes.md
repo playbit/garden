@@ -80,45 +80,53 @@ sleep, the wake and the call for random bytes.
 | **Sum** | | **25,779** | **13,549** | **5,297** |
 
 The core's two files, `cap` and `cell`, hold 4,687 of the cell-reachable
-lines, and those are the lines the host tests run.
+lines. The host tests compile both files whole, and their streams reach
+the share of lines given below.
 
 ## The host tests
 
 `_build/ringtest` runs its 32 streams of 16,384 bytes twice each in
-0.31 s under ASan and UBSan, and `_build/captest` its four seeds as
+0.35 s under ASan and UBSan, and `_build/captest` its four seeds as
 before, with the same four answers as on main.
 
 Line coverage of the core by the 32 streams, measured with a build of the
 same four files under `-fprofile-instr-generate -fcoverage-mapping`:
-`sv/cell.c` 74.2% of lines and 68.7% of branches, `sv/cap.c` 66.7% and
-60.2%. Of `cell.c`'s 188 functions 20 are not entered: the boot's own
-loaders and reports, the program catalog's, a device's completion, a
-recount of RAM, a spawn's bound namespace, and a table too full for a
-message's capabilities. The eviction of stack aliases in
-`cell_share_fits` is not reached either.
+`sv/cell.c` 74.7% of lines and 69.8% of branches, `sv/cap.c` 67.1% and
+60.1%. Of `cell.c`'s 188 functions 18 are not entered: the boot's own
+loaders and reports, the program catalog's, a device's completion and
+offer, a recount of RAM, and a table too full for a message's
+capabilities. The eviction of stack aliases in `cell_share_fits` is not
+reached either.
 
-Ten bugs planted in a copy of `sv/cell.c`, one at a time, each built
-with the test: nine failed in the streams and the tenth, an
-`INPUT_WRITE` that trusts its count, within 30 s of `gmake fuzz`.
+Fifteen bugs planted in a copy of `sv/cell.c`, one at a time, each built
+with the test: every one fails in the streams. The first version of the
+test let four of the first ten through, and an independent review's
+mutants two more; the checks and the generator's values that catch them
+came from those.
 
 | Planted | What failed |
 |---|---|
 | `CHANNEL_CREATE` writes without its bounds check | UBSan, a pointer past the RAM |
 | A narrowed move takes no hold for the new rights | the count of an object's holders |
-| `read_handles` admits one handle twice | two capabilities with WRITE |
-| `serve_slots` does not check the ring head | a cell alive after a head out of range |
+| `read_handles` admits one handle twice | `sv/cap.c`'s own check, an object named that is not one |
+| `serve_slots` does not check the ring head | a cell alive after it rang with a head out of range |
 | `cell_in_ram` admits uncommitted blocks | a bus error in the copy |
 | `CAP_CLONE` gives WRITE | two capabilities with WRITE |
 | A loan is not counted | `sv_die`, a return without a reserved notice |
 | `MSG_RECV` admits any credit | a record's credit past the CQ |
-| `INPUT_WRITE` does not bound its count | ASan, a stack overflow, under the fuzzer |
-| `deliver_one` does not check `cq_tail` | a cell alive with more unread events than the CQ holds |
+| `INPUT_WRITE` does not bound its count | ASan, a stack overflow |
+| `deliver_one` does not check `cq_tail` | a cell alive after it rang with more unread events than the CQ holds |
+| `cell_wake` does not move the wake word | a cell that can run whose thread is asleep |
+| A paused cell's thread sleeps without `sv_cell_park` | a thread asleep for a pause and not counted |
+| A parked drain resumes without its check of the head | a cell that ran before its WAIT was served |
+| A doorbell with nothing pending is served | a cell alive after it rang with nothing pending |
+| A thread the host refused is taken as made | a thread `sv` counts that the host did not make |
 
-Fuzzing found no failure in the core. Two sessions of ten minutes from
-the streams, with inputs to 16 KiB, ran 18,576 and 43,675 inputs at 49
-to 72 a second. The first ended in a fault of the model's own, a write
-to the ring of a cell not yet made, since fixed. Four minutes more as
-`gmake fuzz` now runs, with inputs to 4 KiB, ran 55,230 at 229 a second.
-An earlier two minutes from an empty corpus ran 480,806 short inputs at
-3,973 a second, before the checks of the ring header, of one writer and
-of credits were added.
+Fuzzing found no failure in the core. On the test as it is, five minutes
+of `gmake fuzz` from the streams, with inputs to 4 KiB, ran 65,162
+inputs at 216 a second. On earlier versions of it, with fewer checks:
+two sessions of ten minutes with inputs to 16 KiB ran 18,576 and 43,675
+inputs at 49 to 72 a second, the first ending in a fault of the model's
+own, a write to the ring of a cell not yet made, since fixed; four
+minutes with inputs to 4 KiB ran 55,230; and two minutes from an empty
+corpus ran 480,806 short inputs at 3,973 a second.

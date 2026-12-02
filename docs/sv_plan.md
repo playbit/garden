@@ -77,14 +77,16 @@ files, `SV_CORE`, and three checks hold them to the seam:
 
 The core leaves 109 symbols for the shell, which a build lists in
 `_build/sv-core.names`. `sv/host.h` declares 19 of them, the host's own.
-The rest are the shell's modules': `main.c`'s table, states, starts and
-lock, the task's grants, the spaces, the devices.
+The rest are the shell's modules': 24 of `main.c`'s in `sv/sv.h`, its
+table, states, starts and lock; the spaces' 17; the task's 11 in
+`sv/vm.h`; and 38 of the devices', the store's, the room's and the
+printing's.
 
-Named debt: `SV_SEAM` lists whole headers, `sv/sv.h` among them, so the
-second check admits more than the core uses. The exact list is what the
-model defines. Moving the other 90 declarations into `sv/host.h` would
-make the header the list. It waits for A3 and A4, which take the spaces'
-18 and others off it.
+Named debt: `SV_SEAM` lists whole headers, so the second check admits
+more than the core uses. The exact list is what the model defines.
+Moving the other 90 declarations into `sv/host.h` would make the header
+the list. It waits for A3 and A4, which take the spaces' 17 and others
+off it.
 
 ## Track A: the core under test
 
@@ -128,8 +130,10 @@ flowchart LR
   sanitizer's report, or a check of the test's: each object's counts
   against the capabilities in the tables and the queues, one writer an
   object, whole receiver lists, a cell ended for a ring out of protocol,
-  and at a run's end no object, promise or charge left. `cell.c` calls
-  `sv_die` 98 times, and no bytes of a cell's may reach one.
+  no wake lost and no pause uncounted, a parked WAIT served before its
+  cell runs, and at a run's end no object, promise or charge left.
+  `cell.c` calls `sv_die` 98 times, and no bytes of a cell's may reach
+  one.
 - **Shared memory changes under `sv`.** While a step runs, the other
   cells' tasks write Memory objects they hold with WRITE, a binary's
   words among them, and release events. They write wherever the core
@@ -140,11 +144,11 @@ flowchart LR
   ([`sv/host.c`](../sv/host.c)), and the test calls it in the order the
   bytes say.
 
-Ten bugs planted in `cell.c` one at a time, among them a dropped bounds
-check, a hold not taken, a clone that gives WRITE and an unchecked
-`cq_tail`, each failed the test: nine in the build's 32 streams, the
-tenth after seconds of fuzzing. The streams reach 74% of `cell.c`'s
-lines. Twenty minutes of fuzzing from them found no failure in the core.
+Fifteen bugs planted in `cell.c` one at a time, among them a dropped
+bounds check, a hold not taken, a clone that gives WRITE, an unchecked
+`cq_tail` and a wake that is lost, each fail in the build's 32 streams.
+The streams reach 75% of `cell.c`'s lines. Fuzzing from them found no
+failure in the core.
 [Coverage, the planted bugs and hello](measurements/sv-a2-ring-bytes.md)
 
 Named debt, each a part the model stands in for, so no run reaches the

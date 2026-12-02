@@ -15,12 +15,33 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 bool     host_quiet;
 uint32_t host_refuse;
 void (*host_between)(void);
+void (*host_failed)(void);
+
+/* The line the core is printing, kept while quiet. */
+static char   said[512];
+static size_t said_len;
+
+static void say(const char* s) {
+    if (!host_quiet) {
+        fputs(s, stderr);
+        return;
+    }
+    if (said_len != 0 && said[said_len - 1] == '\n')
+        said_len = 0;
+    size_t n = strlen(s);
+    if (n > sizeof said - 1 - said_len)
+        n = sizeof said - 1 - said_len;
+    memcpy(said + said_len, s, n);
+    said_len += n;
+    said[said_len] = 0;
+}
 
 bool host_refused(void) {
     return host_refuse != 0 && --host_refuse == 0;
@@ -28,18 +49,22 @@ bool host_refused(void) {
 
 void print_str(int64_t fd, const char* s) {
     assert(fd == SV_STDERR);
-    if (!host_quiet)
-        fputs(s, stderr);
+    say(s);
 }
 
 void print_u64(int64_t fd, uint64_t v) {
     assert(fd == SV_STDERR);
-    if (!host_quiet)
-        fprintf(stderr, "%" PRIu64, v);
+    char digits[24];
+    snprintf(digits, sizeof digits, "%" PRIu64, v);
+    say(digits);
 }
 
 _Noreturn void host_exit_group(int64_t code) {
     (void)code;
+    if (host_quiet)
+        fputs(said, stderr);
+    if (host_failed)
+        host_failed();
     abort();
 }
 

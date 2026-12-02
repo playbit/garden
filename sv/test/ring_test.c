@@ -11,7 +11,8 @@
  * order the bytes say.
  *
  * A run reads its bytes in order; past the end every byte is 0 and the
- * run ends at the next step. A step is:
+ * run ends at the next step. A boot takes one byte first, at the run's
+ * start and at each boot again (boot). A step is:
  *
  *   byte 0   the slot whose thread steps (% CELLS), or the next after it
  *            that is not asleep. Bits 2..7: at 63 the next byte arms a
@@ -24,11 +25,13 @@
  *   then     nothing more for a thread that is lent, to stop, or serves
  *            the rest of a drain; else what its cell's task did before it
  *            left (task_runs): the low nibble of a byte selects a
- *            doorbell (0..9, 12, 15; 9 a longer batch, 15 one that ends
- *            in a WAIT; 1 + bits 4..5 slots), a fault (10), a call from
- *            the fault slot (11), the task's end (13, on a second byte
- *            below 32) or a doorbell after a write to the ring's header
- *            (14, on a second byte below 32)
+ *            doorbell (0..9, 12..15; 9 a longer batch, 15 one that ends
+ *            in a WAIT; 1 + bits 4..5 slots), a fault (10), a call from the
+ *            fault slot (11), a batch whose own op writes the ring's head
+ *            back to the WAIT it parks at (12, on a second byte below 24,
+ *            else a doorbell), the task's end (13, on a second byte below
+ *            32) or a doorbell after a write to the ring's header (14, on
+ *            a second byte below 32)
  *   a slot   a byte selects the op (ops[]), then the op's arguments take
  *            what they need (make_op): handles are chosen from the
  *            cell's table by kind, buffers lie in a scratch area of its
@@ -44,14 +47,17 @@
  * live that the count does not reach. A cell that rang with a ring
  * cell/sys.h does not allow (a head out of range or at the tail, a tail or
  * a cq_head that is not sv's, more unread events than the CQ holds) was
- * ended for it. At a run's end every cell is stopped and the world must
- * be empty: no object, no promise, no charge on any share.
+ * ended for it. No wake is lost and no pause uncounted: the thread of a
+ * cell that can run, is to stop or lends its thread is not asleep, and a
+ * thread asleep for its cell's pause is counted so (threads_check). At a
+ * run's end every cell is stopped and the world must be empty: no object,
+ * no promise, no charge on any share.
  *
  * A failure is a check here, a message through sv_die or the core's own
  * checks, or a sanitizer's report. No bytes of a cell's may reach one.
- * Replay a failing input with `_build/ringtest <file>`, which also shows
- * what sv printed. `_build/ringtest seeds <dir>` writes the build's
- * streams as files, a fuzzer's first corpus (gmake fuzz).
+ * Replay a failing input, which gmake fuzz writes under _build/fuzz, with
+ * `_build/ringtest <file>`, which also shows what sv printed. `_build/ringtest seeds <dir>` writes
+ * the build's streams as files, a fuzzer's first corpus (gmake fuzz).
  *
  * What the model leaves out, so no run reaches the code behind it: the
  * spaces' ops and windows (A4; SPACE_CREATE makes a capability with
@@ -64,7 +70,8 @@
  *
  * A run's answer is a hash, FNV-1a-64, of every result sv wrote into a
  * slot, a pending send's seq relative to the run's first, and of each
- * cell's state and events after each step. A build runs SEEDS streams of
+ * cell's state and count of events after each step. What an event holds
+ * is not in it, and no check here reads one (A3). A build runs SEEDS streams of
  * STREAM bytes, each twice, which must answer the same, and prints the
  * hash of the answers.
  */
@@ -128,6 +135,9 @@ static struct {
     uint32_t       thread;        /* the slot whose thread steps */
     bool           asleep[CELLS]; /* a thread asleep on its wake word, as it was */
     uint32_t       seen[CELLS];
+    bool           threads[CELLS]; /* the threads the host made */
+    uint32_t       wait_at[CELLS]; /* 1 + the slot of the WAIT a cell is parked at; 0: none */
+    bool           booting;        /* in boot, where the host refuses nothing */
     uint32_t       runnable, waiting, parked;
     uint64_t       clock;
     uint64_t       promised; /* room_ram_promise less room_ram_release */
@@ -150,6 +160,11 @@ static struct {
 static _Noreturn void fail(const char* what, int line) {
     fprintf(stderr, "ringtest: seed %u, byte %zu, line %d: %s\n", m.seed, m.at, line, what);
     abort();
+}
+
+/* A check of sv/cap.c's own failed: where the run was. */
+static void core_failed(void) {
+    fprintf(stderr, "ringtest: seed %u, byte %zu: a check of the core's failed\n", m.seed, m.at);
 }
 #define CHECK(expr) ((expr) ? (void)0 : fail(#expr, __LINE__))
 
@@ -288,6 +303,12 @@ static bool slot_held(const struct cell* c) {
     return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0;
 }
 
+/* The slot's thread, made at the first start into it (sv/main.c,
+ * slot_thread): SYS_E_FULL when the host refuses one, with nothing made. */
+static int64_t slot_thread(struct cell* c) {
+    return c->has_thread ? 0 : cell_thread_start(c);
+}
+
 /* The lowest free slot, for a start one whose share nothing holds. */
 static int64_t free_slot(bool start) {
     for (uint32_t i = 0; i < CELLS; i++)
@@ -329,10 +350,13 @@ int64_t sv_cell_start(
     if (cell_ram_start_room(blocks, &c->share, named != 0 ? named : cell_ram_share, 0, &bytes) < 0
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
+    int64_t r = slot_thread(c);
+    if (r < 0)
+        return r;
     other_tasks(); /* between the read of the binary's words and its copy */
     char by[32];
     snprintf(by, sizeof by, "started by cell %u", parent->index);
-    int64_t r = cell_prepare(
+    r = cell_prepare(
         c,
         c->index,
         binary_object,
@@ -387,10 +411,13 @@ int64_t sv_cell_spawn(
         || !room_has(bytes, ROOM_CELL))
         return SYS_E_FULL;
     struct cell* c = sv_cell((uint64_t)index);
-    char         by[32];
+    int64_t      r = slot_thread(c);
+    if (r < 0)
+        return r;
+    char by[32];
     snprintf(by, sizeof by, "spawned by cell %u", parent->index);
     entry.assets = parent->assets;
-    int64_t r = cell_prepare(
+    r = cell_prepare(
         c,
         c->index,
         parent->binary_object,
@@ -608,8 +635,14 @@ int64_t host_random(void* buf, uint64_t n) {
     return (int64_t)n;
 }
 
+/* A clone the host may refuse at any time: one in four here, so that a
+ * slot's first start meets it. */
 int64_t host_thread_start(struct cell* c) {
-    return host_refused() ? -ENOMEM : (int64_t)1 + c->index;
+    CHECK(!m.threads[c->index]);
+    if (!m.booting && (rnd() % 4 == 0 || host_refused()))
+        return -ENOMEM;
+    m.threads[c->index] = true;
+    return (int64_t)1 + c->index;
 }
 
 void host_wake(volatile uint32_t* word) {
@@ -983,8 +1016,11 @@ static uint64_t handle(struct cell* c, uint32_t kind) {
 /* A value an op does not expect where it is put. */
 static uint64_t hostile(struct cell* c) {
     switch (next() % 16) {
-        case 0:  return 0;
-        case 1:  return (uint64_t)next() << next() % 24;
+        case 0: return 0;
+        case 1: {
+            uint64_t v = next();
+            return v << next() % 24;
+        }
         case 2:  return UINT64_MAX;
         case 3:  return handle(c, 0);
         case 4:  return handle(c, 0) + (UINT64_C(1) << SYS_HANDLE_INDEX_BITS);
@@ -1023,12 +1059,18 @@ static void image_write(uint8_t* at, uint8_t v) {
 }
 
 static uint64_t attachments(struct cell* c, uint64_t* count) {
-    struct sys_attachment a[SYS_MSG_CAPS];
-    uint32_t              n = next() % 4;
+    struct sys_attachment a[SYS_MSG_CAPS + 1];
+    uint8_t               pick = next();
+    /* None for half, one to three, and now and then the most and one more. */
+    uint32_t n =
+        pick < 128   ? 0
+        : pick < 240 ? 1 + pick % 3u
+        : pick < 250 ? SYS_MSG_CAPS
+                     : SYS_MSG_CAPS + 1;
     for (uint32_t i = 0; i < n; i++) {
         uint8_t rights = next(), how = next();
         a[i].handle = handle(c, 0);
-        a[i].rights = rights < 128 ? SYS_RIGHT_SAME : (uint32_t)rights - 128;
+        a[i].rights = rights < 192 ? SYS_RIGHT_SAME : rights & 63u; /* below SNAPSHOT */
         a[i].disposition = how < 160 ? SYS_CAP_MOVE : how < 250 ? SYS_CAP_LEND : how;
     }
     *count = n;
@@ -1148,7 +1190,8 @@ static const uint8_t ops[] = {
 };
 
 static uint64_t stack_va(void) {
-    return SYS_DATA_STACK_VA + (uint64_t)(next() % 3) * SYS_DATA_STACK_STRIDE
+    uint64_t stack = next() % 3;
+    return SYS_DATA_STACK_VA + stack * SYS_DATA_STACK_STRIDE
          + (uint64_t)(next() % 8) * SYS_PAGE_SIZE;
 }
 
@@ -1213,7 +1256,7 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
         case SYS_OP_MSG_SEND:
         case SYS_OP_SPAWN:
             s->a = op == SYS_OP_SPAWN ? b % 3u : handle(c, SYS_OBJ_CHANNEL);
-            s->c = b < 16 ? SYS_MSG_MAX : next();
+            s->c = b < 8 ? SYS_MSG_MAX + 1 : b < 16 ? SYS_MSG_MAX : next();
             s->b = s->c != 0 ? out(s->c) : 0;
             s->d = attachments(c, &s->e);
             if (op == SYS_OP_MSG_SEND) {
@@ -1226,7 +1269,7 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             break;
         case SYS_OP_MSG_RECV:
             s->a = handle(c, SYS_OBJ_CHANNEL);
-            s->b = 1 + b % 4u;
+            s->b = b >= 232 ? SYS_CQ_ENTRIES + (b & 1u) : 1 + b % 4u;
             if (b >= 240) {
                 s->b = 0;
                 s->flags = SYS_RECV_CANCEL;
@@ -1277,6 +1320,8 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
         case SYS_OP_INPUT_WRITE:
             s->a = handle(c, SYS_OBJ_INPUT);
             s->b = input_records(c, &s->c);
+            if (b >= 224) /* the most records and one more, of whatever follows the four */
+                s->c = SYS_INPUT_WRITE_MAX + (b & 1u);
             break;
         case SYS_OP_INSPECT:
             s->a = handle(c, SYS_OBJ_SYSTEM);
@@ -1385,9 +1430,35 @@ static void header_write(struct cell* c) {
         case 3:  ring->cq_head = c->cq_head + near; break;
         case 4:  ring->cq_tail = c->cq_head + near; break;
         case 5:  ring->cq_tail = (uint32_t)next64(); break;
-        case 6:  ring->magic = near; break;
-        default: ring->slot_count = near; break;
+        case 6:  ring->head = c->ring_tail; break; /* a doorbell with nothing pending */
+        default: ring->magic = ring->slot_count = near; break;
     }
+}
+
+/* A batch whose own op moves the ring's head. A Memory object takes the
+ * position of the batch's WAIT, a copy out of it lands on the head, and
+ * the WAIT parks with nothing pending after it: sv ends the cell where it
+ * would finish that drain (sv/cell.c, cell_turn). Without a Memory
+ * capability with READ and WRITE the copies are refused and the WAIT is a
+ * WAIT. */
+static void head_batch(struct cell* c, uint32_t head, struct sys_slot batch[3]) {
+    uint32_t wait_at = (head + 2) % SYS_RING_SLOT_COUNT;
+    uint64_t memory = handle(c, SYS_OBJ_MEMORY);
+    batch[0] = (struct sys_slot){
+        .op = SYS_OP_MEM_COPY,
+        .a = memory,
+        .c = put(c, &wait_at, sizeof wait_at),
+        .d = sizeof wait_at,
+        .e = SYS_RIGHT_WRITE
+    };
+    batch[1] = (struct sys_slot){
+        .op = SYS_OP_MEM_COPY,
+        .a = memory,
+        .c = SYS_RING_IPA + offsetof(struct sys_ring, head),
+        .d = sizeof wait_at,
+        .e = SYS_RIGHT_READ
+    };
+    batch[2] = (struct sys_slot){ .op = SYS_OP_WAIT };
 }
 
 /* The task ran: what it wrote into its RAM, and how it left. */
@@ -1396,6 +1467,8 @@ static void task_runs(struct cell* c, struct vm_exit* e) {
     uint8_t                   b = next();
     uint32_t                  how = b & 15;
     m.scratch = 0;
+    CHECK(m.wait_at[c->index] != c->ring_tail + 1); /* its WAIT was served, or it would not run */
+    m.wait_at[c->index] = 0;
     if (how == 10) {
         task_fault(c, e);
         return;
@@ -1409,19 +1482,25 @@ static void task_runs(struct cell* c, struct vm_exit* e) {
         m.ngrants[c->index] = 0;
         return;
     }
-    uint32_t n = 1 + (b >> 4) % 4u + (how == 9 ? 4 : 0);
-    uint32_t head = ring->head < SYS_RING_SLOT_COUNT ? ring->head : c->ring_tail;
+    struct sys_slot batch[8];
+    uint32_t        n = 1 + (b >> 4) % 4u + (how == 9 ? 4 : 0);
+    uint32_t        head = ring->head < SYS_RING_SLOT_COUNT ? ring->head : c->ring_tail;
+    bool            moved = how == 12 && next() < 24; /* it ends the cell: seldom */
+    if (moved) {
+        n = 3;
+        head_batch(c, head, batch);
+    }
     for (uint32_t i = 0; i < n; i++) {
-        struct sys_slot s;
-        make_slot(c, &s);
+        if (!moved)
+            make_slot(c, &batch[i]);
         if (how == 15 && i == n - 1)
-            s = (struct sys_slot){ .op = SYS_OP_WAIT };
-        memcpy((void*)(uintptr_t)&ring->slots[head], &s, sizeof s);
+            batch[i] = (struct sys_slot){ .op = SYS_OP_WAIT };
+        memcpy((void*)(uintptr_t)&ring->slots[head], &batch[i], sizeof batch[i]);
         head = head + 1 == SYS_RING_SLOT_COUNT ? 0 : head + 1;
     }
     ring->head = head;
     uint8_t release = next(); /* the events it read: all, one or none */
-    if ((release & 3) != 0)
+    if ((release & 3) != 0 || moved)
         ring->cq_tail = c->cq_head;
     else if ((release & 4) != 0 && ring->cq_tail != c->cq_head)
         ring->cq_tail = ring->cq_tail + 1;
@@ -1550,6 +1629,7 @@ static struct cell* boot_cell(uint32_t i) {
     uint32_t     flags = 0;
     uint32_t     blocks = cell_binary_blocks(m.binary, m.binary_size, &flags);
     CHECK(blocks == SYS_RAM_START_LEAST && flags == 0);
+    CHECK(slot_thread(c) == 0);
     CHECK(
         cell_prepare(
             c,
@@ -1573,9 +1653,11 @@ static struct cell* boot_cell(uint32_t i) {
 static void boot(void) {
     const uint32_t all = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE;
     const uint32_t both = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
-    struct cell*   root = boot_cell(0);
-    struct cell*   peer = boot_cell(1);
-    uint32_t       e0, e1, system = made(object_create_system());
+    m.booting = true;
+    struct cell* root = boot_cell(0);
+    struct cell* peer = boot_cell(1);
+    m.booting = false;
+    uint32_t e0, e1, system = made(object_create_system());
     object_create_channel(4, 0, &root->share, &e0, &e1);
     cell_set_boot_cap(root, give(root, e0, both));
     cell_set_boot_cap(peer, give(peer, e1, both));
@@ -1612,6 +1694,7 @@ static void world_make(void) {
         sv_chunks[0] = slots;
         sv_cell_count = CELLS;
         host_between = other_tasks;
+        host_failed = core_failed;
         once = true;
     }
     m.thread = NO_THREAD;
@@ -1626,7 +1709,6 @@ static void world_make(void) {
         c->stack = slots[i].stack;
         c->windows = slots[i].windows;
         cap_table_place(&c->caps, i);
-        CHECK(cell_thread_start(c) == 0);
     }
     m.binary = cell_binary_load("model", &m.binary_size);
     m.objects = object_at(m.binary) - m.binary;
@@ -1646,7 +1728,8 @@ static void world_end(void) {
         (void)sv_cell_stop(i);
     for (uint32_t turn = 0; turn < 4 * CELLS && m.runnable + m.waiting != 0; turn++) {
         m.thread = turn % CELLS;
-        (void)cell_step(sv_cell(m.thread));
+        if (sv_cell(m.thread)->has_thread)
+            (void)cell_step(sv_cell(m.thread));
     }
     m.thread = NO_THREAD;
     audit();
@@ -1667,8 +1750,46 @@ static void world_end(void) {
     }
 }
 
+/* A thread that will take a step: one that exists and is not asleep on a
+ * wake word that has not moved. */
 static bool awake(uint32_t i) {
-    return !m.asleep[i] || sv_cell(i)->wake != m.seen[i];
+    return sv_cell(i)->has_thread && (!m.asleep[i] || sv_cell(i)->wake != m.seen[i]);
+}
+
+static bool any_awake(void) {
+    for (uint32_t i = 0; i < CELLS; i++)
+        if (awake(i))
+            return true;
+    return false;
+}
+
+/* No wake is lost, and no pause uncounted. The thread of a cell that can
+ * run, that is to stop or that lends its thread will step again. A cell
+ * on a borrowed thread is its lender's to run. A thread asleep for its
+ * cell's pause is counted as one whose cell cannot run (sv_cell_park),
+ * which the deadlock rule reads. */
+static void threads_check(void) {
+    uint32_t parked = 0;
+    for (uint32_t i = 0; i < CELLS; i++) {
+        const struct cell* c = sv_cell(i);
+        parked += c->pause_parked;
+        CHECK(!c->pause_parked || (c->paused && c->state == CELL_RUNNABLE));
+        CHECK(c->has_thread == m.threads[i]);
+        /* A cell parked at a WAIT does not run before that WAIT is served
+         * (task_runs asks). */
+        m.wait_at[i] = !live(c) ? 0 : c->parked ? c->ring_tail + 1 : m.wait_at[i];
+        if (!live(c))
+            continue;
+        CHECK(c->has_thread);
+        CHECK(c->lent == NULL || c->borrower == NULL);
+        if (c->borrower != NULL)
+            continue;
+        if (c->lent != NULL || c->stopping || (c->state == CELL_RUNNABLE && !c->paused))
+            CHECK(awake(i));
+        else if (c->state == CELL_RUNNABLE)
+            CHECK(awake(i) || c->pause_parked);
+    }
+    CHECK(parked == m.parked);
 }
 
 /* The main thread's part: an event for a cell that no cell's op made. An
@@ -1733,7 +1854,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
                     if (sv_cell(k)->state == CELL_WAITING && !sv_cell(k)->paused)
                         event = (uint8_t)(k << 2 | 2);
                 device_event(event);
-                if (asleep == CELLS && !awake(0) && !awake(1) && !awake(2) && !awake(3))
+                if (asleep == CELLS && !any_awake())
                     break; /* every cell that lives is paused in its WAIT */
             } else {
                 host_refuse = b >> 2 == 63 ? 1 + next() % 8u : 0;
@@ -1764,6 +1885,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
                 }
             }
             ring_check();
+            threads_check();
             audit();
             if (m.runnable + m.waiting == 0) { /* every cell ended: a boot again */
                 boot();
