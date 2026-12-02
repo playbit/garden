@@ -1,0 +1,27 @@
+# lang cursor (docs/lang.md 6, "The cursor"): a verdict, a tab, and a text
+# whose \n is a newline, one case a line. lang/test.sh asks lang cursor
+# each text and compares the first word of its answer.
+#
+# Viable: what the text ends with can still become something else, or the
+# parser read it before it failed.
+viable	fn f a scene
+viable	fn f = {\n  let rec
+viable	fn f a int -
+viable	fn f = {\n  for i in 0..3 { if i
+viable	fn f = {\n  if c
+viable	fn f = {\n  let s = "abc
+viable	fn f = {\n  let x = 12in
+viable	fn f = {\n  if a !
+viable	fn f = {\n  let r = lo.
+viable	fn f = {\n  let r = 1.
+viable	fn f = {\n  match x { Some y =
+viable	fn f = {\n  each xs { _
+viable	fn f = {\n  g (x)
+viable	fn f = {\n  let x = 1 -- a note
+# Final: the first error is before anything a continuation can change.
+final	fn f x int {
+final	fn f = {\n  for i in 0..3 { if i\n
+final	fn f = {\n  if c then x = 1\n  else x = 2
+final	fn f = {\n  )
+# Complete: definitions that parse as they stand.
+complete	fn f x int -> int = {\n  x * 2\n}

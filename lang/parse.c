@@ -39,6 +39,10 @@ static const struct tok* tok_at(const struct parser* p, uint32_t i) {
     if (i >= p->u->tok_count) {
         i = p->u->tok_count - 1; /* T_EOF */
     }
+    if (p->u->cursor_edge != 0 && i + 1 >= p->u->cursor_edge) {
+        /* What the parser decides from here on, a continuation can change. */
+        p->u->cursor_read = true;
+    }
     return &p->u->toks[i];
 }
 
@@ -78,6 +82,10 @@ static void append(struct parser* p, uint32_t* head, uint32_t* tail, uint32_t n)
 static int report_begin(struct parser* p, int code, const char* what) {
     if (p->failed) {
         return 0;
+    }
+    if (p->errors == 0 && p->u->cursor_edge != 0) {
+        /* Before this report reads a token of its own. */
+        p->u->cursor_final = !p->u->cursor_read;
     }
     p->failed = 1;
     p->errors++;
@@ -2116,4 +2124,93 @@ uint32_t parse(struct unit* u) {
         file->errors = p.errors - before;
     }
     return p.errors;
+}
+
+/* ---- the cursor ------------------------------------------------------- */
+
+/* Whether a token at the text's end can become another as the text goes
+ * on: a word, a number, what the lexer could not finish, "_" ("_x"), and
+ * an operator that begins a longer one ("-" of "->", "=" of "==" and
+ * "=>"). A bracket, a comma or a closed string is final as it stands. */
+static int cursor_grows(uint8_t k) {
+    switch (k) {
+        case T_LOWER:
+        case T_UPPER:
+        case T_INT:
+        case T_DEC:
+        case T_ERROR:
+        case T_BLANK:
+        case T_DOT:
+        case T_EQ:
+        case T_MINUS:
+        case T_BANG:
+        case T_LT:
+        case T_GT:
+        case T_AMP:
+        case T_BAR:   return 1;
+        default:      return k >= T_KW_FIRST && k < T_KW_END;
+    }
+}
+
+/* The first token of file f that a continuation of its text can change:
+ * the last token when it touches the text's end and can grow, or the
+ * number it runs on from ("12in" may become "12inch"); else the ";" the
+ * end of input supplied after it ("if c" may go on "then"); else T_EOF. A
+ * ";" of a newline and a comment the text wrote stay what they are. */
+static uint32_t cursor_edge_of(const struct unit* u, const struct file* f) {
+    uint32_t first = f->tok_first;
+    uint32_t eof = u->tok_count - 1;
+    uint32_t end = f->src_off + f->src_len;
+    if (eof == first) {
+        return eof;
+    }
+    uint32_t          e = eof - 1;
+    const struct tok* t = &u->toks[e];
+    uint32_t          otherwise = eof;
+    if (t->kind == T_COMMENT) {
+        return eof;
+    }
+    if (t->kind == T_SEMI && t->len == 0) {
+        if (t->line != u->toks[eof].line) {
+            return eof; /* a newline's */
+        }
+        if (e == first) {
+            return e;
+        }
+        otherwise = e; /* the end of input's, which a continuation of the line takes back */
+        e--;
+        t = &u->toks[e];
+    }
+    if (t->off + t->len != end || !cursor_grows(t->kind)) {
+        return otherwise;
+    }
+    const struct tok* n = &u->toks[e - (e > first)];
+    if (e > first && (n->kind == T_INT || n->kind == T_DEC) && n->off + n->len == t->off) {
+        return e - 1;
+    }
+    return e;
+}
+
+enum cursor_verdict cursor_viable(struct unit* u, const char* text, uint32_t len) {
+    uint32_t room = 0;
+    tree_begin(u);
+    char* at = tree_room(u, &room);
+    if (at == NULL || len > room) {
+        return CURSOR_REFUSED;
+    }
+    memcpy(at, text, len);
+    struct file* f = tree_file(u, NS_ROOT, "cursor", len);
+    if (f == NULL) {
+        return CURSOR_REFUSED;
+    }
+    u->has_text = 1;
+    u->cursor_edge = cursor_edge_of(u, f) + 1;
+    u->cursor_read = false;
+    u->cursor_final = false;
+    uint32_t errors = parse(u);
+    u->cursor_edge = 0;
+    if (errors == 0) {
+        return CURSOR_COMPLETE;
+    }
+    return u->cursor_final ? CURSOR_FINAL : CURSOR_VIABLE;
 }

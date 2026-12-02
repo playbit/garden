@@ -937,6 +937,28 @@ if limit_graph 0 open main w && limit_graph 0 import w "$LIMITS/base" &&
   fi
 fi
 
+# The cursor (docs/lang.md 6): no cut of a definition of src/, at a token's
+# end or middle or a line's end, is final, and each definition whole is
+# complete; and the texts of lang/test/cursor.txt get their verdicts.
+say "the cursor"
+if "$lang" cursor src > "$OUT/cursor.out" 2>&1; then
+  passed=$((passed + 1))
+else
+  fail cursor "$(tail -5 "$OUT/cursor.out")"
+fi
+tab=$(printf '\t')
+while IFS="$tab" read -r want text; do
+  case "$want" in '' | '#'*) continue ;; esac
+  body=$(printf '%b' "$text"; printf x)
+  body=${body%x}
+  got=$({ printf '%s\n' "${#body}"; printf '%s' "$body"; } | "$lang" cursor | cut -d ' ' -f 1)
+  if [ "$got" = "$want" ]; then
+    passed=$((passed + 1))
+  else
+    fail cursor "'$text' is $got, not $want"
+  fi
+done < lang/test/cursor.txt
+
 # The text hash is SHA-256 over 0x01 and the full form.
 same "text: the full form" "$(text_of hash_full scene.draw)" \
   "$({ printf '\001'; "$lang" full lang/test/hash_full scene.draw; } | shasum -a 256 | cut -d ' ' -f 1)"
