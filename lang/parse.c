@@ -2136,7 +2136,7 @@ uint32_t parse(struct unit* u) {
  * stay errors whatever follows ("0xg"), which read as viable: a miss, never
  * a false refusal. A bracket, a comma, "_", a closed string or a character
  * that begins no token is final as it stands. */
-static int cursor_grows(const struct unit* u, const struct tok* t) {
+static bool cursor_grows(const struct unit* u, const struct tok* t) {
     char c = u->src[t->off];
     switch (t->kind) {
         case T_ERROR: return c == '"' || c == '`' || c == '@' || (c >= '0' && c <= '9');
@@ -2151,7 +2151,7 @@ static int cursor_grows(const struct unit* u, const struct tok* t) {
         case T_LT:
         case T_GT:
         case T_AMP:
-        case T_BAR:   return 1;
+        case T_BAR:   return true;
         default:      return t->kind >= T_KW_FIRST && t->kind < T_KW_END;
     }
 }
@@ -2194,7 +2194,7 @@ static uint32_t cursor_edge_of(const struct unit* u, const struct file* f) {
      * word the lexer reads quoted (lang/lex.c). */
     for (uint32_t i = 0; i < 2 && e > first; i++) {
         const struct tok* n = &u->toks[e - 1];
-        int               quote = n->kind == T_ERROR && u->src[n->off] == '`' && end - n->off < 5
+        bool              quote = n->kind == T_ERROR && u->src[n->off] == '`' && end - n->off < 5
                                && memcmp(u->src + n->off, "`use`", end - n->off) == 0;
         int               joins = n->kind == T_INT || n->kind == T_DEC || quote;
         if (!joins || n->off + n->len != u->toks[e].off) {

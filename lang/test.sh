@@ -951,7 +951,8 @@ while IFS="$tab" read -r want text; do
   case "$want" in '' | '#'*) continue ;; esac
   body=$(printf '%b' "$text"; printf x)
   body=${body%x}
-  got=$({ printf '%s\n' "${#body}"; printf '%s' "$body"; } | "$lang" cursor | cut -d ' ' -f 1)
+  bytes=$(printf '%s' "$body" | wc -c | tr -d ' ')
+  got=$({ printf '%s\n' "$bytes"; printf '%s' "$body"; } | "$lang" cursor | cut -d ' ' -f 1)
   if [ "$got" = "$want" ]; then
     passed=$((passed + 1))
   else

@@ -1635,7 +1635,7 @@ with status 2.
 - **The sweep:** `lang cursor src` checks that rule against the tree. No cut
   of a definition may be final, and each whole definition must be
   complete. `lang/test.sh` runs it at token ends, token middles and line
-  ends: on `src/` about 550,000 cuts, in under 4 seconds at -O2 on an M5
+  ends: on `src/` about 544,000 cuts, in under 4 seconds at -O2 on an M5
   Max.
 
 ### The two hashes

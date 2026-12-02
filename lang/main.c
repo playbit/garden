@@ -320,6 +320,10 @@ static int cursor_serve(struct unit* u, char* arena, char* text) {
                 "lang: cursor: a request begins with its length in bytes and a newline\n", stderr);
             return 2;
         }
+        bool refused = len > EDIT_BYTES_MAX; /* more than a unit holds */
+        if (refused && (printf("refused\n") < 0 || fflush(stdout) != 0)) {
+            return written(2); /* said before the text is read past */
+        }
         /* Bound: the text a part at a time, each as much as the buffer holds;
          * a text larger than that is read past. */
         unsigned long left = len;
@@ -331,9 +335,7 @@ static int cursor_serve(struct unit* u, char* arena, char* text) {
             }
             left -= part;
         } while (left > 0);
-        if (len > EDIT_BYTES_MAX) {
-            printf("refused\n"); /* more than a unit holds, read past */
-        } else {
+        if (!refused) {
             struct first_line first = { .len = 0, .ended = false };
             struct out        sink = { first_line_write, &first };
             run_unit(u, arena, 0, &sink);
@@ -351,18 +353,19 @@ static int cursor_serve(struct unit* u, char* arena, char* text) {
     return 0;
 }
 
-/* Whether off begins its line. A definition of the tree begins at column 0,
- * as its canonical form writes it (lang/fmt.c); an indented keyword is
- * inside a definition, a field or a nested function, which this scan of
- * tokens could not tell from a definition's start. */
-static int at_line_start(const char* src, uint32_t off) {
-    return off == 0 || src[off - 1] == '\n';
+/* Whether off begins its line of the file whose text begins at start. A
+ * definition of the tree begins at column 0, as its canonical form writes
+ * it (lang/fmt.c); an indented keyword is inside a definition, a field or a
+ * nested function, which this scan of tokens could not tell from a
+ * definition's start. */
+static bool at_line_start(const char* src, uint32_t start, uint32_t off) {
+    return off == start || src[off - 1] == '\n';
 }
 
 /* A token that begins a definition, as lang/parse.c starts_def reads one. */
-static int def_start(const struct unit* t, const struct tok* k) {
+static bool def_start(const struct unit* t, const struct tok* k) {
     if (k->kind == T_LOWER && k->len == 8 && memcmp(t->src + k->off, "resource", 8) == 0) {
-        return 1;
+        return true;
     }
     return k->kind == T_FN || k->kind == T_TYPE || k->kind == T_GLOBAL || k->kind == T_PERSIST
         || k->kind == T_CONST || k->kind == T_RAW;
@@ -410,10 +413,10 @@ static void cursor_cuts(
  * and middle and each line's end. Counts on stdout, then the cuts judged
  * wrong; status 1 for any. cuts holds CURSOR_CUTS_MAX of them: a
  * definition of len bytes has at most a cut a byte at its tokens' ends and
- * middles (one for a token of one byte, two for a longer one), one a line
- * and the whole, 2 * len + 1, and len is at most EDIT_BYTES_MAX, the room
- * of a unit's text (lang/tree.c tree_room). */
-#define CURSOR_CUTS_MAX (2u * EDIT_BYTES_MAX + 1u)
+ * middles (one for a token of one byte, two for a longer one), the last of
+ * them the whole, and one a line, 2 * len, and len is at most
+ * EDIT_BYTES_MAX, the room of a unit's text (lang/tree.c tree_room). */
+#define CURSOR_CUTS_MAX (2u * EDIT_BYTES_MAX)
 static int cursor_sweep(
     struct unit* u, char* arena, char* tree_arena, const char* dir, uint32_t* cuts) {
     struct unit t;
@@ -431,12 +434,15 @@ static int cursor_sweep(
         /* Bound: each turn takes one definition of the file's tokens. */
         for (uint32_t k = file->tok_first; k < last; k++) {
             const struct tok* s = &t.toks[k];
-            if (!def_start(&t, s) || !at_line_start(t.src, s->off)) {
+            if (!def_start(&t, s) || !at_line_start(t.src, file->src_off, s->off)) {
                 continue;
             }
             uint32_t e = k + 1;
-            while (e < last && !(def_start(&t, &t.toks[e]) && at_line_start(t.src, t.toks[e].off))
-                   && t.toks[e].kind != T_EOF)
+            while (
+                e < last
+                && !(
+                    def_start(&t, &t.toks[e]) && at_line_start(t.src, file->src_off, t.toks[e].off))
+                && t.toks[e].kind != T_EOF)
             {
                 e++;
             }
@@ -467,7 +473,7 @@ static int cursor_sweep(
                     cuts[count++] = c + 1;
                 }
             }
-            cuts[count++] = len;
+            /* The last token ends the text, so its end is the whole. */
             char where[256];
             snprintf(where, sizeof where, "%s:%u", t.paths + file->path, s->line);
             cursor_cuts(u, arena, text, len, cuts, count, where, &tried, &wrong);
@@ -488,10 +494,10 @@ static int cursor_main(int argc, char** argv) {
         return usage();
     }
     size_t unit = run_unit_bytes();
-    int    sweep = argc == 3;
-    /* The text's unit and a buffer of one text; a sweep's tree in a second
-     * unit, and its cuts. */
-    size_t text = ((size_t)EDIT_BYTES_MAX + 1 + 15) & ~(size_t)15; /* the next unit aligned */
+    bool   sweep = argc == 3;
+    /* The text's unit and a buffer of one text to serve; a sweep's tree in a
+     * second unit, and its cuts. */
+    size_t text = sweep ? 0 : ((size_t)EDIT_BYTES_MAX + 1 + 15) & ~(size_t)15; /* aligned */
     size_t cuts = sweep ? (size_t)CURSOR_CUTS_MAX * sizeof(uint32_t) : 0;
     char*  arena = malloc(unit + text + (sweep ? unit : 0) + cuts);
     if (arena == NULL) {
