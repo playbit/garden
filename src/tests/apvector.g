@@ -13,7 +13,7 @@ fn main = {
   }
   let room = ap.topic root
   let header = ap.aad room sender dest 2 11
-  var keys = ap.key root sender
+  var keys = ap.key ap.SourceEnvelope root sender
   var body = arr 27 byte
   let plain = "sample pack"
   for i in 0..plain.len { body[i] = plain[i] }
@@ -188,7 +188,7 @@ fn large root arr 32 byte, sender arr 16 byte, dest arr 16 byte = {
   let n, op = ap.prefix r stream
   assert n == size + 89 && op == ap.MESSAGE
   assert recordstage size == 0
-  let event = ap.readmessage receiving r stream n { pos bytes => recordwrite pos bytes == 0 }
+  let event = ap.readmessage receiving r stream n "" { pos bytes => recordwrite pos bytes == 0 }
   let result = try event
   assert result.direct && ap.equal result.sender sender
   assert try await writer

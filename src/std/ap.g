@@ -113,9 +113,15 @@ fn topic root str -> arr 32 byte = {
   sha256 input
 }
 
-fn key root str, sender str -> crypto.Keys = {
+type Envelope = enum#u32 SourceEnvelope#0 | StoreEnvelope#1
+
+fn key envelope Envelope, root str, sender str -> crypto.Keys = {
   assert root.len == 32 && sender.len == 16
-  let prk = quic.crypto.hmac "garden.ap.source.key.v2" root
+  let salt = match envelope {
+    SourceEnvelope => "garden.ap.source.key.v2"
+    StoreEnvelope => "garden.store.envelope.v1"
+  }
+  let prk = quic.crypto.hmac salt root
   var info = buffer 17 byte
   for b in sender { push info b }
   push info 1
@@ -152,6 +158,7 @@ type Session = rec
   token arr 32 byte,
   display buffer 254 byte,
   root arr 32 byte,
+  envelope Envelope,
   room arr 32 byte,
   seq u64,
   ack u64,
@@ -320,6 +327,17 @@ fn present state ref Session, record str -> bool = {
   true
 }
 
+-- Apply a Presence to the same membership table populated by Joined.
+fn presence state ref Session, frame str -> bool = {
+  if frame.len != 66 || frame[0] != PRESENCE || !equal frame[1..33] state.room then return false
+  if frame[65] == 1 then return present state frame[33..65]
+  let id = frame[33..49]
+  let slot = locate state id
+  if frame[65] != 0 || equal id (arr 16 byte) || slot < 0 || !equal state.peers[slot].account frame[49..65] then return false
+  state.peers[slot] = Member { }
+  true
+}
+
 -- The producer fills aligned chunks. A short final chunk is padded only by
 -- GHASH. One nonce, length block and tag cover the entire message.
 fn sendstream state ref Session, dest str, size int, write (fn str -> bool), fill (fn int, view byte -> bool) -> bool = {
@@ -332,7 +350,7 @@ fn sendstream state ref Session, dest str, size int, write (fn str -> bool), fil
   for b in state.room { push head b }
   for b in dest { push head b }
   for b in seq { push head b }
-  var keys = key state.root state.id
+  var keys = key state.envelope state.root state.id
   let auth = aad state.room state.id dest state.seq size
   var gcm = crypto.start keys auth
   var chunk = arr 2048 byte
@@ -361,7 +379,10 @@ type Delivery = rec sender arr 16 byte, direct bool, data arr byte
 
 -- Stage is private to the caller until this function returns Some. A caller
 -- can write each piece to an unpublished record and discard it on failure.
-fn readmessage state ref Session, r ref Reader, s ref quic.Stream, n int, stage (fn int, str -> bool) -> opt Delivery = {
+-- A selected store ignores broadcasts, other accounts and retired peers.
+-- Drain their bytes to reach the next ordered Presence without publishing
+-- a frame or changing the selected sender's replay window.
+fn readmessage state ref Session, r ref Reader, s ref quic.Stream, n int, selected str, stage (fn int, str -> bool) -> opt Delivery = {
   if n < 89 then {
     r.malformed = true
     return None
@@ -379,6 +400,16 @@ fn readmessage state ref Session, r ref Reader, s ref quic.Stream, n int, stage 
     r.malformed = true
     return None
   }
+  if selected.len != 0 && (!direct || !equal sender selected) then {
+    var left = n - 73
+    var discard = arr 2048 byte
+    while left > 0 {
+      let count = if left < 2048 then left else 2048
+      if !take r s discard[0..count] then return None
+      left = left - count
+    }
+    return Some Delivery { }
+  }
   let slot = locate state sender
   let seq = quic.crypto.paddedword fields 64
   if slot < 0 || seq <= state.peers[slot].seq then {
@@ -386,7 +417,7 @@ fn readmessage state ref Session, r ref Reader, s ref quic.Stream, n int, stage 
     return None
   }
   let size = n - 89
-  var keys = key state.root sender
+  var keys = key state.envelope state.root sender
   let auth = aad state.room sender dest seq size
   var gcm = crypto.start keys auth
   var pos = 0
