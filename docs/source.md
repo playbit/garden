@@ -1051,9 +1051,10 @@ sequenceDiagram
   Init prepares the executable and its resources. At a live label it asks
   the supervisor to check the image for this CPU, its direct entry and its
   RAM share before stopping the previous cell by slot and incarnation.
-  Init waits for its exit before
-  starting the replacement. An explicit start of the same hash also starts
-  a new incarnation with the requested wiring. After wiring succeeds, init
+  Init drops its temporary heap and store grants before waiting for exit.
+  The successor opens the label’s committed state after the outgoing writer
+  closes. An explicit start of the same hash also starts a new incarnation
+  with the requested wiring. After wiring succeeds, init
   pins the requested hash as `app/<label>`. The pin survives exit and an
   orderly reboot. If final slot allocation or wiring fails after retirement,
   the label becomes idle and the previous pin stays in place. An explicit
@@ -1072,7 +1073,7 @@ sequenceDiagram
       end
       Init->>Init: Start and wire cell
       Init->>Init: Pin app/label to requested hash
-      Init-->>Caller: Cell index
+      Init-->>Caller: Cell index and incarnation
   ```
 - **Trying a change** uses what exists. The root is staged, which
   writes the trial slot; an instance booted `incognito=1` with

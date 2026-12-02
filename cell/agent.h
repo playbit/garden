@@ -37,10 +37,11 @@ struct agent_header {
 #define AGENT_HALT   8 /* no payload: the gateway answers DONE and the run ends */
 #define AGENT_SPACES 9 /* no payload: a SPACE per space in the store, every page, then DONE */
 /* The binary cache (docs/source.md 9, cell/init.h), each asked of init. */
-#define AGENT_PUSH 10     /* the binary's bytes: a BINARY with its hash and size, then DONE, */
-                          /* 0 stored, 1 held already, or INIT_E_TOOBIG, SYS_E_FULL */
-#define AGENT_START 11    /* a struct agent_start: optional SOURCE_ERR on failure, then DONE */
-                          /* with the cell's index or the negative start error */
+#define AGENT_PUSH 10 /* the binary's bytes: a BINARY with its hash and size, then DONE, */
+                      /* 0 stored, 1 held already, or INIT_E_TOOBIG, SYS_E_FULL */
+#define AGENT_START \
+    11 /* a struct agent_start: STARTED on success, optional SOURCE_ERR on failure, then DONE */
+       /* with the cell's index or the negative start error */
 #define AGENT_PIN      12 /* a struct agent_pin: DONE */
 #define AGENT_UNPIN    13 /* the name, 1 to INIT_PIN_NAME_MAX bytes, no NUL: DONE */
 #define AGENT_BINARIES 14 /* no payload: a BINARY per entry, a PINNED per pin, then DONE with */
@@ -191,6 +192,7 @@ struct agent_target {
                                  /* EXITED): ask for the cells */
 #define AGENT_SOURCE_CHANGED 122 /* a struct agent_source_changed: a source operation from */
                                  /* the port wrote the graph and ended with status 0 or 3 */
+#define AGENT_STARTED       126  /* struct agent_target: START returned this exact cell */
 #define AGENT_SHARE_CHANGED 125  /* no payload: re-read the active source sharing status */
 #define AGENT_RUN_OUTCOME   124  /* a RAN as the port sent it, struct agent_ran and its text: */
                                  /* what became of the run of that id; one owed at most, the */

@@ -999,6 +999,8 @@ static void cache_ask(const struct agent_header* h, const uint8_t* payload) {
         memcpy(q.name, a.label, n < sizeof a.label ? n : 0);
         int64_t cell = ask_init(&q, 0, &r);
         if (cell >= 0) {
+            struct agent_target target = { .cell = (uint32_t)cell, .incarnation = r.incarnation };
+            send(AGENT_STARTED, &target, sizeof target);
             owe_cells(); /* a cell started: the home is told */
         }
         done(h->type, cell);

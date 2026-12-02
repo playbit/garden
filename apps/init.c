@@ -294,11 +294,18 @@ static struct cell* cell_add(int64_t k, uint64_t inc) {
  * language holds as a wchan and an rchan, and the end itself is dropped
  * once they went. */
 static int64_t tell(
-    int64_t endpoint, uint32_t kind, int64_t cell, uint32_t flags, const char* path, int64_t cap) {
+    int64_t     endpoint,
+    uint32_t    kind,
+    int64_t     cell,
+    uint32_t    flags,
+    const char* path,
+    int64_t     cap,
+    uint64_t    inc) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = kind;
     m.cell = (uint32_t)cell;
+    m.code = (int64_t)inc;
     m.flags = flags;
     if (path != NULL) {
         memcpy(m.path, path, length(path, sizeof m.path - 1));
@@ -344,7 +351,7 @@ static int64_t tell(
 
 static void tell_or_fail(
     int64_t endpoint, uint32_t kind, int64_t cell, uint32_t flags, const char* path, int64_t cap) {
-    if (tell(endpoint, kind, cell, flags, path, cap) < 0) {
+    if (tell(endpoint, kind, cell, flags, path, cap, 0) < 0) {
         fail("a boot message to a cell init wires");
     }
 }
@@ -639,35 +646,45 @@ static int64_t cell_start(
         SAY("init: required executable resources unavailable\n");
         return assets;
     }
-    int64_t heap = hcall(
-        SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
-    if (heap < 0) {
-        drop(assets);
-        return heap;
-    }
-    int64_t store = hcall(
-        SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_DEFAULT_STORE, 0, 0);
-    if (store < 0) {
-        drop(heap);
-        drop(assets);
-        return store;
-    }
-    a.heap = (uint64_t)heap;
-    a.store = (uint64_t)store;
+    bool    check = replace_hash && live_label(name);
     int64_t r = 0;
-    if (replace_hash && live_label(name))
-        r = hcall(
-            SYS_OP_CELL_START, system_, (uint64_t)&a, sizeof a, assets, SYS_START_CHECK_IMAGE, 0);
-    if (r == 0 && replace_hash)
+    if (replace_hash && !check)
         r = retire_label(name, replace_hash);
-    if (r == 0)
+    while (r == 0) {
+        int64_t heap = hcall(
+            SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
+        if (heap < 0) {
+            r = heap;
+            break;
+        }
+        int64_t store = hcall(
+            SYS_OP_SPACE_OPEN, system_, (uint64_t)a.name, n, SYS_SPACE_OPEN_DEFAULT_STORE, 0, 0);
+        if (store < 0) {
+            drop(heap);
+            r = store;
+            break;
+        }
+        a.heap = (uint64_t)heap;
+        a.store = (uint64_t)store;
         r = hcall(
-            SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, sizeof a, (uint64_t)assets, 0, 0);
-    drop(assets);
-    if (r < 0) {
+            SYS_OP_CELL_START,
+            system_,
+            (uint64_t)&a,
+            sizeof a,
+            assets,
+            check ? SYS_START_CHECK_IMAGE : 0,
+            0);
+        if (!check && r >= 0)
+            break; /* sv moved the two grants. */
         drop(store);
         drop(heap);
+        if (!check || r < 0)
+            break;
+        /* Last close on EXITED discards the outgoing writer's uncommitted pages. */
+        check = false;
+        r = retire_label(name, replace_hash);
     }
+    drop(assets);
     *inc = a.incarnation;
     return r;
 }
@@ -682,13 +699,13 @@ static int64_t finish(
     int64_t k = c->index;
     int64_t r = 0;
     if (e0 != 0) {
-        r = to_display == 0 ? SYS_E_CLOSED : tell(to_display, SYS_BOOT_CLIENT, k, 0, name, e0);
+        r = to_display == 0 ? SYS_E_CLOSED : tell(to_display, SYS_BOOT_CLIENT, k, 0, name, e0, inc);
         if (r >= 0) {
             e0 = 0; /* moved */
         }
     }
     if (r >= 0 && o1 != 0 && to_replicator != 0) {
-        r = tell(to_replicator, SYS_BOOT_OWNER, k, 0, name, o1);
+        r = tell(to_replicator, SYS_BOOT_OWNER, k, 0, name, o1, 0);
         if (r >= 0) {
             o1 = 0;
         }
@@ -1518,7 +1535,7 @@ static int64_t offer_clipboard(int64_t boot, int home) {
     result = clipboard_grant(server, slot);
     if (result >= 0) {
         clipboard_busy[slot] = 1;
-        result = tell(boot, SYS_BOOT_CLIENT, clipboard, SYS_BOOT_CLIENT_CLIPBOARD, NULL, client);
+        result = tell(boot, SYS_BOOT_CLIENT, clipboard, SYS_BOOT_CLIENT_CLIPBOARD, NULL, client, 0);
     }
     if (result < 0)
         drop(client);
@@ -1532,7 +1549,7 @@ static int64_t clipboard_boot(int64_t* scene) {
     int64_t result = pair(&mine, &child);
     if (result < 0)
         return result;
-    result = tell(mine, SYS_BOOT_CLIENT, display_owner, 0, NULL, *scene);
+    result = tell(mine, SYS_BOOT_CLIENT, display_owner, 0, NULL, *scene, 0);
     if (result >= 0) {
         *scene = 0;
         result = offer_clipboard(mine, 0);
@@ -2353,8 +2370,10 @@ static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]) {
         if (desktop_count || cell_ticks() >= until)
             return SYS_E_BUSY;
         const struct sys_event* e = cell_event_next();
-        if (!e)
+        if (!e) {
+            cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
             continue;
+        }
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)requests) {
             request(e, 0, 0);
         } else if (!target_request(e, 0, 0)) {
@@ -3494,11 +3513,12 @@ static int64_t roots_request(void) {
 
 /* The reply to a request of the gateway's, with the listing's READ clone
  * on the first BINARIES that succeeds. A gateway that ended hears none. */
-static void reply(uint32_t kind, int64_t result, const uint8_t* hash) {
+static void reply(uint32_t kind, int64_t result, const uint8_t* hash, uint64_t inc) {
     struct init_start_error answer = { 0 };
     struct init_reply       r = { 0 };
     r.kind = kind;
     r.result = result;
+    r.incarnation = result >= 0 ? inc : 0;
     if (hash != NULL) {
         memcpy(r.hash, hash, SHA256_SIZE);
     }
@@ -3524,7 +3544,7 @@ static void reply(uint32_t kind, int64_t result, const uint8_t* hash) {
 static void tell_or_say(
     int64_t endpoint, uint32_t kind, int64_t cell, const struct sys_boot_message* m) {
     int64_t r = m != NULL ? cell_msg_send(endpoint, m, sizeof *m, NULL, 0, 0)
-                          : tell(endpoint, kind, cell, 0, NULL, 0);
+                          : tell(endpoint, kind, cell, 0, NULL, 0, 0);
     if (r < 0) {
         SAY("init: a message to the ");
         put_str(
@@ -4067,7 +4087,8 @@ static void exited(const struct sys_boot_message* m) {
                 p->hash,
                 p->object - 1,
                 p->ram_share),
-            NULL);
+            NULL,
+            p->incarnation);
     }
     if (replace_fs) {
         fs_restarting.previous = previous_fs;
@@ -4155,7 +4176,7 @@ static int64_t start_prepare(const struct init_request* q) {
 /* START: a cell from the cached binary hash, wired as at boot. The result,
  * or 1 in *later when the slot's last cell has not been heard to end yet:
  * the reply comes once it has (exited). */
-static int64_t start_request(const struct init_request* q, int* later) {
+static int64_t start_request(const struct init_request* q, int* later, uint64_t* incarnation) {
     if (desktop_count != 0) /* reserve the vacated records for the whole desktop */
         return SYS_E_BUSY;
     int64_t o = start_prepare(q);
@@ -4207,6 +4228,7 @@ static int64_t start_request(const struct init_request* q, int* later) {
     if (c == NULL) {
         fail("bug: no record for a started cell after start_prepare found one");
     }
+    *incarnation = inc;
     return finish_start(c, q->flags, inc, e0, o1, q->name, q->hash, (uint32_t)o, q->size);
 }
 
@@ -4282,22 +4304,23 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
                     0,
                     0);
         }
-        reply(q.kind, r, NULL);
+        reply(q.kind, r, NULL, 0);
         return 1;
     }
     if (!allow_start && held) {
         diagnostic_size = 0;
-        reply(q.kind, kind ? SYS_E_BUSY : SYS_E_INVALID, NULL);
+        reply(q.kind, kind ? SYS_E_BUSY : SYS_E_INVALID, NULL, 0);
         return 1;
     }
-    uint8_t hash[SHA256_SIZE] = { 0 };
-    int64_t result = SYS_E_INVALID;
-    int     later = 0;
+    uint8_t  hash[SHA256_SIZE] = { 0 };
+    int64_t  result = SYS_E_INVALID;
+    int      later = 0;
+    uint64_t incarnation = 0;
     held = q.kind == INIT_START || q.kind == INIT_PIN ? q.hash : NULL; /* a PUSH sets its own */
     collected_held = 0;
     diagnostic_size = 0;
     switch (kind) {
-        case INIT_START:    result = start_request(&q, &later); break;
+        case INIT_START:    result = start_request(&q, &later, &incarnation); break;
         case INIT_PUSH:     result = push(&q, hash); break;
         case INIT_PIN:
         case INIT_UNPIN:    result = pin_request(&q); break;
@@ -4307,7 +4330,7 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
         case INIT_ACTIVATE:
             result = activate(q.hash);
             if (result == 0) { /* the reply, then the restart: the run's end by design */
-                reply(q.kind, 0, NULL);
+                reply(q.kind, 0, NULL, 0);
                 SAY("init: a root is current: the run restarts\n");
                 hcall(SYS_OP_HALT, (uint64_t)system_, SYS_HALT_RESTART, 0, 0, 0, 0);
                 fail("HALT returned");
@@ -4337,7 +4360,8 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
         }
     }
     if (!later) {
-        reply(q.kind, result, q.kind == INIT_PUSH || q.kind == INIT_STAGE ? hash : NULL);
+        reply(
+            q.kind, result, q.kind == INIT_PUSH || q.kind == INIT_STAGE ? hash : NULL, incarnation);
     }
     return 1;
 }

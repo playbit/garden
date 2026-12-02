@@ -19,6 +19,7 @@ let AGENT_PUSH: UInt32 = 10, AGENT_START: UInt32 = 11, AGENT_PIN: UInt32 = 12, A
 let AGENT_BINARIES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
 let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 18, AGENT_ROOTS: UInt32 = 19
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
+let AGENT_STARTED: UInt32 = 126
 let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 let AGENT_SPACE: UInt32 = 109, AGENT_BINARY: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
 let AGENT_RUN: UInt32 = 27, AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_RUN_ASKED: UInt32 = 123
@@ -356,7 +357,7 @@ func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
 
 // The reply to a request: its DONE, with any EXITED on the way handled; nil
 // when none comes in time.
-func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, diagnostic: (([UInt8]) -> Void)? = nil) throws -> Int64? {
+func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRecord: ((UInt32, [UInt8]) throws -> Void)? = nil) throws -> Int64? {
     let deadline = portNow() + UInt64(timeoutMs + othersMs) * 1_000_000
     while true {
         let now = portNow()
@@ -370,7 +371,9 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, diagn
                 throw Failure("a DONE for another request", lost: true)
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
-        case AGENT_SOURCE_ERR where diagnostic != nil: diagnostic?(r.payload)
+        case AGENT_SOURCE_ERR where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
+            guard let onRecord else { throw Failure("unexpected START record", lost: true) }
+            try onRecord(r.type, r.payload)
         case AGENT_ERROR: throw refused(c, r.payload)
         default: throw Failure("a reply that is not DONE: type \(r.type)", lost: true)
         }
@@ -982,6 +985,7 @@ let nodeKinds = ["?", "group", "rect", "image", "text", "cell", "outline", "glyp
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
+    let incarnation: UInt64
     let tile: UInt32 // SCENE_TREE_NO_TILE for a node of a client that a home does not show
     var shown: Bool { tile != 0xFFFF_FFFF }
     let id: UInt32
@@ -1042,7 +1046,7 @@ func tree(_ c: Connection) throws -> Tree {
     var nodes: [TreeNode] = []
     for r in records where r.type == AGENT_NODE {
         let p = r.payload
-        guard p.count == 424 else { throw Failure("unsupported tree node of \(p.count) bytes (expected 424)") }
+        guard p.count == 432 else { throw Failure("unsupported tree node of \(p.count) bytes (expected 432)") }
         // struct scene_node at 48: id 0, parent 4, kind 8, order 12, x 16, y 20, w 24, h 28, color 32,
         // flags 40, text_size 76, cell 80; the text after the 120-byte node at 168
         let textSize = Int(u32(p[124..<128]))
@@ -1056,7 +1060,7 @@ func tree(_ c: Connection) throws -> Tree {
         } else {
             description = String(decoding: payload, as: UTF8.self)
         }
-        nodes.append(TreeNode(cell: u32(p[0..<4]), tile: u32(p[4..<8]), id: u32(p[48..<52]), kind: u32(p[56..<60]), depth: u32(p[32..<36]),
+        nodes.append(TreeNode(cell: u32(p[0..<4]), incarnation: u64(p[424..<432]), tile: u32(p[4..<8]), id: u32(p[48..<52]), kind: u32(p[56..<60]), depth: u32(p[32..<36]),
                               x: i32(p[8..<12]), y: i32(p[12..<16]), w: u32(p[72..<76]), h: u32(p[76..<80]),
                               visX: i32(p[16..<20]), visY: i32(p[20..<24]), visW: u32(p[24..<28]), visH: u32(p[28..<32]),
                               scrollX: i32(p[36..<40]), scrollY: i32(p[40..<44]), color: u64(p[80..<88]), flags: u32(p[88..<92]),
@@ -1361,6 +1365,7 @@ func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult 
 
 struct StartResult {
     let cell: UInt32
+    let incarnation: UInt64
     let label: String
     let us: UInt64
     var line: String { "cell \(cell) runs \(label), in \(us) us" }
@@ -1405,8 +1410,16 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     try sendRecord(c, AGENT_START, payload)
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
     var reason = ""
-    guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 210000, diagnostic: {
-        reason = String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    var started: (cell: UInt32, incarnation: UInt64)?
+    guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 210000, onRecord: { type, bytes in
+        if type == AGENT_SOURCE_ERR {
+            reason = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            guard started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
+                throw Failure("invalid STARTED target", lost: true)
+            }
+            started = (u32(bytes[0..<4]), u64(bytes[8..<16]))
+        }
     }) else { throw Failure("no DONE for the start within 210 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
@@ -1420,7 +1433,9 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case SYS_E_BUSY: throw Failure("the start was refused (-7). Retry after desktop recovery or a replication write finishes. If the console reports a live writer for \(label), use garden cells to find it before starting another writer.")
     case -35: throw Failure("the start was refused: required executable resources could not be verified")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, a share of memory that is not whole blocks of 2 MiB or more than 523,264 MiB, or a binary with a flag at byte 4 this sv does not know, is -1)")
-    default: return StartResult(cell: UInt32(result), label: label, us: us)
+    default:
+        guard let started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
+        return StartResult(cell: started.cell, incarnation: started.incarnation, label: label, us: us)
     }
 }
 
@@ -1505,6 +1520,7 @@ func binaries(_ c: Connection) throws -> Binaries {
 
 struct LoadResult {
     let cell: UInt32
+    let incarnation: UInt64
     let name: String
     let bytes: Int
     let us: UInt64 // the push's send to the start's DONE
@@ -1520,7 +1536,7 @@ func load(_ c: Connection, binary: String, client: Bool, discard: Bool, clipboar
     let start0 = DispatchTime.now().uptimeNanoseconds
     let p = try push(c, binary: binary)
     let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard, clipboard: clipboard, ramMiB: ramMiB)
-    return LoadResult(cell: s.cell, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
+    return LoadResult(cell: s.cell, incarnation: s.incarnation, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
 }
 
 // A client's first frame: the tree is read until a node of the cell is
@@ -1540,15 +1556,15 @@ struct FirstFrame {
     }
 }
 
-func firstFrame(_ c: Connection, seconds: Double, cell: UInt32) throws -> FirstFrame? {
+func firstFrame(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UInt64) throws -> FirstFrame? {
     let start = DispatchTime.now().uptimeNanoseconds
     let deadline = start + UInt64(seconds * 1_000_000_000)
     var hidden: FirstFrame? = nil
     while DispatchTime.now().uptimeNanoseconds < deadline {
         let t = try tree(c)
         let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
-        if t.nodes.contains(where: { $0.cell == cell && $0.shown }) { return FirstFrame(frame: t.header.frame, us: us, shown: true) }
-        if hidden == nil && t.nodes.contains(where: { $0.cell == cell }) { hidden = FirstFrame(frame: t.header.frame, us: us, shown: false) }
+        if t.nodes.contains(where: { $0.cell == cell && $0.incarnation == incarnation && $0.shown }) { return FirstFrame(frame: t.header.frame, us: us, shown: true) }
+        if hidden == nil && t.nodes.contains(where: { $0.cell == cell && $0.incarnation == incarnation }) { hidden = FirstFrame(frame: t.header.frame, us: us, shown: false) }
         usleep(2000)
     }
     return hidden
@@ -1561,18 +1577,6 @@ func firstFrame(_ c: Connection, seconds: Double, cell: UInt32) throws -> FirstF
 // send the second: its turn is seconds to minutes after what it read.
 func target(_ cell: UInt32, _ incarnation: UInt64) -> [UInt8] {
     incarnation == 0 ? le32(cell) : le32(cell) + le32(0) + le64(incarnation)
-}
-
-// The incarnation of the cell in a slot, when the cell there has the name
-// a start just gave it: what the start's result hands an agent to name the
-// cell by afterwards. nil when the cell is gone or another's already. It
-// is read back, since a START's answer says the index alone: a cell that
-// ended at once, whose slot a second start under the same name took
-// before this read, is taken for the first. Closing that wants the
-// incarnation in the START's answer, from init, which has it.
-func incarnation(_ c: Connection, cell: UInt32, name: String) -> UInt64? {
-    guard let list = try? cells(c) else { return nil }
-    return list.first(where: { $0.index == cell && $0.state != 0 && $0.name == name })?.incarnation
 }
 
 // The cell ends as if it had exited; its EXITED follows, which the caller

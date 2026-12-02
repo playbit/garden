@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the G3 MCP edit/start loop on a disposable Garden instance after gmake."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -31,8 +32,9 @@ def main():
         sdk_binary = BUILD / "at/main/tests" / (name + ".g.bin")
         linked = False
         app = clicker.read_text().replace("4000000000 +", "400000000000 +")
+        app = app.replace('for c in "none" { push t c }', 'digits t (revision ())')
         clicker.write_text(app.replace("  let ring =", '  visits = visits + 1\n  commit visits\n'
-                                      '  print "edition " (revision ()) " visit " visits "\\n"\n  let ring =')
+                                      '  print "edition " (revision ()) " visit " visits "\\n"\n  visits = visits + 1000\n  let ring =')
                            + "\npersist visits int\nfn revision -> int = 0\n")
         (tree / "plain.g").write_text('fn main = print "unlisted works\\n"\n')
         link = BUILD / (name + ".store.img")
@@ -136,6 +138,9 @@ def main():
                 run = start(digest, client=True)
                 assert "first_frame" in run, run
                 elapsed.append((time.monotonic() - t) * 1000)
+                picture = call("tree")["records"]
+                assert any(f'cell/{run["cell"]}/node/' in row and f'"clicked: {revision}"' in row
+                           for row in picture), (revision, picture)
                 current = live()
                 assert len(current) == 1 and current[0]["incarnation"] == run["incarnation"], current
                 assert (current[0]["index"], current[0]["incarnation"]) != (old["index"], old["incarnation"])
@@ -173,6 +178,7 @@ def main():
             assert "exited with 0" in warm and "counter: 3 at generation" in console.read_text(errors="replace"), warm
             print("warm byte start", warm.splitlines()[0], flush=True)
             collected = call("collect")
+            assert collected["deleted"] == 100, collected
             listing = call("binaries")
             roots = {p["name"]: p["hash"] for p in listing["pins"]}
             assert roots == {"app/" + label: digest, "app/plain": src("hash", "main", "plain.main")["output"].split()[1],
@@ -183,6 +189,41 @@ def main():
             boot()
             assert {p["name"]: p["hash"] for p in call("binaries")["pins"]} == roots
             print("pins after reboot", roots, flush=True)
+
+            # A full compositor must finish draining a retired tile and still
+            # accept its successor. Each successful start drew this incarnation.
+            for i in range(7):
+                assert "first_frame" in start(digest, f"tile-{i}", client=True)
+            for i in range(7):
+                assert "first_frame" in start(digest, f"tile-{i}", client=True)
+            assert "every tile has a client" not in console.read_text(errors="replace")
+            print("replaced all seven occupied tiles", flush=True)
+
+            waiting = call("push", {"binary": "_build/tests/wait.bin"})["hash"]
+
+            def concurrent_start(_):
+                request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "garden_start", "arguments":
+                                      {"instance": name, "hash": waiting, "label": "same"}}}
+                process = subprocess.run([BUILD / "garden", "mcp"], cwd=ROOT, env=env,
+                                         input=json.dumps(request) + "\n", text=True,
+                                         capture_output=True, timeout=30, check=True)
+                reply = next(r for line in process.stdout.splitlines()
+                             if (r := json.loads(line)).get("id") == 1)
+                result = reply["result"]
+                assert not result.get("isError"), result
+                return result["structuredContent"]
+
+            with ThreadPoolExecutor(3) as pool:
+                targets = {(r["cell"], r["incarnation"]) for r in pool.map(concurrent_start, range(3))}
+            assert len(targets) == 3, targets
+            current = next(c for c in call("cells")["cells"] if c["name"] == "same" and c["state"] == "waiting")
+            winner = (current["index"], current["incarnation"])
+            assert winner in targets, (winner, targets)
+            for cell, incarnation in targets - {winner}:
+                call("stop", {"cell": cell, "incarnation": incarnation}, error=True)
+            call("stop", {"cell": winner[0], "incarnation": winner[1]})
+            print("three concurrent starts returned distinct guarded targets", flush=True)
         finally:
             mcp.stdin.close()
             mcp.wait(timeout=15)

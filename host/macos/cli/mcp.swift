@@ -245,8 +245,8 @@ let tools: [Tool] = [
              + "the program and the ref and so the cell's heap and store; the result is the cell's index, and for a client of the "
              + "compositor the first frame that drew it. Then play it with garden_input at the places garden_tree gives (input "
              + "goes to the whole display, and the desktop tiles its clients), look with garden_tree and garden_screenshot, read "
-             + "its lines with garden_console, and end it with garden_stop. A program with persistent roots run again at the same "
-             + "where while the last run's cell lives is refused with -7: garden_stop that cell first.",
+             + "its lines with garden_console, and end it with garden_stop. Run again at the same ref or session to replace the cell "
+             + "at its label and keep its committed state.",
          properties: ["program": prop("string", "<namespace>.main or an installed program’s full source hash"),
                       "where": prop("string", "a ref or a session of the instance's source graph: a thread's ref, thread-2, or its session, thread-2-work; main by default"),
                       "client": prop("boolean", "a client of the compositor, with a tile to draw in; false by default"),
@@ -834,8 +834,7 @@ func namespaceMains(_ tree: String) throws -> Set<String> {
 
 // The incarnation a stop, a pause or a resume names (cell/agent.h, struct
 // agent_target): the tools' property, the argument read, and a start's
-// result with the incarnation of the cell it started, when that cell is
-// still the one in its slot.
+// result with the incarnation init returned for that start.
 let incarnationProp = prop("integer", "the cell's incarnation, as garden_cells or the cell's start said it; left out, whichever cell is at the index")
 
 func incarnationArg(_ a: Arguments) throws -> UInt64 {
@@ -844,11 +843,7 @@ func incarnationArg(_ a: Arguments) throws -> UInt64 {
     return UInt64(n)
 }
 
-func started(_ c: Connection, _ cell: UInt32, _ name: String, _ structured: [String: Any]) -> [String: Any] {
-    var out = structured
-    if let n = incarnation(c, cell: cell, name: name) { out["incarnation"] = Int(truncatingIfNeeded: n) }
-    return out
-}
+
 
 func cellJSON(_ c: CellInfo) -> [String: Any] {
     return ["index": Int(c.index), "incarnation": Int(truncatingIfNeeded: c.incarnation), "name": c.name, "state": c.stateName,
@@ -1043,11 +1038,11 @@ func graphApps(_ c: Connection) throws -> [AppInfo] {
 
 // A started cell's first frame, for a client, and its end within wait
 // seconds, added to the start's result.
-func followStart(_ c: Connection, cell: UInt32, client: Bool, wait: Double, lines: [String], structured: [String: Any]) throws -> ToolResult {
+func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool, wait: Double, lines: [String], structured: [String: Any]) throws -> ToolResult {
     var lines = lines
     var structured = structured
     if client {
-        if let f = try firstFrame(c, seconds: 2, cell: cell) {
+        if let f = try firstFrame(c, seconds: 2, cell: cell, incarnation: incarnation) {
             lines.append(f.line)
             structured["first_frame"] = Int(f.frame)
             structured["first_frame_us"] = Int(f.us)
@@ -1142,16 +1137,16 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let client = try a.bool("client") ?? false
         let at = try a.string("where") ?? "main"
         let r = try runAt(c, program: program, at: at, client: client)
-        return try followStart(c, cell: r.start.cell, client: client, wait: try a.double("wait") ?? 0,
+        return try followStart(c, cell: r.start.cell, incarnation: r.start.incarnation, client: client, wait: try a.double("wait") ?? 0,
                                lines: r.build.lines + [r.build.line, r.push.line, r.start.line],
-                               structured: started(c, r.start.cell, r.start.label, ["cell": Int(r.start.cell), "label": r.start.label, "binary": r.build.binary, "hash": r.push.hash]))
+                               structured: ["incarnation": Int(truncatingIfNeeded: r.start.incarnation), "cell": Int(r.start.cell), "label": r.start.label, "binary": r.build.binary, "hash": r.push.hash])
     case "garden_load":
         let c = try connection(try a.instance)
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let client = try a.bool("client") ?? false
         let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, ramMiB: try ramMiB(a))
-        return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
-                               structured: started(c, r.cell, r.name, ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)]))
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
+                               structured: ["incarnation": Int(truncatingIfNeeded: r.incarnation), "cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
     case "garden_push":
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let r = try push(try connection(try a.instance), binary: binary)
@@ -1162,8 +1157,8 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let label = try a.string("label") else { throw RPCError(-32602, "label: the cell's name") }
         let client = try a.bool("client") ?? false
         let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, ramMiB: try ramMiB(a))
-        return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
-                               structured: started(c, r.cell, r.label, ["cell": Int(r.cell), "label": r.label, "us": Int(r.us)]))
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
+                               structured: ["incarnation": Int(truncatingIfNeeded: r.incarnation), "cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
     case "garden_binaries":
         let l = try binaries(try connection(try a.instance))
         return ToolResult(lines: l.lines + ["\(l.binaries.count) binaries, \(l.pins.count) pins"],
@@ -1497,7 +1492,7 @@ func dispatch(_ method: String, _ params: [String: Any]) throws -> [String: Any]
     case "initialize":
         return ["protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": ["tools": [:], "resources": [:], "logging": [:]] as [String: Any],
-                "serverInfo": ["name": "garden", "version": "M6"], "instructions": graphOnly ? "Use garden_src to read and edit this instance’s graph. Use garden_run for a session or ref. " + graphStartInstructions : standalone ? standaloneInstructions : instructions]
+                "serverInfo": ["name": "garden", "version": "M6"], "instructions": graphOnly ? "Use garden_src to edit and commit on the thread’s own session and ref. Run that revision with garden_run at the session or ref. The person chooses when to merge it into main. Use garden_apps and garden_start for programs already on main." : standalone ? standaloneInstructions : instructions]
     case "ping": return [:]
     case "tools/list": return ["tools": tools.map(toolJSON)]
     case "tools/call": return try callTool(params)
