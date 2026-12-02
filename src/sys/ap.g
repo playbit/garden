@@ -3,6 +3,9 @@
 -- The source cell owns the graph and the QUIC cell owns the connection.
 -- The vault owns the account key: this cell asks it for proofs.
 
+-- Init's grants. The compartment Channel, tovault and vault, comes in a
+-- second message: one message moves eight handles and these are nine. A
+-- later message names a new Home's two.
 type Boot = rec
   service opt wchan std.quic.Request,
   tosource opt wchan arr byte,
@@ -625,13 +628,14 @@ fn main = {
   use std.quic std.vault
   let _, channelin = endpoint Boot
   var boot = try recv channelin
+  var compartment = try recv channelin
   let service = boot.service
   let tx = boot.tosource
   let rx = boot.source
   let setup = boot.profile
   var q = quic.Service { try service }
-  let tovault = boot.tovault
-  let fromvault = boot.vault
+  let tovault = compartment.tovault
+  let fromvault = compartment.vault
   var v = vault.link (try tovault) (try fromvault)
   var blobwork = HomeWork { }
   if let requests = boot.blobs then {

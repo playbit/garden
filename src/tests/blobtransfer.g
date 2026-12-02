@@ -80,10 +80,11 @@ fn main = {
   use sys.fs sys.fs.uploads sys.ap
   let _, input = endpoint ap.Boot
   var boot = try recv input
+  var compartment = try recv input
   let service = boot.service
   let setup = boot.profile
-  let tovault = boot.tovault
-  let fromvault = boot.vault
+  let tovault = compartment.tovault
+  let fromvault = compartment.vault
   var q = std.quic.Service { try service }
   var v = std.vault.link (try tovault) (try fromvault)
   let port = try setup

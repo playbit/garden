@@ -1644,9 +1644,28 @@ static void start_vault(void) {
 }
 
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
- * Channel's two directions, the profile port, Home's account Channel's two,
- * the blob requests and its compartment Channel's two. */
-#define AP_GRANTS 9
+ * Channel's two directions, the profile port, Home's account Channel's two
+ * and the blob requests in its boot message, then its compartment Channel's
+ * two in a message of their own. A message moves SYS_MSG_CAPS capabilities,
+ * and the nine are one too many for it. */
+#define AP_GRANTS       9
+#define AP_VAULT_GRANTS 2
+_Static_assert(
+    AP_GRANTS - AP_VAULT_GRANTS <= SYS_MSG_CAPS, "the AP client's boot message moves its grants");
+
+/* The second message of the AP client's boot: its compartment Channel. */
+static void ap_compartment(int64_t boot) {
+    struct sys_cap_slot slots[AP_GRANTS] = { [7].tag = 1, [8].tag = 1 };
+    int64_t             ends[AP_VAULT_GRANTS] = {
+        cell_cap_clone(ap_vault, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(ap_vault, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
+    };
+    if (ends[0] < 0 || ends[1] < 0
+        || cell_msg_send(boot, slots, sizeof slots, ends, AP_VAULT_GRANTS, 0) < 0)
+        fail("the AP client's compartment Channel");
+    drop(ap_vault);
+    ap_vault = 0;
+}
 
 static void start_quic(void) {
     int64_t child, service, client;
@@ -1683,7 +1702,7 @@ static void start_quic(void) {
     struct sys_cap_slot slots[AP_GRANTS] = {
         { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }
     };
-    int64_t grants[AP_GRANTS] = {
+    int64_t grants[AP_GRANTS - AP_VAULT_GRANTS] = {
         client,
         cell_cap_clone(ap_source, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
         cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
@@ -1705,17 +1724,13 @@ static void start_quic(void) {
         drop(blob_requests);
         blob_requests = 0;
     }
-    slots[7].tag = slots[8].tag = 1;
-    grants[count++] = cell_cap_clone(ap_vault, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
-    grants[count++] = cell_cap_clone(ap_vault, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-    drop(ap_vault);
-    ap_vault = 0;
     for (uint32_t i = 0; i < count; i++) {
         if (grants[i] < 0)
             fail("AP client grant");
     }
     if (cell_msg_send(boot, slots, sizeof slots, grants, count, 0) < 0)
         fail("AP client boot");
+    ap_compartment(boot);
     drop(ap_source);
     drop(peer);
     if (home_cell != NONE)

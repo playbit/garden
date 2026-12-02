@@ -93,7 +93,9 @@ that cell's heap and default store. Init makes one Channel per client,
 gives the client one end and sends the vault the other with the label. The
 vault keeps no access list. Its whole rule is that a request arriving on a
 Channel acts on that Channel's compartment. The AP client's compartment is
-also marked as the account's, which is where a deposit goes.
+also marked as the account's, which is where a deposit goes. The AP
+client's end comes in a boot message of its own after its other grants: a
+message moves eight capabilities and the AP client can be granted nine.
 [Starts by label](project.md#5-direction-volatile-and-persistent-halves-of-the-address-space)
 
 ## Items and operations
@@ -351,7 +353,7 @@ item.
 | Operations, limits, tag checks, the unlock port's records and the client over Channels, across two boots. Signs the published account-key vector through `expand` and `sign`. | `./run.sh _build/tests/vault.g.bin`, twice. [Test](../src/tests/vault.g) |
 | A refused replacement, power cuts around the confirming `put`, a vault cell that ends, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |
 | Sign-in, cancel, refusal, offline reboot, a wrong device secret, the earlier credential under the right one, and reset | [Home harness](../tools/sharing/test-home-signin.py) |
-| A Home that faults and restarts nine times, then signs in with a typed key, and the disk image scanned after it | [Home restart harness](../tools/sharing/test-home-restart.py) |
+| A Home that faults and restarts nine times beside the AP client and the filesystem, then signs in with a typed key, and the disk image scanned after it | [Home restart harness](../tools/sharing/test-home-restart.py) |
 | Two accounts on both QUIC providers, with a wrong device secret before the right one | [AP harness](../tools/sharing/test-ap.py) |
 | A blob upload whose login proof the vault signs | [Blob harness](../tests/blob-transfer.py) |
 | What a signature costs through the vault | [Measurement](measurements/vault-signing.md) |
