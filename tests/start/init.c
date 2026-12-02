@@ -177,9 +177,9 @@ static void no_room(void) {
     char label[] = "no room A";
     for (char i = 'A'; i <= 'Z'; i++) {
         label[sizeof label - 2] = i;
-        uint32_t inc = 0;
+        uint64_t inc = 0;
         cell_assert(
-            cell_start(9, 0, binaries[0].mem, binaries[0].size, label, 0, 0, 0, &inc, NULL)
+            cell_start(9, 0, binaries[0].mem, binaries[0].size, label, 0, 0, 0, &inc, NULL, NULL)
                 == SYS_E_FULL
             && !inc);
         check_new(root(label, SYS_SPACE_OPEN_HEAP));

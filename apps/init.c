@@ -86,12 +86,13 @@ struct cell {
     struct launch launch; /* the exact binary and label for a desktop restart */
     uint8_t       used;
     uint8_t       live;        /* wired, and its EXITED not heard yet */
+    uint8_t       replacing;   /* the gateway's start requested this incarnation's stop */
     uint8_t       client;      /* the compositor knows it: it hears GONE */
     uint8_t       gpu_client;  /* the GPU's cell hears its GONE (docs/m7.md 4) */
     uint8_t       from;        /* 1 + the binary object it was started from, or 0 */
     uint32_t      index;       /* the key */
-    uint32_t      incarnation; /* of the live cell */
-    uint32_t      latest;      /* of the latest cell init started there, live or pending */
+    uint64_t      incarnation; /* full CELL_START result for incarnation-bound stops */
+    uint64_t      latest;      /* of the latest cell init started there, live or pending */
 };
 _Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every binary of the line");
 
@@ -152,7 +153,8 @@ static struct cell cells[INIT_CELLS_MAX];
  * each replacement starts. An unrelated incarnation can reuse any old slot. */
 struct restart {
     struct launch launch;
-    uint32_t      index, incarnation;
+    uint32_t      index;
+    uint64_t      incarnation;
     int           waiting, home;
 };
 static struct restart desktop[INIT_CELLS_MAX];
@@ -188,10 +190,11 @@ static const char* display_name;
 struct pending {
     int      used;
     uint32_t slot;
-    uint32_t incarnation; /* its own cell's */
-    uint32_t waits;       /* the incarnation whose EXITED it waits for */
+    uint64_t incarnation; /* its own cell's */
+    uint64_t waits;       /* the incarnation whose EXITED it waits for */
     uint32_t flags;
-    uint32_t object; /* 1 + the binary object it was started from (below) */
+    uint32_t object;            /* 1 + the binary object it was started from (below) */
+    uint8_t  hash[SHA256_SIZE]; /* the requested identity to pin after wiring */
     uint64_t ram_share;
     int64_t  e0; /* the compositor's end of a client's Channel, or 0 */
     int64_t  o1; /* the replicator's end of an owner's Channel, or 0 */
@@ -267,7 +270,7 @@ static int cell_room(void) {
 
 /* A record for the cell of incarnation inc that sv just started under
  * index k, where init has none: NULL with the table full. */
-static struct cell* cell_add(int64_t k, uint32_t inc) {
+static struct cell* cell_add(int64_t k, uint64_t inc) {
     if (k < 0 || k > UINT32_MAX || cell_of(k) != NULL) {
         fail("bug: a record for an index that is none, or that has one");
     }
@@ -410,6 +413,18 @@ static int64_t boot_channel(int64_t* child) {
 static void lifecycle(const struct sys_event* e);
 static int  target_request(const struct sys_event*, uint32_t, int);
 static int  request(const struct sys_event* e, uint32_t index, int allow_start);
+
+/* Only init's starts participate. Spawned cells can have the same printable
+ * name and a different table of their own. START validates and pads name. */
+static struct cell* live_label(const char* name) {
+    for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+        if (cells[i].live && !memcmp(cells[i].launch.name, name, SYS_BOOT_PATH_MAX))
+            return &cells[i];
+    }
+    return NULL;
+}
+
+static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]);
 
 /* Each reply endpoint belongs to this one launch. A timeout or service
  * restart cannot deliver stale bytes to a later start. */
@@ -583,16 +598,17 @@ static void catalog_assets(uint32_t entries) {
  * on success, its slot's share of RAM ram_share bytes or 0 for the
  * default: the index and *inc the cell's incarnation, or sv's error. */
 static int64_t cell_start(
-    uint64_t    slot,
-    uint32_t    flags,
-    int64_t     mem,
-    uint64_t    size,
-    const char* name,
-    int64_t     boot,
-    int64_t     sync,
-    uint64_t    ram_share,
-    uint32_t*   inc,
-    bool*       resource_refused) {
+    uint64_t       slot,
+    uint32_t       flags,
+    int64_t        mem,
+    uint64_t       size,
+    const char*    name,
+    int64_t        boot,
+    int64_t        sync,
+    uint64_t       ram_share,
+    uint64_t*      inc,
+    bool*          resource_refused,
+    const uint8_t* replace_hash) {
     struct sys_cell_start a;
     memset(&a, 0, sizeof a);
     a.binary = (uint64_t)mem;
@@ -638,14 +654,16 @@ static int64_t cell_start(
     }
     a.heap = (uint64_t)heap;
     a.store = (uint64_t)store;
-    int64_t r = hcall(
-        SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, sizeof a, (uint64_t)assets, 0, 0);
+    int64_t r = replace_hash ? retire_label(name, replace_hash) : 0;
+    if (r == 0)
+        r = hcall(
+            SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, sizeof a, (uint64_t)assets, 0, 0);
     drop(assets);
     if (r < 0) {
         drop(store);
         drop(heap);
     }
-    *inc = (uint32_t)a.incarnation;
+    *inc = a.incarnation;
     return r;
 }
 
@@ -654,7 +672,7 @@ static int64_t cell_start(
  * o1, and the cell live in its record c. The index, or the error of what
  * could not be sent, the cell then stopped and its EXITED handled as any. */
 static int64_t finish(
-    struct cell* c, uint32_t flags, uint32_t inc, int64_t e0, int64_t o1, const char* name) {
+    struct cell* c, uint32_t flags, uint64_t inc, int64_t e0, int64_t o1, const char* name) {
     int     is_client = (flags & SYS_CELL_CLIENT) != 0;
     int64_t k = c->index;
     int64_t r = 0;
@@ -679,8 +697,7 @@ static int64_t finish(
     if (r < 0) {
         /* The cell just started, by its incarnation: one that ended already
          * left its slot to whoever sv started there next, a spawned cell
-         * among them, which is not init's to stop. The low 32 bits init
-         * keeps are the whole of it for a slot's first 2^32 cells. */
+         * among them, which is not init's to stop. */
         (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)k, (uint64_t)inc, 0, 0, 0);
         return r;
     }
@@ -713,7 +730,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     uint32_t public_entries = pending_program_assets & ~private_program_assets;
     if (public_entries)
         catalog_assets(public_entries);
-    uint32_t inc;
+    uint64_t inc;
     bool     resource_refused;
     int64_t  r = cell_start(
         (uint64_t)k,
@@ -725,7 +742,8 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         o0,
         0,
         &inc,
-        &resource_refused);
+        &resource_refused,
+        NULL);
     if ((r == SYS_E_BUSY || resource_refused) && plain(k)) {
         if (resource_refused && !first_code)
             first_code = 1;
@@ -2290,6 +2308,59 @@ static int64_t pin_del(const char* name, uint32_t len) {
     return r == KV_E_NOTFOUND ? INIT_E_NOBINARY : r;
 }
 
+static uint32_t app_pin(char pin[INIT_PIN_NAME_MAX], const char* label) {
+    _Static_assert(4 + SYS_BOOT_PATH_MAX - 1 <= INIT_PIN_NAME_MAX, "every label has a pin");
+    uint32_t n = (uint32_t)length(label, SYS_BOOT_PATH_MAX - 1);
+    memcpy(pin, "app/", 4);
+    memcpy(pin + 4, label, n);
+    return 4 + n;
+}
+
+/* Check that the label pin fits before stopping a writer. The boot line can
+ * name a plain binary twice. Retire each exact incarnation and notify its
+ * peers before wiring a replacement. */
+static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]) {
+    if (desktop_count)
+        return SYS_E_BUSY;
+    char     pin[INIT_PIN_NAME_MAX];
+    uint32_t n = app_pin(pin, name);
+    int64_t  r = pins_read(cell_store());
+    if (r < 0)
+        return r;
+    int64_t at = pin_find(pin, n);
+    if (at < 0 && pin_count == PINS_MAX)
+        return SYS_E_FULL;
+    if (at < 0 || memcmp(pins[at].hash, hash, SHA256_SIZE)) {
+        r = room();
+        if (r < 0)
+            return r;
+    }
+    for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+        struct cell* c = &cells[i];
+        if (c->live && !memcmp(c->launch.name, name, SYS_BOOT_PATH_MAX)) {
+            r = hcall(SYS_OP_CELL_STOP, system_, c->index, c->incarnation, 0, 0, 0);
+            if (r < 0 && r != SYS_E_INVALID)
+                return r;
+            c->replacing |= r == 0; /* an ended cell can still have its EXITED in flight */
+        }
+    }
+    uint64_t until = cell_ticks() + 5 * cell_ticks_per_second();
+    while (live_label(name)) {
+        if (desktop_count || cell_ticks() >= until)
+            return SYS_E_BUSY;
+        const struct sys_event* e = cell_event_next();
+        if (!e)
+            continue;
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)requests) {
+            request(e, 0, 0);
+        } else if (!target_request(e, 0, 0)) {
+            lifecycle(e);
+            cell_event_done();
+        }
+    }
+    return desktop_count ? SYS_E_BUSY : 0;
+}
+
 /* How many live or waiting cells init started from object o: counted
  * from the tables they are in, so that a cell's EXITED, a failed start and
  * a refused park each lower it by leaving them. */
@@ -3525,14 +3596,15 @@ static void role_ended(int64_t k, int64_t code) {
 /* A started cell wired (finish) and marked as started from object o: the
  * index, or the error, the cell then stopped. */
 static int64_t finish_start(
-    struct cell* c,
-    uint32_t     flags,
-    uint32_t     inc,
-    int64_t      e0,
-    int64_t      o1,
-    const char*  name,
-    uint32_t     o,
-    uint64_t     ram_share) {
+    struct cell*  c,
+    uint32_t      flags,
+    uint64_t      inc,
+    int64_t       e0,
+    int64_t       o1,
+    const char*   name,
+    const uint8_t hash[SHA256_SIZE],
+    uint32_t      o,
+    uint64_t      ram_share) {
     c->launch = (struct launch){
         .mem = objects[o].mem,
         .size = objects[o].size,
@@ -3543,11 +3615,20 @@ static int64_t finish_start(
     memcpy(c->launch.name, name, length(name, sizeof c->launch.name - 1));
     int64_t r = finish(c, flags, inc, e0, o1, name); /* live in its record either way */
     c->from = (uint8_t)(o + 1);
-    return r;
+    if (r < 0)
+        return r;
+    char     pin[INIT_PIN_NAME_MAX];
+    uint32_t n = app_pin(pin, name);
+    r = pin_put(pin, n, hash);
+    if (r < 0) {
+        (void)hcall(SYS_OP_CELL_STOP, system_, c->index, inc, 0, 0, 0);
+        return r;
+    }
+    return c->index;
 }
 
 /* The start that waits for the end of incarnation inc in slot k, or NULL. */
-static struct pending* pending_behind(int64_t k, uint32_t inc) {
+static struct pending* pending_behind(int64_t k, uint64_t inc) {
     for (uint32_t i = 0; i < PENDING_MAX; i++) {
         if (pending[i].used && pending[i].slot == k && pending[i].waits == inc) {
             return &pending[i]; /* one waits for each incarnation */
@@ -3636,7 +3717,7 @@ static void retire_desktop(struct cell* comp) {
 /* Prefer the original slot. If another cell or one of its shares still
  * occupies it, walk possible slots. Skip cells whose EXITED is in init's
  * inbox so this start never overtakes another incarnation's accounting. */
-static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint32_t* inc) {
+static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint64_t* inc) {
     uint32_t next = 0;
     uint32_t k = r->index;
     for (;;) {
@@ -3644,7 +3725,7 @@ static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint
         if (cell_of(k) == NULL) {
             struct launch* b = &r->launch;
             result = cell_start(
-                k, b->flags, b->mem, b->size, b->name, boot, owner, b->ram_share, inc, NULL);
+                k, b->flags, b->mem, b->size, b->name, boot, owner, b->ram_share, inc, NULL, NULL);
             if (result >= 0)
                 return result;
             if (result != SYS_E_INVALID && result != SYS_E_FULL)
@@ -3671,7 +3752,7 @@ static int64_t restart_slot(struct restart* r, int64_t boot, int64_t owner, uint
     }
 }
 
-static int record_restart(struct restart* r, int64_t k, uint32_t inc, int64_t owner) {
+static int record_restart(struct restart* r, int64_t k, uint64_t inc, int64_t owner) {
     struct cell* c = cell_add(k, inc);
     if (c == NULL)
         fail("no record for a restarted cell");
@@ -3682,7 +3763,7 @@ static int record_restart(struct restart* r, int64_t k, uint32_t inc, int64_t ow
 
 /* Init handles one event at a time. Check tracking room immediately before
  * starting; a gateway request may have used the last record since a retry. */
-static int64_t try_restart_fs(uint32_t* inc) {
+static int64_t try_restart_fs(uint64_t* inc) {
     if (desktop_count || !cell_room())
         return SYS_E_FULL;
     if (!fs_restarting.boot) {
@@ -3728,7 +3809,7 @@ static void renew_source_assets(void) {
 static void restore_fs(void) {
     if (!fs_restarting.deadline || cell_ticks() < fs_restarting.next)
         return;
-    uint32_t inc;
+    uint64_t inc;
     int64_t  k = try_restart_fs(&inc);
     if ((k == SYS_E_FULL || k == SYS_E_BUSY) && cell_ticks() < fs_restarting.deadline) {
         if (!fs_restarting.next)
@@ -3763,7 +3844,7 @@ static void restore_fs(void) {
 }
 
 static int64_t restart_cell(struct restart* r) {
-    uint32_t inc;
+    uint64_t inc;
     int64_t  k = restart_slot(r, restarting.boot, restarting.sync, &inc);
     if (k == SYS_E_BUSY && to_replicator) {
         uint64_t now = cell_ticks();
@@ -3886,7 +3967,7 @@ static void restore_desktop(void) {
 static void exited(const struct sys_boot_message* m) {
     int64_t      k = m->cell;
     struct cell* c = cell_of(k);
-    int          ours = c != NULL && c->live && m->incarnation == c->incarnation;
+    int          ours = c != NULL && c->live && m->incarnation == (uint32_t)c->incarnation;
     if (to_gateway != 0 && !(ours && k == gateway)) {
         tell_or_say(to_gateway, 0, k, m);
     }
@@ -3930,9 +4011,12 @@ static void exited(const struct sys_boot_message* m) {
         previous_fs = (struct restart){ .index = c->index, .launch = c->launch };
         recovering = 1;
     }
-    if (!recovering && m->code != 0 && first_code == 0) {
+    if (!recovering && !(c->replacing && m->code == SYS_EXIT_STOPPED) && m->code != 0
+        && first_code == 0)
+    {
         first_code = m->code < 0 ? 1 : m->code;
     }
+    c->replacing = 0;
     if (c->client && to_display != 0) {
         tell_or_say(to_display, SYS_BOOT_GONE, k, NULL);
     }
@@ -3962,7 +4046,7 @@ static void exited(const struct sys_boot_message* m) {
     {
         role_ended(k, m->code);
     }
-    struct pending* p = pending_behind(k, m->incarnation);
+    struct pending* p = pending_behind(k, c->incarnation);
     if (p == NULL) {
         cell_forget(c);
     } else {
@@ -3970,7 +4054,15 @@ static void exited(const struct sys_boot_message* m) {
         reply(
             INIT_START,
             finish_start(
-                c, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1, p->ram_share),
+                c,
+                p->flags,
+                p->incarnation,
+                p->e0,
+                p->o1,
+                p->name,
+                p->hash,
+                p->object - 1,
+                p->ram_share),
             NULL);
     }
     if (replace_fs) {
@@ -3983,14 +4075,15 @@ static void exited(const struct sys_boot_message* m) {
  * heard end yet, parked behind the latest cell there: 0, or with the
  * table full the cell stopped, what was made dropped, and SYS_E_FULL. */
 static int64_t park(
-    struct cell* c,
-    uint32_t     flags,
-    uint32_t     inc,
-    int64_t      e0,
-    int64_t      o1,
-    const char*  name,
-    uint32_t     o,
-    uint64_t     ram_share) {
+    struct cell*  c,
+    uint32_t      flags,
+    uint64_t      inc,
+    int64_t       e0,
+    int64_t       o1,
+    const char*   name,
+    const uint8_t hash[SHA256_SIZE],
+    uint32_t      o,
+    uint64_t      ram_share) {
     for (uint32_t i = 0; i < PENDING_MAX; i++) {
         struct pending* p = &pending[i];
         if (!p->used) {
@@ -4000,6 +4093,7 @@ static int64_t park(
             p->waits = c->latest;
             p->flags = flags;
             p->object = o + 1;
+            memcpy(p->hash, hash, SHA256_SIZE);
             p->ram_share = ram_share;
             p->e0 = e0;
             p->o1 = o1;
@@ -4024,8 +4118,7 @@ static int64_t park(
  * a named cell's table is chained from its start's name and its words
  * (sv/space.c, space_table_id); a
  * system cell's label is refused, since its heap and store are the
- * system's. A start pins nothing: a running cell roots its binary, and
- * pins are the person's. */
+ * system's. */
 static int64_t start_prepare(const struct init_request* q) {
     uint64_t n = length(q->name, sizeof q->name);
     int      hash_sign = 0;
@@ -4047,7 +4140,7 @@ static int64_t start_prepare(const struct init_request* q) {
     if ((q->flags & SYS_CELL_CLIENT) != 0 && to_display == 0) {
         return SYS_E_INVALID; /* a client of nobody would wait forever */
     }
-    if (!cell_room()) {
+    if (!cell_room() && !live_label(q->name)) {
         return SYS_E_FULL; /* INIT_CELLS_MAX cells of init's run: no record for one more */
     }
     int64_t             o = object_for(q->hash);
@@ -4075,7 +4168,7 @@ static int64_t start_request(const struct init_request* q, int* later) {
     if (r == 0 && to_replicator != 0) {
         r = pair(&o0, &o1);
     }
-    uint32_t inc = 0;
+    uint64_t inc = 0;
     if (r == 0) {
         bool resource_refused;
         r = cell_start(
@@ -4088,7 +4181,8 @@ static int64_t start_request(const struct init_request* q, int* later) {
             o0,
             q->size,
             &inc,
-            &resource_refused);
+            &resource_refused,
+            q->hash);
         if (resource_refused)
             r = INIT_E_ASSETS;
     }
@@ -4101,7 +4195,7 @@ static int64_t start_request(const struct init_request* q, int* later) {
     }
     struct cell* c = cell_of(r);
     if (c != NULL) { /* its latest cell's EXITED is queued behind this request */
-        int64_t parked = park(c, q->flags, inc, e0, o1, q->name, (uint32_t)o, q->size);
+        int64_t parked = park(c, q->flags, inc, e0, o1, q->name, q->hash, (uint32_t)o, q->size);
         *later = parked == 0;
         return parked;
     }
@@ -4109,7 +4203,7 @@ static int64_t start_request(const struct init_request* q, int* later) {
     if (c == NULL) {
         fail("bug: no record for a started cell after start_prepare found one");
     }
-    return finish_start(c, q->flags, inc, e0, o1, q->name, (uint32_t)o, q->size);
+    return finish_start(c, q->flags, inc, e0, o1, q->name, q->hash, (uint32_t)o, q->size);
 }
 
 /* Whether cell holds a role of the root's that the gateway may neither
@@ -4223,7 +4317,9 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
         fail("bug: the roots after a stage"); /* the listing and the map were made before it */
     }
     held = NULL;
-    if (result < 0 && collected_held && (q.kind == INIT_PIN || q.kind == INIT_PUSH)) {
+    if (result < 0 && collected_held
+        && (q.kind == INIT_START || q.kind == INIT_PIN || q.kind == INIT_PUSH))
+    {
         /* A collection ran inside this request and kept what is under the
          * request's hash as the request's own, and the request was then
          * refused. If the store holds an entry there that nothing else
@@ -4231,7 +4327,7 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
          * was to replace), it is garbage the collection did not count,
          * and the flag it cleared is set again. Only then: a refused
          * request that left none must not make the next one collect. */
-        const uint8_t* h = q.kind == INIT_PIN ? q.hash : hash;
+        const uint8_t* h = q.kind == INIT_PUSH ? hash : q.hash;
         if (cache_keyed(h) && !rooted(h)) {
             garbage = 1;
         }

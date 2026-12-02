@@ -60,7 +60,8 @@ _Static_assert(
 #define INIT_START 1    /* CELL_START of the cached binary hash under name, a client of */
                         /* the compositor with SYS_CELL_CLIENT, a development start with */
                         /* SYS_CELL_DISCARD, an owner under a replicator, */
-                        /* as at boot; it pins nothing. The cell's index; SYS_E_INVALID */
+                        /* as at boot. Replaces the cell at name and pins app/<name> */
+                        /* to the requested hash. The cell's index; SYS_E_INVALID */
                         /* for a system cell's name or one with '#', KV_E_CORRUPT for an */
                         /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
                         /* no slot, every binary object in use, or as many cells of init's */
@@ -80,7 +81,6 @@ _Static_assert(
                         /* have made room (COLLECT) */
 #define INIT_PIN 5      /* name pinned to hash, which need not be cached: 0; SYS_E_FULL for */
                         /* a 65th pin or at the cache's cap, or that collection's refusal. */
-                        /* Pins are only PIN's */
 #define INIT_UNPIN 6    /* the pin name deleted: 0, or INIT_E_NOBINARY for no such pin; never */
                         /* refused by the cap */
 #define INIT_BINARIES 7 /* the listing into init's object: the count of binaries */

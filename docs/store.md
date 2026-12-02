@@ -1088,9 +1088,9 @@ of entry, told apart by the key's first byte:
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
 
 The `i` is the letter of a binary's earlier name, image; the byte is
-stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. Pins are written
-only by a person's or an agent's PIN and deleted by UNPIN; a start pins
-nothing. A store holds 64 pins at most: init refuses a 65th, and a store
+stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. PIN sets a named pin. A successful START sets
+`app/<label>` to the requested code or byte hash. UNPIN removes either kind.
+A cell exiting leaves its label pin in place. A store holds 64 pins at most: init refuses a 65th, and a store
 with more is not one init wrote, which init's collection and listing
 refuse. A pin may name a hash the cache does not hold. The entry:
 
