@@ -10,7 +10,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 |---|---|---|
 | `tests/hello`, one synchronous NOP / batched NOP | 23.956 µs / 27 ns, medians of 14 boots on the shared Mac (22.144–32.984 µs / 26–41 ns). G3 single boot 71.361 µs / 69 ns. Selected KV, two boots 46.598–50.517 µs / 41 ns. | [Dec 2, selected KV](kvr-owner-mapping.md) · [Dec 2, G3](g3-label-replacement.md#guest-hello) · [Dec 1, the ring as bytes](sv-a2-ring-bytes.md#testshello) |
 | Same benchmark, larger reference series | 22.044 µs / 26 ns, medians across 82 boots (21.503–23.367 µs / 25–30 ns). | [Nov 27, huge pages off](huge-pages-off.md#testshello) |
-| Same benchmark, A3 mailbox taker rotation | 75.255 µs / 58 ns, medians of three boots on the shared Mac (55.314–86.184 µs / 51–60 ns). | [Dec 2, mailbox taker rotation](sv-mailbox-cursor.md) |
+| Same benchmark, A3 mailbox offers | 312.374 µs / 841.5 ns, medians of two boots on the shared Mac (291.747–333.000 µs / 65–1618 ns). | [Dec 2, per-message offers](sv-mailbox-offers.md) |
 | Browser synchronous / batched NOP | 9.78 µs / 122.5 ns, medians of 16 runs, measured by the host clock in headless Chromium 149. | [Nov 29, unkernel](unkernel-df6d726.md) |
 | Two-cell request/reply, one doorbell per side | 50.28 µs median (48.46–52.32), six boots, 10 GiB guest. | [Nov 20, EL0](el0-cells.md) |
 | First write after commit / revoke 1 GiB with backing retained | 82.71 µs per block / 5.61 ms, medians of six boots. The neighboring cell's largest counter gap during revoke had a median of 1.00 µs. | [Nov 20, EL0](el0-cells.md) |

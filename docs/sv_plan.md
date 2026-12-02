@@ -173,11 +173,13 @@ the buffer, rendezvous or are discarded. After every op it checks credits,
 queue contents, the sender's backlog and every unread CQ entry. The trace
 fills the CQs, closes each side with work pending and reuses a sender's slot.
 It checks offers after independent CQ tail releases and after another
-taker's pull, both credited takers' CLOSED events on the last SEND drop, and a deferred TAKEN ahead
-of its reply when a bidirectional cell frees a single CQ entry.
+taker's pull, both credited takers' CLOSED events on the last SEND drop,
+and a deferred TAKEN ahead of its reply when a bidirectional cell frees
+a single CQ entry.
 The mixed ring streams also check pending counts and FIFO sequence numbers.
-Paired hello measurements for the [extraction](measurements/sv-a3-mailbox.md)
-and [taker rotation](measurements/sv-mailbox-cursor.md).
+Paired hello measurements for the [extraction](measurements/sv-a3-mailbox.md),
+[taker rotation](measurements/sv-mailbox-cursor.md) and
+[per-message offers](measurements/sv-mailbox-offers.md).
 
 ```mermaid
 flowchart LR
