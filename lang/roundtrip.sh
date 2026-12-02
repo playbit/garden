@@ -56,6 +56,9 @@ printf '%064d\n' 1 > "$leaf"
 graph leaves.store open main w >/dev/null
 graph leaves.store import w "$OUT/leaves" --source >/dev/null
 graph leaves.store commit w base >/dev/null
+status=0
+"$lang" graph "$OUT/leaves.store" hash main c.tool. >/dev/null 2>&1 || status=$?
+[ "$status" = 2 ] || fail "binary hash accepted an empty final name"
 graph leaves.store merge other main >/dev/null
 printf '%064d\n' 2 > "$leaf"
 graph leaves.store import w "$OUT/leaves" --source >/dev/null

@@ -860,6 +860,8 @@ static uint32_t ns_at(const struct graph_model* m, const char* path) {
     while (*s != 0 && n != 0) {
         const char* dot = strchr(s, '.');
         uint32_t    len = dot != NULL ? (uint32_t)(dot - s) : (uint32_t)strlen(s);
+        if (dot != NULL && dot[1] == 0)
+            return 0;
         n = model_child(m, n, s, len);
         s = dot != NULL ? dot + 1 : s + len;
     }
