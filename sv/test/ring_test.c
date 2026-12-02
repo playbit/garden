@@ -7,8 +7,10 @@
  * left; the rest start by CELL_START and SPAWN. A cell's RAM is a mapping
  * of its first GiB in which only what its task was granted can be read or
  * written, so an access by sv past what cell_in_ram admits is a fault
- * here. The threads are steps (cell_step) taken one at a time, in the
- * order the bytes say.
+ * here. The threads are steps taken one at a time, in the order the bytes
+ * say: a step serves the exit of the task the thread was inside and goes
+ * on, as the real loop does under one hold of the lock, until the thread
+ * sleeps or is inside a task again (thread_step).
  *
  * A run reads its bytes in order; past the end every byte is 0 and the
  * run ends at the next step. A boot takes one byte first, at the run's
@@ -22,9 +24,10 @@
  *            and when every thread is asleep, the step is the main
  *            thread's and the next byte an event no cell's op made
  *            (device_event)
- *   then     nothing more for a thread that is lent, to stop, or serves
- *            the rest of a drain; else what its cell's task did before it
- *            left (task_runs): the low nibble of a byte selects a
+ *   then     nothing more for a thread that was not inside a task (one
+ *            woken to end its cell or to finish a parked drain); else
+ *            what the task did before it left (task_runs): the low
+ *            nibble of a byte selects a
  *            doorbell (0..9, 12..15; 9 a longer batch, 15 one that ends
  *            in a WAIT; 1 + bits 4..5 slots), a fault (10), a call from the
  *            fault slot (11), a batch whose own op writes the ring's head
@@ -138,7 +141,8 @@ static struct {
     bool           asleep[CELLS]; /* a thread asleep on its wake word, as it was */
     uint32_t       seen[CELLS];
     bool           threads[CELLS]; /* the threads the host made */
-    bool           running[CELLS]; /* the tasks that may be running during this step */
+    uint32_t       task[CELLS];    /* 1 + the cell whose task a thread is inside; 0: none */
+    bool           entering;       /* a thread goes on from a step to its task's door */
     uint32_t       wait_at[CELLS]; /* 1 + the slot of the WAIT a cell is parked at; 0: none */
     bool           booting;        /* in boot, where the host refuses nothing */
     uint32_t       runnable, waiting, parked;
@@ -607,6 +611,16 @@ void vm_run(struct vm* vm, struct vm_exit* e) {
         e->kind = VM_EXIT_INTR;
         return;
     }
+    if (m.entering) {
+        /* The thread is in this task from here until its next step, which
+         * begins with the task's exit. To the core this call is a kick
+         * that came to nothing, which it must take at any time. */
+        CHECK(m.wait_at[cell_of(vm)->index] != cell_of(vm)->ring_tail + 1);
+        m.task[m.thread] = cell_of(vm)->index + 1;
+        vm->stopped = 0;
+        e->kind = VM_EXIT_INTR;
+        return;
+    }
     vm->reply = 0;
     vm->stopped = 0;
     task_runs(cell_of(vm), e);
@@ -936,26 +950,14 @@ void space_snapshot(struct cell* c) {
 
 /* ---- The other cells' tasks, which run while sv serves one -------------- */
 
-/* The tasks that may be running while a step goes on are those that were
- * when it began: a task enters its cell only on a thread that has taken
- * the lock, which the step holds, so the step starts none. They are the
- * cells that can run and have run, whose turn would be a run of the task
- * (not a parked drain's rest, not a thread asleep for a pause), but the
- * one the step serves, its thread's own or the one it lends itself to. A
- * cell stopped or paused meanwhile, here or before, may be in its task
- * until its kick lands, and counts. Fixed here for the step. */
-static void running_note(uint32_t thread) {
-    const struct cell* served =
-        sv_cell(thread)->lent != NULL ? sv_cell(thread)->lent : sv_cell(thread);
-    for (uint32_t i = 0; i < CELLS; i++) {
-        const struct cell* k = sv_cell(i);
-        m.running[i] = k != served && k->index != thread && k->state == CELL_RUNNABLE && !k->parked
-                    && !k->pause_parked && k->vm_made && k->exit_count != 0;
-    }
-}
-
+/* Whether k's task is running while this step goes on: a thread is
+ * inside it (thread_step). The stepping thread's own task is out: its
+ * exit is what the step began with. */
 static bool runs(const struct cell* k) {
-    return m.running[k->index];
+    for (uint32_t i = 0; i < CELLS; i++)
+        if (m.task[i] == k->index + 1)
+            return true;
+    return false;
 }
 
 /* The slot of h's that a shared entry names, if it still gives h's task a
@@ -973,7 +975,8 @@ static const struct cap* shared_cap(const struct shared* s) {
 }
 
 /* The Memory objects a running task holds with WRITE: what it may write
- * at any moment through a mapping, whatever sv is reading there. */
+ * at any moment through a mapping, whatever sv is reading there. Noted at
+ * a step's start, the stepping thread's own task out. */
 static void shared_gather(void) {
     m.nshared = 0;
     for (uint32_t i = 0; i < CELLS; i++) {
@@ -1758,6 +1761,8 @@ static void world_end(void) {
     host_refuse = 0;
     m.writes = 0;
     m.thread = NO_THREAD;
+    m.entering = false; /* a HALT may have come in a turn that went on to a task */
+    memset(m.task, 0, sizeof m.task);
     for (uint32_t i = 0; i < CELLS; i++)
         (void)sv_cell_stop(i);
     for (uint32_t turn = 0; turn < 4 * CELLS && m.runnable + m.waiting != 0; turn++) {
@@ -1861,6 +1866,38 @@ static void device_event(uint8_t b) {
     }
 }
 
+/* One step of slot i's thread, as the real loop takes it (sv/host.c,
+ * thread_entry): the exit of the task it was inside, served; and then, in
+ * the same hold of the lock, whatever follows without a task: its cell
+ * ended for a stop, a lend ended, a parked drain finished, a pause
+ * parked. It ends where the thread lets go of the lock: asleep, or
+ * inside a task again, its own cell's or the one it lends itself to,
+ * which runs from here while other threads step. So no other thread
+ * steps between a cell's doorbell and what its own thread makes of it.
+ * Bound: a turn without a task ends a cell or a lend, parks, or finishes
+ * one drain. */
+static void thread_step(uint32_t i) {
+    struct cell* c = sv_cell(i);
+    if (m.task[i] != 0) { /* the task is out: stopped, as vm_run leaves it */
+        struct cell* in = sv_cell(m.task[i] - 1);
+        if (in->vm_made && !in->vm.reaped)
+            in->vm.stopped = 1;
+        m.task[i] = 0;
+    }
+    if (m.writes != 0)
+        shared_gather();
+    m.thread = i;
+    m.asleep[i] = cell_step(c);
+    m.entering = true;
+    for (uint32_t turns = 0; !m.asleep[i] && m.task[i] == 0; turns++) {
+        CHECK(turns < 8);
+        m.asleep[i] = cell_step(c);
+    }
+    m.entering = false;
+    m.seen[i] = c->wake;
+    m.thread = NO_THREAD;
+}
+
 static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     memset(&m, 0, offsetof(__typeof__(m), ngrants));
     memset(m.ngrants, 0, sizeof m.ngrants);
@@ -1895,14 +1932,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
             } else {
                 host_refuse = b >> 2 == 63 ? 1 + next() % 8u : 0;
                 m.writes = b >> 2 == 62 ? next() % 8u : 0;
-                m.thread = i;
-                running_note(i);
-                if (m.writes != 0)
-                    shared_gather();
-                m.asleep[i] = cell_step(sv_cell(i));
-                m.seen[i] = sv_cell(i)->wake;
-                m.thread = NO_THREAD;
-                memset(m.running, 0, sizeof m.running);
+                thread_step(i);
                 host_refuse = 0;
                 m.writes = 0;
             }

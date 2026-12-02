@@ -135,20 +135,22 @@ flowchart LR
   `cell.c` calls `sv_die` 98 times, and no bytes of a cell's may reach
   one.
 - **Shared memory changes under `sv`.** While a step runs, the tasks
-  that were running when it began, never the cell being served, write
-  Memory objects they hold with WRITE, a binary's words among them, and
-  release events. They write wherever the core
+  that other threads are inside write Memory objects they hold with
+  WRITE, a binary's words among them, and release events. They write wherever the core
   asks whether it holds the lock, which is at every change of a table or
   a queue, and between a start's read of a binary and its copy.
 - **The thread is a step.** `cell_step` is one turn of a slot's thread
   and says when to sleep. The shell's loop calls it for good
-  ([`sv/host.c`](../sv/host.c)), and the test calls it in the order the
-  bytes say.
+  ([`sv/host.c`](../sv/host.c)). The test calls it in the order the
+  bytes say, and lets a thread go on as the real one does under one hold
+  of the lock, until it sleeps or is inside a task again. So no other
+  thread steps between a cell's doorbell and what its own thread makes
+  of it.
 
 Sixteen bugs planted in `cell.c` one at a time, among them a dropped
 bounds check, a hold not taken, a clone that gives WRITE, an unchecked
 `cq_tail` and a wake that is lost, each fail in the build's 32 streams.
-The streams reach 74% of `cell.c`'s lines. Fuzzing from them found no
+The streams reach 73% of `cell.c`'s lines. Fuzzing from them found no
 failure in the core.
 [Coverage, the planted bugs and hello](measurements/sv-a2-ring-bytes.md)
 

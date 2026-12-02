@@ -86,18 +86,19 @@ the share of lines given below.
 ## The host tests
 
 `_build/ringtest` runs its 32 streams of 16,384 bytes twice each in
-0.36 s under ASan and UBSan, and `_build/captest` its four seeds as
+0.33 s under ASan and UBSan, and `_build/captest` its four seeds as
 before, with the same four answers as on main.
 
 Line coverage of the core by the 32 streams, measured with a build of the
 same four files under `-fprofile-instr-generate -fcoverage-mapping`:
-`sv/cell.c` 73.6% of lines and 68.3% of branches, `sv/cap.c` 67.1% and
-60.1%. Of `cell.c`'s 188 functions 19 are not entered: the boot's own
+`sv/cell.c` 72.6% of lines and 67.4% of branches, `sv/cap.c` 67.8% and
+60.9%. Of `cell.c`'s 188 functions 23 are not entered: the boot's own
 loaders and reports, the program catalog's, a device's completion and
-offer, a recount of RAM, a delivery queued behind another, and a table
-too full for a message's capabilities. The figure moves by a point or
-two with any change to how the streams are read, 71.6% to 74.7% over
-this change's revisions. The eviction of stack aliases in `cell_share_fits` is not
+offer, a recount of RAM, a delivery queued behind another, a spawn's
+bound namespace, a start's sync endpoint and its frozen resources, and
+a table too full for a message's capabilities. The figure moves by a
+point or two with any change to how the streams are read, 71.6% to
+74.7% over this change's revisions. The eviction of stack aliases in `cell_share_fits` is not
 reached either. Nor are four of the places a wake is made, found by an
 independent review with a trap planted at each: the second cell a
 doorbell that ends in a WAIT makes runnable (`wake_if_waiting`), a
@@ -131,11 +132,12 @@ them came from those.
 | A thread the host refused is taken as made | a thread `sv` counts that the host did not make |
 | `op_wait` parks without its note of the parked drain | a cell that ran before its WAIT was served |
 
-Fuzzing found no failure in the core. On the test as it is, five minutes
-of `gmake fuzz` from the streams, with inputs to 4 KiB, ran 65,162
-inputs at 216 a second. On earlier versions of it, with fewer checks:
-two sessions of ten minutes with inputs to 16 KiB ran 18,576 and 43,675
+Fuzzing found no failure in the core. On the test as it is, two and a
+half minutes of `gmake fuzz` from the streams, with inputs to 4 KiB,
+ran 35,364 inputs at 234 a second. On earlier versions of it, with
+fewer checks or a looser model of which tasks run: 65,162, 27,403 and
+19,558 inputs in sessions of five minutes and less at the same length;
+two sessions of ten minutes with inputs to 16 KiB, 18,576 and 43,675
 inputs at 49 to 72 a second, the first ending in a fault of the model's
-own, a write to the ring of a cell not yet made, since fixed; four
-minutes with inputs to 4 KiB ran 55,230; and two minutes from an empty
-corpus ran 480,806 short inputs at 3,973 a second.
+own, a write to the ring of a cell not yet made, since fixed; and two
+minutes from an empty corpus, 480,806 short inputs at 3,973 a second.
