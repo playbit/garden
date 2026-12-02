@@ -47,12 +47,13 @@ int lang_test_batch(char* program, int (*run)(int, char**)) {
             perror("lang batch: waitpid");
             return 125;
         }
-        if (!WIFEXITED(status) || WEXITSTATUS(status) == 125) {
+        int code = WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+        if (code == 125) {
             fprintf(
                 stderr, "lang batch: %s %s failed (wait status %d)\n", field[2], field[3], status);
             return 125;
         }
-        if (printf("%d\n", WEXITSTATUS(status)) < 0 || fflush(stdout))
+        if (printf("%d\n", code) < 0 || fflush(stdout))
             return 125;
     }
 }
