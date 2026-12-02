@@ -113,7 +113,7 @@ void space_release_cell(struct cell* c);
  * thread that serves the cell. */
 void space_vm_busy(struct cell* c, bool busy);
 /* The last capability to the space went, from a table or a message
- * (sv/cell.c, cap_release): its writes not yet committed go with it, its
+ * (sv/mailbox.c, cap_release): its writes not yet committed go with it, its
  * units free and no longer charged to any share, so that the next to open
  * it, by id or by a binary's name, reads what was committed, as the next
  * boot would (docs/m2.md 1: uncommitted writes are lost with the cell). */

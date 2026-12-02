@@ -29,7 +29,7 @@ static uint32_t state_of(const struct cell* c) {
 }
 
 /* Whether cell k holds the System with WRITE: changes what runs. Its
- * count, kept as its slots enter and leave (sv/cell.c, holder_enter),
+ * count, kept as its slots enter and leave (sv/mailbox.c, holder_enter),
  * not a walk of its table. */
 static int holds_system(const struct cell* k) {
     return k->system_writes != 0;
