@@ -2756,16 +2756,9 @@ static int64_t                  build_on_miss(const uint8_t key[COMPILED_KEY]) {
                     continue;
                 if (target_request(e, i, 0))
                     break;
-                if (requests && e->endpoint == (uint64_t)requests) {
-                    struct init_request waiting;
-                    if (e->kind == SYS_EVENT_MESSAGE && !e->ncaps && e->size == sizeof waiting) {
-                        memcpy(&waiting, e->payload, sizeof waiting);
-                        if (waiting.kind == INIT_START) {
-                            cell_event_remove(i);
-                            reply(INIT_START, SYS_E_BUSY, NULL);
-                            break;
-                        }
-                    }
+                if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
+                    if (request(e, i, 0))
+                        break;
                     continue;
                 }
                 lifecycle(e);
@@ -4151,9 +4144,10 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
     } else {
         memcpy(&q, e->payload, sizeof q);
     }
-    /* Gateway requests are serialized. Do not nest a start or disturb an
-     * active cache transaction while its resource lookup is waiting. */
-    if (!allow_start && (q.kind == INIT_START || held))
+    /* A recovery lookup between requests can leave a new START for the
+     * outer loop. While a start or publication holds a cache root, answer
+     * competing requests before their caller's deadline. */
+    if (!allow_start && !held && q.kind == INIT_START)
         return 0;
     for (uint32_t i = 0; i < e->ncaps; i++) {
         if (i == 0 && e->ncaps == 1 && q.kind == INIT_PUSH && transfer == NULL) {
@@ -4163,35 +4157,43 @@ static int request(const struct sys_event* e, uint32_t index, int allow_start) {
         }
     }
     cell_event_remove(index);
-    uint8_t hash[SHA256_SIZE];
-    memset(hash, 0, sizeof hash);
+    uint32_t kind = request_fields(&q) ? q.kind : 0;
+    if (kind == INIT_HALT) {
+        commit_if_dirty();
+        hcall(SYS_OP_HALT, (uint64_t)system_, 0, 0, 0, 0, 0);
+        fail("HALT returned");
+    }
+    if (kind == INIT_STOP || kind == INIT_PAUSE || kind == INIT_RESUME) {
+        int64_t r = INIT_E_ROLE;
+        if (!holds_role(q.cell)) {
+            if (kind == INIT_STOP)
+                r = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, q.cell, q.incarnation, 0, 0, 0);
+            else if (q.cell != self_index)
+                r = hcall(
+                    SYS_OP_CELL_PAUSE,
+                    (uint64_t)system_,
+                    q.cell,
+                    kind == INIT_PAUSE ? SYS_PAUSE : SYS_RESUME,
+                    q.incarnation,
+                    0,
+                    0);
+        }
+        reply(q.kind, r, NULL);
+        return 1;
+    }
+    if (!allow_start && held) {
+        diagnostic_size = 0;
+        reply(q.kind, kind ? SYS_E_BUSY : SYS_E_INVALID, NULL);
+        return 1;
+    }
+    uint8_t hash[SHA256_SIZE] = { 0 };
     int64_t result = SYS_E_INVALID;
     int     later = 0;
     held = q.kind == INIT_START || q.kind == INIT_PIN ? q.hash : NULL; /* a PUSH sets its own */
     collected_held = 0;
     diagnostic_size = 0;
-    switch (request_fields(&q) ? q.kind : 0) {
-        case INIT_START: result = start_request(&q, &later); break;
-        case INIT_STOP:
-            result = INIT_E_ROLE; /* what runs the system ends with the run */
-            if (!holds_role(q.cell)) {
-                result = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, q.cell, q.incarnation, 0, 0, 0);
-            }
-            break;
-        case INIT_PAUSE:
-        case INIT_RESUME: {
-            uint64_t how = q.kind == INIT_PAUSE ? SYS_PAUSE : SYS_RESUME;
-            result = INIT_E_ROLE; /* what runs the system, init among it */
-            if (!holds_role(q.cell) && q.cell != self_index) {
-                result = hcall(
-                    SYS_OP_CELL_PAUSE, (uint64_t)system_, q.cell, how, q.incarnation, 0, 0);
-            }
-            break;
-        }
-        case INIT_HALT:
-            commit_if_dirty();
-            hcall(SYS_OP_HALT, (uint64_t)system_, 0, 0, 0, 0, 0);
-            fail("HALT returned");
+    switch (kind) {
+        case INIT_START:    result = start_request(&q, &later); break;
         case INIT_PUSH:     result = push(&q, hash); break;
         case INIT_PIN:
         case INIT_UNPIN:    result = pin_request(&q); break;
