@@ -1065,12 +1065,11 @@ static void offer(uint32_t e) {
     offer_cells(e, 0, after);
 }
 
-/* The e handles at d of a MSG_SEND or a SPAWN, into sent and caps: each
- * valid, none the endpoint sent on nor its peer, where the message lands
- * (a direction's last RECV parked in its own queue would never close it:
- * Decision 18 of docs/mailbox.md 13), no two the same (docs/mailbox.md 3).
- * Their count, or an error, before anything moves: Decision 6, handles
- * move, with their rights as they are. */
+/* Validate the e distinct attachment handles at d before moving any.
+ * MSG_SEND excludes its sending handle and every handle to the destination
+ * endpoint. A different handle to the sending endpoint may travel. A last
+ * RECV in its own queue would keep the direction open (docs/mailbox.md 3).
+ * SPAWN has no sending handle. */
 int64_t read_handles(
     struct cell*      c,
     uint64_t          d,

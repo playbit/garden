@@ -240,10 +240,11 @@ sequenceDiagram
   incarnation (section 6) in the message; a sender that has ended, or
   whose slot runs another cell by then, is told nothing. A message `sv`
   itself queues, a boot message, has no sender and never pends.
-- **Neither the endpoint sent on nor its peer, where the message lands,
-  may be among the handles sent**, and the handles must be distinct:
-  `SYS_E_INVALID`. A direction's last RECV parked in its own queue could
-  never be taken, so the direction would never close. The rule does not
+- **Attachment handles must be distinct.** Attaching the handle used to
+  send, or any handle to the peer endpoint where the message lands,
+  returns `SYS_E_INVALID`. A separate transferable handle to the sending
+  endpoint may travel in the message. A direction's last RECV parked in its
+  own queue could never be taken, so the direction would never close. The rule does not
   reach a cycle through two Channels, each direction's last RECV sitting
   in the other's queue: nobody can take either message, the counts stay
   at one for the capabilities in transit, and neither direction closes;
