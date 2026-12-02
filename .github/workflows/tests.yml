@@ -11,13 +11,22 @@ permissions:
 
 jobs:
   tests:
-    runs-on: macos-latest
+    # Run fork contributions on a fresh VM. The Playbit Macs also serve private repositories.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-latest' || 'playbit-mac' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Check installed Playbit tools
+        if: runner.environment == 'self-hosted'
+        run: |
+          /opt/homebrew/opt/make/bin/gmake --version
+          /opt/homebrew/opt/llvm/bin/clang --version
+          /opt/homebrew/opt/lld/bin/ld.lld --version
+          echo /opt/homebrew/opt/make/bin >> "$GITHUB_PATH"
       - name: Check Homebrew toolchain
+        if: runner.environment == 'github-hosted'
         id: brew
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
