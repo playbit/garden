@@ -138,6 +138,7 @@ static struct {
     bool           asleep[CELLS]; /* a thread asleep on its wake word, as it was */
     uint32_t       seen[CELLS];
     bool           threads[CELLS]; /* the threads the host made */
+    bool           running[CELLS]; /* the tasks that may be running during this step */
     uint32_t       wait_at[CELLS]; /* 1 + the slot of the WAIT a cell is parked at; 0: none */
     bool           booting;        /* in boot, where the host refuses nothing */
     uint32_t       runnable, waiting, parked;
@@ -935,23 +936,34 @@ void space_snapshot(struct cell* c) {
 
 /* ---- The other cells' tasks, which run while sv serves one -------------- */
 
-/* Whether k's task may be running while this step goes on: a cell that
- * can run and has run, but the one whose exit the step serves, which is
- * stopped. A cell that waits is stopped in its doorbell, and a paused one
- * out of its task. */
+/* The tasks that may be running while a step goes on are those that were
+ * when it began: a task enters its cell only on a thread that has taken
+ * the lock, which the step holds, so the step starts none. They are the
+ * cells that can run and have run, whose turn would be a run of the task
+ * (not a parked drain's rest, not a thread asleep for a pause), but the
+ * one the step serves, its thread's own or the one it lends itself to. A
+ * cell stopped or paused meanwhile, here or before, may be in its task
+ * until its kick lands, and counts. Fixed here for the step. */
+static void running_note(uint32_t thread) {
+    const struct cell* served =
+        sv_cell(thread)->lent != NULL ? sv_cell(thread)->lent : sv_cell(thread);
+    for (uint32_t i = 0; i < CELLS; i++) {
+        const struct cell* k = sv_cell(i);
+        m.running[i] = k != served && k->index != thread && k->state == CELL_RUNNABLE && !k->parked
+                    && !k->pause_parked && k->vm_made && k->exit_count != 0;
+    }
+}
+
 static bool runs(const struct cell* k) {
-    if (m.thread != NO_THREAD && (k->index == m.thread || k == sv_cell(m.thread)->lent))
-        return false;
-    return k->state == CELL_RUNNABLE && !k->parked && !k->stopping && !k->paused && k->vm_made
-        && k->exit_count != 0;
+    return m.running[k->index];
 }
 
 /* The slot of h's that a shared entry names, if it still gives h's task a
- * writable Memory object: NULL once the capability left, was lent, or the
- * cell is another or no longer runs. */
+ * writable Memory object: NULL once the capability left or was lent, or
+ * the cell ended. */
 static const struct cap* shared_cap(const struct shared* s) {
     const struct cell* h = sv_cell(s->cell);
-    if (!runs(h) || h->incarnation != s->incarnation || s->slot >= h->caps.top)
+    if (!runs(h) || !live(h) || h->incarnation != s->incarnation || s->slot >= h->caps.top)
         return NULL;
     const struct cap* k = &h->caps.slots[s->slot];
     if (k->generation != s->generation || k->dormant || !(k->rights & SYS_RIGHT_WRITE)
@@ -961,8 +973,7 @@ static const struct cap* shared_cap(const struct shared* s) {
 }
 
 /* The Memory objects a running task holds with WRITE: what it may write
- * at any moment through a mapping, whatever sv is reading there. Called
- * with the step's thread set, so that the cell it serves is left out. */
+ * at any moment through a mapping, whatever sv is reading there. */
 static void shared_gather(void) {
     m.nshared = 0;
     for (uint32_t i = 0; i < CELLS; i++) {
@@ -991,9 +1002,13 @@ static void other_tasks(void) {
             object_at(k->object)->host[(r >> 8) % 256] ^= (uint8_t)(1u << (r >> 28 & 7));
         return;
     }
-    struct cell* k = sv_cell((r >> 2) % CELLS);
-    if (runs(k) && k->ring->cq_tail != k->cq_head)
-        k->ring->cq_tail = k->ring->cq_tail + 1;
+    for (uint32_t j = 0; j < CELLS; j++) { /* the first such cell with an event unread */
+        struct cell* k = sv_cell(((r >> 2) + j) % CELLS);
+        if (runs(k) && live(k) && k->ring->cq_tail != k->cq_head) {
+            k->ring->cq_tail = k->ring->cq_tail + 1;
+            return;
+        }
+    }
 }
 
 /* ---- A task: what a cell writes before it leaves ------------------------ */
@@ -1881,11 +1896,13 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
                 host_refuse = b >> 2 == 63 ? 1 + next() % 8u : 0;
                 m.writes = b >> 2 == 62 ? next() % 8u : 0;
                 m.thread = i;
+                running_note(i);
                 if (m.writes != 0)
                     shared_gather();
                 m.asleep[i] = cell_step(sv_cell(i));
                 m.seen[i] = sv_cell(i)->wake;
                 m.thread = NO_THREAD;
+                memset(m.running, 0, sizeof m.running);
                 host_refuse = 0;
                 m.writes = 0;
             }
