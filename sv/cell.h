@@ -436,6 +436,10 @@ static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {
  * the thread takes first. 0, or SYS_E_FULL when the host refuses a thread, counted for cell_report,
  * with nothing made. */
 int64_t cell_thread_start(struct cell* c);
+/* One step of that thread, under the lock: true when it is to sleep until
+ * c's wake moves. The thread calls it for good (sv/host.h,
+ * host_thread_start). */
+bool cell_step(struct cell* c);
 
 /* A flush made the cell's transactions durable up to generation: the
  * SYS_EVENT_COMMITTED event, on the CQ when it has room, and a cell in WAIT

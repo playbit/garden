@@ -1,7 +1,10 @@
 /* The Linux host operations private to the supervisor core. The shell
  * supplies the rest of sv/host.h in the modules that own them. */
+#include "sv/cell.h"
 #include "sv/host.h"
 #include "sv/linux.h"
+#include "sv/print.h"
+#include "sv/sv.h"
 
 int64_t host_reserve(uint64_t size) {
     return linux_mmap(
@@ -17,4 +20,100 @@ int64_t host_discard(void* addr, uint64_t size) {
 
 _Noreturn void host_exit_group(int64_t code) {
     linux_exit_group(code);
+}
+
+/* "sv: <path>: " and what follows, then the end: a file sv cannot load is
+ * a problem of the line it was given. */
+static _Noreturn void file_dead(const char* path, const char* what) {
+    print_str(SV_STDERR, "sv: ");
+    print_str(SV_STDERR, path);
+    print_str(SV_STDERR, ": ");
+    print_str(SV_STDERR, what);
+    print_str(SV_STDERR, "\n");
+    sv_exit(SV_EXIT_SV_ERROR);
+}
+
+uint32_t host_file_load(const char* path, uint64_t* size, uint64_t max, bool optional) {
+    int64_t fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+    if (optional && fd == -LINUX_ENOENT)
+        return UINT32_MAX;
+    if (fd < 0) {
+        file_dead(path, "cannot open the binary");
+    }
+    int64_t end = linux_lseek(fd, 0, LINUX_SEEK_END);
+    if (end < 0 || linux_lseek(fd, 0, LINUX_SEEK_SET) != 0) {
+        file_dead(path, "cannot seek in the binary");
+    }
+    if (end == 0) {
+        file_dead(path, "the binary is empty");
+    }
+    if ((uint64_t)end > max) {
+        file_dead(path, "file exceeds its boot size limit");
+    }
+    uint64_t n = (uint64_t)end;
+    int64_t  object = object_create_memory(
+        (n + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1), OBJECT_OWNER_SV, NULL, 0);
+    if (object < 0) {
+        sv_die("no room for a binary");
+    }
+    uint8_t* dst = object_at((uint32_t)object)->host;
+    uint64_t got = 0;
+    while (got < n) { /* Bound: every turn adds a byte to got <= n, or ends the run */
+        int64_t r = linux_read(fd, dst + got, n - got);
+        if (r == -LINUX_EINTR) {
+            continue;
+        }
+        if (r <= 0) {
+            file_dead(path, "cannot read the binary");
+        }
+        got += (uint64_t)r;
+    }
+    if (linux_close(fd) < 0) {
+        file_dead(path, "cannot close the binary");
+    }
+    *size = n;
+    return (uint32_t)object;
+}
+
+/* The kernel generator was initialized when sv made the store IDs. */
+int64_t host_random(void* buf, uint64_t n) {
+    return linux_getrandom(buf, n);
+}
+
+/* A slot's thread (docs/m3.md 1, 2): the lock is held except around
+ * vm_run, which a step gives it up for (sv/cell.c, cell_run), and the
+ * sleep here. The thread sleeps until c's wake counter moves from what it
+ * is now, read in the hold of the lock the step ran in, so that a wake
+ * between the read and the sleep is not lost (docs/m3.md 2). Bound: each
+ * turn is one step, which is one vm_run, one drain or nothing, or one
+ * sleep; the thread is the slot's, and sleeps while the slot is free
+ * (docs/m6.md 5). */
+static void thread_entry(void* arg) {
+    struct cell* c = arg;
+    sv_lock();
+    for (;;) {
+        if (!cell_step(c)) {
+            continue;
+        }
+        uint32_t seen = c->wake;
+        sv_unlock();
+        (void)linux_futex_wait(&c->wake, seen); /* 0, -EAGAIN or -EINTR: woken, or never asleep */
+        sv_lock();
+    }
+}
+
+int64_t host_thread_start(struct cell* c) {
+    uint64_t flags = LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND
+                   | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS;
+    if (vm_refuse()) {
+        return -LINUX_ENOMEM;
+    }
+    return linux_clone_thread(
+        flags, c->stack + CELL_THREAD_STACK_SIZE, 1 + c->index, thread_entry, c);
+}
+
+void host_wake(volatile uint32_t* word) {
+    if (linux_futex_wake(word, 1) < 0) {
+        sv_die("futex wake failed");
+    }
 }
