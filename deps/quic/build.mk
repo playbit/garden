@@ -41,6 +41,7 @@ NGTCP2_OBJS := $(addprefix $(QUIC_OBJ)/ngtcp2/,$(addsuffix .o,$(NGTCP2_SOURCES))
 WOLFSSL_UNITS := internal keys quic ssl tls tls13 wolfio
 WOLFCRYPT_UNITS := aes asn chacha chacha20_poly1305 coding cpuid ecc ed25519 error fe_operations ge_operations hash hmac integer kdf \
   logging md5 memory poly1305 random sha sha256 sha512 signature sp_int wc_encrypt wc_port wolfmath
+WOLFCRYPT_UNITS += $(addprefix port/arm/armv8-,$(addsuffix -asm_c,aes chacha poly1305 sha256 sha512) curve25519_c)
 WOLFSSL_SOURCES := $(addprefix src/,$(WOLFSSL_UNITS)) $(addprefix wolfcrypt/src/,$(WOLFCRYPT_UNITS))
 WOLFSSL_OBJS := $(addprefix $(QUIC_OBJ)/wolfssl/,$(addsuffix .o,$(WOLFSSL_SOURCES)))
 
@@ -73,3 +74,13 @@ $(B)/obj/apps/quic.o: $(NGTCP2_READY) $(WOLFSSL_READY) $(QUIC_VERSION_H) deps/qu
 $(B)/elf_app/apps/quic.elf: $(QUIC_OBJS)
 $(B)/elf_app/apps/quic.elf: private APP_MORE := $(QUIC_OBJS)
 -include $(QUIC_OBJS:.o=.d)
+
+# Exercise the temporary provider and the pinned library with a controlled clock.
+$(B)/obj/tests/quic/handshake-clock.o: private CELL_FLAGS += $(QUIC_INCLUDE) -I$(NGTCP2)/lib
+$(B)/obj/tests/quic/handshake-clock.o: tests/quic/handshake-clock.c $(NGTCP2_READY) $(WOLFSSL_READY) $(QUIC_VERSION_H) deps/quic/build.mk
+	$(call compile,$(CELL_FLAGS))
+-include $(B)/obj/tests/quic/handshake-clock.d
+
+$(B)/quic-handshake-clock.bin: $(B)/obj/tests/quic/handshake-clock.o $(APP_OBJS) $(QUIC_OBJS) cell/cell.ld
+	@$(APP_LD) $(APP_OBJS) $< $(QUIC_OBJS) -o $(@:.bin=.elf)
+	@$(OBJCOPY) -O binary $(@:.bin=.elf) $@
