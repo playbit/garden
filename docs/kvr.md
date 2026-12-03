@@ -522,8 +522,11 @@ retire the endpoint before rebooting B. A must keep its peer ID, B must get a fr
 one, and both pulls must finish again with zero changes. With the relay
 shut down, both disks must reopen equal KVT roots and rows before sign-in.
 This harness and the two-Garden AP test reuse the same two NICs per
-checkout and hold the same lock while their guests run. Both check for a
-surviving guest before reusing its address after a failed halt.
+checkout and hold the same lock while their guests run. After an interrupted
+run, both check the previous VM's PID and instance path before reusing its
+address. If boot was interrupted before the VM published its PID, the harness
+prints its `.nic-boot` file. After confirming that launch has ended and the
+instance is stopped, removing that file releases the reservation.
 
 ## 10) Decisions
 

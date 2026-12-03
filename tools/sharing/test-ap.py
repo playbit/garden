@@ -85,14 +85,28 @@ def guest_nics(*guests):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         lock.seek(0)
         for name in lock.read().splitlines():
+            pid_file = BUILD / (name + ".pid")
+            pending = BUILD / (name + ".nic-boot")
             try:
-                pid = int((BUILD / (name + ".pid")).read_text())
-                if pid <= 0:
-                    raise ValueError(f"invalid PID for {name}")
-                os.kill(pid, 0)
-            except (FileNotFoundError, ProcessLookupError):
+                pid = int(pid_file.read_text())
+            except FileNotFoundError:
+                if pending.exists():
+                    raise RuntimeError(f"unconfirmed fixture boot for {name} ({pending})")
                 continue
-            raise RuntimeError(f"test NIC still in use by {name} (pid {pid})")
+            if pid <= 0:
+                raise ValueError(f"invalid PID for {name}")
+            # GardenVM publishes the PID before it configures the VM. Its
+            # unique pid= argument distinguishes the guest from a recycled PID.
+            pending.unlink(missing_ok=True)
+            process = subprocess.run(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="],
+                                     capture_output=True, text=True, check=False)
+            if process.returncode and not (process.returncode == 1 and not process.stderr):
+                raise RuntimeError(f"could not check {name}: {process.stderr.strip()}")
+            if f" pid={pid_file} " in f" {process.stdout.strip()} ":
+                raise RuntimeError(f"test NIC still in use by {name} (pid {pid})")
+        for name in guests:
+            if (BUILD / (name + ".pid")).exists() or (BUILD / (name + ".nic-boot")).exists():
+                raise RuntimeError(f"fixture instance name already in use: {name}")
         lock.seek(0)
         lock.truncate()
         lock.write("".join(name + "\n" for name in guests))
@@ -102,11 +116,26 @@ def guest_nics(*guests):
         lock.truncate()
 
 
+def boot_guest(name, *args):
+    # The CLI hands launch to macOS before GardenVM publishes its PID.
+    # Record that interval even if the harness is interrupted inside boot.
+    pending = BUILD / (name + ".nic-boot")
+    pending.touch(exist_ok=False)
+    try:
+        pong.garden("boot", name, *args)
+    except (FileNotFoundError, PermissionError):
+        # The CLI itself could not be started.
+        pending.unlink()
+        raise
+    pending.unlink()
+
+
 def halt_guests(names):
     errors = []
     for name in names:
         try:
             pong.garden("halt", name)
+            (BUILD / (name + ".nic-boot")).unlink(missing_ok=True)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             errors.append(f"{name}: {error}")
     if errors:
@@ -140,7 +169,7 @@ def run_pair(args, author, recipient):
             cells += ["quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + guest_mac(role)]
             binaries += ["_build/apps/" + transport, "_build/apps/gardenap.g.bin", "_build/apps/vault.g.bin"]
         live.append(instance)
-        pong.garden("boot", instance, *cells, *binaries)
+        boot_guest(instance, *cells, *binaries)
 
     def halt(instance):
         pong.garden("halt", instance)

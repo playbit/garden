@@ -100,7 +100,7 @@ def run(host):
         def boot(name):
             mac = adapter.guest_mac("author" if name == a else "recipient")
             live.add(name)
-            pong.garden("boot", name, "offscreen=1", "service=0", "mac=" + mac)
+            adapter.boot_guest(name, "offscreen=1", "service=0", "mac=" + mac)
 
         def halt(name):
             pong.garden("halt", name)
