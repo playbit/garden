@@ -44,6 +44,7 @@ fn main = {
   c = tier.compartment "example"
   assert !sys.vault.unseal c row out[0..16]
   tier.key = original
+  availability ()
   let id = tier.locator.logical
   var physical = tier.locator.physical
   assert vault.status 0 std.vault.SignOut "" "" == std.vault.Ok
@@ -58,5 +59,52 @@ fn main = {
   assert vault.status 0 std.vault.Confirm keyname identity == std.vault.Ok
   c = tier.compartment "example"
   assert !sys.vault.unseal c row out[0..16]
+  pendingreplacement identity
   print "vault tier: provenance, compartment, salt, retirement and other-account ciphertext passed\n"
+}
+
+-- Hold a different private tree open to make the saved selection busy.
+-- Once that temporary Space retires, a normal Get must reopen the original.
+fn availability = {
+  use sys.vault.tier
+  let saved = tier.locator
+  var temp = arr 16 byte
+  assert vault.status 1 std.vault.Put "local" "kept" == std.vault.Ok
+  assert vault.status 0 std.vault.ForgetUnused (std.account.keyname 1) "" == std.vault.Exists
+  assert vault.status 1 std.vault.ForgetUnused (std.account.keyname 1) "" == std.vault.Invalid
+  -- Close the live mapping. The all-zero ID names no disk Space.
+  tier.clear ()
+  assert std.replica.retire temp == 0
+  assert std.replica.open saved.logical temp[0..16] true == 0
+  assert vault.status 1 std.vault.Get "item" "" == std.vault.Full
+  assert vault.status 1 std.vault.Forget "item" "" == std.vault.Full
+  assert vault.status 1 std.vault.PutAccount "other" "" == std.vault.Full
+  assert vault.status 1 std.vault.Get "local" "" == std.vault.Ok
+  assert std.replica.retire temp == 0
+  tier.locator.physical = temp
+  assert vault.status 1 std.vault.Get "item" "" == std.vault.Damaged
+  tier.locator = saved
+  let reopened = vault.ask 1 std.vault.Get "item" ""
+  assert reopened.status == std.vault.Ok && sys.vault.same reopened.data "private"
+}
+
+-- Resume at the persisted replacement intent. The first request after it
+-- is a late cleanup from the AP attempt, before AP knows the current slot.
+fn pendingreplacement identity arr 20 byte = {
+  use sys.vault
+  let old = ref vault.compartments[0]
+  var next = identity
+  next[1] = 2
+  next[2] = 73
+  let key = std.account.keyname 2
+  assert vault.deposit key (tests.vault.accountkey ()) == std.vault.Ok
+  var replacement = vault.Row { used = true, kind = vault.DATA, owner = old.owner, name = vault.nametag old "identity" }
+  vault.seal old replacement next
+  vault.retirement = vault.Retirement { true, 2, old.label, replacement }
+  commit vault.retirement
+  assert tests.vault.status 0 std.vault.ForgetUnused key "" == std.vault.Exists
+  let saved = tests.vault.ask 0 std.vault.Get "identity" ""
+  assert saved.status == std.vault.Ok && vault.same next saved.data
+  assert tests.vault.status 0 std.vault.Derive key "proof" == std.vault.Ok
+  assert tests.vault.status 1 std.vault.PutAccount "new account" "ok" == std.vault.Ok
 }

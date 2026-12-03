@@ -1929,17 +1929,19 @@ static void start_vault(void) {
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
  * Channel's two directions, the profile port, Home's account Channel's two
  * and the blob requests in its boot message, then its compartment Channel's
- * two in a message of their own. A message moves SYS_MSG_CAPS capabilities,
- * and the nine are one too many for it. */
-#define AP_GRANTS       9
-#define AP_VAULT_GRANTS 2
+ * two and the optional selected-store control and notification handles in
+ * a second message. Each message uses the same nine option slots. */
+#define AP_BOOT_SLOTS    9
+#define AP_FIRST_GRANTS  7
+#define AP_SECOND_GRANTS 4
 _Static_assert(
-    AP_GRANTS - AP_VAULT_GRANTS <= SYS_MSG_CAPS, "the AP client's boot message moves its grants");
+    AP_FIRST_GRANTS <= SYS_MSG_CAPS && AP_SECOND_GRANTS <= SYS_MSG_CAPS,
+    "the AP client's boot message moves its grants");
 
-/* The second message of the AP client's boot: its compartment Channel. */
+/* The second message carries the compartment and optional store controls. */
 static void ap_compartment(int64_t boot) {
-    struct sys_cap_slot slots[AP_GRANTS] = { [7].tag = 1, [8].tag = 1 };
-    int64_t             ends[4];
+    struct sys_cap_slot slots[AP_BOOT_SLOTS] = { [7].tag = 1, [8].tag = 1 };
+    int64_t             ends[AP_SECOND_GRANTS];
     unsigned            n = 0;
     if (ap_control) {
         slots[1].tag = slots[2].tag = 1;
@@ -1992,10 +1994,10 @@ static void start_quic(void) {
     int64_t inbox;
     boot = boot_channel(&inbox);
     start_binary(quic_client, 0, inbox);
-    struct sys_cap_slot slots[AP_GRANTS] = {
+    struct sys_cap_slot slots[AP_BOOT_SLOTS] = {
         { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }
     };
-    int64_t grants[AP_GRANTS - AP_VAULT_GRANTS] = {
+    int64_t grants[AP_FIRST_GRANTS] = {
         client,
         cell_cap_clone(ap_source, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
         cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
@@ -4293,7 +4295,7 @@ static void rebind_account(void) {
         return;
     int64_t account;
     pair_or_fail(&home_account, &account);
-    struct sys_cap_slot slots[AP_GRANTS] = { [4].tag = 1, [5].tag = 1 };
+    struct sys_cap_slot slots[AP_BOOT_SLOTS] = { [4].tag = 1, [5].tag = 1 };
     int64_t             ends[] = { cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
                                    cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) };
     if (ends[0] < 0 || ends[1] < 0 || cell_msg_send(to_ap, slots, sizeof slots, ends, 2, 0) < 0)

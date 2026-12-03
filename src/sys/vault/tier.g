@@ -13,6 +13,11 @@ type Locator = rec
 
 persist locator Locator
 
+-- An unflushed child stays open for a retry in this process. A reboot
+-- reopens the physical ID from the creating locator.
+global creating bool
+
+global unavailable std.vault.Status
 global active bool
 global slot byte
 global key arr 32 byte
@@ -27,6 +32,7 @@ fn derive secret str, account str -> arr 32 byte = {
 }
 
 fn clear = {
+  creating = false
   published = 0
   slot = 0
   active = false
@@ -48,55 +54,69 @@ fn retire -> bool = {
   true
 }
 
-fn selectstore secret str, account str, label buffer 231 byte -> bool = {
+-- SYS_E_FULL/BUSY and KV_E_FULL/BUSY are retryable. A missing READY
+-- Space, an unreadable KVT or a mismatched logical ID is damage.
+fn openerror code int -> std.vault.Status = {
+  if code == -5 || code == -7 || code == -67 || code == -68 then return std.vault.Full
+  std.vault.Damaged
+}
+
+fn selectstore secret str, account str, label buffer 231 byte -> std.vault.Status = {
   let id = std.account.storeid account
   let nextkey = derive secret account
   if locator.phase == RETIRING || locator.phase != 0 && !same locator.logical id then {
-    if !retire () then return false
+    if !retire () then return std.vault.Full
   }
-  if active then return same key nextkey
-  var physical = locator.physical
-  var fresh = locator.phase == 0
-  if !fresh then {
-    let reopened = std.replica.open id physical[0..16] false
-    if reopened < 0 then {
-      if reopened != -1 || locator.phase != CREATING then return false
-      fresh = true
-    }
-  }
-  if fresh then {
-    if std.replica.open id physical[0..16] true < 0 then return false
-    locator = Locator { CREATING, id, physical, label }
+  if active then return if same key nextkey then std.vault.Ok else std.vault.Damaged
+  if locator.phase == 0 then {
+    locator = Locator { phase = CREATING, logical = id, label = label }
     commit locator
   }
-  if locator.phase == CREATING then {
-    if std.replica.flush () < 0 then {
-      let _ = retire ()
-      return false
+  var physical = locator.physical
+  if !creating then {
+    var opened = -1
+    if !same physical (arr 16 byte) then opened = std.replica.open id physical[0..16] false
+    if opened == -1 && locator.phase == CREATING then {
+      opened = std.replica.open id physical[0..16] true
+      if opened >= 0 then {
+        locator.physical = physical
+        commit locator
+      }
     }
+    if opened < 0 then return openerror opened
+  }
+  if locator.phase == CREATING then {
+    creating = true
+    let flushed = std.replica.flush ()
+    if flushed < 0 then return openerror flushed
+    creating = false
     locator.phase = READY
     commit locator
   }
   key = nextkey
   active = true
   budgets ()
-  true
+  std.vault.Ok
 }
 
--- The saved issuer label opens the sealed identity even on a vault-only
--- boot. The child and the deposited credential must name the same account.
-fn restore = {
+-- Unlock and ordinary compartment requests both retry a saved selection.
+-- Only a local account compartment is used to authenticate its credential.
+fn restore -> std.vault.Status = {
   use std.vault
-  if active || locator.phase == 0 || locator.phase == RETIRING then return
+  if active then return vault.Ok
+  if locator.phase == 0 then return vault.Absent
+  if locator.phase == RETIRING then return vault.Full
   var c = Compartment { account = true, label = locator.label }
   enter c
   var identity = buffer vault.VALUE_MAX byte
-  if read c "identity" DATA 0 identity != vault.Ok || identity.len < 20 || identity[0] != 1 then return
+  if read c "identity" DATA 0 identity != vault.Ok || identity.len < 20 || identity[0] != 1 then return vault.Damaged
   let saved = identity[1]
-  if saved != 1 && saved != 2 || !same locator.logical (std.account.storeid identity[2..18]) then return
+  if saved != 1 && saved != 2 || !same locator.logical (std.account.storeid identity[2..18]) then return vault.Damaged
   var secret = buffer vault.VALUE_MAX byte
-  if read c (std.account.keyname saved) DEPOSITED (purposeof vault.Derives) secret != vault.Ok || secret.len != 16 then return
-  if selectstore secret identity[2..18] c.label then slot = saved
+  if read c (std.account.keyname saved) DEPOSITED (purposeof vault.Derives) secret != vault.Ok || secret.len != 16 then return vault.Damaged
+  let status = selectstore secret identity[2..18] c.label
+  if status == vault.Ok then slot = saved
+  status
 }
 
 -- A secret compartment key and two opaque indexes. Only these indexes,
@@ -137,7 +157,8 @@ fn fetch c ref Compartment, name str, row ref Row -> std.vault.Status = {
 
 fn lookup local ref Compartment, name str, kind byte, purpose byte, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
   use std.vault
-  if !active || local.account then return vault.Absent
+  if local.account then return vault.Absent
+  if !active then return unavailable
   var c = compartment local.label
   var row = Row { }
   let found = fetch c name row
@@ -152,7 +173,7 @@ fn lookup local ref Compartment, name str, kind byte, purpose byte, out ref buff
 fn writeitem local ref Compartment, name str, kind byte, purpose byte, plain str -> std.vault.Status = {
   use std.vault
   if local.account || name.len == 0 then return vault.Invalid
-  if !active then return vault.Locked
+  if !active then return if unavailable == vault.Absent then vault.Locked else unavailable
   if find local (nametag local name) >= 0 then return vault.Exists
   var c = compartment local.label
   var row = Row { }
@@ -184,7 +205,8 @@ fn writeitem local ref Compartment, name str, kind byte, purpose byte, plain str
 }
 
 fn remove local ref Compartment, name str -> std.vault.Status = {
-  if !active || local.account then return std.vault.Absent
+  if local.account then return std.vault.Absent
+  if !active then return unavailable
   var c = compartment local.label
   var row = Row { }
   let found = fetch c name row
@@ -232,8 +254,8 @@ fn publish h ref Ports, c ref Compartment, q ref std.vault.Request -> std.vault.
 -- Local-only rows have secret owner tags. While an older compartment has no
 -- live grant we cannot recover its label. Reserve the largest such local
 -- balance for an unknown incoming prefix until its program next opens.
--- A local budget change has no KVT revision to wake the pair. Reannounce
--- the current selection once after an import refusal gains capacity.
+-- A local budget change has no KVT revision. Wake the existing KVR pair
+-- when a previously refused import gains capacity.
 fn budgets = {
   if !active then return
   var limits = arr 120 byte
@@ -266,7 +288,17 @@ fn budgets = {
   store limits 20 (u32 (BYTES - unknownbytes))
   let retry = std.replica.limits limits[0..count * 24]
   assert retry >= 0
-  if retry != 0 && published != 0 then { let _ = announce ports }
+  if retry != 0 && published != 0 then wakepair ports
+}
+
+fn wakepair h ref Ports = {
+  if let tx = h.selection then {
+    var msg = arr 16 byte
+    store msg 0 (u32 4)
+    store msg 8 published
+    let _ = sendraw tx msg None
+    h.selection = Some tx
+  }
 }
 
 fn localusage owner str -> int, int = {

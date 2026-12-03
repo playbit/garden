@@ -113,13 +113,10 @@ fn opened = {
   if retirement.pending then {
     var account = Compartment { account = true, label = retirement.label }
     enter account
-    if !completeout account then {
-      state = Shut
-      return
-    }
+    let _ = completeout account
   }
   for i in 0..CLIENTS { if compartments[i].live then enter compartments[i] }
-  tier.restore ()
+  tier.unavailable = tier.restore ()
 }
 
 -- AES-256-GCM under a key used for one row. The nonce is constant.
@@ -184,7 +181,7 @@ fn storelocal c ref Compartment, name str, kind byte, purpose byte, plain str, r
       bytes = bytes + int kept.rows[i].size
     }
   }
-  if !c.account && !tier.active && tier.locator.phase != 0 then return vault.Locked
+  if !c.account && !tier.active && tier.locator.phase != 0 then return tier.unavailable
   if tier.active && !c.account then {
     var remote = tier.compartment c.label
     var existing = Row { }
@@ -235,6 +232,23 @@ fn forget c ref Compartment, name str -> std.vault.Status = {
   commit kept
   tier.budgets ()
   std.vault.Ok
+}
+
+-- Candidate cleanup runs after any durable replacement has settled. Check
+-- the sealed identity here, in the same request that removes the item.
+fn forgetunused c ref Compartment, name str -> std.vault.Status = {
+  use std.vault
+  for i in 1..std.account.KEYSLOTS + 1 {
+    let slot = byte i
+    if same name (std.account.keyname slot) || same name (std.account.signername slot) then {
+      var saved = buffer vault.VALUE_MAX byte
+      let found = read c "identity" DATA 0 saved
+      if found == vault.Ok && saved.len >= 2 && saved[1] == slot then return vault.Exists
+      if found != vault.Ok && found != vault.Absent && found != vault.Damaged then return found
+      return forget c name
+    }
+  }
+  vault.Invalid
 }
 
 fn purposeof u std.vault.Use -> byte = byte (u32 u)
@@ -291,6 +305,7 @@ fn serve c ref Compartment, q ref std.vault.Request -> std.vault.Reply = {
       return reply
     }
   }
+  if !c.account && !tier.active then tier.unavailable = tier.restore ()
   match q.op {
     vault.Put => {
       if !c.account || !tier.active || !same q.name "identity" then reply.status = storelocal c q.name DATA 0 q.data true
@@ -319,6 +334,7 @@ fn serve c ref Compartment, q ref std.vault.Request -> std.vault.Reply = {
     vault.Forget => {
       if c.account && tier.active && (same q.name "identity" || same q.name (std.account.keyname tier.slot) || same q.name (std.account.signername tier.slot)) then reply.status = signout c else reply.status = forget c q.name
     }
+    vault.ForgetUnused => { if c.account then reply.status = forgetunused c q.name }
     vault.Confirm => { if c.account then reply.status = confirm c q }
     vault.SelectAccount => { if c.account then reply.status = tier.publish tier.ports c q }
     vault.SignOut => { if c.account then reply.status = signout c }
@@ -396,6 +412,7 @@ fn unlock secret str = {
 fn deposit name str, secret str -> std.vault.Status = {
   use std.vault
   if state != Open then return vault.Locked
+  if retirement.pending then return vault.Full
   if secret.len < vault.SECRET_MIN || secret.len > vault.SECRET_MAX then return vault.Invalid
   for i in 0..CLIENTS {
     if compartments[i].live && compartments[i].account then {
@@ -442,6 +459,12 @@ fn completeout c ref Compartment -> bool = {
     }
   }
   commit kept
+  if retirement.replacement.used then {
+    var saved = buffer std.vault.VALUE_MAX byte
+    if read c "identity" DATA 0 saved != std.vault.Ok || saved.len < 20 then return false
+    tier.locator = tier.Locator { phase = tier.CREATING, logical = std.account.storeid saved[2..18], label = c.label }
+    commit tier.locator
+  }
   retirement = Retirement { }
   commit retirement
   true
@@ -483,7 +506,8 @@ fn confirm c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
     let written = storelocal c "identity" DATA 0 q.data true
     if written != vault.Ok then return written
   }
-  if !tier.selectstore secret q.data[2..18] c.label then return vault.Full
+  let selected = tier.selectstore secret q.data[2..18] c.label
+  if selected != vault.Ok then return selected
   tier.slot = slot
   vault.Ok
 }

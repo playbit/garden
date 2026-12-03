@@ -29,6 +29,8 @@ fn main = {
   routes secret room account sender dest
   confirmaccount account
   retryselection ()
+  unresolved false
+  unresolved true
   print "selected store derivations, membership, tag and frame bounds passed\n"
 }
 
@@ -68,6 +70,48 @@ fn vaultputs input rchan arr byte, replies wchan arr byte -> bool = {
     assert req.op == (if i == 1 then vault.SelectAccount else vault.Confirm)
     let answer = vault.Reply { serial = req.serial, status = (if i == 2 then vault.Invalid else vault.Ok) }
     assert send replies (encode answer)
+  }
+  true
+}
+
+-- A durable transition and its immediate identity read can both return
+-- Full. The source epoch and the cached credential must already be fenced.
+fn unresolved signout bool = {
+  use sys.ap std.vault
+  ap.active.enrolled = true
+  ap.active.slot = 1
+  ap.active.token[0] = 17
+  let before = ap.epoch
+  let tx, requests = channel arr byte
+  let replies, rx = channel arr byte
+  var link = vault.link tx rx
+  let worker = go refuse requests replies signout before
+  var c = ap.account.Candidate { profile = ap.Profile { slot = 2 } }
+  let ok = if signout then ap.account.signout link else ap.account.confirm link c true
+  assert !ok && !ap.active.enrolled && ap.active.slot == 0 && ap.active.token[0] == 0
+  if !signout then ap.account.release link 2
+  assert try await worker
+}
+
+fn refuse requests rchan arr byte, replies wchan arr byte, signout bool, before int -> bool = {
+  use sys.ap std.vault
+  let first = try decode vault.Request (try recv requests)
+  assert first.op == (if signout then vault.SignOut else vault.Confirm)
+  assert ap.epoch > before && ap.active.token[0] == 0 && ap.store.changing != 0
+  if signout then {
+    let deadline = monotime () + 3sec
+    while monotime () < deadline { yield () }
+  }
+  assert send replies (encode vault.Reply { serial = first.serial, status = vault.Full })
+  let read = try decode vault.Request (try recv requests)
+  assert read.op == vault.Get
+  assert send replies (encode vault.Reply { serial = read.serial, status = vault.Full })
+  if !signout then {
+    for i in 0..2 {
+      let cleanup = try decode vault.Request (try recv requests)
+      assert cleanup.op == vault.ForgetUnused && std.ap.equal cleanup.name (if i == 0 then std.account.keyname 2 else std.account.signername 2)
+      assert send replies (encode vault.Reply { serial = cleanup.serial, status = vault.Exists })
+    }
   }
   true
 }

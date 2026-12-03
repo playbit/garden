@@ -1336,7 +1336,9 @@ The authenticated local kind 3 identifies a deposited derive key in the
 existing row layout. Account-marked rows use a separate root-zero KVT
 in a PRIVATE child. The parent’s `locator` records phase (0 absent,
 1 creating, 2 ready, 3 retiring), logical ID, physical ID and the issuing
-compartment label used to reopen the sealed identity on device unlock. Its
+compartment label used to reopen the sealed identity on device unlock. A
+creating locator with a zero physical ID awaits allocation. The vault saves
+the allocated ID before flushing the child and marking it ready. Its
 `retirement` root records a pending credential transition, the slot to
 keep (zero at sign-out), AP label and an optional sealed replacement row.
 [Account row format and derivations](vault.md#account-items)

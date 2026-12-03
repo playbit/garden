@@ -40,9 +40,11 @@ fn held value str, p ref Profile -> bool = {
   true
 }
 
+fn forgetunused v ref std.vault.Link, name str -> std.vault.Status = std.vault.outcome v (std.vault.submit v std.vault.ForgetUnused std.vault.Plain name "" "" "")
+
 fn discard v ref std.vault.Link, slot byte = {
-  let _ = std.vault.forget v (std.account.keyname slot)
-  let _ = std.vault.forget v (std.account.signername slot)
+  let _ = forgetunused v (std.account.keyname slot)
+  let _ = forgetunused v (std.account.signername slot)
 }
 
 -- An attempt that ended without a confirmation leaves no key behind. The
@@ -100,6 +102,16 @@ fn selectaccount v ref std.vault.Link = {
 -- channel operation, as confirm and signout do: what holds the earlier
 -- account then writes nothing into the new one.
 fn reload v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status = {
+  if busy then return std.vault.Full
+  busy = true
+  let status = loadidentity v live changed
+  busy = false
+  status
+}
+
+global busy bool
+
+fn loadidentity v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status = {
   use std.vault
   let status, kept = vault.get v IDENTITY
   if status != vault.Ok && status != vault.Absent && status != vault.Damaged then return status
@@ -142,7 +154,8 @@ fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, e
   use std.ap std.account std.vault
   var answer = Candidate { serial = serial, status = account.OFFLINE }
   let signer = account.signername slot
-  let _ = vault.forget v signer
+  let cleaned = forgetunused v signer
+  if cleaned != vault.Ok && cleaned != vault.Absent then return answer
   let expanded = vault.expand v (account.keyname slot) "app.playbit.account-key.v1" "app.playbit.account.signing.v1" signer vault.Signs
   if expanded == vault.Absent then answer.status = account.REFUSED
   if expanded != vault.Ok then return answer
@@ -197,20 +210,27 @@ fn prove service std.quic.Service, keeper std.vault.Link, p Profile, slot byte, 
 -- fence before letting the owner reconnect to either replica.
 fn readback v ref std.vault.Link, live bool -> std.vault.Status = {
   var changed = false
-  let status = reload v live changed
-  if status != std.vault.Ok && status != std.vault.Absent then store.withdraw ()
+  let status = loadidentity v live changed
+  if status != std.vault.Ok && status != std.vault.Absent then {
+    forgotten ()
+    accountchanged live
+    store.withdraw ()
+  }
   status
 }
 
 fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   use std.vault
+  if busy then return false
+  busy = true
   let replaced = active.slot
-  if live then store.fence ()
+  if live then fence ()
   let stored = vault.outcome v (vault.submit v vault.Confirm vault.Plain (std.account.keyname c.profile.slot) "" (identity c.profile) "")
   if stored != vault.Ok then {
     store.upcoming = std.account.Selection { }
-    let committed = (stored == vault.Closed || stored == vault.Full) && readback v live == vault.Ok && active.slot == c.profile.slot && std.ap.equal active.account c.profile.account
+    let committed = (stored == vault.Closed || stored == vault.Full || stored == vault.Damaged) && readback v live == vault.Ok && active.slot == c.profile.slot && std.ap.equal active.account c.profile.account
     if live then store.settled ()
+    busy = false
     return committed
   }
   active.account = c.profile.account
@@ -224,12 +244,24 @@ fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   if live then store.settled ()
   selectaccount v
   if replaced != 0 && replaced != active.slot then discard v replaced
+  busy = false
   true
+}
+
+-- Fence every authenticated transport before submitting the durable intent.
+fn fence = {
+  store.fence ()
+  epoch = epoch + 1
+  uploadconnection = None
+  active.token = arr 32 byte
+  active.scope = arr 32 byte
 }
 
 fn signout v ref std.vault.Link -> bool = {
   use std.vault
-  store.fence ()
+  if busy then return false
+  busy = true
+  fence ()
   var status = vault.Full
   let deadline = monotime () + 3sec
   while status == vault.Full && monotime () < deadline {
@@ -238,13 +270,13 @@ fn signout v ref std.vault.Link -> bool = {
   if status != vault.Ok && status != vault.Absent then {
     let committed = (status == vault.Closed || status == vault.Full) && readback v true == vault.Absent
     store.settled ()
+    busy = false
     return committed
   }
-  let slot = active.slot
   forgotten ()
   accountchanged true
   store.settled ()
-  if slot != 0 then discard v slot
+  busy = false
   true
 }
 
@@ -283,15 +315,16 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             }
           } else if op == account.CONFIRM && generation == serial && pending && candidate.status == account.OFFER then {
             pending = false
+            let before = epoch
             let confirmed = confirm v candidate true
             release v slot
             slot = 0
             if confirmed then {
               let _ = send tx (account.packet account.STATUS serial active.display)
-              let _ = send wake (copy "\0")
             } else {
               let _ = send tx (account.packet account.OFFLINE serial "")
             }
+            if epoch != before then { let _ = send wake (copy "\0") }
             candidate = Candidate { }
           } else if op == account.CANCEL && generation == serial || op == account.SIGNOUT && generation > serial then {
             job.worker = None
@@ -300,13 +333,14 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             candidate = Candidate { }
             serial = generation
             pending = false
-            if op == account.SIGNOUT && active.enrolled then {
+            if op == account.SIGNOUT then {
+              let before = epoch
               if signout v then {
                 let _ = send tx (account.packet account.STATUS generation "")
-                let _ = send wake (copy "\0")
               } else {
                 let _ = send tx (account.packet account.OFFLINE generation "")
               }
+              if epoch != before then { let _ = send wake (copy "\0") }
             }
           }
         }

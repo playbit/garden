@@ -20,7 +20,7 @@ const SEED int = 32
 
 -- Deposit and Reset are Home's, on its control Channel. The rest are a
 -- client's, on its compartment Channel.
-type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9 | PutAccount#10 | KeepAccount#11 | Confirm#12 | SignOut#13 | SelectAccount#14
+type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9 | PutAccount#10 | KeepAccount#11 | Confirm#12 | SignOut#13 | SelectAccount#14 | ForgetUnused#15
 
 -- What a key item does, fixed when it is kept. A data item has no use.
 type Use = enum#u32 Plain#0 | Signs#1 | Derives#2

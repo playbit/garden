@@ -3,9 +3,8 @@
 -- The source cell owns the graph and the QUIC cell owns the connection.
 -- The vault owns the account key: this cell asks it for proofs.
 
--- Init's grants. The compartment Channel, tovault and vault, comes in a
--- second message: one message moves eight handles and these are nine. A
--- later message names a new Home's two.
+-- Init grants up to seven handles first, then the two vault handles and
+-- optionally the two selected-store handles. A later message rebinds Home.
 type Boot = rec
   service opt wchan std.quic.Request,
   out opt wchan arr byte,
@@ -528,6 +527,7 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
   var v = keeper
   var e = enrolling
   var done = Provision { }
+  let before = epoch
   let mine = account.claim e.slot
   if !active.enrolled then done.status = account.reload v live done.changed
   if e.slot != 0 && (done.status == std.vault.Ok || done.status == std.vault.Absent || done.status == std.vault.Damaged) then {
@@ -538,6 +538,7 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
     } else print "Garden AP enrollment refused\n"
   }
   if mine then account.release v e.slot
+  if epoch != before then done.changed = true
   done
 }
 
@@ -592,7 +593,7 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
 -- handoff to the same active account that accepted the request.
 fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open ref fs.transfer.Open -> bool = {
   let version = epoch
-  if p.blobport == 0 || open.upload && (!p.enrolled || !serving) then return false
+  if p.blobport == 0 || open.upload && (!p.enrolled || !serving || store.changing != 0) then return false
   let name = p.name[0..p.namesize]
   let _, connected = std.quic.connect q p.ip p.blobport name "garden-blob/2" p.ca[0..p.casize]
   if let c = connected then {
@@ -696,7 +697,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   }
   var failures = 0
   while true {
-    while t.mode == 0 || failures >= 3 || source.epoch != epoch {
+    while t.mode == 0 || failures >= 3 || source.epoch != epoch || store.changing != 0 || !active.enrolled {
       let command = incoming source true
       if source.closed then return
       if choose t source command then failures = 0

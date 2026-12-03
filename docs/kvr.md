@@ -387,7 +387,10 @@ the replicator. Keep one batch outstanding on the bound Channel.
 The owner runtime validates leaves, rechecks each winner against the
 current tree, and commits the bound store handle. A busy batch waits
 until the writer yields. A failed batch or owner exit leaves catch-up
-pending. Report a quota refusal at the end of the round. Drop the binding
+pending. Report a quota refusal at the end of the round. When local capacity
+increases, the owner sends Retry for the selected generation. The leader schedules
+a round. A follower repeats its current CHANGED hint to request that turn on
+the existing pair. Drop the binding
 when the owner exits and resume after a new grant. The direct writer
 already handles unheld stores on the explicit
 link in one transaction. The account path has only a snapshot grant and waits
@@ -436,6 +439,7 @@ one account generation. KVR discards earlier generations.
 | Selection | Select (1) | logical store ID | private Space SNAPSHOT + DUPLICATE, owner APPLY endpoint SEND + RECV |
 | AP control | Pair (2) | local account generation u64, local peer ID, remote peer ID | new data endpoint SEND + RECV |
 | AP control | End (3) | none | none |
+| Selection | Retry (4) | none | none |
 
 The 56-byte Pair has its pair generation at byte 8, its nonzero local
 account generation at byte 16, and peer IDs at bytes 24 and 40. KVR

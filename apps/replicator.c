@@ -1100,7 +1100,8 @@ static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
             s->has_remote = 1;
             s->none = 0;
             s->want = !s->has_pulled || memcmp(s->remote, s->pulled, 32) != 0;
-            round_wanted |= s->want;
+            round_wanted |=
+                s->want || account.enabled; /* a selected follower may have gained capacity */
         }
         round_maybe();
     } else if (type == R_OPEN) {
@@ -1400,6 +1401,18 @@ static void local_message(const struct sys_event* e) {
     if (h.reserved || !h.generation)
         goto reject;
     if ((int64_t)e->endpoint == account.selection) {
+        if (h.kind == KVR_RETRY && e->size == sizeof h && !e->ncaps) {
+            if (account.grant && h.generation == account.generation && said_hello && heard_hello) {
+                stores[0].want = 1;
+                if (leader) {
+                    round_wanted = 1;
+                    round_maybe();
+                } else {
+                    send_id_frame(R_CHANGED, stores[0].id, stores[0].root);
+                }
+            }
+            return;
+        }
         struct kvr_select m;
         if (h.kind != KVR_SELECT || e->size != sizeof m || e->ncaps != 2
             || h.generation < account.generation)

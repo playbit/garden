@@ -174,9 +174,19 @@ def run(host):
             for guest in (a, b):
                 client(guest, "winner", b"tier fixture read the later offline edit")
             adapter.wait_log(a, b"selected owner full", seconds=30)
+            def admissions():
+                peers = {line.split()[2] for line in (private / "routes").read_text().splitlines()
+                         if line.startswith("alice ")}
+                joins = [line for line in (private / "capture").read_text().splitlines()
+                         if line.startswith("10") and len(line) == 66]
+                return peers, joins
+
+            peers, joins = admissions()
+            assert peers and joins
             quota(a, 3)
             quota(a, 4)
             quota(b, 4)
+            assert admissions() == (peers, joins), "quota recovery reopened a relay subscription"
             relay.terminate()
             relay.wait(timeout=10)
             label("alice", click=True)

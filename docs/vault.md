@@ -102,9 +102,10 @@ that cell's heap and default store. Init makes one Channel per client,
 gives the client one end and sends the vault the other with the label. The
 vault keeps no access list. Its whole rule is that a request arriving on a
 Channel acts on that Channel's compartment. The AP grant uses the stable role name `gardenap` on both
-direct and staged boots. Home's deposits go to that account. The AP
-client's end comes in a boot message of its own after its other grants: a
-message moves eight capabilities and the AP client can be granted nine.
+direct and staged boots. Home's deposits go to that account. Init sends the AP client up to seven capabilities in its first boot message.
+The second carries the two vault directions and, when a store is selected
+for replication at boot, the store control and selection directions. The
+two messages can grant eleven capabilities in total.
 [Starts by label](project.md#5-direction-volatile-and-persistent-halves-of-the-address-space)
 
 Start an ordinary program with `garden start HASH LABEL vault` or
@@ -225,7 +226,7 @@ Invalid with serial 0.
 | Request, 1,456 bytes | Offset | Size |
 | --- | --- | --- |
 | Serial | 0 | 4 |
-| Operation: put 1, get 2, keep 3, sign 4, derive 5, expand 6, forget 7, deposit 8, reset 9, putaccount 10, keepaccount 11, confirm 12, signout 13, selectaccount 14 | 4 | 4 |
+| Operation: put 1, get 2, keep 3, sign 4, derive 5, expand 6, forget 7, deposit 8, reset 9, putaccount 10, keepaccount 11, confirm 12, signout 13, selectaccount 14, forgetunused 15 | 4 | 4 |
 | Use: none 0, sign 1, derive 2 | 8 | 4 |
 | Name | 16 | 8 + 64 |
 | Expand's new name | 88 | 8 + 64 |
@@ -317,8 +318,10 @@ Device unlock reopens a saved child from its sealed confirmed identity and
 deposited credential, including on a boot without the AP role. The owner compacts
 the selected tree as it consumes free blocks, on both local writes and incoming
 APPLY. Ordinary writes must account for that child before
-accepting a local name or growing a compartment. AP retries a temporary
-storage refusal on its store clock.
+accepting a local name or growing a compartment. Each ordinary request retries
+an unavailable child. A busy or full child returns Full for operations that need
+it. A missing or unreadable ready child returns Damaged. Local reads and removals
+can still use local rows. AP also retries temporary refusals on its store clock.
 
 The owner counts local and selected rows against the compartment limits.
 On import, an inactive local compartment’s label is unavailable. For an
@@ -406,7 +409,12 @@ QUIC ticket scope.
 
 An attempt uses the slot the credential in use does not, and claims it
 until it ends. Confirmation stores the identity and selects the deposited
-key in the new slot. The AP client then forgets the pair it replaced. At
+key in the new slot. AP cleans up each candidate item with the AP-only
+`forgetunused`. The vault finishes pending retirement and checks the sealed
+identity in the same request. It returns Exists for the current slot.
+AP fences source transfers, uploads and the store connection before a live
+transition, drops its resume token and clears enrollment if the outcome
+cannot be read back. At
 the first profile record after each start, and when a new Home takes
 over, it reads `identity` again and forgets every pair that `identity`
 does not name and no attempt has claimed. An `identity` that does not

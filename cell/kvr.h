@@ -7,6 +7,7 @@
 #define KVR_SELECT       1
 #define KVR_PAIR         2
 #define KVR_END          3
+#define KVR_RETRY        4
 #define KVR_PAIR_VERSION 2
 
 struct kvr_control {
