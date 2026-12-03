@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the packaged AP/KVR root on two clones, then reopen both trees offline."""
 import argparse
-import hashlib
+import fcntl
 import importlib.util
 import os
 from pathlib import Path
@@ -51,7 +51,8 @@ def run(host):
     live = set()
     disks = []
     relay = None
-    with tempfile.TemporaryDirectory(prefix="garden-kvr-") as directory:
+    with (BUILD / "ap-vm-test.lock").open("a") as lease_lock, tempfile.TemporaryDirectory(prefix="garden-kvr-") as directory:
+        fcntl.flock(lease_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         private = Path(directory)
         subprocess.run(["/usr/bin/tar", "-xJf", release / "disk.tar.xz", "-C", private, "disk.img"], check=True)
         actor = bytes(range(16, 32)).hex()
@@ -68,10 +69,9 @@ def run(host):
         owner_slots = {}
 
         def boot(name):
-            mac = bytearray(hashlib.sha256(name.encode()).digest()[:6])
-            mac[0] = (mac[0] & 0xfc) | 2
+            mac = adapter.guest_mac("author" if name == a else "recipient")
             live.add(name)
-            pong.garden("boot", name, "offscreen=1", "service=0", "mac=" + mac.hex(":"))
+            pong.garden("boot", name, "offscreen=1", "service=0", "mac=" + mac)
 
         def halt(name):
             pong.garden("halt", name)

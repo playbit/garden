@@ -70,6 +70,12 @@ def check_routes(path, *wanted):
     print("Verified authenticated connection routes:", ", ".join(sorted(expected)), flush=True)
 
 
+def guest_mac(role):
+    raw = bytearray(hashlib.sha256(f"Garden AP test {role} {pong.REPO}".encode()).digest()[:6])
+    raw[0] = (raw[0] & 0xfc) | 2
+    return os.environ.get("GARDEN_AP_" + role.upper() + "_MAC", raw.hex(":"))
+
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
@@ -92,10 +98,7 @@ def run():
         binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
         if network:
             role = "author" if instance == author else "recipient"
-            raw = bytearray(hashlib.sha256(f"Garden AP test {role} {pong.REPO}".encode()).digest()[:6])
-            raw[0] = (raw[0] & 0xfc) | 2
-            mac = os.environ.get("GARDEN_AP_" + role.upper() + "_MAC", raw.hex(":"))
-            cells += ["quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + mac]
+            cells += ["quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + guest_mac(role)]
             binaries += ["_build/apps/" + transport, "_build/apps/gardenap.g.bin", "_build/apps/vault.g.bin"]
         live.append(instance)
         pong.garden("boot", instance, *cells, *binaries)
