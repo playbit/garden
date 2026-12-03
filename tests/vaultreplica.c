@@ -1,5 +1,5 @@
 /* A refused open leaves no live owner. Replacing one sealed row reuses
- * physical pages and preserves the last value in a committed snapshot. */
+ * physical pages, bounds the committed extent and preserves the last value. */
 #include "cell/cell.h"
 
 void cell_main(const struct sys_boot_info* boot) {
