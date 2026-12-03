@@ -12,6 +12,12 @@ fn main = {
   assert ready == fs.Ok
   var s = try session
   let report = fs.open s "report" fs.READ (fs.any ())
+  if report.status == fs.Damaged then {
+    assert (fs.lookup s 2).status == fs.Damaged && (fs.list s (fs.any ())).status == fs.Damaged
+    assert (fs.open s "report" fs.WRITE (fs.any ())).status == fs.Conflict
+    print "epoch: damaged successor fenced\n"
+    return
+  }
   if report.status == fs.Missing then {
     print "epoch: genesis root\n"
     return

@@ -132,6 +132,25 @@ fn member claims slice Member, id std.fs.Token -> int = {
   -1
 }
 
+-- A dependency key identifies the exact statement that assigned a field.
+-- A missing sibling dependency cannot change those bytes or the alias target.
+fn assignments changes view resolver.Fact, dep ref Save, facts view resolver.Fact -> bool = {
+  let stamp = dep.edit.stamp
+  let source = facts[dep.start..dep.start + dep.count]
+  for f in changes {
+    let v = f.fields
+    let body = resolver.same v.body.stamp stamp
+    let kind = resolver.same v.kind.stamp stamp
+    let alias = resolver.same v.alias.stamp stamp
+    if !body && !kind && !alias then continue
+    let i = resolver.effect source f.id
+    if i < 0 then return false
+    let a = source[i].fields
+    if body && !resolver.samevalue v.body a.body || kind && !resolver.samevalue v.kind a.kind || alias && !resolver.samealias v.alias a.alias then return false
+  }
+  true
+}
+
 -- In an incomplete chain, reject contradictions already determined by its
 -- known members. A statement with its whole base present goes through check
 -- exactly as it does in a completed close.
@@ -152,6 +171,7 @@ fn readiness slot int, saves view Save, facts view resolver.Fact, claims view Me
     if m.clock != 0 && m.clock != stamp.clock then return Invalid
     m.clock = stamp.clock
     if m.slot < 0 then ready = Waiting else {
+      if !assignments facts[s.start..s.start + s.count] (ref saves[m.slot]) facts then return Invalid
       for ancestor in saves[m.slot].deps { if !contains s.deps ancestor then return Invalid }
     }
   }
@@ -183,7 +203,7 @@ fn pending closes view Close, claims slice Member -> Outcome = {
 -- Waiting and Invalid both leave the caller's last completed view intact.
 -- Closed choices are final. Within a close every selected pair
 -- must be consistent. Open peers are compared after validation.
-fn project fs int, first std.fs.Digest, closes view Close, saves view Save, facts view resolver.Fact, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
+fn project fs int, first std.fs.Digest, closes view Close, saves view Save, facts view resolver.Fact, includeopen bool, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
   var epoch = first
   var checked = buffer Checked
   var claims = buffer Member
@@ -192,6 +212,7 @@ fn project fs int, first std.fs.Digest, closes view Close, saves view Save, fact
   for e in 0..closes.len + 1 {
     if e == closes.len && waiting then return pending closes claims
     past = checked.len
+    if e == closes.len && !includeopen then break
     let prior = claims.len
     var order = ordered saves epoch closes e
     if e < closes.len then {

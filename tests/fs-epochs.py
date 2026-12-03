@@ -87,6 +87,20 @@ def main():
             boot(disk, 60 + variant, f"epoch: refused successor {variant} at journal 3")
             boot(disk, 56, "epoch: predecessor completed at generation 2 journal 4")
             boot(disk, 57, "epoch: file 2 draft", "/apps/fs.g.bin")
+        for i, name in enumerate(("known-assignment", "missing-assignment")):
+            disk = tmp / f"{name}.img"
+            subprocess.run(["cp", "-c", genesis, disk], check=True)
+            boot(disk, 70 + i, f"epoch: witness close at journal {4 + i}")
+            for _ in range(2):
+                boot(disk, 72 + i, f"epoch: preserved predecessor at generation 2 journal {5 + i}")
+            boot(disk, 74, "epoch: damaged successor fenced" if i else "epoch: file 2 draft",
+                 "/apps/fs.g.bin")
+        pending = tmp / "pending-successor.img"
+        subprocess.run(["cp", "-c", genesis, pending], check=True)
+        boot(pending, 75, "epoch: completed predecessor behind waiting successor")
+        boot(pending, 74, "epoch: current view fenced", "/apps/fs.g.bin")
+        boot(pending, 76, "epoch: completed successor at generation 3")
+        boot(pending, 74, "epoch: file 2 final", "/apps/fs.g.bin")
         owner = fixture_owner(tmp)
         before = boot(late, 10, "epoch: staged B1 before publication", owner, cut=True)
         assert "epoch: refused malformed successor while waiting for B1" in before

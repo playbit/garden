@@ -1164,7 +1164,8 @@ reconstructs the view from the received inputs. Run it with
 
 The mounted service archives these verified inputs, fences current access
 while a close waits, and installs the completed view and its tokens in one
-generation. A disposable-disk fixture supplies verifier output privately
+generation. A later queued close can keep current access fenced while an
+earlier close completes. A disposable-disk fixture supplies verifier output privately
 and reboots the ordinary Garden filesystem at both publication boundaries.
 The paired peer and file-client protocols have no verified-evidence input.
 Device enrollment, wire verification, key wrapping and the recording relay

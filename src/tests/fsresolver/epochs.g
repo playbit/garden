@@ -58,7 +58,7 @@ fn attempt r ref Replica, selection ref sys.fs.epochs.Selection -> sys.fs.epochs
   }
   var closes = buffer epochs.Close
   if let c = r.close then push closes epochs.Close { c.head, c.members }
-  epochs.project 1 (genesis ()) closes saves facts selection rows heads
+  epochs.project 1 (genesis ()) closes saves facts true selection rows heads
 }
 
 fn project r ref Replica -> Projection = {

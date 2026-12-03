@@ -926,3 +926,10 @@ placement, a fallback without a move, or a move with either impossible
 rank. On each disk B1 completes the earlier close at slot 4 after reboot,
 and the ordinary client reopens File ID 2 as “draft”. Each boot is followed
 by `storeverify`.
+
+A move that carries different bytes under B1's body stamp is refused when
+its assigning statement is present. If B1 arrives after the successor close
+has been journaled, the disk retains B1 and restores the completed earlier
+head at generation 2. The ordinary client reports a damaged successor.
+A consistent successor that still lacks A2 keeps current access unavailable
+across reboot, then installs generation 3 when A2 arrives.

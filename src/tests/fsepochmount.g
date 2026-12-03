@@ -43,7 +43,7 @@ fn close file std.fs.Token, number u64 -> std.fs.Result = std.fs.result (request
 
 fn fenced = {
   use std.fs
-  assert sys.fs.epocharchive.waiting && sys.fs.history.len == 1 && sys.fs.epocharchive.records.len == 4
+  assert sys.fs.epocharchive.fence == fs.Unavailable && sys.fs.history.len == 1 && sys.fs.epocharchive.records.len == 4
   assert (open fs.READ (fs.any ())).status == fs.Unavailable
   assert (open fs.WRITE (fs.any ())).status == fs.Conflict
   assert (result fs.Request { op = fs.LOOKUP, offset = 2 }).status == fs.Unavailable
@@ -100,7 +100,7 @@ fn capacity byfacts bool = {
     let later = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "later close", members }
     assert deliver later == std.fs.Full
   } else receive 4
-  assert fs.epocharchive.waiting && fs.epocharchive.records.len == n + 2
+  assert fs.epocharchive.fence == std.fs.Unavailable && fs.epocharchive.records.len == n + 2
   assert deliver (births n 1 other) == std.fs.Full
   assert fs.epocharchive.records.len == n + 2
   print "epoch: missing member capacity reserved\n"
@@ -115,7 +115,7 @@ fn omittedbase = {
   push members (birthkey 100)
   let close = fs.epochwire.close (fsresolver.epochs.genesis ()) fs.epochs.Close { successor (), members }
   assert deliver close == std.fs.Damaged
-  assert !fs.epocharchive.waiting && fs.epocharchive.records.len == 3
+  assert fs.epocharchive.fence == std.fs.Ok && fs.epocharchive.records.len == 3
 }
 
 -- The dependent supplies two equal clocks. Neither dependency can advance
@@ -181,7 +181,7 @@ fn refusedclose variant int = {
   push members (directories variant)
   let close = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "malformed successor", members }
   assert deliver close == std.fs.Damaged
-  assert fs.epocharchive.waiting && fs.epocharchive.records.len == 3 && fs.history.len == 1
+  assert fs.epocharchive.fence == std.fs.Unavailable && fs.epocharchive.records.len == 3 && fs.history.len == 1
   print "epoch: refused successor " variant " at journal 3\n"
 }
 
@@ -195,18 +195,80 @@ fn queuedclose = {
   push members (directories 0)
   let head = sha256 "Anne closes epoch 2 on A2"
   assert deliver (fs.epochwire.close (successor ()) fs.epochs.Close { head, members }) == std.fs.Ok
-  assert fs.epocharchive.waiting && fs.history.len == 1
+  assert fs.epocharchive.fence == std.fs.Unavailable && fs.history.len == 1
   receive 1
-  assert !fs.epocharchive.waiting && fs.blobs.same fs.epocharchive.selected.head head && fs.history.len == 2
+  assert fs.epocharchive.fence == std.fs.Ok && fs.blobs.same fs.epocharchive.selected.head head && fs.history.len == 2
   assert tree.byid 4 >= 0 && tree.byid 3 >= 0
   assert tree.child (tree.byid 2) "outer" == tree.byid 4 && tree.child (tree.byid 4) "inner" == tree.byid 3
   print "epoch: queued closes completed together\n"
 }
 
+fn witnessedclose known bool = {
+  use sys.fs sys.fs.epochs
+  let first = fsresolver.epochs.genesis ()
+  let x = birthkey 0
+  var members = buffer epochs.Key
+  push members (fsresolver.epochs.key 0 "B1")
+  push members x
+  assert deliver (fs.epochwire.close first epochs.Close { successor (), members }) == std.fs.Ok
+  if known then receive 1 else assert deliver (births 0 1 first) == std.fs.Ok
+  var edit = fsresolver.edit 1 99 ""
+  var ctx = buffer fs.resolver.Stamp
+  push ctx edit.context[0]
+  push ctx fs.resolver.Stamp { 1, x.publication.epoch, x.publication.serial }
+  edit.context = ctx
+  var moves = fs.resolver.edit.move fsresolver.rows (fsresolver.file 2) (fsresolver.file 1) "moved" edit.stamp
+  moves[0].fields.body.bytes = fsresolver.epochs.descriptor "field notes"
+  let k = epochs.Key { fs.publication.token edit.stamp, sha256 "wrong B1 witness" }
+  let s = epochs.Save { successor (), k, members, edit, 0, moves.len }
+  assert deliver (fs.epochwire.statement s moves) == std.fs.Ok
+  var next = buffer epochs.Key
+  push next k
+  let status = deliver (fs.epochwire.close (successor ()) epochs.Close { sha256 "later", next })
+  assert status == (if known then std.fs.Damaged else std.fs.Ok)
+  assert fs.history.len == 1 && fs.epocharchive.records.len == (if known then 4 else 5)
+  print "epoch: witness close at journal " fs.epocharchive.records.len "\n"
+}
+
+fn finishwitness known bool = {
+  use sys.fs fsresolver.epochs
+  let missing = if known then births 0 1 (epochs.genesis ()) else event 1
+  assert deliver missing == std.fs.Ok
+  assert deliver missing == std.fs.Ok
+  assert fs.blobs.same fs.epocharchive.selected.head (successor ()) && fs.epocharchive.selected.admitted.len == 2 && fs.epocharchive.selected.open.len == 0
+  assert fs.epocharchive.fence == (if known then std.fs.Ok else std.fs.Damaged)
+  assert fs.history.len == 2 && fs.epocharchive.records.len == (if known then 5 else 6) && fs.projection.check ()
+  let row = fs.publication.rows[fs.resolver.rowof fs.publication.rows (fs.publication.file 2)]
+  assert fs.blobs.same row.name "report" && fs.blobs.same row.fields.body.bytes (epochs.descriptor "draft")
+  print "epoch: preserved predecessor at generation 2 journal " fs.epocharchive.records.len "\n"
+}
+
+fn pendingtail finish bool = {
+  use sys.fs
+  if !finish then {
+    receive 4
+    var alternate = event 3
+    store alternate 64 (sha256 "another A2")
+    assert deliver alternate == std.fs.Ok
+    var keys = buffer fs.epochs.Key
+    push keys (fsresolver.epochs.key 2 "A2")
+    assert deliver (fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "next", keys }) == std.fs.Ok
+    receive 1
+  }
+  assert fs.epocharchive.fence == std.fs.Unavailable && fs.epocharchive.selected.open.len == 0 && fs.history.len == 2
+  assert fs.blobs.same fs.epocharchive.selected.head (successor ()) && fs.epocharchive.selected.admitted.len == 1
+  print "epoch: completed predecessor behind waiting successor\n"
+  if finish then {
+    receive 3
+    assert fs.epocharchive.fence == std.fs.Ok && fs.history.len == 3 && fs.projection.check ()
+    print "epoch: completed successor at generation 3\n"
+  }
+}
+
 fn checkfinal generation int = {
   use sys.fs fsresolver.epochs
   let s = fs.epocharchive.selected
-  assert !fs.epocharchive.waiting && fs.blobs.same s.head (successor ()) && s.admitted.len == 2 && s.open.len == 1
+  assert fs.epocharchive.fence == std.fs.Ok && fs.blobs.same s.head (successor ()) && s.admitted.len == 2 && s.open.len == 1
   assert fs.epochs.contains s.admitted (epochs.key 0 "B1") && fs.epochs.contains s.open (epochs.key 2 "A2")
   assert fs.history.len == generation && fs.epocharchive.records.len == 5
   assert fs.publication.rows.len == 2 && fs.projection.currentheads.len == 1 && fs.projection.check ()
@@ -376,22 +438,28 @@ fn main = {
     capacity (phase == 51)
   } else if phase == 53 then {
     queuedclose ()
+  } else if phase == 70 || phase == 71 then {
+    witnessedclose (phase == 70)
+  } else if phase == 72 || phase == 73 then {
+    finishwitness (phase == 72)
+  } else if phase == 75 || phase == 76 then {
+    pendingtail (phase == 76)
   } else if phase >= 61 && phase <= 66 then {
     refusedclose (phase - 60)
   } else if phase == 56 then {
-    assert epocharchive.waiting && epocharchive.records.len == 3 && fs.history.len == 1
+    assert epocharchive.fence == std.fs.Unavailable && epocharchive.records.len == 3 && fs.history.len == 1
     receive 1
-    assert !epocharchive.waiting && fs.blobs.same epocharchive.selected.head (successor ()) && epocharchive.records.len == 4 && fs.history.len == 2
+    assert epocharchive.fence == std.fs.Ok && fs.blobs.same epocharchive.selected.head (successor ()) && epocharchive.records.len == 4 && fs.history.len == 2
     assert fs.tree.byid 3 < 0 && fs.tree.byid 4 < 0 && fs.projection.check ()
     print "epoch: predecessor completed at generation 2 journal 4\n"
   } else if phase == 52 then {
-    assert epocharchive.waiting
+    assert epocharchive.fence == std.fs.Unavailable
     if epocharchive.saves.len == fs.epochwire.STATEMENTS - 1 then receive 1 else {
       let x = births 99 fs.epochwire.MEMBER_FACTS (epochs.genesis ())
       assert deliver x == std.fs.Ok
       assert fs.publication.facts.len == fs.epochwire.FACTS
     }
-    assert !epocharchive.waiting && fs.history.len == 2 && fs.projection.check ()
+    assert epocharchive.fence == std.fs.Ok && fs.history.len == 2 && fs.projection.check ()
     print "epoch: member consumed its reservation after reboot\n"
   } else panic "unknown epoch fixture"
   client = std.fs.Session { }

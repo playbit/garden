@@ -1110,6 +1110,9 @@ belong to the epoch being closed, whichever arrives first. Even while waiting,
 the selector checks known members for competing births and verifies that
 their dependencies select exact keys in this or an earlier close, include
 the earlier close sets, agree on logical clocks, and include known ancestors.
+When a field names a known assigning statement, the same File ID and field
+in that statement must carry the claimed stamp and value. This applies to
+body descriptors, kinds and alias targets while other dependencies are missing.
 For a selected statement with missing dependencies, it follows parent links
 specified by that statement. A path may end where the missing base would
 supply its parent. A cycle or a deleted parent within the statement rejects
@@ -1179,7 +1182,8 @@ and generations. Conflicting bytes under the same statement key are damaged
 evidence. Distinct statement digests for the same publication can coexist
 and are passed to the epoch selector. The verifier supplies one authenticated
 membership chain. An unknown record layout, wrong filesystem, broken chain,
-bad extent, malformed edit, invalid close or mixed archive stops recovery.
+bad extent, malformed edit, close already invalid at its slot or mixed
+archive stops recovery.
 An absent next key ends the journal. The mount checks the reconstructed
 forward rows, body heads, revisions and both indexes before accepting clients.
 
@@ -1194,6 +1198,16 @@ the sole durable publication point for the new head and view. The service
 installs all derived state before processing another request. A power cut
 before the synchronous finish reopens the preceding slot. A cut after the
 finish recovers the whole publication, including a local receipt when present.
+
+If several closes are queued, an exact member of an earlier close can make
+progress through its own close independently of the later ones. Its slot
+installs the longest completed prefix in one generation. Only closed members
+enter that prefix. Current access stays fenced while the later close waits.
+When that member proves a previously journaled successor invalid, the service
+keeps the member, the completed prefix and the higher policy record. Current
+reads report `Damaged` and writes conflict. Reboot reconstructs the same
+fence and a duplicate consumes no slot. The archive has no operation for
+rolling back the higher policy record or authorizing a replacement.
 
 **Conditional revision.** Define `mix(d, v) = SHA256(d || SHA256(v))`.
 Start with `mix(SHA256("GRDNREV2"), head)`, then mix each validated open
@@ -1214,6 +1228,9 @@ flowchart TD
   E[Verified local input] --> P[Project exact evidence with sys.fs.epochs]
   P -->|missing close member| W[Commit input and fence current access]
   W -->|missing statement arrives| P
+  P -->|earlier member validates through its own close| F[Commit member and install completed closed prefix]
+  F -->|later close incomplete| W
+  F -->|later close invalid| D[Retain higher policy and fence current access as damaged]
   P -->|complete selection| C[Commit input at next journal key]
   C --> I[Install head, rows, heads, indexes and tokens]
   I --> A[Acknowledge]

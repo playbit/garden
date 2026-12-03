@@ -156,7 +156,7 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
     reply.status = status (blobs.openpin reply.info.blob).status
     f.verified = reply.status == fs.Ok
   }
-  if epocharchive.waiting then reply.status = if mode == fs.READ then fs.Unavailable else fs.Conflict
+  if epocharchive.fence != fs.Ok then reply.status = if mode == fs.READ then epocharchive.fence else fs.Conflict
   if reply.status != fs.Ok then f.owner = 0 else reply.file = f.token
   reply
 }
@@ -314,7 +314,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
 -- Validate the current namespace and choose the metadata and IDs for publication.
 fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -> std.fs.Status = {
   use std.fs
-  if epocharchive.waiting || !blobs.same f.membership epocharchive.selected.head then return fs.Conflict
+  if epocharchive.fence != fs.Ok || !blobs.same f.membership epocharchive.selected.head then return fs.Conflict
   let physical = f.fields == archive.ALIAS || f.fields == 0
   let access = current scope f physical
   if access == fs.Missing then return fs.Conflict
@@ -542,10 +542,10 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
 
 fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
   use std.fs
-  if epocharchive.waiting then {
-    if q.op == fs.OPEN || q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else fs.Unavailable) }
+  if epocharchive.fence != fs.Ok then {
+    if q.op == fs.OPEN || q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
     if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
-    if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT || q.op == fs.GRANT_INFO || q.op == fs.RETAIN then return fs.Reply { status = fs.Unavailable }
+    if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT || q.op == fs.GRANT_INFO || q.op == fs.RETAIN then return fs.Reply { status = epocharchive.fence }
   }
   var path = buffer fs.PATH_MAX byte
   if q.op == fs.OPEN || q.op == fs.MOVE || q.op == fs.COPY || q.op == fs.COPY_PREPARE then {
@@ -744,7 +744,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   var info = fs.FileInfo { }
   var scope = -1
   if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
-    if epocharchive.waiting && port.scope != 1 then ready = fs.Unavailable else {
+    if epocharchive.fence != fs.Ok && port.scope != 1 then ready = epocharchive.fence else {
       scope = tree.byid port.scope
       ready = tree.access 0 scope
     }

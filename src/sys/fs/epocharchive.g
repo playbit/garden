@@ -1,6 +1,6 @@
--- One ordered journal per mounted archive. Pending evidence has a durable
--- slot but no namespace generation. Only the service that owns the mounted
--- record space can submit verified events.
+-- Each durable slot records one input. A generation installs a completed
+-- selection. Only the service that owns the mounted record space can
+-- submit verified events.
 global first std.fs.Digest
 
 global closes buffer epochs.Close
@@ -10,7 +10,7 @@ const RECORDS int = epochwire.CLOSES + epochwire.STATEMENTS + 1
 
 global records buffer RECORDS std.fs.Digest
 global selected epochs.Selection
-global waiting bool
+global fence std.fs.Status
 global policy std.fs.Digest
 
 -- While preparing a record, kept marks the committed prefixes. A candidate can append
@@ -26,7 +26,11 @@ global kept Limits
 global stagedrows buffer resolver.Row
 global stagedheads buffer resolver.Head
 
-type Candidate = rec bytes str, choice epochs.Selection, waiting bool
+type Candidate = rec
+  bytes str,
+  choice epochs.Selection,
+  fence std.fs.Status,
+  publish bool
 
 global candidate Candidate
 global approvedroot int
@@ -56,7 +60,7 @@ fn room -> bool = {
         break
       }
       if !found then {
-        if waiting && j == kept.closes then successor = true
+        if fence != std.fs.Ok && j == kept.closes then successor = true
         missing = missing + 1
       }
     }
@@ -193,6 +197,27 @@ fn discard = {
   approvedroot = 0
 }
 
+-- Validate a newly arrived member through its own committed close. Keep
+-- the longest completed prefix behind the fence, without treating any
+-- statement in the next, already closed epoch as an open-epoch edit.
+fn predecessor s ref epochs.Save, choice ref epochs.Selection -> epochs.Outcome = {
+  var epoch = first
+  for i in 0..closes.len - 1 {
+    if blobs.same epoch s.epoch && epochs.contains closes[i].members s.key then {
+      var best = epochs.Invalid
+      for end in i + 1..closes.len {
+        let prefix = epochs.project 1 first closes[0..end] saves publication.facts false choice stagedrows stagedheads
+        if prefix == epochs.Invalid then break
+        if prefix == epochs.Waiting then return if best == epochs.Applied then best else prefix
+        best = prefix
+      }
+      return best
+    }
+    epoch = closes[i].head
+  }
+  epochs.Invalid
+}
+
 fn prepare bytes str -> std.fs.Status = {
   use std.fs
   if bytes.len < 96 || bytes.len > epochwire.BYTES then return fs.Damaged
@@ -206,16 +231,23 @@ fn prepare bytes str -> std.fs.Status = {
     return added
   }
   var choice = epochs.Selection { }
-  let outcome = epochs.project 1 first closes saves publication.facts choice stagedrows stagedheads
-  if outcome == epochs.Invalid then {
+  let chain = epochs.project 1 first closes saves publication.facts true choice stagedrows stagedheads
+  var progress = chain
+  if chain != epochs.Applied && h.kind == 2 && closes.len > 1 then {
+    let prefix = predecessor (ref saves[kept.saves]) choice
+    if prefix != epochs.Invalid then progress = prefix
+  }
+  if progress == epochs.Invalid then {
     discard ()
     return fs.Damaged
   }
-  if !room () || outcome == epochs.Applied && !projection.room stagedrows then {
+  let publish = progress == epochs.Applied
+  if !room () || publish && !projection.room stagedrows then {
     discard ()
     return fs.Full
   }
-  candidate = Candidate { bytes, choice, outcome == epochs.Waiting }
+  let blocked = if chain == epochs.Applied then fs.Ok else if chain == epochs.Waiting then fs.Unavailable else fs.Damaged
+  candidate = Candidate { bytes, choice, blocked, publish }
   fs.Ok
 }
 
@@ -232,7 +264,7 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
       let f = ref publication.facts[i]
       if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) && (!saved.savepin || resolver.same f.fields.body.stamp s.edit.stamp) then subject = true
     }
-    if !subject || candidate.waiting || !epochs.contains candidate.choice.admitted k || !publication.covered stagedrows saved.grant file then return fs.Damaged
+    if !subject || candidate.fence != fs.Ok || !epochs.contains candidate.choice.admitted k || !publication.covered stagedrows saved.grant file then return fs.Damaged
     saved.stamp = k.publication
   }
   fs.Ok
@@ -246,11 +278,12 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
     if stored != fs.Ok then return stored
   }
   push records (sha256 candidate.bytes)
-  waiting = candidate.waiting
+  fence = candidate.fence
+  let publish = candidate.publish
   let choice = candidate.choice
   candidate = Candidate { }
   approvedroot = 0
-  if waiting then return fs.Ok
+  if !publish then return fs.Ok
   let digest = commitment choice
   if history.len != 0 && blobs.same policy digest then return fs.Ok
   selected = choice
@@ -321,7 +354,7 @@ fn savetime root int, file int -> opt int = {
 
 fn authorize c ref publication.Command, saved ref Saved -> std.fs.Status = {
   use std.fs
-  if waiting then return fs.Conflict
+  if fence != fs.Ok then return fs.Conflict
   if approvedroot == 0 || approvedroot != saved.grant || saved.op != 0 || saves.len != kept.saves + 1 then return fs.Denied
   let ctx = publication.context ()
   let edit = publication.event c.stamp ctx
