@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fetch, interrupt, resume and run Pong offline in two Garden VMs."""
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import importlib.util
@@ -73,18 +74,102 @@ def check_routes(path, *wanted):
     print("Verified authenticated connection routes:", ", ".join(sorted(expected)), flush=True)
 
 
+def guest_mac(role):
+    raw = bytearray(hashlib.sha256(f"Garden AP test {role} {pong.REPO}".encode()).digest()[:6])
+    raw[0] = (raw[0] & 0xfc) | 2
+    return os.environ.get("GARDEN_AP_" + role.upper() + "_MAC", raw.hex(":"))
+
+
+@contextlib.contextmanager
+def guest_nics(*guests):
+    # GardenVM can outlive its launcher. Check the previous guests' PIDs
+    # before reusing their addresses after an interrupted test or failed HALT.
+    with (BUILD / "ap-vm-test.lock").open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock.seek(0)
+        for name in lock.read().splitlines():
+            pid_file = BUILD / (name + ".pid")
+            pending = BUILD / (name + ".nic-boot")
+            try:
+                pid = int(pid_file.read_text())
+            except FileNotFoundError:
+                if pending.exists():
+                    raise RuntimeError(f"unconfirmed fixture boot for {name} ({pending})")
+                continue
+            if pid <= 0:
+                raise ValueError(f"invalid PID for {name}")
+            # GardenVM publishes the PID before it configures the VM. Its
+            # unique pid= argument distinguishes the guest from a recycled PID.
+            pending.unlink(missing_ok=True)
+            process = subprocess.run(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="],
+                                     capture_output=True, text=True, check=False)
+            if process.returncode and not (process.returncode == 1 and not process.stderr):
+                raise RuntimeError(f"could not check {name}: {process.stderr.strip()}")
+            # Foundation and Python can spell the same path /tmp or /private/tmp.
+            arg = re.search(rf" pid=(/.*?/{re.escape(name)}\.pid)(?= |$)", process.stdout)
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                if arg and pid_file.samefile(arg[1]):
+                    raise RuntimeError(f"test NIC still in use by {name} (pid {pid})")
+        for name in guests:
+            if (BUILD / (name + ".pid")).exists() or (BUILD / (name + ".nic-boot")).exists():
+                raise RuntimeError(f"fixture instance name already in use: {name}")
+        lock.seek(0)
+        lock.truncate()
+        lock.write("".join(name + "\n" for name in guests))
+        lock.flush()
+        yield
+        lock.seek(0)
+        lock.truncate()
+
+
+def boot_guest(live, name, *args):
+    # The CLI hands launch to macOS before GardenVM publishes its PID.
+    # Record that interval even if the harness is interrupted inside boot.
+    pending = BUILD / (name + ".nic-boot")
+    pending.touch(exist_ok=False)
+    live.append(name)
+    try:
+        result = pong.garden("boot", name, *args, check=False)
+    except (FileNotFoundError, PermissionError):
+        # The CLI itself could not be started.
+        live.remove(name)
+        pending.unlink()
+        raise
+    # Exit 2 certifies that the CLI never spawned open (docs/m6.md).
+    if result.returncode == 2:
+        live.remove(name)
+    if result.returncode in (0, 2):
+        pending.unlink()
+    if result.returncode:
+        raise RuntimeError(f"boot {name}: {result.stdout}{result.stderr}")
+
+
+def halt_guests(names):
+    errors = []
+    for name in names:
+        try:
+            pong.garden("halt", name)
+            (BUILD / (name + ".nic-boot")).unlink(missing_ok=True)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            errors.append(f"{name}: {error}")
+    if errors:
+        raise RuntimeError("fixture guests failed to halt: " + ", ".join(errors))
+
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
     parser.add_argument("--provider", choices=["c", "g"], default="c")
     args = parser.parse_args()
-    # One pair of test NICs per checkout, reused across both provider runs.
-    lease_lock = (BUILD / "ap-vm-test.lock").open("a")
-    fcntl.flock(lease_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    transport = "quic.bin" if args.provider == "c" else "quicprovider.g.bin"
     os.umask(0o077)
     tag = secrets.token_hex(4)
     author, recipient = "apa" + tag, "apb" + tag
+    with guest_nics(author, recipient):
+        run_pair(args, author, recipient)
+
+
+def run_pair(args, author, recipient):
+    transport = "quic.bin" if args.provider == "c" else "quicprovider.g.bin"
     live = []
     relay = None
     private = Path(tempfile.mkdtemp(prefix="garden-ap-vms-"))
@@ -95,13 +180,9 @@ def run():
         binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
         if network:
             role = "author" if instance == author else "recipient"
-            raw = bytearray(hashlib.sha256(f"Garden AP test {role} {pong.REPO}".encode()).digest()[:6])
-            raw[0] = (raw[0] & 0xfc) | 2
-            mac = os.environ.get("GARDEN_AP_" + role.upper() + "_MAC", raw.hex(":"))
-            cells += ["quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + mac]
+            cells += ["quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + guest_mac(role)]
             binaries += ["_build/apps/" + transport, "_build/apps/gardenap.g.bin", "_build/apps/vault.g.bin"]
-        live.append(instance)
-        pong.garden("boot", instance, *cells, *binaries)
+        boot_guest(live, instance, *cells, *binaries)
 
     def halt(instance):
         pong.garden("halt", instance)
@@ -265,12 +346,13 @@ def run():
                 raise RuntimeError(output)
             print(output.strip(), flush=True)
     finally:
-        if relay:
-            relay.terminate()
-            relay.wait(timeout=5)
-        for name in reversed(live):
-            pong.garden("halt", name, check=False)
         print("VM consoles", BUILD / (author + ".console"), BUILD / (recipient + ".console"), flush=True)
+        try:
+            if relay:
+                relay.terminate()
+                relay.wait(timeout=5)
+        finally:
+            halt_guests(reversed(live))
 
 
 if __name__ == "__main__":

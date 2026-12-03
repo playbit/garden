@@ -38,7 +38,7 @@ fn accountkey -> arr 16 byte = {
 }
 
 -- The transcript and proof of ap/testdata/v2.json, which Node generated
--- from the account key 00 01 .. 0f (src/tests/apvector.g).
+-- from the account key 00 01 .. 0f (tests/fixtures/ap-store/apvector.g).
 fn transcript -> buffer 128 byte = {
   var message = buffer 128 byte
   for b in "garden.ap.email.v2\0localhost\0alice@example.invalid\0" { push message b }

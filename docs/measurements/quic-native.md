@@ -68,3 +68,79 @@ single-cell boots used the ordinary supervisor.
 | 2 | 27,926 | 24,855 | 29 | 29 |
 | 3 | 31,052 | 28,062 | 38 | 29 |
 | Median | 27,926 | 27,034 | 29 | 29 |
+
+## 2026-12-03, sharing and retained blobs on the M13 candidate
+
+Garden `c377dcb7597c3e54630b9cdfa5c0688edb8587bc` and the disposable
+garden-ap peer `f76a6ecb1ad29a2bda22c96e038c73ad0211af6f` ran on a
+shared M5 Max (Mac17,7), macOS 27.2 (26B123), 16 KiB Mac pages. VZ NAT
+connected the quic-go peer to Garden Linux 7.3.3, four vCPUs, 2 GiB and
+4 KiB guest pages, with cells at EL0 and nesting off.
+
+The development build and release SDK produced the same 236,964-byte
+`quicprovider.g.bin`, SHA-256
+`10ffd2932ebb1fb9e5dd3ce81a42faf2d67995d6af993d0a954c5380cfe373e3`.
+The echo, AP and blob consoles identified that binary. The packaged
+starter disk named its hash in the QUIC role. Stock hello greeted, timed
+1,000,000 synchronous and 1,000,000 batched operations and exited 0.
+
+| Workload | Verified bytes | Elapsed (ns) | KiB/s | Provider VmHWM (KiB) | Lifetime peak (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bulk, stock supervisor | 262,144 | 561,371,333 | 456.0 | — | — |
+| Bulk, measurement supervisor | 262,144 | 863,358,958 | 296.5 | 1,840 | 17,156 |
+| Four simultaneous connections, measurement supervisor | 4 | — | — | 3,288 | 17,156 |
+
+The memory runs used the same provider, caller workload, kernel and
+quic-go v0.65.0. Only the measurement supervisor read cell 0's
+`/proc/<pid>/status` before termination and collected its `wait4` usage.
+The budgets are 128 KiB/s for bulk and 65,536 KiB peak on both workloads.
+
+**Transport.** All eight vector cells and all 19 independent echo cases
+passed. They covered TLS name, chain, dates and ALPN, both key-exchange
+groups, QUIC Retry, loss, duplicate and reordered packets, flow control,
+concurrent streams, directional resets, peer loss and endpoint cleanup.
+The two-account AP fixture observed exactly the 74-byte replay-safe prefix
+on early stream 0. Both accounts completed cold, accepted and declined
+early-data routes. After an interruption at four verified objects
+(462 bytes), the recipient installed the remaining six (314 bytes).
+Both versions ran on the rebooted recipient while the publisher was down.
+The tested peers accepted a share in the first ClientHello. TLS
+HelloRetryRequest remains outside this profile.
+
+**Retained blob.** The 1,048,576-byte fixture used ordinary inline writes.
+After revocation interrupted the authenticated PUT, the guest and AP
+reopened their disks. Publication resumed at byte 65,536, returned RETAINED,
+and the next guest boot reopened the receipt. A separate signed-out Garden
+was denied PUT, reopened its cached read base after reboot with the AP
+stopped, and verified the descriptor and full payload over HTTP/3.
+The Blob ID was `a60316eb3d8527f82dafd4020940c0996024e50254c48c41222b390793db7576`
+and payload SHA-256 was `9c5dcd5ff5d81bd76e139a541f9e0b2c7a9c1e9c5deafd48c2c3a50b762b2898`.
+The 2,097,169-byte fixture also passed, including refusal to seal a damaged
+descriptor or payload.
+
+In the first 1 MiB run, resume and receipt reopen succeeded, then the
+duplicate PUT remained pending. The guest retained its local copy. A fresh
+run of the same command passed. Two diagnostic runs using the same G
+provider and additional caller logging replayed the receipt after 16 and
+100 consecutive guest reboots respectively. The cause of the first
+failure remains unknown. The C comparison passed the 1 MiB fixture.
+
+**Packaged Home.** Two disposable accounts booted separate copies of the
+same ad-hoc-signed Garden.app starter disk. After packaging, the author
+changed Clicker's on-colour to cyan and published
+`7AqQhBa6RxaV6LbKpeoeHdgy6MPrKQkRZoaLpDnBuMLz`. The recipient began
+with a cache miss and confirmed the hash in Home. The local AP withheld
+the source-pack END after five verified objects (3,287 bytes). Restarting
+the relay let the recipient finish from its verified cache and launch the
+78,772-byte local build. Rectangle 10 turned cyan. With the author and AP
+stopped, the recipient rebooted without a NIC, reopened the same pin in
+Home and clicked rectangle 10 again. Home listed one pin and the recipient's
+`main` history matched its starting history.
+
+**Public endpoint and hardware.** The candidate and an independent
+quic-go client each authenticated `ap.playbit.garden:443` for `garden-ap/2`
+with the packaged Amazon Root CA 3. Both timed out on UDP 4434 for
+`garden-blob/2` and `garden-info/1` from this network. Public blob PUT,
+discovery and the advertised production read origin still need a run from
+a permitted network. The Finder-to-Home journey on a clean physical Mac
+with stock tools also remains open.

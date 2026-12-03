@@ -50,7 +50,7 @@ def run(host, native):
 
     staged = None
 
-    def boot(opens=True):
+    def boot(opens=True, vault_exit=False):
         """Boot, give the vault the device secret and the AP cell the relay.
 
         A secret that does not open the vault leaves it locked: the tool
@@ -61,7 +61,8 @@ def run(host, native):
         else:
             cli("boot", *clipboard.options, "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
                 "quic=4", "quic_client=5", "peer=5", "clipboard=6", "vault=7", *["_build/apps/" + f + ".bin" for f in
-                ("home.g", "gateway", "source", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g", "vault.g")])
+                ("home.g", "gateway", "source", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g")],
+                "_build/tests/vaultend.g.bin" if vault_exit else "_build/apps/vault.g.bin")
         live = True
         with socket.socket(socket.AF_UNIX) as raw:
             raw.connect(str(pong.BUILD / (name + ".peer.sock")))
@@ -316,6 +317,27 @@ def run(host, native):
         assert re.search(rb"vport[0-9]+p9: the vault port", console)
         print("Stored root received its profile on the account port and its device secret on the vault port", flush=True)
         assert not any(key.encode() in console for key in keys.values())
+        halt()
+        # Give the fixture its own stable role label and disk across both boots.
+        staged = None
+        name = "hf" + secrets.token_hex(4)
+        boot(vault_exit=True)
+        form("alice")
+        key(28)
+        label("alice")
+        with socket.socket(socket.AF_UNIX) as port9:
+            port9.connect(str(pong.BUILD / (name + ".vault")))
+            port9.sendall(bytes([0, 5, 255, 0, 0, 0, 0]))
+        adapter.wait_log(name, b"vaultend: ended on its unlock source's word")
+        click("alice")
+        click("Sign out")
+        label("Reopen Garden to check your", starts=True)
+        assert '"Sign in"' not in tree()
+        cli("shot", "-f", str(private / "unconfirmed-sign-out.png"))
+        halt()
+        boot(vault_exit=True)
+        label("alice")
+        print("Home reported an unconfirmed sign-out; the same disk reopened as Alice", flush=True)
         print("Synthetic screenshots:", private, flush=True)
     finally:
         clipboard.close()

@@ -79,17 +79,20 @@ fn discard state ref std.ap.Session, timer std.quic.RetryClock = {
   let put, inbox = channel arr byte
   var stream = std.quic.Stream { get, inbox }
   var r = ap.Reader { }
-  let source = go slowbody reads put (copy message[0..message.len]) timer
+  let parent, closed = channel arr byte
+  let replies, fromparent = channel std.quic.StreamOffer
+  store.binding.transport = Some std.quic.Connection { parent, fromparent }
+  let source = go slowbody reads put (copy message[0..message.len]) timer closed
   store.events state stream r sys.ap.epoch 1
   drop stream
   assert try await source
-  assert store.binding.paired && !r.malformed
-  store.end store.binding
+  assert !store.binding.paired && !r.malformed
+  drop replies
   assert send done true
-  print "selected pair survived a slow unrelated broadcast\n"
+  print "selected pair survived a slow unrelated broadcast and closed during the next one\n"
 }
 
-fn slowbody reads rchan arr byte, put wchan arr byte, body arr byte, timer std.quic.RetryClock -> bool = {
+fn slowbody reads rchan arr byte, put wchan arr byte, body arr byte, timer std.quic.RetryClock, parent rchan arr byte -> bool = {
   use std.quic
   var clock = timer
   var pos = 0
@@ -108,7 +111,16 @@ fn slowbody reads rchan arr byte, put wchan arr byte, body arr byte, timer std.q
     assert send put (copy reply[0..8 + n])
     pos = pos + n
   }
-  let eof = try decode quic.Header (try recv reads)
-  assert eof.op == quic.WaitRead
+  let next = try decode quic.Header (try recv reads)
+  assert next.op == quic.WaitRead && sys.ap.store.binding.paired
+  var fragment = arr 136 byte
+  store fragment 0 quic.Header { op = quic.WaitRead }
+  for i in 0..128 { fragment[8 + i] = body[i] }
+  assert send put (copy fragment[0..136])
+  let waiting = try decode quic.Header (try recv reads)
+  assert waiting.op == quic.WaitRead
+  sys.ap.store.fence ()
+  if let _ = recv parent then return false
+  -- The provider ends pending WaitRead when its parent connection closes.
   send put (encode quic.Header { quic.WaitRead, quic.Eof })
 }
