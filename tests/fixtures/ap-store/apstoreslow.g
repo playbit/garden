@@ -26,7 +26,7 @@ fn main = {
   assert try await sink
   assert monotime () - start >= 12sec
   print "selected store maximum frame passed four backpressure waits\n"
-  discard state remote timer
+  discard state timer
 }
 
 fn consume input rchan arr byte, output wchan arr byte, timer std.quic.RetryClock -> bool = {
@@ -52,45 +52,63 @@ fn consume input rchan arr byte, output wchan arr byte, timer std.quic.RetryCloc
   accepted == total && stalls == 4
 }
 
--- A valid broadcast from another member takes twelve seconds to drain. The
--- discarded body has its own progress timeout and cannot reach the endpoint.
-fn discard state ref std.ap.Session, remote arr 16 byte, timer std.quic.RetryClock = {
+-- Leave the offered Pair in the control queue. Its attached endpoint stays
+-- live while the byte reader in the fixture cell waits for teardown.
+fn holdcontrol reader rchan arr byte, stop rchan bool = {
+  let _ = recv stop
+  drop reader
+}
+
+-- Fragment the first Message prefix and its encrypted body on an admitted
+-- pair. Reaching the subsequent EOF proves the complete broadcast drained.
+fn discard state ref std.ap.Session, timer std.quic.RetryClock = {
+  use sys.ap.store std.ap
   var outsider = arr 16 byte
   outsider[0] = 3
-  let size = 8193
-  let wire = apstorevector.packet state.root state.room outsider (arr 16 byte) size
+  let wire = apstorevector.packet state.root state.room outsider (arr 16 byte) 8193
+  var message = buffer byte
+  for b in ap.header ap.MESSAGE (wire.len + 11) { push message b }
+  for b in state.room { push message b }
+  for b in outsider { push message b }
+  for b in wire[37..wire.len] { push message b }
+  let control, reader = channel arr byte 1
+  let done, stop = channel bool
+  let _ = try spawn holdcontrol reader stop
+  store.binding.control = Some control
   let get, reads = channel arr byte
   let put, inbox = channel arr byte
   var stream = std.quic.Stream { get, inbox }
-  var r = std.ap.Reader { end = 72, deadline = monotime () + 10sec }
-  for i in 0..16 { r.pending[32 + i] = outsider[i] }
-  r.pending[71] = 1
-  let source = go slowbody reads put (copy wire[61..wire.len]) timer
-  assert sys.ap.store.receive state r stream (size + 89) sys.ap.epoch remote { _ =>
-    panic "broadcast delivered"
-  }
+  var r = ap.Reader { }
+  let source = go slowbody reads put (copy message[0..message.len]) timer
+  store.events state stream r sys.ap.epoch 1
+  drop stream
   assert try await source
+  assert store.binding.paired && !r.malformed
+  store.end store.binding
+  assert send done true
   print "selected pair survived a slow unrelated broadcast\n"
 }
 
 fn slowbody reads rchan arr byte, put wchan arr byte, body arr byte, timer std.quic.RetryClock -> bool = {
+  use std.quic
   var clock = timer
   var pos = 0
   while pos < body.len {
-    use std.quic
     let h = try decode quic.Header (try recv reads)
     assert h.op == quic.WaitRead
-    if pos < 1024 then {
+    if pos > 0 && pos < 5 || pos >= 77 && pos < 1101 then {
       assert quic.retryafter clock 3000
       let reply = try recv clock.inbox
       assert reply.head.op == quic.WaitRetry && reply.head.status == quic.Ok
     }
-    let n = if pos < 1024 then 256 else if body.len - pos < 2048 then body.len - pos else 2048
+    let n = if pos < 5 then 1 else if pos == 5 then 72 else if pos < 1101 then 256 else if body.len - pos < 2048 then body.len - pos else 2048
     var reply = arr 2056 byte
     store reply 0 quic.Header { op = quic.WaitRead }
     for i in 0..n { reply[8 + i] = body[pos + i] }
     assert send put (copy reply[0..8 + n])
     pos = pos + n
   }
-  true
+  let eof = try decode quic.Header (try recv reads)
+  assert eof.op == quic.WaitRead
+  send put (encode quic.Header { quic.WaitRead, quic.Eof })
 }

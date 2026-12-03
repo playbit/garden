@@ -174,10 +174,7 @@ type Stage = rec memory opt cap Memory, first arr 8 byte
 
 fn framed size int, head str -> bool = size >= 8 && size <= FRAME_MAX && head.len >= 8 && int (load u32 head 0) == size
 
--- A QUIC read may return a fraction of a crypto chunk. Renew on each
--- successful read; the absolute Send receipt limit stays independent.
 fn receive state ref std.ap.Session, r ref std.ap.Reader, s ref std.quic.Stream, n int, version int, remote arr 16 byte, deliver (fn Frame -> bool) -> bool = {
-  r.idle = 10sec
   let size = n - 89
   var staged = Stage { }
   var malformed = false
@@ -277,10 +274,12 @@ type Round = rec remote arr 16 byte, pending u64, deadline MonoTime
 
 -- Drain the relay's ordered membership before looking for local work.
 -- If an ambiguity lifts with the same two IDs, both old and new
--- envelopes name those IDs. Rejoin with a fresh local ID.
+-- envelopes name those IDs. Rejoin with a fresh local ID. After Joined,
+-- the idle budget renews on every QUIC read, including prefix fragments.
 fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, version int, generation u64 = {
   use std.ap
   let zero = arr 16 byte
+  r.idle = 10sec
   var retired = zero
   var pair = Round { remote = peer state }
   if !ap.equal pair.remote (arr 16 byte) && !bind binding generation state.id pair.remote then return
