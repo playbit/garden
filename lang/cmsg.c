@@ -1431,6 +1431,12 @@ void xrandombytes(struct emitter* em, uint32_t n, char* out) {
     temp_init(em, TY_BOOL, init, out);
 }
 
+void xerasebytes(struct emitter* em, uint32_t n) {
+    char dst[CX_MAX];
+    view_arg(em, at(em, n)->b, dst);
+    eline(em, "cell_erase(%s.data, (size_t)%s.len);", dst, dst);
+}
+
 /* sendraw ch bytes gift -> bool: the bytes and a READ clone of the gift, a
  * Memory capability (lang/call.c check_gift), on the channel; the binding
  * the gift came from is dead after (lang.md 4), its handle and mapping the

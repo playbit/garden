@@ -39,12 +39,25 @@ the same namespace resolver inside the authorized endpoints.
 [Account custody](../ap/guest.md#account-custody) ·
 [Filesystem authority](file_system.md#1-identities-sharing-and-authority)
 
+Wrap each epoch secret separately to each enrolled device with a reviewed
+hybrid recipient encryption suite. Bind both public components to the
+device at enrollment. Use ML-DSA for owner policy and writer groups.
+Choose the wrapping suite and record its encoding before freezing step 7.
+[PQC milestone and interoperability tests](pqc_plan.md#2-private-filesystem-membership)
+
 **Accept** Anne and another account sharing one filesystem, plus a third
 account with a Blob ID and no membership. Members can sync, open content
 and perform scoped reverse lookup. The third can get ciphertext but cannot
 read names, keys, backlinks or plaintext. A read-only member's attempted
 write is rejected on receipt. Test member removal with an offline writer,
 key rotation, cross-domain subtree copy and reopening retained files offline.
+
+With retained ciphertext, verify that either private component alone
+cannot open the wrap and that substituting a device or epoch fails.
+After rotation, a continuing device opens a new file and every removed
+device fails with its old keys. Enroll a replacement device and open the
+authorized history offline with its own wraps.
+
 Include repeated references to one source blob. Verify that the copies
 reuse the resealed descriptor in the destination and preserve content times.
 Fail a reseal midway and verify that the old destination remains visible.

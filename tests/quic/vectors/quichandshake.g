@@ -23,10 +23,13 @@ fn keys received ref std.quic.crypto.Keys, encoded str -> bool = {
   quiccrypto.same received.cipher want.cipher && quiccrypto.same received.iv want.iv && quiccrypto.same received.hp want.hp
 }
 
+-- Keep the original session alive while a second transport resumes it.
+global cold std.quic.handshake.State
+
 -- A GREASE extension and the QUIC early_data sentinel on an authenticated
 -- ticket keep the connection open. The next ticket carries a bad sentinel.
 fn run mode int = {
-  var s = std.quic.handshake.State { }
+  let s = ref cold
   let random = arr 32 byte
   let scalar = decode "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
   var ca = decode CA
@@ -146,7 +149,8 @@ fn parameters = {
   for i in 0..32 { server[6 + i] = hrr[i] }
   var alert = 0
   var resumed = false
-  if std.quic.tls.serverhello server[4..server.len] (arr 32 byte) (arr 32 byte) false resumed alert then assert false
+  var keys = std.quic.tls.Ephemeral { }
+  if std.quic.tls.serverhello server[4..server.len] keys false resumed alert then assert false
   assert alert == 47
 }
 
@@ -359,7 +363,92 @@ fn agreement = {
   assert !std.quic.p256dh.agree k peer shared
 }
 
+-- RFC 10024 section 4, with the NIST/Go ML-KEM vector and RFC 7748
+-- Alice/Bob X25519 pair. Expected hashes use an independent TLS encoding
+-- and HKDF-SHA256 over Go's encapsulated secret followed by the DH result.
+fn hybridclient s ref std.quic.handshake.State, cached ref std.quic.handshake.Ticket -> arr byte = {
+  let scalar = decode "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
+  std.quic.handshake.begin s (arr 32 byte) scalar (decode "662f991d44c84d2580dd89393968ec2ddd33b905195c3596ec5293cd714f78cbc843f5583d31b7593c28859da3a127764d124352b6a7cc5b87d74ffc22894e05") "localhost" "garden-ap/2" "anchor" (decode "0f086162636465666768") "12345678" cached 10 0 true
+}
+
+fn hybrid = {
+  use std.quic.tls std.quic.handshake std.quic.packet std.quic.errors
+  let s = ref conn.hs
+  assert tls.requireshybrid "garden-ap/2" && tls.requireshybrid "garden-blob/2" && tls.requireshybrid "garden-info/1"
+  assert !tls.requireshybrid "h3" && !tls.requireshybrid "garden-ap/20"
+  var cached = handshake.Ticket { }
+  let client = hybridclient s cached
+  assert client.len == 1354 && quiccrypto.same (sha256 client) (decode "ee9c7bedbb7570d9cc79b9d96dd53b6e30da040bf5a908c421d183d6ff56606a")
+
+  var server = arr 1178 byte
+  var p = 0
+  tls.append server p (decode "020004960303000000000000000000000000000000000000000000000000000000000000000000130100046e002b000203040033046411ec0460")
+  tls.append server p (decode "f15decdc8d488a9caf4edfc847736bfbe978e28263f463743b406ace52df1b9232c05b7f593e520c92db2e712bd50dedf408da7b307b507311d67a2113fb6e58f49ca445f841242ebb65f94990930d0a3cdb52b2c98a9c20f1cdd959aa953cd1fad6482b7a1e1e3699b22fa8f3b31ff8e59c566646c636e62f092b705b9f0bf7192f7796a2b67c73c1bc0963787c43f3ef15e766b80828db6578f3a8edfc343d784ece903c3bd2a09dfccb2197ee810849730ddeeb6ccc5de2ee7f11e546108565830cc0fbc57c8b8422c06f1ce22730e618e02d99cb4354ad97185505290cd5ac05cebcfb7d3112f4f7ac1ae39de7d6c6d71539b2f30797c6b21f7b7fd183b39fec62808c78dded7a8538471bebca94be4f55ada1b735e8b159bebed357db67c3794f5f7b1ddba852e2474c73b941216abc22e397340f0dc3d794cdb8a028b0de6fd860cfa96f0f0a8b03cb5f863d4a0f7bef7f3b8a47dd343752f13ca9c1b32f470afcf47deea7175a95d0d65408121bee77e4f6a285201fbc05e5db3a8b8acd7787834f9e0b6f6a19e9831a81c8d4a491d0524c4ed9050327f026a0c1763225d6d0581d49dcebd7073fa8f4c69d14cfdb69eed6721c3d69d1d55186693c48b79d538ef0e654e902db87c1b8dd70bcd9229ebafb419b349cd78127dd920eb0170f8abe3abef31b0568685fdcc3e0dd3322d8406154b935aa7bc1d6b98dc7abf85d126a72fc8c1c65788498e2410aecddef9eab7fdc6fd349ed8dea864dd43ca84f1e014c2259036cd007d44a121ac3244c57eddd83ac0176561cd6d1f548023e35ef71cf5be700cf649aa408b3dbcfe58acd507e93cd2d73c20343aa7e6a198e6f9fe9f863751d02d8fb6af254b54fa0a7adfd8cdf3a877950c4023ba37bc2b439907658d3c7fd7471848a5ff9536fbe23f427a072669dd633b82dbcac4f0f9bc962311ba160fb14c7e02567601830bb62d11dcdc9d70746f21bef512b1eb3db73cd6d08da433b722aa1b20ab5f9885166d0fa54b6ef71ca7eb3e443365856d534743286245b3c729f6713871dce75634520401a4569b310d318743c2ab16dfda9e2e96db96ae60377996f8edcc4a0cd875a8091280816dd837b6993dfd65e50ae8d7f1582aeec40f116d26b44235c8f8a969d35e05d3c3d799e59158aa29eabf944dc9fb69657e16791905409a9a2ac55dbf2681c22b08f5d64e29627da3711658f55e5cf123d3d74ab1a86afb7fef038eae7fc0a512711b08e5142554890abe4288605d596db1494d1fa2867faffd9df40a33481cbba63871a8486f7bad70d028136dbac9419a7ee5fb00a668afc0cd46d2046bc37cc247b4d86ae1571054eefed2d3b64490d6c8ee74a34ba9e039e5c800c0bec318576f167976168fa5db0dac027504a8716112534f32f6111da056c68d6d8715f21942fb8e6b36bb5d6564bdd550bad89fc79601c542741fdcee72a5f788035d3b6f12a566fca554e9de8e9c9077f76b88ce3f8e7e4788d976a4881e4124777c3dcb97bcac098723de2")
+  tls.append server p (decode "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+  assert p == server.len
+  -- An out-of-order tail extends beyond the old 1 KiB Initial buffer.
+  assert handshake.feed s packet.Initial 1020 server[1020..p] "ABCDEFGH" 10 0 && !s.hsready
+  assert handshake.feed s packet.Initial 0 server[0..1024] "ABCDEFGH" 10 0
+  assert s.hsready && s.group == tls.X25519MLKEM768
+  assert quiccrypto.same s.secrets.server (decode "2c635e76ff6d737fc9d4129eaa3bdd25935ac1e89ab12fe4fd954be815a2f521")
+
+  -- Same endpoint, ALPN, trust anchor and valid lifetime. Only a ticket
+  -- issued under the required exchange may carry a PSK or early data.
+  cached = handshake.Ticket { size = 1, scope = s.scope, early = true, issued = 10, validuntil = 20, authuntil = 20, authdeadline = 100 }
+  for i in 0..3 {
+    cached.group = if i == 0 then 0 else if i == 1 then 29 else tls.X25519MLKEM768
+    let hello = hybridclient s cached
+    assert hello.len >= client.len && s.offered == (i == 2) && s.earlyoffered == (i == 2)
+    assert !handshake.feed s packet.Initial 0 (decode SERVER) "ABCDEFGH" 10 0
+    assert !s.hsready && s.error == errors.alert 47
+  }
+}
+
+-- Drop the first flight. A probe retransmits the missing first fragment.
+-- A valid 1,100-byte Retry token leaves only small CRYPTO frames in
+-- each new Initial. They must carry the very same hybrid ClientHello.
+fn hybridretry = {
+  use std.quic std.quic.transport std.quic.packet
+  var entropy = arr 152 byte
+  for i in 0..entropy.len { entropy[i] = byte i }
+  var ticket = std.quic.handshake.Ticket { }
+  assert transport.start conn "localhost" "garden-ap/2" "anchor" entropy 0 10 ticket "" == quic.Ok
+  let hello = copy conn.hs.transcript[0..conn.hs.used]
+  assert hello.len > 1200
+  assert (transport.drive conn 0).len == 1200 && (transport.drive conn 0).len == 1200
+  assert conn.work[0].pn == 0 && conn.work[1].pn == 1
+  let timeout = transport.deadline conn
+  assert timeout > 0 && (transport.drive conn timeout).len == 1200
+  assert conn.work[0].pn == 2
+  var retry = arr 1155 byte
+  retry[0] = 0xff
+  retry[4] = 1
+  retry[5] = 12
+  for i in 0..12 { retry[6 + i] = entropy[76 + i] }
+  retry[18] = 20
+  for i in 0..20 { retry[19 + i] = byte i }
+  -- Go crypto/cipher.NewGCM with the public RFC 9001 section 5.8 key.
+  quiccrypto.unhex "c8b1b0d5b5f7a2979d7babfb1a0f8d34" retry[1139..1155]
+  transport.input conn retry timeout 10
+  assert conn.hs.retried && conn.tokensize == 1100 && conn.loss.spaces[0].next == 3
+  var off = 0
+  for i in 0..conn.work.len {
+    let w = ref conn.work[i]
+    if !w.live then break
+    let frame = w.frame[0..w.size]
+    var p = 0
+    assert packet.number frame p == 6 && packet.number frame p == off
+    let size = packet.number frame p
+    assert size > 0 && size == w.size - p && size <= hello.len - off
+    assert quiccrypto.same frame[p..w.size] hello[off..off + size]
+    off = off + size
+  }
+  assert off == hello.len && (transport.drive conn timeout).len == 1200
+}
+
 fn main = {
+  hybrid ()
+  hybridretry ()
   ticketwindow ()
   fullticket ()
   agreement ()
