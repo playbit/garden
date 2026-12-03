@@ -514,10 +514,14 @@ host/macos/package.sh
 OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 tools/sharing/test-account-store.py --host "$(ipconfig getifaddr en0)"
 ```
 
-The test copies the starter disk twice, writes one distinct row per
-owner, syncs both ways, transfers source while connected, and reconnects B alone. Both pulls must finish
-again with zero changes. It shuts down the relay, reboots both disks,
-and compares their reopened KVT roots and rows before sign-in.
+The test copies the starter disk twice and gives each owner a distinct
+row. It holds owner APPLY during Source Add, then verifies that both
+original AP peer IDs exchange store frames and both owners flush the
+two rows. B alone reboots. A must keep its peer ID, B must get a fresh
+one, and both pulls must finish again with zero changes. With the relay
+shut down, both disks must reopen equal KVT roots and rows before sign-in.
+This harness and the two-Garden AP test reuse the same two NICs per
+checkout and hold the same lock while their guests run.
 
 ## 10) Decisions
 

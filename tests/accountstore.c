@@ -129,6 +129,7 @@ void cell_main(const struct sys_boot_info* boot) {
         && cell_msg_send_attached(select, &msg, sizeof msg, gifts, 2, 0) >= 0);
     uint64_t choice[3] = { 1, logical[0], logical[1] };
     CHECK(cell_msg_send(admit, choice, sizeof choice, NULL, 0, 0) >= 0);
+    SAY("accountstore selection sent\n");
     for (;;) {
         e = cell_event_wait();
         if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == cell_sync_endpoint()) {
