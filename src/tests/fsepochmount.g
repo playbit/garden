@@ -144,33 +144,41 @@ fn impossibleclock = {
   assert fs.epocharchive.receive bad remote true == std.fs.Damaged
 }
 
--- The child is listed first. Its parent's binding either closes a cycle
--- within this statement or leads to a file supplied by the missing B1.
-fn directories parent int -> sys.fs.epochs.Key = {
-  use sys.fs
+-- The valid child-first chain reaches B1's file. Each malformed variant
+-- contradicts a rule that can be checked with B1 still absent.
+fn directories variant int -> sys.fs.epochs.Key = {
+  use sys.fs.resolver sys.fs
   let edit = fsresolver.edit 1 99 ""
   var deps = buffer fs.epochs.Key
   push deps (fsresolver.epochs.key 0 "B1")
-  var changes = buffer fs.resolver.Fact
-  push changes fs.resolver.Fact { op = fs.resolver.Birth, id = 3, parent = 4, name = "inner", rank = 1, origin = edit.stamp }
-  push changes fs.resolver.Fact { op = fs.resolver.Birth, id = 4, parent = parent, name = "outer", rank = 1, origin = edit.stamp }
-  let key = fs.epochs.Key { fs.publication.token edit.stamp, sha256 (encode parent) }
+  var changes = buffer resolver.Fact
+  push changes resolver.Fact { op = resolver.Birth, id = 3, parent = 4, name = "inner", rank = 1, origin = edit.stamp }
+  push changes resolver.Fact { op = resolver.Birth, id = 4, parent = (if variant == 1 then 3 else 2), name = "outer", rank = 1, origin = edit.stamp }
+  if variant == 2 then changes[0].fields.kind = resolver.Value { edit.context[0], "inherited" }
+  if variant == 3 then {
+    var fields = fsresolver.facts[0].fields
+    fields.alias = resolver.Alias { edit.stamp, fsresolver.file 9 }
+    changes[0] = resolver.Fact { op = resolver.Change, id = 2, fields = fields }
+  }
+  if variant == 4 then changes[0] = resolver.Fact { op = resolver.Fallback, id = 2, parent = 1, name = "report", rank = 2, origin = edit.context[0] }
+  if variant >= 5 then changes[0] = resolver.Fact { op = resolver.Move, id = 2, fields = fsresolver.facts[0].fields, parent = 1, name = "moved", rank = (if variant == 5 then 1 else 3), origin = edit.stamp }
+  let key = fs.epochs.Key { fs.publication.token edit.stamp, sha256 (encode variant) }
   let s = fs.epochs.Save { successor (), key, deps, edit, 0, changes.len }
   var remote = fs.Saved { }
   assert fs.epocharchive.receive (fs.epochwire.statement s changes) remote true == std.fs.Ok
   key
 }
 
-fn cycleclose = {
+fn refusedclose variant int = {
   use sys.fs
   receive 4
   var members = buffer fs.epochs.Key
-  push members (directories 3)
-  let close = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "cycle", members }
+  push members (directories variant)
+  let close = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "malformed successor", members }
   var remote = fs.Saved { }
   assert fs.epocharchive.receive close remote true == std.fs.Damaged
   assert fs.epocharchive.waiting && fs.epocharchive.records.len == 3 && fs.history.len == 1
-  print "epoch: refused cyclic successor at journal 3\n"
+  print "epoch: refused successor " variant " at journal 3\n"
 }
 
 fn queuedclose = {
@@ -180,7 +188,7 @@ fn queuedclose = {
   receive 3
   var members = buffer fs.epochs.Key
   push members (fsresolver.epochs.key 2 "A2")
-  push members (directories 2)
+  push members (directories 0)
   let head = sha256 "Anne closes epoch 2 on A2"
   var remote = fs.Saved { }
   assert fs.epocharchive.receive (fs.epochwire.close (successor ()) fs.epochs.Close { head, members }) remote true == std.fs.Ok
@@ -366,8 +374,8 @@ fn main = {
     capacity (phase == 51)
   } else if phase == 53 then {
     queuedclose ()
-  } else if phase == 55 then {
-    cycleclose ()
+  } else if phase >= 61 && phase <= 66 then {
+    refusedclose (phase - 60)
   } else if phase == 56 then {
     assert epocharchive.waiting && epocharchive.records.len == 3 && fs.history.len == 1
     receive 1

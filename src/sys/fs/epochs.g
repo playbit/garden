@@ -155,7 +155,7 @@ fn readiness slot int, saves view Save, facts view resolver.Fact, claims view Me
       for ancestor in saves[m.slot].deps { if !contains s.deps ancestor then return Invalid }
     }
   }
-  if ready == Waiting && !resolver.validplacements (buffer resolver.Row) facts[s.start..s.start + s.count] s.edit.fs true then return Invalid
+  if ready == Waiting && !resolver.validgroup (buffer resolver.Row) facts[s.start..s.start + s.count] s.edit true then return Invalid
   ready
 }
 

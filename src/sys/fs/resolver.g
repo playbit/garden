@@ -229,16 +229,33 @@ fn rootedchange rows view Row, changes view Fact, checked view bool, fs int, par
   false
 }
 
-fn validplacements rows view Row, changes view Fact, fs int, partial bool -> bool = {
+-- Check what the statement establishes even when some dependencies are
+-- absent. A nonroot placement starts at rank one and each observed group
+-- can raise its rank at most once.
+fn validgroup rows view Row, changes view Fact, edit Edit, partial bool -> bool = {
   var checked = buffer bool
+  var moved = false
+  var fallback = false
   for _ in changes { push checked false }
   for i in 0..changes.len {
     let f = ref changes[i]
-    if f.op == Change || f.op == Delete then continue
-    if !rootedchange rows changes checked fs f.parent partial then return false
+    if f.op == Delete then continue
+    if f.op == Change then {
+      if same f.fields.alias.stamp edit.stamp && f.fields.alias.target.id > 0 then {
+        for peer in changes { if peer.parent == f.id then return false }
+      }
+      continue
+    }
+    if f.op == Birth then {
+      if !witnesses Fields { } f.fields edit.stamp then return false
+    } else {
+      if f.rank < 2 || f.rank - 1 > u64 edit.context.len then return false
+      if f.op == Move then moved = true else fallback = true
+    }
+    if !rootedchange rows changes checked edit.fs f.parent partial then return false
     checked[i] = true
   }
-  true
+  !fallback || moved
 }
 
 fn effect changes view Fact, id int -> int = {
@@ -275,16 +292,13 @@ fn validbase rows view Row, changes view Fact, edit Edit -> bool = {
     let i = rowof rows File { edit.fs, f.id }
     if f.op != Birth && i < 0 then return false
     match f.op {
-      Birth => { if i >= 0 || !witnesses Fields { } f.fields edit.stamp then return false }
+      Birth => { if i >= 0 then return false }
       Change => {
         let r = rows[i]
         if !witnesses r.fields f.fields edit.stamp then return false
         let aliaschanged = same f.fields.alias.stamp edit.stamp
         if r.active && !aliaschanged then return false
-        if aliaschanged && f.fields.alias.target.id > 0 then {
-          if r.children then return false
-          for peer in changes { if peer.parent == f.id then return false }
-        }
+        if aliaschanged && f.fields.alias.target.id > 0 && r.children then return false
       }
       Move => {
         let r = rows[i]
@@ -310,7 +324,7 @@ fn validbase rows view Row, changes view Fact, edit Edit -> bool = {
       if k < 0 || changes[k].op != Change || changes[k].fields.alias.target.id != 0 then return false
     }
   }
-  validplacements rows changes edit.fs false && fallbacks rows changes edit.fs
+  validgroup rows changes edit false && fallbacks rows changes edit.fs
 }
 
 type Admission = enum#u32 Pending#0 | Ready#1 | Rejected#2
@@ -340,7 +354,7 @@ fn admission groups view Group, facts view Fact, status view Admission, g Group,
   var base = buffer Row
   var heads = buffer Head
   if !snapshot g.edit.fs groups facts context base heads work then return Rejected
-  if validbase base facts[g.start..g.start + g.count] g.edit then Ready else Rejected
+  if validbase base facts[g.start..g.start + g.count] edit then Ready else Rejected
 }
 
 -- A bad base witness rejects the whole group and any group that depends on
