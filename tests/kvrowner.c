@@ -759,6 +759,12 @@ static void paired(int64_t bootstrap) {
     control_frame(105, hint, sizeof hint);
     control_frame(101, sentinel_id, 16);
     expect_frame(103, 8);
+    /* A requester unable to open its own snapshot declines HAVE. Its
+     * later pull must still reach this server on the same endpoint. */
+    control_frame(101, logical_id, 16);
+    expect_frame(102, 8);
+    const uint8_t snapshot_refusal[2] = { 0, 0 };
+    control_frame(KVTS_ERROR, snapshot_refusal, sizeof snapshot_refusal);
     remote_pulls();
     control_frame(104, NULL, 0);
     /* Wait for a protocol barrier before withdrawing the selection. */

@@ -802,7 +802,7 @@ static void pull_refused(struct store* s, int64_t r, const char* what) {
     if (r == SYS_E_BUSY || r == SYS_E_FULL
         || (account.enabled && (r == KV_E_BUSY || r == KV_E_FULL)))
     {
-        if (account.storage_retry == RETRY_OPEN)
+        if (account.enabled)
             storage_retry_after_delay();
         if (r == SYS_E_BUSY || r == KV_E_BUSY) {
             SAY(": a cell holds it now; kept for the next change\n");
@@ -1197,6 +1197,14 @@ static void frame(const uint8_t* f, uint32_t size) {
             (void)kvts_pull_in(&pull, f, size);
             pull_drain();
         } else if (serving) {
+            /* The requester can decline HAVE before sending its first PULL
+             * when its local snapshot will not open (pull_refused). */
+            if (account.enabled && !account.served_pull && type == KVTS_ERROR && f[KVTS_HEADER] == 0
+                && f[KVTS_HEADER + 1] == 0)
+            {
+                serve_end();
+                return;
+            }
             if (account.enabled && type != KVTS_ERROR
                 && (type == KVTS_PULL) == (account.served_pull != 0))
             {
