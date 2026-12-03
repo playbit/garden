@@ -4,6 +4,10 @@ const STATEMENTS int = 64
 
 const CLOSES int = 16
 const FACTS int = 256
+
+-- A close can reserve enough fact slots for a member before its edit arrives.
+const MEMBER_FACTS int = 64
+
 const BYTES int = 65536
 
 type Header = rec

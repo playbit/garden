@@ -49,19 +49,52 @@ fn fenced = {
   assert (result fs.Request { op = fs.REFS, count = 32 }).status == fs.Unavailable
 }
 
--- The predecessor is still waiting for B1. This close has two distinct
--- statement digests for the same publication, even after key sorting.
+-- Each refusal must leave the waiting journal able to accept the real B1.
 fn invalidsuccessor = {
-  use sys.fs
+  use sys.fs sys.fs.epochs
   let key = fsresolver.epochs.key 1 "B2"
-  var members = buffer fs.epochs.Key
+  var members = buffer epochs.Key
   push members key
-  push members fs.epochs.Key { key.publication, sha256 "other statement" }
-  let bytes = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "bad successor", members }
   var remote = fs.Saved { }
-  assert fs.epocharchive.receive bytes remote true == std.fs.Damaged
+  let head = sha256 "bad successor"
+  assert fs.epocharchive.receive (fs.epochwire.close (successor ()) epochs.Close { head, members }) remote true == std.fs.Damaged
+  push members epochs.Key { key.publication, sha256 "other statement" }
+  assert fs.epocharchive.receive (fs.epochwire.close (successor ()) epochs.Close { head, members }) remote true == std.fs.Damaged
+  trim members
+  push members (fsresolver.epochs.key 0 "different B1")
+  assert fs.epocharchive.receive (fs.epochwire.close (successor ()) epochs.Close { head, members }) remote true == std.fs.Damaged
+  var misplaced = event 1
+  store misplaced 32 head
+  assert fs.epocharchive.receive misplaced remote true == std.fs.Damaged
   fenced ()
   print "epoch: refused malformed successor while waiting for B1\n"
+}
+
+-- Structurally valid births for a membership head still in transit.
+fn unrelated n int, width int -> buffer byte = {
+  use sys.fs
+  let edit = fsresolver.edit 0 (u64 (n + 100)) ""
+  var facts = buffer fs.resolver.Fact
+  for i in 0..width {
+    push facts fs.resolver.Fact { op = fs.resolver.Birth, id = i + 10, parent = (if i == 0 then 1 else i + 9), name = "entry", rank = 1, origin = edit.stamp }
+  }
+  let key = fs.epochs.Key { fs.publication.token edit.stamp, sha256 (encode n) }
+  let s = fs.epochs.Save { epoch = sha256 "unknown head", key = key, edit = edit, count = width }
+  fs.epochwire.statement s facts
+}
+
+fn capacity byfacts bool = {
+  use sys.fs.epocharchive sys.fs
+  var remote = fs.Saved { }
+  let width = if byfacts then fs.epochwire.MEMBER_FACTS else 1
+  if byfacts then assert epocharchive.receive (unrelated 100 (width + 1)) remote true == std.fs.Full
+  let n = if byfacts then fs.epochwire.FACTS / width - 1 else fs.epochwire.STATEMENTS - 1
+  for i in 0..n { assert epocharchive.receive (unrelated i width) remote true == std.fs.Ok }
+  receive 4
+  assert epocharchive.waiting && epocharchive.records.len == n + 2
+  assert epocharchive.receive (unrelated n 1) remote true == std.fs.Full
+  assert epocharchive.records.len == n + 2
+  print "epoch: missing B1 capacity reserved\n"
 }
 
 fn checkfinal generation int = {
@@ -144,9 +177,29 @@ fn withdrawal = {
   assert head.status == fs.Ok && blobs.same head.info.blob notes.info.blob
   let now = request fs.Request { op = fs.GET, file = restored.file, count = 32 }
   assert now.status == fs.Ok && blobs.same now.data[0..now.count] "draft"
+  let prepare = result fs.Request { op = fs.COPY_PREPARE, destination = restored.file, filesystem = restored.info.filesystem, path = "copy", request = fsclient.id 95 }
+  assert prepare.status == fs.Denied
+  let unapproved = open fs.WRITE restored.info.revision
+  assert unapproved.status == fs.Ok && (close unapproved.file 96).status == fs.Denied
   approve ()
   let denied = open fs.WRITE restored.info.revision
+  let wrong = sha256 (fs.blobinfo 0 0 (load int (checkedbody ()) 24) (sha256 ""))
+  assert (blobs.pin wrong).status == blobs.Unavailable
   assert denied.status == fs.Ok && (close denied.file 94).status == fs.Denied
+  assert (blobs.pin wrong).status == blobs.Unavailable
+  let spilled = open fs.WRITE restored.info.revision
+  let offset = sys.fs.STAGE_BYTES
+  let sparse, length = fs.write (ref client) spilled.file offset "x"
+  assert sparse == fs.Ok && length == 1
+  let hashed, sum = blobs.digest (sys.fs.slot 9001 spilled.file) "" (offset + 1)
+  let spillid = sha256 (fs.blobinfo (offset + 1) 0 (load int (checkedbody ()) 24) sum)
+  assert hashed == blobs.Ok && (close spilled.file 98).status == fs.Denied
+  assert (blobs.pin spillid).status == blobs.Unavailable
+  let metadata = open fs.WRITE restored.info.revision
+  let put, _ = fs.write (ref client) metadata.file 0 "checked"
+  assert put == fs.Ok && (fs.setinfo (ref client) metadata.file (fsaliases.kind "other")).status == fs.Ok
+  assert (close metadata.file 97).status == fs.Denied
+  assert (blobs.pin (sha256 (checkedbody ()))).status == blobs.Unavailable
   let fresh = open fs.WRITE restored.info.revision
   let wrote, n = fs.write (ref client) fresh.file 0 "checked"
   assert fresh.status == fs.Ok && wrote == fs.Ok && n == 7
@@ -158,30 +211,30 @@ fn withdrawal = {
 -- A future version occupies a real journal slot, written with a valid
 -- store checksum. Reopening must refuse the archive, including its prefix.
 fn main = {
-  use std.fs sys.fs.epocharchive
-  let _, boot = endpoint sys.fs.Mount
+  use sys.fs
+  let _, boot = endpoint fs.Mount
   var m = try recv boot
-  assert sys.fs.mount m == fs.Ok
+  assert fs.mount m == std.fs.Ok
   fsresolver.epochs.authorhistory ()
-  let tx, requests = channel fs.Request 1
-  let answers, rx = channel fs.Reply 1
+  let tx, requests = channel std.fs.Request 1
+  let answers, rx = channel std.fs.Reply 1
   let done, retired = channel int 1
-  let port = fs.Attach { rx = requests, tx = answers, scope = 1 }
-  let worker = go sys.fs.serve 0 9001 port fs.Ok sys.fs.shared.Client { } false done
-  client = fs.Session { Some tx, Some rx, false }
+  let port = std.fs.Attach { rx = requests, tx = answers, scope = 1 }
+  let worker = go fs.serve 0 9001 port std.fs.Ok fs.shared.Client { } false done
+  client = std.fs.Session { Some tx, Some rx, false }
   let phase = m.first
   if phase == 9 then {
     seed ()
   } else if phase == 10 then {
     seed ()
-    let edit = open fs.WRITE (fs.any ())
-    assert edit.status == fs.Ok
+    let edit = open std.fs.WRITE (std.fs.any ())
+    assert edit.status == std.fs.Ok
     receive 4
     receive 3
     receive 2
     fenced ()
     invalidsuccessor ()
-    assert (close edit.file 90).status == fs.Conflict
+    assert (close edit.file 90).status == std.fs.Conflict
     receive 1
     checkfinal 2
   } else if phase == 11 then {
@@ -197,11 +250,11 @@ fn main = {
     seed ()
     receive 1
     receive 2
-    assert sys.fs.history.len == 3 && sys.fs.projection.check ()
+    assert fs.history.len == 3 && fs.projection.check ()
   } else if phase == 21 then {
-    assert sys.fs.history.len == 3 && epocharchive.records.len == 3
+    assert fs.history.len == 3 && fs.epocharchive.records.len == 3
     receive 3
-    assert sys.fs.history.len == 3
+    assert fs.history.len == 3
     receive 4
     checkfinal 4
   } else if phase == 22 then {
@@ -209,12 +262,19 @@ fn main = {
   } else if phase == 40 then {
     var bytes = event 1
     bytes[7] = 50
-    assert epocharchive.storeevent bytes epocharchive.Receipt { } 2 == fs.Ok
+    assert fs.epocharchive.storeevent bytes fs.epocharchive.Receipt { } 2 == std.fs.Ok
     print "epoch: installed unknown record version\n"
   } else if phase == 30 then {
     withdrawal ()
+  } else if phase == 50 || phase == 51 then {
+    capacity (phase == 51)
+  } else if phase == 52 then {
+    assert fs.epocharchive.waiting
+    receive 1
+    assert !fs.epocharchive.waiting && fs.history.len == 2 && fs.projection.check ()
+    print "epoch: B1 consumed its reservation after reboot\n"
   } else panic "unknown epoch fixture"
-  client = fs.Session { }
+  client = std.fs.Session { }
   assert try recv retired == 0 && try await worker == 0
-  sys.fs.sessions m fs.Ok
+  fs.sessions m std.fs.Ok
 }

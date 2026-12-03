@@ -911,5 +911,9 @@ then receives A2 and C. Losing power before acknowledgment reopens generation
 token after duplicate delivery. With A2 withheld, C restores “draft” and
 withdraws the B2-dependent shortcut. The fixture checks both stale tokens
 at open and close, reads the pinned “field notes”, then conditionally saves
-“checked” and recovers its receipt on reboot. Each boot is followed by
-`storeverify`. An additional disk exercises refusal of an unknown version.
+“checked” and recovers its receipt on reboot. Denied body and metadata edits
+leave their candidate Blob IDs absent. Separate disks exercise the statement
+and fact limits. Unrelated evidence receives `Full` and B1 consumes its
+reserved capacity after reboot. The harness also checks contradictory
+successor commitments and an unknown journal version. Each boot is followed
+by `storeverify`.

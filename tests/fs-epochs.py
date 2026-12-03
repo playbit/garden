@@ -71,6 +71,11 @@ def main():
         subprocess.run(["cp", "-c", genesis, damaged], check=True)
         boot(damaged, 40, "epoch: installed unknown record version")
         boot(damaged, 41, "epoch: damaged archive refused", "/apps/fs.g.bin")
+        for phase in (50, 51):
+            full = tmp / f"capacity-{phase}.img"
+            subprocess.run(["cp", "-c", genesis, full], check=True)
+            boot(full, phase, "epoch: missing B1 capacity reserved")
+            boot(full, 52, "epoch: B1 consumed its reservation after reboot")
         owner = fixture_owner(tmp)
         before = boot(late, 10, "epoch: staged B1 before publication", owner, cut=True)
         assert "epoch: refused malformed successor while waiting for B1" in before

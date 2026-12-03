@@ -298,7 +298,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
   }
   let sealed = if let p = preparation.pin then blobs.install p sync else {
     let created = if fs.hasblob (copy info) then load int info.descriptor 16 else now
-    blobs.finish created now sync
+    if epocharchive.active () then blobs.finishchecked created now sync info.blob else blobs.finish created now sync
   }
   if sealed.status != blobs.Ok then {
     blobs.discard ()
@@ -365,10 +365,16 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     let copied = writeat i 0 body
     if copied.status != fs.Ok then return copied
   }
-  let now = if f.fields & archive.BODY != 0 then epocharchive.savetime tree.nodes[scope].id info.file else 0
+  let bodywrite = f.fields & archive.BODY != 0
+  var now = 0
+  if bodywrite then {
+    if epocharchive.active () then {
+      if let t = epocharchive.savetime tree.nodes[scope].id info.file then now = t else return fs.Reply { status = fs.Denied }
+    } else now = walltime ()
+  }
+  let created = if fs.hasblob info then load int info.descriptor 16 else now
   var preparation = blobs.Preparation { }
-  if f.spilled && f.size > blobs.EXTENT then {
-    let created = if fs.hasblob info then load int info.descriptor 16 else now
+  if f.spilled && (f.size > blobs.EXTENT || epocharchive.active ()) then {
     let checked, exists = blobs.prepare i f.size created now
     if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
     preparation = blobs.Preparation { Some checked.pin, exists }
@@ -376,22 +382,36 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     let fresh = checkclose scope f info first
     if fresh != fs.Ok then return fs.Reply { status = fresh }
   }
-  if f.fields & archive.BODY != 0 then {
-    let sealed = sealstage i info sync now preparation
-    if sealed != fs.Ok then return fs.Reply { status = sealed }
+  if bodywrite then {
+    if epocharchive.active () then {
+      if let p = preparation.pin then info.descriptor = p.descriptor else info.descriptor = fs.blobinfo f.size created now (sha256 stages[i][0..f.size])
+      info.blob = sha256 info.descriptor
+    } else {
+      let sealed = sealstage i info sync now preparation
+      if sealed != fs.Ok then return fs.Reply { status = sealed }
+    }
   }
-  finishclose f info first owner scope id flags sync
+  finishclose i info first owner scope id flags sync now preparation
 }
 
 -- Sealing can yield. Build the publication command in the serialized part
 -- so a suspended session never reserves a data stack for it.
-fn finishclose f ref Handle, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, flags int, sync bool -> std.fs.Reply = {
+fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, flags int, sync bool, now int, preparation blobs.Preparation -> std.fs.Reply = {
   use std.fs
+  let f = ref files[i]
   var info = selected
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
   var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync, savepin = flags == fs.SYNC_SAVE }
   var command = publication.closecmd f.parent f.path first f.fields saved
-  let result = publication.local command saved true sync
+  let result = if epocharchive.active () then {
+    let allowed = epocharchive.authorize command saved
+    if allowed != fs.Ok then return fs.Reply { status = allowed }
+    if f.fields & archive.BODY != 0 then {
+      let sealed = sealstage i info sync now preparation
+      if sealed != fs.Ok then return fs.Reply { status = sealed }
+    }
+    epocharchive.install saved true
+  } else publication.local command saved true sync
   if result != fs.Ok then return fs.Reply { status = result }
   fs.Reply { info = saved.info }
 }

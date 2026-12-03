@@ -1102,8 +1102,11 @@ for its kind, and a 40-byte local receipt suffix.
 A founding payload is empty. A close payload is its entire set of 56-byte
 keys in ascending bytewise order. A key is the 24-byte GRDNFIL7 publication
 identity followed by its 32-byte statement digest. Each publication can appear
-once in a close and must have a positive sequence. A close extends the latest known head, including a head
-waiting for evidence. The successor must be fresh in this chain.
+once across all close sets and must have a positive sequence. A close extends
+the latest known head, including a head waiting for evidence. The successor
+must be fresh in this chain. Check every close commitment against existing
+statements and earlier commitments on arrival. A matching statement key must
+belong to the epoch being closed, whichever arrives first.
 
 A statement starts with a 56-byte edit header. Its 32-byte stamp is a uint64
 logical clock followed by the publication identity. Next come the uint64
@@ -1129,15 +1132,23 @@ File IDs, the two uint64 words of the request ID and a uint64 save-pin flag
 (0 or 1). Received evidence has 40 zero bytes. A local publishing close can
 record its own receipt in that commit. Before local publication the mounted
 service requires the verifier’s prepared statement for the grant root. It
-seals the supplied bytes with the modification time bound by that statement,
-preserves the existing creation time, and compares the complete edit and
-dependencies after checking the client token. Replaying the slot recovers the reply
-at its original generation.
+hashes the private draft and forms its descriptor using the file’s original
+creation time and the approved modification time. A new file uses the approved
+time for both. After checking the client token, the service compares the
+complete edit and dependencies and validates the receipt before retaining the
+body under its immutable key. Verified mounts refuse copy destinations before
+importing any transferred bytes. Replaying the slot recovers the reply at
+its original generation.
 
 **Bounds.** A journal holds one founding record, up to 16 closes, 64 distinct
 statements including pending and excluded variants, and 256 total facts.
-A close or dependency set has at most 64 entries. A statement has at least
-one fact. Label, name and kind each have a 255-byte limit. Header and payload
+A close or dependency set has at most 64 entries. A statement has 1–64
+facts. Each absent close member reserves one statement slot and at least one
+fact slot. Unrelated evidence can use only fact space beyond 64 slots per
+absent member. When less space remains, only named members can use it and
+their actual edits must fit the aggregate limit. Replaying the close sets
+reconstructs these reservations. A refused input consumes no slot.
+Label, name and kind each have a 255-byte limit. Header and payload
 together fit in 65,536 bytes. The maximum record including the suffix is
 65,576 bytes. Existing tree, binding and disk limits also apply. A full
 archive refuses the addition. This version retains its evidence for its

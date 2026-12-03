@@ -40,8 +40,38 @@ type Receipt = rec
 
 fn active -> bool = records.len != 0
 
--- The publication prefix alone must strictly increase. Check even a
--- successor that epochs.project cannot visit until an earlier close completes.
+-- Every closed publication names one exact statement in one epoch across
+-- the chain. Check even the suffix hidden by a waiting predecessor. Reserve
+-- storage for each absent member before committing any input to the journal.
+fn commitments -> std.fs.Status = {
+  use std.fs
+  var claimed = buffer fs.Token
+  var epoch = first
+  var missing = 0
+  var unrelated = saves.len > kept.saves
+  for c in closes {
+    for k in c.members {
+      for p in claimed { if fs.same p k.publication then return fs.Damaged }
+      push claimed k.publication
+      var found = false
+      for i in 0..saves.len {
+        let s = ref saves[i]
+        if !epochs.same k s.key then continue
+        if !blobs.same epoch s.epoch then return fs.Damaged
+        if i == kept.saves then unrelated = false
+        found = true
+        break
+      }
+      if !found then missing = missing + 1
+    }
+    epoch = c.head
+  }
+  let freefacts = epochwire.FACTS - publication.facts.len
+  if missing > epochwire.STATEMENTS - saves.len || missing > freefacts then return fs.Full
+  if unrelated && missing * epochwire.MEMBER_FACTS > freefacts then return fs.Full
+  fs.Ok
+}
+
 fn extend h epochwire.Header, tail str -> std.fs.Status = {
   use std.fs
   if h.kind == 0 then {
@@ -67,12 +97,13 @@ fn extend h epochwire.Header, tail str -> std.fs.Status = {
     push closes epochs.Close { h.digest, members }
   } else if h.kind == 2 then {
     if tail.len < 56 then return fs.Damaged
-    if saves.len == epochwire.STATEMENTS || int (load u32 tail 48) > epochwire.FACTS - publication.facts.len then return fs.Full
+    let count = int (load u32 tail 48)
+    if saves.len == epochwire.STATEMENTS || count > epochwire.MEMBER_FACTS || count > epochwire.FACTS - publication.facts.len then return fs.Full
     if !epochwire.unpack h tail (ref saves) (ref publication.facts) then return fs.Damaged
     let k = saves[saves.len - 1].key
     for i in 0..saves.len - 1 { if epochs.same saves[i].key k then return fs.Damaged }
   } else return fs.Damaged
-  fs.Ok
+  commitments ()
 }
 
 fn storeevent bytes str, local Receipt, slot int -> std.fs.Status = {
@@ -194,23 +225,28 @@ fn prepare bytes str -> std.fs.Status = {
   fs.Ok
 }
 
-fn install saved ref Saved, writing bool -> std.fs.Status = {
+fn checkreceipt saved ref Saved -> std.fs.Status = {
   use std.fs
   if candidate.bytes.len == 0 then return fs.Invalid
-  let local = Receipt { saved.grant, saved.info.file, saved.request, (if saved.savepin then 1 else 0) }
-  if local.grant != 0 then {
-    if saves.len != kept.saves + 1 || local.grant < 1 || local.file < 1 || local.request.client == 0 || local.request.number == 0 || receipt local.grant local.request != 0 then return fs.Damaged
+  if saved.grant != 0 then {
+    let file = saved.info.file
+    if saves.len != kept.saves + 1 || saved.grant < 1 || file < 1 || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
     let s = ref saves[kept.saves]
     let k = s.key
     var subject = false
     for i in s.start..s.start + s.count {
       let f = ref publication.facts[i]
-      if f.id == local.file && (f.op == resolver.Change || f.op == resolver.Birth) && (local.pin == 0 || resolver.same f.fields.body.stamp s.edit.stamp) then subject = true
+      if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) && (!saved.savepin || resolver.same f.fields.body.stamp s.edit.stamp) then subject = true
     }
-    if !subject || !publication.covered stagedrows local.grant local.file then return fs.Damaged
-    if candidate.waiting || !epochs.contains candidate.choice.admitted k || resolver.rowof stagedrows (publication.file local.file) < 0 then return fs.Damaged
+    if !subject || candidate.waiting || !epochs.contains candidate.choice.admitted k || !publication.covered stagedrows saved.grant file then return fs.Damaged
     saved.stamp = k.publication
   }
+  fs.Ok
+}
+
+fn install saved ref Saved, writing bool -> std.fs.Status = {
+  use std.fs
+  let local = Receipt { saved.grant, saved.info.file, saved.request, (if saved.savepin then 1 else 0) }
   if writing then {
     let stored = storeevent candidate.bytes local (records.len + 1)
     if stored != fs.Ok then return stored
@@ -254,7 +290,8 @@ fn receive bytes str, saved ref Saved, writing bool -> std.fs.Status = {
   }
   let ready = prepare bytes
   if ready != fs.Ok then return ready
-  let result = install saved writing
+  var result = checkreceipt saved
+  if result == fs.Ok then result = install saved writing
   if result != fs.Ok then discard ()
   result
 }
@@ -276,19 +313,19 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
 -- A verified local body statement already binds the descriptor's timestamps.
 -- Preserve the file's creation time and seal with the approved modification
 -- time. The final byte comparison also binds the payload, operation and base.
-fn savetime root int, file int -> int = {
+fn savetime root int, file int -> opt int = {
   if approvedroot == root && root > 0 && saves.len == kept.saves + 1 then {
     let s = ref saves[kept.saves]
     for i in s.start..s.start + s.count {
       let f = ref publication.facts[i]
       let b = f.fields.body
-      if f.id == file && resolver.same b.stamp s.edit.stamp && b.bytes.len == blobs.HEADER then return load int b.bytes 24
+      if f.id == file && resolver.same b.stamp s.edit.stamp && b.bytes.len == blobs.HEADER then return Some (load int b.bytes 24)
     }
   }
-  walltime ()
+  None
 }
 
-fn author c ref publication.Command, saved ref Saved -> std.fs.Status = {
+fn authorize c ref publication.Command, saved ref Saved -> std.fs.Status = {
   use std.fs
   if waiting then return fs.Conflict
   if approvedroot == 0 || approvedroot != saved.grant || saved.op != 0 || saves.len != kept.saves + 1 then return fs.Denied
@@ -303,5 +340,5 @@ fn author c ref publication.Command, saved ref Saved -> std.fs.Status = {
   let s = epochs.Save { selected.head, epochs.Key { c.stamp, saves[kept.saves].key.digest }, deps, edit, 0, changes.len }
   let bytes = epochwire.statement s changes
   if !blobs.same candidate.bytes bytes then return fs.Denied
-  install saved true
+  checkreceipt saved
 }
