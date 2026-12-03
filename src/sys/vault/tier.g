@@ -5,7 +5,11 @@ const CREATING byte = 1
 const READY byte = 2
 const RETIRING byte = 3
 
-type Locator = rec phase byte, logical arr 16 byte, physical arr 16 byte
+type Locator = rec
+  phase byte,
+  logical arr 16 byte,
+  physical arr 16 byte,
+  label buffer 231 byte
 
 persist locator Locator
 
@@ -44,7 +48,7 @@ fn retire -> bool = {
   true
 }
 
-fn selectstore secret str, account str -> bool = {
+fn selectstore secret str, account str, label buffer 231 byte -> bool = {
   let id = std.account.storeid account
   let nextkey = derive secret account
   if locator.phase == RETIRING || locator.phase != 0 && !same locator.logical id then {
@@ -62,7 +66,7 @@ fn selectstore secret str, account str -> bool = {
   }
   if fresh then {
     if std.replica.open id physical[0..16] true < 0 then return false
-    locator = Locator { CREATING, id, physical }
+    locator = Locator { CREATING, id, physical, label }
     commit locator
   }
   if locator.phase == CREATING then {
@@ -79,18 +83,20 @@ fn selectstore secret str, account str -> bool = {
   true
 }
 
--- Device unlock and the account grant can arrive in either order. Restore
--- only the saved child named by the previously confirmed, sealed identity.
-fn restore c ref Compartment = {
+-- The saved issuer label opens the sealed identity even on a vault-only
+-- boot. The child and the deposited credential must name the same account.
+fn restore = {
   use std.vault
-  if !c.live || !c.account || active || locator.phase == 0 || locator.phase == RETIRING then return
+  if active || locator.phase == 0 || locator.phase == RETIRING then return
+  var c = Compartment { account = true, label = locator.label }
+  enter c
   var identity = buffer vault.VALUE_MAX byte
   if read c "identity" DATA 0 identity != vault.Ok || identity.len < 20 || identity[0] != 1 then return
   let saved = identity[1]
   if saved != 1 && saved != 2 || !same locator.logical (std.account.storeid identity[2..18]) then return
   var secret = buffer vault.VALUE_MAX byte
   if read c (std.account.keyname saved) DEPOSITED (purposeof vault.Derives) secret != vault.Ok || secret.len != 16 then return
-  if selectstore secret identity[2..18] then slot = saved
+  if selectstore secret identity[2..18] c.label then slot = saved
 }
 
 -- A secret compartment key and two opaque indexes. Only these indexes,

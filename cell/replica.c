@@ -112,11 +112,16 @@ int64_t cell_replica_open(const uint8_t* logical, size_t ln, uint8_t* id, size_t
                        : cell_space_open(cell_store_handle(), physical);
     if (h < 0)
         return h;
-    int64_t r = cell_kv_open(h, &replica);
+    int64_t r = cell_kv_open_prepared(h, &replica);
     if (r < 0) {
+        /* kv_open can reject the metadata after recording the mapping. The
+         * runtime already unmapped it and registered no writable view. */
+        replica.base = NULL;
+        replica.host = 0;
         cell_assert(!cell_space_close(h));
         return r;
     }
+    replica.prepare = cell_space_prepare;
     kvt_attach(&tree, &replica);
     if (create) {
         r = hcall(SYS_OP_RANDOM, (uintptr_t)&replica_id, sizeof replica_id, 0, 0, 0, 0);
@@ -217,9 +222,26 @@ int64_t cell_replica_read(const uint8_t* key, size_t kn, uint8_t* dst, size_t ca
     return n;
 }
 
+/* Leave room to copy live roots before edits exhaust the COW frontier. The
+ * next owner commit includes the relocation and its discards in the same
+ * Space. A refused edit leaves the same logical rows in both revisions. */
+int64_t cell_replica_reclaim(struct kv* s) {
+    struct kv_stat st;
+    kv_stat(s, &st);
+    if (st.blocks < 4 || st.free_blocks)
+        return 0;
+    int64_t r = kv_compact(s);
+    return r < 0 ? r : 0;
+}
+
 int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn) {
     if (!replica.host || !kn || kn > KVT_KEY_MAX || vn > KVT_VALUE_MAX)
         return SYS_E_INVALID;
+    int64_t prepared = cell_space_prepare(replica.base);
+    if (prepared == 0)
+        prepared = cell_replica_reclaim(&replica);
+    if (prepared < 0)
+        return prepared;
     int64_t w = kvt_begin_write(&tree, 0, kvt_now_ms(cell_time()));
     if (w < 0)
         return w;

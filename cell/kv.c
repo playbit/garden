@@ -307,6 +307,11 @@ static int64_t sync_merge(struct kv* s, const struct sync_message* m, uint64_t* 
     }
     if (at != m->bytes)
         return KV_E_CORRUPT;
+    if (sync.admit) {
+        r = cell_replica_reclaim(s);
+        if (r < 0)
+            return r;
+    }
     int64_t w = kvt_begin_merge(&sync_tree, 0, kvt_now_ms(cell_time()), clock);
     if (w < 0) {
         return w;

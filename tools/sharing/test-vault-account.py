@@ -153,8 +153,12 @@ def run(host):
             halt(a)
             halt(b)
             relay, port = adapter.start_relay(private, host, port)
-            boot(a)
-            # Unlock only the device. AP has received no profile or selection.
+            # Reuse A's disk with Vault and no AP role or account grant.
+            pong.garden("boot", a, "offscreen=1", "service=0", "gateway=0", "source=1", "vault=2",
+                        "_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/vault.g.bin")
+            live.append(a)
+            cells = pong.garden("cells", a).stdout
+            assert "vault" in cells and "gardenap" not in cells, cells
             with socket.socket(socket.AF_UNIX) as unlock:
                 unlock.settimeout(10)
                 unlock.connect(str(pong.BUILD / (a + ".vault")))
@@ -162,6 +166,8 @@ def run(host):
                 unlock.sendall(bytes([0, 37, 1]) + tag + (private / (a + ".unlock")).read_bytes())
                 assert unlock.makefile("rb").read(8) == bytes([0, 6, 1, 0]) + tag
             quota(a, 6)
+            halt(a)
+            boot(a)
             profile(a)
             boot(b)
             profile(b)

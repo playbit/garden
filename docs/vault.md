@@ -303,7 +303,7 @@ deposit the credential and enable account items.
 | Program compartment | HMAC-SHA256 under the tier key over `garden.vault.program.v1`, NUL and the program’s label. The existing owner and name derivations use this compartment key. |
 | KVT key | 16-byte owner tag followed by the 32-byte name tag. |
 | KVT value | Kind and use (one byte each), a fresh 32-byte salt, then ciphertext and a 16-byte GCM tag. The row key, nonce and associated data follow the local item format. An explicit forget produces a KVT tombstone. |
-| Local lifecycle | The private parent records the logical and physical IDs and creation or retirement phase. A pending sign-out or replacement records the AP label, any retained slot and the sealed replacement identity. The vault finishes this intent before serving items after restart. |
+| Local lifecycle | The private parent records the issuing compartment label, logical and physical IDs and creation or retirement phase. A pending sign-out or replacement records the AP label, any retained slot and the sealed replacement identity. The vault finishes this intent before serving items after restart. |
 
 The vault owns one private child Space. KVR receives a snapshot grant and
 an APPLY Channel scoped to that child and account generation. AP carries
@@ -314,7 +314,9 @@ retirement is local to the instance. Account-wide deletion of a marked
 item uses the program’s explicit `forget`.
 
 Device unlock reopens a saved child from its sealed confirmed identity and
-deposited credential. Ordinary writes must account for that child before
+deposited credential, including on a boot without the AP role. The owner compacts
+the selected tree as it consumes free blocks, on both local writes and incoming
+APPLY. Ordinary writes must account for that child before
 accepting a local name or growing a compartment. AP retries a temporary
 storage refusal on its store clock.
 
@@ -493,6 +495,7 @@ finds every item.
 | Check | Where |
 | --- | --- |
 | Operations, limits, tag checks, the unlock port's records, the client over Channels, across two boots. Opens a slot and an item that Node's crypto sealed by the [key table](#keys). Signs the published account-key vector through `expand` and `sign`. | `./run.sh _build/tests/vault.g.bin`, twice. [Test](../src/tests/vault.g) |
+| Damaged child open and retirement, and 4,096 replacements of one maximum-size sealed row | Boot `./run.sh incognito=1 _build/tests/vaultreplica.bin`. |
 | Marked data and signing keys across three guests, offline conflicts, quotas, cross-account captured ciphertext, staged boot, offline sign-out and re-enrollment | Run `python3 tools/sharing/test-vault-account.py --host ADDRESS` using the [disposable AP fixture](../ap/guest.md#run-two-gardens). |
 | Normal starts, optional grants, same-name data and keys, reboot and build replacement, quota refusals, live slot reuse, interrupted retirement and label reuse | `python3 tools/sharing/test-vault-clients.py` using a private development unlock file. [Guest harness](../tools/sharing/test-vault-clients.py) |
 | A refused replacement, power cuts around the confirming `put`, a vault cell that ends, an enrollment over an identity that does not read, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |

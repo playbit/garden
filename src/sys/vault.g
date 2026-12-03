@@ -119,7 +119,7 @@ fn opened = {
     }
   }
   for i in 0..CLIENTS { if compartments[i].live then enter compartments[i] }
-  tier.restore compartments[0]
+  tier.restore ()
 }
 
 -- AES-256-GCM under a key used for one row. The nonce is constant.
@@ -483,7 +483,7 @@ fn confirm c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
     let written = storelocal c "identity" DATA 0 q.data true
     if written != vault.Ok then return written
   }
-  if !tier.selectstore secret q.data[2..18] then return vault.Full
+  if !tier.selectstore secret q.data[2..18] c.label then return vault.Full
   tier.slot = slot
   vault.Ok
 }
@@ -616,7 +616,6 @@ fn admit g ref Grant, opening rchan bool = {
     for i in 0..n { push compartments[slot].label g.label[i] }
     if state == Open then {
       enter compartments[slot]
-      tier.restore compartments[slot]
       tier.budgets ()
     }
     compartments[slot].reader = Some (go client slot generation rx tx opening)

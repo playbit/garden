@@ -361,6 +361,7 @@ int64_t cell_replica_publish(
     int64_t port, uint64_t generation, const uint8_t* logical, size_t size);
 int64_t cell_replica_limits(const uint8_t* data, size_t size);
 int64_t cell_replica_flush(void);
+int64_t cell_replica_reclaim(struct kv* s);
 int64_t cell_replica_retire(const uint8_t* id, size_t size);
 int64_t cell_replica_read(const uint8_t* key, size_t kn, uint8_t* dst, size_t capacity);
 int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn);
