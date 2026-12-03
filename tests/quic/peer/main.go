@@ -193,11 +193,8 @@ func main() {
 		os.Exit(1)
 	}
 	tests := []string{"echo", "gecho", "p256", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "disconnect", "restart", "restartlong", "retry", "cleanup"}
-	if filepath.Base(*provider) == "quic.bin" || *test == "memorywrite" {
-		tests = append(tests, "memorywrite")
-	}
-	// This capacity check is specific to providers with a growing send window.
-	if *test == "sendwindow" {
+	// These cases require optional provider capabilities.
+	if *test == "sendwindow" || *test == "memorywrite" {
 		tests = []string{*test}
 	}
 	ran := false

@@ -260,6 +260,11 @@ gmake quic-echo QUIC_PROVIDER=_build/apps/quicprovider.g.bin
 gmake quic-echo QUIC_PROVIDER=_build/apps/quic.bin
 ```
 
+The C provider also supports a growing send window and bulk Memory writes.
+Run its capability-specific checks with `gmake quic-echo QUIC_CASE=sendwindow`
+and `gmake quic-echo QUIC_CASE=memorywrite`. Each accepts the same
+`QUIC_PROVIDER` override.
+
 For cutover, the 256 KiB verified echo must deliver at least 128 KiB/s.
 Peak resident memory for the provider's Linux process must stay at or
 below 64 MiB. Qualify peak memory on the bulk peer and with four concurrent
