@@ -366,7 +366,7 @@ static bool at_line_start(const char* src, uint32_t start, uint32_t off) {
 static bool def_start(const struct unit* t, const struct tok* k) {
     if (k->kind == T_LOWER
         && ((k->len == 8 && !memcmp(t->src + k->off, "resource", 8))
-            || (k->len == 5 && !memcmp(t->src + k->off, "scrub", 5))))
+            || (k->len == 5 && !memcmp(t->src + k->off, "scrub", 5) && k[1].kind == T_FN)))
     {
         return true;
     }
