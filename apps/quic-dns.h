@@ -1,10 +1,15 @@
-/* RFC 1035, sections 4.1 and 4.2. The temporary C provider's single
+/* RFC 1035 sections 4.1–4.2 and RFC 6891 section 6. A single recursive
  * IPv4 lookup. TLS authenticates the original DNS name after resolution. */
+enum { DNS_UDP_MAX = 1232 }; /* fits a 1280-byte path even with IPv6 + UDP */
+_Static_assert(DNS_UDP_MAX <= SYS_UDP_MAX, "advertise a receivable DNS payload");
+static const uint8_t dns_opt[] = {
+    0, 0, 41, DNS_UDP_MAX >> 8, DNS_UDP_MAX & 255, 0, 0, 0, 0, 0, 0
+};
 struct dns_lookup {
     int64_t             reply;
     struct quic_connect request;
     uint64_t            retry, expires;
-    uint8_t             query[272];
+    uint8_t             query[12 + 255 + 4 + sizeof dns_opt];
     size_t              length;
 };
 static struct dns_lookup lookup;
@@ -19,6 +24,7 @@ static void dns_begin(const struct quic_connect* q, int64_t reply, uint64_t dead
     lookup.reply = reply;
     lookup.expires = deadline;
     lookup.query[2] = lookup.query[5] = 1; /* recursion desired, one question */
+    lookup.query[11] = 1;                  /* one additional record, EDNS(0) OPT */
     size_t pos = 12, start = 0;
     for (size_t i = 0; i <= q->name_len; i++) {
         if (i == q->name_len || q->data[i] == '.') {
@@ -30,7 +36,8 @@ static void dns_begin(const struct quic_connect* q, int64_t reply, uint64_t dead
     }
     pos++;                                             /* root label */
     lookup.query[pos + 1] = lookup.query[pos + 3] = 1; /* A, IN */
-    lookup.length = pos + 4;
+    memcpy(lookup.query + pos + 4, dns_opt, sizeof dns_opt);
+    lookup.length = pos + 4 + sizeof dns_opt;
 }
 
 static size_t dns_word(const uint8_t* p) {
@@ -70,38 +77,44 @@ static size_t dns_name(const uint8_t* msg, size_t n, size_t* pos, uint8_t out[25
     return 0;
 }
 
-static int dns_answer(const uint8_t* msg, size_t n, uint8_t ip[4]) {
-    if (n < lookup.length || memcmp(msg, lookup.query, 2) || (msg[2] & 250) != 128 || (msg[3] & 15)
+enum dns_result { DNS_IGNORE, DNS_TRUNCATED, DNS_ADDRESS };
+
+static enum dns_result dns_answer(const uint8_t* msg, size_t n, uint8_t ip[4]) {
+    if (n < 12 || n > DNS_UDP_MAX || memcmp(msg, lookup.query, 2) || (msg[2] & 0xf8) != 0x80
         || dns_word(msg + 4) != 1)
-        return 0;
+        return DNS_IGNORE;
     uint8_t wanted[255], actual[255];
     size_t  p = 12, len = dns_name(msg, n, &p, wanted);
-    if (len != lookup.length - 16 || memcmp(wanted, lookup.query + 12, len) || n - p < 4
-        || dns_word(msg + p) != 1 || dns_word(msg + p + 2) != 1)
-        return 0;
+    if (len != lookup.length - sizeof dns_opt - 16 || memcmp(wanted, lookup.query + 12, len)
+        || n - p < 4 || dns_word(msg + p) != 1 || dns_word(msg + p + 2) != 1)
+        return DNS_IGNORE;
+    if (msg[2] & 2)
+        return DNS_TRUNCATED;
+    if (msg[3] & 15)
+        return DNS_IGNORE;
     p += 4;
     for (size_t i = 0; i < dns_word(msg + 6); i++) {
         size_t owner = dns_name(msg, n, &p, actual);
         if (!owner || n - p < 10)
-            return 0;
+            return DNS_IGNORE;
         size_t kind = dns_word(msg + p), class = dns_word(msg + p + 2),
                size = dns_word(msg + p + 8);
         p += 10;
         if (size > n - p)
-            return 0;
+            return DNS_IGNORE;
         if (class == 1 && owner == len && !memcmp(wanted, actual, len)) {
             if (kind == 1 && size == 4) {
                 memcpy(ip, msg + p, 4);
-                return 1;
+                return DNS_ADDRESS;
             }
             if (kind == 5) {
                 size_t end = p;
                 len = dns_name(msg, n, &end, wanted);
                 if (!len || end != p + size)
-                    return 0;
+                    return DNS_IGNORE;
             }
         }
         p += size;
     }
-    return 0;
+    return DNS_IGNORE;
 }

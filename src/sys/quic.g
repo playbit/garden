@@ -49,7 +49,7 @@ global count int
 -- while the dispatcher waits for the DHCP route or a DNS response.
 type Lookup = rec
   request opt std.quic.Request,
-  query buffer 272 byte,
+  query buffer std.quic.dns.QUERY_MAX byte,
   retry MonoTime,
   expires MonoTime
 
@@ -480,13 +480,14 @@ fn incoming lookup ref Lookup, connections ref arr 4 Connection, bytes str = {
     var d = hdr
     if d.kind != 1 then return
     if lookup.expires != 0 && quic.device.same resolver d then {
-      if let ip = quic.dns.answer bytes[8..bytes.len] lookup.query then {
-        if let saved = lookup.request then {
-          lookup = Lookup { }
-          var req = saved
-          req.ip = ip
-          if load u32 ip 0 != 0 then start connections req else connectreply (clone req.reply) req.head.op quic.Lost
-        }
+      var ip = arr 4 byte
+      let result = quic.dns.answer bytes[8..bytes.len] lookup.query ip
+      if result == quic.dns.Ignore then return
+      if let saved = lookup.request then {
+        lookup = Lookup { }
+        var req = saved
+        req.ip = ip
+        if result == quic.dns.Resolved && load u32 ip 0 != 0 then start connections req else connectreply (clone req.reply) req.head.op quic.Lost
       }
       return
     }

@@ -150,6 +150,16 @@ verification requires a matching subjectAltName. A wildcard can occupy
 the whole leftmost label. A caller can supply the exact self-signed DER
 leaf used by the local AP.
 
+An all-zero peer address requests an IPv4 lookup from the DHCP resolver.
+Both providers send a recursive A query with a 1,232-byte EDNS(0) UDP
+payload limit. A matching truncated reply ends CONNECT or CONNECT_OPEN
+immediately with LOST. Anonymous HTTP/3 read origins require an ASCII DNS
+hostname that the certificate can authenticate with a DNS subjectAltName.
+Base validation rejects IPv6 literals and hosts whose final label is a
+decimal or hexadecimal IPv4 number, including shortened IPv4 spellings.
+[EDNS(0) OPT](https://www.rfc-editor.org/rfc/rfc6891.html#section-6.1) ·
+[URL host parsing](https://url.spec.whatwg.org/#ends-in-a-number-checker)
+
 The G echo client takes the same address, name, ALPN and DER arguments
 as an AP client. The harness fills them in for each boot.
 [G client example](../src/tests/quicecho.g) · [G bindings](../src/std/quic.g) ·

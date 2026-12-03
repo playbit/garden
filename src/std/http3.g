@@ -6,6 +6,21 @@ type Origin = rec
   prefix buffer 1024 byte,
   port u16
 
+-- The URL Standard treats a final decimal or hexadecimal number as IPv4.
+-- Read origins authenticate a DNS subjectAltName.
+fn endsinnumber host str -> bool = {
+  var start = host.len
+  while start > 0 && host[start - 1] != 46 { start = start - 1 }
+  let hex = host.len - start >= 2 && host[start] == 48 && quic.x509.lower host[start + 1] == 120
+  if hex then start = start + 2
+  for c in host[start..host.len] {
+    if c >= 48 && c <= 57 then continue
+    let lower = quic.x509.lower c
+    if !hex || lower < 97 || lower > 102 then return false
+  }
+  true
+}
+
 fn base bytestext str -> opt Origin = {
   if bytestext.len < 9 || bytestext.len > 1024 || !ap.equal bytestext[0..8] "https://" then return None
   var o = Origin { port = 443 }
@@ -15,7 +30,7 @@ fn base bytestext str -> opt Origin = {
     push o.host bytestext[p]
     p = p + 1
   }
-  if !quic.x509.dnsname o.host then return None
+  if !quic.x509.dnsname o.host || endsinnumber o.host then return None
   if p < bytestext.len && bytestext[p] == 58 then {
     p = p + 1
     var port = 0

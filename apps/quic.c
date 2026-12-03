@@ -643,18 +643,19 @@ static void packet(const struct sys_event* e) {
     }
     if (d.kind != SYS_UDP_DATAGRAM)
         return;
-    if (lookup.reply && d.port == 53 && !memcmp(resolver, d.address, 4)
-        && dns_answer(d.data, e->size - header, lookup.request.address))
-    {
-        const uint8_t zero[4] = { 0 };
-        if (memcmp(lookup.request.address, zero, 4))
-            connect_address(&lookup.request, lookup.reply);
-        else {
-            (void)respond(lookup.reply, lookup.request.msg.op, QUIC_LOST, NULL, 0);
-            drop(&lookup.reply);
+    if (lookup.reply && d.port == 53 && !memcmp(resolver, d.address, 4)) {
+        enum dns_result result = dns_answer(d.data, e->size - header, lookup.request.address);
+        if (result != DNS_IGNORE) {
+            const uint8_t zero[4] = { 0 };
+            if (result == DNS_ADDRESS && memcmp(lookup.request.address, zero, 4))
+                connect_address(&lookup.request, lookup.reply);
+            else {
+                (void)respond(lookup.reply, lookup.request.msg.op, QUIC_LOST, NULL, 0);
+                drop(&lookup.reply);
+            }
+            memset(&lookup, 0, sizeof lookup);
+            return;
         }
-        memset(&lookup, 0, sizeof lookup);
-        return;
     }
     ngtcp2_version_cid ids;
     size_t             n = e->size - header;

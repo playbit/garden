@@ -1,12 +1,20 @@
+-- RFC 6891 section 6. An EDNS(0) OPT with 1232 bytes of UDP payload fits
+-- a 1280-byte path even with IPv6 and UDP headers.
+const UDP_MAX int = 1232
+
+const OPT_SIZE int = 11
+const QUERY_MAX int = 12 + 255 + 4 + OPT_SIZE
+
 -- RFC 1035 sections 4.1 and 4.2. One recursive A query, sent to the
 -- lease's resolver. The caller authenticates the original TLS name.
-fn question name str, id arr 2 byte -> buffer 272 byte = {
-  var msg = buffer 272 byte
+fn question name str, id arr 2 byte -> buffer QUERY_MAX byte = {
+  var msg = buffer QUERY_MAX byte
   if !x509.dnsname name then return msg
   var h = arr 12 byte
   store h 0 id
   h[2] = 1
   h[5] = 1
+  h[11] = 1
   for b in h { push msg b }
   var start = 0
   for i in 0..name.len + 1 {
@@ -21,6 +29,11 @@ fn question name str, id arr 2 byte -> buffer 272 byte = {
   push msg 1
   push msg 0
   push msg 1
+  var opt = arr OPT_SIZE byte
+  opt[2] = 41
+  opt[3] = byte (UDP_MAX / 256)
+  opt[4] = byte (UDP_MAX % 256)
+  for b in opt { push msg b }
   msg
 }
 
@@ -55,38 +68,41 @@ fn name msg str, pos ref int -> opt buffer 255 byte = {
   None
 }
 
-fn answer msg str, query str -> opt arr 4 byte = {
-  if query.len < 18 || msg.len < query.len || msg[0] != query[0] || msg[1] != query[1] || msg[2] & 250 != 128 || msg[3] & 15 != 0 || word msg 4 != 1 then return None
+type Answer = enum#byte Ignore#0 | Truncated#1 | Resolved#2
+
+fn answer msg str, query str, ip ref arr 4 byte -> Answer = {
+  if query.len < 18 + OPT_SIZE || msg.len < 12 || msg.len > UDP_MAX || msg[0] != query[0] || msg[1] != query[1] || msg[2] & 0xf8 != 0x80 || word msg 4 != 1 then return Ignore
   var p = 12
   if let echoed = name msg p then {
-    if !x509.equal echoed query[12..query.len - 4] || p + 4 > msg.len || word msg p != 1 || word msg (p + 2) != 1 then return None
+    if !x509.equal echoed query[12..query.len - OPT_SIZE - 4] || p + 4 > msg.len || word msg p != 1 || word msg (p + 2) != 1 then return Ignore
+    if msg[2] & 2 != 0 then return Truncated
+    if msg[3] & 15 != 0 then return Ignore
     var owner = echoed
     p = p + 4
     for _ in 0..word msg 6 {
       if let actual = name msg p then {
-        if p + 10 > msg.len then return None
+        if p + 10 > msg.len then return Ignore
         let kind = word msg p
         let class = word msg (p + 2)
         let size = word msg (p + 8)
         p = p + 10
-        if size > msg.len - p then return None
+        if size > msg.len - p then return Ignore
         if class == 1 && x509.equal owner actual then {
           if kind == 1 && size == 4 then {
-            var ip = arr 4 byte
             for i in 0..4 { ip[i] = msg[p + i] }
-            return Some ip
+            return Resolved
           }
           if kind == 5 then {
             var end = p
             if let alias = name msg end then {
-              if end != p + size then return None
+              if end != p + size then return Ignore
               owner = alias
-            } else return None
+            } else return Ignore
           }
         }
         p = p + size
-      } else return None
+      } else return Ignore
     }
   }
-  None
+  Ignore
 }
