@@ -116,26 +116,23 @@ fn control conn ref quic.Connection -> opt quic.Stream = {
   None
 }
 
--- A request needs to distinguish a clean FIN between frames from a short
--- DATA frame. The ordinary AP reader already bounds an idle stream gap.
+-- A FIN before the next frame type can end a complete response. Inside a
+-- frame a FIN truncates it (RFC 9114 section 7.1). A reset or timeout
+-- makes the response unavailable in either position.
+const FIN int = -4
+
+fn required r ref ap.Reader, s ref quic.Stream, dst view byte -> int = {
+  let status = ap.takestatus r s dst
+  if status == quic.Ok then 0 else if status == quic.Eof then -2 else -1
+}
+
 fn frameint r ref ap.Reader, s ref quic.Stream -> int = {
   var b = arr 8 byte
-  if r.begin == r.end then {
-    loop {
-      if r.deadline != 0 && monotime () >= r.deadline then return -2
-      let result = quic.waitread s
-      if result.status == quic.Again then continue
-      if result.status == quic.Eof then return -1
-      if result.status != quic.Ok then return -2
-      r.begin = 0
-      r.end = result.bytes.len
-      for i in 0..r.end { r.pending[i] = result.bytes[i] }
-      if r.idle != 0 then r.deadline = monotime () + r.idle
-      break
-    }
-  }
-  let n = int (u64 1 << u64 (r.pending[r.begin] >> 6))
-  if !ap.take r s b[0..n] then return -2
+  let first = ap.takestatus r s b[0..1]
+  if first != quic.Ok then return if first == quic.Eof then FIN else -1
+  let n = int (u64 1 << u64 (b[0] >> 6))
+  let failure = required r s b[1..n]
+  if failure < 0 then return failure
   var pos = 0
   quic.packet.number b[0..n] pos
 }
@@ -154,10 +151,11 @@ fn next body ref Body, s ref quic.Stream -> int = {
   if body.remaining > 0 then return body.remaining
   loop {
     let kind = frameint body.reader s
-    if kind == -1 then return if body.headers && body.consumed == body.expected then 0 else -2
-    if kind < 0 then return -1
+    if kind == FIN then return if body.headers && body.consumed == body.expected then 0 else -2
+    if kind < 0 then return kind
     let size = frameint body.reader s
-    if size < 0 then return -1
+    if size == FIN then return -2
+    if size < 0 then return size
     if kind == 0 then {
       if !body.headers || body.trailers || size > body.expected - body.consumed then return -2
       if size > 0 then {
@@ -167,7 +165,8 @@ fn next body ref Body, s ref quic.Stream -> int = {
     } else if kind == 1 then {
       var bytes = arr 8192 byte
       if size > bytes.len || body.trailers then return -2
-      if !ap.take body.reader s bytes[0..size] then return -1
+      let failure = required body.reader s bytes[0..size]
+      if failure < 0 then return failure
       let code = qpack.response bytes[0..size] body.expected body.headers
       if code >= 100 && code < 200 && code != 101 then continue
       if code > 200 then return -3
@@ -180,7 +179,8 @@ fn next body ref Body, s ref quic.Stream -> int = {
       var left = size
       while left > 0 {
         let n = if left < scratch.len then left else scratch.len
-        if !ap.take body.reader s scratch[0..n] then return -1
+        let failure = required body.reader s scratch[0..n]
+        if failure < 0 then return failure
         left = left - n
       }
     }
@@ -191,7 +191,8 @@ fn read body ref Body, s ref quic.Stream, dst view byte -> int = {
   let left = next body s
   if left <= 0 then return left
   let n = if left < dst.len then left else dst.len
-  if !ap.take body.reader s dst[0..n] then return -1
+  let failure = required body.reader s dst[0..n]
+  if failure < 0 then return failure
   body.remaining = left - n
   body.consumed = body.consumed + n
   n

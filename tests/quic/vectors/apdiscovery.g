@@ -103,31 +103,45 @@ fn readanswer offered rchan sys.fs.transfer.Offer, size int -> sys.fs.blobs.Stat
   result
 }
 
--- A 200 without Content-Length delivers two DATA bytes before its FIN
--- or reset. The filesystem must see the native reader's terminal status.
+-- A 200 without Content-Length delivers a complete DATA frame ("ab"),
+-- then the supplied prefix of the next frame and a QUIC terminal status.
+fn httpbody suffix str, size int, end std.quic.Status -> sys.fs.blobs.Status = {
+  use std.quic sys.fs
+  let reply, offered = channel fs.transfer.Offer
+  let _, done = channel bool
+  var open = fs.transfer.Open { reply = reply, done = done, size = size }
+  let reader = go readanswer offered size
+  let commands, _ = channel arr byte 2
+  let replies, inbox = channel arr byte 2
+  var s = quic.Stream { commands, inbox }
+  var frame = arr 32 byte
+  store frame 0 quic.Header { op = quic.WaitRead }
+  let prefix = quichttp3.decode "01030000d900026162"
+  for i in 0..prefix.len { frame[8 + i] = prefix[i] }
+  for i in 0..suffix.len { frame[17 + i] = suffix[i] }
+  assert send replies (copy frame[0..17 + suffix.len])
+  assert send replies (encode quic.Header { quic.WaitRead, end })
+  assert sys.ap.sendbody open s (buffer 1024 byte)
+  try await reader
+}
+
 fn httpbodies = {
-  for i in 0..3 {
-    use std.quic sys.fs.blobs sys.fs
-    let reply, offered = channel fs.transfer.Offer
-    let _, done = channel bool
-    let size = if i == 0 then 2 else 3
-    var open = fs.transfer.Open { reply = reply, done = done, size = size }
-    let reader = go readanswer offered size
-    let commands, _ = channel arr byte 2
-    let replies, inbox = channel arr byte 2
-    var s = quic.Stream { commands, inbox }
-    var frame = arr 17 byte
-    store frame 0 quic.Header { op = quic.WaitRead }
-    frame[8] = 1
-    frame[9] = 3
-    frame[12] = 217
-    frame[14] = 2
-    frame[15] = 97
-    frame[16] = 98
-    assert send replies (copy frame[0..frame.len])
-    assert send replies (encode quic.Header { quic.WaitRead, (if i == 2 then quic.StreamReset else quic.Eof) })
-    assert sys.ap.sendbody open s (buffer 1024 byte)
-    let result = try await reader
-    assert result == (if i == 0 then blobs.Ok else if i == 1 then blobs.Integrity else blobs.Unavailable)
+  use std.quic sys.fs.blobs
+  var tails = arr 8 str
+  tails[0] = ""       -- complete response
+  tails[1] = ""       -- complete frame, short response
+  tails[2] = "40"     -- incomplete type
+  tails[3] = "00"     -- absent length
+  tails[4] = "0040"   -- incomplete length
+  tails[5] = "000263" -- partial DATA
+  tails[6] = "010200" -- partial trailing HEADERS
+  tails[7] = "210200" -- partial extension frame
+  for i in 0..tails.len {
+    let bytes = quichttp3.decode tails[i]
+    for j in 0..2 {
+      let end = if j == 0 then quic.Eof else quic.StreamReset
+      let status = httpbody bytes (if i == 0 then 2 else 4) end
+      assert status == (if j != 0 then blobs.Unavailable else if i == 0 then blobs.Ok else blobs.Integrity)
+    }
   }
 }

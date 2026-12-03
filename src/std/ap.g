@@ -68,14 +68,16 @@ fn writeframeuntil s ref quic.Stream, op byte, body str, deadline MonoTime -> bo
 
 -- Returns false on a stream gap. readframe discards the reader on any error.
 -- WaitRead may have crossed the frame deadline even when it returned bytes.
-fn take r ref Reader, s ref quic.Stream, dest view byte -> bool = {
+fn take r ref Reader, s ref quic.Stream, dest view byte -> bool = takestatus r s dest == quic.Ok
+
+fn takestatus r ref Reader, s ref quic.Stream, dest view byte -> quic.Status = {
   var used = 0
   while used < dest.len {
-    if r.deadline != 0 && monotime () >= r.deadline then return false
+    if r.deadline != 0 && monotime () >= r.deadline then return quic.Again
     if r.begin == r.end then {
       let result = quic.waitread s
       if result.status == quic.Again then continue
-      if result.status != quic.Ok then return false
+      if result.status != quic.Ok then return result.status
       if r.idle != 0 then r.deadline = monotime () + r.idle
       for i in 0..result.bytes.len { r.pending[i] = result.bytes[i] }
       r.begin = 0
@@ -87,7 +89,7 @@ fn take r ref Reader, s ref quic.Stream, dest view byte -> bool = {
     used = used + n
     r.begin = r.begin + n
   }
-  true
+  quic.Ok
 }
 
 fn readframe r ref Reader, s ref quic.Stream -> arr byte = {
