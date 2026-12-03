@@ -363,7 +363,9 @@ type Statement = rec
 
 const STATEMENT int = 168
 
-fn unsigned state ref State, head std.fs.Digest, id std.fs.Digest, mount std.fs.Epoch, scope int, event str -> opt Statement = {
+fn statementmagic copied bool -> u64 = if copied then load u64 "GRDNCOP1" 0 else load u64 "GRDNSTM1" 0
+
+fn unsigned state ref State, head std.fs.Digest, id std.fs.Digest, mount std.fs.Epoch, scope int, copied bool, event str -> opt Statement = {
   let i = slot state head
   if state.forked || i < 0 || event.len < 152 || event.len > epochwire.BYTES || scope < 1 then return None
   let p = ref state.history[i]
@@ -373,12 +375,12 @@ fn unsigned state ref State, head std.fs.Digest, id std.fs.Digest, mount std.fs.
   let e = try decode epochwire.Edit event[96..152]
   let prefix = author state.fs id mount
   if h.magic != load u64 "GRDNEPC1" 0 || h.kind != 2 || !blobs.same h.fs state.fs || !blobs.same h.epoch head || e.stamp.seq == 0 || e.stamp.replica[0] != prefix[0] || e.stamp.replica[1] != prefix[1] || e.author != prefix[0] then return None
-  Some Statement { load u64 "GRDNSTM1" 0, state.fs, head, p.devices[j].entry.account, id, mount, scope, e.stamp.seq, sha256 event[96..event.len] }
+  Some Statement { statementmagic copied, state.fs, head, p.devices[j].entry.account, id, mount, scope, e.stamp.seq, sha256 event[96..event.len] }
 }
 
-fn signedgroup state ref State, head std.fs.Digest, id std.fs.Digest, mount std.fs.Epoch, scope int, event str, vault ref std.vault.Link, keyname str -> opt buffer byte = {
+fn signedgroup state ref State, head std.fs.Digest, id std.fs.Digest, mount std.fs.Epoch, scope int, copied bool, event str, vault ref std.vault.Link, keyname str -> opt buffer byte = {
   var header = buffer byte
-  if let h = unsigned state head id mount scope event then append header (encode h) else return None
+  if let h = unsigned state head id mount scope copied event then append header (encode h) else return None
   let status, sig = std.vault.fssign vault keyname std.vault.WriterKey (sha256 header)
   if status != std.vault.Ok then return None
   var bytes = buffer byte
@@ -411,9 +413,32 @@ fn inside rows view resolver.Row, facts view resolver.Fact, root int, file int -
   false
 }
 
-fn scoped rows view resolver.Row, facts view resolver.Fact, save ref epochs.Save, grant Enrollment, root int -> bool = {
+-- A copy contributes one physical subtree with consecutive new IDs. Only
+-- its destination's observed occupant can be replaced in the same group.
+fn copyfacts rows view resolver.Row, facts view resolver.Fact -> bool = {
+  if facts.len == 0 || facts[0].op != resolver.Birth then return false
+  let first = ref facts[0]
+  let occupied = resolver.index.lookup rows (publication.file first.parent) first.name
+  let births = if occupied == 0 then facts.len else facts.len - 1
+  if births == 0 then return false
+  if occupied != 0 && (facts[births].op != resolver.Delete || facts[births].id != occupied) then return false
+  for i in 1..births {
+    let f = ref facts[i]
+    if f.op != resolver.Birth || f.id - first.id != i || f.parent < first.id || f.parent >= f.id then return false
+    for j in 1..i {
+      if facts[j].parent == f.parent && blobs.same facts[j].name f.name then return false
+    }
+  }
+  true
+}
+
+fn scoped rows view resolver.Row, facts view resolver.Fact, save ref epochs.Save, grant Enrollment, root int, copied bool -> bool = {
   if !publication.covered rows grant.scope root || !resolver.validbase rows facts save.edit then return false
+  if copied && !copyfacts rows facts then return false
   for f in facts {
+    let a = f.fields.alias
+    let installs = f.op == resolver.Birth && !copied || f.op == resolver.Change && resolver.same a.stamp save.edit.stamp
+    if installs && a.target.id > 0 && (a.target.fs != 1 || !publication.covered rows root a.target.id) then return false
     if f.op == resolver.Birth then {
       if f.id < grant.first || f.id > grant.last || !inside rows facts root f.parent then return false
     } else {
@@ -425,15 +450,13 @@ fn scoped rows view resolver.Row, facts view resolver.Fact, save ref epochs.Save
       if f.op == resolver.Move || f.op == resolver.Fallback then {
         if !inside rows facts root f.parent then return false
       }
-      let a = f.fields.alias
-      if f.op == resolver.Change && resolver.same a.stamp save.edit.stamp && a.target.id > 0 && (a.target.fs != 1 || !publication.covered rows root a.target.id) then return false
     }
   }
   true
 }
 
 -- Reusing a birth remains invalid when its original row was deleted.
-fn base state ref State, i int, s ref epochs.Save, facts view resolver.Fact, grant Enrollment, root int -> std.fs.Status = {
+fn base state ref State, i int, s ref epochs.Save, facts view resolver.Fact, grant Enrollment, root int, copied bool -> std.fs.Status = {
   use std.fs
   if i + 1 < state.count && !epochs.contains state.history[i + 1].closed s.key then return fs.Denied
   for n in 1..i + 1 {
@@ -471,7 +494,7 @@ fn base state ref State, i int, s ref epochs.Save, facts view resolver.Fact, gra
   var rows = buffer resolver.Row
   var heads = buffer resolver.Head
   var work = resolver.Work { }
-  if !resolver.snapshot 1 groups publication.facts ready rows heads work || !scoped rows facts s grant root then return fs.Denied
+  if !resolver.snapshot 1 groups publication.facts ready rows heads work || !scoped rows facts s grant root copied then return fs.Denied
   fs.Ok
 }
 
@@ -482,7 +505,8 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
   if bytes.len < STATEMENT + SIG + 56 || bytes.len > STATEMENT + SIG + epochwire.BYTES - 96 then return fs.Invalid
   let h = try decode Statement bytes[0..STATEMENT]
   let tail = bytes[STATEMENT + SIG..bytes.len]
-  if h.magic != load u64 "GRDNSTM1" 0 || !blobs.same h.fs state.fs || !blobs.same h.fs filesystem || !blobs.same h.group (sha256 tail) || h.scope < 1 || h.sequence == 0 then return fs.Damaged
+  let copied = h.magic == statementmagic true
+  if !copied && h.magic != statementmagic false || !blobs.same h.fs state.fs || !blobs.same h.fs filesystem || !blobs.same h.group (sha256 tail) || h.scope < 1 || h.sequence == 0 then return fs.Damaged
   if state.forked then return fs.Conflict
   let i = slot state h.head
   if i < 0 || !state.history[i].complete then return fs.Unavailable
@@ -501,7 +525,7 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
   let domains = publication.domains
   let decoded = epochwire.unpack eh tail saves facts
   var result = fs.Damaged
-  if decoded then result = base state i (ref saves[0]) facts grant h.scope
+  if decoded then result = base state i (ref saves[0]) facts grant h.scope copied
   publication.domains = domains
   if result != fs.Ok then return result
   var out = buffer byte

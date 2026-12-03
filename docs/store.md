@@ -1131,6 +1131,11 @@ account[16] || device[32] || original_mount[16] || scope_le64 ||
 sequence_le64 || group_hash[32]`. The writer signs SHA-256 of this
 168-byte prefix using ML-DSA-65 with context `garden.fs.writer.v1`.
 The 3,309-byte signature precedes the group's edit, dependencies and facts.
+For a copy, the signed prefix begins with `GRDNCOP1`. The recipient checks
+one destination subtree with consecutive birth IDs and an optional deletion
+of the entry replaced at that binding. Copied alias references may point
+outside the writer's operation root. An ordinary birth or retarget must
+name a target in that root. Traversal checks the reader's current grant.
 The verifier checks the group's digest and the enrolled writer's scope
 before presenting an event to the journal.
 
