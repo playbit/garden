@@ -393,8 +393,11 @@ the current CHANGED hint on either side so the peer can clear a cached NONE,
 even if the root stayed the same. The leader schedules the round. For physical storage pressure outside the compartment budget,
 the replicator requests a retry from the AP on that pair’s local Channel
 (one byte, value 1, echoed after two seconds). The AP drops the timer when
-the pair ends. A transient snapshot refusal while serving or pulling schedules
-another delayed attempt on the same pair. If the requester cannot open its
+the pair ends. The side that encountered a temporary failure retries its own
+work. A serving failure repeats a hint. A pulling failure also requests a
+new pull. A peer's NONE alone schedules neither. A failed revision-watch
+remap schedules a hint after relief. Before sending a retry hint, the
+replicator remaps the watch and reads the committed root. If the requester cannot open its
 local snapshot after HAVE, it ends that KVTS session with ERROR (reason 0)
 before its first PULL. The server releases the snapshot and keeps the pair
 open. No local timer message goes to the relay. Drop the binding

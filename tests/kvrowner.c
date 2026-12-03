@@ -451,6 +451,7 @@ static struct kv       remote_db, sentinel_db;
 static struct kvt      remote_tree, sentinel_tree;
 static uint64_t        sentinel_id[2];
 static int             hints;
+static uint8_t         last_hint[32];
 
 static void send_data(const void* bytes, uint32_t n) {
     if (n <= SYS_MSG_MAX) {
@@ -532,6 +533,7 @@ static uint32_t receive_frame(void) {
         if (wire[4] != 105)
             return n;
         CHECK(n == 56);
+        memcpy(last_hint, wire + 24, sizeof last_hint);
         hints++;
     }
 }
@@ -786,7 +788,7 @@ static void paired(int64_t bootstrap) {
     control_frame(104, NULL, 0);
     /* An intervening OPEN gets NONE while the peer cannot open a snapshot.
      * The timer must clear that result. If a timed OPEN also gets NONE,
-     * another delayed retry must reach the owner without a new CHANGED. */
+     * the serving peer announces relief by repeating its unchanged root. */
     control_frame(105, hint, sizeof hint);
     expect_frame(101, 24);
     control_frame(103, NULL, 0);
@@ -795,15 +797,16 @@ static void paired(int64_t bootstrap) {
     storage_retry_requested = 0;
     uint8_t retry = KVR_STORAGE_RETRY;
     int     before_retry = hints;
+    root_hash(&selected, root);
     send_data(&retry, sizeof retry);
     expect_frame(101, 24);
-    CHECK(hints > before_retry); /* Also release the follower's cached NONE. */
+    CHECK(hints > before_retry && !memcmp(last_hint, root, 32));
     control_frame(103, NULL, 0);
     expect_frame(104, 8);
-    CHECK(storage_retry_requested);
+    CHECK(!storage_retry_requested); /* A permanent NONE must be allowed to stay idle. */
     control_frame(104, NULL, 0);
     cell_sync_set_admit(NULL);
-    send_data(&retry, sizeof retry); /* AP's timer fires on this same local endpoint. */
+    control_frame(105, hint, sizeof hint); /* Peer recovered, same root and endpoint. */
     expect_frame(101, 24);
     remote_serves();
     expect_frame(104, 8);

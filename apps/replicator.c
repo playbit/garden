@@ -87,11 +87,12 @@ static uint8_t           in[KVTS_FRAME_MAX]; /* the stream's frames, reassembled
 static uint32_t          in_len;
 /* Paired transport uses the same engine, but drains one complete frame per message. */
 static uint8_t piece[KVTS_FRAME_MAX];
+enum retry_work { NO_RETRY, RETRY_HINT, RETRY_PULL }; /* A pull also repeats the hint. */
 static struct {
-    int enabled, failed, owner_closed, stale_ack, full, served_pull;
-    enum { RETRY_IDLE, RETRY_WAIT, RETRY_OPEN } storage_retry;
-    int64_t  selection, control, grant;
-    uint64_t generation, pair, pair_account_generation, id[2];
+    int             enabled, failed, owner_closed, stale_ack, full, served_pull;
+    enum retry_work storage_retry;
+    int64_t         selection, control, grant;
+    uint64_t        generation, pair, pair_account_generation, id[2];
 } account;
 /* INSPECT's buffer: a page of 256 spaces or of 341 capabilities. */
 static uint8_t inspect_buf[16384];
@@ -328,7 +329,10 @@ static int64_t watch_map(struct store* s) {
     if (handle < 0)
         return handle;
     uint64_t page = cell_space_reserve(handle, 1);
-    EXPECT(page != 0, "slots for the watch");
+    if (!page) {
+        EXPECT(cell_space_close(handle) == 0, "the handle closes after a full watch window");
+        return SYS_E_FULL;
+    }
     struct sys_space_info info;
     int64_t               r = cell_space_snapshot_at(handle, 0, 1, page, &info);
     if (r >= 0 && (info.flags & SYS_SPACE_DELETING))
@@ -685,8 +689,8 @@ static void batch_send(void) {
 
 /* ---- Rounds (docs/kvr.md 3) ------------------------------------------------- */
 
-static void hint(struct store* s) {
-    if (memcmp(s->root, s->hinted, 32) == 0) {
+static void hint(struct store* s, int repeat) {
+    if (!repeat && memcmp(s->root, s->hinted, 32) == 0) {
         return;
     }
     memcpy(s->hinted, s->root, 32);
@@ -781,14 +785,15 @@ static int temporary_storage_error(int64_t r) {
     return r == SYS_E_BUSY || r == SYS_E_FULL || r == KV_E_BUSY || r == KV_E_FULL;
 }
 
-/* The tick belongs to the pair. Keep retrying a refused OPEN until a
- * snapshot starts the next pull, even when neither side's root changes. */
-static void storage_retry_after_delay(void) {
-    if (account.storage_retry != RETRY_WAIT) {
+/* One timer per pair. A temporary failure is retried by the side that
+ * observed it; NONE alone cannot distinguish a busy peer from a bad tree. */
+static void storage_retry_after_delay(enum retry_work work) {
+    if (!account.storage_retry) {
         uint8_t tick = KVR_STORAGE_RETRY;
-        account.storage_retry = RETRY_WAIT;
         send_bytes(&tick, sizeof tick);
     }
+    if (account.storage_retry < work)
+        account.storage_retry = work;
 }
 
 /* The pull of s cannot start: r from the store's open or the engine's
@@ -805,7 +810,7 @@ static void pull_refused(struct store* s, int64_t r, const char* what) {
     put_id(s->id);
     if (r == SYS_E_BUSY || r == SYS_E_FULL || (account.enabled && temporary_storage_error(r))) {
         if (account.enabled)
-            storage_retry_after_delay();
+            storage_retry_after_delay(RETRY_PULL);
         if (r == SYS_E_BUSY || r == KV_E_BUSY) {
             SAY(": a cell holds it now; kept for the next change\n");
         } else {
@@ -846,8 +851,6 @@ static void pull_start(void) {
         }
         batch_count = 0;
         batch_bytes = 0;
-        if (account.storage_retry == RETRY_OPEN)
-            account.storage_retry = RETRY_IDLE;
         owner_applied = 0;
         waiting_ack = 0;
         struct owner* o = owner_of(owner_cell); /* NULL when it ended since the OPEN */
@@ -934,7 +937,7 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
                 return;
             }
             account.full = 1;
-            storage_retry_after_delay();
+            storage_retry_after_delay(RETRY_PULL);
         }
         if (owner_applied >= 0)
             owner_applied = m.applied;
@@ -1023,7 +1026,7 @@ static void serve_start(const uint64_t id[2]) {
         SAY("); NONE\n");
         send_frame(R_NONE, NULL, 0);
         if (account.enabled && temporary_storage_error(opened))
-            storage_retry_after_delay();
+            storage_retry_after_delay(RETRY_HINT);
         return;
     }
     kvt_attach(&st, &skv);
@@ -1037,7 +1040,7 @@ static void serve_start(const uint64_t id[2]) {
         SAY("); NONE\n");
         send_frame(R_NONE, NULL, 0);
         if (account.enabled && temporary_storage_error(r))
-            storage_retry_after_delay();
+            storage_retry_after_delay(RETRY_HINT);
         return;
     }
     session_store = (uint32_t)(s - stores);
@@ -1146,8 +1149,6 @@ static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
         } else {
             stores[session_store].none = 1;
             stores[session_store].want = 0;
-            if (account.storage_retry == RETRY_OPEN)
-                storage_retry_after_delay();
             turn_step();
         }
     } else if (type == R_OVER) {
@@ -1315,6 +1316,38 @@ static void boot_message(const struct sys_event* e) {
     }
 }
 
+/* 1 for a changed committed root, 0 for no change, or the mapping error. */
+static int64_t refresh_watch(struct store* s) {
+    int64_t old = s->watch; /* the new revision's meta page, the old watch kept if it fails */
+    int64_t mapped = watch_map(s);
+    if (mapped == SYS_E_INVALID) {
+        EXPECT(cell_space_close(old) == 0, "the retired watch closes");
+        memset(s, 0, sizeof *s);
+        return mapped;
+    }
+    if (mapped < 0) {
+        SAY("replicator: store ");
+        put_id(s->id);
+        SAY(": the watch cannot follow the revision now; the old one stays\n");
+        return mapped;
+    }
+    EXPECT(cell_space_close(old) == 0, "the old watch closes"); /* its pending event with it */
+    uint8_t root[32];
+    if (!tree_root(s, root))
+        return KV_E_FORMAT;
+    if (memcmp(root, s->root, 32) == 0)
+        return 0;
+    if (!s->tree) {
+        s->tree = 1;
+        s->want = 1; /* never pulled */
+        SAY("replicator: store ");
+        put_id(s->id);
+        SAY(" is a tree now\n");
+    }
+    memcpy(s->root, root, 32);
+    return 1;
+}
+
 /* REVISION: a store committed; its root read again and, when it changed,
  * told to the other side. */
 static void revision(const struct sys_event* e) {
@@ -1324,34 +1357,13 @@ static void revision(const struct sys_event* e) {
     if (s == NULL) {
         return; /* a session's snapshot, or a space that is no store */
     }
-    int64_t old = s->watch; /* the new revision's meta page, the old watch kept if it fails */
-    int64_t mapped = watch_map(s);
-    if (mapped == SYS_E_INVALID) {
-        EXPECT(cell_space_close(old) == 0, "the retired watch closes");
-        memset(s, 0, sizeof *s);
+    int64_t changed = refresh_watch(s);
+    if (account.enabled && temporary_storage_error(changed))
+        storage_retry_after_delay(RETRY_HINT);
+    if (changed <= 0)
         return;
-    }
-    if (mapped < 0) {
-        SAY("replicator: store ");
-        put_id(s->id);
-        SAY(": the watch cannot follow the revision now; the old one stays\n");
-        return;
-    }
-    EXPECT(cell_space_close(old) == 0, "the old watch closes"); /* its pending event with it */
-    uint8_t root[32];
-    if (!tree_root(s, root) || memcmp(root, s->root, 32) == 0) {
-        return;
-    }
-    if (!s->tree) {
-        s->tree = 1;
-        s->want = 1; /* never pulled */
-        SAY("replicator: store ");
-        put_id(s->id);
-        SAY(" is a tree now\n");
-    }
-    memcpy(s->root, root, 32);
     if (heard_hello && said_hello) {
-        hint(s);
+        hint(s, 0);
         round_wanted = 1; /* the other side wants its turn */
         round_maybe();
     }
@@ -1382,7 +1394,7 @@ static void pair_end(void) {
     account.stale_ack |= waiting_ack;
     waiting_ack = pulling = serving = owner_path = 0;
     batch_count = batch_bytes = 0;
-    account.storage_retry = RETRY_IDLE;
+    account.storage_retry = NO_RETRY;
     account.full = account.failed = 0;
     said_hello = heard_hello = leader = round_wanted = 0;
     phase = IDLE;
@@ -1430,13 +1442,21 @@ static void pair_ready(void) {
 
 /* The owner can signal quota relief; AP paces retries of physical pressure
  * on the current pair. A fresh pair already starts its own first round. */
-static void retry_round(void) {
-    if (!said_hello || !heard_hello)
+static void retry_round(enum retry_work work) {
+    struct store* s = &stores[0];
+    if (!s->watch)
         return;
-    stores[0].want = 1;
-    stores[0].none = 0;
+    int64_t changed = refresh_watch(s);
+    if (temporary_storage_error(changed))
+        storage_retry_after_delay(work);
+    if (changed < 0 || !s->tree || !said_hello || !heard_hello)
+        return;
+    if (work == RETRY_PULL) {
+        s->want = 1;
+        s->none = 0;
+    }
     /* Either side may have cached NONE while this snapshot was busy. */
-    send_id_frame(R_CHANGED, stores[0].id, stores[0].root);
+    hint(s, 1);
     if (leader) {
         round_wanted = 1;
         round_maybe();
@@ -1453,7 +1473,7 @@ static void local_message(const struct sys_event* e) {
     if ((int64_t)e->endpoint == account.selection) {
         if (h.kind == KVR_RETRY && e->size == sizeof h && !e->ncaps) {
             if (account.grant && h.generation == account.generation)
-                retry_round();
+                retry_round(RETRY_PULL);
             return;
         }
         struct kvr_select m;
@@ -1520,10 +1540,11 @@ reject:
 static void paired_frame(const struct sys_event* e) {
     uint32_t n = e->size;
     if (!e->ncaps && n == 1 && e->payload[0] == KVR_STORAGE_RETRY
-        && account.storage_retry == RETRY_WAIT)
+        && account.storage_retry != NO_RETRY)
     {
-        account.storage_retry = RETRY_OPEN;
-        retry_round();
+        enum retry_work work = account.storage_retry;
+        account.storage_retry = NO_RETRY;
+        retry_round(work);
         return;
     }
     if (e->ncaps) {
