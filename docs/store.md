@@ -1706,12 +1706,29 @@ sets its count to zero. A service restart under the same grant finishes
 terminal entries that still have rows. If membership recovery delays access
 to the grant, Source retries the scan between operations. If its filesystem
 session closes or times out, the pending scan requests the same configured
-grant from init. It continues serving graph requests while it waits for a
-session and for the filesystem to confirm the grant. If either gives no
-reply, later activity retries after the ten-second request deadline. An
+grant from init. Source serves graph requests while waiting for the grant
+and each `COMPLETE_SAVE` or `RELEASE_SAVE` reply. It reads queued replies
+before expiring a request. A missing reply leaves the terminal entry on
+disk. After the ten-second deadline, later activity retries under the
+configured grant. Source reopens the entry after each acknowledgment and
+clears its rows after the last one.
+Duplicate handoffs use the original filesystem request IDs. An
 unchanged resource import records a completed request with no rows. Each
 file needing a new mirror binding acquires its request pin at the publishing
 close.
+
+```mermaid
+flowchart TD
+  G[Confirm the filesystem and grant] --> S{Terminal editor entry with rows?}
+  S -->|no| D[Finish the scan]
+  S -->|yes| Q[Send COMPLETE_SAVE or RELEASE_SAVE for one row]
+  Q -->|acknowledged| R[Reopen the entry by its full key]
+  R -->|another row| Q
+  R -->|last row acknowledged| C[Sync the outcome header with zero rows]
+  R -->|foreground retry already cleared it| S
+  C --> S
+  Q -->|session lost or reboot| G
+```
 
 Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.

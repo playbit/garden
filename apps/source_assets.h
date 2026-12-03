@@ -46,9 +46,17 @@ static struct system_assets catalog;
 static int                  importing_mirror, recover_asset_pins;
 static int64_t              asset_session, asset_updates;
 static uint64_t             retired_asset_session;
-static uint64_t             asset_renew_at, pin_grant_until;
-static int                  pin_grant_received;
-static struct fs_result     pin_grant;
+static uint64_t             asset_renew_at;
+static uint8_t              save_key[41]; /* E, grant, mount, editor request ID */
+/* One background request on the shared filesystem session. With op set,
+ * until is nonzero in flight, zero after its reply is received. */
+static struct {
+    int              op;
+    uint64_t         until;
+    struct fs_result reply;
+    uint8_t          key[sizeof save_key]; /* editor entry owning the handoff */
+    unsigned         row;
+} pin_recovery;
 struct imported_asset {
     const uint8_t*       path;
     uint32_t             path_len;
@@ -208,8 +216,8 @@ static void retire_asset_session(void) {
         if (cell_cap_drop(asset_session) < 0)
             fail("drop source asset session");
         asset_session = 0;
-        pin_grant_until = 0;
-        pin_grant_received = 0;
+        pin_recovery.until = 0;
+        pin_recovery.op = 0;
     }
 }
 /* Consume the one-shot request and restore credit before calling fs. A
@@ -257,12 +265,11 @@ static int asset_event(const struct sys_event* e) {
         return 0;
     if (e->kind != SYS_EVENT_CLOSED && e->kind != SYS_EVENT_MESSAGE)
         return 0;
-    if (e->endpoint == (uint64_t)asset_session && pin_grant_until && e->kind == SYS_EVENT_MESSAGE
-        && !e->ncaps && e->size >= sizeof pin_grant)
+    if (e->endpoint == (uint64_t)asset_session && pin_recovery.until && e->kind == SYS_EVENT_MESSAGE
+        && !e->ncaps && e->size >= sizeof pin_recovery.reply)
     {
-        memcpy(&pin_grant, e->payload, sizeof pin_grant);
-        pin_grant_until = 0;
-        pin_grant_received = 1;
+        memcpy(&pin_recovery.reply, e->payload, sizeof pin_recovery.reply);
+        pin_recovery.until = 0;
         return 1;
     }
     for (uint32_t j = 0; j < e->ncaps; j++)
@@ -389,14 +396,14 @@ static int fs_exchange(
     int64_t*           gift) {
     if (!asset_session)
         return 0;
-    /* A private operation shares the channel with the background grant query.
+    /* A private operation shares the channel with background pin recovery.
      * Consume its reply before sending another request on this session. */
-    if (pin_grant_until) {
+    if (pin_recovery.until) {
         uint64_t until = fs_wait_until();
-        if (!fs_receive(&pin_grant, NULL, pin_grant_until < until ? pin_grant_until : until))
+        if (!fs_receive(
+                &pin_recovery.reply, NULL, pin_recovery.until < until ? pin_recovery.until : until))
             return 0;
-        pin_grant_until = 0;
-        pin_grant_received = 1;
+        pin_recovery.until = 0;
     }
     uint32_t len = path ? (uint32_t)strlen(path) : 0;
     if (len > 2048) {

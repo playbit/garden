@@ -152,33 +152,39 @@ def save_protocol(garden, boot, temp, instance):
     disk.rename(original_disk)
     subprocess.run(["cp", "-c", original_disk, disk], check=True)
     pin_boot("fsids=53000-53099")
-    assert "pending pin release" in src("save", request(190), "shader.NIGHT",
+    assert "pending pin release" in src("save", request(190), *sorted(names),
                                         stdin=original, success=False)
     src("save-file", request(191), "shader.NIGHT", stdin=original)
     assert "pending pin release" in src("abandon", request(191), success=False)
     for owed in (True, False):
         garden("halt")
         pin_boot("fsids=53300-53399" if owed else "fsids=53100-53199")
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + 50
+        settled = "fs: recovered pin handoff 191" if owed else "fs: Source grant accessible"
         while True:
             start = time.monotonic()
             garden("src", "sessions")
             elapsed = time.monotonic() - start
-            assert elapsed < 5, f"graph read waited {elapsed:.3f}s for filesystem renewal"
+            assert elapsed < 5, f"graph read waited {elapsed:.3f}s for pin recovery"
             log = garden("console", "-l", "200")
-            if "fs: Source grant accessible" in log:
+            if settled in log:
                 break
             assert time.monotonic() < deadline, log
             time.sleep(.1)
-        # The grant reply is already queued. Source consumes it and finishes
-        # its scan before dispatching this graph request.
-        garden("src", "sessions")
+        # Each request was driven by ordinary graph reads. Check the durable
+        # editor entries under their original grant after both replies.
+        limit = time.monotonic() + 5
+        while src("saves").strip():
+            assert time.monotonic() < limit, log
         log = garden("console", "-l", "200")
+        assert log.count("fs: withheld completion after applying 190") == int(owed), log
+        assert log.count("fs: withheld release before applying 191") == int(owed), log
         assert log.count("fs: withheld replacement grant reply") == int(owed), log
         assert log.count("fs: closed Source session during grant query") == 1, log
         assert "fs: Source grant waited on membership" in log, log
-        for number in (190, 191):
-            assert log.count(f"fs: recovered pin handoff {number}") == int(owed), log
+        # The completed edit selected two declarations of the same file.
+        assert log.count("fs: recovered pin handoff 190") == (2 if owed else 0), log
+        assert log.count("fs: recovered pin handoff 191") == int(owed), log
     garden("halt")
     original_disk.replace(disk)
     boot("sourceassets=1", "fsids=53200-53299")

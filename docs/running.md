@@ -247,8 +247,11 @@ On a cloned disk a test filesystem interrupts the final pin handoff for a
 completed save and an abandoned save. At restart the test filesystem closes
 the first session during the grant query and withholds the replacement’s
 grant reply. While the client reads `src sessions`, Source times out that
-query and renews again. The next grant first returns `Unavailable`, then
-Source recovers both pins. A final reboot has no handoff to repeat.
+query and renews again. The next grant first returns `Unavailable`. The
+filesystem transfers the completed save’s pin and drops its reply. It
+withholds the abandoned save’s release before applying it. Graph reads
+continue through both timeouts. Source retries each receipt with its original
+ID. A final reboot has no handoff to repeat.
 
 For an editor save, use a fresh 32-digit lowercase hexadecimal ID encoding
 the 16 bytes of the filesystem request ID (two nonzero little-endian u64s).
