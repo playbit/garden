@@ -484,8 +484,6 @@ $(B)/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
 $(B)/elf_app/apps/source.elf: $(SOURCE_OBJS)
 $(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS)
 
-include deps/quic/build.mk
-
 $(APP_BINS): $(B)/%.bin: $(B)/elf_app/%.elf
 	@echo "objcopy $@"
 	@mkdir -p $(@D)

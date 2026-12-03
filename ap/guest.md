@@ -37,9 +37,7 @@ with fresh identities and an ephemeral port, and creates two named stores.
 
 ```sh
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
-  python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)" --provider c
-OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
-  python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)" --provider g
+  python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)"
 ```
 
 For a named profile, boot the gateway, source owner, transport, AP cell
@@ -50,7 +48,7 @@ the transport cell and the vault port to the vault.
 
 ```sh
 _build/garden boot -n alice offscreen=1 service=0 gateway=0 source=1 quic=2 quic_client=3 peer=3 vault=4 \
-  _build/apps/gateway.bin _build/apps/source.bin _build/apps/quic.bin _build/apps/gardenap.g.bin \
+  _build/apps/gateway.bin _build/apps/source.bin _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin \
   _build/apps/vault.g.bin
 node host/macos/profile.mjs _build/alice.account \
   "$PRIVATE_DIR/alice.secret" "$ACCOUNT_ID_HEX" "$PRIVATE_SEED_FILE" "$EMAIL"
@@ -175,8 +173,7 @@ runs the byte vectors, including a maximum-size frame and a bad final tag.
 The last boots three guests with disposable accounts and a fixture KVR
 endpoint. It checks the other-account sender, concurrent source transfer,
 an 8,193-byte frame both ways, B's reconnect and replacement of A's
-account with traffic queued. It uses the packaged G QUIC provider by default.
-Pass `--provider c` to run it with the C provider. The slow-stream cell
+account with traffic queued. The slow-stream cell
 transmits a maximum-size frame across four three-second backpressure waits,
 then drains a slow unrelated broadcast while the selected pair stays active.
 

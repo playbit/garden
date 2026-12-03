@@ -1,6 +1,6 @@
 /* M13 transport conformance. The only boot capability this caller needs is
  * SEND on the service. The test peer's address and public CA are supplied at
- * build time in fixture.h; the same binary talks to either provider. */
+ * build time in fixture.h. */
 #include "cell/cell.h"
 #include "cell/quic.h"
 #include "fixture.h"
@@ -183,42 +183,6 @@ static void one_echo(struct endpoint s) {
     } while (status == QUIC_AGAIN);
     EXPECT(status == QUIC_OK, "first write");
     finish_echo(s, 0, QUIC_DATA_MAX);
-}
-
-/* The peer drops every full-size application packet until the second
- * connection signals that the first stream accepted more than 64 KiB. */
-static void send_window(int64_t service, struct endpoint data) {
-    EXPECT(
-        connect_peer(service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
-            == QUIC_OK,
-        "window control connection");
-    struct endpoint control = received;
-    struct endpoint signal = stream(control, QUIC_OPEN);
-    uint32_t        sent = 0, read = 0;
-    while (sent < 68 * 1024) {
-        uint32_t r = write_bytes(data, sent, QUIC_DATA_MAX);
-        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "write during loss");
-        if (r == QUIC_OK)
-            sent += QUIC_DATA_MAX;
-    }
-    request.bytes[0] = '!';
-    EXPECT(command(signal, QUIC_WRITE, 1) == QUIC_OK, "signal window growth");
-    uint32_t r;
-    do {
-        r = command(signal, QUIC_READ, 0);
-    } while (r == QUIC_AGAIN);
-    EXPECT(r == QUIC_OK && reply_size == 1 && reply.bytes[0] == '!', "peer restored packets");
-    release(signal);
-    release(control);
-    while (sent < 1 << 20) {
-        r = write_bytes(data, sent, QUIC_DATA_MAX);
-        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "write after loss");
-        if (r == QUIC_OK)
-            sent += QUIC_DATA_MAX;
-        r = read_bytes(data, &read, sent);
-        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "read retransmitted data");
-    }
-    finish_echo(data, read, sent);
 }
 
 static void say_number(uint64_t n) {
@@ -450,9 +414,7 @@ void cell_main(const struct sys_boot_info* boot) {
         "authenticated connection");
     struct endpoint conn = received;
     struct endpoint s = stream(conn, CASE("implicit") ? QUIC_ACCEPT : QUIC_OPEN);
-    if (CASE("sendwindow")) {
-        send_window(service, s);
-    } else if (CASE("implicit")) {
+    if (CASE("implicit")) {
         implicit(conn, s);
     } else if (CASE("receive")) {
         slow_reader(conn, s);

@@ -105,14 +105,10 @@ the production authority retains only a public verifier as key material.
 [Authority gate](sharing.md#sign-out-and-the-authority-gate) ·
 [Vault acceptance](vault_plan.md#5-add-the-account-tier-and-sync)
 
-## The quic cell and the G replacement
+## QUIC release qualification
 
-Both the temporary C provider and `sys.quic.main` speak the caller's stream
-interface. Keep the RFC vectors, independent echo peer, certificate rejection,
-backpressure, stream cleanup and reconnect tests usable during cutover. The
-native measurements already meet the memory and throughput budgets. Repeat
-those checks, the two-account AP transfer, interrupted fetch and offline
-relaunch on the release candidate. After qualification, retire the guest C
-provider, its TLS/crypto dependencies, build rules and the AGENTS.md exception
-together.
-[Stream interface and cutover criteria](quic.md) · [Native measurements](measurements/quic-native.md)
+Repeat the RFC vectors, independent quic-go peer, bulk and four-connection
+memory checks on the candidate. With the same provider, exercise two-account
+source sharing, an interrupted fetch, offline relaunch and an interrupted
+retained upload followed by a signed-out HTTP/3 read.
+[Stream interface and budgets](quic.md) · [Native measurements](measurements/quic-native.md)

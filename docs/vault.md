@@ -451,7 +451,7 @@ finds every item.
 | A refused replacement, power cuts around the confirming `put`, a vault cell that ends, an enrollment over an identity that does not read, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |
 | Sign-in, cancel, refusal, offline reboot, a wrong device secret, the earlier credential under the right one, and reset | [Home harness](../tools/sharing/test-home-signin.py) |
 | A Home that faults and restarts nine times beside the AP client and the filesystem, then signs in with a typed key, and the disk image scanned after it | [Home restart harness](../tools/sharing/test-home-restart.py) |
-| Two accounts on both QUIC providers, with a wrong device secret before the right one | [AP harness](../tools/sharing/test-ap.py) |
+| Two accounts on the native QUIC provider, with a wrong device secret before the right one | [AP harness](../tools/sharing/test-ap.py) |
 | A blob upload whose login proof the vault signs | [Blob harness](../tests/blob-transfer.py) |
 | What a signature costs through the vault | [Measurement](measurements/vault-signing.md) |
 

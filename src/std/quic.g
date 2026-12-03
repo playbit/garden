@@ -1,7 +1,4 @@
--- Client bindings for the QUIC system cell. Both providers speak this Channel protocol.
--- The std.quic subnamespaces implement Garden’s experimental QUIC transport in G,
--- served by sys.quic. The C provider in apps/quic.c uses ngtcp2 and
--- wolfSSL, the third-party implementation configured in deps/quic.
+-- Client bindings for the QUIC system cell, sys.quic.main.
 
 -- Authenticated QUIC connections and ordered streams. A
 -- connection and each stream allow one outstanding operation. A caller

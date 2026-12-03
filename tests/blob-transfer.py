@@ -230,10 +230,9 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         log = private / (actor + ".console")
         mac = bytearray(hashlib.sha256(f"blob test {private} {actor}".encode()).digest()[:6])
         mac[0] = (mac[0] & 0xfc) | 2
-        transport = "quic.bin" if args.provider == "c" else "quicprovider.g.bin"
         words = ("console=hvc0 driver_async_probe=virtio-pci first=5 "
                  "gateway=0 source=1 quic=2 quic_client=3 peer=3 vault=4 prog0=/tests/blobworker.g.bin "
-                 f"-- /apps/gateway.bin /apps/source.bin /apps/{transport} /tests/blobtransfer.g.bin "
+                 "-- /apps/gateway.bin /apps/source.bin /apps/quicprovider.g.bin /tests/blobtransfer.g.bin "
                  "/apps/vault.g.bin /apps/init.bin")
         with ExitStack() as stack:
             # VZ releases a killed VM's disk attachment asynchronously.
@@ -396,7 +395,6 @@ def main():
                        help="smallest model that tests a torn part and a durable restart offset above 4 GiB")
     parser.add_argument("--volume", type=Path, default=Path("/tmp"),
                         help="provisioned local volume for the two Garden disks and provider")
-    parser.add_argument("--provider", choices=("c", "g"), default="c", help="guest QUIC provider")
     parser.add_argument("--read-base", help="HTTP/3 custom domain of the object store")
     parser.add_argument("--read-ca", type=Path, help="PEM trust root for the Garden read origin")
     parser.add_argument("--s3-bucket", help="private S3 bucket writable by the test host's instance role")

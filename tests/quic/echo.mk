@@ -1,7 +1,7 @@
 # quic-go is only a host test peer. Each VM gets a caller with the host
 # socket and the public half of a fresh trust anchor compiled into it.
 QUIC_CASE ?= all
-QUIC_PROVIDER ?= $(B)/apps/quic.bin
+QUIC_PROVIDER ?= $(B)/apps/quicprovider.g.bin
 QUIC_MAC ?=
 QUIC_HOST ?= $(shell ipconfig getifaddr en0)
 .PHONY: quic-echo quic-echo-client

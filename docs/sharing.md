@@ -340,15 +340,11 @@ The public [stream ABI and G bindings](quic.md) carry requests, data and
 endpoint capabilities in Garden Channel messages. The AP client owns the
 account, subscriptions and peer envelopes.
 
-The G provider runs the same host interoperability suite as the temporary
-ngtcp2 and wolfSSL provider. Its transport consumes datagrams, monotonic
-time and certificate-verification time independently of the cell dispatcher.
-RFC vectors exercise the handshake, packet keys, acknowledgements, loss and
-stream flow control. The final cutover uses the unchanged AP client for a
-two-account Pong transfer, including resumption and offline launch. At that
-point the C provider, guest dependencies and temporary build and policy
-exceptions can be removed together.
-[ngtcp2 embedding guide](https://nghttp2.org/ngtcp2/programmers-guide.html) ·
+The G transport consumes datagrams, monotonic time and certificate-verification
+time independently of the cell dispatcher. RFC vectors exercise the handshake,
+packet keys, acknowledgements, loss and stream flow control. An independent
+quic-go peer exercises the caller contract. The two-account AP test covers
+interrupted fetch, resumption and offline launch.
 [QUIC transport](https://www.rfc-editor.org/rfc/rfc9000.html) ·
 [TLS for QUIC](https://www.rfc-editor.org/rfc/rfc9001.html) ·
 [Loss recovery](https://www.rfc-editor.org/rfc/rfc9002.html)

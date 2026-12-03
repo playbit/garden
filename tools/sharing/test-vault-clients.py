@@ -28,7 +28,7 @@ def run(secret, alternate):
         garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1", "quic=2",
                "quic_client=3", "peer=3", "vault=4", "clipboard=5",
                "prog0=/garden/_build/tests/vaultclient/reader.g.bin", "_build/apps/gateway.bin",
-               "_build/apps/source.bin", "_build/apps/quic.bin", "_build/apps/gardenap.g.bin",
+               "_build/apps/source.bin", "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin",
                vault, "_build/apps/clipboard.g.bin")
         if not unlock:
             return

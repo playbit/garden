@@ -499,8 +499,8 @@ and global graph beyond today's linked instances.
 - **Guest implementation in G.** The intended destination for Garden's C
   code running in the guest, including `sv` and the cell library, is G.
   Which language and tooling milestones make each conversion practical is
-  open. The [QUIC plan](sharing_plan.md#the-quic-cell-and-the-g-replacement)
-  gives one system cell a concrete replacement test.
+  open. The [QUIC release qualification](sharing_plan.md#quic-release-qualification)
+  exercises one such conversion against an independent peer.
 - **Placement and movement.** Each cell runs in one single-threaded Linux
   task. Moving running cells between hosts requires a portable snapshot and
   a placement lease. [Movement invariants](concurrency.md)

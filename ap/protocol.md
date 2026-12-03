@@ -60,11 +60,10 @@ nonzero peer ID and a resume token. Only a complete success reply confirms
 the identity. Unknown email, bad proof and failed account checks yield the
 same terminal Denied reply. Wait for SignedIn before joining.
 
-Both guest providers expose the same connection and stream operations to
-the AP cell. Neither exposes a TLS exporter. A server Challenge supplies
-freshness using that existing interface.
+The AP cell uses authenticated QUIC connections and streams. A server
+Challenge supplies freshness without a TLS exporter.
 [C caller ABI](../cell/quic.h) · [G caller bindings](../src/std/quic.g) ·
-[C provider](../apps/quic.c) · [G provider](../src/sys/quic.g)
+[Guest provider](../src/sys/quic.g)
 
 ### Token lifetime and reconnect
 
@@ -85,7 +84,7 @@ code 5. After Denied, a client can try a fresh email proof.
 
 With a valid token and a TLS early-data ticket, the first flight can carry
 Resume and, optionally, one Join. The two framed requests together are 74
-bytes, within the providers' 256-byte prefix. These are the only permitted
+bytes, within the provider's 256-byte prefix. These are the only permitted
 early operations, in that order. Stage the request privately. After the
 server verifies the client Finished, revalidate the token and its expiry,
 assign a fresh peer ID, send Resumed and process the staged Join exactly
@@ -106,9 +105,8 @@ sequenceDiagram
 ```
 
 The token also works after a full handshake. The native G provider delivers
-the prefix in 1-RTT when early data is declined. The temporary C provider
-always sends the prefix after verification. Let the provider deliver the
-prefix once. On terminal Denied, discard the rejected token and sign in on
+the prefix in 1-RTT when early data is declined. Let the provider deliver
+the prefix once. On terminal Denied, discard the rejected token and sign in on
 a fresh connection. A successful reconnect always starts a new sequence and
 needs a fresh membership view. Any gap requires application reconciliation.
 [Provider behavior](../docs/quic.md#caller-contract) ·

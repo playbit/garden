@@ -92,8 +92,8 @@ an empty `WAIT_RETRY/OK` offer on its reply direction. One arm may be
 outstanding. An arm with a wrong byte count, an out-of-range delay or an
 overlapping deadline closes the clock. Arm messages carry no capabilities.
 The G channel runtime discards a message with an unexpected attachment
-before the provider sees it. The C provider drops the attachment and closes
-the clock. A second reservation receives AGAIN while the clock is held. Ordinary connection
+before the provider sees it. A second reservation receives AGAIN while the
+clock is held. Ordinary connection
 load cannot occupy its queue or its place on the provider's UDP timer.
 
 The UDP endpoint sends and receives one `sys_udp_datagram` per message. Its
@@ -137,34 +137,13 @@ control. Dropping a live stream abandons it. Dropping a connection ends its
 streams. Loss of the connection closes all its endpoint pairs and releases
 transport state. Closing the service leaves established connections usable.
 
-The temporary provider limits each cell to four connections, each with four
-outgoing and four incoming streams. Each stream has a 512 KiB receive ring.
-The connection advertises 4 MiB of receive credit and the four connections
-reserve 16 MiB in total. A READ returns up to 2,048 contiguous bytes and
-advances the ring without moving unread data.
-[Receive-window measurements](measurements/public-blob-reads.md#download-receive-window)
-
-Each stream can queue 64 KiB for transmission. Its send ring starts at 64 KiB and
-can grow fourfold at a time to hold up to 16 MiB through acknowledgment.
-The cell can map 48 MiB of additional send rings across all streams. This
-includes superseded mappings until the peer acknowledges every byte sent
-from them. A stream that reaches the budget uses its current ring and
-returns AGAIN while it is full. The transport libraries have a separate
-24 MiB arena for packet bookkeeping, TLS and recovery. The 16 MiB ceiling
-covers the 10.4 MiB in flight needed for 2.5 Gbit/s at a 35 ms round trip.
-[Send-window measurements](measurements/public-blob-reads.md#upload-send-window)
-
-The provider transmits packets of at most 1,200 bytes. The handshake deadline
-is five seconds and the advertised idle timeout is thirty seconds. No early
-data is sent. Certificate dates use the guest's host-synchronized wall clock.
-The provider accepts P-256 ECDSA and Ed25519 server credentials. DNS
-verification requires a matching subjectAltName. A wildcard can occupy
-the whole leftmost label. A caller can supply the exact self-signed DER
-leaf used by the local AP.
+The provider sends datagrams of at most 1,200 bytes. The handshake deadline
+is five seconds and the advertised idle timeout is thirty seconds.
+Certificate dates use the guest’s host-synchronized wall clock.
 
 An all-zero peer address requests an IPv4 lookup from the DHCP resolver.
-Both providers send a recursive A query with a 1,232-byte EDNS(0) UDP
-payload limit. If the resolver reports FORMERR without OPT, they retry the
+The provider sends a recursive A query with a 1,232-byte EDNS(0) UDP
+payload limit. If the resolver reports FORMERR without OPT, it retries the
 same question once without EDNS, with a fresh transaction ID and the
 original deadline. A matching truncated reply ends CONNECT or CONNECT_OPEN
 immediately with LOST. Anonymous HTTP/3 read origins require an ASCII DNS
@@ -177,14 +156,11 @@ decimal or hexadecimal IPv4 number, including shortened IPv4 spellings.
 The G echo client takes the same address, name, ALPN and DER arguments
 as an AP client. The harness fills them in for each boot.
 [G client example](../src/tests/quicecho.g) · [G bindings](../src/std/quic.g) ·
-[Dependency pins and licenses](../deps/quic/README.md) ·
-[Measured image, heap and transfer costs](measurements/quic-cell.md).
+[Native measurements](measurements/quic-native.md).
 
 ## Native G provider
 
-The G provider is `sys.quic.main`. It receives the same service requests
-and returns the same connection and stream capabilities as the temporary
-provider. Init delivers three typed handles at startup. In wire order these are SEND on UDP,
+Init delivers three typed handles to `sys.quic.main`. In wire order these are SEND on UDP,
 RECV on UDP, and RECV on the service. The provider reads kernel entropy with `randombytes`. There is one receive coroutine per issued endpoint. The dispatcher
 alone changes connection state. A generation on each receive event keeps a
 closed endpoint's last event from acting on the next user of its slot.
@@ -206,6 +182,7 @@ P-256 ECDSA or Ed25519 credentials. Its certificate profile accepts a
 directly pinned leaf or a chain to a supplied DER anchor, with at most four
 intermediates. It checks DNS SAN, certificate validity, issuer constraints
 and the server's CertificateVerify and Finished before offering a connection.
+A DNS wildcard may occupy the entire leftmost label.
 The ClientHello carries both key shares. Each connection draws an independent
 private scalar for each group and uses rejection sampling for P-256. AP
 servers must present one of the two advertised signature schemes. Peers
@@ -230,7 +207,6 @@ deadline. The authenticated handshake supplies the new idle timeout.
 The provider returns connection and stream capabilities after verifying
 the server Finished.
 On a cold connection or declined early data it sends the prefix in 1-RTT.
-The temporary C provider supports the same operation using 1-RTT.
 TLS HelloRetryRequest remains unsupported. [QUIC and TLS](https://www.rfc-editor.org/rfc/rfc9001.html#section-4.6)
 
 The native provider holds four connection slots, four locally initiated and
@@ -248,8 +224,7 @@ Use a built checkout for the RFC vectors and the independent peer.
 
 ```sh
 gmake quic-vectors
-gmake quic-echo QUIC_PROVIDER=_build/apps/quicprovider.g.bin
-gmake quic-echo QUIC_PROVIDER=_build/apps/quic.bin
+gmake quic-echo
 ```
 
 For cutover, the 256 KiB verified echo must deliver at least 128 KiB/s.

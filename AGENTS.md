@@ -151,9 +151,6 @@ For a particular test, VM option, store, or source graph operation, use the
   `-ffreestanding -nostdlib -fno-builtin -fno-stack-protector`. No libc,
   compiler-rt or third-party code in `sv`, the runtime or a cell. Implement
   required builtins in `cell/` or `sv/`.
-  The temporary `quic` cell may embed a QUIC library and its required
-  TLS/crypto backend. Keep those dependencies inside that cell and remove
-  this exception when the [G replacement](docs/sharing_plan.md#the-quic-cell-and-the-g-replacement) ships.
 - The cell runtime uses `-mgeneral-regs-only`. Apps may use SIMD.
 - Keep guest memory map and ring constants in `cell/sys.h`, each with the
   reason for its value. Pointers crossing the boundary are `uint64_t` IPAs.

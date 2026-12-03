@@ -47,10 +47,6 @@ func run(test, provider, address, mac string) error {
 	}
 	defer raw.Close()
 	var sock net.PacketConn = raw
-	window := &sendWindowSocket{PacketConn: raw}
-	if test == "sendwindow" {
-		sock = window
-	}
 	loss := &lossSocket{PacketConn: raw}
 	if test == "loss" {
 		sock = loss
@@ -103,11 +99,7 @@ func run(test, provider, address, mac string) error {
 	}
 	peer := make(chan error, 1)
 	go func() {
-		if test == "sendwindow" {
-			peer <- window.serve(ctx, l)
-		} else {
-			peer <- serve(ctx, l, test, restart)
-		}
+		peer <- serve(ctx, l, test, restart)
 	}()
 	cmd := exec.CommandContext(ctx, "./run.sh", "incognito=1", "quic=0", "quic_client=1", "mac="+mac, provider, filepath.Join(dir, "caller.bin"))
 	log, err := os.CreateTemp("_build", "quic-"+test+"-*.log")
@@ -161,8 +153,8 @@ func run(test, provider, address, mac string) error {
 }
 
 func main() {
-	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup, sendwindow or all")
-	provider := flag.String("provider", "_build/apps/quic.bin", "Garden provider binary")
+	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup or all")
+	provider := flag.String("provider", "_build/apps/quicprovider.g.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
 	flag.Parse()
@@ -193,10 +185,6 @@ func main() {
 		os.Exit(1)
 	}
 	tests := []string{"echo", "gecho", "p256", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "disconnect", "restart", "restartlong", "retry", "cleanup"}
-	// This capacity check is specific to providers with a growing send window.
-	if *test == "sendwindow" {
-		tests = []string{*test}
-	}
 	ran := false
 	for _, name := range tests {
 		if *test != "all" && *test != name {
