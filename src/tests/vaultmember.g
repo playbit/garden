@@ -1,4 +1,4 @@
--- Two cold boots, one disposable store: python3 tests/vault-membership.py.
+-- Three cold boots, one disposable store: python3 tests/vault-membership.py.
 -- Init uses label "fs" for the dedicated filesystem grant. Give an ordinary
 -- program the same label, using the real grant dispatcher.
 fn compartment kind int -> std.vault.Link = {
@@ -215,12 +215,25 @@ fn exercise -> int = {
     accountfixture ap owner
   }
   proofs owner reader
-  if existing != 0 then {
+  let marker, _ = std.vault.get owner "mounted reader"
+  assert marker == std.vault.Ok || marker == std.vault.Absent
+  let phase = if marker == std.vault.Ok then 2 else if existing != 0 then 1 else 0
+  let setup, inbox = channel fsmountmember.Setup
+  let child = try spawn (prog fsmountmember.main) "filesystem" inbox
+  let ready, waiting = channel bool
+  let advance, resume = channel bool
+  try send setup fsmountmember.Setup { phase, std.vault.share owner, ready, resume }
+  assert try recv waiting
+  if phase == 1 then assert std.vault.put owner "mounted reader" "1" == std.vault.Ok
+  if phase == 2 then {
     assert std.vault.forget ap "identity" == std.vault.Ok
     let gone, _ = std.vault.fsaccount owner
     assert gone == std.vault.Absent
   }
-  if existing == 0 then print "vaultmember: generated, signed, imported and isolated the membership keys\n" else print "vaultmember: reopened both compartments and used their private keys offline\n"
+  try send advance true
+  assert try recv waiting
+  drop child
+  if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else print "vaultmember: reopened encrypted rosters offline and denied the live session after sign-out\n"
   0
 }
 

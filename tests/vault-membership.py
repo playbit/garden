@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Exercise the filesystem vault grant twice on one disposable Garden store."""
+"""Exercise the filesystem vault grant across three boots of one disposable Garden store."""
 from pathlib import Path
 import subprocess
 import tempfile
 
 BUILD = Path(__file__).resolve().parents[1] / "_build"
 MARKERS = (
-    "vaultmember: generated, signed, imported and isolated the membership keys",
-    "vaultmember: reopened both compartments and used their private keys offline",
+    "vaultmember: writer admitted and signed rotation staged",
+    "vaultmember: recovered rotation and retained the reader roster",
+    "vaultmember: reopened encrypted rosters offline and denied the live session after sign-out",
 )
 
 
@@ -19,7 +20,7 @@ def main():
         for marker in MARKERS:
             result = subprocess.run([
                 BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                "console=hvc0 share=garden driver_async_probe=virtio-pci -- /garden/tests/vaultmember.g.bin",
+                "console=hvc0 share=garden driver_async_probe=virtio-pci prog0=/garden/tests/fsmountmember.g.bin -- /garden/tests/vaultmember.g.bin",
                 "2048", "4", f"share={BUILD}", f"disk={disk}",
             ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
             if result.returncode or marker not in result.stdout or "sv: cell 0: exit 0:" not in result.stdout:

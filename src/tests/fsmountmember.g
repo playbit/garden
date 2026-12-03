@@ -1,0 +1,137 @@
+type Setup = rec
+  phase int,
+  keeper std.vault.Link,
+  ready wchan bool,
+  resume rchan bool
+
+-- Simulate receipt of the owner-issued wrap and encrypted roster. Only the
+-- verified directory keys and the opaque network objects survive locally.
+fn retain owner ref std.vault.Link, epoch str, fsid arr 16 byte, head std.fs.Digest, entry ref sys.fs.membership.Enrollment, roster str, anchors slice std.vault.FsAccount = {
+  use sys.fs.membership.box sys.fs.membership.journal std.vault std.fs
+  let id = sys.fs.membership.credential fsid entry.account entry.writer entry.recipient
+  var ctx = std.fswrap.Context { fsid, head, id, std.fswrap.EPOCH_SECRET }
+  let sealed, wrap = vault.fsenvelope owner epoch entry.recipient ctx
+  assert sealed == vault.Ok
+  let wrapped = try decode arr 1169 byte wrap
+  var ciphertext = buffer byte
+  assert box.seal owner epoch fsid head box.Roster roster ciphertext == vault.Ok
+  var changed = wrapped
+  changed[1168] = changed[1168] ^ 1
+  assert journal.retainroster owner head changed ciphertext anchors == fs.Denied
+  assert journal.retainroster owner head wrapped ciphertext anchors == fs.Ok
+}
+
+-- Use the normal filesystem restore path on the local immutable record
+-- store. Stop after the second owner policy's intent is durable. The next
+-- boot must finish its archive publication before admitting a session.
+fn mounted phase int, owner ref std.vault.Link = {
+  use sys.fs.membership.journal sys.fs.membership sys.fs std.vault
+  var fsid = arr 16 byte
+  fsid[0] = 53
+  var physical = arr 16 byte
+  physical[0] = 97
+  let _, root = channel std.fs.Attach 1
+  var mount = fs.Mount { root = root, filesystem = physical }
+  assert fs.restore mount std.fs.Ok == std.fs.Ok
+  if phase == 2 then {
+    assert journal.current.count == 2 && !journal.current.history[0].complete && !journal.current.history[1].complete
+    var custody = journal.Custody { Some (vault.share owner) }
+    assert journal.permits custody 1 false false == std.fs.Ok
+    assert journal.current.history[0].complete && journal.current.history[1].complete
+    assert journal.permits custody 1 false true == std.fs.Denied
+    return
+  }
+  let status, account = vault.fsaccount owner
+  assert status == vault.Ok
+  let writer = journal.keyname fsid account.id vault.WriterKey
+  let recipient = journal.keyname fsid account.id vault.RecipientKey
+  if phase == 0 then {
+    assert !journal.current.pinned && fs.blobs.same fs.filesystem physical
+    assert vault.fsgenerate owner writer vault.WriterKey == vault.Ok
+    assert vault.fsgenerate owner recipient vault.RecipientKey == vault.Ok
+  } else assert journal.current.pinned && journal.current.count == 2 && fs.blobs.same fs.filesystem fsid
+  var entry = membership.Enrollment { role = membership.Writer, scope = 1, first = 2, last = 100 }
+  assert membership.enrolllocal fsid owner writer recipient entry == vault.Ok
+  let initial = fsmembership.rosters entry
+  let epoch, commitment = vault.fspublic owner "epoch" vault.EpochKey
+  assert epoch == vault.Ok
+  var policy = membership.Record { load u64 "GRDNPOL1" 0, fsid, 1, arr 32 byte, sha256 "", sha256 initial, try decode arr 32 byte commitment }
+  let head = sha256 (encode policy)
+  var invite = buffer byte
+  assert membership.invitelocal fsid head owner "owner" invite == vault.Ok
+  assert journal.bind account invite == std.fs.Ok
+  var signed = buffer byte
+  assert membership.signedpolicy policy owner "owner" signed == vault.Ok
+  assert journal.acceptpolicy signed "" false == std.fs.Ok
+  var custody = journal.Custody { Some (vault.share owner) }
+  var anchors = buffer vault.FsAccount
+  push anchors account
+  if phase == 0 then {
+    retain owner "epoch" fsid head entry initial anchors
+    assert journal.permits custody 1 false true == std.fs.Ok
+    assert journal.permits custody 1 true false == std.fs.Denied
+  }
+  entry.role = membership.Reader
+  entry.first = 0
+  entry.last = 0
+  let roster = fsmembership.rosters entry
+  let rotated, second = vault.fspublic owner "next" vault.EpochKey
+  assert rotated == vault.Ok
+  policy.number = 2
+  policy.previous = head
+  policy.commitment = try decode arr 32 byte second
+  policy.roster = sha256 roster
+  let successor = sha256 (encode policy)
+  assert membership.signedpolicy policy owner "owner" signed == vault.Ok
+  if phase == 0 then {
+    var verified = membership.Policy { }
+    var event = buffer byte
+    assert membership.policy journal.current signed "" verified event == std.fs.Ok
+    assert journal.putpolicy signed "" false == std.fs.Ok
+    assert journal.current.count == 1
+  } else {
+    assert fs.blobs.same fs.epocharchive.selected.head successor
+    assert journal.permits custody 1 false false == std.fs.Denied
+    retain owner "next" fsid successor entry roster anchors
+    assert journal.permits custody 1 false false == std.fs.Ok
+    assert journal.permits custody 1 false true == std.fs.Denied
+    assert journal.permits custody 2 false false != std.fs.Ok
+  }
+}
+
+fn authority keeper std.vault.Link, checks rchan sys.fs.membership.journal.Check -> int = {
+  use sys.fs.membership.journal
+  var custody = journal.Custody { Some keeper }
+  for request in checks { journal.decide custody request }
+  0
+}
+
+fn main = {
+  use std.fs sys.fs.membership.journal
+  let _, incoming = endpoint Setup
+  var setup = try recv incoming
+  mounted setup.phase (ref setup.keeper)
+  let tx, requests = channel fs.Request 1
+  let answers, rx = channel fs.Reply 1
+  let done, retired = channel int 1
+  let port = fs.Attach { rx = requests, tx = answers, scope = 1, acknowledge = true }
+  let ask, checks = channel journal.Check
+  let verifier = go authority (std.vault.share (ref setup.keeper)) checks
+  let gate = journal.Gate { Some ask }
+  let worker = go sys.fs.serve 1 550 port fs.Ok sys.fs.shared.Client { } gate false done
+  let attached = try recv rx
+  assert attached.status == fs.Ok
+  var session = fs.Session { Some tx, Some rx, false }
+  let info = fs.call session fs.Request { op = fs.GRANT_INFO }
+  assert info.status == fs.Ok && info.info.filesystem[0] == 53
+  if setup.phase > 0 then assert (fs.open session "new" fs.WRITE (fs.any ())).status == fs.Denied
+  try send setup.ready true
+  let _ = try recv setup.resume
+  if setup.phase == 2 then {
+    let after = fs.call session fs.Request { op = fs.GRANT_INFO }
+    assert after.status == fs.Denied
+  }
+  drop session
+  assert try recv retired == 1 && try await worker == 0 && try await verifier == 0
+  try send setup.ready true
+}

@@ -34,10 +34,12 @@ type State = rec
   fs arr 16 byte,
   origin arr 16 byte,
   floor std.fs.Digest,
-  owner str,
+  pinned bool,
+  owner arr 1952 byte,
   history arr 17 Policy,
   count int,
-  fork str
+  forked bool,
+  fork arr 3469 byte
 
 const DEVICES int = 16
 const ENTRY int = 3280
@@ -79,19 +81,17 @@ fn enrolllocal fsid arr 16 byte, keeper ref std.vault.Link, writer str, recipien
 }
 
 -- A local grant must match the current account and both private key slots.
-fn localaccess state ref State, keeper ref std.vault.Link, writer str, recipient str -> opt Enrollment = {
+fn localsubject fsid arr 16 byte, account std.vault.FsAccount, keeper ref std.vault.Link, writer str, recipient str -> opt std.fs.Digest = {
   use std.vault
-  let status, account = vault.fsaccount keeper
-  if status != vault.Ok then return None
   let one, public = vault.fspublic keeper writer vault.WriterKey
   if one != vault.Ok || public.len != 1952 then return None
   let signing = try decode arr 1952 byte public
   let two, wrapping = vault.fspublic keeper recipient vault.RecipientKey
   if two != vault.Ok || wrapping.len != 1216 then return None
-  let id = credential state.fs account.id signing wrapping
+  let id = credential fsid account.id signing wrapping
   let checked, live = vault.fsaccount keeper
   if checked != vault.Ok || !blobs.same live.id account.id || !blobs.same live.verifier account.verifier then return None
-  access state id
+  Some id
 }
 
 -- The nonce travels only inside a one-use hybrid challenge to this recipient.
@@ -142,7 +142,7 @@ type Answer = rec account arr 64 byte, writer arr 3309 byte
 -- filesystem and owner it accepted. An account switch invalidates the proof.
 fn answerchallenge state ref State, keeper ref std.vault.Link, writer str, recipient str, e ref Enrollment, wrapped str, out ref Answer -> std.vault.Status = {
   use std.vault
-  if state.owner.len != 1952 then return vault.Invalid
+  if !state.pinned then return vault.Invalid
   let status, account = vault.fsaccount keeper
   if status != vault.Ok then return status
   if !blobs.same account.id e.account then return vault.Invalid
@@ -204,11 +204,12 @@ fn pin state ref State, account std.vault.FsAccount, bytes str -> std.fs.Status 
   if bytes.len != 2088 || !blobs.same bytes[0..8] "GRDNINV1" || !blobs.same bytes[24..40] account.id || blobs.same bytes[8..24] (arr 16 byte) then return fs.Invalid
   if !std.quic.ed25519.verify account.verifier (std.vault.fsproof std.vault.Invitation account.id (sha256 bytes[0..2024])) bytes[2024..2088] then return fs.Denied
   if blobs.same bytes[1992..2024] (arr 32 byte) then return fs.Invalid
-  if state.owner.len != 0 then return if blobs.same state.owner bytes[40..1992] && blobs.same state.fs bytes[8..24] && blobs.same state.origin account.id && blobs.same state.floor bytes[1992..2024] then fs.Ok else fs.Conflict
+  if state.pinned then return if blobs.same state.owner bytes[40..1992] && blobs.same state.fs bytes[8..24] && blobs.same state.origin account.id && blobs.same state.floor bytes[1992..2024] then fs.Ok else fs.Conflict
   state.floor = try decode fs.Digest bytes[1992..2024]
   state.origin = account.id
   state.fs = try decode arr 16 byte bytes[8..24]
-  state.owner = bytes[40..1992]
+  state.owner = try decode arr 1952 byte bytes[40..1992]
+  state.pinned = true
   fs.Ok
 }
 
@@ -236,7 +237,7 @@ fn author fsid arr 16 byte, id std.fs.Digest, mount std.fs.Epoch -> std.fs.Epoch
 -- the closing decision without the next epoch's roster or working keys.
 fn policy state ref State, signed str, close str, next ref Policy, event ref buffer byte -> std.fs.Status = {
   use std.fs
-  if signed.len != RECORD + SIG || close.len % 56 != 0 || close.len / 56 > epochwire.STATEMENTS || state.owner.len != 1952 then return fs.Invalid
+  if signed.len != RECORD + SIG || close.len % 56 != 0 || close.len / 56 > epochwire.STATEMENTS || !state.pinned then return fs.Invalid
   let r = try decode Record signed[0..RECORD]
   if r.magic != load u64 "GRDNPOL1" 0 || !blobs.same r.fs state.fs || !blobs.same r.fs filesystem || !blobs.same r.close (sha256 close) || r.number == 0 || r.number > u64 (epochwire.CLOSES + 1) then return fs.Damaged
   let head = sha256 signed[0..RECORD]
@@ -246,7 +247,7 @@ fn policy state ref State, signed str, close str, next ref Policy, event ref buf
   if i == 0 then {
     if close.len != 0 || !blobs.same r.previous (arr 32 byte) then return fs.Damaged
   } else if !blobs.same r.previous state.history[i - 1].head then return fs.Stale
-  if state.fork.len != 0 then return fs.Conflict
+  if state.forked then return fs.Conflict
   var keys = buffer epochs.Key
   for j in 0..close.len / 56 {
     let pos = j * 56
@@ -258,7 +259,8 @@ fn policy state ref State, signed str, close str, next ref Policy, event ref buf
     if blobs.same r.commitment state.history[j].record.commitment then return fs.Denied
   }
   if i < state.count && !blobs.same state.history[i].head head then {
-    state.fork = signed
+    state.fork = try decode arr 3469 byte signed
+    state.forked = true
     return fs.Conflict
   }
   if i > 0 then {
@@ -274,7 +276,7 @@ fn policy state ref State, signed str, close str, next ref Policy, event ref buf
 -- install on the same serialized path. Replaying a known head is idempotent.
 fn install state ref State, next ref Policy -> std.fs.Status = {
   use std.fs
-  if state.fork.len != 0 then return fs.Conflict
+  if state.forked then return fs.Conflict
   let i = int next.record.number - 1
   if i >= 0 && i < state.count then return if blobs.same next.head state.history[i].head then fs.Ok else fs.Conflict
   if i != state.count || i > epochwire.CLOSES || !blobs.same state.fs next.record.fs || i > 0 && !blobs.same state.history[i - 1].head next.record.previous then return fs.Stale
@@ -289,7 +291,7 @@ fn overlap a Enrollment, b Enrollment -> bool = a.role == Writer && b.role == Wr
 -- later account from taking over an existing device key.
 fn roster state ref State, head std.fs.Digest, bytes str, accounts slice std.vault.FsAccount -> std.fs.Status = {
   use std.fs
-  if state.fork.len != 0 then return fs.Conflict
+  if state.forked then return fs.Conflict
   let i = slot state head
   if i < 0 then return fs.Unavailable
   if accounts.len > DEVICES || bytes.len < 16 || bytes.len > 16 + DEVICES * ENTRY || !blobs.same bytes[0..8] "GRDNROS1" then return fs.Invalid
@@ -329,7 +331,7 @@ fn roster state ref State, head std.fs.Digest, bytes str, accounts slice std.vau
 -- still requires a matching entry in its authenticated, committed roster.
 fn importkey state ref State, head std.fs.Digest, id std.fs.Digest, vault ref std.vault.Link, recipient str, epochname str, wrapped str -> std.vault.Status = {
   let i = slot state head
-  if state.fork.len != 0 || i < 0 then return std.vault.Invalid
+  if state.forked || i < 0 then return std.vault.Invalid
   let p = ref state.history[i]
   if p.complete && device p id < 0 then return std.vault.Invalid
   var ctx = std.fswrap.Context { state.fs, head, id, std.fswrap.EPOCH_SECRET }
@@ -356,7 +358,7 @@ const STATEMENT int = 168
 
 fn unsigned state ref State, head std.fs.Digest, id std.fs.Digest, mount std.fs.Epoch, scope int, event str -> opt Statement = {
   let i = slot state head
-  if state.fork.len != 0 || i < 0 || event.len < 152 || event.len > epochwire.BYTES || scope < 1 then return None
+  if state.forked || i < 0 || event.len < 152 || event.len > epochwire.BYTES || scope < 1 then return None
   let p = ref state.history[i]
   let j = device p id
   if j < 0 || p.devices[j].entry.role != Writer then return None
@@ -379,14 +381,15 @@ fn signedgroup state ref State, head std.fs.Digest, id std.fs.Digest, mount std.
   Some bytes
 }
 
-fn signedpolicy record Record, vault ref std.vault.Link, keyname str -> opt buffer byte = {
+fn signedpolicy record Record, vault ref std.vault.Link, keyname str, bytes ref buffer byte -> std.vault.Status = {
   let encoded = encode record
   let status, sig = std.vault.fssign vault keyname std.vault.OwnerKey (sha256 encoded)
-  if status != std.vault.Ok then return None
-  var bytes = buffer byte
-  append bytes encoded
-  append bytes sig
-  Some bytes
+  if status != std.vault.Ok then return status
+  var result = buffer byte
+  append result encoded
+  append result sig
+  bytes = result
+  std.vault.Ok
 }
 
 -- A destination parent can itself be born in this group. Follow only births,
@@ -473,7 +476,7 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
   let h = try decode Statement bytes[0..STATEMENT]
   let tail = bytes[STATEMENT + SIG..bytes.len]
   if h.magic != load u64 "GRDNSTM1" 0 || !blobs.same h.fs state.fs || !blobs.same h.fs filesystem || !blobs.same h.group (sha256 tail) || h.scope < 1 || h.sequence == 0 then return fs.Damaged
-  if state.fork.len != 0 then return fs.Conflict
+  if state.forked then return fs.Conflict
   let i = slot state h.head
   if i < 0 || !state.history[i].complete then return fs.Unavailable
   let p = ref state.history[i]
@@ -505,7 +508,7 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
 -- handle. History below an authenticated invitation floor can be staged for
 -- replay while recovery is incomplete.
 fn access state ref State, id std.fs.Digest -> opt Enrollment = {
-  if state.fork.len != 0 || slot state state.floor < 0 then return None
+  if state.forked || slot state state.floor < 0 then return None
   let head = ref state.history[state.count - 1]
   let j = device head id
   if !head.complete || j < 0 then return None

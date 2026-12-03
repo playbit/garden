@@ -167,7 +167,7 @@ fn writes record sys.fs.membership.Record = {
   assert membership.statement state (group next.head mount 12 1 2) out == std.fs.Denied
   successor.commitment = seed "competitor"
   assert membership.policy state (signed successor vault.WriterKey) close next out == std.fs.Denied
-  assert state.fork.len == 0
+  assert !state.forked
   assert membership.policy state (signed successor vault.OwnerKey) close next out == std.fs.Conflict
   if let _ = membership.access state subject then assert false
   assert membership.statement state good out == std.fs.Conflict

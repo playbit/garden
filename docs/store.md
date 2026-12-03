@@ -1148,6 +1148,35 @@ reader authenticates every frame before returning the object.
 [Encrypted records](../src/sys/fs/membership/box.g) ·
 [Vault roles and wrapping](vault.md#filesystem-membership-keys)
 
+#### Local private mount
+
+A private archive has one immutable anchor under SHA-256 of the ASCII
+string `garden.fs.mount.pin.v1`. Its 2,144 bytes are `GRDNMNT1`, the
+locally verified owner's 16-byte account ID and 32-byte Ed25519 public
+key, and the 2,088-byte signed invitation. Only an empty namespace can
+take a new anchor. On restart the service verifies the invitation and uses
+its logical filesystem ID to replay the namespace in the same physical
+archive. A different invitation cannot replace the anchor.
+
+Each signed policy and its close occupy one immutable record. Its key is
+SHA-256 of `GRDNPLY1 || filesystem[16] || number_le64 || fork[1]`. The
+last byte is zero for the first accepted policy at that number and one
+for a competing owner-signed policy. The value is the 3,469-byte signed
+policy followed by its close. Garden writes this evidence before its
+derived journal event. Restart rechecks the chain, finishes a missing
+derived event and fences a mount with a verified fork.
+
+A device retains the owner-issued wrap and encrypted roster under SHA-256
+of `garden.fs.member.cache.v1\0 || filesystem[16] || head[32] || device[32]`.
+The record contains `GRDNRST1`, a little-endian 32-bit account count, a
+little-endian 32-bit ciphertext length, that many 48-byte verified
+account ID and public key pairs, the 1,169-byte wrap and the encrypted
+roster. The local directory keys were verified independently at admission.
+After reboot, the filesystem uses its live vault grant to recheck the
+account, device, epoch commitment and signed roster before opening a
+private session. Each subsequent request rechecks the current grant.
+[Recovery implementation](../src/sys/fs/membership/journal.g)
+
 ### Verified membership journal (GRDNEPC1)
 
 Slot 1 selects the archive format. A verified mount starts with a founding

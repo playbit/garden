@@ -69,7 +69,6 @@ global stages arr HANDLES arr STAGE_BYTES byte
 const GENERATIONS int = 1024
 
 global history buffer GENERATIONS Saved
-global custodian opt std.vault.Link
 global filesystem arr 16 byte
 global epoch std.fs.Epoch
 global serial u64
@@ -751,13 +750,15 @@ fn resolvescope id int, scope ref int -> std.fs.Status = {
 }
 
 -- Source can receive public receipts while its private subtree is waiting.
-fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, source bool, done wchan int -> int = {
-  use std.fs
+fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
+  use std.fs membership.journal
   var provider = dest
+  var keeper = custody
   var port = a
   var ready = mounted
   var info = fs.FileInfo { }
   var scope = -1
+  if ready == fs.Ok && !source then ready = journal.check keeper port.scope port.payload false
   if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
     let access = resolvescope port.scope scope
     if !source then ready = access
@@ -782,7 +783,8 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_MAP then {
       reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
-      if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
+      let access = journal.check keeper port.scope port.payload (journal.writable request.op request.mode)
+      if access != fs.Ok then reply.status = access else if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
     }
     trim prefix
     if !send port.tx reply then break
@@ -793,7 +795,6 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
 }
 
 fn initialize m ref Mount = {
-  if let tx = m.vaultsend then if let rx = m.vaultrecv then custodian = Some (std.vault.link tx rx)
   filesystem = m.filesystem
   nextid = m.first
   lastid = m.last
@@ -809,6 +810,7 @@ type Sessions = rec
   count int,
   workers arr SESSIONS opt task int,
   provider shared.Client,
+  gate membership.journal.Gate,
   transferworker opt task int,
   webworker opt task int
 
@@ -829,7 +831,12 @@ fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool
       dest.out = Some (clone port)
       table.provider.out = Some port
     }
-    table.workers[slot] = Some (go serve slot table.count a mounted dest source notify)
+    var keeper = membership.journal.Gate { }
+    if let gate = table.gate.out then {
+      keeper.out = Some (clone gate)
+      table.gate.out = Some gate
+    }
+    table.workers[slot] = Some (go serve slot table.count a mounted dest keeper source notify)
   } else if a.acknowledge then {
     select {
       send a.tx std.fs.Reply { status = std.fs.Full } => { }
@@ -839,10 +846,15 @@ fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool
 }
 
 fn sessions m ref Mount, mounted std.fs.Status = {
-  if mounted != std.fs.Ok then print "fs: archive unavailable\n"
+  use membership.journal std.fs
+  if mounted != fs.Ok then print "fs: archive unavailable\n"
   var table = Sessions { }
+  var custody = journal.Custody { }
+  if let tx = m.vaultsend then if let rx = m.vaultrecv then custody.link = Some (std.vault.link tx rx)
+  let ask, checks = channel journal.Check
+  table.gate.out = Some ask
   let notify, retired = channel int 8
-  let _, idle = channel std.fs.Attach
+  let _, idle = channel fs.Attach
   var source = idle
   if let root = m.source then {
     source = root
@@ -860,16 +872,24 @@ fn sessions m ref Mount, mounted std.fs.Status = {
       recv m.root a => admit table a mounted false (clone notify)
       recv source a => admit table a mounted true (clone notify)
       recv retired i => { table.workers[i] = None }
+      recv checks request => journal.decide custody request
     }
   }
 }
 
 fn restore m ref Mount, admission std.fs.Status -> std.fs.Status = {
+  use membership.journal std.fs
   initialize m
-  if admission != std.fs.Ok then return admission
+  if admission != fs.Ok then return admission
+  let pin = journal.restore ()
+  if pin == fs.Ok then {
+    filesystem = journal.current.fs
+    publication.domains[0] = filesystem
+  } else if pin != fs.Missing then return pin
   let mounted = archive.restore GENERATIONS
-  if mounted == std.fs.Ok && !projection.check () then return std.fs.Damaged
-  mounted
+  if mounted != fs.Ok then return mounted
+  if !projection.check () then return fs.Damaged
+  journal.replay ()
 }
 
 fn run m ref Mount, admission std.fs.Status = {

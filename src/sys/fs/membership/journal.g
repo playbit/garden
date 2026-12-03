@@ -1,0 +1,339 @@
+-- The local operator pins an authenticated owner's invitation on an empty
+-- physical archive. Its logical filesystem ID can be shared by many devices.
+-- The pin is immutable and selects membership enforcement on later boots.
+global current State
+
+global pending bool
+global pendinghead std.fs.Digest
+
+const ANCHOR int = 2144
+
+fn anchorkey -> std.fs.Digest = sha256 "garden.fs.mount.pin.v1"
+
+fn unpack state ref State, bytes str -> std.fs.Status = {
+  if bytes.len != ANCHOR || !blobs.same bytes[0..8] "GRDNMNT1" then return std.fs.Damaged
+  let account = try decode std.vault.FsAccount bytes[8..56]
+  pin state account bytes[56..ANCHOR]
+}
+
+fn restore -> std.fs.Status = {
+  var bytes = arr ANCHOR byte
+  let n = recordread (anchorkey ()) 0 bytes
+  if n == -66 then return std.fs.Missing
+  if n < 0 then return status (blobs.failure n)
+  if n != ANCHOR then return std.fs.Damaged
+  unpack current bytes
+}
+
+fn write k std.fs.Digest, bytes str -> std.fs.Status = {
+  let stage = recordstage bytes.len
+  if stage < 0 then return status (blobs.failure stage)
+  let wrote = recordwrite 0 bytes
+  if wrote < 0 then {
+    assert recordfinish "" == 0
+    return status (blobs.failure wrote)
+  }
+  let finished = recordfinish k
+  if finished < 0 then return status (blobs.failure finished)
+  std.fs.Ok
+}
+
+-- The caller supplies the verifier through its privileged owner-admission
+-- channel. Network packets never select that verifier or create this pin.
+fn bind account std.vault.FsAccount, invitation str -> std.fs.Status = {
+  use std.fs
+  let exists = restore ()
+  if exists == fs.Ok then return pin current account invitation
+  if exists != fs.Missing then return exists
+  var header = arr 8 byte
+  let first = recordread (key 1) 0 header
+  if first >= 0 || history.len != 0 || epocharchive.active () then return fs.Conflict
+  if first != -66 then return status (blobs.failure first)
+  var next = State { }
+  let verified = pin next account invitation
+  if verified != fs.Ok then return verified
+  var bytes = arr ANCHOR byte
+  store bytes 0 (load u64 "GRDNMNT1" 0)
+  store bytes 8 account
+  for i in 0..invitation.len { bytes[56 + i] = invitation[i] }
+  let saved = write (anchorkey ()) bytes
+  if saved != fs.Ok then return saved
+  current = next
+  filesystem = current.fs
+  publication.domains[0] = current.fs
+  fs.Ok
+}
+
+-- Distinct accounts and filesystems on the same device have separate slots.
+fn keyname fsid arr 16 byte, account arr 16 byte, role std.vault.FsRole -> std.fs.Digest = {
+  var data = buffer 72 byte
+  for b in "garden.fs.local.key.v1\0" { push data b }
+  for b in fsid { push data b }
+  for b in account { push data b }
+  push data (byte (u32 role))
+  sha256 data
+}
+
+fn writable op int, mode int -> bool = {
+  use std.fs
+  if op == fs.OPEN || op == fs.LOOKUP then return mode != fs.READ
+  if op == fs.CLOSE then return mode != 0 && mode != fs.DISCARD
+  if op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.GRANT_INFO || op == fs.RETAIN || op == fs.RETAINED_MAP || op == fs.COPY_EXPORT then return false
+  true
+}
+
+type Custody = rec link opt std.vault.Link
+
+-- Verified directory keys enter through the trusted account operation.
+-- The retained local copy lets the same device verify the roster offline.
+const WRAP int = 1169
+
+const CIPHER_MAX int = 16 + DEVICES * ENTRY + box.HEADER + 32
+
+fn rosterkey fsid arr 16 byte, head std.fs.Digest, subject std.fs.Digest -> std.fs.Digest = {
+  var bytes = buffer 128 byte
+  for b in "garden.fs.member.cache.v1\0" { push bytes b }
+  for b in fsid { push bytes b }
+  for b in head { push bytes b }
+  for b in subject { push bytes b }
+  sha256 bytes
+}
+
+fn openroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head std.fs.Digest, wrapped str, ciphertext str, accounts slice std.vault.FsAccount -> std.fs.Status = {
+  use std.fs std.vault
+  let i = slot current head
+  if i < 0 || current.forked then return fs.Denied
+  let fsid = current.fs
+  let commitment = current.history[i].record.commitment
+  var ctx = std.fswrap.Context { fsid, head, id, std.fswrap.EPOCH_SECRET }
+  let installed = vault.fsimport keeper recipient head ctx wrapped commitment
+  if installed != vault.Ok then return if installed == vault.Full then fs.Full else fs.Denied
+  var plain = buffer byte
+  if box.open keeper head fsid head box.Roster ciphertext plain != vault.Ok then return fs.Damaged
+  let result = roster current head plain accounts
+  if result != fs.Ok then return result
+  if device (ref current.history[i]) id < 0 then return fs.Denied
+  fs.Ok
+}
+
+-- The signed policy binds the plaintext roster and its exact epoch key.
+-- Validate before persistence. An idempotent fresh wrap keeps the existing
+-- verified local copy, which may have different encapsulation randomness.
+fn retainroster keeper ref std.vault.Link, head std.fs.Digest, wrapped str, ciphertext str, accounts slice std.vault.FsAccount -> std.fs.Status = {
+  use std.fs std.vault
+  if wrapped.len != WRAP || ciphertext.len > CIPHER_MAX || accounts.len < 1 || accounts.len > DEVICES then return fs.Invalid
+  for j in 0..accounts.len {
+    for k in 0..j { if blobs.same accounts[j].id accounts[k].id then return fs.Invalid }
+  }
+  let fsid = current.fs
+  let active, account = vault.fsaccount keeper
+  if active != vault.Ok then return fs.Denied
+  let recipient = keyname fsid account.id vault.RecipientKey
+  if let subject = localsubject fsid account keeper (keyname fsid account.id vault.WriterKey) recipient then {
+    let opened = openroster keeper recipient subject head wrapped ciphertext accounts
+    if opened != fs.Ok then return opened
+    let k = rosterkey fsid head subject
+    var header = arr 16 byte
+    let existing = recordread k 0 header[0..0]
+    if existing >= 0 then return cachedroster keeper recipient subject head
+    if existing != -66 then return status (blobs.failure existing)
+    store header 0 (load u64 "GRDNRST1" 0)
+    store header 8 (u32 accounts.len)
+    store header 12 (u32 ciphertext.len)
+    var bytes = buffer byte
+    append bytes header
+    for a in accounts { append bytes (encode a) }
+    append bytes wrapped
+    append bytes ciphertext
+    return write k bytes
+  }
+  fs.Denied
+}
+
+fn cachedroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head std.fs.Digest -> std.fs.Status = {
+  let k = rosterkey current.fs head id
+  var header = arr 16 byte
+  let size = recordread k 0 header
+  if size == -66 then return std.fs.Unavailable
+  if size < 0 then return status (blobs.failure size)
+  let n = int (load u32 header 8)
+  let cipher = int (load u32 header 12)
+  let offset = 16 + 48 * n
+  if !blobs.same header[0..8] "GRDNRST1" || n < 1 || n > DEVICES || cipher < box.HEADER + 17 || cipher > CIPHER_MAX || size != offset + WRAP + cipher then return std.fs.Damaged
+  var bytes = buffer byte
+  for _ in 0..size - 16 { push bytes 0 }
+  let fetched = archive.readexact k 16 bytes size
+  if fetched != std.fs.Ok then return fetched
+  var accounts = buffer std.vault.FsAccount
+  for j in 0..n {
+    let pos = 48 * j
+    push accounts (try decode std.vault.FsAccount bytes[pos..pos + 48])
+  }
+  let start = offset - 16
+  openroster keeper recipient id head bytes[start..start + WRAP] bytes[start + WRAP..bytes.len] accounts
+}
+
+fn grant keeper ref std.vault.Link, scope int, writing bool -> std.fs.Status = {
+  use std.fs std.vault
+  let fsid = current.fs
+  let status, identity = vault.fsaccount keeper
+  if status != vault.Ok then return fs.Denied
+  let writer = keyname fsid identity.id vault.WriterKey
+  let recipient = keyname fsid identity.id vault.RecipientKey
+  if let id = localsubject fsid identity keeper writer recipient then {
+    let n = current.count
+    for i in 0..n {
+      if current.history[i].complete then continue
+      let head = current.history[i].head
+      let found = cachedroster keeper recipient id head
+      if found != fs.Ok then return if found == fs.Unavailable then fs.Denied else found
+    }
+    let live, checked = vault.fsaccount keeper
+    if live != vault.Ok || !blobs.same checked.id identity.id || !blobs.same checked.verifier identity.verifier then return fs.Denied
+    if let e = access current id then {
+      if pending || writing && e.role != Writer || !blobs.same e.account identity.id || !blobs.same current.history[current.count - 1].head epocharchive.selected.head || epocharchive.fence != fs.Ok then return fs.Denied
+      return tree.access (tree.byid e.scope) (tree.byid scope)
+    }
+  }
+  fs.Denied
+}
+
+fn permits c ref Custody, scope int, payload bool, writing bool -> std.fs.Status = {
+  use std.fs
+  if !current.pinned then return fs.Ok
+  if payload || pending || current.forked || current.count == 0 || epocharchive.fence != fs.Ok then return fs.Denied
+  if let held = c.link then {
+    var keeper = held
+    let result = grant keeper scope writing
+    c.link = Some keeper
+    return result
+  }
+  fs.Denied
+}
+
+-- Each row is an owner-signed 3,469-byte policy followed by the signed
+-- close's canonical members. Policy evidence is durable before its derived
+-- archive row. Replaying a surviving intent finishes a torn publication.
+const SIGNED int = RECORD + SIG
+
+const POLICY_MAX int = SIGNED + epochwire.STATEMENTS * 56
+
+fn policykey number u64, fork bool -> std.fs.Digest = {
+  var key = arr 33 byte
+  store key 0 (load u64 "GRDNPLY1" 0)
+  store key 8 current.fs
+  store key 24 number
+  key[32] = if fork then 1 else 0
+  sha256 key
+}
+
+fn putpolicy signed str, close str, fork bool -> std.fs.Status = {
+  let number = load u64 signed 24
+  let k = policykey number fork
+  var header = arr RECORD byte
+  let size = recordread k 0 header
+  if size >= 0 then {
+    if size != signed.len + close.len || !blobs.same header signed[0..RECORD] then return std.fs.Conflict
+    return std.fs.Ok
+  }
+  if size != -66 then return status (blobs.failure size)
+  var bytes = buffer byte
+  append bytes signed
+  append bytes close
+  write k bytes
+}
+
+fn acceptpolicy signed str, close str, replay bool -> std.fs.Status = {
+  use std.fs
+  var next = Policy { }
+  var event = buffer byte
+  let result = policy current signed close next event
+  if result != fs.Ok then {
+    if result == fs.Conflict && current.forked && !replay && blobs.same current.fork signed then {
+      let saved = putpolicy signed close true
+      if saved != fs.Ok then return saved
+    }
+    return result
+  }
+  let advancing = int next.record.number == current.count + 1
+  if !replay then {
+    let saved = putpolicy signed close false
+    if saved == fs.Conflict && advancing then {
+      current.fork = try decode arr 3469 byte signed
+      current.forked = true
+      let witness = putpolicy signed close true
+      return if witness == fs.Ok then fs.Conflict else witness
+    }
+    if saved != fs.Ok then return saved
+  }
+  if advancing then {
+    pending = true
+    pendinghead = next.head
+  }
+  var remote = Saved { }
+  let accepted = epocharchive.receive event remote true
+  if accepted != fs.Ok then return accepted
+  let done = install current next
+  if done == fs.Ok && pending && blobs.same pendinghead next.head then pending = false
+  done
+}
+
+fn replay -> std.fs.Status = {
+  use std.fs
+  if !current.pinned then return fs.Ok
+  var packet = arr POLICY_MAX byte
+  for i in 1..epochwire.CLOSES + 2 {
+    let key = policykey (u64 i) false
+    let n = recordread key 0 packet[0..0]
+    if n == -66 then return fs.Ok
+    if n < 0 then return status (blobs.failure n)
+    if n < SIGNED || n > POLICY_MAX then return fs.Damaged
+    let read = archive.readexact key 0 packet[0..n] n
+    if read != fs.Ok then return read
+    if load u64 packet 24 != u64 i then return fs.Damaged
+    let applied = acceptpolicy packet[0..SIGNED] packet[SIGNED..n] true
+    if applied != fs.Ok then return applied
+    let witness = policykey (u64 i) true
+    let other = recordread witness 0 packet[0..0]
+    if other == -66 then continue
+    if other < 0 then return status (blobs.failure other)
+    if other < SIGNED || other > POLICY_MAX then return fs.Damaged
+    let evidence = archive.readexact witness 0 packet[0..other] other
+    if evidence != fs.Ok then return evidence
+    if load u64 packet 24 != u64 i then return fs.Damaged
+    let fork = acceptpolicy packet[0..SIGNED] packet[SIGNED..other] true
+    return if fork == fs.Conflict && current.forked then fs.Conflict else fs.Damaged
+  }
+  fs.Ok
+}
+
+-- One verifier serves every file session. The file workers carry no crypto
+-- buffers. Recheck the head after delivery in case policy moved meanwhile.
+type Verdict = rec status std.fs.Status, head std.fs.Digest
+
+type Check = rec
+  scope int,
+  payload bool,
+  writing bool,
+  answer wchan Verdict
+
+type Gate = rec out opt wchan Check
+
+fn decide c ref Custody, request Check = {
+  let status = permits c request.scope request.payload request.writing
+  let _ = send request.answer Verdict { status, epocharchive.selected.head }
+}
+
+fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status = {
+  use std.fs
+  if !current.pinned then return fs.Ok
+  if let port = gate.out then {
+    gate.out = Some (clone port)
+    let answer, result = channel Verdict 1
+    if send port Check { scope, payload, writing, answer } then if let v = recv result then {
+      if current.forked || pending || epocharchive.fence != fs.Ok || !blobs.same v.head epocharchive.selected.head then return fs.Denied
+      return v.status
+    }
+  }
+  fs.Denied
+}

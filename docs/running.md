@@ -902,7 +902,13 @@ the missing-role diagnostic and local client admission on a damaged archive.
 gmake
 gmake _build/storeverify
 python3 -B tests/fs-epochs.py
+python3 -B tests/vault-membership.py
 ```
+
+The vault membership fixture boots two cells three times on one disposable
+disk. It authenticates the account and device, stages a writer-to-reader
+rotation, reopens the signed policy and encrypted roster offline, and
+checks the same open file session after sign-out.
 
 The harness clones a 256 MiB Team disk at genesis. The test owner supplies
 verified membership and statement evidence inside the mounted filesystem
