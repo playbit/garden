@@ -102,8 +102,11 @@ def guest_nics(*guests):
                                      capture_output=True, text=True, check=False)
             if process.returncode and not (process.returncode == 1 and not process.stderr):
                 raise RuntimeError(f"could not check {name}: {process.stderr.strip()}")
-            if f" pid={pid_file} " in f" {process.stdout.strip()} ":
-                raise RuntimeError(f"test NIC still in use by {name} (pid {pid})")
+            # Foundation and Python can spell the same path /tmp or /private/tmp.
+            arg = re.search(rf" pid=(/.*?/{re.escape(name)}\.pid)(?= |$)", process.stdout)
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                if arg and pid_file.samefile(arg[1]):
+                    raise RuntimeError(f"test NIC still in use by {name} (pid {pid})")
         for name in guests:
             if (BUILD / (name + ".pid")).exists() or (BUILD / (name + ".nic-boot")).exists():
                 raise RuntimeError(f"fixture instance name already in use: {name}")
