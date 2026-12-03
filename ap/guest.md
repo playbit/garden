@@ -109,6 +109,13 @@ profile space remembers up to eight providers, keyed by the verified TLS
 name, blob port and CA. A signed-out reader can use that base after reboot
 or while the AP is offline.
 
+A profile upgraded to `ap.playbit.garden` needs to discover the HTTPS blob
+origin once under the new TLS name. With the blob service enabled, open
+Garden on a network allowed to reach UDP 4434 so it can cache the origin.
+Until then, sign-in can succeed on UDP 443 while Add fails for a program
+that needs an uncached asset. After discovery, the guest can read missing
+assets from any network that can reach the cached HTTPS origin.
+
 For a cold read the native guest negotiates `h3` with the advertised HTTPS
 origin and requests the descriptor and payload without credentials. An
 origin at the profile's TLS name can use the configured IP. Other names
