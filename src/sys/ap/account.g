@@ -77,14 +77,14 @@ fn release v ref std.vault.Link, slot byte = {
 -- fenced its connection. Republish that selection even in the same epoch.
 fn selectaccount v ref std.vault.Link = {
   use std.vault
-  let generation = epoch
+  let generation = active.generation
   let slot = active.slot
   let saved = identity active
   var version = arr 8 byte
-  store version 0 (u64 generation + 1)
+  store version 0 generation
   var result = vault.Full
   let deadline = monotime () + 3sec
-  while result == vault.Full && epoch == generation && active.slot == slot && monotime () < deadline {
+  while result == vault.Full && active.generation == generation && active.slot == slot && monotime () < deadline {
     result = vault.outcome v (vault.submit v vault.SelectAccount vault.Plain (std.account.keyname slot) "" saved version)
   }
   if result != vault.Ok && result != vault.Absent then print "Garden AP account store unavailable\n"
@@ -110,13 +110,13 @@ fn reload v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status 
       active.token = arr 32 byte
       active.scope = arr 32 byte
       changed = true
-      if live then accountchanged ()
+      accountchanged live
     }
     if result == vault.Ok then { selectaccount v }
   } else if status == vault.Absent && active.enrolled then {
     forgotten ()
     changed = true
-    if live then accountchanged ()
+    accountchanged live
   }
   for slot in 1..std.account.KEYSLOTS + 1 { if !claimed[slot - 1] then retire v (byte slot) }
   result
@@ -193,18 +193,25 @@ fn prove service std.quic.Service, keeper std.vault.Link, p Profile, slot byte, 
   0
 }
 
--- The vault commits the verified identity and retires any earlier account
--- replica. Reload after a lost reply observes the durable credential.
+-- A lost reply can follow a durable commit. Read the identity under the
+-- fence before letting the owner reconnect to either replica.
+fn readback v ref std.vault.Link, live bool -> std.vault.Status = {
+  var changed = false
+  let status = reload v live changed
+  if status != std.vault.Ok && status != std.vault.Absent then store.withdraw ()
+  status
+}
+
 fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   use std.vault
   let replaced = active.slot
   if live then store.fence ()
   let stored = vault.outcome v (vault.submit v vault.Confirm vault.Plain (std.account.keyname c.profile.slot) "" (identity c.profile) "")
-  if live then store.confirmed ()
   if stored != vault.Ok then {
-    var changed = false
-    let _ = reload v live changed
-    return active.enrolled && active.slot == c.profile.slot && std.ap.equal active.account c.profile.account
+    store.upcoming = std.account.Selection { }
+    let committed = (stored == vault.Closed || stored == vault.Full) && readback v live == vault.Ok && active.slot == c.profile.slot && std.ap.equal active.account c.profile.account
+    if live then store.settled ()
+    return committed
   }
   active.account = c.profile.account
   active.slot = c.profile.slot
@@ -213,7 +220,8 @@ fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   active.token = c.profile.token
   active.scope = c.profile.scope
   active.enrolled = true
-  if live then accountchanged ()
+  accountchanged live
+  if live then store.settled ()
   selectaccount v
   if replaced != 0 && replaced != active.slot then discard v replaced
   true
@@ -227,11 +235,15 @@ fn signout v ref std.vault.Link -> bool = {
   while status == vault.Full && monotime () < deadline {
     status = vault.outcome v (vault.submit v vault.SignOut vault.Plain "" "" "" "")
   }
-  store.confirmed ()
-  if status != vault.Ok && status != vault.Absent then return false
+  if status != vault.Ok && status != vault.Absent then {
+    let committed = (status == vault.Closed || status == vault.Full) && readback v true == vault.Absent
+    store.settled ()
+    return committed
+  }
   let slot = active.slot
   forgotten ()
-  accountchanged ()
+  accountchanged true
+  store.settled ()
   if slot != 0 then discard v slot
   true
 }

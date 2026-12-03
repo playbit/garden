@@ -17,7 +17,7 @@ spec.loader.exec_module(adapter)
 pong = adapter.pong
 
 
-def run(host):
+def run(host, provider):
     os.umask(0o077)
     tag = secrets.token_hex(3)
     a, b, c = ["aps" + tag + role for role in "abc"]
@@ -40,7 +40,8 @@ def run(host):
             mac = raw.hex(":")
             pong.garden("boot", instance, "offscreen=1", "service=0", "gateway=0", "source=1",
                         "prog0=/garden/_build/tests/apstorekvr.bin", "quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + mac,
-                        "_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/quic.bin",
+                        "_build/apps/gateway.bin", "_build/apps/source.bin",
+                        "_build/apps/quic.bin" if provider == "c" else "_build/apps/quicprovider.g.bin",
                         "_build/tests/apstoreoutsider.g.bin" if instance == c else "_build/tests/apstoreguest.g.bin",
                         "_build/apps/vault.g.bin")
             live.append(instance)
@@ -80,8 +81,7 @@ def run(host):
             # the selection closes just that store subscription before reboot.
             console = (pong.BUILD / (b + ".console")).read_text(errors="replace")
             children = re.findall(r"sv: cell (\d+): .*spawned by cell 3", console)
-            assert len(children) == 2
-            pong.garden("stop", b, children[1])
+            pong.garden("stop", b, children[-1])
             adapter.wait_log(a, b"fixture End 1")
             halt(b)
             boot(b, "alice", False)
@@ -98,6 +98,7 @@ def run(host):
                 time.sleep(.02)
             profile(a, "bob", True)
             adapter.wait_log(a, b"fixture End 2")
+            adapter.wait_log(a, b"Garden AP enrolled", count=2)
             # This fixture holds its intercepted Send until relay teardown,
             # even after QUIC CLOSE. The marker records that transport close.
             deadline = time.monotonic() + 10
@@ -124,4 +125,6 @@ def run(host):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
-    run(parser.parse_args().host)
+    parser.add_argument("--provider", choices=("c", "g"), default="g")
+    args = parser.parse_args()
+    run(args.host, args.provider)

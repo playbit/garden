@@ -881,12 +881,14 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         if (strcmp(bi->name, "std.mailbox.offer") == 0) {
             eline(
                 em,
-                "%s.v = g_mail_offer(*%s, g_slice_data(&%s), g_slice_len(&%s));",
+                "%s.r0 = g_mail_offer(*%s, g_slice_data(&%s), g_slice_len(&%s));",
                 out,
                 values[0],
                 values[1],
                 values[1]);
-            eline(em, "%s.tag = %s.v > 0;", out, out);
+            eline(em, "%s.r1.tag = %s.r0 > 0;", out, out);
+            eline(em, "%s.r1.v = %s.r1.tag ? %s.r0 : 0;", out, out, out);
+            eline(em, "if (%s.r1.tag) %s.r0 = 0;", out, out);
         } else if (strcmp(bi->name, "std.mailbox.read") == 0) {
             eline(em, "%s.r1.v = 0;", out);
             eline(

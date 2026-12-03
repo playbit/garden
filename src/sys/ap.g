@@ -31,6 +31,7 @@ type Profile = rec
   email buffer 254 byte,
   token arr 32 byte,
   scope arr 32 byte,
+  generation u64,
   enrolled bool
 
 global active Profile = Profile { }
@@ -44,10 +45,13 @@ global serving bool = false
 -- Account changes close the parent of the stream on loan to the filesystem.
 global uploadconnection opt std.quic.Connection = None
 
-fn accountchanged = {
-  epoch = epoch + 1
-  store.withdraw ()
-  uploadconnection = None
+fn accountchanged live bool = {
+  active.generation = active.generation + 1
+  store.identitychanged ()
+  if live then {
+    epoch = epoch + 1
+    uploadconnection = None
+  }
 }
 
 fn portrecord input rchan arr byte, closed ref bool, carry ref buffer 8000 byte -> opt buffer 3980 byte = {
@@ -642,6 +646,8 @@ fn main = {
 -- The first message's byte channels connect the source owner. In the
 -- second they optionally carry AP-to-KVR control and owner-to-AP selection.
 -- AP-only roots leave those two slots empty.
+-- Init gives this cell the only service writer. Reserve the store clock
+-- before any of the account, source or blob workers get their clones.
 fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   use std.quic std.vault
   let service = boot.service
@@ -652,6 +658,10 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   let tovault = compartment.tovault
   let fromvault = compartment.vault
   var v = vault.link (try tovault) (try fromvault)
+  let clock = if let control = compartment.out then {
+    compartment.out = Some control
+    quic.retryclock q
+  } else None
   var blobwork = HomeWork { }
   if let requests = boot.blobs then {
     blobwork.worker = Some (go blobstreams quic.Service { clone q.out } (vault.share v) requests)
@@ -682,7 +692,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   }
   var storework = HomeWork { }
   if let control = compartment.out then if let selections = compartment.inbox then {
-    storework.worker = Some (go store.serve quic.Service { clone q.out } (vault.share v) selections control)
+    if let timer = clock then storework.worker = Some (go store.serve quic.Service { clone q.out } timer (vault.share v) selections control) else print "Garden AP store retry clock unavailable.\n"
   }
   var failures = 0
   while true {

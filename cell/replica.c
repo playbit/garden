@@ -14,13 +14,39 @@ struct vault_limit {
 };
 static struct vault_limit limits[VAULT_LIMITS];
 static uint32_t           limit_count;
+static int                quota_refused;
+
+static const struct vault_limit* budget(
+    const struct vault_limit* table, uint32_t count, const uint8_t owner[16]) {
+    for (uint32_t i = 1; i < count; i++)
+        if (!memcmp(table[i].owner, owner, 16))
+            return &table[i];
+    return table;
+}
+
+static int increased(const struct vault_limit* before, const struct vault_limit* after) {
+    return after->items > before->items || after->bytes > before->bytes;
+}
 
 int64_t cell_replica_limits(const uint8_t* data, size_t size) {
     if (!size || size > sizeof limits || size % sizeof limits[0])
         return SYS_E_INVALID;
-    memcpy(limits, data, size);
-    limit_count = (uint32_t)(size / sizeof limits[0]);
-    return 0;
+    struct vault_limit next[VAULT_LIMITS];
+    uint32_t           count = (uint32_t)(size / sizeof *next);
+    memcpy(next, data, size);
+    int retry = 0;
+    if (quota_refused) {
+        retry = increased(limits, next);
+        for (uint32_t i = 1; i < count; i++)
+            retry |= increased(budget(limits, limit_count, next[i].owner), &next[i]);
+        for (uint32_t i = 1; i < limit_count; i++)
+            retry |= increased(&limits[i], budget(next, count, limits[i].owner));
+    }
+    memcpy(limits, next, size);
+    limit_count = count;
+    if (retry)
+        quota_refused = 0;
+    return retry;
 }
 
 /* Count a single compartment in the supplied reader or merge writer. */
@@ -58,17 +84,18 @@ static int64_t admit(
         return KV_E_FORMAT;
     if (old->value && old->value_len >= row->value_len)
         return 0;
-    const struct vault_limit* limit = limits;
-    for (uint32_t i = 1; i < limit_count; i++)
-        if (!memcmp(limits[i].owner, key, 16))
-            limit = &limits[i];
-    int64_t bytes;
-    int64_t n = usage(t, w, key, 16, &bytes);
+    const struct vault_limit* limit = budget(limits, limit_count, key);
+    int64_t                   bytes;
+    int64_t                   n = usage(t, w, key, 16, &bytes);
     if (n < 0)
         return n;
     int64_t added = old->value ? 0 : 1;
     bytes += (int64_t)row->value_len - (int64_t)old->value_len - (n + added) * overhead;
-    return n + added > limit->items || bytes > limit->bytes ? KV_E_FULL : 0;
+    if (n + added > limit->items || bytes > limit->bytes) {
+        quota_refused = 1;
+        return KV_E_FULL;
+    }
+    return 0;
 }
 
 int64_t cell_replica_open(const uint8_t* logical, size_t ln, uint8_t* id, size_t size, int create) {
@@ -114,6 +141,7 @@ int64_t cell_replica_open(const uint8_t* logical, size_t ln, uint8_t* id, size_t
         cell_assert(!cell_kv_close(&replica));
         return r;
     }
+    quota_refused = 0;
     memcpy(id, physical, 16);
     return 0;
 }

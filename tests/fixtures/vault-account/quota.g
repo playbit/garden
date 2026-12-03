@@ -1,4 +1,5 @@
--- Three shared 1 KiB values leave each replica room for one offline edit.
+-- A fills its last KiB locally and B fills it with a marked row. Freeing
+-- the local item increases capacity without changing the selected KVT.
 fn run op int = {
   use std.vault
   var v = try vault.open ()
@@ -13,8 +14,8 @@ fn run op int = {
   } else if op == 1 || op == 2 then {
     let original, value = vault.get v "c"
     assert original == vault.Ok && value.len == 1024
-    let name = if op == 1 then "A edit" else "B edit"
-    assert vault.putaccount v name bytes == vault.Ok
+    let written = if op == 1 then vault.put v "A edit" bytes else vault.putaccount v "B edit" bytes
+    assert written == vault.Ok
     assert vault.put v "local overflow" "x" == vault.Full
   } else if op == 3 then {
     let absent, _ = vault.get v "B edit"

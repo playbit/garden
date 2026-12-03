@@ -27,7 +27,48 @@ fn main = {
   assert ap.crypto.seal keys 2 (ap.aad room sender dest 2 8) body
   assert hex body "06fcddcb95ad95bc7bc6a9160c7b64806f1197ab88a5cbb0"
   routes secret room account sender dest
+  confirmaccount account
   print "selected store derivations, membership, tag and frame bounds passed\n"
+}
+
+-- A signed-out Home confirms its first identity live. A refused second
+-- confirmation must keep the owner's original selection available.
+fn confirmaccount id arr 16 byte = {
+  use sys.ap.store sys.ap
+  let tx, requests = channel arr byte
+  let replies, rx = channel arr byte
+  var link = std.vault.link tx rx
+  let service = go vaultputs requests replies
+  var candidate = ap.account.Candidate { profile = ap.Profile { account = id, slot = 1 } }
+  let offered = std.account.Selection { 1, std.account.storeid id }
+  var early = offered
+  assert store.choose early
+  assert !store.matches store.wanted ap.epoch ap.active
+  assert ap.account.confirm link candidate true
+  assert ap.active.generation == 1
+  store.attempt = store.revision
+  assert store.matches store.wanted ap.epoch ap.active
+  candidate.profile.account[0] = 255
+  var successor = std.account.Selection { 2, std.account.storeid candidate.profile.account }
+  assert store.choose successor
+  store.attempt = store.revision
+  assert !store.matches store.wanted ap.epoch ap.active
+  assert !ap.account.confirm link candidate true
+  store.attempt = store.revision
+  assert ap.active.generation == 1 && store.matches store.wanted ap.epoch ap.active
+  assert store.choose early
+  assert try await service
+}
+
+fn vaultputs input rchan arr byte, replies wchan arr byte -> bool = {
+  for i in 0..3 {
+    use std.vault
+    let req = try decode vault.Request (try recv input)
+    assert req.op == (if i == 1 then vault.SelectAccount else vault.Confirm)
+    let answer = vault.Reply { serial = req.serial, status = (if i == 2 then vault.Invalid else vault.Ok) }
+    assert send replies (encode answer)
+  }
+  true
 }
 
 fn hex value str, expected str -> bool = {
@@ -56,6 +97,12 @@ fn routes secret arr 32 byte, room arr 32 byte, account arr 16 byte, sender arr 
   assert offered == 0
   state.peers[1] = ap.Member { peer = sender, account = account }
   assert ap.equal (store.peer state) sender
+  let empty = packet secret room outsider dest 0
+  assert opened state outsider empty false { f =>
+    offered = int f.size
+    panic "empty off-account message delivered"
+  }
+  assert offered == 0
   var third = arr 16 byte
   third[15] = 1
   state.peers[2] = ap.Member { peer = third, account = account }

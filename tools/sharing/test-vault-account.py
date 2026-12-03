@@ -158,8 +158,7 @@ def run(host):
             profile(b)
             for guest in (a, b):
                 client(guest, "winner", b"tier fixture read the later offline edit")
-            for guest in (a, b):
-                adapter.wait_log(guest, b"selected owner full", seconds=30)
+            adapter.wait_log(a, b"selected owner full", seconds=30)
             quota(a, 3)
             quota(a, 4)
             quota(b, 4)

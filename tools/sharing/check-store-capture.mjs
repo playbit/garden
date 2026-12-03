@@ -30,7 +30,8 @@ for (const f of frames) {
     catch { return false; }
     if (size === 26) return plain.readUInt32LE() === 26 && plain.readUInt16LE(4) === 100
       && plain.subarray(8, 24).equals(id) && plain.readUInt16LE(24) === 2;
-    if (size === 24) return plain.readUInt32LE() === size && plain.readUInt16LE(4) === 101;
+    if (size === 24) return plain.readUInt32LE() === size && plain.readUInt16LE(4) === 101
+      && plain.subarray(8).equals(Buffer.from(vector.store.logicalID, "hex"));
     return size === 8 ? plain.toString("hex") === "0800000006000000"
       : plain.readUInt32LE() === size && plain[size - 1] === 42;
   });

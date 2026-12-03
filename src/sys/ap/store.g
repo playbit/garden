@@ -34,10 +34,12 @@ type Binding = rec
   data opt cap Mailbox,
   generation u64,
   paired bool,
-  closed bool
+  closed bool,
+  wake opt wchan bool
 
 global binding Binding
 global wanted std.account.Selection
+global upcoming std.account.Selection
 global revision int
 global attempt int
 global changing int
@@ -60,17 +62,37 @@ fn end h ref Binding = {
 
 fn fence = {
   changing = changing + 1
-  withdraw ()
+  revision = revision + 1
+  end binding
 }
 
-fn confirmed = {
+fn notify h ref Binding = {
+  if let tx = h.wake then {
+    let _ = select {
+      send tx true => true
+      default => false
+    }
+    h.wake = Some tx
+  }
+}
+
+fn settled = {
   assert changing > 0
   changing = changing - 1
+  notify binding
+}
+
+fn identitychanged = {
+  let selected = upcoming
+  withdraw ()
+  if selected.generation == active.generation && active.enrolled && std.ap.equal selected.logical (std.account.storeid active.account) then wanted = selected
+  notify binding
 }
 
 fn withdraw = {
   revision = revision + 1
   wanted = std.account.Selection { }
+  upcoming = std.account.Selection { }
   end binding
 }
 
@@ -90,13 +112,14 @@ fn pairheader generation u64, accountgeneration u64, local arr 16 byte, remote a
 
 fn bind h ref Binding, accountgeneration u64, local arr 16 byte, remote arr 16 byte -> bool = {
   end h
+  if h.closed then return false
   if std.ap.equal remote (arr 16 byte) then return true
   if let value = h.control then {
     var tx = value
     assert h.generation < 0xffffffffffffffff
     h.generation = h.generation + 1
-    let port = std.mailbox.offer tx (pairheader h.generation accountgeneration local remote)
-    h.control = Some tx
+    let status, port = std.mailbox.offer tx (pairheader h.generation accountgeneration local remote)
+    if status == -8 then h.closed = true else h.control = Some tx
     if let data = port then {
       h.data = Some data
       h.paired = true
@@ -106,9 +129,8 @@ fn bind h ref Binding, accountgeneration u64, local arr 16 byte, remote arr 16 b
   false
 }
 
--- The profile epoch starts at zero before the first confirmation.
--- Store selections number that first confirmed generation one.
-fn matches selection ref std.account.Selection, version int, p ref Profile -> bool = p.enrolled && current version && selection.generation == u64 version + 1 && std.ap.equal selection.logical (std.account.storeid p.account)
+-- Headless and Home both number the first confirmed identity one.
+fn matches selection ref std.account.Selection, version int, p ref Profile -> bool = p.enrolled && upcoming.generation == 0 && current version && selection.generation != 0 && selection.generation == p.generation && std.ap.equal selection.logical (std.account.storeid p.account)
 
 -- Always prove the confirmed account on this connection. Source's independently
 -- renewable resume token and its early Join belong to the source connection.
@@ -148,30 +170,43 @@ const FRAME_MAX int = 1050118
 -- becomes visible to the local recipient. Memory copies use no lasting map.
 type Frame = rec size u32, memory cap Memory
 
+type Stage = rec memory opt cap Memory, first arr 8 byte
+
 fn framed size int, head str -> bool = size >= 8 && size <= FRAME_MAX && head.len >= 8 && int (load u32 head 0) == size
 
+-- A QUIC read may return a fraction of a crypto chunk. Renew on each
+-- successful read; the absolute Send receipt limit stays independent.
 fn receive state ref std.ap.Session, r ref std.ap.Reader, s ref std.quic.Stream, n int, version int, remote arr 16 byte, deliver (fn Frame -> bool) -> bool = {
+  r.idle = 10sec
   let size = n - 89
-  if size < 8 || size > FRAME_MAX then {
-    r.malformed = true
-    return false
-  }
-  if let object = memcreate ((size + 4095) / 4096 * 4096) then {
-    var first = arr 8 byte
-    let event = std.ap.readmessage state r s n remote { pos bytes =>
-      if !current version then return false
-      if pos == 0 then { for i in 0..8 { first[i] = bytes[i] } }
-      memwrite object pos bytes
-    }
-    if let verified = event then {
-      if !current version then return false
-      if !verified.direct || !std.ap.equal verified.sender remote || !std.ap.equal (peer state) remote then return true
-      if !framed size first then {
-        r.malformed = true
+  var staged = Stage { }
+  var malformed = false
+  let event = std.ap.readmessage state r s n remote { pos bytes =>
+    if !current version then return false
+    if pos == 0 then {
+      if size < 8 || size > FRAME_MAX then {
+        malformed = true
         return false
       }
-      return deliver Frame { u32 size, clone object }
+      staged.memory = memcreate ((size + 4095) / 4096 * 4096)
+      for i in 0..8 { staged.first[i] = bytes[i] }
     }
+    if let object = staged.memory then {
+      let ok = memwrite object pos bytes
+      staged.memory = Some object
+      return ok
+    }
+    false
+  }
+  if malformed then r.malformed = true
+  if let verified = event then {
+    if !current version || r.limit != 0 && monotime () >= r.limit then return false
+    if !verified.direct || !std.ap.equal verified.sender remote || !std.ap.equal (peer state) remote then return true
+    if !framed size staged.first then {
+      r.malformed = true
+      return false
+    }
+    if let object = staged.memory then return deliver Frame { u32 size, object }
   }
   false
 }
@@ -181,9 +216,8 @@ fn transmitframe state ref std.ap.Session, s ref std.quic.Stream, version int, r
   var head = arr 8 byte
   if !current version || size > memsize f.memory || !memread f.memory 0 head || !framed size head then return false
   if std.ap.equal remote (arr 16 byte) || !std.ap.equal remote (peer state) then return false
-  let deadline = monotime () + 10sec
   std.ap.sendstream state remote size { bytes =>
-    writepart s bytes version deadline
+    writepart s bytes version (monotime () + 10sec)
   } { pos chunk =>
     current version && memread f.memory pos chunk
   }
@@ -244,12 +278,12 @@ type Round = rec remote arr 16 byte, pending u64, deadline MonoTime
 -- Drain the relay's ordered membership before looking for local work.
 -- If an ambiguity lifts with the same two IDs, both old and new
 -- envelopes name those IDs. Rejoin with a fresh local ID.
-fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, version int = {
+fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, version int, generation u64 = {
   use std.ap
   let zero = arr 16 byte
   var retired = zero
   var pair = Round { remote = peer state }
-  if !ap.equal pair.remote (arr 16 byte) && !bind binding (u64 version + 1) state.id pair.remote then return
+  if !ap.equal pair.remote (arr 16 byte) && !bind binding generation state.id pair.remote then return
   while current version {
     if pair.pending != 0 && monotime () >= pair.deadline then return
     if r.begin == r.end then {
@@ -262,6 +296,7 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
       } else if chunk.status != std.quic.Again then return
     }
     if r.begin != r.end then {
+      r.limit = if pair.pending == 0 then 0 else pair.deadline
       r.deadline = monotime () + 10sec
       let n, op = ap.prefix r s
       if n == 0 || !current version then return
@@ -269,13 +304,13 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
         if !receive state r s n version pair.remote { f => deliver binding f } then return
       } else {
         let frame = ap.control r s n op
-        if frame.len == 0 || !current version then return
+        if frame.len == 0 || !current version || r.limit != 0 && monotime () >= r.limit then return
         if op == ap.PRESENCE && ap.presence state frame then {
           let remote = peer state
           if !ap.equal remote pair.remote then {
             if !ap.equal remote zero && ap.equal remote retired then return
             if !ap.equal pair.remote zero then retired = pair.remote
-            if !bind binding (u64 version + 1) state.id remote then return
+            if !bind binding generation state.id remote then return
             pair = Round { remote = remote }
           }
         } else if op == ap.ACCEPTED || op == ap.UNAVAILABLE then {
@@ -319,7 +354,7 @@ fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref std.ac
       var state = std.ap.Session { }
       var r = std.ap.Reader { deadline = monotime () + 10sec }
       let joined = join p selection v s r state version
-      if joined then events state s r version
+      if joined then events state s r version selection.generation
       end binding
       std.quic.closewitherror c (if r.malformed && current version then 1 else 0)
       return joined
@@ -330,14 +365,25 @@ fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref std.ac
 
 -- Listen independently of the stream. A new local selection or its owner's
 -- departure fences a suspended proof, write, receive and all queued frames.
+fn choose selected ref std.account.Selection -> bool = {
+  if selected.generation == 0 then return false
+  if selected.generation == active.generation && active.enrolled && std.ap.equal selected.logical (std.account.storeid active.account) then {
+    withdraw ()
+    wanted = copy selected
+  } else {
+    if selected.generation != active.generation + 1 then return false
+    revision = revision + 1
+    end binding
+    upcoming = copy selected
+  }
+  true
+}
+
 fn selections input rchan arr byte, wake wchan bool -> int = {
   for message in input {
     if message.len == 0 then withdraw () else if let choice = decode std.account.Selection message then {
       var selected = choice
-      if changing == 0 && active.enrolled && selected.generation == u64 epoch + 1 && std.ap.equal selected.logical (std.account.storeid active.account) then {
-        withdraw ()
-        wanted = selected
-      } else continue
+      if !choose selected then continue
     } else continue
     let _ = select {
       send wake true => true
@@ -349,29 +395,66 @@ fn selections input rchan arr byte, wake wchan bool -> int = {
   0
 }
 
-fn serve service std.quic.Service, keeper std.vault.Link, input rchan arr byte, control wchan arr byte -> int = {
+-- Forward a closed provider as an explicit event: a closed direction
+-- by itself cannot wake a G select. One arm can survive a selection change.
+fn expiries input rchan std.quic.StreamOffer, done wchan bool = {
+  for reply in input {
+    if reply.head.op != std.quic.WaitRetry || reply.head.status != std.quic.Ok then break
+    if !send done true then return
+  }
+  let _ = send done false
+}
+
+fn waitretry pending ref bool, clock ref std.quic.RetryClock, ms u32, changes rchan bool, expired rchan bool, version int -> bool = {
+  if !current version then return true
+  if !copy pending then {
+    if !std.quic.retryafter clock ms then return false
+    pending = true
+  }
+  loop {
+    select {
+      recv expired ok => {
+        pending = false
+        return ok
+      }
+      recv changes changed => {
+        if !changed then return false
+        if !current version then return true
+      }
+    }
+  }
+  false
+}
+
+fn serve service std.quic.Service, timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte, control wchan arr byte -> int = {
   var q = service
+  var clock = timer
   var v = keeper
   binding.control = Some control
   let wake, changes = channel bool 1
+  binding.wake = Some (clone wake)
   let _ = go selections input wake
-  var backoff = 100ms
+  let ticks, expired = channel bool 1
+  let _ = go expiries (clone clock.inbox) ticks
+  var pending = false
+  var backoff = u32 100
   loop {
     attempt = revision
     var selection = wanted
     var p = active
     let version = epoch
     if !matches selection version p then {
-      if let change = recv changes then { if !change then return 0 } else return 0
-      backoff = 100ms
+      if let change = recv changes then { if !change then break } else break
+      backoff = u32 100
       continue
     }
-    if connection q v selection p version then backoff = 100ms
+    if connection q v selection p version then backoff = u32 100
     end binding
-    if binding.closed then return 0
-    let until = monotime () + backoff
-    while current version && monotime () < until { yield () }
-    if backoff < 3200ms then backoff = backoff * 2
+    if binding.closed then break
+    if !waitretry pending clock backoff (clone changes) (clone expired) version then break
+    if backoff < 3200 then backoff = backoff * 2
   }
+  binding.wake = None
+  binding.control = None
   0
 }

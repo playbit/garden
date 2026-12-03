@@ -178,6 +178,16 @@ type Ports = rec selection opt wchan arr byte, notify opt wchan arr byte
 global ports Ports
 global published u64
 
+-- Every message on this port names the currently published selection.
+fn announce h ref Ports -> std.vault.Status = {
+  if let tx = h.notify then {
+    let ok = sendraw tx (encode std.account.Selection { published, locator.logical }) None
+    h.notify = Some tx
+    return if ok then std.vault.Ok else std.vault.Full
+  }
+  std.vault.Closed
+}
+
 fn publish h ref Ports, c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
   use std.vault
   if q.info.len != 8 || q.data.len < 20 then return vault.Invalid
@@ -194,11 +204,7 @@ fn publish h ref Ports, c ref Compartment, q ref std.vault.Request -> std.vault.
     h.selection = Some port
     if result < 0 then return vault.Full
     published = generation
-    if let announce = h.notify then {
-      let ok = sendraw announce (encode std.account.Selection { generation, locator.logical }) None
-      h.notify = Some announce
-      if !ok then return vault.Full
-    } else return vault.Closed
+    return announce h
   }
   vault.Ok
 }
@@ -206,6 +212,8 @@ fn publish h ref Ports, c ref Compartment, q ref std.vault.Request -> std.vault.
 -- Local-only rows have secret owner tags. While an older compartment has no
 -- live grant we cannot recover its label. Reserve the largest such local
 -- balance for an unknown incoming prefix until its program next opens.
+-- A local budget change has no KVT revision to wake the pair. Reannounce
+-- the current selection once after an import refusal gains capacity.
 fn budgets = {
   if !active then return
   var limits = arr 120 byte
@@ -236,7 +244,9 @@ fn budgets = {
   }
   store limits 16 (u32 (ITEMS - unknownitems))
   store limits 20 (u32 (BYTES - unknownbytes))
-  assert std.replica.limits limits[0..count * 24] == 0
+  let retry = std.replica.limits limits[0..count * 24]
+  assert retry >= 0
+  if retry != 0 && published != 0 then { let _ = announce ports }
 }
 
 fn localusage owner str -> int, int = {

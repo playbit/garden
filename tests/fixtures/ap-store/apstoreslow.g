@@ -1,0 +1,96 @@
+-- Transmit a maximum-size frame through a stream that reports backpressure
+-- at four 64 KiB boundaries. Use the actual QUIC provider timer to park,
+-- so every stall fits the limit while the complete transfer exceeds it.
+fn main = {
+  use sys.ap.store std.quic std.ap
+  var local = arr 16 byte
+  var remote = arr 16 byte
+  local[0] = 1
+  remote[0] = 2
+  var state = ap.Session { id = local, envelope = ap.StoreEnvelope }
+  state.peers[0] = ap.Member { peer = remote }
+  let tx, requests = channel arr byte
+  let responses, rx = channel arr byte
+  var stream = quic.Stream { tx, rx }
+  var q = quic.service ()
+  let timer = try quic.retryclock q
+  if let _ = quic.retryclock q then panic "clock already reserved"
+  drop q
+  let sink = go consume requests responses quic.RetryClock { clone timer.out, clone timer.inbox }
+  let size = store.FRAME_MAX
+  let memory = try memcreate ((size + 4095) / 4096 * 4096)
+  assert memwrite memory 0 (encode (u32 size))
+  var frame = store.Frame { u32 size, memory }
+  let start = monotime ()
+  assert store.transmitframe state stream sys.ap.epoch remote frame
+  assert try await sink
+  assert monotime () - start >= 12sec
+  print "selected store maximum frame passed four backpressure waits\n"
+  discard state remote timer
+}
+
+fn consume input rchan arr byte, output wchan arr byte, timer std.quic.RetryClock -> bool = {
+  var clock = timer
+  var accepted = 0
+  var stalls = 0
+  let total = sys.ap.store.FRAME_MAX + 77
+  while accepted < total {
+    use std.quic
+    let wire = try recv input
+    let h = try decode quic.Header wire[0..8]
+    assert h.op == quic.Write && wire.len > 8
+    var response = quic.Header { quic.Write, quic.Ok }
+    if stalls < 4 && accepted >= 65536 * (stalls + 1) then {
+      assert quic.retryafter clock 3000
+      let reply = try recv clock.inbox
+      assert reply.head.op == quic.WaitRetry && reply.head.status == quic.Ok
+      response.status = quic.Again
+      stalls = stalls + 1
+    } else accepted = accepted + wire.len - 8
+    assert send output (encode response)
+  }
+  accepted == total && stalls == 4
+}
+
+-- A valid broadcast from another member takes twelve seconds to drain. The
+-- discarded body has its own progress timeout and cannot reach the endpoint.
+fn discard state ref std.ap.Session, remote arr 16 byte, timer std.quic.RetryClock = {
+  var outsider = arr 16 byte
+  outsider[0] = 3
+  let size = 8193
+  let wire = apstorevector.packet state.root state.room outsider (arr 16 byte) size
+  let get, reads = channel arr byte
+  let put, inbox = channel arr byte
+  var stream = std.quic.Stream { get, inbox }
+  var r = std.ap.Reader { end = 72, deadline = monotime () + 10sec }
+  for i in 0..16 { r.pending[32 + i] = outsider[i] }
+  r.pending[71] = 1
+  let source = go slowbody reads put (copy wire[61..wire.len]) timer
+  assert sys.ap.store.receive state r stream (size + 89) sys.ap.epoch remote { _ =>
+    panic "broadcast delivered"
+  }
+  assert try await source
+  print "selected pair survived a slow unrelated broadcast\n"
+}
+
+fn slowbody reads rchan arr byte, put wchan arr byte, body arr byte, timer std.quic.RetryClock -> bool = {
+  var clock = timer
+  var pos = 0
+  while pos < body.len {
+    use std.quic
+    let h = try decode quic.Header (try recv reads)
+    assert h.op == quic.WaitRead
+    if pos < 1024 then {
+      assert quic.retryafter clock 3000
+      let reply = try recv clock.inbox
+      assert reply.head.op == quic.WaitRetry && reply.head.status == quic.Ok
+    }
+    let n = if pos < 1024 then 256 else if body.len - pos < 2048 then body.len - pos else 2048
+    var reply = arr 2056 byte
+    store reply 0 quic.Header { op = quic.WaitRead }
+    for i in 0..n { reply[8 + i] = body[pos + i] }
+    assert send put (copy reply[0..8 + n])
+    pos = pos + n
+  }
+  true
+}

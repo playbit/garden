@@ -26,7 +26,8 @@ enum quic_op {
     QUIC_RESET,
     QUIC_WAIT_READ, /* READ with a 200 ms deadline for checking other local work */
     QUIC_CONNECT_OPEN,
-    QUIC_CLOSE /* connection: little-endian u64 application error code, less than 2^62 */
+    QUIC_CLOSE,     /* connection: little-endian u64 application error code, less than 2^62 */
+    QUIC_WAIT_RETRY /* reserve a private retry clock; arm with a little-endian u32 ms */
 };
 
 enum quic_status {
@@ -49,10 +50,11 @@ struct quic_message {
     uint32_t status;
 };
 
-#define QUIC_DATA_MAX   2048
-#define QUIC_NAME_MAX   253
-#define QUIC_ALPN_MAX   63
-#define QUIC_PREFIX_MAX 256
+#define QUIC_RETRY_MS_MAX 3200 /* selected-store reconnect ceiling */
+#define QUIC_DATA_MAX     2048
+#define QUIC_NAME_MAX     253
+#define QUIC_ALPN_MAX     63
+#define QUIC_PREFIX_MAX   256
 
 /* Returned by CONNECT, CONNECT_OPEN, OPEN and ACCEPT. The successful response moves an
  * attenuated SEND and RECV handle, in that order. The optional slots are
