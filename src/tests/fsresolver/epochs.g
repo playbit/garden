@@ -108,6 +108,10 @@ fn rejected r ref Replica, close Close = {
   var proposal = copy r
   receive proposal Closed { close }
   assert attempt proposal before == epochs.Invalid
+  var partial = close
+  push partial.members epochs.Key { std.fs.Token { serial = 99 }, sha256 "absent independent member" }
+  receive proposal Closed { partial }
+  assert attempt proposal before == epochs.Invalid
   assert sys.fs.resolver.equal selected.head before.head && sameset selected.admitted before.admitted && sameset selected.open before.open
   agree tree bodies
 }

@@ -71,30 +71,67 @@ fn invalidsuccessor = {
 }
 
 -- Structurally valid births for a membership head still in transit.
-fn unrelated n int, width int -> buffer byte = {
+fn birthkey n int -> sys.fs.epochs.Key = sys.fs.epochs.Key { sys.fs.publication.token (fsresolver.edit 0 (u64 (n + 100)) "").stamp, sha256 (encode n) }
+
+fn births n int, width int, head std.fs.Digest -> buffer byte = {
   use sys.fs
   let edit = fsresolver.edit 0 (u64 (n + 100)) ""
   var facts = buffer fs.resolver.Fact
   for i in 0..width {
     push facts fs.resolver.Fact { op = fs.resolver.Birth, id = i + 10, parent = (if i == 0 then 1 else i + 9), name = "entry", rank = 1, origin = edit.stamp }
   }
-  let key = fs.epochs.Key { fs.publication.token edit.stamp, sha256 (encode n) }
-  let s = fs.epochs.Save { epoch = sha256 "unknown head", key = key, edit = edit, count = width }
+  let s = fs.epochs.Save { epoch = head, key = birthkey n, edit = edit, count = width }
   fs.epochwire.statement s facts
 }
 
 fn capacity byfacts bool = {
-  use sys.fs.epocharchive sys.fs
+  use sys.fs sys.fs.epocharchive
   var remote = fs.Saved { }
   let width = if byfacts then fs.epochwire.MEMBER_FACTS else 1
-  if byfacts then assert epocharchive.receive (unrelated 100 (width + 1)) remote true == std.fs.Full
+  let other = sha256 "unknown head"
+  if byfacts then assert epocharchive.receive (births 100 (width + 1) other) remote true == std.fs.Full
   let n = if byfacts then fs.epochwire.FACTS / width - 1 else fs.epochwire.STATEMENTS - 1
-  for i in 0..n { assert epocharchive.receive (unrelated i width) remote true == std.fs.Ok }
-  receive 4
+  for i in 0..n { assert epocharchive.receive (births i width other) remote true == std.fs.Ok }
+  if byfacts then {
+    var members = buffer fs.epochs.Key
+    push members (birthkey 99)
+    assert epocharchive.receive (fs.epochwire.close (fsresolver.epochs.genesis ()) fs.epochs.Close { successor (), members }) remote true == std.fs.Ok
+    members[0] = birthkey 100
+    let later = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "later close", members }
+    assert epocharchive.receive later remote true == std.fs.Full
+  } else receive 4
   assert epocharchive.waiting && epocharchive.records.len == n + 2
-  assert epocharchive.receive (unrelated n 1) remote true == std.fs.Full
+  assert epocharchive.receive (births n 1 other) remote true == std.fs.Full
   assert epocharchive.records.len == n + 2
-  print "epoch: missing B1 capacity reserved\n"
+  print "epoch: missing member capacity reserved\n"
+}
+
+-- B1 and B2 are known. The missing member cannot supply the omitted B1
+-- dependency, so receiving this close must leave "field notes" current.
+fn omittedbase = {
+  use sys.fs fsresolver.epochs
+  var members = buffer fs.epochs.Key
+  push members (epochs.key 1 "B2")
+  push members (birthkey 100)
+  let close = fs.epochwire.close (epochs.genesis ()) fs.epochs.Close { successor (), members }
+  var saved = fs.Saved { }
+  assert fs.epocharchive.receive close saved true == std.fs.Damaged
+  assert !fs.epocharchive.waiting && fs.epocharchive.records.len == 3
+}
+
+fn queuedclose = {
+  use sys.fs
+  receive 4
+  receive 3
+  var members = buffer fs.epochs.Key
+  push members (fsresolver.epochs.key 2 "A2")
+  let head = sha256 "Anne closes epoch 2 on A2"
+  var remote = fs.Saved { }
+  assert fs.epocharchive.receive (fs.epochwire.close (successor ()) fs.epochs.Close { head, members }) remote true == std.fs.Ok
+  assert fs.epocharchive.waiting && fs.history.len == 1
+  receive 1
+  assert !fs.epocharchive.waiting && fs.blobs.same fs.epocharchive.selected.head head && fs.history.len == 2
+  print "epoch: queued closes completed together\n"
 }
 
 fn checkfinal generation int = {
@@ -211,11 +248,11 @@ fn withdrawal = {
 -- A future version occupies a real journal slot, written with a valid
 -- store checksum. Reopening must refuse the archive, including its prefix.
 fn main = {
-  use sys.fs
+  use sys.fs sys.fs.epocharchive fsresolver.epochs
   let _, boot = endpoint fs.Mount
   var m = try recv boot
   assert fs.mount m == std.fs.Ok
-  fsresolver.epochs.authorhistory ()
+  epochs.authorhistory ()
   let tx, requests = channel std.fs.Request 1
   let answers, rx = channel std.fs.Reply 1
   let done, retired = channel int 1
@@ -250,9 +287,10 @@ fn main = {
     seed ()
     receive 1
     receive 2
+    omittedbase ()
     assert fs.history.len == 3 && fs.projection.check ()
   } else if phase == 21 then {
-    assert fs.history.len == 3 && fs.epocharchive.records.len == 3
+    assert fs.history.len == 3 && epocharchive.records.len == 3
     receive 3
     assert fs.history.len == 3
     receive 4
@@ -262,17 +300,24 @@ fn main = {
   } else if phase == 40 then {
     var bytes = event 1
     bytes[7] = 50
-    assert fs.epocharchive.storeevent bytes fs.epocharchive.Receipt { } 2 == std.fs.Ok
+    assert epocharchive.storeevent bytes epocharchive.Receipt { } 2 == std.fs.Ok
     print "epoch: installed unknown record version\n"
   } else if phase == 30 then {
     withdrawal ()
   } else if phase == 50 || phase == 51 then {
     capacity (phase == 51)
+  } else if phase == 53 then {
+    queuedclose ()
   } else if phase == 52 then {
-    assert fs.epocharchive.waiting
-    receive 1
-    assert !fs.epocharchive.waiting && fs.history.len == 2 && fs.projection.check ()
-    print "epoch: B1 consumed its reservation after reboot\n"
+    assert epocharchive.waiting
+    if epocharchive.saves.len == fs.epochwire.STATEMENTS - 1 then receive 1 else {
+      var saved = fs.Saved { }
+      let x = births 99 fs.epochwire.MEMBER_FACTS (epochs.genesis ())
+      assert epocharchive.receive x saved true == std.fs.Ok
+      assert fs.publication.facts.len == fs.epochwire.FACTS
+    }
+    assert !epocharchive.waiting && fs.history.len == 2 && fs.projection.check ()
+    print "epoch: member consumed its reservation after reboot\n"
   } else panic "unknown epoch fixture"
   client = std.fs.Session { }
   assert try recv retired == 0 && try await worker == 0

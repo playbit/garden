@@ -40,36 +40,30 @@ type Receipt = rec
 
 fn active -> bool = records.len != 0
 
--- Every closed publication names one exact statement in one epoch across
--- the chain. Check even the suffix hidden by a waiting predecessor. Reserve
--- storage for each absent member before committing any input to the journal.
-fn commitments -> std.fs.Status = {
-  use std.fs
-  var claimed = buffer fs.Token
-  var epoch = first
+-- A successor may use only capacity beyond its predecessor's reservation,
+-- just like unrelated evidence. Within one close all members must fit.
+fn room -> bool = {
   var missing = 0
   var unrelated = saves.len > kept.saves
-  for c in closes {
-    for k in c.members {
-      for p in claimed { if fs.same p k.publication then return fs.Damaged }
-      push claimed k.publication
+  var successor = false
+  for j in 0..closes.len {
+    for k in closes[j].members {
       var found = false
       for i in 0..saves.len {
-        let s = ref saves[i]
-        if !epochs.same k s.key then continue
-        if !blobs.same epoch s.epoch then return fs.Damaged
+        if !epochs.same k saves[i].key then continue
         if i == kept.saves then unrelated = false
         found = true
         break
       }
-      if !found then missing = missing + 1
+      if !found then {
+        if waiting && j == kept.closes then successor = true
+        missing = missing + 1
+      }
     }
-    epoch = c.head
   }
   let freefacts = epochwire.FACTS - publication.facts.len
-  if missing > epochwire.STATEMENTS - saves.len || missing > freefacts then return fs.Full
-  if unrelated && missing * epochwire.MEMBER_FACTS > freefacts then return fs.Full
-  fs.Ok
+  if missing > epochwire.STATEMENTS - saves.len || missing > freefacts then return false
+  !(unrelated || successor) || missing * epochwire.MEMBER_FACTS <= freefacts
 }
 
 fn extend h epochwire.Header, tail str -> std.fs.Status = {
@@ -103,7 +97,7 @@ fn extend h epochwire.Header, tail str -> std.fs.Status = {
     let k = saves[saves.len - 1].key
     for i in 0..saves.len - 1 { if epochs.same saves[i].key k then return fs.Damaged }
   } else return fs.Damaged
-  commitments ()
+  fs.Ok
 }
 
 fn storeevent bytes str, local Receipt, slot int -> std.fs.Status = {
@@ -217,7 +211,7 @@ fn prepare bytes str -> std.fs.Status = {
     discard ()
     return fs.Damaged
   }
-  if outcome == epochs.Applied && !projection.room stagedrows then {
+  if !room () || outcome == epochs.Applied && !projection.room stagedrows then {
     discard ()
     return fs.Full
   }

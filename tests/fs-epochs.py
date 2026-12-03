@@ -74,8 +74,12 @@ def main():
         for phase in (50, 51):
             full = tmp / f"capacity-{phase}.img"
             subprocess.run(["cp", "-c", genesis, full], check=True)
-            boot(full, phase, "epoch: missing B1 capacity reserved")
-            boot(full, 52, "epoch: B1 consumed its reservation after reboot")
+            boot(full, phase, "epoch: missing member capacity reserved")
+            boot(full, 52, "epoch: member consumed its reservation after reboot")
+        queued = tmp / "queued.img"
+        subprocess.run(["cp", "-c", genesis, queued], check=True)
+        boot(queued, 53, "epoch: queued closes completed together")
+        boot(queued, 54, "epoch: file 2 final", "/apps/fs.g.bin")
         owner = fixture_owner(tmp)
         before = boot(late, 10, "epoch: staged B1 before publication", owner, cut=True)
         assert "epoch: refused malformed successor while waiting for B1" in before

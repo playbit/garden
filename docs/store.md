@@ -1106,7 +1106,11 @@ once across all close sets and must have a positive sequence. A close extends
 the latest known head, including a head waiting for evidence. The successor
 must be fresh in this chain. Check every close commitment against existing
 statements and earlier commitments on arrival. A matching statement key must
-belong to the epoch being closed, whichever arrives first.
+belong to the epoch being closed, whichever arrives first. Even while waiting,
+the selector checks known members for competing births and verifies that
+their dependencies select exact keys in this or an earlier close, include
+the earlier close sets, agree on logical clocks, and include known ancestors.
+It checks each statement whose complete base is present against that base.
 
 A statement starts with a 56-byte edit header. Its 32-byte stamp is a uint64
 logical clock followed by the publication identity. Next come the uint64
@@ -1145,7 +1149,9 @@ statements including pending and excluded variants, and 256 total facts.
 A close or dependency set has at most 64 entries. A statement has 1–64
 facts. Each absent close member reserves one statement slot and at least one
 fact slot. Unrelated evidence can use only fact space beyond 64 slots per
-absent member. When less space remains, only named members can use it and
+absent member. While waiting, a successor that names additional missing
+members must have room to reserve 64 facts for each missing member across
+both closes. When less space remains, the named statements can use it and
 their actual edits must fit the aggregate limit. Replaying the close sets
 reconstructs these reservations. A refused input consumes no slot.
 Label, name and kind each have a 255-byte limit. Header and payload

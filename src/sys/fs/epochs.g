@@ -58,14 +58,17 @@ fn bitmap count int -> buffer u64 = {
 fn marked bits slice u64, slot int -> bool = bits[slot / 64] & u64 1 << u64 (slot % 64) != 0
 fn mark bits view u64, slot int = { bits[slot / 64] = bits[slot / 64] | u64 1 << u64 (slot % 64) }
 
+fn formed fs int, s ref Save, facts view resolver.Fact -> bool = {
+  if s.edit.fs != fs || !std.fs.same s.key.publication (publication.token s.edit.stamp) || s.deps.len != s.edit.context.len || s.start < 0 || s.count <= 0 || s.start > facts.len - s.count then return false
+  resolver.wellformed s.edit facts[s.start..s.start + s.count]
+}
+
 -- Match the two stamp-ordered histories in one pass. An ancestor's bits
 -- must already be present when its dependent is matched. The private
 -- resolver base contains exactly one statement per publication and birth.
 fn check fs int, slot int, saves view Save, facts view resolver.Fact, checked ref buffer Checked, past int, closed bool -> bool = {
   let s = ref saves[slot]
-  if s.edit.fs != fs || !std.fs.same s.key.publication (publication.token s.edit.stamp) || s.deps.len != s.edit.context.len || s.start < 0 || s.count <= 0 || s.start > facts.len - s.count then return false
   let changes = facts[s.start..s.start + s.count]
-  if !resolver.wellformed s.edit changes then return false
   var base = bitmap checked.len
   var rivals = buffer int
   var groups = buffer resolver.Group
@@ -120,6 +123,41 @@ fn ordered saves view Save, epoch std.fs.Digest, closes view Close, e int -> buf
   order
 }
 
+-- The close fixes its exact keys even when the corresponding saves are
+-- absent. A dependent also fixes each missing member's logical clock.
+type Member = rec key Key, slot int, clock u64
+
+fn member claims slice Member, id std.fs.Token -> int = {
+  for i in 0..claims.len { if std.fs.same claims[i].key.publication id then return i }
+  -1
+}
+
+-- In an incomplete chain, reject contradictions already determined by its
+-- known members. A statement with its whole base present goes through check
+-- exactly as it does in a completed close.
+fn readiness slot int, saves view Save, facts view resolver.Fact, claims view Member, prior int -> Outcome = {
+  let s = ref saves[slot]
+  for i in 0..claims.len {
+    let m = ref claims[i]
+    if i < prior && !contains s.deps m.key then return Invalid
+    if m.slot >= 0 && m.slot != slot && conflict s (ref saves[m.slot]) facts then return Invalid
+  }
+  var ready = Applied
+  for i in 0..s.deps.len {
+    let k = s.deps[i]
+    let stamp = s.edit.context[i]
+    let j = member claims k.publication
+    if j < 0 || !same claims[j].key k || !std.fs.same k.publication (publication.token stamp) then return Invalid
+    let m = ref claims[j]
+    if m.clock != 0 && m.clock != stamp.clock then return Invalid
+    m.clock = stamp.clock
+    if m.slot < 0 then ready = Waiting else {
+      for ancestor in saves[m.slot].deps { if !contains s.deps ancestor then return Invalid }
+    }
+  }
+  ready
+}
+
 -- Waiting fences a close whose selected records are still in transit.
 -- Waiting and Invalid both leave the caller's last completed view intact.
 -- Closed choices are final. Within a close every selected pair
@@ -127,25 +165,36 @@ fn ordered saves view Save, epoch std.fs.Digest, closes view Close, e int -> buf
 fn project fs int, first std.fs.Digest, closes view Close, saves view Save, facts view resolver.Fact, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
   var epoch = first
   var checked = buffer Checked
+  var claims = buffer Member
+  var waiting = false
   var past = 0
   for e in 0..closes.len + 1 {
+    if e == closes.len && waiting then return Waiting
     past = checked.len
+    let prior = claims.len
     var order = ordered saves epoch closes e
     if e < closes.len then {
-      let members = closes[e].members
-      for j in 0..members.len {
-        for k in 0..j {
-          if std.fs.same members[j].publication members[k].publication then return Invalid
+      for k in closes[e].members {
+        if member claims k.publication >= 0 then return Invalid
+        let i = find saves order k
+        var clock = u64 0
+        if i < 0 then {
+          for s in saves { if same s.key k then return Invalid }
+          waiting = true
+        } else {
+          if !formed fs (ref saves[i]) facts then return Invalid
+          clock = saves[i].edit.stamp.clock
         }
-      }
-      if order.len != members.len then {
-        for s in saves {
-          if !resolver.equal s.epoch epoch && contains members s.key then return Invalid
-        }
-        return Waiting
+        push claims Member { k, i, clock }
       }
     }
     for i in order {
+      if waiting then {
+        let state = readiness i saves facts claims prior
+        if state == Invalid then return Invalid
+        if state == Waiting then continue
+      }
+      if e == closes.len && !formed fs (ref saves[i]) facts then continue
       let ok = check fs i saves facts checked past (e < closes.len)
       if !ok && e < closes.len then return Invalid
     }
