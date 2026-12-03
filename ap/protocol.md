@@ -291,7 +291,7 @@ sequenceDiagram
     participant P as Provider
     participant D as Public HTTPS origin
     participant R as Signed-out Garden
-    U->>U: Seal local copy and sync pending job
+    U->>U: Seal local copy
     U->>P: Identify, fresh proof, then PUT(id, descriptor)
     P-->>U: OFFSET of the resumable prefix
     U->>P: Remaining raw payload bytes
@@ -301,7 +301,7 @@ sequenceDiagram
     P->>D: Publish payload by digest, then descriptor by ID
     P->>D: Check descriptor and payload through advertised base
     P-->>U: RETAINED(id)
-    U->>U: Sync receipt and release upload pin
+    U->>U: Record receipt
     R->>P: Discover HTTPS base over garden-info/1
     P-->>R: Read base
     Note over P,R: Reader caches base and AP can stop
@@ -316,8 +316,9 @@ the first client-initiated bidirectional stream after the handshake.
 A request is `00 00 00 01 01`. The reply uses the same big-endian
 four-byte length prefix, opcode `02`, and 1–1024 ASCII bytes holding the
 absolute HTTPS base. The length includes the opcode. Discovery requires
-no account proof. Cache the last verified base by AP name, blob port and
-trust anchor. Garden source-sharing requests carry a payload digest and
+no account proof. The read origin requires a DNS hostname covered by the
+origin certificate. IP literals are unsupported. Cache the last verified
+base by AP name, blob port and trust anchor. Garden source-sharing requests carry a payload digest and
 size. The recipient uses its configured provider's advertised base.
 
 **Anonymous reads.** Append a slash and the Garden Base58 encoding of the
@@ -345,7 +346,9 @@ connection before RETAINED leaves the upload pending. The guest applies
 network idle deadlines and allows a responding provider time to verify and
 commit a large object. The upload requires continued account authorization.
 
-The Garden fixture tracks one job, bound to the ID, account, provider TLS
+After a restart the filesystem waits for a new export request. Repeating
+the export can resume from the provider's OFFSET. The Garden reboot
+fixture tracks one job, bound to the ID, account, provider TLS
 name, port and trust anchor. It seals the bytes first and synchronously
 commits the pending job before connecting. Unlocking the same account on
 reboot reopens the local pin and retries. Only a matching RETAINED over
