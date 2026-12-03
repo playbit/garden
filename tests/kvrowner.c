@@ -794,8 +794,10 @@ static void paired(int64_t bootstrap) {
     control_frame(104, NULL, 0);
     storage_retry_requested = 0;
     uint8_t retry = KVR_STORAGE_RETRY;
+    int     before_retry = hints;
     send_data(&retry, sizeof retry);
     expect_frame(101, 24);
+    CHECK(hints > before_retry); /* Also release the follower's cached NONE. */
     control_frame(103, NULL, 0);
     expect_frame(104, 8);
     CHECK(storage_retry_requested);

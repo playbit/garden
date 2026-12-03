@@ -777,6 +777,10 @@ static void pull_end(void) {
     turn_step();
 }
 
+static int temporary_storage_error(int64_t r) {
+    return r == SYS_E_BUSY || r == SYS_E_FULL || r == KV_E_BUSY || r == KV_E_FULL;
+}
+
 /* The tick belongs to the pair. Keep retrying a refused OPEN until a
  * snapshot starts the next pull, even when neither side's root changes. */
 static void storage_retry_after_delay(void) {
@@ -799,9 +803,7 @@ static void pull_refused(struct store* s, int64_t r, const char* what) {
     send_frame(KVTS_ERROR, err, 2); /* the server ends its session */
     SAY("replicator: store ");
     put_id(s->id);
-    if (r == SYS_E_BUSY || r == SYS_E_FULL
-        || (account.enabled && (r == KV_E_BUSY || r == KV_E_FULL)))
-    {
+    if (r == SYS_E_BUSY || r == SYS_E_FULL || (account.enabled && temporary_storage_error(r))) {
         if (account.enabled)
             storage_retry_after_delay();
         if (r == SYS_E_BUSY || r == KV_E_BUSY) {
@@ -1020,6 +1022,8 @@ static void serve_start(const uint64_t id[2]) {
         put_u64((uint64_t)-opened);
         SAY("); NONE\n");
         send_frame(R_NONE, NULL, 0);
+        if (account.enabled && temporary_storage_error(opened))
+            storage_retry_after_delay();
         return;
     }
     kvt_attach(&st, &skv);
@@ -1032,6 +1036,8 @@ static void serve_start(const uint64_t id[2]) {
         put_u64((uint64_t)-r);
         SAY("); NONE\n");
         send_frame(R_NONE, NULL, 0);
+        if (account.enabled && temporary_storage_error(r))
+            storage_retry_after_delay();
         return;
     }
     session_store = (uint32_t)(s - stores);
@@ -1429,11 +1435,11 @@ static void retry_round(void) {
         return;
     stores[0].want = 1;
     stores[0].none = 0;
+    /* Either side may have cached NONE while this snapshot was busy. */
+    send_id_frame(R_CHANGED, stores[0].id, stores[0].root);
     if (leader) {
         round_wanted = 1;
         round_maybe();
-    } else {
-        send_id_frame(R_CHANGED, stores[0].id, stores[0].root);
     }
 }
 

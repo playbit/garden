@@ -388,12 +388,12 @@ The owner runtime validates leaves, rechecks each winner against the
 current tree, and commits the bound store handle. A busy batch waits
 until the writer yields. A failed batch or owner exit leaves catch-up
 pending. Report a quota refusal at the end of the round. When local capacity
-increases, the owner sends Retry for the selected generation. The leader schedules
-a round. A follower repeats its current CHANGED hint to request that turn on
-the existing pair. For physical storage pressure outside the compartment budget,
+increases, the owner sends Retry for the selected generation. A retry repeats
+the current CHANGED hint on either side so the peer can clear a cached NONE,
+even if the root stayed the same. The leader schedules the round. For physical storage pressure outside the compartment budget,
 the replicator requests a retry from the AP on that pair’s local Channel
 (one byte, value 1, echoed after two seconds). The AP drops the timer when
-the pair ends. A transient snapshot refusal during catch-up schedules
+the pair ends. A transient snapshot refusal while serving or pulling schedules
 another delayed attempt on the same pair. If the requester cannot open its
 local snapshot after HAVE, it ends that KVTS session with ERROR (reason 0)
 before its first PULL. The server releases the snapshot and keeps the pair
