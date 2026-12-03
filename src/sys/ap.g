@@ -25,6 +25,7 @@ type Profile = rec
   ca arr 3972 byte,
   namesize int,
   casize int,
+  readcasize int,
   account arr 16 byte,
   slot byte,
   display buffer 254 byte,
@@ -92,7 +93,7 @@ type Enrollment = rec slot byte, account arr 16 byte, email buffer 254 byte
 -- The relay's address, name and trust anchor, and no key. A blob port and
 -- an enrollment are optional.
 fn profile record str, enrolling ref Enrollment -> opt Profile = {
-  if record.len < 12 || record[2] != 1 && record[2] != 3 then return None
+  if record.len < 12 || record.len > 3980 || record[2] != 1 && record[2] != 3 && record[2] != 4 then return None
   var p = Profile { }
   for i in 0..4 { p.ip[i] = record[3 + i] }
   p.port = u16 record[7] << 8 | u16 record[8]
@@ -104,11 +105,19 @@ fn profile record str, enrolling ref Enrollment -> opt Profile = {
   for i in 0..n { p.name[i] = record[12 + i] }
   for i in 0..p.casize { p.ca[i] = record[12 + n + i] }
   var tail = record.len - end
-  if record[2] == 3 then {
+  if record[2] == 3 || record[2] == 4 then {
     if tail < 2 then return None
     p.blobport = u16 record[record.len - 2] << 8 | u16 record[record.len - 1]
     if p.blobport == 0 then return None
     tail = tail - 2
+    if record[2] == 4 then {
+      if tail < 3 then return None
+      let length = int record[record.len - 4] * 256 + int record[record.len - 3]
+      if length == 0 || length > tail - 2 || length > p.ca.len - p.casize then return None
+      tail = tail - length - 2
+      for i in 0..length { p.ca[p.casize + i] = record[end + tail + i] }
+      p.readcasize = length
+    }
   }
   enrolling = Enrollment { }
   if tail == 0 then return Some p
@@ -400,6 +409,7 @@ fn session t ref Transfer, profile Profile, q ref std.quic.Service, v ref std.va
     var c = connected
     if let opened = stream then {
       var s = opened
+      let _ = go refreshprofile std.quic.Service { clone q.out } active (discoverystart ())
       var r = std.ap.Reader { deadline = monotime () + 10sec }
       conversation t p s r v state source version earlyjoin joined retrycold
       if r.malformed && version == epoch then std.quic.closewitherror c 1
@@ -554,6 +564,7 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
 fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var q = service
   var v = keeper
+  var discovery = HomeWork { }
   var closed = false
   var carry = buffer 8000 byte
   var ready = false
@@ -562,9 +573,16 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
     if let record = portrecord (clone records) closed carry then {
       var enrolling = Enrollment { }
       if record[2] == 2 && record.len == 7 then {
-        if ready then { for i in 0..4 { active.ip[i] = record[3 + i] } }
+        if ready then {
+          if !std.ap.equal active.ip record[3..7] then retirediscovery ()
+          for i in 0..4 { active.ip[i] = record[3 + i] }
+          if active.blobport != 0 then discovery.worker = Some (go refreshprofile std.quic.Service { clone q.out } active (discoverystart ()))
+        }
       } else if let named = profile record enrolling then {
-        if !ready then active = named
+        if !ready then {
+          retirediscovery ()
+          active = named
+        }
         let work = go provision std.quic.Service { clone q.out } (std.vault.share v) enrolling ready
         var done = Provision { status = std.vault.Closed }
         if let ended = await work then done = ended
@@ -578,6 +596,7 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
           print "Garden AP profile unlocked\n"
         }
         if !ready && (open || home) then {
+          if active.blobport != 0 then discovery.worker = Some (go refreshprofile std.quic.Service { clone q.out } active (discoverystart ()))
           ready = send out (Some active)
           serving = ready
           if ready && home then { let _ = send notify (copy "") }
@@ -588,35 +607,168 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
   if !ready then { let _ = send out None }
 }
 
--- Downloads are anonymous. For an upload, bind authentication and stream
--- handoff to the same active account that accepted the request.
+-- Capacity is per Garden profile space. Different APs, or an AP with a
+-- new trust anchor, never inherit another provider's advertised base.
+type ReadBase = rec provider std.fs.Digest, url buffer 1024 byte
+
+persist readbases buffer 8 ReadBase
+
+-- Issue an order while taking the endpoint snapshot, before starting a
+-- coroutine. A route change retires all outstanding replies. On the same
+-- route only a successfully verified reply supersedes an earlier one.
+global discoverysequence int = 0
+
+global latestdiscovery int = 0
+
+fn discoverystart -> int = {
+  discoverysequence = discoverysequence + 1
+  discoverysequence
+}
+
+fn retirediscovery = { latestdiscovery = discoverysequence }
+
+fn providerid p ref Profile -> std.fs.Digest = {
+  var identity = buffer 288 byte
+  for b in sha256 p.ca[0..p.casize] { push identity b }
+  push identity (byte (p.blobport >> 8))
+  push identity (byte (p.blobport & 255))
+  for b in p.name[0..p.namesize] { push identity b }
+  sha256 identity
+}
+
+fn cachedbase p ref Profile -> buffer 1024 byte = {
+  let identity = providerid p
+  for entry in readbases { if std.ap.equal entry.provider identity then return entry.url }
+  buffer 1024 byte
+}
+
+fn rememberbase p ref Profile, order int, url str -> bool = {
+  if order <= latestdiscovery then return false
+  if let _ = std.http3.base url then { } else return false
+  latestdiscovery = order
+  var entry = ReadBase { provider = providerid p }
+  for b in url { push entry.url b }
+  for i in 0..readbases.len {
+    if std.ap.equal readbases[i].provider entry.provider then {
+      if !std.ap.equal readbases[i].url entry.url then {
+        readbases[i] = entry
+        commit readbases
+      }
+      return true
+    }
+  }
+  if readbases.len == 8 then {
+    for i in 1..8 { readbases[i - 1] = readbases[i] }
+    readbases[7] = entry
+  } else push readbases entry
+  commit readbases
+  true
+}
+
+fn discoverbase q ref std.quic.Service, p ref Profile, order int -> bool = {
+  if p.blobport == 0 then return false
+  let _, connected = std.quic.connect q p.ip p.blobport p.name[0..p.namesize] "garden-info/1" p.ca[0..p.casize]
+  if let c = connected then {
+    var conn = c
+    let _, opened = std.quic.firststream conn
+    if let stream = opened then {
+      var s = stream
+      if !std.ap.writeframe s 1 "" then return false
+      var reader = std.ap.Reader { deadline = monotime () + 10sec }
+      let n, op = std.ap.prefix reader s
+      if op != 2 || n < 2 || n > 1025 then return false
+      var bytes = arr 1024 byte
+      if !std.ap.take reader s bytes[0..n - 1] then return false
+      return rememberbase p order bytes[0..n - 1]
+    }
+  }
+  false
+}
+
+fn refreshprofile service std.quic.Service, profile Profile, order int -> int = {
+  var q = service
+  var p = profile
+  let _ = discoverbase q p order
+  0
+}
+
+fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -> bool = {
+  if open.size < 0 || p.blobport == 0 then return false
+  var url = cachedbase p
+  if open.base.len > 0 then {
+    if !std.ap.equal open.base url then return false
+  } else if url.len == 0 then {
+    let _ = discoverbase q p (discoverystart ())
+    url = cachedbase p
+  }
+  if let origin = std.http3.base url then {
+    var o = origin
+    var ip = arr 4 byte
+    if std.quic.x509.matches p.name[0..p.namesize] o.host then ip = p.ip
+    let ca = if p.readcasize > 0 then p.ca[p.casize..p.casize + p.readcasize] else p.ca[0..p.casize]
+    let _, connection = std.quic.connect q ip o.port o.host "h3" ca
+    if let c = connection then {
+      var conn = c
+      if let control = std.http3.control conn then {
+        let _, stream = std.quic.firststream conn
+        if let selected = stream then {
+          var s = selected
+          if std.http3.get s o open.digest then {
+            let peer = go std.http3.peer.run conn
+            let served = sendbody open s url
+            drop peer
+            drop control
+            return served
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
+-- One channel message fits the cross-cell inline limit. A dropped reader
+-- terminates the request and releases its QUIC connection on scope exit.
+fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte -> bool = {
+  var body = std.http3.Body { reader = std.ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT, idle = fs.transfer.TIMEOUT }, expected = open.size }
+  var bytes = arr 3844 byte
+  let out, input = channel arr byte
+  if send open.reply fs.transfer.Offer { base = url, body = Some input } then {
+    loop {
+      let n = std.http3.read body s bytes[4..bytes.len]
+      if !send out (fs.transfer.chunk n bytes) || n <= 0 then break
+    }
+  }
+  true
+}
+
+-- Bind the upload proof and stream handoff to the same active account.
 fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open ref fs.transfer.Open -> bool = {
+  if !open.upload then return readobject q p open
   let version = epoch
-  if p.blobport == 0 || open.upload && (!p.enrolled || !serving) then return false
+  if p.blobport == 0 || !p.enrolled || !serving then return false
   let name = p.name[0..p.namesize]
   let _, connected = std.quic.connect q p.ip p.blobport name "garden-blob/2" p.ca[0..p.casize]
   if let c = connected then {
     var conn = c
     let _, ready = std.quic.firststream conn
     if let s = ready then {
+      use std.ap
       var stream = s
-      if open.upload then {
-        use std.ap
-        var r = ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT }
-        if !writecurrent stream (ap.identify p.account) version r.deadline then return false
-        let nonce = ap.challenge r stream
-        if nonce.len != 32 || epoch != version then return false
-        let signed, signature = account.proof v p.slot name p.account ap.BlobLogin nonce
-        if !signed || epoch != version then return false
-        if !writecurrent stream (ap.proofframe signature) version r.deadline then return false
-        var state = ap.Session { }
-        if ap.welcome r stream state != ap.Admitted || epoch != version then return false
-        uploadconnection = Some conn
-      }
-      if send open.reply fs.transfer.Offer { Some (clone stream.out), Some (clone stream.inbox) } then {
+      var r = ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT }
+      if !writecurrent stream (ap.identify p.account) version r.deadline then return false
+      let nonce = ap.challenge r stream
+      if nonce.len != 32 || epoch != version then return false
+      let signed, signature = account.proof v p.slot name p.account ap.BlobLogin nonce
+      if !signed || epoch != version then return false
+      if !writecurrent stream (ap.proofframe signature) version r.deadline then return false
+      var state = ap.Session { }
+      if ap.welcome r stream state != ap.Admitted || epoch != version then return false
+      uploadconnection = Some conn
+      if send open.reply fs.transfer.Offer { tx = Some (clone stream.out), rx = Some (clone stream.inbox) } then {
         let _ = recv open.done
       }
-      if open.upload then { uploadconnection = None }
+      uploadconnection = None
       return true
     }
   }
@@ -630,7 +782,7 @@ fn blobstreams q std.quic.Service, keeper std.vault.Link, requests rchan fs.tran
     var p = active
     var service = std.quic.Service { clone q.out }
     if p.namesize == 0 || !blobstream service v p open then {
-      let _ = send open.reply fs.transfer.Offer { }
+      let _ = send open.reply fs.transfer.Offer { status = fs.blobs.Unavailable }
     }
   }
   0

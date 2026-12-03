@@ -279,17 +279,18 @@ oldhash=$(graph a.store hash uses old.call)
 graph a.store import uses "$OUT/short" >/dev/null
 [ "$(graph a.store hash uses old.call)" = "$oldhash" ] || fail "changed historical binding on export"
 
-# At 2 MiB of stored text, editable backticks must neither exhaust the byte
+# At the stored text limit, editable backticks must neither exhaust the byte
 # budget nor wrap a 99-column line and insert another semicolon token.
+source_bytes=$((2144 * 1024))
 limit=$OUT/legacy-limit
 mkdir -p "$limit/use"
 for ns in a b use/yy d; do
-  awk -v ns="$ns" 'BEGIN {
+  awk -v ns="$ns" -v source_bytes="$source_bytes" 'BEGIN {
     fn = "fn `use` `use` int -> int = `use`"
     if (ns == "a") fn = "fn f `use` int -> int = { @`use`.yy.n () + @`use`.yy.n () + @`use`.yy.n () }"
     if (ns == "use/yy") fn = "fn n -> int = 1"
     if (ns == "d") fn = sprintf("fn `use` -> str = { \"%077d\" }", 0)
-    pad = 524288 + gsub(/`/, "`", fn) - length(fn) - 5
+    pad = source_bytes / 4 + gsub(/`/, "`", fn) - length(fn) - 5
     printf "-- "
     while (pad >= 1024) { printf "%01024d", 0; pad -= 1024 }
     printf "%0*d\n%s\n", pad, 0, fn
@@ -302,12 +303,12 @@ cmp "$limit/d.g" "$OUT/legacy-export/d.g" || fail "quoting a legacy name changed
 [ "$(graph a.store import limit "$OUT/legacy-export")" = "$root" ] || fail "legacy limit changed the root"
 printf ' ' >>"$limit/a.g"
 if "$lang" graph "$OUT/a.store" import limit "$limit" >"$OUT/over" 2>&1; then
-  fail "ordinary bytes exceeded the 2 MiB source limit"
+  fail "accepted ordinary bytes beyond the source limit"
 fi
-grep -q 'larger than 2097152 bytes' "$OUT/over" || fail "expected the source limit"
+grep -q "larger than $source_bytes bytes" "$OUT/over" || fail "expected the source limit"
 
 # The shorter directive for two absolute calls would cost one extra token.
-# Fill the rest of the historical token budget with two ordinary functions.
+# Fill the rest of the token budget with two ordinary functions.
 dense=$OUT/token-limit
 mkdir -p "$dense/longnamespace"
 echo 'fn `use` longnamespace int -> int = { @longnamespace.fs.n () + @longnamespace.fs.n () }' >"$dense/app.g"
@@ -315,7 +316,7 @@ echo 'fn n -> int = 1' >"$dense/longnamespace/fs.g"
 for ns in b c; do
   awk -v ns="$ns" 'BEGIN {
     print "fn f -> int = {"
-    n = ns == "b" ? 131040 : 131077
+    n = ns == "b" ? 133088 : 133125
     for (i = 0; i < n; i++) print "  0"
     print "}"
   }' >"$dense/$ns.g"

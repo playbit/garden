@@ -120,6 +120,7 @@ static uint8_t       fs_payload[32];
 static int           fs_pinned;
 static int64_t       source_asset_scope, source_asset_session, source_asset_updates, fs_root;
 static int64_t       blob_provider, blob_requests, source_fs_root, source_fs_accept;
+static int64_t       blob_read_port;
 static int64_t       fs_number(const char** cursor);
 static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
 static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
@@ -963,6 +964,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
         case SYS_BOOT_AGENT:     agent = cap; return;
         case SYS_BOOT_PEER:      peer = cap; return;
         case SYS_BOOT_VAULT:     vault_port = cap; return;
+        case SYS_BOOT_BLOB_READ: blob_read_port = cap; return;
         case SYS_BOOT_GPU_RING:  gpu_ring = cap; return;
         case SYS_BOOT_GPU:       gpu = cap; return;
         case SYS_BOOT_WORDS:
@@ -2507,7 +2509,7 @@ struct fs_mount {
     uint64_t            root, id[2], epoch[2];
     int64_t             first, last, error;
     uint8_t             copy_domain[SHA256_SIZE];
-    struct sys_cap_slot provider, source;
+    struct sys_cap_slot provider, source, web_send, web_recv;
 };
 
 static int64_t send_fs_mount(
@@ -2605,6 +2607,18 @@ static int64_t fs_boot(void) {
         if (r >= 0) {
             caps[n++] = r;
             m.source.tag = 1;
+        }
+    }
+    if (r >= 0 && blob_read_port && source_fs_accept) {
+        r = cell_cap_clone(blob_read_port, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        if (r >= 0) {
+            caps[n++] = r;
+            m.web_send.tag = 1;
+            r = cell_cap_clone(blob_read_port, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        }
+        if (r >= 0) {
+            caps[n++] = r;
+            m.web_recv.tag = 1;
         }
     }
     if (r >= 0)

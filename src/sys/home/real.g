@@ -790,7 +790,7 @@ fn readhash full str, t str = {
   if i < 0 || t.len < 130 || t[64] != 32 || !look.ishex t[65..129] then return
   let code = look.unhex t[65..129]
   data.entries[i].program = buffer 64 byte
-  let b = look.base58 code[0..32]
+  let b = std.base58.encode code[0..32]
   data.add (ref data.entries[i].program) b
 }
 

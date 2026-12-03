@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readBase } from "../host/web/blob.js";
 import { bootArgs } from "../host/web/boot.mjs";
 
 const child = "/garden/_build/tests/stockkid.g.bin";
@@ -19,3 +20,8 @@ check(['quiet prog0="/garden/a  b/../c  d"'], "/garden/c  d", true);
 check([`other="text prog0=${child}"`], child, false);
 check([`prog0='${child}'`], child, false);
 check(["first=0", `prog0="${child}"`], child, false);
+
+assert.equal(readBase("https://storage.example/blobs/v1/"), "https://storage.example/blobs/v1");
+for (const path of ["{release}", "<release>", '"release"', "%7Brelease%7D"]) {
+    assert.throws(() => readBase("https://storage.example/" + path), /Invalid blob read base/);
+}

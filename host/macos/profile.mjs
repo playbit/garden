@@ -15,7 +15,7 @@ const publicName = 'ap.garden.playbit.app';
 // The explicit form also serves local relays with an independent TLS name.
 const [host, portPair, name, cert, secretPath, account, seedFile, email] =
   [2, 5].includes(args.length)
-    ? [publicName, '4433', publicName, new URL('./amazon-root-ca-3.pem', import.meta.url), ...profile]
+    ? [publicName, '4433,4434', publicName, new URL('./amazon-root-ca-3.pem', import.meta.url), ...profile]
     : profile;
 const [portText, blobPort] = (portPair ?? '').split(',');
 const portNumber = s => /^[0-9]+$/.test(s) && +s > 0 && +s <= 65535;
@@ -55,8 +55,15 @@ function readPrivate(path) {
 const ip = isIPv4(host) ? host : (await resolve4(host))[0];
 if (!isIPv4(ip)) throw Error('profile endpoint has no IPv4 address');
 const ca = new X509Certificate(readFileSync(cert)).raw;
-const provider = Buffer.alloc(blobPort ? 2 : 0);
-if (blobPort) provider.writeUInt16BE(+blobPort);
+const readCAFile = process.env.GARDEN_BLOB_CA;
+if (readCAFile && !blobPort) throw Error('GARDEN_BLOB_CA requires a public blob port');
+const readCA = readCAFile ? new X509Certificate(readFileSync(readCAFile)).raw : undefined;
+const provider = Buffer.alloc(readCA ? readCA.length + 4 : blobPort ? 2 : 0);
+if (readCA) {
+    readCA.copy(provider);
+    provider.writeUInt16BE(readCA.length, readCA.length);
+}
+if (blobPort) provider.writeUInt16BE(+blobPort, provider.length - 2);
 let enrollment = Buffer.alloc(0);
 let accountKey;
 if (account) {
@@ -131,7 +138,7 @@ if (opened === LOCKED) {
 
 const header = Buffer.alloc(12);
 header.writeUInt16BE(provider.length + 10 + name.length + ca.length + enrollment.length);
-header[2] = blobPort ? 3 : 1;
+header[2] = readCA ? 4 : blobPort ? 3 : 1;
 Buffer.from(ip.split('.').map(Number)).copy(header, 3);
 header.writeUInt16BE(+portText, 7);
 header[9] = name.length;

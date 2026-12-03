@@ -1150,6 +1150,7 @@
  * port, SEND and RECV, which init moves to the vault's cell and to no
  * other (docs/vault.md). Its bytes are the device secret's records. */
 #define SYS_BOOT_VAULT      26
+#define SYS_BOOT_BLOB_READ  27 /* anonymous browser object reader, duplex Channel for fs */
 #define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
 #define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
 #define SYS_BOOT_GPU_CELL   17
@@ -1403,7 +1404,7 @@ _Static_assert(sizeof(struct sys_udp_timer) == 16, "UDP timer");
 struct sys_udp_route {
     uint16_t kind; /* SYS_UDP_ROUTE */
     uint16_t reserved;
-    uint32_t zero;
+    uint32_t resolver; /* question: zero; answer: DHCP IPv4 DNS server in wire order, or zero */
 };
 _Static_assert(sizeof(struct sys_udp_route) == 8, "UDP route");
 

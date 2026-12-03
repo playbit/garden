@@ -17,13 +17,13 @@ fn call worker wchan blobworker.Request, op byte, id std.fs.Digest, stream opt s
 fn exchange q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile, worker wchan blobworker.Request, op byte, id std.fs.Digest -> sys.fs.blobs.Status = {
   use sys.fs.blobs
   let name = p.name[0..p.namesize]
-  let _, connected = std.quic.connect q p.ip p.port name "garden-blob/2" p.ca[0..p.casize]
+  let _, connected = std.quic.connect q p.ip p.blobport name "garden-blob/2" p.ca[0..p.casize]
   if let c = connected then {
     var conn = c
     let _, ready = std.quic.firststream conn
     if let selected = ready then {
       var stream = selected
-      if op != blobworker.FETCH && p.enrolled then {
+      if p.enrolled then {
         use std.ap
         var r = ap.Reader { }
         if !ap.writebytes stream (ap.identify p.account) then return blobs.Unavailable
@@ -40,20 +40,23 @@ fn exchange q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile, 
   blobs.Unavailable
 }
 
-fn provider p ref sys.ap.Profile -> std.fs.Digest = {
-  var material = buffer 288 byte
-  for b in sha256 p.ca[0..p.casize] { push material b }
-  push material (byte (p.port >> 8))
-  push material (byte (p.port & 255))
-  for b in p.name[0..p.namesize] { push material b }
-  sha256 material
+fn reads service std.quic.Service, profile sys.ap.Profile, requests rchan sys.fs.transfer.Open -> int = {
+  var q = service
+  var p = profile
+  for request in requests {
+    var open = request
+    if !sys.ap.readobject q p open then {
+      let _ = send open.reply sys.fs.transfer.Offer { status = sys.fs.blobs.Unavailable }
+    }
+  }
+  0
 }
 
 fn retry q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile, worker wchan blobworker.Request, op byte = {
   use sys.fs.uploads sys.fs
   if !p.enrolled || uploads.jobs.len == 0 then return
   var job = uploads.jobs[0]
-  let dest = provider p
+  let dest = sys.ap.providerid p
   if job.state != uploads.Pending || !uploads.matches job job.id p.account dest then return
   assert call (clone worker) blobworker.PIN job.id None == fs.blobs.Ok
   print "pending upload pinned\n"
@@ -77,7 +80,7 @@ fn enlist v ref std.vault.Link, e ref sys.ap.Enrollment = {
 }
 
 fn main = {
-  use sys.fs sys.fs.uploads sys.ap
+  use sys.fs sys.ap sys.fs.uploads std.vault
   let _, input = endpoint ap.Boot
   var boot = try recv input
   var compartment = try recv input
@@ -86,7 +89,7 @@ fn main = {
   let tovault = compartment.tovault
   let fromvault = compartment.vault
   var q = std.quic.Service { try service }
-  var v = std.vault.link (try tovault) (try fromvault)
+  var v = vault.link (try tovault) (try fromvault)
   let port = try setup
   let worker, requests = channel blobworker.Request
   let _ = try spawn (prog blobworker.main) "archive" requests
@@ -98,17 +101,20 @@ fn main = {
   var changed = false
   ap.active = p
   let _ = ap.account.claim enrolling.slot
-  let _ = ap.account.reload v false changed
+  let status = ap.account.reload v false changed
+  assert status == vault.Ok || status == vault.Absent
   if enrolling.slot != 0 && !ap.active.enrolled then enlist v enrolling
   p = ap.active
   print "blob profile enrolled=" (if p.enrolled then 1 else 0) "\n"
   if uploads.jobs.len == 1 && uploads.jobs[0].state == uploads.Retained then {
     var job = uploads.jobs[0]
-    assert p.enrolled && uploads.matches job job.id p.account (provider p)
+    assert p.enrolled && uploads.matches job job.id p.account (ap.providerid p)
     print "reopened retained receipt "
     blobs.hex job.id
     print "\n"
   }
+  let dest, requests2 = channel fs.transfer.Open
+  let _ = go reads std.quic.Service { clone q.out } p requests2
   retry q v p (clone worker) blobworker.UPLOAD
   while !closed {
     if let record = ap.portrecord (clone port) closed carry then {
@@ -129,15 +135,17 @@ fn main = {
       if op == 1 || op == 8 then {
         assert p.enrolled
         if op == 1 then assert call (clone worker) blobworker.SEED id None == blobs.Ok
-        assert uploads.queue id p.account (provider p)
+        assert uploads.queue id p.account (ap.providerid p)
         retry q v p (clone worker) blobworker.CUT
       } else if op == 2 then {
         assert p.enrolled && call (clone worker) blobworker.PIN id None == blobs.Ok
-        assert uploads.queue id p.account (provider p)
+        assert uploads.queue id p.account (ap.providerid p)
         retry q v p (clone worker) blobworker.UPLOAD
       } else if op == 3 || op == 5 || op == 6 then {
         assert !p.enrolled && call (clone worker) blobworker.PIN id None == blobs.Unavailable
-        let result = exchange q v p (clone worker) blobworker.FETCH id
+        let out, answer = channel blobs.Status
+        try send worker blobworker.Request { op = blobworker.FETCH, id = id, objects = Some (clone dest), reply = out }
+        let result = try recv answer
         if op == 3 then {
           assert result == blobs.Ok
           assert call (clone worker) blobworker.CHECK id None == blobs.Ok
@@ -152,6 +160,13 @@ fn main = {
             print "interrupted fetch unavailable, blob absent\n"
           }
         }
+      } else if op == 9 then {
+        assert ap.discoverbase q p (ap.discoverystart ())
+        print "discovered read base " (ap.cachedbase p) "\n"
+      } else if op == 10 then {
+        let base = ap.cachedbase p
+        assert base.len > 0
+        print "cached read base " base "\n"
       } else if op == 4 then {
         assert !p.enrolled
         assert exchange q v p (clone worker) blobworker.CHECKDENIAL id == blobs.Ok

@@ -30,7 +30,8 @@ func signingKey(ed bool) (crypto.Signer, error) {
 	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 }
 
-func identity(now time.Time, ed bool) ([]tls.Certificate, []byte, error) {
+func identity(now time.Time, test string) ([]tls.Certificate, []byte, error) {
+	ed := test == "ed25519"
 	caKey, err := signingKey(ed)
 	if err != nil {
 		return nil, nil, err
@@ -69,6 +70,20 @@ func identity(now time.Time, ed bool) ([]tls.Certificate, []byte, error) {
 	certs := []tls.Certificate{
 		{Certificate: [][]byte{cert}, PrivateKey: leafKey},
 		{Certificate: [][]byte{expired}, PrivateKey: leafKey},
+	}
+	if test == "p256" {
+		// Public CDNs may send an alternate issuer above the configured root.
+		otherKey, err := signingKey(false)
+		if err != nil {
+			return nil, nil, err
+		}
+		other := *ca
+		other.Subject = pkix.Name{CommonName: "Alternative issuer"}
+		cross, err := x509.CreateCertificate(rand.Reader, ca, &other, caKey.Public(), otherKey)
+		if err != nil {
+			return nil, nil, err
+		}
+		certs[0].Certificate = append(certs[0].Certificate, cross)
 	}
 	leaf.NotBefore, leaf.NotAfter = now.Add(-time.Hour), now.Add(time.Hour)
 	for i, names := range [][]string{nil, {"w*.garden.test"}} {

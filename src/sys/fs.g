@@ -19,7 +19,9 @@ type Mount = rec
   error int,
   copydomain std.fs.Digest,
   provider opt wchan transfer.Open,
-  source opt rchan std.fs.Attach
+  source opt rchan std.fs.Attach,
+  websend opt wchan arr byte,
+  webrecv opt rchan arr byte
 
 type Handle = rec
   owner int,
@@ -756,7 +758,8 @@ type Sessions = rec
   count int,
   workers arr SESSIONS opt task int,
   provider shared.Client,
-  transferworker opt task int
+  transferworker opt task int,
+  webworker opt task int
 
 fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int = {
   var slot = -1
@@ -794,6 +797,11 @@ fn sessions m ref Mount, mounted std.fs.Status = {
     source = root
     let port, work = channel shared.Operation 1
     table.provider.out = Some port
+    if let tx = m.websend then if let rx = m.webrecv then {
+      let opens, requests = channel transfer.Open 1
+      table.webworker = Some (go webread.serve requests tx rx)
+      m.provider = Some opens
+    }
     table.transferworker = Some (go shared.worker work shared.Provider { m.provider })
   }
   loop {

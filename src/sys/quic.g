@@ -24,6 +24,7 @@ type Connection = rec
   live bool,
   peer std.quic.device.Address,
   prefixed bool,
+  acceptdeadline MonoTime,
   cachekey arr 32 byte,
   pending opt wchan std.quic.ConnOffer,
   port Port,
@@ -47,6 +48,16 @@ global nextticket int
 global states arr 4 std.quic.transport.State
 global serial int
 global count int
+
+-- One lookup at a time. Other established connections keep making progress
+-- while the dispatcher waits for the DHCP route or a DNS response.
+type Lookup = rec
+  request opt std.quic.Request,
+  query buffer std.quic.dns.QUERY_MAX byte,
+  retry MonoTime,
+  expires MonoTime
+
+global resolver std.quic.device.Address
 
 fn reader c int, s int, gen int, rx rchan arr byte, events wchan Event -> int = {
   for bytes in rx {
@@ -284,7 +295,7 @@ fn flush connections ref arr 4 Connection, g ref std.quic.device.Grants, c int, 
 }
 
 fn close connections ref arr 4 Connection, g ref std.quic.device.Grants, c int = {
-  for s in 0..8 { release connections c s }
+  for s in 0..connections[c].streams.len { release connections c s }
   std.quic.transport.close states[c]
   let _ = flush connections g c (monotime ())
   states[c] = std.quic.transport.State { }
@@ -320,7 +331,31 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
         } else if status != quic.Ok then close connections g c
       }
       if connections[c].live then {
-        for s in 0..8 {
+        let acceptby = connections[c].acceptdeadline
+        if acceptby != 0 then {
+          let accepted, index = open c quic.AcceptUni
+          if accepted != quic.Again || now >= acceptby then {
+            connections[c].acceptdeadline = 0
+            if let out = connections[c].reply then {
+              var sent = false
+              if accepted == quic.Ok then {
+                sent = streamoffer connections c index quic.AcceptUni (clone out) (clone events)
+                if !sent then transport.release states[c] index
+              } else {
+                sent = select {
+                  send out quic.StreamOffer { head = quic.Header { quic.AcceptUni, accepted } } => true
+                  default => false
+                }
+              }
+              connections[c].reply = Some out
+              if !sent then {
+                close connections g c
+                continue
+              }
+            }
+          } else if next == 0 || next > acceptby then next = acceptby
+        }
+        for s in 0..connections[c].streams.len {
           let until = connections[c].streams[s].readdeadline
           if until != 0 then {
             let r = transport.read states[c] s
@@ -342,6 +377,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
 fn open c int, op std.quic.Op -> std.quic.Status, int = {
   use std.quic
   if count >= 12 then return quic.Again, 0
+  if op == quic.OpenUni || op == quic.AcceptUni then return quic.transport.unistream states[c] (op == quic.AcceptUni)
   if op == quic.Open then return quic.transport.open states[c]
   quic.transport.accept states[c]
 }
@@ -358,7 +394,8 @@ fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Ev
           return false
         }
       }
-    } else if e.size != 8 || h.op != quic.Open && h.op != quic.Accept then return false
+    } else if e.size != 8 || h.op != quic.Open && h.op != quic.Accept && h.op != quic.OpenUni && h.op != quic.AcceptUni then return false
+    if connections[c].acceptdeadline != 0 then return false
     if let out = connections[c].reply then {
       var status = quic.Invalid
       var s = -1
@@ -368,8 +405,13 @@ fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Ev
         s = id
       }
       var sent = false
+      if status == quic.Again && h.op == quic.AcceptUni then {
+        connections[c].acceptdeadline = monotime () + 200ms
+        connections[c].reply = Some (clone out)
+        return true
+      }
       if status == quic.Ok then {
-        assert s >= 0 && s < 8 && connections[c].streams[s].port.gen == 0
+        assert s >= 0 && s < connections[c].streams.len && connections[c].streams[s].port.gen == 0
         sent = streamoffer connections c s h.op (clone out) events
         if !sent then quic.transport.release states[c] s
       } else {
@@ -437,12 +479,73 @@ fn handle connections ref arr 4 Connection, g ref std.quic.device.Grants, e ref 
   } else if e.gen == connections[c].streams[s].port.gen && (e.size < 0 || !data connections c s e) then release connections c s
 }
 
-fn incoming connections ref arr 4 Connection, bytes str = {
+fn dial lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.device.Grants, incoming std.quic.Request = {
+  use std.quic
+  var request = incoming
+  if load u32 request.ip 0 != 0 || !valid request then {
+    start connections request
+    return
+  }
+  if lookup.expires != 0 then {
+    connectreply (clone request.reply) request.head.op quic.Again
+    return
+  }
+  var id = arr 2 byte
+  if !randombytes id || !quic.device.route g then {
+    connectreply (clone request.reply) request.head.op quic.Lost
+    return
+  }
+  let now = monotime ()
+  resolver = quic.device.Address { port = 53 }
+  lookup = Lookup { query = quic.dns.question request.body[0..int request.namesize] id true, retry = now, expires = now + 5sec, request = Some request }
+}
+
+fn dnspump lookup ref Lookup, g ref std.quic.device.Grants, next MonoTime -> MonoTime = {
+  if lookup.expires == 0 then return next
+  let now = monotime ()
+  if now >= lookup.expires then {
+    if let q = lookup.request then connectreply (clone q.reply) q.head.op std.quic.Lost
+    lookup = Lookup { }
+    return next
+  }
+  var due = lookup.expires
+  if load u32 resolver.ip 0 != 0 then {
+    if now >= lookup.retry then {
+      let _ = std.quic.device.sendpacket g resolver lookup.query
+      lookup.retry = now + 1sec
+    }
+    if lookup.retry < due then due = lookup.retry
+  }
+  if next == 0 || next > due then due else next
+}
+
+fn incoming lookup ref Lookup, connections ref arr 4 Connection, bytes str = {
   use std.quic
   if bytes.len <= 8 || bytes.len > 1460 then return
   if let hdr = decode quic.device.Datagram bytes[0..8] then {
     var d = hdr
     if d.kind != 1 then return
+    if lookup.expires != 0 && quic.device.same resolver d then {
+      use std.quic.dns
+      var ip = arr 4 byte
+      let result = dns.answer bytes[8..bytes.len] lookup.query ip
+      if result == dns.Ignore then return
+      if let saved = lookup.request then {
+        var id = arr 2 byte
+        if result == dns.RetryPlain && randombytes id then {
+          if id[0] == lookup.query[0] && id[1] == lookup.query[1] then id[0] = id[0] ^ 1
+          lookup.query = dns.question saved.body[0..int saved.namesize] id false
+          lookup.retry = 0
+          lookup.request = Some saved
+        } else {
+          lookup = Lookup { }
+          var req = saved
+          req.ip = ip
+          if result == dns.Resolved && load u32 ip 0 != 0 then start connections req else connectreply (clone req.reply) req.head.op quic.Lost
+        }
+      }
+      return
+    }
     let now = monotime ()
     for c in 0..4 {
       if connections[c].live && quic.device.same connections[c].peer d && quic.transport.owns states[c] bytes[8..bytes.len] then {
@@ -464,11 +567,12 @@ fn main = {
   var routed = false
   var connections = arr 4 Connection
   var serviceclosed = false
+  var lookup = Lookup { }
   var armed = ZERO
   loop {
-    let next = pump connections g routed (clone events)
+    let next = dnspump lookup g (pump connections g routed (clone events))
     if serviceclosed then {
-      var live = false
+      var live = lookup.expires != 0
       for c in 0..4 { live = live || connections[c].live }
       if !live && retry.port.gen == 0 then break
     }
@@ -479,12 +583,15 @@ fn main = {
     select {
       recv pending request => {
         var req = request
-        if req.head.op == std.quic.WaitRetry then reserveclock req (clone events) else start connections req
+        if req.head.op == std.quic.WaitRetry then reserveclock req (clone events) else dial lookup connections g req
       }
       recv g.packets pkt => {
         if pkt.len == 16 && load u16 pkt 0 == 2 then {
           if ZERO + int (load u64 pkt 8) * 1ns == armed then armed = 0
-        } else if pkt.len == 8 && load u16 pkt 0 == 3 then routed = true else incoming connections pkt
+        } else if pkt.len == 8 && load u16 pkt 0 == 3 then {
+          routed = true
+          for i in 0..4 { resolver.ip[i] = pkt[4 + i] }
+        } else incoming lookup connections pkt
       }
       recv inbox event => {
         if event.c == -1 then serviceclosed = true else {
