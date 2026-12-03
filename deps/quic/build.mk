@@ -74,3 +74,13 @@ $(B)/obj/apps/quic.o: $(NGTCP2_READY) $(WOLFSSL_READY) $(QUIC_VERSION_H) deps/qu
 $(B)/elf_app/apps/quic.elf: $(QUIC_OBJS)
 $(B)/elf_app/apps/quic.elf: private APP_MORE := $(QUIC_OBJS)
 -include $(QUIC_OBJS:.o=.d)
+
+# Exercise the temporary provider and the pinned library with a controlled clock.
+$(B)/obj/tests/quic/handshake-clock.o: private CELL_FLAGS += $(QUIC_INCLUDE) -I$(NGTCP2)/lib
+$(B)/obj/tests/quic/handshake-clock.o: tests/quic/handshake-clock.c $(NGTCP2_READY) $(WOLFSSL_READY) $(QUIC_VERSION_H) deps/quic/build.mk
+	$(call compile,$(CELL_FLAGS))
+-include $(B)/obj/tests/quic/handshake-clock.d
+
+$(B)/quic-handshake-clock.bin: $(B)/obj/tests/quic/handshake-clock.o $(APP_OBJS) $(QUIC_OBJS) cell/cell.ld
+	@$(APP_LD) $(APP_OBJS) $< $(QUIC_OBJS) -o $(@:.bin=.elf)
+	@$(OBJCOPY) -O binary $(@:.bin=.elf) $@

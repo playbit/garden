@@ -385,7 +385,7 @@ static int datagrams(
 static void send_connection_close(struct connection* c, const ngtcp2_ccerr* error) {
     struct sys_udp_datagram d;
     ngtcp2_ssize            n = ngtcp2_conn_write_connection_close(
-        c->transport, NULL, NULL, d.data, 1200, error, packet_now());
+        c->transport, NULL, NULL, d.data, 1200, error, event_now());
     if (n > 0) {
         uint16_t len = (uint16_t)n;
         (void)datagrams(c, &d, &len, 1);
@@ -463,7 +463,7 @@ static int start_transport(struct connection* c, const struct quic_connect* q) {
     c->path.remote = (ngtcp2_addr){ (ngtcp2_sockaddr*)&c->remote, sizeof c->remote };
     ngtcp2_settings settings;
     ngtcp2_settings_default(&settings);
-    settings.initial_ts = packet_now();
+    settings.initial_ts = event_now();
     settings.handshake_timeout = 5 * NGTCP2_SECONDS;
     settings.max_tx_udp_payload_size = 1200;
     settings.no_pmtud = 1;
@@ -641,7 +641,7 @@ static int matches_reset(ngtcp2_conn* t, const uint8_t* bytes, size_t n) {
 }
 
 static void read_packet(struct connection* c, const uint8_t* bytes, size_t n) {
-    int rv = ngtcp2_conn_read_pkt(c->transport, &c->path, NULL, bytes, n, packet_now());
+    int rv = ngtcp2_conn_read_pkt(c->transport, &c->path, NULL, bytes, n, event_now());
     if (rv < 0 && rv != NGTCP2_ERR_DISCARD_PKT) {
         int verify = c->verify_failed || (!c->verified && rv == NGTCP2_ERR_CRYPTO);
         finish_connection(
@@ -1082,12 +1082,13 @@ static int transmit(struct connection* c, uint64_t ts) {
 }
 
 static int drive(void) {
-    uint64_t ts = packet_now(), next = UINT64_MAX;
+    uint64_t next = UINT64_MAX;
     int      live = 0;
     for (unsigned i = 0; i < CONNECTIONS; i++) {
         struct connection* c = &connections[i];
         if (!c->transport)
             continue;
+        uint64_t ts = event_now();
         if (ngtcp2_conn_get_expiry2(c->transport) <= ts) {
             int rv = ngtcp2_conn_handle_expiry(c->transport, ts);
             if (rv < 0) {
@@ -1221,7 +1222,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_msg_recv(service, 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        event_ns = UINT64_MAX;
+        begin_event();
         if (e->kind == SYS_EVENT_MESSAGE || e->kind == SYS_EVENT_CLOSED) {
             if (e->endpoint == (uint64_t)udp_recv) {
                 if (e->kind == SYS_EVENT_CLOSED)

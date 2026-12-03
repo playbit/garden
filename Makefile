@@ -703,7 +703,7 @@ build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/g
 test-host: $(B)/paste-shortcut.ok
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
-test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
+test: quic-vectors $(B)/quic-handshake-clock.bin $(B)/tests/hello.bin $(B)/app.env
 	@python3 tests/float-integer.py
 	@set -eu; log=$(B)/hello.log; \
 	if ! ./run.sh incognito=1 $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
@@ -712,6 +712,9 @@ test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
 	   ! grep -q '^batched: ' "$$log" || ! grep -q '^sv: cell 0: exit 0:' "$$log"; then \
 	  echo "make test: hello did not report its greeting, timings and successful exit" >&2; exit 1; \
 	fi
+	@set -eu; log=$(B)/quic-handshake-clock.log; \
+	./run.sh incognito=1 $(B)/quic-handshake-clock.bin > "$$log" 2>&1 && \
+	  grep -q '^sv: cell 0: exit 0:' "$$log" || { cat "$$log"; exit 1; }
 
 # Isolated AppKit pasteboard acceptance. The helper supplies and reads data
 # in separate processes while the production adapter serves port frames.
