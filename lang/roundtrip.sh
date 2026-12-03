@@ -316,7 +316,7 @@ echo 'fn n -> int = 1' >"$dense/longnamespace/fs.g"
 for ns in b c; do
   awk -v ns="$ns" 'BEGIN {
     print "fn f -> int = {"
-    n = ns == "b" ? 135136 : 135173
+    n = ns == "b" ? 136160 : 136197
     for (i = 0; i < n; i++) print "  0"
     print "}"
   }' >"$dense/$ns.g"
