@@ -93,7 +93,7 @@ def main():
             boot(disk, 70 + i, f"epoch: witness close at journal {4 + i}")
             for _ in range(2):
                 boot(disk, 72 + i, f"epoch: preserved predecessor at generation 2 journal {5 + i}")
-            boot(disk, 74, "epoch: damaged successor fenced" if i else "epoch: file 2 draft",
+            boot(disk, 74, "epoch: damaged membership fenced" if i else "epoch: file 2 draft",
                  "/apps/fs.g.bin")
         pending = tmp / "pending-successor.img"
         subprocess.run(["cp", "-c", genesis, pending], check=True)
@@ -101,6 +101,16 @@ def main():
         boot(pending, 74, "epoch: current view fenced", "/apps/fs.g.bin")
         boot(pending, 76, "epoch: completed successor at generation 3")
         boot(pending, 74, "epoch: file 2 final", "/apps/fs.g.bin")
+        committed, proposed = (tmp / f"births-{name}.img" for name in ("committed", "proposed"))
+        for disk in (committed, proposed):
+            subprocess.run(["cp", "-c", genesis, disk], check=True)
+        boot(committed, 80, "epoch: committed close waits for second birth")
+        boot(committed, 74, "epoch: current view fenced", "/apps/fs.g.bin")
+        for _ in range(2):
+            boot(committed, 81, "epoch: conflicting member retained at journal 5")
+        boot(committed, 74, "epoch: damaged membership fenced", "/apps/fs.g.bin")
+        boot(proposed, 82, "epoch: conflicting close refused before commit")
+        boot(proposed, 74, "epoch: file 2 draft", "/apps/fs.g.bin")
         owner = fixture_owner(tmp)
         before = boot(late, 10, "epoch: staged B1 before publication", owner, cut=True)
         assert "epoch: refused malformed successor while waiting for B1" in before

@@ -197,25 +197,24 @@ fn discard = {
   approvedroot = 0
 }
 
--- Validate a newly arrived member through its own committed close. Keep
--- the longest completed prefix behind the fence, without treating any
--- statement in the next, already closed epoch as an open-epoch edit.
-fn predecessor s ref epochs.Save, choice ref epochs.Selection -> epochs.Outcome = {
+fn committedmember s ref epochs.Save -> bool = {
   var epoch = first
-  for i in 0..closes.len - 1 {
-    if blobs.same epoch s.epoch && epochs.contains closes[i].members s.key then {
-      var best = epochs.Invalid
-      for end in i + 1..closes.len {
-        let prefix = epochs.project 1 first closes[0..end] saves publication.facts false choice stagedrows stagedheads
-        if prefix == epochs.Invalid then break
-        if prefix == epochs.Waiting then return if best == epochs.Applied then best else prefix
-        best = prefix
-      }
-      return best
-    }
-    epoch = closes[i].head
+  for c in closes {
+    if blobs.same epoch s.epoch then return epochs.contains c.members s.key
+    epoch = c.head
   }
-  epochs.Invalid
+  false
+}
+
+-- Keep the longest newly completed prefix. Stop at the installed head so
+-- a damaged close cannot replace its preceding generation's open edits.
+fn completedprefix choice ref epochs.Selection -> bool = {
+  var end = closes.len - 1
+  while end > 0 && !blobs.same closes[end - 1].head selected.head {
+    if epochs.project 1 first closes[0..end] saves publication.facts false choice stagedrows stagedheads == epochs.Applied then return true
+    end = end - 1
+  }
+  false
 }
 
 fn prepare bytes str -> std.fs.Status = {
@@ -232,16 +231,12 @@ fn prepare bytes str -> std.fs.Status = {
   }
   var choice = epochs.Selection { }
   let chain = epochs.project 1 first closes saves publication.facts true choice stagedrows stagedheads
-  var progress = chain
-  if chain != epochs.Applied && h.kind == 2 && closes.len > 1 then {
-    let prefix = predecessor (ref saves[kept.saves]) choice
-    if prefix != epochs.Invalid then progress = prefix
-  }
-  if progress == epochs.Invalid then {
+  let member = chain != epochs.Applied && h.kind == 2 && committedmember (ref saves[kept.saves])
+  if chain == epochs.Invalid && !member then {
     discard ()
     return fs.Damaged
   }
-  let publish = progress == epochs.Applied
+  let publish = chain == epochs.Applied || member && completedprefix choice
   if !room () || publish && !projection.room stagedrows then {
     discard ()
     return fs.Full

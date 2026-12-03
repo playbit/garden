@@ -931,5 +931,12 @@ A move that carries different bytes under B1's body stamp is refused when
 its assigning statement is present. If B1 arrives after the successor close
 has been journaled, the disk retains B1 and restores the completed earlier
 head at generation 2. The ordinary client reports a damaged successor.
+In both delivery orders a Source session opens while waiting and queries its
+File ID 2 grant again on the same channel after the missing member arrives.
 A consistent successor that still lacks A2 keeps current access unavailable
 across reboot, then installs generation 3 when A2 arrives.
+
+Two independent births of File ID 10 disprove a committed close when its
+last member arrives. Duplicate delivery and reboot preserve journal slot 5,
+generation 3 and the damaged fence. With both births delivered first, the
+same close is refused and an ordinary client still reads “draft” after reboot.

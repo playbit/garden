@@ -1203,11 +1203,13 @@ If several closes are queued, an exact member of an earlier close can make
 progress through its own close independently of the later ones. Its slot
 installs the longest completed prefix in one generation. Only closed members
 enter that prefix. Current access stays fenced while the later close waits.
-When that member proves a previously journaled successor invalid, the service
-keeps the member, the completed prefix and the higher policy record. Current
-reads report `Damaged` and writes conflict. Reboot reconstructs the same
-fence and a duplicate consumes no slot. The archive has no operation for
-rolling back the higher policy record or authorizing a replacement.
+When an exact member in its named epoch proves its own committed close or a
+successor inconsistent, the service journals and acknowledges the evidence.
+It retains the last installed generation unless an earlier close can now
+complete. Current reads report `Damaged` and writes conflict. Reboot
+reconstructs the same fence and a duplicate consumes no slot. A proposed
+close already contradicted by the evidence is refused before it gets a
+journal slot. The archive has no operation for replacing a committed close.
 
 **Conditional revision.** Define `mix(d, v) = SHA256(d || SHA256(v))`.
 Start with `mix(SHA256("GRDNREV2"), head)`, then mix each validated open

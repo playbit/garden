@@ -15,7 +15,7 @@ fn main = {
   if report.status == fs.Damaged then {
     assert (fs.lookup s 2).status == fs.Damaged && (fs.list s (fs.any ())).status == fs.Damaged
     assert (fs.open s "report" fs.WRITE (fs.any ())).status == fs.Conflict
-    print "epoch: damaged successor fenced\n"
+    print "epoch: damaged membership fenced\n"
     return
   }
   if report.status == fs.Missing then {

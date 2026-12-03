@@ -283,6 +283,38 @@ fn pendingtail finish bool = {
   }
 }
 
+-- Both statements give birth to File ID 10. The same policy can be
+-- refused on arrival or disproved after commit, depending on delivery order.
+fn conflictingbirths phase int = {
+  use sys.fs sys.fs.epocharchive
+  let first = fsresolver.epochs.genesis ()
+  var keys = buffer fs.epochs.Key
+  push keys (birthkey 0)
+  push keys (birthkey 1)
+  let close = fs.epochwire.close first fs.epochs.Close { successor (), keys }
+  if phase != 81 then {
+    receive 1
+    assert deliver (births 0 1 first) == std.fs.Ok
+    if phase == 82 then {
+      assert deliver (births 1 1 first) == std.fs.Ok
+      assert deliver close == std.fs.Damaged
+      assert epocharchive.fence == std.fs.Ok && epocharchive.records.len == 4
+      print "epoch: conflicting close refused before commit\n"
+      return
+    }
+    assert deliver close == std.fs.Ok
+    assert epocharchive.fence == std.fs.Unavailable && epocharchive.records.len == 4
+    print "epoch: committed close waits for second birth\n"
+  } else {
+    for _ in 0..2 { assert deliver (births 1 1 first) == std.fs.Ok }
+    assert epocharchive.fence == std.fs.Damaged && epocharchive.records.len == 5
+    assert (open std.fs.READ (std.fs.any ())).status == std.fs.Damaged
+    print "epoch: conflicting member retained at journal 5\n"
+  }
+  assert fs.history.len == 3 && fs.blobs.same epocharchive.selected.head first
+  assert epocharchive.selected.open.len == 2 && fs.tree.child 0 "entry" == fs.tree.byid 10 && fs.projection.check ()
+}
+
 fn checkfinal generation int = {
   use sys.fs fsresolver.epochs
   let s = fs.epocharchive.selected
@@ -462,6 +494,8 @@ fn main = {
     finishwitness (phase == 72)
   } else if phase == 75 || phase == 76 then {
     pendingtail (phase == 76)
+  } else if phase >= 80 && phase <= 82 then {
+    conflictingbirths phase
   } else if phase >= 61 && phase <= 66 then {
     refusedclose (phase - 60)
   } else if phase == 56 then {
