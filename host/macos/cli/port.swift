@@ -584,7 +584,7 @@ let harnessVariable = "GARDEN_AGENT_HARNESS"
 // boot waits for the pid file, then pings until the gateway answers, since
 // a record sent before the guest opened the port is dropped by the kernel's
 // driver.
-func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
+func boot(_ instance: Instance, _ spec: BootSpec, didSpawnOpen: () -> Void = {}) throws -> BootResult {
     if let pid = readPid(instance), alive(pid) { throw Failure("\(instance.name) is running as pid \(pid): garden halt first") }
     let compilerEnv = spec.buildPort ? [] : ["--env", "GARDEN_BUILD_PORT=0"]
     if standalone {
@@ -601,11 +601,11 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         }
         try? FileManager.default.removeItem(atPath: instance.pidPath)
         let env = (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv() + compilerEnv
-        return try launch(instance, ["/usr/bin/open", "-n"] + env + ["-a", bundle], created: nil)
+        return try launch(instance, ["/usr/bin/open", "-n"] + env + ["-a", bundle], created: nil, didSpawnOpen: didSpawnOpen)
     }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
     // No binary boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
-    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home=", "quic=", "quic_client=", "clipboard=", "fs=", "fsclient=", "vault="]
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home=", "quic=", "quic_client=", "clipboard=", "fs=", "fsclient=", "vault=", "storeowner="]
     if spec.binaries.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         throw Failure("a role names a cell of the line, and there is no binary: give the binaries, or none and no role")
     }
@@ -692,7 +692,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     argv += vzrunWords
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
-    return try launch(instance, argv, created: created)
+    return try launch(instance, argv, created: created, didSpawnOpen: didSpawnOpen)
 }
 
 // The service's variables for tests, the harness's and its limits'
@@ -708,12 +708,13 @@ let bootReadySeconds = bootPortSeconds + (8 + 4) * 10
 
 // open run, which launches the bundle, then the wait: for the pid file,
 // then for the gateway's pong.
-func launch(_ instance: Instance, _ argv: [String], created: String?) throws -> BootResult {
+func launch(_ instance: Instance, _ argv: [String], created: String?, didSpawnOpen: () -> Void) throws -> BootResult {
     let start = DispatchTime.now().uptimeNanoseconds
     var opener: pid_t = 0
     let cargs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
     let r = posix_spawn(&opener, argv[0], nil, nil, cargs, environ)
     if r != 0 { throw Failure("cannot run open: \(String(cString: strerror(r)))") }
+    didSpawnOpen()
     var status: Int32 = 0
     if waitpid(opener, &status, 0) != opener { throw Failure("waitpid for open failed: \(String(cString: strerror(errno)))") }
     if status != 0 { throw Failure("open could not launch \(bundle): status \(status >> 8)") }
