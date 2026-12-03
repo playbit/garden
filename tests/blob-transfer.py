@@ -114,11 +114,6 @@ def origin(private, host, args):
         yield {"GARDEN_TEST_READ_BASE": args.read_base,
                "GARDEN_TEST_S3_REGION": args.s3_region, "GARDEN_TEST_S3_BUCKET": args.s3_bucket}
         return
-    if args.r2_bucket:
-        yield {"GARDEN_TEST_READ_BASE": args.read_base,
-               "GARDEN_TEST_R2_ACCOUNT": args.r2_account, "GARDEN_TEST_R2_BUCKET": args.r2_bucket,
-               "GARDEN_TEST_R2_CREDENTIAL": str(args.r2_credential if args.ap_ssh else args.r2_credential.resolve())}
-        return
     public = Path(tempfile.mkdtemp(prefix="public-", dir=private))
     env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
            "GARDEN_TEST_LISTEN": f"{host}:0", "GARDEN_TEST_PUBLIC_DIR": str(public)}
@@ -155,7 +150,7 @@ def ap_stage(private, args, size):
         print(f"Private remote AP staging at {args.ap_ssh}:{remote}", flush=True)
         run("mkdir", "-m", "700", remote / "objects")
         # Send only generated test identities and the fixture TLS certificate.
-        # The production bucket credential is provisioned on the remote host.
+        # The remote AP accesses S3 through its instance role.
         archive = private / "ap-fixture.tar"
         with tarfile.open(archive, "w") as tar:
             for name in ("alice.id", "alice.seed", "bob.id", "bob.seed", "tls.crt", "tls.key"):
@@ -406,23 +401,16 @@ def main():
     parser.add_argument("--read-ca", type=Path, help="PEM trust root for the Garden read origin")
     parser.add_argument("--s3-bucket", help="private S3 bucket writable by the test host's instance role")
     parser.add_argument("--s3-region")
-    parser.add_argument("--r2-account")
-    parser.add_argument("--r2-bucket")
-    parser.add_argument("--r2-credential", type=Path, help="owner-only file with the bucket access key and secret")
     args = parser.parse_args()
-    settings = (args.r2_account, args.r2_bucket, args.r2_credential)
-    if any(settings) and (not all(settings) or not args.read_base or args.s3_bucket):
-        parser.error("supply the read base, R2 account, bucket and credential file together")
-    if (args.s3_bucket or args.s3_region) and not (args.s3_bucket and args.s3_region and args.read_base and args.ap_ssh):
+    s3 = (args.s3_bucket, args.s3_region, args.read_base)
+    if any(s3) and not (all(s3) and args.ap_ssh):
         parser.error("S3 runs require a remote instance role, S3 bucket, region, and read base")
-    if args.read_base and not (args.r2_bucket or args.s3_bucket):
-        parser.error("select an R2 or S3 backend for the read base")
     if not os.environ.get("GARDEN_AP_FIXTURE"):
         parser.error("set GARDEN_AP_FIXTURE to the AP test binary")
     remote = (args.ap_ssh, args.ap_volume, args.ap_listen)
-    if any(remote) and (not all(remote) or not (args.r2_bucket or args.s3_bucket) or not args.ap_volume.is_absolute()
-                        or (args.r2_credential and not args.r2_credential.is_absolute()) or args.ap_ssh.startswith("-")):
-        parser.error("remote runs require SSH, an absolute stage mount, a bind IPv4:port, and absolute credential paths")
+    if any(remote) and (not all(remote) or not args.s3_bucket
+                        or not args.ap_volume.is_absolute() or args.ap_ssh.startswith("-")):
+        parser.error("remote runs require SSH, an absolute stage mount, a bind IPv4:port, and an S3 bucket")
     if args.ap_listen:
         try:
             bind, port = args.ap_listen.rsplit(":", 1)
