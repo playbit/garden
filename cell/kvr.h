@@ -7,7 +7,10 @@
 #define KVR_SELECT       1
 #define KVR_PAIR         2
 #define KVR_END          3
+#define KVR_RETRY        4
 #define KVR_PAIR_VERSION 2
+/* One byte on the local pair endpoint. AP echoes it after a storage retry delay. */
+#define KVR_STORAGE_RETRY 1
 
 struct kvr_control {
     uint32_t kind, reserved;

@@ -1771,12 +1771,14 @@ struct vault_grant {
     struct sys_cap_slot tx, rx;
     char                label[SYS_BOOT_PATH_MAX];
 };
-#define VAULT_GRANT_PORT    1
-#define VAULT_GRANT_ACCOUNT 2
-#define VAULT_GRANT_CONTROL 3
-#define VAULT_GRANT_END     4
-#define VAULT_GRANT_ERASE   5
-#define VAULT_GRANT_PROGRAM 6
+#define VAULT_GRANT_PORT      1
+#define VAULT_GRANT_ACCOUNT   2
+#define VAULT_GRANT_CONTROL   3
+#define VAULT_GRANT_END       4
+#define VAULT_GRANT_ERASE     5
+#define VAULT_GRANT_PROGRAM   6
+#define VAULT_GRANT_SELECTION 7
+#define VAULT_GRANT_NOTIFY    8
 
 /* end goes to the vault as a clone with SEND and one with RECV and is
  * dropped; 0 sends the grant bare, which says of the port that there is
@@ -1924,10 +1926,17 @@ static int64_t vault_control(void) {
     return r;
 }
 
-/* The vault, before the AP client: its first message is the unlock source's
- * Channel, or says that the host has none, and then the AP client's
- * compartment, named by the stable gardenap role. The vault gets no other capability: no network,
- * no System. */
+/* The packaged vault owns selection unless the root names a fixture owner.
+ * Each boot message moves the owner's SEND end, with only SEND on delivery. */
+static void vault_owner_grant(int64_t kind, int64_t end) {
+    struct vault_grant          g = { .kind = kind, .tx.tag = 1 };
+    const struct sys_attachment grant = { (uint64_t)end, SYS_RIGHT_SEND, SYS_CAP_MOVE };
+    if (cell_msg_send_attached(to_vault, &g, sizeof g, &grant, 1, 0) < 0)
+        fail("the vault's selected-store Channel");
+}
+
+/* The vault starts before AP. Init sends the unlock source first, followed
+ * by any store selection, AP compartment and Home control grants. */
 static void start_vault(void) {
     int64_t child, end;
     to_vault = boot_channel(&child);
@@ -1937,6 +1946,11 @@ static void start_vault(void) {
     if (vault_grant(VAULT_GRANT_PORT, vault_port, NULL, 0) < 0)
         fail("the vault's unlock source");
     vault_port = 0;
+    if (owner_select) {
+        vault_owner_grant(VAULT_GRANT_SELECTION, owner_select);
+        vault_owner_grant(VAULT_GRANT_NOTIFY, owner_admit);
+        owner_select = owner_admit = 0;
+    }
     if (ap_client) {
         pair_or_fail(&ap_vault, &end);
         if (vault_grant(VAULT_GRANT_ACCOUNT, end, "gardenap", 1) < 0)
@@ -1950,17 +1964,19 @@ static void start_vault(void) {
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
  * Channel's two directions, the profile port, Home's account Channel's two
  * and the blob requests in its boot message, then its compartment Channel's
- * two in a message of their own. A message moves SYS_MSG_CAPS capabilities,
- * and the nine are one too many for it. */
-#define AP_GRANTS       9
-#define AP_VAULT_GRANTS 2
+ * two and the optional selected-store control and notification handles in
+ * a second message. Each message uses the same nine option slots. */
+#define AP_BOOT_SLOTS    9
+#define AP_FIRST_GRANTS  7
+#define AP_SECOND_GRANTS 4
 _Static_assert(
-    AP_GRANTS - AP_VAULT_GRANTS <= SYS_MSG_CAPS, "the AP client's boot message moves its grants");
+    AP_FIRST_GRANTS <= SYS_MSG_CAPS && AP_SECOND_GRANTS <= SYS_MSG_CAPS,
+    "the AP client's boot message moves its grants");
 
-/* The second message of the AP client's boot: its compartment Channel. */
+/* The second message carries the compartment and optional store controls. */
 static void ap_compartment(int64_t boot) {
-    struct sys_cap_slot   slots[AP_GRANTS] = { [7].tag = 1, [8].tag = 1 };
-    struct sys_attachment grants[4];
+    struct sys_cap_slot   slots[AP_BOOT_SLOTS] = { [7].tag = 1, [8].tag = 1 };
+    struct sys_attachment grants[AP_SECOND_GRANTS];
     uint32_t              n = 0;
     if (ap_control) {
         slots[1].tag = slots[2].tag = 1;
@@ -2013,10 +2029,10 @@ static void start_quic(void) {
     int64_t inbox;
     boot = boot_channel(&inbox);
     start_binary(quic_client, 0, inbox);
-    struct sys_cap_slot slots[AP_GRANTS] = {
+    struct sys_cap_slot slots[AP_BOOT_SLOTS] = {
         { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }
     };
-    int64_t grants[AP_GRANTS - AP_VAULT_GRANTS] = {
+    int64_t grants[AP_FIRST_GRANTS] = {
         client,
         cell_cap_clone(ap_source, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
         cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
@@ -4345,7 +4361,7 @@ static void rebind_account(void) {
         return;
     int64_t account;
     pair_or_fail(&home_account, &account);
-    struct sys_cap_slot slots[AP_GRANTS] = { [4].tag = 1, [5].tag = 1 };
+    struct sys_cap_slot slots[AP_BOOT_SLOTS] = { [4].tag = 1, [5].tag = 1 };
     int64_t             ends[] = { cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
                                    cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) };
     if (ends[0] < 0 || ends[1] < 0 || cell_msg_send(to_ap, slots, sizeof slots, ends, 2, 0) < 0)

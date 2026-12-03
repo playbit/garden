@@ -388,7 +388,20 @@ the replicator. Keep one batch outstanding on the bound Channel.
 The owner runtime validates leaves, rechecks each winner against the
 current tree, and commits the bound store handle. A busy batch waits
 until the writer yields. A failed batch or owner exit leaves catch-up
-pending. Report a quota refusal at the end of the round. Drop the binding
+pending. Report a quota refusal at the end of the round. When local capacity
+increases, the owner sends Retry for the selected generation. A retry repeats
+the current CHANGED hint on either side so the peer can clear a cached NONE,
+even if the root stayed the same. The leader schedules the round. For physical storage pressure outside the compartment budget,
+the replicator requests a retry from the AP on that pair’s local Channel
+(one byte, value 1, echoed after two seconds). The AP drops the timer when
+the pair ends. The side that encountered a temporary failure retries its own
+work. A serving failure repeats a hint. A pulling failure also requests a
+new pull. A peer's NONE alone schedules neither. A failed revision-watch
+remap schedules a hint after relief. Before sending a retry hint, the
+replicator remaps the watch and reads the committed root. If the requester cannot open its
+local snapshot after HAVE, it ends that KVTS session with ERROR (reason 0)
+before its first PULL. The server releases the snapshot and keeps the pair
+open. No local timer message goes to the relay. Drop the binding
 when the owner exits and resume after a new grant. The direct writer
 already handles unheld stores on the explicit
 link in one transaction. The account path has only a snapshot grant and waits
@@ -437,6 +450,7 @@ one account generation. KVR discards earlier generations.
 | Selection | Select (1) | logical store ID | private Space SNAPSHOT + DUPLICATE, owner APPLY endpoint SEND + RECV |
 | AP control | Pair (2) | local account generation u64, local peer ID, remote peer ID | new data endpoint SEND + RECV |
 | AP control | End (3) | none | none |
+| Selection | Retry (4) | none | none |
 
 The 56-byte Pair has its pair generation at byte 8, its nonzero local
 account generation at byte 16, and peer IDs at bytes 24 and 40. KVR
@@ -473,23 +487,23 @@ End   03000000 00000000 0700000000000000
 
 A desktop root with `gardenap=` and `replicator=` starts KVR as an
 ordinary cell. Init gives UDP to QUIC and the profile port to AP. KVR's
-boot message carries only the two RECV ends described above. Init retains
-the owner SEND ends until it gives them to a designated owner. The packaged
-root leaves selection idle pending the vault step 5 authority check.
+boot message carries only the two RECV ends described above. In the packaged
+root, init gives the vault both owner SEND ends. Once signed in, the vault
+selects its account tree and tells AP its generation and logical store ID.
 
 ```mermaid
 flowchart LR
     Profile[Profile port] --> AP
     UDP --> QUIC --> AP
-    Owner[Fixture store owner] -->|Select with snapshot and APPLY| KVR
+    Owner[Vault or fixture owner] -->|Select with snapshot and APPLY| KVR
     Owner -->|Account generation and logical ID| AP
     AP -->|Pair with data endpoint, End| KVR
     KVR -->|APPLY to selected child| Owner
 ```
 
 For the joint check, stage the packaged roles with the additional
-`storeowner=` fixture. Its empty bootstrap message moves two SEND ends,
-one for KVR selection and one for AP admission, in that order. The
+`storeowner=` fixture. Init gives the fixture both SEND ends in one empty
+bootstrap message, first for KVR selection and then for AP admission. The
 fixture creates its own private child on each disk. The raw-link
 `replicator=` keeps its peer port, SYSTEM inspection and general OWNER
 fanout. These grants are exclusive to the raw topology.

@@ -17,7 +17,7 @@ fn outsider q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile -
     seed[i] = byte i
     id[i] = byte (16 + i)
   }
-  state.root = quic.crypto.hmac seed (store.context (store.logicalid id))
+  state.root = quic.crypto.hmac seed (store.context (std.account.storeid id))
   state.room = store.topic state.root
   assert ap.writeframe s ap.JOIN state.room && ap.snapshot r s state
   print "fixture outsider joined\n"

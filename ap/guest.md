@@ -200,9 +200,10 @@ device secret, can use the credential.
 The signed standalone Mac app keeps the profile's device secret in its
 private macOS Keychain group. The vault opens offline, and the AP cell
 accepts DNS updates on the profile port. If a restored disk has lost its
-device secret, the vault stays locked and Home opens signed out. Home asks before it resets
-the vault, and a sign-in follows a reset. Until then the original device
-secret still opens the earlier credential.
+device secret, the vault stays locked and Home opens signed out. The
+original device secret opens the earlier credential until a reset commits.
+Home asks before resetting. If replica cleanup is pending, Home offers
+to retry sign-in with the key already entered.
 Only Home and the AP cell receive the account Channel. Home deposits the
 account key with the vault and submits a generation and a key slot with
 each attempt. The AP cell offers a confirmed identity after SignedIn and

@@ -3,9 +3,8 @@
 -- The source cell owns the graph and the QUIC cell owns the connection.
 -- The vault owns the account key: this cell asks it for proofs.
 
--- Init's grants. The compartment Channel, tovault and vault, comes in a
--- second message: one message moves eight handles and these are nine. A
--- later message names a new Home's two.
+-- Init grants up to seven handles first, then the two vault handles and
+-- optionally the two selected-store handles. A later message rebinds Home.
 type Boot = rec
   service opt wchan std.quic.Request,
   out opt wchan arr byte,
@@ -378,24 +377,32 @@ fn transmit state ref std.ap.Session, s ref std.quic.Stream, version int, dest s
 fn openrelay p ref Profile, q ref std.quic.Service, room str, earlyjoin bool -> opt std.quic.Connection, opt std.quic.Stream = {
   use std.ap std.quic
   let name = p.name[0..p.namesize]
-  if ap.equal p.token (arr 32 byte) then {
-    let _, connection = quic.connect q p.ip p.port name ap.ALPN p.ca[0..p.casize]
-    if let opened = connection then {
-      var c = opened
-      let _, stream = quic.firststream c
-      return Some c, stream
-    }
-    return None, None
-  }
+  let version = epoch
+  let ca = p.ca[0..p.casize]
   var prefix = buffer 74 byte
-  for b in ap.header ap.RESUME 32 { push prefix b }
-  for b in p.token { push prefix b }
-  if earlyjoin then {
-    for b in ap.header ap.JOIN 32 { push prefix b }
-    for b in room { push prefix b }
+  if !ap.equal p.token (arr 32 byte) then {
+    for b in ap.header ap.RESUME 32 { push prefix b }
+    for b in p.token { push prefix b }
+    if earlyjoin then {
+      for b in ap.header ap.JOIN 32 { push prefix b }
+      for b in room { push prefix b }
+    }
+    if quic.prefixfits name ap.ALPN ca prefix then {
+      let _, c, stream = quic.connectopen q p.ip p.port name ap.ALPN ca p.scope prefix
+      return c, stream
+    }
   }
-  let _, c, stream = quic.connectopen q p.ip p.port name ap.ALPN p.ca[0..p.casize] p.scope prefix
-  c, stream
+  let _, connection = quic.connect q p.ip p.port name ap.ALPN ca
+  if let opened = connection then {
+    var c = opened
+    if epoch != version then return None, None
+    let _, stream = quic.firststream c
+    if let ready = stream then {
+      var s = ready
+      if epoch == version && (prefix.len == 0 || writecurrent s prefix version (monotime () + 10sec)) then return Some c, Some s
+    }
+  }
+  None, None
 }
 
 -- Source records top out at 4096 bytes. Authenticate and skip larger
@@ -538,6 +545,7 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
   var v = keeper
   var e = enrolling
   var done = Provision { }
+  let before = epoch
   let mine = account.claim e.slot
   if !active.enrolled then done.status = account.reload v live done.changed
   if e.slot != 0 && (done.status == std.vault.Ok || done.status == std.vault.Absent || done.status == std.vault.Damaged) then {
@@ -548,6 +556,7 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
     } else print "Garden AP enrollment refused\n"
   }
   if mine then account.release v e.slot
+  if epoch != before then done.changed = true
   done
 }
 
@@ -746,7 +755,7 @@ fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 by
 fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open ref fs.transfer.Open -> bool = {
   if !open.upload then return readobject q p open
   let version = epoch
-  if p.blobport == 0 || !p.enrolled || !serving then return false
+  if p.blobport == 0 || !p.enrolled || !serving || store.changing != 0 then return false
   let name = p.name[0..p.namesize]
   let _, connected = std.quic.connect q p.ip p.blobport name "garden-blob/2" p.ca[0..p.casize]
   if let c = connected then {
@@ -848,7 +857,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   }
   var failures = 0
   while true {
-    while t.mode == 0 || failures >= 3 || source.epoch != epoch {
+    while t.mode == 0 || failures >= 3 || source.epoch != epoch || store.changing != 0 || !active.enrolled {
       let command = incoming source true
       if source.closed then return
       if choose t source command then failures = 0
@@ -885,6 +894,7 @@ fn homeaccount q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx 
 }
 
 fn status -> arr byte = {
+  if account.uncertain then return std.account.packet std.account.UNCONFIRMED 0 ""
   var label = active.display
   if active.enrolled && label.len == 0 then {
     let digits = "0123456789abcdef"
