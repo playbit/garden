@@ -706,6 +706,9 @@ static uint32_t parse_fn(struct parser* p, uint32_t d) {
         if (body == 0) {
             return 0;
         }
+    } else if (p->u->nodes[d].flags & NF_SCRUB) {
+        report(p, 2, "Syntax", "scrub fn requires a body");
+        return 0;
     }
     n = &p->u->nodes[d];
     n->a = params;
