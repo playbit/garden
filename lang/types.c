@@ -349,12 +349,15 @@ uint8_t type_counted(uint8_t kind) {
     return kind == TY_ARR ? TY_FIX : TY_BOUND;
 }
 
-/* cap Memory, Channel, Any, Display and Input: the capability kinds of cell/sys.h,
+/* The capability kinds recognized by G,
  * known by their words; lib.Memory is a definition of lib and no kind. */
 uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
     if (ck->u->toks[tok].qual) {
         check_error(
-            ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display, Input or Clipboard");
+            ck,
+            5,
+            "UnknownType",
+            "cap takes Memory, Channel, Mailbox, Any, Display, Input, Clipboard or Space");
         return TY_ERR;
     }
     if (tok_is(ck, tok, "Memory")) {
@@ -369,6 +372,8 @@ uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
     if (tok_is(ck, tok, "Display")) {
         return type_new(ck, TY_CAP, CAP_DISPLAY, 0);
     }
+    if (tok_is(ck, tok, "Mailbox"))
+        return type_new(ck, TY_CAP, CAP_MAILBOX, 0);
     if (tok_is(ck, tok, "Space"))
         return type_new(ck, TY_CAP, CAP_SPACE, 0);
     if (tok_is(ck, tok, "Clipboard"))
@@ -377,7 +382,10 @@ uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
         return type_new(ck, TY_CAP, CAP_INPUT, 0);
     }
     check_error(
-        ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display, Input or Clipboard");
+        ck,
+        5,
+        "UnknownType",
+        "cap takes Memory, Channel, Mailbox, Any, Display, Input, Clipboard or Space");
     return TY_ERR;
 }
 
@@ -385,7 +393,10 @@ static uint32_t cap_of_name(struct checker* ck, uint32_t n) {
     const struct node* t = &ck->u->nodes[n];
     if (t->kind != N_TNAME) {
         check_error(
-            ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display, Input or Clipboard");
+            ck,
+            5,
+            "UnknownType",
+            "cap takes Memory, Channel, Mailbox, Any, Display, Input, Clipboard or Space");
         return TY_ERR;
     }
     return resolve_cap_name(ck, t->tok);
@@ -839,6 +850,7 @@ const char* cap_word(uint32_t kind) {
         case CAP_INPUT:     return "Input";
         case CAP_CLIPBOARD: return "Clipboard";
         case CAP_SPACE:     return "Space";
+        case CAP_MAILBOX:   return "Mailbox";
         default:            return NULL;
     }
 }

@@ -195,7 +195,7 @@ head of an ordinary call a local hides a builtin.
 | `link T` | Signed 32-bit offset from its field to a `T` in the same pool or array. |
 | `opt T` | `Some v` or `None`. A value option has a tag and payload. `opt ref T` uses null and `opt link T` uses offset zero. |
 | `packed E` | Enum `E` sized to the end of its active variant. |
-| `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Display`, `Input`, `Clipboard`, `Space`, `Any`. |
+| `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Mailbox`, `Display`, `Input`, `Clipboard`, `Space`, `Any`. |
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
 | `task T`, `cell` | Coroutine result handle and spawned-cell handle. |
 | `prog T` | Program code hash, 32 bytes. `T` is its boot endpoint’s message type. |
@@ -765,6 +765,9 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None` or a Memory gift with READ, DUPLICATE and TRANSFER. The receiver gets a clone with those three rights. Failure to clone ends the sending cell. The gift binding moves and its original mapping stays valid. A closed direction, full peer queue, failed device write or empty message to a port returns `false`. |
+| `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative supervisor status identifies a refusal. |
+| `std.mailbox.read port dst` | `int, opt cap Memory` | Poll one raw message, consuming its bytes and optional Memory. Returns the byte count, -7 when empty, or another negative error. Refused messages release their attachments. |
+| `std.mailbox.write port bytes gift` | `bool` | Post bytes and an optional transferable Memory. Its receiver gets READ. The call consumes the gift and returns false if the message cannot be queued immediately. |
 | `decode T bytes` | `opt T` | Copy and validate a fixed-size value or a record with a slice tail. Both must be flat and handle-free. Invalid size or contents gives `None`. |
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |
@@ -947,7 +950,7 @@ cell may be variable-size. Crossing a cell boundary imposes further rules.
 | Fixed-size message | Naturally aligned C layout. A handle is an eight-byte slot at a statically known offset. Handles may occur in records, counted arrays and optional slots. They cannot occur within a variant, uncounted array, buffer or packed payload. |
 | Record containing slices | Fixed record followed by its live out-of-line elements, as described below. |
 | Variable-size cross-cell message | `arr T` with fixed-size, handle-free elements. The payload is the elements alone. Its byte length determines the count. A C byte payload is `arr byte`. Other variable-size types cannot cross (`E029`). |
-| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, `cap Space`, and `cell`. `task`, `cap Any` and raw `cap Channel` stay in their cell. |
+| Capability attachments | `wchan T` and `rchan T` for transferable `T`, `cap Memory`, `cap Display`, `cap Input`, `cap Clipboard`, `cap Space`, and `cell`. `task`, `cap Any` and raw `cap Channel` and `cap Mailbox` stay in their cell. |
 | Encoded or stored bytes | Flat and handle-free. `encode` and `decode` support slice records. `store` requires a fixed-size type without a slice tail. A byte sequence carries no capability rights. |
 
 For a record containing slices, visit the fixed fields in declaration order,

@@ -13,7 +13,7 @@ fn main = {
   }
   let room = ap.topic root
   let header = ap.aad room sender dest 2 11
-  var keys = ap.key root sender
+  var keys = ap.key ap.SourceEnvelope root sender
   var body = arr 27 byte
   let plain = "sample pack"
   for i in 0..plain.len { body[i] = plain[i] }
@@ -188,7 +188,7 @@ fn large root arr 32 byte, sender arr 16 byte, dest arr 16 byte = {
   let n, op = ap.prefix r stream
   assert n == size + 89 && op == ap.MESSAGE
   assert recordstage size == 0
-  let event = ap.readmessage receiving r stream n { pos bytes => recordwrite pos bytes == 0 }
+  let event = ap.readmessage receiving r stream n "" { pos bytes => recordwrite pos bytes == 0 }
   let result = try event
   assert result.direct && ap.equal result.sender sender
   assert try await writer
@@ -280,7 +280,7 @@ fn retirewrite commands rchan arr byte, replies wchan arr byte, status std.quic.
     let h = try decode std.quic.Header request[0..8]
     assert h.op == std.quic.Write
     count = count + 1
-    if count == 3 then sys.ap.accountchanged ()
+    if count == 3 then sys.ap.accountchanged true
     assert send replies (encode std.quic.Header { h.op, (if count == 3 then status else std.quic.Ok) })
   }
   count
