@@ -22,11 +22,12 @@
  * and commits it with SYNC, with its own store, at every change. A
  * root's line is words one space apart, each a role and a binary's hash,
  * 64 lowercase hexadecimal digits: compositor=, gateway=, replicator=,
- * source=, gpu=, home=, clipboard=, quic=, gardenap=, vault=, fs= and
- * fsclient=, each at most once. A root requires a gateway. The AP pair
- * requires source and the vault, which no other root names, and shares a
- * slot with the alternative replicator. A filesystem client requires the
- * filesystem. The line fits below SYS_BOOT_LINE_MAX bytes (docs/store.md,
+ * source=, gpu=, home=, clipboard=, quic=, gardenap=, vault=, fs=,
+ * fsclient= and storeowner=, each at most once. A root requires a gateway.
+ * The AP requires source, QUIC and the vault. A replicator beside AP uses
+ * a free slot and can have a fixture storeowner. A raw replicator uses
+ * slot 2. A filesystem client requires the filesystem. The line fits
+ * below SYS_BOOT_LINE_MAX bytes (docs/store.md,
  * "The boot space").
  *
  * A root's home is the one cell beside the gateway that reaches what the

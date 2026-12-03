@@ -1101,10 +1101,9 @@
  * Memory object holding it, READ, for CELL_START. */
 #define SYS_BOOT_BINARY 12
 /* Init takes its root grants into its CQ before sv queues the binary
- * messages. 11: a slot for each role a root's line can name at once, the
- * twelve of apps/init.c less one, since the QUIC provider and the
- * replicator share a slot and no line names both. Init's own slot is the
- * next (sv/main.c, SV_INIT_SLOT). */
+ * messages. 11 slots hold the packaged AP desktop, its selected replicator
+ * and an explicit fixture owner. STAGE refuses roots exceeding this table.
+ * Init's own slot comes next (sv/main.c, SV_INIT_SLOT). */
 #define SYS_BOOT_BINARIES_MAX 11
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
  * records are cell/init.h's: the starts, stops and halts the agent asks for. */
@@ -1590,9 +1589,7 @@ struct sys_boot_slot {
     uint8_t  sv_hash[32];             /* SHA-256 of the sv binary */
     uint8_t  init_hash[32];           /* SHA-256 of init's binary */
     uint8_t  zero[120];               /* zero */
-    char     line[SYS_BOOT_LINE_MAX]; /* the line: compositor=, gateway=, replicator=, */
-                                      /* source=, gpu=, home= and a hash each, one */
-                                      /* space apart; NUL-padded */
+    char     line[SYS_BOOT_LINE_MAX]; /* role=hash words, NUL-padded (cell/init.h) */
 };
 
     /* What CELL_START reads at its b (docs/m6.md 5). boot and sync are checked

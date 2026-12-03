@@ -127,10 +127,12 @@ static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its
 static int64_t       home_account;                        /* Private Channel to the AP client. */
 static int64_t       quic = NONE, quic_client = NONE;
 static int           ap_client;
+static int64_t       store_owner = NONE;
+static int64_t       owner_select, owner_admit; /* SEND, held by init until an owner starts */
+static int64_t       ap_control, ap_selection;  /* AP's SEND to KVR and RECV from owner */
 /* The vault (docs/vault.md): its cell, the unlock source's Channel from sv,
  * init's end of its boot Channel, on which every later grant goes, and the
  * ends of the Channels it serves, each until it is sent to its holder. */
-static int64_t owner_select, ap_control, owner_notify, ap_selection;
 static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault;
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Its incarnation, including a start still waiting to be wired, owns it. */
@@ -161,8 +163,8 @@ static int64_t gateway_home; /* gateway's end, delivered after all desktop clien
 static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
                              /* sent (start_gateway, start_home) */
 #define ROLES                                                                                      \
-    12 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
-          clipboard, vault */
+    13 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
+          clipboard, vault, store_owner */
 static int64_t to_display, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
@@ -1099,6 +1101,7 @@ static void roles(void) {
     quic = role("quic=");
     quic_client = role("quic_client=");
     vault = role("vault=");
+    store_owner = role("storeowner=");
     home_cell = role("home="); /* a root's too, as root_binaries wrote the words */
     if (source_cell != NONE) { /* its label, before system_labels takes the names (start_source) */
         memset(binaries[source_cell].path, 0, sizeof binaries[source_cell].path);
@@ -1111,13 +1114,15 @@ static void roles(void) {
         fail("the Garden AP client needs a source owner");
     if (vault != NONE && replicator != NONE && !ap_client)
         fail("the vault needs a local store without the raw replicator");
+    if (store_owner != NONE && (!ap_client || replicator == NONE))
+        fail("storeowner= needs an AP and a selected-store replicator");
     /* The AP client keeps its credential in the account compartment. */
     if (ap_client && vault == NONE)
         fail("the Garden AP client needs vault=");
     int64_t plain_peer = peer_cell == source_cell || ap_client ? NONE : peer_cell;
     int64_t r[ROLES] = {
-        display_owner, gateway,     plain_peer, replicator, gpu_cell,  source_cell,
-        quic,          quic_client, clipboard,  fs,         fs_client, vault
+        display_owner, gateway,   plain_peer, replicator, gpu_cell, source_cell, quic,
+        quic_client,   clipboard, fs,         fs_client,  vault,    store_owner
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
@@ -1189,8 +1194,8 @@ static void system_labels(void) {
         fail("bug: the system's names before init's own");
     }
     int64_t r[ROLES] = {
-        display_owner, gateway,     peer_cell, replicator, gpu_cell,  source_cell,
-        quic,          quic_client, clipboard, fs,         fs_client, vault
+        display_owner, gateway,   peer_cell, replicator, gpu_cell, source_cell, quic,
+        quic_client,   clipboard, fs,        fs_client,  vault,    store_owner
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
@@ -1254,24 +1259,50 @@ static void read_boot(void) {
 
 /* ---- The wiring -------------------------------------------------------- */
 
+/* Only init holds TRANSFER. Each recipient gets one direction on delivery. */
+static int64_t selection_channel(int64_t* reader) {
+    int64_t writer = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER,
+        SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER,
+        reader);
+    if (writer < 0 || uncounted(*reader) < 0)
+        fail("creating a selected-store Channel");
+    return writer;
+}
+
+static void start_paired_replicator(void) {
+    int64_t selection, control, child;
+    owner_select = selection_channel(&selection);
+    ap_control = selection_channel(&control);
+    owner_admit = selection_channel(&ap_selection);
+    int64_t boot = boot_channel(&child);
+    start_binary(replicator, 0, child);
+    const struct sys_attachment inputs[] = {
+        { (uint64_t)selection, SYS_RIGHT_RECV, SYS_CAP_MOVE },
+        { (uint64_t)control, SYS_RIGHT_RECV, SYS_CAP_MOVE },
+    };
+    if (cell_msg_send_attached(boot, NULL, 0, inputs, 2, 0) < 0)
+        fail("the selected replicator bootstrap");
+    drop(boot);
+    say_cell(replicator, "is the selected replicator: selection and AP control Channels");
+    if (store_owner != NONE) {
+        boot = boot_channel(&child);
+        start_binary(store_owner, 0, child);
+        const struct sys_attachment outputs[] = {
+            { (uint64_t)owner_select, SYS_RIGHT_SEND, SYS_CAP_MOVE },
+            { (uint64_t)owner_admit, SYS_RIGHT_SEND, SYS_CAP_MOVE },
+        };
+        if (cell_msg_send_attached(boot, NULL, 0, outputs, 2, 0) < 0)
+            fail("the selected store owner's Channels");
+        owner_select = owner_admit = 0;
+        drop(boot);
+    }
+}
+
 static void start_replicator(void) {
     int64_t child;
     int64_t mine = boot_channel(&child);
-    if (ap_client) {
-        int64_t owner, control;
-        pair_or_fail(&owner_select, &owner);
-        pair_or_fail(&ap_control, &control);
-        pair_or_fail(&owner_notify, &ap_selection);
-        start_binary(replicator, 0, child);
-        struct sys_attachment caps[] = {
-            { (uint64_t)owner, SYS_RIGHT_RECV, SYS_CAP_MOVE },
-            { (uint64_t)control, SYS_RIGHT_RECV, SYS_CAP_MOVE }
-        };
-        if (cell_msg_send_attached(mine, NULL, 0, caps, 2, 0) < 0)
-            fail("selected replicator bootstrap");
-        drop(mine);
-        return;
-    }
     start_binary(replicator, SYS_CELL_REPLICATOR, child);
     tell_or_fail(mine, SYS_BOOT_PEER, replicator, 0, NULL, peer);
     tell_or_fail(
@@ -1290,7 +1321,7 @@ static void start_replicator(void) {
 static int plain(int64_t k) {
     return binaries[k].present && k != display_owner && k != gateway && k != peer_cell
         && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client
-        && k != clipboard && k != fs && k != fs_client && k != vault;
+        && k != clipboard && k != fs && k != fs_client && k != vault && k != store_owner;
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
@@ -1758,18 +1789,14 @@ static int64_t vault_grant(int64_t kind, int64_t end, const char* label, int slo
     int64_t            r = 0;
     if (label != NULL)
         memcpy(g.label, label, length(label, sizeof g.label - 1));
-    uint32_t n = 0;
     if (end != 0) {
-        g.tx.tag = 1;
-        caps[n++] = cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
-        if (kind != VAULT_GRANT_SELECTION && kind != VAULT_GRANT_NOTIFY) {
-            g.rx.tag = 1;
-            caps[n++] = cell_cap_clone(end, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-        }
+        g.tx.tag = g.rx.tag = 1;
+        caps[0] = cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        caps[1] = cell_cap_clone(end, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         r = caps[0] < 0 ? caps[0] : caps[1] < 0 ? caps[1] : 0;
     }
     if (r == 0)
-        r = cell_msg_send(to_vault, &g, sizeof g, n ? caps : NULL, n, 0);
+        r = cell_msg_send(to_vault, &g, sizeof g, end != 0 ? caps : NULL, end != 0 ? 2 : 0, 0);
     if (r < 0) {
         if (caps[0] > 0)
             drop(caps[0]);
@@ -1899,10 +1926,17 @@ static int64_t vault_control(void) {
     return r;
 }
 
-/* The vault, before the AP client: its first message is the unlock source's
- * Channel, or says that the host has none, and then the AP client's
- * compartment, named by the stable gardenap role. The vault gets no other capability: no network,
- * no System. */
+/* The packaged vault owns selection unless the root names a fixture owner.
+ * Each boot message moves the owner's SEND end, with only SEND on delivery. */
+static void vault_owner_grant(int64_t kind, int64_t end) {
+    struct vault_grant          g = { .kind = kind, .tx.tag = 1 };
+    const struct sys_attachment grant = { (uint64_t)end, SYS_RIGHT_SEND, SYS_CAP_MOVE };
+    if (cell_msg_send_attached(to_vault, &g, sizeof g, &grant, 1, 0) < 0)
+        fail("the vault's selected-store Channel");
+}
+
+/* The vault starts before AP. Init sends the unlock source first, followed
+ * by any store selection, AP compartment and Home control grants. */
 static void start_vault(void) {
     int64_t child, end;
     to_vault = boot_channel(&child);
@@ -1913,10 +1947,9 @@ static void start_vault(void) {
         fail("the vault's unlock source");
     vault_port = 0;
     if (owner_select) {
-        if (vault_grant(VAULT_GRANT_SELECTION, owner_select, NULL, 0) < 0
-            || vault_grant(VAULT_GRANT_NOTIFY, owner_notify, NULL, 0) < 0)
-            fail("selected vault channels");
-        owner_select = owner_notify = 0;
+        vault_owner_grant(VAULT_GRANT_SELECTION, owner_select);
+        vault_owner_grant(VAULT_GRANT_NOTIFY, owner_admit);
+        owner_select = owner_admit = 0;
     }
     if (ap_client) {
         pair_or_fail(&ap_vault, &end);
@@ -1942,24 +1975,24 @@ _Static_assert(
 
 /* The second message carries the compartment and optional store controls. */
 static void ap_compartment(int64_t boot) {
-    struct sys_cap_slot slots[AP_BOOT_SLOTS] = { [7].tag = 1, [8].tag = 1 };
-    int64_t             ends[AP_SECOND_GRANTS];
-    unsigned            n = 0;
+    struct sys_cap_slot   slots[AP_BOOT_SLOTS] = { [7].tag = 1, [8].tag = 1 };
+    struct sys_attachment grants[AP_SECOND_GRANTS];
+    uint32_t              n = 0;
     if (ap_control) {
         slots[1].tag = slots[2].tag = 1;
-        ends[n++] = cell_cap_clone(ap_control, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
-        ends[n++] = cell_cap_clone(ap_selection, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER);
-        drop(ap_control);
-        drop(ap_selection);
-        ap_control = ap_selection = 0;
+        grants[n++] = (struct sys_attachment){ (uint64_t)ap_control, SYS_RIGHT_SEND, SYS_CAP_MOVE };
+        grants[n++] =
+            (struct sys_attachment){ (uint64_t)ap_selection, SYS_RIGHT_RECV, SYS_CAP_MOVE };
     }
-    ends[n++] = cell_cap_clone(ap_vault, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
-    ends[n++] = cell_cap_clone(ap_vault, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-    for (unsigned i = 0; i < n; i++)
-        if (ends[i] < 0)
-            fail("AP grant");
-    if (cell_msg_send(boot, slots, sizeof slots, ends, n, 0) < 0)
-        fail("the AP client's compartment Channel");
+    int64_t tx = cell_cap_clone(ap_vault, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+    int64_t rx = cell_cap_clone(ap_vault, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+    if (tx < 0 || rx < 0)
+        fail("the AP client's vault grant");
+    grants[n++] = (struct sys_attachment){ (uint64_t)tx, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    grants[n++] = (struct sys_attachment){ (uint64_t)rx, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    if (cell_msg_send_attached(boot, slots, sizeof slots, grants, n, 0) < 0)
+        fail("the AP client's compartment and store Channels");
+    ap_control = ap_selection = 0;
     drop(ap_vault);
     ap_vault = 0;
 }
@@ -2113,7 +2146,10 @@ static void wire(void) {
         gpu_clients();
     }
     if (replicator != NONE) {
-        start_replicator();
+        if (ap_client)
+            start_paired_replicator();
+        else
+            start_replicator();
     }
     if (fs != NONE) {
         if (source_cell != NONE)
@@ -3432,26 +3468,27 @@ static int64_t pin_request(const struct init_request* q) {
  * binary that is on screen when nothing else is (src/sys/home.g), the
  * compositor's client as a plain binary is, with a Channel to the gateway
  * (start_home); a test run's line names it with the same word. */
-#define ROOT_ROLES 12
+#define ROOT_ROLES 13
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=",  "replicator=", "source=", "gpu=",      "home=",
-    "quic=",       "gardenap=", "clipboard=",  "fs=",     "fsclient=", "vault="
+    "compositor=", "gateway=",   "replicator=", "source=",   "gpu=",   "home=",      "quic=",
+    "gardenap=",   "clipboard=", "fs=",         "fsclient=", "vault=", "storeowner="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway",  "replicator", "source", "gpu",      "home",
-    "quic",       "gardenap", "clipboard",  "fs",     "fsclient", "vault"
+    "compositor", "gateway",   "replicator", "source",   "gpu",   "home",      "quic",
+    "gardenap",   "clipboard", "fs",         "fsclient", "vault", "storeowner"
 };
-#define ROLE_COMPOSITOR 0
-#define ROLE_GATEWAY    1
-#define ROLE_REPLICATOR 2
-#define ROLE_SOURCE     3
-#define ROLE_GPU        4
-#define ROLE_HOME       5
-#define ROLE_QUIC       6
-#define ROLE_GARDENAP   7
-#define ROLE_FS         9
-#define ROLE_FS_CLIENT  10
-#define ROLE_VAULT      11
+#define ROLE_COMPOSITOR  0
+#define ROLE_GATEWAY     1
+#define ROLE_REPLICATOR  2
+#define ROLE_SOURCE      3
+#define ROLE_GPU         4
+#define ROLE_HOME        5
+#define ROLE_QUIC        6
+#define ROLE_GARDENAP    7
+#define ROLE_FS          9
+#define ROLE_FS_CLIENT   10
+#define ROLE_VAULT       11
+#define ROLE_STORE_OWNER 12
 
 struct root_line {
     uint8_t has[ROOT_ROLES];
@@ -3507,7 +3544,8 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
     if (i != len || !r->has[ROLE_GATEWAY] || r->has[ROLE_QUIC] != r->has[ROLE_GARDENAP]
         || (r->has[ROLE_VAULT] && r->has[ROLE_REPLICATOR] && !r->has[ROLE_GARDENAP])
         || (r->has[ROLE_GARDENAP] && !r->has[ROLE_VAULT])
-        || (r->has[ROLE_GARDENAP] && !r->has[ROLE_SOURCE]))
+        || (r->has[ROLE_GARDENAP] && !r->has[ROLE_SOURCE])
+        || (r->has[ROLE_STORE_OWNER] && (!r->has[ROLE_GARDENAP] || !r->has[ROLE_REPLICATOR])))
         return SYS_E_INVALID;
     return 0;
 }
@@ -3545,11 +3583,11 @@ static int slot_root(uint32_t k) {
  * each, so that the roles are wired as a test run's are. The pool is
  * fresh, so each object is a new one, and the binary keeps it for its
  * cell's record (start_binary). */
-/* Keep the original AP and raw role slots stable. QUIC occupies slot 2 in
- * an AP root. Its selected KVR takes a free slot after any filesystem roles. */
+/* QUIC owns slot 2 in every AP root. The raw replicator owns it on a raw
+ * link. A combined root places ordinary KVR after all the AP-only roles. */
 #define ROOT_SLOT_FREE 255
 static const uint8_t root_slot_for_role[ROOT_ROLES] = {
-    0, 1, 2, 3, 4, 5, 2, 6, 7, ROOT_SLOT_FREE, ROOT_SLOT_FREE, 8
+    0, 1, 2, 3, 4, 5, 2, 6, 7, ROOT_SLOT_FREE, ROOT_SLOT_FREE, 8, ROOT_SLOT_FREE
 };
 _Static_assert(SYS_BOOT_BINARIES_MAX >= 11, "nine slots of fixed roles and the filesystem's two");
 static void root_binaries(void) {
@@ -3563,13 +3601,32 @@ static void root_binaries(void) {
     }
     memset(words, 0, sizeof words);
     uint64_t n = 0;
-    for (uint32_t i = 0; i < 3 * ROOT_ROLES; i++) { /* fixed roles, filesystem, then selected KVR */
-        uint32_t k = i % ROOT_ROLES;
-        int      selected = k == ROLE_REPLICATOR && r.has[ROLE_GARDENAP];
-        uint32_t pass = selected ? 2 : root_slot_for_role[k] == ROOT_SLOT_FREE;
-        if (!r.has[k] || pass != i / ROOT_ROLES) {
+    uint8_t  slots_for_role[ROOT_ROLES];
+    memcpy(slots_for_role, root_slot_for_role, sizeof slots_for_role);
+    if (r.has[ROLE_GARDENAP])
+        slots_for_role[ROLE_REPLICATOR] = ROOT_SLOT_FREE;
+    uint32_t occupied = 0;
+    for (uint32_t k = 0; k < ROOT_ROLES; k++) {
+        if (r.has[k] && slots_for_role[k] != ROOT_SLOT_FREE)
+            occupied |= 1u << slots_for_role[k];
+    }
+    /* Place the whole AP-only root first, including both filesystem roles. */
+    static const uint8_t extra[] = { ROLE_FS, ROLE_FS_CLIENT, ROLE_REPLICATOR, ROLE_STORE_OWNER };
+    for (uint32_t i = 0; i < sizeof extra; i++) {
+        uint32_t k = extra[i];
+        if (!r.has[k] || slots_for_role[k] != ROOT_SLOT_FREE)
             continue;
-        }
+        uint32_t slot = 0;
+        while (slot < SYS_BOOT_BINARIES_MAX && (occupied & (1u << slot)))
+            slot++;
+        if (slot == SYS_BOOT_BINARIES_MAX)
+            fail("a staged root exceeds the binary limit");
+        slots_for_role[k] = (uint8_t)slot;
+        occupied |= 1u << slot;
+    }
+    for (uint32_t k = 0; k < ROOT_ROLES; k++) {
+        if (!r.has[k])
+            continue;
         int64_t o = object_for(r.hash[k]);
         if (o < 0) {
             SAY("init: the binary of the root's ");
@@ -3577,12 +3634,7 @@ static void root_binaries(void) {
             SAY(" is not in the binary cache\n");
             cell_exit(1);
         }
-        uint32_t slot = selected ? ROOT_SLOT_FREE : root_slot_for_role[k];
-        if (slot == ROOT_SLOT_FREE) {
-            for (slot = 0; slot < SYS_BOOT_BINARIES_MAX && binaries[slot].present; slot++) {}
-            if (slot == SYS_BOOT_BINARIES_MAX)
-                fail("no binary slot for fs role");
-        }
+        uint32_t slot = slots_for_role[k];
         binaries[slot].present = 1;
         binaries[slot].mem = objects[o].mem;
         binaries[slot].size = objects[o].size;

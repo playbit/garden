@@ -112,10 +112,11 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
 
 ## 3) The replicator
 
-- **The cell.** `apps/replicator`, named by `replicator=<cell>`, which
-  implies the peer port as `peer=` does and cannot be combined with it,
-  with `compositor=` or with `gateway=`. Init starts it first, with
-`SYS_CELL_REPLICATOR`, and its boot endpoint carries PEER
+- **The raw-link cell.** A standalone `replicator=<cell>` names
+  `apps/replicator` and claims the peer port. On an AP desktop the same
+  binary uses the [selected-store bootstrap](#booting-the-packaged-pair).
+  On the raw link init starts it with `SYS_CELL_REPLICATOR`. Its boot
+  endpoint carries PEER
   (`SYS_BOOT_PEER`, 9: its end of the Channel to the peer port, SEND and
   RECV), SYSTEM (7, READ), and OWNER (`SYS_BOOT_OWNER`, 10) per other
   cell with the cell's index, its binary path and its end of a Channel to
@@ -280,7 +281,7 @@ frame give `KVTS_E_STATE`.
 - `replicator=<cell>`: as `gateway=`, read by init; `run.sh` adds
   `vzrun`'s peer socket for it as it does for `peer=`, and `garden boot`
   adds it always.
-  The replicator's boot endpoint and messages (section 3); the `sync`
+  On a raw link, the replicator's boot endpoint and messages (section 3); the `sync`
   word and the OWNER Channels (section 5); EXITED to the replicator from
   init for every other cell's end, as to the gateway. `SYS_INSPECT_REPLICATOR` (16) marks the cell in
   `cells`.
@@ -482,19 +483,66 @@ HELLO 1a000000 6400 0000 000102030405060708090a0b0c0d0e0f 0200
 End   03000000 00000000 0700000000000000
 ```
 
-**Booting the packaged pair.** An AP root can name `replicator=` with
-`gardenap=` and `vault=`. Init places QUIC in 2, AP in 6, and the
-replicator in the lowest free slot after placing the other roles. The
-packaged root uses this topology. Init starts KVR as an ordinary cell,
-with the owner’s selection Channel and AP’s control Channel. AP receives
-the profile port and QUIC receives UDP. The separate raw-link topology
-uses the privileged replicator flag, peer port and general OWNER fanout.
+#### Booting the packaged pair
 
-An upgrade from an init that rejects the new combination first stages
-that init in a root with the old roles and boots it. Keep a bootable
-good root through the transition.
+A desktop root with `gardenap=` and `replicator=` starts KVR as an
+ordinary cell. Init gives UDP to QUIC and the profile port to AP. KVR's
+boot message carries only the two RECV ends described above. In the packaged
+root, init gives the vault both owner SEND ends. Once signed in, the vault
+selects its account tree and tells AP its generation and logical store ID.
+
+```mermaid
+flowchart LR
+    Profile[Profile port] --> AP
+    UDP --> QUIC --> AP
+    Owner[Vault or fixture owner] -->|Select with snapshot and APPLY| KVR
+    Owner -->|Account generation and logical ID| AP
+    AP -->|Pair with data endpoint, End| KVR
+    KVR -->|APPLY to selected child| Owner
+```
+
+For the joint check, stage the packaged roles with the additional
+`storeowner=` fixture. Init gives the fixture both SEND ends in one empty
+bootstrap message, first for KVR selection and then for AP admission. The
+fixture creates its own private child on each disk. The raw-link
+`replicator=` keeps its peer port, SYSTEM inspection and general OWNER
+fanout. These grants are exclusive to the raw topology.
+
+QUIC stays in slot 2 and AP in 6. Init places every AP-only role,
+including the vault and any filesystem roles, before placing the
+replicator and optional fixture owner in the lowest free slots. Stage
+refuses a line exceeding the eleven boot binaries. Stored AP-only and
+raw-link manifests retain their bytes, hashes and role slots.
+
+When upgrading an older AP root, stage the new init and sv with the old
+role line, then activate it. From that good root, stage and activate the
+line with `replicator=` added. The packager runs both activations.
 [Boot wiring](../apps/init.c) · [Packaged root](../host/macos/package.sh) ·
 [Stored root contract](store.md#the-boot-space)
+
+**Joint durability check.** Build the [AP test peer](../ap/guest.md#run-two-gardens)
+and export `GARDEN_AP_FIXTURE` as in its recipe. On the Mac, run:
+
+```sh
+host/macos/package.sh
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 tools/sharing/test-account-store.py --host "$(ipconfig getifaddr en0)"
+```
+
+The test copies the starter disk twice and gives each owner a distinct
+row. It holds owner APPLY during Source Add, then verifies that both
+original AP peer IDs exchange store frames and both owners flush the
+two rows. After B withdraws its selection, the test waits for A's KVR to
+retire the endpoint before rebooting B. A must keep its peer ID, B must get a fresh
+one, and both pulls must finish again with zero changes. With the relay
+shut down, both disks must reopen equal KVT roots and rows before sign-in.
+This harness and the two-Garden AP test reuse the same two NICs per
+checkout and hold the same lock while their guests run. A boot refusal
+before the CLI starts `open` releases the fixture NIC for a retry.
+After an interrupted run, both check the previous VM's PID and instance
+path before reusing its address. If boot was interrupted before the VM
+published its PID, the harness prints its `.nic-boot` file. After confirming
+that launch has ended and the instance is stopped, removing that file
+releases the reservation.
 
 ## 10) Decisions
 

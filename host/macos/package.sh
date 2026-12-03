@@ -29,8 +29,8 @@ rm -rf "$out"
 garden=_build/garden
 bundle=_build/Garden.app
 for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/sv \
-  _build/apps/init.bin _build/apps/gateway.bin _build/apps/replicator.bin \
-  _build/apps/source.bin _build/apps/gpu.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
+  _build/apps/init.bin _build/apps/gateway.bin \
+  _build/apps/source.bin _build/apps/gpu.bin _build/apps/replicator.bin _build/apps/home.g.bin _build/apps/clipboard.g.bin \
   _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin _build/apps/vault.g.bin \
   _build/app.env _build/tests/counter.g.bin; do
   [ -f "$f" ] || _err "$f: no such file (did you run make?)"
@@ -69,20 +69,20 @@ rm -f "$part/src/.base"
 trap '$garden halt -n package >/dev/null 2>&1 || true; rm -rf "$part" _build/package.store.img' EXIT
 $garden boot -n package offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.bin _build/apps/source.bin >/dev/null
 $garden src -n package import "$part/src" >/dev/null
-staged=$($garden stage -n package sv=_build/sv init=_build/apps/init.bin \
-  gateway=_build/apps/gateway.bin \
-  source=_build/apps/source.bin gpu=_build/apps/gpu.bin home=$ref/apps/home.g.bin \
-  quic=$ref/apps/quicprovider.g.bin gardenap=$ref/apps/gardenap.g.bin clipboard=$ref/apps/clipboard.g.bin \
-  vault=$ref/apps/vault.g.bin replicator=_build/apps/replicator.bin)
-root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
-[ -n "$root" ] || _err "garden stage named no root: $staged"
-# The disk's version is its root's hash: what the app compares with the
-# version of the disk a person has (standalone.swift). The root is the sv,
-# the init and the roles' binaries this build made, and its hash is another
-# when any of them is. No app replaces the root of a disk a person has, so
-# an app's own disk is the only way its system reaches them, and a disk
-# another root's app unpacked is the one to offer a new disk for. Nobody
-# raises a number, and nothing is weighed.
+# Boot the new init with the old AP roles before asking it to stage the
+# combined root. Its last known good root stays bootable during the upgrade.
+stage_root() {
+  staged=$($garden stage -n package sv=_build/sv init=_build/apps/init.bin "$@")
+  root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
+  [ -n "$root" ] || _err "garden stage named no root: $staged"
+}
+set -- gateway=_build/apps/gateway.bin source=_build/apps/source.bin gpu=_build/apps/gpu.bin \
+  home=$ref/apps/home.g.bin quic=$ref/apps/quicprovider.g.bin gardenap=$ref/apps/gardenap.g.bin \
+  clipboard=$ref/apps/clipboard.g.bin vault=$ref/apps/vault.g.bin
+stage_root "$@"
+$garden activate -n package "$root" >/dev/null
+stage_root "$@" replicator=_build/apps/replicator.bin
+# The standalone host identifies the starter disk by its active root.
 echo "$root" > "$res/disk.version"
 $garden activate -n package "$root" >/dev/null
 # The root is good when its gateway answers. That its home drew is looked

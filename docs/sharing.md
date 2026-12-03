@@ -140,7 +140,11 @@ does authenticate accounts, but selects a publisher by source hash and can
 connect different accounts. [KVR rounds and discovery](kvr.md#3-the-replicator) ·
 [AP source discovery](../ap/guest.md#discovery-and-recovery)
 
-For account sync, init gives the vault a local selection Channel to the
+The packaged root gives the vault the two owner Channels. The
+[two-disk durability check](kvr.md#booting-the-packaged-pair) stages a
+`storeowner=` fixture to control when APPLY runs and verify both reopened trees.
+
+For vault account sync, init gives the vault a local selection Channel to the
 replicator. After confirmed sign-in, the vault opens or creates the account
 tree on this instance and grants access to that one tree. It can do this on
 a fresh B before B has written an item. On restart the owner reopens the

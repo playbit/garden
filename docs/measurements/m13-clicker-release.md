@@ -126,11 +126,19 @@ The stock-tools physical Mac run remains open. [Garden PR #18](https://github.co
 
 ## Rerun the open acceptance
 
-1. Verify the post-vault zip against its digest above. Share the cyan
-   revision in the author's Home and keep it online.
-2. On a clean, supported physical Apple silicon Mac with a fresh profile, open
-   the same downloaded zip in Finder. Record the initial miss and `main` head.
-   Paste the hash in Home, confirm Add and sign in with a different ordinary account.
-3. Record the nonzero verified transfer and cold local build. Click rectangle
+1. Build the [post-cutover revision](https://github.com/playbit/garden/commit/cbd1e1f1f72dfbc49ec58e01c0322474e06ae0ab)
+   or a descendant that uses `ap.playbit.garden` on UDP 443. Follow the
+   [distribution procedure](../vzrun.md#9-gardenapp-by-itself) to sign,
+   notarize and staple Garden.app. Record the source commit and the SHA-256
+   of the **final stapled zip** with the run using
+   `shasum -a 256 _build/release/Garden.zip`.
+2. Use that exact zip on both Macs. After packaging, change Clicker's colour
+   on the author's Garden, commit it, share `tests.clicker.main`, and record
+   the new source hash. Keep the author online.
+3. On a clean, supported physical Apple silicon Mac with a fresh profile,
+   verify the downloaded zip against the recorded digest and open it in
+   Finder. Record the initial miss and `main` head. Paste the new hash in
+   Home, confirm Add and sign in with a different ordinary account.
+4. Record the nonzero verified transfer and cold local build. Click rectangle
    10 and check its color and label. Add again and verify one pin and the original
    `main` head. Disconnect the author, reboot the recipient Garden offline and replay the pin.
