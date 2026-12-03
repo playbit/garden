@@ -307,8 +307,10 @@ done:
  * must keep serving graph requests while waiting for either init or GRANT_INFO. */
 static void poll_pin_handoffs(void) {
     uint64_t now = build_now();
-    if (pin_grant_until && now >= pin_grant_until)
-        retire_asset_session();
+    if (pin_grant_until && now >= pin_grant_until && fs_receive(&pin_grant, NULL, 0)) {
+        pin_grant_until = 0;
+        pin_grant_received = 1;
+    }
     if (!asset_session) {
         if (asset_updates)
             request_asset_session(now);

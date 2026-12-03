@@ -347,7 +347,8 @@ static int fs_send(struct fs_message* q, const char* name, uint32_t len, int64_t
     return sent == 0;
 }
 static int fs_receive(struct fs_result* result, int64_t* memory, uint64_t until) {
-    while (build_now() < until) {
+    /* The reply may already be queued when a long graph operation returns. */
+    do {
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
@@ -376,7 +377,7 @@ static int fs_receive(struct fs_result* result, int64_t* memory, uint64_t until)
                 retire_asset_session();
             return valid;
         }
-    }
+    } while (build_now() < until);
     retire_asset_session();
     return 0;
 }
