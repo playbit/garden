@@ -240,6 +240,7 @@ fn finishwitness known bool = {
   let attach = try recv rx
   assert attach.status == fs.Ok
   var source = fs.Session { Some tx, Some rx, false }
+  if epocharchive.fence != fs.Ok then assert (fs.open (ref source) "child" fs.WRITE (fs.any ())).status == fs.Conflict
   let before = fs.call (ref source) fs.Request { op = fs.GRANT_INFO }
   assert before.status == epocharchive.fence
   let missing = if known then births 0 1 (epochs.genesis ()) else event 1
@@ -255,7 +256,7 @@ fn finishwitness known bool = {
   if known then {
     assert info.info.file == 2 && (fs.lookup (ref source) 2).status == fs.Ok
     assert (fs.lookup (ref source) 1).status == fs.Missing
-  }
+  } else assert (fs.open (ref source) "child" fs.WRITE (fs.any ())).status == fs.Conflict
   source = fs.Session { }
   assert try recv retired == 1 && try await worker == 0
   print "epoch: preserved predecessor at generation 2 journal " epocharchive.records.len "\n"

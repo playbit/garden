@@ -540,13 +540,18 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
   fs.Reply { info = saved.info }
 }
 
-fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
+fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
   use std.fs
   if epocharchive.fence != fs.Ok then {
     if q.op == fs.OPEN || q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
     if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
     if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT || q.op == fs.GRANT_INFO || q.op == fs.RETAIN then return fs.Reply { status = epocharchive.fence }
   }
+  if copy resolved < 0 then {
+    let access = resolvescope root resolved
+    if access != fs.Ok then return fs.Reply { status = access }
+  }
+  let scope = copy resolved
   var path = buffer fs.PATH_MAX byte
   if q.op == fs.OPEN || q.op == fs.MOVE || q.op == fs.COPY || q.op == fs.COPY_PREPARE then {
     if q.path.len < 1 || q.path.len > fs.PART then return fs.Reply { status = fs.Invalid }
@@ -750,7 +755,10 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   var ready = mounted
   var info = fs.FileInfo { }
   var scope = -1
-  if ready == fs.Ok && !port.payload && !source then ready = resolvescope port.scope scope
+  if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
+    let access = resolvescope port.scope scope
+    if !source then ready = access
+  }
   if ready == fs.Ok && port.payload then {
     let verified = blobs.pin port.blob
     ready = status verified.status
@@ -771,10 +779,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_MAP then {
       reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
-      if port.payload then reply = mapbytes info request.offset request.count else {
-        if scope < 0 then reply.status = resolvescope port.scope scope
-        if reply.status == fs.Ok then reply = handle owner scope request prefix
-      }
+      if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
     }
     trim prefix
     if !send port.tx reply then break

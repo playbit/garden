@@ -933,6 +933,8 @@ has been journaled, the disk retains B1 and restores the completed earlier
 head at generation 2. The ordinary client reports a damaged successor.
 In both delivery orders a Source session opens while waiting and queries its
 File ID 2 grant again on the same channel after the missing member arrives.
+Its first private write returns `Conflict` while the close waits. A damaged
+close also conflicts with a private write.
 A consistent successor that still lacks A2 keeps current access unavailable
 across reboot, then installs generation 3 when A2 arrives.
 
