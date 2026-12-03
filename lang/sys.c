@@ -43,6 +43,9 @@ static const struct builtin builtins[] = {
       SB_DISPLAYINFO }, /* std.display.info T d -> opt T: sys_display_info */
     { "std.display.map", "cap Display, int -> opt view byte", SB_NONE },
     { "std.display.present", "cap Display, int -> opt int", SB_NONE }, /* the frame's number */
+    { "std.mailbox.offer", "ref wchan arr byte, str -> int, opt cap Mailbox", SB_NONE },
+    { "std.mailbox.read", "ref cap Mailbox, view byte -> int, opt cap Memory", SB_NONE },
+    { "std.mailbox.write", "ref cap Mailbox, str, opt cap Memory -> bool", SB_NONE },
     { "std.clipboard.device.open",
       "ref cap Clipboard -> opt wchan arr byte, opt rchan arr byte",
       SB_NONE },
@@ -224,6 +227,7 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
         uint32_t kind =
             word_is(word, len, "Memory")      ? CAP_MEMORY
             : word_is(word, len, "Channel")   ? CAP_CHANNEL
+            : word_is(word, len, "Mailbox")   ? CAP_MAILBOX
             : word_is(word, len, "Space")     ? CAP_SPACE
             : word_is(word, len, "Clipboard") ? CAP_CLIPBOARD
             : word_is(word, len, "Display")   ? CAP_DISPLAY

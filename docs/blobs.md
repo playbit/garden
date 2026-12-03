@@ -7,9 +7,13 @@ then serves bounded range reads. The current local record store keeps
 sealed blobs after a pin is released.
 [Seal and read](file_system.md#local-seal-and-read) · [Stored format](store.md#private-records-and-local-blobs)
 
-The provider streams signed-in uploads to its backing volume and issues a
-retention receipt after syncing the verified contents. Committing the receipt
-releases the upload pin. Reader and offline-use pins have separate lifetimes. Large media also need a way
+The filesystem seals the local copy before uploading. It records a retention
+receipt once the provider verifies and publishes both the payload and its
+descriptor. After an interrupted export, the caller can request it again
+and resume from the provider's retained offset. The reboot fixture also
+persists a pending job and releases its upload pin when it records the receipt.
+
+Reader and offline-use pins have separate lifetimes. Large media also need a way
 to fetch and verify ranges without first reading the whole object. Representation
 of blob-backed G slices and their lifetime are open. Source closures
 already have their own pins and whole-object verification.

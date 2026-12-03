@@ -10,9 +10,13 @@ fn main = {
   certificates ()
   assert !trust CN_ONLY CN_ONLY "echo.garden.test" 1767312000
   assert !trust PARTIAL PARTIAL "echo.garden.test" 1767312000
-  assert path PATH_ROOT
-  assert path PATH_LEAF
-  assert !path PATH_LIMIT
+  assert path PATH_ROOT ""
+  -- The local anchor sets pathlen even when the peer supplies another
+  -- version of its CA certificate with more or less permissive constraints.
+  assert path PATH_ROOT PATH_LIMIT
+  assert path PATH_LEAF ""
+  assert !path PATH_LIMIT ""
+  assert !path PATH_LIMIT PATH_ROOT
   malformed ()
   print "quiccert: constraints, malformed DER and identity checks passed\n"
 }
@@ -58,16 +62,24 @@ const PATH_LEAF str = "308201763082011ca00302010202010c300a06082a8648ce3d0403023
 const CN_ONLY str = "3082015b30820100a00302010202010c300a06082a8648ce3d040302301b31193017060355040313106563686f2e67617264656e2e74657374301e170d3236303130313233303030305a170d3236303130323031303030305a301b31193017060355040313106563686f2e67617264656e2e746573743059301306072a8648ce3d020106082a8648ce3d03010703420004bfa53e5ac26759425c2b379603cfaa2f3cd14f4bb86d223c971496b82b4be795c8bb7ac0af98c501bd76bd751fe059c70d11746535a174f3a281dbef2875c970a3353033300e0603551d0f0101ff04040302078030130603551d25040c300a06082b06010505070301300c0603551d130101ff04023000300a06082a8648ce3d0403020349003046022100e77c64a41e3f4ddd906bd71cec26e2fc8c1179d4e0bf7f393b5c27cf071d352a022100ec5cccd368a3b3e27392e4e66fa502c4e6d6d6308be3ebf3534244aab26a10b5"
 const PARTIAL str = "308201743082011ba00302010202010c300a06082a8648ce3d040302301b31193017060355040313106563686f2e67617264656e2e74657374301e170d3236303130313233303030305a170d3236303130323031303030305a301b31193017060355040313106563686f2e67617264656e2e746573743059301306072a8648ce3d020106082a8648ce3d03010703420004bfa53e5ac26759425c2b379603cfaa2f3cd14f4bb86d223c971496b82b4be795c8bb7ac0af98c501bd76bd751fe059c70d11746535a174f3a281dbef2875c970a350304e300e0603551d0f0101ff04040302078030130603551d25040c300a06082b06010505070301300c0603551d130101ff0402300030190603551d1104123010820e652a2e67617264656e2e74657374300a06082a8648ce3d040302034700304402202d0b2a486310ef43d06e183117d437370594da8798b5475dc07e3d1d170851f2022032c0d9cb2775a66471e7da0598dd476e918435df5c81ef044936e8b33c84d65d"
 
-fn path roothex str -> bool = {
+fn path roothex str, extra str -> bool = {
   var leaf = arr 2048 byte
   var entries = arr 2048 byte
   var root = arr 2048 byte
   quiccrypto.unhex PATH_LEAF leaf
   quiccrypto.unhex PATH_ENTRY entries
   quiccrypto.unhex roothex root
+  var size = PATH_ENTRY.len / 2
+  if extra.len > 0 then {
+    let count = extra.len / 2
+    entries[size + 1] = byte (count / 256)
+    entries[size + 2] = byte (count % 256)
+    quiccrypto.unhex extra entries[size + 3..size + 3 + count]
+    size = size + count + 5
+  }
   var alert = 0
   var expiry = 0
-  if let key = std.quic.x509.chain leaf[0..PATH_LEAF.len / 2] entries[0..PATH_ENTRY.len / 2] root[0..roothex.len / 2] "echo.garden.test" 1767312000 alert expiry then return key.size == 65
+  if let key = std.quic.x509.chain leaf[0..PATH_LEAF.len / 2] entries[0..size] root[0..roothex.len / 2] "echo.garden.test" 1767312000 alert expiry then return key.size == 65
   false
 }
 

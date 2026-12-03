@@ -974,10 +974,11 @@ done < lang/test/cursor.txt
 # The protocol: a text longer than a unit holds is refused and the next
 # request is answered; a line that is no length and a newline ends the
 # process with status 2.
+oversized=$(((2144 + 2 * 528) * 1024 + 1)) # EDIT_BYTES_MAX + 1
 got=$({
   printf '8\nfn f = 1'
-  printf '3200000\n'
-  head -c 3200000 /dev/zero | tr '\0' x
+  printf '%s\n' "$oversized"
+  head -c "$oversized" /dev/zero | tr '\0' x
   printf '8\nfn f = 1'
 } | "$lang" cursor | tr '\n' ' ')
 if [ "$got" = "complete refused complete " ]; then
@@ -989,7 +990,7 @@ fi
 # answer is said and then the process ends, status 2. (That it is flushed at
 # once, while stdin stays open, this does not show.)
 st=0
-got=$(printf '3200000\n' | "$lang" cursor 2> /dev/null) || st=$?
+got=$(printf '%s\n' "$oversized" | "$lang" cursor 2> /dev/null) || st=$?
 if [ "$got" = refused ] && [ "$st" = 2 ]; then
   passed=$((passed + 1))
 else

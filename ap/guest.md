@@ -94,13 +94,91 @@ mark an outstanding Publish or Add as failed and return the adapter to waiting f
 the next Publish or Add. A locked profile accepts another unlock attempt.
 The source store remains usable when the adapter closes.
 
-An explicit profile can name the two listener ports as
+Garden.app and the short-form profile use UDP 4433 for the public relay and
+4434 for its blob listener. An explicit profile can name the two ports as
 `RELAY-PORT,PUBLIC-BLOB-PORT`. A profile with a public blob port uses opcode 3
-and appends the port as a big-endian u16. A relay-only profile uses opcode 1. With that port configured, the AP cell opens
-`garden-blob/2` streams for the filesystem. Upload uses a blob login proof,
-which the vault signs. Download is anonymous. The filesystem receives
-stream endpoints and no credential. The AP cell closes the upload
-connection on account replacement or sign-out.
+and appends the port as a big-endian u16. A relay-only profile uses opcode 1.
+Set `GARDEN_BLOB_CA` to a PEM certificate when the read origin has its own
+trust anchor. The profile writer then emits opcode 4, with the read CA in DER,
+its big-endian u16 length, and the blob port appended in that order. Both
+anchors must fit in the same 3,980-byte profile record. With a blob port,
+the vault signs the upload proof for `garden-blob/2`. The AP cell closes the upload
+connection on account replacement or sign-out. It discovers the read base
+separately over `garden-info/1` at profile unlock and relay reconnect. Its
+profile space remembers up to eight providers, keyed by the verified TLS
+name, blob port and CA. A signed-out reader can use that base after reboot
+or while the AP is offline.
+
+For a cold read the native guest negotiates `h3` with the advertised HTTPS
+origin and requests the descriptor and payload without credentials. An
+origin at the profile's TLS name can use the configured IP. Other names
+resolve in the guest. The guest checks the TLS certificate
+against the read hostname and the independently configured read CA. Profiles that omit a separate
+read CA use the AP profile's CA for both hostnames. The browser host supplies anonymous read bodies
+over its dedicated port. Both paths use the filesystem's descriptor, length
+and SHA-256 checks before publishing the local record.
+[Discovery and object format](protocol.md#retained-blobs-over-garden-blob2)
+
+## One selected store
+
+The owner sends the AP cell a 24-byte local selection, a little-endian
+account generation followed by the 16-byte logical store ID. An empty
+message or the last writer closing withdraws it. The initial confirmed
+profile uses generation one. A subsequent change of identity advances
+the generation. A selection for the next generation can arrive before AP
+receives confirmation from the vault. It stays inert until the confirmed
+generation and logical ID both match. AP keeps the confirmed selection while
+a replacement is pending and resumes it after a definite vault refusal.
+The owner gives the snapshot grant and APPLY endpoint directly to KVR.
+
+In the second AP boot message the optional byte writer at slot 1 carries
+Pair and End to KVR. The optional byte reader at slot 2 receives selections.
+When both are present, AP proves its current identity on a separate
+`garden-ap/2` connection. The source connection can publish and fetch
+while the selected store is active.
+
+```mermaid
+sequenceDiagram
+    participant Owner
+    participant AP as Local AP cell
+    participant Relay
+    participant KVR
+    Owner->>AP: Account generation and logical ID
+    AP->>Relay: Sign in and join derived store topic
+    Relay-->>AP: Joined and ordered Presence
+    AP->>KVR: Pair with account and pair generations, peer IDs and fresh endpoint
+    KVR->>AP: One frame on the endpoint
+    AP->>Relay: Directed authenticated Send
+    Relay->>AP: Directed Message from the selected peer
+    AP->>KVR: Verified frame
+    Relay-->>AP: Peer departure
+    AP->>KVR: End pair generation and retire endpoint
+```
+
+The AP admits one other present peer with the confirmed canonical account
+ID. It waits while that choice is ambiguous. Received plaintext stays in
+private Memory until the final tag verifies. Frames through 4,000 bytes
+cross the local endpoint inline. Larger frames cross as a little-endian
+length and one read-only Memory gift, up to 1,050,118 bytes.
+[Derivations and membership](../docs/sharing.md#select-the-replica-and-find-the-peer)
+· [Byte vectors](testdata/v2.json)
+
+Use the test relay from the two-Garden recipe above. The first command
+runs the byte vectors, including a maximum-size frame and a bad final tag.
+The last boots three guests with disposable accounts and a fixture KVR
+endpoint. It checks the other-account sender, concurrent source transfer,
+an 8,193-byte frame both ways, B's reconnect and replacement of A's
+account with traffic queued. It uses the packaged G QUIC provider by default.
+Pass `--provider c` to run it with the C provider. The slow-stream cell
+transmits a maximum-size frame across four three-second backpressure waits,
+then drains a slow unrelated broadcast while the selected pair stays active.
+
+```sh
+./run.sh incognito=1 _build/tests/apstorevector.g.bin
+./run.sh incognito=1 quic=0 quic_client=1 _build/apps/quicprovider.g.bin _build/tests/apstoreslow.g.bin
+OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
+  python3 tools/sharing/test-ap-store.py --host "$(ipconfig getifaddr en0)"
+```
 
 ## Account custody
 
@@ -192,5 +270,7 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tests/blob-transfer.py --host "$(ipconfig getifaddr en0)"
 ```
 
-It interrupts a PUT, restarts the provider, shuts down the publisher and
-checks that a fresh signed-out Garden can fetch and verify the bytes.
+It interrupts a PUT, restarts the provider, and reopens the receipt. A
+signed-out Garden discovers the independent read origin, reboots with the
+AP stopped, and fetches both immutable objects from its cached base. The
+fixture also exercises empty and shared payloads and failed verification.

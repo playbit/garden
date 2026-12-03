@@ -1062,9 +1062,8 @@ int64_t cell_cap_grow(struct cell* c, uint32_t n) {
 }
 
 /* CAP_CLONE (docs/mailbox.md 5; Decision 6 of docs/mailbox.md 13): a
- * second handle to a's object with the rights b, a nonzero subset of a's
- * that never includes WRITE, so that an object has one writer at a time;
- * the endpoint's counts grow by them. */
+ * duplicate access without duplicating a writer (except a Clipboard).
+ * On a Space, committed snapshot access is weaker than live READ. */
 static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
     if ((s->c | s->d | s->e | s->f) != 0 || s->b == 0) {
         return SYS_E_INVALID;
@@ -1073,8 +1072,15 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
     if (k == NULL) {
         return SYS_E_INVALID;
     }
-    if ((k->rights & SYS_RIGHT_DUPLICATE) == 0 || (s->b & ~(uint64_t)k->rights) != 0
-        || ((s->b & SYS_RIGHT_WRITE) != 0 && object_at(k->object)->kind != SYS_OBJ_CLIPBOARD)
+    uint32_t kind = object_at(k->object)->kind;
+    uint32_t allowed = k->rights;
+    if (kind == SYS_OBJ_SPACE && ((allowed | s->b) & SYS_RIGHT_SNAPSHOT)) {
+        if (!(allowed & (SYS_RIGHT_READ | SYS_RIGHT_SNAPSHOT)))
+            return SYS_E_RIGHTS;
+        allowed = (allowed & SYS_RIGHT_DELEGATE) | SYS_RIGHT_SNAPSHOT;
+    }
+    if ((k->rights & SYS_RIGHT_DUPLICATE) == 0 || (s->b & ~(uint64_t)allowed) != 0
+        || ((s->b & SYS_RIGHT_WRITE) != 0 && kind != SYS_OBJ_CLIPBOARD)
         || (s->b & ~((uint64_t)SYS_RIGHT_DELEGATE)) == 0)
     {
         return SYS_E_RIGHTS;

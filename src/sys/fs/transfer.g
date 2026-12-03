@@ -1,18 +1,26 @@
--- Whole-blob transfers on a certificate-verified garden-blob/2 stream.
--- The account owner opens only the configured public retained provider.
--- Keep the connection alive until the filesystem has consumed the stream.
-type Offer = rec tx opt wchan arr byte, rx opt rchan arr byte
+-- Uploads borrow an authenticated garden-blob/2 stream until done. Reads
+-- receive chunks with a u32 blobs.Status followed by body bytes. A status
+-- alone ends the body, including a successfully verified end of stream.
+type Offer = rec
+  tx opt wchan arr byte,
+  rx opt rchan arr byte,
+  base buffer 1024 byte,
+  body opt rchan arr byte,
+  status blobs.Status
 
-type Open = rec upload bool, reply wchan Offer, done rchan bool
+type Open = rec
+  upload bool,
+  reply wchan Offer,
+  done rchan bool,
+  digest std.fs.Digest,
+  size int,
+  base buffer 1024 byte
 
 const FETCH_SLOT int = 17
-const GET byte = 48
 const PUT byte = 49
 const OFFSET byte = 50
 const COMMIT byte = 52
 const RETAINED byte = 53
-const DESCRIPTOR byte = 54
-const END byte = 55
 const MISSING byte = 56
 const FULL byte = 58
 const BUSY byte = 59
@@ -129,58 +137,6 @@ fn upload stream ref std.quic.Stream, pin ref blobs.Pin -> blobs.Status = {
   finishput r stream pin start
 }
 
--- Before DESCRIPTOR the provider verifies the immutable file. QUIC
--- detects connection loss while this disk read runs.
-fn fetch stream ref std.quic.Stream, id std.fs.Digest -> blobs.Status = {
-  use std.ap
-  var r = ap.Reader { deadline = monotime () + TIMEOUT, idle = TIMEOUT }
-  if !ap.writeframeuntil stream GET id r.deadline then return blobs.Unavailable
-  r.deadline = 0
-  let header = ap.readframe r stream
-  if header.len == 0 then return readfailure r
-  if header.len == 1 then return terminal header
-  if header.len != 65 || header[0] != DESCRIPTOR then return blobs.Integrity
-  let d = header[1..65]
-  if !ap.equal (sha256 d) id || !ap.equal d[0..8] "GRDNBLB1" then return blobs.Integrity
-  let size = load int d 8
-  if size < 0 then return blobs.Bounds
-  if size > blobs.CAPACITY - blobs.HEADER then return blobs.Full
-  let cleared = recordadopt FETCH_SLOT 0
-  if cleared < 0 then return blobs.failure cleared
-  var pos = 0
-  var buf = arr CHUNK byte
-  while pos < size {
-    let n = if size - pos < CHUNK then size - pos else CHUNK
-    r.deadline = monotime () + TIMEOUT
-    if !ap.take r stream buf[0..n] then {
-      let _ = recordadopt FETCH_SLOT 0
-      return readfailure r
-    }
-    let appended = recordedit FETCH_SLOT (blobs.HEADER + pos) buf[0..n]
-    if appended < 0 then {
-      let _ = recordadopt FETCH_SLOT 0
-      return blobs.failure appended
-    }
-    pos = pos + n
-  }
-  r.deadline = monotime () + TIMEOUT
-  let end = ap.readframe r stream
-  if end.len == 0 then {
-    let _ = recordadopt FETCH_SLOT 0
-    return readfailure r
-  }
-  if end.len != 33 || end[0] != END || !ap.equal end[1..33] id then {
-    let _ = recordadopt FETCH_SLOT 0
-    return blobs.Integrity
-  }
-  let ready = blobs.adopt FETCH_SLOT size
-  if ready != blobs.Ok then {
-    let _ = recordadopt FETCH_SLOT 0
-    return ready
-  }
-  (blobs.finishchecked (load int d 16) (load int d 24) true id).status
-}
-
 fn finishput reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin, start int -> blobs.Status = {
   let size = load int pin.descriptor 8
   if start < 0 || start > size then return blobs.Bounds
@@ -196,4 +152,85 @@ fn finishput reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs
   let answer = std.ap.readframe reader stream
   if answer.len == 0 then return readfailure reader
   if retained answer pin.id then blobs.Ok else terminal answer
+}
+
+-- The descriptor and its payload must come from the same read base. The
+-- provider reports the effective base with its first response, including
+-- when it selected one from its offline cache.
+fn object port wchan Open, digest std.fs.Digest, size int, base str -> Offer = {
+  let response, result = channel Offer 1
+  let _, wait = channel bool
+  if base.len <= 1024 then {
+    var request = Open { reply = response, done = wait, digest = digest, size = size }
+    for b in base { push request.base b }
+    if send port request then if let offer = recv result then return offer
+  }
+  Offer { status = blobs.Unavailable }
+}
+
+-- Both transports fill bytes after the status and return zero at EOF or -2
+-- for an invalid object. Other negative results mean unavailable.
+fn chunk count int, bytes view byte -> arr byte = {
+  let status = if count >= 0 then blobs.Ok else if count == -2 then blobs.Integrity else blobs.Unavailable
+  store bytes 0 status
+  let end = if count > 0 then 4 + count else 4
+  copy bytes[0..end]
+}
+
+fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
+  var meta = object (clone port) id blobs.HEADER base
+  if meta.status != blobs.Ok then return meta.status
+  if meta.base.len == 0 || base.len != 0 && !blobs.same base meta.base then return blobs.Integrity
+  var d = arr 64 byte
+  if let input = meta.body then {
+    let read = receivebody input d.len { pos bytes =>
+      for i in 0..bytes.len { d[pos + i] = bytes[i] }
+      blobs.Ok
+    }
+    if read != blobs.Ok then return read
+  } else return blobs.Unavailable
+  if !blobs.same (sha256 d) id || !blobs.same d[0..8] "GRDNBLB1" then return blobs.Integrity
+  let size = load int d 8
+  if size < 0 then return blobs.Integrity
+  if size > blobs.CAPACITY - blobs.HEADER then return blobs.Full
+  let digest = try decode std.fs.Digest d[32..64]
+  var data = object port digest size meta.base
+  if data.status != blobs.Ok then return data.status
+  if !blobs.same meta.base data.base then return blobs.Integrity
+  if let input = data.body then {
+    let cleared = recordadopt FETCH_SLOT 0
+    if cleared < 0 then return blobs.failure cleared
+    let read = receivebody input size { pos bytes =>
+      let appended = recordedit FETCH_SLOT (blobs.HEADER + pos) bytes
+      if appended < 0 then blobs.failure appended else blobs.Ok
+    }
+    if read != blobs.Ok then {
+      let _ = recordadopt FETCH_SLOT 0
+      return read
+    }
+    let ready = blobs.adopt FETCH_SLOT size
+    if ready != blobs.Ok then {
+      let _ = recordadopt FETCH_SLOT 0
+      return ready
+    }
+    return (blobs.finishchecked (load int d 16) (load int d 24) true id).status
+  }
+  blobs.Unavailable
+}
+
+fn receivebody input rchan arr byte, size int, append (fn int, str -> blobs.Status) -> blobs.Status = {
+  var pos = 0
+  for message in input {
+    if message.len < 4 then return blobs.Integrity
+    if let status = decode blobs.Status message[0..4] then {
+      if status != blobs.Ok then return if message.len == 4 then status else blobs.Integrity
+    } else return blobs.Integrity
+    let n = message.len - 4
+    if n == 0 then return if pos == size then blobs.Ok else blobs.Integrity
+    if n > size - pos then return blobs.Integrity
+    let written = append pos message[4..message.len]
+    if written != blobs.Ok then return written
+    pos = pos + n
+  }
+  blobs.Unavailable
 }
