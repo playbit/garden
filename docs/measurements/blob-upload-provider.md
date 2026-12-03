@@ -50,7 +50,8 @@ each result. The wired measurements below used an interpolated packet
 clock. After a scheduling delay, that clock could start a new handshake
 with a stale timestamp. The corrected provider takes one supervisor
 monotonic sample per event that needs it. Packet timing, caller waits
-and the absolute UDP alarm now share that clock.
+and the absolute UDP alarm now share that clock. A subsequent local run
+measured the [cost on resumed uploads](quic-event-clock.md).
 [Caller contract and memory budgets](../quic.md#caller-contract)
 
 All runs below used the ordinary 2 GiB VM on wired mbm1 and the same
