@@ -184,6 +184,7 @@ fn settle v ref std.vault.Link, status std.vault.Status = {
     let readback = reload v true changed
     if readback != std.vault.Ok && readback != std.vault.Absent then store.withdraw ()
   }
+  if status != std.vault.Ok then store.upcoming = store.Selection { }
   store.settled ()
 }
 

@@ -34,7 +34,7 @@ fn main = {
 -- A signed-out Home confirms its first identity live. A refused second
 -- confirmation must keep the owner's original selection available.
 fn confirmaccount id arr 16 byte = {
-  use sys.ap sys.ap.store
+  use sys.ap.store sys.ap
   let tx, requests = channel arr byte
   let replies, rx = channel arr byte
   var link = std.vault.link tx rx
@@ -49,9 +49,14 @@ fn confirmaccount id arr 16 byte = {
   store.attempt = store.revision
   assert store.matches store.wanted ap.epoch ap.active
   candidate.profile.account[0] = 255
+  var successor = store.Selection { 2, store.logicalid candidate.profile.account }
+  assert store.choose successor
+  store.attempt = store.revision
+  assert !store.matches store.wanted ap.epoch ap.active
   assert !ap.account.confirm link candidate true
   store.attempt = store.revision
   assert ap.active.generation == 1 && store.matches store.wanted ap.epoch ap.active
+  assert store.choose early
   assert try await service
 }
 

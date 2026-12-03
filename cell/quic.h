@@ -27,7 +27,7 @@ enum quic_op {
     QUIC_WAIT_READ, /* READ with a 200 ms deadline for checking other local work */
     QUIC_CONNECT_OPEN,
     QUIC_CLOSE,     /* connection: little-endian u64 application error code, less than 2^62 */
-    QUIC_WAIT_RETRY /* service: delay in milliseconds at data[0..4], rest zero */
+    QUIC_WAIT_RETRY /* reserve a private retry clock; arm with a little-endian u32 ms */
 };
 
 enum quic_status {

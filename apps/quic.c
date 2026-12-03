@@ -47,11 +47,9 @@ struct connection {
 static struct connection connections[CONNECTIONS];
 static int64_t           udp, udp_recv, service;
 static uint64_t          armed;
-static struct {
-    uint64_t due;
-    int64_t  reply;
-} retries[CONNECTIONS];
-static int routed; /* the UDP device said datagrams have somewhere to go */
+static int64_t           retry_clock;
+static uint64_t          retry_due;
+static int               routed; /* the UDP device said datagrams have somewhere to go */
 
 static uint64_t now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
@@ -464,26 +462,6 @@ static void discard_caps(const struct sys_event* e) {
         cell_cap_drop((int64_t)e->caps[i]);
 }
 
-static void wait_retry(const struct quic_connect* q, int64_t reply) {
-    uint32_t ms;
-    memcpy(&ms, q->data, sizeof ms);
-    struct quic_connect expected = { .msg.op = QUIC_WAIT_RETRY };
-    memcpy(expected.data, &ms, sizeof ms);
-    unsigned status = QUIC_INVALID;
-    if (ms && ms <= QUIC_RETRY_MS_MAX && !memcmp(q, &expected, sizeof expected)) {
-        for (unsigned i = 0; i < CONNECTIONS; i++) {
-            if (!retries[i].reply) {
-                retries[i].due = now() + (uint64_t)ms * 1000000;
-                retries[i].reply = reply;
-                return;
-            }
-        }
-        status = QUIC_AGAIN;
-    }
-    (void)respond(reply, QUIC_WAIT_RETRY, status, NULL, 0);
-    drop(&reply);
-}
-
 static void connect_request(const struct sys_event* e) {
     if (e->ncaps != 1) {
         discard_caps(e);
@@ -496,7 +474,14 @@ static void connect_request(const struct sys_event* e) {
         goto invalid;
     memcpy(&q, e->payload, sizeof q);
     if (q.msg.op == QUIC_WAIT_RETRY) {
-        wait_retry(&q, reply);
+        const struct quic_connect expected = { .msg.op = QUIC_WAIT_RETRY };
+        if (memcmp(&q, &expected, sizeof expected))
+            (void)respond(reply, QUIC_WAIT_RETRY, QUIC_INVALID, NULL, 0);
+        else if (retry_clock)
+            (void)respond(reply, QUIC_WAIT_RETRY, QUIC_AGAIN, NULL, 0);
+        else
+            retry_clock = give_endpoint(reply, QUIC_WAIT_RETRY);
+        drop(&reply);
         return;
     }
     const uint8_t* name = q.data;
@@ -936,18 +921,16 @@ static int drive(void) {
             next = expiry;
         live++;
     }
-    for (unsigned i = 0; i < CONNECTIONS; i++) {
-        if (!retries[i].reply)
-            continue;
-        if (ts >= retries[i].due) {
-            (void)respond(retries[i].reply, QUIC_WAIT_RETRY, QUIC_OK, NULL, 0);
-            drop(&retries[i].reply);
-        } else {
-            live++;
-            if (retries[i].due < next)
-                next = retries[i].due;
-        }
+    if (retry_due && ts >= retry_due) {
+        retry_due = 0;
+        const struct quic_offer expired = { .msg = { QUIC_WAIT_RETRY, QUIC_OK } };
+        if (cell_msg_send(retry_clock, &expired, sizeof expired, NULL, 0, 0) < 0)
+            drop(&retry_clock);
     }
+    if (retry_due && retry_due < next)
+        next = retry_due;
+    if (retry_clock)
+        live++;
     if (next == UINT64_MAX)
         next = 0;
     if (next != armed) {
@@ -988,6 +971,18 @@ void cell_main(const struct sys_boot_info* boot) {
                 if (e->kind == SYS_EVENT_CLOSED)
                     cell_exit(1);
                 packet(e);
+            } else if (retry_clock && e->endpoint == (uint64_t)retry_clock) {
+                uint32_t ms = 0;
+                if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof ms && !e->ncaps)
+                    memcpy(&ms, e->payload, sizeof ms);
+                discard_caps(e);
+                if (!ms || ms > QUIC_RETRY_MS_MAX || retry_due) {
+                    retry_due = 0;
+                    drop(&retry_clock);
+                } else {
+                    retry_due = now() + (uint64_t)ms * 1000000;
+                    cell_msg_recv(retry_clock, 1);
+                }
             } else if (service && e->endpoint == (uint64_t)service) {
                 if (e->kind == SYS_EVENT_CLOSED)
                     drop(&service);

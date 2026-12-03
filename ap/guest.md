@@ -110,8 +110,9 @@ message or the last writer closing withdraws it. The initial confirmed
 profile uses generation one. A subsequent change of identity advances
 the generation. A selection for the next generation can arrive before AP
 receives confirmation from the vault. It stays inert until the confirmed
-generation and logical ID both match. The owner gives the snapshot grant and APPLY endpoint
-directly to KVR.
+generation and logical ID both match. AP keeps the confirmed selection while
+a replacement is pending and resumes it after a definite vault refusal.
+The owner gives the snapshot grant and APPLY endpoint directly to KVR.
 
 In the second AP boot message the optional byte writer at slot 1 carries
 Pair and End to KVR. The optional byte reader at slot 2 receives selections.
@@ -147,12 +148,13 @@ length and one read-only Memory gift, up to 1,050,118 bytes.
 
 Use the test relay from the two-Garden recipe above. The first command
 runs the byte vectors, including a maximum-size frame and a bad final tag.
-The second boots three guests with disposable accounts and a fixture KVR
+The last boots three guests with disposable accounts and a fixture KVR
 endpoint. It checks the other-account sender, concurrent source transfer,
 an 8,193-byte frame both ways, B's reconnect and replacement of A's
 account with traffic queued. It uses the packaged G QUIC provider by default.
 Pass `--provider c` to run it with the C provider. The slow-stream cell
-transmits a maximum-size frame across four three-second backpressure waits.
+transmits a maximum-size frame across four three-second backpressure waits,
+then drains a slow unrelated broadcast while the selected pair stays active.
 
 ```sh
 ./run.sh incognito=1 _build/tests/apstorevector.g.bin

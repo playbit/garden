@@ -407,6 +407,7 @@ fn readmessage state ref Session, r ref Reader, s ref quic.Stream, n int, select
     var discard = arr 2048 byte
     while left > 0 {
       let count = if left < 2048 then left else 2048
+      r.deadline = monotime () + 10sec
       if !take r s discard[0..count] then return None
       left = left - count
     }

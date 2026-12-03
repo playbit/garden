@@ -40,16 +40,23 @@ fn service -> Service = {
   Service { out }
 }
 
--- Park a reconnecting client's coroutine on the provider's existing timer.
--- The response Channel can participate in a select with owner withdrawal.
-fn retryafter q ref Service, ms u32 -> opt rchan ConnOffer = {
-  if ms == 0 || ms > 3200 then return None
+-- The sole boot client can reserve its retry clock before sharing the
+-- connection service. Timer arms then use a private single-flight Channel.
+type RetryClock = rec out wchan arr byte, inbox rchan StreamOffer
+
+fn retryclock q ref Service -> opt RetryClock = {
   let reply, result = channel ConnOffer 1
-  var request = Request { head = Header { op = WaitRetry }, reply = reply }
-  store request.body 0 ms
-  if send q.out request then return Some result
+  if !send q.out Request { head = Header { op = WaitRetry }, reply = reply } then return None
+  if let value = recv result then {
+    var r = value
+    if r.head.op == WaitRetry && r.head.status == Ok then {
+      if let out = r.out then if let inbox = r.inbox then return Some RetryClock { out, inbox }
+    }
+  }
   None
 }
+
+fn retryafter clock ref RetryClock, ms u32 -> bool = ms != 0 && ms <= 3200 && send clock.out (encode ms)
 
 -- Authenticate name against the supplied DER trust anchor and negotiate
 -- the exact ALPN. The IP address is four network-order octets.

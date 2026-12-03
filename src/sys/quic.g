@@ -30,9 +30,9 @@ type Connection = rec
   reply opt wchan std.quic.StreamOffer,
   streams arr 8 Stream
 
-type Retry = rec due MonoTime, reply opt wchan std.quic.ConnOffer
+type Retry = rec due MonoTime, port Port, reply opt wchan std.quic.StreamOffer
 
-global retries arr 4 Retry
+global retry Retry
 
 type Cached = rec key arr 32 byte, value std.quic.handshake.Ticket
 
@@ -77,39 +77,46 @@ fn connectreply out wchan std.quic.ConnOffer, op std.quic.Op, status std.quic.St
   }
 }
 
-fn waitretry q ref std.quic.Request = {
+fn reserveclock q ref std.quic.Request, events wchan Event = {
   use std.quic
-  let ms = load u32 q.body 0
   var reserved = q.head.status != quic.Ok || q.port != 0 || q.namesize != 0 || q.alpnsize != 0 || q.casize != 0
   for b in q.ip { reserved = reserved || b != 0 }
-  for b in q.body[4..3972] { reserved = reserved || b != 0 }
-  if reserved || ms == 0 || ms > 3200 then {
-    connectreply (clone q.reply) quic.WaitRetry quic.Invalid
+  for b in q.body { reserved = reserved || b != 0 }
+  if reserved || retry.port.gen != 0 then {
+    connectreply (clone q.reply) quic.WaitRetry (if reserved then quic.Invalid else quic.Again)
     return
   }
-  let slots = ref retries
-  for i in 0..4 {
-    if slots[i].due == 0 then {
-      slots[i] = Retry { due = monotime () + int ms * 1ms, reply = Some (clone q.reply) }
-      return
-    }
+  let tx, rx = channel arr byte 1
+  let put, get = channel quic.StreamOffer 1
+  let offer = quic.ConnOffer { head = quic.Header { quic.WaitRetry, quic.Ok }, out = Some tx, inbox = Some get }
+  let sent = select {
+    send q.reply offer => true
+    default => false
   }
-  connectreply (clone q.reply) quic.WaitRetry quic.Again
+  if sent then {
+    retry.reply = Some put
+    watch retry.port (-2) 0 rx events
+  }
+}
+
+fn armclock e ref Event = {
+  if e.gen != retry.port.gen then return
+  let ms = load u32 e.body 0
+  if e.size != 4 || ms == 0 || ms > 3200 || retry.due != 0 then retry = Retry { } else retry.due = monotime () + int ms * 1ms
 }
 
 fn retrydeadline now MonoTime -> MonoTime = {
-  var next = ZERO
-  let slots = ref retries
-  for i in 0..4 {
-    let due = slots[i].due
-    if due != 0 then {
-      if due <= now then {
-        if let reply = slots[i].reply then connectreply reply std.quic.WaitRetry std.quic.Ok
-        slots[i] = Retry { }
-      } else if next == 0 || due < next then next = due
+  let clock = ref retry
+  if clock.due != 0 && clock.due <= now then {
+    clock.due = 0
+    if let reply = clock.reply then {
+      var offer = arr 40 byte
+      store offer 0 std.quic.Header { std.quic.WaitRetry, std.quic.Ok }
+      let sent = sendraw reply offer None
+      if sent then clock.reply = Some reply else clock.port = Port { }
     }
   }
-  next
+  clock.due
 }
 
 fn valid q ref std.quic.Request -> bool = {
@@ -463,7 +470,7 @@ fn main = {
     if serviceclosed then {
       var live = false
       for c in 0..4 { live = live || connections[c].live }
-      if !live && next == 0 then break
+      if !live && retry.port.gen == 0 then break
     }
     if next != armed then {
       try device.timer g next
@@ -472,7 +479,7 @@ fn main = {
     select {
       recv pending request => {
         var req = request
-        if req.head.op == std.quic.WaitRetry then waitretry req else start connections req
+        if req.head.op == std.quic.WaitRetry then reserveclock req (clone events) else start connections req
       }
       recv g.packets pkt => {
         if pkt.len == 16 && load u16 pkt 0 == 2 then {
@@ -482,7 +489,7 @@ fn main = {
       recv inbox event => {
         if event.c == -1 then serviceclosed = true else {
           var e = event
-          handle connections g e (clone events)
+          if e.c == -2 then armclock e else handle connections g e (clone events)
         }
       }
     }

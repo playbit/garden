@@ -10,14 +10,6 @@ fn main = {
   let _ = try spawn fixture inbox
   pollclosed tx
   closedcontrol ()
-  if let service = boot.service then {
-    var q = std.quic.Service { clone service }
-    boot.service = Some service
-    let due = monotime () + 100ms
-    let alarm = try std.quic.retryafter q 100
-    let reply = try recv alarm
-    assert reply.head.op == std.quic.WaitRetry && reply.head.status == std.quic.Ok && monotime () >= due
-  }
   let selectstore, selections = channel arr byte 1
   let hold, idle = channel bool
   let _ = try spawn owner selectstore idle
@@ -58,14 +50,17 @@ fn closecontrol reader rchan arr byte, signal wchan bool = {
 }
 
 fn closedcontrol = {
+  use sys.ap.store
   let control, reader = channel arr byte
   let signal, ready = channel bool
   let _ = try spawn closecontrol reader signal
   assert try recv ready
-  var binding = sys.ap.store.Binding { control = Some control }
+  var departing = store.Binding { control = Some (clone control), paired = true, generation = 1 }
+  var binding = store.Binding { control = Some control }
   var id = arr 16 byte
   id[0] = 1
-  assert !sys.ap.store.bind binding 1 (arr 16 byte) id && binding.closed
+  assert !store.bind binding 1 (arr 16 byte) id && binding.closed
+  assert !store.bind departing 1 id (arr 16 byte) && departing.closed
 }
 
 -- This fixture owner can be stopped independently while both QUIC and the

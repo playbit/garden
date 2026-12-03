@@ -54,6 +54,7 @@ type Binding = rec
 
 global binding Binding
 global wanted Selection
+global upcoming Selection
 global revision int
 global attempt int
 global changing int
@@ -97,7 +98,7 @@ fn settled = {
 }
 
 fn identitychanged = {
-  let selected = wanted
+  let selected = upcoming
   withdraw ()
   if selected.generation == active.generation && active.enrolled && std.ap.equal selected.logical (logicalid active.account) then wanted = selected
   notify binding
@@ -106,6 +107,7 @@ fn identitychanged = {
 fn withdraw = {
   revision = revision + 1
   wanted = Selection { }
+  upcoming = Selection { }
   end binding
 }
 
@@ -125,6 +127,7 @@ fn pairheader generation u64, accountgeneration u64, local arr 16 byte, remote a
 
 fn bind h ref Binding, accountgeneration u64, local arr 16 byte, remote arr 16 byte -> bool = {
   end h
+  if h.closed then return false
   if std.ap.equal remote (arr 16 byte) then return true
   if let value = h.control then {
     var tx = value
@@ -142,7 +145,7 @@ fn bind h ref Binding, accountgeneration u64, local arr 16 byte, remote arr 16 b
 }
 
 -- Headless and Home both number the first confirmed identity one.
-fn matches selection ref Selection, version int, p ref Profile -> bool = p.enrolled && current version && selection.generation != 0 && selection.generation == p.generation && std.ap.equal selection.logical (logicalid p.account)
+fn matches selection ref Selection, version int, p ref Profile -> bool = p.enrolled && upcoming.generation == 0 && current version && selection.generation != 0 && selection.generation == p.generation && std.ap.equal selection.logical (logicalid p.account)
 
 -- Always prove the confirmed account on this connection. Source's independently
 -- renewable resume token and its early Join belong to the source connection.
@@ -375,11 +378,16 @@ fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref Select
 -- Listen independently of the stream. A new local selection or its owner's
 -- departure fences a suspended proof, write, receive and all queued frames.
 fn choose selected ref Selection -> bool = {
-  if selected.generation == 0 || selected.generation < wanted.generation then return false
-  let confirmed = selected.generation == active.generation && active.enrolled && std.ap.equal selected.logical (logicalid active.account)
-  if !confirmed && selected.generation != active.generation + 1 then return false
-  withdraw ()
-  wanted = copy selected
+  if selected.generation == 0 then return false
+  if selected.generation == active.generation && active.enrolled && std.ap.equal selected.logical (logicalid active.account) then {
+    withdraw ()
+    wanted = copy selected
+  } else {
+    if selected.generation != active.generation + 1 then return false
+    revision = revision + 1
+    end binding
+    upcoming = copy selected
+  }
   true
 }
 
@@ -399,41 +407,48 @@ fn selections input rchan arr byte, wake wchan bool -> int = {
   0
 }
 
-type Retry = rec alarm opt rchan std.quic.ConnOffer
+-- Forward a closed provider as an explicit event: a closed direction
+-- by itself cannot wake a G select. One arm can survive a selection change.
+fn expiries input rchan std.quic.StreamOffer, done wchan bool = {
+  for reply in input {
+    if reply.head.op != std.quic.WaitRetry || reply.head.status != std.quic.Ok then break
+    if !send done true then return
+  }
+  let _ = send done false
+}
 
--- The timer stays owned across an intervening selection, so one worker
--- occupies at most one wait slot at the provider.
-fn waitretry pending ref Retry, q ref std.quic.Service, ms u32, changes rchan bool, version int -> bool = {
-  use std.quic
+fn waitretry pending ref bool, clock ref std.quic.RetryClock, ms u32, changes rchan bool, expired rchan bool, version int -> bool = {
   if !current version then return true
-  if let alarm = pending.alarm then pending.alarm = Some alarm else pending.alarm = quic.retryafter q ms
-  if let alarm = pending.alarm then {
-    loop {
-      select {
-        recv alarm reply => {
-          return reply.head.op == quic.WaitRetry && (reply.head.status == quic.Ok || reply.head.status == quic.Again)
-        }
-        recv changes changed => {
-          if !changed then return false
-          if !current version then {
-            pending.alarm = Some (clone alarm)
-            return true
-          }
-        }
+  if !copy pending then {
+    if !std.quic.retryafter clock ms then return false
+    pending = true
+  }
+  loop {
+    select {
+      recv expired ok => {
+        pending = false
+        return ok
+      }
+      recv changes changed => {
+        if !changed then return false
+        if !current version then return true
       }
     }
   }
   false
 }
 
-fn serve service std.quic.Service, keeper std.vault.Link, input rchan arr byte, control wchan arr byte -> int = {
+fn serve service std.quic.Service, timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte, control wchan arr byte -> int = {
   var q = service
+  var clock = timer
   var v = keeper
   binding.control = Some control
   let wake, changes = channel bool 1
   binding.wake = Some (clone wake)
   let _ = go selections input wake
-  var retry = Retry { }
+  let ticks, expired = channel bool 1
+  let _ = go expiries (clone clock.inbox) ticks
+  var pending = false
   var backoff = u32 100
   loop {
     attempt = revision
@@ -448,7 +463,7 @@ fn serve service std.quic.Service, keeper std.vault.Link, input rchan arr byte, 
     if connection q v selection p version then backoff = u32 100
     end binding
     if binding.closed then break
-    if !waitretry retry q backoff (clone changes) version then break
+    if !waitretry pending clock backoff (clone changes) (clone expired) version then break
     if backoff < 3200 then backoff = backoff * 2
   }
   binding.wake = None

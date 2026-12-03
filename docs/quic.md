@@ -82,12 +82,14 @@ own reply Channel. A caller may delegate its service capability.
 Connection and stream handles may also move
 through ordinary Garden Channels.
 
-A client waiting to reconnect can request `WAIT_RETRY` on the service.
-The four-byte little-endian delay at the start of the CONNECT data field is
-1–3,200 milliseconds. The other request fields are zero and the caller gives
-one reply Channel. The provider uses its UDP timer and returns an empty
-offer at expiry. Both providers reserve four pending waits, separately from
-the four connection slots. A full wait table returns AGAIN.
+The boot client can reserve one private reconnect clock with `WAIT_RETRY`
+before sharing the connection service. The request has only its operation
+and reply Channel. The successful offer gives SEND and RECV on the clock.
+Send a four-byte little-endian delay of 1–3,200 milliseconds and wait for
+an empty `WAIT_RETRY/OK` offer on its reply direction. One arm may be
+outstanding. A malformed or overlapping arm closes the clock. A second
+reservation receives AGAIN while the clock is held. Ordinary connection
+load cannot occupy its queue or its place on the provider's UDP timer.
 
 The UDP endpoint sends and receives one `sys_udp_datagram` per message. Its
 eight-byte header contains kind, a port in native byte order, and four IPv4
