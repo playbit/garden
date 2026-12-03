@@ -61,6 +61,8 @@ static struct connection connections[CONNECTIONS];
 static size_t            tx_mapped;
 static int64_t           udp, udp_recv, service;
 static uint64_t          armed;
+static int64_t           retry_clock;
+static uint64_t          retry_due;
 static int               routed; /* the UDP device said datagrams have somewhere to go */
 
 static uint64_t now(void) {
@@ -303,8 +305,8 @@ static int64_t respond(int64_t ep, unsigned op, unsigned status, const void* byt
         struct quic_message msg;
         uint8_t             data[QUIC_DATA_MAX];
     } r = { .msg = { op, status } };
-    if (op == QUIC_CONNECT || op == QUIC_CONNECT_OPEN || op == QUIC_OPEN || op == QUIC_ACCEPT
-        || op == QUIC_OPEN_UNI || op == QUIC_ACCEPT_UNI)
+    if (op == QUIC_WAIT_RETRY || op == QUIC_CONNECT || op == QUIC_CONNECT_OPEN || op == QUIC_OPEN
+        || op == QUIC_ACCEPT || op == QUIC_OPEN_UNI || op == QUIC_ACCEPT_UNI)
     {
         struct quic_offer offer = { .msg = { op, status } };
         return cell_msg_send(ep, &offer, sizeof offer, NULL, 0, SYS_MSG_NOW);
@@ -539,6 +541,17 @@ static void connect_request(const struct sys_event* e) {
     if (e->size != sizeof q)
         goto invalid;
     memcpy(&q, e->payload, sizeof q);
+    if (q.msg.op == QUIC_WAIT_RETRY) {
+        const struct quic_connect expected = { .msg.op = QUIC_WAIT_RETRY };
+        if (memcmp(&q, &expected, sizeof expected))
+            (void)respond(reply, QUIC_WAIT_RETRY, QUIC_INVALID, NULL, 0);
+        else if (retry_clock)
+            (void)respond(reply, QUIC_WAIT_RETRY, QUIC_AGAIN, NULL, 0);
+        else
+            retry_clock = give_endpoint(reply, QUIC_WAIT_RETRY);
+        drop(&reply);
+        return;
+    }
     const uint8_t* name = q.data;
     size_t         used = (size_t)q.name_len + q.alpn_len + q.ca_len;
     size_t         prefix = 0;
@@ -1097,6 +1110,16 @@ static int drive(void) {
             live++;
         }
     }
+    if (retry_due && ts >= retry_due) {
+        retry_due = 0;
+        const struct quic_offer expired = { .msg = { QUIC_WAIT_RETRY, QUIC_OK } };
+        if (cell_msg_send(retry_clock, &expired, sizeof expired, NULL, 0, 0) < 0)
+            drop(&retry_clock);
+    }
+    if (retry_due && retry_due < next)
+        next = retry_due;
+    if (retry_clock)
+        live++;
     if (next == UINT64_MAX)
         next = 0;
     if (next != armed) {
@@ -1137,6 +1160,18 @@ void cell_main(const struct sys_boot_info* boot) {
                 if (e->kind == SYS_EVENT_CLOSED)
                     cell_exit(1);
                 packet(e);
+            } else if (retry_clock && e->endpoint == (uint64_t)retry_clock) {
+                uint32_t ms = 0;
+                if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof ms && !e->ncaps)
+                    memcpy(&ms, e->payload, sizeof ms);
+                discard_caps(e);
+                if (!ms || ms > QUIC_RETRY_MS_MAX || retry_due) {
+                    retry_due = 0;
+                    drop(&retry_clock);
+                } else {
+                    retry_due = now() + (uint64_t)ms * 1000000;
+                    cell_msg_recv(retry_clock, 1);
+                }
             } else if (service && e->endpoint == (uint64_t)service) {
                 if (e->kind == SYS_EVENT_CLOSED)
                     drop(&service);

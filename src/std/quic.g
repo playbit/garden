@@ -6,7 +6,7 @@
 -- Authenticated QUIC connections and ordered streams. A
 -- connection and each stream allow one outstanding operation. A caller
 -- can use separate streams in separate coroutines.
-type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | OpenUni#11 | AcceptUni#12
+type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13
 
 type Status = enum#u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6
 type Header = rec op Op, status Status
@@ -39,6 +39,24 @@ fn service -> Service = {
   let out, _ = endpoint Request
   Service { out }
 }
+
+-- The sole boot client can reserve its retry clock before sharing the
+-- connection service. Timer arms then use a private single-flight Channel.
+type RetryClock = rec out wchan arr byte, inbox rchan StreamOffer
+
+fn retryclock q ref Service -> opt RetryClock = {
+  let reply, result = channel ConnOffer 1
+  if !send q.out Request { head = Header { op = WaitRetry }, reply = reply } then return None
+  if let value = recv result then {
+    var r = value
+    if r.head.op == WaitRetry && r.head.status == Ok then {
+      if let out = r.out then if let inbox = r.inbox then return Some RetryClock { out, inbox }
+    }
+  }
+  None
+}
+
+fn retryafter clock ref RetryClock, ms u32 -> bool = ms != 0 && ms <= 3200 && send clock.out (encode ms)
 
 -- Authenticate name against the supplied DER trust anchor and negotiate
 -- the exact ALPN. A zero IPv4 address resolves the name with the guest's

@@ -224,7 +224,9 @@ implementation to support this path. [AES-GCM](https://csrc.nist.gov/pubs/sp/800
 
 Fresh peer IDs separate keys across sessions.
 All holders of R can read captured envelopes. Sender attribution comes from
-the relay. A private store needs its own invitation secret.
+the relay. For a selected account store, the transport secret is the HKDF
+input and `garden.store.envelope.v1` is the salt. The receiver requires
+unicast from its one admitted peer. [Store secret, topic and admission](../docs/sharing.md#select-the-replica-and-find-the-peer)
 
 QUIC v1 encrypts and authenticates packets carrying STREAM data. There is
 no per-stream plaintext mode. The relay removes incoming QUIC protection

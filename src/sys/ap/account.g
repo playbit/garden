@@ -93,12 +93,12 @@ fn reload v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status 
       active.token = arr 32 byte
       active.scope = arr 32 byte
       changed = true
-      if live then accountchanged ()
+      accountchanged live
     }
   } else if status == vault.Absent && active.enrolled then {
     forgotten ()
     changed = true
-    if live then accountchanged ()
+    accountchanged live
   }
   for slot in 1..std.account.KEYSLOTS + 1 { if !claimed[slot - 1] then retire v (byte slot) }
   result
@@ -175,11 +175,27 @@ fn prove service std.quic.Service, keeper std.vault.Link, p Profile, slot byte, 
   0
 }
 
+-- A lost reply can follow a committed write. Read the durable identity
+-- before allowing the old selection to reconnect. A definitive refusal
+-- kept that identity and the owner can resume with a fresh pair.
+fn settle v ref std.vault.Link, status std.vault.Status = {
+  if status == std.vault.Closed then {
+    var changed = false
+    let readback = reload v true changed
+    if readback != std.vault.Ok && readback != std.vault.Absent then store.withdraw ()
+  }
+  if status != std.vault.Ok then store.upcoming = store.Selection { }
+  store.settled ()
+}
+
 -- One put names the new pair. The pair it replaced goes after it, so a
 -- power cut on either side leaves an identity whose keys exist.
 fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   let replaced = active.slot
-  if std.vault.put v IDENTITY (identity c.profile) != std.vault.Ok then return false
+  if live then store.fence ()
+  let stored = std.vault.put v IDENTITY (identity c.profile)
+  if live then settle v stored
+  if stored != std.vault.Ok then return false
   active.account = c.profile.account
   active.slot = c.profile.slot
   active.display = c.profile.display
@@ -187,17 +203,19 @@ fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   active.token = c.profile.token
   active.scope = c.profile.scope
   active.enrolled = true
-  if live then accountchanged ()
+  accountchanged live
   if replaced != 0 && replaced != active.slot then discard v replaced
   true
 }
 
 fn signout v ref std.vault.Link -> bool = {
+  store.fence ()
   let status = std.vault.forget v IDENTITY
+  settle v status
   if status != std.vault.Ok && status != std.vault.Absent then return false
   let slot = active.slot
   forgotten ()
-  accountchanged ()
+  accountchanged true
   if slot != 0 then discard v slot
   true
 }
