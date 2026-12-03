@@ -323,12 +323,14 @@ fn signedby der str, cert ref Cert, issuerraw str, issuer ref Cert, depth int, n
 -- Remaining certificate_list entries, in TLS 1.3 wire format (RFC 8446
 -- 4.4.2). The client requests no entry extensions. A sent copy of the
 -- trust anchor is optional. A CA path must end at the supplied anchor.
--- The supplied trust anchor must issue the last presented certificate.
+-- TLS permits additional cross-signatures after a verified local anchor.
 -- An exact local TLS pin can be self-signed with the CA bit set
 -- (OpenSSL's default). It still needs a valid server identity,
 -- allowed signing/EKU usage, validity interval and CertificateVerify.
 -- The leaf is the trust anchor. Bound and frame each additional
 -- CertificateEntry without extending trust to a presented issuer.
+-- The peer can append a cross-signed certificate above our chosen
+-- anchor. Finish the verified path before examining that extra chain.
 fn chain leaf str, entries str, anchor str, host str, now int, alert ref int, expiry ref int -> opt Key = {
   alert = 42
   if !dnsname host || entries.len > 65536 then return None
@@ -337,15 +339,24 @@ fn chain leaf str, entries str, anchor str, host str, now int, alert ref int, ex
     alert = 45
     return None
   }
-  let pin = equal leaf anchor
+  var pin = equal leaf anchor
   if !live current now || current.ca && !pin || !current.dns || current.ku && !current.signing then return None
   let key = current.key
   expiry = current.todate
+  var trusted = parse anchor host
   var previousstart = 0
   var previousend = 0
   var pos = 0
   var depth = 0
-  while pos < entries.len {
+  loop {
+    if !pin && depth <= 4 then {
+      let der = if depth == 0 then leaf else entries[previousstart..previousend]
+      if signedby der current anchor trusted depth now then {
+        pin = true
+        if trusted.todate < copy expiry then expiry = trusted.todate
+      }
+    }
+    if pos == entries.len then break
     if entries.len - pos < 5 || depth >= 5 then return None
     let n = int entries[pos] * 65536 + int entries[pos + 1] * 256 + int entries[pos + 2]
     pos = pos + 3
@@ -375,19 +386,8 @@ fn chain leaf str, entries str, anchor str, host str, now int, alert ref int, ex
     depth = depth + 1
   }
   if pin then return Some key
-  if depth > 0 && equal entries[previousstart..previousend] anchor then return Some key
-  if depth > 4 then return None
-  var trusted = parse anchor host
-  if trusted.valid && (now < trusted.fromdate || now > trusted.todate) then {
-    alert = 45
-    return None
-  }
-  alert = 48
-  if depth == 0 then {
-    if !signedby leaf current anchor trusted depth now then return None
-  } else if !signedby entries[previousstart..previousend] current anchor trusted depth now then return None
-  if trusted.todate < copy expiry then expiry = trusted.todate
-  Some key
+  alert = if trusted.valid && (now < trusted.fromdate || now > trusted.todate) then 45 else 48
+  None
 }
 
 fn authenticate leaf str, anchor str, dns str, now int -> opt Key = {

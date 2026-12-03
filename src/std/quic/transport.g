@@ -133,7 +133,10 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
   param b p 4 65536
   param b p 5 8192
   param b p 6 8192
-  param b p 8 4
+  if same alpn "h3" then {
+    param b p 7 8192
+    param b p 9 4
+  } else param b p 8 4
   packet.put b p 12
   packet.put b p 0
   packet.put b p 15
@@ -143,6 +146,12 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
   s.initialwrite = crypto.initial s.original false
   recovery.init s.loss 1200
   streams.init s.stream
+  if same alpn "h3" then {
+    s.stream.remotemax = 0
+    s.stream.remotecredit = 0
+    s.stream.uniremotemax = 4
+    s.stream.unicredit = 4
+  }
   let limits = ref cached.params
   let early = prefix.len > 0 && cached.early && limits.data >= prefix.len && limits.bidiremote >= prefix.len && limits.streams > 0
   let hello = handshake.begin s.hs entropy[0..32] entropy[32..64] entropy[88..120] name alpn ca b[0..p] s.original cached wall now early
@@ -213,6 +222,12 @@ fn open s ref State -> Status, int = {
     return Ok, s.prefixid
   }
   let id = streams.open s.stream
+  if id < 0 then return Again, -1
+  Ok, id
+}
+
+fn unistream s ref State, incoming bool -> Status, int = {
+  let id = if incoming then streams.acceptfrom s.stream 3 else streams.openuni s.stream
   if id < 0 then return Again, -1
   Ok, id
 }
@@ -364,6 +379,8 @@ fn installed s ref State -> bool = {
     s.earlyactive = false
     s.hs.earlywrite = crypto.Keys { }
     streams.configure s.stream p.data p.bidilocal p.bidiremote p.streams
+    s.stream.unidata = p.unidata
+    s.stream.unipeerlimit = p.unistreams
     s.loss.maxdelay = p.maxackdelayms * 1000000
     s.idle = idletimeout p.idlems
     s.cids[0].valid = true

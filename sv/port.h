@@ -46,6 +46,9 @@ int port_open(uint32_t which);
 /* The AP profile uses port 6 in both windowed and headless runs.
  * A raw peer or replicator may only use port 2. */
 int port_open_peer(int account);
+/* A browser with no peer can use the same bounded port slot for anonymous
+ * reads. Its device number is distinct from both peer and profile. */
+int port_open_blob_read(void);
 /* The Channel of an open port: the cell side, where the port's bytes
  * queue as messages, held with RECV by a cell or in transit to one, and
  * the port's end, whose messages go out. Reading starts here. */
@@ -69,7 +72,7 @@ uint32_t port_of_endpoint(uint32_t endpoint);
 int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n);
 /* Messages were taken: a port whose full queue paused its reading resumes
  * when the queue has room again. Return the endpoint of a newly queued
- * build EOF to offer, or UINT32_MAX. */
+ * build or browser blob EOF to offer, or UINT32_MAX. */
 uint32_t port_resume(void);
 /* Whether a port is open and bound, its endpoint held somewhere: the
  * deadlock rule keeps the run while one is. */

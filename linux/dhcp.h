@@ -4,6 +4,7 @@
 #define LINUX_DHCP_H
 #define DHCP_DEMAND   "/dhcp-start"
 #define DHCP_ACQUIRED "/dhcp-bound"
+#define DHCP_RESOLVER "/dhcp-resolver"
 void dhcp_boot(void);
 void dhcp_request(void);
 #endif

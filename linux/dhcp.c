@@ -47,14 +47,14 @@ struct packet {
 _Static_assert(offsetof(struct packet, options) == 240, "DHCP option offset");
 static const uint8_t cookie[] = { 99, 130, 83, 99 };
 struct lease {
-    uint32_t ip, mask, router, server;
+    uint32_t ip, mask, router, server, resolver;
     uint32_t seconds, renew, rebind;
 };
 static int      fd;
 static int64_t  alarm_fd;
 static uint8_t  mac[6];
 static uint32_t xid;
-static int64_t  demand, acquired;
+static int64_t  demand, acquired, resolver_file;
 
 static struct linux_sockaddr_in addr(uint32_t ip, uint16_t port) {
     return (struct linux_sockaddr_in){
@@ -87,13 +87,14 @@ static int reply(const struct packet* p, size_t len, struct lease* lease) {
         i += n;
         if (tag == 53 && n == 1)
             kind = *data;
-        if (tag == 3 ? (n < 4 || n % 4 != 0) : n != 4)
+        if ((tag == 3 || tag == 6) ? (n < 4 || n % 4 != 0) : n != 4)
             continue;
         uint32_t word;
         memcpy(&word, data, sizeof word);
         switch (tag) {
             case 1:  lease->mask = word; break;
             case 3:  lease->router = word; break;
+            case 6:  lease->resolver = word; break;
             case 51: lease->seconds = __builtin_bswap32(word); break;
             case 54: lease->server = word; break;
             case 58: lease->renew = __builtin_bswap32(word); break;
@@ -107,7 +108,7 @@ static int transmit(int kind, const struct lease* lease, int selecting, uint32_t
     struct packet p = { .op = 1, .htype = 1, .hlen = sizeof mac, .xid = xid };
     memcpy(p.chaddr, mac, sizeof mac);
     memcpy(p.cookie, cookie, sizeof cookie);
-    uint8_t options[] = { 53, 1, (uint8_t)kind, 55, 3, 1, 3, 51 };
+    uint8_t options[] = { 53, 1, (uint8_t)kind, 55, 4, 1, 3, 6, 51 };
     memcpy(p.options, options, sizeof options);
     uint8_t* o = p.options + sizeof options;
     if (selecting && kind == REQUEST) {
@@ -342,6 +343,8 @@ static uint64_t renew_lease(struct lease* lease, uint64_t began) {
             if (kind == ACK && ack.ip == lease->ip && (!ack.mask || ack.mask == lease->mask)
                 && (!ack.router || ack.router == lease->router))
             {
+                if (!ack.resolver)
+                    ack.resolver = lease->resolver;
                 ack.mask = lease->mask;
                 ack.router = lease->router;
                 *lease = ack;
@@ -372,11 +375,17 @@ static void run_client(void) {
                 && configure(&ack))
             {
                 uint8_t signal = 1;
+                if (linux_pwrite64(resolver_file, &ack.resolver, 4, 0) != 4)
+                    sv_die("could not publish the DHCP resolver");
                 if (linux_write(acquired, &signal, 1) != 1)
                     sv_die("could not signal the DHCP lease");
                 print_str(SV_STDERR, "sv: DHCP: eth0 address and route ready\n");
                 do {
+                    uint32_t previous = ack.resolver;
                     began = renew_lease(&ack, began);
+                    if (began && previous != ack.resolver
+                        && linux_pwrite64(resolver_file, &ack.resolver, 4, 0) != 4)
+                        sv_die("could not renew the DHCP resolver");
                 } while (began);
                 if (linux_read(acquired, &signal, 1) != 1)
                     sv_die("could not withdraw the DHCP lease");
@@ -431,11 +440,12 @@ void dhcp_boot(void) {
         LINUX_AT_FDCWD, DHCP_DEMAND, LINUX_O_RDWR | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
     acquired = linux_openat(
         LINUX_AT_FDCWD, DHCP_ACQUIRED, LINUX_O_RDWR | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
+    resolver_file = linux_openat_create(DHCP_RESOLVER, 0600);
     static uint8_t stack[16384] __attribute__((aligned(16)));
-    if (demand < 0 || acquired < 0
+    if (demand < 0 || acquired < 0 || resolver_file < 0
         || linux_clone_thread(0, stack + sizeof stack, 0, worker, NULL) < 0)
         sv_die("could not start the DHCP task");
-    if (linux_close(demand) < 0 || linux_close(acquired) < 0)
+    if (linux_close(demand) < 0 || linux_close(acquired) < 0 || linux_close(resolver_file) < 0)
         sv_die("could not release the DHCP pipes");
 }
 

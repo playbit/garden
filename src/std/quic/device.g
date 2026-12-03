@@ -21,10 +21,10 @@ fn sendpacket g ref Grants, peer ref Address, bytes str -> bool = {
 
 fn timer g ref Grants, deadline MonoTime -> bool = sendraw g.udp (encode Timer { kind = 2, deadline = u64 deadline }) None
 
-type Route = rec kind u16, reserved u16, zero u32
+type Route = rec kind u16, reserved u16, resolver arr 4 byte
 
 -- Asks the device to say when datagrams have somewhere to go. Its answer is
--- the same eight bytes among the packets, once.
+-- eight bytes among the packets, with the current DNS server or four zeros.
 fn route g ref Grants -> bool = sendraw g.udp (encode Route { kind = 3 }) None
 
 fn same a ref Address, d ref Datagram -> bool = {

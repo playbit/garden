@@ -1,8 +1,9 @@
--- RFC 9000 sections 2-4 and 19. Four local and four peer bidi streams.
--- The receive map holds arbitrary reorder within the advertised window;
--- the send map permits range ACKs to arrive in any order. Both rings
--- count absolute offsets and reuse a slot only after delivery or ACK.
-const WINDOW int = 8192
+-- RFC 9000 sections 2-4 and 19. Four slots per initiator. HTTP/3 reserves peer slots for unidirectional streams.
+-- Receive bytes stay in the reorder ring until the caller reads them.
+-- Unsent bytes stay in tx until next copies them into a recovery frame.
+-- Each sent frame keeps one end offset until the contiguous ACK passes it.
+-- The ring matches recovery's 128 packet slots, with 924 stream bytes per frame.
+const RXWINDOW int = 8192
 
 const MAXIMUM int = 0x3fffffffffffffff
 const MAXSTREAMS int = 0x1000000000000000
@@ -22,7 +23,9 @@ type Stream = rec
   peerreset bool,
   stopsent bool,
   tx arr 8192 byte,
-  received arr 1024 byte,
+  ends arr 128 int,
+  firstframe int,
+  nframes int,
   acked int,
   offered int,
   written int,
@@ -37,6 +40,12 @@ type Stream = rec
 
 type State = rec
   slots arr 8 Stream,
+  uniopened int,
+  unireceived int,
+  unipeerlimit int,
+  uniremotemax int,
+  unicredit int,
+  unidata int,
   localopen int,
   remoteopen int,
   remotemax int,
@@ -67,10 +76,10 @@ fn minimum a int, b int -> int = if a < b then a else b
 fn maximum a int, b int -> int = if a > b then a else b
 
 fn allocate s ref State, id int -> int = {
-  let first = if id % 4 == 0 then 0 else 4
+  let first = id % 2 * 4
   for i in first..first + 4 {
     if !s.slots[i].used then {
-      s.slots[i] = Stream { used = true, attached = first == 0, id = id, final = -1, rxlimit = WINDOW, txlimit = (if first == 0 then s.bidiremote else s.bidilocal) }
+      s.slots[i] = Stream { used = true, attached = id % 2 == 0, id = id, final = (if id % 4 == 2 then 0 else -1), finacked = id % 4 == 3, finsent = id % 4 == 3, fin = id % 4 == 3, rxlimit = RXWINDOW, txlimit = (if id % 4 == 2 then s.unidata else if first == 0 then s.bidiremote else s.bidilocal) }
       return i
     }
   }
@@ -84,11 +93,20 @@ fn open s ref State -> int = {
   i
 }
 
-fn accept s ref State -> int = {
+fn openuni s ref State -> int = {
+  if s.uniopened >= s.unipeerlimit then return -1
+  let index = allocate s (s.uniopened * 4 + 2)
+  if index >= 0 then s.uniopened = s.uniopened + 1
+  index
+}
+
+fn accept s ref State -> int = acceptfrom s 1
+
+fn acceptfrom s ref State, kind int -> int = {
   var index = -1
   for i in 4..8 {
     let p = ref s.slots[i]
-    if p.used && !p.attached && !p.detached then {
+    if p.used && p.id % 4 == kind && !p.attached && !p.detached then {
       if index < 0 || p.id < s.slots[index].id then index = i
     }
   }
@@ -97,7 +115,7 @@ fn accept s ref State -> int = {
 }
 
 fn locate s ref State, id int -> int = {
-  for i in 0..8 { if s.slots[i].used && s.slots[i].id == id then return i }
+  for i in 0..s.slots.len { if s.slots[i].used && s.slots[i].id == id then return i }
   -1
 }
 
@@ -105,10 +123,18 @@ fn locate s ref State, id int -> int = {
 -- MAX_STREAMS increases only when a physical slot is released.
 fn inbound s ref State, kind int, id int -> int = {
   let ordinal = id / 4
-  if id % 4 == 2 then return -errors.STREAM_STATE
+  if id % 4 == 2 then {
+    if kind != 5 && kind != 17 || ordinal >= s.uniopened then return -errors.STREAM_STATE
+    return locate s id
+  }
   if id % 4 == 3 then {
     if kind == 5 || kind == 17 then return -errors.STREAM_STATE
-    return -errors.STREAM_LIMIT
+    if ordinal >= s.uniremotemax then return -errors.STREAM_LIMIT
+    while s.unireceived <= ordinal {
+      assert allocate s (s.unireceived * 4 + 3) >= 0
+      s.unireceived = s.unireceived + 1
+    }
+    return locate s id
   }
   if id % 4 == 0 then {
     if ordinal >= s.localopen then return -errors.STREAM_STATE
@@ -122,15 +148,15 @@ fn inbound s ref State, kind int, id int -> int = {
   locate s id
 }
 
-fn active s ref State, index int -> bool = index >= 0 && index < 8 && s.slots[index].used && s.slots[index].attached
+fn active s ref State, index int -> bool = index >= 0 && index < s.slots.len && s.slots[index].used && s.slots[index].attached
 
 fn present bitmap str, off int -> bool = {
-  let n = off % WINDOW
+  let n = off % RXWINDOW
   bitmap[n / 8] & byte 1 << byte (n % 8) != 0
 }
 
 fn mark bitmap view byte, off int, value bool = {
-  let n = off % WINDOW
+  let n = off % RXWINDOW
   let bit = byte 1 << byte (n % 8)
   if value then bitmap[n / 8] = bitmap[n / 8] | bit else bitmap[n / 8] = bitmap[n / 8] & (255 ^ bit)
 }
@@ -141,6 +167,7 @@ fn collect s ref State, index int = {
   let p = ref s.slots[index]
   if p.detached && senddone p && p.final >= 0 && p.base == p.final then {
     if p.id % 4 == 1 then s.remotecredit = minimum MAXSTREAMS (s.remotecredit + 1)
+    if p.id % 4 == 3 then s.unicredit = minimum MAXSTREAMS (s.unicredit + 1)
     p.used = false
   }
 }
@@ -148,10 +175,11 @@ fn collect s ref State, index int = {
 fn write s ref State, index int, data str -> Status = {
   if !active s index || data.len == 0 || data.len > 2048 then return Invalid
   let p = ref s.slots[index]
+  if p.id % 4 == 3 then return Invalid
   if p.resetting then return StreamReset
   if p.fin then return Eof
-  if data.len > WINDOW - (p.written - p.acked) || data.len > MAXIMUM - p.written then return Again
-  for i in 0..data.len { p.tx[(p.written + i) % WINDOW] = data[i] }
+  if data.len > p.tx.len - (p.written - p.offered) || data.len > MAXIMUM - p.written then return Again
+  for i in 0..data.len { p.tx[(p.written + i) % p.tx.len] = data[i] }
   p.written = p.written + data.len
   Ok
 }
@@ -159,6 +187,7 @@ fn write s ref State, index int, data str -> Status = {
 fn finish s ref State, index int -> Status = {
   if !active s index then return Invalid
   let p = ref s.slots[index]
+  if p.id % 4 == 3 then return Invalid
   if p.resetting then return StreamReset
   p.fin = true
   Ok
@@ -177,11 +206,12 @@ fn consume s ref State, index int, end int = {
 fn read s ref State, index int -> Result = {
   if !active s index then return Result { status = Invalid }
   let p = ref s.slots[index]
+  if p.id % 4 == 2 then return Result { status = Invalid }
   if p.canceled || p.peerreset then return Result { status = StreamReset }
   var b = arr 2048 byte
   var n = 0
   while n < b.len && p.base + n < p.highest && present p.seen (p.base + n) {
-    b[n] = p.rx[(p.base + n) % WINDOW]
+    b[n] = p.rx[(p.base + n) % RXWINDOW]
     mark p.seen (p.base + n) false
     n = n + 1
   }
@@ -228,7 +258,7 @@ fn incoming s ref State, index int, offset int, data str, fin bool, reset bool -
   if !reset && !p.canceled && !p.peerreset then {
     for i in start..data.len {
       let pos = offset + i
-      if present p.seen pos && p.rx[pos % WINDOW] != data[i] then return errors.PROTOCOL_VIOLATION
+      if present p.seen pos && p.rx[pos % RXWINDOW] != data[i] then return errors.PROTOCOL_VIOLATION
     }
   }
   if fin then p.final = end
@@ -242,7 +272,7 @@ fn incoming s ref State, index int, offset int, data str, fin bool, reset bool -
   }
   for i in start..data.len {
     let pos = offset + i
-    let slot = pos % WINDOW
+    let slot = pos % RXWINDOW
     p.rx[slot] = data[i]
     mark p.seen pos true
   }
@@ -260,6 +290,7 @@ fn frame s ref State, kind int, body str, cursor ref int -> int = {
   }
   if kind == 18 || kind == 19 || kind == 22 || kind == 23 then {
     if first > MAXSTREAMS then return errors.FRAME_ENCODING
+    if kind == 19 then s.unipeerlimit = maximum s.unipeerlimit first
     if kind == 18 then s.peerstreams = maximum s.peerstreams first
     return 0
   }
@@ -300,6 +331,12 @@ fn frame s ref State, kind int, body str, cursor ref int -> int = {
 fn next s ref State -> arr byte = {
   var b = arr 950 byte
   var pos = 0
+  if s.unicredit > s.uniremotemax then {
+    s.uniremotemax = s.unicredit
+    packet.put b pos 19
+    packet.put b pos s.uniremotemax
+    return copy b[0..pos]
+  }
   if s.remotecredit > s.remotemax then {
     s.remotemax = s.remotecredit
     packet.put b pos 18
@@ -312,8 +349,8 @@ fn next s ref State -> arr byte = {
     packet.put b pos s.recvlimit
     return copy b[0..pos]
   }
-  for step in 0..8 {
-    let i = (s.cursor + step) % 8
+  for step in 0..s.slots.len {
+    let i = (s.cursor + step) % s.slots.len
     let p = ref s.slots[i]
     if p.used then {
       if p.resetting && !p.resetsent then {
@@ -327,33 +364,58 @@ fn next s ref State -> arr byte = {
         packet.put b pos p.id
         packet.put b pos 0
         p.stopsent = true
-      } else if !p.canceled && p.final < 0 && minimum MAXIMUM (p.base + WINDOW) - p.rxlimit >= 2048 then {
-        p.rxlimit = minimum MAXIMUM (p.base + WINDOW)
+      } else if !p.canceled && p.final < 0 && minimum MAXIMUM (p.base + RXWINDOW) - p.rxlimit >= 2048 then {
+        p.rxlimit = minimum MAXIMUM (p.base + RXWINDOW)
         packet.put b pos 17
         packet.put b pos p.id
         packet.put b pos p.rxlimit
       } else if !p.resetting && !p.finsent then {
-        let count = minimum 924 (minimum (p.written - p.offered) (minimum (p.txlimit - p.offered) (s.sendlimit - s.sentbytes)))
+        let room = if p.nframes < p.ends.len then 924 else 0
+        let count = minimum room (minimum (p.written - p.offered) (minimum (p.txlimit - p.offered) (s.sendlimit - s.sentbytes)))
         let fin = p.fin && p.offered + count == p.written
         if count > 0 || fin then {
           packet.put b pos (if fin then 15 else 14)
           packet.put b pos p.id
           packet.put b pos p.offered
           packet.put b pos count
-          for j in 0..count { b[pos + j] = p.tx[(p.offered + j) % WINDOW] }
+          for j in 0..count { b[pos + j] = p.tx[(p.offered + j) % p.tx.len] }
           pos = pos + count
           p.offered = p.offered + count
+          if count > 0 then {
+            p.ends[(p.firstframe + p.nframes) % p.ends.len] = p.offered
+            p.nframes = p.nframes + 1
+          }
           s.sentbytes = s.sentbytes + count
           p.finsent = fin
         }
       }
       if pos > 0 then {
-        s.cursor = (i + 1) % 8
+        s.cursor = (i + 1) % s.slots.len
         return copy b[0..pos]
       }
     }
   }
   copy ""
+}
+
+-- The absolute end offsets are ordered in send order. A negative entry
+-- marks a frame ACKed ahead of a gap. Its absolute value identifies the
+-- same frame across retransmissions and wrap of the physical slots.
+fn frameend p ref Stream, n int -> int = {
+  let end = p.ends[(p.firstframe + n) % p.ends.len]
+  if end < 0 then -end else end
+}
+
+fn frameslot p ref Stream, off int, end int -> int = {
+  if p.nframes == 0 || off < p.acked || end <= off || end > p.offered then return -1
+  var lo = 0
+  var hi = p.nframes
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if frameend p mid < end then lo = mid + 1 else hi = mid
+  }
+  if lo == p.nframes || frameend p lo != end || (if lo == 0 then p.acked else frameend p (lo - 1)) != off then return -1
+  (p.firstframe + lo) % p.ends.len
 }
 
 fn acknowledge s ref State, frame str = {
@@ -368,10 +430,12 @@ fn acknowledge s ref State, frame str = {
     let off = packet.number frame pos
     let count = packet.number frame pos
     if pos < 0 || count != frame.len - pos || off > p.offered - count then return
-    for n in maximum p.acked off..off + count { mark p.received n true }
-    while p.acked < p.offered && present p.received p.acked {
-      mark p.received p.acked false
-      p.acked = p.acked + 1
+    let slot = frameslot p off (off + count)
+    if slot >= 0 then p.ends[slot] = -(off + count)
+    while p.nframes > 0 && p.ends[p.firstframe] < 0 {
+      p.acked = -p.ends[p.firstframe]
+      p.firstframe = (p.firstframe + 1) % p.ends.len
+      p.nframes = p.nframes - 1
     }
     if kind == 15 then p.finacked = true
   }
@@ -381,10 +445,11 @@ fn acknowledge s ref State, frame str = {
 fn needed s ref State, frame str -> bool = {
   if frame.len == 0 then return false
   let kind = int frame[0]
-  if kind != 4 && kind != 5 && kind != 14 && kind != 15 && kind != 16 && kind != 17 && kind != 18 then return true
+  if kind != 4 && kind != 5 && kind != 14 && kind != 15 && kind != 16 && kind != 17 && kind != 18 && kind != 19 then return true
   var pos = 1
   let id = packet.number frame pos
   if kind == 16 then return id == s.recvlimit
+  if kind == 19 then return id == s.uniremotemax
   if kind == 18 then return id == s.remotemax
   let index = locate s id
   if index < 0 then return false
@@ -397,6 +462,6 @@ fn needed s ref State, frame str -> bool = {
   let count = packet.number frame pos
   if pos < 0 || count != frame.len - pos || off > p.offered - count then return false
   if kind == 15 && !p.finacked then return true
-  for n in maximum p.acked off..off + count { if !present p.received n then return true }
-  false
+  let slot = frameslot p off (off + count)
+  slot >= 0 && p.ends[slot] > 0
 }
