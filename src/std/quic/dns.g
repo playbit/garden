@@ -7,14 +7,14 @@ const QUERY_MAX int = 12 + 255 + 4 + OPT_SIZE
 
 -- RFC 1035 sections 4.1 and 4.2. One recursive A query, sent to the
 -- lease's resolver. The caller authenticates the original TLS name.
-fn question name str, id arr 2 byte -> buffer QUERY_MAX byte = {
+fn question name str, id arr 2 byte, edns bool -> buffer QUERY_MAX byte = {
   var msg = buffer QUERY_MAX byte
   if !x509.dnsname name then return msg
   var h = arr 12 byte
   store h 0 id
   h[2] = 1
   h[5] = 1
-  h[11] = 1
+  if edns then h[11] = 1
   for b in h { push msg b }
   var start = 0
   for i in 0..name.len + 1 {
@@ -29,6 +29,7 @@ fn question name str, id arr 2 byte -> buffer QUERY_MAX byte = {
   push msg 1
   push msg 0
   push msg 1
+  if !edns then return msg
   var opt = arr OPT_SIZE byte
   opt[2] = 41
   opt[3] = byte (UDP_MAX / 256)
@@ -68,17 +69,40 @@ fn name msg str, pos ref int -> opt buffer 255 byte = {
   None
 }
 
-type Answer = enum#byte Ignore#0 | Truncated#1 | Resolved#2
+type Answer = enum#byte Ignore#0 | Failed#1 | Resolved#2 | RetryPlain#3
+
+-- RFC 6891 section 7. OPT may appear anywhere in the additional section.
+fn formerr msg str, start int, edns bool -> Answer = {
+  let answers = word msg 6 + word msg 8
+  var plain = edns
+  var p = start
+  for i in 0..answers + word msg 10 {
+    if let _ = name msg p then { } else return Ignore
+    if p + 10 > msg.len then return Ignore
+    if i >= answers && word msg p == 41 then plain = false
+    p = p + 10 + word msg (p + 8)
+    if p > msg.len then return Ignore
+  }
+  if p != msg.len then return Ignore
+  if plain then RetryPlain else Failed
+}
 
 fn answer msg str, query str, ip ref arr 4 byte -> Answer = {
-  if query.len < 18 + OPT_SIZE || msg.len < 12 || msg.len > UDP_MAX || msg[0] != query[0] || msg[1] != query[1] || msg[2] & 0xf8 != 0x80 || word msg 4 != 1 then return Ignore
+  if query.len < 18 || msg.len < 12 || msg.len > UDP_MAX || msg[0] != query[0] || msg[1] != query[1] || msg[2] & 0xf8 != 0x80 then return Ignore
+  let edns = query[11] != 0
+  let questionend = query.len - (if edns then OPT_SIZE else 0)
+  if questionend < 18 then return Ignore
+  let rcode = msg[3] & 15
+  if word msg 4 == 0 && rcode == 1 && msg[2] & 2 == 0 then return formerr msg 12 edns
+  if word msg 4 != 1 then return Ignore
   var p = 12
   if let echoed = name msg p then {
-    if !x509.equal echoed query[12..query.len - OPT_SIZE - 4] || p + 4 > msg.len || word msg p != 1 || word msg (p + 2) != 1 then return Ignore
-    if msg[2] & 2 != 0 then return Truncated
-    if msg[3] & 15 != 0 then return Ignore
-    var owner = echoed
+    if !x509.equal echoed query[12..questionend - 4] || p + 4 > msg.len || word msg p != 1 || word msg (p + 2) != 1 then return Ignore
     p = p + 4
+    if msg[2] & 2 != 0 then return Failed
+    if rcode == 1 then return formerr msg p edns
+    if rcode != 0 then return Ignore
+    var owner = echoed
     for _ in 0..word msg 6 {
       if let actual = name msg p then {
         if p + 10 > msg.len then return Ignore

@@ -9,7 +9,7 @@ fn dns = {
   var id = arr 2 byte
   id[0] = 0x12
   id[1] = 0x34
-  let q = quic.dns.question "Origin.test" id
+  let q = quic.dns.question "Origin.test" id true
   assert quic.x509.equal q (decode "123401000001000000000001066f726967696e0474657374000001000100002904d0000000000000")
   let end = q.len - 11
   var response = buffer 512 byte
@@ -37,7 +37,7 @@ fn dns = {
     let length = if i == 3 then 61 else 63
     for _ in 0..length { push longname 97 }
   }
-  let longquery = quic.dns.question longname id
+  let longquery = quic.dns.question longname id true
   assert longquery.len == 282
   let alias = longquery[12..267]
   var large = buffer 1233 byte
@@ -56,14 +56,49 @@ fn dns = {
 
   response[2] = 0x83
   response[7] = 0
-  assert quic.dns.answer response[0..end] q ip == quic.dns.Truncated
+  assert quic.dns.answer response[0..end] q ip == quic.dns.Failed
   response[13] = 98
   assert quic.dns.answer response[0..end] q ip == quic.dns.Ignore
+}
+
+fn dnsfallback = {
+  use std.quic.dns
+  var id = arr 2 byte
+  id[0] = 0x12
+  id[1] = 0x34
+  let q = dns.question "Origin.test" id true
+  var ip = arr 4 byte
+  let header = decode "123481010000000000000000"
+  assert dns.answer header q ip == dns.RetryPlain
+  var formerr = decode "123481010001000000000000066f726967696e04746573740000010001"
+  assert dns.answer formerr q ip == dns.RetryPlain
+  formerr[13] = 98
+  assert dns.answer formerr q ip == dns.Ignore
+  formerr[13] = 111
+  var withopt = buffer 128 byte
+  for b in formerr { push withopt b }
+  withopt[11] = 1
+  for b in q[q.len - dns.OPT_SIZE..q.len] { push withopt b }
+  assert dns.answer withopt q ip == dns.Failed
+
+  id[1] = 0x56
+  let plain = dns.question "Origin.test" id false
+  assert std.ap.equal plain (decode "125601000001000000000000066f726967696e04746573740000010001")
+  assert dns.answer formerr plain ip == dns.Ignore
+  formerr[1] = id[1]
+  assert dns.answer formerr plain ip == dns.Failed
+  var good = buffer 128 byte
+  for b in formerr { push good b }
+  good[3] = 0x80
+  good[7] = 1
+  for b in decode "c00c000100010000001e0004c0000207" { push good b }
+  assert dns.answer good plain ip == dns.Resolved && std.ap.equal ip (decode "c0000207")
 }
 
 fn main = {
   use std.http3
   dns ()
+  dnsfallback ()
   let origin = try http3.base "https://origin.test:444/assets/v1/"
   assert origin.port == 444 && std.ap.equal origin.prefix "/assets/v1"
   if let _ = http3.base "https://origin.test/assets/../private" then panic "relative prefix accepted"

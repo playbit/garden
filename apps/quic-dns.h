@@ -77,22 +77,52 @@ static size_t dns_name(const uint8_t* msg, size_t n, size_t* pos, uint8_t out[25
     return 0;
 }
 
-enum dns_result { DNS_IGNORE, DNS_TRUNCATED, DNS_ADDRESS };
+enum dns_result { DNS_IGNORE, DNS_FAILED, DNS_ADDRESS, DNS_RETRY_PLAIN };
+
+/* RFC 6891 section 7: FORMERR without OPT means the resolver may only
+ * understand ordinary DNS. An EDNS-aware resolver includes OPT in its error. */
+static enum dns_result dns_formerr(const uint8_t* msg, size_t n, size_t p) {
+    size_t  answers = dns_word(msg + 6) + dns_word(msg + 8);
+    size_t  records = answers + dns_word(msg + 10);
+    uint8_t owner[255];
+    int     plain = lookup.query[11] != 0;
+    for (size_t i = 0; i < records; i++) {
+        if (!dns_name(msg, n, &p, owner) || n - p < 10)
+            return DNS_IGNORE;
+        if (i >= answers && dns_word(msg + p) == 41)
+            plain = 0;
+        size_t size = dns_word(msg + p + 8);
+        p += 10;
+        if (size > n - p)
+            return DNS_IGNORE;
+        p += size;
+    }
+    if (p != n)
+        return DNS_IGNORE;
+    return plain ? DNS_RETRY_PLAIN : DNS_FAILED;
+}
 
 static enum dns_result dns_answer(const uint8_t* msg, size_t n, uint8_t ip[4]) {
-    if (n < 12 || n > DNS_UDP_MAX || memcmp(msg, lookup.query, 2) || (msg[2] & 0xf8) != 0x80
-        || dns_word(msg + 4) != 1)
+    if (n < 12 || n > DNS_UDP_MAX || memcmp(msg, lookup.query, 2) || (msg[2] & 0xf8) != 0x80)
+        return DNS_IGNORE;
+    unsigned rcode = msg[3] & 15;
+    if (dns_word(msg + 4) == 0 && rcode == 1 && !(msg[2] & 2))
+        return dns_formerr(msg, n, 12);
+    if (dns_word(msg + 4) != 1)
         return DNS_IGNORE;
     uint8_t wanted[255], actual[255];
     size_t  p = 12, len = dns_name(msg, n, &p, wanted);
-    if (len != lookup.length - sizeof dns_opt - 16 || memcmp(wanted, lookup.query + 12, len)
-        || n - p < 4 || dns_word(msg + p) != 1 || dns_word(msg + p + 2) != 1)
-        return DNS_IGNORE;
-    if (msg[2] & 2)
-        return DNS_TRUNCATED;
-    if (msg[3] & 15)
+    size_t  opt = lookup.query[11] ? sizeof dns_opt : 0;
+    if (len != lookup.length - opt - 16 || memcmp(wanted, lookup.query + 12, len) || n - p < 4
+        || dns_word(msg + p) != 1 || dns_word(msg + p + 2) != 1)
         return DNS_IGNORE;
     p += 4;
+    if (msg[2] & 2)
+        return DNS_FAILED;
+    if (rcode == 1)
+        return dns_formerr(msg, n, p);
+    if (rcode)
+        return DNS_IGNORE;
     for (size_t i = 0; i < dns_word(msg + 6); i++) {
         size_t owner = dns_name(msg, n, &p, actual);
         if (!owner || n - p < 10)

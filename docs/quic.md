@@ -152,7 +152,9 @@ leaf used by the local AP.
 
 An all-zero peer address requests an IPv4 lookup from the DHCP resolver.
 Both providers send a recursive A query with a 1,232-byte EDNS(0) UDP
-payload limit. A matching truncated reply ends CONNECT or CONNECT_OPEN
+payload limit. If the resolver reports FORMERR without OPT, they retry the
+same question once without EDNS, with a fresh transaction ID and the
+original deadline. A matching truncated reply ends CONNECT or CONNECT_OPEN
 immediately with LOST. Anonymous HTTP/3 read origins require an ASCII DNS
 hostname that the certificate can authenticate with a DNS subjectAltName.
 Base validation rejects IPv6 literals and hosts whose final label is a

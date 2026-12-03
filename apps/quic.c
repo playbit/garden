@@ -645,6 +645,18 @@ static void packet(const struct sys_event* e) {
         return;
     if (lookup.reply && d.port == 53 && !memcmp(resolver, d.address, 4)) {
         enum dns_result result = dns_answer(d.data, e->size - header, lookup.request.address);
+        if (result == DNS_RETRY_PLAIN) {
+            uint8_t id[2];
+            if (quic_seed(id, sizeof id) == 0) {
+                if (!memcmp(id, lookup.query, 2))
+                    id[0] ^= 1;
+                memcpy(lookup.query, id, 2);
+                lookup.query[11] = 0;
+                lookup.length -= sizeof dns_opt;
+                lookup.retry = 0;
+                return;
+            }
+        }
         if (result != DNS_IGNORE) {
             const uint8_t zero[4] = { 0 };
             if (result == DNS_ADDRESS && memcmp(lookup.request.address, zero, 4))

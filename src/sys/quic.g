@@ -451,7 +451,7 @@ fn dial lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.devi
   }
   let now = monotime ()
   resolver = quic.device.Address { port = 53 }
-  lookup = Lookup { query = quic.dns.question request.body[0..int request.namesize] id, retry = now, expires = now + 5sec, request = Some request }
+  lookup = Lookup { query = quic.dns.question request.body[0..int request.namesize] id true, retry = now, expires = now + 5sec, request = Some request }
 }
 
 fn dnspump lookup ref Lookup, g ref std.quic.device.Grants, next MonoTime -> MonoTime = {
@@ -480,14 +480,23 @@ fn incoming lookup ref Lookup, connections ref arr 4 Connection, bytes str = {
     var d = hdr
     if d.kind != 1 then return
     if lookup.expires != 0 && quic.device.same resolver d then {
+      use std.quic.dns
       var ip = arr 4 byte
-      let result = quic.dns.answer bytes[8..bytes.len] lookup.query ip
-      if result == quic.dns.Ignore then return
+      let result = dns.answer bytes[8..bytes.len] lookup.query ip
+      if result == dns.Ignore then return
       if let saved = lookup.request then {
-        lookup = Lookup { }
-        var req = saved
-        req.ip = ip
-        if result == quic.dns.Resolved && load u32 ip 0 != 0 then start connections req else connectreply (clone req.reply) req.head.op quic.Lost
+        var id = arr 2 byte
+        if result == dns.RetryPlain && randombytes id then {
+          if id[0] == lookup.query[0] && id[1] == lookup.query[1] then id[0] = id[0] ^ 1
+          lookup.query = dns.question saved.body[0..int saved.namesize] id false
+          lookup.retry = 0
+          lookup.request = Some saved
+        } else {
+          lookup = Lookup { }
+          var req = saved
+          req.ip = ip
+          if result == dns.Resolved && load u32 ip 0 != 0 then start connections req else connectreply (clone req.reply) req.head.op quic.Lost
+        }
       }
       return
     }
