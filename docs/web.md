@@ -53,7 +53,7 @@ then `host/web/mkcpio.sh`, which packs every binary under `_build/web`'s
 then `run=programs/<namespace>/<name>.g`. The packer also writes
 `resource-programs` beside the image. The page uses these executable
 manifest entries to start init when a cell or catalog program needs resources.
-Run `node tests/web-boot.mjs` to check how quoted kernel words select init.
+Run `node tests/web-boot.mjs` to check init selection and blob read-base validation.
 
 ## The target
 
@@ -107,7 +107,8 @@ the fault's syndrome in the signal frame, which the launcher reads.
 - [blob.js](../host/web/blob.js) serves the filesystem's public reads on vsock
   port 7010. The page sets `webblob=1` and serves one HTTPS base, by default
   `https://blob.garden`. Set the page's `blobReadBase` parameter to use a
-  self-hosted DNS hostname with an optional path prefix. The supervisor grants
+  self-hosted DNS hostname with an optional path prefix that needs no
+  percent-encoding. The supervisor grants
   the port when the source and filesystem cells use the browser for reads.
   The browser negotiates the transport and enforces CORS. Each request is an
   anonymous GET for a Base58 key. The page streams the decoded response under

@@ -9,7 +9,7 @@ export function readBase(value) {
     if (!value.startsWith("https://") || url.username || url.password || url.port === "0" ||
         url.hostname.length > 253 || /(?:^|\.)\d+$/.test(url.hostname) ||
         url.hostname.split(".").some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
-        !/^[\x21-\x7e]+$/.test(value) || /[%?#\\]/.test(value) ||
+        !/^[\x21-\x7e]+$/.test(value) || /[%?#\\]/.test(value) || url.pathname.includes("%") ||
         /(?:^|\/)\.{1,2}(?:\/|$)/.test(value)) throw new Error("Invalid blob read base");
     const base = url.href.replace(/\/+$/, "");
     if (base.length > 1024) throw new Error("Blob read base exceeds 1024 bytes");
