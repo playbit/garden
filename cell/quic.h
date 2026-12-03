@@ -29,7 +29,8 @@ enum quic_op {
     QUIC_CLOSE,      /* connection: little-endian u64 application error code, less than 2^62 */
     QUIC_WAIT_RETRY, /* reserve a private retry clock; arm with a little-endian u32 ms */
     QUIC_OPEN_UNI,
-    QUIC_ACCEPT_UNI /* waits up to 200 ms for a peer unidirectional stream */
+    QUIC_ACCEPT_UNI,  /* waits up to 200 ms for a peer unidirectional stream */
+    QUIC_WRITE_MEMORY /* empty probes support; u32 byte count + one READ Memory copies its prefix */
 };
 
 enum quic_status {
@@ -54,6 +55,7 @@ struct quic_message {
 
 #define QUIC_RETRY_MS_MAX 3200 /* selected-store reconnect ceiling */
 #define QUIC_DATA_MAX     2048
+#define QUIC_WRITE_WINDOW 65536 /* one bounded Memory copy and one unsent queue */
 #define QUIC_NAME_MAX     253
 #define QUIC_ALPN_MAX     63
 #define QUIC_PREFIX_MAX   256

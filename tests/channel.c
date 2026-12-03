@@ -423,6 +423,17 @@ static void send_and_wait(void) {
     EXPECT(pull(w1, 1) == 0, "the pull for 2");
     byte(w1, '2', "message 2");
 
+    /* The first NOW send fills the last submission slot and the Channel.
+     * Its success must survive the intervening doorbell, and the second
+     * send must report the full Channel in its own slot. */
+    for (uint32_t i = 0; i < SYS_RING_SLOT_COUNT - 2; i++)
+        hcall_push(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
+    struct cell_send batch[] = { { .payload = "a", .size = 1 }, { .payload = "b", .size = 1 } };
+    cell_msg_send_batch(w0, batch, 2);
+    EXPECT(batch[0].result == 0 && batch[1].result == SYS_E_FULL, "individual batch send results");
+    EXPECT(pull(w1, 1) == 0, "the pull for the accepted batch message");
+    byte(w1, 'a', "first batch message");
+
     EXPECT(cell_cap_drop(w1) == 0, "dropping the last RECV");
     EXPECT(
         cell_msg_send_wait(w0, "3", 1, NULL, 0, 0) == SYS_E_CLOSED,

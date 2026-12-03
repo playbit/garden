@@ -18,8 +18,14 @@
 #define TX_QUEUE    (64u << 10)  /* initial ring and maximum queued, unsent bytes */
 #define TX_MAX      (16u << 20)  /* covers 2.5 Gbit/s at 35 ms */
 #define TX_BUDGET   (48u << 20) /* mapped send buffers across all connections, including old ones */
+#define TX_PACKETS  32          /* one bounded transmit turn, at most 46 KiB on the cell stack */
 #define CID_LEN     12
 #define DUPLEX      (SYS_RIGHT_SEND | SYS_RIGHT_RECV)
+
+_Static_assert(
+    QUIC_WRITE_WINDOW <= TX_QUEUE && QUIC_WRITE_WINDOW <= SYS_MEM_COPY_MAX,
+    "one bulk write fits the local queue and a bounded Memory copy");
+_Static_assert(TX_PACKETS < SYS_RING_SLOT_COUNT, "one send result per packet in the batch");
 
 struct send_ring {
     uint8_t* bytes;
@@ -66,7 +72,25 @@ static uint64_t          retry_due;
 static int               routed; /* the UDP device said datagrams have somewhere to go */
 
 static uint64_t now(void) {
-    return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+    /* The UDP timer uses Linux CLOCK_MONOTONIC. Interpolate its short intervals
+     * with the cell's architectural counter. Reanchor every 100 ms so Linux
+     * clock adjustments or a VM pause do not accumulate over a connection. */
+    static uint64_t hz, anchor_tick, anchor_ns, last_ns;
+    uint64_t        tick = cell_ticks();
+    if (!hz || tick < anchor_tick || tick - anchor_tick >= hz / 10) {
+        hz = cell_ticks_per_second();
+        cell_assert(hz >= 10 && hz <= UINT32_MAX);
+        int64_t ns = hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+        cell_assert(ns >= 0);
+        anchor_ns = (uint64_t)ns;
+        anchor_tick = tick = cell_ticks();
+    }
+    uint64_t ns = anchor_ns + (tick - anchor_tick) * UINT64_C(1000000000) / hz;
+    /* Sampling either side of a doorbell can momentarily put the new anchor
+     * behind the previous estimate. ngtcp2 timestamps never run backward. */
+    if (ns > last_ns)
+        last_ns = ns;
+    return last_ns;
 }
 
 int quic_seed(unsigned char* bytes, unsigned int count) {
@@ -354,23 +378,39 @@ static void drop(int64_t* ep) {
     }
 }
 
-static int datagram(struct connection* c, struct sys_udp_datagram* d, size_t n) {
-    d->kind = SYS_UDP_DATAGRAM;
-    d->port = __builtin_bswap16(c->remote.sin_port);
-    memcpy(d->address, &c->remote.sin_addr.s_addr, 4);
-    int64_t r = cell_msg_send(
-        udp, d, offsetof(struct sys_udp_datagram, data) + n, NULL, 0, SYS_MSG_NOW);
-    /* An unavailable socket send buffer loses one UDP datagram. ngtcp2
-     * retains stream data for retransmission and runs its loss timer. */
-    return r >= 0 || r == SYS_E_FULL ? 0 : -1;
+static int datagrams(
+    struct connection*       c,
+    struct sys_udp_datagram* packets,
+    const uint16_t*          lengths,
+    unsigned                 count) {
+    struct cell_send messages[TX_PACKETS];
+    cell_assert(count > 0 && count <= TX_PACKETS);
+    for (unsigned i = 0; i < count; i++) {
+        struct sys_udp_datagram* d = &packets[i];
+        d->kind = SYS_UDP_DATAGRAM;
+        d->port = __builtin_bswap16(c->remote.sin_port);
+        memcpy(d->address, &c->remote.sin_addr.s_addr, 4);
+        messages[i].payload = d;
+        messages[i].size = offsetof(struct sys_udp_datagram, data) + lengths[i];
+    }
+    cell_msg_send_batch(udp, messages, count);
+    for (unsigned i = 0; i < count; i++) {
+        /* A full socket drops that one datagram. ngtcp2 retains its stream
+         * bytes for retransmission and runs its loss timer. */
+        if (messages[i].result < 0 && messages[i].result != SYS_E_FULL)
+            return -1;
+    }
+    return 0;
 }
 
 static void send_connection_close(struct connection* c, const ngtcp2_ccerr* error) {
     struct sys_udp_datagram d;
     ngtcp2_ssize            n = ngtcp2_conn_write_connection_close(
         c->transport, NULL, NULL, d.data, 1200, error, now());
-    if (n > 0)
-        (void)datagram(c, &d, (size_t)n);
+    if (n > 0) {
+        uint16_t len = (uint16_t)n;
+        (void)datagrams(c, &d, &len, 1);
+    }
 }
 
 static void finish_connection(struct connection* c, unsigned reason, int send_close) {
@@ -829,7 +869,7 @@ static void grow_tx(struct stream* s) {
         release_ring(&s->old);
 }
 
-static unsigned write_stream(struct stream* s, const uint8_t* data, size_t len) {
+static unsigned write_stream(struct stream* s, const uint8_t* data, size_t len, int64_t memory) {
     if (len > TX_QUEUE - (s->written - s->sent))
         return QUIC_AGAIN;
     uint64_t held = s->written - s->acked;
@@ -840,8 +880,16 @@ static unsigned write_stream(struct stream* s, const uint8_t* data, size_t len) 
     }
     size_t off = s->written % s->tx.size;
     size_t first = s->tx.size - off < len ? s->tx.size - off : len;
-    memcpy(s->tx.bytes + off, data, first);
-    memcpy(s->tx.bytes, data + first, len - first);
+    if (memory) {
+        if (!cell_mem_copy(memory, 0, s->tx.bytes + off, (int64_t)first, SYS_RIGHT_READ)
+            || (len > first
+                && !cell_mem_copy(
+                    memory, (int64_t)first, s->tx.bytes, (int64_t)(len - first), SYS_RIGHT_READ)))
+            return QUIC_INVALID;
+    } else {
+        memcpy(s->tx.bytes + off, data, first);
+        memcpy(s->tx.bytes, data + first, len - first);
+    }
     s->written += len;
     return QUIC_OK;
 }
@@ -851,7 +899,8 @@ static void stream_request(
     struct stream*      s,
     struct quic_message m,
     const uint8_t*      data,
-    size_t              len) {
+    size_t              len,
+    int64_t             memory) {
     unsigned status = QUIC_INVALID;
     if (s->read_deadline) {
         detach(c, s); /* two concurrent operations on this stream */
@@ -880,13 +929,24 @@ static void stream_request(
             return;
         } else
             status = s->rx_fin ? QUIC_EOF : QUIC_AGAIN;
-    } else if (!m.status && (s->id & 3) != 3 && m.op == QUIC_WRITE && len && len <= QUIC_DATA_MAX) {
-        if (s->tx_reset)
+    } else if (!m.status && (s->id & 3) != 3 && m.op == QUIC_WRITE_MEMORY && !len && !memory) {
+        status = QUIC_OK;
+    } else if (
+        !m.status && (s->id & 3) != 3
+        && ((m.op == QUIC_WRITE && len && len <= QUIC_DATA_MAX)
+            || (m.op == QUIC_WRITE_MEMORY && memory && len == sizeof(uint32_t))))
+    {
+        uint32_t count = (uint32_t)len;
+        if (memory)
+            memcpy(&count, data, sizeof count);
+        if (!count || count > QUIC_WRITE_WINDOW)
+            status = QUIC_INVALID;
+        else if (s->tx_reset)
             status = QUIC_STREAM_RESET;
         else if (s->tx_fin)
             status = QUIC_EOF;
         else
-            status = write_stream(s, data, len);
+            status = write_stream(s, data, count, memory);
     } else if (!m.status && (s->id & 3) != 3 && m.op == QUIC_FIN && !len) {
         status = s->tx_reset ? QUIC_STREAM_RESET : QUIC_OK;
         s->tx_fin = 1;
@@ -909,12 +969,17 @@ static void client_event(const struct sys_event* e) {
     int                 closed = e->kind == SYS_EVENT_CLOSED;
     struct quic_message m = { 0, QUIC_INVALID };
     size_t              len = 0;
-    if (!closed && e->size >= sizeof m && !e->ncaps) {
+    int64_t             memory = 0;
+    if (!closed && e->size >= sizeof m) {
         memcpy(&m, e->payload, sizeof m);
         len = e->size - sizeof m;
+        if (e->ncaps) {
+            if (m.op == QUIC_WRITE_MEMORY && e->ncaps == 1 && len == sizeof(uint32_t))
+                memory = (int64_t)e->caps[0];
+            else
+                m.status = QUIC_INVALID;
+        }
     }
-    if (!closed)
-        discard_caps(e);
     for (unsigned i = 0; i < CONNECTIONS; i++) {
         struct connection* c = &connections[i];
         if (!c->transport)
@@ -951,7 +1016,7 @@ static void client_event(const struct sys_event* e) {
                 detach(c, s);
             else {
                 cell_msg_recv(ep, 1);
-                stream_request(c, s, m, e->payload + sizeof m, len);
+                stream_request(c, s, m, e->payload + sizeof m, len, memory);
             }
             return;
         }
@@ -961,10 +1026,13 @@ static void client_event(const struct sys_event* e) {
 /* Keep every transmitted byte at its original address until ngtcp2 reports
  * it acknowledged. A blocked stream must still permit ACKs and other streams. */
 static int transmit(struct connection* c, uint64_t ts) {
-    size_t   total = 0;
-    unsigned blocked = 0;
-    size_t   quantum = ngtcp2_conn_get_send_quantum2(c->transport);
-    for (unsigned turn = 0; turn < 32 && total < quantum; turn++) {
+    size_t                  total = 0;
+    unsigned                blocked = 0;
+    size_t                  quantum = ngtcp2_conn_get_send_quantum2(c->transport);
+    struct sys_udp_datagram packets[TX_PACKETS];
+    uint16_t                lengths[TX_PACKETS];
+    unsigned                pending = 0;
+    for (unsigned turn = 0; turn < TX_PACKETS && total < quantum; turn++) {
         struct stream* s = NULL;
         for (unsigned i = 0; i < STREAMS; i++) {
             unsigned       k = c->cursor++ % STREAMS;
@@ -990,10 +1058,19 @@ static int transmit(struct connection* c, uint64_t ts) {
             if (s->tx_fin)
                 flags = NGTCP2_WRITE_STREAM_FLAG_FIN;
         }
-        struct sys_udp_datagram d;
-        ngtcp2_ssize            used = -1;
-        ngtcp2_ssize            n = ngtcp2_conn_writev_stream(
-            c->transport, NULL, NULL, d.data, 1200, &used, flags, s ? s->id : -1, v, count, ts);
+        ngtcp2_ssize used = -1;
+        ngtcp2_ssize n = ngtcp2_conn_writev_stream(
+            c->transport,
+            NULL,
+            NULL,
+            packets[pending].data,
+            1200,
+            &used,
+            flags,
+            s ? s->id : -1,
+            v,
+            count,
+            ts);
         if (s
             && (n == NGTCP2_ERR_STREAM_DATA_BLOCKED || n == NGTCP2_ERR_STREAM_SHUT_WR
                 || n == NGTCP2_ERR_STREAM_NOT_FOUND))
@@ -1001,8 +1078,11 @@ static int transmit(struct connection* c, uint64_t ts) {
             blocked |= 1u << (unsigned)(s - c->stream);
             continue;
         }
-        if (n < 0)
+        if (n < 0) {
+            if (pending)
+                (void)datagrams(c, packets, lengths, pending);
             return -1;
+        }
         if (n == 0)
             break;
         if (s && used >= 0) {
@@ -1010,10 +1090,11 @@ static int transmit(struct connection* c, uint64_t ts) {
             if (s->tx_fin && s->sent == s->written)
                 s->fin_sent = 1;
         }
-        if (datagram(c, &d, (size_t)n) < 0)
-            return -1;
+        lengths[pending++] = (uint16_t)n;
         total += (size_t)n;
     }
+    if (pending && datagrams(c, packets, lengths, pending) < 0)
+        return -1;
     if (total)
         ngtcp2_conn_update_pkt_tx_time(c->transport, ts);
     return 0;
@@ -1063,7 +1144,7 @@ static int drive(void) {
             if (s->endpoint && s->read_deadline) {
                 if (s->received || s->rx_fin || s->rx_reset) {
                     s->read_deadline = 0;
-                    stream_request(c, s, (struct quic_message){ QUIC_WAIT_READ, 0 }, NULL, 0);
+                    stream_request(c, s, (struct quic_message){ QUIC_WAIT_READ, 0 }, NULL, 0, 0);
                 } else if (s->read_deadline <= ts) {
                     s->read_deadline = 0;
                     if (respond(s->endpoint, QUIC_WAIT_READ, QUIC_AGAIN, NULL, 0) < 0)
@@ -1122,7 +1203,10 @@ static int drive(void) {
         live++;
     if (next == UINT64_MAX)
         next = 0;
-    if (next != armed) {
+    /* An earlier alarm or an already queued event brings us back to drive.
+     * Arm before blocking, and cancel when the last deadline goes away. */
+    int arm = next && (!armed || next < armed) && !cell_event_next();
+    if (arm || (!next && armed)) {
         struct sys_udp_timer timer = { .kind = SYS_UDP_TIMER, .deadline_ns = next };
         if (cell_msg_send(udp, &timer, sizeof timer, NULL, 0, SYS_MSG_NOW) < 0)
             cell_exit(1);
@@ -1179,8 +1263,10 @@ void cell_main(const struct sys_boot_info* boot) {
                     cell_msg_recv(service, 1);
                     connect_request(e);
                 }
-            } else
+            } else {
                 client_event(e);
+                discard_caps(e);
+            }
         }
         cell_event_done();
         if (!drive() && !service) {
