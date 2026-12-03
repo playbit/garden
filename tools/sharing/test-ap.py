@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fetch, interrupt, resume and run Pong offline in two Garden VMs."""
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import importlib.util
@@ -76,18 +77,56 @@ def guest_mac(role):
     return os.environ.get("GARDEN_AP_" + role.upper() + "_MAC", raw.hex(":"))
 
 
+@contextlib.contextmanager
+def guest_nics(*guests):
+    # GardenVM can outlive its launcher. Check the previous guests' PIDs
+    # before reusing their addresses after an interrupted test or failed HALT.
+    with (BUILD / "ap-vm-test.lock").open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock.seek(0)
+        for name in lock.read().splitlines():
+            try:
+                pid = int((BUILD / (name + ".pid")).read_text())
+                if pid <= 0:
+                    raise ValueError(f"invalid PID for {name}")
+                os.kill(pid, 0)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            raise RuntimeError(f"test NIC still in use by {name} (pid {pid})")
+        lock.seek(0)
+        lock.truncate()
+        lock.write("".join(name + "\n" for name in guests))
+        lock.flush()
+        yield
+        lock.seek(0)
+        lock.truncate()
+
+
+def halt_guests(names):
+    errors = []
+    for name in names:
+        try:
+            pong.garden("halt", name)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            errors.append(f"{name}: {error}")
+    if errors:
+        raise RuntimeError("fixture guests failed to halt: " + ", ".join(errors))
+
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
     parser.add_argument("--provider", choices=["c", "g"], default="c")
     args = parser.parse_args()
-    # One pair of test NICs per checkout, reused across both provider runs.
-    lease_lock = (BUILD / "ap-vm-test.lock").open("a")
-    fcntl.flock(lease_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    transport = "quic.bin" if args.provider == "c" else "quicprovider.g.bin"
     os.umask(0o077)
     tag = secrets.token_hex(4)
     author, recipient = "apa" + tag, "apb" + tag
+    with guest_nics(author, recipient):
+        run_pair(args, author, recipient)
+
+
+def run_pair(args, author, recipient):
+    transport = "quic.bin" if args.provider == "c" else "quicprovider.g.bin"
     live = []
     relay = None
     private = Path(tempfile.mkdtemp(prefix="garden-ap-vms-"))
@@ -262,12 +301,13 @@ def run():
                 raise RuntimeError(output)
             print(output.strip(), flush=True)
     finally:
-        if relay:
-            relay.terminate()
-            relay.wait(timeout=5)
-        for name in reversed(live):
-            pong.garden("halt", name, check=False)
         print("VM consoles", BUILD / (author + ".console"), BUILD / (recipient + ".console"), flush=True)
+        try:
+            if relay:
+                relay.terminate()
+                relay.wait(timeout=5)
+        finally:
+            halt_guests(reversed(live))
 
 
 if __name__ == "__main__":

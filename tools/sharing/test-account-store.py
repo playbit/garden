@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the packaged AP/KVR root on two clones, then reopen both trees offline."""
 import argparse
-import fcntl
 import hashlib
 import hmac
 import importlib.util
@@ -63,6 +62,11 @@ def pair_ids(frames, a, b, a_rounds):
     return tuple(peers)
 
 
+def duplex_channels(name, slot):
+    caps = pong.garden("caps", name, slot).stdout
+    return set(re.findall(r"Channel SEND\|RECV[^,]*, object (\d+), [^\n]*the other end object (\d+)", caps))
+
+
 def run(host):
     os.umask(0o077)
     tag = secrets.token_hex(4)
@@ -72,8 +76,7 @@ def run(host):
     live = set()
     disks = []
     relay = None
-    with (BUILD / "ap-vm-test.lock").open("a") as lease_lock, tempfile.TemporaryDirectory(prefix="garden-kvr-") as directory:
-        fcntl.flock(lease_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with adapter.guest_nics(a, b), tempfile.TemporaryDirectory(prefix="garden-kvr-") as directory:
         private = Path(directory)
         subprocess.run(["/usr/bin/tar", "-xJf", release / "disk.tar.xz", "-C", private, "disk.img"], check=True)
         actor = bytes(range(16, 32)).hex()
@@ -135,6 +138,9 @@ def run(host):
                 local[name] = marker
                 cells = pong.garden("cells", name).stdout
                 kvr = re.search(r"^cell (\d+): replicator,", cells, re.M)[1]
+                if name == a:
+                    a_kvr = kvr
+                    a_ap = re.search(r"^cell (\d+): gardenap,", cells, re.M)[1]
                 owner_slots[name] = re.search(r"^cell (\d+): storeowner,", cells, re.M)[1]
                 caps = pong.garden("caps", name, kvr).stdout
                 assert ": Channel " in caps and ": System " not in caps
@@ -190,7 +196,14 @@ def run(host):
 
             # Withdraw B alone. AP and QUIC can deliver a graceful departure
             # before B reboots. A retains both its subscriber and its tree.
+            for name in (a, b):
+                wait(name, lambda log: "1 applied there" in log, "the completed owner pull")
+            ap_ends = duplex_channels(a, a_ap)
+            data_end, = (end for end in duplex_channels(a, a_kvr) if (end[1], end[0]) in ap_ends)
             pong.garden("stop", b, owner_slots[b])
+            # Leave B's transport running until A has processed the departure.
+            # KVR drops its duplex data endpoint on End.
+            wait(a, lambda log: data_end not in duplex_channels(a, a_kvr), "retirement of B's endpoint")
             halt(b)
             boot(b)
             _, _, root, rows = report(b, "reopened")
@@ -223,16 +236,17 @@ def run(host):
                 _, marker, root, rows = report(name, "reopened")
                 assert marker == local[name] and root == first[0] and sorted(rows.split()) == expected
                 print(name, "offline durable root", root, "rows", rows, flush=True)
-            print("Both pulls restarted after B reconnected. Both disks reopened equal.", flush=True)
         finally:
-            for name in live:
-                pong.garden("halt", name, check=False)
-            if relay is not None:
-                relay.terminate()
-                relay.wait(timeout=10)
+            print("Guest consoles", BUILD / (a + ".console"), BUILD / (b + ".console"), flush=True)
+            try:
+                if relay is not None:
+                    relay.terminate()
+                    relay.wait(timeout=10)
+            finally:
+                adapter.halt_guests(live)
             for disk in disks:
                 disk.unlink(missing_ok=True)
-            print("Guest consoles", BUILD / (a + ".console"), BUILD / (b + ".console"), flush=True)
+    print("Both pulls restarted after B reconnected. Both disks reopened equal.", flush=True)
 
 
 if __name__ == "__main__":

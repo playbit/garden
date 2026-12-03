@@ -517,11 +517,13 @@ OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 tools/sharing/test-acco
 The test copies the starter disk twice and gives each owner a distinct
 row. It holds owner APPLY during Source Add, then verifies that both
 original AP peer IDs exchange store frames and both owners flush the
-two rows. B alone reboots. A must keep its peer ID, B must get a fresh
+two rows. After B withdraws its selection, the test waits for A's KVR to
+retire the endpoint before rebooting B. A must keep its peer ID, B must get a fresh
 one, and both pulls must finish again with zero changes. With the relay
 shut down, both disks must reopen equal KVT roots and rows before sign-in.
 This harness and the two-Garden AP test reuse the same two NICs per
-checkout and hold the same lock while their guests run.
+checkout and hold the same lock while their guests run. Both check for a
+surviving guest before reusing its address after a failed halt.
 
 ## 10) Decisions
 
