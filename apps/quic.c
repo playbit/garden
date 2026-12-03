@@ -552,8 +552,16 @@ static void connect_address(const struct quic_connect* q, int64_t reply) {
 
 /* Only resolution is shared. Each caller opens and verifies its own connection. */
 static void dns_finish(const uint8_t ip[4]) {
+    uint8_t name[QUIC_NAME_MAX];
+    size_t  length = lookup.dials[0].request.name_len;
+    memcpy(name, lookup.dials[0].request.data, length);
+    unsigned waiting = 0;
     for (unsigned i = 0; i < lookup.count; i++) {
         struct dns_dial* dial = &lookup.dials[i];
+        if (dial->request.name_len != length || memcmp(dial->request.data, name, length)) {
+            lookup.dials[waiting++] = *dial;
+            continue;
+        }
         if (ip) {
             memcpy(dial->request.address, ip, 4);
             connect_address(&dial->request, dial->reply);
@@ -562,7 +570,8 @@ static void dns_finish(const uint8_t ip[4]) {
             drop(&dial->reply);
         }
     }
-    memset(&lookup, 0, sizeof lookup);
+    lookup.count = waiting;
+    lookup.expires = 0;
 }
 
 static void connect_request(const struct sys_event* e) {
@@ -612,26 +621,10 @@ static void connect_request(const struct sys_event* e) {
             goto invalid;
     const uint8_t zero[4] = { 0 };
     if (!memcmp(q.address, zero, 4)) {
-        const struct sys_udp_route ask = { .kind = SYS_UDP_ROUTE };
-        if (lookup.count) {
-            const struct quic_connect* first = &lookup.dials[0].request;
-            if (lookup.count < CONNECTIONS && q.name_len == first->name_len
-                && !memcmp(q.data, first->data, q.name_len))
-            {
-                lookup.dials[lookup.count++] = (struct dns_dial){ .reply = reply, .request = q };
-            } else {
-                (void)respond(reply, op, QUIC_AGAIN, NULL, 0);
-                drop(&reply);
-            }
-            return;
-        }
-        if (quic_seed(lookup.query, 2) == 0
-            && cell_msg_send(udp, &ask, sizeof ask, NULL, 0, SYS_MSG_NOW) >= 0)
-        {
-            memset(resolver, 0, sizeof resolver);
-            dns_begin(&q, reply, deadline_after_ms(5000));
+        if (lookup.count < CONNECTIONS) {
+            lookup.dials[lookup.count++] = (struct dns_dial){ .reply = reply, .request = q };
         } else {
-            (void)respond(reply, op, QUIC_LOST, NULL, 0);
+            (void)respond(reply, op, QUIC_AGAIN, NULL, 0);
             drop(&reply);
         }
     } else
@@ -702,7 +695,7 @@ static void packet(const struct sys_event* e) {
     }
     if (d.kind != SYS_UDP_DATAGRAM)
         return;
-    if (lookup.count && d.port == 53 && !memcmp(resolver, d.address, 4)) {
+    if (lookup.expires && d.port == 53 && !memcmp(resolver, d.address, 4)) {
         uint8_t         ip[4] = { 0 };
         enum dns_result result = dns_answer(d.data, e->size - header, ip);
         if (result == DNS_RETRY_PLAIN) {
@@ -1166,33 +1159,43 @@ static int drive(void) {
             next = expiry;
         live++;
     }
-    if (lookup.count) {
-        uint64_t dns_now = event_now();
-        if (dns_now >= lookup.expires) {
-            dns_finish(NULL);
+    if (lookup.expires && event_now() >= lookup.expires)
+        dns_finish(NULL);
+    while (lookup.count && !lookup.expires) {
+        const struct sys_udp_route ask = { .kind = SYS_UDP_ROUTE };
+        memset(lookup.query, 0, sizeof lookup.query);
+        if (quic_seed(lookup.query, 2) == 0
+            && cell_msg_send(udp, &ask, sizeof ask, NULL, 0, SYS_MSG_NOW) >= 0)
+        {
+            memset(resolver, 0, sizeof resolver);
+            dns_begin(&lookup.dials[0].request, deadline_after_ms(5000));
         } else {
-            struct sys_udp_datagram d = { .kind = SYS_UDP_DATAGRAM, .port = 53 };
-            uint64_t                due = lookup.expires;
-            if (memcmp(resolver, d.address, 4)) {
-                if (dns_now >= lookup.retry) {
-                    memcpy(d.address, resolver, 4);
-                    memcpy(d.data, lookup.query, lookup.length);
-                    (void)cell_msg_send(
-                        udp,
-                        &d,
-                        offsetof(struct sys_udp_datagram, data) + lookup.length,
-                        NULL,
-                        0,
-                        SYS_MSG_NOW);
-                    lookup.retry = dns_now + NGTCP2_SECONDS;
-                }
-                if (due > lookup.retry)
-                    due = lookup.retry;
-            }
-            if (next > due)
-                next = due;
-            live++;
+            dns_finish(NULL);
         }
+    }
+    if (lookup.count) {
+        uint64_t                dns_now = event_now();
+        struct sys_udp_datagram d = { .kind = SYS_UDP_DATAGRAM, .port = 53 };
+        uint64_t                due = lookup.expires;
+        if (memcmp(resolver, d.address, 4)) {
+            if (dns_now >= lookup.retry) {
+                memcpy(d.address, resolver, 4);
+                memcpy(d.data, lookup.query, lookup.length);
+                (void)cell_msg_send(
+                    udp,
+                    &d,
+                    offsetof(struct sys_udp_datagram, data) + lookup.length,
+                    NULL,
+                    0,
+                    SYS_MSG_NOW);
+                lookup.retry = dns_now + NGTCP2_SECONDS;
+            }
+            if (due > lookup.retry)
+                due = lookup.retry;
+        }
+        if (next > due)
+            next = due;
+        live++;
     }
     if (retry_due && deadline_reached(retry_due)) {
         retry_due = 0;

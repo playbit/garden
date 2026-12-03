@@ -482,26 +482,14 @@ fn handle connections ref arr 4 Connection, g ref std.quic.device.Grants, e ref 
   } else if e.gen == connections[c].streams[s].port.gen && (e.size < 0 || !data connections c s e) then release connections c s
 }
 
-fn dial lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.device.Grants, incoming std.quic.Request = {
-  use std.quic
+fn dial lookup ref Lookup, connections ref arr 4 Connection, incoming std.quic.Request = {
   var request = incoming
   if load u32 request.ip 0 != 0 || !valid request then {
     start connections request
     return
   }
-  if lookup.expires == 0 then {
-    var id = arr 2 byte
-    if !randombytes id || !quic.device.route g then {
-      connectreply (clone request.reply) request.head.op quic.Lost
-      return
-    }
-    resolver = quic.device.Address { port = 53 }
-    for i in 0..int request.namesize { push lookup.name request.body[i] }
-    lookup.query = quic.dns.question lookup.name id true
-    lookup.retry = monotime ()
-    lookup.expires = lookup.retry + 5sec
-  } else if lookup.count == lookup.requests.len || !quic.x509.equal lookup.name request.body[0..int request.namesize] then {
-    connectreply (clone request.reply) request.head.op quic.Again
+  if lookup.count == lookup.requests.len then {
+    connectreply (clone request.reply) request.head.op std.quic.Again
     return
   }
   lookup.requests[lookup.count] = Some request
@@ -509,27 +497,48 @@ fn dial lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.devi
 }
 
 fn dnsfinish lookup ref Lookup, connections ref arr 4 Connection, ip arr 4 byte = {
+  var waiting = 0
   for i in 0..lookup.count {
     if let saved = lookup.requests[i] then {
       var req = saved
-      req.ip = ip
-      if load u32 ip 0 != 0 then start connections req else connectreply (clone req.reply) req.head.op std.quic.Lost
+      if !std.quic.x509.equal lookup.name req.body[0..int req.namesize] then {
+        lookup.requests[waiting] = Some req
+        waiting = waiting + 1
+      } else {
+        req.ip = ip
+        if load u32 ip 0 != 0 then start connections req else connectreply (clone req.reply) req.head.op std.quic.Lost
+      }
     }
   }
-  lookup = Lookup { }
+  lookup.count = waiting
+  trim lookup.name
+  lookup.expires = 0
 }
 
+-- Start the oldest remaining name. A failed route request frees all its
+-- callers, so there can be at most four attempts in this turn.
 fn dnspump lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.device.Grants, next MonoTime -> MonoTime = {
-  if lookup.expires == 0 then return next
+  use std.quic.device
   let now = monotime ()
-  if now >= lookup.expires then {
-    dnsfinish lookup connections (arr 4 byte)
-    return next
+  if lookup.expires != 0 && now >= lookup.expires then dnsfinish lookup connections (arr 4 byte)
+  while lookup.count > 0 && lookup.expires == 0 {
+    if let first = lookup.requests[0] then {
+      for i in 0..int first.namesize { push lookup.name first.body[i] }
+      lookup.requests[0] = Some first
+    }
+    var id = arr 2 byte
+    if !randombytes id || !device.route g then dnsfinish lookup connections (arr 4 byte) else {
+      resolver = device.Address { port = 53 }
+      lookup.query = std.quic.dns.question lookup.name id true
+      lookup.retry = now
+      lookup.expires = now + 5sec
+    }
   }
+  if lookup.count == 0 then return next
   var due = lookup.expires
   if load u32 resolver.ip 0 != 0 then {
     if now >= lookup.retry then {
-      let _ = std.quic.device.sendpacket g resolver lookup.query
+      let _ = device.sendpacket g resolver lookup.query
       lookup.retry = now + 1sec
     }
     if lookup.retry < due then due = lookup.retry
@@ -583,7 +592,7 @@ fn main = {
     let transportdue = pump connections g routed (clone events)
     let next = dnspump lookup connections g transportdue
     if serviceclosed then {
-      var live = lookup.expires != 0
+      var live = lookup.count != 0
       for c in 0..4 { live = live || connections[c].live }
       if !live && retry.port.gen == 0 then break
     }
@@ -594,7 +603,7 @@ fn main = {
     select {
       recv pending request => {
         var req = request
-        if req.head.op == std.quic.WaitRetry then reserveclock req (clone events) else dial lookup connections g req
+        if req.head.op == std.quic.WaitRetry then reserveclock req (clone events) else dial lookup connections req
       }
       recv g.packets pkt => {
         if pkt.len == 16 && load u16 pkt 0 == 2 then {

@@ -95,38 +95,40 @@ fn dnsfallback = {
   assert dns.answer good plain ip == dns.Resolved && std.ap.equal ip (decode "c0000207")
 }
 
--- The AP and its blob discovery dial different ports of the same name
--- before the DHCP resolver answers. Both own a reply to this query.
+-- Two AP dials and a different blob origin arrive before DNS answers.
+-- Completing the AP question must leave the origin waiting for its own.
 fn concurrentdns = {
-  let udp, packets = channel arr byte 2
-  let _, calls = channel std.quic.Request
-  var device = std.quic.device.Grants { udp, packets, calls }
-  let replies, results = channel std.quic.ConnOffer 2
+  let replies, results = channel std.quic.ConnOffer 3
   -- Start with the route question outstanding on the UDP device.
   var lookup = sys.quic.Lookup { expires = monotime () + 5sec }
   push lookup.name 97
   var connections = arr 4 sys.quic.Connection
-  for i in 0..2 {
+  for i in 0..3 {
     var req = std.quic.Request { head = std.quic.Header { op = std.quic.Connect }, port = u16 (443 + i), namesize = 1, alpnsize = 1, casize = 1, reply = clone replies }
-    req.body[0] = 97
+    req.body[0] = if i == 1 then 122 else 97
     req.body[1] = 98
     req.body[2] = 99
-    if i == 0 then {
-      lookup.requests[0] = Some req
-      lookup.count = 1
-    } else sys.quic.dial lookup connections device req
+    sys.quic.dial lookup connections req
   }
-  assert lookup.count == 2
-  select {
-    recv device.packets _ => panic "second route question"
-    default => {}
-  }
+  assert lookup.count == 3
   sys.quic.dnsfinish lookup connections (arr 4 byte)
   for _ in 0..2 {
     let reply = try recv results
     assert reply.head.status == std.quic.Lost
   }
-  assert lookup.count == 0
+  assert lookup.count == 1
+  select {
+    recv results _ => panic "different hostname received the first answer"
+    default => {}
+  }
+  if let pending = lookup.requests[0] then {
+    assert pending.namesize == 1 && pending.body[0] == 122
+    push lookup.name pending.body[0]
+    lookup.requests[0] = Some pending
+  } else panic "lost the other hostname"
+  sys.quic.dnsfinish lookup connections (arr 4 byte)
+  let reply = try recv results
+  assert reply.head.status == std.quic.Lost && lookup.count == 0
 }
 
 fn main = {

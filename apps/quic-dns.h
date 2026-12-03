@@ -23,9 +23,8 @@ static uint8_t dns_lower(uint8_t c) {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 }
 
-static void dns_begin(const struct quic_connect* q, int64_t reply, uint64_t deadline) {
-    lookup.dials[0] = (struct dns_dial){ .reply = reply, .request = *q };
-    lookup.count = 1;
+static void dns_begin(const struct quic_connect* q, uint64_t deadline) {
+    lookup.retry = 0;
     lookup.expires = deadline;
     lookup.query[2] = lookup.query[5] = 1; /* recursion desired, one question */
     lookup.query[11] = 1;                  /* one additional record, EDNS(0) OPT */
