@@ -542,6 +542,23 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
   fs.Reply { info = saved.info }
 }
 
+fn writable owner int, q ref std.fs.Request -> bool = {
+  use std.fs
+  let op = q.op
+  if op == fs.OPEN then return q.mode != fs.READ
+  if op == fs.LOOKUP then return q.mode != 0
+  if op == fs.CLOSE then {
+    if q.mode == fs.DISCARD then return false
+    if q.mode != 0 then return true
+    let i = slot owner q.file
+    if i < 0 then return true
+    let mode = files[i].mode
+    return mode != fs.READ && mode != fs.REFS && mode != fs.LIST
+  }
+  if op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.GRANT_INFO || op == fs.RETAIN || op == fs.RETAINED_MAP || op == fs.COPY_EXPORT then return false
+  true
+}
+
 fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
   use std.fs
   if epocharchive.fence != fs.Ok then {
@@ -783,7 +800,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_MAP then {
       reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
-      let access = journal.check keeper port.scope port.payload (journal.writable request.op request.mode)
+      let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
     }
     trim prefix

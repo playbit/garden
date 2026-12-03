@@ -1,4 +1,4 @@
--- Three cold boots, one disposable store: python3 tests/vault-membership.py.
+-- Four cold boots, one disposable store: python3 tests/vault-membership.py.
 -- Init uses label "fs" for the dedicated filesystem grant. Give an ordinary
 -- program the same label, using the real grant dispatcher.
 fn compartment kind int -> std.vault.Link = {
@@ -195,6 +195,8 @@ fn proofs owner ref std.vault.Link, ordinary ref std.vault.Link = {
 
 -- Run the client on its own coroutine data stacks while the in-cell vault
 -- serves its channels. Production runs those two endpoints in separate cells.
+-- Retain every supported epoch with the device and owner slots already
+-- present. Cold unlock recalculates ordinary sync quotas before our grant.
 fn exercise -> int = {
   legacy ()
   let existing = sys.vault.kept.version
@@ -215,17 +217,27 @@ fn exercise -> int = {
     accountfixture ap owner
   }
   proofs owner reader
+  for n in 0..sys.fs.epochwire.CLOSES + 1 {
+    let name = sha256 (encode n)
+    if existing == 0 then assert std.vault.fsgenerate owner name std.vault.EpochKey == std.vault.Ok
+    let status, public = std.vault.fspublic owner name std.vault.EpochKey
+    assert status == std.vault.Ok && public.len == 32
+  }
   let marker, _ = std.vault.get owner "mounted reader"
   assert marker == std.vault.Ok || marker == std.vault.Absent
-  let phase = if marker == std.vault.Ok then 2 else if existing != 0 then 1 else 0
+  let replacement, _ = std.vault.get owner "replacement mounted"
+  assert replacement == std.vault.Ok || replacement == std.vault.Absent
+  let phase = if replacement == std.vault.Ok then 3 else if marker == std.vault.Ok then 2 else if existing != 0 then 1 else 0
   let setup, inbox = channel fsmountmember.Setup
-  let child = try spawn (prog fsmountmember.main) "filesystem" inbox
+  let program = if phase == 2 then prog fsmemberreplace.main else prog fsmountmember.main
+  let child = try spawn program "filesystem" inbox
   let ready, waiting = channel bool
   let advance, resume = channel bool
   try send setup fsmountmember.Setup { phase, std.vault.share owner, ready, resume }
   assert try recv waiting
   if phase == 1 then assert std.vault.put owner "mounted reader" "1" == std.vault.Ok
-  if phase == 2 then {
+  if phase == 2 then assert std.vault.put owner "replacement mounted" "1" == std.vault.Ok
+  if phase == 3 then {
     assert std.vault.forget ap "identity" == std.vault.Ok
     let gone, _ = std.vault.fsaccount owner
     assert gone == std.vault.Absent
@@ -233,7 +245,7 @@ fn exercise -> int = {
   try send advance true
   assert try recv waiting
   drop child
-  if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else print "vaultmember: reopened encrypted rosters offline and denied the live session after sign-out\n"
+  if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else if phase == 2 then print "vaultmember: replaced both device keys and received fresh historical wraps\n" else print "vaultmember: reopened encrypted rosters offline and denied the live session after sign-out\n"
   0
 }
 

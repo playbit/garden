@@ -115,8 +115,10 @@ fn claim head std.fs.Digest, mount std.fs.Epoch, file int, scope int, sequence u
 
 fn group head std.fs.Digest, mount std.fs.Epoch, file int, scope int, sequence u64 -> buffer byte = claim head mount file scope sequence 1 (buffer sys.fs.epochs.Key)
 
+-- A signed close cannot select the same publication in two epochs. The
+-- rejected close must leave room for the corrected policy at index three.
 fn writes record sys.fs.membership.Record = {
-  use sys.fs.membership sys.fs std.vault
+  use sys.fs.membership sys.fs sys.fs.membership.journal std.vault
   var mount = arr 2 u64
   mount[0] = 91
   let good = group before mount 11 1 1
@@ -165,6 +167,18 @@ fn writes record sys.fs.membership.Record = {
   assert membership.statement state good out == std.fs.Ok
   assert membership.statement state (group before mount 12 1 2) out == std.fs.Denied
   assert membership.statement state (group next.head mount 12 1 2) out == std.fs.Denied
+  journal.current = state
+  var third = successor
+  third.previous = next.head
+  third.number = 3
+  third.commitment = seed "third commitment"
+  assert journal.acceptpolicy (signed third vault.OwnerKey) close false == std.fs.Damaged
+  var scratch = arr 1 byte
+  assert recordread (journal.policykey 3 false) 0 scratch == -66
+  assert !journal.pending && journal.current.count == 2
+  third.close = sha256 ""
+  assert journal.acceptpolicy (signed third vault.OwnerKey) "" false == std.fs.Ok
+  assert journal.current.count == 3
   successor.commitment = seed "competitor"
   assert membership.policy state (signed successor vault.WriterKey) close next out == std.fs.Denied
   assert !state.forked

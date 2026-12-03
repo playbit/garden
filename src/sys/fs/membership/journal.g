@@ -74,14 +74,6 @@ fn keyname fsid arr 16 byte, account arr 16 byte, role std.vault.FsRole -> std.f
   sha256 data
 }
 
-fn writable op int, mode int -> bool = {
-  use std.fs
-  if op == fs.OPEN || op == fs.LOOKUP then return mode != fs.READ
-  if op == fs.CLOSE then return mode != 0 && mode != fs.DISCARD
-  if op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.GRANT_INFO || op == fs.RETAIN || op == fs.RETAINED_MAP || op == fs.COPY_EXPORT then return false
-  true
-}
-
 type Custody = rec link opt std.vault.Link
 
 -- Verified directory keys enter through the trusted account operation.
@@ -99,7 +91,9 @@ fn rosterkey fsid arr 16 byte, head std.fs.Digest, subject std.fs.Digest -> std.
   sha256 bytes
 }
 
-fn openroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head std.fs.Digest, wrapped str, ciphertext str, accounts slice std.vault.FsAccount -> std.fs.Status = {
+-- A replacement receives its own addressed wraps for the owner's selected
+-- history. Only the current roster can authorize a mounted session.
+fn openroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head std.fs.Digest, wrapped str, ciphertext str, accounts slice std.vault.FsAccount, verified ref Policy -> std.fs.Status = {
   use std.fs std.vault
   let i = slot current head
   if i < 0 || current.forked then return fs.Denied
@@ -110,9 +104,9 @@ fn openroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head s
   if installed != vault.Ok then return if installed == vault.Full then fs.Full else fs.Denied
   var plain = buffer byte
   if box.open keeper head fsid head box.Roster ciphertext plain != vault.Ok then return fs.Damaged
-  let result = roster current head plain accounts
+  let result = verifyroster current head plain accounts verified
   if result != fs.Ok then return result
-  if device (ref current.history[i]) id < 0 then return fs.Denied
+  if i == current.count - 1 && slot current current.floor >= 0 && device verified id < 0 then return fs.Denied
   fs.Ok
 }
 
@@ -130,7 +124,8 @@ fn retainroster keeper ref std.vault.Link, head std.fs.Digest, wrapped str, ciph
   if active != vault.Ok then return fs.Denied
   let recipient = keyname fsid account.id vault.RecipientKey
   if let subject = localsubject fsid account keeper (keyname fsid account.id vault.WriterKey) recipient then {
-    let opened = openroster keeper recipient subject head wrapped ciphertext accounts
+    var verified = Policy { }
+    let opened = openroster keeper recipient subject head wrapped ciphertext accounts verified
     if opened != fs.Ok then return opened
     let k = rosterkey fsid head subject
     var header = arr 16 byte
@@ -145,32 +140,38 @@ fn retainroster keeper ref std.vault.Link, head std.fs.Digest, wrapped str, ciph
     for a in accounts { append bytes (encode a) }
     append bytes wrapped
     append bytes ciphertext
-    return write k bytes
+    let saved = write k bytes
+    if saved == fs.Ok then current.history[slot current head] = verified
+    return saved
   }
   fs.Denied
 }
 
 fn cachedroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head std.fs.Digest -> std.fs.Status = {
+  use std.fs
   let k = rosterkey current.fs head id
   var header = arr 16 byte
   let size = recordread k 0 header
-  if size == -66 then return std.fs.Unavailable
+  if size == -66 then return fs.Unavailable
   if size < 0 then return status (blobs.failure size)
   let n = int (load u32 header 8)
   let cipher = int (load u32 header 12)
   let offset = 16 + 48 * n
-  if !blobs.same header[0..8] "GRDNRST1" || n < 1 || n > DEVICES || cipher < box.HEADER + 17 || cipher > CIPHER_MAX || size != offset + WRAP + cipher then return std.fs.Damaged
+  if !blobs.same header[0..8] "GRDNRST1" || n < 1 || n > DEVICES || cipher < box.HEADER + 17 || cipher > CIPHER_MAX || size != offset + WRAP + cipher then return fs.Damaged
   var bytes = buffer byte
   for _ in 0..size - 16 { push bytes 0 }
   let fetched = archive.readexact k 16 bytes size
-  if fetched != std.fs.Ok then return fetched
+  if fetched != fs.Ok then return fetched
   var accounts = buffer std.vault.FsAccount
   for j in 0..n {
     let pos = 48 * j
     push accounts (try decode std.vault.FsAccount bytes[pos..pos + 48])
   }
   let start = offset - 16
-  openroster keeper recipient id head bytes[start..start + WRAP] bytes[start + WRAP..bytes.len] accounts
+  var verified = Policy { }
+  let opened = openroster keeper recipient id head bytes[start..start + WRAP] bytes[start + WRAP..bytes.len] accounts verified
+  if opened == fs.Ok then current.history[slot current head] = verified
+  opened
 }
 
 fn grant keeper ref std.vault.Link, scope int, writing bool -> std.fs.Status = {
@@ -256,8 +257,15 @@ fn acceptpolicy signed str, close str, replay bool -> std.fs.Status = {
     return result
   }
   let advancing = int next.record.number == current.count + 1
+  let present = epocharchive.contains event
+  var remote = Saved { }
+  if !present then {
+    let ready = epocharchive.prepare event
+    if ready != fs.Ok then return ready
+  }
   if !replay then {
     let saved = putpolicy signed close false
+    if saved != fs.Ok && !present then epocharchive.discard ()
     if saved == fs.Conflict && advancing then {
       current.fork = try decode arr 3469 byte signed
       current.forked = true
@@ -270,9 +278,13 @@ fn acceptpolicy signed str, close str, replay bool -> std.fs.Status = {
     pending = true
     pendinghead = next.head
   }
-  var remote = Saved { }
-  let accepted = epocharchive.receive event remote true
-  if accepted != fs.Ok then return accepted
+  if !present then {
+    let accepted = epocharchive.install remote true
+    if accepted != fs.Ok then {
+      epocharchive.discard ()
+      return accepted
+    }
+  }
   let done = install current next
   if done == fs.Ok && pending && blobs.same pendinghead next.head then pending = false
   done

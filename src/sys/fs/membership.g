@@ -289,7 +289,7 @@ fn overlap a Enrollment, b Enrollment -> bool = a.role == Writer && b.role == Wr
 
 -- Historical rosters give disjoint grants across transitions and prevent a
 -- later account from taking over an existing device key.
-fn roster state ref State, head std.fs.Digest, bytes str, accounts slice std.vault.FsAccount -> std.fs.Status = {
+fn verifyroster state ref State, head std.fs.Digest, bytes str, accounts slice std.vault.FsAccount, verified ref Policy -> std.fs.Status = {
   use std.fs
   if state.forked then return fs.Conflict
   let i = slot state head
@@ -297,7 +297,7 @@ fn roster state ref State, head std.fs.Digest, bytes str, accounts slice std.vau
   if accounts.len > DEVICES || bytes.len < 16 || bytes.len > 16 + DEVICES * ENTRY || !blobs.same bytes[0..8] "GRDNROS1" then return fs.Invalid
   let n = int (load u32 bytes 8)
   if n < 1 || n > DEVICES || bytes.len != 16 + n * ENTRY || load u32 bytes 12 != 0 || !blobs.same (sha256 bytes) state.history[i].record.roster then return fs.Damaged
-  if state.history[i].complete then return fs.Ok
+  verified = state.history[i]
   for j in 0..i { if !state.history[j].complete then return fs.Unavailable }
   var members = buffer Device
   for j in 0..n {
@@ -305,11 +305,11 @@ fn roster state ref State, head std.fs.Digest, bytes str, accounts slice std.vau
     if let e = decode Enrollment bytes[pos..pos + ENTRY] then {
       if e.reserved != 0 || blobs.same e.writer state.owner || e.scope < 1 || e.role == Reader && (e.first != 0 || e.last != 0) || e.role == Writer && (e.first < 2 || e.last < e.first) then return fs.Denied
       let id = credential state.fs e.account e.writer e.recipient
-      var verified = false
+      var attested = false
       for a in accounts {
-        if blobs.same a.id e.account && std.quic.ed25519.verify a.verifier (std.vault.fsproof std.vault.Device a.id id) e.certificate then verified = true
+        if blobs.same a.id e.account && std.quic.ed25519.verify a.verifier (std.vault.fsproof std.vault.Device a.id id) e.certificate then attested = true
       }
-      if !verified then return fs.Denied
+      if !attested then return fs.Denied
       if j > 0 && resolver.names.compare members[j - 1].id id >= 0 then return fs.Damaged
       for other in members {
         if blobs.same other.entry.writer e.writer || blobs.same other.entry.recipient e.recipient || overlap other.entry e then return fs.Denied
@@ -322,9 +322,16 @@ fn roster state ref State, head std.fs.Digest, bytes str, accounts slice std.vau
       push members Device { id, e }
     } else return fs.Damaged
   }
-  state.history[i].devices = members
-  state.history[i].complete = true
+  verified.devices = members
+  verified.complete = true
   fs.Ok
+}
+
+fn roster state ref State, head std.fs.Digest, bytes str, accounts slice std.vault.FsAccount -> std.fs.Status = {
+  var verified = Policy { }
+  let result = verifyroster state head bytes accounts verified
+  if result == std.fs.Ok then state.history[slot state head] = verified
+  result
 }
 
 -- An addressed wrap can unlock the roster. Access to the mounted namespace
@@ -333,7 +340,7 @@ fn importkey state ref State, head std.fs.Digest, id std.fs.Digest, vault ref st
   let i = slot state head
   if state.forked || i < 0 then return std.vault.Invalid
   let p = ref state.history[i]
-  if p.complete && device p id < 0 then return std.vault.Invalid
+  if i == state.count - 1 && slot state state.floor >= 0 && p.complete && device p id < 0 then return std.vault.Invalid
   var ctx = std.fswrap.Context { state.fs, head, id, std.fswrap.EPOCH_SECRET }
   std.vault.fsimport vault recipient epochname ctx wrapped p.record.commitment
 }

@@ -2669,6 +2669,10 @@ static int64_t fs_boot(void) {
     if (r >= 0 && server) {
         if (to_vault) {
             r = vault_grant(VAULT_GRANT_FILESYSTEM, server, "fs", 0);
+            /* The vault may exit before init consumes its exit event. A closed
+             * compartment denies private mounts. Legacy mounts can continue. */
+            if (r == SYS_E_CLOSED)
+                r = 0;
             if (r < 0) {
                 drop(child);
                 return r;

@@ -11,6 +11,11 @@ const ROWS int = 64
 const PROGRAM_SLOTS int = 4
 const CLIENTS int = PROGRAM_SLOTS + 1
 const ITEMS int = 16
+
+-- One owner, writer and recipient, plus generated and imported epoch slots
+-- for every retained policy in the mounted filesystem.
+const FS_ITEMS int = 3 + 2 * 17
+
 const BYTES int = 4096
 
 -- Ways of unlocking the root has room for. A device secret takes one.
@@ -220,7 +225,8 @@ fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, rep
     if !replace || kept.rows[place].kind != kind then return vault.Exists
     bytes = bytes - int kept.rows[place].size
   } else {
-    if items >= ITEMS || free < 0 then return vault.Full
+    let limit = if c.filesystem then FS_ITEMS else ITEMS
+    if items >= limit || free < 0 then return vault.Full
     place = free
   }
   if bytes + plain.len > BYTES then return vault.Full
@@ -712,7 +718,7 @@ fn admit g ref Grant, opening rchan bool = {
   if !filesystem && (slot < 0 || slot >= PROGRAM_SLOTS || compartments[slot].live) then return
   var n = 0
   while n < 231 && g.label[n] != 0 { n = n + 1 }
-  if n == 0 then return
+  if n == 0 || filesystem && !same g.label[0..n] "fs" then return
   if let tx = g.tx then if let rx = g.rx then {
     let generation = compartments[slot].generation + 1
     compartments[slot] = Compartment { live = true, account = account, filesystem = filesystem, generation = generation }

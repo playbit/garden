@@ -303,13 +303,16 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
   fs.Ok
 }
 
+fn contains bytes str -> bool = {
+  let hash = sha256 bytes
+  for d in records { if blobs.same d hash then return true }
+  false
+}
+
 fn receive bytes str, saved ref Saved, writing bool -> std.fs.Status = {
   use std.fs
   if bytes.len > epochwire.BYTES then return fs.Full
-  let hash = sha256 bytes
-  for d in records {
-    if blobs.same d hash then return if writing && saved.grant == 0 then fs.Ok else fs.Damaged
-  }
+  if contains bytes then return if writing && saved.grant == 0 then fs.Ok else fs.Damaged
   let ready = prepare bytes
   if ready != fs.Ok then return ready
   var result = checkreceipt saved
