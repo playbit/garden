@@ -28,7 +28,8 @@ type Policy = rec
   record Record,
   closed slice epochs.Key,
   devices slice Device,
-  complete bool
+  complete bool,
+  openedfor std.fs.Digest
 
 type State = rec
   fs arr 16 byte,

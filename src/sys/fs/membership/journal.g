@@ -116,6 +116,7 @@ fn openroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head s
   let result = verifyroster current head plain accounts verified
   if result != fs.Ok then return result
   if i == current.count - 1 && slot current current.floor >= 0 && device verified id < 0 then return fs.Denied
+  verified.openedfor = id
   fs.Ok
 }
 
@@ -215,7 +216,7 @@ fn grant keeper ref std.vault.Link, s ref Subject, scope int, writing bool -> st
   let first = copy s
   var opened = false
   for i in 0..current.count {
-    if current.history[i].complete then continue
+    if current.history[i].complete && blobs.same current.history[i].openedfor first.id then continue
     let head = current.history[i].head
     let found = cachedroster keeper first.recipient first.id head
     if found != fs.Ok then return if found == fs.Unavailable then fs.Denied else found

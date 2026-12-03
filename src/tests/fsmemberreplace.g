@@ -1,5 +1,7 @@
 -- Replace both device keys, discard its imported epoch slots, and issue
 -- new addressed wraps. The original signed rosters keep their old entries.
+-- The previous device verified both historical rosters before replacement.
+-- Deliver this device's newest wrap first and check every missing prefix.
 fn replace keeper ref std.vault.Link, custody ref sys.fs.membership.journal.Custody = {
   use sys.fs.membership.journal std.vault sys.fs.membership std.fs
   let fsid = journal.current.fs
@@ -33,10 +35,11 @@ fn replace keeper ref std.vault.Link, custody ref sys.fs.membership.journal.Cust
   assert journal.acceptpolicy signed "" false == fs.Ok
   var anchors = buffer vault.FsAccount
   push anchors account
-  fsmountmember.retain keeper "epoch" fsid first.head fresh initial anchors
-  fsmountmember.retain keeper "next" fsid second.head fresh previous anchors
-  assert journal.permits custody 1 false false == fs.Denied
   fsmountmember.retain keeper "replacement epoch" fsid (sha256 (encode record)) fresh roster anchors
+  assert journal.permits custody 1 false false == fs.Denied
+  fsmountmember.retain keeper "epoch" fsid first.head fresh initial anchors
+  assert journal.permits custody 1 false false == fs.Denied
+  fsmountmember.retain keeper "next" fsid second.head fresh previous anchors
   assert journal.permits custody 1 false false == fs.Ok
 }
 
