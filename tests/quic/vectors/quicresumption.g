@@ -70,6 +70,7 @@ fn run original ref std.quic.handshake.State, wall int = {
   assert std.quic.handshake.message original std.quic.packet.Application (quichandshake.decode NST) "ABCDEFGH" wall 0
   var cached = original.newticket
   assert cached.size > 0 && cached.early && cached.validuntil == wall + 60
+  assert cached.group == original.group && cached.group == 29
   assert cached.authuntil == cached.validuntil && cached.authdeadline == 60000000000
   assert cached.params.data == original.params.data
   assert !cached.params.hastoken && cached.params.idlems == 1000

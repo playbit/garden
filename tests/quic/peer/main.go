@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,6 +17,8 @@ import (
 	"regexp"
 	"syscall"
 	"time"
+
+	quic "github.com/quic-go/quic-go"
 )
 
 // Repeated boots in this checkout keep one DHCP lease. Each clone or
@@ -34,7 +37,7 @@ func fixtureMAC(dir, override string) (net.HardwareAddr, error) {
 	return mac, nil
 }
 
-func run(test, provider, address, mac string) error {
+func run(test, alpn, provider, address, mac string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	ip := net.ParseIP(address).To4()
@@ -74,12 +77,15 @@ func run(test, provider, address, mac string) error {
 	if err != nil {
 		return err
 	}
-	var nonce [8]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return err
+	if alpn == "" {
+		var nonce [8]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return err
+		}
+		alpn = fmt.Sprintf("garden-echo-%x", nonce)
 	}
-	alpn := fmt.Sprintf("garden-echo-%x", nonce)
-	l, err := listen(sock, cert, alpn, test)
+	offered := make(chan bool, 1)
+	l, err := listen(sock, cert, alpn, test, offered)
 	if err != nil {
 		return err
 	}
@@ -107,7 +113,7 @@ func run(test, provider, address, mac string) error {
 		return err
 	}
 	defer log.Close()
-	fmt.Printf("quic %s: %s, guest console %s\n", test, sock.LocalAddr(), log.Name())
+	fmt.Printf("quic %s: %s, %s, guest console %s\n", test, alpn, sock.LocalAddr(), log.Name())
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("Garden: %w (console %s)", err, log.Name())
@@ -135,9 +141,24 @@ func run(test, provider, address, mac string) error {
 			return fmt.Errorf("missing clean exit for cell %s (console %s)", id, log.Name())
 		}
 	}
+	if test == "classical" {
+		select {
+		case ok := <-offered:
+			if !ok {
+				return fmt.Errorf("expected hybrid ClientHello for %s", alpn)
+			}
+		default:
+			return fmt.Errorf("server never received the ClientHello")
+		}
+		l.Close()
+	}
 	select {
 	case err := <-peer:
-		if err != nil {
+		if test == "classical" {
+			if !errors.Is(err, quic.ErrServerClosed) {
+				return fmt.Errorf("classical-only %s accepted a connection or failed unexpectedly: %v", alpn, err)
+			}
+		} else if err != nil {
 			return err
 		}
 	case <-ctx.Done():
@@ -153,7 +174,7 @@ func run(test, provider, address, mac string) error {
 }
 
 func main() {
-	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup or all")
+	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup, pqc or all")
 	provider := flag.String("provider", "_build/apps/quicprovider.g.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
@@ -184,6 +205,20 @@ func main() {
 		fmt.Fprintf(os.Stderr, "QUIC echo VM %s: %v\n", mac, err)
 		os.Exit(1)
 	}
+	if *test == "pqc" {
+		for _, tc := range []struct{ test, alpn string }{
+			{"bulk", "garden-ap/2"}, {"connections", "garden-ap/2"},
+			{"retry", "garden-info/1"}, {"loss", "garden-blob/2"}, {"verify", "garden-ap/2"},
+			{"classical", "garden-ap/2"}, {"classical", "garden-blob/2"}, {"classical", "garden-info/1"},
+		} {
+			if err := run(tc.test, tc.alpn, *provider, *address, mac.String()); err != nil {
+				fmt.Fprintf(os.Stderr, "quic %s %s: %v\n", tc.test, tc.alpn, err)
+				os.Exit(1)
+			}
+		}
+		fmt.Println("quic pqc: PASS")
+		return
+	}
 	tests := []string{"echo", "gecho", "p256", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "disconnect", "restart", "restartlong", "retry", "cleanup"}
 	ran := false
 	for _, name := range tests {
@@ -191,7 +226,7 @@ func main() {
 			continue
 		}
 		ran = true
-		if err := run(name, *provider, *address, mac.String()); err != nil {
+		if err := run(name, "", *provider, *address, mac.String()); err != nil {
 			fmt.Fprintf(os.Stderr, "quic %s: %v\n", name, err)
 			os.Exit(1)
 		}

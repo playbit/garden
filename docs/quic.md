@@ -177,15 +177,19 @@ flowchart LR
     Transport -->|Protected datagram| Network
 ```
 
-The client offers TLS 1.3 AES-128-GCM/SHA-256 with X25519 or P-256 key agreement and verifies
-P-256 ECDSA or Ed25519 credentials. Its certificate profile accepts a
+The client uses TLS 1.3 AES-128-GCM/SHA-256. For Garden AP connections the
+ClientHello offers one group, X25519MLKEM768, with fresh X25519 and ML-KEM-768
+keys. The client share occupies 1,216 bytes and the server share 1,120.
+Both can span QUIC Initial packets. For other ALPNs, including public
+HTTP/3 reads, the G client offers X25519 and P-256 with independent scalars.
+It uses rejection sampling for P-256. [TLS group encoding](https://datatracker.ietf.org/doc/html/rfc10024#section-4.1)
+
+The client verifies P-256 ECDSA or Ed25519 credentials. Its certificate profile accepts a
 directly pinned leaf or a chain to a supplied DER anchor, with at most four
 intermediates. It checks DNS SAN, certificate validity, issuer constraints
 and the server's CertificateVerify and Finished before offering a connection.
 A DNS wildcard may occupy the entire leftmost label.
-The ClientHello carries both key shares. Each connection draws an independent
-private scalar for each group and uses rejection sampling for P-256. AP
-servers must present one of the two advertised signature schemes. Peers
+AP servers must present one of the two advertised signature schemes. Peers
 requiring RSA signatures or certificate revocation checks fall outside this
 profile. Unknown critical extensions and unsupported policy or name constraints
 cause certificate validation to fail. [TLS 1.3 compliance requirements](https://www.rfc-editor.org/rfc/rfc8446.html#section-9.1)
@@ -193,8 +197,11 @@ cause certificate validation to fail. [TLS 1.3 compliance requirements](https://
 QUIC Retry tokens are bounded at 1,100 bytes. The packet engine validates
 the Retry tag, repeats the original ClientHello under fresh Initial keys,
 and binds the Retry source CID to the peer's TLS transport parameters.
-CONNECT_OPEN can resume TLS using a session ticket and fresh Diffie–Hellman
-key agreement. The provider caches up to eight tickets in memory. A cache
+CONNECT_OPEN can resume TLS using a session ticket and fresh key agreement
+under the ALPN's policy. An AP ticket is eligible for resumption and early
+data only if its original connection used X25519MLKEM768.
+[Migration and acceptance criteria](pqc_plan.md#1-garden-to-ap-quic)
+The provider caches up to eight tickets in memory. A cache
 entry binds the private caller scope, server name, port, ALPN, and trust
 anchor. The ticket and the original certificate chain both limit its
 lifetime. At the certificate check, the provider sets a monotonic deadline
@@ -225,6 +232,7 @@ Use a built checkout for the RFC vectors and the independent peer.
 ```sh
 gmake quic-vectors
 gmake quic-echo
+gmake quic-echo QUIC_CASE=pqc
 ```
 
 For cutover, the 256 KiB verified echo must deliver at least 128 KiB/s.
@@ -232,6 +240,8 @@ Peak resident memory for the provider's Linux process must stay at or
 below 64 MiB. Qualify peak memory on the bulk peer and with four concurrent
 connections. These budgets and the method for reading the kernel's
 high-water mark are recorded in the [native measurements](measurements/quic-native.md).
+The [hybrid handshake measurements](measurements/pqc-ap-quic.md) compare
+packet sizes, connection time and peak memory on the same guest and peer.
 
 [Native transport](../src/std/quic/transport.g) · [Caller dispatch](../src/sys/quic.g) ·
 [Packet protection](../src/std/quic/crypto.g) · [Handshake](../src/std/quic/handshake.g) ·

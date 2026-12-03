@@ -1431,6 +1431,12 @@ void xrandombytes(struct emitter* em, uint32_t n, char* out) {
     temp_init(em, TY_BOOL, init, out);
 }
 
+void xerasebytes(struct emitter* em, uint32_t n) {
+    char dst[CX_MAX];
+    view_arg(em, at(em, n)->b, dst);
+    eline(em, "cell_erase(%s.data, (size_t)%s.len);", dst, dst);
+}
+
 /* sendraw ch bytes gift -> bool: the bytes and a READ clone of the gift, a
  * Memory capability (lang/call.c check_gift), on the channel; the binding
  * the gift came from is dead after (lang.md 4), its handle and mapping the
@@ -1451,6 +1457,13 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
     if (gift == 0) {
         return; /* reported by the checker */
     }
+    /* A directly supplied clone has no mapping of its own. Keep the ordinary
+     * evaluation order, then move that clone instead of retaining a second handle. */
+    uint32_t value = gift;
+    if (at(em, value)->kind == N_CALL && tok_is(em->ck, at(em, at(em, value)->a)->tok, "Some"))
+        value = at(em, value)->b;
+    uint32_t call = at(em, value)->kind == N_CALL ? builtin_of(em->ck, value) : 0;
+    int      fresh = call && sys_at(call)->special == SB_CLONE;
     xoperand(em, ch, may_run_list(em, msg), c);
     xoperand(em, gift, may_run(em, msg), g);
     coerce(em, g, ntype(em, gift), any, g);
@@ -1459,12 +1472,13 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
     snprintf(
         init,
         sizeof init,
-        "g_sendraw(%s, (const void*)%s.data, %s.len, %s.tag ? %s.v : 0)",
+        "g_sendraw(%s, (const void*)%s.data, %s.len, %s.tag ? %s.v : 0, %d)",
         c,
         v,
         v,
         g,
-        g);
+        g,
+        fresh);
     temp_c(em, "int", init, r);
     snprintf(init, sizeof init, "(uint8_t)%s", r);
     temp_init(em, TY_BOOL, init, out);

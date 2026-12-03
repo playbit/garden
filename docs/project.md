@@ -457,6 +457,8 @@ and global graph beyond today's linked instances.
     selection of stores, published symbols and the account index remain open.
     Two paired filesystems can already sync complete edit groups. Encrypted
     membership between accounts is [filesystem step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts).
+    The [post-quantum migration plan](pqc_plan.md) starts with Garden-to-AP
+    key exchange and covers the keys shared filesystems retain.
 
 14. **Later, maybe:** a code generator of our own in the toolchain cell,
     so that nothing is compiled outside Garden.

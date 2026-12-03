@@ -21,6 +21,7 @@ const MODEL byte = 8
 global verified sys.fs.blobs.Result
 
 -- OFFSET and the provider's terminal reply may arrive in one stream read.
+-- For a nonempty blob the buffered refusal must precede any payload write.
 fn bufferederror = {
   use std.quic sys.fs std.ap
   let commands, _ = channel arr byte 1
@@ -35,8 +36,12 @@ fn bufferederror = {
   var commits = quic.Stream { commands2, inbox2 }
   var pin = fs.blobs.Pin { }
   assert send replies2 (encode quic.Header { quic.Write, quic.StreamReset })
-  r.begin = 13
-  assert fs.transfer.finishput r commits pin 0 == fs.blobs.Full
+  for attempt in 0..2 {
+    store pin.descriptor 8 (attempt * 65537)
+    r.begin = 13
+    assert fs.transfer.finishput r commits pin 0 == fs.blobs.Full
+  }
+  store pin.descriptor 8 (int 0)
   assert send replies2 (encode quic.Header { quic.Write, quic.Ok })
   var malformed = ap.Reader { end = 4 }
   assert fs.transfer.finishput malformed commits pin 0 == fs.blobs.Integrity
@@ -138,12 +143,7 @@ fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status
       let tail = size - large - 1
       cut = large + (if tail < 65536 then tail else 65536)
     }
-    var sent = pos
-    while sent < cut {
-      let n = if cut - sent < transfer.CHUNK then cut - sent else transfer.CHUNK
-      assert transfer.sendchunk r stream opened.pin sent n == blobs.Ok
-      sent = sent + n
-    }
+    assert transfer.sendrange r stream opened.pin pos cut == blobs.Ok
     print "upload prefix sent " cut "\n"
     r.deadline = monotime () + transfer.TIMEOUT
     assert (ap.readframe r stream).len == 0

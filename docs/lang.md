@@ -676,6 +676,22 @@ the owning record. A borrow read from `bytes` is rooted in the record and
 expires on move, drop or replacement. The record can be returned or stored,
 but cannot be a message or persistent root. [Mapped record example](../lang/test/build_in.g)
 
+### Scrubbed native calls
+
+A `scrub fn` takes one or more `ref`, `view` or `slice` parameters and
+returns `bool`. It can write a result through a caller-provided view or
+reference. On every normal return, the cell erases the retired native
+stack frames of the function and all its callees. The generated entry
+checks the fixed stack limits and preserves the caller's live frame.
+The compiler rejects a call tree that suspends, starts a task or uses a
+growable data stack. A scrubbed function runs through an ordinary call.
+`scrub` is contextual before `fn`.
+
+Borrowed inputs and outputs belong to the caller. Use `erasebytes` on a
+writable byte view when those bytes reach the end of their lifetime.
+Persistent storage, registers and values explicitly written outside the
+call have separate lifetimes. [AArch64 stack constraints](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst#the-stack)
+
 ### Raw code
 
 The parser accepts `raw fn`, `asm "…" operands`, `at address T` and the

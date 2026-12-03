@@ -22,6 +22,10 @@ void* memcpy(void* restrict dst, const void* restrict src, size_t n);
 void* memmove(void* dst, const void* src, size_t n);
 int   memcmp(const void* a, const void* b, size_t n);
 
+/* Call on the fixed native stack and erase its retired frames. */
+uint8_t cell_scrub_call(uint8_t (*body)(void*), void* args);
+void    cell_erase(void* data, size_t size);
+
 /* One slot, one doorbell. Returns the slot's result (cell/sys.h). */
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f);
 /* The same with the slot's flags set: COMMIT's SYS_COMMIT_SYNC. */

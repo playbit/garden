@@ -371,6 +371,16 @@ void cell_main(const struct sys_boot_info* boot) {
     deadline = cell_ticks() + 40 * cell_ticks_per_second();
     int64_t service = (int64_t)boot->boot_cap;
     EXPECT(service > 0, "service grant");
+    if (CASE("classical")) {
+        EXPECT(
+            connect_peer(
+                service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
+                == QUIC_LOST,
+            "classical-only AP must fail the handshake");
+        drop(service);
+        SAY("quic caller: PASS classical\n");
+        cell_exit(0);
+    }
     if (CASE("connections")) {
         connections(service);
         drop(service);
@@ -407,12 +417,18 @@ void cell_main(const struct sys_boot_info* boot) {
                     == QUIC_VERIFY,
                 "DNS SAN required, partial wildcards rejected");
     }
+    uint64_t start = cell_ticks();
     EXPECT(
         connect_peer(service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
                 == QUIC_OK
             && received.send > 0 && received.recv > 0 && reply_size == 0,
         "authenticated connection");
     struct endpoint conn = received;
+    if (CASE("bulk")) {
+        SAY("quic caller: CONNECT ");
+        say_number((cell_ticks() - start) * 1000000000 / cell_ticks_per_second());
+        SAY(" ns\n");
+    }
     struct endpoint s = stream(conn, CASE("implicit") ? QUIC_ACCEPT : QUIC_OPEN);
     if (CASE("implicit")) {
         implicit(conn, s);

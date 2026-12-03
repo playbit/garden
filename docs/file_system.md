@@ -141,13 +141,14 @@ writers, so withdrawn births cannot lend their IDs to later files.
 
 A change to the roster, including a role downgrade, closes the epoch.
 Removing an account excludes **all** its devices. Generate an independent
-random epoch secret and wrap it only for devices on the new roster.
-Bind each authenticated wrap to its recipient, filesystem, epoch record and
-key use. Check the unwrapped secret against the signed commitment before
-use. A new reader receives the read keys and signed history needed to
-replay the filesystem and open its retained revisions. Tell the owner
-that granting membership includes that history. Local subtree handles
-can narrow what an app sees.
+random epoch secret and wrap it only for devices on the new roster. Each
+device has a hybrid recipient key with classical and post-quantum components.
+Bind each authenticated wrap to its version, recipient, filesystem, epoch
+record and key use. Check the unwrapped secret against the signed
+commitment before use. A new reader receives the read keys and signed
+history needed to replay the filesystem and open its retained revisions.
+Tell the owner that granting membership includes that history. Local
+subtree handles can narrow what an app sees.
 Removal protects records and payloads sealed under epoch 2's keys. A
 continuing writer who has yet to learn of the close can still save and
 send an epoch 1 edit *after* Anne removes Ben. Ben can decrypt its name
@@ -1248,13 +1249,15 @@ resolve these questions with the named owners.
   rule that still proves late inclusion and exclusion after a reboot.
   Specify canonical signed bytes, version rejection, replay and crash
   vectors, and persistent compatibility.
-- **Vault and account owners.** Which authenticated account/device binding
-  and recipient wrapping scheme can enroll a device without exposing a
-  membership key? Agree on AEAD, key separation and nonce allocation across
+- **Vault and account owners.** Select the reviewed hybrid recipient
+  encryption suite and specify how enrollment authenticates both public
+  components. Specify the ML-DSA parameters for owner and writer signatures.
+  Agree on AEAD, key separation and nonce allocation across
   forks. How can Anne replace a lost sole membership signer without two
   devices signing successors? Until a recovery protocol exists, loss of
   that signer stops membership changes. An authorized reader can still
   copy retained files into a newly created filesystem.
+  [PQC migration plan](pqc_plan.md#2-private-filesystem-membership)
 - **Account-sync and retention owners.** How does an offline device discover
   a current head, fetch a missing close (including after removal), and
   retrieve opaque records under bounded storage? Agree on the encrypted
