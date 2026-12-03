@@ -26,6 +26,7 @@ const FULL byte = 58
 const BUSY byte = 59
 const CHUNK int = 16384
 const TIMEOUT Duration = 120sec
+const NO_DEADLINE MonoTime = 0
 
 -- QUIC detects a lost connection while the provider verifies or syncs
 -- before replying. Once the first reply byte arrives the idle timer
@@ -92,18 +93,20 @@ fn sendrange reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs
     let read = blobs.read pin pos buf[0..n]
     if read != blobs.Ok then return read
     var used = 0
-    var deadline = monotime () + TIMEOUT
+    var deadline = NO_DEADLINE
     while used < n {
       use std.quic
       let next = if n - used < 2048 then n else used + 2048
       let status = quic.write stream buf[used..next]
       if status == quic.Ok then {
         used = next
-        deadline = monotime () + TIMEOUT
+        deadline = 0
       } else {
         let failure = pollerror reader stream (status == quic.StreamReset || status == quic.Eof)
         if failure != blobs.Ok then return failure
-        if status != quic.Again || monotime () >= deadline then return blobs.Unavailable
+        if status != quic.Again then return blobs.Unavailable
+        let now = monotime ()
+        if deadline == 0 then deadline = now + TIMEOUT else if now >= deadline then return blobs.Unavailable
       }
     }
     let failure = pollerror reader stream false
