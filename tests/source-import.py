@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 RECORD_TEXT = (1 << 20) - 1376  # cell/source.h, SOURCE_TEXT_MAX
+IMPORT_MAX = 8 << 20  # lang/mirror_format.h, SOURCE_IMPORT_MAX
 
 
 def send_piece(port, reply, offset, total, digest, data):
@@ -176,7 +177,7 @@ def main():
                     assert piece(0, total, digest, b"x" * 12) == 4
                     assert piece(11, total, digest, b"x") < 0  # overlapping prefix
                     assert piece(12, total, bytes(32), b"x") < 0  # different transfer
-                    assert piece(0, (4 << 20) + 1, digest, b"x") < 0
+                    assert piece(0, IMPORT_MAX + 1, digest, b"x") < 0
                     assert piece(12, total, digest, bytes(total - 12 - 128)) == 4
                     assert piece(total - 128, total, digest, bytes(128)) < 0  # wrong checksum
                     assert piece(total - 128, total, digest, bytes(128)) < 0  # retired transfer

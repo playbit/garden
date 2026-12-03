@@ -29,6 +29,7 @@ type Handle = rec
   node int,
   parent int,
   generation int,
+  membership std.fs.Digest,
   expected std.fs.Token,
   target int,
   targetstatus std.fs.Status,
@@ -106,7 +107,7 @@ fn issue owner int, node int, mode int, generation int -> int = {
     if files[i].owner != 0 then continue
     if serial == 18446744073709551615 then break
     serial = serial + 1
-    files[i] = Handle { owner = owner, token = std.fs.Token { epoch, serial }, node = node, target = node, mode = mode, generation = generation }
+    files[i] = Handle { owner = owner, token = std.fs.Token { epoch, serial }, node = node, target = node, mode = mode, generation = generation, membership = epocharchive.selected.head }
     return i
   }
   -1
@@ -155,6 +156,7 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
     reply.status = status (blobs.openpin reply.info.blob).status
     f.verified = reply.status == fs.Ok
   }
+  if epocharchive.fence != fs.Ok then reply.status = if mode == fs.READ then epocharchive.fence else fs.Conflict
   if reply.status != fs.Ok then f.owner = 0 else reply.file = f.token
   reply
 }
@@ -265,7 +267,7 @@ fn release i int -> std.fs.Status = {
   if code < 0 then status (blobs.failure code) else std.fs.Ok
 }
 
-fn sealstage i int, info ref std.fs.FileInfo, sync bool, preparation blobs.Preparation -> std.fs.Status = {
+fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation blobs.Preparation -> std.fs.Status = {
   use std.fs
   let f = ref files[i]
   if f.writeerror != fs.Ok then return f.writeerror
@@ -297,9 +299,8 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, preparation blobs.Prepa
     }
   }
   let sealed = if let p = preparation.pin then blobs.install p sync else {
-    let now = walltime ()
     let created = if fs.hasblob (copy info) then load int info.descriptor 16 else now
-    blobs.finish created now sync
+    if epocharchive.active () then blobs.finishchecked created now sync info.blob else blobs.finish created now sync
   }
   if sealed.status != blobs.Ok then {
     blobs.discard ()
@@ -313,6 +314,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, preparation blobs.Prepa
 -- Validate the current namespace and choose the metadata and IDs for publication.
 fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -> std.fs.Status = {
   use std.fs
+  if epocharchive.fence != fs.Ok || !blobs.same f.membership epocharchive.selected.head then return fs.Conflict
   let physical = f.fields == archive.ALIAS || f.fields == 0
   let access = current scope f physical
   if access == fs.Missing then return fs.Conflict
@@ -365,10 +367,16 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     let copied = writeat i 0 body
     if copied.status != fs.Ok then return copied
   }
+  let bodywrite = f.fields & archive.BODY != 0
+  var now = 0
+  if bodywrite then {
+    if epocharchive.active () then {
+      if let t = epocharchive.savetime tree.nodes[scope].id info.file then now = t else return fs.Reply { status = fs.Denied }
+    } else now = walltime ()
+  }
+  let created = if fs.hasblob info then load int info.descriptor 16 else now
   var preparation = blobs.Preparation { }
-  if f.spilled && f.size > blobs.EXTENT then {
-    let now = walltime ()
-    let created = if fs.hasblob info then load int info.descriptor 16 else now
+  if f.spilled && (f.size > blobs.EXTENT || epocharchive.active ()) then {
     let checked, exists = blobs.prepare i f.size created now
     if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
     preparation = blobs.Preparation { Some checked.pin, exists }
@@ -376,14 +384,36 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     let fresh = checkclose scope f info first
     if fresh != fs.Ok then return fs.Reply { status = fresh }
   }
-  if f.fields & archive.BODY != 0 then {
-    let sealed = sealstage i info sync preparation
-    if sealed != fs.Ok then return fs.Reply { status = sealed }
+  if bodywrite then {
+    if epocharchive.active () then {
+      if let p = preparation.pin then info.descriptor = p.descriptor else info.descriptor = fs.blobinfo f.size created now (sha256 stages[i][0..f.size])
+      info.blob = sha256 info.descriptor
+    } else {
+      let sealed = sealstage i info sync now preparation
+      if sealed != fs.Ok then return fs.Reply { status = sealed }
+    }
   }
+  finishclose i info first owner scope id flags sync now preparation
+}
+
+-- Sealing can yield. Build the publication command in the serialized part
+-- so a suspended session never reserves a data stack for it.
+fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, flags int, sync bool, now int, preparation blobs.Preparation -> std.fs.Reply = {
+  use std.fs
+  let f = ref files[i]
+  var info = selected
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
   var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync, savepin = flags == fs.SYNC_SAVE }
   var command = publication.closecmd f.parent f.path first f.fields saved
-  let result = publication.local command saved true sync
+  let result = if epocharchive.active () then {
+    let allowed = epocharchive.authorize command saved
+    if allowed != fs.Ok then return fs.Reply { status = allowed }
+    if f.fields & archive.BODY != 0 then {
+      let sealed = sealstage i info sync now preparation
+      if sealed != fs.Ok then return fs.Reply { status = sealed }
+    }
+    epocharchive.install saved true
+  } else publication.local command saved true sync
   if result != fs.Ok then return fs.Reply { status = result }
   fs.Reply { info = saved.info }
 }
@@ -510,8 +540,18 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
   fs.Reply { info = saved.info }
 }
 
-fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
+fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
   use std.fs
+  if epocharchive.fence != fs.Ok then {
+    if q.op == fs.OPEN || q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
+    if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
+    if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT || q.op == fs.GRANT_INFO || q.op == fs.RETAIN then return fs.Reply { status = epocharchive.fence }
+  }
+  if copy resolved < 0 then {
+    let access = resolvescope root resolved
+    if access != fs.Ok then return fs.Reply { status = access }
+  }
+  let scope = copy resolved
   var path = buffer fs.PATH_MAX byte
   if q.op == fs.OPEN || q.op == fs.MOVE || q.op == fs.COPY || q.op == fs.COPY_PREPARE then {
     if q.path.len < 1 || q.path.len > fs.PART then return fs.Reply { status = fs.Invalid }
@@ -699,8 +739,15 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   r
 }
 
--- Source's public receipt path depends only on the mounted archive. Its
--- private requests still require the configured subtree to be accessible.
+fn resolvescope id int, scope ref int -> std.fs.Status = {
+  if epocharchive.fence != std.fs.Ok && id != 1 then return epocharchive.fence
+  let node = tree.byid id
+  let status = tree.access 0 node
+  if status == std.fs.Ok then scope = node
+  status
+}
+
+-- Source can receive public receipts while its private subtree is waiting.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, source bool, done wchan int -> int = {
   use std.fs
   var provider = dest
@@ -709,8 +756,8 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   var info = fs.FileInfo { }
   var scope = -1
   if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
-    scope = tree.byid port.scope
-    ready = tree.access 0 scope
+    let access = resolvescope port.scope scope
+    if !source then ready = access
   }
   if ready == fs.Ok && port.payload then {
     let verified = blobs.pin port.blob
@@ -732,7 +779,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_MAP then {
       reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
-      if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner scope request prefix
+      if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
     }
     trim prefix
     if !send port.tx reply then break

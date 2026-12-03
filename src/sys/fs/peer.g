@@ -54,6 +54,7 @@ fn description slot int, g Grant -> Frame = {
 -- Admission can intern external alias domains while interpreting a record.
 fn publish g Grant, start ref Frame, bytes str -> std.fs.Status = {
   use std.fs
+  if epocharchive.active () then return fs.Denied
   if bytes.len < groupwire.HEADER || bytes.len > MAX || bytes.len != start.size || !blobs.same bytes[0..8] "GRDNFIL7" || !blobs.same (sha256 bytes) start.digest then return fs.Damaged
   if g.pulling != 1 || !blobs.same bytes[24..40] filesystem || load u64 bytes 40 != g.author[0] || load u64 bytes 48 != g.author[1] || load int bytes 56 != start.index || load int bytes 64 != g.scope then return fs.Denied
   for i in 0..history.len {
@@ -142,7 +143,7 @@ fn serve grants arr 2 Grant, rx rchan Frame, tx wchan Frame -> int = {
 fn start b ref Boot, mounted std.fs.Status -> opt task int = {
   let rx = b.rx
   let tx = b.tx
-  if mounted == std.fs.Ok then Some (go serve b.grants (try rx) (try tx)) else None
+  if mounted == std.fs.Ok && !epocharchive.active () then Some (go serve b.grants (try rx) (try tx)) else None
 }
 
 fn main = {

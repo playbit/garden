@@ -1,0 +1,366 @@
+-- Each durable slot records one input. A generation installs a completed
+-- selection. Only the service that owns the mounted record space can
+-- submit verified events.
+global first std.fs.Digest
+
+global closes buffer epochs.Close
+global saves buffer epochs.Save
+
+const RECORDS int = epochwire.CLOSES + epochwire.STATEMENTS + 1
+
+global records buffer RECORDS std.fs.Digest
+global selected epochs.Selection
+global fence std.fs.Status
+global policy std.fs.Digest
+
+-- While preparing a record, kept marks the committed prefixes. A candidate can append
+-- evidence and intern domains beyond those ends. Reads use the installed
+-- rows, heads and admitted groups until the candidate is committed.
+type Limits = rec
+  closes int,
+  saves int,
+  facts int,
+  domains int
+
+global kept Limits
+global stagedrows buffer resolver.Row
+global stagedheads buffer resolver.Head
+
+type Candidate = rec
+  bytes str,
+  choice epochs.Selection,
+  fence std.fs.Status,
+  publish bool
+
+global candidate Candidate
+global approvedroot int
+
+-- Local receipt suffix. Remote evidence always has an all-zero suffix.
+type Receipt = rec
+  grant int,
+  file int,
+  request std.fs.RequestId,
+  pin u64
+
+fn active -> bool = records.len != 0
+
+-- A successor may use only capacity beyond its predecessor's reservation,
+-- just like unrelated evidence. Within one close all members must fit.
+fn room -> bool = {
+  var missing = 0
+  var unrelated = saves.len > kept.saves
+  var successor = false
+  for j in 0..closes.len {
+    for k in closes[j].members {
+      var found = false
+      for i in 0..saves.len {
+        if !epochs.same k saves[i].key then continue
+        if i == kept.saves then unrelated = false
+        found = true
+        break
+      }
+      if !found then {
+        if fence != std.fs.Ok && j == kept.closes then successor = true
+        missing = missing + 1
+      }
+    }
+  }
+  let freefacts = epochwire.FACTS - publication.facts.len
+  if missing > epochwire.STATEMENTS - saves.len || missing > freefacts then return false
+  !(unrelated || successor) || missing * epochwire.MEMBER_FACTS <= freefacts
+}
+
+fn extend h epochwire.Header, tail str -> std.fs.Status = {
+  use std.fs
+  if h.kind == 0 then {
+    if records.len != 0 || history.len != 0 || tail.len != 0 || !blobs.same h.digest (arr 32 byte) then return fs.Damaged
+    first = h.epoch
+  } else if records.len == 0 then {
+    return fs.Damaged
+  } else if h.kind == 1 then {
+    if closes.len == epochwire.CLOSES then return fs.Full
+    let previous = if closes.len == 0 then first else closes[closes.len - 1].head
+    if !blobs.same h.epoch previous || blobs.same h.digest first then return fs.Damaged
+    for c in closes { if blobs.same h.digest c.head then return fs.Damaged }
+    if tail.len % 56 != 0 || tail.len / 56 > epochwire.STATEMENTS then return fs.Damaged
+    var members = buffer epochs.Key
+    for i in 0..tail.len / 56 {
+      let pos = i * 56
+      let bytes = tail[pos..pos + 56]
+      if i != 0 && resolver.names.compare tail[pos - 56..pos - 32] bytes[0..24] >= 0 then return fs.Damaged
+      let k = try decode epochs.Key bytes
+      if k.publication.serial == 0 then return fs.Damaged
+      push members k
+    }
+    push closes epochs.Close { h.digest, members }
+  } else if h.kind == 2 then {
+    if tail.len < 56 then return fs.Damaged
+    let count = int (load u32 tail 48)
+    if saves.len == epochwire.STATEMENTS || count > epochwire.MEMBER_FACTS || count > epochwire.FACTS - publication.facts.len then return fs.Full
+    if !epochwire.unpack h tail (ref saves) (ref publication.facts) then return fs.Damaged
+    let k = saves[saves.len - 1].key
+    for i in 0..saves.len - 1 { if epochs.same saves[i].key k then return fs.Damaged }
+  } else return fs.Damaged
+  fs.Ok
+}
+
+fn storeevent bytes str, local Receipt, slot int -> std.fs.Status = {
+  let suffix = encode local
+  let stage = recordstage (bytes.len + suffix.len)
+  if stage < 0 then return status (blobs.failure stage)
+  var wrote = recordwrite 0 bytes
+  if wrote >= 0 then wrote = recordwrite bytes.len suffix
+  if wrote < 0 then {
+    assert recordfinish "" == 0
+    return status (blobs.failure wrote)
+  }
+  let committed = recordfinish (key slot)
+  if committed < 0 then return status (blobs.failure committed)
+  std.fs.Ok
+}
+
+fn mix digest std.fs.Digest, value str -> std.fs.Digest = {
+  var pair = arr 64 byte
+  store pair 0 digest
+  store pair 32 (sha256 value)
+  sha256 pair
+}
+
+fn commitment s epochs.Selection -> std.fs.Digest = {
+  var sorted = buffer std.fs.Digest
+  for key in s.open {
+    push sorted key.digest
+    var i = sorted.len - 1
+    while i > 0 && resolver.names.compare sorted[i - 1] key.digest > 0 {
+      sorted[i] = sorted[i - 1]
+      i = i - 1
+    }
+    sorted[i] = key.digest
+  }
+  var digest = mix (sha256 "GRDNREV2") s.head
+  for d in sorted { digest = mix digest d }
+  digest
+}
+
+fn assigning stamp std.fs.Token -> std.fs.Digest = {
+  for k in selected.admitted { if std.fs.same k.publication stamp then return k.digest }
+  assert std.fs.same stamp (std.fs.any ())
+  arr 32 byte
+}
+
+fn revision row resolver.Row, heads slice projection.Body -> std.fs.Token = {
+  let info = publication.info row
+  var digest = mix policy (projection.signature row heads)
+  digest = mix digest (assigning (publication.token row.origin))
+  digest = mix digest (assigning (publication.token row.direct))
+  digest = mix digest (assigning (publication.token row.fields.body.stamp))
+  digest = mix digest info.blob
+  digest = mix digest (assigning (publication.token row.fields.kind.stamp))
+  digest = mix digest info.kind
+  digest = mix digest (assigning (publication.token row.fields.alias.stamp))
+  if let to = info.alias then digest = mix digest (encode to)
+  digest = mix digest row.requested
+  digest = mix digest (encode row.maxrank)
+  digest = mix digest (encode row.fallback)
+  digest = mix digest (encode row.children)
+  digest = mix digest (encode row.active)
+  for h in heads {
+    digest = mix digest (assigning h.stamp)
+    digest = mix digest (sha256 h.descriptor)
+  }
+  std.fs.Token { try decode std.fs.Epoch digest[0..16], 0x8000000000000000 | load u64 digest 16 }
+}
+
+-- Copy only when an unpublished tail actually needs to be removed.
+fn discard = {
+  if closes.len != kept.closes then {
+    var prefix = buffer epochs.Close
+    for i in 0..kept.closes { push prefix closes[i] }
+    closes = prefix
+  }
+  if saves.len != kept.saves then {
+    var prefix = buffer epochs.Save
+    for i in 0..kept.saves { push prefix saves[i] }
+    saves = prefix
+  }
+  if publication.facts.len != kept.facts then {
+    var prefix = buffer resolver.Fact
+    for i in 0..kept.facts { push prefix publication.facts[i] }
+    publication.facts = prefix
+  }
+  if publication.domains.len != kept.domains then {
+    var prefix = buffer arr 16 byte
+    for i in 0..kept.domains { push prefix publication.domains[i] }
+    publication.domains = prefix
+  }
+  candidate = Candidate { }
+  approvedroot = 0
+}
+
+fn committedmember s ref epochs.Save -> bool = {
+  var epoch = first
+  for c in closes {
+    if blobs.same epoch s.epoch then return epochs.contains c.members s.key
+    epoch = c.head
+  }
+  false
+}
+
+-- Keep the longest newly completed prefix. Stop at the installed head so
+-- a damaged close cannot replace its preceding generation's open edits.
+fn completedprefix choice ref epochs.Selection -> bool = {
+  var end = closes.len - 1
+  while end > 0 && !blobs.same closes[end - 1].head selected.head {
+    if epochs.project 1 first closes[0..end] saves publication.facts false choice stagedrows stagedheads == epochs.Applied then return true
+    end = end - 1
+  }
+  false
+}
+
+fn prepare bytes str -> std.fs.Status = {
+  use std.fs
+  if bytes.len < 96 || bytes.len > epochwire.BYTES then return fs.Damaged
+  let h = try decode epochwire.Header bytes[0..96]
+  if h.magic != load u64 "GRDNEPC1" 0 || !blobs.same h.fs filesystem then return fs.Damaged
+  if candidate.bytes.len != 0 then discard ()
+  kept = Limits { closes.len, saves.len, publication.facts.len, publication.domains.len }
+  let added = extend h bytes[96..bytes.len]
+  if added != fs.Ok then {
+    discard ()
+    return added
+  }
+  var choice = epochs.Selection { }
+  let chain = epochs.project 1 first closes saves publication.facts true choice stagedrows stagedheads
+  let member = chain != epochs.Applied && h.kind == 2 && committedmember (ref saves[kept.saves])
+  if chain == epochs.Invalid && !member then {
+    discard ()
+    return fs.Damaged
+  }
+  let publish = chain == epochs.Applied || member && completedprefix choice
+  if !room () || publish && !projection.room stagedrows then {
+    discard ()
+    return fs.Full
+  }
+  let blocked = if chain == epochs.Applied then fs.Ok else if chain == epochs.Waiting then fs.Unavailable else fs.Damaged
+  candidate = Candidate { bytes, choice, blocked, publish }
+  fs.Ok
+}
+
+fn checkreceipt saved ref Saved -> std.fs.Status = {
+  use std.fs
+  if candidate.bytes.len == 0 then return fs.Invalid
+  if saved.grant != 0 then {
+    let file = saved.info.file
+    if saves.len != kept.saves + 1 || saved.grant < 1 || file < 1 || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
+    let s = ref saves[kept.saves]
+    let k = s.key
+    var subject = false
+    for i in s.start..s.start + s.count {
+      let f = ref publication.facts[i]
+      if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) && (!saved.savepin || resolver.same f.fields.body.stamp s.edit.stamp) then subject = true
+    }
+    if !subject || candidate.fence != fs.Ok || !epochs.contains candidate.choice.admitted k || !publication.covered stagedrows saved.grant file then return fs.Damaged
+    saved.stamp = k.publication
+  }
+  fs.Ok
+}
+
+fn install saved ref Saved, writing bool -> std.fs.Status = {
+  use std.fs
+  let local = Receipt { saved.grant, saved.info.file, saved.request, (if saved.savepin then 1 else 0) }
+  if writing then {
+    let stored = storeevent candidate.bytes local (records.len + 1)
+    if stored != fs.Ok then return stored
+  }
+  push records (sha256 candidate.bytes)
+  fence = candidate.fence
+  let publish = candidate.publish
+  let choice = candidate.choice
+  candidate = Candidate { }
+  approvedroot = 0
+  if !publish then return fs.Ok
+  let digest = commitment choice
+  if history.len != 0 && blobs.same policy digest then return fs.Ok
+  selected = choice
+  policy = digest
+  trim publication.groups
+  for k in selected.admitted {
+    for i in 0..saves.len {
+      if epochs.same k saves[i].key then {
+        push publication.groups (epochs.group (ref saves[i]))
+        break
+      }
+    }
+  }
+  if local.grant != 0 then {
+    let row = stagedrows[resolver.rowof stagedrows (publication.file local.file)]
+    saved.info = publication.info row
+    saved.info.revision = revision row (projection.alternatives stagedheads row.file.id)
+  }
+  projection.install saved stagedrows stagedheads publication.groups.len
+  projection.currentheads = stagedheads
+  publication.rows = stagedrows
+  fs.Ok
+}
+
+fn receive bytes str, saved ref Saved, writing bool -> std.fs.Status = {
+  use std.fs
+  if bytes.len > epochwire.BYTES then return fs.Full
+  let hash = sha256 bytes
+  for d in records {
+    if blobs.same d hash then return if writing && saved.grant == 0 then fs.Ok else fs.Damaged
+  }
+  let ready = prepare bytes
+  if ready != fs.Ok then return ready
+  var result = checkreceipt saved
+  if result == fs.Ok then result = install saved writing
+  if result != fs.Ok then discard ()
+  result
+}
+
+fn replay k std.fs.Digest, size int -> std.fs.Status = {
+  use std.fs
+  if size < 136 || size > epochwire.BYTES + 40 then return fs.Damaged
+  var bytes = buffer byte
+  for _ in 0..size { push bytes 0 }
+  let read = archive.readexact k 0 bytes size
+  if read != fs.Ok then return read
+  let end = size - 40
+  let local = try decode Receipt bytes[end..size]
+  if local.pin > 1 || local.grant == 0 && !blobs.same bytes[end..size] (arr 40 byte) then return fs.Damaged
+  var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, savepin = local.pin == 1 }
+  receive bytes[0..end] saved false
+}
+
+-- A verified local body statement already binds the descriptor's timestamps.
+-- Preserve the file's creation time and seal with the approved modification
+-- time. The final byte comparison also binds the payload, operation and base.
+fn savetime root int, file int -> opt int = {
+  if approvedroot == root && root > 0 && saves.len == kept.saves + 1 then {
+    let s = ref saves[kept.saves]
+    for i in s.start..s.start + s.count {
+      let f = ref publication.facts[i]
+      let b = f.fields.body
+      if f.id == file && resolver.same b.stamp s.edit.stamp && b.bytes.len == blobs.HEADER then return Some (load int b.bytes 24)
+    }
+  }
+  None
+}
+
+fn authorize c ref publication.Command, saved ref Saved -> std.fs.Status = {
+  use std.fs
+  if fence != fs.Ok then return fs.Conflict
+  if approvedroot == 0 || approvedroot != saved.grant || saved.op != 0 || saves.len != kept.saves + 1 then return fs.Denied
+  let ctx = publication.context ()
+  let edit = publication.event c.stamp ctx
+  var deps = buffer epochs.Key
+  for stamp in ctx {
+    push deps epochs.Key { publication.token stamp, assigning (publication.token stamp) }
+  }
+  var changes = buffer resolver.Fact
+  if !publication.effects publication.rows edit c saved changes || changes.len == 0 then return fs.Invalid
+  let s = epochs.Save { selected.head, epochs.Key { c.stamp, saves[kept.saves].key.digest }, deps, edit, 0, changes.len }
+  let bytes = epochwire.statement s changes
+  if !blobs.same candidate.bytes bytes then return fs.Denied
+  checkreceipt saved
+}

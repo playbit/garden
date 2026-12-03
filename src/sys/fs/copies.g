@@ -43,6 +43,7 @@ fn room first int, count int, last int -> bool = {
 
 fn destcheck scope int, parent int, occupied int, mode int -> std.fs.Status = {
   use std.fs
+  if epocharchive.active () then return fs.Denied
   let allowed = tree.access scope parent
   if allowed != fs.Ok then return allowed
   if tree.visible tree.nodes[parent].child history.len == 0 then if let _ = (tree.infoat parent history.len).alias then return fs.Conflict

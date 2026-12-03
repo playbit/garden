@@ -270,9 +270,10 @@ static int close_pending_pins(void) {
     edit.count = 0;
     return write_intent() && sync_edit(&before);
 }
-/* Runs between source operations when init delivers the working-tree grant.
- * Finish the narrow crash window after source sync and before fs pin release. */
-static void recover_pin_handoffs(void) {
+/* A working-tree grant can arrive while membership is waiting. Keep the
+ * scan pending between source operations until its terminal rows are cleared. */
+static int recover_pin_handoffs(void) {
+    int complete = 0;
     if (graph_begin(&graph) && grant_key(NULL)) {
         struct kv_cursor c;
         int64_t          r = kv_seek(graph.s, graph.r1, &c, save_key, 25);
@@ -284,15 +285,19 @@ static void recover_pin_handoffs(void) {
                 memcpy(save_key, c.key, sizeof save_key);
                 if (load_edit() != 1 || !close_pending_pins()) {
                     SAY("source: editor pin release needs retry\n");
-                    break;
+                    goto done;
                 }
-                if (kv_seek(graph.s, graph.r1, &c, save_key, sizeof save_key) != 0)
+                r = kv_seek(graph.s, graph.r1, &c, save_key, sizeof save_key);
+                if (r != 0)
                     break;
             }
             r = kv_next(graph.s, &c);
         }
+        complete = r == 0 || r == KV_E_NOTFOUND;
     }
+done:
     graph_end(&graph, 0);
+    return complete;
 }
 static int save_outcome(struct graph* g, int64_t w, const struct session* s) {
     int checkout = 0;
