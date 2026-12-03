@@ -244,10 +244,10 @@ reuses its name, and reboots before rebinding. It compares FileRefs,
 descriptor IDs, raw bytes, lengths and program hashes. It also drops the
 source reply, publishes a later edit and retries the earlier request.
 On a cloned disk a test filesystem interrupts the final pin handoff for a
-completed save and an abandoned save. At restart its first grant query
-returns `Unavailable`. Source retries on the same session and clears the
-rows from both terminal entries. On the next boot neither pin needs another
-handoff.
+completed save and an abandoned save. At restart the test filesystem closes
+the first session during the grant query. The first query on the replacement
+returns `Unavailable`. With only `src show` requests from the client, Source
+recovers both pins. On the next boot neither pin needs another handoff.
 
 For an editor save, use a fresh 32-digit lowercase hexadecimal ID encoding
 the 16 bytes of the filesystem request ID (two nonzero little-endian u64s).

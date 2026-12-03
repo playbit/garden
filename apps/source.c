@@ -1676,7 +1676,7 @@ void cell_main(const struct sys_boot_info* boot) {
     store_open();
     SAY("source: the source graph, for the gateway\n");
     for (;;) { /* Bound: the run's end ends the cell */
-        if (recover_asset_pins && asset_session)
+        if (recover_asset_pins && (asset_session || asset_updates))
             recover_asset_pins = !recover_pin_handoffs();
         if (notice) {
             meet();

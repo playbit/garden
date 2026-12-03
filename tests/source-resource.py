@@ -159,9 +159,10 @@ def save_protocol(garden, boot, temp, instance):
     for owed in (True, False):
         garden("halt")
         pin_boot("fsids=53100-53199")
-        for _ in range(2):
+        for _ in range(3):
             src("show", "shader.NIGHT")
         log = garden("console", "-l", "200")
+        assert log.count("fs: closed Source session during grant query") == 1, log
         assert "fs: Source grant waited on membership" in log, log
         for number in (190, 191):
             assert log.count(f"fs: recovered pin handoff {number}") == int(owed), log
