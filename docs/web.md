@@ -107,17 +107,20 @@ the fault's syndrome in the signal frame, which the launcher reads.
 - [blob.js](../host/web/blob.js) serves the filesystem's public reads on vsock
   port 7010. The page sets `webblob=1` and serves one HTTPS base, by default
   `https://blob.garden`. Set the page's `blobReadBase` parameter to use a
-  self-hosted origin with an optional path prefix. The browser negotiates the
-  transport and enforces CORS. Each request is an anonymous GET for a Base58
-  key. The page streams the response under guest backpressure. The filesystem
-  verifies the descriptor, length and payload digest before sealing. If the
+  self-hosted DNS hostname with an optional path prefix. The supervisor grants
+  the port when the source and filesystem cells use the browser for reads.
+  The browser negotiates the transport and enforces CORS. Each request is an
+  anonymous GET for a Base58 key. The page streams the decoded response under
+  guest backpressure. The filesystem verifies the descriptor, length and
+  payload digest before sealing. If the
   page closes the blob socket, pending and subsequent reads return an error.
 
 Run the web reader fixture with `python3 tests/web/blob-objects.py OBJECTS`.
 Serve that new directory from a separate HTTPS origin supporting HTTP/3 and
 cross-origin GET. Open the web host with `run=webblob.g,apps/source,apps/gateway`,
 `words=fs=0 source=1 gateway=2` and `blobReadBase` set to the fixture
-directory's HTTPS URL. Look for `webblob: verified` on the guest console and
+directory's HTTPS URL. Enable gzip at the origin to exercise verification
+of decoded bytes. Look for `webblob: verified` on the guest console and
 `h3` on the browser's object requests.
 
 ## Not there

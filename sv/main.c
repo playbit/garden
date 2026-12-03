@@ -601,10 +601,10 @@ static void give_fs_option(uint32_t endpoint, const char* value, uint32_t kind) 
  * and hears EXITED for every other cell on this endpoint. */
 static void give_init(
     struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu, int vault) {
-    int network =
-        boot_root_slot() >= 0 ? boot_root_role("quic=", 5) : env_value(envp, "quic=") != NULL;
     bool root = boot_root_slot() >= 0;
+    bool network = root ? boot_root_role("quic=", 5) : env_value(envp, "quic=") != NULL;
     bool filesystem = root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL;
+    bool source = root ? boot_root_role("source=", 7) : env_value(envp, "source=") != NULL;
     int  build = 0;
     if (boot_build_port()) {
         uint8_t digest[32];
@@ -671,7 +671,8 @@ static void give_init(
     if (peer) {
         give_port(PORT_PEER, SYS_BOOT_PEER);
     } else if (
-        filesystem && !network && env_value(envp, "webblob=") != NULL && port_open_blob_read())
+        filesystem && source && !network && env_value(envp, "webblob=") != NULL
+        && port_open_blob_read())
     {
         give_port(PORT_PEER, SYS_BOOT_BLOB_READ);
     }

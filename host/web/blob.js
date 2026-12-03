@@ -6,7 +6,9 @@ const decoder = new TextDecoder();
 
 export function readBase(value) {
     const url = new URL(value);
-    if (!value.startsWith("https://") || url.username || url.password ||
+    if (!value.startsWith("https://") || url.username || url.password || url.port === "0" ||
+        url.hostname.length > 253 || /(?:^|\.)\d+$/.test(url.hostname) ||
+        url.hostname.split(".").some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
         !/^[\x21-\x7e]+$/.test(value) || /[%?#\\]/.test(value) ||
         /(?:^|\/)\.{1,2}(?:\/|$)/.test(value)) throw new Error("Invalid blob read base");
     const base = url.href.replace(/\/+$/, "");
@@ -60,13 +62,7 @@ export async function serveBlobs(conn, base) {
                 await closeBody();
                 return respond(UNAVAILABLE);
             }
-            const length = response.headers.get("content-length");
-            const encoding = response.headers.get("content-encoding");
-            if ((encoding && encoding.toLowerCase() !== "identity") ||
-                (length !== null && (!/^\d+$/.test(length) || BigInt(length) !== size))) {
-                await closeBody();
-                return respond(INVALID);
-            }
+            // Fetch decodes content codings. Count the bytes delivered to the guest.
             body = response.body.getReader();
             remaining = Number(size);
             return respond(0);
