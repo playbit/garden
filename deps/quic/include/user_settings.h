@@ -48,7 +48,7 @@ int quic_seed(unsigned char*, unsigned int);
 /* Web cells target Armv8.0. Keep ML-KEM on the baseline NEON path when
  * the target does not provide the Armv8.1 rounding multiply instructions. */
 #ifndef __ARM_FEATURE_QRDMX
-#define WOLFSSL_AARCH64_NO_SQRDMLSH
+    #define WOLFSSL_AARCH64_NO_SQRDMLSH
 #endif
 #define HAVE_AESGCM
 #define WOLFSSL_AES_COUNTER
