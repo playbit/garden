@@ -24,3 +24,28 @@ that read cell 0's Linux high-water mark before termination, then collected
 lifetime peak RSS at reap. The cutover floors and ceilings are 128 KiB/s
 for bulk echo and 65,536 KiB peak RSS per provider on both workloads.
 [Budgets and prior measurements](quic-native.md) · [Candidate acceptance and remaining qualification](https://github.com/playbit/garden/pull/40)
+
+## After merging the hybrid AP handshake
+
+Garden `17da4b8757500eb7d49f8e32674fcb8f71b49267` incorporates main
+`67f354419eb130806738f1d1f8a3c8956304142a`, including the C-provider
+and AP-handshake changes. On the same Mac and guest configuration, the
+257,380-byte shipping G provider had SHA-256
+`f2de0f7e30862b28e25be3cbe50e91c93d9b76865d32df0b8a45b3889cbf69bb`.
+The quic-go peer negotiated X25519 on the echo test ALPN and X25519MLKEM768
+on `garden-ap/2`. Each bulk boot verified all 262,144 bytes.
+
+| Peer group | Supervisor | Workload | Elapsed (ns) | KiB/s | VmHWM (KiB) | wait4 peak (KiB) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| X25519 | Stock | Bulk | 539,141,625 | 474.8 | — | — |
+| X25519MLKEM768 | Stock | Bulk | 483,308,917 | 529.7 | — | — |
+| X25519 | Measurement | Bulk | 478,364,958 | 535.2 | 2,128 | 17,156 |
+| X25519MLKEM768 | Measurement | Bulk | 483,662,292 | 529.3 | 2,148 | 17,156 |
+| X25519 | Measurement | Four connections | — | — | 3,612 | 17,156 |
+| X25519MLKEM768 | Measurement | Four connections | — | — | 3,636 | 17,156 |
+
+Guest hello linked against main's runtime and against the runtime with
+the retired send-batch helper removed produced identical binaries
+(`106ee7491f844c3b21f3d7666bf807d78b8eb0fb9dd4e0aa91d67024825ed9e8`).
+One boot of each on the shared host took 24,770 and 39,722 ns per synchronous
+round trip and 31 and 34 ns per batched op, respectively.

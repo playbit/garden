@@ -80,7 +80,6 @@ fn pollerror r ref std.ap.Reader, stream ref std.quic.Stream, stopped bool -> bl
 
 -- Check a refusal buffered with OFFSET before reading or sending object bytes.
 fn sendrange reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin, start int, end int -> blobs.Status = {
-  use std.quic
   if start < 0 || end < start then return blobs.Bounds
   if start < end && reader.begin != reader.end then {
     let failure = pollerror reader stream false
@@ -95,6 +94,7 @@ fn sendrange reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs
     var used = 0
     var deadline = monotime () + TIMEOUT
     while used < n {
+      use std.quic
       let next = if n - used < 2048 then n else used + 2048
       let status = quic.write stream buf[used..next]
       if status == quic.Ok then {
