@@ -10,7 +10,8 @@ cell's proofs. The AP cell speaks [garden-ap/2](protocol.md) over the
 ```mermaid
 flowchart LR
   M[Mac runner] -->|Device secret| V[Vault cell]
-  M -->|Relay address and trust anchor| A[Garden AP cell]
+  I[Initramfs] -->|Amazon Root CA 3| A[Garden AP cell]
+  D[DHCP resolver] <-->|DNS| Q[QUIC cell]
   V <-->|Proofs and identity| A
   S[Source owner and Pong codec] <-->|Local Channel| A
   A <-->|Authenticated stream| Q[QUIC cell]
@@ -42,21 +43,30 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)" --provider g
 ```
 
-For a named profile, boot the gateway, source owner, transport, AP cell
-and vault. Assign the profile port explicitly to the AP client. Init gives
-the AP client receive access to that port, one source Channel, its vault
-compartment and permission to request QUIC connections. It gives UDP to
-the transport cell and the vault port to the vault.
+Garden’s AP client defaults to `ap.playbit.garden:443`. It requests Amazon
+Root CA 3 from the initramfs asset catalog. The QUIC provider resolves the
+hostname with the DNS server from the guest's DHCP lease and checks the
+server's certificate chain and hostname. The AP client signs that same name
+in the account challenge. Home and the vault start offline. Once the network
+is available, a new sign-in can resolve and connect in the running Garden.
+
+For headless enrollment or a custom relay, boot a named instance with
+`apsetup=1`. Init gives its gateway a send-only Channel to the AP client.
+The profile tool sends provisioning records on the local agent socket.
+The QUIC cell holds UDP and the vault cell holds the unlock port.
 
 ```sh
-_build/garden boot -n alice offscreen=1 service=0 gateway=0 source=1 quic=2 quic_client=3 peer=3 vault=4 \
+_build/garden boot -n alice offscreen=1 service=0 gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 \
   _build/apps/gateway.bin _build/apps/source.bin _build/apps/quic.bin _build/apps/gardenap.g.bin \
   _build/apps/vault.g.bin
-node host/macos/profile.mjs _build/alice.account \
+node host/macos/profile.mjs _build/alice.sock \
   "$PRIVATE_DIR/alice.secret" "$ACCOUNT_ID_HEX" "$PRIVATE_SEED_FILE" "$EMAIL"
 ```
 
-The default profile resolves `ap.playbit.garden` on the host and sends its IPv4 address, UDP port 443 and DNS name to the guest. The guest verifies the public chain against Amazon Root CA 3, checks the name during TLS, and signs the same name in the account challenge. Run the profile command again on the next boot to refresh DNS. A custom test relay takes four additional arguments after the socket, `HOST PORT TLS-NAME CA-PEM`. The Go host client defaults to the same public endpoint using the system trust store.
+A custom relay takes four additional arguments after the socket,
+`IPv4-OR-TLS-NAME PORT TLS-NAME CA-PEM`. Supplying the TLS name as the
+address requests guest DNS. A named instance using the built-in profile
+can unlock its vault with `node host/macos/profile.mjs _build/alice.vault "$PRIVATE_DIR/alice.secret"`.
 
 Use an owner-only directory for the device secret's file and a mode-0600
 seed file containing the 16-byte Playbit account secret in hex. The tool
@@ -94,14 +104,14 @@ mark an outstanding Publish or Add as failed and return the adapter to waiting f
 the next Publish or Add. A locked profile accepts another unlock attempt.
 The source store remains usable when the adapter closes.
 
-Garden.app and the short-form profile use UDP 443 for the public relay and
+The built-in profile uses UDP 443 for the public relay and
 4434 for its blob listener. An explicit profile can name the two ports as
 `RELAY-PORT,PUBLIC-BLOB-PORT`. A profile with a public blob port uses opcode 3
 and appends the port as a big-endian u16. A relay-only profile uses opcode 1.
 Set `GARDEN_BLOB_CA` to a PEM certificate when the read origin has its own
 trust anchor. The profile writer then emits opcode 4, with the read CA in DER,
 its big-endian u16 length, and the blob port appended in that order. Both
-anchors must fit in the same 3,980-byte profile record. With a blob port,
+anchors must fit in the same 3,978-byte provisioning message. With a blob port,
 the vault signs the upload proof for `garden-blob/2`. The AP cell closes the upload
 connection on account replacement or sign-out. It discovers the read base
 separately over `garden-info/1` at profile unlock and relay reconnect. Its
@@ -198,8 +208,7 @@ device secret, can use the credential.
 [Keys, items and what is stored](../docs/vault.md)
 
 The signed standalone Mac app keeps the profile's device secret in its
-private macOS Keychain group. The vault opens offline, and the AP cell
-accepts DNS updates on the profile port. If a restored disk has lost its
+private macOS Keychain group. The vault opens offline. If a restored disk has lost its
 device secret, the vault stays locked and Home opens signed out. The
 original device secret opens the earlier credential until a reset commits.
 Home asks before resetting. If replica cleanup is pending, Home offers
@@ -245,15 +254,11 @@ sequenceDiagram
     Account-->>Home: Display identity
 ```
 
-The standalone runner delivers the relay's name and trust anchor on console port 6 and the device secret on port 9. Home reads Paste actions through the desktop clipboard service.
-A named VM keeps a network device across staged-root restarts, and init
-grants the UDP endpoint to a root that names a QUIC provider.
-In a named VM, the supervisor opens port 6 when the root names Garden AP
-or the explicit boot assigns the peer port to the QUIC client, and port 9
-when it names the vault. The named profile socket (`<name>.account`)
-supplies only port 6 and the vault's (`<name>.vault`) only port 9. The raw
-peer socket (`<name>.peer.sock`) supplies only port 2, including across
-restarts.
+The standalone runner delivers the device secret on console port 9. A named
+VM exposes that port on `<name>.vault` and the raw peer port (2) on
+`<name>.peer.sock`. The selected-store replicator and AP talk over guest
+Channels. A named VM keeps its network device across staged-root restarts.
+Init grants UDP to the root's QUIC provider.
 
 The Home acceptance boots a real desktop with a local relay and disposable
 identities. It exercises the form, interrupted admission, retry, local
@@ -265,9 +270,20 @@ and ends the vault's cell.
 
 ```sh
 python3 tools/sharing/test-home-signin.py --host "$(ipconfig getifaddr en0)"
+gmake _build/offline-network.cpio
+python3 tools/sharing/test-home-signin.py --network fixture --host "$(ipconfig getifaddr en0)"
+python3 tools/sharing/test-home-signin.py --network public
 python3 tools/sharing/test-home-restart.py --host "$(ipconfig getifaddr en0)"
 python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"
 ```
+
+The network tests boot from the image without a host share and bring up
+Ethernet after Home reports an offline sign-in. The fixture then admits its
+disposable account. The public check expects the live AP to refuse the
+synthetic identity after DNS and TLS succeed. To verify a real admission,
+add `--public-account-stdin` and pass an authorized test account as a JSON
+object with `email` and `account_key` on standard input. Home signs out
+after admission and the harness removes the temporary store.
 
 ## Retained blob acceptance
 

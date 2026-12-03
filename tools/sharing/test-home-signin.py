@@ -3,11 +3,14 @@
 import argparse
 from home_clipboard import Clipboard
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
+import sys
 import subprocess
 import tempfile
 import time
@@ -17,7 +20,7 @@ adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 pong = adapter.pong
 
-def run(host, native):
+def run(host, native, network, provider, public_account):
     os.umask(0o077)
     # Short: the instance's sockets are paths, and a worktree's _build is deep.
     name = "hs" + secrets.token_hex(4)
@@ -40,37 +43,62 @@ def run(host, native):
         (private / (actor + ".id")).write_text(secrets.token_hex(16))
     unlock = private / "profile.unlock"
     unlock.write_bytes(secrets.token_bytes(32))
-    subprocess.run([os.environ.get("OPENSSL", "/opt/homebrew/opt/openssl@3/bin/openssl"), "req", "-x509",
-                    "-newkey", "ed25519", "-nodes", "-days", "1", "-subj", "/CN=garden.test",
-                    "-addext", "subjectAltName=DNS:garden.test", "-keyout", private / "tls.key",
-                    "-out", private / "tls.crt"], check=True)
+    if public_account:
+        keys["alice"] = public_account["account_key"]
+    if network != "public":
+        subprocess.run([os.environ.get("OPENSSL", "/opt/homebrew/opt/openssl@3/bin/openssl"), "req", "-x509",
+                        "-newkey", "ed25519", "-nodes", "-days", "1", "-subj", "/CN=garden.test",
+                        "-addext", "subjectAltName=DNS:garden.test", "-keyout", private / "tls.key",
+                        "-out", private / "tls.crt"], check=True)
 
     def cli(op, *args):
         return pong.garden(op, name, *args).stdout
 
+    transport = "quic" if provider == "c" else "quicprovider.g"
     staged = None
+    vm = None
 
     def boot(opens=True, vault_exit=False):
         """Boot, give the vault the device secret and the AP cell the relay.
 
         A secret that does not open the vault leaves it locked: the tool
         exits 2, the AP cell says so, and Home opens signed out."""
-        nonlocal live
-        if staged:
-            cli("boot", *clipboard.options, "service=0", "system=" + staged)
+        nonlocal live, vm
+        roles = ["home=0", "gateway=1", "source=2", "gpu=3", "quic=4", "gardenap=5", "clipboard=6", "vault=7"]
+        if network != "public":
+            roles.append("apsetup=1")
+        apps = ["_build/apps/" + f + ".bin" for f in
+                ("home.g", "gateway", "source", "gpu", transport, "gardenap.g", "clipboard.g", "vault.g")]
+        if network:
+            # This image holds eth0 down until the test writes to the control socket.
+            store = private / "store.img"
+            with store.open("xb") as image:
+                image.truncate(2 << 30)
+            base = pong.BUILD / name
+            line = ["console=hvc0", "driver_async_probe=virtio-pci", *roles, f"first={len(apps)}", "--",
+                    *["/" + app.removeprefix("_build/") for app in [*apps, "_build/apps/init.bin"]]]
+            with base.with_suffix(".console").open("xb") as console:
+                vm = subprocess.Popen([pong.BUILD / "vzrun", "_build/linux/Image", "_build/offline-network.cpio",
+                    " ".join(line), "2048", "4", "disk=" + str(store),
+                    "agent=" + str(base) + ".sock", "peer=" + str(base) + ".peer.sock",
+                    "vault=" + str(base) + ".vault", "network=1", "mac=" + adapter.guest_mac("home" + network),
+                    "gpu=1"], stdout=console, stderr=subprocess.STDOUT)
+            adapter.wait_log(name, b"is the vault:", seconds=30)
+        elif staged:
+            cli("boot", *clipboard.options, "service=0", "mac=" + adapter.guest_mac("home"), "apsetup=1", "system=" + staged)
         else:
-            cli("boot", *clipboard.options, "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
-                "quic=4", "quic_client=5", "peer=5", "clipboard=6", "vault=7", *["_build/apps/" + f + ".bin" for f in
-                ("home.g", "gateway", "source", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g")],
-                "_build/tests/vaultend.g.bin" if vault_exit else "_build/apps/vault.g.bin")
+            if vault_exit:
+                apps[-1] = "_build/tests/vaultend.g.bin"
+            cli("boot", *clipboard.options, "service=0", "mac=" + adapter.guest_mac("home"), *roles, *apps)
         live = True
-        with socket.socket(socket.AF_UNIX) as raw:
-            raw.connect(str(pong.BUILD / (name + ".peer.sock")))
-            status = subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
-                                     host, port, "garden.test", private / "tls.crt", unlock]).returncode
-            if status != (0 if opens else 2):
-                raise RuntimeError(f"profile.mjs exited {status}")
-            adapter.wait_log(name, b"Garden AP profile unlocked" if opens else b"Garden AP profile locked")
+        if network == "public":
+            profile = [pong.BUILD / (name + ".vault"), unlock]
+        else:
+            profile = [pong.BUILD / (name + ".sock"), host, port, "garden.test", private / "tls.crt", unlock]
+        status = subprocess.run(["node", "host/macos/profile.mjs", *profile], timeout=25).returncode
+        if status != (0 if opens else 2):
+            raise RuntimeError(f"profile.mjs exited {status}")
+        adapter.wait_log(name, b"Garden AP profile unlocked" if opens else b"Garden AP profile locked")
 
     def halt():
         nonlocal live
@@ -106,6 +134,14 @@ def run(host, native):
     def paste(text=None):
         if text is None:
             cli("input", "key 125 down", "key 47 down", "key 47 up", "key 125 up")
+        elif network:
+            # Type directly into the image-only guest. Keep the input off the command line.
+            strokes = importlib.import_module("test-home-restart").strokes(text)
+            script = "".join(f"{i} {event}\n" for i, event in enumerate(strokes))
+            with tempfile.NamedTemporaryFile(mode="w", dir=private) as events:
+                events.write(script)
+                events.flush()
+                cli("input", "-f", events.name)
         else:
             clipboard.paste(name, text)
         time.sleep(.12)
@@ -113,8 +149,9 @@ def run(host, native):
     def form(actor, key_owner=None):
         click("Sign in")
         label("Email")
-        paste(actor + "@example.invalid")
-        label(actor + "@example.invalid")
+        email = public_account["email"] if public_account else actor + "@example.invalid"
+        paste(email)
+        label(email)
         key(15)
         paste(keys[key_owner or actor])
         label("*" * 23)
@@ -124,7 +161,50 @@ def run(host, native):
         assert pong.src(name, "status", root).startswith("installed")
 
     try:
-        relay, port = adapter.start_relay(private, host, "0")
+        if network != "public":
+            relay, port = adapter.start_relay(private, host, "0")
+        if network:
+            boot()
+            if network == "public":
+                refused = subprocess.run(["node", "host/macos/profile.mjs", "--record", pong.BUILD / (name + ".sock")],
+                                         input=b"\0", capture_output=True, timeout=10)
+                assert refused.returncode and b"AP setup refused (-6)" in refused.stderr
+            account_button = label("Sign in")
+            form("alice")
+            key(28)
+            label("Sign-in service is unreachable.", timeout=45)
+            route = b"DHCP: eth0 address and route ready"
+            assert not adapter.count_log(name, route), "VM acquired a lease while offline"
+            print("Home opened and reported offline sign-in before DHCP", flush=True)
+            with socket.socket(socket.AF_UNIX) as control:
+                control.connect(str(pong.BUILD / (name + ".peer.sock")))
+                control.sendall(b"\x01")
+            adapter.wait_log(name, route, seconds=60)
+            click("Account key")
+            paste(keys["alice"])
+            label("*" * 23)
+            key(28)
+            if public_account:
+                # SignedIn closes the form. Opening the same header button then offers Sign out.
+                deadline = time.monotonic() + 45
+                while '"Sign in to your Playbit account"' in tree():
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("public sign-in did not complete")
+                    time.sleep(.1)
+                x, y = account_button
+                cli("input", f"move {x + 3} {y + 4}", "down left", "up left")
+                label("Sign out")
+                click("Sign out")
+                label("Sign in")
+                print("The same Home signed in to the public AP and signed out", flush=True)
+            elif network == "public":
+                label("Email or account key was refused.", timeout=45)
+                print("Guest resolved the public AP, verified its TLS chain and received an account refusal", flush=True)
+            else:
+                label("alice", timeout=45)
+                print("The same Home signed in to the fixture after Ethernet came up", flush=True)
+            assert vm.poll() is None
+            return
         boot()
         pong.src(name, "open", "main", "edit")
         pong.src(name, "put", "edit", "local", text="fn main = exit 19")
@@ -136,7 +216,7 @@ def run(host, native):
         saved_root = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "sv=_build/sv",
             "init=_build/apps/init.bin", "gateway=_build/apps/gateway.bin",
             "source=_build/apps/source.bin", "gpu=_build/apps/gpu.bin", "home=_build/apps/home.g.bin",
-            "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin",
+            f"quic=_build/apps/{transport}.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin",
             "vault=_build/apps/vault.g.bin")).group(1)
         cli("shot", "-f", str(private / "signed-out.png"))
         click("Sign in")
@@ -185,7 +265,7 @@ def run(host, native):
         while not (private / "hold-email.seen").exists():
             if time.monotonic() > deadline: raise RuntimeError("fixture did not receive the proof")
             time.sleep(.05)
-        subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
+        subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
                         host, port, "garden.test", private / "tls.crt", unlock], check=True, timeout=25)
         time.sleep(.5)
         (private / "hold-email").unlink()
@@ -313,9 +393,9 @@ def run(host, native):
         click("Add by hash...")
         paste()  # an injected shortcut in the field cannot read the native clipboard
         console = (pong.BUILD / (name + ".console")).read_bytes()
-        assert re.search(rb"vport[0-9]+p6: the peer port", console)
+        assert not re.search(rb"vport[0-9]+p6:", console)
         assert re.search(rb"vport[0-9]+p9: the vault port", console)
-        print("Stored root received its profile on the account port and its device secret on the vault port", flush=True)
+        print("Stored root used the development agent to provision its AP and the vault port to unlock", flush=True)
         assert not any(key.encode() in console for key in keys.values())
         halt()
         # Give the fixture its own stable role label and disk across both boots.
@@ -342,13 +422,34 @@ def run(host, native):
     finally:
         clipboard.close()
         if live: pong.garden("halt", name, check=False)
+        if vm:
+            try:
+                vm.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                vm.terminate()
+                vm.wait(timeout=5)
         if relay:
             relay.terminate()
             relay.wait(timeout=5)
+        if network:
+            shutil.rmtree(private)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", required=True)
+    parser.add_argument("--host", help="fixture address reachable from the VM")
+    parser.add_argument("--public-account-stdin", action="store_true", help="use a dedicated test account from JSON on stdin (email and account_key)")
+    parser.add_argument("--provider", choices=["g", "c"], default="g", help="guest QUIC provider")
+    parser.add_argument("--network", choices=["fixture", "public"], help="boot without a link and reconnect the running VM")
     parser.add_argument("--native-clipboard", action="store_true", help="use an unlocked Mac window and a named AppKit pasteboard")
     args = parser.parse_args()
-    run(args.host, args.native_clipboard)
+    if args.network != "public" and not args.host:
+        parser.error("--host is required for the fixture")
+    if args.network and args.native_clipboard:
+        parser.error("the network test uses an offscreen Home")
+    if args.public_account_stdin and args.network != "public":
+        parser.error("--public-account-stdin requires --network public")
+    account = json.load(sys.stdin) if args.public_account_stdin else None
+    if args.public_account_stdin and (not isinstance(account, dict) or not isinstance(account.get("email"), str)
+            or not isinstance(account.get("account_key"), str) or not re.fullmatch(r"a[1-9A-HJ-NP-Za-km-z]{22}", account["account_key"])):
+        parser.error("expected email and a Playbit account key")
+    run(args.host, args.native_clipboard, args.network, args.provider, account)

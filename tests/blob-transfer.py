@@ -222,9 +222,8 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             with disk.open("xb") as f:
                 disk_size = size + size // 4 + (1 << 30)
                 f.truncate((disk_size + 4095) & ~4095)
-        endpoint = private / (actor + ".account")
+        endpoint = private / (actor + ".sock")
         endpoint.unlink(missing_ok=True)
-        # profile.mjs finds the vault's socket beside the account's, by its suffix.
         unlock = private / (actor + ".vault")
         unlock.unlink(missing_ok=True)
         log = private / (actor + ".console")
@@ -232,7 +231,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         mac[0] = (mac[0] & 0xfc) | 2
         transport = "quic.bin" if args.provider == "c" else "quicprovider.g.bin"
         words = ("console=hvc0 driver_async_probe=virtio-pci first=5 "
-                 "gateway=0 source=1 quic=2 quic_client=3 peer=3 vault=4 prog0=/tests/blobworker.g.bin "
+                 "gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 prog0=/tests/blobworker.g.bin "
                  f"-- /apps/gateway.bin /apps/source.bin /apps/{transport} /tests/blobtransfer.g.bin "
                  "/apps/vault.g.bin /apps/init.bin")
         with ExitStack() as stack:
@@ -241,8 +240,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 out = stack.enter_context(log.open("wb"))
                 vm = stack.enter_context(process(
                     [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", words, "2048", "4",
-                     f"disk={disk}", "network=1", "mac=" + mac.hex(":"), "agent=" + str(private / "agent"),
-                     "peer=" + str(private / "peer"), f"account={endpoint}", f"vault={unlock}"],
+                     f"disk={disk}", "network=1", "mac=" + mac.hex(":"), f"agent={endpoint}", f"vault={unlock}"],
                     stdout=out, stderr=out))
                 try:
                     wait_for("is the source cell", log, vm)
@@ -262,10 +260,9 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             wait_for("blob profile enrolled=" + ("1" if actor == "alice" else "0"), log, vm)
 
             def command(op, identifier=None):
-                with socket.socket(socket.AF_UNIX) as sock:
-                    sock.connect(str(endpoint))
-                    body = bytes([op]) + (blob_id if identifier is None else identifier)
-                    sock.sendall(len(body).to_bytes(2, "big") + body)
+                body = bytes([op]) + (blob_id if identifier is None else identifier)
+                subprocess.run(["node", ROOT / "host/macos/profile.mjs", "--record", endpoint],
+                               input=body, check=True, timeout=10)
             yield command, lambda marker, count=1: wait_for(marker, log, vm, count, timeout)
             if size:
                 # VZ runs the guest in an XPC service that owns the block device.

@@ -171,6 +171,9 @@ the whole leftmost label. A caller can supply the exact self-signed DER
 leaf used by the local AP.
 
 An all-zero peer address requests an IPv4 lookup from the DHCP resolver.
+Up to four concurrent dials for the same hostname share an outstanding
+query. Each dial then verifies its own TLS connection. This lets AP
+discovery and sign-in start together while Garden waits for its lease.
 Both providers send a recursive A query with a 1,232-byte EDNS(0) UDP
 payload limit. If the resolver reports FORMERR without OPT, they retry the
 same question once without EDNS, with a fresh transaction ID and the

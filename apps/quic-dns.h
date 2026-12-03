@@ -5,12 +5,16 @@ _Static_assert(DNS_UDP_MAX <= SYS_UDP_MAX, "advertise a receivable DNS payload")
 static const uint8_t dns_opt[] = {
     0, 0, 41, DNS_UDP_MAX >> 8, DNS_UDP_MAX & 255, 0, 0, 0, 0, 0, 0
 };
-struct dns_lookup {
+struct dns_dial {
     int64_t             reply;
     struct quic_connect request;
-    uint64_t            retry, expires;
-    uint8_t             query[12 + 255 + 4 + sizeof dns_opt];
-    size_t              length;
+};
+struct dns_lookup {
+    struct dns_dial dials[CONNECTIONS];
+    unsigned        count;
+    uint64_t        retry, expires;
+    uint8_t         query[12 + 255 + 4 + sizeof dns_opt];
+    size_t          length;
 };
 static struct dns_lookup lookup;
 static uint8_t           resolver[4];
@@ -20,8 +24,8 @@ static uint8_t dns_lower(uint8_t c) {
 }
 
 static void dns_begin(const struct quic_connect* q, int64_t reply, uint64_t deadline) {
-    lookup.request = *q;
-    lookup.reply = reply;
+    lookup.dials[0] = (struct dns_dial){ .reply = reply, .request = *q };
+    lookup.count = 1;
     lookup.expires = deadline;
     lookup.query[2] = lookup.query[5] = 1; /* recursion desired, one question */
     lookup.query[11] = 1;                  /* one additional record, EDNS(0) OPT */

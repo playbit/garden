@@ -36,9 +36,6 @@ fn main = {
   assert std.ap.equal (ap.cachedbase p) "https://new.test"
   assert dials p "" == 1 && dials p "https://new.test" == 1
   assert dials p "https://new.test/other" == 0
-  let pending = ap.discoverystart ()
-  ap.retirediscovery ()
-  assert !ap.rememberbase p pending "https://obsolete.test"
   p.ip[0] = 1
   assert std.ap.equal (ap.cachedbase p) "https://new.test"
   p.name[0] = 98

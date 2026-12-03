@@ -95,10 +95,45 @@ fn dnsfallback = {
   assert dns.answer good plain ip == dns.Resolved && std.ap.equal ip (decode "c0000207")
 }
 
+-- The AP and its blob discovery dial different ports of the same name
+-- before the DHCP resolver answers. Both own a reply to this query.
+fn concurrentdns = {
+  let udp, packets = channel arr byte 2
+  let _, calls = channel std.quic.Request
+  var device = std.quic.device.Grants { udp, packets, calls }
+  let replies, results = channel std.quic.ConnOffer 2
+  -- Start with the route question outstanding on the UDP device.
+  var lookup = sys.quic.Lookup { expires = monotime () + 5sec }
+  push lookup.name 97
+  var connections = arr 4 sys.quic.Connection
+  for i in 0..2 {
+    var req = std.quic.Request { head = std.quic.Header { op = std.quic.Connect }, port = u16 (443 + i), namesize = 1, alpnsize = 1, casize = 1, reply = clone replies }
+    req.body[0] = 97
+    req.body[1] = 98
+    req.body[2] = 99
+    if i == 0 then {
+      lookup.requests[0] = Some req
+      lookup.count = 1
+    } else sys.quic.dial lookup connections device req
+  }
+  assert lookup.count == 2
+  select {
+    recv device.packets _ => panic "second route question"
+    default => {}
+  }
+  sys.quic.dnsfinish lookup connections (arr 4 byte)
+  for _ in 0..2 {
+    let reply = try recv results
+    assert reply.head.status == std.quic.Lost
+  }
+  assert lookup.count == 0
+}
+
 fn main = {
   use std.http3
   dns ()
   dnsfallback ()
+  concurrentdns ()
   let origin = try http3.base "https://origin.test:444/assets/v1/"
   assert origin.port == 444 && std.ap.equal origin.prefix "/assets/v1"
   if let _ = http3.base "https://origin.test/assets/../private" then panic "relative prefix accepted"

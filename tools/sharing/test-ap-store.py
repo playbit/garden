@@ -39,7 +39,7 @@ def run(host, provider):
             raw[0] = (raw[0] & 0xfc) | 2
             mac = raw.hex(":")
             pong.garden("boot", instance, "offscreen=1", "service=0", "gateway=0", "source=1",
-                        "prog0=/garden/_build/tests/apstorekvr.bin", "quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + mac,
+                        "prog0=/garden/_build/tests/apstorekvr.bin", "quic=2", "gardenap=3", "apsetup=1", "vault=4", "mac=" + mac,
                         "_build/apps/gateway.bin", "_build/apps/source.bin",
                         "_build/apps/quic.bin" if provider == "c" else "_build/apps/quicprovider.g.bin",
                         "_build/tests/apstoreoutsider.g.bin" if instance == c else "_build/tests/apstoreguest.g.bin",
@@ -48,7 +48,7 @@ def run(host, provider):
             profile(instance, actor, enroll)
 
         def profile(instance, actor, enroll):
-            args = ["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".account"),
+            args = ["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".sock"),
                     host, port, "garden.test", private / "tls.crt", private / (instance + ".unlock")]
             if enroll:
                 args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]

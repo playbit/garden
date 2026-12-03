@@ -459,8 +459,9 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=",  "gateway=",   "peer=", "replicator=", "gpu=",   "source=",    "home=", "quic=",
-    "quic_client=", "clipboard=", "fs=",   "fsclient=",   "vault=", "storeowner="
+    "compositor=", "gateway=", "peer=",     "replicator=",  "gpu=",
+    "source=",     "home=",    "quic=",     "quic_client=", "gardenap=",
+    "clipboard=",  "fs=",      "fsclient=", "vault=",       "storeowner="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 /* A role's number is a binary's place on the line, of two digits at most. */
@@ -485,12 +486,12 @@ static uint32_t boot_space_object(void) {
  * binaries, the BINARY messages after it. Bound: ROLE_WORDS words of at
  * most 12 + 2 + 1 bytes fit SYS_BOOT_PATH_MAX, a number that names no
  * binary of a line ending the boot here. */
-static void give_words(const char** envp, uint32_t binaries) {
+static void give_words(const char** envp, uint32_t binaries, uint32_t flags) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.code = binaries;
-    m.flags = cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT;
+    m.flags = flags | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
     uint64_t n = 0;
     for (uint32_t i = 0; i < ROLE_WORDS; i++) {
         const char* v = env_value(envp, role_words[i]);
@@ -542,11 +543,11 @@ static void give_binaries(uint64_t argc, const char** argv, uint32_t first) {
 
 /* WORDS of a boot from the boot space: the slot alone, whose line init
  * reads from the boot space the message carries. */
-static void give_line(void) {
+static void give_line(uint32_t flags) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
-    m.flags = SYS_BOOT_WORDS_ROOT | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
+    m.flags = flags | SYS_BOOT_WORDS_ROOT | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
     m.cell = (uint32_t)boot_root_slot();
     sv_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
@@ -701,10 +702,14 @@ static void give_init(
     const char* payload = env_value(envp, "fspayload=");
     if (payload && (root ? boot_root_role("fsclient=", 9) : env_value(envp, "fsclient=") != NULL))
         give_fs_option(b1, payload, SYS_BOOT_FS_PAYLOAD);
+    const char* setup = env_value(envp, "apsetup=");
+    if (setup && (setup[0] != '1' || setup[1] != 0))
+        sv_die("apsetup= needs 1");
+    uint32_t flags = setup ? SYS_BOOT_WORDS_AP_SETUP : 0;
     if (boot_root_slot() < 0) {
-        give_words(envp, binaries);
+        give_words(envp, binaries, flags);
     } else {
-        give_line();
+        give_line(flags);
     }
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
@@ -2452,6 +2457,13 @@ static int vault_port_open(void) {
     return open;
 }
 
+/* A selected-store replicator talks to AP over Channels. Only the raw
+ * topology consumes the host peer port. */
+static int raw_peer(const char** envp) {
+    return env_value(envp, "peer=") != NULL
+        || (env_value(envp, "replicator=") != NULL && env_value(envp, "gardenap=") == NULL);
+}
+
 /* first=<cell>: that binary is init, which holds every root capability
  * and wires the roles (docs/source.md 8); UINT64_MAX for the bare form. A
  * role word needs it. sv checks the ports the roles need, and reads the
@@ -2476,17 +2488,8 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
     if (env_value(envp, "gateway=") != NULL && !port_open(PORT_AGENT)) {
         sv_die("gateway=: no agent port: run with agent=1");
     }
-    const char* peer = env_value(envp, "peer=");
-    const char* client = env_value(envp, "quic_client=");
-    if (peer != NULL || env_value(envp, "replicator=") != NULL) {
-        int account = peer != NULL && client != NULL
-                   && parse_u64(peer, "peer=") == parse_u64(client, "quic_client=");
-        if (!port_open_peer(account)) {
-            sv_die(
-                account ? "AP profile: no account port: vzrun needs account=<socket>"
-                        : "peer=, replicator=: no peer port: vzrun needs peer=<socket>");
-        }
-    }
+    if (raw_peer(envp) && !port_open(PORT_PEER))
+        sv_die("peer=, replicator=: no peer port: vzrun needs peer=<socket>");
     if (env_value(envp, "gpu=") != NULL && !port_open(PORT_GPU)) {
         sv_die("gpu=: no GPU port: vzrun needs gpu=1");
     }
@@ -2606,7 +2609,7 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
         envp,
         binaries,
         env_value(envp, "gateway=") != NULL,
-        env_value(envp, "peer=") != NULL || env_value(envp, "replicator=") != NULL,
+        raw_peer(envp),
         env_value(envp, "gpu=") != NULL,
         env_value(envp, "vault=") != NULL && vault_port_open());
     cell_offer(init_endpoint); /* grants to init's CQ before queuing binaries */
@@ -2626,7 +2629,7 @@ static const char root_init_name[] = "/garden/_build/apps/init.bin";
  * roles from (docs/source.md 9). */
 static void boot_root_cells(const char** envp) {
     int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
-    int peer = port_open_peer(boot_root_role("gardenap=", 9));
+    int peer = !boot_root_role("gardenap=", 9) && port_open(PORT_PEER);
     /* and a GPU cell without the ring and its port, which are made for a
      * root that names one and for no other. */
     int gpu = boot_root_role("gpu=", 4) && port_open(PORT_GPU);

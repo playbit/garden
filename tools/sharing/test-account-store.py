@@ -99,14 +99,14 @@ def run(host):
 
         def boot(name):
             mac = adapter.guest_mac("author" if name == a else "recipient")
-            adapter.boot_guest(live, name, "offscreen=1", "service=0", "mac=" + mac)
+            adapter.boot_guest(live, name, "offscreen=1", "service=0", "apsetup=1", "mac=" + mac)
 
         def halt(name):
             pong.garden("halt", name)
             live.remove(name)
 
         def profile(name, enroll):
-            args = ["node", "host/macos/profile.mjs", BUILD / (name + ".account"),
+            args = ["node", "host/macos/profile.mjs", BUILD / (name + ".sock"),
                     host, port, "garden.test", private / "tls.crt", private / (name + ".unlock")]
             if enroll:
                 args += [actor, seed, "alice@example.invalid"]

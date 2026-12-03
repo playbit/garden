@@ -486,14 +486,14 @@ End   03000000 00000000 0700000000000000
 #### Booting the packaged pair
 
 A desktop root with `gardenap=` and `replicator=` starts KVR as an
-ordinary cell. Init gives UDP to QUIC and the profile port to AP. KVR's
+ordinary cell. Init gives UDP to QUIC and grants the AP client its image resources. KVR's
 boot message carries only the two RECV ends described above. In the packaged
 root, init gives the vault both owner SEND ends. Once signed in, the vault
 selects its account tree and tells AP its generation and logical store ID.
 
 ```mermaid
 flowchart LR
-    Profile[Profile port] --> AP
+    Image[Initramfs] -->|Trust anchor| AP
     UDP --> QUIC --> AP
     Owner[Vault or fixture owner] -->|Select with snapshot and APPLY| KVR
     Owner -->|Account generation and logical ID| AP

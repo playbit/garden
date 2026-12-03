@@ -32,8 +32,8 @@ RESTARTS = 9
 def strokes(text):
     events = []
     for c in text:
-        shifted = c.isupper() or c == "@"
-        code = LETTERS.get(c.lower()) or {"@": 3, ".": 52}.get(c) or (int(c) + 1 if c in "123456789" else None)
+        shifted = c.isupper() or c in "@+_"
+        code = LETTERS.get(c.lower()) or {"@": 3, ".": 52, "+": 13, "-": 12, "_": 12, "0": 11}.get(c) or (int(c) + 1 if c in "123456789" else None)
         assert code, f"no key for {c!r}"
         events += ([f"key {SHIFT} down"] if shifted else []) + [f"key {code} down", f"key {code} up"]
         events += [f"key {SHIFT} up"] if shifted else []
@@ -84,11 +84,11 @@ def run(host):
         nonlocal live
         # fs= with Home and the AP client: the line whose grants to the AP client take two messages.
         cli("boot", "offscreen=1", "service=0", "home=0", "gateway=1", "source=2", "gpu=3", "quic=4",
-            "quic_client=5", "peer=5", "vault=6", "fs=7", home, "_build/apps/gateway.bin", "_build/apps/source.bin",
+            "gardenap=5", "apsetup=1", "vault=6", "fs=7", home, "_build/apps/gateway.bin", "_build/apps/source.bin",
             "_build/apps/gpu.bin", "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin",
             "_build/apps/vault.g.bin", "_build/apps/fs.g.bin")
         live = True
-        subprocess.run(["node", "host/macos/profile.mjs", BUILD / (name + ".account"), host, port, "garden.test",
+        subprocess.run(["node", "host/macos/profile.mjs", BUILD / (name + ".sock"), host, port, "garden.test",
                         private / "tls.crt", private / "device.secret"], cwd=pong.REPO, check=True, timeout=25)
         adapter.wait_log(name, b"Garden AP profile unlocked")
 

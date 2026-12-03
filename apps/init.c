@@ -126,7 +126,8 @@ static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
 static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its reader retires */
 static int64_t       home_account;                        /* Private Channel to the AP client. */
 static int64_t       quic = NONE, quic_client = NONE;
-static int           ap_client;
+static int           ap_client, ap_setup;
+static int64_t       ap_setup_reader;
 static int64_t       store_owner = NONE;
 static int64_t       owner_select, owner_admit; /* SEND, held by init until an owner starts */
 static int64_t       ap_control, ap_selection;  /* AP's SEND to KVR and RECV from owner */
@@ -976,6 +977,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             boot_space = cap;
             binaries_wanted = m->code;
             root_boot = (m->flags & SYS_BOOT_WORDS_ROOT) != 0;
+            ap_setup = (m->flags & SYS_BOOT_WORDS_AP_SETUP) != 0;
             root_slot = m->cell;
             pending_program_assets = m->flags >> SYS_BOOT_PROGRAM_SHIFT;
             if (root_boot && (root_slot >= SYS_BOOT_SLOTS || binaries_wanted != 0 || words[0] != 0))
@@ -1107,9 +1109,13 @@ static void roles(void) {
         memset(binaries[source_cell].path, 0, sizeof binaries[source_cell].path);
         memcpy(binaries[source_cell].path, "source", 6);
     }
-    /* peer= may explicitly assign the port to the source owner. It is
-     * started once, with its regular gateway channel and the peer grant. */
-    ap_client = peer_cell != NONE && peer_cell == quic_client;
+    int64_t ap = role("gardenap=");
+    ap_client = ap != NONE;
+    if (ap_client) {
+        if (quic_client != NONE || peer_cell != NONE)
+            fail("gardenap= owns the QUIC client and source connection");
+        quic_client = ap;
+    }
     if (ap_client && source_cell == NONE)
         fail("the Garden AP client needs a source owner");
     if (vault != NONE && replicator != NONE && !ap_client)
@@ -1119,7 +1125,7 @@ static void roles(void) {
     /* The AP client keeps its credential in the account compartment. */
     if (ap_client && vault == NONE)
         fail("the Garden AP client needs vault=");
-    int64_t plain_peer = peer_cell == source_cell || ap_client ? NONE : peer_cell;
+    int64_t plain_peer = peer_cell == source_cell ? NONE : peer_cell;
     int64_t r[ROLES] = {
         display_owner, gateway,   plain_peer, replicator, gpu_cell, source_cell, quic,
         quic_client,   clipboard, fs,         fs_client,  vault,    store_owner
@@ -1135,11 +1141,11 @@ static void roles(void) {
         }
     }
     if ((quic != NONE) != (quic_client != NONE) || (quic != NONE) != (udp != 0)) {
-        fail("quic= needs a UDP Channel and quic_client=");
+        fail("quic= needs a UDP Channel and a Garden AP or QUIC client");
     }
     if (fs_pair[0].scope && (peer_cell == source_cell || ap_client))
         fail("filesystem pair needs its own port");
-    if (peer_cell != NONE && replicator != NONE && !ap_client) {
+    if (peer_cell != NONE && replicator != NONE) {
         fail("peer= and replicator=: one peer port");
     }
     if (source_cell != NONE && gateway == NONE) {
@@ -1150,7 +1156,8 @@ static void roles(void) {
             fail("a Home display owner needs gpu=");
         display_owner = home_cell;
     }
-    if ((gateway != NONE && agent == 0) || ((peer_cell != NONE || replicator != NONE) && peer == 0)
+    if ((gateway != NONE && agent == 0)
+        || ((peer_cell != NONE || (replicator != NONE && !ap_client)) && peer == 0)
         || (gpu_cell != NONE && (gpu == 0 || gpu_ring == 0)))
     {
         fail("a role without its port");
@@ -1512,7 +1519,7 @@ static void start_source(void) {
             SAY("init: build port withheld: source or runner grant failed verification\n");
     }
     start_binary(source_cell, 0, child); /* under source, which roles() made its path */
-    if (peer_cell != NONE && peer_cell == quic_client) {
+    if (ap_client) {
         int64_t source;
         pair_or_fail(&source, &ap_source);
         tell_or_fail(source_end, SYS_BOOT_PEER, source_cell, SOURCE_PEER_AP, NULL, source);
@@ -1550,6 +1557,16 @@ static void start_gateway(void) {
         tell_or_fail(to_gateway, SYS_BOOT_TREE, gateway, 0, NULL, tree_read);
     }
     tell_or_fail(to_gateway, SYS_BOOT_INIT, gateway, 0, NULL, theirs);
+    if (ap_setup && ap_client) {
+        int64_t writer = cell_channel_create(
+            SYS_CHANNEL_DEPTH,
+            SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+            SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            &ap_setup_reader);
+        if (writer < 0 || uncounted(ap_setup_reader) < 0)
+            fail("AP setup Channel");
+        tell_or_fail(to_gateway, SYS_BOOT_AP_SETUP, quic_client, 0, NULL, writer);
+    }
     if (source_end != 0) {
         tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
         source_end = 0;
@@ -1962,7 +1979,7 @@ static void start_vault(void) {
 }
 
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
- * Channel's two directions, the profile port, Home's account Channel's two
+ * Channel's two directions, the optional setup Channel, Home's account Channel's two
  * and the blob requests in its boot message, then its compartment Channel's
  * two and the optional selected-store control and notification handles in
  * a second message. Each message uses the same nine option slots. */
@@ -2029,24 +2046,25 @@ static void start_quic(void) {
     int64_t inbox;
     boot = boot_channel(&inbox);
     start_binary(quic_client, 0, inbox);
-    struct sys_cap_slot slots[AP_BOOT_SLOTS] = {
-        { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }
-    };
-    int64_t grants[AP_FIRST_GRANTS] = {
+    struct sys_cap_slot slots[AP_BOOT_SLOTS] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
+    int64_t             grants[AP_FIRST_GRANTS] = {
         client,
         cell_cap_clone(ap_source, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
-        cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
-        cell_cap_clone(peer, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
+        cell_cap_clone(ap_source, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
     };
-    uint32_t count = 4;
+    uint32_t count = 3;
+    if (ap_setup_reader) {
+        slots[3].tag = 1;
+        grants[count++] = ap_setup_reader;
+        ap_setup_reader = 0;
+    }
     if (home_cell != NONE) {
         int64_t account;
         pair_or_fail(&home_account, &account);
         slots[4].tag = slots[5].tag = 1;
-        grants[4] = cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
-        grants[5] = cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        grants[count++] = cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        grants[count++] = cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         drop(account);
-        count = 6;
     }
     if (blob_requests) {
         slots[6].tag = 1;
@@ -2062,13 +2080,11 @@ static void start_quic(void) {
         fail("AP client boot");
     ap_compartment(boot);
     drop(ap_source);
-    drop(peer);
     if (home_cell != NONE)
         to_ap = boot;
     else
         drop(boot);
-    ap_source = peer = 0;
-    peer_cell = NONE;
+    ap_source = 0;
 }
 
 /* An eager Home can already have queued its first cell-list request.
@@ -3641,17 +3657,13 @@ static void root_binaries(void) {
         memcpy(binaries[slot].path, root_labels[k], length(root_labels[k], 16) + 1);
         binaries[slot].object = (uint8_t)(o + 1);
         binary_count++;
-        const char* word = k == ROLE_GARDENAP ? "quic_client=" : root_keys[k];
+        const char* word = root_keys[k];
         memcpy(words + n, word, length(word, 16));
         n += length(word, 16);
         if (slot >= 10)
             words[n++] = (char)('0' + slot / 10);
         words[n++] = (char)('0' + slot % 10);
         words[n++] = ' ';
-        if (k == ROLE_GARDENAP) {
-            memcpy(words + n, "peer=6 ", 7);
-            n += 7;
-        }
     }
     SAY("init: a root from slot ");
     put_u64(root_slot);

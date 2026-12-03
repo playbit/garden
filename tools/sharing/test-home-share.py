@@ -49,7 +49,7 @@ def run(host, native):
         cells = ["compositor.g", "gateway", "source", "home.g", "gpu"]
         if online:
             mac = bytes.fromhex("024a" + tag + ("01" if instance == author else "02"))
-            roles += ["quic=5", "quic_client=6", "peer=6", "vault=7", "mac=" + mac.hex(":")]
+            roles += ["quic=5", "gardenap=6", "apsetup=1", "vault=7", "mac=" + mac.hex(":")]
             cells += ["quicprovider.g", "gardenap.g", "vault.g"]
         roles += [f"clipboard={len(cells)}"]
         cells += ["clipboard.g"]
@@ -61,7 +61,7 @@ def run(host, native):
         live.remove(instance)
 
     def profile(instance, actor):
-        args = ["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".account"),
+        args = ["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".sock"),
                 host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         subprocess.run(args, check=True)
         adapter.wait_log(instance, b"Garden AP profile unlocked")
