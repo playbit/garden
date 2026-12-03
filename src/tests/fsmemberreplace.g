@@ -1,6 +1,6 @@
 -- Replace both device keys, discard its imported epoch slots, and issue
 -- new addressed wraps. The original signed rosters keep their old entries.
-fn replace keeper ref std.vault.Link = {
+fn replace keeper ref std.vault.Link, custody ref sys.fs.membership.journal.Custody = {
   use sys.fs.membership.journal std.vault sys.fs.membership std.fs
   let fsid = journal.current.fs
   let active, account = vault.fsaccount keeper
@@ -22,7 +22,6 @@ fn replace keeper ref std.vault.Link = {
   var fresh = membership.Enrollment { role = membership.Reader, scope = 1 }
   assert membership.enrolllocal fsid keeper writer recipient fresh == vault.Ok
   assert vault.fsimport keeper recipient first.head oldctx original first.record.commitment == vault.Invalid
-  var custody = journal.Custody { Some (vault.share keeper) }
   assert journal.permits custody 1 false false == fs.Denied
   assert vault.fsgenerate keeper "replacement epoch" vault.EpochKey == vault.Ok
   let ready, commitment = vault.fspublic keeper "replacement epoch" vault.EpochKey
@@ -41,6 +40,30 @@ fn replace keeper ref std.vault.Link = {
   assert journal.permits custody 1 false false == fs.Ok
 }
 
+-- Relay exactly one request to the real vault. A second request would see
+-- a closed channel. This exercises the normal read gate on a warm cache.
+fn checkonce requests rchan arr byte, replies wchan arr byte, keeper std.vault.Link -> int = {
+  var live = keeper
+  let packet = try recv requests
+  let q = try decode std.vault.FsRequest packet
+  assert q.op == std.vault.StampFs && q.data.len == 16
+  let status, stamp = std.vault.fsstamp live (try decode arr 16 byte q.data) q.name q.to
+  var answer = std.vault.FsReply { serial = q.serial, status = status }
+  for b in stamp { push answer.data b }
+  try send replies (encode answer)
+  0
+}
+
+fn warm keeper ref std.vault.Link, identity sys.fs.membership.journal.Subject = {
+  use sys.fs.membership.journal
+  let tx, requests = channel arr byte
+  let replies, rx = channel arr byte
+  let proxy = go checkonce requests replies (std.vault.share keeper)
+  var c = journal.Custody { link = Some (std.vault.link tx rx), subject = identity }
+  assert journal.permits c 1 false false == std.fs.Ok
+  assert try await proxy == 0
+}
+
 fn main = {
   use sys.fs.membership.journal
   let _, incoming = endpoint fsmountmember.Setup
@@ -48,9 +71,10 @@ fn main = {
   assert setup.phase == 2
   fsmountmember.restore ()
   assert journal.current.count == 2
-  var custody = journal.Custody { Some (std.vault.share (ref setup.keeper)) }
+  var custody = journal.Custody { link = Some (std.vault.share (ref setup.keeper)) }
   assert journal.permits custody 1 false false == std.fs.Ok
-  replace (ref setup.keeper)
+  warm (ref setup.keeper) custody.subject
+  replace (ref setup.keeper) custody
   try send setup.ready true
   let _ = try recv setup.resume
   try send setup.ready true

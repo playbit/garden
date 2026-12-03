@@ -217,7 +217,7 @@ fn expand v ref Link, source str, salt str, info str, to str, purpose Use -> Sta
 type FsRole = enum#u32 OwnerKey#0 | WriterKey#1 | RecipientKey#2 | EpochKey#3
 
 type FsUse = enum#byte PolicyKey#1 | GroupKey#2 | DescriptorKey#3 | PayloadKey#4
-type FsOp = enum#u32 GenerateFs#10 | PublicFs#11 | SignFs#12 | WrapFs#13 | ImportFs#14 | WorkingFs#15 | AccountFs#16 | AttestFs#17 | OpenChallengeFs#18
+type FsOp = enum#u32 GenerateFs#10 | PublicFs#11 | SignFs#12 | WrapFs#13 | ImportFs#14 | WorkingFs#15 | AccountFs#16 | AttestFs#17 | OpenChallengeFs#18 | StampFs#19
 
 -- A membership call carries at most one 1,216-byte public key or one
 -- 1,169-byte wrap. Its largest reply carries one ML-DSA-65 signature.
@@ -294,6 +294,16 @@ fn fsaccount v ref Link -> Status, FsAccount = {
   if status != Ok then return status, FsAccount { }
   if let account = decode FsAccount bytes then return Ok, account
   Damaged, FsAccount { }
+}
+
+-- A change to the selected account or either device key changes the stamp.
+-- The filesystem obtains the account and device from the verified keys first.
+fn fsstamp v ref Link, account arr 16 byte, writer str, recipient str -> Status, arr 32 byte = {
+  var context = fswrap.Context { }
+  let status, bytes = fscall v StampFs WriterKey writer recipient context account ""
+  if status != Ok then return status, arr 32 byte
+  if let stamp = decode arr 32 byte bytes then return Ok, stamp
+  Damaged, arr 32 byte
 }
 
 fn fsattest v ref Link, expected FsAccount, purpose FsProof, digest arr 32 byte -> Status, arr 64 byte = {

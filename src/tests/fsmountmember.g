@@ -54,7 +54,7 @@ fn mounted phase int, owner ref std.vault.Link = {
   if phase >= 2 then {
     assert journal.current.count == phase
     for i in 0..phase { assert !journal.current.history[i].complete }
-    var custody = journal.Custody { Some (vault.share owner) }
+    var custody = journal.Custody { link = Some (vault.share owner) }
     assert journal.permits custody 1 false false == std.fs.Ok
     for i in 0..phase { assert journal.current.history[i].complete }
     assert journal.permits custody 1 false true == std.fs.Denied
@@ -82,7 +82,7 @@ fn mounted phase int, owner ref std.vault.Link = {
   var signed = buffer byte
   assert membership.signedpolicy policy owner "owner" signed == vault.Ok
   assert journal.acceptpolicy signed "" false == std.fs.Ok
-  var custody = journal.Custody { Some (vault.share owner) }
+  var custody = journal.Custody { link = Some (vault.share owner) }
   var anchors = buffer vault.FsAccount
   push anchors account
   if phase == 0 then {
@@ -120,7 +120,7 @@ fn mounted phase int, owner ref std.vault.Link = {
 
 fn authority keeper std.vault.Link, checks rchan sys.fs.membership.journal.Check -> int = {
   use sys.fs.membership.journal
-  var custody = journal.Custody { Some keeper }
+  var custody = journal.Custody { link = Some keeper }
   for request in checks { journal.decide custody request }
   0
 }

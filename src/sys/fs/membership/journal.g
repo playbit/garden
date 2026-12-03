@@ -74,7 +74,16 @@ fn keyname fsid arr 16 byte, account arr 16 byte, role std.vault.FsRole -> std.f
   sha256 data
 }
 
-type Custody = rec link opt std.vault.Link
+type Subject = rec
+  valid bool,
+  fsid arr 16 byte,
+  account std.vault.FsAccount,
+  id std.fs.Digest,
+  writer std.fs.Digest,
+  recipient std.fs.Digest,
+  stamp std.fs.Digest
+
+type Custody = rec link opt std.vault.Link, subject Subject
 
 -- Verified directory keys enter through the trusted account operation.
 -- The retained local copy lets the same device verify the roster offline.
@@ -174,27 +183,48 @@ fn cachedroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head
   opened
 }
 
-fn grant keeper ref std.vault.Link, scope int, writing bool -> std.fs.Status = {
-  use std.fs std.vault
+-- The vault checks the live selection and sealed row versions in one call.
+-- Sandwich discovery between matching stamps so concurrently replaced keys
+-- cannot populate the cache with an identity from an earlier generation.
+fn identify keeper ref std.vault.Link, s ref Subject -> bool = {
+  use std.vault
   let fsid = current.fs
+  if s.valid && blobs.same s.fsid fsid then {
+    let status, live = vault.fsstamp keeper s.account.id s.writer s.recipient
+    if status == vault.Ok && blobs.same live s.stamp then return true
+  }
+  s.valid = false
   let status, identity = vault.fsaccount keeper
-  if status != vault.Ok then return fs.Denied
+  if status != vault.Ok then return false
   let writer = keyname fsid identity.id vault.WriterKey
   let recipient = keyname fsid identity.id vault.RecipientKey
+  let began, before = vault.fsstamp keeper identity.id writer recipient
+  if began != vault.Ok then return false
   if let id = localsubject fsid identity keeper writer recipient then {
-    let n = current.count
-    for i in 0..n {
-      if current.history[i].complete then continue
-      let head = current.history[i].head
-      let found = cachedroster keeper recipient id head
-      if found != fs.Ok then return if found == fs.Unavailable then fs.Denied else found
-    }
-    let live, checked = vault.fsaccount keeper
-    if live != vault.Ok || !blobs.same checked.id identity.id || !blobs.same checked.verifier identity.verifier then return fs.Denied
-    if let e = access current id then {
-      if pending || writing && e.role != Writer || !blobs.same e.account identity.id || !blobs.same current.history[current.count - 1].head epocharchive.selected.head || epocharchive.fence != fs.Ok then return fs.Denied
-      return tree.access (tree.byid e.scope) (tree.byid scope)
-    }
+    let done, after = vault.fsstamp keeper identity.id writer recipient
+    if done != vault.Ok || !blobs.same before after then return false
+    s = Subject { true, fsid, identity, id, writer, recipient, after }
+    return true
+  }
+  false
+}
+
+fn grant keeper ref std.vault.Link, s ref Subject, scope int, writing bool -> std.fs.Status = {
+  use std.fs
+  if !identify keeper s then return fs.Denied
+  let first = copy s
+  var opened = false
+  for i in 0..current.count {
+    if current.history[i].complete then continue
+    let head = current.history[i].head
+    let found = cachedroster keeper first.recipient first.id head
+    if found != fs.Ok then return if found == fs.Unavailable then fs.Denied else found
+    opened = true
+  }
+  if opened && (!identify keeper s || !blobs.same first.id s.id || !blobs.same first.account.verifier s.account.verifier) then return fs.Denied
+  if let e = access current s.id then {
+    if pending || writing && e.role != Writer || !blobs.same e.account s.account.id || !blobs.same current.history[current.count - 1].head epocharchive.selected.head || epocharchive.fence != fs.Ok then return fs.Denied
+    return tree.access (tree.byid e.scope) (tree.byid scope)
   }
   fs.Denied
 }
@@ -205,7 +235,7 @@ fn permits c ref Custody, scope int, payload bool, writing bool -> std.fs.Status
   if payload || pending || current.forked || current.count == 0 || epocharchive.fence != fs.Ok then return fs.Denied
   if let held = c.link then {
     var keeper = held
-    let result = grant keeper scope writing
+    let result = grant keeper (ref c.subject) scope writing
     c.link = Some keeper
     return result
   }

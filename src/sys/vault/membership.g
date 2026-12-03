@@ -110,12 +110,47 @@ fn currentaccount c ref Compartment, q ref std.vault.FsRequest, reply ref std.va
   result
 }
 
+-- A row gets a fresh salt every time its sealed value changes. Include both
+-- signing slots so a slot switch or a missing signer invalidates the result.
+fn rowstamp c ref Compartment, name str, out ref buffer 256 byte -> bool = {
+  let i = find c (nametag c name)
+  if i < 0 then {
+    push out 0
+    return false
+  }
+  let r = ref kept.rows[i]
+  push out 1
+  push out r.kind
+  push out r.purpose
+  for b in r.salt { push out b }
+  true
+}
+
+fn stamp c ref Compartment, q ref std.vault.FsRequest, reply ref std.vault.FsReply -> std.vault.Status = {
+  use std.vault
+  if !c.filesystem || q.role != vault.WriterKey || q.name.len == 0 || q.to.len == 0 || q.data.len != 16 then return vault.Invalid
+  if retirement.pending || tier.locator.phase != tier.READY || !same tier.locator.logical (std.account.storeid q.data) then return vault.Absent
+  var issuer = Compartment { account = true, label = tier.locator.label }
+  enter issuer
+  var state = buffer 256 byte
+  for b in issuer.owner { push state b }
+  for b in c.owner { push state b }
+  for b in tier.locator.logical { push state b }
+  if !rowstamp issuer "identity" state || !rowstamp c q.name state || !rowstamp c q.to state then return vault.Absent
+  for slot in 1..std.account.KEYSLOTS + 1 {
+    let _ = rowstamp issuer (std.account.signername (byte slot)) state
+  }
+  for b in sha256 state { push reply.data b }
+  vault.Ok
+}
+
 fn serve c ref Compartment, q ref std.vault.FsRequest, reply ref std.vault.FsReply -> std.vault.Status = {
   use std.vault
   let available = ready ()
   if available != vault.Ok then return available
   if c.account || q.serial == 0 then return vault.Invalid
   if q.op == vault.AccountFs || q.op == vault.AttestFs then return currentaccount c q reply
+  if q.op == vault.StampFs then return stamp c q reply
   if q.name.len == 0 || q.op == vault.OpenChallengeFs && !c.filesystem then return vault.Invalid
   if q.op != vault.ImportFs && q.to.len != 0 then return vault.Invalid
   let purpose = byte (u32 q.role)
@@ -138,6 +173,7 @@ fn usekey c ref Compartment, q ref std.vault.FsRequest, secret str, reply ref st
   match q.op {
     vault.AccountFs => vault.Invalid
     vault.AttestFs => vault.Invalid
+    vault.StampFs => vault.Invalid
     vault.OpenChallengeFs => {
       if q.role != vault.RecipientKey then return vault.Invalid
       var nonce = arr 32 byte

@@ -905,10 +905,12 @@ python3 -B tests/fs-epochs.py
 python3 -B tests/vault-membership.py
 ```
 
-The vault membership fixture boots two cells three times on one disposable
-disk. It authenticates the account and device, stages a writer-to-reader
-rotation, reopens the signed policy and encrypted roster offline, and
-checks the same open file session after sign-out.
+The vault membership fixture uses four cold boots of one disposable disk.
+The first boot admits a writer and stops after persisting a signed rotation.
+The second recovers the rotation to reader. The third replaces both device
+keys and receives fresh wraps for the earlier epochs. On the fourth boot,
+the replacement opens all three rosters offline, looks up a file by ID,
+and loses access to its open session after sign-out.
 
 The harness clones a 256 MiB Team disk at genesis. The test owner supplies
 verified membership and statement evidence inside the mounted filesystem
