@@ -386,6 +386,11 @@ leaves it locked. An ad hoc standalone build lacks the provisioned app ID
 and starts with its vault locked.
 [Mac Keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 
+With the built-in AP profile, init gives the vault a writer and the AP
+cell its reader. The vault releases the writer when it opens. An AP that
+first read a locked identity can then retry when the correct device secret
+arrives, including on a headless boot.
+
 For a named development instance, `profile.mjs` sends the device secret
 to `<name>.vault`, waits for the answer and can supply a development profile
 through the named agent on an `apsetup=1` boot. It exits 2 when its secret does not open

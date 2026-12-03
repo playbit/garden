@@ -4,7 +4,8 @@
 -- The vault owns the account key: this cell asks it for proofs.
 
 -- Init grants up to seven handles first, then the two vault handles and
--- optionally the two selected-store handles. A later message rebinds Home.
+-- optionally the two selected-store handles and a vault-open notification.
+-- A later message rebinds Home.
 type Boot = rec
   service opt wchan std.quic.Request,
   out opt wchan arr byte,
@@ -546,6 +547,13 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
   done
 }
 
+-- A locked vault closes the writer when a later device secret opens it.
+fn retryunlock opened rchan arr byte, records wchan arr byte -> int = {
+  let _ = recv opened
+  let _ = send records (copy "\0")
+  0
+}
+
 -- An explicit development boot can supply a profile through the agent.
 -- Both boot paths read the identity from the vault,
 -- which a headless Garden cannot do without. With Home, a locked vault
@@ -557,14 +565,19 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
 -- from main. Main sends to no coroutine of this cell and awaits none: it
 -- only receives. So none that waits on main to read its inbox, as a Home's
 -- worker does with its wake, can close a ring of waits through it.
--- An ordinary boot selects the built-in profile once. Development
+-- An ordinary boot selects the built-in profile and retries the identity
+-- read if the vault opens after first reporting Locked. Development
 -- boots receive provisioning and enrollment records from the gateway.
-fn unlock setup opt rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
+fn unlock setup opt rchan arr byte, opened opt rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var q = service
   var v = keeper
+  var builtin = false
+  var retry = HomeWork { }
   let records = if let supplied = setup then supplied else {
+    builtin = true
     let tx, rx = channel arr byte 1
     try send tx (copy "\0")
+    if let input = opened then retry.worker = Some (go retryunlock input tx)
     rx
   }
   var ready = false
@@ -594,6 +607,7 @@ fn unlock setup opt rchan arr byte, service std.quic.Service, keeper std.vault.L
       serving = ready
       if ready && home then { let _ = send notify (copy "") }
     }
+    if builtin && open then break
   }
   if !ready then { let _ = send out None }
 }
@@ -817,7 +831,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     recover = true
     h.worker = Some (go homes channelin records quic.Service { clone q.out } (vault.share v) commands out (clone queue))
   }
-  let _ = go unlock setup quic.Service { clone q.out } (vault.share v) offer (clone queue) notifyhome recover
+  let _ = go unlock setup compartment.profile quic.Service { clone q.out } (vault.share v) offer (clone queue) notifyhome recover
   var t = Transfer { }
   var ready = false
   while !ready {

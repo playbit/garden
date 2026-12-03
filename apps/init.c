@@ -127,7 +127,7 @@ static uint8_t       clipboard_busy[CLIPBOARD_PEERS_MAX]; /* one grant until its
 static int64_t       home_account;                        /* Private Channel to the AP client. */
 static int64_t       quic = NONE, quic_client = NONE;
 static int           ap_client, ap_setup;
-static int64_t       ap_setup_reader;
+static int64_t       ap_setup_reader, vault_open_reader;
 static int64_t       store_owner = NONE;
 static int64_t       owner_select, owner_admit; /* SEND, held by init until an owner starts */
 static int64_t       ap_control, ap_selection;  /* AP's SEND to KVR and RECV from owner */
@@ -1796,6 +1796,7 @@ struct vault_grant {
 #define VAULT_GRANT_PROGRAM   6
 #define VAULT_GRANT_SELECTION 7
 #define VAULT_GRANT_NOTIFY    8
+#define VAULT_GRANT_OPEN      9
 
 /* end goes to the vault as a clone with SEND and one with RECV and is
  * dropped; 0 sends the grant bare, which says of the port that there is
@@ -1943,13 +1944,12 @@ static int64_t vault_control(void) {
     return r;
 }
 
-/* The packaged vault owns selection unless the root names a fixture owner.
- * Each boot message moves the owner's SEND end, with only SEND on delivery. */
-static void vault_owner_grant(int64_t kind, int64_t end) {
+/* Move a writer to the vault, with only SEND on delivery. */
+static void vault_writer_grant(int64_t kind, int64_t end) {
     struct vault_grant          g = { .kind = kind, .tx.tag = 1 };
     const struct sys_attachment grant = { (uint64_t)end, SYS_RIGHT_SEND, SYS_CAP_MOVE };
     if (cell_msg_send_attached(to_vault, &g, sizeof g, &grant, 1, 0) < 0)
-        fail("the vault's selected-store Channel");
+        fail("the vault's writer grant");
 }
 
 /* The vault starts before AP. Init sends the unlock source first, followed
@@ -1964,11 +1964,15 @@ static void start_vault(void) {
         fail("the vault's unlock source");
     vault_port = 0;
     if (owner_select) {
-        vault_owner_grant(VAULT_GRANT_SELECTION, owner_select);
-        vault_owner_grant(VAULT_GRANT_NOTIFY, owner_admit);
+        vault_writer_grant(VAULT_GRANT_SELECTION, owner_select);
+        vault_writer_grant(VAULT_GRANT_NOTIFY, owner_admit);
         owner_select = owner_admit = 0;
     }
     if (ap_client) {
+        if (!ap_setup) {
+            pair_or_fail(&end, &vault_open_reader);
+            vault_writer_grant(VAULT_GRANT_OPEN, end);
+        }
         pair_or_fail(&ap_vault, &end);
         if (vault_grant(VAULT_GRANT_ACCOUNT, end, "gardenap", 1) < 0)
             fail("the AP client's compartment");
@@ -1985,12 +1989,13 @@ static void start_vault(void) {
  * a second message. Each message uses the same nine option slots. */
 #define AP_BOOT_SLOTS    9
 #define AP_FIRST_GRANTS  7
-#define AP_SECOND_GRANTS 4
+#define AP_SECOND_GRANTS 5
 _Static_assert(
     AP_FIRST_GRANTS <= SYS_MSG_CAPS && AP_SECOND_GRANTS <= SYS_MSG_CAPS,
     "the AP client's boot message moves its grants");
 
-/* The second message carries the compartment and optional store controls. */
+/* The second message carries the compartment, optional store controls, and
+ * the built-in profile's one-shot notification when the vault opens. */
 static void ap_compartment(int64_t boot) {
     struct sys_cap_slot   slots[AP_BOOT_SLOTS] = { [7].tag = 1, [8].tag = 1 };
     struct sys_attachment grants[AP_SECOND_GRANTS];
@@ -2000,6 +2005,12 @@ static void ap_compartment(int64_t boot) {
         grants[n++] = (struct sys_attachment){ (uint64_t)ap_control, SYS_RIGHT_SEND, SYS_CAP_MOVE };
         grants[n++] =
             (struct sys_attachment){ (uint64_t)ap_selection, SYS_RIGHT_RECV, SYS_CAP_MOVE };
+    }
+    if (vault_open_reader) {
+        slots[3].tag = 1;
+        grants[n++] =
+            (struct sys_attachment){ (uint64_t)vault_open_reader, SYS_RIGHT_RECV, SYS_CAP_MOVE };
+        vault_open_reader = 0;
     }
     int64_t tx = cell_cap_clone(ap_vault, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     int64_t rx = cell_cap_clone(ap_vault, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);

@@ -58,15 +58,16 @@ def run(host, native, network, provider, public_account):
     staged = None
     vm = None
 
-    def boot(opens=True, vault_exit=False):
+    def boot(opens=True, vault_exit=False, builtin=False, headless=False):
         """Boot, give the vault the device secret and the AP cell the relay.
 
         A secret that does not open the vault leaves it locked: the tool
         exits 2, the AP cell says so, and Home opens signed out."""
         nonlocal live, vm
         roles = ["home=0", "gateway=1", "source=2", "gpu=3", "quic=4", "gardenap=5", "clipboard=6", "vault=7"]
-        if network != "public":
-            roles.append("apsetup=1")
+        builtin = builtin or network == "public"
+        setup = [] if builtin else ["apsetup=1"]
+        roles += setup
         apps = ["_build/apps/" + f + ".bin" for f in
                 ("home.g", "gateway", "source", "gpu", transport, "gardenap.g", "clipboard.g", "vault.g")]
         if network:
@@ -84,14 +85,18 @@ def run(host, native, network, provider, public_account):
                     "vault=" + str(base) + ".vault", "network=1", "mac=" + adapter.guest_mac("home" + network),
                     "gpu=1"], stdout=console, stderr=subprocess.STDOUT)
             adapter.wait_log(name, b"is the vault:", seconds=30)
+        elif headless:
+            cli("boot", "offscreen=1", "service=0", "mac=" + adapter.guest_mac("home"),
+                "gateway=0", "source=1", "quic=2", "gardenap=3", "vault=4",
+                *[apps[i] for i in (1, 2, 4, 5, 7)])
         elif staged:
-            cli("boot", *clipboard.options, "service=0", "mac=" + adapter.guest_mac("home"), "apsetup=1", "system=" + staged)
+            cli("boot", *clipboard.options, "service=0", "mac=" + adapter.guest_mac("home"), *setup, "system=" + staged)
         else:
             if vault_exit:
                 apps[-1] = "_build/tests/vaultend.g.bin"
             cli("boot", *clipboard.options, "service=0", "mac=" + adapter.guest_mac("home"), *roles, *apps)
         live = True
-        if network == "public":
+        if builtin:
             profile = [pong.BUILD / (name + ".vault"), unlock]
         else:
             profile = [pong.BUILD / (name + ".sock"), host, port, "garden.test", private / "tls.crt", unlock]
@@ -349,7 +354,7 @@ def run(host, native, network, provider, public_account):
         replacement = secrets.token_bytes(32)
         halt()
         unlock.write_bytes(replacement)
-        boot(opens=False)
+        boot(opens=False, builtin=True)
         label("Sign in")
         form("alice")
         key(28)
@@ -359,11 +364,20 @@ def run(host, native, network, provider, public_account):
         time.sleep(.3)
         label("This Garden cannot open its vault.", starts=True)
         click("Cancel")
-        halt()
-        unlock.write_bytes(saved_unlock)
-        boot()
+
+        def retry_unlock():
+            unlock.write_bytes(saved_unlock)
+            subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".vault"), unlock],
+                           check=True, timeout=25)
+            adapter.wait_log(name, b"Garden AP profile unlocked")
+
+        retry_unlock()
         label("bob")
-        print("A wrong device secret left the vault locked; the right one found the earlier credential", flush=True)
+        halt()
+        unlock.write_bytes(replacement)
+        boot(opens=False, builtin=True, headless=True)
+        retry_unlock()
+        print("A later correct device secret unlocked the built-in AP in both Home and headless boots", flush=True)
         halt()
         unlock.write_bytes(replacement)
         boot(opens=False)

@@ -78,7 +78,9 @@ reachable. The cell reports `Garden AP enrolled`, or `Garden AP enrollment
 refused` with nothing kept, and then `Garden AP profile unlocked`. On
 subsequent boots, omit the account ID, seed file and email. When the
 device secret does not open the vault, the tool exits 2 and the cell
-reports `Garden AP profile locked`.
+reports `Garden AP profile locked`. With the built-in profile, retry on the vault socket.
+The vault signals the AP cell when it opens, so Home and headless instances
+can reload the remembered identity in the same boot.
 
 On the author run `_build/garden src -n alice publish "$ROOT"`. On the
 other Garden run `_build/garden src -n bob add "$ROOT"`, then
