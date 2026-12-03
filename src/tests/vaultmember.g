@@ -193,6 +193,38 @@ fn proofs owner ref std.vault.Link, ordinary ref std.vault.Link = {
   sys.vault.retirement.pending = false
 }
 
+-- Fill the ordinary rows left by the fixture, respecting each program's
+-- own quota. The filesystem must still be able to use every reserved row.
+fn capacity owner ref std.vault.Link = {
+  use sys.vault
+  for label in 0..4 {
+    var c = vault.Compartment { }
+    push c.label (byte (65 + label))
+    vault.enter c
+    for n in 0..vault.ITEMS {
+      let added = vault.stagerow c (encode n) vault.DATA 0 "x" false
+      if added == std.vault.Full then break
+      assert added == std.vault.Ok
+    }
+  }
+  for row in vault.kept.rows { assert row.used }
+  var overflow = vault.Compartment { }
+  push overflow.label 90
+  vault.enter overflow
+  assert vault.stagerow overflow "extra" vault.DATA 0 "x" false == std.vault.Full
+  var used = 0
+  for row in vault.kept.filesystem { if row.used then used = used + 1 }
+  assert used < vault.FS_ITEMS
+  for n in used..vault.FS_ITEMS {
+    let name = encode n
+    assert std.vault.fsgenerate owner name std.vault.EpochKey == std.vault.Ok
+    let status, commitment = std.vault.fspublic owner name std.vault.EpochKey
+    assert status == std.vault.Ok && commitment.len == 32
+  }
+  assert std.vault.fsgenerate owner "extra" std.vault.EpochKey == std.vault.Full
+  for row in vault.kept.filesystem { assert row.used }
+}
+
 -- Run the client on its own coroutine data stacks while the in-cell vault
 -- serves its channels. Production runs those two endpoints in separate cells.
 -- Retain every supported epoch with the device and owner slots already
@@ -245,6 +277,7 @@ fn exercise -> int = {
   try send advance true
   assert try recv waiting
   drop child
+  if phase == 3 then capacity owner
   if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else if phase == 2 then print "vaultmember: replaced both device keys and received fresh historical wraps\n" else print "vaultmember: reopened encrypted rosters offline and denied the live session after sign-out\n"
   0
 }

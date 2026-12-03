@@ -1583,8 +1583,9 @@ assertion per type and field of every root.
 ## The vault's root
 
 The vault's local item root, `kept`, contains a
-version, four slots that hold the instance key wrapped, and 64 sealed
-rows. Its record is 72,520 bytes. The offsets of its fields, the labels
+version, four slots that hold the wrapped instance key, 64 ordinary or AP
+rows, and 37 filesystem rows. The current record occupies 114,256 bytes.
+The offsets of its fields, the labels
 of its key derivations and both AES-256-GCM sealings are
 [the vault's](vault.md#the-stored-root), and are part of this contract.
 Reset first commits an empty root with version `0x80000001` and a new
@@ -1596,12 +1597,15 @@ person resets it. The Garden AP client keeps no root: its identity is a
 row here. Ordinary programs’ rows use the same layout. Their compartment
 derivation uses the separate domain documented in the vault key table.
 
-Vault root version 2 adds row kind 4 for device-local filesystem membership
-keys. The first successful membership write commits its sealed row and the
-new version together. Version 2 reads every version 1 row using its original
-seal and offsets. A reboot before that commit sees the version 1 root. A
-reboot after it opens the version 2 root, including the original rows.
-Both versions occupy the same 72,520 bytes. [Membership items](vault.md#filesystem-membership-keys)
+Version 1 used 72,520 bytes. Version 2 appends 37 rows reserved for the
+filesystem and adds sealed row kind 4 for membership keys. The original
+64 rows, their offsets and their seals stay valid. The first write to the
+filesystem compartment or of a membership key commits the row and version
+2 together. Until then a version 1 vault can still open the root. After
+that commit, a version 1 vault refuses to unlock it. When loading version
+1, the vault starts with an empty filesystem compartment, including after
+an older vault explicitly reset the instance.
+[Membership items](vault.md#filesystem-membership-keys)
 
 The authenticated local kind 3 identifies a deposited derive key in the
 existing row layout. Account-marked rows use a separate root-zero KVT

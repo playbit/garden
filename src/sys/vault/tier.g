@@ -262,9 +262,6 @@ fn budgets = {
   var count = 1
   var unknownitems = 0
   var unknownbytes = 0
-  var fsrole = Compartment { filesystem = true }
-  for b in "fs" { push fsrole.label b }
-  enter fsrole
   for slot in 0..CLIENTS {
     let c = ref compartments[slot]
     if !c.live || !accountsync c then continue
@@ -277,7 +274,7 @@ fn budgets = {
     count = count + 1
   }
   for r in kept.rows {
-    if !r.used || same r.owner fsrole.owner then continue
+    if !r.used then continue
     var known = false
     for slot in 0..CLIENTS {
       if compartments[slot].live && same compartments[slot].owner r.owner then known = true

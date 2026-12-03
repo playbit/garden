@@ -53,7 +53,11 @@ type Row = rec
   salt arr 32 byte,
   sealed arr SEALED byte
 
-type Kept = rec version u32, slots arr SLOTS Slot, rows arr ROWS Row
+type Kept = rec
+  version u32,
+  slots arr SLOTS Slot,
+  rows arr ROWS Row,
+  filesystem arr FS_ITEMS Row
 
 persist kept Kept
 
@@ -121,7 +125,10 @@ fn enter c ref Compartment = {
   for i in 0..16 { c.owner[i] = tag[i] }
 }
 
+-- An older vault can reset the instance while preserving unknown record
+-- fields. Version 1 has no filesystem items under its instance key.
 fn opened = {
+  if kept.version == VERSION then { for i in 0..FS_ITEMS { kept.filesystem[i] = Row { } } }
   state = Open
   for i in 0..CLIENTS { if compartments[i].live then enter compartments[i] }
   if ready () != std.vault.Ok then return
@@ -171,9 +178,15 @@ fn unseal c ref Compartment, row ref Row, out view byte -> bool = {
 
 fn nametag c ref Compartment, name str -> arr 32 byte = mac c.key "garden.vault.name.v1\0" name
 
+fn itemrows c ref Compartment -> view Row = {
+  if c.filesystem then return kept.filesystem[0..FS_ITEMS]
+  kept.rows[0..ROWS]
+}
+
 fn find c ref Compartment, tag str -> int = {
-  for i in 0..ROWS {
-    if kept.rows[i].used && same kept.rows[i].owner c.owner && same kept.rows[i].name tag then return i
+  let rows = itemrows c
+  for i in 0..rows.len {
+    if rows[i].used && same rows[i].owner c.owner && same rows[i].name tag then return i
   }
   -1
 }
@@ -196,17 +209,18 @@ fn storelocal c ref Compartment, name str, kind byte, purpose byte, plain str, r
 fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, replace bool -> std.vault.Status = {
   use std.vault
   if name.len == 0 then return vault.Invalid
+  var rows = itemrows c
   let tag = nametag c name
   var place = find c tag
   var items = 0
   var bytes = 0
   var free = -1
-  for i in 0..ROWS {
-    if !kept.rows[i].used then {
+  for i in 0..rows.len {
+    if !rows[i].used then {
       if free < 0 then free = i
-    } else if same kept.rows[i].owner c.owner then {
+    } else if same rows[i].owner c.owner then {
       items = items + 1
-      bytes = bytes + int kept.rows[i].size
+      bytes = bytes + int rows[i].size
     }
   }
   if accountsync c && !tier.active && tier.locator.phase != 0 then return tier.unavailable
@@ -222,8 +236,8 @@ fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, rep
     bytes = bytes + size - count * tier.OVERHEAD
   }
   if place >= 0 then {
-    if !replace || kept.rows[place].kind != kind then return vault.Exists
-    bytes = bytes - int kept.rows[place].size
+    if !replace || rows[place].kind != kind then return vault.Exists
+    bytes = bytes - int rows[place].size
   } else {
     let limit = if c.filesystem then FS_ITEMS else ITEMS
     if items >= limit || free < 0 then return vault.Full
@@ -232,8 +246,8 @@ fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, rep
   if bytes + plain.len > BYTES then return vault.Full
   var row = Row { used = true, kind = kind, purpose = purpose, owner = c.owner, name = tag }
   seal c row plain
-  kept.rows[place] = row
-  if kind == MEMBERSHIP then kept.version = MEMBERSHIP_VERSION
+  rows[place] = row
+  if c.filesystem || kind == MEMBERSHIP then kept.version = MEMBERSHIP_VERSION
   vault.Ok
 }
 
@@ -242,9 +256,10 @@ fn read c ref Compartment, name str, kind byte, purpose byte, out ref buffer std
   if name.len == 0 then return std.vault.Invalid
   let place = find c (nametag c name)
   if place < 0 then return tier.lookup c name kind purpose out
-  let stored = kept.rows[place].kind
-  if stored != kind && !(kind == KEY && stored == DEPOSITED) || kept.rows[place].purpose != purpose then return std.vault.Absent
-  readrow c kept.rows[place] out
+  let rows = itemrows c
+  let stored = rows[place].kind
+  if stored != kind && !(kind == KEY && stored == DEPOSITED) || rows[place].purpose != purpose then return std.vault.Absent
+  readrow c rows[place] out
 }
 
 fn readrow c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
@@ -259,7 +274,8 @@ fn forget c ref Compartment, name str -> std.vault.Status = {
   if name.len == 0 then return std.vault.Invalid
   let place = find c (nametag c name)
   if place < 0 then return tier.remove c name
-  kept.rows[place] = Row { }
+  var rows = itemrows c
+  rows[place] = Row { }
   commit kept
   tier.budgets ()
   std.vault.Ok

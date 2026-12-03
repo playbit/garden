@@ -118,7 +118,8 @@ fn rowstamp c ref Compartment, name str, out ref buffer 256 byte -> bool = {
     push out 0
     return false
   }
-  let r = ref kept.rows[i]
+  let rows = itemrows c
+  let r = ref rows[i]
   push out 1
   push out r.kind
   push out r.purpose

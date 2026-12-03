@@ -221,7 +221,7 @@ new names and then puts the one data item that names them.
 | Key item's secret | 16 to 64 bytes, 32 to sign | An account key is 16 bytes and an Ed25519 seed 32 |
 | Ordinary or AP compartment items / value bytes | 16 / 4,096 | The AP client keeps an identity and two key pairs |
 | Filesystem compartment items / value bytes | 37 / 4,096 | Owner, writer and recipient keys, plus generated and imported secrets for 17 policies |
-| Rows in the root, compartments served at once | 64 / 5 | Four program or AP slots and one filesystem slot share the root |
+| Rows in the root | 64 ordinary or AP, 37 reserved for the filesystem | Four ordinary or AP compartments and one filesystem compartment may be open at once |
 
 ### Filesystem membership keys
 
@@ -318,7 +318,7 @@ a worker that ends.
 
 ## The stored root
 
-The vault's persistent root `kept` is one fixed-size entry of 72,520
+The vault's persistent root `kept` is one fixed-size entry of 114,256
 bytes in its own table. Init opens an ownerless PRIVATE Space as the
 vault's default store. The raw replicator skips private spaces on every
 boot. See the
@@ -328,7 +328,8 @@ boot. See the
 | --- | --- | --- |
 | Version, 1 or 2 when ready or 0x80000001 during reset | 0 | 4 |
 | Four slots | 4 | 4 × 81 |
-| 64 rows | 328 | 64 × 1,128 |
+| 64 ordinary or AP rows | 328 | 64 × 1,128 |
+| 37 filesystem rows | 72,520 | 37 × 1,128 |
 
 | Slot | Offset | Size |
 | --- | --- | --- |
