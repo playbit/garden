@@ -202,7 +202,7 @@ new names and then puts the one data item that names them.
 | Absent 1 | No item of the kind and use the operation needs under that name. A `get` of a key item's name is Absent. |
 | Locked 2 | No device secret has opened the vault. Every request but `reset` gets this. A `reset` gets it when no device secret is held. |
 | Exists 3 | A store onto a name another item holds. Only `put` onto a data item replaces. |
-| Full 4 | The compartment's items or bytes, or the root's rows, are at their limit. What is kept stays. |
+| Full 4 | Storage or quota prevented the operation from finishing. On `reset`, the new wrapped instance key and empty local vault are already committed. Retirement of the old replica is pending. |
 | Invalid 5 | An empty name, a secret of the wrong length, an operation the Channel does not serve, or bytes that are no request |
 | Damaged 6 | The row no longer opens under its key |
 | Closed 7 | The client's own: the vault's Channel is gone |
@@ -456,9 +456,13 @@ sequenceDiagram
 
 When the device secret does not open the vault, the AP client is signed
 out and Home opens signed out. A sign-in then gets Locked from its
-deposit, and Home asks the person before it resets the vault. After a
-reset the sign-in goes on with the key already typed. Until a reset the
-right device secret still opens the earlier items. Enter never resets.
+deposit, and Home asks the person before it resets the vault. The original
+device secret opens the earlier items until the reset commits. If replica
+cleanup is pending, Home reports the accepted reset and keeps the
+typed sign-in key in memory. **Retry sign-in** retries the deposit, which
+finishes any pending cleanup. Cancel discards the typed key. After a reboot
+the device secret that authorized the reset can finish cleanup on unlock.
+Enter never starts a reset.
 [Home's dialog](../src/sys/home/signin.g) · [AP custody](../src/sys/ap/account.g)
 
 A headless enrollment takes the same path. `profile.mjs` deposits the

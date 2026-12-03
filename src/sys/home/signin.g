@@ -15,7 +15,7 @@ global name buffer 254 byte = buffer 254 byte
 
 -- Locked asks the person whether to reset the vault. Unkept says that no
 -- reset can help: this Garden has no key to make a vault with.
-type Error = enum#u32 Clear#0 | Missing#1 | Refused#2 | Offline#3 | Unconfirmed#4 | Locked#5 | Unkept#6
+type Error = enum#u32 Clear#0 | Missing#1 | Refused#2 | Offline#3 | Unconfirmed#4 | Locked#5 | Unkept#6 | ResetPending#7 | StorageFull#8
 
 global error Error = Clear
 global generation u64 = 0
@@ -77,6 +77,11 @@ fn ask request arr byte = {
   for b in request { push outgoing b }
 }
 
+-- Both states hold the typed key until a deposit succeeds or the person cancels.
+fn retrydeposit -> bool = error == ResetPending || error == StorageFull
+
+fn editing -> bool = name.len == 0 && error != Unconfirmed && error != Locked && !retrydeposit ()
+
 fn deposit = {
   depositing = true
   ask (std.vault.deposit (std.account.keyname slot) secret)
@@ -108,22 +113,30 @@ fn kept packet str = {
   use std.vault
   if packet.len == 0 then {
     keeps = false
-    if depositing || resetting then unavailable ()
+    if depositing || resetting || retrydeposit () then unavailable ()
     return
   }
   if let reply = decode vault.Reply packet then {
     if reply.serial != asked || !depositing && !resetting then return
     if resetting then {
       resetting = false
-      if reply.status == vault.Ok then {
-        slot = 1
-        deposit ()
-      } else {
+      slot = 1
+      if reply.status == vault.Ok then deposit () else if reply.status == vault.Full then {
+        pending = false
+        error = ResetPending
+      } else if reply.status == vault.Locked then {
         wipe ()
         pending = false
         error = Unkept
-      }
-    } else if reply.status == vault.Ok then begin () else if reply.status == vault.Exists && slot == 1 then {
+      } else unavailable ()
+    } else if reply.status == vault.Full then {
+      depositing = false
+      pending = false
+      error = StorageFull
+    } else if reply.status == vault.Ok then {
+      error = Clear
+      begin ()
+    } else if reply.status == vault.Exists && slot == 1 then {
       slot = 2
       deposit ()
     } else if reply.status == vault.Locked then {
@@ -189,8 +202,14 @@ fn submit = {
   use std.ui
   if pending || error == Unconfirmed || error == Locked then return
   pasting = false
-  if !available || !keeps && name.len == 0 then {
+  if !available || !keeps && (name.len == 0 || retrydeposit ()) then {
     unavailable ()
+    return
+  }
+  if retrydeposit () then {
+    pending = true
+    deposit ()
+    ui.again ()
     return
   }
   if name.len > 0 then {
@@ -292,7 +311,7 @@ fn view = {
       cancel ()
       return
     }
-    if code == ui.KEY_ENTER then submit () else if !pending && name.len == 0 && error != Unconfirmed && error != Locked then {
+    if code == ui.KEY_ENTER then submit () else if !pending && editing () then {
       if available && code == 47 && ui.keymods[i] == std.scene.MOD_META then {
         clip.requestpaste ui.keygestures[i]
       } else if code == 15 then {
@@ -310,7 +329,7 @@ fn view = {
   }
   ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
   ui.open ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE }
-  if name.len > 0 then ui.para name look.BLACK else if error != Unconfirmed && error != Locked then {
+  if name.len > 0 then ui.para name look.BLACK else if editing () then {
     ui.text "Sign in to your Playbit account" look.BLACK
     ui.box ui.Box { h = 18 }
     entry 1 (ref email) "Email" false
@@ -323,13 +342,15 @@ fn view = {
     Offline => ui.para "Sign-in service is unreachable." look.BLACK
     Unconfirmed => ui.para "Reopen Garden to check your sign-in." look.BLACK
     Locked => ui.para "This Garden cannot open its vault. Reset the vault to sign in. A reset forgets every secret the vault keeps." look.BLACK
+    ResetPending => ui.para "Your vault was reset. Cleanup is pending." look.BLACK
+    StorageFull => ui.para "Vault storage is unavailable. Try again when space is available." look.BLACK
     Unkept => ui.para "This Garden has no key to keep a vault with." look.BLACK
   }
   ui.open ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End }
   if !committing && !depositing && !resetting && look.button 3 "Cancel" true then cancel ()
-  if pending then ui.text (if name.len == 0 then "Signing in…" else "Signing out…") look.BLACK else if error == Locked then {
+  if pending then ui.text (if name.len == 0 || retrydeposit () then "Signing in…" else "Signing out…") look.BLACK else if error == Locked then {
     if look.button 4 "Reset vault" true then reset ()
-  } else if error != Unconfirmed && look.button 4 (if name.len == 0 then "Sign in" else "Sign out") true then submit ()
+  } else if error != Unconfirmed && look.button 4 (if retrydeposit () then "Retry sign-in" else if name.len == 0 then "Sign in" else "Sign out") true then submit ()
   ui.close ()
   ui.close ()
   ui.close ()
