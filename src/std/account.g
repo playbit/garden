@@ -52,3 +52,18 @@ const KEYSLOTS int = 2
 
 fn keyname slot byte -> str = if slot == 1 then "account-key.1" else "account-key.2"
 fn signername slot byte -> str = if slot == 1 then "signing-key.1" else "signing-key.2"
+
+-- The selected account generation and logical KVT on the private owner-to-AP Channel.
+type Selection = rec generation u64, logical arr 16 byte
+
+fn storeid account str -> arr 16 byte = {
+  assert account.len == 16
+  var input = buffer 64 byte
+  for b in "garden.store.v1\0" { push input b }
+  for b in account { push input b }
+  for b in "vault.account.v1" { push input b }
+  let hash = sha256 input
+  var id = arr 16 byte
+  for i in 0..16 { id[i] = hash[i] }
+  id
+}

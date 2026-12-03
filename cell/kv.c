@@ -108,6 +108,8 @@ static struct {
     uint8_t*            batch;
     uint64_t            seen; /* seq of the last message handled */
     struct sync_message pending;
+    cell_sync_admit     admit;
+    uint32_t            full;
 } sync;
 static struct kvt sync_tree;
 
@@ -161,6 +163,11 @@ int64_t cell_sync_bind(struct kv* store) {
     return peer;
 }
 
+void cell_sync_set_admit(cell_sync_admit admit) {
+    cell_assert(sync.endpoint && !sync.boot);
+    sync.admit = admit;
+}
+
 static void sync_release(void) {
     cell_assert(cell_cap_drop(sync.endpoint) == 0);
     /* Dropping the endpoint stops delivery. A HELLO already in the CQ owns a
@@ -202,8 +209,10 @@ int64_t cell_sync_endpoint(void) {
 }
 
 static int sync_ack(int64_t applied, uint64_t generation) {
-    struct sync_message ack = { .kind = SYNC_ACK, .applied = applied, .generation = generation };
-    int64_t             r = cell_msg_send(sync.endpoint, &ack, sizeof ack, NULL, 0, 0);
+    struct sync_message ack = {
+        .kind = SYNC_ACK, .count = sync.full, .applied = applied, .generation = generation
+    };
+    int64_t r = cell_msg_send(sync.endpoint, &ack, sizeof ack, NULL, 0, 0);
     if (r < 0 && r != SYS_E_CLOSED) {
         sync_release(); /* the Channel can no longer carry the result */
         return 2;
@@ -246,6 +255,15 @@ static int64_t merge_leaf(
             || (remote->clock == local.clock
                 && memcmp(remote->hash, local.hash, SHA256_SIZE) <= 0)))
         return 0;
+    if (sync.admit) {
+        r = sync.admit(&sync_tree, w, key, klen, &local, remote);
+        if (r == KV_E_FULL) {
+            sync.full = 1;
+            return 0;
+        }
+        if (r < 0)
+            return r;
+    }
     r = kvt_put_clocked(
         &sync_tree,
         w,
@@ -314,7 +332,7 @@ static int64_t sync_merge(struct kv* s, const struct sync_message* m, uint64_t* 
     if (r < 0) {
         return r;
     }
-    int64_t g = cell_commit(&sync.space, 1, 0);
+    int64_t g = cell_commit(&sync.space, 1, sync.admit ? SYS_COMMIT_SYNC : 0);
     if (g < 0) {
         memcpy(s->base, before, sizeof before);
         w = kv_begin_write(s, 0); /* return any newly grown blocks to the free set */
@@ -332,6 +350,7 @@ static int sync_take(const struct sync_message* m) {
         sync.pending = *m;
         return 2;
     }
+    sync.full = 0;
     uint64_t generation = 0;
     int64_t  applied = s->host == sync.space ? cell_space_prepare(s->base) : SYS_E_INVALID;
     if (applied == 0) {

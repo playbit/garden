@@ -2,8 +2,8 @@
 
 The vault keeps what a copy of an instance's disk must not reveal. Its
 cell, account-key custody, sign-in, Mac Keychain storage and ordinary
-program compartments are built. A password on hardware and items that
-sync across an account remain.
+program compartments and account-marked items are built. A password on
+hardware remains.
 Remove this plan with its last step, after moving what is then true into
 the permanent documents.
 [The vault as built](vault.md) · [Accounts milestone](project.md#6-milestones-after-m0)
@@ -15,7 +15,7 @@ flowchart LR
     A["Vault cell and the account key · built"] --> B["Mac Keychain · built"]
     A --> C["Program compartments · built"]
     A --> D["4 · Password on hardware"]
-    C --> E["5 · Account tier and sync"]
+    C --> E["5 · Account tier and sync · built"]
 ```
 
 `sv`, init, the kernel and the host stay in the trust set.
@@ -46,7 +46,7 @@ flowchart TB
     D["Device secret"] --> W["Slot key"]
     P["Password through Argon2id"] -.->|when one is set| W
     W -->|unwraps| K["Instance key"]
-    Y["Account key · a local item"] -.->|step 5| T["Account tier key"]
+    Y["Account key · a local item"] --> T["Account tier key"]
     T --> F["Synced item key"]
 ```
 
@@ -119,59 +119,29 @@ holds the account key unprotected.
 
 ## 5. Add the account tier and sync
 
-**2026-12-02 · Custody confirmed.** Step 5 can proceed for ordinary
-production Playbit accounts. Rasmus Andersson confirmed that the user
-holds the account key and that material retained by Playbit and its
-operators cannot open the credential backup, reconstruct the account key,
-or derive the proposed vault tier key. [Owner confirmation and supporting evidence](sharing.md#production-authority-review)
+**Verified 2026-12-02 for ordinary Playbit accounts.** Programs opt in with
+`std.vault.putaccount` and `keepaccount`. Existing `put` and `keep` store
+items on the instance. Sign-out retires the selected replica as a whole.
+[Account items and storage format](vault.md#account-items)
 
-An item is local unless its cell marks it for the account. `put` and `keep`
-gain that mark in this step. A local item is sealed under the instance key
-and stays in the vault's local root. A marked item is sealed under the
-account tier key and stored as a ciphertext row in a tree store, which the
-replicator carries without a key. With no account signed in, the vault
-refuses the mark. Rows merge as other tree stores do, the last writer
-winning by row. Sign-out drops the tier key and discards this instance's
-replica of that store whole. It deletes no row, since a deletion is a
-tombstone the replicator would carry to every instance.
+| Step 5 acceptance | Evidence |
+| --- | --- |
+| Same-account read and signing, with local-only data isolated | A wrote data and a signing key through an ordinary program grant. B read the marked data, signed a challenge verified with the original Ed25519 public key and returned Absent for the unmarked item. |
+| Authority, relay and link confidentiality | Production authority owner Rasmus Andersson confirmed on 2026-12-02 that retained material cannot open credential backups, reconstruct the account key or derive the tier key. An independent decoder opened the disposable AP transport, inspected the opaque KVTS keys and sealed values, then authenticated both rows with the fixture account key. |
+| Mark and derivation restrictions | The owner guest refused a mark while signed out and in the AP compartment. A client-kept key could not select a tier. The reserved expand salt and its zero-padded encoding were refused. The output of public derive over the salt failed row authentication. |
+| Another account | C signed into Bob’s account. Its vault failed to authenticate Alice’s captured row under the same program label. |
+| Offline conflict | A and B wrote different values to one name with the relay down. Both reopened their own disks, reconnected and read the later edit. |
+| Sign-out | Home signed A out offline on a staged root. After reboot A retained its local item and could neither read the marked value nor sign. B still read both data items and signed. A fresh sign-in on A pulled B’s surviving edit. The owner fixture checked the old child ID no longer opened, the credential and tier key were gone, and a saved row failed authentication. |
 
-The account tier key is derived from the account key, so every signed-in
-instance computes the same key without a message. The relay holds a public
-verifier and cannot. The account's compartment is therefore always local,
-and the vault refuses the mark there. The AP cell names the account key in
-use when a sign-in is confirmed and at each start, and only a key Home
-deposited qualifies. The derivation uses a salt the vault refuses from a
-client, so neither `derive` nor `expand` reaches the tier key.
+[Three-guest acceptance harness](../tools/sharing/test-vault-account.py) ·
+[Independent capture check](../tools/sharing/check-vault-row.mjs) ·
+[Owner fixture](../tests/fixtures/vault-account/owner.g) ·
+[Production custody decision](sharing.md#production-authority-review)
 
-The account key is the only factor. Signing in on a new instance opens the
-account's items, and so does a stolen account key. This step therefore
-requires an account authority that keeps a public verifier and nothing
-from which the account key or the tier key follows. A person who loses
-the account key while no instance is signed in loses the account's items.
-
-This step needs an account's instances to sync at all. Today the
-replicator pairs two instances by a socket on one Mac and knows no account.
-Production accounts currently have no key rotation. If rotation is
-introduced, deriving the tier key from the account key would require
-resealing every synced item. A wrapped random tier key would avoid that
-rewrite. [Account-key rotation](sharing.md#account-key-rotation)
-[Replicator](kvr.md#3-the-replicator) ·
-[Replicated data](concurrency.md#51-replicated-data-the-playbit-way-primary) ·
-[Account authority checks](../ap/protocol.md#sign-in-from-home)
-
-**Accept** two instances signed in to one account. An item put with the
-mark on one is read on the other after sync, and a key item kept with it
-on one signs on the other. An item without the mark never leaves its
-instance. The vault refuses the mark in the account's compartment, and in
-any compartment while signed out. An `expand` with the tier's salt is
-refused, and a `derive` over it gives a key that opens no synced row. Sign
-out on one instance and read every synced item on the other. Nothing the
-account authority stores for the account opens a synced row. The relay and
-the link between the instances carry no plaintext, name or key. A third
-instance signed in to another account receives rows it cannot open. Edit
-one item on both instances offline and find the same value on both after
-sync. After sign-out an instance holds no synced row and cannot open a
-saved copy of one.
+**Account-key rotation** remains a separate design decision. Production
+accounts currently have no rotation procedure. Changing the account key
+would require resealing these rows or introducing a wrapped random tier key.
+[Account-key rotation](sharing.md#account-key-rotation)
 
 ## After the account tier
 

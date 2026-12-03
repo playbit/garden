@@ -1322,7 +1322,7 @@ assertion per type and field of every root.
 
 ## The vault's root
 
-The vault's cell keeps one fixed-size root, `kept`, in its own table: a
+The vault's local item root, `kept`, contains a
 version, four slots that hold the instance key wrapped, and 64 sealed
 rows. Its record is 72,520 bytes. The offsets of its fields, the labels
 of its key derivations and both AES-256-GCM sealings are
@@ -1331,6 +1331,14 @@ A root whose version this vault does not know stays locked until the
 person resets it. The Garden AP client keeps no root: its identity is a
 row here. Ordinary programs’ rows use the same layout. Their compartment
 derivation uses the separate domain documented in the vault key table.
+
+The authenticated local kind 3 identifies a deposited derive key in the
+existing row layout. Account-marked rows use a separate root-zero KVT
+in a PRIVATE child. The parent’s `locator` records phase (0 absent,
+1 creating, 2 ready, 3 retiring), logical ID and physical ID. Its
+`retirement` root records a pending credential transition, the slot to
+keep (zero at sign-out), AP label and an optional sealed replacement row.
+[Account row format and derivations](vault.md#account-items)
 
 The vault's default store is an ownerless PRIVATE labelled root. Its ID is
 the first 16 bytes of SHA-256 over `garden private store`, a NUL, and the
@@ -1821,7 +1829,7 @@ hashes are 435 bytes. An AP desktop additionally names `quic=` and
 `gardenap=` together, with `source=` present. The QUIC provider occupies the
 replicator slot and Garden AP takes slot 6. The optional `clipboard=`
 role names the session clipboard service in slot 7. Its offers live in RAM. A root that names `gardenap=` also names `vault=`, the [vault](vault.md), in slot 8. Other roots may name the vault for ordinary programs. `vault=` came with no new version, and unlike `gpu=` it is required: this init refuses an AP line from before it, one with `gardenap=` and no `vault=`. Such a root still boots with its own init. While it sits in a slot, this init cannot read that slot whole, so the cache's collection deletes nothing and a push into a full cache is refused, until an activation replaces it. Optional `fs=` and `fsclient=` roles take free slots after the fixed roles. A root with `fsclient=` also names `fs=`. A root can omit both.
-A root may use either the AP profile port or the replicator peer port. Earlier roots keep their slot
+An AP root with `replicator=` assigns the profile port to AP and the lowest remaining free slot to selected KVR after placing the filesystem roles. A raw-link root assigns its peer port to the replicator. Earlier roots keep their slot
 numbers and hashes. The binaries the line names live in the binary cache, above, whose
 collection keeps every hash a slot names, and deletes nothing when it
 cannot read a slot whole. `gpu=` came after the other

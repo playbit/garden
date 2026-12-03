@@ -468,22 +468,14 @@ HELLO 1a000000 6400 0000 000102030405060708090a0b0c0d0e0f 0200
 End   03000000 00000000 0700000000000000
 ```
 
-**Booting the packaged pair.** Today init's staged-root parser refuses
-`gardenap=` with `replicator=`, and both QUIC and the raw-link replicator
-use slot 2. Admit that combination as the account topology. First place
-every other role exactly as for the same AP root with the replicator
-omitted, including the vault. Keep QUIC in 2, AP in 6, and assign the
-replicator the lowest remaining free slot. Refuse a full table at stage.
-Size the boot binary limit and grant queues for the fully populated
-desktop (eight existing roles, vault and replicator). Existing stored
-AP-only and raw-link roots keep their role slots, bytes and hashes.
+**Booting the packaged pair.** An AP root can name `replicator=` with
+`gardenap=` and `vault=`. Init places QUIC in 2, AP in 6, and the
+replicator in the lowest free slot after placing the other roles. The
+packaged root uses this topology. Init starts KVR as an ordinary cell,
+with the owner’s selection Channel and AP’s control Channel. AP receives
+the profile port and QUIC receives UDP. The separate raw-link topology
+uses the privileged replicator flag, peer port and general OWNER fanout.
 
-In the combined topology, init assigns the profile port to AP and UDP to
-QUIC. Start KVR as an ordinary cell with the selection Channel and a
-control Channel to AP. It needs neither a raw peer port, the privileged
-`SYS_CELL_REPLICATOR` flag, SYSTEM inspection nor the general OWNER fanout.
-Handle this case in both role validation and startup wiring. In the
-packager, stage and activate the combined root using the updated init.
 An upgrade from an init that rejects the new combination first stages
 that init in a root with the old roles and boots it. Keep a bootable
 good root through the transition.

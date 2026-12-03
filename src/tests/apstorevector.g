@@ -13,7 +13,7 @@ fn main = {
     dest[i] = byte (80 + i)
   }
   assert hex (store.pairheader 7 0x0102030405060708 seed account) "020000000000000007000000000000000807060504030201000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-  let id = store.logicalid account
+  let id = std.account.storeid account
   assert hex id "9eb9ccb2ddcfeee2375384956f89d555"
   let secret = std.quic.crypto.hmac seed (store.context id)
   assert hex secret "6291ec26ee0b5a740b2cf2ce56846cc1aff6707108316dc8bcfad6a99645aa05"

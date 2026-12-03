@@ -9,7 +9,7 @@ type Candidate = rec
   peer arr 16 byte
 
 -- The account ID, display label and email, and the slot of the key pair
--- in use: one data item, so that confirming a sign-in is one put.
+-- in use form one sealed identity item.
 const IDENTITY str = "identity"
 
 fn identity p ref Profile -> arr byte = {
@@ -73,6 +73,23 @@ fn release v ref std.vault.Link, slot byte = {
   claimed[int slot - 1] = false
 }
 
+-- A failed confirmation can leave the earlier credential current after AP
+-- fenced its connection. Republish that selection even in the same epoch.
+fn selectaccount v ref std.vault.Link = {
+  use std.vault
+  let generation = epoch
+  let slot = active.slot
+  let saved = identity active
+  var version = arr 8 byte
+  store version 0 (u64 generation + 1)
+  var result = vault.Full
+  let deadline = monotime () + 3sec
+  while result == vault.Full && epoch == generation && active.slot == slot && monotime () < deadline {
+    result = vault.outcome v (vault.submit v vault.SelectAccount vault.Plain (std.account.keyname slot) "" saved version)
+  }
+  if result != vault.Ok && result != vault.Absent then print "Garden AP account store unavailable\n"
+}
+
 -- What the vault holds is what this cell is. Read after the vault's last
 -- put, so a confirmation whose reply was lost is seen, and then forget
 -- every pair that neither the identity names nor an attempt holds: a
@@ -95,6 +112,7 @@ fn reload v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status 
       changed = true
       if live then accountchanged ()
     }
+    if result == vault.Ok then { selectaccount v }
   } else if status == vault.Absent && active.enrolled then {
     forgotten ()
     changed = true
@@ -175,14 +193,19 @@ fn prove service std.quic.Service, keeper std.vault.Link, p Profile, slot byte, 
   0
 }
 
--- One put names the new pair. The pair it replaced goes after it, so a
--- power cut on either side leaves an identity whose keys exist.
+-- The vault commits the verified identity and retires any earlier account
+-- replica. Reload after a lost reply observes the durable credential.
 fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
+  use std.vault
   let replaced = active.slot
   if live then store.fence ()
-  let stored = std.vault.put v IDENTITY (identity c.profile)
+  let stored = vault.outcome v (vault.submit v vault.Confirm vault.Plain (std.account.keyname c.profile.slot) "" (identity c.profile) "")
   if live then store.confirmed ()
-  if stored != std.vault.Ok then return false
+  if stored != vault.Ok then {
+    var changed = false
+    let _ = reload v live changed
+    return active.enrolled && active.slot == c.profile.slot && std.ap.equal active.account c.profile.account
+  }
   active.account = c.profile.account
   active.slot = c.profile.slot
   active.display = c.profile.display
@@ -191,15 +214,21 @@ fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   active.scope = c.profile.scope
   active.enrolled = true
   if live then accountchanged ()
+  selectaccount v
   if replaced != 0 && replaced != active.slot then discard v replaced
   true
 }
 
 fn signout v ref std.vault.Link -> bool = {
+  use std.vault
   store.fence ()
-  let status = std.vault.forget v IDENTITY
+  var status = vault.Full
+  let deadline = monotime () + 3sec
+  while status == vault.Full && monotime () < deadline {
+    status = vault.outcome v (vault.submit v vault.SignOut vault.Plain "" "" "" "")
+  }
   store.confirmed ()
-  if status != std.vault.Ok && status != std.vault.Absent then return false
+  if status != vault.Ok && status != vault.Absent then return false
   let slot = active.slot
   forgotten ()
   accountchanged ()

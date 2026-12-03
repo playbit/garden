@@ -735,6 +735,74 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         consume(em, args);
         return;
     }
+    if (strncmp(bi->name, "std.replica.", 12) == 0) {
+        char values[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
+        temp_new(em, ntype(em, n), out);
+        const char* op = bi->name + 12;
+        const char* a = values[0];
+        const char* b = values[1];
+        if (!strcmp(op, "publish"))
+            eline(
+                em,
+                "%s = cell_replica_publish(g_chan_at(*%s)->sv_w, %s, "
+                "g_slice_data(&%s), g_slice_len(&%s));",
+                out,
+                a,
+                b,
+                values[2],
+                values[2]);
+        else if (!strcmp(op, "limits"))
+            eline(em, "%s = cell_replica_limits(g_slice_data(&%s), g_slice_len(&%s));", out, a, a);
+        else if (!strcmp(op, "flush"))
+            eline(em, "%s = cell_replica_flush();", out);
+        else if (!strcmp(op, "open"))
+            eline(
+                em,
+                "%s = "
+                "cell_replica_open(g_slice_data(&%s),g_slice_len(&%s),%s.data,%s."
+                "len,%s);",
+                out,
+                a,
+                a,
+                b,
+                b,
+                values[2]);
+        else if (!strcmp(op, "retire"))
+            eline(em, "%s = cell_replica_retire(g_slice_data(&%s),g_slice_len(&%s));", out, a, a);
+        else if (!strcmp(op, "usage"))
+            eline(
+                em,
+                "%s.r0 = "
+                "cell_replica_usage(g_slice_data(&%s),g_slice_len(&%s),&%s.r1);",
+                out,
+                a,
+                a,
+                out);
+        else if (!strcmp(op, "read"))
+            eline(
+                em,
+                "%s = "
+                "cell_replica_read(g_slice_data(&%s),g_slice_len(&%s),%s.data,%s."
+                "len);",
+                out,
+                a,
+                a,
+                b,
+                b);
+        else
+            eline(
+                em,
+                "%s = "
+                "cell_replica_write(g_slice_data(&%s),g_slice_len(&%s),g_slice_"
+                "data(&%s),g_slice_len(&%s));",
+                out,
+                a,
+                a,
+                b,
+                b);
+        return;
+    }
     if (strncmp(bi->name, "record", 6) == 0) {
         char     values[5][CX_MAX];
         uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);

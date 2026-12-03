@@ -17,7 +17,7 @@ store do no cryptography. What comes next is in the
 | `sv` | Every cell's memory. It copies the vault port's bytes and parses none. | A decision about items |
 | Init | Which cell gets which compartment | Keys |
 | Home | The control Channel, and an account key while the person types it | Items, the instance key |
-| `sys.vault` | The instance key, compartment keys, the secrets of key items, and the device secret it was given, kept for a reset | A network Channel, the System, an access list |
+| `sys.vault` | The instance key, the selected account tier key, compartment keys, the secrets of key items, and the device secret it was given, kept for a reset | A network Channel, the System, an access list |
 | Ordinary program | A private compartment Channel when granted at start | Home’s control Channel, another label’s items |
 | `sys.ap` | Its compartment Channel and its identity | The account key, the signing seed, the instance key |
 
@@ -30,7 +30,10 @@ flowchart LR
     A <-->|expand, sign, derive, put, get, forget| V
     I -->|requested vault grant| P["Program under its data label"]
     P <-->|items in this label| V
-    V --> S["Sealed rows in the vault's own root"]
+    V --> S["Local sealed rows in the vault's own root"]
+    V --> T["Private child KVT of marked rows"]
+    T -->|snapshot| R["Selected KVR"]
+    R -->|owner APPLY| V
 ```
 
 `sv`, init, the kernel and the host are in the trust set, as they are for
@@ -129,7 +132,7 @@ same items.
 ### Retiring a program’s stored data
 
 `garden retire LABEL` on the operator port removes the inactive label’s
-heap, default store and vault items. Stop the program first. Init refuses
+heap, default store and instance-local vault items. Stop the program first. Init refuses
 system labels and the supervisor refuses roots another holder still uses.
 Init keeps the vault’s first data label in its own heap. A later boot
 under another vault binary path or from a staged root opens the same
@@ -170,6 +173,8 @@ each key item has one use, fixed when it is kept.
 | Operation | On | Result |
 | --- | --- | --- |
 | `put name value` | Data item | Stored, replacing an earlier value |
+| `putaccount name value` | Account data item | Stored in the selected tree |
+| `keepaccount name secret use` | Account key item | Stored in the selected tree to sign or derive |
 | `get name` | Data item | The value |
 | `keep name secret use` | Key item | Stored to sign or to derive |
 | `sign name message` | Key item kept to sign | A 64-byte Ed25519 signature |
@@ -184,7 +189,7 @@ Home's control Channel selects no compartment and has two operations.
 | `deposit name secret` | A key item kept to derive, in the account's compartment |
 | `reset` | A new instance key under the device secret held, and no item |
 
-Each operation that stores or removes is one commit before its reply. A
+Item writes and removals commit before their replies. A
 cell that must change several items together writes the new ones under
 new names and then puts the one data item that names them.
 [HKDF](https://www.rfc-editor.org/rfc/rfc5869.html) ·
@@ -220,7 +225,7 @@ Invalid with serial 0.
 | Request, 1,456 bytes | Offset | Size |
 | --- | --- | --- |
 | Serial | 0 | 4 |
-| Operation: put 1, get 2, keep 3, sign 4, derive 5, expand 6, forget 7, deposit 8, reset 9 | 4 | 4 |
+| Operation: put 1, get 2, keep 3, sign 4, derive 5, expand 6, forget 7, deposit 8, reset 9, putaccount 10, keepaccount 11, confirm 12, signout 13, selectaccount 14 | 4 | 4 |
 | Use: none 0, sign 1, derive 2 | 8 | 4 |
 | Name | 16 | 8 + 64 |
 | Expand's new name | 88 | 8 + 64 |
@@ -267,7 +272,7 @@ boot. See the
 | Row | Offset | Size |
 | --- | --- | --- |
 | In use | 0 | 1 |
-| Kind: data 1, key 2 | 1 | 1 |
+| Kind: data 1, key 2, deposited key 3 | 1 | 1 |
 | Use: none 0, sign 1, derive 2 | 2 | 1 |
 | Value's length | 4 | 4 |
 | Owner | 8 | 16 |
@@ -277,6 +282,42 @@ boot. See the
 
 The disk therefore shows how many items each compartment keeps and how
 long each is, and names no cell and no item.
+
+## Account items
+
+Use `std.vault.putaccount` and `keepaccount` on a program compartment. The same
+`get`, `sign`, `derive` and `forget` address its items. The AP compartment
+accepts only local items. An ordinary program’s unmarked writes stay local.
+A live local item takes precedence if an offline peer used the same name.
+A write onto a name already present in the other storage class returns Exists.
+
+After verifying the account, AP names the identity and its credential slot.
+The vault requires a 16-byte derive key whose authenticated kind records a
+Home or headless deposit. AP names the slot again on startup. Earlier type-2
+credentials can still authenticate to AP. Their user signs in again to
+deposit the credential and enable account items.
+
+| Derivation or stored bytes | Format |
+| --- | --- |
+| Tier key | HKDF-SHA256 of the deposited key with salt `garden.vault.account-tier.v1` and info `garden.vault.rows.v1`, NUL and the 16-byte canonical account ID. Output is 32 bytes. Public expand refuses this effective HMAC salt. |
+| Program compartment | HMAC-SHA256 under the tier key over `garden.vault.program.v1`, NUL and the program’s label. The existing owner and name derivations use this compartment key. |
+| KVT key | 16-byte owner tag followed by the 32-byte name tag. |
+| KVT value | Kind and use (one byte each), a fresh 32-byte salt, then ciphertext and a 16-byte GCM tag. The row key, nonce and associated data follow the local item format. An explicit forget produces a KVT tombstone. |
+| Local lifecycle | The private parent records the logical and physical IDs and creation or retirement phase. A pending sign-out or replacement records the AP label, any retained slot and the sealed replacement identity. The vault finishes this intent before serving items after restart. |
+
+The vault owns one private child Space. KVR receives a snapshot grant and
+an APPLY Channel scoped to that child and account generation. AP carries
+KVR frames on its own authenticated same-account connection. Sign-out
+fences that connection, clears the tier key, retires the child and removes
+the AP identity and its credential slots. It works offline. Program-label
+retirement is local to the instance. Account-wide deletion of a marked
+item uses the program’s explicit `forget`.
+
+The owner counts local and selected rows against the compartment limits.
+On import, an inactive local compartment’s label is unavailable. For an
+unknown owner tag the vault conservatively reserves the largest inactive
+local balance. A live program grant supplies its exact balance.
+[Selected KVR handoff](kvr.md#one-selected-replica) · [AP admission](sharing.md#account-sync-for-one-selected-store)
 
 ## Unlocking
 
@@ -357,8 +398,8 @@ QUIC ticket scope.
 | `identity` | Data | `01`, the slot in use, the 16-byte account ID, then the display label and the email, each after its length as one byte |
 
 An attempt uses the slot the credential in use does not, and claims it
-until it ends. Confirming a sign-in is one `put` of `identity`, which
-names the new slot. The AP client then forgets the pair it replaced. At
+until it ends. Confirmation stores the identity and selects the deposited
+key in the new slot. The AP client then forgets the pair it replaced. At
 the first profile record after each start, and when a new Home takes
 over, it reads `identity` again and forgets every pair that `identity`
 does not name and no attempt has claimed. An `identity` that does not
@@ -391,7 +432,7 @@ sequenceDiagram
     AP->>Vault: derive account-key.N, token
     AP-->>Home: Offer for this attempt
     Home->>AP: Confirm current attempt
-    AP->>Vault: put identity naming slot N
+    AP->>Vault: Confirm identity naming deposited slot N
     AP-->>Home: Display identity
 ```
 
@@ -405,7 +446,7 @@ right device secret still opens the earlier items. Enter never resets.
 A headless enrollment takes the same path. `profile.mjs` deposits the
 account key on the vault's socket and sends the slot, the account ID and
 the email on the profile socket. The AP client signs in through the relay
-and puts the identity when the relay admits the account the host named.
+and confirms the identity when the relay admits the account the host named.
 It keeps no token from that connection. An enrollment may replace a
 credential in use, or an identity that no longer reads, as a confirmation
 from Home does. Until the AP client's profile is ready, no sharing
@@ -447,6 +488,7 @@ finds every item.
 | Check | Where |
 | --- | --- |
 | Operations, limits, tag checks, the unlock port's records, the client over Channels, across two boots. Opens a slot and an item that Node's crypto sealed by the [key table](#keys). Signs the published account-key vector through `expand` and `sign`. | `./run.sh _build/tests/vault.g.bin`, twice. [Test](../src/tests/vault.g) |
+| Marked data and signing keys across three guests, offline conflicts, quotas, cross-account captured ciphertext, staged boot, offline sign-out and re-enrollment | Run `python3 tools/sharing/test-vault-account.py --host ADDRESS` using the [disposable AP fixture](../ap/guest.md#run-two-gardens). |
 | Normal starts, optional grants, same-name data and keys, reboot and build replacement, quota refusals, live slot reuse, interrupted retirement and label reuse | `python3 tools/sharing/test-vault-clients.py` using a private development unlock file. [Guest harness](../tools/sharing/test-vault-clients.py) |
 | A refused replacement, power cuts around the confirming `put`, a vault cell that ends, an enrollment over an identity that does not read, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |
 | Sign-in, cancel, refusal, offline reboot, a wrong device secret, the earlier credential under the right one, and reset | [Home harness](../tools/sharing/test-home-signin.py) |

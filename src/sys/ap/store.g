@@ -1,18 +1,3 @@
--- The owner chooses a local logical store for the confirmed account generation.
--- Its selected private tree and APPLY authority go directly to KVR.
-type Selection = rec generation u64, logical arr 16 byte
-
-fn logicalid account arr 16 byte -> arr 16 byte = {
-  var data = buffer 64 byte
-  for b in "garden.store.v1\0" { push data b }
-  for b in account { push data b }
-  for b in "vault.account.v1" { push data b }
-  let digest = sha256 data
-  var id = arr 16 byte
-  for i in 0..16 { id[i] = digest[i] }
-  id
-}
-
 fn context logical arr 16 byte -> buffer 64 byte = {
   var data = buffer 64 byte
   for b in "garden.store.transport.v1\0" { push data b }
@@ -52,7 +37,7 @@ type Binding = rec
   closed bool
 
 global binding Binding
-global wanted Selection
+global wanted std.account.Selection
 global revision int
 global attempt int
 global changing int
@@ -85,7 +70,7 @@ fn confirmed = {
 
 fn withdraw = {
   revision = revision + 1
-  wanted = Selection { }
+  wanted = std.account.Selection { }
   end binding
 }
 
@@ -123,7 +108,7 @@ fn bind h ref Binding, accountgeneration u64, local arr 16 byte, remote arr 16 b
 
 -- The profile epoch starts at zero before the first confirmation.
 -- Store selections number that first confirmed generation one.
-fn matches selection ref Selection, version int, p ref Profile -> bool = p.enrolled && current version && selection.generation == u64 version + 1 && std.ap.equal selection.logical (logicalid p.account)
+fn matches selection ref std.account.Selection, version int, p ref Profile -> bool = p.enrolled && current version && selection.generation == u64 version + 1 && std.ap.equal selection.logical (std.account.storeid p.account)
 
 -- Always prove the confirmed account on this connection. Source's independently
 -- renewable resume token and its early Join belong to the source connection.
@@ -136,7 +121,7 @@ fn writepart s ref std.quic.Stream, bytes str, version int, deadline MonoTime ->
   false
 }
 
-fn join p ref Profile, selection ref Selection, v ref std.vault.Link, s ref std.quic.Stream, r ref std.ap.Reader, state ref std.ap.Session, version int -> bool = {
+fn join p ref Profile, selection ref std.account.Selection, v ref std.vault.Link, s ref std.quic.Stream, r ref std.ap.Reader, state ref std.ap.Session, version int -> bool = {
   use std.ap
   if !matches selection version p then return false
   let nonce = ap.emailchallenge r s p.email
@@ -323,7 +308,7 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
   }
 }
 
-fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref Selection, p ref Profile, version int -> bool = {
+fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref std.account.Selection, p ref Profile, version int -> bool = {
   if !matches selection version p then return false
   let _, opened = std.quic.connect q p.ip p.port p.name[0..p.namesize] std.ap.ALPN p.ca[0..p.casize]
   if let conn = opened then {
@@ -347,9 +332,9 @@ fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref Select
 -- departure fences a suspended proof, write, receive and all queued frames.
 fn selections input rchan arr byte, wake wchan bool -> int = {
   for message in input {
-    if message.len == 0 then withdraw () else if let choice = decode Selection message then {
+    if message.len == 0 then withdraw () else if let choice = decode std.account.Selection message then {
       var selected = choice
-      if changing == 0 && active.enrolled && selected.generation == u64 epoch + 1 && std.ap.equal selected.logical (logicalid active.account) then {
+      if changing == 0 && active.enrolled && selected.generation == u64 epoch + 1 && std.ap.equal selected.logical (std.account.storeid active.account) then {
         withdraw ()
         wanted = selected
       } else continue

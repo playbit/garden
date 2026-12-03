@@ -21,7 +21,7 @@ fn main = {
 fn owner selectstore wchan arr byte, idle rchan bool = {
   var id = arr 16 byte
   for i in 0..16 { id[i] = byte (16 + i) }
-  let choice = sys.ap.store.Selection { 1, sys.ap.store.logicalid id }
+  let choice = std.account.Selection { 1, std.account.storeid id }
   assert send selectstore (encode choice)
   let _ = recv idle
 }

@@ -48,6 +48,7 @@ roles=""
 raw=""
 display=""
 vzrun_opts=""
+peer_ports=""
 network_mac=""
 mem=2048
 for arg; do
@@ -66,7 +67,7 @@ for arg; do
     options="$options $arg" ;;
   peer=* | replicator=*)
     roles=1
-    vzrun_opts="$vzrun_opts peer=$PWD/_build/garden.peer.sock account=$PWD/_build/garden.account"
+    peer_ports="peer=$PWD/_build/garden.peer.sock account=$PWD/_build/garden.account"
     options="$options $arg" ;;
   vault=*)
     roles=1
@@ -100,6 +101,7 @@ for arg; do
     ;;
   esac
 done
+vzrun_opts="$vzrun_opts $peer_ports"
 [ -n "$binaries" ] || _err "no binary to run"
 # Init supplies public resources to both initial cells and their program
 # catalog. An explicit boot owner or persistence diagnostic chooses its own path.

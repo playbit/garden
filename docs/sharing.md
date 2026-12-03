@@ -114,7 +114,9 @@ encodings, key derivations and interoperability vectors with the first client.
 
 ## Account sync for one selected store
 
-**Milestone 13 proposal.** Two instances signed in to the same account each
+**Milestone 13.** Vault step 5 implements the selected account tree. The
+round-level durability reports below remain part of the sharing proposal.
+Two instances signed in to the same account each
 select the vault's account-item tree. A marked data item written on A can
 be read on B, and a marked signing key can sign on B. Both instances can
 edit offline. The vault owns the choice of rows, their opaque names and their

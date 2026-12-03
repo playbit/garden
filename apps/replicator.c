@@ -904,6 +904,10 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
         m.kind == SYNC_ACK && waiting_ack && owner_path && k == owner_cell,
         "an ACK for the APPLY out");
     waiting_ack = 0;
+    if (account.enabled && m.count) {
+        account.full = 1;
+        owner_applied = SYS_E_FULL; /* leave the remote root wanted */
+    }
     if (m.applied < 0) {
         if (account.enabled) {
             if (m.applied != SYS_E_FULL && m.applied != KV_E_FULL) {
