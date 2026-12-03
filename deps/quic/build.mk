@@ -39,9 +39,9 @@ NGTCP2_SOURCES := $(addprefix lib/ngtcp2_,$(NGTCP2_UNITS)) crypto/shared crypto/
 NGTCP2_OBJS := $(addprefix $(QUIC_OBJ)/ngtcp2/,$(addsuffix .o,$(NGTCP2_SOURCES)))
 
 WOLFSSL_UNITS := internal keys quic ssl tls tls13 wolfio
-WOLFCRYPT_UNITS := aes asn chacha chacha20_poly1305 coding cpuid ecc ed25519 error fe_operations ge_operations hash hmac integer kdf \
-  logging md5 memory poly1305 random sha sha256 sha512 signature sp_int wc_encrypt wc_port wolfmath
-WOLFCRYPT_UNITS += $(addprefix port/arm/armv8-,$(addsuffix -asm_c,aes chacha poly1305 sha256 sha512) curve25519_c)
+WOLFCRYPT_UNITS := aes asn chacha chacha20_poly1305 coding cpuid curve25519 ecc ed25519 error fe_operations ge_operations hash hmac integer kdf \
+  logging md5 memory poly1305 random sha sha256 sha3 sha512 signature sp_int wc_encrypt wc_mlkem wc_mlkem_poly wc_port wolfmath
+WOLFCRYPT_UNITS += $(addprefix port/arm/armv8-,$(addsuffix -asm_c,aes chacha mlkem poly1305 sha256 sha3 sha512) curve25519_c)
 WOLFSSL_SOURCES := $(addprefix src/,$(WOLFSSL_UNITS)) $(addprefix wolfcrypt/src/,$(WOLFCRYPT_UNITS))
 WOLFSSL_OBJS := $(addprefix $(QUIC_OBJ)/wolfssl/,$(addsuffix .o,$(WOLFSSL_SOURCES)))
 

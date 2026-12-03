@@ -28,6 +28,15 @@ int quic_seed(unsigned char*, unsigned int);
 #define HAVE_ALPN
 #define HAVE_HKDF
 #define HAVE_ECC
+#define HAVE_CURVE25519
+#define WOLFSSL_HAVE_MLKEM
+#define WOLFSSL_PQC_HYBRIDS
+#define WOLFSSL_TLS_NO_MLKEM_STANDALONE
+#define WOLFSSL_NO_ML_KEM_512
+#define WOLFSSL_NO_ML_KEM_1024
+#define WOLFSSL_SHA3
+#define WOLFSSL_SHAKE128
+#define WOLFSSL_SHAKE256
 #define HAVE_ED25519
 #define NO_ED25519_SIGN
 #define NO_ED25519_MAKE_KEY
@@ -36,6 +45,11 @@ int quic_seed(unsigned char*, unsigned int);
  * upstream Arm routines in the same freestanding C build as the TLS code. */
 #define WOLFSSL_ARMASM
 #define WOLFSSL_ARMASM_INLINE
+/* Web cells target Armv8.0. Keep ML-KEM on the baseline NEON path when
+ * the target does not provide the Armv8.1 rounding multiply instructions. */
+#ifndef __ARM_FEATURE_QRDMX
+    #define WOLFSSL_AARCH64_NO_SQRDMLSH
+#endif
 #define HAVE_AESGCM
 #define WOLFSSL_AES_COUNTER
 #define WOLFSSL_AES_DIRECT

@@ -64,7 +64,10 @@ def check_capture(path):
 
 
 def check_routes(path, *wanted):
-    routes = {" ".join(line.split()[:2]) for line in path.read_text().splitlines()}
+    rows = [line.split() for line in path.read_text().splitlines()]
+    if any(len(row) != 5 or row[4] != "0x11ec" for row in rows):
+        raise RuntimeError("Go AP did not report X25519MLKEM768 on every authenticated Join")
+    routes = {" ".join(row[:2]) for row in rows}
     expected = {f"{actor} {route}" for actor in ("alice", "bob") for route in wanted}
     if not expected.issubset(routes):
         raise RuntimeError(f"expected authenticated Join for {sorted(expected)}, saw {sorted(routes)}")
@@ -281,6 +284,9 @@ def run_pair(args, author, recipient):
                     raise RuntimeError("author did not authenticate with accepted early data")
                 time.sleep(.03)
             check_routes(routes, "cold", "accept")
+            for instance in (author, recipient):
+                for mode in (b"full", b"resumed"):
+                    wait_log(instance, b"quic: garden-ap/2 X25519MLKEM768 (0x11ec) " + mode)
             (private / "reject-early").touch()
         else:
             if (private / "early").read_text():

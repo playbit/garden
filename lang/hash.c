@@ -1052,7 +1052,7 @@ static void body_instance(struct hasher* h, uint32_t g) {
     h->def = d;
     put_u8(h, K_FN);
     put_tok(h, def->tok);
-    put_u8(h, (fn->flags & NF_RAW) != 0);
+    put_u8(h, fn->flags & (NF_RAW | NF_SCRUB));
     put_u32(h, def->nvars);
     for (uint32_t k = 0; k < def->nvars; k++) {
         put_type(h, gn->bindings[k]);

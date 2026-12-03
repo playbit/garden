@@ -961,6 +961,8 @@ fi
 rm -rf "$OUT/cursor-tree"
 mkdir -p "$OUT/cursor-tree"
 printf 'fn f `use` int -> int = `use`\n\nfn g -> int = 1\n' > "$OUT/cursor-tree/a.g"
+# A column-zero call to a function named scrub continues its caller's body.
+printf 'fn scrub value str -> bool = value.len > 0\nfn call -> bool =\nscrub "yes"\n' > "$OUT/cursor-tree/call.g"
 if "$lang" cursor "$OUT/cursor-tree" > "$OUT/cursor-tree.out" 2>&1; then
   passed=$((passed + 1))
 else

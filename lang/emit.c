@@ -1398,6 +1398,35 @@ static void fn_params_copy(struct emitter* em, uint32_t g) {
     }
 }
 
+/* A scrubbed function's ordinary C entry owns only its arguments. The
+ * assembly boundary calls its body by address, so no optimizer can lift
+ * the body's native temporaries into its caller. The bool result is in w0. */
+static void scrub_entry(struct emitter* em, uint32_t g, uint32_t mark, const char* sig) {
+    char cb[CX_MAX];
+    eline(em, "struct g_scrub_args_%u {", g);
+    for (uint32_t i = mark; i < em->bind_count; i++) {
+        const struct ebind* b = &em->binds[i];
+        eline(em, "    %s %s;", ctype_val(em, b->type, cb), b->cname);
+    }
+    eline(em, "};");
+    eline(em, "static uint8_t g_scrub_body_%u(void*);", g);
+    eline(em, "%s {", sig);
+    eline(em, "    struct g_scrub_args_%u args = {", g);
+    for (uint32_t i = mark; i < em->bind_count; i++)
+        eline(em, "        %s,", em->binds[i].cname);
+    eline(em, "    };");
+    eline(em, "    uint8_t result = cell_scrub_call(g_scrub_body_%u, &args);", g);
+    eline(em, "    cell_erase(&args, sizeof args);");
+    eline(em, "    return result;");
+    eline(em, "}");
+    eline(em, "static uint8_t g_scrub_body_%u(void* arg) {", g);
+    eline(em, "    struct g_scrub_args_%u* args = arg;", g);
+    for (uint32_t i = mark; i < em->bind_count; i++) {
+        const struct ebind* b = &em->binds[i];
+        eline(em, "    %s %s = args->%s;", ctype_val(em, b->type, cb), b->cname, b->cname);
+    }
+}
+
 /* One instance as a C function: its prototype into the declarations, its
  * body into the code. A generic instance has its types refreshed on the
  * nodes first, as the stacks pass does. An instance that suspends is never
@@ -1439,7 +1468,10 @@ static void emit_function(struct emitter* em, uint32_t g) {
     fn_signature(em, g, sig, sizeof sig);
     ebuf_printf(&em->decls, "%s;\n", sig);
     eline(em, "");
-    eline(em, "%s {", sig);
+    if (fn->flags & NF_SCRUB)
+        scrub_entry(em, g, mark, sig);
+    else
+        eline(em, "%s {", sig);
     em->indent++;
     for (uint32_t b = mark; b < em->bind_count; b++) {
         eline(em, "(void)%s;", em->binds[b].cname);

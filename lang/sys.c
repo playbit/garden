@@ -108,6 +108,7 @@ static const struct builtin builtins[] = {
     { "moveobj", "", SB_MOVEOBJ },
     { "objref", "", SB_OBJREF },
     { "commit", "", SB_COMMIT }, /* commit a b: the roots named written back, durable */
+    { "erasebytes", "view byte", SB_ERASEBYTES },
     { "decode", "", SB_DECODE }, /* decode T bytes -> opt T */
     { "buffer", "", SB_EMPTY },  /* a type written as a value is its empty value */
     { "arr", "", SB_EMPTY },     /* arr n T, its zero value; arr T has none */

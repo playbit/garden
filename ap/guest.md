@@ -23,8 +23,10 @@ flowchart LR
 
 Build Garden with `gmake`. The AP integration tests take a standalone test
 peer in `GARDEN_AP_FIXTURE`. It supplies disposable accounts and lets the
-harness interrupt and resume the connection. To use the Playbit fixture,
-run these commands in a garden-ap checkout:
+harness interrupt and resume the connection. The PQC acceptance reads
+the negotiated TLS group from the Go peer for each relay join, blob
+upload connection and discovery connection. Build a garden-ap checkout
+that includes the [group observations](https://github.com/playbit/garden-ap/pull/6).
 
 ```sh
 mkdir -p _build

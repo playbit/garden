@@ -118,6 +118,12 @@ static int verify_certificate(int trusted, WOLFSSL_X509_STORE_CTX* store) {
     return c->name_matched;
 }
 
+static int ap_protocol(const uint8_t* alpn, size_t size) {
+    return (size == sizeof("garden-ap/2") - 1 && !memcmp(alpn, "garden-ap/2", size))
+        || (size == sizeof("garden-blob/2") - 1 && !memcmp(alpn, "garden-blob/2", size))
+        || (size == sizeof("garden-info/1") - 1 && !memcmp(alpn, "garden-info/1", size));
+}
+
 static int handshake(ngtcp2_conn* t, void* user) {
     (void)t;
     struct connection*   c = user;
@@ -125,7 +131,9 @@ static int handshake(ngtcp2_conn* t, void* user) {
     unsigned             len = 0;
     wolfSSL_get0_alpn_selected(c->tls, &alpn, &len);
     if (!c->name_matched || wolfSSL_get_verify_result(c->tls) != WOLFSSL_X509_V_OK
-        || len != c->alpn_len || alpn == NULL || memcmp(alpn, c->alpn, len) != 0)
+        || len != c->alpn_len || alpn == NULL || memcmp(alpn, c->alpn, len) != 0
+        || (ap_protocol(alpn, len)
+            && wolfSSL_get_negotiated_group(c->tls) != WOLFSSL_X25519MLKEM768))
     {
         c->verify_failed = 1;
         return NGTCP2_ERR_CALLBACK_FAILURE;
@@ -434,6 +442,21 @@ static int start_tls(struct connection* c, const struct quic_connect* q, const u
         return QUIC_VERIFY;
     c->tls = wolfSSL_new(c->context);
     if (!c->tls)
+        return QUIC_LOST;
+    /* Preserve the C provider's classical profile and its first P-256 share
+     * on public origins. Enabling ML-KEM changes wolfSSL's library defaults. */
+    int groups[] = {
+        WOLFSSL_ECC_SECP521R1, WOLFSSL_ECC_SECP384R1, WOLFSSL_ECC_SECP256R1, WOLFSSL_ECC_SECP224R1
+    };
+    int    count = (int)(sizeof groups / sizeof groups[0]);
+    word16 share = WOLFSSL_ECC_SECP256R1;
+    if (ap_protocol(alpn, q->alpn_len)) {
+        share = WOLFSSL_X25519MLKEM768;
+        groups[0] = share;
+        count = 1;
+    }
+    if (wolfSSL_set_groups(c->tls, groups, count) != WOLFSSL_SUCCESS
+        || wolfSSL_UseKeyShare(c->tls, share) != WOLFSSL_SUCCESS)
         return QUIC_LOST;
     wolfSSL_SetCertCbCtx(c->tls, c);
     c->ref.get_conn = get_conn;
