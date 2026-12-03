@@ -46,9 +46,10 @@ takes the place of 32 synchronous 2 KiB writes. The publisher checks for
 AP errors after at most 256 KiB, on a blocked write, and before COMMIT.
 The provider uses wolfCrypt's Arm implementation for packet protection,
 submits up to 32 ordinary UDP send operations per doorbell, and checks
-each result. Its short timer intervals use the architectural counter,
-reanchored to the supervisor's monotonic clock at least every 100 ms of
-active use.
+each result. Its QUIC packet timestamps use the architectural counter,
+reanchored to the supervisor's monotonic clock every 100 ms of active use.
+The wired measurements used this packet path before the subsequent fix
+to use supervisor time directly for local read, accept, DNS and retry waits.
 [Caller contract and memory budgets](../quic.md#caller-contract)
 
 All runs below used the ordinary 2 GiB VM on wired mbm1 and the same

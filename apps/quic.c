@@ -10,6 +10,7 @@
 #undef NGTCP2_CRYPTO_H
 #include "ngtcp2_conn.h"
 #include <wolfssl/quic.h>
+#include "apps/quic-clock.h"
 #include "apps/quic-dns.h"
 
 #define CONNECTIONS 4
@@ -70,28 +71,6 @@ static uint64_t          armed;
 static int64_t           retry_clock;
 static uint64_t          retry_due;
 static int               routed; /* the UDP device said datagrams have somewhere to go */
-
-static uint64_t now(void) {
-    /* The UDP timer uses Linux CLOCK_MONOTONIC. Interpolate its short intervals
-     * with the cell's architectural counter. Reanchor every 100 ms so Linux
-     * clock adjustments or a VM pause do not accumulate over a connection. */
-    static uint64_t hz, anchor_tick, anchor_ns, last_ns;
-    uint64_t        tick = cell_ticks();
-    if (!hz || tick < anchor_tick || tick - anchor_tick >= hz / 10) {
-        hz = cell_ticks_per_second();
-        cell_assert(hz >= 10 && hz <= UINT32_MAX);
-        int64_t ns = hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
-        cell_assert(ns >= 0);
-        anchor_ns = (uint64_t)ns;
-        anchor_tick = tick = cell_ticks();
-    }
-    uint64_t ns = anchor_ns + (tick - anchor_tick) * UINT64_C(1000000000) / hz;
-    /* Sampling either side of a doorbell can momentarily put the new anchor
-     * behind the previous estimate. ngtcp2 timestamps never run backward. */
-    if (ns > last_ns)
-        last_ns = ns;
-    return last_ns;
-}
 
 int quic_seed(unsigned char* bytes, unsigned int count) {
     while (count != 0) {
@@ -406,7 +385,7 @@ static int datagrams(
 static void send_connection_close(struct connection* c, const ngtcp2_ccerr* error) {
     struct sys_udp_datagram d;
     ngtcp2_ssize            n = ngtcp2_conn_write_connection_close(
-        c->transport, NULL, NULL, d.data, 1200, error, now());
+        c->transport, NULL, NULL, d.data, 1200, error, packet_now());
     if (n > 0) {
         uint16_t len = (uint16_t)n;
         (void)datagrams(c, &d, &len, 1);
@@ -484,7 +463,7 @@ static int start_transport(struct connection* c, const struct quic_connect* q) {
     c->path.remote = (ngtcp2_addr){ (ngtcp2_sockaddr*)&c->remote, sizeof c->remote };
     ngtcp2_settings settings;
     ngtcp2_settings_default(&settings);
-    settings.initial_ts = now();
+    settings.initial_ts = packet_now();
     settings.handshake_timeout = 5 * NGTCP2_SECONDS;
     settings.max_tx_udp_payload_size = 1200;
     settings.no_pmtud = 1;
@@ -623,7 +602,7 @@ static void connect_request(const struct sys_event* e) {
             && cell_msg_send(udp, &ask, sizeof ask, NULL, 0, SYS_MSG_NOW) >= 0)
         {
             memset(resolver, 0, sizeof resolver);
-            dns_begin(&q, reply, now() + 5 * NGTCP2_SECONDS);
+            dns_begin(&q, reply, deadline_after_ms(5000));
         } else {
             (void)respond(reply, op, status, NULL, 0);
             drop(&reply);
@@ -662,7 +641,7 @@ static int matches_reset(ngtcp2_conn* t, const uint8_t* bytes, size_t n) {
 }
 
 static void read_packet(struct connection* c, const uint8_t* bytes, size_t n) {
-    int rv = ngtcp2_conn_read_pkt(c->transport, &c->path, NULL, bytes, n, now());
+    int rv = ngtcp2_conn_read_pkt(c->transport, &c->path, NULL, bytes, n, packet_now());
     if (rv < 0 && rv != NGTCP2_ERR_DISCARD_PKT) {
         int verify = c->verify_failed || (!c->verified && rv == NGTCP2_ERR_CRYPTO);
         finish_connection(
@@ -818,9 +797,11 @@ static void open_stream(struct connection* c, unsigned op) {
     }
     if (!s) {
         if (op == QUIC_ACCEPT_UNI) {
-            if (!c->accept_deadline)
-                c->accept_deadline = now() + NGTCP2_SECONDS / 5;
-            if (now() < c->accept_deadline)
+            if (!c->accept_deadline) {
+                c->accept_deadline = deadline_after_ms(200);
+                return;
+            }
+            if (!deadline_reached(c->accept_deadline))
                 return;
             c->accept_deadline = 0;
         }
@@ -925,7 +906,7 @@ static void stream_request(
                 ngtcp2_conn_extend_max_offset(c->transport, n);
             return;
         } else if (m.op == QUIC_WAIT_READ && !s->rx_fin) {
-            s->read_deadline = now() + 200000000;
+            s->read_deadline = deadline_after_ms(200);
             return;
         } else
             status = s->rx_fin ? QUIC_EOF : QUIC_AGAIN;
@@ -1101,7 +1082,7 @@ static int transmit(struct connection* c, uint64_t ts) {
 }
 
 static int drive(void) {
-    uint64_t ts = now(), next = UINT64_MAX;
+    uint64_t ts = packet_now(), next = UINT64_MAX;
     int      live = 0;
     for (unsigned i = 0; i < CONNECTIONS; i++) {
         struct connection* c = &connections[i];
@@ -1145,7 +1126,7 @@ static int drive(void) {
                 if (s->received || s->rx_fin || s->rx_reset) {
                     s->read_deadline = 0;
                     stream_request(c, s, (struct quic_message){ QUIC_WAIT_READ, 0 }, NULL, 0, 0);
-                } else if (s->read_deadline <= ts) {
+                } else if (deadline_reached(s->read_deadline)) {
                     s->read_deadline = 0;
                     if (respond(s->endpoint, QUIC_WAIT_READ, QUIC_AGAIN, NULL, 0) < 0)
                         detach(c, s);
@@ -1163,7 +1144,8 @@ static int drive(void) {
         live++;
     }
     if (lookup.reply) {
-        if (ts >= lookup.expires) {
+        uint64_t dns_now = event_now();
+        if (dns_now >= lookup.expires) {
             (void)respond(lookup.reply, lookup.request.msg.op, QUIC_LOST, NULL, 0);
             drop(&lookup.reply);
             memset(&lookup, 0, sizeof lookup);
@@ -1171,7 +1153,7 @@ static int drive(void) {
             struct sys_udp_datagram d = { .kind = SYS_UDP_DATAGRAM, .port = 53 };
             uint64_t                due = lookup.expires;
             if (memcmp(resolver, d.address, 4)) {
-                if (ts >= lookup.retry) {
+                if (dns_now >= lookup.retry) {
                     memcpy(d.address, resolver, 4);
                     memcpy(d.data, lookup.query, lookup.length);
                     (void)cell_msg_send(
@@ -1181,7 +1163,7 @@ static int drive(void) {
                         NULL,
                         0,
                         SYS_MSG_NOW);
-                    lookup.retry = ts + NGTCP2_SECONDS;
+                    lookup.retry = dns_now + NGTCP2_SECONDS;
                 }
                 if (due > lookup.retry)
                     due = lookup.retry;
@@ -1191,7 +1173,7 @@ static int drive(void) {
             live++;
         }
     }
-    if (retry_due && ts >= retry_due) {
+    if (retry_due && deadline_reached(retry_due)) {
         retry_due = 0;
         const struct quic_offer expired = { .msg = { QUIC_WAIT_RETRY, QUIC_OK } };
         if (cell_msg_send(retry_clock, &expired, sizeof expired, NULL, 0, 0) < 0)
@@ -1239,6 +1221,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_msg_recv(service, 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
+        event_ns = UINT64_MAX;
         if (e->kind == SYS_EVENT_MESSAGE || e->kind == SYS_EVENT_CLOSED) {
             if (e->endpoint == (uint64_t)udp_recv) {
                 if (e->kind == SYS_EVENT_CLOSED)
@@ -1253,7 +1236,7 @@ void cell_main(const struct sys_boot_info* boot) {
                     retry_due = 0;
                     drop(&retry_clock);
                 } else {
-                    retry_due = now() + (uint64_t)ms * 1000000;
+                    retry_due = deadline_after_ms(ms);
                     cell_msg_recv(retry_clock, 1);
                 }
             } else if (service && e->endpoint == (uint64_t)service) {
