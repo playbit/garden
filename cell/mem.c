@@ -228,3 +228,10 @@ int memcmp(const void* a, const void* b, size_t n) {
     }
     return 0;
 }
+
+/* Volatile stores are observable even when the object is about to die. */
+void cell_erase(void* data, size_t size) {
+    volatile unsigned char* dst = data;
+    for (size_t i = 0; i < size; i++)
+        dst[i] = 0;
+}

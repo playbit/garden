@@ -195,6 +195,9 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 	}
 	if len(cert) == 4 {
 		conf.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if mode == "p256" && hello.HelloRetryRequest {
+				return nil, errors.New("P-256 key share missing from the first non-AP ClientHello")
+			}
 			switch hello.ServerName {
 			case "expired.garden.test":
 				return &cert[1], nil

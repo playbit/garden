@@ -364,7 +364,10 @@ static bool at_line_start(const char* src, uint32_t start, uint32_t off) {
 
 /* A token that begins a definition, as lang/parse.c starts_def reads one. */
 static bool def_start(const struct unit* t, const struct tok* k) {
-    if (k->kind == T_LOWER && k->len == 8 && memcmp(t->src + k->off, "resource", 8) == 0) {
+    if (k->kind == T_LOWER
+        && ((k->len == 8 && !memcmp(t->src + k->off, "resource", 8))
+            || (k->len == 5 && !memcmp(t->src + k->off, "scrub", 5))))
+    {
         return true;
     }
     return k->kind == T_FN || k->kind == T_TYPE || k->kind == T_GLOBAL || k->kind == T_PERSIST

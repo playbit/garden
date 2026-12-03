@@ -679,16 +679,17 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     char                  v[CX_MAX];
     out[0] = 0;
     switch (bi->special) {
-        case SB_PRINT:   xprint(em, n); return;
-        case SB_PUSH:    xpush(em, n, out); return;
-        case SB_TRIM:    xtrim(em, n); return;
+        case SB_PRINT:      xprint(em, n); return;
+        case SB_PUSH:       xpush(em, n, out); return;
+        case SB_TRIM:       xtrim(em, n); return;
+        case SB_ERASEBYTES: xerasebytes(em, n); return;
         case SB_NEWOBJ:
         case SB_OPENOBJ:
         case SB_MOVEOBJ:
-        case SB_OBJREF:  xchild(em, n, bi->special, out); return;
-        case SB_COMMIT:  xcommit(em, n); return;
-        case SB_CHANNEL: xchannel(em, n, out); return;
-        case SB_CLONE:   xclone(em, n, out); return;
+        case SB_OBJREF:     xchild(em, n, bi->special, out); return;
+        case SB_COMMIT:     xcommit(em, n); return;
+        case SB_CHANNEL:    xchannel(em, n, out); return;
+        case SB_CLONE:      xclone(em, n, out); return;
         case SB_DROP:
             if (ty(em, ntype(em, args))->kind == TY_CAP) {
                 xsys(em, "drop", n, out); /* CAP_DROP in sv */

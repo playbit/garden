@@ -193,7 +193,7 @@ def provider(stage, bind, port, publication, ssh):
         finally:
             if ssh:
                 state = control("state")
-                if len(state) == 5:
+                if len(state) >= 5:
                     print(f"Remote AP peak RSS {state[4]} bytes", flush=True)
                 proc.stdin.close()
                 proc.wait(timeout=20)
@@ -334,6 +334,9 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             wait("discovered read base " + publication["GARDEN_TEST_READ_BASE"])
             if args.provider == "g":
                 wait("quic: garden-info/1 X25519MLKEM768 (0x11ec) full")
+            state = control("state")
+            if len(state) != 8 or int(state[5]) < 1 or int(state[6]) < 1 or int(state[7]) != 0:
+                raise RuntimeError(f"Go AP did not observe hybrid upload and discovery: {state}")
             command(4)
             wait("signed-out put denied")
     # A new guest process reopens the signed-out profile while the AP is offline.

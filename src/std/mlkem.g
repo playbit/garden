@@ -179,7 +179,7 @@ fn decode input str, width int -> Poly = {
 }
 
 -- Algorithms 13 and 16. The caller supplies independent random d and z.
-fn generate seed str, out ref Private, publickey view byte -> bool = {
+scrub fn generate seed str, out ref Private, publickey view byte -> bool = {
   if seed.len != 64 || publickey.len != 1184 then return false
   var input = arr 33 byte
   for i in 0..32 { input[i] = seed[i] }
@@ -236,7 +236,7 @@ fn encrypt key ref Private, message str, coins str, ciphertext view byte = {
 
 -- Algorithms 15 and 18. Every full-length input yields a secret. Select
 -- J(z || c) on a mismatch without branching on the result of re-encryption.
-fn decapsulate key ref Private, ciphertext str, secret view byte -> bool = {
+scrub fn decapsulate key ref Private, ciphertext str, secret view byte -> bool = {
   if ciphertext.len != 1088 || secret.len != 32 then return false
   var producthat = arr 256 u32
   for i in 0..3 {

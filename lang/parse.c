@@ -706,6 +706,9 @@ static uint32_t parse_fn(struct parser* p, uint32_t d) {
         if (body == 0) {
             return 0;
         }
+    } else if (p->u->nodes[d].flags & NF_SCRUB) {
+        report(p, 2, "Syntax", "scrub fn requires a body");
+        return 0;
     }
     n = &p->u->nodes[d];
     n->a = params;
@@ -1849,7 +1852,8 @@ static uint32_t parse_block(struct parser* p) {
 
 static int starts_def(const struct parser* p, uint32_t pos) {
     uint8_t k = kind_at(p, pos);
-    if (tok_is_word(p, pos, "resource"))
+    if (tok_is_word(p, pos, "resource")
+        || (tok_is_word(p, pos, "scrub") && kind_at(p, pos + 1) == T_FN))
         return 1;
     return k == T_FN || k == T_TYPE || k == T_GLOBAL || k == T_PERSIST || k == T_CONST
         || k == T_RAW;
@@ -1987,19 +1991,23 @@ static uint32_t parse_def(struct parser* p) {
     uint8_t  k = kind(p);
     uint32_t d = 0;
     switch (k) {
+        case T_LOWER:
+            if (tok_is_word(p, p->pos, "resource")) {
+                d = node(p, N_RESOURCE, 0);
+                break;
+            }
+            if (!tok_is_word(p, p->pos, "scrub"))
+                break;
+            /* fall through */
         case T_RAW:
             d = node(p, N_FN, 0);
-            p->u->nodes[d].flags |= NF_RAW;
+            p->u->nodes[d].flags |= k == T_RAW ? NF_RAW : NF_SCRUB;
             advance(p);
             if (kind(p) != T_FN) {
                 p->def = d;
                 unexpected(p, "\"fn\"");
                 return 0;
             }
-            break;
-        case T_LOWER:
-            if (tok_is_word(p, p->pos, "resource"))
-                d = node(p, N_RESOURCE, 0);
             break;
         case T_FN:      d = node(p, N_FN, 0); break;
         case T_TYPE:    d = node(p, N_TYPE, 0); break;

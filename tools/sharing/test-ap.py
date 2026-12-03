@@ -63,7 +63,10 @@ def check_capture(path):
 
 
 def check_routes(path, *wanted):
-    routes = {" ".join(line.split()[:2]) for line in path.read_text().splitlines()}
+    rows = [line.split() for line in path.read_text().splitlines()]
+    if any(len(row) != 5 or row[4] != "0x11ec" for row in rows):
+        raise RuntimeError("Go AP did not report X25519MLKEM768 on every authenticated Join")
+    routes = {" ".join(row[:2]) for row in rows}
     expected = {f"{actor} {route}" for actor in ("alice", "bob") for route in wanted}
     if not expected.issubset(routes):
         raise RuntimeError(f"expected authenticated Join for {sorted(expected)}, saw {sorted(routes)}")

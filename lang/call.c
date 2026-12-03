@@ -904,7 +904,8 @@ static uint32_t call_builtin(
     uint32_t              name = at(ck, at(ck, n)->a)->tok;
     char                  buf[TYPE_STR_MAX];
     switch (bi->special) {
-        case SB_NONE: {
+        case SB_ERASEBYTES:
+        case SB_NONE:       {
             if (ck->sys_sig[s - 1] == TY_ERR) {
                 return TY_ERR; /* monotime without its MonoTime: said (lang/sys.c) */
             }

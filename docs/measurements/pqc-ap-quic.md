@@ -18,26 +18,26 @@ Only the measurement initramfs contained that instrumentation.
 
 | Pair | Negotiated group | CONNECT (ms) | Verified echo (bytes/s) | Peak provider RSS (KiB) |
 | ---: | --- | ---: | ---: | ---: |
-| 1 | X25519 | 11.987 | 337,125 | 1,840 |
-| 1 | X25519MLKEM768 | 13.691 | 339,022 | 1,916 |
-| 2 | X25519 | 17.595 | 327,423 | 1,840 |
-| 2 | X25519MLKEM768 | 12.795 | 265,746 | 1,916 |
-| 3 | X25519 | 9.437 | 365,128 | 1,840 |
-| 3 | X25519MLKEM768 | 13.762 | 387,313 | 1,916 |
+| 1 | X25519 | 7.812 | 458,502 | 1,840 |
+| 1 | X25519MLKEM768 | 8.097 | 511,074 | 2,148 |
+| 2 | X25519 | 7.018 | 493,681 | 1,840 |
+| 2 | X25519MLKEM768 | 8.563 | 466,408 | 2,148 |
+| 3 | X25519 | 7.592 | 483,611 | 1,840 |
+| 3 | X25519MLKEM768 | 8.257 | 510,587 | 2,148 |
 
-The median CONNECT took 11.987 ms with X25519 and 13.691 ms with
+The median CONNECT took 7.592 ms with X25519 and 8.257 ms with
 X25519MLKEM768. All three hybrid runs exceeded 128 KiB/s. Separate
 four-connection boots held four authenticated streams open at once and
 verified the replies in reverse order. Provider RSS peaked at 3,288 KiB
-with X25519 and 3,404 KiB with X25519MLKEM768 against the 65,536 KiB budget.
+with X25519 and 3,636 KiB with X25519MLKEM768 against the 65,536 KiB budget.
 
 | Server qlog observation, over the three bulk runs | X25519 | X25519MLKEM768 |
 | --- | ---: | ---: |
 | ClientHello (TLS bytes) | 281 | 1,394 |
 | Client Initial packets carrying ClientHello | 1 | 2 |
 | ServerHello (TLS bytes) | 90 | 1,178 |
-| TLS bytes in Initial and Handshake CRYPTO streams, both directions | 1,023–1,029 | 3,217–3,220 |
-| Total QUIC Initial and Handshake packet bytes, both directions | 2,514 | 5,625–5,677 |
+| TLS bytes in Initial and Handshake CRYPTO streams, both directions | 1,016–1,025 | 3,215–3,228 |
+| Total QUIC Initial and Handshake packet bytes, both directions | 2,514 | 5,623–5,685 |
 
 For each TLS stream, take the largest CRYPTO frame end offset in that
 direction and encryption level. Packet byte totals sum the qlog raw lengths
@@ -45,7 +45,7 @@ of Initial and Handshake packets, including padding and ACKs. The hybrid
 client sent its ClientHello in 940 and 454 byte fragments. Each run
 observed group `0x001d` or `0x11ec` as expected. The baseline flat binary's
 SHA-256 was `10ffd2932ebb1fb9e5dd3ce81a42faf2d67995d6af993d0a954c5380cfe373e3`.
-The hybrid binary's was `1eb7e8440d9da29fb9175a2415d99d1df38a2393e8e2ec5083f32c3e1de4c7a1`.
+The hybrid binary's was `c631feeac3e05a49af6059d513068957c31d274e4a49d81a21ac5bd7a6af3ce4`.
 
 To collect the hybrid packet counts and timings on a built checkout,
 set `QUIC_HOST` to a Mac IPv4 address reachable from the guest.

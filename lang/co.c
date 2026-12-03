@@ -469,9 +469,51 @@ uint32_t co_mark(struct co* co, struct checker* ck) {
     return ck->errors - errors;
 }
 
+/* The stack pass visits callees first. A scrubbed call may only leave
+ * scratch on the native stack. Other coroutine or growable data frames
+ * have a different lifetime and cannot be erased at this return. */
+static void check_scrubbed(struct co* co) {
+    struct checker* ck = co->ck;
+    uint8_t         outside[GNODES_MAX] = { 0 };
+    for (uint32_t i = 0; i < co->st->order_count; i++) {
+        uint32_t            g = co->st->order[i];
+        const struct gnode* gn = &ck->gnodes[g];
+        outside[g] = co->suspends[g] || co->st->ginfo[g].need;
+        for (uint32_t e = gn->edges; e; e = ck->edges[e].next) {
+            outside[g] |= ck->edges[e].go || outside[ck->edges[e].to];
+        }
+        if (gn->kind != G_FN || !(at(co, ck->defs[gn->def].node)->flags & NF_SCRUB))
+            continue;
+        ck->def = gn->def;
+        ck->stmt = 0;
+        const struct type* sig = ty(co, ck->defs[gn->def].type);
+        if (outside[g] || co->root[g] || gn->nblocks) {
+            check_error(
+                ck, 20, "Flow", "scrub fn requires ordinary calls and native stack storage");
+            continue;
+        }
+        uint32_t result = type_subst(ck, type_results(ck, sig->b), gn->bindings);
+        if (result != TY_BOOL || !sig->a) {
+            check_error(ck, 8, "Type", "scrub fn takes borrowed inputs and returns bool");
+            continue;
+        }
+        for (uint32_t l = sig->a; l; l = ty(co, l)->b) {
+            uint32_t t = type_subst(ck, ty(co, l)->a, gn->bindings);
+            uint8_t  k = ty(co, t)->kind;
+            if (k != TY_REF && k != TY_VIEW && k != TY_SLICE) {
+                check_error(ck, 8, "Type", "scrub fn parameters must be refs, views or slices");
+                break;
+            }
+        }
+    }
+    ck->def = 0;
+    ck->stmt = 0;
+}
+
 uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct out* out) {
     uint32_t errors = ck->errors;
     co->st = st;
+    check_scrubbed(co);
     root_needs(co);
     if (ck->errors == errors && out != NULL) {
         report(co, out);
