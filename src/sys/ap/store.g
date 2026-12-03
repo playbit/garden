@@ -189,7 +189,10 @@ type Stage = rec memory opt cap Memory, first arr 8 byte
 
 fn framed size int, head str -> bool = size >= 8 && size <= FRAME_MAX && head.len >= 8 && int (load u32 head 0) == size
 
+-- A QUIC read may return a fraction of a crypto chunk. Renew on each
+-- successful read; the absolute Send receipt limit stays independent.
 fn receive state ref std.ap.Session, r ref std.ap.Reader, s ref std.quic.Stream, n int, version int, remote arr 16 byte, deliver (fn Frame -> bool) -> bool = {
+  r.idle = 10sec
   let size = n - 89
   var staged = Stage { }
   var malformed = false

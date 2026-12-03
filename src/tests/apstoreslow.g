@@ -80,12 +80,12 @@ fn slowbody reads rchan arr byte, put wchan arr byte, body arr byte, timer std.q
     use std.quic
     let h = try decode quic.Header (try recv reads)
     assert h.op == quic.WaitRead
-    if pos < 8192 then {
+    if pos < 1024 then {
       assert quic.retryafter clock 3000
       let reply = try recv clock.inbox
       assert reply.head.op == quic.WaitRetry && reply.head.status == quic.Ok
     }
-    let n = if body.len - pos < 2048 then body.len - pos else 2048
+    let n = if pos < 1024 then 256 else if body.len - pos < 2048 then body.len - pos else 2048
     var reply = arr 2056 byte
     store reply 0 quic.Header { op = quic.WaitRead }
     for i in 0..n { reply[8 + i] = body[pos + i] }

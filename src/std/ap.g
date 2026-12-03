@@ -78,7 +78,11 @@ fn take r ref Reader, s ref quic.Stream, dest view byte -> bool = {
       let result = quic.waitread s
       if result.status == quic.Again then continue
       if result.status != quic.Ok then return false
-      if r.idle != 0 then r.deadline = monotime () + r.idle
+      if r.idle != 0 then {
+        let arrived = monotime ()
+        if r.deadline != 0 && arrived >= r.deadline then return false
+        r.deadline = arrived + r.idle
+      }
       for i in 0..result.bytes.len { r.pending[i] = result.bytes[i] }
       r.begin = 0
       r.end = result.bytes.len
@@ -407,7 +411,6 @@ fn readmessage state ref Session, r ref Reader, s ref quic.Stream, n int, select
     var discard = arr 2048 byte
     while left > 0 {
       let count = if left < 2048 then left else 2048
-      r.deadline = monotime () + 10sec
       if !take r s discard[0..count] then return None
       left = left - count
     }

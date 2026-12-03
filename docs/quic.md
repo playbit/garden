@@ -87,8 +87,11 @@ before sharing the connection service. The request has only its operation
 and reply Channel. The successful offer gives SEND and RECV on the clock.
 Send a four-byte little-endian delay of 1–3,200 milliseconds and wait for
 an empty `WAIT_RETRY/OK` offer on its reply direction. One arm may be
-outstanding. A malformed or overlapping arm closes the clock. A second
-reservation receives AGAIN while the clock is held. Ordinary connection
+outstanding. An arm with a wrong byte count, an out-of-range delay or an
+overlapping deadline closes the clock. Arm messages carry no capabilities.
+The G channel runtime discards a message with an unexpected attachment
+before the provider sees it. The C provider drops the attachment and closes
+the clock. A second reservation receives AGAIN while the clock is held. Ordinary connection
 load cannot occupy its queue or its place on the provider's UDP timer.
 
 The UDP endpoint sends and receives one `sys_udp_datagram` per message. Its
