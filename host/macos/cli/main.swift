@@ -19,7 +19,7 @@
 //   garden pause|resume [-n <name>] <cell>
 //   garden build [-n <name>] <app> [<where>]
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
-//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
+//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import <directory> | export [<where>] <directory>
@@ -305,17 +305,17 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 
 // ---- The boot space (docs/store.md, "The boot space") ------------------------
 
-// garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
+// garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]]
 // [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]: each <x> a hash in the cache or a binary
 // file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
-    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault"]
+    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner"]
     var parts: [String: String] = [:]
     for a in rest {
         guard let eq = a.firstIndex(of: "="), (["sv", "init"] + roleKeys).contains(String(a[..<eq])),
             parts[String(a[..<eq])] == nil
-        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]], each once") }
+        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]], each once") }
         parts[String(a[..<eq])] = String(a[a.index(after: eq)...])
     }
     guard let sv = parts["sv"], let initBinary = parts["init"], parts["gateway"] != nil else {

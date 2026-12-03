@@ -605,7 +605,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
     // No binary boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
-    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home=", "quic=", "quic_client=", "clipboard=", "fs=", "fsclient=", "vault="]
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source=", "home=", "quic=", "quic_client=", "clipboard=", "fs=", "fsclient=", "vault=", "storeowner="]
     if spec.binaries.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         throw Failure("a role names a cell of the line, and there is no binary: give the binaries, or none and no role")
     }
