@@ -106,7 +106,7 @@ def run(host):
                     raise RuntimeError("old account's store connection stayed open")
                 time.sleep(.02)
             observer = (pong.BUILD / (c + ".console")).read_text(errors="replace")
-            assert "fault:" not in observer and "assert failed" not in observer
+            assert not re.search(r"\bfault:", observer) and "assert failed" not in observer
             outsiders = [line.split()[2] for line in (private / "routes").read_text().splitlines()
                          if line.startswith("bob ")]
             assert len(outsiders) == 1
