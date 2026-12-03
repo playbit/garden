@@ -116,10 +116,10 @@ struct node {
     uint32_t next;
 };
 
-/* The size a unit may reach: its text is at most 2,144 KiB, and its tree has
+/* The size a unit may reach: its text is at most 2,152 KiB, and its tree has
  * fewer nodes than it has tokens. Decision: a source tree is one unit for
  * now, so these bound the tree; they were one file's. */
-#define SRC_MAX         (2144u << 10)
+#define SRC_MAX         (2152u << 10)
 #define EDIT_BYTES_MAX  (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
 #define AST_NODES_MAX   LEX_TOKENS_MAX
 #define OUT_MAX         (4u * SRC_MAX) /* the rendering adds spaces, never much */

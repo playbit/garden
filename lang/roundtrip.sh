@@ -281,7 +281,7 @@ graph a.store import uses "$OUT/short" >/dev/null
 
 # At the stored text limit, editable backticks must neither exhaust the byte
 # budget nor wrap a 99-column line and insert another semicolon token.
-source_bytes=$((2144 * 1024))
+source_bytes=$((2152 * 1024))
 limit=$OUT/legacy-limit
 mkdir -p "$limit/use"
 for ns in a b use/yy d; do
