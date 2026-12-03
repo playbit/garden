@@ -597,6 +597,7 @@ enum sys_special {
     SB_PRINT,
     SB_PUSH,
     SB_TRIM,
+    SB_ERASEBYTES, /* erasebytes dst: explicit erasure of borrowed storage */
     SB_CHANNEL,
     SB_ENDPOINT,
     SB_ENVELOPE, /* std.start.envelope T: init's optional service-grant channel */

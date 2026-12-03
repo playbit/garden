@@ -218,7 +218,7 @@ fn start connections ref arr 4 Connection, q ref std.quic.Request = {
         good = good && quic.p256dh.valid seed[88..120]
       }
       if !good then {
-        seed = arr 152 byte
+        erasebytes seed
         connectreply (clone q.reply) q.head.op quic.Lost
         return
       }
@@ -233,7 +233,7 @@ fn start connections ref arr 4 Connection, q ref std.quic.Request = {
       }
       let result = quic.transport.start states[i] q.body[0..n] q.body[n..a] q.body[a..b] seed[0..seedsize] (monotime ()) (walltime () / 1000000000) cached q.body[offset..offset + size]
       cached = quic.handshake.Ticket { }
-      seed = arr 152 byte
+      erasebytes seed
       if result != quic.Ok && result != quic.Again then {
         states[i] = quic.transport.State { }
         connectreply (clone q.reply) q.head.op result

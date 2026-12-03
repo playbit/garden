@@ -727,7 +727,7 @@ static void rt_send(struct emitter* em) {
         "    if (hcall(SYS_OP_RANDOM, (uintptr_t)g_bounce, (uint64_t)n, 0, 0, 0, 0) != 0) "
         "return 0;\n"
         "    memcpy(dst, g_bounce, (size_t)n);\n"
-        "    memset(g_bounce, 0, (size_t)n);\n"
+        "    cell_erase(g_bounce, (size_t)n);\n"
         "    return 1;\n"
         "}\n"
         "\n"
