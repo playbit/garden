@@ -119,7 +119,7 @@ fn idletimeout peer int -> int = (if peer > 0 && peer < IDLE_MS then peer else I
 
 fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int, cached ref handshake.Ticket, prefix str -> Status = {
   if prefix.len > s.prefix.len then return Invalid
-  if name.len == 0 || name.len > 253 || alpn.len == 0 || alpn.len > 63 || ca.len == 0 || ca.len > 3972 || entropy.len != 120 || now < 0 then return Invalid
+  if name.len == 0 || name.len > 253 || alpn.len == 0 || alpn.len > 63 || ca.len == 0 || ca.len > 3972 || entropy.len != (if tls.requireshybrid alpn then 152 else 120) || now < 0 then return Invalid
   s = State { result = Again, peersize = 12, begun = now, lastrecv = now, idle = idletimeout 0, probe = -1, prefixid = -1 }
   for i in 0..12 {
     s.original[i] = entropy[64 + i]
@@ -154,7 +154,7 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
   }
   let limits = ref cached.params
   let early = prefix.len > 0 && cached.early && limits.data >= prefix.len && limits.bidiremote >= prefix.len && limits.streams > 0
-  let hello = handshake.begin s.hs entropy[0..32] entropy[32..64] entropy[88..120] name alpn ca b[0..p] s.original cached wall now early
+  let hello = handshake.begin s.hs entropy[0..32] entropy[32..64] entropy[88..entropy.len] name alpn ca b[0..p] s.original cached wall now early
   if s.hs.failed || !initialflight s hello 940 then {
     s.result = Invalid
     return s.result

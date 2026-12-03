@@ -114,6 +114,12 @@ static int verify_certificate(int trusted, WOLFSSL_X509_STORE_CTX* store) {
     return c->name_matched;
 }
 
+static int ap_protocol(const uint8_t* alpn, size_t size) {
+    return (size == sizeof("garden-ap/2") - 1 && !memcmp(alpn, "garden-ap/2", size))
+        || (size == sizeof("garden-blob/2") - 1 && !memcmp(alpn, "garden-blob/2", size))
+        || (size == sizeof("garden-info/1") - 1 && !memcmp(alpn, "garden-info/1", size));
+}
+
 static int handshake(ngtcp2_conn* t, void* user) {
     (void)t;
     struct connection*   c = user;
@@ -121,7 +127,9 @@ static int handshake(ngtcp2_conn* t, void* user) {
     unsigned             len = 0;
     wolfSSL_get0_alpn_selected(c->tls, &alpn, &len);
     if (!c->name_matched || wolfSSL_get_verify_result(c->tls) != WOLFSSL_X509_V_OK
-        || len != c->alpn_len || alpn == NULL || memcmp(alpn, c->alpn, len) != 0)
+        || len != c->alpn_len || alpn == NULL || memcmp(alpn, c->alpn, len) != 0
+        || (ap_protocol(alpn, len)
+            && wolfSSL_get_negotiated_group(c->tls) != WOLFSSL_X25519MLKEM768))
     {
         c->verify_failed = 1;
         return NGTCP2_ERR_CALLBACK_FAILURE;
@@ -415,6 +423,12 @@ static int start_tls(struct connection* c, const struct quic_connect* q, const u
     c->tls = wolfSSL_new(c->context);
     if (!c->tls)
         return QUIC_LOST;
+    if (ap_protocol(alpn, q->alpn_len)) {
+        int group = WOLFSSL_X25519MLKEM768;
+        if (wolfSSL_set_groups(c->tls, &group, 1) != WOLFSSL_SUCCESS
+            || wolfSSL_UseKeyShare(c->tls, (word16)group) != WOLFSSL_SUCCESS)
+            return QUIC_LOST;
+    }
     wolfSSL_SetCertCbCtx(c->tls, c);
     c->ref.get_conn = get_conn;
     c->ref.user_data = c;

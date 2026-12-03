@@ -200,6 +200,9 @@ def run():
                     raise RuntimeError("author did not authenticate with accepted early data")
                 time.sleep(.03)
             check_routes(routes, "cold", "accept")
+            for instance in (author, recipient):
+                for mode in (b"full", b"resumed"):
+                    wait_log(instance, b"quic: garden-ap/2 X25519MLKEM768 (0x11ec) " + mode)
             (private / "reject-early").touch()
         else:
             if (private / "early").read_text():

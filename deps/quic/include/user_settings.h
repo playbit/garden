@@ -28,6 +28,15 @@ int quic_seed(unsigned char*, unsigned int);
 #define HAVE_ALPN
 #define HAVE_HKDF
 #define HAVE_ECC
+#define HAVE_CURVE25519
+#define WOLFSSL_HAVE_MLKEM
+#define WOLFSSL_PQC_HYBRIDS
+#define WOLFSSL_TLS_NO_MLKEM_STANDALONE
+#define WOLFSSL_NO_ML_KEM_512
+#define WOLFSSL_NO_ML_KEM_1024
+#define WOLFSSL_SHA3
+#define WOLFSSL_SHAKE128
+#define WOLFSSL_SHAKE256
 #define HAVE_ED25519
 #define NO_ED25519_SIGN
 #define NO_ED25519_MAKE_KEY
