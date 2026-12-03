@@ -1340,7 +1340,9 @@ compartment label used to reopen the sealed identity on device unlock. A
 creating locator with a zero physical ID awaits allocation. The vault saves
 the allocated ID before flushing the child and marking it ready. Its
 `retirement` root records a pending credential transition, the slot to
-keep (zero at sign-out), AP label and an optional sealed replacement row.
+keep, AP label and an optional sealed identity row. A zero slot with a
+sealed row installs the first identity and preserves other provisional
+slots. A zero slot without a row signs out and clears both slots.
 [Account row format and derivations](vault.md#account-items)
 
 The vault's default store is an ownerless PRIVATE labelled root. Its ID is

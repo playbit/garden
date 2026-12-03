@@ -304,7 +304,7 @@ deposit the credential and enable account items.
 | Program compartment | HMAC-SHA256 under the tier key over `garden.vault.program.v1`, NUL and the program’s label. The existing owner and name derivations use this compartment key. |
 | KVT key | 16-byte owner tag followed by the 32-byte name tag. |
 | KVT value | Kind and use (one byte each), a fresh 32-byte salt, then ciphertext and a 16-byte GCM tag. The row key, nonce and associated data follow the local item format. An explicit forget produces a KVT tombstone. |
-| Local lifecycle | The private parent records the issuing compartment label, logical and physical IDs and creation or retirement phase. A pending sign-out or replacement records the AP label, any retained slot and the sealed replacement identity. The vault finishes this intent before serving items after restart. |
+| Local lifecycle | The private parent records the issuing compartment label, logical and physical IDs and creation or retirement phase. The transition journal records the AP label, any retained slot and the sealed identity for confirmation or replacement. Sign-out records an empty identity. Recovery completes the transition before the vault serves ordinary items. |
 
 The vault owns one private child Space. KVR receives a snapshot grant and
 an APPLY Channel scoped to that child and account generation. AP carries
@@ -412,6 +412,9 @@ until it ends. Confirmation stores the identity and selects the deposited
 key in the new slot. AP cleans up each candidate item with the AP-only
 `forgetunused`. The vault finishes pending retirement and checks the sealed
 identity in the same request. It returns Exists for the current slot.
+The sealed transition record also covers first confirmation. If retiring an old
+Space is still blocked, AP can read the authenticated replacement identity
+from that record. Signing and replica use wait until cleanup succeeds.
 AP fences source transfers, uploads and the store connection before a live
 transition, drops its resume token and clears enrollment if the outcome
 cannot be read back. At

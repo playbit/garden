@@ -339,6 +339,7 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
                 let _ = send tx (account.packet account.STATUS generation "")
               } else {
                 let _ = send tx (account.packet account.OFFLINE generation "")
+                if !active.enrolled then { let _ = send tx (status ()) }
               }
               if epoch != before then { let _ = send wake (copy "\0") }
             }

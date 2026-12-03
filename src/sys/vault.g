@@ -166,6 +166,17 @@ fn find c ref Compartment, tag str -> int = {
 
 -- One commit: the row is whole on disk or the earlier one still is.
 fn storelocal c ref Compartment, name str, kind byte, purpose byte, plain str, replace bool -> std.vault.Status = {
+  let result = stagerow c name kind purpose plain replace
+  if result == std.vault.Ok then {
+    commit kept
+    tier.budgets ()
+  }
+  result
+}
+
+-- Stage a validated row. A first confirmation journals the sealed row
+-- before committing it, so device unlock can also finish creating its tier.
+fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, replace bool -> std.vault.Status = {
   use std.vault
   if name.len == 0 then return vault.Invalid
   let tag = nametag c name
@@ -204,24 +215,25 @@ fn storelocal c ref Compartment, name str, kind byte, purpose byte, plain str, r
   var row = Row { used = true, kind = kind, purpose = purpose, owner = c.owner, name = tag }
   seal c row plain
   kept.rows[place] = row
-  commit kept
-  tier.budgets ()
   vault.Ok
 }
 
 -- An item of another kind or use is absent to this read.
 fn read c ref Compartment, name str, kind byte, purpose byte, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
-  use std.vault
-  if name.len == 0 then return vault.Invalid
+  if name.len == 0 then return std.vault.Invalid
   let place = find c (nametag c name)
   if place < 0 then return tier.lookup c name kind purpose out
   let stored = kept.rows[place].kind
-  if stored != kind && !(kind == KEY && stored == DEPOSITED) || kept.rows[place].purpose != purpose then return vault.Absent
-  var plain = arr vault.VALUE_MAX byte
-  if !unseal c kept.rows[place] plain then return vault.Damaged
+  if stored != kind && !(kind == KEY && stored == DEPOSITED) || kept.rows[place].purpose != purpose then return std.vault.Absent
+  readrow c kept.rows[place] out
+}
+
+fn readrow c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
+  var plain = arr std.vault.VALUE_MAX byte
+  if !unseal c row plain then return std.vault.Damaged
   trim out
-  for i in 0..int kept.rows[place].size { push out plain[i] }
-  vault.Ok
+  for i in 0..int row.size { push out plain[i] }
+  std.vault.Ok
 }
 
 fn forget c ref Compartment, name str -> std.vault.Status = {
@@ -290,6 +302,8 @@ fn keepitem c ref Compartment, q ref std.vault.Request, marked bool -> std.vault
   storelocal c q.name KEY (purposeof q.purpose) q.data false
 }
 
+-- AP can learn the committed replacement while its old child is busy.
+-- Signing, ordinary items and a successful sign-out still wait for cleanup.
 fn serve c ref Compartment, q ref std.vault.Request -> std.vault.Reply = {
   use std.vault
   var reply = vault.Reply { serial = q.serial, status = vault.Invalid }
@@ -300,6 +314,13 @@ fn serve c ref Compartment, q ref std.vault.Request -> std.vault.Reply = {
   if retirement.pending then {
     var account = Compartment { account = true, label = retirement.label }
     enter account
+    if c.account && same c.label retirement.label && q.op == vault.Get && same q.name "identity" && retirement.replacement.used then {
+      reply.status = vault.Damaged
+      let row = ref retirement.replacement
+      if row.kind == DATA && same row.name (nametag c "identity") then reply.status = readrow c row reply.data
+      let _ = completeout account
+      return reply
+    }
     if !completeout account then {
       reply.status = vault.Full
       return reply
@@ -412,10 +433,14 @@ fn unlock secret str = {
 fn deposit name str, secret str -> std.vault.Status = {
   use std.vault
   if state != Open then return vault.Locked
-  if retirement.pending then return vault.Full
   if secret.len < vault.SECRET_MIN || secret.len > vault.SECRET_MAX then return vault.Invalid
   for i in 0..CLIENTS {
     if compartments[i].live && compartments[i].account then {
+      if retirement.pending then {
+        var issuer = Compartment { account = true, label = retirement.label }
+        enter issuer
+        if !completeout issuer then return vault.Full
+      }
       return storelocal compartments[i] name DEPOSITED (purposeof vault.Derives) secret false
     }
   }
@@ -446,14 +471,22 @@ fn clearrow c ref Compartment, name str = {
 fn completeout c ref Compartment -> bool = {
   if !tier.retire () then return false
   let tag = nametag c "identity"
-  let place = find c tag
+  var place = find c tag
   if retirement.replacement.used then {
+    if place < 0 && retirement.keep == 0 then {
+      for i in 0..ROWS {
+        if !kept.rows[i].used then {
+          place = i
+          break
+        }
+      }
+    }
     if place < 0 then return false
     kept.rows[place] = retirement.replacement
   } else clearrow c "identity"
   for i in 1..std.account.KEYSLOTS + 1 {
     let slot = byte i
-    if slot != retirement.keep then {
+    if (!retirement.replacement.used || retirement.keep != 0) && slot != retirement.keep then {
       clearrow c (std.account.keyname slot)
       clearrow c (std.account.signername slot)
     }
@@ -496,13 +529,19 @@ fn confirm c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
   let status = read c "identity" DATA 0 old
   if status != vault.Ok && status != vault.Absent && status != vault.Damaged then return status
   let replacing = status == vault.Damaged || status == vault.Ok && (old.len < 20 || !same old[2..18] q.data[2..18])
-  if replacing then {
+  if replacing || status == vault.Absent then {
     var next = Row { used = true, kind = DATA, owner = c.owner, name = nametag c "identity" }
-    seal c next q.data
-    retirement = Retirement { true, slot, c.label, next }
+    var keep = slot
+    if replacing then seal c next q.data else {
+      let written = stagerow c "identity" DATA 0 q.data true
+      if written != vault.Ok then return written
+      next = kept.rows[find c next.name]
+      keep = 0
+    }
+    retirement = Retirement { true, keep, c.label, next }
     commit retirement
     if !completeout c then return vault.Full
-  } else if status != vault.Ok || !same old q.data then {
+  } else if !same old q.data then {
     let written = storelocal c "identity" DATA 0 q.data true
     if written != vault.Ok then return written
   }

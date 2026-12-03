@@ -11,6 +11,7 @@ fn main = {
   identity[0] = 1
   identity[1] = 1
   identity[2] = 71
+  firstcut identity
   assert vault.status 1 std.vault.PutAccount "item" "private" == std.vault.Locked
   var marked = try std.vault.request std.vault.KeepAccount "key" (vault.devicesecret 7)
   marked.purpose = std.vault.Signs
@@ -107,4 +108,23 @@ fn pendingreplacement identity arr 20 byte = {
   assert saved.status == std.vault.Ok && vault.same next saved.data
   assert tests.vault.status 0 std.vault.Derive key "proof" == std.vault.Ok
   assert tests.vault.status 1 std.vault.PutAccount "new account" "ok" == std.vault.Ok
+}
+
+-- The first confirmation journal is on disk, but the identity row and
+-- locator have yet to be installed. Only the ordinary grant is live at
+-- unlock. Its first marked write needs the recovered tier immediately.
+fn firstcut identity arr 20 byte = {
+  use sys.vault
+  let c = ref vault.compartments[0]
+  let name = std.account.keyname 1
+  assert vault.deposit name (tests.vault.accountkey ()) == std.vault.Ok
+  var row = vault.Row { used = true, kind = vault.DATA, owner = c.owner, name = vault.nametag c "identity" }
+  vault.seal c row identity
+  vault.retirement = vault.Retirement { true, 0, c.label, row }
+  commit vault.retirement
+  c.live = false
+  vault.opened ()
+  assert tests.vault.status 1 std.vault.PutAccount "after cut" "ok" == std.vault.Ok
+  c.live = true
+  assert tests.vault.status 0 std.vault.SignOut "" "" == std.vault.Ok
 }

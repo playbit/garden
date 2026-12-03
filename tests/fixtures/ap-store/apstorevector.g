@@ -29,6 +29,7 @@ fn main = {
   routes secret room account sender dest
   confirmaccount account
   retryselection ()
+  recovered ()
   unresolved false
   unresolved true
   print "selected store derivations, membership, tag and frame bounds passed\n"
@@ -69,6 +70,40 @@ fn vaultputs input rchan arr byte, replies wchan arr byte -> bool = {
     let req = try decode vault.Request (try recv input)
     assert req.op == (if i == 1 then vault.SelectAccount else vault.Confirm)
     let answer = vault.Reply { serial = req.serial, status = (if i == 2 then vault.Invalid else vault.Ok) }
+    assert send replies (encode answer)
+  }
+  true
+}
+
+fn recovered = {
+  use sys.ap std.vault
+  let tx, requests = channel arr byte
+  let replies, rx = channel arr byte
+  var link = vault.link tx rx
+  var c = ap.account.Candidate { profile = ap.Profile { slot = 2 } }
+  c.profile.account[0] = 53
+  assert ap.account.claim 2
+  let work = go journalreply requests replies (ap.account.identity c.profile)
+  assert ap.account.confirm link c true
+  ap.account.release link 2
+  assert ap.active.enrolled && ap.active.slot == 2 && ap.active.account[0] == 53
+  assert ap.store.retrygeneration == ap.active.generation
+  assert try await work
+}
+
+fn journalreply input rchan arr byte, replies wchan arr byte, identity arr byte -> bool = {
+  use std.vault
+  for i in 0..5 {
+    let req = try decode vault.Request (try recv input)
+    var answer = vault.Reply { serial = req.serial, status = vault.Full }
+    if i == 0 then assert req.op == vault.Confirm else if i == 1 then {
+      assert req.op == vault.Get
+      answer.status = vault.Ok
+      for b in identity { push answer.data b }
+    } else if i == 2 then assert req.op == vault.SelectAccount else {
+      assert req.op == vault.ForgetUnused
+      answer.status = vault.Absent
+    }
     assert send replies (encode answer)
   }
   true
