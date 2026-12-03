@@ -9,7 +9,7 @@ type Candidate = rec
   peer arr 16 byte
 
 -- The account ID, display label and email, and the slot of the key pair
--- in use: one data item, so that confirming a sign-in is one put.
+-- in use form one sealed identity item.
 const IDENTITY str = "identity"
 
 fn identity p ref Profile -> arr byte = {
@@ -40,9 +40,11 @@ fn held value str, p ref Profile -> bool = {
   true
 }
 
+fn forgetunused v ref std.vault.Link, name str -> std.vault.Status = std.vault.outcome v (std.vault.submit v std.vault.ForgetUnused std.vault.Plain name "" "" "")
+
 fn discard v ref std.vault.Link, slot byte = {
-  let _ = std.vault.forget v (std.account.keyname slot)
-  let _ = std.vault.forget v (std.account.signername slot)
+  let _ = forgetunused v (std.account.keyname slot)
+  let _ = forgetunused v (std.account.signername slot)
 }
 
 -- An attempt that ended without a confirmation leaves no key behind. The
@@ -73,6 +75,23 @@ fn release v ref std.vault.Link, slot byte = {
   claimed[int slot - 1] = false
 }
 
+-- A failed confirmation can leave the earlier credential current after AP
+-- fenced its connection. Republish that selection even in the same epoch.
+fn selectaccount v ref std.vault.Link = {
+  use std.vault
+  let generation = active.generation
+  let slot = active.slot
+  let saved = identity active
+  var version = arr 8 byte
+  store version 0 generation
+  let result = vault.outcome v (vault.submit v vault.SelectAccount vault.Plain (std.account.keyname slot) "" saved version)
+  if active.generation != generation then return
+  let previous = store.retrygeneration
+  store.retrygeneration = if result == vault.Full then generation else 0
+  if store.retrygeneration != previous then store.notify store.binding
+  if result != vault.Ok && result != vault.Absent && result != vault.Full then print "Garden AP account store unavailable\n"
+}
+
 -- What the vault holds is what this cell is. Read after the vault's last
 -- put, so a confirmation whose reply was lost is seen, and then forget
 -- every pair that neither the identity names nor an attempt holds: a
@@ -83,6 +102,17 @@ fn release v ref std.vault.Link, slot byte = {
 -- channel operation, as confirm and signout do: what holds the earlier
 -- account then writes nothing into the new one.
 fn reload v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status = {
+  if busy then return std.vault.Full
+  busy = true
+  let status = loadidentity v live changed
+  busy = false
+  status
+}
+
+global busy bool
+global uncertain bool
+
+fn loadidentity v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status = {
   use std.vault
   let status, kept = vault.get v IDENTITY
   if status != vault.Ok && status != vault.Absent && status != vault.Damaged then return status
@@ -95,10 +125,15 @@ fn reload v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status 
       changed = true
       accountchanged live
     }
+    if result == vault.Ok then { selectaccount v }
   } else if status == vault.Absent && active.enrolled then {
     forgotten ()
     changed = true
     accountchanged live
+  }
+  if result == vault.Ok || result == vault.Absent then {
+    if uncertain then changed = true
+    uncertain = false
   }
   for slot in 1..std.account.KEYSLOTS + 1 { if !claimed[slot - 1] then retire v (byte slot) }
   result
@@ -124,7 +159,8 @@ fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, e
   use std.ap std.account std.vault
   var answer = Candidate { serial = serial, status = account.OFFLINE }
   let signer = account.signername slot
-  let _ = vault.forget v signer
+  let cleaned = forgetunused v signer
+  if cleaned != vault.Ok && cleaned != vault.Absent then return answer
   let expanded = vault.expand v (account.keyname slot) "app.playbit.account-key.v1" "app.playbit.account.signing.v1" signer vault.Signs
   if expanded == vault.Absent then answer.status = account.REFUSED
   if expanded != vault.Ok then return answer
@@ -175,27 +211,35 @@ fn prove service std.quic.Service, keeper std.vault.Link, p Profile, slot byte, 
   0
 }
 
--- A lost reply can follow a committed write. Read the durable identity
--- before allowing the old selection to reconnect. A definitive refusal
--- kept that identity and the owner can resume with a fresh pair.
-fn settle v ref std.vault.Link, status std.vault.Status = {
-  if status == std.vault.Closed then {
-    var changed = false
-    let readback = reload v true changed
-    if readback != std.vault.Ok && readback != std.vault.Absent then store.withdraw ()
+-- A lost reply can follow a durable commit. Read the identity under the
+-- fence before letting the owner reconnect to either replica.
+fn readback v ref std.vault.Link, live bool -> std.vault.Status = {
+  var changed = false
+  let status = loadidentity v live changed
+  if status != std.vault.Ok && status != std.vault.Absent then {
+    uncertain = true
+    forgotten ()
+    accountchanged live
+    store.withdraw ()
   }
-  if status != std.vault.Ok then store.upcoming = store.Selection { }
-  store.settled ()
+  status
 }
 
--- One put names the new pair. The pair it replaced goes after it, so a
--- power cut on either side leaves an identity whose keys exist.
 fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
+  use std.vault
+  if busy then return false
+  busy = true
   let replaced = active.slot
-  if live then store.fence ()
-  let stored = std.vault.put v IDENTITY (identity c.profile)
-  if live then settle v stored
-  if stored != std.vault.Ok then return false
+  if live then fence ()
+  let stored = vault.outcome v (vault.submit v vault.Confirm vault.Plain (std.account.keyname c.profile.slot) "" (identity c.profile) "")
+  if stored != vault.Ok then {
+    store.upcoming = std.account.Selection { }
+    let committed = (stored == vault.Closed || stored == vault.Full || stored == vault.Damaged) && readback v live == vault.Ok && active.slot == c.profile.slot && std.ap.equal active.account c.profile.account
+    if live then store.settled ()
+    busy = false
+    return committed
+  }
+  uncertain = false
   active.account = c.profile.account
   active.slot = c.profile.slot
   active.display = c.profile.display
@@ -204,19 +248,43 @@ fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   active.scope = c.profile.scope
   active.enrolled = true
   accountchanged live
+  if live then store.settled ()
+  selectaccount v
   if replaced != 0 && replaced != active.slot then discard v replaced
+  busy = false
   true
 }
 
-fn signout v ref std.vault.Link -> bool = {
+-- Fence every authenticated transport before submitting the durable intent.
+fn fence = {
   store.fence ()
-  let status = std.vault.forget v IDENTITY
-  settle v status
-  if status != std.vault.Ok && status != std.vault.Absent then return false
-  let slot = active.slot
+  epoch = epoch + 1
+  uploadconnection = None
+  active.token = arr 32 byte
+  active.scope = arr 32 byte
+}
+
+fn signout v ref std.vault.Link -> bool = {
+  use std.vault
+  if busy then return false
+  busy = true
+  fence ()
+  var status = vault.Full
+  let deadline = monotime () + 3sec
+  while status == vault.Full && monotime () < deadline {
+    status = vault.outcome v (vault.submit v vault.SignOut vault.Plain "" "" "" "")
+  }
+  if status != vault.Ok && status != vault.Absent then {
+    let committed = (status == vault.Closed || status == vault.Full) && readback v true == vault.Absent
+    store.settled ()
+    busy = false
+    return committed
+  }
+  uncertain = false
   forgotten ()
   accountchanged true
-  if slot != 0 then discard v slot
+  store.settled ()
+  busy = false
   true
 }
 
@@ -255,15 +323,16 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             }
           } else if op == account.CONFIRM && generation == serial && pending && candidate.status == account.OFFER then {
             pending = false
+            let before = epoch
             let confirmed = confirm v candidate true
             release v slot
             slot = 0
             if confirmed then {
               let _ = send tx (account.packet account.STATUS serial active.display)
-              let _ = send wake (copy "\0")
             } else {
-              let _ = send tx (account.packet account.OFFLINE serial "")
+              let _ = send tx (account.packet (if uncertain then account.UNCONFIRMED else account.OFFLINE) serial "")
             }
+            if epoch != before then { let _ = send wake (copy "\0") }
             candidate = Candidate { }
           } else if op == account.CANCEL && generation == serial || op == account.SIGNOUT && generation > serial then {
             job.worker = None
@@ -272,13 +341,14 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             candidate = Candidate { }
             serial = generation
             pending = false
-            if op == account.SIGNOUT && active.enrolled then {
+            if op == account.SIGNOUT then {
+              let before = epoch
               if signout v then {
                 let _ = send tx (account.packet account.STATUS generation "")
-                let _ = send wake (copy "\0")
               } else {
-                let _ = send tx (account.packet account.OFFLINE generation "")
+                let _ = send tx (account.packet (if uncertain then account.UNCONFIRMED else account.OFFLINE) generation "")
               }
+              if epoch != before then { let _ = send wake (copy "\0") }
             }
           }
         }

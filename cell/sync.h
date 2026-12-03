@@ -21,7 +21,7 @@
 
 struct sync_message { /* 32 bytes */
     uint32_t kind;
-    uint32_t count;      /* APPLY: entries in the batch */
+    uint32_t count;      /* APPLY: entries in batch. ACK: 1 when winners exceeded quota. */
     uint64_t bytes;      /* APPLY: the batch's bytes in the object */
     int64_t  applied;    /* ACK: entries written, or an error */
     uint64_t generation; /* ACK: the store's generation after the commit */

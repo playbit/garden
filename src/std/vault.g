@@ -20,7 +20,7 @@ const SEED int = 32
 
 -- Deposit and Reset are Home's, on its control Channel. The rest are a
 -- client's, on its compartment Channel.
-type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9
+type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9 | PutAccount#10 | KeepAccount#11 | Confirm#12 | SignOut#13 | SelectAccount#14 | ForgetUnused#15
 
 -- What a key item does, fixed when it is kept. A data item has no use.
 type Use = enum#u32 Plain#0 | Signs#1 | Derives#2
@@ -80,6 +80,11 @@ fn status reply str -> Status = {
   if let r = decode Reply reply then return r.status
   Closed
 }
+
+-- Mark an item for the confirmed account. Unmarked put and keep stay local.
+fn putaccount v ref Link, name str, data str -> Status = if fits name "" data "" then outcome v (submit v PutAccount Plain name "" data "") else Invalid
+
+fn keepaccount v ref Link, name str, secret str, purpose Use -> Status = if fits name "" secret "" then outcome v (submit v KeepAccount purpose name "" secret "") else Invalid
 
 -- A data item's value from a reply. None unless the status is Ok.
 fn value reply str -> arr byte = {

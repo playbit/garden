@@ -55,6 +55,7 @@ fn main = {
   snapshots ()
   fragments ()
   dialogeof ()
+  resetpending seed
   profiles ()
   print "Garden AP transcript and encryption vectors passed\n"
 }
@@ -153,6 +154,45 @@ fn dialogeof = {
     assert signin.error == signin.Unconfirmed && signin.name.len == signedin
     signin.cancel ()
     assert !signin.dialog
+  }
+}
+
+-- A reset can commit before physical cleanup finishes. Only a fresh deposit
+-- may resume the held sign-in; another reset could erase newer vault items.
+fn resetpending seed arr 16 byte = {
+  use sys.home.signin std.vault
+  trim signin.name
+  trim signin.address
+  for b in "bob@example.invalid" { push signin.address b }
+  signin.available = true
+  signin.keeps = true
+  for attempt in 0..3 {
+    signin.dialog = true
+    signin.error = signin.Locked
+    signin.secret = seed
+    signin.reset ()
+    let reset = try decode vault.Request signin.outgoing
+    assert reset.op == vault.Reset
+    if attempt == 0 then {
+      signin.kept (encode vault.Reply { serial = reset.serial, status = vault.Locked })
+      assert signin.error == signin.Unkept && std.ap.equal signin.secret (arr 16 byte)
+    } else {
+      signin.kept (encode vault.Reply { serial = reset.serial, status = vault.Full })
+      assert signin.error == signin.ResetPending && !signin.pending && !signin.editing ()
+      assert std.ap.equal signin.secret seed
+      if attempt == 2 then {
+        for i in 0..2 {
+          signin.submit ()
+          let q = try decode vault.Request signin.outgoing
+          assert q.op == vault.Deposit && std.ap.equal q.name (std.account.keyname 1) && std.ap.equal q.data seed
+          signin.kept (encode vault.Reply { serial = q.serial, status = (if i == 0 then vault.Full else vault.Ok) })
+          if i == 0 then assert signin.error == signin.StorageFull && !signin.pending && std.ap.equal signin.secret seed
+        }
+        assert signin.command[0] == std.account.BEGIN && signin.command[9] == 1 && std.ap.equal signin.command[10..signin.command.len] "bob@example.invalid"
+      }
+    }
+    signin.cancel ()
+    assert !signin.dialog && std.ap.equal signin.secret (arr 16 byte)
   }
 }
 

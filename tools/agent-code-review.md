@@ -33,7 +33,8 @@ the author.
   git worktree add --detach ~/playbit/garden.review-<N> FETCH_HEAD
   ```
 
-  The first build in the worktree fetches the pinned Linux package.
+  Check that the fetched commit matches the PR's head OID. Review the diff
+  from its merge base with the PR's base OID, fetching the base if needed.
   Remove the worktree when the review is posted.
 - A PR you review as its reviewer (section 1): before anything else, label
   it, so that the person sees a review is running. Note which of the
@@ -51,19 +52,17 @@ the author.
 - A branch: the change is everything since its merge base with `origin/main`
   (`git fetch origin` first), committed or not. Review it where it is; change
   nothing in it.
-- Read AGENTS.md (sections 2 and 5 are the rules a change must meet),
-  docs/project.md and the design note of the milestone the change serves
-  (docs/m*.md, docs/kv*.md, docs/stacks.md, docs/mailbox.md, docs/lang.md),
-  and docs/concurrency.md 8 for what every milestone must respect. The PR
-  description names the milestone and the acceptance criterion (AGENTS.md
-  3.2); if it does not, that is a finding.
+- Read AGENTS.md and the relevant design note. Flag a missing milestone
+  or acceptance criterion in the PR description (AGENTS.md 3.2). For
+  platform changes, start with docs/project.md and `cell/sys.h`. Check the
+  applicable concurrency and movement invariants in docs/concurrency.md
+  for M1 and later.
 
 ### Scope
 
-A large PR is reviewed in areas, by subsystem (`sv/`, `cell/`, `lib/`,
-`lang/`, `apps/`, `tests/`, `docs/`) or by behaviour. An area includes its callers and
-its effects across the boundary: a change to `cell/sys.h` is reviewed on both
-sides, in `sv` and in the cell runtime, and in every app that uses the op.
+A large PR is reviewed in areas, by subsystem or by behaviour. Follow
+each change across its boundary. For a change to an op in `cell/sys.h`,
+review `sv`, the cell runtime and every app that uses the op.
 Finish the Find and Refute passes for an area and post its review before
 moving on, so that a long review is not held until its end; when areas go to
 parallel subagents, one agent collects, deduplicates and posts.
@@ -73,9 +72,11 @@ parallel subagents, one agent collects, deduplicates and posts.
 Review the diff once per lens, in separate passes with fresh eyes (separate
 subagents if you have them). Work from the diff and the code, not from the PR
 description's claims: its "Verified" section says what the author believes
-ran, not what the code does. Every finding has `file:line` at the reviewed
-head and a concrete failure scenario (the inputs or state, then the wrong
-result). Returning nothing is fine.
+ran, not what the code does. Cite the relevant lines for each finding.
+For a bug, give the input or state and the wrong result. For a design
+finding, trace a current caller and show the extra work or state the
+design requires. For a missing requirement, cite the rule and the gap.
+Returning nothing is fine.
 
 1. **Correctness.** Does the code do what the design note says, in every
    branch of the `switch`, at the limits (0, 1, the maximum, the first and
@@ -84,10 +85,9 @@ result). Returning nothing is fine.
    every IPA bounds-checked before use, every op and flag validated, every
    length distrusted, every capability's rights checked before the object is
    touched (AGENTS.md 2.4)? Could a cell reach memory, an object or a cell
-   it holds no capability for, or make `sv` loop, allocate or fault? Was
-   what a cell may do broadened, silently or not? These are the most severe
-   findings there are: a violated invariant in Tier A means a cell escapes,
-   data is corrupted or authority is bypassed (AGENTS.md 2.6).
+   it holds no capability for, force unbounded work or make `sv` fault?
+   Identify any new authority and trace who can exercise it. Rank a
+   finding by the consequence the evidence supports.
 3. **Removed behaviour.** What did the diff delete, and who depended on it?
    A superseded shape is to be removed whole, with its tests, docs and
    constants, and without aliases or fallbacks (AGENTS.md, the box at the
@@ -97,11 +97,13 @@ result). Returning nothing is fine.
 4. **Callers and cross-file effects.** Both sides of every protocol:
    `cell/sys.h` (sv and the cell runtime), `cell/scene.h` (the compositor and
    its clients), the sync frames of docs/kvts.md, the agent port of
-   docs/m6.md. The `.g` twins beside the C apps (`tests.clicker` must still
-   print the C clicker's transcript). The language: a change in `lang/` is
-   checked by `lang/test.sh` and the examples in docs/lang.md.
+   docs/m6.md. Where G and C programs share a contract, check both (for
+   example, the scripted clicker transcript in `src/tests/` and `tests/`).
+   For language changes check the compiler suite and run
+   `gmake test-lang-docs` for the examples in docs/lang.md.
 5. **Concurrency and resource bounds.** The invariants of
-   docs/concurrency.md; everything under the one lock; the deadlock rule.
+   docs/concurrency.md and the locking and deadlock rules in docs/m3.md.
+   Check what must hold `sv_lock` and what must run outside it.
    Every table, queue and buffer in `sv` and `cell` has a compile-time
    maximum, nothing allocates in steady state on the cell-to-`sv` path,
    every loop has an obvious bound, nothing recurses, a full table is a
@@ -112,43 +114,60 @@ result). Returning nothing is fine.
    constant of the guest memory map or the ring is redefined elsewhere, and
    every new one says why its value is what it is (AGENTS.md 5). A struct
    crossing the boundary has fixed-width fields, explicit padding and a
-   stated size. A change under docs/store.md keeps what a person stored
-   readable, or the contract is updated in the same change and the PR says
-   so. High-blast-radius changes (AGENTS.md 3.9) are flagged in the
-   description with links to the lines; a missing flag is a finding.
+   stated size. A change to a format covered by docs/store.md needs a new
+   format version and a written way to read the old one. For the changes
+   listed in AGENTS.md 3.9, check that the PR links to the exact lines and
+   requests human review.
 7. **Tests and measurement.** Which [test runs](../docs/running.md#tests-by-subsystem)
-   does this change concern, and does the PR say they ran? A
-   change on the cell-to-`sv` path (ring, doorbell, exit handling, MMU
-   setup) has before-and-after numbers in an entry of its own under
-   docs/measurements/ with the machine, kernel, page size and nesting, or
-   it is a finding (AGENTS.md 2.5); so is an entry appended to another
-   one's file, and a moved number whose row in
-   docs/measurements/README.md still has the old value. A change to what is drawn has frame hashes or screenshots. A change
-   in `lib/` has its model test extended when the confidence is worth the
-   cost; a removed behaviour has its test removed with it.
-8. **Conventions.** Tiger Style in Tier A (`sv/`, `cell/`), not in `apps/`
-   and `tests/`, which are written plain and earn no finding for a missing assertion.
-   Assertions paired across a boundary. Every syscall and ioctl result
-   checked. Fixed-width integers, no implicit narrowing, sizes in bytes
-   unless the name says otherwise, functions under about 70 lines. The Arm
-   ARM or KVM API section cited in a comment wherever MMU, exception or KVM
-   code changed (AGENTS.md 3.1). Docs and Mermaid diagrams updated with the
-   design they describe. No run logs, dumps or screenshots in the diff
-   (AGENTS.md 3.8). The chat URI in the PR description (AGENTS.md 3.6).
-   Formatting is not a finding: `make` runs `tools/format.sh` first.
+   does this change concern, and does the PR say they ran? For changes to
+   the ring, doorbell, scheduling, fault handling or mapping, check the
+   before-and-after `tests/hello` numbers against the
+   [measurement procedure](../docs/measurements/README.md#adding-an-entry).
+   The PR includes before/after screenshots for a change to what is drawn
+   (AGENTS.md 3.10). Extend a model test when the confidence justifies its
+   upkeep. Remove tests for superseded behaviour with that behaviour.
+8. **Conventions.** Apply Tiger Style to Tier A (`abi/`, `sv/`, `cell/`).
+   Apps, tests and examples use plain idiomatic code (AGENTS.md 2.6).
+   In Tier A, check for assertions on both sides of a boundary, checked
+   syscall and ioctl results, fixed-width integers, explicit narrowing,
+   byte sizes unless named otherwise, and functions of about 70 lines or
+   less. The Arm
+   ARM or Linux UAPI section cited in the code for exception or mapping
+   changes (AGENTS.md 3.1). Docs and Mermaid diagrams updated with the
+   design they describe. Run logs, dumps and screenshots stay out of
+   commits unless requested (AGENTS.md 3.8). The PR description includes
+   the chat URI as inline code (AGENTS.md 3.6). Leave formatting to the
+   repository formatter.
+9. **A few simple composable parts.** Trace the requested behaviour from
+   its caller through the parts it uses. Can existing operations express
+   it directly? If a PR adds a supervisor op for a Home feature, could
+   Home implement it with the operations it already has? Show the calls
+   and the special case they would remove. If a new part is needed, ask
+   whether it has one clear job and how it works with the others. Every
+   new op, flag or option needs a caller in the change. A new layer needs
+   two callers, and a shared helper needs three instances of a stable
+   pattern (AGENTS.md 2.2–2.3).
+   [AGENTS.md 2.7](../AGENTS.md#27-a-few-simple-composable-parts)
 
 ### Refute
 
 For each finding, take the opposite position and try to disprove it from the
-code: the caller that already checks the bound, the lock that is held, the
-limit that cannot be reached. Where a check is cheap, run it: `make`
-runs the model tests of `lib/` under ASan and UBSan and the language's test
-suite on every build; `./run.sh _build/tests/<name>.bin` runs the test that
-exercises the path; a deliberate-fault app written in the review worktree,
-never committed, reproduces a cell-boundary finding. A run needs nested
-virtualization on the Mac; without it, say so under "not checked". Keep
-only what survives, marked **CONFIRMED** (reproduced) or **PLAUSIBLE** (not
-disproved).
+code. Look for the caller that checks the bound or the lock that protects
+the state. For a proposed simplification, walk the same caller through it,
+including errors. If two existing operations would expose an intermediate
+state that the caller must change atomically, that requirement can justify
+a single operation. Drop the finding if the simpler composition loses a
+required guarantee or just moves the complexity to callers.
+
+Run a cheap check when it can settle the question. `gmake build` builds
+without rewriting sources and runs host tests whose inputs changed,
+including the library model tests under ASan and UBSan. For a guest test,
+use the [run recipe](../docs/running.md#tests-by-subsystem) and check the
+console for its expected output and cell exit. The Mac runner uses
+Virtualization.framework with nesting disabled. Mark a finding
+**CONFIRMED** when you reproduce the failure or demonstrate the design
+or procedural issue directly. Mark it **PLAUSIBLE** when the evidence
+supports it but leaves a specific question open.
 
 ### Report
 
@@ -159,10 +178,12 @@ findings in all, deduplicated, most severe first:
 2. stored data lost or corrupted, or a format changed outside its contract;
 3. a wrong result or behaviour on a path an app or a person relies on;
 4. a limit, bound or invariant violated without a visible failure;
-5. a missing measurement, test, doc, diagram or convention.
+5. avoidable design complexity or a missing measurement, test, doc,
+   diagram or convention.
 
-For each finding: the claim, the evidence (`file:line` at the reviewed head,
-the failure scenario), the verdict. State what was not checked: the areas
+Report the outcome of both Find and Refute. For each surviving finding,
+give the claim, the reviewed `file:line`, the concrete consequence and what
+established it or remains uncertain. State what was not checked: the areas
 still pending, the runs that could not happen, the lenses a subagent did not
 return from. The final review states the overall coverage.
 
@@ -175,15 +196,15 @@ gh api repos/playbit/garden/pulls/<N>/reviews --method POST --input review.json
 ```
 
 with `commit_id` the reviewed head, `event` `COMMENT`, the report as `body`
-and the findings as `comments` (`path`, `line`, `side` `RIGHT`, `body`),
-each on a line the diff touches. Garden has no bot identity: the review
-posts as whoever `gh` is signed in as, and would read as that person's own
-words. So everything the agent writes on GitHub in a review starts with the
-prefix `[review-bot] `: the review's `body`, the `body` of every inline
-comment, and any later comment or reply in the review's threads. The
-review's body ends with the chat's URI as inline code, as AGENTS.md 3.6
-asks of PR descriptions. A branch's review goes to the person who asked, in
-the reply, and on the branch's PR too when it has one.
+and the findings as `comments` (`path`, `line`, `side`, `body`). Anchor
+each to the relevant diff line, using `RIGHT` for additions and `LEFT` for
+deletions. Put evidence outside the diff in the comment or review body.
+Garden posts as the person signed in to `gh`. Prefix the review body,
+each inline comment and the reviewer's follow-ups with `[review-bot] `.
+The author's replies use the prefix in section 3. End the review body
+with the chat URI as inline code. Return a branch review to the person
+who asked. When the branch has a PR, also post the verdicts for its pushed
+head there. Identify findings about local edits in the reply.
 
 When the review is posted, the last area's for a large PR, the review is
 complete: take `IN REVIEW` off and label the PR by what the review found.
@@ -220,7 +241,7 @@ flowchart TD
   A[PR with code changes] --> B{Every change trivial?}
   B -- yes --> C[Say the review was skipped, and why]
   B -- no --> L[Take the READY or ISSUES label off, put IN REVIEW on]
-  L --> D[Commit everything, launch an independent reviewer on the head]
+  L --> D[Commit the change, launch an independent reviewer on the head]
   D --> E[Findings and coverage, returned to you]
   E --> F{Anything actionable?}
   F -- no --> G[Report in the PR description: head, reviewer, findings, gaps]
@@ -252,18 +273,17 @@ person sees a review is running and the PR may still change:
 The label stays through every round of the loop, the fixes and the reviews
 of them included.
 
-Commit everything first; the reviewer reads a head, not a working tree, and
-you change nothing on the branch until it has reported. Launch an agent that
+Commit the changes under review first. Keep the branch at that head until
+the reviewer reports. Launch an agent that
 did not write the change and has none of this conversation: a fresh agent,
 never a fork (in Claude Code, the Agent tool's general-purpose type), at the
 reasoning effort the tool names `high`, not a higher one (`xhigh`, `max`).
 Give it the PR URL or the branch, the base and head commits, the worktree it
 may use or the instruction to make one, the intended behaviour, the
 milestone and acceptance criterion the change serves, and the scope. Ask for
-section 2, local only: findings and coverage returned to you, each with the
-reviewed head, `file:line`, the failure scenario, the evidence and the
-verdict; nothing posted, nothing edited, nothing approved, no label
-changed. Let it form its own conclusions from the code.
+section 2 locally. Have it return the reviewed head, findings and coverage
+in the Report format above. The author handles edits, posting and labels.
+Let the reviewer form its own conclusions from the code.
 
 Wait for it to finish; launching it is not completion. If no independent
 agent can be launched, report the missing review as a blocker. Do not call a
@@ -280,10 +300,12 @@ you reject or that is already covered. A finding that needs a scope or
 design decision stays visible in the PR description until a person decides;
 it does not disappear.
 
-Before pushing the fixes to the same PR, `make` passes and the apps the
-change concerns run (AGENTS.md 3.6). Then have a reviewer of the same kind
-check the new head: the fixes, their effect on callers, and the whole change
-again if the scope grew. Repeat until nothing actionable remains. If progress
+Before committing fixes, build with `gmake`, run `tests/hello` on the
+image and exercise the changed acceptance criteria. Use `background=1`
+for tests that open a Mac window (AGENTS.md 3.4–3.6). Push the fixes
+to the same PR. Have an independent reviewer check the fixes and their
+effect on callers at the new head. Review the whole change again if the
+scope grew. Repeat until nothing actionable remains. If progress
 stalls, or a finding waits on a decision or an access you do not have, report
 the blocker and leave the review incomplete rather than claim completion.
 
@@ -307,11 +329,12 @@ before the first reviewer is launched, after every push and before `READY`
 goes on:
 
 ```sh
-gh api graphql -F n=<number> -f query='
-query($n: Int!) {
-  repository(owner: "rsms", name: "garden") {
+gh api graphql --paginate -F n=<number> -f query='
+query($n: Int!, $endCursor: String) {
+  repository(owner: "playbit", name: "garden") {
     pullRequest(number: $n) {
-      reviewThreads(first: 100) {
+      reviewThreads(first: 100, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           id isResolved path line
           comments(first: 1) { nodes { databaseId body } }
@@ -357,7 +380,7 @@ stateDiagram-v2
   IN_REVIEW: IN REVIEW
   NONE: no label
   [*] --> READY: opened, no review needed
-  [*] --> IN_REVIEW: opened with code changes
+  [*] --> IN_REVIEW: opened with code that needs review
   READY --> IN_REVIEW: a review starts, or a code change is pushed
   ISSUES --> IN_REVIEW: a review starts, of the author's fixes or another
   NONE --> IN_REVIEW: a review starts
@@ -371,8 +394,8 @@ When nothing actionable remains, no thread on the PR is open and the
 "Review" section is written, the review is complete: take `IN REVIEW` off
 and put `READY` on:
 `gh pr edit <number> --remove-label "IN REVIEW" --add-label READY`. A PR
-whose review was skipped as trivial, and one without code changes, never
-has `IN REVIEW` and gets `READY` when it is opened.
+whose review was skipped as trivial, and one without code changes, gets
+`READY` when opened. A later review follows the usual label transitions.
 
 A PR with `ISSUES` gets `READY` back the same way, and only from its
 author. Its findings are threads ("Findings posted on the PR", above), and

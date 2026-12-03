@@ -346,6 +346,30 @@ int64_t cell_sync_endpoint(void);
  * invalidate pointers returned by cell_event_next/peek. */
 int64_t cell_sync_bind(struct kv* store);
 int64_t cell_sync_close(void);
+/* Optional admission of a winning leaf in the current merge transaction.
+ * A quota refusal skips just this leaf and sets the owner's Full ACK bit. */
+typedef int64_t (*cell_sync_admit)(
+    struct kvt*,
+    int64_t,
+    const uint8_t*,
+    uint32_t,
+    const struct kvt_entry*,
+    const struct kvt_entry*);
+void cell_sync_set_admit(cell_sync_admit admit);
+
+/* A selected private child tree. Open writes its new ID on creation.
+ * Publish that ID durably before flushing a newly created child. A zero
+ * length write is a tombstone. Retirement deletes the whole Space. */
+int64_t cell_replica_open(const uint8_t* logical, size_t ln, uint8_t* id, size_t size, int create);
+int64_t cell_replica_publish(
+    int64_t port, uint64_t generation, const uint8_t* logical, size_t size);
+int64_t cell_replica_limits(const uint8_t* data, size_t size);
+int64_t cell_replica_flush(void);
+int64_t cell_replica_reclaim(struct kv* s);
+int64_t cell_replica_retire(const uint8_t* id, size_t size);
+int64_t cell_replica_read(const uint8_t* key, size_t kn, uint8_t* dst, size_t capacity);
+int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn);
+int64_t cell_replica_usage(const uint8_t* prefix, size_t len, int64_t* bytes);
 
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
  * id kvt_init takes, the key from the store's space id, which names the
