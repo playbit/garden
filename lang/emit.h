@@ -40,8 +40,8 @@
 /* The set of the program's names longer than CWORD_MAX (tok_cstr): more
  * slots than the source holds such names, each of them CWORD_MAX + 1 bytes
  * or more and a byte between it and the next, so that it never fills. A
- * slot's number is at most five digits. */
-#define LONG_NAMES_SLOTS (1u << 16)
+ * slot's number is at most six digits. */
+#define LONG_NAMES_SLOTS (1u << 17)
 _Static_assert(
     LONG_NAMES_SLOTS > SRC_MAX / (CWORD_MAX + 2) + 1
         && (LONG_NAMES_SLOTS & (LONG_NAMES_SLOTS - 1)) == 0,

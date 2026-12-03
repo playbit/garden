@@ -779,6 +779,31 @@ the eight bytes `GRDNSHR1` under SHA-256 of `GRDNSHR1` followed by the
 same bytes supplies no public receipt. Source separately owns the program
 roots that select the retained public records.
 
+### Encrypted retained files (GRDNEBL1)
+
+The private file ID is SHA-256 of a 152-byte encrypted descriptor.
+Bytes 0–7 are ASCII `GRDNEBL1`, bytes 8–39 hold a fresh 32-byte salt,
+bytes 40–135 are ciphertext and bytes 136–151 are its AES-256-GCM tag.
+The decrypted 96 bytes contain the ordinary 64-byte `GRDNBLB1` descriptor
+and SHA-256 of the stored payload ciphertext, including its tags. The
+provider carries the encrypted descriptor and payload as two ordinary v1
+blobs with zero content times. A retry reuses those blobs. A fresh seal
+draws a fresh salt. A person reopening an older public blob uses its
+existing descriptor and Blob ID.
+
+The descriptor and payload use separate working keys from the epoch.
+For each, HMAC-SHA256 of `GRDNEBL1 || filesystem[16] || epoch[32] ||
+salt[32] || purpose[1]`, under its working key, produces an AES-256 key.
+Purpose 1 selects the descriptor. The context is its authenticated data
+and its nonce is twelve zero bytes. Purpose 2 selects the payload. Each
+16,384-byte plaintext chunk has its own 16-byte tag. An empty file has
+one tagged empty chunk. The nonce is four zero bytes followed by the
+big-endian 64-bit chunk index. Append the plaintext descriptor's SHA-256
+and three little-endian 64-bit values to the context for authenticated
+data. They are the plaintext offset, total size and chunk length.
+The reader verifies all chunks and the original file digest before it
+publishes the decoded revision. [Encoder and reader](../src/sys/fs/privateblob.g)
+
 ### Retained source resources
 
 A read session can retain the verified descriptor it selected. In the
@@ -1077,6 +1102,51 @@ ledger. Copying or rolling back an allocator would reuse its authority.
 Within one boot a restarted service skips IDs already published in its
 granted range. Replacements retain the original ID even after range
 exhaustion. See [allocating and testing File IDs](running.md#local-file-service).
+
+### Private membership records
+
+An invitation is `GRDNINV1 || filesystem[16] || account[16] ||
+owner_public_key[1952] || floor[32] || signature[64]`.
+The account signs SHA-256 of `garden.fs.account.v1\0 || purpose[1] ||
+account[16] || digest[32]` with Ed25519. For an invitation the purpose is
+1 and the digest is SHA-256 of the preceding 2,024 bytes. A device
+certificate uses purpose 2 and the device credential digest. A possession
+proof uses purpose 3 and the one-use enrollment challenge digest. The recipient obtains the account verification key through an
+authenticated account operation. The floor names the earliest acceptable
+current policy at admission.
+
+An owner policy starts with `GRDNPOL1 || filesystem[16] || number_le64 ||
+predecessor[32] || close_hash[32] || roster_hash[32] || epoch_commitment[32]`.
+The policy head is SHA-256 of these 160 bytes. The next 3,309 bytes are an
+ML-DSA-65 signature on that head under context `garden.fs.owner.v1`.
+The first policy uses number 1 and a zero predecessor. The close lists
+56-byte journal keys in publication order. The signed hash covers the
+entire list. The roster has at most 16 devices. Each entry binds account,
+writer and recipient public keys, its account certificate, role, subtree
+and file ID range. A replacement device needs its own enrollment and wrap
+for each epoch it may recover.
+
+A writer statement starts with `GRDNSTM1 || filesystem[16] || head[32] ||
+account[16] || device[32] || original_mount[16] || scope_le64 ||
+sequence_le64 || group_hash[32]`. The writer signs SHA-256 of this
+168-byte prefix using ML-DSA-65 with context `garden.fs.writer.v1`.
+The 3,309-byte signature precedes the group's edit, dependencies and facts.
+The verifier checks the group's digest and the enrolled writer's scope
+before presenting an event to the journal.
+
+A sealed membership object starts with `GRDNBOX1 || salt[32] ||
+plaintext_length_le32`. Each 32 KiB plaintext frame has its own 16-byte
+AES-256-GCM tag. The context concatenates ASCII `garden.fs.object.v1`,
+the filesystem's 16 bytes, the 32-byte epoch, a one-byte purpose
+(transition 1, roster 2, writer group 3) and the 44-byte header. Use
+HMAC-SHA256 of that context under the epoch's policy working key for
+transitions and rosters, or its group working key for writer groups.
+The result is the AES key. The same context supplies the authenticated
+data and the 96-bit big-endian frame index supplies the nonce. The
+reader authenticates every frame before returning the object.
+[Membership verifier](../src/sys/fs/membership.g) ·
+[Encrypted records](../src/sys/fs/membership/box.g) ·
+[Vault roles and wrapping](vault.md#filesystem-membership-keys)
 
 ### Verified membership journal (GRDNEPC1)
 
@@ -1496,6 +1566,13 @@ requests. A root whose version this vault does not know stays locked until the
 person resets it. The Garden AP client keeps no root: its identity is a
 row here. Ordinary programs’ rows use the same layout. Their compartment
 derivation uses the separate domain documented in the vault key table.
+
+Vault root version 2 adds row kind 4 for device-local filesystem membership
+keys. The first successful membership write commits its sealed row and the
+new version together. Version 2 reads every version 1 row using its original
+seal and offsets. A reboot before that commit sees the version 1 root. A
+reboot after it opens the version 2 root, including the original rows.
+Both versions occupy the same 72,520 bytes. [Membership items](vault.md#filesystem-membership-keys)
 
 The authenticated local kind 3 identifies a deposited derive key in the
 existing row layout. Account-marked rows use a separate root-zero KVT

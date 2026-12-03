@@ -177,7 +177,26 @@ fn chunk count int, bytes view byte -> arr byte = {
   copy bytes[0..end]
 }
 
+-- The public transfer worker and private filesystem reads can now fetch
+-- concurrently. Only one operation may own edit slot 17 across a yield.
+global editing bool
+
+fn acquire -> bool = {
+  if editing then return false
+  editing = true
+  true
+}
+
+fn release = { editing = false }
+
 fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
+  if !acquire () then return blobs.Busy
+  let result = fetch port id base
+  release ()
+  result
+}
+
+fn fetch port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
   var meta = object (clone port) id blobs.HEADER base
   if meta.status != blobs.Ok then return meta.status
   if meta.base.len == 0 || base.len != 0 && !blobs.same base meta.base then return blobs.Integrity

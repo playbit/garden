@@ -40,12 +40,13 @@ fn exchange q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile, 
   blobs.Unavailable
 }
 
-fn reads service std.quic.Service, profile sys.ap.Profile, requests rchan sys.fs.transfer.Open -> int = {
+fn reads service std.quic.Service, keeper std.vault.Link, profile sys.ap.Profile, requests rchan sys.fs.transfer.Open -> int = {
+  var v = keeper
   var q = service
   var p = profile
   for request in requests {
     var open = request
-    if !sys.ap.readobject q p open then {
+    if !sys.ap.blobstream q v p open then {
       let _ = send open.reply sys.fs.transfer.Offer { status = sys.fs.blobs.Unavailable }
     }
   }
@@ -114,7 +115,8 @@ fn main = {
     print "\n"
   }
   let dest, requests2 = channel fs.transfer.Open
-  let _ = go reads std.quic.Service { clone q.out } p requests2
+  ap.serving = true
+  let _ = go reads std.quic.Service { clone q.out } (vault.share v) p requests2
   retry q v p (clone worker) blobworker.UPLOAD
   while !closed {
     if let record = ap.portrecord (clone port) closed carry then {
@@ -132,7 +134,17 @@ fn main = {
       let op = record[2]
       var id = arr 32 byte
       for i in 0..32 { id[i] = record[i + 3] }
-      if op == 1 || op == 8 then {
+      if op == blobworker.PRIVATE_UPLOAD || op == blobworker.PRIVATE_FETCH || op == blobworker.PRIVATE_OFFLINE then {
+        assert p.enrolled == (op == blobworker.PRIVATE_UPLOAD)
+        let out, answer = channel blobs.Status
+        var job = blobworker.Request { op = op, id = id, reply = out }
+        if op != blobworker.PRIVATE_OFFLINE then job.objects = Some (clone dest)
+        try send worker job
+        assert try recv answer == blobs.Ok
+        if op == blobworker.PRIVATE_UPLOAD then print "private blob upload complete\n"
+        if op == blobworker.PRIVATE_FETCH then print "private blob fetched and authenticated\n"
+        if op == blobworker.PRIVATE_OFFLINE then print "private blob reopened offline\n"
+      } else if op == 1 || op == 8 then {
         assert p.enrolled
         if op == 1 then assert call (clone worker) blobworker.SEED id None == blobs.Ok
         assert uploads.queue id p.account (ap.providerid p)

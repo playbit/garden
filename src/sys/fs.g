@@ -21,7 +21,9 @@ type Mount = rec
   provider opt wchan transfer.Open,
   source opt rchan std.fs.Attach,
   websend opt wchan arr byte,
-  webrecv opt rchan arr byte
+  webrecv opt rchan arr byte,
+  vaultsend opt wchan arr byte,
+  vaultrecv opt rchan arr byte
 
 type Handle = rec
   owner int,
@@ -67,6 +69,7 @@ global stages arr HANDLES arr STAGE_BYTES byte
 const GENERATIONS int = 1024
 
 global history buffer GENERATIONS Saved
+global custodian opt std.vault.Link
 global filesystem arr 16 byte
 global epoch std.fs.Epoch
 global serial u64
@@ -790,6 +793,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
 }
 
 fn initialize m ref Mount = {
+  if let tx = m.vaultsend then if let rx = m.vaultrecv then custodian = Some (std.vault.link tx rx)
   filesystem = m.filesystem
   nextid = m.first
   lastid = m.last

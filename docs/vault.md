@@ -42,6 +42,12 @@ client when present. A line or root can name the vault independently. The AP
 client requires it. The raw replicator and vault cannot share a boot.
 Init holds the private boot Channel for binding and retiring compartments
 and granting Home its control Channel.
+The filesystem role gets a separate compartment when mounted with the vault.
+Init assigns that role a dedicated slot. Its key uses the domain
+`garden.vault.filesystem.v1` followed by a zero byte, even when an
+ordinary program has the same label. Restarting the filesystem gives its
+new incarnation a fresh Channel to the same compartment.
+
 [Init's wiring](../apps/init.c) · [Roles of a root](store.md#the-boot-space)
 
 ## Keys
@@ -216,6 +222,55 @@ new names and then puts the one data item that names them.
 | A compartment's items / value bytes | 16 / 4,096 | The AP client keeps an identity and two key pairs |
 | Rows in the root, compartments served at once | 64 / 4 | |
 
+### Filesystem membership keys
+
+An ordinary compartment can generate device-local membership keys. The
+vault stores a fresh 32-byte seed or epoch secret under a name, with one
+authenticated role. Existing names return Exists. A caller holding another
+compartment sees Absent. The account and control Channels refuse membership
+requests. Generic get, sign, derive and expand cannot read these rows.
+
+| Operation | Result |
+|---|---|
+| `fsaccount` | On the filesystem grant, return the confirmed account ID and Ed25519 verifier. A pending sign-out or missing confirmed identity gives Absent. |
+| `fsattest` | On the same grant, sign an invitation, device certificate or possession proof under its own purpose. The request must name the currently confirmed ID and verifier. |
+| `fsgenerate` | Create an owner signer, writer signer, hybrid recipient key or epoch secret. |
+| `fspublic` | Return the ML-DSA-65 public key, hybrid recipient public key or epoch commitment for the requested role. |
+| `fssign` | Sign a 32-byte digest of a canonical statement with the named owner or writer key. The ML-DSA context is respectively `garden.fs.owner.v1` or `garden.fs.writer.v1`, without a terminator. |
+| `fschallenge` | On the filesystem grant, open an enrollment nonce with a named hybrid recipient key. |
+| `fsenvelope` | Wrap the named epoch secret to the supplied authenticated recipient key using a fresh encapsulation and the filesystem wrap context. |
+| `fsimport` | Open a wrap under the named recipient key. Check the commitment from the verified epoch statement before storing the secret under the target name. Retrying the identical import returns Ok. An occupied name with another secret returns Exists. |
+| `fsworking` | Derive a 32-byte policy, group, descriptor or payload key from an epoch secret. |
+| `forget` | Retire the named membership item once the filesystem releases its last use. |
+
+The commitment is HMAC-SHA256 keyed by the epoch secret over
+`garden.fs.epoch.commit.v1` followed by a zero byte. A working key uses
+`garden.fs.epoch.working.v1`, a zero byte and one purpose byte
+(policy 1, group 2, descriptor 3 or payload 4). The filesystem verifies
+the signed policy and selects each enrolled recipient before requesting a
+wrap or import. [Filesystem authority](file_system.md#who-may-grant-access)
+
+Version 1 wraps one 32-byte value using HPKE base mode with KEM
+MLKEM768-X25519 (0x647a), HKDF-SHA256 (0x0001) and AES-256-GCM
+(0x0002). The recipient public key is the 1,184-byte ML-KEM key followed
+by the 32-byte X25519 key. A 1,169-byte envelope contains version byte
+1, the 1,120-byte X-Wing encapsulation and 48 bytes of authenticated
+ciphertext. Each envelope starts a fresh HPKE context at sequence zero.
+Garden pins the following draft revisions for this format.
+[HPKE base mode](https://www.rfc-editor.org/rfc/rfc9180.html#section-5.1.1) ·
+[HPKE PQ draft 05](https://www.ietf.org/archive/id/draft-ietf-hpke-pq-05.html) ·
+[X-Wing draft 11](https://www.ietf.org/archive/id/draft-connolly-cfrg-xwing-kem-11.html)
+
+HPKE setup info and AEAD associated data use the same bytes,
+`garden.fs.epoch.wrap\0 || version[1] || filesystem[16] || scope[32] ||
+device[32] || use[1]`. An epoch wrap uses its signed policy head as
+scope and use 1. An enrollment challenge uses SHA-256 of the pinned
+owner public key as scope and use 2. An owner wraps a fresh nonce to the
+candidate, then checks both the account proof and writer signature on the
+same challenge digest. Acceptance consumes the challenge. A reboot
+discards outstanding challenges. Epoch import and challenge opening each
+enforce their own use. [Membership records](store.md#private-membership-records)
+
 ## Requests on the wire
 
 A request and its reply cross as the bytes of their records, in C layout,
@@ -239,6 +294,15 @@ Invalid with serial 0.
 | Status | 4 | 4 |
 | Value, signature or derived bytes | 8 | 8 + 1,024 |
 
+Membership calls use a separate fixed-size request and reply on the same
+compartment Channel. The request holds the serial, operation, role, source
+and destination names, authenticated wrap context, expected commitment and
+a counted field of at most 1,216 bytes. The reply holds the serial, status
+and up to 3,309 bytes. Both encodings fit one Channel message. Existing
+callers continue to exchange the records above. A membership call to a
+version 1 implementation returns Invalid from its unknown-request reply.
+[Wire records](../src/std/vault.g)
+
 A client cell's coroutines share one Channel. `std.vault` passes a token
 between them so one request is out at a time, and builds and reads the
 records in functions that do not suspend: held in a suspending caller,
@@ -260,7 +324,7 @@ boot. See the
 
 | `kept` | Offset | Size |
 | --- | --- | --- |
-| Version, 1 when ready or 0x80000001 during reset | 0 | 4 |
+| Version, 1 or 2 when ready or 0x80000001 during reset | 0 | 4 |
 | Four slots | 4 | 4 × 81 |
 | 64 rows | 328 | 64 × 1,128 |
 
@@ -273,8 +337,8 @@ boot. See the
 | Row | Offset | Size |
 | --- | --- | --- |
 | In use | 0 | 1 |
-| Kind: data 1, key 2, deposited key 3 | 1 | 1 |
-| Use: none 0, sign 1, derive 2 | 2 | 1 |
+| Kind: data 1, key 2, deposited key 3, filesystem membership key 4 (v2) | 1 | 1 |
+| Use for data or key rows: none 0, sign 1, derive 2. For membership rows: owner 0, writer 1, recipient 2, epoch 3 | 2 | 1 |
 | Value's length | 4 | 4 |
 | Owner | 8 | 16 |
 | Name | 24 | 32 |

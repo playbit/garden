@@ -1,0 +1,230 @@
+-- Two cold boots, one disposable store: python3 tests/vault-membership.py.
+-- Init uses label "fs" for the dedicated filesystem grant. Give an ordinary
+-- program the same label, using the real grant dispatcher.
+fn compartment kind int -> std.vault.Link = {
+  let tx, requests = channel arr byte
+  let replies, rx = channel arr byte
+  var g = sys.vault.Grant { kind = kind, slot = 1, tx = Some replies, rx = Some requests }
+  let label = if kind == sys.vault.GRANT_ACCOUNT then "gardenap" else "fs"
+  for i in 0..label.len { g.label[i] = label[i] }
+  let gate, opened = channel bool
+  drop gate
+  sys.vault.admit g opened
+  std.vault.link tx rx
+}
+
+fn hidden link ref std.vault.Link, name str = {
+  let status, data = std.vault.get link name
+  assert status == std.vault.Absent && data.len == 0
+  let derived, dataout = std.vault.derive link name "ordinary derive"
+  assert !derived && sys.vault.same dataout (arr 32 byte)
+  let signed, sig = std.vault.sign link name "ordinary sign"
+  assert !signed && sys.vault.same sig (arr 64 byte)
+}
+
+fn first owner ref std.vault.Link, reader ref std.vault.Link = {
+  use std.vault
+  assert vault.fsgenerate owner "owner" vault.OwnerKey == vault.Ok
+  assert vault.fsgenerate owner "owner" vault.OwnerKey == vault.Exists
+  assert vault.fsgenerate owner "epoch" vault.EpochKey == vault.Ok
+  assert vault.fsgenerate reader "recipient" vault.RecipientKey == vault.Ok
+  let status, pub = vault.fspublic owner "owner" vault.OwnerKey
+  assert status == vault.Ok && pub.len == 1952
+  let digest = sha256 "the canonical policy statement"
+  let signed, signature = vault.fssign owner "owner" vault.OwnerKey digest
+  assert signed == vault.Ok && std.mldsa.verify pub (vault.fsdomain vault.OwnerKey) digest signature
+  assert !std.mldsa.verify pub (vault.fsdomain vault.WriterKey) digest signature
+  let wrong, _ = vault.fssign owner "owner" vault.WriterKey digest
+  assert wrong == vault.Absent
+  let enrolled, recipient = vault.fspublic reader "recipient" vault.RecipientKey
+  let committed, commitment = vault.fspublic owner "epoch" vault.EpochKey
+  assert enrolled == vault.Ok && committed == vault.Ok
+  var context = std.fswrap.Context { usage = 1, epoch = digest, recipient = sha256 recipient }
+  context.filesystem[0] = 1
+  let sealed, wrapped = vault.fsenvelope owner "epoch" recipient context
+  assert sealed == vault.Ok
+  assert vault.fsimport reader "recipient" "epoch" context wrapped (arr 32 byte) == vault.Invalid
+  let missing, _ = vault.fspublic reader "epoch" vault.EpochKey
+  assert missing == vault.Absent
+  context.filesystem[0] = 2
+  assert vault.fsimport reader "recipient" "epoch" context wrapped commitment == vault.Invalid
+  context.filesystem[0] = 1
+  assert vault.fsimport reader "recipient" "epoch" context wrapped commitment == vault.Ok
+  assert vault.fsimport reader "recipient" "epoch" context wrapped commitment == vault.Ok
+  let a, payload = vault.fsworking owner "epoch" vault.PayloadKey
+  let b, policy = vault.fsworking owner "epoch" vault.PolicyKey
+  assert a == vault.Ok && b == vault.Ok && !sys.vault.same payload policy
+  assert vault.fsgenerate owner "next" vault.EpochKey == vault.Ok
+  let next, c = vault.fspublic owner "next" vault.EpochKey
+  let rotated, newwrap = vault.fsenvelope owner "next" recipient context
+  assert next == vault.Ok && rotated == vault.Ok
+  assert vault.fsimport reader "recipient" "epoch" context newwrap c == vault.Exists
+  let isolated, data = vault.fspublic reader "owner" vault.OwnerKey
+  assert isolated == vault.Absent && data.len == 0
+  assert vault.fsgenerate owner "writer" vault.WriterKey == vault.Ok
+  let written, writerkey = vault.fspublic owner "writer" vault.WriterKey
+  assert written == vault.Ok
+  assert vault.put owner "owner public hash" (sha256 pub) == vault.Ok
+  assert vault.put owner "writer public hash" (sha256 writerkey) == vault.Ok
+  assert vault.put reader "recipient public hash" (sha256 recipient) == vault.Ok
+}
+
+-- A predecessor vault receives an unknown request and replies Invalid with
+-- serial zero. A rendezvous lets both wire records exceed a one-slot byte
+-- queue. The second request checks that collect returned the link's token.
+fn predecessor requests rchan arr byte, replies wchan arr byte -> int = {
+  for _ in 0..2 {
+    let bytes = try recv requests
+    let request = try decode std.vault.FsRequest bytes
+    assert request.op == std.vault.PublicFs && request.serial != 0
+    try send replies (encode std.vault.Reply { status = std.vault.Invalid })
+  }
+  0
+}
+
+fn legacy = {
+  let tx, incoming = channel arr byte
+  let replies, rx = channel arr byte
+  let old = go predecessor incoming replies
+  var link = std.vault.link tx rx
+  for _ in 0..2 {
+    let answer, data = std.vault.fspublic link "key" std.vault.EpochKey
+    assert answer == std.vault.Invalid && data.len == 0
+  }
+  assert try await old == 0
+}
+
+-- An idempotent import of a fresh wrap exercises both persisted private
+-- keys, the stored imported epoch, and the original signed commitment.
+fn persisted owner ref std.vault.Link, reader ref std.vault.Link = {
+  use std.vault std.mldsa
+  let digest = sha256 "sign after offline unlock"
+  let os, pk = vault.fspublic owner "owner" vault.OwnerKey
+  let ws, writer = vault.fspublic owner "writer" vault.WriterKey
+  let rs, recipient = vault.fspublic reader "recipient" vault.RecipientKey
+  assert os == vault.Ok && ws == vault.Ok && rs == vault.Ok
+  let oh, oldowner = vault.get owner "owner public hash"
+  let wh, oldwriter = vault.get owner "writer public hash"
+  let rh, oldrecipient = vault.get reader "recipient public hash"
+  assert oh == vault.Ok && sys.vault.same oldowner (sha256 pk)
+  assert wh == vault.Ok && sys.vault.same oldwriter (sha256 writer)
+  assert rh == vault.Ok && sys.vault.same oldrecipient (sha256 recipient)
+  let signed, proof = vault.fssign owner "owner" vault.OwnerKey digest
+  let wrote, claim = vault.fssign owner "writer" vault.WriterKey digest
+  assert signed == vault.Ok && mldsa.verify pk (vault.fsdomain vault.OwnerKey) digest proof
+  assert wrote == vault.Ok && mldsa.verify writer (vault.fsdomain vault.WriterKey) digest claim
+  assert !mldsa.verify writer (vault.fsdomain vault.OwnerKey) digest claim
+  let osother, other = vault.fspublic reader "owner" vault.OwnerKey
+  let rsother, second = vault.fspublic owner "recipient" vault.RecipientKey
+  assert osother == vault.Absent && other.len == 0 && rsother == vault.Absent && second.len == 0
+  let denied, deniedproof = vault.fssign reader "owner" vault.OwnerKey digest
+  assert denied == vault.Absent && deniedproof.len == 0
+  hidden owner "owner"
+  hidden owner "writer"
+  hidden owner "epoch"
+  hidden reader "recipient"
+  hidden reader "epoch"
+  let a, left = vault.fsworking owner "epoch" vault.PayloadKey
+  let b, right = vault.fsworking reader "epoch" vault.PayloadKey
+  assert a == vault.Ok && b == vault.Ok && sys.vault.same left right
+  let c, commitment = vault.fspublic owner "epoch" vault.EpochKey
+  var context = std.fswrap.Context { usage = 1, epoch = digest, recipient = sha256 recipient }
+  context.filesystem[0] = 1
+  let sealed, wrapped = vault.fsenvelope owner "epoch" recipient context
+  assert c == vault.Ok && sealed == vault.Ok
+  assert vault.fsimport reader "recipient" "epoch" context wrapped commitment == vault.Ok
+}
+
+-- Run the AP's confirmation request with the disposable interop account.
+-- Before confirmation only the deposited seed and derived signing key exist.
+fn accountfixture ap ref std.vault.Link, owner ref std.vault.Link = {
+  let missing, _ = std.vault.fsaccount owner
+  assert missing == std.vault.Absent
+  assert sys.vault.deposit "account-key.1" (vault.accountkey ()) == std.vault.Ok
+  assert std.vault.expand ap "account-key.1" "app.playbit.account-key.v1" "app.playbit.account.signing.v1" "signing-key.1" std.vault.Signs == std.vault.Ok
+  let unconfirmed, _ = std.vault.fsaccount owner
+  assert unconfirmed == std.vault.Absent
+  var identity = arr 20 byte
+  identity[0] = 1
+  identity[1] = 1
+  for i in 0..16 { identity[2 + i] = byte (16 + i) }
+  assert std.vault.outcome ap (std.vault.submit ap std.vault.Confirm std.vault.Plain "account-key.1" "" identity "") == std.vault.Ok
+}
+
+fn proofs owner ref std.vault.Link, ordinary ref std.vault.Link = {
+  use sys.fs.membership std.quic.ed25519
+  let denied, _ = std.vault.fsaccount ordinary
+  assert denied == std.vault.Invalid
+  let status, account = std.vault.fsaccount owner
+  assert status == std.vault.Ok && vault.hexsame account.verifier "136b4d60c558365bf1cf3a61e98780d75841cb74613ed93238e109b4b19ba9c5"
+  for i in 0..16 { assert account.id[i] == byte (16 + i) }
+  var fsid = arr 16 byte
+  fsid[0] = 7
+  let floor = sha256 "floor"
+  var other = account
+  other.id[0] = other.id[0] ^ 1
+  let stale, _ = std.vault.fsattest owner other std.vault.Device floor
+  let untrusted, _ = std.vault.fsattest ordinary account std.vault.Device floor
+  assert stale == std.vault.Invalid && untrusted == std.vault.Invalid
+  var state = membership.State { }
+  var invite = buffer byte
+  assert membership.invitelocal fsid floor owner "owner" invite == std.vault.Ok
+  assert membership.pin state account invite == std.fs.Ok
+  var entry = membership.Enrollment { role = membership.Reader, scope = 1 }
+  assert membership.enrolllocal fsid owner "writer" "personal recipient" entry == std.vault.Ok
+  let subject = membership.credential fsid account.id entry.writer entry.recipient
+  assert ed25519.verify account.verifier (std.vault.fsproof std.vault.Device account.id subject) entry.certificate
+  assert !ed25519.verify account.verifier (std.vault.fsproof std.vault.Invitation account.id subject) entry.certificate
+  var pending = membership.Pending { }
+  var wrapped = arr 1169 byte
+  assert membership.beginchallenge fsid state.owner account entry pending wrapped
+  assert !membership.beginchallenge fsid state.owner account entry pending wrapped
+  var answer = membership.Answer { }
+  assert !membership.consume pending entry answer
+  assert membership.answerchallenge state owner "writer" "personal recipient" entry wrapped answer == std.vault.Ok
+  assert membership.consume pending entry answer && !membership.consume pending entry answer
+  assert membership.beginchallenge fsid state.owner account entry pending wrapped
+  assert !membership.consume pending entry answer
+  wrapped[1168] = wrapped[1168] ^ 1
+  assert membership.answerchallenge state owner "writer" "personal recipient" entry wrapped answer == std.vault.Invalid
+  sys.vault.retirement.pending = true
+  let retiring, _ = std.vault.fsattest owner account std.vault.Possession floor
+  assert retiring == std.vault.Absent
+  sys.vault.retirement.pending = false
+}
+
+-- Run the client on its own coroutine data stacks while the in-cell vault
+-- serves its channels. Production runs those two endpoints in separate cells.
+fn exercise -> int = {
+  legacy ()
+  let existing = sys.vault.kept.version
+  sys.vault.unlock (vault.devicesecret 29)
+  assert sys.vault.state == sys.vault.Open
+  var owner = compartment sys.vault.GRANT_FILESYSTEM
+  var reader = compartment sys.vault.GRANT_PROGRAM
+  assert sys.vault.compartments[sys.vault.PROGRAM_SLOTS].filesystem
+  assert !sys.vault.compartments[1].filesystem
+  if existing == 0 then {
+    assert sys.vault.kept.version == sys.vault.VERSION
+    first owner reader
+  } else assert existing == sys.vault.MEMBERSHIP_VERSION
+  persisted owner reader
+  var ap = compartment sys.vault.GRANT_ACCOUNT
+  if existing == 0 then {
+    assert std.vault.fsgenerate owner "personal recipient" std.vault.RecipientKey == std.vault.Ok
+    accountfixture ap owner
+  }
+  proofs owner reader
+  if existing != 0 then {
+    assert std.vault.forget ap "identity" == std.vault.Ok
+    let gone, _ = std.vault.fsaccount owner
+    assert gone == std.vault.Absent
+  }
+  if existing == 0 then print "vaultmember: generated, signed, imported and isolated the membership keys\n" else print "vaultmember: reopened both compartments and used their private keys offline\n"
+  0
+}
+
+fn main = {
+  let fixture = go exercise ()
+  assert try await fixture == 0
+}

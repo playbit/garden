@@ -438,7 +438,7 @@ fn first = {
 
 fn second = {
   use sys.vault
-  vault.kept.version = vault.VERSION + 1
+  vault.kept.version = vault.MEMBERSHIP_VERSION + 1
   vault.unlock (devicesecret 1)
   assert vault.state == vault.Shut
   vault.kept.version = vault.VERSION

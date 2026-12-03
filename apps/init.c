@@ -133,10 +133,10 @@ static int64_t       ap_control, ap_selection;  /* AP's SEND to KVR and RECV fro
 /* The vault (docs/vault.md): its cell, the unlock source's Channel from sv,
  * init's end of its boot Channel, on which every later grant goes, and the
  * ends of the Channels it serves, each until it is sent to its holder. */
-static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault;
+static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault, fs_vault_pending;
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Its incarnation, including a start still waiting to be wired, owns it. */
-#define VAULT_CLIENTS 4 /* sys.vault.CLIENTS */
+#define VAULT_CLIENTS 4 /* sys.vault.PROGRAM_SLOTS */
 static struct vault_client {
     int64_t  cell;
     uint64_t incarnation;
@@ -1771,14 +1771,15 @@ struct vault_grant {
     struct sys_cap_slot tx, rx;
     char                label[SYS_BOOT_PATH_MAX];
 };
-#define VAULT_GRANT_PORT      1
-#define VAULT_GRANT_ACCOUNT   2
-#define VAULT_GRANT_CONTROL   3
-#define VAULT_GRANT_END       4
-#define VAULT_GRANT_ERASE     5
-#define VAULT_GRANT_PROGRAM   6
-#define VAULT_GRANT_SELECTION 7
-#define VAULT_GRANT_NOTIFY    8
+#define VAULT_GRANT_PORT       1
+#define VAULT_GRANT_ACCOUNT    2
+#define VAULT_GRANT_CONTROL    3
+#define VAULT_GRANT_END        4
+#define VAULT_GRANT_ERASE      5
+#define VAULT_GRANT_PROGRAM    6
+#define VAULT_GRANT_SELECTION  7
+#define VAULT_GRANT_NOTIFY     8
+#define VAULT_GRANT_FILESYSTEM 9
 
 /* end goes to the vault as a clone with SEND and one with RECV and is
  * dropped; 0 sends the grant bare, which says of the port that there is
@@ -1950,6 +1951,11 @@ static void start_vault(void) {
         vault_owner_grant(VAULT_GRANT_SELECTION, owner_select);
         vault_owner_grant(VAULT_GRANT_NOTIFY, owner_admit);
         owner_select = owner_admit = 0;
+    }
+    if (fs_vault_pending) {
+        if (vault_grant(VAULT_GRANT_FILESYSTEM, fs_vault_pending, "fs", 0) < 0)
+            fail("the filesystem's vault compartment");
+        fs_vault_pending = 0;
     }
     if (ap_client) {
         pair_or_fail(&ap_vault, &end);
@@ -2525,7 +2531,7 @@ struct fs_mount {
     uint64_t            root, id[2], epoch[2];
     int64_t             first, last, error;
     uint8_t             copy_domain[SHA256_SIZE];
-    struct sys_cap_slot provider, source, web_send, web_recv;
+    struct sys_cap_slot provider, source, web_send, web_recv, vault_send, vault_recv;
 };
 
 static int64_t send_fs_mount(
@@ -2637,9 +2643,43 @@ static int64_t fs_boot(void) {
             m.web_recv.tag = 1;
         }
     }
+    /* A paired mount consumes the two remaining capability slots for its
+     * externally configured peer. The regular filesystem gets a compartment
+     * keyed by its role, including on each service restart. */
+    int64_t server = 0, client = 0;
+    if (r >= 0 && vault != NONE && !fs_pair[0].scope) {
+        cell_assert(n <= SYS_MSG_CAPS - 2);
+        r = pair(&client, &server);
+        if (r >= 0)
+            r = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        if (r >= 0) {
+            caps[n++] = r;
+            m.vault_send.tag = 1;
+            r = cell_cap_clone(client, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        }
+        if (r >= 0) {
+            caps[n++] = r;
+            m.vault_recv.tag = 1;
+        }
+        drop(client);
+    }
     if (r >= 0)
         r = send_fs_mount(admin, &m, caps, n);
     drop(admin);
+    if (r >= 0 && server) {
+        if (to_vault) {
+            r = vault_grant(VAULT_GRANT_FILESYSTEM, server, "fs", 0);
+            if (r < 0) {
+                drop(child);
+                return r;
+            }
+        } else {
+            cell_assert(!fs_vault_pending);
+            fs_vault_pending = server;
+        }
+    } else if (server) {
+        drop(server);
+    }
     if (r < 0) {
         for (uint32_t i = 0; i < n; i++)
             drop(caps[i]);

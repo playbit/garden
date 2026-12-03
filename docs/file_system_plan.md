@@ -47,7 +47,8 @@ the same namespace resolver inside the authorized endpoints.
 Wrap each epoch secret separately to each enrolled device with a reviewed
 hybrid recipient encryption suite. Bind both public components to the
 device at enrollment. Use ML-DSA for owner policy and writer groups.
-Choose the wrapping suite and record its encoding before freezing step 7.
+Version 1 binds HPKE MLKEM768-X25519, HKDF-SHA256 and AES-256-GCM.
+Verify both directions against Go before persisting a personal filesystem.
 [PQC milestone and interoperability tests](pqc_plan.md#2-private-filesystem-membership)
 
 **Accept** Anne and another account sharing one filesystem, plus a third

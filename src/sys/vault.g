@@ -8,7 +8,8 @@
 -- an identity of at most 528 bytes and two key pairs of 48 bytes each.
 const ROWS int = 64
 
-const CLIENTS int = 4
+const PROGRAM_SLOTS int = 4
+const CLIENTS int = PROGRAM_SLOTS + 1
 const ITEMS int = 16
 const BYTES int = 4096
 
@@ -28,6 +29,8 @@ const KEY byte = 2
 -- deposit path can produce an account credential eligible for the tier.
 const DEPOSITED byte = 3
 
+const MEMBERSHIP byte = 4
+const MEMBERSHIP_VERSION u32 = 2
 const TIER_SALT str = "garden.vault.account-tier.v1"
 const SEALED int = std.vault.VALUE_MAX + 16
 
@@ -61,6 +64,7 @@ type Compartment = rec
   live bool,
   generation u64,
   account bool,
+  filesystem bool,
   label buffer 231 byte,
   key arr 32 byte,
   owner arr 16 byte,
@@ -106,7 +110,7 @@ fn mac key str, label str, data str -> arr 32 byte = {
 }
 
 fn enter c ref Compartment = {
-  let domain = if c.account then "garden.vault.compartment.v1\0" else "garden.vault.program.v1\0"
+  let domain = if c.account then "garden.vault.compartment.v1\0" else if c.filesystem then "garden.vault.filesystem.v1\0" else "garden.vault.program.v1\0"
   c.key = mac instance domain c.label
   let tag = mac c.key "garden.vault.owner.v1\0" ""
   for i in 0..16 { c.owner[i] = tag[i] }
@@ -169,6 +173,9 @@ fn find c ref Compartment, tag str -> int = {
   -1
 }
 
+-- Only ordinary program compartments can mark or look up account-wide items.
+fn accountsync c ref Compartment -> bool = !c.account && !c.filesystem
+
 -- One commit: the row is whole on disk or the earlier one still is.
 fn storelocal c ref Compartment, name str, kind byte, purpose byte, plain str, replace bool -> std.vault.Status = {
   let result = stagerow c name kind purpose plain replace
@@ -197,8 +204,8 @@ fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, rep
       bytes = bytes + int kept.rows[i].size
     }
   }
-  if !c.account && !tier.active && tier.locator.phase != 0 then return tier.unavailable
-  if tier.active && !c.account then {
+  if accountsync c && !tier.active && tier.locator.phase != 0 then return tier.unavailable
+  if tier.active && accountsync c then {
     var remote = tier.compartment c.label
     var existing = Row { }
     let found = tier.fetch remote name existing
@@ -220,6 +227,7 @@ fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, rep
   var row = Row { used = true, kind = kind, purpose = purpose, owner = c.owner, name = tag }
   seal c row plain
   kept.rows[place] = row
+  if kind == MEMBERSHIP then kept.version = MEMBERSHIP_VERSION
   vault.Ok
 }
 
@@ -438,7 +446,7 @@ fn unlock secret str = {
     let _ = fresh ()
     return
   }
-  if kept.version != VERSION && kept.version != RESETTING then return
+  if kept.version != VERSION && kept.version != MEMBERSHIP_VERSION && kept.version != RESETTING then return
   for i in 0..SLOTS {
     if kept.slots[i].kind == DEVICE && unwrap kept.slots[i] then {
       opened ()
@@ -638,16 +646,27 @@ fn host inbox rchan arr byte, out wchan arr byte -> int = {
   0
 }
 
+-- Keep both wire records off the long-lived client's coroutine frame.
+fn answer c ref Compartment, packet str -> arr byte = {
+  use std.vault
+  if let decoded = decode vault.FsRequest packet then {
+    var q = decoded
+    var reply = vault.FsReply { serial = q.serial }
+    reply.status = membership.serve c q reply
+    return encode reply
+  }
+  if let decoded = decode vault.Request packet then {
+    var q = decoded
+    return encode (serve c q)
+  }
+  encode vault.Reply { status = vault.Invalid }
+}
+
 fn client slot int, generation u64, inbox rchan arr byte, out wchan arr byte, opening rchan bool -> int = {
   let _ = recv opening
   for packet in inbox {
     if compartments[slot].generation != generation then return 0
-    var reply = std.vault.Reply { status = std.vault.Invalid }
-    if let decoded = decode std.vault.Request packet then {
-      var q = decoded
-      reply = serve compartments[slot] q
-    }
-    if !send out (encode reply) then break
+    if !send out (answer compartments[slot] packet) then break
   }
   if compartments[slot].generation == generation then compartments[slot].live = false
   0
@@ -677,6 +696,7 @@ const GRANT_ERASE int = 5
 const GRANT_PROGRAM int = 6
 const GRANT_SELECTION int = 7
 const GRANT_NOTIFY int = 8
+const GRANT_FILESYSTEM int = 9
 
 type Grant = rec
   kind int,
@@ -687,14 +707,15 @@ type Grant = rec
 
 fn admit g ref Grant, opening rchan bool = {
   let account = g.kind == GRANT_ACCOUNT
-  let slot = if account then 0 else g.slot
-  if slot < 0 || slot >= CLIENTS || compartments[slot].live then return
+  let filesystem = g.kind == GRANT_FILESYSTEM
+  let slot = if filesystem then PROGRAM_SLOTS else if account then 0 else g.slot
+  if !filesystem && (slot < 0 || slot >= PROGRAM_SLOTS || compartments[slot].live) then return
   var n = 0
   while n < 231 && g.label[n] != 0 { n = n + 1 }
   if n == 0 then return
   if let tx = g.tx then if let rx = g.rx then {
     let generation = compartments[slot].generation + 1
-    compartments[slot] = Compartment { live = true, account = account, generation = generation }
+    compartments[slot] = Compartment { live = true, account = account, filesystem = filesystem, generation = generation }
     for i in 0..n { push compartments[slot].label g.label[i] }
     if state == Open then {
       enter compartments[slot]
@@ -714,7 +735,7 @@ fn erase g ref Grant -> int = {
     push c.label b
   }
   if c.label.len == 0 then return -1
-  for i in 0..CLIENTS {
+  for i in 0..PROGRAM_SLOTS {
     if compartments[i].live && !compartments[i].account && same compartments[i].label c.label then return -7
   }
   enter c
@@ -737,8 +758,8 @@ fn erase g ref Grant -> int = {
 fn grants boot rchan Grant, waiting rchan bool = {
   for grant in boot {
     var g = grant
-    if g.kind == GRANT_ACCOUNT || g.kind == GRANT_PROGRAM then admit g (clone waiting) else if g.kind == GRANT_END then {
-      if g.slot >= 0 && g.slot < CLIENTS then {
+    if g.kind == GRANT_ACCOUNT || g.kind == GRANT_PROGRAM || g.kind == GRANT_FILESYSTEM then admit g (clone waiting) else if g.kind == GRANT_END then {
+      if g.slot >= 0 && g.slot < PROGRAM_SLOTS then {
         let generation = compartments[g.slot].generation + 1
         compartments[g.slot] = Compartment { generation = generation }
         tier.budgets ()

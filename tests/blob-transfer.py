@@ -275,6 +275,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 peak = subprocess.check_output([private / "vm-footprint", pid], text=True).strip()
                 print(f"{actor} VM peak physical footprint {peak} bytes", flush=True)
 
+    private_id = None
     with provider(stage, bind, port, publication, ssh) as (port, control):
         with garden("alice", port, enroll=True) as (command, wait):
             if size:
@@ -297,6 +298,31 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 print(f"sealed {size} bytes, SHA-256 {digest.hex()}, Blob ID {blob_id.hex()}", flush=True)
                 command(8)
             else:
+                command(11)
+                wait("private blob upload complete")
+                match = re.search(rb"private blob retained ([0-9a-f]{64}) ([0-9a-f]{64})",
+                                  (private / "alice.console").read_bytes())
+                assert match
+                private_id, payload_id = (bytes.fromhex(value.decode()) for value in match.groups())
+                if "GARDEN_TEST_PUBLIC_DIR" in publication:
+                    public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
+                    desc = (public / blob_key(private_id)).read_bytes()
+                    payload = (public / blob_key(payload_id)).read_bytes()
+                    assert len(desc) == 152 and desc[:8] == b"GRDNEBL1"
+                    assert len(payload) == 16503 + 2 * 16
+                    assert hashlib.sha256(desc).digest() == private_id
+                    assert hashlib.sha256(payload).digest() == payload_id
+                    subprocess.run(["go", "run", ROOT / "tests/blob/private.go",
+                                    public / blob_key(private_id), public / blob_key(payload_id)], check=True)
+                    plain = bytes((7 + i * 13) % 251 for i in range(16503))
+                    raw_id = hashlib.sha256(plain).digest()
+                    inner = b"GRDNBLB1" + struct.pack("<Qqq", len(plain), 123456789, 987654321) + raw_id
+                    assert raw_id not in desc and inner not in desc and plain[:64] not in payload
+                    assert not (public / blob_key(raw_id)).exists()
+                    assert not (public / blob_key(hashlib.sha256(inner).digest())).exists()
+                    for wire, digest in ((desc, private_id), (payload, payload_id)):
+                        outer = b"GRDNBLB1" + struct.pack("<Qqq", len(wire), 0, 0) + digest
+                        assert (public / blob_key(hashlib.sha256(outer).digest())).read_bytes() == outer
                 command(1)
             wait(f"upload prefix sent {cut}")
             until = time.monotonic() + 60
@@ -339,8 +365,14 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 raise RuntimeError(f"Go AP did not observe hybrid upload and discovery: {state}")
             command(4)
             wait("signed-out put denied")
+            if private_id is not None:
+                command(12, private_id)
+                wait("private blob fetched and authenticated")
     # A new guest process reopens the signed-out profile while the AP is offline.
     with garden("reader", port) as (command, wait):
+        if private_id is not None:
+            command(13, private_id)
+            wait("private blob reopened offline")
         command(10)
         wait("cached read base " + publication["GARDEN_TEST_READ_BASE"])
         command(3)

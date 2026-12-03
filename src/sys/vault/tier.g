@@ -157,7 +157,7 @@ fn fetch c ref Compartment, name str, row ref Row -> std.vault.Status = {
 
 fn lookup local ref Compartment, name str, kind byte, purpose byte, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
   use std.vault
-  if local.account then return vault.Absent
+  if !accountsync local then return vault.Absent
   if !active then return unavailable
   var c = compartment local.label
   var row = Row { }
@@ -172,7 +172,7 @@ fn lookup local ref Compartment, name str, kind byte, purpose byte, out ref buff
 
 fn writeitem local ref Compartment, name str, kind byte, purpose byte, plain str -> std.vault.Status = {
   use std.vault
-  if local.account || name.len == 0 then return vault.Invalid
+  if !accountsync local || name.len == 0 then return vault.Invalid
   if !active then return if unavailable == vault.Absent then vault.Locked else unavailable
   if find local (nametag local name) >= 0 then return vault.Exists
   var c = compartment local.label
@@ -205,7 +205,7 @@ fn writeitem local ref Compartment, name str, kind byte, purpose byte, plain str
 }
 
 fn remove local ref Compartment, name str -> std.vault.Status = {
-  if local.account then return std.vault.Absent
+  if !accountsync local then return std.vault.Absent
   if !active then return unavailable
   var c = compartment local.label
   var row = Row { }
@@ -264,7 +264,7 @@ fn budgets = {
   var unknownbytes = 0
   for slot in 0..CLIENTS {
     let c = ref compartments[slot]
-    if !c.live || c.account then continue
+    if !c.live || !accountsync c then continue
     var remote = compartment c.label
     let items, bytes = localusage c.owner
     let pos = count * 24

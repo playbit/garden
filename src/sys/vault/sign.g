@@ -47,8 +47,8 @@ fn reduce wide str -> arr 32 byte = {
   r
 }
 
--- seed is the 32-byte private key of RFC 8032 section 5.1.5.
-fn signature seed str, message str -> arr 64 byte = {
+-- The clamped scalar and private signing prefix of RFC 8032 section 5.1.5.
+fn expandseed seed str -> arr 64 byte = {
   use std.quic.sha512
   assert seed.len == 32
   var hash = sha512.start ()
@@ -56,8 +56,14 @@ fn signature seed str, message str -> arr 64 byte = {
   var expanded = sha512.finish hash
   expanded[0] = expanded[0] & 248
   expanded[31] = expanded[31] & 63 | 64
+  expanded
+}
+
+fn signature seed str, message str -> arr 64 byte = {
+  use std.quic.sha512
+  let expanded = expandseed seed
   let public = basepoint expanded[0..32]
-  hash = sha512.start ()
+  var hash = sha512.start ()
   sha512.update hash expanded[32..64]
   sha512.update hash message
   let nonce = reduce (sha512.finish hash)

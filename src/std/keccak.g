@@ -55,25 +55,32 @@ fn permute lanes ref arr 25 u64 = {
   }
 }
 
--- suffix includes the first bit of pad10*1. The last bit of the
--- padding can occupy the same byte when one rate byte remains.
-fn absorb input str, rate int, suffix byte -> State = {
-  var state = State { rate = rate }
+fn absorbbytes state ref State, input str = {
   for b in input {
     let lane = state.cursor / 8
     state.lanes[lane] = state.lanes[lane] ^ u64 b << u64 (8 * (state.cursor % 8))
     state.cursor = state.cursor + 1
-    if state.cursor == rate then {
+    if state.cursor == state.rate then {
       permute state.lanes
       state.cursor = 0
     }
   }
+}
+
+-- The suffix includes the first pad bit, which may share the final byte.
+fn finish state ref State, suffix byte = {
   let lane = state.cursor / 8
   state.lanes[lane] = state.lanes[lane] ^ u64 suffix << u64 (8 * (state.cursor % 8))
-  let last = rate / 8 - 1
+  let last = state.rate / 8 - 1
   state.lanes[last] = state.lanes[last] ^ 0x8000000000000000
   permute state.lanes
   state.cursor = 0
+}
+
+fn absorb input str, rate int, suffix byte -> State = {
+  var state = State { rate = rate }
+  absorbbytes state input
+  finish state suffix
   state
 }
 

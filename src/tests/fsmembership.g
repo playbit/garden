@@ -1,0 +1,214 @@
+-- Deterministic disposable keys only. Peer receipts and the durable record
+-- space are covered by fsepochmount; these tests go through its signature
+-- and privilege admission boundary before handing it an event.
+global state sys.fs.membership.State
+
+global entry sys.fs.membership.Enrollment = sys.fs.membership.Enrollment { role = sys.fs.membership.Reader }
+global account std.vault.FsAccount
+global subject std.fs.Digest
+global before std.fs.Digest
+
+fn seed role str -> std.fs.Digest = sha256 role
+
+fn accountkeys -> std.vault.FsAccount = {
+  use std.quic.sha512
+  var ctx = sha512.start ()
+  sha512.update ctx (seed "account")
+  var expanded = sha512.finish ctx
+  expanded[0] = expanded[0] & 248
+  expanded[31] = expanded[31] & 63 | 64
+  var result = std.vault.FsAccount { verifier = sys.vault.sign.basepoint expanded[0..32] }
+  result.id[0] = 11
+  result
+}
+
+fn rosters e sys.fs.membership.Enrollment -> buffer byte = {
+  use sys.fs.membership
+  var bytes = buffer byte
+  membership.append bytes "GRDNROS1"
+  membership.append bytes (encode (u32 1))
+  membership.append bytes (encode (u32 0))
+  membership.append bytes (encode e)
+  bytes
+}
+
+fn signature name str, role std.vault.FsRole, digest std.fs.Digest -> arr 3309 byte = {
+  var sig = arr 3309 byte
+  assert std.mldsa.sign (seed name) (std.vault.fsdomain role) digest (seed "hedge") sig
+  sig
+}
+
+fn signed record sys.fs.membership.Record, role std.vault.FsRole -> buffer byte = {
+  var bytes = buffer byte
+  let h = encode record
+  sys.fs.membership.append bytes h
+  sys.fs.membership.append bytes (signature "owner" role (sha256 h))
+  bytes
+}
+
+fn found -> sys.fs.membership.Record = {
+  use sys.fs.membership sys.fs std.vault sys.vault.sign
+  account = accountkeys ()
+  var fsid = arr 16 byte
+  fsid[0] = 5
+  let _, root = channel std.fs.Attach 1
+  var mounted = fs.Mount { filesystem = fsid, root = root }
+  fs.initialize mounted
+  var ownerkey = arr 1952 byte
+  assert std.mldsa.publickey (seed "owner") ownerkey
+  entry = membership.Enrollment { account = account.id, role = membership.Writer, scope = 1, first = 10, last = 24 }
+  assert std.mldsa.publickey (seed "writer") entry.writer && std.fswrap.publickey (seed "recipient") entry.recipient
+  subject = membership.credential fs.filesystem account.id entry.writer entry.recipient
+  entry.certificate = sign.signature (seed "account") (vault.fsproof vault.Device account.id subject)
+  let nonce = seed "one use enrollment challenge"
+  let challenge = membership.challenge fs.filesystem account.id entry.writer entry.recipient ownerkey nonce
+  let ack = sign.signature (seed "account") (vault.fsproof vault.Possession account.id challenge)
+  let proof = signature "writer" vault.WriterKey challenge
+  assert membership.possession fs.filesystem account entry.writer entry.recipient ownerkey nonce ack proof
+  assert !membership.possession fs.filesystem account entry.writer entry.recipient ownerkey (seed "other") ack proof
+  let body = rosters entry
+  assert body.len == 16 + membership.ENTRY
+  let record = membership.Record { load u64 "GRDNPOL1" 0, fs.filesystem, 1, arr 32 byte, sha256 "", sha256 body, seed "first commitment" }
+  before = sha256 (encode record)
+  var invite = membership.invitation fs.filesystem account.id ownerkey before
+  let accountsig = sign.signature (seed "account") (vault.fsproof vault.Invitation account.id (sha256 invite))
+  membership.append invite accountsig
+  var wrong = account
+  wrong.verifier[0] = wrong.verifier[0] ^ 1
+  assert membership.pin state wrong invite == std.fs.Denied
+  assert membership.pin state account invite == std.fs.Ok
+  var next = membership.Policy { }
+  var event = buffer byte
+  assert membership.policy state (signed record vault.WriterKey) "" next event == std.fs.Denied && state.count == 0
+  assert membership.policy state (signed record vault.OwnerKey) "" next event == std.fs.Ok
+  assert membership.install state next == std.fs.Ok && event.len == 96
+  var remote = fs.Saved { }
+  assert fs.epocharchive.receive event remote false == std.fs.Ok
+  if let _ = membership.access state subject then assert false
+  var anchors = buffer vault.FsAccount
+  push anchors wrong
+  assert membership.roster state before body anchors == std.fs.Denied
+  anchors[0] = account
+  assert membership.roster state before body anchors == std.fs.Ok
+  let granted = try membership.access state subject
+  assert granted.role == membership.Writer && granted.first == 10
+  record
+}
+
+fn claim head std.fs.Digest, mount std.fs.Epoch, file int, scope int, sequence u64, parent int, deps slice sys.fs.epochs.Key -> buffer byte = {
+  use sys.fs sys.fs.resolver
+  let prefix = fs.membership.author state.fs subject mount
+  var ctx = buffer resolver.Stamp
+  for k in deps { push ctx resolver.Stamp { 1, k.publication.epoch, k.publication.serial } }
+  let edit = resolver.Edit { stamp = resolver.Stamp { 1 + u64 deps.len, prefix, sequence }, fs = 1, author = prefix[0], context = ctx }
+  var facts = buffer resolver.Fact
+  push facts resolver.Fact { op = resolver.Birth, id = file, parent = parent, name = "draft", rank = 1, origin = edit.stamp }
+  let save = fs.epochs.Save { epoch = head, key = fs.epochs.Key { publication = fs.publication.token edit.stamp }, deps = deps, edit = edit, count = 1 }
+  let event = fs.epochwire.statement save facts
+  let h = fs.membership.Statement { load u64 "GRDNSTM1" 0, state.fs, head, account.id, subject, mount, scope, sequence, sha256 event[96..event.len] }
+  var bytes = buffer byte
+  fs.membership.append bytes (encode h)
+  fs.membership.append bytes (signature "writer" std.vault.WriterKey (sha256 (encode h)))
+  fs.membership.append bytes event[96..event.len]
+  bytes
+}
+
+fn group head std.fs.Digest, mount std.fs.Epoch, file int, scope int, sequence u64 -> buffer byte = claim head mount file scope sequence 1 (buffer sys.fs.epochs.Key)
+
+fn writes record sys.fs.membership.Record = {
+  use sys.fs.membership sys.fs std.vault
+  var mount = arr 2 u64
+  mount[0] = 91
+  let good = group before mount 11 1 1
+  var out = buffer byte
+  assert membership.statement state good out == std.fs.Ok && out.len > 96
+  let key = fs.epochs.Key { std.fs.Token { membership.author state.fs subject mount, 1 }, sha256 good[0..membership.STATEMENT] }
+  assert fs.blobs.same out[64..96] key.digest
+  let founding = out
+  var deps = buffer fs.epochs.Key
+  push deps key
+  let child = claim before mount 12 11 2 11 deps
+  assert membership.statement state child out == std.fs.Unavailable
+  var remote = fs.Saved { }
+  assert fs.epocharchive.receive founding remote false == std.fs.Ok
+  assert membership.statement state child out == std.fs.Ok
+  assert fs.epocharchive.receive out remote false == std.fs.Ok
+  assert fs.tree.byid 12 >= 0
+  assert membership.statement state (claim before mount 13 11 3 1 deps) out == std.fs.Denied
+  assert membership.statement state (group before mount 200 1 2) out == std.fs.Denied
+  assert membership.statement state (group before mount 12 3 2) out == std.fs.Denied
+  var damaged = good
+  damaged[membership.STATEMENT] = damaged[membership.STATEMENT] ^ 1
+  assert membership.statement state damaged out == std.fs.Denied
+  var downgraded = entry
+  downgraded.role = membership.Reader
+  downgraded.first = 0
+  downgraded.last = 0
+  let roster = rosters downgraded
+  let close = encode key
+  var successor = record
+  successor.number = 2
+  successor.previous = before
+  successor.close = sha256 close
+  successor.roster = sha256 roster
+  successor.commitment = seed "next commitment"
+  var next = membership.Policy { }
+  assert membership.policy state (signed successor vault.OwnerKey) "" next out == std.fs.Damaged
+  assert membership.policy state (signed successor vault.OwnerKey) close next out == std.fs.Ok && out.len == 152
+  assert membership.install state next == std.fs.Ok
+  assert fs.epocharchive.receive out remote false == std.fs.Ok
+  assert fs.resolver.rowof fs.publication.rows (fs.publication.file 12) < 0
+  var anchors = buffer vault.FsAccount
+  push anchors account
+  assert membership.roster state next.head roster anchors == std.fs.Ok
+  assert (try membership.access state subject).role == membership.Reader
+  assert membership.statement state good out == std.fs.Ok
+  assert membership.statement state (group before mount 12 1 2) out == std.fs.Denied
+  assert membership.statement state (group next.head mount 12 1 2) out == std.fs.Denied
+  successor.commitment = seed "competitor"
+  assert membership.policy state (signed successor vault.WriterKey) close next out == std.fs.Denied
+  assert state.fork.len == 0
+  assert membership.policy state (signed successor vault.OwnerKey) close next out == std.fs.Conflict
+  if let _ = membership.access state subject then assert false
+  assert membership.statement state good out == std.fs.Conflict
+}
+
+-- Go crypto/aes, crypto/cipher.NewGCM and crypto/hmac produce this
+-- complete ciphertext digest from the named keys, epoch and salt above.
+fn boxes = {
+  use sys.fs.membership.box sys.fs
+  let working = seed "test working key"
+  let text = "a signed namespace group"
+  let epoch = seed "test epoch"
+  var header = arr 44 byte
+  store header 0 (load u64 "GRDNBOX1" 0)
+  store header 8 (seed "test salt")
+  store header 40 (u32 text.len)
+  var sealed = buffer byte
+  assert box.frame working state.fs epoch box.Group header text false sealed
+  assert mldsa.hex (sha256 sealed) "27dccfea5c6a34c29641e06317778ea644591f7bae73b7754ffd7812964ac40a"
+  var plain = buffer byte
+  assert !box.frame working state.fs epoch box.Roster header sealed[44..sealed.len] true plain
+  assert !box.frame working state.fs (seed "another epoch") box.Group header sealed[44..sealed.len] true plain
+  let end = sealed.len
+  sealed[end - 1] = sealed[end - 1] ^ 1
+  assert !box.frame working state.fs epoch box.Group header sealed[44..end] true plain && plain.len == 0
+  sealed[end - 1] = sealed[end - 1] ^ 1
+  assert box.frame working state.fs epoch box.Group header sealed[44..end] true plain && fs.blobs.same plain text
+  var large = buffer byte
+  for j in 0..box.CHUNK + 7 { push large (byte (j % 256)) }
+  store header 40 (u32 large.len)
+  assert box.frame working state.fs epoch box.Group header large false sealed
+  plain = buffer byte
+  sealed[sealed.len - 1] = sealed[sealed.len - 1] ^ 1
+  assert !box.frame working state.fs epoch box.Group header sealed[44..sealed.len] true plain && plain.len == 0
+  sealed[sealed.len - 1] = sealed[sealed.len - 1] ^ 1
+  assert box.frame working state.fs epoch box.Group header sealed[44..sealed.len] true plain && fs.blobs.same plain large
+}
+
+fn main = {
+  let first = found ()
+  writes first
+  boxes ()
+  print "fsmembership: account, owner chain, writer bounds, revocation, fork and encrypted records passed\n"
+}

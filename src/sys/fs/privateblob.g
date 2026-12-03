@@ -1,0 +1,226 @@
+-- Retained private revision v1. The public ID hashes the 152 encrypted
+-- descriptor bytes. AP v1 stores each ciphertext as an ordinary blob with
+-- zero timestamps, so its public metadata contains sizes and hashes of
+-- ciphertext. The signed group names the encrypted descriptor ID.
+type Domain = rec
+  filesystem arr 16 byte,
+  epoch std.fs.Digest,
+  descriptor arr 32 byte,
+  payload arr 32 byte
+
+const CHUNK int = 16384
+const DESCRIPTOR int = 152
+const RECORD int = CHUNK + 16
+
+fn keys vault ref std.vault.Link, epochname str, filesystem arr 16 byte, epoch std.fs.Digest -> std.vault.Status, Domain = {
+  let one, dk = std.vault.fsworking vault epochname std.vault.DescriptorKey
+  if one != std.vault.Ok then return one, Domain { }
+  let two, pk = std.vault.fsworking vault epochname std.vault.PayloadKey
+  if two != std.vault.Ok then return two, Domain { }
+  std.vault.Ok, Domain { filesystem, epoch, dk, pk }
+}
+
+-- One authenticated empty chunk distinguishes separately sealed empty files.
+fn chunks size int -> int = if size == 0 then 1 else (size + CHUNK - 1) / CHUNK
+
+fn storedsize size int -> int = size + 16 * chunks size
+
+fn carrier digest std.fs.Digest, size int -> blobs.Pin = {
+  let descriptor = std.fs.blobinfo size 0 0 digest
+  blobs.Pin { sha256 descriptor, descriptor }
+}
+
+type Cipher = rec aad arr 145 byte, rounds arr 240 byte
+
+-- HMAC-SHA256 selects a per-object AES-256 key from the vault's
+-- purpose-specific working key. The independent 256-bit salt is drawn
+-- once for each seal. Retransmission reads the already retained bytes.
+fn cipher domain ref Domain, salt str, payload bool -> Cipher = {
+  var c = Cipher { }
+  store c.aad 0 (load u64 "GRDNEBL1" 0)
+  store c.aad 8 domain.filesystem
+  store c.aad 24 domain.epoch
+  for i in 0..32 { c.aad[56 + i] = salt[i] }
+  c.aad[88] = if payload then byte 2 else byte 1
+  let key = if payload then std.quic.crypto.hmac domain.payload c.aad[0..89] else std.quic.crypto.hmac domain.descriptor c.aad[0..89]
+  c.rounds = std.ap.crypto.schedule key
+  c
+}
+
+-- Encrypted descriptor: magic || salt || AEAD(canonical GRDNBLB1
+-- descriptor || SHA-256 of every stored payload chunk and tag).
+type Revision = rec inner std.fs.BlobInfo, payload std.fs.Digest
+
+fn encode domain ref Domain, salt std.fs.Digest, revision ref Revision -> arr DESCRIPTOR byte = {
+  var out = arr DESCRIPTOR byte
+  store out 0 (load u64 "GRDNEBL1" 0)
+  store out 8 salt
+  store out 40 revision.inner
+  store out 104 revision.payload
+  let c = cipher domain salt false
+  assert std.quic.crypto.gcmseal c.rounds (arr 12 byte) 0 c.aad[0..89] out[40..DESCRIPTOR]
+  out
+}
+
+fn parse domain ref Domain, bytes str -> blobs.Status, Revision = {
+  if bytes.len != DESCRIPTOR || !blobs.same bytes[0..8] "GRDNEBL1" then return blobs.Integrity, Revision { }
+  let c = cipher domain bytes[8..40] false
+  var body = arr 112 byte
+  for i in 0..112 { body[i] = bytes[40 + i] }
+  if !std.quic.crypto.gcmopen c.rounds (arr 12 byte) 0 c.aad[0..89] body then return blobs.Integrity, Revision { }
+  if !blobs.same body[0..8] "GRDNBLB1" then return blobs.Integrity, Revision { }
+  let size = load int body 8
+  if size < 0 || size > blobs.CAPACITY - blobs.HEADER then return blobs.Integrity, Revision { }
+  if storedsize size > blobs.CAPACITY - blobs.HEADER then return blobs.Full, Revision { }
+  blobs.Ok, Revision { try decode std.fs.BlobInfo body[0..64], try decode std.fs.Digest body[64..96] }
+}
+
+-- Authenticate each chunk's canonical plaintext revision, logical offset,
+-- complete file length and this chunk's length (all u64 little-endian).
+-- The low 64 bits of the GCM nonce hold its big-endian chunk number.
+fn chunk c ref Cipher, index int, size int, n int, body view byte, encrypt bool -> bool = {
+  store c.aad 121 (index * CHUNK)
+  store c.aad 129 size
+  store c.aad 137 n
+  if encrypt then std.quic.crypto.gcmseal c.rounds (arr 12 byte) (u64 index) c.aad body else std.quic.crypto.gcmopen c.rounds (arr 12 byte) (u64 index) c.aad body
+}
+
+-- A private record edit is invisible to namespace and pin lookups. Keep
+-- large chunk buffers in this synchronous function, off the coroutine frame.
+fn convertchunk c ref Cipher, source ref blobs.Pin, size int, index int, encrypt bool -> blobs.Status = {
+  let pos = index * CHUNK
+  let wirepos = pos + index * 16
+  let n = if size - pos < CHUNK then size - pos else CHUNK
+  var body = arr RECORD byte
+  let read = if encrypt then blobs.read source pos body[0..n] else blobs.read source wirepos body[0..n + 16]
+  if read != blobs.Ok then return read
+  if !chunk c index size n body[0..n + 16] encrypt then return blobs.Integrity
+  if !encrypt && n == 0 then return blobs.Ok
+  let off = if encrypt then wirepos else pos
+  let count = if encrypt then n + 16 else n
+  let wrote = recordedit transfer.FETCH_SLOT (blobs.HEADER + off) body[0..count]
+  if wrote < 0 then blobs.failure wrote else blobs.Ok
+}
+
+fn convert domain ref Domain, salt str, inner std.fs.BlobInfo, source ref blobs.Pin, encrypt bool -> blobs.Result = {
+  if !transfer.acquire () then return blobs.Result { status = blobs.Busy }
+  let result = convertowned domain salt inner source encrypt
+  let cleared = recordadopt transfer.FETCH_SLOT 0
+  transfer.release ()
+  if cleared < 0 then return blobs.Result { status = blobs.failure cleared }
+  result
+}
+
+-- Check every plaintext byte against the authenticated inner descriptor
+-- before publishing. An empty decoded body has no bytes to adopt.
+fn convertowned domain ref Domain, salt str, inner std.fs.BlobInfo, source ref blobs.Pin, encrypt bool -> blobs.Result = {
+  let size = load int inner 8
+  let length = if encrypt then storedsize size else size
+  let cleared = recordadopt transfer.FETCH_SLOT 0
+  if cleared < 0 then return blobs.Result { status = blobs.failure cleared }
+  var c = cipher domain salt true
+  let id = sha256 inner
+  store c.aad 89 id
+  let count = chunks size
+  for i in 0..count {
+    let status = convertchunk c source size i encrypt
+    if status != blobs.Ok then return blobs.Result { status = status }
+    if i + 1 < count then yield ()
+  }
+  let ready = if length == 0 then blobs.begin 0 else blobs.adopt transfer.FETCH_SLOT length
+  if ready != blobs.Ok then return blobs.Result { status = ready }
+  if encrypt then blobs.finish 0 0 true else blobs.finishchecked (load int inner 16) (load int inner 24) true id
+}
+
+fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = {
+  let checked = blobs.openpin plain.id
+  if checked.status != blobs.Ok then return checked.status, arr 32 byte
+  if !blobs.same checked.pin.descriptor plain.descriptor then return blobs.Integrity, arr 32 byte
+  let size = load int plain.descriptor 8
+  if size < 0 || size > blobs.CAPACITY - blobs.HEADER || storedsize size > blobs.CAPACITY - blobs.HEADER then return blobs.Full, arr 32 byte
+  var salt = arr 32 byte
+  if !randombytes salt then return blobs.Unavailable, arr 32 byte
+  let data = convert domain salt plain.descriptor plain true
+  if data.status != blobs.Ok then return data.status, arr 32 byte
+  let digest = try decode std.fs.Digest data.pin.descriptor[32..64]
+  var revision = Revision { plain.descriptor, digest }
+  let bytes = encode domain salt revision
+  let id = sha256 bytes
+  var target = carrier id DESCRIPTOR
+  let saved = transfer.retain bytes target
+  if saved != blobs.Ok then return saved, arr 32 byte
+  blobs.Ok, id
+}
+
+-- A cached carrier's ID binds its zero times, exact size and raw digest.
+fn local expected ref blobs.Pin -> blobs.Result = {
+  let found = blobs.openpin expected.id
+  if found.status == blobs.Ok && !blobs.same found.pin.descriptor expected.descriptor then return blobs.Result { status = blobs.Integrity }
+  found
+}
+
+-- Upload payload first. When the descriptor receives RETAINED, every
+-- object needed to open this revision is already present at the provider.
+fn upload domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> blobs.Status = {
+  var desc = carrier id DESCRIPTOR
+  let found = local desc
+  if found.status != blobs.Ok then return found.status
+  var bytes = arr DESCRIPTOR byte
+  let read = blobs.read desc 0 bytes
+  if read != blobs.Ok then return read
+  let status, revision = parse domain bytes
+  if status != blobs.Ok then return status
+  var payload = carrier revision.payload (storedsize (load int revision.inner 8))
+  let got = local payload
+  if got.status != blobs.Ok then return got.status
+  let sent = shared.exchange true payload provider
+  if sent != blobs.Ok then return sent
+  shared.exchange true desc provider
+}
+
+-- The public ID addresses the descriptor ciphertext directly at GET. Carry
+-- the server-selected read base forward to its payload carrier on a miss.
+fn open domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> blobs.Result = {
+  var desc = carrier id DESCRIPTOR
+  let found = local desc
+  var bytes = arr DESCRIPTOR byte
+  var base = buffer 1024 byte
+  if found.status == blobs.Ok then {
+    let read = blobs.read desc 0 bytes
+    if read != blobs.Ok then return blobs.Result { status = read }
+  } else if found.status == blobs.Unavailable then {
+    if let port = provider.out then {
+      provider.out = Some (clone port)
+      var meta = transfer.object port id DESCRIPTOR ""
+      if meta.status != blobs.Ok then return blobs.Result { status = meta.status }
+      if meta.base.len == 0 then return blobs.Result { status = blobs.Integrity }
+      for b in meta.base { push base b }
+      if let input = meta.body then {
+        let read = transfer.receivebody input bytes.len { pos data =>
+          for i in 0..data.len { bytes[pos + i] = data[i] }
+          blobs.Ok
+        }
+        if read != blobs.Ok then return blobs.Result { status = read }
+      } else return blobs.Result { status = blobs.Unavailable }
+    } else return blobs.Result { status = blobs.Unavailable }
+  } else return found
+  if !blobs.same (sha256 bytes) id then return blobs.Result { status = blobs.Integrity }
+  let status, revision = parse domain bytes
+  if status != blobs.Ok then return blobs.Result { status = status }
+  var payload = carrier revision.payload (storedsize (load int revision.inner 8))
+  let got = local payload
+  if got.status == blobs.Unavailable then {
+    if let port = provider.out then {
+      provider.out = Some (clone port)
+      let fetched = transfer.fetchpublic port payload.id base
+      if fetched != blobs.Ok then return blobs.Result { status = fetched }
+    } else return got
+  } else if got.status != blobs.Ok then return got
+  let verified = convert domain bytes[8..40] revision.inner payload false
+  if verified.status != blobs.Ok then return verified
+  if found.status == blobs.Unavailable then {
+    let saved = transfer.retain bytes desc
+    if saved != blobs.Ok then return blobs.Result { status = saved }
+  }
+  verified
+}

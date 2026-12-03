@@ -17,6 +17,9 @@ const FETCH byte = 5
 const CHECK byte = 6
 const CHECKDENIAL byte = 7
 const MODEL byte = 8
+const PRIVATE_UPLOAD byte = 11
+const PRIVATE_FETCH byte = 12
+const PRIVATE_OFFLINE byte = 13
 
 global verified sys.fs.blobs.Result
 
@@ -155,6 +158,14 @@ fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status
 
 fn run request ref Request -> sys.fs.blobs.Status = {
   use sys.fs
+  if request.op == PRIVATE_UPLOAD || request.op == PRIVATE_FETCH || request.op == PRIVATE_OFFLINE then {
+    if request.op == PRIVATE_UPLOAD then {
+      let job = go privateblob.uploadjob fs.shared.Provider { request.objects }
+      return try await job
+    }
+    let job = go privateblob.readjob request.id fs.shared.Provider { request.objects }
+    return try await job
+  }
   if request.op == MODEL then {
     model request
     return fs.blobs.Ok

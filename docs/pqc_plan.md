@@ -53,9 +53,10 @@ peers with classical signatures at this stage. [Current guest profile](quic.md#n
 
 Deliver hybrid recipient key wrapping **in filesystem step 7**, before
 personal data uses the format. The owner wraps each fresh epoch secret to
-each enrolled device using one reviewed classical-plus-PQ recipient
-encryption suite. Both private components are required to open a wrap.
-Select the exact suite, parameter set and encoding with the vault owner.
+each enrolled device with HPKE base mode using MLKEM768-X25519 (X-Wing),
+HKDF-SHA256 and AES-256-GCM. Both private components are required to open
+a wrap. Version 1 pins the reviewed draft encodings and has a 1,169-byte
+wire record. [Vault wrapping profile](vault.md#filesystem-membership-keys)
 The TLS combiner depends on the handshake transcript and is specific to
 TLS. Use ML-DSA for the new owner and writer signing roles. Keep epoch
 secrets and device private keys in the filesystem's vault compartment.
