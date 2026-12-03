@@ -78,27 +78,71 @@ fn pollerror r ref std.ap.Reader, stream ref std.quic.Stream, stopped bool -> bl
   terminal reply[4..5]
 }
 
-fn sendchunk reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin, pos int, n int -> blobs.Status = {
-  var buf = arr CHUNK byte
-  if n < 1 || n > CHUNK then return blobs.Bounds
-  let read = blobs.read pin pos buf[0..n]
-  if read != blobs.Ok then return read
-  var used = 0
-  var deadline = monotime () + TIMEOUT
-  while used < n {
-    use std.quic
-    let end = if n - used < 2048 then n else used + 2048
-    let status = quic.write stream buf[used..end]
-    if status == quic.Ok then {
-      used = end
-      deadline = monotime () + TIMEOUT
-    } else {
-      let failure = pollerror reader stream (status == quic.StreamReset || status == quic.Eof)
-      if failure != blobs.Ok then return failure
-      if status != quic.Again || monotime () >= deadline then return blobs.Unavailable
+type Stage = rec window opt std.quic.WriteBuffer
+
+const NO_DEADLINE MonoTime = 0
+
+-- bound an eager upload before checking for a remote refusal
+const POLL_BYTES int = 262144
+
+-- Keep the window stable across Again. The provider accepts the entire
+-- prefix or zero bytes and copies accepted data before acknowledging it.
+fn sendrange reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin, start int, end int -> blobs.Status = {
+  use std.quic
+  if start < 0 || end < start then return blobs.Bounds
+  if start == end then return blobs.Ok
+  var stage = Stage { }
+  var limit = CHUNK
+  if reader.begin == reader.end && end - start > 2048 && quic.haswritewindow stream then {
+    if let m = memcreate quic.WRITE_WINDOW then if let bytes = map m then {
+      stage.window = Some quic.WriteBuffer { m, bytes }
+      limit = quic.WRITE_WINDOW
     }
   }
-  pollerror reader stream false
+  var buf = arr CHUNK byte
+  var pos = start
+  var checked = start
+  loop {
+    if reader.begin != reader.end || pos != checked && (limit == CHUNK || pos == end || pos - checked >= POLL_BYTES) then {
+      let failure = pollerror reader stream false
+      if failure != blobs.Ok then return failure
+      checked = pos
+    }
+    if pos == end then return blobs.Ok
+    let n = if end - pos < limit then end - pos else limit
+    var read = blobs.Unavailable
+    if let holder = stage.window then {
+      var w = holder
+      read = blobs.read pin pos w.bytes[0..n]
+      stage.window = Some w
+    } else read = blobs.read pin pos buf[0..n]
+    if read != blobs.Ok then return read
+    var used = 0
+    var deadline = NO_DEADLINE
+    while used < n {
+      var next = n
+      var status = quic.Invalid
+      if let holder = stage.window then {
+        var w = holder
+        status = quic.writememory stream w n
+        stage.window = Some w
+      } else {
+        if n - used > 2048 then next = used + 2048
+        status = quic.write stream buf[used..next]
+      }
+      if status == quic.Ok then {
+        used = next
+        deadline = 0
+      } else {
+        let failure = pollerror reader stream (status == quic.StreamReset || status == quic.Eof)
+        if failure != blobs.Ok then return failure
+        if status != quic.Again then return blobs.Unavailable
+        let now = monotime ()
+        if deadline == 0 then deadline = now + TIMEOUT else if now >= deadline then return blobs.Unavailable
+      }
+    }
+    pos = pos + n
+  }
 }
 
 fn readfailure r ref std.ap.Reader -> blobs.Status = if r.malformed then blobs.Integrity else blobs.Unavailable
@@ -140,13 +184,8 @@ fn upload stream ref std.quic.Stream, pin ref blobs.Pin -> blobs.Status = {
 fn finishput reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin, start int -> blobs.Status = {
   let size = load int pin.descriptor 8
   if start < 0 || start > size then return blobs.Bounds
-  var pos = start
-  while pos < size {
-    let n = if size - pos < CHUNK then size - pos else CHUNK
-    let sent = sendchunk reader stream pin pos n
-    if sent != blobs.Ok then return sent
-    pos = pos + n
-  }
+  let sent = sendrange reader stream pin start size
+  if sent != blobs.Ok then return sent
   if !std.ap.writeframeuntil stream COMMIT "" (monotime () + TIMEOUT) then return pollerror reader stream true
   reader.deadline = 0
   let answer = std.ap.readframe reader stream

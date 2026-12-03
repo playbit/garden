@@ -41,6 +41,10 @@ int quic_seed(unsigned char*, unsigned int);
 #define NO_ED25519_SIGN
 #define NO_ED25519_MAKE_KEY
 #define ECC_TIMING_RESISTANT
+/* Both Garden cell targets require Armv8 AES, PMULL and SHA2. Use the
+ * upstream Arm routines in the same freestanding C build as the TLS code. */
+#define WOLFSSL_ARMASM
+#define WOLFSSL_ARMASM_INLINE
 #define HAVE_AESGCM
 #define WOLFSSL_AES_COUNTER
 #define WOLFSSL_AES_DIRECT
