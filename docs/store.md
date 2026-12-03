@@ -1705,10 +1705,13 @@ the pin handoff finishes, the terminal entry keeps only the header and
 sets its count to zero. A service restart under the same grant finishes
 terminal entries that still have rows. If membership recovery delays access
 to the grant, Source retries the scan between operations. If its filesystem
-session closes or times out, the pending scan asks init for a replacement
-under the same configured grant. An unchanged resource import records a
-completed request with no rows. Each file needing a new mirror binding
-acquires its request pin at the publishing close.
+session closes or times out, the pending scan requests the same configured
+grant from init. It continues serving graph requests while it waits for a
+session and for the filesystem to confirm the grant. If either gives no
+reply, later activity retries after the ten-second request deadline. An
+unchanged resource import records a completed request with no rows. Each
+file needing a new mirror binding acquires its request pin at the publishing
+close.
 
 Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.

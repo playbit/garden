@@ -30,15 +30,18 @@ static int save_error(const char* message) {
     out_put3(graph.err, "source: ", message, "\n");
     return 2;
 }
+static void save_key_prefix(const uint8_t filesystem[16]) {
+    save_key[0] = 'E';
+    put64(save_key + 1, (uint64_t)asset_scope);
+    memcpy(save_key + 9, filesystem, 16);
+}
 static int grant_key(const char* id) {
     struct fs_message grant = { .op = FGRANT_INFO };
     struct fs_result  r;
     if (!ensure_asset_session() || !fs_call(&grant, NULL, &r, NULL) || r.status
         || r.id != asset_scope)
         return 0;
-    save_key[0] = 'E';
-    put64(save_key + 1, (uint64_t)asset_scope);
-    memcpy(save_key + 9, r.filesystem, 16);
+    save_key_prefix(r.filesystem);
     if (!id)
         return 1;
     if (!*id) {
@@ -274,7 +277,8 @@ static int close_pending_pins(void) {
  * scan pending between source operations until its terminal rows are cleared. */
 static int recover_pin_handoffs(void) {
     int complete = 0;
-    if (graph_begin(&graph) && grant_key(NULL)) {
+    if (graph_begin(&graph)) {
+        save_key_prefix(pin_grant.filesystem);
         struct kv_cursor c;
         int64_t          r = kv_seek(graph.s, graph.r1, &c, save_key, 25);
         while (!r && c.key_len == sizeof save_key && !memcmp(c.key, save_key, 25)) {
@@ -298,6 +302,28 @@ static int recover_pin_handoffs(void) {
 done:
     graph_end(&graph, 0);
     return complete;
+}
+/* Init can queue an Attach before the filesystem accepts it. The main loop
+ * must keep serving graph requests while waiting for either init or GRANT_INFO. */
+static void poll_pin_handoffs(void) {
+    uint64_t now = build_now();
+    if (pin_grant_until && now >= pin_grant_until)
+        retire_asset_session();
+    if (!asset_session) {
+        if (asset_updates)
+            request_asset_session(now);
+    } else if (pin_grant_received) {
+        pin_grant_received = 0;
+        if (!pin_grant.status && pin_grant.id == asset_scope)
+            recover_asset_pins = !recover_pin_handoffs();
+    } else if (!pin_grant_until) {
+        struct fs_message q = { .op = FGRANT_INFO };
+        cell_msg_recv(asset_session, 1);
+        if (cell_msg_send(asset_session, &q, sizeof q, NULL, 0, SYS_MSG_NOW) < 0)
+            retire_asset_session();
+        else
+            pin_grant_until = now + FS_WAIT_NS;
+    }
 }
 static int save_outcome(struct graph* g, int64_t w, const struct session* s) {
     int checkout = 0;

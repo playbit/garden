@@ -245,9 +245,10 @@ descriptor IDs, raw bytes, lengths and program hashes. It also drops the
 source reply, publishes a later edit and retries the earlier request.
 On a cloned disk a test filesystem interrupts the final pin handoff for a
 completed save and an abandoned save. At restart the test filesystem closes
-the first session during the grant query. The first query on the replacement
-returns `Unavailable`. With only `src show` requests from the client, Source
-recovers both pins. On the next boot neither pin needs another handoff.
+the first session during the grant query and withholds the replacement’s
+grant reply. While the client reads `src sessions`, Source times out that
+query and renews again. The next grant first returns `Unavailable`, then
+Source recovers both pins. A final reboot has no handoff to repeat.
 
 For an editor save, use a fresh 32-digit lowercase hexadecimal ID encoding
 the 16 bytes of the filesystem request ID (two nonzero little-endian u64s).
