@@ -109,8 +109,8 @@ def blob_key(digest):
 
 
 @contextmanager
-def origin(private, host, args):
-    if args.s3_bucket:
+def origin(private, host, args=None):
+    if args and args.s3_bucket:
         yield {"GARDEN_TEST_READ_BASE": args.read_base,
                "GARDEN_TEST_S3_REGION": args.s3_region, "GARDEN_TEST_S3_BUCKET": args.s3_bucket}
         return
@@ -353,7 +353,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         meta = public / blob_key(identifier)
         data = public / blob_key(descriptor[32:])
         vectors = json.loads((ROOT / "tests/blob-v1.json").read_text())
-        with origin(private, host, args) as second:
+        with origin(private, host) as second:
             with provider(stage, bind, "0", second, ssh) as (second_port, _):
                 assert second_port != port and second["GARDEN_TEST_READ_BASE"] != publication["GARDEN_TEST_READ_BASE"]
                 with garden("reader", second_port) as (command, wait):
