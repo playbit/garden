@@ -73,7 +73,7 @@ def run(host):
     a, b = "kvra" + tag, "kvrb" + tag
     release = BUILD / "release/Garden.app/Contents/Resources"
     packaged = (release / "disk.version").read_text().strip()
-    live = set()
+    live = []
     disks = []
     relay = None
     with adapter.guest_nics(a, b), tempfile.TemporaryDirectory(prefix="garden-kvr-") as directory:
@@ -99,8 +99,7 @@ def run(host):
 
         def boot(name):
             mac = adapter.guest_mac("author" if name == a else "recipient")
-            live.add(name)
-            adapter.boot_guest(name, "offscreen=1", "service=0", "mac=" + mac)
+            adapter.boot_guest(live, name, "offscreen=1", "service=0", "mac=" + mac)
 
         def halt(name):
             pong.garden("halt", name)

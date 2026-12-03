@@ -119,18 +119,26 @@ def guest_nics(*guests):
         lock.truncate()
 
 
-def boot_guest(name, *args):
+def boot_guest(live, name, *args):
     # The CLI hands launch to macOS before GardenVM publishes its PID.
     # Record that interval even if the harness is interrupted inside boot.
     pending = BUILD / (name + ".nic-boot")
     pending.touch(exist_ok=False)
+    live.append(name)
     try:
-        pong.garden("boot", name, *args)
+        result = pong.garden("boot", name, *args, check=False)
     except (FileNotFoundError, PermissionError):
         # The CLI itself could not be started.
+        live.remove(name)
         pending.unlink()
         raise
-    pending.unlink()
+    # Exit 2 certifies that the CLI never spawned open (docs/m6.md).
+    if result.returncode == 2:
+        live.remove(name)
+    if result.returncode in (0, 2):
+        pending.unlink()
+    if result.returncode:
+        raise RuntimeError(f"boot {name}: {result.stdout}{result.stderr}")
 
 
 def halt_guests(names):
@@ -171,8 +179,7 @@ def run_pair(args, author, recipient):
             role = "author" if instance == author else "recipient"
             cells += ["quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + guest_mac(role)]
             binaries += ["_build/apps/" + transport, "_build/apps/gardenap.g.bin", "_build/apps/vault.g.bin"]
-        live.append(instance)
-        boot_guest(instance, *cells, *binaries)
+        boot_guest(live, instance, *cells, *binaries)
 
     def halt(instance):
         pong.garden("halt", instance)
