@@ -412,27 +412,34 @@ fn ticket s ref State, bytes str, wall int, now int -> int = {
   0
 }
 
-fn message s ref State, level packet.Level, bytes str, peerscid str, wall int, now int -> bool = {
-  let kind = bytes[0]
-  let body = bytes[4..bytes.len]
-  if level == packet.Initial && s.phase == 1 && kind == 2 then {
-    var alert = 0
-    if let shared = tls.serverhello body s.ephemeral s.offered s.resumed alert then {
-      if !record s bytes then return false
-      if !s.resumed then s.psk = arr 32 byte
+-- The raw group secret lives only while installing the handshake keys.
+-- The scrubbed return covers both successful and refused ServerHellos.
+scrub fn serverkeys s ref State, bytes str -> bool = {
+  var alert = 0
+  let agreement = tls.serverhello bytes[4..bytes.len] s.ephemeral s.offered s.resumed alert
+  s.ephemeral = tls.Ephemeral { }
+  var installed = false
+  if let shared = agreement then {
+    if record s bytes then {
+      if !s.resumed then erasebytes s.psk
       s.group = shared.group
       let size = if shared.group == tls.X25519MLKEM768 then 64 else 32
       s.secrets = tls.derive shared.secret[0..size] (sha256 s.transcript[0..s.used]) s.psk
-      s.psk = arr 32 byte
       s.hsread = crypto.traffic s.secrets.server
       s.hswrite = crypto.traffic s.secrets.client
-      s.ephemeral = tls.Ephemeral { }
       s.hsready = true
       s.phase = 2
-      return true
+      installed = true
     }
-    return refused s (errors.alert alert)
-  }
+  } else s.error = errors.alert alert
+  erasebytes s.psk
+  installed
+}
+
+fn message s ref State, level packet.Level, bytes str, peerscid str, wall int, now int -> bool = {
+  let kind = bytes[0]
+  let body = bytes[4..bytes.len]
+  if level == packet.Initial && s.phase == 1 && kind == 2 then { return serverkeys s bytes }
   if level == packet.Application then {
     if !s.verified || kind != 4 then return refused s (errors.alert 10)
     let error = ticket s body wall now
