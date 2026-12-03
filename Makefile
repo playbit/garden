@@ -354,7 +354,7 @@ AP_STORE_TREE := $(B)/ap-store-src
 $(AP_STORE_TREE)/.ready: Makefile $(AP_STORE_FIXTURES)
 	@mkdir -p $(@D)/tests
 	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
-	@for path in src/tests/apvector.g $(AP_STORE_FIXTURES); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
+	@for path in $(AP_STORE_FIXTURES); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
 	@touch $@
 $(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): private APP_SRC := $(AP_STORE_TREE)
 $(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): $(AP_STORE_TREE)/.ready $(SRC_TREE)

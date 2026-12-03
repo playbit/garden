@@ -313,6 +313,11 @@ the AP identity and its credential slots. It works offline. Program-label
 retirement is local to the instance. Account-wide deletion of a marked
 item uses the program’s explicit `forget`.
 
+Device unlock reopens a saved child from its sealed confirmed identity and
+deposited credential. Ordinary writes must account for that child before
+accepting a local name or growing a compartment. AP retries a temporary
+storage refusal on its store clock.
+
 The owner counts local and selected rows against the compartment limits.
 On import, an inactive local compartment’s label is unavailable. For an
 unknown owner tag the vault conservatively reserves the largest inactive

@@ -119,6 +119,7 @@ fn opened = {
     }
   }
   for i in 0..CLIENTS { if compartments[i].live then enter compartments[i] }
+  tier.restore compartments[0]
 }
 
 -- AES-256-GCM under a key used for one row. The nonce is constant.
@@ -183,6 +184,7 @@ fn storelocal c ref Compartment, name str, kind byte, purpose byte, plain str, r
       bytes = bytes + int kept.rows[i].size
     }
   }
+  if !c.account && !tier.active && tier.locator.phase != 0 then return vault.Locked
   if tier.active && !c.account then {
     var remote = tier.compartment c.label
     var existing = Row { }
@@ -614,6 +616,7 @@ fn admit g ref Grant, opening rchan bool = {
     for i in 0..n { push compartments[slot].label g.label[i] }
     if state == Open then {
       enter compartments[slot]
+      tier.restore compartments[slot]
       tier.budgets ()
     }
     compartments[slot].reader = Some (go client slot generation rx tx opening)

@@ -17,6 +17,9 @@ fn run op int = {
     let written = if op == 1 then vault.put v "A edit" bytes else vault.putaccount v "B edit" bytes
     assert written == vault.Ok
     assert vault.put v "local overflow" "x" == vault.Full
+  } else if op == 6 then {
+    assert vault.put v "a" "shadow" == vault.Exists
+    assert vault.put v "too many bytes" "x" == vault.Full
   } else if op == 3 then {
     let absent, _ = vault.get v "B edit"
     assert absent == vault.Absent

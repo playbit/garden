@@ -226,7 +226,8 @@ int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, 
     int64_t r = vn ? kvt_put(&tree, w, key, (uint32_t)kn, value, (uint32_t)vn)
                    : kvt_del(&tree, w, key, (uint32_t)kn);
     if (r < 0) {
-        cell_assert(!kvt_abort(&tree, w));
+        if (tree.w.open)
+            cell_assert(!kvt_abort(&tree, w));
         return r;
     }
     uint8_t before[KV_PAGE_SIZE];

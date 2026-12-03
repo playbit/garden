@@ -28,6 +28,7 @@ fn main = {
   assert hex body "06fcddcb95ad95bc7bc6a9160c7b64806f1197ab88a5cbb0"
   routes secret room account sender dest
   confirmaccount account
+  retryselection ()
   print "selected store derivations, membership, tag and frame bounds passed\n"
 }
 
@@ -67,6 +68,44 @@ fn vaultputs input rchan arr byte, replies wchan arr byte -> bool = {
     assert req.op == (if i == 1 then vault.SelectAccount else vault.Confirm)
     let answer = vault.Reply { serial = req.serial, status = (if i == 2 then vault.Invalid else vault.Ok) }
     assert send replies (encode answer)
+  }
+  true
+}
+
+-- A committed identity whose child is temporarily full publishes again on
+-- the worker's retry clock, without a profile, grant or network change.
+fn retryselection = {
+  use sys.ap.store std.vault std.quic
+  store.withdraw ()
+  let tx, requests = channel arr byte
+  let replies, rx = channel arr byte
+  var link = vault.link tx rx
+  let status = go selections requests replies
+  sys.ap.account.selectaccount link
+  assert store.retrygeneration == sys.ap.active.generation
+  let timer, arms = channel arr byte 1
+  let ticks, expired = channel quic.StreamOffer 1
+  let service, calls = channel quic.Request
+  let owner, input = channel arr byte
+  let control, frames = channel arr byte
+  let worker = go store.serve quic.Service { service } quic.RetryClock { timer, expired } link input control
+  let delay = try recv arms
+  assert load u32 delay 0 == 100
+  assert send ticks quic.StreamOffer { head = quic.Header { quic.WaitRetry, quic.Ok } }
+  assert try await status
+  drop owner
+  let _ = try await worker
+  assert store.retrygeneration == 0
+  drop calls
+  drop frames
+}
+
+fn selections input rchan arr byte, replies wchan arr byte -> bool = {
+  use std.vault
+  for i in 0..3 {
+    let req = try decode vault.Request (try recv input)
+    assert req.op == vault.SelectAccount && load u64 req.info 0 == sys.ap.active.generation
+    assert send replies (encode vault.Reply { serial = req.serial, status = (if i == 2 then vault.Ok else vault.Full) })
   }
   true
 }

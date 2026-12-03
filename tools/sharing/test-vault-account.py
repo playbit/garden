@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -38,7 +39,7 @@ def run(host):
         shutil.copyfile(pong.REPO / "src/tests/vault.g", tree / "tests/vault.g")
         fixtures = pong.REPO / "tests/fixtures/vault-account"
         shutil.copytree(fixtures, tree / "tests/accounttier")
-        for op in range(6):
+        for op in range(7):
             (tree / f"tests/accounttier/quota{op}.g").write_text(f"fn main = tests.accounttier.quota.run {op}\n")
         artifacts = pong.BUILD / tag
         artifacts.mkdir()
@@ -153,6 +154,14 @@ def run(host):
             halt(b)
             relay, port = adapter.start_relay(private, host, port)
             boot(a)
+            # Unlock only the device. AP has received no profile or selection.
+            with socket.socket(socket.AF_UNIX) as unlock:
+                unlock.settimeout(10)
+                unlock.connect(str(pong.BUILD / (a + ".vault")))
+                tag = secrets.token_bytes(4)
+                unlock.sendall(bytes([0, 37, 1]) + tag + (private / (a + ".unlock")).read_bytes())
+                assert unlock.makefile("rb").read(8) == bytes([0, 6, 1, 0]) + tag
+            quota(a, 6)
             profile(a)
             boot(b)
             profile(b)

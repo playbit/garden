@@ -82,12 +82,12 @@ fn selectaccount v ref std.vault.Link = {
   let saved = identity active
   var version = arr 8 byte
   store version 0 generation
-  var result = vault.Full
-  let deadline = monotime () + 3sec
-  while result == vault.Full && active.generation == generation && active.slot == slot && monotime () < deadline {
-    result = vault.outcome v (vault.submit v vault.SelectAccount vault.Plain (std.account.keyname slot) "" saved version)
-  }
-  if result != vault.Ok && result != vault.Absent then print "Garden AP account store unavailable\n"
+  let result = vault.outcome v (vault.submit v vault.SelectAccount vault.Plain (std.account.keyname slot) "" saved version)
+  if active.generation != generation then return
+  let previous = store.retrygeneration
+  store.retrygeneration = if result == vault.Full then generation else 0
+  if store.retrygeneration != previous then store.notify store.binding
+  if result != vault.Ok && result != vault.Absent && result != vault.Full then print "Garden AP account store unavailable\n"
 }
 
 -- What the vault holds is what this cell is. Read after the vault's last

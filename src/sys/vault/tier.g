@@ -79,6 +79,20 @@ fn selectstore secret str, account str -> bool = {
   true
 }
 
+-- Device unlock and the account grant can arrive in either order. Restore
+-- only the saved child named by the previously confirmed, sealed identity.
+fn restore c ref Compartment = {
+  use std.vault
+  if !c.live || !c.account || active || locator.phase == 0 || locator.phase == RETIRING then return
+  var identity = buffer vault.VALUE_MAX byte
+  if read c "identity" DATA 0 identity != vault.Ok || identity.len < 20 || identity[0] != 1 then return
+  let saved = identity[1]
+  if saved != 1 && saved != 2 || !same locator.logical (std.account.storeid identity[2..18]) then return
+  var secret = buffer vault.VALUE_MAX byte
+  if read c (std.account.keyname saved) DEPOSITED (purposeof vault.Derives) secret != vault.Ok || secret.len != 16 then return
+  if selectstore secret identity[2..18] then slot = saved
+}
+
 -- A secret compartment key and two opaque indexes. Only these indexes,
 -- the row header and the authenticated ciphertext can reach KVR.
 fn compartment label str -> Compartment = {

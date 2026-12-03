@@ -32,10 +32,14 @@ fn peer state ref std.ap.Session -> arr 16 byte = {
 type Binding = rec
   control opt wchan arr byte,
   data opt cap Mailbox,
+  transport opt std.quic.Connection,
   generation u64,
   paired bool,
   closed bool,
   wake opt wchan bool
+
+-- Nonzero while this confirmed generation awaits vault storage capacity.
+global retrygeneration u64
 
 global binding Binding
 global wanted std.account.Selection
@@ -60,10 +64,16 @@ fn end h ref Binding = {
   }
 }
 
+-- Closing the parent wakes a stream read even in a fragmented broadcast.
+fn invalidate = {
+  revision = revision + 1
+  binding.transport = None
+  end binding
+}
+
 fn fence = {
   changing = changing + 1
-  revision = revision + 1
-  end binding
+  invalidate ()
 }
 
 fn notify h ref Binding = {
@@ -90,10 +100,9 @@ fn identitychanged = {
 }
 
 fn withdraw = {
-  revision = revision + 1
+  invalidate ()
   wanted = std.account.Selection { }
   upcoming = std.account.Selection { }
-  end binding
 }
 
 -- KVR's local Pair: kind, reserved, pair generation, account generation,
@@ -342,20 +351,30 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
   }
 }
 
+fn closeconnection h ref Binding, code u64 = {
+  if let remaining = h.transport then {
+    var closing = remaining
+    std.quic.closewitherror closing code
+  }
+}
+
 fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref std.account.Selection, p ref Profile, version int -> bool = {
   if !matches selection version p then return false
   let _, opened = std.quic.connect q p.ip p.port p.name[0..p.namesize] std.ap.ALPN p.ca[0..p.casize]
   if let conn = opened then {
     var c = conn
+    if !current version then return false
     let _, ready = std.quic.firststream c
     if let openedstream = ready then {
+      if !current version then return false
+      binding.transport = Some c
       var s = openedstream
       var state = std.ap.Session { }
       var r = std.ap.Reader { deadline = monotime () + 10sec }
       let joined = join p selection v s r state version
       if joined then events state s r version selection.generation
       end binding
-      std.quic.closewitherror c (if r.malformed && current version then 1 else 0)
+      closeconnection binding (if r.malformed then 1 else 0)
       return joined
     }
   }
@@ -371,8 +390,7 @@ fn choose selected ref std.account.Selection -> bool = {
     wanted = copy selected
   } else {
     if selected.generation != active.generation + 1 then return false
-    revision = revision + 1
-    end binding
+    invalidate ()
     upcoming = copy selected
   }
   true
@@ -442,12 +460,13 @@ fn serve service std.quic.Service, timer std.quic.RetryClock, keeper std.vault.L
     var selection = wanted
     var p = active
     let version = epoch
-    if !matches selection version p then {
+    if p.enrolled && retrygeneration == p.generation && current version then {
+      account.selectaccount v
+    } else if !matches selection version p then {
       if let change = recv changes then { if !change then break } else break
       backoff = u32 100
       continue
-    }
-    if connection q v selection p version then backoff = u32 100
+    } else if connection q v selection p version then backoff = u32 100
     end binding
     if binding.closed then break
     if !waitretry pending clock backoff (clone changes) (clone expired) version then break
