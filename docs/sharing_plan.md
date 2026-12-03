@@ -13,7 +13,7 @@ Home takes the friend from that hash to a running compositor client.
 offline replay on a physical recipient with developer tools. The clean
 macOS guest passed Gatekeeper and lacked hardware virtualization. The
 remaining run needs a supported physical recipient with stock tools.
-[December 2 qualification and rerun recipe](measurements/m13-clicker-release.md#2026-12-02-post-vault-release-on-the-public-ap)
+[December 2 qualification](measurements/m13-clicker-release.md#2026-12-02-post-vault-release-on-the-public-ap) · [Post-cutover rerun recipe](measurements/m13-clicker-release.md#rerun-the-open-acceptance)
 
 1. Build the release zip. On the author's Garden, change Clicker's on-colour
    to a distinctive value **after** packaging. Commit the edit, select
