@@ -778,8 +778,23 @@ static void paired(int64_t bootstrap) {
     CHECK(storage_retry_requested);
     check_row(&selected, 89, 0);
     control_frame(104, NULL, 0);
-    cell_sync_set_admit(NULL);
+    /* An intervening OPEN gets NONE while the peer cannot open a snapshot.
+     * The timer must clear that result. If a timed OPEN also gets NONE,
+     * another delayed retry must reach the owner without a new CHANGED. */
+    control_frame(105, hint, sizeof hint);
+    expect_frame(101, 24);
+    control_frame(103, NULL, 0);
+    expect_frame(104, 8);
+    control_frame(104, NULL, 0);
+    storage_retry_requested = 0;
     uint8_t retry = KVR_STORAGE_RETRY;
+    send_data(&retry, sizeof retry);
+    expect_frame(101, 24);
+    control_frame(103, NULL, 0);
+    expect_frame(104, 8);
+    CHECK(storage_retry_requested);
+    control_frame(104, NULL, 0);
+    cell_sync_set_admit(NULL);
     send_data(&retry, sizeof retry); /* AP's timer fires on this same local endpoint. */
     expect_frame(101, 24);
     remote_serves();

@@ -393,7 +393,8 @@ a round. A follower repeats its current CHANGED hint to request that turn on
 the existing pair. For physical storage pressure outside the compartment budget,
 the replicator requests a retry from the AP on that pair’s local Channel
 (one byte, value 1, echoed after two seconds). The AP drops the timer when
-the pair ends. No retry message goes to the relay. Drop the binding
+the pair ends. A transient snapshot refusal during catch-up schedules
+another delayed attempt on the same pair. No retry message goes to the relay. Drop the binding
 when the owner exits and resume after a new grant. The direct writer
 already handles unheld stores on the explicit
 link in one transaction. The account path has only a snapshot grant and waits

@@ -88,7 +88,8 @@ static uint32_t          in_len;
 /* Paired transport uses the same engine, but drains one complete frame per message. */
 static uint8_t piece[KVTS_FRAME_MAX];
 static struct {
-    int      enabled, failed, owner_closed, stale_ack, full, served_pull, storage_wait;
+    int enabled, failed, owner_closed, stale_ack, full, served_pull;
+    enum { RETRY_IDLE, RETRY_WAIT, RETRY_OPEN } storage_retry;
     int64_t  selection, control, grant;
     uint64_t generation, pair, pair_account_generation, id[2];
 } account;
@@ -776,6 +777,16 @@ static void pull_end(void) {
     turn_step();
 }
 
+/* The tick belongs to the pair. Keep retrying a refused OPEN until a
+ * snapshot starts the next pull, even when neither side's root changes. */
+static void storage_retry_after_delay(void) {
+    if (account.storage_retry != RETRY_WAIT) {
+        uint8_t tick = KVR_STORAGE_RETRY;
+        account.storage_retry = RETRY_WAIT;
+        send_bytes(&tick, sizeof tick);
+    }
+}
+
 /* The pull of s cannot start: r from the store's open or the engine's
  * begin. A cell holding it now, or a pool with no unit, keeps it wanted for
  * the next change; a page that says a tree over a store that does not open
@@ -788,8 +799,12 @@ static void pull_refused(struct store* s, int64_t r, const char* what) {
     send_frame(KVTS_ERROR, err, 2); /* the server ends its session */
     SAY("replicator: store ");
     put_id(s->id);
-    if (r == SYS_E_BUSY || r == SYS_E_FULL) {
-        if (r == SYS_E_BUSY) {
+    if (r == SYS_E_BUSY || r == SYS_E_FULL
+        || (account.enabled && (r == KV_E_BUSY || r == KV_E_FULL)))
+    {
+        if (account.storage_retry == RETRY_OPEN)
+            storage_retry_after_delay();
+        if (r == SYS_E_BUSY || r == KV_E_BUSY) {
             SAY(": a cell holds it now; kept for the next change\n");
         } else {
             SAY(": the pool has no unit for it now; kept for the next change\n");
@@ -829,6 +844,8 @@ static void pull_start(void) {
         }
         batch_count = 0;
         batch_bytes = 0;
+        if (account.storage_retry == RETRY_OPEN)
+            account.storage_retry = RETRY_IDLE;
         owner_applied = 0;
         waiting_ack = 0;
         struct owner* o = owner_of(owner_cell); /* NULL when it ended since the OPEN */
@@ -915,11 +932,7 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
                 return;
             }
             account.full = 1;
-            if (!account.storage_wait) {
-                uint8_t retry = KVR_STORAGE_RETRY;
-                account.storage_wait = 1;
-                send_bytes(&retry, sizeof retry);
-            }
+            storage_retry_after_delay();
         }
         if (owner_applied >= 0)
             owner_applied = m.applied;
@@ -1127,6 +1140,8 @@ static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
         } else {
             stores[session_store].none = 1;
             stores[session_store].want = 0;
+            if (account.storage_retry == RETRY_OPEN)
+                storage_retry_after_delay();
             turn_step();
         }
     } else if (type == R_OVER) {
@@ -1353,7 +1368,8 @@ static void pair_end(void) {
     account.stale_ack |= waiting_ack;
     waiting_ack = pulling = serving = owner_path = 0;
     batch_count = batch_bytes = 0;
-    account.storage_wait = account.full = account.failed = 0;
+    account.storage_retry = RETRY_IDLE;
+    account.full = account.failed = 0;
     said_hello = heard_hello = leader = round_wanted = 0;
     phase = IDLE;
 }
@@ -1404,6 +1420,7 @@ static void retry_round(void) {
     if (!said_hello || !heard_hello)
         return;
     stores[0].want = 1;
+    stores[0].none = 0;
     if (leader) {
         round_wanted = 1;
         round_maybe();
@@ -1488,8 +1505,10 @@ reject:
 
 static void paired_frame(const struct sys_event* e) {
     uint32_t n = e->size;
-    if (!e->ncaps && n == 1 && e->payload[0] == KVR_STORAGE_RETRY && account.storage_wait) {
-        account.storage_wait = 0;
+    if (!e->ncaps && n == 1 && e->payload[0] == KVR_STORAGE_RETRY
+        && account.storage_retry == RETRY_WAIT)
+    {
+        account.storage_retry = RETRY_OPEN;
         retry_round();
         return;
     }
