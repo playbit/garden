@@ -690,7 +690,7 @@ ifeq ($(TARGET),web)
 build: $(B)/garden.cpio $(B)/resource-programs
 $(B)/resource-programs: $(B)/garden.cpio
 	@test -f $@ || host/web/mkcpio.sh > /dev/null
-$(B)/garden.cpio: $(B)/system-assets $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
+$(B)/garden.cpio: $(B)/c-entries.ok $(B)/system-assets $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
 	@echo "build $@"
 	@host/web/mkcpio.sh > /dev/null
 else ifeq ($(MACOS),)

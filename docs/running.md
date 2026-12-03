@@ -324,8 +324,9 @@ from the SDK, in-instance compiler and binary cache with the full Noto font.
 ### Install a resource-bearing program offline
 
 Build the native image, then run the two-instance test on a Mac with a visible
-GPU window. Supply a local IPv4 address reachable from the guests. Capturing
-the window requires Screen Recording permission.
+GPU window. Build the disposable AP and set `GARDEN_AP_FIXTURE` using the
+[AP fixture instructions](../ap/guest.md#run-two-gardens). Supply a local IPv4
+address reachable from the guests. Capturing the window requires Screen Recording permission.
 
 ```sh
 gmake

@@ -12,14 +12,19 @@ for f in "$b/sv" "$b/cell-launcher"; do
   [ -x "$f" ] || { echo "$0: no $f (gmake TARGET=web)" >&2; exit 1; }
 done
 [ -x "$gen" ] || { echo "$0: no $gen, the kernel build's (gmake once, for the macos target)" >&2; exit 1; }
-# Every binary of the build: the tests, the system's cells, and the programs
-# tools/build-app.sh builds by name, programs/<namespace>/..., each under
-# the directories of its path. A directory the build has not made is none.
-roots=
-for d in tests apps programs; do
-  if [ -d "$b/$d" ]; then roots="$roots $d"; fi
-done
-bins=$(cd "$b" && find $roots -name '*.bin' -type f | LC_ALL=C sort)
+# C cells follow the source tree so an incremental build cannot ship a
+# retired app. Include G fixtures and programs built by hand as well.
+bins=$({
+  for src in apps/*.c tests/*.c; do
+    bin=${src%.c}.bin
+    if [ -f "$b/$bin" ]; then echo "$bin"; fi
+  done
+  cd "$b"
+  for dir in apps tests; do
+    if [ -d "$dir" ]; then find "$dir" -name '*.g.bin' -type f; fi
+  done
+  if [ -d programs ]; then find programs -name '*.bin' -type f; fi
+} | LC_ALL=C sort)
 dirs=$(for bin in $bins; do
   d=${bin%/*}
   while :; do
