@@ -1703,7 +1703,9 @@ receipt and writes the actual ID and descriptor into the declaration's
 private binding when publishing the session and success receipt. Once
 the pin handoff finishes, the terminal entry keeps only the header and
 sets its count to zero. A service restart under the same grant finishes
-terminal entries that still have rows. An unchanged resource import records
+terminal entries that still have rows. If membership recovery delays access
+to the grant, Source retries the scan between operations on the same session.
+An unchanged resource import records
 a completed request with no rows. Each file needing a new mirror binding
 acquires its request pin at the publishing close.
 

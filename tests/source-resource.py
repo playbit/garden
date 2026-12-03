@@ -139,6 +139,36 @@ def save_protocol(garden, boot, temp, instance):
 
     names = {"shader.DAY", "shader.ALSO"}
 
+    def pin_boot(ids):
+        garden("boot", "offscreen=1", "service=0", "buildport=0", "gateway=0", "source=1",
+               "fs=2", "sourceassets=1", ids, "_build/apps/gateway.bin", "_build/apps/source.bin",
+               "_build/tests/fspinhandoff.g.bin")
+
+    # The following editor checks start at the original imported bindings.
+    # Do the interrupted handoffs on a disposable clone of that store.
+    garden("halt")
+    disk = BUILD / (instance + ".store.img")
+    original_disk = Path(temp) / "before-handoffs.img"
+    disk.rename(original_disk)
+    subprocess.run(["cp", "-c", original_disk, disk], check=True)
+    pin_boot("fsids=53000-53099")
+    assert "pending pin release" in src("save", request(190), "shader.NIGHT",
+                                        stdin=original, success=False)
+    src("save-file", request(191), "shader.NIGHT", stdin=original)
+    assert "pending pin release" in src("abandon", request(191), success=False)
+    for owed in (True, False):
+        garden("halt")
+        pin_boot("fsids=53100-53199")
+        for _ in range(2):
+            src("show", "shader.NIGHT")
+        log = garden("console", "-l", "200")
+        assert "fs: Source grant waited on membership" in log, log
+        for number in (190, 191):
+            assert log.count(f"fs: recovered pin handoff {number}") == int(owed), log
+    garden("halt")
+    original_disk.replace(disk)
+    boot("sourceassets=1", "fsids=53200-53299")
+
     def binding(name):
         return src("binding", "shader." + name).split()
 
