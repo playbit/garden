@@ -18,10 +18,12 @@ fn event n int -> buffer byte = {
   fs.epochwire.statement save fsresolver.facts[g.start..g.start + g.count]
 }
 
-fn receive n int = {
-  var saved = sys.fs.Saved { }
-  assert sys.fs.epocharchive.receive (event n) saved true == std.fs.Ok
+fn deliver bytes str -> std.fs.Status = {
+  var remote = sys.fs.Saved { }
+  sys.fs.epocharchive.receive bytes remote true
 }
+
+fn receive n int = { assert deliver (event n) == std.fs.Ok }
 
 fn seed = {
   for i in 0..3 {
@@ -51,21 +53,20 @@ fn fenced = {
 
 -- Each refusal must leave the waiting journal able to accept the real B1.
 fn invalidsuccessor = {
-  use sys.fs sys.fs.epochs
+  use sys.fs.epochs sys.fs
   let key = fsresolver.epochs.key 1 "B2"
   var members = buffer epochs.Key
   push members key
-  var remote = fs.Saved { }
   let head = sha256 "bad successor"
-  assert fs.epocharchive.receive (fs.epochwire.close (successor ()) epochs.Close { head, members }) remote true == std.fs.Damaged
+  assert deliver (fs.epochwire.close (successor ()) epochs.Close { head, members }) == std.fs.Damaged
   push members epochs.Key { key.publication, sha256 "other statement" }
-  assert fs.epocharchive.receive (fs.epochwire.close (successor ()) epochs.Close { head, members }) remote true == std.fs.Damaged
+  assert deliver (fs.epochwire.close (successor ()) epochs.Close { head, members }) == std.fs.Damaged
   trim members
   push members (fsresolver.epochs.key 0 "different B1")
-  assert fs.epocharchive.receive (fs.epochwire.close (successor ()) epochs.Close { head, members }) remote true == std.fs.Damaged
+  assert deliver (fs.epochwire.close (successor ()) epochs.Close { head, members }) == std.fs.Damaged
   var misplaced = event 1
   store misplaced 32 head
-  assert fs.epocharchive.receive misplaced remote true == std.fs.Damaged
+  assert deliver misplaced == std.fs.Damaged
   fenced ()
   print "epoch: refused malformed successor while waiting for B1\n"
 }
@@ -85,63 +86,68 @@ fn births n int, width int, head std.fs.Digest -> buffer byte = {
 }
 
 fn capacity byfacts bool = {
-  use sys.fs sys.fs.epocharchive
-  var remote = fs.Saved { }
+  use sys.fs
   let width = if byfacts then fs.epochwire.MEMBER_FACTS else 1
   let other = sha256 "unknown head"
-  if byfacts then assert epocharchive.receive (births 100 (width + 1) other) remote true == std.fs.Full
+  if byfacts then assert deliver (births 100 (width + 1) other) == std.fs.Full
   let n = if byfacts then fs.epochwire.FACTS / width - 1 else fs.epochwire.STATEMENTS - 1
-  for i in 0..n { assert epocharchive.receive (births i width other) remote true == std.fs.Ok }
+  for i in 0..n { assert deliver (births i width other) == std.fs.Ok }
   if byfacts then {
     var members = buffer fs.epochs.Key
     push members (birthkey 99)
-    assert epocharchive.receive (fs.epochwire.close (fsresolver.epochs.genesis ()) fs.epochs.Close { successor (), members }) remote true == std.fs.Ok
+    assert deliver (fs.epochwire.close (fsresolver.epochs.genesis ()) fs.epochs.Close { successor (), members }) == std.fs.Ok
     members[0] = birthkey 100
     let later = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "later close", members }
-    assert epocharchive.receive later remote true == std.fs.Full
+    assert deliver later == std.fs.Full
   } else receive 4
-  assert epocharchive.waiting && epocharchive.records.len == n + 2
-  assert epocharchive.receive (births n 1 other) remote true == std.fs.Full
-  assert epocharchive.records.len == n + 2
+  assert fs.epocharchive.waiting && fs.epocharchive.records.len == n + 2
+  assert deliver (births n 1 other) == std.fs.Full
+  assert fs.epocharchive.records.len == n + 2
   print "epoch: missing member capacity reserved\n"
 }
 
 -- B1 and B2 are known. The missing member cannot supply the omitted B1
 -- dependency, so receiving this close must leave "field notes" current.
 fn omittedbase = {
-  use sys.fs fsresolver.epochs
+  use sys.fs
   var members = buffer fs.epochs.Key
-  push members (epochs.key 1 "B2")
+  push members (fsresolver.epochs.key 1 "B2")
   push members (birthkey 100)
-  let close = fs.epochwire.close (epochs.genesis ()) fs.epochs.Close { successor (), members }
-  var saved = fs.Saved { }
-  assert fs.epocharchive.receive close saved true == std.fs.Damaged
+  let close = fs.epochwire.close (fsresolver.epochs.genesis ()) fs.epochs.Close { successor (), members }
+  assert deliver close == std.fs.Damaged
   assert !fs.epocharchive.waiting && fs.epocharchive.records.len == 3
 }
 
--- A2's variant claims an absent epoch-2 member X at the same clock as
--- B1. X must observe B1. Both clocks are known solely from the dependent.
+-- The dependent supplies two equal clocks. Neither dependency can advance
+-- the other's placement rank or belong to an epoch that observes it.
 fn impossibleclock = {
-  use sys.fs fsresolver.epochs
-  var edit = fs.resolver.expanded fsresolver.log fsresolver.log[2]
-  var ctx = buffer fs.resolver.Stamp
+  use sys.fs.resolver sys.fs fsresolver.epochs
+  var edit = resolver.expanded fsresolver.log fsresolver.log[2]
+  var ctx = buffer resolver.Stamp
   push ctx edit.context[0]
   let x = birthkey 99
-  push ctx fs.resolver.Stamp { 1, x.publication.epoch, x.publication.serial }
+  push ctx resolver.Stamp { 1, x.publication.epoch, x.publication.serial }
   edit.context = ctx
+  var moves = resolver.edit.move fsresolver.rows (fsresolver.file 2) (fsresolver.file 1) "moved" edit.stamp
+  var base = buffer resolver.Row
+  assert moves.len == 1 && resolver.validgroup base moves edit true
+  moves[0].rank = 3
+  assert !resolver.validgroup base moves edit true
+  moves[0].rank = 2
+  push moves resolver.Fact { op = resolver.Fallback, id = 3, parent = 1, name = "restored", rank = 2, origin = ctx[0] }
+  assert !resolver.validgroup base moves edit true
   var deps = buffer fs.epochs.Key
   push deps (epochs.key 0 "B1")
   push deps x
   let key = epochs.key 2 "A2 claiming X at clock 1"
   let g = fsresolver.log[2]
   let s = fs.epochs.Save { successor (), key, deps, edit, g.start, g.count }
-  var remote = fs.Saved { }
-  assert fs.epocharchive.receive (fs.epochwire.statement s fsresolver.facts[g.start..g.start + g.count]) remote true == std.fs.Ok
+  assert deliver (fs.epochwire.statement s fsresolver.facts[g.start..g.start + g.count]) == std.fs.Ok
   var members = buffer fs.epochs.Key
   push members key
   push members x
   let bad = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "impossible clocks", members }
-  assert fs.epocharchive.receive bad remote true == std.fs.Damaged
+  assert deliver bad == std.fs.Damaged
 }
 
 -- The valid child-first chain reaches B1's file. Each malformed variant
@@ -164,8 +170,7 @@ fn directories variant int -> sys.fs.epochs.Key = {
   if variant >= 5 then changes[0] = resolver.Fact { op = resolver.Move, id = 2, fields = fsresolver.facts[0].fields, parent = 1, name = "moved", rank = (if variant == 5 then 1 else 3), origin = edit.stamp }
   let key = fs.epochs.Key { fs.publication.token edit.stamp, sha256 (encode variant) }
   let s = fs.epochs.Save { successor (), key, deps, edit, 0, changes.len }
-  var remote = fs.Saved { }
-  assert fs.epocharchive.receive (fs.epochwire.statement s changes) remote true == std.fs.Ok
+  assert deliver (fs.epochwire.statement s changes) == std.fs.Ok
   key
 }
 
@@ -175,8 +180,7 @@ fn refusedclose variant int = {
   var members = buffer fs.epochs.Key
   push members (directories variant)
   let close = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "malformed successor", members }
-  var remote = fs.Saved { }
-  assert fs.epocharchive.receive close remote true == std.fs.Damaged
+  assert deliver close == std.fs.Damaged
   assert fs.epocharchive.waiting && fs.epocharchive.records.len == 3 && fs.history.len == 1
   print "epoch: refused successor " variant " at journal 3\n"
 }
@@ -190,8 +194,7 @@ fn queuedclose = {
   push members (fsresolver.epochs.key 2 "A2")
   push members (directories 0)
   let head = sha256 "Anne closes epoch 2 on A2"
-  var remote = fs.Saved { }
-  assert fs.epocharchive.receive (fs.epochwire.close (successor ()) fs.epochs.Close { head, members }) remote true == std.fs.Ok
+  assert deliver (fs.epochwire.close (successor ()) fs.epochs.Close { head, members }) == std.fs.Ok
   assert fs.epocharchive.waiting && fs.history.len == 1
   receive 1
   assert !fs.epocharchive.waiting && fs.blobs.same fs.epocharchive.selected.head head && fs.history.len == 2
@@ -250,8 +253,7 @@ fn shortcut = {
   push facts fs.resolver.Fact { op = fs.resolver.Birth, id = 3, parent = 1, name = "shortcut", rank = 1, origin = edit.stamp, fields = fields }
   let key = fs.epochs.Key { fs.publication.token edit.stamp, sha256 "Ben's report shortcut" }
   let save = fs.epochs.Save { epochs.genesis (), key, base, edit, 0, 1 }
-  var remote = fs.Saved { }
-  assert fs.epocharchive.receive (fs.epochwire.statement save facts) remote true == std.fs.Ok
+  assert deliver (fs.epochwire.statement save facts) == std.fs.Ok
 }
 
 fn withdrawal = {
@@ -385,9 +387,8 @@ fn main = {
   } else if phase == 52 then {
     assert epocharchive.waiting
     if epocharchive.saves.len == fs.epochwire.STATEMENTS - 1 then receive 1 else {
-      var saved = fs.Saved { }
       let x = births 99 fs.epochwire.MEMBER_FACTS (epochs.genesis ())
-      assert epocharchive.receive x saved true == std.fs.Ok
+      assert deliver x == std.fs.Ok
       assert fs.publication.facts.len == fs.epochwire.FACTS
     }
     assert !epocharchive.waiting && fs.history.len == 2 && fs.projection.check ()

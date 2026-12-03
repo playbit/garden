@@ -230,12 +230,18 @@ fn rootedchange rows view Row, changes view Fact, checked view bool, fs int, par
 }
 
 -- Check what the statement establishes even when some dependencies are
--- absent. A nonroot placement starts at rank one and each observed group
--- can raise its rank at most once.
+-- absent. Each successive rank needs a later clock. A fallback already
+-- has a chosen edge and a different preferred edge.
 fn validgroup rows view Row, changes view Fact, edit Edit, partial bool -> bool = {
   var checked = buffer bool
   var moved = false
   var fallback = false
+  var maxrank = u64 1
+  var clock = u64 0
+  for dep in edit.context {
+    if dep.clock != clock then maxrank = maxrank + 1
+    clock = dep.clock
+  }
   for _ in changes { push checked false }
   for i in 0..changes.len {
     let f = ref changes[i]
@@ -249,7 +255,7 @@ fn validgroup rows view Row, changes view Fact, edit Edit, partial bool -> bool 
     if f.op == Birth then {
       if !witnesses Fields { } f.fields edit.stamp then return false
     } else {
-      if f.rank < 2 || f.rank - 1 > u64 edit.context.len then return false
+      if f.rank < 2 || f.rank > maxrank || f.op == Fallback && f.rank < 3 then return false
       if f.op == Move then moved = true else fallback = true
     }
     if !rootedchange rows changes checked edit.fs f.parent partial then return false
