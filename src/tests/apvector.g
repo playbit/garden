@@ -280,7 +280,7 @@ fn retirewrite commands rchan arr byte, replies wchan arr byte, status std.quic.
     let h = try decode std.quic.Header request[0..8]
     assert h.op == std.quic.Write
     count = count + 1
-    if count == 3 then sys.ap.accountchanged ()
+    if count == 3 then sys.ap.accountchanged true
     assert send replies (encode std.quic.Header { h.op, (if count == 3 then status else std.quic.Ok) })
   }
   count

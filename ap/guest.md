@@ -108,7 +108,9 @@ The owner sends the AP cell a 24-byte local selection, a little-endian
 account generation followed by the 16-byte logical store ID. An empty
 message or the last writer closing withdraws it. The initial confirmed
 profile uses generation one. A subsequent change of identity advances
-the generation. The owner gives the snapshot grant and APPLY endpoint
+the generation. A selection for the next generation can arrive before AP
+receives confirmation from the vault. It stays inert until the confirmed
+generation and logical ID both match. The owner gives the snapshot grant and APPLY endpoint
 directly to KVR.
 
 In the second AP boot message the optional byte writer at slot 1 carries
@@ -148,10 +150,13 @@ runs the byte vectors, including a maximum-size frame and a bad final tag.
 The second boots three guests with disposable accounts and a fixture KVR
 endpoint. It checks the other-account sender, concurrent source transfer,
 an 8,193-byte frame both ways, B's reconnect and replacement of A's
-account with traffic queued.
+account with traffic queued. It uses the packaged G QUIC provider by default.
+Pass `--provider c` to run it with the C provider. The slow-stream cell
+transmits a maximum-size frame across four three-second backpressure waits.
 
 ```sh
 ./run.sh incognito=1 _build/tests/apstorevector.g.bin
+./run.sh incognito=1 quic=0 quic_client=1 _build/apps/quicprovider.g.bin _build/tests/apstoreslow.g.bin
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap-store.py --host "$(ipconfig getifaddr en0)"
 ```

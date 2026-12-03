@@ -30,6 +30,10 @@ type Connection = rec
   reply opt wchan std.quic.StreamOffer,
   streams arr 8 Stream
 
+type Retry = rec due MonoTime, reply opt wchan std.quic.ConnOffer
+
+global retries arr 4 Retry
+
 type Cached = rec key arr 32 byte, value std.quic.handshake.Ticket
 
 type Origin = rec
@@ -71,6 +75,41 @@ fn connectreply out wchan std.quic.ConnOffer, op std.quic.Op, status std.quic.St
     send out std.quic.ConnOffer { head = std.quic.Header { op, status } } => true
     default => false
   }
+}
+
+fn waitretry q ref std.quic.Request = {
+  use std.quic
+  let ms = load u32 q.body 0
+  var reserved = q.head.status != quic.Ok || q.port != 0 || q.namesize != 0 || q.alpnsize != 0 || q.casize != 0
+  for b in q.ip { reserved = reserved || b != 0 }
+  for b in q.body[4..3972] { reserved = reserved || b != 0 }
+  if reserved || ms == 0 || ms > 3200 then {
+    connectreply (clone q.reply) quic.WaitRetry quic.Invalid
+    return
+  }
+  let slots = ref retries
+  for i in 0..4 {
+    if slots[i].due == 0 then {
+      slots[i] = Retry { due = monotime () + int ms * 1ms, reply = Some (clone q.reply) }
+      return
+    }
+  }
+  connectreply (clone q.reply) quic.WaitRetry quic.Again
+}
+
+fn retrydeadline now MonoTime -> MonoTime = {
+  var next = ZERO
+  let slots = ref retries
+  for i in 0..4 {
+    let due = slots[i].due
+    if due != 0 then {
+      if due <= now then {
+        if let reply = slots[i].reply then connectreply reply std.quic.WaitRetry std.quic.Ok
+        slots[i] = Retry { }
+      } else if next == 0 || due < next then next = due
+    }
+  }
+  next
 }
 
 fn valid q ref std.quic.Request -> bool = {
@@ -249,7 +288,7 @@ fn close connections ref arr 4 Connection, g ref std.quic.device.Grants, c int =
 -- a second later. Nothing is written until the device has a route.
 fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed bool, events wchan Event -> MonoTime = {
   let now = monotime ()
-  var next = ZERO
+  var next = retrydeadline now
   for c in 0..4 {
     if connections[c].live then {
       use std.quic std.quic.transport
@@ -424,7 +463,7 @@ fn main = {
     if serviceclosed then {
       var live = false
       for c in 0..4 { live = live || connections[c].live }
-      if !live then break
+      if !live && next == 0 then break
     }
     if next != armed then {
       try device.timer g next
@@ -433,7 +472,7 @@ fn main = {
     select {
       recv pending request => {
         var req = request
-        start connections req
+        if req.head.op == std.quic.WaitRetry then waitretry req else start connections req
       }
       recv g.packets pkt => {
         if pkt.len == 16 && load u16 pkt 0 == 2 then {

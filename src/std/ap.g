@@ -26,6 +26,7 @@ type Reader = rec
   begin int,
   end int,
   deadline MonoTime,
+  limit MonoTime,
   idle Duration,
   malformed bool
 
@@ -71,7 +72,8 @@ fn writeframeuntil s ref quic.Stream, op byte, body str, deadline MonoTime -> bo
 fn take r ref Reader, s ref quic.Stream, dest view byte -> bool = {
   var used = 0
   while used < dest.len {
-    if r.deadline != 0 && monotime () >= r.deadline then return false
+    let now = monotime ()
+    if r.deadline != 0 && now >= r.deadline || r.limit != 0 && now >= r.limit then return false
     if r.begin == r.end then {
       let result = quic.waitread s
       if result.status == quic.Again then continue

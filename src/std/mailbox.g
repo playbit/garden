@@ -1,6 +1,7 @@
 -- A counted duplex byte Channel for interoperation with a C peer. Only
--- offer makes this local handle; the remote end gets SEND and RECV.
-fn offer control ref wchan arr byte, header str -> opt cap Mailbox
+-- offer makes this local handle. Zero means success, negative values are
+-- supervisor errors. The remote end gets SEND and RECV.
+fn offer control ref wchan arr byte, header str -> int, opt cap Mailbox
 
 -- Poll one message without parking or leaving a receive credit. The result
 -- is its byte count, -7 when none is ready, or another negative error.

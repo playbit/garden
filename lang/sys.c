@@ -43,7 +43,7 @@ static const struct builtin builtins[] = {
       SB_DISPLAYINFO }, /* std.display.info T d -> opt T: sys_display_info */
     { "std.display.map", "cap Display, int -> opt view byte", SB_NONE },
     { "std.display.present", "cap Display, int -> opt int", SB_NONE }, /* the frame's number */
-    { "std.mailbox.offer", "ref wchan arr byte, str -> opt cap Mailbox", SB_NONE },
+    { "std.mailbox.offer", "ref wchan arr byte, str -> int, opt cap Mailbox", SB_NONE },
     { "std.mailbox.read", "ref cap Mailbox, view byte -> int, opt cap Memory", SB_NONE },
     { "std.mailbox.write", "ref cap Mailbox, str, opt cap Memory -> bool", SB_NONE },
     { "std.clipboard.device.open",

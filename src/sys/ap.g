@@ -31,6 +31,7 @@ type Profile = rec
   email buffer 254 byte,
   token arr 32 byte,
   scope arr 32 byte,
+  generation u64,
   enrolled bool
 
 global active Profile = Profile { }
@@ -44,10 +45,13 @@ global serving bool = false
 -- Account changes close the parent of the stream on loan to the filesystem.
 global uploadconnection opt std.quic.Connection = None
 
-fn accountchanged = {
-  epoch = epoch + 1
-  store.withdraw ()
-  uploadconnection = None
+fn accountchanged live bool = {
+  active.generation = active.generation + 1
+  store.identitychanged ()
+  if live then {
+    epoch = epoch + 1
+    uploadconnection = None
+  }
 }
 
 fn portrecord input rchan arr byte, closed ref bool, carry ref buffer 8000 byte -> opt buffer 3980 byte = {

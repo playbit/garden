@@ -47,7 +47,11 @@ struct connection {
 static struct connection connections[CONNECTIONS];
 static int64_t           udp, udp_recv, service;
 static uint64_t          armed;
-static int               routed; /* the UDP device said datagrams have somewhere to go */
+static struct {
+    uint64_t due;
+    int64_t  reply;
+} retries[CONNECTIONS];
+static int routed; /* the UDP device said datagrams have somewhere to go */
 
 static uint64_t now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
@@ -270,7 +274,9 @@ static int64_t respond(int64_t ep, unsigned op, unsigned status, const void* byt
         struct quic_message msg;
         uint8_t             data[QUIC_DATA_MAX];
     } r = { .msg = { op, status } };
-    if (op == QUIC_CONNECT || op == QUIC_CONNECT_OPEN || op == QUIC_OPEN || op == QUIC_ACCEPT) {
+    if (op == QUIC_WAIT_RETRY || op == QUIC_CONNECT || op == QUIC_CONNECT_OPEN || op == QUIC_OPEN
+        || op == QUIC_ACCEPT)
+    {
         struct quic_offer offer = { .msg = { op, status } };
         return cell_msg_send(ep, &offer, sizeof offer, NULL, 0, SYS_MSG_NOW);
     }
@@ -458,6 +464,26 @@ static void discard_caps(const struct sys_event* e) {
         cell_cap_drop((int64_t)e->caps[i]);
 }
 
+static void wait_retry(const struct quic_connect* q, int64_t reply) {
+    uint32_t ms;
+    memcpy(&ms, q->data, sizeof ms);
+    struct quic_connect expected = { .msg.op = QUIC_WAIT_RETRY };
+    memcpy(expected.data, &ms, sizeof ms);
+    unsigned status = QUIC_INVALID;
+    if (ms && ms <= QUIC_RETRY_MS_MAX && !memcmp(q, &expected, sizeof expected)) {
+        for (unsigned i = 0; i < CONNECTIONS; i++) {
+            if (!retries[i].reply) {
+                retries[i].due = now() + (uint64_t)ms * 1000000;
+                retries[i].reply = reply;
+                return;
+            }
+        }
+        status = QUIC_AGAIN;
+    }
+    (void)respond(reply, QUIC_WAIT_RETRY, status, NULL, 0);
+    drop(&reply);
+}
+
 static void connect_request(const struct sys_event* e) {
     if (e->ncaps != 1) {
         discard_caps(e);
@@ -469,6 +495,10 @@ static void connect_request(const struct sys_event* e) {
     if (e->size != sizeof q)
         goto invalid;
     memcpy(&q, e->payload, sizeof q);
+    if (q.msg.op == QUIC_WAIT_RETRY) {
+        wait_retry(&q, reply);
+        return;
+    }
     const uint8_t* name = q.data;
     size_t         used = (size_t)q.name_len + q.alpn_len + q.ca_len;
     size_t         prefix = 0;
@@ -905,6 +935,18 @@ static int drive(void) {
         if (expiry < next)
             next = expiry;
         live++;
+    }
+    for (unsigned i = 0; i < CONNECTIONS; i++) {
+        if (!retries[i].reply)
+            continue;
+        if (ts >= retries[i].due) {
+            (void)respond(retries[i].reply, QUIC_WAIT_RETRY, QUIC_OK, NULL, 0);
+            drop(&retries[i].reply);
+        } else {
+            live++;
+            if (retries[i].due < next)
+                next = retries[i].due;
+        }
     }
     if (next == UINT64_MAX)
         next = 0;

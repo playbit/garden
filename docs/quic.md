@@ -82,6 +82,13 @@ own reply Channel. A caller may delegate its service capability.
 Connection and stream handles may also move
 through ordinary Garden Channels.
 
+A client waiting to reconnect can request `WAIT_RETRY` on the service.
+The four-byte little-endian delay at the start of the CONNECT data field is
+1–3,200 milliseconds. The other request fields are zero and the caller gives
+one reply Channel. The provider uses its UDP timer and returns an empty
+offer at expiry. Both providers reserve four pending waits, separately from
+the four connection slots. A full wait table returns AGAIN.
+
 The UDP endpoint sends and receives one `sys_udp_datagram` per message. Its
 eight-byte header contains kind, a port in native byte order, and four IPv4
 address octets. Up to 1,452 bytes follow, including zero for an empty
