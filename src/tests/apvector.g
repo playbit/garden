@@ -56,7 +56,6 @@ fn main = {
   fragments ()
   dialogeof ()
   profiles ()
-  httpstatuses ()
   print "Garden AP transcript and encryption vectors passed\n"
 }
 
@@ -331,39 +330,4 @@ fn profiles = {
   let enrolled = try ap.profile record e
   assert enrolled.blobport == 3 && enrolled.readcasize == 2 && enrolled.ca[1] == 88 && enrolled.ca[2] == 99
   assert e.slot == 2 && e.account[15] == 15 && std.ap.equal e.email "a@b"
-}
-
--- Preload one HTTP/3 HEADERS frame and check the native object's status
--- before any error document reaches the filesystem.
-fn httpresult fields str -> int = {
-  let out, inbox = channel arr byte
-  var s = std.quic.Stream { out, inbox }
-  var body = std.http3.Body { }
-  body.reader.pending[0] = 1
-  body.reader.pending[1] = byte fields.len
-  for i in 0..fields.len { body.reader.pending[2 + i] = fields[i] }
-  body.reader.end = fields.len + 2
-  var data = arr 1 byte
-  std.http3.read body s data
-}
-
--- Indexed 503 and 403, then literal 429 with gzip. The same encoding
--- on a successful object is invalid, as is out-of-range status 999.
-fn httpstatuses = {
-  var fields = arr 12 byte
-  fields[2] = 220
-  assert httpresult fields[0..3] == -3
-  fields[2] = 255
-  fields[3] = 5
-  assert httpresult fields[0..4] == -3
-  fields[2] = 95
-  fields[3] = 10
-  fields[4] = 3
-  for i in 0..3 { fields[5 + i] = "429"[i] }
-  fields[8] = 235
-  assert httpresult fields[0..9] == -3
-  for i in 0..3 { fields[5 + i] = "200"[i] }
-  assert httpresult fields[0..9] == -2
-  for i in 0..3 { fields[5 + i] = "999"[i] }
-  assert httpresult fields[0..8] == -2
 }

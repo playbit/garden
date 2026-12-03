@@ -10,7 +10,7 @@ fn rejected s ref std.fs.Session, body str = {
   use std.fs
   let fetch = lookup s fs.SHARE_FETCH body
   let mapped = lookup s fs.SHARE_MAP body
-  assert fetch.status != fs.Ok && mapped.status != fs.Ok
+  assert fetch.status == fs.Damaged && mapped.status == fs.Missing
 }
 
 fn exercise tx wchan std.fs.Attach -> int = {

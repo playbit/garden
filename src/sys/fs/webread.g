@@ -64,8 +64,8 @@ fn request p ref Port, q ref transfer.Open -> blobs.Status = {
   if !randombytes packet[1..16] then return blobs.Unavailable
   packet[0] = 255
   for i in 1..16 { packet[i] = packet[i] & 127 }
-  var data = arr 2048 byte
-  let n = exchange p packet 0 data
+  var data = arr 2052 byte
+  let n = exchange p packet 0 data[0..2048]
   if n <= 0 || n > 1024 then return blobs.Unavailable
   if let _ = std.http3.base data[0..n] then { } else return blobs.Integrity
   if q.base.len > 0 && !std.ap.equal q.base data[0..n] then return blobs.Unavailable
@@ -75,14 +75,13 @@ fn request p ref Port, q ref transfer.Open -> blobs.Status = {
   packet[17] = byte key.len
   for i in 0..key.len { packet[18 + i] = key[i] }
   store packet 64 q.size
-  let result = exchange p packet 1 data
+  let result = exchange p packet 1 data[0..2048]
   if result != 0 then return if result < -1 then blobs.Integrity else blobs.Unavailable
   let output, input = channel arr byte 1
   if send q.reply transfer.Offer { base = base, body = Some input } then {
     loop {
-      let count = exchange p packet 2 data
-      if count < 0 then break
-      if !send output (copy data[0..count]) || count == 0 then break
+      let count = exchange p packet 2 data[4..data.len]
+      if !send output (transfer.chunk count data) || count <= 0 then break
     }
   }
   blobs.Ok

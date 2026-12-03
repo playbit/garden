@@ -697,14 +697,13 @@ fn refreshprofile service std.quic.Service, profile Profile, order int -> int = 
 }
 
 fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -> bool = {
-  if open.size < 0 then return false
-  var url = open.base
-  if url.len == 0 then {
+  if open.size < 0 || p.blobport == 0 then return false
+  var url = cachedbase p
+  if open.base.len > 0 then {
+    if !std.ap.equal open.base url then return false
+  } else if url.len == 0 then {
+    let _ = discoverbase q p (discoverystart ())
     url = cachedbase p
-    if url.len == 0 then {
-      let _ = discoverbase q p (discoverystart ())
-      url = cachedbase p
-    }
   }
   if let origin = std.http3.base url then {
     var o = origin
@@ -736,20 +735,13 @@ fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
 -- terminates the request and releases its QUIC connection on scope exit.
 fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte -> bool = {
   var body = std.http3.Body { reader = std.ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT, idle = fs.transfer.TIMEOUT }, expected = open.size }
-  var bytes = arr 3840 byte
-  var n = std.http3.read body s bytes
-  if n < 0 then {
-    let status = if n == -2 then fs.blobs.Integrity else fs.blobs.Unavailable
-    let _ = send open.reply fs.transfer.Offer { status = status }
-    return true
-  }
+  var bytes = arr 3844 byte
   let out, input = channel arr byte
   if send open.reply fs.transfer.Offer { base = url, body = Some input } then {
-    while n > 0 {
-      if !send out (copy bytes[0..n]) then return true
-      n = std.http3.read body s bytes
+    loop {
+      let n = std.http3.read body s bytes[4..bytes.len]
+      if !send out (fs.transfer.chunk n bytes) || n <= 0 then break
     }
-    if n == 0 then { let _ = send out (copy "") }
   }
   true
 }

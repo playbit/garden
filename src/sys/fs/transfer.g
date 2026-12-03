@@ -1,5 +1,6 @@
 -- Uploads borrow an authenticated garden-blob/2 stream until done. Reads
--- receive anonymous HTTPS body chunks and an explicit empty chunk at EOF.
+-- receive chunks with a u32 blobs.Status followed by body bytes. A status
+-- alone ends the body, including a successfully verified end of stream.
 type Offer = rec
   tx opt wchan arr byte,
   rx opt rchan arr byte,
@@ -167,27 +168,26 @@ fn object port wchan Open, digest std.fs.Digest, size int, base str -> Offer = {
   Offer { status = blobs.Unavailable }
 }
 
+-- Both transports fill bytes after the status and return zero at EOF or -2
+-- for an invalid object. Other negative results mean unavailable.
+fn chunk count int, bytes view byte -> arr byte = {
+  let status = if count >= 0 then blobs.Ok else if count == -2 then blobs.Integrity else blobs.Unavailable
+  store bytes 0 status
+  let end = if count > 0 then 4 + count else 4
+  copy bytes[0..end]
+}
+
 fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
   var meta = object (clone port) id blobs.HEADER base
   if meta.status != blobs.Ok then return meta.status
   if meta.base.len == 0 || base.len != 0 && !blobs.same base meta.base then return blobs.Integrity
   var d = arr 64 byte
   if let input = meta.body then {
-    var used = 0
-    var eof = false
-    for chunk in input {
-      if chunk.len == 0 then {
-        eof = true
-        break
-      }
-      if chunk.len > d.len - used then return blobs.Integrity
-      for b in chunk {
-        d[used] = b
-        used = used + 1
-      }
+    let read = receivebody input d.len { pos bytes =>
+      for i in 0..bytes.len { d[pos + i] = bytes[i] }
+      blobs.Ok
     }
-    if !eof then return blobs.Unavailable
-    if used != d.len then return blobs.Integrity
+    if read != blobs.Ok then return read
   } else return blobs.Unavailable
   if !blobs.same (sha256 d) id || !blobs.same d[0..8] "GRDNBLB1" then return blobs.Integrity
   let size = load int d 8
@@ -200,7 +200,10 @@ fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
   if let input = data.body then {
     let cleared = recordadopt FETCH_SLOT 0
     if cleared < 0 then return blobs.failure cleared
-    let read = receivebody input size
+    let read = receivebody input size { pos bytes =>
+      let appended = recordedit FETCH_SLOT (blobs.HEADER + pos) bytes
+      if appended < 0 then blobs.failure appended else blobs.Ok
+    }
     if read != blobs.Ok then {
       let _ = recordadopt FETCH_SLOT 0
       return read
@@ -215,14 +218,19 @@ fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
   blobs.Unavailable
 }
 
-fn receivebody input rchan arr byte, size int -> blobs.Status = {
+fn receivebody input rchan arr byte, size int, append (fn int, str -> blobs.Status) -> blobs.Status = {
   var pos = 0
-  for chunk in input {
-    if chunk.len == 0 then return if pos == size then blobs.Ok else blobs.Integrity
-    if chunk.len > size - pos then return blobs.Integrity
-    let appended = recordedit FETCH_SLOT (blobs.HEADER + pos) chunk
-    if appended < 0 then return blobs.failure appended
-    pos = pos + chunk.len
+  for message in input {
+    if message.len < 4 then return blobs.Integrity
+    if let status = decode blobs.Status message[0..4] then {
+      if status != blobs.Ok then return if message.len == 4 then status else blobs.Integrity
+    } else return blobs.Integrity
+    let n = message.len - 4
+    if n == 0 then return if pos == size then blobs.Ok else blobs.Integrity
+    if n > size - pos then return blobs.Integrity
+    let written = append pos message[4..message.len]
+    if written != blobs.Ok then return written
+    pos = pos + n
   }
   blobs.Unavailable
 }
