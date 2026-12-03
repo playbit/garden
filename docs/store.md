@@ -1322,15 +1322,32 @@ assertion per type and field of every root.
 
 ## The vault's root
 
-The vault's cell keeps one fixed-size root, `kept`, in its own table: a
+The vault's local item root, `kept`, contains a
 version, four slots that hold the instance key wrapped, and 64 sealed
 rows. Its record is 72,520 bytes. The offsets of its fields, the labels
 of its key derivations and both AES-256-GCM sealings are
 [the vault's](vault.md#the-stored-root), and are part of this contract.
-A root whose version this vault does not know stays locked until the
+Reset first commits an empty root with version `0x80000001` and a new
+instance key wrapped under the device secret that authorized it. After
+unlock with that secret, the vault finishes retiring the old child and
+clearing its credential journal before committing version 1 and serving
+requests. A root whose version this vault does not know stays locked until the
 person resets it. The Garden AP client keeps no root: its identity is a
 row here. Ordinary programs’ rows use the same layout. Their compartment
 derivation uses the separate domain documented in the vault key table.
+
+The authenticated local kind 3 identifies a deposited derive key in the
+existing row layout. Account-marked rows use a separate root-zero KVT
+in a PRIVATE child. The parent’s `locator` records phase (0 absent,
+1 creating, 2 ready, 3 retiring), logical ID, physical ID and the issuing
+compartment label used to reopen the sealed identity on device unlock. A
+creating locator with a zero physical ID awaits allocation. The vault saves
+the allocated ID before flushing the child and marking it ready. Its
+`retirement` root records a pending credential transition, the slot to
+keep, AP label and an optional sealed identity row. A zero slot with a
+sealed row installs the first identity and preserves other provisional
+slots. A zero slot without a row signs out and clears both slots.
+[Account row format and derivations](vault.md#account-items)
 
 The vault's default store is an ownerless PRIVATE labelled root. Its ID is
 the first 16 bytes of SHA-256 over `garden private store`, a NUL, and the

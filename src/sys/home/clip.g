@@ -103,7 +103,7 @@ fn reply out ref std.clipboard.Link, packet str = {
       if composer == std.ui.focus && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current && requested.caret == draft.caret && requested.anchor == draft.anchor && data.same requested.text[0..requested.len] draft.text[0..draft.len] then {
         let _ = std.ui.latin.insert (ref draft) received
       }
-    } else if signin.dialog && !signin.pending && signin.name.len == 0 then {
+    } else if signin.dialog && !signin.pending && signin.editing () then {
       if signin.second then signin.insert (ref signin.key) received true else signin.insert (ref signin.email) received false
       signin.error = signin.Clear
     } else sharing.paste received

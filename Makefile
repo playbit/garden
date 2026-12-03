@@ -346,7 +346,20 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 	@mv $@.tmp $@
 
 include tests/quic/native.mk
-G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS)
+# The selected-store peers use a fixture KVR. Build the same guest binaries
+# against the live AP source without shipping their programs in the source graph.
+AP_STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g)
+AP_STORE_APPS := $(addprefix tests/,$(notdir $(AP_STORE_FIXTURES)))
+AP_STORE_TREE := $(B)/ap-store-src
+$(AP_STORE_TREE)/.ready: Makefile $(AP_STORE_FIXTURES)
+	@mkdir -p $(@D)/tests
+	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
+	@for path in $(AP_STORE_FIXTURES); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
+	@touch $@
+$(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): private APP_SRC := $(AP_STORE_TREE)
+$(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): $(AP_STORE_TREE)/.ready $(SRC_TREE)
+
+G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS) $(AP_STORE_APPS)
 ifeq ($(TARGET),web)
 GRADIENT_FIXTURE := tests/fixtures/source-resource
 G_APPS += tests/gpugradient.g

@@ -114,7 +114,9 @@ encodings, key derivations and interoperability vectors with the first client.
 
 ## Account sync for one selected store
 
-**Milestone 13 proposal.** Two instances signed in to the same account each
+**Milestone 13.** Vault step 5 implements the selected account tree. The
+round-level durability reports below remain part of the sharing proposal.
+Two instances signed in to the same account each
 select the vault's account-item tree. A marked data item written on A can
 be read on B, and a marked signing key can sign on B. Both instances can
 edit offline. The vault owns the choice of rows, their opaque names and their
@@ -138,8 +140,9 @@ does authenticate accounts, but selects a publisher by source hash and can
 connect different accounts. [KVR rounds and discovery](kvr.md#3-the-replicator) ·
 [AP source discovery](../ap/guest.md#discovery-and-recovery)
 
-The [packaged two-disk check](kvr.md#booting-the-packaged-pair) uses a fixture
-owner until the vault step 5 authority check is resolved.
+The packaged root gives the vault the two owner Channels. The
+[two-disk durability check](kvr.md#booting-the-packaged-pair) stages a
+`storeowner=` fixture to control when APPLY runs and verify both reopened trees.
 
 For vault account sync, init gives the vault a local selection Channel to the
 replicator. After confirmed sign-in, the vault opens or creates the account
@@ -264,7 +267,9 @@ root wanted and report incomplete sync to the caller on both instances.
 Both disks retain their accepted offline edits. Remember the roots and
 available capacity at refusal. Retry if either side edits, capacity is
 freed (even later in the same round), or a new pairing starts. Otherwise
-wait. A local-only change that frees capacity can wake KVR through the owner.
+wait. A local-only change that frees capacity wakes KVR through the owner. A
+physical storage refusal can clear without any owner edit, so KVR also
+retries that refusal on the live pair after two seconds.
 For two different offline puts in the last slot, completion needs an
 explicit forget or enough space freed elsewhere. Recompare until every
 winner fits and both durable roots agree. The owner can report counts and
@@ -306,7 +311,9 @@ The owner then removes its local replica reference and retires the **whole
 space** in the same local commit. The vault drops the tier key and access
 to the credential that could rederive it. The AP drops the old transport
 and resume credentials. Acknowledge sign-out only after local cleanup is
-durable. If those steps span commits, record the pending sign-out
+durable. If the vault cannot confirm the result, the AP keeps transport
+fenced and Home asks the person to reopen Garden to check their sign-in.
+If those steps span commits, record the pending sign-out
 durably first and finish it on restart before offering either account's
 items or rejoining. Emit no KVT delete, tombstone or empty replacement tree.
 B sees a peer leave and keeps its durable rows. Offline sign-out does not
@@ -319,12 +326,60 @@ owner what enrollment, verification, recovery and backups retain. The AP
 must get the canonical account ID, current Ed25519 public verifier and
 admission status. The authority and relay must hold no account secret or
 recoverable material from which the account key or vault tier key can be
-derived. Check rotation and revocation invalidate admission under the old
-key. A successful challenge or a disposable fixture proves only admission.
+derived. Check how revocation ends admission and what the relay does if
+the registered verifier changes. A successful challenge or a disposable
+fixture proves only admission.
 Record the authority owner's confirmation before implementing vault step 5.
 A changed account key requires resealing the rows under the vault plan.
 [Sign-in proof and key derivation](../ap/protocol.md#email-sign-in) ·
 [Vault key assumption](vault_plan.md#5-add-the-account-tier-and-sync)
+
+#### Production authority review
+
+**2026-12-02 · Confirmed for ordinary production Playbit accounts.**
+Rasmus Andersson, the production account authority owner, confirmed that
+“recovery key” was the earlier name for the account key. Its derivation
+and use have always been client-side. Without the user's device or saved
+account key, neither Playbit nor its operators can use retained material
+to decrypt the credential backup, reconstruct the account key, or derive
+the proposed vault tier key. The confirmation covers historical backups,
+logs, support records and escrow. Vault step 5 can proceed. Fixture-based
+KVR and AP work can proceed independently. The dated owner exchange and
+deployment evidence are in the private operations record
+`garden-authority-custody/2026-12-02.md`.
+
+- **Relay.** The deployed role can read the canonical account ID, current
+  Ed25519 verifier, committed ban decision, format flag and record keys.
+  The owner-side projector reads native records. The relay sees the email,
+  nonce, signature and its own grants. Its deployment record includes
+  denied reads of native values and whole rows. [Admission projection](https://github.com/playbit/garden-ap/blob/ec1a8c4fa5c7a91601e784ac8c5d9be6def4fe4a/deploy/admission-projection.md) · [Deployment check](https://github.com/playbit/garden-ap/blob/ec1a8c4fa5c7a91601e784ac8c5d9be6def4fe4a/deploy/README.md#ordinary-sign-in-on-the-deployed-dynamodb-backed-relay)
+- **Issuer and recovery.** The reviewed source matched the running
+  production authority. Enrollment retains a retry response with a service
+  bearer and certificates. Email verification can authorize fetching a
+  recovery backup. Its ciphertext and earlier copies in operation receipts
+  need a separate decryption key that the client derives from the user's
+  random 16-byte secret and the account ID. Neither the verifier, the bearer,
+  the issuer's signing keys nor the ciphertext supplies that secret or the
+  proposed tier key. Restoring service records preserves this encryption.
+  Production backup settings establish that earlier records can survive.
+  [Enrollment contract](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/service/ap/auth-contract.md) · [Vault writes](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/service/ap/src/credentials.rs) · [Client key derivation](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/playbit/src/store/account_key.rs)
+- **Revocation.** A committed support ban denies new proofs. Lifting the
+  ban admits the same key again. If the authority replaces or removes the
+  verifier, a fresh proof under the old key fails. A native replacement
+  clears its published fields atomically. The projector checks the record generation before it
+  republishes. Live relay sessions recheck at 45 seconds. An observed ban,
+  key change or failed recheck closes the session with code 5 and invalidates
+  its tokens. A cached token can work until invalidation or expiry, at most
+  60 seconds from the start of the last successful check. Resume cannot
+  extend that limit. [Support contract](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/service/ap/support.md) · [Relay grant handling](https://github.com/playbit/garden-ap/blob/ec1a8c4fa5c7a91601e784ac8c5d9be6def4fe4a/account_watch.go) · [Wire contract](../ap/protocol.md#token-lifetime-and-reconnect)
+
+#### Account-key rotation
+
+Ordinary production accounts have no key-rotation operation. The
+credential API rejects a replacement public key. Updating a backup
+advances its revision and keeps the verifier. If rotation is introduced,
+vault step 5's proposed derivation will require resealing synced rows under
+the new key. [Credential write check](https://github.com/playbit/archipelago/blob/510300560ee3a46f03c4074dceb25e29bf41f26a/service/ap/src/credentials.rs) · [Vault step 5](vault_plan.md#5-add-the-account-tier-and-sync)
 
 ## The QUIC cell
 

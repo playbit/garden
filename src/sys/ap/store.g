@@ -1,18 +1,3 @@
--- The owner chooses a local logical store for the confirmed account generation.
--- Its selected private tree and APPLY authority go directly to KVR.
-type Selection = rec generation u64, logical arr 16 byte
-
-fn logicalid account arr 16 byte -> arr 16 byte = {
-  var data = buffer 64 byte
-  for b in "garden.store.v1\0" { push data b }
-  for b in account { push data b }
-  for b in "vault.account.v1" { push data b }
-  let digest = sha256 data
-  var id = arr 16 byte
-  for i in 0..16 { id[i] = digest[i] }
-  id
-}
-
 fn context logical arr 16 byte -> buffer 64 byte = {
   var data = buffer 64 byte
   for b in "garden.store.transport.v1\0" { push data b }
@@ -47,14 +32,18 @@ fn peer state ref std.ap.Session -> arr 16 byte = {
 type Binding = rec
   control opt wchan arr byte,
   data opt cap Mailbox,
+  transport opt std.quic.Connection,
   generation u64,
   paired bool,
   closed bool,
   wake opt wchan bool
 
+-- Nonzero while this confirmed generation awaits vault storage capacity.
+global retrygeneration u64
+
 global binding Binding
-global wanted Selection
-global upcoming Selection
+global wanted std.account.Selection
+global upcoming std.account.Selection
 global revision int
 global attempt int
 global changing int
@@ -75,10 +64,16 @@ fn end h ref Binding = {
   }
 }
 
+-- Closing the parent wakes a stream read even in a fragmented broadcast.
+fn invalidate = {
+  revision = revision + 1
+  binding.transport = None
+  end binding
+}
+
 fn fence = {
   changing = changing + 1
-  revision = revision + 1
-  end binding
+  invalidate ()
 }
 
 fn notify h ref Binding = {
@@ -100,15 +95,14 @@ fn settled = {
 fn identitychanged = {
   let selected = upcoming
   withdraw ()
-  if selected.generation == active.generation && active.enrolled && std.ap.equal selected.logical (logicalid active.account) then wanted = selected
+  if selected.generation == active.generation && active.enrolled && std.ap.equal selected.logical (std.account.storeid active.account) then wanted = selected
   notify binding
 }
 
 fn withdraw = {
-  revision = revision + 1
-  wanted = Selection { }
-  upcoming = Selection { }
-  end binding
+  invalidate ()
+  wanted = std.account.Selection { }
+  upcoming = std.account.Selection { }
 }
 
 -- KVR's local Pair: kind, reserved, pair generation, account generation,
@@ -145,7 +139,7 @@ fn bind h ref Binding, accountgeneration u64, local arr 16 byte, remote arr 16 b
 }
 
 -- Headless and Home both number the first confirmed identity one.
-fn matches selection ref Selection, version int, p ref Profile -> bool = p.enrolled && upcoming.generation == 0 && current version && selection.generation != 0 && selection.generation == p.generation && std.ap.equal selection.logical (logicalid p.account)
+fn matches selection ref std.account.Selection, version int, p ref Profile -> bool = p.enrolled && upcoming.generation == 0 && current version && selection.generation != 0 && selection.generation == p.generation && std.ap.equal selection.logical (std.account.storeid p.account)
 
 -- Always prove the confirmed account on this connection. Source's independently
 -- renewable resume token and its early Join belong to the source connection.
@@ -158,7 +152,7 @@ fn writepart s ref std.quic.Stream, bytes str, version int, deadline MonoTime ->
   false
 }
 
-fn join p ref Profile, selection ref Selection, v ref std.vault.Link, s ref std.quic.Stream, r ref std.ap.Reader, state ref std.ap.Session, version int -> bool = {
+fn join p ref Profile, selection ref std.account.Selection, v ref std.vault.Link, s ref std.quic.Stream, r ref std.ap.Reader, state ref std.ap.Session, version int -> bool = {
   use std.ap
   if !matches selection version p then return false
   let nonce = ap.emailchallenge r s p.email
@@ -235,9 +229,16 @@ fn transmitframe state ref std.ap.Session, s ref std.quic.Stream, version int, r
   }
 }
 
--- Read and write exactly the two local frame representations. Bulk Memory
--- is private to one message, so a later frame cannot overwrite its bytes.
-fn take port ref cap Mailbox -> bool, opt Frame = {
+-- The pair-local one-byte request and delayed echo are never relayed.
+const STORAGE_RETRY byte = 1
+
+fn take port ref cap Mailbox, retryat ref MonoTime -> bool, opt Frame = {
+  if copy retryat != 0 && monotime () >= copy retryat then {
+    var tick = arr 1 byte
+    tick[0] = STORAGE_RETRY
+    if !std.mailbox.write port tick None then return false, None
+    retryat = 0
+  }
   var bytes = arr 4000 byte
   let n, gift = std.mailbox.read port bytes
   if n == -7 then return true, None
@@ -247,6 +248,10 @@ fn take port ref cap Mailbox -> bool, opt Frame = {
     if size <= 4000 || int size > FRAME_MAX || memsize object < int size then return false, None
     return true, Some Frame { size, object }
   }
+  if n == 1 && bytes[0] == STORAGE_RETRY then {
+    if copy retryat == 0 then retryat = monotime () + 2sec
+    return true, None
+  }
   if !framed n bytes then return false, None
   if let object = memcreate 4096 then {
     if memwrite object 0 bytes[0..n] then return true, Some Frame { u32 n, object }
@@ -254,10 +259,10 @@ fn take port ref cap Mailbox -> bool, opt Frame = {
   false, None
 }
 
-fn next h ref Binding -> bool, opt Frame = {
+fn next h ref Binding, retryat ref MonoTime -> bool, opt Frame = {
   if let data = h.data then {
     var port = data
-    let ok, f = take port
+    let ok, f = take port retryat
     h.data = Some port
     return ok, f
   }
@@ -285,7 +290,11 @@ fn deliver h ref Binding, f Frame -> bool = {
 
 -- One selected connection has at most one outstanding Send. A receipt for
 -- a departed peer can arrive on the surviving connection after End.
-type Round = rec remote arr 16 byte, pending u64, deadline MonoTime
+type Round = rec
+  remote arr 16 byte,
+  pending u64,
+  deadline MonoTime,
+  retryat MonoTime
 
 -- Drain the relay's ordered membership before looking for local work.
 -- If an ambiguity lifts with the same two IDs, both old and new
@@ -345,7 +354,7 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
       }
     }
     if r.begin == r.end && pair.pending == 0 && current version && !ap.equal pair.remote (arr 16 byte) then {
-      let ok, frame = next binding
+      let ok, frame = next binding pair.retryat
       if !ok then return
       if let value = frame then {
         var f = value
@@ -357,20 +366,30 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
   }
 }
 
-fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref Selection, p ref Profile, version int -> bool = {
+fn closeconnection h ref Binding, code u64 = {
+  if let remaining = h.transport then {
+    var closing = remaining
+    std.quic.closewitherror closing code
+  }
+}
+
+fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref std.account.Selection, p ref Profile, version int -> bool = {
   if !matches selection version p then return false
   let _, opened = std.quic.connect q p.ip p.port p.name[0..p.namesize] std.ap.ALPN p.ca[0..p.casize]
   if let conn = opened then {
     var c = conn
+    if !current version then return false
     let _, ready = std.quic.firststream c
     if let openedstream = ready then {
+      if !current version then return false
+      binding.transport = Some c
       var s = openedstream
       var state = std.ap.Session { }
       var r = std.ap.Reader { deadline = monotime () + 10sec }
       let joined = join p selection v s r state version
       if joined then events state s r version selection.generation
       end binding
-      std.quic.closewitherror c (if r.malformed && current version then 1 else 0)
+      closeconnection binding (if r.malformed then 1 else 0)
       return joined
     }
   }
@@ -379,15 +398,14 @@ fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref Select
 
 -- Listen independently of the stream. A new local selection or its owner's
 -- departure fences a suspended proof, write, receive and all queued frames.
-fn choose selected ref Selection -> bool = {
+fn choose selected ref std.account.Selection -> bool = {
   if selected.generation == 0 then return false
-  if selected.generation == active.generation && active.enrolled && std.ap.equal selected.logical (logicalid active.account) then {
+  if selected.generation == active.generation && active.enrolled && std.ap.equal selected.logical (std.account.storeid active.account) then {
     withdraw ()
     wanted = copy selected
   } else {
     if selected.generation != active.generation + 1 then return false
-    revision = revision + 1
-    end binding
+    invalidate ()
     upcoming = copy selected
   }
   true
@@ -395,7 +413,7 @@ fn choose selected ref Selection -> bool = {
 
 fn selections input rchan arr byte, wake wchan bool -> int = {
   for message in input {
-    if message.len == 0 then withdraw () else if let choice = decode Selection message then {
+    if message.len == 0 then withdraw () else if let choice = decode std.account.Selection message then {
       var selected = choice
       if !choose selected then continue
     } else continue
@@ -457,12 +475,13 @@ fn serve service std.quic.Service, timer std.quic.RetryClock, keeper std.vault.L
     var selection = wanted
     var p = active
     let version = epoch
-    if !matches selection version p then {
+    if p.enrolled && retrygeneration == p.generation && current version then {
+      account.selectaccount v
+    } else if !matches selection version p then {
       if let change = recv changes then { if !change then break } else break
       backoff = u32 100
       continue
-    }
-    if connection q v selection p version then backoff = u32 100
+    } else if connection q v selection p version then backoff = u32 100
     end binding
     if binding.closed then break
     if !waitretry pending clock backoff (clone changes) (clone expired) version then break

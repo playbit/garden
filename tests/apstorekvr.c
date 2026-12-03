@@ -2,6 +2,7 @@
  * The catalog key is SHA256("garden.fixture.apstorekvr.v1") and G's
  * structural boot hash for arr byte. No selection grant reaches AP here. */
 #include "cell/cell.h"
+#include "cell/kvr.h"
 static const struct sys_program target __attribute__((used, section(".garden.program"))) = {
     .magic = SYS_PROGRAM_MAGIC,
     .key = { { 0x5b, 0x5d, 0x76, 0x96, 0x54, 0x27, 0x6d, 0xed, 0x0d, 0x0e, 0xd7,
@@ -14,7 +15,7 @@ static const struct sys_program target __attribute__((used, section(".garden.pro
 
 static uint8_t       leaf[8193], received[sizeof leaf];
 static int64_t       data, retired, probe;
-static uint64_t      generation, queued_at;
+static uint64_t      generation, queued_at, retry_at;
 static const uint8_t logical[16] = {
     0x9e, 0xb9, 0xcc, 0xb2, 0xdd, 0xcf, 0xee, 0xe2, 0x37, 0x53, 0x84, 0x95, 0x6f, 0x89, 0xd5, 0x55
 };
@@ -124,6 +125,11 @@ static void control(const struct sys_event* e) {
     show("fixture Pair ", sizeof("fixture Pair ") - 1);
     cell_assert(cell_msg_send(data, hello, sizeof hello, NULL, 0, 0) >= 0);
     send_leaf();
+    if (generation == 1) {
+        uint8_t retry = KVR_STORAGE_RETRY;
+        retry_at = cell_ticks();
+        cell_assert(cell_msg_send(data, &retry, sizeof retry, NULL, 0, 0) >= 0);
+    }
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -135,7 +141,14 @@ void cell_main(const struct sys_boot_info* boot) {
             control(e);
             hello = 0;
         } else if (e->kind == SYS_EVENT_MESSAGE && data && e->endpoint == (uint64_t)data) {
-            if (!hello) {
+            if (e->size == 1 && !e->ncaps && e->payload[0] == KVR_STORAGE_RETRY) {
+                cell_assert(
+                    generation == 1 && retry_at
+                    && cell_ticks() - retry_at >= 2 * cell_ticks_per_second());
+                retry_at = 0;
+                show(
+                    "fixture storage retry on pair ", sizeof("fixture storage retry on pair ") - 1);
+            } else if (!hello) {
                 cell_assert(
                     e->size == 26 && !e->ncaps && e->payload[0] == 26 && e->payload[4] == 100);
                 cell_assert(!memcmp(e->payload + 8, remote, 16) && e->payload[24] == 2);
