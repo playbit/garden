@@ -495,9 +495,12 @@ source cell checks this manifest and records the executable hash with the
 logical paths in its private store. This lets a later start by binary hash
 recover the original bindings. Init asks the source cell for the exact
 payloads. Source reads each retained revision through its working-subtree
-grant. Init verifies the immutable mapping against the executable before
-starting the cell. G exposes each slot as a slice before global initializers
-run. A named spawn uses its enrolled program's mapping. A same-binary spawn
+grant. If Source attaches during membership recovery, it can request public
+receipts while it waits. Once the configured File ID becomes accessible,
+the same session can use its private subtree. Init verifies the immutable
+mapping against the executable before starting the cell. G exposes each slot
+as a slice before global initializers run. A named spawn uses its enrolled
+program's mapping. A same-binary spawn
 inherits the parent's mapping. Keep the filesystem and its boot dependencies
 free of resources that need that service. The system image may distribute
 a public catalog of immutable files. Init can satisfy an entire manifest

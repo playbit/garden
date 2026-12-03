@@ -231,16 +231,34 @@ fn witnessedclose known bool = {
 }
 
 fn finishwitness known bool = {
-  use sys.fs fsresolver.epochs
+  use std.fs sys.fs.epocharchive fsresolver.epochs sys.fs.blobs sys.fs.publication
+  let tx, requests = channel fs.Request 1
+  let answers, rx = channel fs.Reply 1
+  let done, retired = channel int 1
+  let port = fs.Attach { rx = requests, tx = answers, scope = 2, acknowledge = true }
+  let worker = go sys.fs.serve 1 9002 port fs.Ok sys.fs.shared.Client { } true done
+  let attach = try recv rx
+  assert attach.status == fs.Ok
+  var source = fs.Session { Some tx, Some rx, false }
+  let before = fs.call (ref source) fs.Request { op = fs.GRANT_INFO }
+  assert before.status == epocharchive.fence
   let missing = if known then births 0 1 (epochs.genesis ()) else event 1
-  assert deliver missing == std.fs.Ok
-  assert deliver missing == std.fs.Ok
-  assert fs.blobs.same fs.epocharchive.selected.head (successor ()) && fs.epocharchive.selected.admitted.len == 2 && fs.epocharchive.selected.open.len == 0
-  assert fs.epocharchive.fence == (if known then std.fs.Ok else std.fs.Damaged)
-  assert fs.history.len == 2 && fs.epocharchive.records.len == (if known then 5 else 6) && fs.projection.check ()
-  let row = fs.publication.rows[fs.resolver.rowof fs.publication.rows (fs.publication.file 2)]
-  assert fs.blobs.same row.name "report" && fs.blobs.same row.fields.body.bytes (epochs.descriptor "draft")
-  print "epoch: preserved predecessor at generation 2 journal " fs.epocharchive.records.len "\n"
+  assert deliver missing == fs.Ok
+  assert deliver missing == fs.Ok
+  assert blobs.same epocharchive.selected.head (successor ()) && epocharchive.selected.admitted.len == 2 && epocharchive.selected.open.len == 0
+  assert epocharchive.fence == (if known then fs.Ok else fs.Damaged)
+  assert sys.fs.history.len == 2 && epocharchive.records.len == (if known then 5 else 6) && sys.fs.projection.check ()
+  let row = publication.rows[sys.fs.resolver.rowof publication.rows (publication.file 2)]
+  assert blobs.same row.name "report" && blobs.same row.fields.body.bytes (epochs.descriptor "draft")
+  let info = fs.call (ref source) fs.Request { op = fs.GRANT_INFO }
+  assert info.status == epocharchive.fence
+  if known then {
+    assert info.info.file == 2 && (fs.lookup (ref source) 2).status == fs.Ok
+    assert (fs.lookup (ref source) 1).status == fs.Missing
+  }
+  source = fs.Session { }
+  assert try recv retired == 1 && try await worker == 0
+  print "epoch: preserved predecessor at generation 2 journal " epocharchive.records.len "\n"
 }
 
 fn pendingtail finish bool = {

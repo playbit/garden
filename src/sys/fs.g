@@ -734,8 +734,15 @@ fn handle owner int, scope int, q ref std.fs.Request, prefix str -> std.fs.Reply
   r
 }
 
--- Source's public receipt path depends only on the mounted archive. Its
--- private requests still require the configured subtree to be accessible.
+fn resolvescope id int, scope ref int -> std.fs.Status = {
+  if epocharchive.fence != std.fs.Ok && id != 1 then return epocharchive.fence
+  let node = tree.byid id
+  let status = tree.access 0 node
+  if status == std.fs.Ok then scope = node
+  status
+}
+
+-- Source can receive public receipts while its private subtree is waiting.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, source bool, done wchan int -> int = {
   use std.fs
   var provider = dest
@@ -743,12 +750,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   var ready = mounted
   var info = fs.FileInfo { }
   var scope = -1
-  if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
-    if epocharchive.fence != fs.Ok && port.scope != 1 then ready = epocharchive.fence else {
-      scope = tree.byid port.scope
-      ready = tree.access 0 scope
-    }
-  }
+  if ready == fs.Ok && !port.payload && !source then ready = resolvescope port.scope scope
   if ready == fs.Ok && port.payload then {
     let verified = blobs.pin port.blob
     ready = status verified.status
@@ -769,7 +771,10 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_MAP then {
       reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
-      if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner scope request prefix
+      if port.payload then reply = mapbytes info request.offset request.count else {
+        if scope < 0 then reply.status = resolvescope port.scope scope
+        if reply.status == fs.Ok then reply = handle owner scope request prefix
+      }
     }
     trim prefix
     if !send port.tx reply then break
