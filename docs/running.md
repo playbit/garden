@@ -919,5 +919,7 @@ and fact limits. Unrelated evidence receives `Full`. After reboot B1 uses
 the last statement slot, and a 64-fact edit uses the last 64 fact slots
 despite an intervening attempt to reserve them for a successor. The harness
 also checks a close that omits B2’s dependency, contradictory successors,
-two valid queued closes, and an unknown journal version. Each boot is
-followed by `storeverify`.
+two valid queued closes, and an unknown journal version. A successor that
+selects two directories parented by each other is refused at journal slot 3.
+After reboot B1 completes the earlier close at slot 4, and the ordinary
+client reopens File ID 2 as “draft”. Each boot is followed by `storeverify`.

@@ -80,6 +80,11 @@ def main():
         subprocess.run(["cp", "-c", genesis, queued], check=True)
         boot(queued, 53, "epoch: queued closes completed together")
         boot(queued, 54, "epoch: file 2 final", "/apps/fs.g.bin")
+        cycle = tmp / "cycle.img"
+        subprocess.run(["cp", "-c", genesis, cycle], check=True)
+        boot(cycle, 55, "epoch: refused cyclic successor at journal 3")
+        boot(cycle, 56, "epoch: predecessor completed at generation 2 journal 4")
+        boot(cycle, 57, "epoch: file 2 draft", "/apps/fs.g.bin")
         owner = fixture_owner(tmp)
         before = boot(late, 10, "epoch: staged B1 before publication", owner, cut=True)
         assert "epoch: refused malformed successor while waiting for B1" in before

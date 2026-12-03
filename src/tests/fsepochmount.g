@@ -144,19 +144,51 @@ fn impossibleclock = {
   assert fs.epocharchive.receive bad remote true == std.fs.Damaged
 }
 
-fn queuedclose = {
+-- The child is listed first. Its parent's binding either closes a cycle
+-- within this statement or leads to a file supplied by the missing B1.
+fn directories parent int -> sys.fs.epochs.Key = {
   use sys.fs
+  let edit = fsresolver.edit 1 99 ""
+  var deps = buffer fs.epochs.Key
+  push deps (fsresolver.epochs.key 0 "B1")
+  var changes = buffer fs.resolver.Fact
+  push changes fs.resolver.Fact { op = fs.resolver.Birth, id = 3, parent = 4, name = "inner", rank = 1, origin = edit.stamp }
+  push changes fs.resolver.Fact { op = fs.resolver.Birth, id = 4, parent = parent, name = "outer", rank = 1, origin = edit.stamp }
+  let key = fs.epochs.Key { fs.publication.token edit.stamp, sha256 (encode parent) }
+  let s = fs.epochs.Save { successor (), key, deps, edit, 0, changes.len }
+  var remote = fs.Saved { }
+  assert fs.epocharchive.receive (fs.epochwire.statement s changes) remote true == std.fs.Ok
+  key
+}
+
+fn cycleclose = {
+  use sys.fs
+  receive 4
+  var members = buffer fs.epochs.Key
+  push members (directories 3)
+  let close = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "cycle", members }
+  var remote = fs.Saved { }
+  assert fs.epocharchive.receive close remote true == std.fs.Damaged
+  assert fs.epocharchive.waiting && fs.epocharchive.records.len == 3 && fs.history.len == 1
+  print "epoch: refused cyclic successor at journal 3\n"
+}
+
+fn queuedclose = {
+  use sys.fs sys.fs.tree
   receive 4
   impossibleclock ()
   receive 3
   var members = buffer fs.epochs.Key
   push members (fsresolver.epochs.key 2 "A2")
+  push members (directories 2)
   let head = sha256 "Anne closes epoch 2 on A2"
   var remote = fs.Saved { }
   assert fs.epocharchive.receive (fs.epochwire.close (successor ()) fs.epochs.Close { head, members }) remote true == std.fs.Ok
   assert fs.epocharchive.waiting && fs.history.len == 1
   receive 1
   assert !fs.epocharchive.waiting && fs.blobs.same fs.epocharchive.selected.head head && fs.history.len == 2
+  assert tree.byid 4 >= 0 && tree.byid 3 >= 0
+  assert tree.child (tree.byid 2) "outer" == tree.byid 4 && tree.child (tree.byid 4) "inner" == tree.byid 3
   print "epoch: queued closes completed together\n"
 }
 
@@ -334,6 +366,14 @@ fn main = {
     capacity (phase == 51)
   } else if phase == 53 then {
     queuedclose ()
+  } else if phase == 55 then {
+    cycleclose ()
+  } else if phase == 56 then {
+    assert epocharchive.waiting && epocharchive.records.len == 3 && fs.history.len == 1
+    receive 1
+    assert !epocharchive.waiting && fs.blobs.same epocharchive.selected.head (successor ()) && epocharchive.records.len == 4 && fs.history.len == 2
+    assert fs.tree.byid 3 < 0 && fs.tree.byid 4 < 0 && fs.projection.check ()
+    print "epoch: predecessor completed at generation 2 journal 4\n"
   } else if phase == 52 then {
     assert epocharchive.waiting
     if epocharchive.saves.len == fs.epochwire.STATEMENTS - 1 then receive 1 else {

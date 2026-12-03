@@ -1110,7 +1110,11 @@ belong to the epoch being closed, whichever arrives first. Even while waiting,
 the selector checks known members for competing births and verifies that
 their dependencies select exact keys in this or an earlier close, include
 the earlier close sets, agree on logical clocks, and include known ancestors.
-It checks each statement whose complete base is present against that base.
+For a selected statement with missing dependencies, it follows parent links
+specified by that statement. A path may end where the missing base would
+supply its parent. A cycle or a deleted parent within the statement rejects
+the close. It checks each statement whose complete base is present against
+that base.
 Each member’s clock must exceed all clocks in preceding closes. This also
 applies to an absent member whose clock is supplied by a dependent. When
 checking whether the order is possible, an unconstrained clock can be one
