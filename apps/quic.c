@@ -929,7 +929,7 @@ static void stream_request(
             return;
         } else
             status = s->rx_fin ? QUIC_EOF : QUIC_AGAIN;
-    } else if (!m.status && (s->id & 3) != 3 && m.op == QUIC_WRITE_MEMORY && !len && !memory) {
+    } else if (!m.status && (s->id & 3) != 3 && m.op == QUIC_WRITE && !len && !memory) {
         status = QUIC_OK;
     } else if (
         !m.status && (s->id & 3) != 3

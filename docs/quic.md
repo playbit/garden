@@ -125,7 +125,7 @@ corresponding conversation. The precise offsets and limits live in
 | Connection | OPEN | Endpoints for a locally initiated bidirectional stream, or AGAIN at the stream limit. |
 | Connection | ACCEPT | Endpoints for a peer-initiated bidirectional stream, or AGAIN while none is pending. |
 | Stream | WRITE with 1–2,048 bytes | OK accepts all bytes into the send window. AGAIN accepts zero. Retry the same bytes. |
-| Stream | WRITE_MEMORY with an empty body and no attachments | OK offers the bulk-write operation. INVALID selects ordinary WRITE. |
+| Stream | WRITE with an empty body and no attachments | OK offers WRITE_MEMORY. Earlier providers recognize WRITE and return INVALID, leaving the stream open for inline writes. |
 | Stream | WRITE_MEMORY with a u32 byte count and one readable Memory capability | Copies the first 1–65,536 bytes into the send window. OK accepts the entire count. AGAIN accepts zero. |
 | Stream | READ | OK carries 1–2,048 bytes. AGAIN means no bytes ready. EOF follows the final byte. |
 | Stream | WAIT_READ | Same ordered read as READ. Waits for data, EOF or reset for up to 200 ms, then returns AGAIN so the caller can service other channels. |

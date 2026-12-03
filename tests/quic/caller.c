@@ -196,7 +196,7 @@ static uint32_t memory_write(struct endpoint s, int64_t buffer, uint32_t count) 
 }
 
 static void memory_echo(struct endpoint s) {
-    EXPECT(command(s, QUIC_WRITE_MEMORY, 0) == QUIC_OK && reply_size == 0, "query write window");
+    EXPECT(command(s, QUIC_WRITE, 0) == QUIC_OK && reply_size == 0, "query write window");
     int64_t buffer = cell_mem_create(SYS_PAGE_SIZE);
     EXPECT(buffer > 0, "allocate write window");
     uint8_t* bytes = cell_mem_map(buffer, NULL);

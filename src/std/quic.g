@@ -174,12 +174,11 @@ fn command s ref Stream, op Op, bytes str -> Result = {
 -- Ok accepts the whole nonempty write, Again accepts zero bytes.
 fn write s ref Stream, bytes str -> Status = if bytes.len == 0 then Invalid else (command s Write bytes).status
 
--- The optional bulk write copies a prefix of the caller's Memory before
--- acknowledging it. A provider without this operation answers Invalid to
--- the gift-free query; ordinary writes work on every provider.
+-- Probe with an empty ordinary Write. Previously packaged providers can
+-- decode and refuse it without closing the stream on an unknown opcode.
 const WRITE_WINDOW int = 65536
 
-fn haswritewindow s ref Stream -> bool = send s.out (encode Header { op = WriteMemory }) && writestatus s WriteMemory == Ok
+fn haswritewindow s ref Stream -> bool = send s.out (encode Header { op = Write }) && writestatus s Write == Ok
 
 type WriteBuffer = rec memory cap Memory, bytes view byte in memory
 
