@@ -158,6 +158,26 @@ fn readiness slot int, saves view Save, facts view resolver.Fact, claims view Me
   ready
 }
 
+-- Every member observes all earlier closes. After collecting clocks from
+-- statements and dependents, assign each still-unknown clock its earliest
+-- possible value. An empty close adds no ordering constraint.
+fn pending closes view Close, claims slice Member -> Outcome = {
+  var high = u64 0
+  var i = 0
+  for c in closes {
+    let prior = high
+    for _ in c.members {
+      if prior == 0xffffffffffffffff then return Invalid
+      let known = claims[i].clock
+      let clock = if known == 0 then prior + 1 else known
+      if clock <= prior then return Invalid
+      if clock > high then high = clock
+      i = i + 1
+    }
+  }
+  Waiting
+}
+
 -- Waiting fences a close whose selected records are still in transit.
 -- Waiting and Invalid both leave the caller's last completed view intact.
 -- Closed choices are final. Within a close every selected pair
@@ -169,7 +189,7 @@ fn project fs int, first std.fs.Digest, closes view Close, saves view Save, fact
   var waiting = false
   var past = 0
   for e in 0..closes.len + 1 {
-    if e == closes.len && waiting then return Waiting
+    if e == closes.len && waiting then return pending closes claims
     past = checked.len
     let prior = claims.len
     var order = ordered saves epoch closes e

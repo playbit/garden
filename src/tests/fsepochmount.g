@@ -119,9 +119,35 @@ fn omittedbase = {
   assert !fs.epocharchive.waiting && fs.epocharchive.records.len == 3
 }
 
+-- A2's variant claims an absent epoch-2 member X at the same clock as
+-- B1. X must observe B1. Both clocks are known solely from the dependent.
+fn impossibleclock = {
+  use sys.fs fsresolver.epochs
+  var edit = fs.resolver.expanded fsresolver.log fsresolver.log[2]
+  var ctx = buffer fs.resolver.Stamp
+  push ctx edit.context[0]
+  let x = birthkey 99
+  push ctx fs.resolver.Stamp { 1, x.publication.epoch, x.publication.serial }
+  edit.context = ctx
+  var deps = buffer fs.epochs.Key
+  push deps (epochs.key 0 "B1")
+  push deps x
+  let key = epochs.key 2 "A2 claiming X at clock 1"
+  let g = fsresolver.log[2]
+  let s = fs.epochs.Save { successor (), key, deps, edit, g.start, g.count }
+  var remote = fs.Saved { }
+  assert fs.epocharchive.receive (fs.epochwire.statement s fsresolver.facts[g.start..g.start + g.count]) remote true == std.fs.Ok
+  var members = buffer fs.epochs.Key
+  push members key
+  push members x
+  let bad = fs.epochwire.close (successor ()) fs.epochs.Close { sha256 "impossible clocks", members }
+  assert fs.epocharchive.receive bad remote true == std.fs.Damaged
+}
+
 fn queuedclose = {
   use sys.fs
   receive 4
+  impossibleclock ()
   receive 3
   var members = buffer fs.epochs.Key
   push members (fsresolver.epochs.key 2 "A2")

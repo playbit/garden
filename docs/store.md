@@ -1111,6 +1111,10 @@ the selector checks known members for competing births and verifies that
 their dependencies select exact keys in this or an earlier close, include
 the earlier close sets, agree on logical clocks, and include known ancestors.
 It checks each statement whose complete base is present against that base.
+Each member’s clock must exceed all clocks in preceding closes. This also
+applies to an absent member whose clock is supplied by a dependent. When
+checking whether the order is possible, an unconstrained clock can be one
+greater than the maximum in preceding closes, starting at one.
 
 A statement starts with a 56-byte edit header. Its 32-byte stamp is a uint64
 logical clock followed by the publication identity. Next come the uint64
