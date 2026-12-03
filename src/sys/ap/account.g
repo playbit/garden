@@ -110,6 +110,7 @@ fn reload v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status 
 }
 
 global busy bool
+global uncertain bool
 
 fn loadidentity v ref std.vault.Link, live bool, changed ref bool -> std.vault.Status = {
   use std.vault
@@ -129,6 +130,10 @@ fn loadidentity v ref std.vault.Link, live bool, changed ref bool -> std.vault.S
     forgotten ()
     changed = true
     accountchanged live
+  }
+  if result == vault.Ok || result == vault.Absent then {
+    if uncertain then changed = true
+    uncertain = false
   }
   for slot in 1..std.account.KEYSLOTS + 1 { if !claimed[slot - 1] then retire v (byte slot) }
   result
@@ -212,6 +217,7 @@ fn readback v ref std.vault.Link, live bool -> std.vault.Status = {
   var changed = false
   let status = loadidentity v live changed
   if status != std.vault.Ok && status != std.vault.Absent then {
+    uncertain = true
     forgotten ()
     accountchanged live
     store.withdraw ()
@@ -233,6 +239,7 @@ fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
     busy = false
     return committed
   }
+  uncertain = false
   active.account = c.profile.account
   active.slot = c.profile.slot
   active.display = c.profile.display
@@ -273,6 +280,7 @@ fn signout v ref std.vault.Link -> bool = {
     busy = false
     return committed
   }
+  uncertain = false
   forgotten ()
   accountchanged true
   store.settled ()
@@ -322,7 +330,7 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             if confirmed then {
               let _ = send tx (account.packet account.STATUS serial active.display)
             } else {
-              let _ = send tx (account.packet account.OFFLINE serial "")
+              let _ = send tx (account.packet (if uncertain then account.UNCONFIRMED else account.OFFLINE) serial "")
             }
             if epoch != before then { let _ = send wake (copy "\0") }
             candidate = Candidate { }
@@ -338,8 +346,7 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
               if signout v then {
                 let _ = send tx (account.packet account.STATUS generation "")
               } else {
-                let _ = send tx (account.packet account.OFFLINE generation "")
-                if !active.enrolled then { let _ = send tx (status ()) }
+                let _ = send tx (account.packet (if uncertain then account.UNCONFIRMED else account.OFFLINE) generation "")
               }
               if epoch != before then { let _ = send wake (copy "\0") }
             }

@@ -260,7 +260,7 @@ boot. See the
 
 | `kept` | Offset | Size |
 | --- | --- | --- |
-| Version, 1 | 0 | 4 |
+| Version, 1 when ready or 0x80000001 during reset | 0 | 4 |
 | Four slots | 4 | 4 × 81 |
 | 64 rows | 328 | 64 × 1,128 |
 

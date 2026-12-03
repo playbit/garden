@@ -263,7 +263,9 @@ root wanted and report incomplete sync to the caller on both instances.
 Both disks retain their accepted offline edits. Remember the roots and
 available capacity at refusal. Retry if either side edits, capacity is
 freed (even later in the same round), or a new pairing starts. Otherwise
-wait. A local-only change that frees capacity can wake KVR through the owner.
+wait. A local-only change that frees capacity wakes KVR through the owner. A
+physical storage refusal can clear without any owner edit, so KVR also
+retries that refusal on the live pair after two seconds.
 For two different offline puts in the last slot, completion needs an
 explicit forget or enough space freed elsewhere. Recompare until every
 winner fits and both durable roots agree. The owner can report counts and
@@ -305,7 +307,9 @@ The owner then removes its local replica reference and retires the **whole
 space** in the same local commit. The vault drops the tier key and access
 to the credential that could rederive it. The AP drops the old transport
 and resume credentials. Acknowledge sign-out only after local cleanup is
-durable. If those steps span commits, record the pending sign-out
+durable. If the vault cannot confirm the result, the AP keeps transport
+fenced and Home asks the person to reopen Garden to check their sign-in.
+If those steps span commits, record the pending sign-out
 durably first and finish it on restart before offering either account's
 items or rejoining. Emit no KVT delete, tombstone or empty replacement tree.
 B sees a peer leave and keeps its durable rows. Offline sign-out does not

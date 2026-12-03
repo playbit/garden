@@ -377,24 +377,32 @@ fn transmit state ref std.ap.Session, s ref std.quic.Stream, version int, dest s
 fn openrelay p ref Profile, q ref std.quic.Service, room str, earlyjoin bool -> opt std.quic.Connection, opt std.quic.Stream = {
   use std.ap std.quic
   let name = p.name[0..p.namesize]
-  if ap.equal p.token (arr 32 byte) then {
-    let _, connection = quic.connect q p.ip p.port name ap.ALPN p.ca[0..p.casize]
-    if let opened = connection then {
-      var c = opened
-      let _, stream = quic.firststream c
-      return Some c, stream
-    }
-    return None, None
-  }
+  let version = epoch
+  let ca = p.ca[0..p.casize]
   var prefix = buffer 74 byte
-  for b in ap.header ap.RESUME 32 { push prefix b }
-  for b in p.token { push prefix b }
-  if earlyjoin then {
-    for b in ap.header ap.JOIN 32 { push prefix b }
-    for b in room { push prefix b }
+  if !ap.equal p.token (arr 32 byte) then {
+    for b in ap.header ap.RESUME 32 { push prefix b }
+    for b in p.token { push prefix b }
+    if earlyjoin then {
+      for b in ap.header ap.JOIN 32 { push prefix b }
+      for b in room { push prefix b }
+    }
+    if quic.prefixfits name ap.ALPN ca prefix then {
+      let _, c, stream = quic.connectopen q p.ip p.port name ap.ALPN ca p.scope prefix
+      return c, stream
+    }
   }
-  let _, c, stream = quic.connectopen q p.ip p.port name ap.ALPN p.ca[0..p.casize] p.scope prefix
-  c, stream
+  let _, connection = quic.connect q p.ip p.port name ap.ALPN ca
+  if let opened = connection then {
+    var c = opened
+    if epoch != version then return None, None
+    let _, stream = quic.firststream c
+    if let ready = stream then {
+      var s = ready
+      if epoch == version && (prefix.len == 0 || writecurrent s prefix version (monotime () + 10sec)) then return Some c, Some s
+    }
+  }
+  None, None
 }
 
 -- Source records top out at 4096 bytes. Authenticate and skip larger
@@ -886,6 +894,7 @@ fn homeaccount q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx 
 }
 
 fn status -> arr byte = {
+  if account.uncertain then return std.account.packet std.account.UNCONFIRMED 0 ""
   var label = active.display
   if active.enrolled && label.len == 0 then {
     let digits = "0123456789abcdef"

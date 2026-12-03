@@ -1327,7 +1327,11 @@ version, four slots that hold the instance key wrapped, and 64 sealed
 rows. Its record is 72,520 bytes. The offsets of its fields, the labels
 of its key derivations and both AES-256-GCM sealings are
 [the vault's](vault.md#the-stored-root), and are part of this contract.
-A root whose version this vault does not know stays locked until the
+Reset first commits an empty root with version `0x80000001` and a new
+instance key wrapped under the device secret that authorized it. After
+unlock with that secret, the vault finishes retiring the old child and
+clearing its credential journal before committing version 1 and serving
+requests. A root whose version this vault does not know stays locked until the
 person resets it. The Garden AP client keeps no root: its identity is a
 row here. Ordinary programs’ rows use the same layout. Their compartment
 derivation uses the separate domain documented in the vault key table.

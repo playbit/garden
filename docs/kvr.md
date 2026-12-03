@@ -390,7 +390,10 @@ until the writer yields. A failed batch or owner exit leaves catch-up
 pending. Report a quota refusal at the end of the round. When local capacity
 increases, the owner sends Retry for the selected generation. The leader schedules
 a round. A follower repeats its current CHANGED hint to request that turn on
-the existing pair. Drop the binding
+the existing pair. For physical storage pressure outside the compartment budget,
+the replicator requests a retry from the AP on that pair’s local Channel
+(one byte, value 1, echoed after two seconds). The AP drops the timer when
+the pair ends. No retry message goes to the relay. Drop the binding
 when the owner exits and resume after a new grant. The direct writer
 already handles unheld stores on the explicit
 link in one transaction. The account path has only a snapshot grant and waits

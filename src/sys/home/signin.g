@@ -57,7 +57,7 @@ fn close = {
   committing = false
   pasting = false
   dialog = false
-  error = Clear
+  if error != Unconfirmed then error = Clear
   ui.letgo ()
   ui.again ()
 }
@@ -160,8 +160,14 @@ fn reply packet str = {
   if packet.len < 9 then return
   let serial = account.serial packet
   if serial != generation && serial != 0 then return
-  if packet[0] == account.STATUS && packet.len <= 263 then {
-    if serial == 0 then available = true
+  if packet[0] == account.UNCONFIRMED then {
+    pasting = false
+    unavailable ()
+    error = Unconfirmed
+    available = false
+  } else if packet[0] == account.STATUS && packet.len <= 263 then {
+    if error == Unconfirmed then error = Clear
+    available = true
     trim name
     for b in packet[9..packet.len] { push name b }
     if serial != 0 then close ()
@@ -242,7 +248,7 @@ fn width -> int = if name.len == 0 then 16 + 7 * std.text.departure.CELLW else l
 fn control = {
   use std.ui
   var pressed = false
-  if name.len == 0 then pressed = look.darkbutton 740 "Sign in" false else {
+  if name.len == 0 then pressed = look.darkbutton 740 (if error == Unconfirmed then "Account" else "Sign in") false else {
     let p = ui.press 740 ui.Box { w = width (), h = look.ROW, along = ui.Center }
     ui.cut name look.WHITE ui.Start
     ui.close ()

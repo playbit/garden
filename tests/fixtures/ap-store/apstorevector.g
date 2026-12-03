@@ -32,7 +32,57 @@ fn main = {
   recovered ()
   unresolved false
   unresolved true
+  for cut in 0..3 { deferred cut }
   print "selected store derivations, membership, tag and frame bounds passed\n"
+}
+
+-- The anchor fits CONNECT but leaves no room for CONNECT_OPEN. Change
+-- accounts during each of the two provider waits preceding the deferred write.
+fn deferred cut int = {
+  use sys.ap std.quic
+  var p = ap.Profile { namesize = 1, casize = 3930, port = 443 }
+  p.name[0] = 104
+  p.token[0] = 91
+  let out, requests = channel quic.Request
+  var q = quic.Service { out }
+  let job = go deferredpeer requests cut
+  let c, s = ap.openrelay p q (arr 32 byte) true
+  if let _ = c then assert cut == 0 else assert cut != 0
+  if let _ = s then assert cut == 0 else assert cut != 0
+  assert try await job
+}
+
+fn deferredpeer requests rchan std.quic.Request, cut int -> bool = {
+  use std.quic
+  let q = try recv requests
+  assert q.head.op == quic.Connect && q.casize == 3930
+  let commands, opens = channel arr byte
+  let replies, offers = channel quic.StreamOffer
+  if cut == 1 then {
+    sys.ap.account.fence ()
+    sys.ap.store.settled ()
+  }
+  assert send q.reply (quic.ConnOffer { head = quic.Header { op = quic.Connect }, out = Some commands, inbox = Some offers })
+  if cut == 1 then {
+    if let _ = recv opens then return false
+    return true
+  }
+  let command = try recv opens
+  assert std.ap.equal command (encode quic.Header { op = quic.Open })
+  let writer, writes = channel arr byte
+  let ack, results = channel arr byte
+  if cut == 2 then {
+    sys.ap.account.fence ()
+    sys.ap.store.settled ()
+  }
+  assert send replies (quic.StreamOffer { head = quic.Header { op = quic.Open }, out = Some writer, inbox = Some results })
+  if cut == 2 then {
+    if let _ = recv writes then return false
+    return true
+  }
+  let frame = try recv writes
+  assert frame.len == 82 && frame[12] == std.ap.RESUME && frame[13] == 91 && frame[49] == std.ap.JOIN
+  send ack (encode quic.Header { op = quic.Write })
 }
 
 -- A signed-out Home confirms its first identity live. A refused second

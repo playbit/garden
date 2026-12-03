@@ -88,7 +88,7 @@ static uint32_t          in_len;
 /* Paired transport uses the same engine, but drains one complete frame per message. */
 static uint8_t piece[KVTS_FRAME_MAX];
 static struct {
-    int      enabled, failed, owner_closed, stale_ack, full, served_pull;
+    int      enabled, failed, owner_closed, stale_ack, full, served_pull, storage_wait;
     int64_t  selection, control, grant;
     uint64_t generation, pair, pair_account_generation, id[2];
 } account;
@@ -915,6 +915,11 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
                 return;
             }
             account.full = 1;
+            if (!account.storage_wait) {
+                uint8_t retry = KVR_STORAGE_RETRY;
+                account.storage_wait = 1;
+                send_bytes(&retry, sizeof retry);
+            }
         }
         if (owner_applied >= 0)
             owner_applied = m.applied;
@@ -1348,7 +1353,7 @@ static void pair_end(void) {
     account.stale_ack |= waiting_ack;
     waiting_ack = pulling = serving = owner_path = 0;
     batch_count = batch_bytes = 0;
-    account.full = account.failed = 0;
+    account.storage_wait = account.full = account.failed = 0;
     said_hello = heard_hello = leader = round_wanted = 0;
     phase = IDLE;
 }
@@ -1393,6 +1398,20 @@ static void pair_ready(void) {
         start_peer_rounds();
 }
 
+/* The owner can signal quota relief; AP paces retries of physical pressure
+ * on the current pair. A fresh pair already starts its own first round. */
+static void retry_round(void) {
+    if (!said_hello || !heard_hello)
+        return;
+    stores[0].want = 1;
+    if (leader) {
+        round_wanted = 1;
+        round_maybe();
+    } else {
+        send_id_frame(R_CHANGED, stores[0].id, stores[0].root);
+    }
+}
+
 static void local_message(const struct sys_event* e) {
     struct kvr_control h;
     if (e->size < sizeof h)
@@ -1402,15 +1421,8 @@ static void local_message(const struct sys_event* e) {
         goto reject;
     if ((int64_t)e->endpoint == account.selection) {
         if (h.kind == KVR_RETRY && e->size == sizeof h && !e->ncaps) {
-            if (account.grant && h.generation == account.generation && said_hello && heard_hello) {
-                stores[0].want = 1;
-                if (leader) {
-                    round_wanted = 1;
-                    round_maybe();
-                } else {
-                    send_id_frame(R_CHANGED, stores[0].id, stores[0].root);
-                }
-            }
+            if (account.grant && h.generation == account.generation)
+                retry_round();
             return;
         }
         struct kvr_select m;
@@ -1476,6 +1488,11 @@ reject:
 
 static void paired_frame(const struct sys_event* e) {
     uint32_t n = e->size;
+    if (!e->ncaps && n == 1 && e->payload[0] == KVR_STORAGE_RETRY && account.storage_wait) {
+        account.storage_wait = 0;
+        retry_round();
+        return;
+    }
     if (e->ncaps) {
         if (e->size != sizeof n || e->ncaps != 1)
             goto invalid;

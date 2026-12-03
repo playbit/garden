@@ -229,9 +229,16 @@ fn transmitframe state ref std.ap.Session, s ref std.quic.Stream, version int, r
   }
 }
 
--- Read and write exactly the two local frame representations. Bulk Memory
--- is private to one message, so a later frame cannot overwrite its bytes.
-fn take port ref cap Mailbox -> bool, opt Frame = {
+-- The pair-local one-byte request and delayed echo are never relayed.
+const STORAGE_RETRY byte = 1
+
+fn take port ref cap Mailbox, retryat ref MonoTime -> bool, opt Frame = {
+  if copy retryat != 0 && monotime () >= copy retryat then {
+    var tick = arr 1 byte
+    tick[0] = STORAGE_RETRY
+    if !std.mailbox.write port tick None then return false, None
+    retryat = 0
+  }
   var bytes = arr 4000 byte
   let n, gift = std.mailbox.read port bytes
   if n == -7 then return true, None
@@ -241,6 +248,10 @@ fn take port ref cap Mailbox -> bool, opt Frame = {
     if size <= 4000 || int size > FRAME_MAX || memsize object < int size then return false, None
     return true, Some Frame { size, object }
   }
+  if n == 1 && bytes[0] == STORAGE_RETRY then {
+    if copy retryat == 0 then retryat = monotime () + 2sec
+    return true, None
+  }
   if !framed n bytes then return false, None
   if let object = memcreate 4096 then {
     if memwrite object 0 bytes[0..n] then return true, Some Frame { u32 n, object }
@@ -248,10 +259,10 @@ fn take port ref cap Mailbox -> bool, opt Frame = {
   false, None
 }
 
-fn next h ref Binding -> bool, opt Frame = {
+fn next h ref Binding, retryat ref MonoTime -> bool, opt Frame = {
   if let data = h.data then {
     var port = data
-    let ok, f = take port
+    let ok, f = take port retryat
     h.data = Some port
     return ok, f
   }
@@ -279,7 +290,11 @@ fn deliver h ref Binding, f Frame -> bool = {
 
 -- One selected connection has at most one outstanding Send. A receipt for
 -- a departed peer can arrive on the surviving connection after End.
-type Round = rec remote arr 16 byte, pending u64, deadline MonoTime
+type Round = rec
+  remote arr 16 byte,
+  pending u64,
+  deadline MonoTime,
+  retryat MonoTime
 
 -- Drain the relay's ordered membership before looking for local work.
 -- If an ambiguity lifts with the same two IDs, both old and new
@@ -339,7 +354,7 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
       }
     }
     if r.begin == r.end && pair.pending == 0 && current version && !ap.equal pair.remote (arr 16 byte) then {
-      let ok, frame = next binding
+      let ok, frame = next binding pair.retryat
       if !ok then return
       if let value = frame then {
         var f = value

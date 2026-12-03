@@ -475,6 +475,25 @@ static void control_frame(uint16_t type, const void* payload, uint32_t bytes) {
     send_data(frame, n);
 }
 
+/* A selected owner can refuse an actual APPLY without a logical quota
+ * change. Keep the pair and tree unchanged until AP's delayed local echo. */
+static int     storage_retry_requested;
+static int64_t storage_full(
+    struct kvt*             t,
+    int64_t                 w,
+    const uint8_t*          key,
+    uint32_t                len,
+    const struct kvt_entry* old,
+    const struct kvt_entry* next) {
+    (void)t;
+    (void)w;
+    (void)key;
+    (void)len;
+    (void)old;
+    (void)next;
+    return SYS_E_FULL;
+}
+
 static uint32_t receive_frame(void) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
@@ -485,6 +504,12 @@ static uint32_t receive_frame(void) {
         }
         CHECK((int64_t)e->endpoint == data);
         uint32_t n = e->size;
+        if (n == 1 && !e->ncaps && e->payload[0] == KVR_STORAGE_RETRY) {
+            CHECK(!storage_retry_requested);
+            storage_retry_requested = 1;
+            cell_event_done();
+            continue;
+        }
         if (e->ncaps) {
             CHECK(e->ncaps == 1 && n == 4);
             memcpy(&n, e->payload, 4);
@@ -745,7 +770,17 @@ static void paired(int64_t bootstrap) {
     CHECK(cell_commit(&remote_db.host, 1, 0) > 0);
     memcpy(hint, logical_id, 16);
     root_hash(&remote_tree, hint + 16);
+    cell_sync_set_admit(storage_full);
     control_frame(105, hint, sizeof hint);
+    expect_frame(101, 24);
+    remote_serves();
+    expect_frame(104, 8);
+    CHECK(storage_retry_requested);
+    check_row(&selected, 89, 0);
+    control_frame(104, NULL, 0);
+    cell_sync_set_admit(NULL);
+    uint8_t retry = KVR_STORAGE_RETRY;
+    send_data(&retry, sizeof retry); /* AP's timer fires on this same local endpoint. */
     expect_frame(101, 24);
     remote_serves();
     expect_frame(104, 8);

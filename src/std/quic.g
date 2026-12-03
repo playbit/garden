@@ -105,6 +105,7 @@ fn stream c ref Connection, op Op -> Status, opt Stream = {
 
 fn open c ref Connection -> Status, opt Stream = stream c Open
 fn accept c ref Connection -> Status, opt Stream = stream c Accept
+fn prefixfits name str, alpn str, ca str, prefix str -> bool = name.len + alpn.len + ca.len <= 3972 - 34 - prefix.len
 
 -- Send only an application-defined replay-safe prefix before authentication.
 -- The private scope binds cached credentials to the caller's security context.
@@ -113,7 +114,7 @@ fn accept c ref Connection -> Status, opt Stream = stream c Accept
 -- authenticated path if the same anchor leaves no space for the prefix.
 fn connectopen q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str, scope arr 32 byte, prefix str -> Status, opt Connection, opt Stream = {
   if prefix.len == 0 || prefix.len > PREFIX_MAX then return Invalid, None, None
-  let fits = name.len + alpn.len + ca.len <= 3972 - 34 - prefix.len
+  let fits = prefixfits name alpn ca prefix
   let op = if fits then ConnectOpen else Connect
   let status, connection = dial q ip port name alpn ca op scope prefix
   if let value = connection then {

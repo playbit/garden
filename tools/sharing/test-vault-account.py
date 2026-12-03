@@ -58,6 +58,30 @@ def run(host):
         owner = subprocess.run(["./run.sh", "incognito=1", compile_client("owner")], cwd=pong.REPO,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
         assert owner.returncode == 0 and "other-account ciphertext passed" in owner.stdout and "cell 0: exit 0" in owner.stdout, owner.stdout[-4000:]
+        # Stop at two exact durable boundaries in a private build of the real vault.
+        # Use the same binary, disk and ordinary program label on every boot.
+        stops = [(tree / "sys/vault.g", "  commit kept\n  if retirement.replacement.used", "commit kept", "identity committed"),
+                 (tree / "sys/vault/tier.g", "    locator.phase = RETIRING\n    commit locator", "commit locator", "retiring committed")]
+        for path, anchor, commit, marker in stops:
+            source = path.read_text()
+            assert source.count(anchor) == 1
+            indent = re.search(r"^( *)" + commit, anchor, re.MULTILINE)[1]
+            stop = f'{commit}\n{indent}if tests.accounttier.interrupted.cutting then {{ print "{marker}\\n"; exit 0 }}'
+            path.write_text(source.replace(anchor, anchor.replace(commit, stop)))
+        interrupted = compile_client("interrupted")
+        for path, _, _, _ in stops:
+            shutil.copyfile(pong.REPO / "src" / path.relative_to(tree), path)
+        disk = private / "interrupted.img"
+        with disk.open("xb") as image:
+            image.truncate(16 * 1024**3)
+        for marker in ("identity committed", "migrated account writable on vault-only reopen",
+                       "retiring committed", "authorized reset finished on reopen"):
+            guest = subprocess.run([pong.BUILD / "vzrun", pong.BUILD / "linux/Image", pong.BUILD / "initramfs.cpio",
+                                    f"console=hvc0 share=garden driver_async_probe=virtio-pci -- /garden/{interrupted}",
+                                    "2048", "4", f"share={pong.REPO}", f"disk={disk}"], cwd=pong.REPO, timeout=90,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            assert guest.returncode == 0 and marker in guest.stdout and "cell 0: exit 0" in guest.stdout, guest.stdout[-4000:]
+        print("Vault-only boots recovered interrupted re-enrollment and reset", flush=True)
         relay, port = adapter.start_relay(private, host, "0")
 
         staged = None
