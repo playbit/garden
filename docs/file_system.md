@@ -375,9 +375,10 @@ In the [step 7 design](#what-leaves-an-endpoint), the public Blob ID
 addresses an encrypted descriptor. An authorized cross-domain copy opens
 and reseals the revision for the destination, preserving its content times.
 
-The local store retains every blob needed by a live entry, a dormant alias
-body, a pinned reader or mapping, a retained G source asset, an outstanding
-upload, or a retained edit needed for merge or recovery. Deletion removes
+The current local store keeps every sealed blob. A store that reclaims
+space must keep blobs needed by a live entry, a dormant alias body, a
+pinned reader or mapping, a retained G source asset, an outstanding upload,
+or a retained edit needed for merge or recovery. Deletion removes
 a namespace reference.
 Global retention has its own contract. Local eviction requires a verified
 way to reacquire the bytes and must honor active pins and offline writes.
@@ -436,12 +437,16 @@ flowchart LR
 
 ### Remote retention
 
-The `garden-blob/2` provider streams signed-in uploads into its backing volume.
-Its retention receipt covers a verified descriptor and payload synced to its
-volume. An outstanding upload pins the local bytes across restart. After the
-receipt is committed, the upload pin can be released. Local namespace, reader
-and offline-use pins have their own lifetimes. A fresh signed-out Garden can
-fetch by ID and verify the whole body after the publisher stops.
+The `garden-blob/2` provider stages uploads on private disk or streams
+multipart parts to a private bucket. It publishes the verified payload and then its
+descriptor. Its receipt confirms that both are readable at the advertised
+base. The filesystem records the receipt after a successful export. If an
+export is interrupted, the caller must request it again after restart. The
+provider reports how many bytes it retained so the upload can continue.
+The reboot fixture persists a pending job and retries it on unlock.
+Local namespace, reader and offline-use pins have their own lifetimes.
+A signed-out Garden with the read base can fetch and verify both objects
+after the publisher and AP stop.
 [Protocol, limits and durability](../ap/protocol.md#retained-blobs-over-garden-blob2)
 
 ### G source assets and `resource`

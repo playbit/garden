@@ -9,7 +9,9 @@
 #include <string.h>
 #include <wolfssl/wolfcrypt/types.h>
 
-#define POOL_BYTES (2u * 1024u * 1024u)
+/* 50 MiB of stream data in 1 KiB packets used 17.1 MiB of ngtcp2
+ * retransmission records. TLS, receive state and recovery share this pool. */
+#define POOL_BYTES (24u * 1024u * 1024u)
 struct extent {
     size_t size; /* including the header, low bit set when allocated */
     size_t previous;

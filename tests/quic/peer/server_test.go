@@ -18,7 +18,7 @@ import (
 func TestEchoPeer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	cert, root, err := identity(time.Now(), false)
+	cert, root, err := identity(time.Now(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

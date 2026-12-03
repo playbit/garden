@@ -14,10 +14,11 @@ flowchart LR
     subgraph wasm["unkernel: Linux as WebAssembly"]
       sv["sv (PID 1)"] --- cells["cells, emulated aarch64 EL0"]
     end
-    page["the page: host/web<br/>gpu.js, wire.js, input.js"]
+    page["the page: host/web"]
     cells -- "GPU ring, shared pages (kwshm)" --- page
     sv -- "ports, vsock streams" --- page
     page --> gpu["WebGPU, the canvas"]
+    page -- "anonymous GET" --> origin["public blob origin"]
   end
 ```
 
@@ -39,7 +40,7 @@ Then, in a browser with WebGPU and JSPI:
 http://localhost:8099/?run=hello
 http://localhost:8099/?run=text.g
 http://localhost:8099/?run=apps/gpu,gpugradient.g&words=gpu=0&display=640x400
-http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu,apps/clipboard.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4&display=1280x800
+http://localhost:8099/?run=apps/home.g,apps/gateway,apps/source,apps/gpu,apps/clipboard.g,apps/fs.g&words=home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5&display=1280x800
 ```
 
 `run` names the binaries of the line, `words` are `sv`'s, and `display`
@@ -52,7 +53,7 @@ then `host/web/mkcpio.sh`, which packs every binary under `_build/web`'s
 then `run=programs/<namespace>/<name>.g`. The packer also writes
 `resource-programs` beside the image. The page uses these executable
 manifest entries to start init when a cell or catalog program needs resources.
-Run `node tests/web-boot.mjs` to check how quoted kernel words select init.
+Run `node tests/web-boot.mjs` to check init selection and blob read-base validation.
 
 ## The target
 
@@ -103,6 +104,25 @@ the fault's syndrome in the signal frame, which the launcher reads.
   `std.wgpu` sends, on the browser's WebGPU.
 - [input.js](../host/web/input.js) sends the canvas's keyboard and
   pointer on the input port, as vzrun's view does.
+- [blob.js](../host/web/blob.js) serves the filesystem's public reads on vsock
+  port 7010. The page sets `webblob=1` and serves one HTTPS base, by default
+  `https://blob.garden`. Set the page's `blobReadBase` parameter to use a
+  self-hosted DNS hostname with an optional path prefix that needs no
+  percent-encoding. The supervisor grants
+  the port when the source and filesystem cells use the browser for reads.
+  The browser negotiates the transport and enforces CORS. Each request is an
+  anonymous GET for a Base58 key. The page streams the decoded response under
+  guest backpressure. The filesystem verifies the descriptor, length and
+  payload digest before sealing. If the
+  page closes the blob socket, pending and subsequent reads return an error.
+
+Run the web reader fixture with `python3 tests/web/blob-objects.py OBJECTS`.
+Serve that new directory from a separate HTTPS origin supporting HTTP/3 and
+cross-origin GET. Open the web host with `run=webblob.g,apps/source,apps/gateway`,
+`words=fs=0 source=1 gateway=2` and `blobReadBase` set to the fixture
+directory's HTTPS URL. Enable gzip at the origin to exercise verification
+of decoded bytes. Look for `webblob: verified` on the guest console and
+`h3` on the browser's object requests.
 
 ## Not there
 

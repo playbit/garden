@@ -82,11 +82,12 @@ fn flow = {
   assert st.sentbytes == 700 && st.slots[0].offered == 700
   std.quic.streams.acknowledge st second
   assert !std.quic.streams.needed st second && std.quic.streams.needed st first
+  assert std.quic.streams.write st 0 data[0..700] == std.quic.Ok
   assert std.quic.streams.write st 0 "x" == std.quic.Again
   std.quic.streams.acknowledge st first
   std.quic.streams.acknowledge st first
   assert st.slots[0].acked == 700
-  assert std.quic.streams.write st 0 "x" == std.quic.Ok
+  assert std.quic.streams.write st 0 "x" == std.quic.Again
   assert control 16 2000 0 0 && control 16 1 0 0
   let third = std.quic.streams.next st
   assert third.len <= 950 && st.sentbytes == 1624
@@ -113,6 +114,42 @@ fn flow = {
   std.quic.streams.release st 0
   std.quic.streams.acknowledge st r
   assert !st.slots[0].used && !std.quic.streams.needed st r
+}
+
+-- Fill the recovery slots while the oldest frame waits for an ACK. The
+-- frame owns its data after the small unsent ring wraps. Duplicate ACKs
+-- from this lifetime must not acknowledge bytes in a recycled frame slot.
+fn sendwindow = {
+  use std.quic
+  start ()
+  quic.streams.configure st 200000 200000 200000 4
+  assert quic.streams.open st == 0
+  var data = arr 924 byte
+  assert quic.streams.write st 0 data == quic.Ok
+  let held = quic.streams.next st
+  for block in 1..128 {
+    for i in 0..data.len { data[i] = byte block }
+    assert quic.streams.write st 0 data == quic.Ok
+    let frame = quic.streams.next st
+    assert frame.len > data.len
+    quic.streams.acknowledge st frame
+  }
+  assert st.slots[0].acked == 0 && st.slots[0].offered == 118272
+  var pos = 1
+  assert quic.packet.number held pos == 0 && quic.packet.number held pos == 0
+  assert quic.packet.number held pos == 924 && held[pos] == 0 && st.slots[0].tx[0] != 0
+  assert quic.streams.needed st held && quic.streams.write st 0 "abc" == quic.Ok
+  assert (quic.streams.next st).len == 0
+  quic.streams.acknowledge st held
+  assert st.slots[0].acked == 118272 && !quic.streams.needed st held
+  let first = quic.streams.next st
+  assert quic.streams.write st 0 "def" == quic.Ok
+  let second = quic.streams.next st
+  quic.streams.acknowledge st second
+  quic.streams.acknowledge st held
+  assert st.slots[0].acked == 118272 && quic.streams.needed st first && !quic.streams.needed st second
+  quic.streams.acknowledge st first
+  assert st.slots[0].acked == 118278
 }
 
 -- Reject malformed length and byte accounted beyond the connection cap.
@@ -154,9 +191,36 @@ fn concurrency = {
   assert !payload 5 0 "x" false
 }
 
+fn unidirectional = {
+  use std.quic
+  start ()
+  assert quic.streams.openuni st < 0 && !payload 3 0 "x" false
+  st.remotemax = 0
+  st.remotecredit = 0
+  st.uniremotemax = 4
+  st.unicredit = 4
+  st.unidata = 8192
+  assert control 19 3 0 0
+  assert quic.streams.openuni st == 0
+  assert (quic.streams.read st 0).status == quic.Invalid
+  assert !payload 2 0 "" true
+  assert quic.streams.write st 0 "ctrl" == quic.Ok
+  assert same (quic.streams.next st)[4..8] "ctrl"
+  assert payload 7 0 "hi" true
+  assert quic.streams.acceptfrom st 3 == 4
+  assert quic.streams.acceptfrom st 3 == 5
+  assert !control 5 7 0 0 && !control 17 7 100 0
+  assert quic.streams.write st 5 "x" == quic.Invalid
+  assert same (quic.streams.read st 5).bytes "hi"
+  quic.streams.release st 5
+  assert (quic.streams.next st)[0] == 19
+}
+
 fn main = {
+  unidirectional ()
   delivery ()
   flow ()
+  sendwindow ()
   concurrency ()
   print "quicstreams: reorder, duplicate, FIN, reset, implicit open, flow-control bounds, ACK reordering and slot reclamation matched\n"
 }

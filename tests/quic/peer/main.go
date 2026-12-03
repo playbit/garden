@@ -47,6 +47,10 @@ func run(test, provider, address, mac string) error {
 	}
 	defer raw.Close()
 	var sock net.PacketConn = raw
+	window := &sendWindowSocket{PacketConn: raw}
+	if test == "sendwindow" {
+		sock = window
+	}
 	loss := &lossSocket{PacketConn: raw}
 	if test == "loss" {
 		sock = loss
@@ -63,14 +67,14 @@ func run(test, provider, address, mac string) error {
 		}
 		sock = restart
 	}
-	cert, ca, err := identity(time.Now(), test == "ed25519")
+	cert, ca, err := identity(time.Now(), test)
 	if test == "pin" || test == "pinca" {
 		cert, ca, err = pinnedLeaf(time.Now(), test == "pinca")
 	}
 	if err != nil {
 		return err
 	}
-	_, wrong, err := identity(time.Now(), false)
+	_, wrong, err := identity(time.Now(), "")
 	if err != nil {
 		return err
 	}
@@ -98,7 +102,13 @@ func run(test, provider, address, mac string) error {
 		return err
 	}
 	peer := make(chan error, 1)
-	go func() { peer <- serve(ctx, l, test, restart) }()
+	go func() {
+		if test == "sendwindow" {
+			peer <- window.serve(ctx, l)
+		} else {
+			peer <- serve(ctx, l, test, restart)
+		}
+	}()
 	cmd := exec.CommandContext(ctx, "./run.sh", "incognito=1", "quic=0", "quic_client=1", "mac="+mac, provider, filepath.Join(dir, "caller.bin"))
 	log, err := os.CreateTemp("_build", "quic-"+test+"-*.log")
 	if err != nil {
@@ -151,7 +161,7 @@ func run(test, provider, address, mac string) error {
 }
 
 func main() {
-	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup or all")
+	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup, sendwindow or all")
 	provider := flag.String("provider", "_build/apps/quic.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
@@ -183,6 +193,10 @@ func main() {
 		os.Exit(1)
 	}
 	tests := []string{"echo", "gecho", "p256", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "disconnect", "restart", "restartlong", "retry", "cleanup"}
+	// This capacity check is specific to providers with a growing send window.
+	if *test == "sendwindow" {
+		tests = []string{*test}
+	}
 	ran := false
 	for _, name := range tests {
 		if *test != "all" && *test != name {

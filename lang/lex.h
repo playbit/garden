@@ -111,7 +111,7 @@ struct tok {
 };
 
 /* Token and text budgets are independent; dense units can exhaust tokens first. */
-#define LEX_TOKENS_MAX (1u << 19)
+#define LEX_TOKENS_MAX (520u << 10)
 
 /* Tokenizes src[0..len) into toks, T_EOF last, each token's offset counted
  * from base: a file's place in the unit's text. With NULL toks, only count. Adds the bytes of

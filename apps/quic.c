@@ -10,19 +10,31 @@
 #undef NGTCP2_CRYPTO_H
 #include "ngtcp2_conn.h"
 #include <wolfssl/quic.h>
+#include "apps/quic-dns.h"
 
 #define CONNECTIONS 4
-#define STREAMS     8     /* four local and four remote bidirectional streams */
-#define WINDOW      65536 /* per direction per stream, retained through ACK or READ */
+#define STREAMS     8            /* four slots per initiator */
+#define RX_WINDOW   (512u << 10) /* per stream; 4 MiB per connection */
+#define TX_QUEUE    (64u << 10)  /* initial ring and maximum queued, unsent bytes */
+#define TX_MAX      (16u << 20)  /* covers 2.5 Gbit/s at 35 ms */
+#define TX_BUDGET   (48u << 20) /* mapped send buffers across all connections, including old ones */
 #define CID_LEN     12
 #define DUPLEX      (SYS_RIGHT_SEND | SYS_RIGHT_RECV)
 
+struct send_ring {
+    uint8_t* bytes;
+    size_t   size;
+    int64_t  memory;
+};
+
 struct stream {
-    int      used, detached, closed, rx_reset, tx_reset, rx_fin, tx_fin, fin_sent;
-    int64_t  id, endpoint;
-    uint64_t acked, sent, written, read_deadline;
-    size_t   received;
-    uint8_t  tx[WINDOW], rx[WINDOW];
+    int              used, detached, closed, rx_reset, tx_reset, rx_fin, tx_fin, fin_sent;
+    int64_t          id, endpoint;
+    uint64_t         acked, sent, written, read_deadline;
+    size_t           rx_start, received;
+    struct send_ring tx, old;
+    uint64_t         old_end, retry_growth;
+    uint8_t          initial_tx[TX_QUEUE], rx[RX_WINDOW];
 };
 
 struct connection {
@@ -32,8 +44,9 @@ struct connection {
     ngtcp2_crypto_conn_ref ref;
     ngtcp2_sockaddr_in     local, remote;
     ngtcp2_path            path;
-    int64_t                reply, endpoint, peer_streams;
+    int64_t                reply, endpoint, peer_streams[2];
     unsigned               cursor, connect_op;
+    uint64_t               accept_deadline;
     struct stream*         prefix_stream;
     size_t                 prefix_len;
     uint8_t                prefix[QUIC_PREFIX_MAX];
@@ -45,6 +58,7 @@ struct connection {
 };
 
 static struct connection connections[CONNECTIONS];
+static size_t            tx_mapped;
 static int64_t           udp, udp_recv, service;
 static uint64_t          armed;
 static int64_t           retry_clock;
@@ -116,11 +130,13 @@ static int handshake(ngtcp2_conn* t, void* user) {
     return 0;
 }
 
-static struct stream* available(struct connection* c, int remote) {
-    unsigned first = remote ? STREAMS / 2 : 0;
-    for (unsigned i = first; i < first + STREAMS / 2; i++)
-        if (!c->stream[i].used)
+static struct stream* available(struct connection* c, unsigned kind) {
+    unsigned first = (kind & 1) * 4;
+    for (unsigned i = first; i < first + 4; i++)
+        if (!c->stream[i].used) {
+            c->stream[i].tx = (struct send_ring){ c->stream[i].initial_tx, TX_QUEUE, 0 };
             return &c->stream[i];
+        }
     return NULL;
 }
 
@@ -131,19 +147,21 @@ static struct stream* available(struct connection* c, int remote) {
 static int incoming(ngtcp2_conn* t, int64_t id, void* user) {
     struct connection* c = user;
     int64_t            last = id / 4;
-    if (id < 0 || (id & 3) != 1 || last < c->peer_streams || last - c->peer_streams >= STREAMS / 2)
+    int                kind = id & 3;
+    int64_t*           next = &c->peer_streams[kind / 2];
+    if (id < 0 || !(id & 1) || last < *next || last - *next >= 4)
         return NGTCP2_ERR_CALLBACK_FAILURE;
-    for (; c->peer_streams <= last; c->peer_streams++) {
-        struct stream* s = available(c, 1);
+    for (; *next <= last; (*next)++) {
+        struct stream* s = available(c, kind);
         if (!s)
             return NGTCP2_ERR_CALLBACK_FAILURE;
         s->used = 1;
-        s->id = 4 * c->peer_streams + 1;
+        s->id = 4 * *next + kind;
         if (s->id == id) {
             if (ngtcp2_conn_set_stream_user_data(t, id, s) != 0)
                 return NGTCP2_ERR_CALLBACK_FAILURE;
         } else {
-            if (ngtcp2_idtr_open(&t->bidi.idtr, s->id) != 0)
+            if (ngtcp2_idtr_open(kind == 1 ? &t->bidi.idtr : &t->uni.idtr, s->id) != 0)
                 return NGTCP2_ERR_CALLBACK_FAILURE;
             ngtcp2_strm* strm = ngtcp2_objalloc_strm_get(&t->strm_objalloc);
             if (!strm)
@@ -173,14 +191,27 @@ static int receive(
     (void)offset;
     (void)user;
     struct stream* s = stream;
-    if (s == NULL || len > WINDOW - s->received)
+    if (s == NULL || len > RX_WINDOW - s->received)
         return NGTCP2_ERR_CALLBACK_FAILURE;
-    if (len != 0)
-        memcpy(s->rx + s->received, bytes, len);
+    if (len) {
+        size_t at = (s->rx_start + s->received) % RX_WINDOW;
+        size_t first = RX_WINDOW - at < len ? RX_WINDOW - at : len;
+        memcpy(s->rx + at, bytes, first);
+        if (len > first)
+            memcpy(s->rx, bytes + first, len - first);
+    }
     s->received += len;
     if (flags & NGTCP2_STREAM_DATA_FLAG_FIN)
         s->rx_fin = 1;
     return 0;
+}
+
+static void release_ring(struct send_ring* r) {
+    if (r->memory) {
+        cell_cap_drop(r->memory);
+        tx_mapped -= r->size;
+    }
+    *r = (struct send_ring){ 0 };
 }
 
 static int acknowledge(
@@ -192,6 +223,8 @@ static int acknowledge(
     if (s == NULL || offset != s->acked || len > s->sent - s->acked)
         return NGTCP2_ERR_CALLBACK_FAILURE;
     s->acked += len;
+    if (s->old.memory && s->acked >= s->old_end)
+        release_ring(&s->old);
     return 0;
 }
 
@@ -273,7 +306,7 @@ static int64_t respond(int64_t ep, unsigned op, unsigned status, const void* byt
         uint8_t             data[QUIC_DATA_MAX];
     } r = { .msg = { op, status } };
     if (op == QUIC_WAIT_RETRY || op == QUIC_CONNECT || op == QUIC_CONNECT_OPEN || op == QUIC_OPEN
-        || op == QUIC_ACCEPT)
+        || op == QUIC_ACCEPT || op == QUIC_OPEN_UNI || op == QUIC_ACCEPT_UNI)
     {
         struct quic_offer offer = { .msg = { op, status } };
         return cell_msg_send(ep, &offer, sizeof offer, NULL, 0, SYS_MSG_NOW);
@@ -356,6 +389,10 @@ static void finish_connection(struct connection* c, unsigned reason, int send_cl
         drop(&c->stream[i].endpoint);
     if (c->transport)
         ngtcp2_conn_del(c->transport);
+    for (unsigned i = 0; i < STREAMS; i++) {
+        release_ring(&c->stream[i].old);
+        release_ring(&c->stream[i].tx);
+    }
     if (c->tls)
         wolfSSL_free(c->tls);
     if (c->context)
@@ -413,9 +450,14 @@ static int start_transport(struct connection* c, const struct quic_connect* q) {
     settings.no_pmtud = 1;
     ngtcp2_transport_params p;
     ngtcp2_transport_params_default(&p);
-    p.initial_max_data = WINDOW * STREAMS;
-    p.initial_max_stream_data_bidi_local = p.initial_max_stream_data_bidi_remote = WINDOW;
-    p.initial_max_streams_bidi = STREAMS / 2;
+    p.initial_max_data = RX_WINDOW * STREAMS;
+    p.initial_max_stream_data_bidi_local = p.initial_max_stream_data_bidi_remote = RX_WINDOW;
+    p.initial_max_streams_bidi = 4;
+    if (q->alpn_len == 2 && !memcmp(q->data + q->name_len, "h3", 2)) {
+        p.initial_max_streams_bidi = 0;
+        p.initial_max_stream_data_uni = RX_WINDOW;
+        p.initial_max_streams_uni = 4;
+    }
     p.max_idle_timeout = 30 * NGTCP2_SECONDS;
     p.max_udp_payload_size = SYS_UDP_MAX;
     p.disable_active_migration = 1;
@@ -460,6 +502,32 @@ static int valid_name(const uint8_t* name, size_t n) {
 static void discard_caps(const struct sys_event* e) {
     for (uint32_t i = 0; i < e->ncaps; i++)
         cell_cap_drop((int64_t)e->caps[i]);
+}
+
+static void connect_address(const struct quic_connect* q, int64_t reply) {
+    unsigned op = q->msg.op;
+    size_t   used = (size_t)q->name_len + q->alpn_len + q->ca_len;
+    size_t   prefix =
+        op == QUIC_CONNECT_OPEN ? (size_t)q->data[used] | (size_t)q->data[used + 1] << 8 : 0;
+    for (unsigned i = 0; i < CONNECTIONS; i++) {
+        struct connection* c = &connections[i];
+        if (c->transport)
+            continue;
+        c->reply = reply;
+        c->connect_op = op;
+        c->prefix_len = prefix;
+        if (prefix)
+            memcpy(c->prefix, q->data + used + 34, prefix);
+        int status = start_tls(c, q, q->data);
+        if (status == QUIC_OK)
+            status = start_transport(c, q);
+        if (status != QUIC_OK)
+            finish_connection(c, status, 0);
+        return;
+    }
+    (void)respond(reply, op, QUIC_AGAIN, NULL, 0);
+    drop(&reply);
+    return;
 }
 
 static void connect_request(const struct sys_event* e) {
@@ -507,24 +575,21 @@ static void connect_request(const struct sys_event* e) {
     for (size_t i = used; i < sizeof q.data; i++)
         if (q.data[i])
             goto invalid;
-    for (unsigned i = 0; i < CONNECTIONS; i++) {
-        struct connection* c = &connections[i];
-        if (c->transport)
-            continue;
-        c->reply = reply;
-        c->connect_op = op;
-        c->prefix_len = prefix;
-        if (prefix)
-            memcpy(c->prefix, q.data + used - prefix, prefix);
-        int status = start_tls(c, &q, name);
-        if (status == QUIC_OK)
-            status = start_transport(c, &q);
-        if (status != QUIC_OK)
-            finish_connection(c, status, 0);
-        return;
-    }
-    (void)respond(reply, op, QUIC_AGAIN, NULL, 0);
-    drop(&reply);
+    const uint8_t zero[4] = { 0 };
+    if (!memcmp(q.address, zero, 4)) {
+        const struct sys_udp_route ask = { .kind = SYS_UDP_ROUTE };
+        int                        status = lookup.reply ? QUIC_AGAIN : QUIC_LOST;
+        if (!lookup.reply && quic_seed(lookup.query, 2) == 0
+            && cell_msg_send(udp, &ask, sizeof ask, NULL, 0, SYS_MSG_NOW) >= 0)
+        {
+            memset(resolver, 0, sizeof resolver);
+            dns_begin(&q, reply, now() + 5 * NGTCP2_SECONDS);
+        } else {
+            (void)respond(reply, op, status, NULL, 0);
+            drop(&reply);
+        }
+    } else
+        connect_address(&q, reply);
     return;
 invalid:
     (void)respond(reply, op, QUIC_INVALID, NULL, 0);
@@ -583,12 +648,40 @@ static void packet(const struct sys_event* e) {
         return;
     }
     if (d.kind == SYS_UDP_ROUTE) {
-        if (e->size == sizeof(struct sys_udp_route))
+        if (e->size == sizeof(struct sys_udp_route)) {
+            memcpy(resolver, d.address, 4);
             routed = 1;
+        }
         return;
     }
     if (d.kind != SYS_UDP_DATAGRAM)
         return;
+    if (lookup.reply && d.port == 53 && !memcmp(resolver, d.address, 4)) {
+        enum dns_result result = dns_answer(d.data, e->size - header, lookup.request.address);
+        if (result == DNS_RETRY_PLAIN) {
+            uint8_t id[2];
+            if (quic_seed(id, sizeof id) == 0) {
+                if (!memcmp(id, lookup.query, 2))
+                    id[0] ^= 1;
+                memcpy(lookup.query, id, 2);
+                lookup.query[11] = 0;
+                lookup.length -= sizeof dns_opt;
+                lookup.retry = 0;
+                return;
+            }
+        }
+        if (result != DNS_IGNORE) {
+            const uint8_t zero[4] = { 0 };
+            if (result == DNS_ADDRESS && memcmp(lookup.request.address, zero, 4))
+                connect_address(&lookup.request, lookup.reply);
+            else {
+                (void)respond(lookup.reply, lookup.request.msg.op, QUIC_LOST, NULL, 0);
+                drop(&lookup.reply);
+            }
+            memset(&lookup, 0, sizeof lookup);
+            return;
+        }
+    }
     ngtcp2_version_cid ids;
     size_t             n = e->size - header;
     int                decoded =
@@ -620,8 +713,12 @@ static void packet(const struct sys_event* e) {
 
 static void release_stream(struct connection* c, struct stream* s) {
     if (s->used && s->detached && s->closed) {
-        if (s->id & 1)
+        if ((s->id & 3) == 3)
+            ngtcp2_conn_extend_max_streams_uni(c->transport, 1);
+        else if ((s->id & 3) == 1)
             ngtcp2_conn_extend_max_streams_bidi(c->transport, 1);
+        release_ring(&s->old);
+        release_ring(&s->tx);
         memset(s, 0, sizeof *s);
     }
 }
@@ -638,11 +735,12 @@ static void detach(struct connection* c, struct stream* s) {
     release_stream(c, s);
 }
 
-static struct stream* open_local_stream(struct connection* c) {
-    struct stream* s = available(c, 0);
+static struct stream* open_local_stream(struct connection* c, int uni) {
+    struct stream* s = available(c, uni ? 2 : 0);
     if (!s)
         return NULL;
-    int rv = ngtcp2_conn_open_bidi_stream(c->transport, &s->id, s);
+    int rv = uni ? ngtcp2_conn_open_uni_stream(c->transport, &s->id, s)
+                 : ngtcp2_conn_open_bidi_stream(c->transport, &s->id, s);
     if (rv == NGTCP2_ERR_STREAM_ID_BLOCKED)
         return NULL;
     if (rv != 0) {
@@ -650,9 +748,9 @@ static struct stream* open_local_stream(struct connection* c) {
         return NULL;
     }
     s->used = 1;
-    if (c->prefix_len) {
+    if (!uni && c->prefix_len) {
         // QUIC stream 0 belongs to CONNECT_OPEN until its first OPEN.
-        memcpy(s->tx, c->prefix, c->prefix_len);
+        memcpy(s->tx.bytes, c->prefix, c->prefix_len);
         s->written = c->prefix_len;
         memset(c->prefix, 0, c->prefix_len);
         c->prefix_len = 0;
@@ -663,21 +761,33 @@ static struct stream* open_local_stream(struct connection* c) {
 
 static void open_stream(struct connection* c, unsigned op) {
     struct stream* s = NULL;
-    if (op == QUIC_OPEN) {
-        s = c->prefix_stream ? c->prefix_stream : open_local_stream(c);
+    if (op == QUIC_OPEN || op == QUIC_OPEN_UNI) {
+        s = op == QUIC_OPEN && c->prefix_stream
+              ? c->prefix_stream
+              : open_local_stream(c, op == QUIC_OPEN_UNI);
         if (!c->transport)
             return;
     } else {
-        for (unsigned i = STREAMS / 2; i < STREAMS; i++) {
+        unsigned kind = op == QUIC_ACCEPT_UNI ? 3 : 1;
+        for (unsigned i = 4; i < STREAMS; i++) {
             struct stream* p = &c->stream[i];
-            if (p->used && !p->endpoint && !p->detached && (!s || p->id < s->id))
+            if (p->used && (unsigned)(p->id & 3) == kind && !p->endpoint && !p->detached
+                && (!s || p->id < s->id))
                 s = p;
         }
     }
     if (!s) {
+        if (op == QUIC_ACCEPT_UNI) {
+            if (!c->accept_deadline)
+                c->accept_deadline = now() + NGTCP2_SECONDS / 5;
+            if (now() < c->accept_deadline)
+                return;
+            c->accept_deadline = 0;
+        }
         (void)respond(c->endpoint, op, QUIC_AGAIN, NULL, 0);
         return;
     }
+    c->accept_deadline = 0;
     s->endpoint = give_endpoint(c->endpoint, op);
     if (s == c->prefix_stream) {
         c->prefix_stream = NULL;
@@ -685,6 +795,55 @@ static void open_stream(struct connection* c, unsigned op) {
             finish_connection(c, QUIC_LOST, 1);
     } else if (!s->endpoint)
         detach(c, s);
+}
+
+/* ngtcp2 holds the original address of each transmitted byte through ACK.
+ * Only the unsent suffix moves. The old mapping can go after its final ACK. */
+static void grow_tx(struct stream* s) {
+    size_t size = s->tx.size * 4;
+    if (s->old.memory || size > TX_MAX || size > TX_BUDGET - tx_mapped
+        || s->acked < s->retry_growth)
+        return;
+    int64_t  memory = cell_mem_create(size);
+    uint8_t* bytes = memory < 0 ? NULL : cell_mem_map(memory, NULL);
+    if (!bytes) {
+        if (memory >= 0)
+            cell_cap_drop(memory);
+        s->retry_growth = s->acked + s->tx.size;
+        return;
+    }
+    for (uint64_t at = s->sent; at < s->written;) {
+        size_t off = at % s->tx.size;
+        size_t n = s->tx.size - off;
+        if (n > s->written - at)
+            n = (size_t)(s->written - at);
+        /* Each new ring is a multiple of the old ring. */
+        memcpy(bytes + at % size, s->tx.bytes + off, n);
+        at += n;
+    }
+    s->old = s->tx;
+    s->old_end = s->sent;
+    s->tx = (struct send_ring){ bytes, size, memory };
+    tx_mapped += size;
+    if (s->acked == s->old_end)
+        release_ring(&s->old);
+}
+
+static unsigned write_stream(struct stream* s, const uint8_t* data, size_t len) {
+    if (len > TX_QUEUE - (s->written - s->sent))
+        return QUIC_AGAIN;
+    uint64_t held = s->written - s->acked;
+    if (len > s->tx.size - held) {
+        grow_tx(s);
+        if (len > s->tx.size - held)
+            return QUIC_AGAIN;
+    }
+    size_t off = s->written % s->tx.size;
+    size_t first = s->tx.size - off < len ? s->tx.size - off : len;
+    memcpy(s->tx.bytes + off, data, first);
+    memcpy(s->tx.bytes, data + first, len - first);
+    s->written += len;
+    return QUIC_OK;
 }
 
 static void stream_request(
@@ -698,17 +857,19 @@ static void stream_request(
         detach(c, s); /* two concurrent operations on this stream */
         return;
     }
-    if (!m.status && (m.op == QUIC_READ || m.op == QUIC_WAIT_READ) && !len) {
+    if (!m.status && (s->id & 3) != 2 && (m.op == QUIC_READ || m.op == QUIC_WAIT_READ) && !len) {
         if (s->rx_reset)
             status = QUIC_STREAM_RESET;
         else if (s->received) {
             size_t n = s->received > QUIC_DATA_MAX ? QUIC_DATA_MAX : s->received;
-            if (respond(s->endpoint, m.op, QUIC_OK, s->rx, n) < 0) {
+            if (n > RX_WINDOW - s->rx_start)
+                n = RX_WINDOW - s->rx_start;
+            if (respond(s->endpoint, m.op, QUIC_OK, s->rx + s->rx_start, n) < 0) {
                 detach(c, s);
                 return;
             }
             s->received -= n;
-            memmove(s->rx, s->rx + n, s->received);
+            s->rx_start = (s->rx_start + n) % RX_WINDOW;
             if (ngtcp2_conn_extend_max_stream_offset(c->transport, s->id, n) < 0)
                 finish_connection(c, QUIC_LOST, 1);
             else
@@ -719,22 +880,14 @@ static void stream_request(
             return;
         } else
             status = s->rx_fin ? QUIC_EOF : QUIC_AGAIN;
-    } else if (!m.status && m.op == QUIC_WRITE && len && len <= QUIC_DATA_MAX) {
+    } else if (!m.status && (s->id & 3) != 3 && m.op == QUIC_WRITE && len && len <= QUIC_DATA_MAX) {
         if (s->tx_reset)
             status = QUIC_STREAM_RESET;
         else if (s->tx_fin)
             status = QUIC_EOF;
-        else if (len > WINDOW - (s->written - s->acked))
-            status = QUIC_AGAIN;
-        else {
-            size_t off = s->written % WINDOW;
-            size_t first = WINDOW - off < len ? WINDOW - off : len;
-            memcpy(s->tx + off, data, first);
-            memcpy(s->tx, data + first, len - first);
-            s->written += len;
-            status = QUIC_OK;
-        }
-    } else if (!m.status && m.op == QUIC_FIN && !len) {
+        else
+            status = write_stream(s, data, len);
+    } else if (!m.status && (s->id & 3) != 3 && m.op == QUIC_FIN && !len) {
         status = s->tx_reset ? QUIC_STREAM_RESET : QUIC_OK;
         s->tx_fin = 1;
     } else if (!m.status && m.op == QUIC_RESET && !len) {
@@ -771,7 +924,9 @@ static void client_event(const struct sys_event* e) {
                 finish_connection(c, QUIC_OK, 1);
             else {
                 cell_msg_recv(ep, 1);
-                if (!m.status && !len && (m.op == QUIC_OPEN || m.op == QUIC_ACCEPT))
+                if (!m.status && !len
+                    && (m.op == QUIC_OPEN || m.op == QUIC_ACCEPT || m.op == QUIC_OPEN_UNI
+                        || m.op == QUIC_ACCEPT_UNI))
                     open_stream(c, m.op);
                 else if (!m.status && m.op == QUIC_CLOSE && len == sizeof(uint64_t)) {
                     uint64_t code;
@@ -825,13 +980,13 @@ static int transmit(struct connection* c, uint64_t ts) {
         size_t     count = 0;
         unsigned   flags = 0;
         if (s) {
-            size_t off = s->sent % WINDOW;
+            size_t off = s->sent % s->tx.size;
             size_t left = (size_t)(s->written - s->sent);
-            size_t first = WINDOW - off < left ? WINDOW - off : left;
+            size_t first = s->tx.size - off < left ? s->tx.size - off : left;
             if (first)
-                v[count++] = (ngtcp2_vec){ s->tx + off, first };
+                v[count++] = (ngtcp2_vec){ s->tx.bytes + off, first };
             if (left > first)
-                v[count++] = (ngtcp2_vec){ s->tx, left - first };
+                v[count++] = (ngtcp2_vec){ s->tx.bytes, left - first };
             if (s->tx_fin)
                 flags = NGTCP2_WRITE_STREAM_FLAG_FIN;
         }
@@ -879,7 +1034,7 @@ static int drive(void) {
             }
         }
         if (c->verified && c->prefix_len) {
-            (void)open_local_stream(c);
+            (void)open_local_stream(c, 0);
             if (!c->transport)
                 continue;
         }
@@ -897,6 +1052,11 @@ static int drive(void) {
                 finish_connection(c, QUIC_LOST, 1);
                 continue;
             }
+        }
+        if (c->accept_deadline) {
+            open_stream(c, QUIC_ACCEPT_UNI);
+            if (c->accept_deadline && c->accept_deadline < next)
+                next = c->accept_deadline;
         }
         for (unsigned j = 0; j < STREAMS && c->transport; j++) {
             struct stream* s = &c->stream[j];
@@ -920,6 +1080,35 @@ static int drive(void) {
         if (expiry < next)
             next = expiry;
         live++;
+    }
+    if (lookup.reply) {
+        if (ts >= lookup.expires) {
+            (void)respond(lookup.reply, lookup.request.msg.op, QUIC_LOST, NULL, 0);
+            drop(&lookup.reply);
+            memset(&lookup, 0, sizeof lookup);
+        } else {
+            struct sys_udp_datagram d = { .kind = SYS_UDP_DATAGRAM, .port = 53 };
+            uint64_t                due = lookup.expires;
+            if (memcmp(resolver, d.address, 4)) {
+                if (ts >= lookup.retry) {
+                    memcpy(d.address, resolver, 4);
+                    memcpy(d.data, lookup.query, lookup.length);
+                    (void)cell_msg_send(
+                        udp,
+                        &d,
+                        offsetof(struct sys_udp_datagram, data) + lookup.length,
+                        NULL,
+                        0,
+                        SYS_MSG_NOW);
+                    lookup.retry = ts + NGTCP2_SECONDS;
+                }
+                if (due > lookup.retry)
+                    due = lookup.retry;
+            }
+            if (next > due)
+                next = due;
+            live++;
+        }
     }
     if (retry_due && ts >= retry_due) {
         retry_due = 0;

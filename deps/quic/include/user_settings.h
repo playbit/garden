@@ -22,6 +22,8 @@ int quic_seed(unsigned char*, unsigned int);
 #define HAVE_SUPPORTED_CURVES
 #define WOLFSSL_HOSTNAME_VERIFY_ALT_NAME_ONLY
 #define WOLFSSL_ALWAYS_VERIFY_CB
+/* A CDN may append a cross-signed root above the configured trust anchor. */
+#define WOLFSSL_ALT_CERT_CHAINS
 #define HAVE_SNI
 #define HAVE_ALPN
 #define HAVE_HKDF
