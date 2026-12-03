@@ -375,9 +375,10 @@ In the [step 7 design](#what-leaves-an-endpoint), the public Blob ID
 addresses an encrypted descriptor. An authorized cross-domain copy opens
 and reseals the revision for the destination, preserving its content times.
 
-The local store retains every blob needed by a live entry, a dormant alias
-body, a pinned reader or mapping, a retained G source asset, an outstanding
-upload, or a retained edit needed for merge or recovery. Deletion removes
+The current local store keeps every sealed blob. A store that reclaims
+space must keep blobs needed by a live entry, a dormant alias body, a
+pinned reader or mapping, a retained G source asset, an outstanding upload,
+or a retained edit needed for merge or recovery. Deletion removes
 a namespace reference.
 Global retention has its own contract. Local eviction requires a verified
 way to reacquire the bytes and must honor active pins and offline writes.

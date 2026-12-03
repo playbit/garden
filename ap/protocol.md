@@ -341,8 +341,9 @@ before the descriptor. Confirm both are available through the advertised
 base before replying RETAINED. A retry after a lost receipt returns the same
 ID. The rollout retains anonymous `garden-blob/2` GET for existing clients.
 The descriptor has a 64-bit payload length. A provider can return FULL when
-storage is exhausted or BUSY when competing work prevents admission. A lost
-connection before RETAINED leaves the upload pending. The guest applies
+storage is exhausted or BUSY when competing work prevents admission. If the
+connection closes before RETAINED, a later PUT can reuse the provider's
+durable prefix or recover its receipt. The guest applies
 network idle deadlines and allows a responding provider time to verify and
 commit a large object. The upload requires continued account authorization.
 
