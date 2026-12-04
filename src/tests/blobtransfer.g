@@ -118,8 +118,10 @@ fn main = {
   ap.serving = true
   let _ = go reads std.quic.Service { clone q.out } (vault.share v) p requests2
   retry q v p (clone worker) blobworker.UPLOAD
-  for record in port {
+  for envelope in port {
     use sys.fs.blobs
+    assert envelope.len > 1 && envelope[0] == 255
+    let record = envelope[1..envelope.len]
     if record.len == 265 && record[0] == 7 then {
       assert p.enrolled
       let done, reply = channel blobs.Status

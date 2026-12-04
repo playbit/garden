@@ -267,7 +267,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             wait_for("blob profile enrolled=" + ("1" if actor == "alice" else "0"), log, vm)
 
             def command(op, identifier=None):
-                body = bytes([op]) + (blob_id if identifier is None else identifier)
+                body = bytes([0xff, op]) + (blob_id if identifier is None else identifier)
                 subprocess.run(["node", ROOT / "host/macos/profile.mjs", "--record", endpoint],
                                input=body, check=True, timeout=10)
             yield command, lambda marker, count=1: wait_for(marker, log, vm, count, timeout)

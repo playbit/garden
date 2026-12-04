@@ -149,6 +149,8 @@ struct agent_header {
 
 /* Operator port only. One provisioning message to AP on an apsetup=1 boot. */
 #define AGENT_AP_SETUP 33
+/* A test AP receives this envelope intact, followed by its private command bytes. */
+#define AGENT_AP_OPAQUE 255
 /* Select the boot's public AP profile before depositing an enrollment key.
  * The payload is the setup record without enrollment. AP receives an empty probe.
  * A different selected profile requires restarting the instance. */

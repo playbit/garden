@@ -64,12 +64,15 @@ def run(host, native, network, provider, public_account, dual):
     discovery = None
     vm = None
 
+    checked_first_profile = False
+
     def boot(opens=True, vault_exit=False, builtin=False, headless=False):
         """Boot, give the vault the device secret and the AP cell the relay.
 
         A secret that does not open the vault leaves it locked: the tool
         exits 2, the AP cell says so, and Home opens signed out."""
         nonlocal live, vm
+        nonlocal checked_first_profile
         roles = ["home=0", "gateway=1", "source=2", "gpu=3", "quic=4", "gardenap=5", "clipboard=6", "vault=7"]
         builtin = builtin or network == "public"
         setup = [] if builtin else ["apsetup=1"]
@@ -110,6 +113,15 @@ def run(host, native, network, provider, public_account, dual):
         else:
             ports = f"{port},{discovery.getsockname()[1]}" if discovery else port
             profile = [pong.BUILD / (name + ".sock"), host, ports, "garden.test", private / "tls.crt", unlock]
+        if dual and not builtin and not checked_first_profile:
+            endpoint = pong.BUILD / (name + ".sock")
+            command = ["node", "host/macos/profile.mjs", "--record", endpoint]
+            bad = subprocess.run(command, input=bytes([0, 3]) + bytes(16) + b"a@b",
+                                 capture_output=True, timeout=10)
+            assert bad.returncode != 0 and b"AP setup refused" in bad.stderr, bad.stderr
+            # Even a complete public profile is opaque inside a test command.
+            subprocess.run(command, input=bytes([255, 0]), check=True, timeout=10)
+            checked_first_profile = True
         status = subprocess.run(["node", "host/macos/profile.mjs", *profile], timeout=25).returncode
         if status != (0 if opens else 2):
             raise RuntimeError(f"profile.mjs exited {status}")

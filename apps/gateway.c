@@ -1111,17 +1111,38 @@ static void run_pass(const uint8_t* payload) {
 
 /* One endpoint and trust policy per development boot. Only retain the public
  * prefix and provider suffix. Account enrollment occupies the gap between them.
- * Other records on this development channel can be commands to a test cell. */
+ * A test cell unwraps its own opaque commands after they cross the gateway. */
 static uint8_t  ap_profile[SYS_MSG_MAX];
 static uint32_t ap_prefix, ap_suffix;
+
+/* The record's optional private tail is a vault slot, an account ID and a
+ * selector. Match sys.ap.profile before a raw record can reserve this boot. */
+static int valid_ap_enrollment(const uint8_t* p, uint32_t n) {
+    if (n == 0)
+        return 1;
+    if (n < 18 || n > 271 || (p[0] != 1 && p[0] != 2))
+        return 0;
+    int addressed = 0;
+    for (uint32_t i = 17; i < n; i++) {
+        if (p[i] <= 32 || p[i] == 127)
+            return 0;
+        addressed |= p[i] == '@';
+    }
+    return addressed;
+}
 
 static int64_t provision_ap(const struct agent_header* h, const uint8_t* p) {
     const uint32_t n = h->size;
     const int      select = h->type == AGENT_AP_SELECT;
     if (!ap_setup)
         return SYS_E_RIGHTS;
+    if (!n || p[0] == AGENT_AP_OPAQUE) {
+        if (select)
+            return SYS_E_INVALID;
+        return cell_msg_send(ap_setup, n ? p : NULL, n, NULL, 0, 0);
+    }
     uint32_t prefix = 0, suffix = 0;
-    if (n && p[0] == 0) {
+    if (p[0] == 0) {
         prefix = 1;
     } else if (n >= 10 && n <= 3978 && (p[0] == 1 || p[0] == 3 || p[0] == 4)) {
         uint32_t ca = (uint32_t)p[8] * 256 + p[9];
@@ -1135,12 +1156,10 @@ static int64_t provision_ap(const struct agent_header* h, const uint8_t* p) {
         if ((suffix && !(p[n - 2] || p[n - 1])) || (p[0] == 4 && suffix == 4))
             prefix = 0;
     }
-    if (!prefix || suffix > n - prefix) {
-        if (select)
-            return SYS_E_INVALID;
-        return cell_msg_send(ap_setup, n ? p : NULL, n, NULL, 0, 0);
-    }
-    if (select && prefix + suffix != n)
+    if (!prefix || suffix > n - prefix)
+        return SYS_E_INVALID;
+    uint32_t enrollment = n - prefix - suffix;
+    if ((select && enrollment) || !valid_ap_enrollment(p + prefix, enrollment))
         return SYS_E_INVALID;
     if (ap_prefix
         && (prefix != ap_prefix || suffix != ap_suffix || memcmp(ap_profile, p, prefix)
