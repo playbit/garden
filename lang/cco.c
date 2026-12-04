@@ -303,8 +303,8 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
     {
         if (!varsize(em, pts[k])) {
             char dst[CX_MAX], base[CX_MAX];
-            snprintf(dst, sizeof dst, "g_w->cos[%s].u.fr_%s.p%u", slot, rn, k);
-            snprintf(base, sizeof base, "g_w->cos[%s].sbase", slot);
+            snprintf(dst, sizeof dst, "g_cos[%s].u.fr_%s.p%u", slot, rn, k);
+            snprintf(base, sizeof base, "g_cos[%s].sbase", slot);
             eline(em, "%s = %s;", dst, vals[k]);
             copy_tuple_parts(em, g, p, 1, pts[k], dst, base);
         } else {
@@ -320,7 +320,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
                 /* the record and its live elements, behind its own top */
                 char kx[CX_MAX];
                 char p[CX_MAX];
-                snprintf(kx, sizeof kx, "g_w->cos[%s].sbase + %u", slot, s);
+                snprintf(kx, sizeof kx, "g_cos[%s].sbase + %u", slot, s);
                 stack_ptr(em, pts[k], kx, STACK_HEADER, dst);
                 temp_c(em, "void*", dst, p);
                 ctype(em, pts[k], sz);
@@ -328,7 +328,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
                 held_init(em, pts[k], dst);
                 copy_line(em, pts[k], dst, vals[k]);
             } else {
-                snprintf(dst, sizeof dst, "g_stack(g_w->cos[%s].sbase + %u, 1)", slot, s);
+                snprintf(dst, sizeof dst, "g_stack(g_cos[%s].sbase + %u, 1)", slot, s);
                 size_expr(em, pts[k], vals[k], sz);
                 eline(em, "g_copy(%s, %s, %s);", dst, vals[k], sz);
             }
