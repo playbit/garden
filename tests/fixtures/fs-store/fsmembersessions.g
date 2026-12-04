@@ -37,11 +37,12 @@ fn main = {
   use sys.fs
   let _, incoming = endpoint fsmountmember.Setup
   var setup = try recv incoming
-  assert setup.phase == 3 || setup.phase == 4
+  assert setup.phase == 4 || setup.phase == 5
   fsmountmember.restore ()
-  assert fs.membership.journal.current.count == 3
+  assert fs.membership.journal.current.count == 4
+  if setup.phase == 4 then fsreaderrotation.reopen (ref setup.keeper)
   if let requests = setup.root then {
-    if setup.phase == 3 then {
+    if setup.phase == 4 then {
       let _, assets = channel std.fs.Attach 1
       let tx, _ = channel arr byte 1
       let _, rx = channel arr byte 1

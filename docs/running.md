@@ -1116,19 +1116,21 @@ python3 -B tests/fs-epochs.py
 python3 -B tests/vault-membership.py
 ```
 
-The vault membership fixture uses five cold boots of one disposable disk.
-The first two use 2,112 MiB for the vault and its mounted test child. The
-three replacement and session boots use 2,048 MiB.
+The vault membership fixture boots one disposable disk six times with
+2,112 MiB for the vault and its mounted test child.
 The first boot opens a file, writes and closes it through a writer session,
 retries the close and reads the result before persisting a signed rotation.
 The second recovers the rotation to reader and opens the original encrypted
 writer group with the previous epoch key. The reader recovers its withdrawn
-save and verifies its pinned descriptor. Releasing the pin still requires write access. The third replaces both device
-keys and receives fresh wraps for the earlier epochs. On the fourth boot,
-the replacement opens all three rosters offline. A separate cell fills all
+save and verifies its pinned descriptor. Releasing the pin still requires
+write access. The third boot replaces both device keys and receives fresh
+wraps for the earlier epochs. The fourth applies a removal notice as a
+continuing reader, replays it and opens a new encrypted file. On the fifth
+boot the reader recovers all four rosters and reopens that file offline.
+A separate cell fills all
 eight private session slots and leaves one root handle open in each. Sign-out
 closes every idle reply channel. After sign-in to the same account, a fresh
-session opens and reads all sixteen available file handles. On the fifth boot,
+session opens and reads all sixteen available file handles. On the sixth boot,
 Source attaches before sign-in and acquires its configured subtree on the same
 channel after sign-in. It stays idle across sign-out and sign-in to the same
 account. The old session reports `Stale`, and a fresh session recovers the grant.

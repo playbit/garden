@@ -1,4 +1,4 @@
--- tests/vault-membership.py boots one disposable store five times.
+-- tests/vault-membership.py boots one disposable store six times.
 -- Init uses label "fs" for the dedicated filesystem grant. Give an ordinary
 -- program the same label, using the real grant dispatcher.
 fn compartment kind int, notices opt wchan std.vault.FsNotice -> std.vault.Link = {
@@ -311,23 +311,30 @@ fn exercise initial prog fsmountmember.Setup -> int = {
   assert marker == std.vault.Ok || marker == std.vault.Absent
   let replacement, progress = std.vault.get owner "replacement mounted"
   assert replacement == std.vault.Ok || replacement == std.vault.Absent
-  let phase = if replacement == std.vault.Ok && sys.vault.same progress "2" then 4 else if replacement == std.vault.Ok then 3 else if marker == std.vault.Ok then 2 else if existing != 0 then 1 else 0
+  var phase = if marker == std.vault.Ok then 2 else if existing != 0 then 1 else 0
+  if replacement == std.vault.Ok then {
+    let joined = sys.vault.same progress "joined"
+    let rotated = sys.vault.same progress "rotated"
+    assert joined || rotated || sys.vault.same progress "reopened"
+    phase = if joined then 3 else if rotated then 4 else 5
+  }
   let setup, inbox = channel fsmountmember.Setup
-  let program = if phase >= 3 then prog fsmembersessions.main else if phase == 2 then prog fsmemberreplace.main else initial
+  let sessions = phase >= 4
+  let program = if sessions then prog fsmembersessions.main else if phase == 3 then prog fsreaderrotation.main else if phase == 2 then prog fsmemberreplace.main else initial
   let child = try spawn program "filesystem" inbox
   let ready, waiting = channel bool
   let advance, resume = channel bool
   let notify, notices = channel std.vault.FsNotice 2
-  if phase >= 3 then {
-    var service = compartment sys.vault.GRANT_FILESYSTEM (Some (clone notify))
-    try send notify std.vault.FsNotice { Some (clone service.out), Some (clone service.inbox) }
+  if sessions then {
+    owner = compartment sys.vault.GRANT_FILESYSTEM (Some (clone notify))
+    try send notify std.vault.FsNotice { Some (clone owner.out), Some (clone owner.inbox) }
   }
   let attach, requests = channel std.fs.Attach 1
   try send setup fsmountmember.Setup { phase, std.vault.share owner, ready, resume, Some notices, Some requests }
-  if phase == 3 then {
+  if phase == 4 then {
     var root = std.fs.Root { attach }
     lifecycle root ap
-  } else if phase == 4 then {
+  } else if phase == 5 then {
     for i in 0..4 {
       if i == 0 || i == 2 then assert std.vault.forget ap "identity" == std.vault.Ok
       if i == 1 || i == 2 then {
@@ -340,16 +347,22 @@ fn exercise initial prog fsmountmember.Setup -> int = {
   } else {
     assert try recv waiting
     if phase == 1 then assert std.vault.put owner "mounted reader" "1" == std.vault.Ok
-    if phase == 2 then assert std.vault.put owner "replacement mounted" "1" == std.vault.Ok
+    if phase == 2 then assert std.vault.put owner "replacement mounted" "joined" == std.vault.Ok
+    if phase == 3 then assert std.vault.put owner "replacement mounted" "rotated" == std.vault.Ok
     try send advance true
     assert try recv waiting
   }
   drop child
-  if phase >= 3 then {
+  if sessions then {
     var renewed = compartment sys.vault.GRANT_FILESYSTEM None
-    if phase == 3 then assert std.vault.put renewed "replacement mounted" "2" == std.vault.Ok else capacity renewed
+    if phase == 4 then assert std.vault.put renewed "replacement mounted" "reopened" == std.vault.Ok else capacity renewed
   }
-  if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else if phase == 2 then print "vaultmember: replaced both device keys and received fresh historical wraps\n" else if phase == 3 then print "vaultmember: reopened encrypted rosters offline and required a fresh session after signing back in\n" else print "vaultmember: Source acquired its configured grant after sign-in and renewed its retired session\n"
+  if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n"
+  if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n"
+  if phase == 2 then print "vaultmember: replaced both device keys and received fresh historical wraps\n"
+  if phase == 3 then print "vaultmember: continuing reader imported and replayed its successor wrap\n"
+  if phase == 4 then print "vaultmember: reopened encrypted rosters offline and required a fresh session after signing back in\n"
+  if phase == 5 then print "vaultmember: Source acquired its configured grant after sign-in and renewed its retired session\n"
   0
 }
 

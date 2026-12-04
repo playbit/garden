@@ -28,19 +28,57 @@ fn replace keeper ref std.vault.Link, custody ref sys.fs.membership.journal.Cust
   assert vault.fsgenerate keeper "replacement epoch" vault.EpochKey == vault.Ok
   let ready, commitment = vault.fspublic keeper "replacement epoch" vault.EpochKey
   assert ready == vault.Ok
-  let roster = fsmembership.rosters fresh
+  var founder = membership.Enrollment { role = membership.Writer, scope = 1, first = 800, last = 899 }
+  assert std.mldsa.publickey (fsmembership.seed "continuing founder") founder.writer
+  assert std.fswrap.publickey (fsmembership.seed "continuing recipient") founder.recipient
+  founder.account = account.id
+  let founderid = membership.credential fsid account.id founder.writer founder.recipient
+  let attested, proof = vault.fsattest keeper account vault.Device founderid
+  assert attested == vault.Ok
+  founder.certificate = proof
+  let removed = fsmembership.accountkeys ()
+  var gone = membership.Enrollment { account = removed.id, role = membership.Reader, scope = 1 }
+  assert std.mldsa.publickey (fsmembership.seed "removed writer") gone.writer
+  assert std.fswrap.publickey (fsmembership.seed "removed recipient") gone.recipient
+  let goneid = membership.credential fsid removed.id gone.writer gone.recipient
+  gone.certificate = sys.vault.sign.signature (fsmembership.seed "account") (vault.fsproof vault.Device removed.id goneid)
+  let roster = rotationroster fsid founder fresh gone
   let record = membership.Record { load u64 "GRDNPOL1" 0, fsid, 3, second.head, sha256 "", sha256 roster, try decode arr 32 byte commitment }
   var signed = buffer byte
   assert membership.signedpolicy record keeper "owner" signed == vault.Ok
   assert journal.acceptpolicy signed "" false == fs.Ok
   var anchors = buffer vault.FsAccount
   push anchors account
+  push anchors removed
   fsmountmember.retain keeper "replacement epoch" fsid (sha256 (encode record)) fresh roster anchors
   assert journal.permits custody 1 false false == fs.Denied
   fsmountmember.retain keeper "epoch" fsid first.head fresh initial anchors
   assert journal.permits custody 1 false false == fs.Denied
   fsmountmember.retain keeper "next" fsid second.head fresh previous anchors
   assert journal.permits custody 1 false false == fs.Ok
+}
+
+-- Canonical order for the reader, founder, and the account to be removed.
+fn rotationroster fsid arr 16 byte, founder sys.fs.membership.Enrollment, reader sys.fs.membership.Enrollment, gone sys.fs.membership.Enrollment -> buffer byte = {
+  use sys.fs.membership
+  var entries = buffer membership.Enrollment
+  push entries founder
+  push entries reader
+  push entries gone
+  var ids = buffer std.fs.Digest
+  for e in entries { push ids (membership.credential fsid e.account e.writer e.recipient) }
+  var bytes = buffer byte
+  membership.append bytes "GRDNROS1"
+  membership.append bytes (encode (u32 3))
+  membership.append bytes (encode (u32 0))
+  for rank in 0..3 {
+    for i in 0..3 {
+      var lower = 0
+      for id in ids { if sys.fs.resolver.names.compare id ids[i] < 0 then lower = lower + 1 }
+      if lower == rank then membership.append bytes (encode entries[i])
+    }
+  }
+  bytes
 }
 
 -- Relay exactly one request to the real vault. A second request would see
