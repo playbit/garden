@@ -169,9 +169,9 @@ fn install file int, staged ref Staged, sync bool -> blobs.Status = {
   transfer.retain staged.descriptor desc sync
 }
 
-fn convert domain ref Domain, salt str, inner std.fs.BlobInfo, source ref blobs.Pin, encrypt bool -> blobs.Result = {
+fn convert domain ref Domain, salt str, inner std.fs.BlobInfo, source ref blobs.Pin, encrypt bool, live (fn -> bool) -> blobs.Result = {
   if !transfer.acquire () then return blobs.Result { status = blobs.Busy }
-  let result = convertowned domain salt inner source encrypt
+  let result = convertowned domain salt inner source encrypt { live () }
   let cleared = recordadopt transfer.FETCH_SLOT 0
   transfer.release ()
   if cleared < 0 then return blobs.Result { status = blobs.failure cleared }
@@ -180,7 +180,7 @@ fn convert domain ref Domain, salt str, inner std.fs.BlobInfo, source ref blobs.
 
 -- Check every plaintext byte against the authenticated inner descriptor
 -- before publishing. An empty decoded body has no bytes to adopt.
-fn convertowned domain ref Domain, salt str, inner std.fs.BlobInfo, source ref blobs.Pin, encrypt bool -> blobs.Result = {
+fn convertowned domain ref Domain, salt str, inner std.fs.BlobInfo, source ref blobs.Pin, encrypt bool, live (fn -> bool) -> blobs.Result = {
   let size = load int inner 8
   let length = if encrypt then storedsize size else size
   let cleared = recordadopt transfer.FETCH_SLOT 0
@@ -190,13 +190,15 @@ fn convertowned domain ref Domain, salt str, inner std.fs.BlobInfo, source ref b
   store c.aad 89 id
   let count = chunks size
   for i in 0..count {
+    if !live () then return blobs.Result { status = blobs.Unavailable }
     let status = convertchunk c source size i encrypt
     if status != blobs.Ok then return blobs.Result { status = status }
     if i + 1 < count then yield ()
   }
-  let ready = if length == 0 then blobs.begin 0 else blobs.adopt transfer.FETCH_SLOT length
-  if ready != blobs.Ok then return blobs.Result { status = ready }
-  if encrypt then blobs.finish 0 0 true else blobs.finishchecked (load int inner 16) (load int inner 24) true id
+  let created = if encrypt then 0 else load int inner 16
+  let modified = if encrypt then 0 else load int inner 24
+  let expected = if encrypt then id[0..0] else id[0..32]
+  transfer.finishdraft length created modified expected { live () }
 }
 
 fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = {
@@ -208,7 +210,7 @@ fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = 
   if size < 0 || size > blobs.CAPACITY - blobs.HEADER || storedsize size > blobs.CAPACITY - blobs.HEADER then return blobs.Full, arr 32 byte
   var salt = arr 32 byte
   if !randombytes salt then return blobs.Unavailable, arr 32 byte
-  let data = convert domain salt plain.descriptor plain true
+  let data = convert domain salt plain.descriptor plain true { true }
   if data.status != blobs.Ok then return data.status, arr 32 byte
   let digest = try decode std.fs.Digest data.pin.descriptor[32..64]
   var revision = Revision { plain.descriptor, digest }
@@ -221,9 +223,10 @@ fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = 
 }
 
 -- A cached carrier's ID binds its zero times, exact size and raw digest.
-fn local expected ref blobs.Pin -> blobs.Result = {
-  var phase = Idle
-  let found = blobs.openpin expected.id phase
+fn local expected ref blobs.Pin -> blobs.Result = locallive expected { true }
+
+fn locallive expected ref blobs.Pin, live (fn -> bool) -> blobs.Result = {
+  let found = blobs.openlive expected.id { live () }
   if found.status == blobs.Ok && !blobs.same found.pin.descriptor expected.descriptor then return blobs.Result { status = blobs.Integrity }
   found
 }
@@ -249,9 +252,14 @@ fn upload domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> b
 
 -- The public ID addresses the descriptor ciphertext directly at GET. Carry
 -- the server-selected read base forward to its payload carrier on a miss.
-fn open domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> blobs.Result = {
+-- The writer statement binds this body assignment, including its timestamps.
+fn open domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, provider ref shared.Provider -> blobs.Result = openchecked domain id expected provider {
+  true
+}
+
+fn openchecked domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, provider ref shared.Provider, live (fn -> bool) -> blobs.Result = {
   var desc = carrier id DESCRIPTOR
-  let found = local desc
+  let found = locallive desc { live () }
   var bytes = arr DESCRIPTOR byte
   var base = buffer 1024 byte
   if found.status == blobs.Ok then {
@@ -273,19 +281,21 @@ fn open domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> blo
       } else return blobs.Result { status = blobs.Unavailable }
     } else return blobs.Result { status = blobs.Unavailable }
   } else return found
+  if !live () then return blobs.Result { status = blobs.Unavailable }
   if !blobs.same (sha256 bytes) id then return blobs.Result { status = blobs.Integrity }
   let status, revision = parse domain bytes
   if status != blobs.Ok then return blobs.Result { status = status }
+  if !blobs.same revision.inner expected then return blobs.Result { status = blobs.Integrity }
   var payload = carrier revision.payload (storedsize (load int revision.inner 8))
-  let got = local payload
+  let got = locallive payload { live () }
   if got.status == blobs.Unavailable then {
     if let port = provider.out then {
       provider.out = Some (clone port)
-      let fetched = transfer.fetchpublic port payload.id base
+      let fetched = transfer.fetchlive port payload.id base { live () }
       if fetched != blobs.Ok then return blobs.Result { status = fetched }
     } else return got
   } else if got.status != blobs.Ok then return got
-  let verified = convert domain bytes[8..40] revision.inner payload false
+  let verified = convert domain bytes[8..40] revision.inner payload false { live () }
   if verified.status != blobs.Ok then return verified
   if found.status == blobs.Unavailable then {
     let saved = transfer.retain bytes desc true

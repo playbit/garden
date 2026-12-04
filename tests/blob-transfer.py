@@ -118,7 +118,7 @@ def blob_key(digest):
 
 
 @contextmanager
-def origin(private, host, args):
+def origin(private, host, args, peer=None):
     if args.s3_bucket:
         yield {"GARDEN_TEST_READ_BASE": args.read_base,
                "GARDEN_TEST_S3_REGION": args.s3_region, "GARDEN_TEST_S3_BUCKET": args.s3_bucket}
@@ -126,7 +126,9 @@ def origin(private, host, args):
     public = Path(tempfile.mkdtemp(prefix="public-", dir=private))
     env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
            "GARDEN_TEST_LISTEN": f"{host}:0", "GARDEN_TEST_PUBLIC_DIR": str(public)}
-    with process([os.environ["GARDEN_AP_FIXTURE"], "-test.run=^TestGardenBlobOrigin$"],
+    if peer is None:
+        peer = [os.environ["GARDEN_AP_FIXTURE"], "-test.run=^TestGardenBlobOrigin$"]
+    with process(peer,
                  env=env, stdout=subprocess.PIPE, text=True) as proc:
         line = proc.stdout.readline().strip()
         if not line.startswith(host + ":"):

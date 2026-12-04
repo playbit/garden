@@ -274,7 +274,7 @@ fn lifecycle root ref std.fs.Root, ap ref std.vault.Link = {
 -- Retain every supported epoch with the device and owner slots already
 -- present. Cold unlock recalculates ordinary sync quotas before our grant.
 -- Source stays idle from sign-out until this account signs back in.
-fn exercise -> int = {
+fn exercise initial prog fsmountmember.Setup -> int = {
   legacy ()
   let existing = sys.vault.kept.version
   sys.vault.unlock (vault.devicesecret 29)
@@ -306,7 +306,7 @@ fn exercise -> int = {
   assert replacement == std.vault.Ok || replacement == std.vault.Absent
   let phase = if replacement == std.vault.Ok && sys.vault.same progress "2" then 4 else if replacement == std.vault.Ok then 3 else if marker == std.vault.Ok then 2 else if existing != 0 then 1 else 0
   let setup, inbox = channel fsmountmember.Setup
-  let program = if phase >= 3 then prog fsmembersessions.main else if phase == 2 then prog fsmemberreplace.main else prog fsmountmember.main
+  let program = if phase >= 3 then prog fsmembersessions.main else if phase == 2 then prog fsmemberreplace.main else initial
   let child = try spawn program "filesystem" inbox
   let ready, waiting = channel bool
   let advance, resume = channel bool
@@ -347,6 +347,6 @@ fn exercise -> int = {
 }
 
 fn main = {
-  let fixture = go exercise ()
+  let fixture = go exercise (prog fsmountmember.main)
   assert try await fixture == 0
 }

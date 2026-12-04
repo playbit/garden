@@ -46,10 +46,12 @@ fn verify key str, id std.fs.Digest -> Result = {
 fn pin id std.fs.Digest -> Result = verify id id
 
 -- OPEN has already selected an immutable revision for its new handle.
-fn openpin id std.fs.Digest, phase ref HashState -> Result = {
+fn openpin id std.fs.Digest, phase ref HashState -> Result = openlive id { copy phase != Retired }
+
+fn openlive id std.fs.Digest, live (fn -> bool) -> Result = {
   let r = descriptor id id
   if r.status != Ok then return r
-  let checked, sum = digest (-1) id (load int r.pin.descriptor 8) phase
+  let checked, sum = digest (-1) id (load int r.pin.descriptor 8) { live () }
   if checked != Ok then return Result { status = checked }
   if !same r.pin.descriptor[32..64] sum then return Result { status = Integrity }
   r
@@ -57,10 +59,10 @@ fn openpin id std.fs.Digest, phase ref HashState -> Result = {
 
 -- While a session seals its own draft other sessions may publish through
 -- the shared stage. Only immutable keys or this writer's slot cross a yield.
-fn digest slot int, key str, size int, phase ref HashState -> Status, std.fs.Digest = {
+fn digest slot int, key str, size int, live (fn -> bool) -> Status, std.fs.Digest = {
   var state = arr 40 byte
   loop {
-    if copy phase == Retired then return Busy, arr 32 byte
+    if !live () then return Busy, arr 32 byte
     let done = recordhashstep slot key HEADER size state
     if done < 0 then return failure done, arr 32 byte
     if done == size then {
@@ -73,8 +75,12 @@ fn digest slot int, key str, size int, phase ref HashState -> Status, std.fs.Dig
 }
 
 -- Return the candidate ID and whether a previously retained copy verifies.
-fn prepare slot int, size int, created int, modified int, phase ref HashState -> Result, bool = {
-  let checked, sum = digest slot "" size phase
+fn prepare slot int, size int, created int, modified int, phase ref HashState -> Result, bool = preparedraft slot size created modified {
+  copy phase != Retired
+}
+
+fn preparedraft slot int, size int, created int, modified int, live (fn -> bool) -> Result, bool = {
+  let checked, sum = digest slot "" size { live () }
   if checked != Ok then return Result { status = checked }, false
   let d = std.fs.blobinfo size created modified sum
   let p = Pin { sha256 d, d }
@@ -86,7 +92,7 @@ fn prepare slot int, size int, created int, modified int, phase ref HashState ->
     return Result { status = err }, false
   }
   if extent != HEADER + size || !same stored d then return Result { status = Integrity }, false
-  let verified, retained = digest (-1) p.id size phase
+  let verified, retained = digest (-1) p.id size { live () }
   if verified != Ok then return Result { status = verified }, false
   if !same retained sum then return Result { status = Integrity }, false
   Result { Ok, p }, true

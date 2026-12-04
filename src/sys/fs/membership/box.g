@@ -5,6 +5,7 @@ type Kind = enum#byte Transition#1 | Roster#2 | Group#3
 const CHUNK int = 32768
 const MAX int = STATEMENT + SIG + GROUP_BODY_MAX
 const HEADER int = 44
+const WIRE_MAX int = MAX + HEADER + 16 * ((MAX + CHUNK - 1) / CHUNK)
 
 fn usage kind Kind -> std.vault.FsUse = if kind == Group then std.vault.GroupKey else std.vault.PolicyKey
 
@@ -62,7 +63,7 @@ fn sealkey working std.fs.Digest, fsid arr 16 byte, epoch std.fs.Digest, kind Ki
 }
 
 fn open vault ref std.vault.Link, epochname str, fsid arr 16 byte, epoch std.fs.Digest, kind Kind, ciphertext str, plain ref buffer byte -> std.vault.Status = {
-  if ciphertext.len < HEADER + 17 || ciphertext.len > MAX + HEADER + 16 * ((MAX + CHUNK - 1) / CHUNK) || !blobs.same ciphertext[0..8] "GRDNBOX1" then return std.vault.Invalid
+  if ciphertext.len < HEADER + 17 || ciphertext.len > WIRE_MAX || !blobs.same ciphertext[0..8] "GRDNBOX1" then return std.vault.Invalid
   let status, working = std.vault.fsworking vault epochname (usage kind)
   if status != std.vault.Ok then return status
   if frame working fsid epoch kind ciphertext[0..HEADER] ciphertext[HEADER..ciphertext.len] true plain then std.vault.Ok else std.vault.Invalid

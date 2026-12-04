@@ -111,11 +111,19 @@ fn uploadjob target sys.fs.shared.Provider -> sys.fs.blobs.Status = {
 fn readjob id std.fs.Digest, target sys.fs.shared.Provider -> sys.fs.blobs.Status = {
   use sys.fs.blobs sys.fs
   var provider = target
+  let assigned = inner ()
+  var other = assigned
+  store other 24 (load int assigned 24 + 1)
+  var correct = domain ()
+  let before = blobs.pin (sha256 assigned)
+  let refused = fs.privateblob.open correct id other provider
+  assert refused.status == blobs.Integrity
+  assert (blobs.pin (sha256 assigned)).status == before.status
   for test in 0..3 {
     var d = domain ()
     if test == 1 then d.epoch[0] = d.epoch[0] ^ 1
     if test == 2 then d.filesystem[0] = d.filesystem[0] ^ 1
-    var opened = fs.privateblob.open d id provider
+    var opened = fs.privateblob.open d id assigned provider
     if test > 0 then {
       assert opened.status == blobs.Integrity
     } else {

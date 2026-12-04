@@ -166,6 +166,41 @@ fork. Stop advancing the shared view,
 surface both records and require owner reconciliation. A disconnected
 replica can establish only the latest head it has learned.
 
+#### Creating the first private mount
+
+The operator selects the creation service for one boot of an empty archive.
+The vault supplies the confirmed owner's account verifier. The filesystem
+derives its logical ID from the physical archive ID, account credential and
+founding writer interval. It commits this choice on the empty archive before
+allocating vault keys. Every retry uses the same keys and interval. The first roster grants that device write access at the
+root, restricted to the chosen interval for births.
+
+```mermaid
+sequenceDiagram
+    participant C as Creation service
+    participant V as Owner's vault
+    participant A as Local archive
+    C->>A: Reserve the empty archive for this account and interval
+    C->>V: Enroll writer and recipient keys for the confirmed account
+    C->>V: Sign first policy and invitation, wrap epoch key to this device
+    C->>A: Save verified encrypted roster and signed policy
+    C->>V: Recheck account selection and device keys
+    C->>A: Commit immutable owner pin
+    C->>A: Replay policy and verify root write grant
+```
+
+The pin makes the prepared records visible to ordinary filesystem mounts.
+Once the reservation commits, a power cut leaves the archive closed to
+ordinary mounts until that owner completes creation. The first physical
+journal slot identifies the format, so an older service also refuses the
+reserved mount. After the pin commits,
+the normal service can reopen the signed policy and addressed wrap offline. The creation boot admits no file sessions. Boot a regular
+filesystem with a subrange of the signed allocation to create files.
+The relay receives encrypted records and file bytes. Each enrolled endpoint
+retains decoded revisions in its private record store. Anyone who can read
+the underlying disk image can read those local bytes.
+[Development boot procedure](running.md#create-a-private-filesystem)
+
 #### What a recipient admits
 
 1. **Close the old epoch.** The owner commits to the exact set of complete
@@ -373,7 +408,14 @@ Readers can distinguish these states with `info`. Automatically created
 ancestors and ancestors restored solely for a surviving child have no blob.
 
 In the [step 7 design](#what-leaves-an-endpoint), the public Blob ID
-addresses an encrypted descriptor. An authorized cross-domain copy opens
+addresses an encrypted descriptor. On a local miss, a private mount finds
+the signed writer statement that assigned the body to this file revision.
+The statement names the encrypted descriptor. The mount uses the assigning
+epoch’s addressed wrap and checks the size, content times and digest against the
+signed revision before returning a handle. Hashing yields between stored
+blocks and checks the session before publishing the verified copy. A pinned
+iterator handle uses the body selected at its generation. A verified copy supports
+subsequent offline opens. An authorized cross-domain copy opens
 and reseals the revision for the destination, preserving its content times.
 
 The current local store keeps every sealed blob. A store that reclaims

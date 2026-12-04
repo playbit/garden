@@ -225,14 +225,40 @@ fn acquire -> bool = {
 
 fn release = { editing = false }
 
-fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
+-- The exclusive fetch slot remains private across hash steps. Adopt it into
+-- the shared publication stage only after the full descriptor verifies.
+fn finishdraft size int, created int, modified int, expected str, live (fn -> bool) -> blobs.Result = {
+  if !live () then return blobs.Result { status = blobs.Unavailable }
+  if size == 0 then {
+    let ready = blobs.begin 0
+    if ready != blobs.Ok then return blobs.Result { status = ready }
+    return blobs.finishchecked created modified true expected
+  }
+  let verified, retained = blobs.preparedraft FETCH_SLOT size created modified { live () }
+  if verified.status != blobs.Ok then return verified
+  if expected.len != 0 && !blobs.same expected verified.pin.id then return blobs.Result { status = blobs.Integrity }
+  if !live () then return blobs.Result { status = blobs.Unavailable }
+  if retained then return verified
+  let ready = blobs.adopt FETCH_SLOT size
+  if ready != blobs.Ok then return blobs.Result { status = ready }
+  blobs.install verified.pin true
+}
+
+fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = fetchlive port id base {
+  true
+}
+
+fn fetchlive port wchan Open, id std.fs.Digest, base str, live (fn -> bool) -> blobs.Status = {
   if !acquire () then return blobs.Busy
-  let result = fetch port id base
+  let result = fetch port id base { live () }
+  let cleared = recordadopt FETCH_SLOT 0
   release ()
+  if cleared < 0 then return blobs.failure cleared
   result
 }
 
-fn fetch port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
+fn fetch port wchan Open, id std.fs.Digest, base str, live (fn -> bool) -> blobs.Status = {
+  if !live () then return blobs.Unavailable
   var meta = object (clone port) id blobs.HEADER base
   if meta.status != blobs.Ok then return meta.status
   if meta.base.len == 0 || base.len != 0 && !blobs.same base meta.base then return blobs.Integrity
@@ -249,6 +275,7 @@ fn fetch port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
   if size < 0 then return blobs.Integrity
   if size > blobs.CAPACITY - blobs.HEADER then return blobs.Full
   let digest = try decode std.fs.Digest d[32..64]
+  if !live () then return blobs.Unavailable
   var data = object port digest size meta.base
   if data.status != blobs.Ok then return data.status
   if !blobs.same meta.base data.base then return blobs.Integrity
@@ -256,19 +283,12 @@ fn fetch port wchan Open, id std.fs.Digest, base str -> blobs.Status = {
     let cleared = recordadopt FETCH_SLOT 0
     if cleared < 0 then return blobs.failure cleared
     let read = receivebody input size { pos bytes =>
+      if !live () then return blobs.Unavailable
       let appended = recordedit FETCH_SLOT (blobs.HEADER + pos) bytes
       if appended < 0 then blobs.failure appended else blobs.Ok
     }
-    if read != blobs.Ok then {
-      let _ = recordadopt FETCH_SLOT 0
-      return read
-    }
-    let ready = blobs.adopt FETCH_SLOT size
-    if ready != blobs.Ok then {
-      let _ = recordadopt FETCH_SLOT 0
-      return ready
-    }
-    return (blobs.finishchecked (load int d 16) (load int d 24) true id).status
+    if read != blobs.Ok then return read
+    return (finishdraft size (load int d 16) (load int d 24) id { live () }).status
   }
   blobs.Unavailable
 }

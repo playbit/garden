@@ -167,17 +167,12 @@ fn retainedgroup owner ref std.vault.Link, head std.fs.Digest = {
 }
 
 fn retainedbody owner ref std.vault.Link, head std.fs.Digest, id std.fs.Digest, info std.fs.FileInfo = {
-  use sys.fs sys.fs.blobs sys.fs.privateblob
-  let keycode, keys = privateblob.keys owner head fs.filesystem head
+  use sys.fs sys.fs.blobs
+  let keycode, keys = fs.privateblob.keys owner head fs.filesystem head
   assert keycode == std.vault.Ok
   var domain = keys
-  var desc = privateblob.carrier id privateblob.DESCRIPTOR
-  var bytes = arr privateblob.DESCRIPTOR byte
-  assert blobs.read desc 0 bytes == blobs.Ok && blobs.same (sha256 bytes) id
-  let opened, revision = privateblob.parse domain bytes
-  assert opened == blobs.Ok && blobs.same revision.inner info.descriptor
-  var payload = privateblob.carrier revision.payload (privateblob.storedsize 5)
-  var plain = privateblob.convert domain bytes[8..40] revision.inner payload false
+  var offline = fs.shared.Provider { }
+  var plain = fs.privateblob.open domain id info.descriptor offline
   assert plain.status == blobs.Ok && blobs.same plain.pin.id info.blob
   var text = arr 5 byte
   assert blobs.read (ref plain.pin) 0 text == blobs.Ok && blobs.same text "draft"
@@ -186,6 +181,20 @@ fn retainedbody owner ref std.vault.Link, head std.fs.Digest, id std.fs.Digest, 
 -- Use the normal filesystem restore path on the local immutable record
 -- store. Stop after the second owner policy's intent is durable. The next
 -- boot must finish its archive publication before admitting a session.
+fn checkpaired = {
+  use sys.fs.peer std.fs
+  let _, root = channel fs.Attach 1
+  let input, rx = channel peer.Frame 1
+  let tx, output = channel peer.Frame 1
+  var boot = peer.Boot { mount = sys.fs.Mount { root = root }, rx = Some rx, tx = Some tx }
+  if let worker = peer.start boot fs.Ok then {
+    drop worker
+    panic "paired worker admitted an owner-pinned archive"
+  }
+  drop input
+  drop output
+}
+
 fn mounted phase int, link std.vault.Link -> int = {
   use sys.fs.membership.journal sys.fs.membership sys.fs std.vault
   var owner = link
@@ -212,6 +221,7 @@ fn mounted phase int, link std.vault.Link -> int = {
   var invite = buffer byte
   assert membership.invitelocal fsid head owner "owner" invite == vault.Ok
   assert journal.bind account invite == std.fs.Ok
+  if phase == 0 then checkpaired ()
   var signed = buffer byte
   assert membership.signedpolicy policy owner "owner" signed == vault.Ok
   assert journal.acceptpolicy signed "" false == std.fs.Ok
