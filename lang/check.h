@@ -21,6 +21,7 @@
 #define NAMES_MAX      (1u << 17)            /* hash slots: at most half full */
 #define TYPES_MAX      (1u << 16)            /* distinct types of one program */
 #define SCOPE_MAX      4096u                 /* bindings visible at one point */
+#define SITES_MAX      4096u                 /* spawns of pinned programs in one program */
 #define GNODES_MAX     (1u << 16)            /* function instances and blocks */
 #define EDGES_MAX      (1u << 18)            /* calls between them */
 #define FRAMES_MAX     (PARSE_DEPTH_MAX + 1) /* a block is a nested expression */
@@ -220,7 +221,7 @@ struct frame {
 /* ---- the checker -------------------------------------------------------- */
 
 struct program_site {
-    uint32_t def, stmt, next; /* direct spawn sites, linked by their pinned target */
+    uint32_t node, def, stmt, next; /* direct spawn sites, linked by their pinned target */
 };
 
 struct checker {
@@ -240,7 +241,8 @@ struct checker {
     uint32_t prog_count;
     uint32_t bare[NAMES_MAX];            /* the last definition of the program by its bare name */
     uint8_t  program_hash[DEFS_MAX][32]; /* folded before the executable closure is checked */
-    struct program_site* sites; /* scratch before stacks, only when checking pinned spawns */
+    struct program_site* sites;      /* scratch before stacks, only when checking pinned spawns */
+    uint32_t             site_count; /* from 1: 0 ends a target's list */
     uint32_t             first_site[DEFS_MAX];
     int                  whole_text; /* all text definitions are roots, including initializers */
     int                  executable; /* prog references have already been checked and hashed */

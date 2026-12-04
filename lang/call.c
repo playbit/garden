@@ -1343,6 +1343,25 @@ uint32_t spawn_name_node(const struct checker* ck, uint32_t n) {
     return first != 0 && at(ck, first)->kind == N_STR ? first : 0;
 }
 
+/* Remembers the spawn at node n of the pinned program target, once
+ * however often the node is checked: 1, or 0 said past SITES_MAX. */
+static int site_add(struct checker* ck, uint32_t n, uint32_t target) {
+    /* Bound: the sites of one target, SITES_MAX at most. */
+    for (uint32_t s = ck->first_site[target]; s != 0; s = ck->sites[s].next) {
+        if (ck->sites[s].node == n) {
+            return 1;
+        }
+    }
+    if (ck->site_count == SITES_MAX + 1) {
+        check_error(ck, 4, "Limit", "more than %u spawns of pinned programs", SITES_MAX);
+        return 0;
+    }
+    uint32_t s = ck->site_count++;
+    ck->sites[s] = (struct program_site){ n, ck->def, ck->stmt, ck->first_site[target] };
+    ck->first_site[target] = s;
+    return 1;
+}
+
 /* A spawn's name as written is a word: 1 to SYS_SPAWN_WORD_MAX - 1 bytes of
  * ASCII letters, digits, "-" and "_" between the quotes (cell/sys.h), so
  * that a named cell's name is its spawner's and one word more. 1 when it
@@ -1417,10 +1436,10 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
             return TY_ERR;
         }
         uint32_t builtin = at(ck, head)->kind == N_CALL ? builtin_of(ck, head) : 0;
-        if (ck->sites && !ck->sites[n].def && builtin && sys_at(builtin)->special == SB_PROG) {
-            uint32_t target = names_lookup(ck, at(ck, at(ck, head)->b)->tok);
-            ck->sites[n] = (struct program_site){ ck->def, ck->stmt, ck->first_site[target] };
-            ck->first_site[target] = n;
+        if (ck->sites && builtin && sys_at(builtin)->special == SB_PROG
+            && !site_add(ck, n, names_lookup(ck, at(ck, at(ck, head)->b)->tok)))
+        {
+            return TY_ERR;
         }
         ck->gnodes[ck->gnode].spawns_program = 1;
         return type_new(ck, TY_OPT, TY_CELL, 0);
