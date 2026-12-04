@@ -1054,8 +1054,11 @@ can reopen them offline.
 Boot the owner with the removal service and
 `fsconsent=notify.RECIPIENT_ID.PREVIOUS_HEAD` to regenerate the notice for
 the other devices. Keep the notice with the predecessor head. The owner
-can regenerate it after later membership changes. A device that missed
-several changes applies their notices in order using `advance` below.
+can regenerate it after later membership changes. Apply notices in order
+using `advance` below. A continuing device needs the publications in each
+signed close to reopen the filesystem. The notice carries the close and
+successor wraps. Catch-up for publications missing from an offline
+continuing device remains open.
 A recovered old disk can verify the close. New writes use the fresh key
 immediately after publication.
 

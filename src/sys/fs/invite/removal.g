@@ -24,7 +24,7 @@ fn rotate keeper ref std.vault.Link, target arr 16 byte, previous std.fs.Digest,
 -- Export the committed change, including across a restart. The new device
 -- receives historical wraps through delivery. Previous members use this notice.
 fn emit keeper ref std.vault.Link, self membership.journal.Subject, index int, head std.fs.Digest, target arr 16 byte, replacing opt change.Replacement, first int, last int, plain str, notice ref buffer byte -> bool = {
-  use membership.journal membership.box std.vault std.fs
+  use membership.journal membership.box std.vault
   let livehead = journal.current.history[journal.current.count - 1].head
   let previous = journal.current.history[index].head
   var signed = buffer byte
@@ -45,7 +45,7 @@ fn emit keeper ref std.vault.Link, self membership.journal.Subject, index int, h
     if !keys.recipient index target enrolled then return false
     let signer = vault.FsAccount { target, enrolled.verifier }
     var proof = arr evidence.SIZE byte
-    if archive.readexact (evidence.key signer) 0 proof evidence.SIZE != fs.Ok || !evidence.authentic (membership.consent.issuer ()) proof signer then return false
+    if !evidence.retained (membership.consent.issuer ()) signer proof then return false
     membership.append contents (encode signer)
     membership.append contents proof
   }
@@ -65,7 +65,7 @@ fn emit keeper ref std.vault.Link, self membership.journal.Subject, index int, h
   }
   var sealed = buffer byte
   if box.seal keeper previous journal.current.fs previous box.Transition contents sealed != vault.Ok then return false
-  if journal.writerstamp self livehead 1 keeper != fs.Ok then return false
+  if journal.writerstamp self livehead 1 keeper != std.fs.Ok then return false
   var header = arr 12 byte
   store header 0 (load u64 (if let _ = replacing then "GRDNREP1" else "GRDNROT1") 0)
   store header 8 (u32 sealed.len)
