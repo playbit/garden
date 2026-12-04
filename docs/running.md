@@ -959,7 +959,8 @@ An ordinary filesystem boot starts with the retained metadata alone. A
 cold offline open reports the file unavailable. The origin then holds the
 encrypted payload while the active account changes. The outstanding open
 reports session retirement, and the old session refuses another open.
-The new account cannot attach to the mount. After signing in again, the
+The running filesystem explicitly denies a fresh attachment under the
+new account on that same boot and again after restart. After signing in again, the
 authorized account can fetch the exact bytes and detects the substituted
 timestamp in the second assignment. It reopens the verified file after
 both the AP and origin stop.

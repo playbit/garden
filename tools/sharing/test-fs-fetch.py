@@ -129,7 +129,7 @@ def run(host, private, binaries):
                 boot("apps/fs.g.bin", online=True, reader=True)
                 provision(True)
                 assert wait_file(private / "held-body") == payload
-                refusal = b"receiver: bound private session retired"
+                refusal = b"receiver: old session retired and mounted filesystem denied fresh attach"
                 refused = ap.count_log(name, refusal)
                 joins = ap.count_log(name, b"Garden AP enrolled")
                 provision(True, "bob")

@@ -13,7 +13,9 @@ fn main = {
   if selected.status == fs.Denied || selected.status == fs.Stale || selected.status == fs.Offline then {
     let next = fs.open s "received" fs.READ (fs.any ())
     assert next.status == fs.Offline || next.status == fs.Denied || next.status == fs.Stale
-    print "receiver: bound private session retired\n"
+    let fresh, _ = fs.session root
+    assert fresh == fs.Denied
+    print "receiver: old session retired and mounted filesystem denied fresh attach\n"
     return
   }
   if selected.status == fs.Unavailable then {
