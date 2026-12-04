@@ -513,7 +513,8 @@ static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
 
 /* atomicstore, atomicadd, atomicswap and atomiccas take an integer, which
  * the processor reads and writes whole (lang.md 2, "Atomics"): the value
- * after the bytes and the offset gives the type. */
+ * after the bytes and the offset gives the type. A reference to one is
+ * refused, since its type is the width the emitter writes. */
 static void check_atomic(struct checker* ck, const char* name, uint32_t args) {
     uint32_t v = args;
     for (int i = 0; i < 2 && v != 0; i++) {
@@ -521,7 +522,7 @@ static void check_atomic(struct checker* ck, const char* name, uint32_t args) {
     }
     uint32_t t = v != 0 ? ck->ntype[v] : TY_ERR;
     char     buf[TYPE_STR_MAX];
-    if (t != TY_ERR && !type_is_integer(type_scalar(ck, type_through(ck, t)))) {
+    if (t != TY_ERR && !type_is_integer(type_scalar(ck, t))) {
         check_error(ck, 8, "Type", "%s takes an integer, got %s", name, type_str(ck, t, buf));
     }
 }
