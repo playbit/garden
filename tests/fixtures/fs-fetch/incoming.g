@@ -17,7 +17,7 @@ fn upload inbox rchan Upload = {
   try send job.reply locator
 }
 
-fn incoming keeper ref std.vault.Link, subject sys.fs.membership.journal.Subject, head std.fs.Digest, id std.fs.Digest, file int, name str, expected std.fs.BlobInfo = {
+fn incoming keeper ref std.vault.Link, subject sys.fs.membership.journal.Subject, head std.fs.Digest, id std.fs.Digest, file int, name str, expected std.fs.BlobInfo -> sys.fs.epochs.Key = {
   use sys.fs sys.fs.membership.journal sys.fs.resolver std.vault
   var mount = fs.epoch
   mount[0] = mount[0] ^ u64 file
@@ -40,6 +40,7 @@ fn incoming keeper ref std.vault.Link, subject sys.fs.membership.journal.Subject
   assert journal.retaingroup working head signed true == std.fs.Ok
   var receipt = fs.Saved { }
   assert fs.epocharchive.receive verified receipt true == std.fs.Ok
+  fs.epochs.Key { fs.publication.token stamp, sha256 signed[0..fs.membership.STATEMENT] }
 }
 
 fn main = {
@@ -66,8 +67,20 @@ fn main = {
   let provider = m.provider
   try send work Upload { domain, try provider, reply }
   let locator = try recv ids
-  incoming keeper subject head locator 1000 "received" (descriptor ())
-  incoming keeper subject head locator 1001 "wrong times" (std.fs.blobinfo (text ()).len 124 456 (sha256 (text ())))
+  let retained = incoming keeper subject head locator 1000 "received" (descriptor ())
+  let mismatch = incoming keeper subject head locator 1001 "wrong times" (std.fs.blobinfo (text ()).len 124 456 (sha256 (text ())))
+  let withdrawn = incoming keeper subject head locator 1002 "withdrawn" (descriptor ())
+  let token = rotation.pinned ()
+  rotation.keep keeper subject retained mismatch
+  assert !fs.epochs.contains fs.epocharchive.selected.admitted withdrawn
+  assert journal.grant keeper subject 1 false == std.fs.Ok
+  fs.leases[0] = fs.Lease { owner = 1, bound = true, selection = subject.stamp.selection }
+  let i = fs.slot 1 token
+  fs.files[i].hashstate = fs.Hashing
+  let historical = journal.readassignment keeper subject 1 1 token
+  assert historical.status == std.fs.Ok
+  let assigned = try historical.assigned
+  assert fs.blobs.same assigned.domain.epoch head && fs.blobs.same assigned.id locator
   assert (fs.blobs.pin (sha256 (descriptor ()))).status == fs.blobs.Unavailable
   var carrier = fs.privateblob.carrier locator fs.privateblob.DESCRIPTOR
   assert (fs.privateblob.local carrier).status == fs.blobs.Unavailable

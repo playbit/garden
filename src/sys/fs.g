@@ -1015,6 +1015,8 @@ fn watch notices rchan std.vault.FsNotice, wake wchan bool -> int = {
   0
 }
 
+type Opening = rec port opt std.fs.Attach, source bool
+
 fn sessions m ref Mount, mounted std.fs.Status = {
   use membership.journal std.fs
   if mounted != fs.Ok then print "fs: archive unavailable\n"
@@ -1049,11 +1051,15 @@ fn sessions m ref Mount, mounted std.fs.Status = {
     table.transferworker = Some (go shared.worker work shared.Provider { m.provider })
   }
   loop {
+    var opening = Opening { }
     select {
       recv changes _ => sweep table custody
       recv retired i => { let _ = finish table i }
-      recv m.root a => admit table custody a mounted false (clone notify) (clone retired)
-      recv source a => admit table custody a mounted true (clone notify) (clone retired)
+      recv m.root a => { opening.port = Some a }
+      recv source a => {
+        opening.source = true
+        opening.port = Some a
+      }
       recv checks request => {
         let owner = request.owner
         if mounted == fs.Ok && !request.payload && epocharchive.fence == fs.Unavailable then {
@@ -1075,6 +1081,7 @@ fn sessions m ref Mount, mounted std.fs.Status = {
         }
       }
     }
+    if let a = opening.port then admit table custody a mounted opening.source (clone notify) (clone retired)
   }
 }
 

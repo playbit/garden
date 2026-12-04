@@ -411,8 +411,10 @@ In the [step 7 design](#what-leaves-an-endpoint), the public Blob ID
 addresses an encrypted descriptor. On a local miss, a private mount finds
 the signed writer statement that assigned the body to this file revision.
 The statement names the encrypted descriptor. The mount uses the assigning
-epoch’s keys and checks the size, content times and digest against the
-signed revision before returning a handle. A verified copy supports
+epoch’s addressed wrap and checks the size, content times and digest against the
+signed revision before returning a handle. Hashing yields between stored
+blocks and checks the session before publishing the verified copy. A pinned
+iterator handle uses the body selected at its generation. A verified copy supports
 subsequent offline opens. An authorized cross-domain copy opens
 and reseals the revision for the destination, preserving its content times.
 

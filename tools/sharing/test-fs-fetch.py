@@ -120,19 +120,22 @@ def run(host, private, binaries):
                 halt()
                 read(False, b"receiver: file pending while offline")
                 public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
-                descriptor, = (p for p in public.iterdir() if p.read_bytes().startswith(b"GRDNEBL1"))
+                # Hold the encrypted payload after its descriptor has verified.
+                carriers = [p.read_bytes() for p in public.iterdir() if p.read_bytes().startswith(b"GRDNBLB1")]
+                payload, = (blob.blob_key(c[32:64]) for c in carriers
+                            if not (public / blob.blob_key(c[32:64])).read_bytes().startswith(b"GRDNEBL1"))
                 hold = private / "hold-body"
-                hold.write_text(descriptor.name)
+                hold.write_text(payload)
                 boot("apps/fs.g.bin", online=True, reader=True)
                 provision(True)
-                assert wait_file(private / "held-body") == descriptor.name
-                refusal = b"receiver: private OPEN refused before returning data"
+                assert wait_file(private / "held-body") == payload
+                refusal = b"receiver: bound private session retired"
                 refused = ap.count_log(name, refusal)
                 joins = ap.count_log(name, b"Garden AP enrolled")
                 provision(True, "bob")
                 ap.wait_log(name, b"Garden AP enrolled", count=joins + 1)
                 hold.unlink()
-                assert wait_file(private / "hold-done") == descriptor.name
+                assert wait_file(private / "hold-done") == payload
                 ap.wait_log(name, refusal, count=refused + 1)
                 halt()
                 read(False, b"receiver: account denied a filesystem session")

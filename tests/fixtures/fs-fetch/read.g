@@ -10,13 +10,13 @@ fn main = {
   assert status == fs.Ok
   var s = try grant
   let selected = fs.open s "received" fs.READ (fs.any ())
-  if selected.status == fs.Denied || selected.status == fs.Stale then {
-    print "receiver: private OPEN refused before returning data\n"
-    print "receiver: stale private read refused\n"
+  if selected.status == fs.Denied || selected.status == fs.Stale || selected.status == fs.Offline then {
+    let next = fs.open s "received" fs.READ (fs.any ())
+    assert next.status == fs.Offline || next.status == fs.Denied || next.status == fs.Stale
+    print "receiver: bound private session retired\n"
     return
   }
-  if selected.status == fs.Unavailable || selected.status == fs.Offline then {
-    print "receiver: private OPEN refused before returning data\n"
+  if selected.status == fs.Unavailable then {
     print "receiver: file pending while offline\n"
     return
   }

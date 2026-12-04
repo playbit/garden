@@ -195,9 +195,10 @@ fn convertowned domain ref Domain, salt str, inner std.fs.BlobInfo, source ref b
     if status != blobs.Ok then return blobs.Result { status = status }
     if i + 1 < count then yield ()
   }
-  let ready = if length == 0 then blobs.begin 0 else blobs.adopt transfer.FETCH_SLOT length
-  if ready != blobs.Ok then return blobs.Result { status = ready }
-  if encrypt then blobs.finish 0 0 true else blobs.finishchecked (load int inner 16) (load int inner 24) true id
+  let created = if encrypt then 0 else load int inner 16
+  let modified = if encrypt then 0 else load int inner 24
+  let expected = if encrypt then id[0..0] else id[0..32]
+  transfer.finishdraft length created modified expected { live () }
 }
 
 fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = {
@@ -222,9 +223,10 @@ fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = 
 }
 
 -- A cached carrier's ID binds its zero times, exact size and raw digest.
-fn local expected ref blobs.Pin -> blobs.Result = {
-  var phase = Idle
-  let found = blobs.openpin expected.id phase
+fn local expected ref blobs.Pin -> blobs.Result = locallive expected { true }
+
+fn locallive expected ref blobs.Pin, live (fn -> bool) -> blobs.Result = {
+  let found = blobs.openlive expected.id { live () }
   if found.status == blobs.Ok && !blobs.same found.pin.descriptor expected.descriptor then return blobs.Result { status = blobs.Integrity }
   found
 }
@@ -257,7 +259,7 @@ fn open domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, provider 
 
 fn openchecked domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, provider ref shared.Provider, live (fn -> bool) -> blobs.Result = {
   var desc = carrier id DESCRIPTOR
-  let found = local desc
+  let found = locallive desc { live () }
   var bytes = arr DESCRIPTOR byte
   var base = buffer 1024 byte
   if found.status == blobs.Ok then {
@@ -285,11 +287,11 @@ fn openchecked domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, pr
   if status != blobs.Ok then return blobs.Result { status = status }
   if !blobs.same revision.inner expected then return blobs.Result { status = blobs.Integrity }
   var payload = carrier revision.payload (storedsize (load int revision.inner 8))
-  let got = local payload
+  let got = locallive payload { live () }
   if got.status == blobs.Unavailable then {
     if let port = provider.out then {
       provider.out = Some (clone port)
-      let fetched = transfer.fetchpublic port payload.id base
+      let fetched = transfer.fetchlive port payload.id base { live () }
       if fetched != blobs.Ok then return blobs.Result { status = fetched }
     } else return got
   } else if got.status != blobs.Ok then return got

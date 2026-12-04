@@ -80,6 +80,28 @@ fn sessionlease = {
   drop client
 }
 
+global preparing bool
+global permitted bool
+
+fn preparetransfer size int -> sys.fs.blobs.Status = {
+  preparing = true
+  (sys.fs.transfer.finishdraft size 1 2 "" { permitted }).status
+}
+
+fn retiretransfer = {
+  use sys.fs
+  let size = 2 * fs.blobs.EXTENT + 1
+  assert recordedit fs.transfer.FETCH_SLOT (fs.blobs.HEADER + size - 1) "x" == 0
+  permitted = true
+  let worker = go preparetransfer size
+  while !preparing { yield () }
+  permitted = false
+  assert try await worker == fs.blobs.Busy
+  assert !fs.blobs.stage.active
+  let retry = fs.transfer.finishdraft size 1 2 "" { true }
+  assert retry.status == fs.blobs.Ok && (fs.blobs.pin retry.pin.id).status == fs.blobs.Ok
+}
+
 fn main = {
   use std.fs
   let _, root = channel fs.Attach
@@ -100,6 +122,7 @@ fn main = {
   retire 2 slot fs.CLOSE draft.file
   retire 3 0 fs.OPEN (fs.any ())
   for n in 0..3 { iteratorread (if n == 0 then fs.GET else if n == 1 then fs.MAP else fs.RETAIN) }
+  retiretransfer ()
   sessionlease ()
   print "fs: retired hashing reads and writes released their own slots\n"
 }

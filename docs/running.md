@@ -949,14 +949,25 @@ OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 -B tools/sharing/test-f
 ```
 
 The publisher uploads an encrypted file from a separate record store. The
-fixture places two owner-signed writer statements in the receiver’s mount.
-An ordinary filesystem boot begins with the file’s metadata alone. A cold
-offline open reports the file unavailable. If the account changes while
-the origin holds the first fetch, the open returns no data. The new account
-cannot attach to the mount. After the owner signs in again, the file still
-requires a fetch. A connected open reads the exact bytes and rejects the
-second assignment, which gives the same bytes a different signed timestamp.
-The owner then reopens the verified file with the AP and origin stopped.
+fixture places three owner-signed writer statements on the receiving
+mount and pins one file through directory iteration. A signed epoch
+change withdraws that statement and retains the other two. The device
+continues as a reader. Its pinned handle still resolves the original
+assignment using the historical epoch key.
+
+An ordinary filesystem boot starts with the retained metadata alone. A
+cold offline open reports the file unavailable. The origin then holds the
+encrypted payload while the active account changes. The outstanding open
+reports session retirement, and the old session refuses another open.
+The new account cannot attach to the mount. After signing in again, the
+authorized account can fetch the exact bytes and detects the substituted
+timestamp in the second assignment. It reopens the verified file after
+both the AP and origin stop.
+
+To exercise cancellation during a multi-block hash, run
+`./run.sh incognito=1 mem=4096 _build/tests/fsretirehash.g.bin`.
+The guest retires a 32 MiB transfer while verification yields, then
+checks that a live retry can finish the same draft.
 
 ### Mounted membership recovery
 

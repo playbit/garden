@@ -40,13 +40,18 @@ fn bodyordinal saved epochs.Save, file int, expected std.fs.BlobInfo -> int = {
   -1
 }
 
+-- The pinned version selected this group while it was admitted. A
+-- later close can withdraw it from new opens while this handle lives.
 fn assignment keeper ref std.vault.Link, subject Subject, group std.fs.Digest, file int, expected std.fs.BlobInfo, out ref shared.Assignment -> std.fs.Status = {
   use std.fs
   for saved in epocharchive.saves {
     if !blobs.same saved.key.digest group then continue
-    if !epochs.contains epocharchive.selected.admitted saved.key then return fs.Denied
     let i = slot current saved.epoch
-    if i < 0 || !current.history[i].complete || !blobs.same current.history[i].openedfor subject.id then return fs.Denied
+    if i < 0 then return fs.Denied
+    if !current.history[i].complete || !blobs.same current.history[i].openedfor subject.id then {
+      let opened = cachedroster keeper subject.recipient subject.id saved.epoch
+      if opened != fs.Ok then return opened
+    }
     let ordinal = bodyordinal saved file expected
     if ordinal < 0 then return fs.Damaged
     var signed = buffer byte
