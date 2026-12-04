@@ -5,7 +5,7 @@
 -- A record that holds a slice is variable-size, and it becomes an opt of
 -- itself implicitly only where it is built in place, a field, a pushed
 -- element or an assignment (lang.md 2, "The order of evaluation"). As a
--- result, a branch's value or an argument it is refused, and Some v, a new
+-- function's result, a branch's value or an argument it is refused, and Some v, a new
 -- value with a stack of its own, goes there instead.
 type Item = rec name str, n int
 type Box = rec o opt Item
