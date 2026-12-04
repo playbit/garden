@@ -40,12 +40,14 @@
 /* The set of the program's names longer than CWORD_MAX (tok_cstr): more
  * slots than the source holds such names, each of them CWORD_MAX + 1 bytes
  * or more and a byte between it and the next, so that it never fills. A
- * slot's number is at most six digits. */
+ * slot's number is at most six digits, so a short form, "_", the number,
+ * "_" and the name's first 24 bytes, is at most CWORD_MAX bytes. */
 #define LONG_NAMES_SLOTS (1u << 17)
 _Static_assert(
     LONG_NAMES_SLOTS > SRC_MAX / (CWORD_MAX + 2) + 1
-        && (LONG_NAMES_SLOTS & (LONG_NAMES_SLOTS - 1)) == 0,
-    "the set of long names never fills, and a mask indexes it");
+        && (LONG_NAMES_SLOTS & (LONG_NAMES_SLOTS - 1)) == 0 && LONG_NAMES_SLOTS <= 1000000u
+        && 1 + 6 + 1 + 24 <= CWORD_MAX,
+    "the set of long names never fills, a mask indexes it, and a short form fits CWORD_MAX");
 
 /* The set of a frame's field names (cvar): more slots than the frame's
  * text holds fields, a field's line being 9 bytes or more, "    T x;\n",
