@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the filesystem vault grant across four boots of one disposable Garden store."""
+"""Exercise the filesystem vault grant across five boots of one disposable Garden store."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,6 +10,7 @@ MARKERS = (
     "vaultmember: recovered rotation and retained the reader roster",
     "vaultmember: replaced both device keys and received fresh historical wraps",
     "vaultmember: reopened encrypted rosters offline and required a fresh session after signing back in",
+    "vaultmember: Source acquired its configured grant after sign-in and renewed its retired session",
 )
 
 

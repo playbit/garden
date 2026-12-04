@@ -301,16 +301,16 @@ fn exercise -> int = {
   }
   let marker, _ = std.vault.get owner "mounted reader"
   assert marker == std.vault.Ok || marker == std.vault.Absent
-  let replacement, _ = std.vault.get owner "replacement mounted"
+  let replacement, progress = std.vault.get owner "replacement mounted"
   assert replacement == std.vault.Ok || replacement == std.vault.Absent
-  let phase = if replacement == std.vault.Ok then 3 else if marker == std.vault.Ok then 2 else if existing != 0 then 1 else 0
+  let phase = if replacement == std.vault.Ok && sys.vault.same progress "2" then 4 else if replacement == std.vault.Ok then 3 else if marker == std.vault.Ok then 2 else if existing != 0 then 1 else 0
   let setup, inbox = channel fsmountmember.Setup
-  let program = if phase == 3 then prog fsmembersessions.main else if phase == 2 then prog fsmemberreplace.main else prog fsmountmember.main
+  let program = if phase >= 3 then prog fsmembersessions.main else if phase == 2 then prog fsmemberreplace.main else prog fsmountmember.main
   let child = try spawn program "filesystem" inbox
   let ready, waiting = channel bool
   let advance, resume = channel bool
   let notify, notices = channel std.vault.FsNotice 2
-  if phase == 3 then {
+  if phase >= 3 then {
     var service = compartment sys.vault.GRANT_FILESYSTEM (Some (clone notify))
     try send notify std.vault.FsNotice { Some (clone service.out), Some (clone service.inbox) }
   }
@@ -319,6 +319,15 @@ fn exercise -> int = {
   if phase == 3 then {
     var root = std.fs.Root { attach }
     lifecycle root ap
+  } else if phase == 4 then {
+    for i in 0..4 {
+      if i == 0 || i == 2 then assert std.vault.forget ap "identity" == std.vault.Ok else {
+        putaccount ap
+        confirmaccount ap
+      }
+      try send advance true
+      assert try recv waiting
+    }
   } else {
     assert try recv waiting
     if phase == 1 then assert std.vault.put owner "mounted reader" "1" == std.vault.Ok
@@ -327,11 +336,11 @@ fn exercise -> int = {
     assert try recv waiting
   }
   drop child
-  if phase == 3 then {
+  if phase >= 3 then {
     var renewed = compartment sys.vault.GRANT_FILESYSTEM None
-    capacity renewed
+    if phase == 3 then assert std.vault.put renewed "replacement mounted" "2" == std.vault.Ok else capacity renewed
   }
-  if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else if phase == 2 then print "vaultmember: replaced both device keys and received fresh historical wraps\n" else print "vaultmember: reopened encrypted rosters offline and required a fresh session after signing back in\n"
+  if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else if phase == 2 then print "vaultmember: replaced both device keys and received fresh historical wraps\n" else if phase == 3 then print "vaultmember: reopened encrypted rosters offline and required a fresh session after signing back in\n" else print "vaultmember: Source acquired its configured grant after sign-in and renewed its retired session\n"
   0
 }
 

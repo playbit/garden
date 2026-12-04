@@ -18,18 +18,25 @@ struct read_group {
     uint32_t       first, count;
 };
 
-struct source_work {
+struct source_cache {
     struct read_group    groups[DEFS_MAX]; /* at most one group per two members */
     struct source_member members[DEFS_MAX];
     uint32_t             member_count;
-    struct hnode         nodes[DEFS_MAX];
-    struct hedge         edges[HASH_EDGES_MAX];
-    uint32_t             path[DEFS_MAX];
-    uint32_t             stack[DEFS_MAX];
-    struct named_def     order[DEFS_MAX];
-    uint32_t             edge_count;
-    int                  write;
 };
+
+struct source_work {
+    struct hnode     nodes[DEFS_MAX];
+    struct hedge     edges[HASH_EDGES_MAX];
+    uint32_t         path[DEFS_MAX];
+    uint32_t         stack[DEFS_MAX];
+    struct named_def order[DEFS_MAX];
+    uint32_t         edge_count;
+    int              write;
+};
+
+size_t graph_source_cache_bytes(void) {
+    return sizeof(struct source_cache);
+}
 
 size_t graph_source_bytes(void) {
     return sizeof(struct source_work);
@@ -247,14 +254,14 @@ int graph_group_read(
 }
 
 void graph_source_begin(struct graph* g) {
-    g->source->member_count = 0;
+    g->source_cache->member_count = 0;
 }
 
 /* A group's content hash selects its slot. A miss parses every member once,
  * even when a namespace interleaves selectors of different groups. */
 static int recursive_member(
     struct graph* g, const uint8_t hash[32], uint32_t index, struct source_member* out) {
-    struct source_work* w = g->source;
+    struct source_cache* w = g->source_cache;
     if (w->member_count == 0) {
         memset(w->groups, 0, sizeof w->groups);
     }

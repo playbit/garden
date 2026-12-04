@@ -905,14 +905,17 @@ python3 -B tests/fs-epochs.py
 python3 -B tests/vault-membership.py
 ```
 
-The vault membership fixture uses four cold boots of one disposable disk.
+The vault membership fixture uses five cold boots of one disposable disk.
 The first boot admits a writer and stops after persisting a signed rotation.
 The second recovers the rotation to reader. The third replaces both device
 keys and receives fresh wraps for the earlier epochs. On the fourth boot,
 the replacement opens all three rosters offline. A separate cell fills all
 eight private session slots and leaves one root handle open in each. Sign-out
 closes every idle reply channel. After sign-in to the same account, a fresh
-session opens and reads all sixteen available file handles.
+session opens and reads all sixteen available file handles. On the fifth boot,
+Source attaches before sign-in and acquires its configured subtree on the same
+channel after sign-in. Signing out retires that session. A fresh session
+recovers the grant.
 
 The harness clones a 256 MiB Team disk at genesis. The test owner supplies
 verified membership and statement evidence inside the mounted filesystem
