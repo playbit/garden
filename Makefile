@@ -351,7 +351,7 @@ STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g tests/fixtures/fs-store
 STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fsclient.g fswrap.g vault.g)
 STORE_FIXTURE_APPS := $(addprefix tests/,$(notdir $(STORE_FIXTURES)))
 STORE_FIXTURE_TREE := $(B)/store-fixture-src
-$(STORE_FIXTURE_TREE)/.ready: Makefile $(STORE_FIXTURES) $(STORE_FIXTURE_HELPERS)
+$(STORE_FIXTURE_TREE)/.ready: Makefile tests/fixtures/ap-store tests/fixtures/fs-store $(STORE_FIXTURES) $(STORE_FIXTURE_HELPERS)
 	@mkdir -p $(@D)/tests
 	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
 	@for path in $(STORE_FIXTURES) $(STORE_FIXTURE_HELPERS); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done

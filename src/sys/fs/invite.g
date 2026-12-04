@@ -26,7 +26,7 @@ fn start p ref Port -> bool = {
   p.tag = arr 16 byte
   let magic = "GRDNCMD1"
   var matched = 0
-  for _ in 0..65536 {
+  for _ in 0..history.LIMIT + 65536 {
     let b = webread.one (ref p.wire)
     if b < 0 then return false
     if b == int magic[matched] then matched = matched + 1 else matched = if b == int magic[0] then 1 else 0
@@ -53,6 +53,11 @@ fn offer p ref Port, keeper ref std.vault.Link, target arr 16 byte, share bool, 
   use membership.journal membership.consent std.vault std.fs
   var self = journal.Subject { }
   if journal.grant keeper self 1 true != fs.Ok then return false
+  if share then {
+    if !reader.eligible self first last then return false
+    var close = buffer byte
+    if !reader.closebytes journal.current.history[0].head close then return false
+  }
   let key = journal.keyname journal.current.fs self.account.id vault.OwnerKey
   var request = consent.Outstanding { }
   var packet = buffer byte
@@ -114,15 +119,12 @@ fn join p ref Port, keeper ref std.vault.Link, owner arr 16 byte, expected str -
 
 fn deliver p ref Port, keeper ref std.vault.Link, target arr 16 byte -> bool = {
   var package = buffer byte
-  if !keys.emit keeper target package then return false
-  if !reply p 0 (encode (u32 package.len)) then return false
-  var pos = 0
-  while pos < package.len {
-    let n = if package.len - pos > 3000 then 3000 else package.len - pos
-    if !send p.wire.out (copy package[pos..pos + n]) then return false
-    pos = pos + n
-  }
-  true
+  var self = membership.journal.Subject { }
+  if !keys.emit keeper target self package then return false
+  var groups = buffer epochwire.STATEMENTS history.Item
+  let size = history.plan groups
+  if size < 0 || !reply p 0 (encode (u32 (package.len + size))) then return false
+  history.sendbytes p package && history.sendgroups p keeper self groups
 }
 
 fn install p ref Port, keeper ref std.vault.Link, owner arr 16 byte, expected str -> bool = {
@@ -136,10 +138,17 @@ fn install p ref Port, keeper ref std.vault.Link, owner arr 16 byte, expected st
   if ready != std.vault.Ok then return false
   if let pair = consent.accounts (consent.issuer ()) owner account.id packet receipt then {
     let n = int (load u32 length 0)
-    if n < keys.PREFIX || n > keys.MAX then return false
+    if n < keys.PREFIX || n > history.LIMIT then return false
+    var header = arr keys.PREFIX byte
+    if !read p header then return false
+    let meta = keys.PREFIX + int (load u32 header 1177)
+    if meta > keys.MAX || meta > n then return false
     var package = buffer byte
-    for _ in 0..n { push package 0 }
-    if !read p package || keys.install keeper pair package != std.fs.Ok then return false
+    membership.append package header
+    for _ in keys.PREFIX..meta { push package 0 }
+    var self = journal.Subject { }
+    if !read p package[keys.PREFIX..meta] || keys.install keeper pair self package != std.fs.Ok then return false
+    if !history.receive p keeper self (n - meta) then return false
     return reply p 0 "GRDNKEYS"
   }
   false

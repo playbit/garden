@@ -1,16 +1,21 @@
 -- The first reader joins an owner-only filesystem. The operator reserves a
 -- fresh birth interval for the continuing writer before this one-shot boot.
-fn roster self membership.journal.Subject, entry ref membership.Enrollment, first int, last int, out ref buffer byte -> bool = {
+fn eligible self membership.journal.Subject, first int, last int -> bool = {
   use membership.journal
-  if journal.current.count != 1 || first < 2 || last < first || last == 9223372036854775807 then return false
+  if !blobs.same self.account.id journal.current.origin || journal.current.count != 1 || first < 2 || last < first || last == 9223372036854775807 then return false
   let prior = ref journal.current.history[0]
   if !prior.complete || prior.devices.len != 1 || !blobs.same prior.openedfor self.id || !blobs.same prior.devices[0].id self.id then return false
-  var founder = prior.devices[0].entry
-  if founder.role != membership.Writer || founder.scope != 1 || first <= founder.last && founder.first <= last then return false
+  let founder = prior.devices[0].entry
+  founder.role == membership.Writer && founder.scope == 1 && (last < founder.first || first > founder.last)
+}
+
+fn roster self membership.journal.Subject, entry ref membership.Enrollment, first int, last int, out ref buffer byte -> bool = {
+  if !eligible self first last then return false
+  var founder = membership.journal.current.history[0].devices[0].entry
   if entry.role != membership.Reader || entry.scope != 1 || entry.first != 0 || entry.last != 0 || entry.reserved != 0 then return false
   founder.first = first
   founder.last = last
-  let id = membership.credential journal.current.fs entry.account entry.writer entry.recipient
+  let id = membership.credential membership.journal.current.fs entry.account entry.writer entry.recipient
   membership.append out "GRDNROS1"
   membership.append out (encode (u32 2))
   membership.append out (encode (u32 0))

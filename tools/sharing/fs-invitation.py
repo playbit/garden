@@ -8,7 +8,8 @@ import socket
 import time
 
 
-KEY_PACKAGE_LIMIT = 32768
+# Two wrapped policies plus up to 64 length-prefixed encrypted groups.
+KEY_PACKAGE_LIMIT = 32768 + 64 * (4 + 71073)
 
 
 ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -58,7 +59,7 @@ def exchange(path, body, size):
         while tag not in pending:
             drop = max(0, len(pending) - len(tag) + 1)
             skipped += drop
-            if skipped > 65536 or time.monotonic() >= deadline:
+            if skipped > KEY_PACKAGE_LIMIT + 65536 or time.monotonic() >= deadline:
                 raise RuntimeError("filesystem reply tag missing")
             del pending[:drop]
             port.settimeout(deadline - time.monotonic())
@@ -138,7 +139,7 @@ def main():
                 + len(package).to_bytes(4, 'little') + package)
         if exchange(a.socket, body, 8) != b'GRDNKEYS':
             raise RuntimeError("reader key installation failed")
-        print("Installed both addressed epoch wraps")
+        print("Installed both addressed epoch wraps and the signed namespace history")
         return
     elif a.step == 'publish':
         head = exchange(a.socket, b'\x01' + file(a.answer, 3373), 32)

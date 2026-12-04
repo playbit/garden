@@ -1143,7 +1143,8 @@ against the founding head, materializes the exact cache and then indexes the
 signed policy. The candidate epoch secret has one vault slot per founding
 head. A refused or interrupted attempt cannot allocate a new slot per offer.
 
-The first-reader transfer package is at most 32,768 bytes. Its header is
+The encrypted key section of a first-reader transfer is at most 32,768
+bytes. Its header is
 `GRDNKPK1 || nonce_wrap[1169] || box_size_le32`, followed by a transition
 box under the wrapped random key. The wrap uses the enrollment nonce suite
 and the recipient device credential. Its context epoch is SHA-256 of
@@ -1156,6 +1157,13 @@ encrypted_roster`. Each epoch wrap uses its own signed head and the
 device's credential. The recipient verifies the signed chain and the
 registered account keys from the accepted offer. Installing the roster
 verifies the commitment for each recovered epoch secret.
+
+The key section is followed by one `size_le32 || GRDNBOX1 ciphertext` per
+member of the signed close, in dependency order. Each group is at most
+71,073 bytes. The complete transfer holds at most 64 groups and 4,581,696
+bytes. The reader checks each writer signature, dependency, and membership
+in the owner's close before retaining its encrypted envelope. Installation
+succeeds after the complete namespace is admitted under the current grant.
 
 An owner policy starts with `GRDNPOL1 || filesystem[16] || number_le64 ||
 predecessor[32] || close_hash[32] || roster_hash[32] || epoch_commitment[32]`.

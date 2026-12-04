@@ -100,6 +100,10 @@ flowchart LR
   old keys. A replacement device recovers the authorized history from its
   own wraps. A forged owner transition or writer signature advances no
   durable head. Exercise the step 7 offline-writer and revocation cases.
+- Import a folder from Personal into Team with a link to a target outside
+  the copy. The operation returns `Denied`, leaves the old Team binding
+  intact across reboot and makes no request for that target. Remove the
+  outside link and retry. The Team reader opens the remapped internal link.
 
 ## 3. AP and account authentication
 

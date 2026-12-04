@@ -371,13 +371,10 @@ the physical subtree under its Personal grant and publishes under a Team
 writer grant. Reseal each distinct selected source descriptor and payload
 once for Team, preserving content times and repeated references. Publish
 all remapped births and indexes together. Team can open the remapped
-internal alias. Its reader sees the private external alias's stored
-Personal pair and its **Team entry name**. Copy, sync and index rebuild
-issue zero requests for that target and transfer no target descriptor,
-payload or key. Traversal without a covering Personal grant conceals the
-target. Grant read access to the target and the same alias opens. Writing
-through it requires Personal write authority. If deleted, an authorized
-lookup can report a dangling alias. Team access alone cannot tell.
+internal alias. If any immediate target lies outside the physical
+selection, refuse the entire shared copy before resealing. The previous
+Team binding survives. A separate Personal grant has no effect on that
+decision. Copy and sync issue zero requests for the external target.
 
 #### Operations requested from other owners
 
@@ -869,8 +866,9 @@ own blob and type.
 Traverse only physical children. Once the selected entries have destination
 IDs, use the complete mapping from source `FileRef` to destination `FileRef`
 to copy each stored alias. If its **immediate** target is in the mapping,
-store the mapped pair. Otherwise store the original pair verbatim, including
-when crossing filesystems. This preserves chains, cycles, dangling targets
+store the mapped pair. For a cross-filesystem import into a shared mount,
+refuse the entire copy when an immediate target is outside the mapping.
+Local copies on an unshared destination can preserve the original pair. This preserves chains, cycles, dangling targets
 and forward references independently of walk order. For `COPY_SHALLOW` the
 mapping contains just the named file. A copy retains a stored alias
 temporarily dormant under the child rule in section 4. A deep copy with
@@ -878,11 +876,10 @@ the physical children keeps it dormant. A shallow copy activates it.
 
 For example, copy `Drafts` from Personal to Team. If `latest` points to
 `Drafts/report`, Team's `latest` points to Team's new report. If `budget`
-points to a file elsewhere in Personal, Team's `budget` keeps that
-Personal reference. Copy never probes the target or brings its name, blob,
-type, children or decryption key across the boundary through the alias.
-The copied entry's readers can see the stored reference. Following it is
-a separate operation under their own authority.
+points to a file elsewhere in Personal, the shared copy returns `Denied`
+before it stages any destination files. Copy a selection containing both
+targets, or remove the outside alias from the source selection. Team
+receives only links remapped to its own copied entries.
 
 Reading each selected entry's own data requires source authority. A
 recursive copy additionally requires authority to enumerate every included
@@ -921,8 +918,8 @@ are all included. Its enrolled writer allocates the new File IDs and signs
 the births under the destination epoch. Each distinct source descriptor,
 including its content times, is resealed once. An interrupted copy keeps
 the previous destination binding. A transfer containing an outside link
-currently returns `Denied` before resealing. A Team-only recipient still
-needs a way to authenticate that a source entry held that outside link.
+returns `Denied` before resealing. Every recipient checks the same
+condition on the signed import before publishing the destination tree.
 
 The two-session packet limit is 16 MiB including metadata, tag and distinct
 payloads. Exceeding it returns `Full`. The local walk admits up to the
@@ -1026,8 +1023,8 @@ edits it observed. Group all effects of one local publication together.
 A peer verifies authorization, identity, dependencies and the complete
 group before exposing its effects. Duplicate delivery is idempotent.
 Keep the previous consistent view while dependencies are in transit.
-An external alias reference is metadata. Receiving and publishing it
-requires no target record, payload, key or membership in the target filesystem.
+An alias reference is metadata. Shared cross-filesystem imports admit
+only targets born in the same copy group.
 Fetching file payload bytes is independent of receiving a complete
 namespace edit.
 
@@ -1284,15 +1281,13 @@ remain part of the encrypted end-to-end test below.
    the fixture's filenames, file plaintext, plaintext hashes or usable keys.
 4. With a fresh Team-only recipient, have Anne copy `Personal/Drafts` over
    an existing Team leaf. Use two entries sharing one source descriptor, an
-   internal alias and an external alias to a distinct private target.
-   Interrupt resealing midway. The old leaf and its indexes survive reboot.
-   Retry and check new File IDs, one new destination descriptor for both
-   bodies, preserved times and a working internal alias. Count requests
-   for the external target during copy, sync and denied traversal (expect
-   zero). Inspect transfer and cache for its descriptor, payload and key
-   (all absent). Supply a separate read grant covering the target. The same
-   alias now reads and refuses a write. Delete the target and repeat the
-   lookup under both grants as specified in section 4.
+   internal alias and a link to a Personal file outside the selection.
+   Verify the copy returns `Denied`, the previous Team leaf survives
+   reboot, and the target received zero requests. Grant the recipient
+   separate Personal access and repeat the refusal. Remove the outside
+   link and interrupt resealing. Retry and check fresh File IDs, one new
+   destination descriptor for both bodies, preserved times and an internal
+   alias that opens the new Team target.
 
 Run these variations on independent copies of the fixture. A negative
 write check uses an otherwise authorized writer so a missing write grant

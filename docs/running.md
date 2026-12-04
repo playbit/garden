@@ -960,6 +960,15 @@ python3 "$tool" offer _build/owner.peer.sock RECIPIENT_ID packet
 python3 "$tool" join-option OWNER_ID packet
 ```
 
+From a Playbit service checkout, the named recipient uses Node 25 or later
+and a file readable only by them containing their Playbit account key.
+Select the environment whose issuer the Garden image pins. The public
+image uses `public`. The command writes the signed receipt to a new file.
+
+```sh
+node service/ap/scripts/garden-invitation.mjs accept public EMAIL ACCOUNT_KEY_FILE OWNER_ID packet receipt
+```
+
 Boot the recipient with the same filesystem binary and the complete
 `fsconsent=join` option printed above. Unlock its vault. Each command below
 runs on the named device. Transfer the receipt, device credential, encrypted
@@ -993,7 +1002,8 @@ To deliver keys after either machine restarts, boot the owner with
 `fsconsent=deliver.RECIPIENT_ID` and the recipient with the option from
 `join-option --install`. Unlock the respective vaults. Keep the original
 packet and Playbit receipt. The package contains both signed policies,
-encrypted rosters and wraps addressed to this device. Transfer it using
+encrypted rosters, wraps addressed to this device and all encrypted
+namespace groups listed in the signed close. Transfer it using
 the same operator channel.
 
 ```sh
@@ -1002,9 +1012,9 @@ python3 "$tool" join-option OWNER_ID packet --install
 python3 "$tool" install _build/recipient.peer.sock OWNER_ID packet receipt reader.keys
 ```
 
-Installing the same package again verifies the retained state. Reopening a
-nonempty filesystem also requires the signed groups selected by its closing
-policy, plus the encrypted bodies for the desired files.
+Installing the same package again verifies the retained state. After reboot
+the reader can list the granted tree through an ordinary filesystem session.
+Reading each file also requires its encrypted descriptor and payload.
 
 ### Open a private file from its signed metadata
 

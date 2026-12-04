@@ -82,12 +82,11 @@ reuse the resealed descriptor in the destination and preserve content times.
 Fail a reseal midway and verify that the old destination remains visible.
 Copy a tree from Personal into Team with one internal alias and one link
 to a private file outside the tree. Give a recipient only Team access.
-The internal alias opens the copied target. The external alias retains the
-Personal pair and denies traversal. Inspect a fresh recipient's transfer
-and cache for absence of the external target's descriptor, payload and
-key; copying must issue zero requests for that target. Grant read access
-to the external file and open the same alias without editing it. A write
-through it still requires write access. Repeat with the target deleted.
+The shared copy returns `Denied` before resealing or publishing any
+destination changes. Repeat with separate authority to the external file
+and with that file deleted. Each attempt makes zero requests for the
+target. Remove the external link and repeat the copy. The Team-only
+recipient can open the remapped internal alias after restart.
 Complete the child-edit and direct-parent-edit delete scenarios end to end.
 
 For a program that uses a private shader, give a nonmember only the
