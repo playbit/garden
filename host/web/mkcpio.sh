@@ -12,6 +12,11 @@ for f in "$b/sv" "$b/cell-launcher"; do
   [ -x "$f" ] || { echo "$0: no $f (gmake TARGET=web)" >&2; exit 1; }
 done
 [ -x "$gen" ] || { echo "$0: no $gen, the kernel build's (gmake once, for the macos target)" >&2; exit 1; }
+# An incremental build can hold the old discovery fixture. Its namespace is
+# available for new programs, including one just built with build-app.sh.
+if [ -f "$b/tests/apdiscovery.g.bin" ]; then
+  mains=$(_build/lang mains src)
+fi
 # C cells follow the source tree so an incremental build cannot ship a
 # retired app. Include G fixtures and programs built by hand as well.
 bins=$({
@@ -19,10 +24,12 @@ bins=$({
     bin=${src%.c}.bin
     if [ -f "$b/$bin" ]; then echo "$bin"; fi
   done
+  if printf '%s\n' "${mains-}" | grep -Fxq tests.apdiscovery.main; then
+    echo tests/apdiscovery.g.bin
+  fi
   cd "$b"
   for dir in apps tests; do
     if [ -d "$dir" ]; then
-      # An incremental tree can still hold the removed blob-discovery fixture.
       find "$dir" -type f -name '*.g.bin' ! -path 'tests/apdiscovery.g.bin'
     fi
   done
