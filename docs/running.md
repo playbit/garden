@@ -988,7 +988,10 @@ grant the first reader access to a founded, owner-only filesystem, boot
 the owner with `fsconsent=share.RECIPIENT_ID`. This grants read access at the
 root, including previously retained revisions. Supply a fresh, disjoint
 `fsids=FIRST-LAST` allocation for the owner's next writer epoch. The issuer
-attests identity. The owner's filesystem signs the read grant.
+attests identity. The owner's filesystem signs the read grant. If the
+founder changed account signing keys after creating the filesystem, the
+Playbit-attested key recertifies the original founding device at this
+first share. Its writer key, wrapping key and filesystem ID stay the same.
 
 Use the offer, join, challenge and answer commands above. Finish the owner
 operation with `publish`. It prints the new signed policy head. The share
@@ -1009,7 +1012,7 @@ Playbit receipt.
 For file contents, start the owner's delivery boot with its regular QUIC
 and Garden AP roles, signed into the founder account and configured with
 its blob provider. Garden retains the encrypted payload and descriptor
-of each body assignment in the signed close before returning the package.
+for each body assigned by an included writer group before returning the package.
 The provider authenticates the founder. An offline delivery boot exports
 the same signed namespace and both device-addressed epoch wraps. Files
 whose bytes are already retained at the provider remain available.
@@ -1024,12 +1027,17 @@ The owner command allows ten minutes for uploads and delivery. Set
 `deliver --timeout SECONDS` for a longer transfer. After a refused or
 interrupted transfer, restart the delivery cell and retry. The provider
 can resume a partial upload. Installing the same package again verifies
-the reader's retained state.
+the reader's retained state. To sync a later save while membership stays the
+same, repeat `deliver` on the owner and `install` on the enrolled reader.
+Garden verifies the current writer's signature on each new group and
+fetches missing file bodies on demand.
 
 After installation, boot the reader's ordinary filesystem. It can list
 the granted tree offline. On its first online open of a missing file it
 fetches the encrypted descriptor and payload and verifies the original
-bytes. A later offline open uses the retained local copy.
+bytes. A recursive cross-filesystem copy also fetches missing physical
+children through that grant. If a required body is unavailable, the
+destination keeps its previous binding. A later offline open uses the retained local copy.
 
 To replace a lost device, use its saved enrollment and the invitation that
 produced it. The founder selects the exact device and a fresh writer

@@ -40,20 +40,20 @@ fn install p ref Port, keeper ref std.vault.Link, owner arr 16 byte, expected st
   false
 }
 
--- Upload the encrypted carriers named by the signed closes. Repeated assignments to one descriptor need one retention receipt.
+-- Upload the encrypted carriers for every exported group. Repeated assignments to one descriptor need one retention receipt.
 fn retain keeper ref std.vault.Link, self membership.journal.Subject, provider ref shared.Provider -> bool = {
   use membership.journal
   let head = journal.current.history[journal.current.count - 1].head
-  for epoch in 1..journal.current.count {
+  for epoch in 0..journal.current.count {
     use std.fs
-    let floor = journal.current.history[epoch - 1].head
+    let floor = journal.current.history[epoch].head
     let got, keys = privateblob.keys keeper floor journal.current.fs floor
     if got != std.vault.Ok then return false
     var domain = keys
-    var closed = buffer epochwire.STATEMENTS epochs.Key
-    for member in journal.current.history[epoch].closed { push closed member }
+    var included = buffer epochwire.STATEMENTS epochs.Key
+    history.members epoch included
     var retained = buffer epochwire.FACTS fs.Digest
-    for member in closed {
+    for member in included {
       var signed = buffer byte
       var clock = u64 0
       if journal.recovery.retained keeper floor member signed clock != fs.Ok then return false

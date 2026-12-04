@@ -71,7 +71,7 @@ fn submitproof v ref Link, slot byte, name str, email str, nonce str -> u32 = {
   submit v SignAccount Plain (account.keyname slot) "" body[0..32 + email.len] name
 }
 
-fn accountproof v ref Link, slot byte, name str, email str, nonce str, out ref ap.AccountProof -> bool = proofreply (collect v (submitproof v slot name email nonce)) out
+fn accountproof v ref Link, slot byte, name str, email str, nonce str, out ref ap.AccountProof -> bool = proofreply (correlated v (submitproof v slot name email nonce) true) out
 
 -- A request's record, for a caller that serves or encodes it itself.
 fn request op Op, name str, data str -> opt Request = {
@@ -192,8 +192,8 @@ fn submit v ref Link, op Op, purpose Use, name str, to str, data str, info str -
 -- The reply to the request of that serial, or none, and the token given
 -- back. A canceled caller gives the token back before its reply arrives.
 -- The next caller meets that reply first and passes it by its serial.
--- An older vault answers an unknown request with Invalid, serial 0.
-fn collect v ref Link, id u32 -> arr byte = {
+-- A predecessor vault uses serial zero for an unknown extended request.
+fn correlated v ref Link, id u32, extended bool -> arr byte = {
   if id == 0 then return copy ""
   for reply in v.inbox {
     if reply.len >= 4 then {
@@ -202,7 +202,7 @@ fn collect v ref Link, id u32 -> arr byte = {
         let _ = send v.give true
         return reply
       }
-      if got == 0 then if let legacy = decode Reply reply then {
+      if extended && got == 0 then if let legacy = decode Reply reply then {
         if legacy.status == Invalid then {
           let _ = send v.give true
           return reply
@@ -214,6 +214,7 @@ fn collect v ref Link, id u32 -> arr byte = {
   copy ""
 }
 
+fn collect v ref Link, id u32 -> arr byte = correlated v id false
 fn outcome v ref Link, id u32 -> Status = status (collect v id)
 
 -- A request with a part too long is Invalid here, before the vault hears of it.
@@ -318,7 +319,7 @@ fn fscall v ref Link, op FsOp, role FsRole, name str, to str, context ref fswrap
   if name.len == 0 != (op == AccountFs || op == AttestFs) || name.len > NAME_MAX || to.len > NAME_MAX || data.len > 1216 then return Invalid, copy ""
   if op == ImportFs && commitment.len != 32 || op != ImportFs && commitment.len != 0 then return Invalid, copy ""
   let id = fssubmit v op role name to context data commitment
-  fsreply (collect v id)
+  fsreply (correlated v id true)
 }
 
 -- Only the dedicated filesystem channel may ask about the confirmed account.

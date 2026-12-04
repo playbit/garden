@@ -1187,8 +1187,14 @@ The hybrid nonce wrap is addressed to the new device. Its context epoch is
 SHA-256 of `garden.fs.reader.delivery.v2 || invitation_policy_head[32]`.
 There are two to seventeen pairs of length-prefixed transition boxes under
 that random key, in epoch order, bound to the filesystem and invitation
-head. Each length prefix is a little-endian uint32. The first box in each
-pair lists the account ID (16 bytes) and verifier (32) for every distinct
+head. Each length prefix is a little-endian uint32. The first box for genesis holds the original founder verifier (32 bytes),
+the first successor’s 64-byte account signature on the founding device ID,
+and the accepted first invitation and issuer receipt (2,424 bytes). The
+accepted offer binds the genesis head and filesystem owner key. The
+recipient verifies the original enrollment, then uses the Playbit-attested
+founder key to verify the same filesystem, founder account, writer key and
+hybrid wrapping key. This evidence applies only to the sole root writer of
+genesis. The first box for each subsequent epoch lists the account ID (16 bytes) and verifier (32) for every distinct
 signer in that epoch’s roster. Every signer entry includes its 2,256-byte
 invitation packet and 168-byte issuer receipt. Regenerating delivery after
 account-key rotation uses the evidence retained for the original signer.
@@ -1198,7 +1204,10 @@ signed_policy_and_close || epoch_wrap[1169] || encrypted_roster`.
 The epoch wrap binds the device and the signed head. The last policy must
 immediately follow the head in the accepted invitation. The receiver
 checks every owner signature and link before installing the chain, then
-checks each unwrapped secret against the signed epoch commitment.
+checks each unwrapped secret against the signed epoch commitment. After
+admission, rotating the recipient's account signing key preserves delivery
+to that same account and device. Installing still requires its addressed
+hybrid key and a valid membership grant.
 
 After device possession succeeds, the founder stores the verified packet
 and receipt for each attested account verifier. The lookup key is SHA-256
@@ -1208,12 +1217,14 @@ the stored evidence. These records let a new device verify historical
 roster signers using Playbit’s attestation.
 
 One `size_le32 || GRDNBOX1 ciphertext` follows for each member of each
-signed close, in epoch order and then dependency order. Each group is at
-most 71,073 bytes. The archive admits at most 64 groups in total. The
-recipient checks each writer signature, dependency and exact inclusion
-in its epoch’s close before retaining the encrypted group. Installation fills
-one signed close before advancing to the next. After an interrupted delivery
-the receiver accepts a replay of the same verified groups.
+signed close, in epoch order and then dependency order. The remaining
+frames contain the current epoch's admitted groups in dependency order.
+Each group is at most 71,073 bytes. The archive admits at most 64 groups
+in total. For a closed epoch the receiver verifies exact inclusion against
+the signed close and fills that close before advancing. For current groups
+it verifies the writer’s signature, device grant, epoch and dependencies.
+Repeating delivery can add current groups under the same policy head.
+A retried installation accepts previously verified groups.
 
 An owner policy starts with `GRDNPOL1 || filesystem[16] || number_le64 ||
 predecessor[32] || close_hash[32] || roster_hash[32] || epoch_commitment[32]`.

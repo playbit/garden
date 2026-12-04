@@ -290,17 +290,14 @@ fn overlap a Enrollment, b Enrollment -> bool = a.role == Writer && b.role == Wr
 
 -- Historical rosters give disjoint grants across transitions and prevent a
 -- later account from taking over an existing device key.
-fn verifyroster state ref State, head std.fs.Digest, bytes str, accounts slice std.vault.FsAccount, verified ref Policy -> std.fs.Status = {
+fn readroster state ref State, i int, digest std.fs.Digest, bytes str, accounts slice std.vault.FsAccount, members ref buffer DEVICES Device -> std.fs.Status = {
   use std.fs
   if state.forked then return fs.Conflict
-  let i = slot state head
-  if i < 0 then return fs.Unavailable
+  if i < 0 || i > state.count || i >= state.history.len then return fs.Unavailable
   if accounts.len > DEVICES || bytes.len < 16 || bytes.len > 16 + DEVICES * ENTRY || !blobs.same bytes[0..8] "GRDNROS1" then return fs.Invalid
   let n = int (load u32 bytes 8)
-  if n < 1 || n > DEVICES || bytes.len != 16 + n * ENTRY || load u32 bytes 12 != 0 || !blobs.same (sha256 bytes) state.history[i].record.roster then return fs.Damaged
-  verified = state.history[i]
+  if n < 1 || n > DEVICES || bytes.len != 16 + n * ENTRY || load u32 bytes 12 != 0 || !blobs.same (sha256 bytes) digest then return fs.Damaged
   for j in 0..i { if !state.history[j].complete then return fs.Unavailable }
-  var members = buffer Device
   for j in 0..n {
     let pos = 16 + j * ENTRY
     if let e = decode Enrollment bytes[pos..pos + ENTRY] then {
@@ -328,9 +325,18 @@ fn verifyroster state ref State, head std.fs.Digest, bytes str, accounts slice s
       push members Device { id, e, verifier }
     } else return fs.Damaged
   }
-  verified.devices = members
-  verified.complete = true
   fs.Ok
+}
+
+fn verifyroster state ref State, head std.fs.Digest, bytes str, accounts slice std.vault.FsAccount, verified ref Policy -> std.fs.Status = {
+  let i = slot state head
+  if i < 0 then return std.fs.Unavailable
+  var members = buffer DEVICES Device
+  let status = readroster state i state.history[i].record.roster bytes accounts members
+  if status != std.fs.Ok then return status
+  let prior = ref state.history[i]
+  verified = Policy { prior.head, prior.record, prior.closed, members, true, prior.openedfor }
+  std.fs.Ok
 }
 
 fn roster state ref State, head std.fs.Digest, bytes str, accounts slice std.vault.FsAccount -> std.fs.Status = {

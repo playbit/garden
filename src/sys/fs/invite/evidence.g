@@ -49,7 +49,9 @@ fn remember pair membership.consent.Accounts, packet str, receipt str -> bool = 
 -- The live exchange just retained the accepting pair. Check that every
 -- other signer in the history has transferable evidence before committing.
 fn available pair membership.consent.Accounts -> bool = {
-  for i in 0..membership.journal.current.count {
+  var first = FounderProof { }
+  if !founder (membership.consent.issuer ()) first then return false
+  for i in 1..membership.journal.current.count {
     for member in membership.journal.current.history[i].devices {
       let signer = std.vault.FsAccount { member.entry.account, member.verifier }
       if same signer pair.owner || same signer pair.recipient then continue
@@ -88,4 +90,35 @@ fn verified issuer std.fs.Digest, bytes str, accounts ref buffer std.vault.FsAcc
     push accounts signer
   }
   accounts.len > 0
+}
+
+type FounderProof = rec original arr 32 byte, certificate arr 64 byte, accepted arr SIZE byte
+
+-- The first successor retains the accepting founder's device certificate.
+-- It covers the original filesystem, account, writer key and wrapping key.
+fn founder issuer std.fs.Digest, out ref FounderProof -> bool = {
+  use membership.journal
+  if journal.current.count < 2 then return false
+  let genesis = ref journal.current.history[0]
+  let successor = ref journal.current.history[1]
+  if !genesis.complete || genesis.devices.len != 1 || !successor.complete then return false
+  let index = membership.device successor genesis.devices[0].id
+  if index < 0 || !blobs.same genesis.devices[0].entry.account journal.current.origin then return false
+  let account = std.vault.FsAccount { journal.current.origin, successor.devices[index].verifier }
+  if !retained issuer account out.accepted || !blobs.same out.accepted[1992..2024] genesis.head then return false
+  out.original = genesis.devices[0].verifier
+  out.certificate = successor.devices[index].entry.certificate
+  true
+}
+
+fn foundingproof issuer std.fs.Digest, head std.fs.Digest, bytes str, accounts ref buffer std.vault.FsAccount -> opt membership.journal.FounderCertificate = {
+  use membership.journal
+  if bytes.len != 96 + SIZE then return None
+  let packet = bytes[96..2352]
+  if !blobs.same packet[8..24] journal.current.fs || !blobs.same packet[40..1992] journal.current.owner || !blobs.same packet[1992..2024] head then return None
+  if let pair = membership.consent.accounts issuer journal.current.origin packet[2112..2128] packet bytes[2352..bytes.len] then {
+    push accounts std.vault.FsAccount { journal.current.origin, try decode arr 32 byte bytes[0..32] }
+    return Some journal.FounderCertificate { pair.owner.verifier, try decode arr 64 byte bytes[32..96] }
+  }
+  None
 }

@@ -113,6 +113,13 @@ he accepted. Anne checks the receipt against her outstanding offer and policy
 head. Her encrypted one-use challenge requires Ben to unwrap with his device
 recipient key and sign with his account and ML-DSA writer keys. Only Anne's
 subsequent signed policy grants access.
+If Anne creates the filesystem offline under signing key A and first shares
+it under B, Playbit attests to B when Ben accepts. B signs the original
+device ID, which commits to its filesystem, account, writer key and hybrid
+wrapping key. Ben checks both the enrollment signed by A and B’s certificate
+for that same device before retaining the founding roster. The first signed
+successor keeps B’s certificate for later device recovery.
+
 The first-reader operation closes the founding epoch only when every local
 publication can be admitted without settling a conflict. Anne assigns
 herself a fresh, disjoint writer interval and grants Ben read access at

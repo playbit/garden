@@ -9,10 +9,13 @@ fn eligible self membership.journal.Subject, first int, last int -> bool = {
   founder.role == membership.Writer && founder.scope == 1 && (last < founder.first || first > founder.last)
 }
 
-fn roster self membership.journal.Subject, entry ref membership.Enrollment, first int, last int, out ref buffer byte -> bool = {
+fn roster keeper ref std.vault.Link, self membership.journal.Subject, entry ref membership.Enrollment, first int, last int, out ref buffer byte -> bool = {
   if !eligible self first last then return false
   var founder = membership.journal.current.history[0].devices[0].entry
   if entry.role != membership.Reader || entry.scope != 1 || entry.first != 0 || entry.last != 0 || entry.reserved != 0 then return false
+  let signed, certificate = std.vault.fsattest keeper self.account std.vault.Device self.id
+  if signed != std.vault.Ok then return false
+  founder.certificate = certificate
   founder.first = first
   founder.last = last
   let id = membership.credential membership.journal.current.fs entry.account entry.writer entry.recipient
@@ -59,7 +62,7 @@ fn closebytes head std.fs.Digest, out ref buffer byte -> bool = {
 fn publish keeper ref std.vault.Link, self membership.journal.Subject, accepted std.vault.FsAccount, entry ref membership.Enrollment, first int, last int, committed ref arr 32 byte -> std.fs.Status = {
   if !blobs.same self.account.id membership.journal.current.origin || !blobs.same accepted.id entry.account then return std.fs.Denied
   var plain = buffer byte
-  if !roster self entry first last plain then return std.fs.Conflict
+  if !roster keeper self entry first last plain then return std.fs.Conflict
   var directory = buffer std.vault.FsAccount
   push directory self.account
   push directory accepted
@@ -140,28 +143,33 @@ fn candidate keeper ref std.vault.Link, self membership.journal.Subject, plain s
   for account in directory { membership.append transaction (encode account) }
   membership.append transaction bytes
   membership.append transaction cipher
+  trim cipher
+  trim signed
+  trim close
   fs.Ok
 }
 
+-- The signed number has to be the next slot. Policy can record a fork
+-- only for an already occupied slot, which preflight must never mutate.
 fn checkpolicy signed str, close str, head std.fs.Digest, plain str, directory slice std.vault.FsAccount -> std.fs.Status = {
-  var state = membership.journal.current
+  let state = ref membership.journal.current
+  if signed.len != membership.journal.SIGNED || load u64 signed 24 != u64 (state.count + 1) then return std.fs.Stale
   var next = membership.Policy { }
   var event = buffer byte
   let checked = membership.policy state signed close next event
   if checked != std.fs.Ok then return checked
-  let staged = membership.install state next
-  if staged != std.fs.Ok then return staged
-  var verified = membership.Policy { }
-  membership.verifyroster state head plain directory verified
+  if !blobs.same next.head head then return std.fs.Damaged
+  var devices = buffer membership.DEVICES membership.Device
+  membership.readroster state state.count next.record.roster plain directory devices
 }
 
 fn replace keeper ref std.vault.Link, self membership.journal.Subject, accepted std.vault.FsAccount, entry ref membership.Enrollment, lost std.fs.Digest, first int, last int, published ref arr 32 byte -> bool = {
+  if !evidence.available membership.consent.Accounts { self.account, accepted } then return false
   let target = accepted.id
   let index = membership.journal.current.count - 1
   let replacing = Some change.Replacement { lost, copy entry }
   var plain = buffer byte
   if !change.roster self.id index target replacing first last plain then return false
-  if !evidence.available membership.consent.Accounts { self.account, accepted } then return false
   var directory = buffer std.vault.FsAccount
   change.directory (ref membership.journal.current.history[index]) target (Some lost) directory
   change.add directory accepted

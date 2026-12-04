@@ -69,10 +69,14 @@ fn epochsfor keeper ref std.vault.Link, reader membership.Device, owner std.fs.D
   use membership.journal
   let fsid = journal.current.fs
   for i in 0..journal.current.count {
-    use membership.box std.vault
+    use membership.box membership.consent std.vault
     let epoch = journal.current.history[i].head
     var directory = buffer byte
-    if !evidence.directory (membership.consent.issuer ()) (ref journal.current.history[i]) directory then return false
+    if i == 0 then {
+      var founding = evidence.FounderProof { }
+      if !evidence.founder (consent.issuer ()) founding then return false
+      membership.append directory (encode founding)
+    } else if !evidence.directory (consent.issuer ()) (ref journal.current.history[i]) directory then return false
     var proof = buffer byte
     if box.sealkey nonce fsid floor box.Transition directory proof != vault.Ok then return false
     membership.append out (encode (u32 proof.len))
@@ -109,7 +113,8 @@ type Part = rec
   wrap int,
   roster int,
   end int,
-  accounts slice std.vault.FsAccount
+  accounts slice std.vault.FsAccount,
+  founder opt membership.journal.FounderCertificate
 
 fn part data str, pos int, result ref Part -> bool = {
   use membership.journal
@@ -148,7 +153,7 @@ fn install port ref Port, keeper ref std.vault.Link, pair membership.consent.Acc
   use membership.journal std.fs std.vault
   if sealed.len < PREFIX + membership.box.HEADER + 17 || sealed.len > MAX || !blobs.same sealed[0..8] "GRDNKPK2" || int (load u32 sealed 1177) != sealed.len - PREFIX then return fs.Invalid
   var self = journal.Subject { }
-  if !journal.identify keeper self || !blobs.same (encode pair.recipient) (encode self.account) || !blobs.same pair.owner.id journal.current.origin then return fs.Denied
+  if !journal.identify keeper self || !blobs.same pair.recipient.id self.account.id || !blobs.same pair.owner.id journal.current.origin then return fs.Denied
   let fsid = journal.current.fs
   let floor = journal.current.floor
   var ctx = context fsid floor self.id
@@ -161,15 +166,20 @@ fn install port ref Port, keeper ref std.vault.Link, pair membership.consent.Acc
     if parts.len == epochwire.CLOSES + 1 || sealed.len - pos < 4 then return fs.Damaged
     var directory = buffer byte
     pos = readframe sealed pos DIR_FRAME nonce fsid floor directory
-    var accounts = buffer vault.FsAccount
-    if pos < 0 || !evidence.verified (membership.consent.issuer ()) directory accounts then return fs.Denied
+    if pos < 0 then return fs.Denied
     var plain = buffer byte
     pos = readframe sealed pos FRAME nonce fsid floor plain
     if pos < 0 then return fs.Damaged
     let start = data.len
     membership.append data plain
-    var p = Part { accounts = accounts }
+    var p = Part { }
     if !part data start p || p.end != data.len then return fs.Damaged
+    var accounts = buffer vault.FsAccount
+    if parts.len == 0 then {
+      let genesis = sha256 data[p.policy..p.policy + membership.RECORD]
+      if let proof = evidence.foundingproof (membership.consent.issuer ()) genesis directory accounts then p.founder = Some proof else return fs.Denied
+    } else if !evidence.verified (membership.consent.issuer ()) directory accounts then return fs.Denied
+    p.accounts = accounts
     push parts p
   }
   if parts.len < 2 then return fs.Damaged
@@ -200,9 +210,9 @@ fn install port ref Port, keeper ref std.vault.Link, pair membership.consent.Acc
     }
     let p = parts[i]
     let epoch = journal.current.history[i].head
-    let retained = journal.retainroster keeper epoch data[p.wrap..p.roster] data[p.roster..p.end] p.accounts
+    let retained = journal.retainverified keeper epoch data[p.wrap..p.roster] data[p.roster..p.end] p.accounts p.founder
     if retained != fs.Ok then return retained
-    if i + 1 < parts.len && !history.receive port keeper self (i + 1) remaining then return fs.Damaged
+    if !history.receive port keeper self i remaining then return fs.Damaged
   }
   if remaining != 0 then return fs.Damaged
   if let grant = membership.access journal.current self.id then {

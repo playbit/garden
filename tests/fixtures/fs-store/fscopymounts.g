@@ -28,13 +28,11 @@ fn peer rx rchan std.fs.Attach, domain std.fs.Digest, filesystem arr 16 byte, ep
 fn main = {
   let _, rx = endpoint sys.fs.Mount
   var m = try recv rx
-  let owned = m.archive
-  let archive = try owned
-  assert recordmount archive == 0
   let left, a = channel std.fs.Attach 1
   let right, b = channel std.fs.Attach 1
   let _ = try spawn peer b m.copydomain m.filesystem m.epoch m.first m.last
-  var local = sys.fs.Mount { root = a, copydomain = m.copydomain, filesystem = m.filesystem, epoch = m.epoch, first = m.first, last = m.last }
   let _ = go route (clone m.root) left right
-  sys.fs.run local std.fs.Ok
+  m.root = a
+  let ready = sys.fs.mount m
+  sys.fs.sessions m ready
 }

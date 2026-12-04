@@ -44,8 +44,9 @@ The owner verifies the attestation and the account-bound device challenge
 before publishing the new roster. The first-reader operator flow closes the
 founding epoch, preserves the owner as writer with a fresh interval, and
 delivers both addressed epoch wraps and the signed groups in the founding
-close. An online founder can retain the encrypted file bodies with the
-blob provider. The joined reader fetches the note on first open and can
+close. Repeating delivery also transfers admitted writer groups from the current
+epoch, so a reader can sync later saves at the same membership head. An online
+founder can retain the encrypted file bodies with the blob provider. The joined reader fetches the note on first open and can
 reopen it offline. Removing an account closes the epoch for all its devices.
 Each continuing device receives its own hybrid wrap for the successor, keeps
 its role and subtree, and can open new files. The operator can invite the first reader and
