@@ -108,8 +108,9 @@ static int dns_options(const uint8_t* data, size_t len) {
     return p == len;
 }
 
-/* RFC 2308 section 2.2 and RFC 6891 section 7: distinguish an empty A
- * answer backed by its zone's SOA, a referral, and FORMERR without OPT. */
+/* RFC 2308 section 2.2 and RFC 6891 section 7. For NOERROR the answer
+ * section has been consumed and name is the final CNAME target. Error
+ * replies can also have answer records, which still precede Authority. */
 static enum dns_result dns_negative(
     const uint8_t* msg, size_t n, size_t p, const uint8_t* name, size_t len) {
     unsigned        rcode = msg[3] & 15;
@@ -120,7 +121,7 @@ static enum dns_result dns_negative(
     size_t  additional = dns_word(msg + 6) + dns_word(msg + 8);
     size_t  records = additional + dns_word(msg + 10);
     uint8_t owner[255];
-    for (size_t i = 0; i < records; i++) {
+    for (size_t i = rcode ? 0 : dns_word(msg + 6); i < records; i++) {
         size_t start = p;
         size_t olen = dns_name(msg, n, &p, owner);
         if (!olen || n - p < 10)
@@ -170,32 +171,45 @@ static enum dns_result dns_answer(const uint8_t* msg, size_t n, uint8_t ip[4]) {
     p += 4;
     if (msg[2] & 2)
         return DNS_FAILED;
-    if (rcode == 1 || rcode == 3 || (!rcode && !dns_word(msg + 6)))
+    if (rcode == 1 || rcode == 3)
         return dns_negative(msg, n, p, wanted, len);
     if (rcode)
         return DNS_IGNORE;
-    for (size_t i = 0; i < dns_word(msg + 6); i++) {
-        size_t owner = dns_name(msg, n, &p, actual);
-        if (!owner || n - p < 10)
-            return DNS_IGNORE;
-        size_t kind = dns_word(msg + p), class = dns_word(msg + p + 2),
-               size = dns_word(msg + p + 8);
-        p += 10;
-        if (size > n - p)
-            return DNS_IGNORE;
-        if (class == 1 && owner == len && !memcmp(wanted, actual, len)) {
-            if (kind == 1 && size == 4) {
-                memcpy(ip, msg + p, 4);
-                return DNS_ADDRESS;
+    /* An earlier answer can belong to a later alias. Each followed CNAME
+     * consumes one hop from the answer count, including on a rescan. */
+    size_t answers = dns_word(msg + 6), remaining = answers, start = p;
+    for (;;) {
+        size_t before = remaining;
+        p = start;
+        for (size_t i = 0; i < answers; i++) {
+            size_t owner = dns_name(msg, n, &p, actual);
+            if (!owner || n - p < 10)
+                return DNS_IGNORE;
+            size_t kind = dns_word(msg + p), class = dns_word(msg + p + 2),
+                   size = dns_word(msg + p + 8);
+            p += 10;
+            if (size > n - p || kind == 41)
+                return DNS_IGNORE;
+            if (class == 1 && owner == len && !memcmp(wanted, actual, len)) {
+                if (kind == 1) {
+                    if (size != 4)
+                        return DNS_IGNORE;
+                    memcpy(ip, msg + p, 4);
+                    return DNS_ADDRESS;
+                }
+                if (kind == 5) {
+                    size_t end = p;
+                    if (!remaining)
+                        return DNS_IGNORE; /* CNAME loop */
+                    remaining--;
+                    len = dns_name(msg, p + size, &end, wanted);
+                    if (!len || end != p + size)
+                        return DNS_IGNORE;
+                }
             }
-            if (kind == 5) {
-                size_t end = p;
-                len = dns_name(msg, n, &end, wanted);
-                if (!len || end != p + size)
-                    return DNS_IGNORE;
-            }
+            p += size;
         }
-        p += size;
+        if (remaining == before)
+            return dns_negative(msg, n, p, wanted, len);
     }
-    return DNS_IGNORE;
 }

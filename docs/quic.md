@@ -173,9 +173,10 @@ leaf used by the local AP.
 An all-zero peer address requests an IPv4 lookup from the DHCP resolver.
 Up to four dials can wait for DNS. The provider queries distinct hostnames
 in arrival order and shares each answer among callers for that name,
-ignoring ASCII case. A matching NXDOMAIN or an empty NOERROR answer with
-the zone's SOA in the authority section completes those calls with LOST
-and lets the next name proceed immediately. A referral leaves the lookup
+ignoring ASCII case. A matching NXDOMAIN completes those calls with LOST.
+For NOERROR the provider follows the CNAME chain. If it finds no IPv4
+address and the authority section has an SOA covering the final name,
+it reports LOST and lets the next name proceed. A referral leaves the lookup
 pending. Each successful dial verifies its own TLS connection. This lets AP
 discovery and sign-in start together while Garden waits for its lease.
 Both providers send a recursive A query with a 1,232-byte EDNS(0) UDP

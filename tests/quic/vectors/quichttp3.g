@@ -217,11 +217,32 @@ fn concurrentdns negative str = {
   assert reply.head.status == std.quic.Lost && lookup.count == 0
 }
 
+fn cnamenodata = {
+  use std.quic.dns
+  let query = dns.question "a" (arr 2 byte) true
+  var packet = buffer 128 byte
+  for b in decode "010035000000000000008180000100020001000001610000010001" { push packet b }
+  -- a -> b -> ip6.z, with the second CNAME first on the wire.
+  for b in decode "016200000500010000003c000703697036017a00c00c000500010000003c0003016200" { push packet b }
+  let alias = packet.len - 2
+  let authority = packet.len
+  for b in decode "017a00000600010000003c001600000000000100000002000000030000000400000005" { push packet b }
+  var ip = arr 4 byte
+  packet[authority + 1] = 97
+  assert dns.answer packet[8..packet.len] query ip == dns.Ignore
+  packet[authority + 1] = 122
+  packet[alias] = 97
+  assert dns.answer packet[8..packet.len] query ip == dns.Ignore
+  packet[alias] = 98
+  concurrentdns packet
+}
+
 fn main = {
   use std.http3
   dns ()
   dnsfallback ()
   dnsnodata ()
+  cnamenodata ()
   concurrentdns (decode "010035000000000000008183000100000000000001610000010001")
   concurrentdns (decode "010035000000000000008180000100000001000001610000010001c00c000600010000003c0018c00cc00c0000000100000002000000030000000400000005")
   let origin = try http3.base "https://origin.test:444/assets/v1/"
