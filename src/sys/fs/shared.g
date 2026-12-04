@@ -77,13 +77,12 @@ fn hex digest std.fs.Digest -> buffer 64 byte = {
   digits
 }
 
-fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Status = {
+fn put pin ref blobs.Pin, provider ref Provider, account arr 16 byte -> blobs.Status = {
   if let port = provider.out then {
     provider.out = Some (clone port)
-    if !upload then return transfer.fetchpublic (clone port) pin.id ""
     let output, replies = channel transfer.Offer 1
     let done, wait = channel bool 1
-    if send port transfer.Open { upload = true, reply = output, done = wait } then if let received = recv replies then {
+    if send port transfer.Open { upload = true, account = account, reply = output, done = wait } then if let received = recv replies then {
       var answer = received
       if let tx = answer.tx then if let rx = answer.rx then {
         var stream = std.quic.Stream { tx, rx }
@@ -92,6 +91,15 @@ fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Statu
         return result
       }
     }
+  }
+  blobs.Unavailable
+}
+
+fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Status = {
+  if upload then return put pin provider (arr 16 byte)
+  if let port = provider.out then {
+    provider.out = Some (clone port)
+    return transfer.fetchpublic port pin.id ""
   }
   blobs.Unavailable
 }

@@ -26,7 +26,7 @@ fn start p ref Port -> bool = {
   p.tag = arr 16 byte
   let magic = "GRDNCMD1"
   var matched = 0
-  for _ in 0..65536 {
+  for _ in 0..history.LIMIT + 65536 {
     let b = webread.one (ref p.wire)
     if b < 0 then return false
     if b == int magic[matched] then matched = matched + 1 else matched = if b == int magic[0] then 1 else 0
@@ -53,6 +53,11 @@ fn offer p ref Port, keeper ref std.vault.Link, target arr 16 byte, share bool, 
   use membership.journal membership.consent std.vault std.fs
   var self = journal.Subject { }
   if journal.grant keeper self 1 true != fs.Ok then return false
+  if share then {
+    if !reader.eligible self first last then return false
+    var close = buffer byte
+    if !reader.closebytes journal.current.history[0].head close then return false
+  }
   let key = journal.keyname journal.current.fs self.account.id vault.OwnerKey
   var request = consent.Outstanding { }
   var packet = buffer byte
@@ -112,66 +117,25 @@ fn join p ref Port, keeper ref std.vault.Link, owner arr 16 byte, expected str -
   reply p 0 (encode answer)
 }
 
-fn deliver p ref Port, keeper ref std.vault.Link, target arr 16 byte -> bool = {
-  var package = buffer byte
-  if !keys.emit keeper target package then return false
-  if !reply p 0 (encode (u32 package.len)) then return false
-  var pos = 0
-  while pos < package.len {
-    let n = if package.len - pos > 3000 then 3000 else package.len - pos
-    if !send p.wire.out (copy package[pos..pos + n]) then return false
-    pos = pos + n
-  }
-  true
-}
+type Service = rec
+  boot Boot,
+  command buffer 80 byte,
+  port Port,
+  id arr 16 byte,
+  sessions task int
 
-fn install p ref Port, keeper ref std.vault.Link, owner arr 16 byte, expected str -> bool = {
-  use membership.journal membership.consent
-  var packet = arr 2256 byte
-  var receipt = arr 168 byte
-  var length = arr 4 byte
-  if !journal.current.pinned || !read p packet || !blobs.same expected (std.base58.encode (sha256 packet)) || !read p receipt || !read p length then return false
-  if !blobs.same owner journal.current.origin || !blobs.same packet[8..24] journal.current.fs || !blobs.same packet[40..1992] journal.current.owner || !blobs.same packet[1992..2024] journal.current.floor then return false
-  let ready, account = std.vault.fsaccount keeper
-  if ready != std.vault.Ok then return false
-  if let pair = consent.accounts (consent.issuer ()) owner account.id packet receipt then {
-    let n = int (load u32 length 0)
-    if n < keys.PREFIX || n > keys.MAX then return false
-    var package = buffer byte
-    for _ in 0..n { push package 0 }
-    if !read p package || keys.install keeper pair package != std.fs.Ok then return false
-    return reply p 0 "GRDNKEYS"
-  }
-  false
-}
-
-fn run m ref Mount, instruction str, p ref Port -> bool = {
-  var id = arr 16 byte
-  if !start p || !read p id || mount m != std.fs.Ok then return false
-  let notices = m.notices
+fn custody s ref Service -> opt std.vault.Link = {
+  if !start (ref s.port) || !read (ref s.port) s.id || mount (ref s.boot.mount) != std.fs.Ok then return None
+  let notices = s.boot.mount.notices
   if let changes = notices then if let incoming = recv changes then {
     var grant = incoming
-    if let outgoing = grant.out then if let inbox = grant.inbox then {
-      var keeper = std.vault.link outgoing inbox
-      var n = 0
-      while n < instruction.len && instruction[n] != 0 { n = n + 1 }
-      let text = std.base58.encode id
-      if n == 6 + text.len && blobs.same instruction[6..n] text then {
-        if blobs.same instruction[0..6] "offer." then return offer p keeper id false 0 0
-        if blobs.same instruction[0..6] "share." && m.first >= 2 && m.last >= m.first then return offer p keeper id true m.first m.last
-      }
-      if n == 8 + text.len && blobs.same instruction[0..8] "deliver." && blobs.same instruction[8..n] text then return deliver p keeper id
-      let saved = 8 + text.len
-      if n > saved + 1 && blobs.same instruction[0..8] "install." && blobs.same instruction[8..saved] text && instruction[saved] == 46 then return install p keeper id instruction[saved + 1..n]
-      let sep = 5 + text.len
-      if n > sep + 1 && blobs.same instruction[0..5] "join." && blobs.same instruction[5..sep] text && instruction[sep] == 46 then return join p keeper id instruction[sep + 1..n]
-    }
+    if let outgoing = grant.out then if let inbox = grant.inbox then return Some (std.vault.link outgoing inbox)
   }
-  false
+  None
 }
 
 -- These receivers never touch the exclusive mount or its account state.
-fn refuse client rchan std.fs.Attach, source rchan std.fs.Attach = {
+fn refuse client rchan std.fs.Attach, source rchan std.fs.Attach -> int = {
   loop {
     let request = select {
       recv client incoming => incoming
@@ -184,9 +148,10 @@ fn refuse client rchan std.fs.Attach, source rchan std.fs.Attach = {
       }
     }
   }
+  0
 }
 
-fn main = {
+fn bootservice -> opt Service = {
   let _, boot = endpoint Boot
   var b = try recv boot
   let _, idle = channel std.fs.Attach
@@ -200,10 +165,39 @@ fn main = {
   let rx = b.rx
   let out = try tx
   let inbox = try rx
-  var p = Port { wire = webread.Port { out = out, inbox = inbox } }
-  if run (ref b.mount) b.instruction p then print "fs: invitation device proof complete\n" else {
-    let _ = reply p 1 ""
+  var command = buffer 80 byte
+  for c in b.instruction {
+    if c == 0 then break
+    push command c
+  }
+  Some Service { boot = b, command = command, port = Port { wire = webread.Port { out = out, inbox = inbox } }, sessions = sessions }
+}
+
+fn finish s ref Service, ok bool = {
+  if ok then print "fs: invitation device proof complete\n" else {
+    let _ = reply (ref s.port) 1 ""
     print "fs: invitation refused\n"
   }
-  let _ = await sessions
+  let _ = await s.sessions
+}
+
+fn enroll m ref Mount, p ref Port, keeper ref std.vault.Link, command str, id arr 16 byte -> bool = {
+  let text = std.base58.encode id
+  if command.len == 6 + text.len && blobs.same command[6..command.len] text then {
+    if blobs.same command[0..6] "offer." then return offer p keeper id false 0 0
+    if blobs.same command[0..6] "share." && m.first >= 2 && m.last >= m.first then return offer p keeper id true m.first m.last
+  }
+  let sep = 5 + text.len
+  if command.len > sep + 1 && blobs.same command[0..5] "join." && blobs.same command[5..sep] text && command[sep] == 46 then return join p keeper id command[sep + 1..command.len]
+  false
+}
+
+fn main = {
+  var s = try bootservice ()
+  var ok = false
+  if let opened = custody s then {
+    var keeper = opened
+    ok = enroll (ref s.boot.mount) (ref s.port) keeper s.command s.id
+  }
+  finish s ok
 }

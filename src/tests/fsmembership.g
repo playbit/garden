@@ -129,8 +129,9 @@ fn group head std.fs.Digest, mount std.fs.Epoch, file int, scope int, sequence u
 
 -- Copy a signed source subtree, including its alias to an out-of-scope
 -- file. Ordinary alias creation and a copy with invented metadata both fail.
+-- Matching the ID of a copied birth does not import a foreign filesystem.
 fn aliasclaims mount std.fs.Epoch, founding sys.fs.epochs.Key = {
-  use sys.fs sys.fs.resolver sys.fs.membership sys.fs.publication
+  use sys.fs sys.fs.membership sys.fs.resolver sys.fs.publication
   let prefix = membership.author state.fs subject mount
   var ctx = buffer resolver.Stamp
   var deps = buffer fs.epochs.Key
@@ -192,6 +193,11 @@ fn aliasclaims mount std.fs.Epoch, founding sys.fs.epochs.Key = {
   assert membership.statement state (signfacts mount 11 save facts membership.IMPORT "") out == std.fs.Denied
   facts[1].fields.alias.target.id = 20
   assert membership.statement state (signfacts mount 11 save facts membership.IMPORT "") out == std.fs.Ok
+  push publication.domains foreign
+  facts[1].fields.alias.target.fs = publication.domains.len
+  assert membership.statement state (signfacts mount 11 save facts membership.IMPORT "") out == std.fs.Denied
+  facts[1].fields.alias.target.fs = 1
+  publication.domains = domains
   assert membership.statement state (signfacts mount 11 save facts 0 "") out == std.fs.Denied
   facts[1].parent = 11
   assert membership.statement state (signfacts mount 11 save facts membership.IMPORT "") out == std.fs.Denied

@@ -58,9 +58,18 @@ class OperatorReply(unittest.TestCase):
 
     def test_sealed_package_size(self):
         body = b'encrypted package'
-        self.assertEqual(self.exchange(lambda t: [t + b'\0' + len(body).to_bytes(4, 'little'), body], None), body)
+        self.assertEqual(self.exchange(lambda t: [t + b'\0' + len(body).to_bytes(4, 'little'), t + b'\0' + len(body).to_bytes(2, 'little'), body], None), body)
         with self.assertRaisesRegex(RuntimeError, 'invalid key package length'):
             self.exchange(lambda t: [t + b'\0' + (invitation.KEY_PACKAGE_LIMIT + 1).to_bytes(4, 'little')], None)
+
+    def test_refusal_between_delivery_chunks(self):
+        def interrupted(tag):
+            yield tag + b'\0' + (12).to_bytes(4, 'little')
+            yield tag + b'\0' + (5).to_bytes(2, 'little') + b'first'
+            yield tag + b'\1'
+
+        with self.assertRaisesRegex(RuntimeError, 'filesystem refused'):
+            self.exchange(interrupted, None)
 
 
 if __name__ == '__main__':

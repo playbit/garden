@@ -30,9 +30,8 @@ fn recipient target arr 16 byte, entry ref membership.Device -> bool = {
   true
 }
 
-fn emit keeper ref std.vault.Link, target arr 16 byte, output ref buffer byte -> bool = {
+fn emit keeper ref std.vault.Link, target arr 16 byte, self ref membership.journal.Subject, output ref buffer byte -> bool = {
   use membership.journal membership.box std.fswrap std.vault std.fs
-  var self = journal.Subject { }
   if journal.grant keeper self 1 true != fs.Ok || !blobs.same journal.current.origin self.account.id || journal.current.count != 2 then return false
   let fsid = journal.current.fs
   let floor = journal.current.history[0].head
@@ -69,7 +68,7 @@ fn emit keeper ref std.vault.Link, target arr 16 byte, output ref buffer byte ->
   let ok = randombytes nonce && randombytes coins && fswrap.sealchallenge reader.entry.recipient ctx coins nonce wrap && box.sealkey nonce fsid floor box.Transition plain cipher == vault.Ok
   erasebytes coins
   erasebytes nonce
-  if !ok || journal.writerstamp self head 1 keeper != fs.Ok then return false
+  if !ok || journal.writerstamp (copy self) head 1 keeper != fs.Ok then return false
   membership.append output "GRDNKPK1"
   membership.append output wrap
   membership.append output (encode (u32 cipher.len))
@@ -101,10 +100,9 @@ fn part data str, pos int, result ref Part -> bool = {
 -- Authenticate both links before installing either. Each trusted directory
 -- key comes from the Playbit receipt for the locally selected invitation.
 -- A verified sibling is durable evidence even when its package is refused.
-fn install keeper ref std.vault.Link, pair membership.consent.Accounts, sealed str -> std.fs.Status = {
+fn install keeper ref std.vault.Link, pair membership.consent.Accounts, self ref membership.journal.Subject, sealed str -> std.fs.Status = {
   use membership.journal std.fs membership.box std.vault
   if sealed.len < PREFIX + box.HEADER + 17 || sealed.len > MAX || !blobs.same sealed[0..8] "GRDNKPK1" || int (load u32 sealed 1177) != sealed.len - PREFIX then return fs.Invalid
-  var self = journal.Subject { }
   if !journal.identify keeper self || !blobs.same (encode pair.recipient) (encode self.account) || !blobs.same pair.owner.id journal.current.origin then return fs.Denied
   let fsid = journal.current.fs
   let floor = journal.current.floor
@@ -117,7 +115,7 @@ fn install keeper ref std.vault.Link, pair membership.consent.Accounts, sealed s
   var parts = arr 2 Part
   if !part data 8 (ref parts[0]) || !part data parts[0].end (ref parts[1]) then return fs.Damaged
   if parts[1].end != data.len || !blobs.same (sha256 data[parts[0].policy..parts[0].policy + membership.RECORD]) floor then return fs.Damaged
-  if journal.current.count > 2 || journal.current.forked then return fs.Conflict
+  if journal.current.forked then return fs.Conflict
   var checked = journal.current
   for i in 0..2 {
     let p = parts[i]
@@ -129,6 +127,7 @@ fn install keeper ref std.vault.Link, pair membership.consent.Accounts, sealed s
     if ok != fs.Ok then return ok
     if membership.install checked next != fs.Ok then return fs.Damaged
   }
+  if journal.current.count > 2 then return fs.Stale
   for p in parts {
     let applied = journal.acceptpolicy data[p.policy..p.close] data[p.close..p.wrap] false
     if applied != fs.Ok then return applied

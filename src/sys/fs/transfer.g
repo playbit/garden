@@ -9,6 +9,7 @@ type Offer = rec
   status blobs.Status
 
 type Open = rec
+  account arr 16 byte,
   upload bool,
   reply wchan Offer,
   done rchan bool,

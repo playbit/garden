@@ -43,8 +43,11 @@ accepts, Playbit attests to their registered signing key for that offer.
 The owner verifies the attestation and the account-bound device challenge
 before publishing the new roster. The first-reader operator flow closes the
 founding epoch, preserves the owner as writer with a fresh interval, and
-delivers both epoch keys to the reader. Delivering signed file groups and
-encrypted bodies end to end remains open. [Invitation exchange](running.md#verify-an-invited-device)
+delivers both addressed epoch wraps and the signed groups in the founding
+close. An online founder can retain the encrypted file bodies with the
+blob provider. The joined reader fetches the note on first open and can
+reopen it offline. Person-facing create, join and removal are still open.
+[Invitation exchange](running.md#verify-an-invited-device)
 
 Use the existing account admission work to establish principals. Specify
 the membership and epoch protocol, reader and writer grants, device
@@ -82,12 +85,11 @@ reuse the resealed descriptor in the destination and preserve content times.
 Fail a reseal midway and verify that the old destination remains visible.
 Copy a tree from Personal into Team with one internal alias and one link
 to a private file outside the tree. Give a recipient only Team access.
-The internal alias opens the copied target. The external alias retains the
-Personal pair and denies traversal. Inspect a fresh recipient's transfer
-and cache for absence of the external target's descriptor, payload and
-key; copying must issue zero requests for that target. Grant read access
-to the external file and open the same alias without editing it. A write
-through it still requires write access. Repeat with the target deleted.
+The shared copy returns `Denied` before resealing or publishing any
+destination changes. Repeat with separate authority to the external file
+and with that file deleted. Each attempt makes zero requests for the
+target. Remove the external link and repeat the copy. The Team-only
+recipient can open the remapped internal alias after restart.
 Complete the child-edit and direct-parent-edit delete scenarios end to end.
 
 For a program that uses a private shader, give a nonmember only the

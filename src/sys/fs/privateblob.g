@@ -233,7 +233,11 @@ fn locallive expected ref blobs.Pin, live (fn -> bool) -> blobs.Result = {
 
 -- Upload payload first. When the descriptor receives RETAINED, every
 -- object needed to open this revision is already present at the provider.
-fn upload domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> blobs.Status = {
+fn upload domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> blobs.Status = uploadchecked domain id provider (arr 16 byte) {
+  true
+}
+
+fn uploadchecked domain ref Domain, id std.fs.Digest, provider ref shared.Provider, account arr 16 byte, live (fn -> bool) -> blobs.Status = {
   var desc = carrier id DESCRIPTOR
   let found = local desc
   if found.status != blobs.Ok then return found.status
@@ -245,9 +249,11 @@ fn upload domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> b
   var payload = carrier revision.payload (storedsize (load int revision.inner 8))
   let got = local payload
   if got.status != blobs.Ok then return got.status
-  let sent = shared.exchange true payload provider
+  if !live () then return blobs.Unavailable
+  let sent = shared.put payload provider account
   if sent != blobs.Ok then return sent
-  shared.exchange true desc provider
+  if !live () then return blobs.Unavailable
+  shared.put desc provider account
 }
 
 -- The public ID addresses the descriptor ciphertext directly at GET. Carry
