@@ -565,11 +565,14 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
   if !ready then { let _ = send out None }
 }
 
+-- Public pending jobs and receipts already use this namespace. Its
+-- original port is part of the stored identifier, independent of dialing.
 fn providerid p ref Profile -> std.fs.Digest = {
   var identity = buffer 288 byte
   for b in sha256 p.ca[0..p.casize] { push identity b }
-  push identity (byte (p.port >> 8))
-  push identity (byte (p.port & 255))
+  let port = if p.port == 443 && std.ap.equal p.name[0..p.namesize] "ap.playbit.garden" then u16 4434 else p.port
+  push identity (byte (port >> 8))
+  push identity (byte (port & 255))
   for b in p.name[0..p.namesize] { push identity b }
   sha256 identity
 }

@@ -372,9 +372,11 @@ fn profiles = {
   record[10] = 97
   record[11] = 77
   var e = ap.Enrollment { }
-  let builtin = try ap.profile "\0" e
+  var builtin = try ap.profile "\0" e
   assert builtin.port == 443 && std.ap.equal builtin.name[0..builtin.namesize] "ap.playbit.garden"
   assert builtin.casize == 442 && builtin.readcasize == 0 && std.ap.equal builtin.readbase "https://blob.garden"
+  -- Existing public upload jobs bind this digest into their durable receipt.
+  assert hexhash (ap.providerid builtin) "026daa20714d103c406565380c24631f7884c8e40836a312a189a42318829caa"
   let relay = try ap.profile record[0..16] e
   assert relay.casize == 1 && relay.ca[0] == 77 && relay.readbase.len == 0 && relay.readcasize == 0 && e.slot == 0
   let url = "https://cdn.test"
