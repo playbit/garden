@@ -113,8 +113,8 @@ def build(src, program, outdir):
 
 def reap(name):
     """End instance name if it still runs, and delete the files garden made
-    for it in _build. The vzrun process is killed only when its command line
-    names this instance's socket, so a reused pid is left alone."""
+    for it in _build. A process is killed only when its command line names
+    this instance's socket in this checkout, so a reused pid is left alone."""
     try:
         sh([GARDEN, "halt", "-n", name], timeout=30, check=False)
     except subprocess.TimeoutExpired:
@@ -124,12 +124,15 @@ def reap(name):
         pids.add(int(open(os.path.join(REPO, "_build", name + ".pid")).read().strip()))
     except (OSError, ValueError):
         pass
-    # vzrun writes its pid file a moment after it starts.
-    found = subprocess.run(["pgrep", "-f", name + ".sock"], stdout=subprocess.PIPE).stdout.decode().split()
+    # The VM process (GardenVM, which vzrun names) writes its pid file a
+    # moment after it starts; before that it is found by its agent socket,
+    # this checkout's, so a reused name of another checkout is left alone.
+    agent = "agent=" + os.path.join(REPO, "_build", name + ".sock")
+    found = subprocess.run(["pgrep", "-f", re.escape(agent)], stdout=subprocess.PIPE).stdout.decode().split()
     pids.update(int(p) for p in found if p.isdigit())
     for pid in pids:
         cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], stdout=subprocess.PIPE).stdout.decode()
-        if "vzrun" in cmd and name + ".sock" in cmd:
+        if agent in cmd.split():
             for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 2)):
                 try:
                     os.kill(pid, sig)
