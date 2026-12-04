@@ -138,3 +138,21 @@ fn transition keeper ref std.vault.Link, self membership.journal.Subject, plain 
   committed = head
   fs.Ok
 }
+
+fn replace keeper ref std.vault.Link, self membership.journal.Subject, accepted std.vault.FsAccount, entry ref membership.Enrollment, lost std.fs.Digest, first int, last int, published ref arr 32 byte -> bool = {
+  use membership.journal
+  let target = accepted.id
+  let pair = membership.consent.Accounts { self.account, accepted }
+  let index = journal.current.count - 1
+  let replacing = Some change.Replacement { lost, copy entry }
+  var plain = buffer byte
+  if !change.roster self.id index target replacing first last plain then return false
+  for i in 0..journal.current.count {
+    var proofs = buffer byte
+    if !evidence.directory journal.current.history[i] pair proofs then return false
+  }
+  var directory = buffer std.vault.FsAccount
+  change.directory (ref journal.current.history[index]) target (Some lost) directory
+  change.add directory accepted
+  transition keeper self plain directory published == std.fs.Ok
+}

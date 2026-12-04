@@ -49,15 +49,33 @@ fn reply p ref Port, status byte, payload str -> bool = {
   send p.wire.out (copy frame[0..frame.len])
 }
 
-fn offer p ref Port, keeper ref std.vault.Link, target arr 16 byte, share bool, first int, last int -> bool = {
-  use membership.journal membership.consent std.vault std.fs
+-- Every historical certificate must be transferable to the fresh device.
+fn offer p ref Port, keeper ref std.vault.Link, target arr 16 byte, share bool, retired opt std.fs.Digest, first int, last int -> bool = {
+  use membership.journal std.fs
   var self = journal.Subject { }
   if journal.grant keeper self 1 true != fs.Ok then return false
   if share then {
-    if !reader.eligible self first last then return false
+    if let lost = retired then {
+      var prior = journal.current.history[journal.current.count - 1]
+      let index = membership.device prior lost
+      if index < 0 || !blobs.same prior.devices[index].entry.account target || blobs.same target self.account.id then return false
+    } else if !reader.eligible self first last then return false
     var close = buffer byte
-    if !reader.closebytes journal.current.history[0].head close then return false
+    if !reader.closebytes journal.current.history[journal.current.count - 1].head close then return false
   }
+  var entry = membership.Enrollment { role = membership.Reader }
+  var accepted = std.vault.FsAccount { }
+  if !proof p keeper self target share entry accepted then return false
+  if !share then return reply p 0 "GRDNPRF1"
+  var published = arr 32 byte
+  if let lost = retired then {
+    if !reader.replace keeper self accepted entry lost first last published then return false
+  } else if reader.publish keeper self accepted entry first last published != fs.Ok then return false
+  reply p 0 published
+}
+
+fn proof p ref Port, keeper ref std.vault.Link, self membership.journal.Subject, target arr 16 byte, share bool, candidate ref membership.Enrollment, signer ref std.vault.FsAccount -> bool = {
+  use membership.journal membership.consent std.vault
   let key = journal.keyname journal.current.fs self.account.id vault.OwnerKey
   var request = consent.Outstanding { }
   var packet = buffer byte
@@ -82,12 +100,11 @@ fn offer p ref Port, keeper ref std.vault.Link, target arr 16 byte, share bool, 
     let ready, stamp = vault.fsstamp keeper self.account.id self.writer self.recipient
     if ready != vault.Ok || !blobs.same stamp.revision self.stamp.revision || !blobs.same stamp.selection self.stamp.selection then return false
     if journal.current.forked || !blobs.same head journal.current.history[journal.current.count - 1].head then return false
-    let accepted = pending.account
+    signer = pending.account
     if !membership.consume pending entry answer then return false
-    if !share then return reply p 0 "GRDNPRF1"
-    var published = arr 32 byte
-    if reader.publish keeper self accepted entry first last published != fs.Ok then return false
-    return reply p 0 published
+    candidate = entry
+    if !share then return true
+    return evidence.remember consent.Accounts { self.account, copy signer } packet receipt
   }
   false
 }
@@ -184,8 +201,14 @@ fn finish s ref Service, ok bool = {
 fn enroll m ref Mount, p ref Port, keeper ref std.vault.Link, command str, id arr 16 byte -> bool = {
   let text = std.base58.encode id
   if command.len == 6 + text.len && blobs.same command[6..command.len] text then {
-    if blobs.same command[0..6] "offer." then return offer p keeper id false 0 0
-    if blobs.same command[0..6] "share." && m.first >= 2 && m.last >= m.first then return offer p keeper id true m.first m.last
+    if blobs.same command[0..6] "offer." then return offer p keeper id false None 0 0
+    if blobs.same command[0..6] "share." && m.first >= 2 && m.last >= m.first then return offer p keeper id true None m.first m.last
+  }
+  let split = 8 + text.len
+  if command.len > split + 1 && blobs.same command[0..8] "replace." && blobs.same command[8..split] text && command[split] == 46 then {
+    var lost = arr 32 byte
+    if m.first < 2 || m.last < m.first || !read p lost || !blobs.same (std.base58.encode lost) command[split + 1..command.len] then return false
+    return offer p keeper id true (Some lost) m.first m.last
   }
   let sep = 5 + text.len
   if command.len > sep + 1 && blobs.same command[0..5] "join." && blobs.same command[5..sep] text && command[sep] == 46 then return join p keeper id command[sep + 1..command.len]

@@ -1,5 +1,5 @@
 -- The continuing writer can read retained content and write under the new epoch.
-fn main = {
+fn save name str, body str, serial u64, first int = {
   use std.fs
   let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
@@ -7,15 +7,19 @@ fn main = {
   assert ready == fs.Ok
   var s = try grant
   fsclient.body s "owner's first note" "Retained bytes from the owner's private filesystem."
-  let name = "after reader removal"
-  let body = "Only the remaining member has this epoch key."
-  let receipt = fs.recover s (fsclient.id 2)
+  let receipt = fs.recover s (fsclient.id serial)
   if receipt.status == fs.Missing then {
-    let info = fsclient.save s name body 2
-    assert info.file == 3000
+    let info = fsclient.save s name body serial
+    assert info.file == first
   } else {
-    assert receipt.status == fs.Ok && receipt.info.file == 3000
+    assert receipt.status == fs.Ok && receipt.info.file == first
   }
   fsclient.body s name body
   print "founder: new epoch note ready\n"
 }
+
+fn main = save "after reader removal" "Only the remaining member has this epoch key." 2 3000
+
+fn shared = save "before replacement" "Saved while the original reader was enrolled." 3 2000
+
+fn replaced = save "after device replacement" "Only the remaining member has this epoch key." 4 4000

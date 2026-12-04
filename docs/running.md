@@ -1030,7 +1030,38 @@ the granted tree offline. On its first online open of a missing file it
 fetches the encrypted descriptor and payload and verifies the original
 bytes. A later offline open uses the retained local copy.
 
-To remove the first reader, use the policy head printed by `publish`.
+To replace a lost device, use its saved enrollment and the invitation that
+produced it. The founder selects the exact device and a fresh writer
+allocation. The account holder signs in on a fresh Garden disk and accepts
+the new invitation through Playbit.
+
+```sh
+lost=$(python3 "$tool" device-id original.packet original.device)
+# Boot the owner with fsconsent=replace.RECIPIENT_ID.LOST_DEVICE_ID
+# and fsids=FIRST-LAST, substituting the value of $lost for LOST_DEVICE_ID.
+python3 "$tool" replace-offer _build/owner.peer.sock RECIPIENT_ID "$lost" replacement.packet
+```
+
+Keep the predecessor head printed by `replace-offer`. Run the same
+`join`, `challenge`, `answer` and `publish` steps with the fresh device,
+replacement packet and its Playbit receipt. The signed policy retires the
+lost keys and grants the replacement the same role and subtree. Writers get
+new, disjoint file IDs. Run `deliver` and `install` with the new packet and
+receipt. The owner exports a separate hybrid wrap for every historical
+epoch through the successor. After fetching file bodies once, the replacement
+can reopen them offline.
+
+Boot the owner with the removal service and
+`fsconsent=notify.RECIPIENT_ID.PREVIOUS_HEAD` to regenerate the notice for
+the other devices. They can apply it using the `advance` command below.
+A recovered old disk can verify the close. New writes use the fresh key
+immediately after publication.
+
+```sh
+python3 "$tool" notify _build/owner.peer.sock RECIPIENT_ID PREVIOUS_HEAD replacement.notice
+```
+
+To remove an account, use the current policy head printed by `publish`.
 If that reply was lost, boot the owner with `fsconsent=offer.RECIPIENT_ID`
 and run `offer` again with a new packet filename. It prints the owner’s
 current policy head. You can discard that packet.
@@ -1061,7 +1092,7 @@ python3 "$tool" advance _build/recipient.peer.sock OWNER_ID PREVIOUS_HEAD remova
 ```
 
 With the [Go AP test peer](../ap/guest.md#run-two-gardens) selected by
-`GARDEN_AP_FIXTURE`, run the two-device check using the Mac's
+`GARDEN_AP_FIXTURE`, run the three-device recovery check using the Mac's
 guest-reachable IPv4 address. The fixture generates disposable accounts
 and a separate test issuer.
 

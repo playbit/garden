@@ -1173,27 +1173,43 @@ sequenceDiagram
     R->>R: Verify close and retire old write authority
 ```
 
-The encrypted key section of a first-reader transfer is at most 32,768
-bytes. Its header is
-`GRDNKPK1 || nonce_wrap[1169] || box_size_le32`, followed by a transition
-box under the wrapped random key. The wrap uses the enrollment nonce suite
-and the recipient device credential. Its context epoch is SHA-256 of
-`garden.fs.reader.delivery.v1 || founding_head[32]`, distinct from a
-possession challenge. The transition box uses the filesystem and founding
-head as context. Its plaintext starts with `GRDNKEY1` followed by two
-parts in epoch order. Each part contains `policy_size_le32 ||
-roster_box_size_le32 || signed_policy_and_close || epoch_wrap[1169] ||
-encrypted_roster`. Each epoch wrap uses its own signed head and the
-device's credential. The recipient verifies the signed chain and the
-registered account keys from the accepted offer. Installing the roster
-verifies the commitment for each recovered epoch secret.
+A lost-device notice uses `GRDNREP1` with the same two boxes. Between the
+founder allocation and the signed policy it carries the retired device ID
+(32 bytes), replacement enrollment (3,280), its account and verifier (48),
+and a Playbit-attested invitation packet and receipt (2,424). The old device
+can verify the close using its previous key. Other continuing devices can
+import their addressed wraps. The replacement gets its keys separately
+using the invitation it accepted.
 
-The key section is followed by one `size_le32 || GRDNBOX1 ciphertext` per
-member of the signed close, in dependency order. Each group is at most
-71,073 bytes. The complete transfer holds at most 64 groups and 4,581,696
-bytes. The reader checks each writer signature, dependency, and membership
-in the owner's close before retaining its encrypted envelope. Installation
-succeeds after the complete namespace is admitted under the current grant.
+A delivery starts with `GRDNKPK2 || nonce_wrap[1169] || frames_size_le32`.
+The hybrid nonce wrap is addressed to the new device. Its context epoch is
+SHA-256 of `garden.fs.reader.delivery.v2 || invitation_policy_head[32]`.
+There are two to seventeen pairs of length-prefixed transition boxes under
+that random key, in epoch order, bound to the filesystem and invitation
+head. Each length prefix is a little-endian uint32. The first box in each
+pair lists the account ID (16 bytes) and verifier (32) for every distinct
+signer in that epoch’s roster. A signer outside the accepting pair is
+followed by a 2,256-byte invitation packet and a 168-byte issuer receipt.
+The recipient checks the pinned Playbit issuer, filesystem and owner key.
+The second box contains `policy_size_le32 || roster_box_size_le32 ||
+signed_policy_and_close || epoch_wrap[1169] || encrypted_roster`.
+The epoch wrap binds the device and the signed head. The last policy must
+immediately follow the head in the accepted invitation. The receiver
+checks every owner signature and link before installing the chain, then
+checks each unwrapped secret against the signed epoch commitment.
+
+After device possession succeeds, the founder stores the verified packet
+and receipt for each attested account verifier. The lookup key is SHA-256
+of `garden.fs.accepted.verifier.v1 || filesystem[16] || account[16] ||
+verifier[32]`. A subsequent accepted offer for the same verifier can reuse
+the stored evidence. These records let a new device verify historical
+roster signers using Playbit’s attestation.
+
+One `size_le32 || GRDNBOX1 ciphertext` follows for each member of each
+signed close, in epoch order and then dependency order. Each group is at
+most 71,073 bytes. The archive admits at most 64 groups in total. The
+recipient checks each writer signature, dependency and exact inclusion
+in its epoch’s close before retaining the encrypted group.
 
 An owner policy starts with `GRDNPOL1 || filesystem[16] || number_le64 ||
 predecessor[32] || close_hash[32] || roster_hash[32] || epoch_commitment[32]`.

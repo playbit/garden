@@ -1,12 +1,12 @@
 -- Model the owner's GRDNROT1 message independently of the production encoder.
 -- Only the addressed hybrid wrap can install the receiver's successor slot.
 fn advance keeper ref std.vault.Link, reader sys.fs.membership.Enrollment, founder std.fs.Digest, removed arr 16 byte = {
-  use sys.fs sys.fs.membership sys.fs.membership.journal sys.fs.invite.removal std.vault
+  use sys.fs sys.fs.membership sys.fs.membership.journal sys.fs.invite.change sys.fs.invite.removal std.vault
   let fsid = journal.current.fs
   let previous = journal.current.history[2].head
   let id = membership.credential fsid reader.account reader.writer reader.recipient
   var roster = buffer byte
-  assert removal.roster founder 2 removed 900 999 roster
+  assert change.roster founder 2 removed None 900 999 roster
   assert vault.fsgenerate keeper "notice epoch" vault.EpochKey == vault.Ok
   let ready, commitment = vault.fspublic keeper "notice epoch" vault.EpochKey
   assert ready == vault.Ok

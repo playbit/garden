@@ -10,7 +10,7 @@ fn deliver p ref Port, keeper ref std.vault.Link, target arr 16 byte, provider r
     provider.out = Some port
     if !retain keeper self provider then return false
   }
-  if journal.writerstamp self journal.current.history[1].head 1 keeper != std.fs.Ok then return false
+  if journal.writerstamp self journal.current.history[journal.current.count - 1].head 1 keeper != std.fs.Ok then return false
   if !reply p 0 (encode (u32 (package.len + size))) then return false
   history.sendbytes p package && history.sendgroups p keeper self groups
 }
@@ -42,39 +42,41 @@ fn install p ref Port, keeper ref std.vault.Link, owner arr 16 byte, expected st
   false
 }
 
--- Upload only the encrypted carriers named by the founding epoch's signed
--- close. Repeated assignments to one descriptor need one retention receipt.
+-- Upload the encrypted carriers named by the signed closes. Repeated assignments to one descriptor need one retention receipt.
 fn retain keeper ref std.vault.Link, self membership.journal.Subject, provider ref shared.Provider -> bool = {
-  use membership.journal std.fs
-  let floor = journal.current.history[0].head
-  let head = journal.current.history[1].head
-  let got, keys = privateblob.keys keeper floor journal.current.fs floor
-  if got != std.vault.Ok then return false
-  var domain = keys
-  var closed = buffer epochwire.STATEMENTS epochs.Key
-  for member in journal.current.history[1].closed { push closed member }
-  var retained = buffer epochwire.FACTS fs.Digest
-  for member in closed {
-    var signed = buffer byte
-    var clock = u64 0
-    if journal.recovery.retained keeper floor member signed clock != fs.Ok then return false
-    var event = buffer byte
-    if membership.statement journal.current signed event != fs.Ok then return false
-    let body = signed[membership.STATEMENT + membership.SIG..signed.len]
-    let offset = if load u64 signed 0 == membership.statementmagic 1 then 8 else 0
-    let count = load int body offset
-    for i in 0..count {
-      let pos = offset + 8 + 32 * i
-      let id = try decode fs.Digest body[pos..pos + 32]
-      var known = false
-      for item in retained { if blobs.same item id then known = true }
-      if known then continue
-      if retained.len == epochwire.FACTS then return false
-      let saved = privateblob.uploadchecked domain id provider self.account.id {
-        journal.writerstamp self head 1 keeper == fs.Ok
+  use membership.journal
+  let head = journal.current.history[journal.current.count - 1].head
+  for epoch in 1..journal.current.count {
+    use std.fs
+    let floor = journal.current.history[epoch - 1].head
+    let got, keys = privateblob.keys keeper floor journal.current.fs floor
+    if got != std.vault.Ok then return false
+    var domain = keys
+    var closed = buffer epochwire.STATEMENTS epochs.Key
+    for member in journal.current.history[epoch].closed { push closed member }
+    var retained = buffer epochwire.FACTS fs.Digest
+    for member in closed {
+      var signed = buffer byte
+      var clock = u64 0
+      if journal.recovery.retained keeper floor member signed clock != fs.Ok then return false
+      var event = buffer byte
+      if membership.statement journal.current signed event != fs.Ok then return false
+      let body = signed[membership.STATEMENT + membership.SIG..signed.len]
+      let offset = if load u64 signed 0 == membership.statementmagic 1 then 8 else 0
+      let count = load int body offset
+      for i in 0..count {
+        let pos = offset + 8 + 32 * i
+        let id = try decode fs.Digest body[pos..pos + 32]
+        var known = false
+        for item in retained { if blobs.same item id then known = true }
+        if known then continue
+        if retained.len == epochwire.FACTS then return false
+        let saved = privateblob.uploadchecked domain id provider self.account.id {
+          journal.writerstamp self head 1 keeper == fs.Ok
+        }
+        if saved != blobs.Ok then return false
+        push retained id
       }
-      if saved != blobs.Ok then return false
-      push retained id
     }
   }
   true

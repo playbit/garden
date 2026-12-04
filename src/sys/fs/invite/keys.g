@@ -1,13 +1,14 @@
--- The owner exports the two policies, encrypted rosters and recipient-addressed
--- wraps for a founded filesystem's first reader. The outer encryption hides the
--- signed history in transit. The signed policy remains the admission authority.
-const MAX int = 32768
+-- A fresh device receives the complete signed chain through the successor
+-- of its accepted invitation, with a separate addressed wrap for each epoch.
+const PREFIX int = 8 + membership.journal.WRAP + 4
 
-const PREFIX int = 8 + 1169 + 4
+const FRAME int = membership.box.HEADER + 32 + 8 + membership.journal.POLICY_MAX + membership.journal.WRAP + membership.journal.CIPHER_MAX
+const DIR_FRAME int = membership.box.HEADER + 32 + evidence.LIMIT
+const MAX int = PREFIX + (epochwire.CLOSES + 1) * (8 + DIR_FRAME + FRAME)
 
 fn context fsid arr 16 byte, floor std.fs.Digest, id std.fs.Digest -> std.fswrap.Context = {
   var domain = buffer byte
-  membership.append domain "garden.fs.reader.delivery.v1"
+  membership.append domain "garden.fs.reader.delivery.v2"
   membership.append domain floor
   std.fswrap.Context { fsid, sha256 domain, id, std.fswrap.ENROLL_NONCE }
 }
@@ -22,57 +23,84 @@ fn loadrecord key std.fs.Digest, limit int, out ref buffer byte -> bool = {
 
 fn recipient target arr 16 byte, entry ref membership.Device -> bool = {
   use membership.journal
-  if journal.current.history[0].devices.len != 1 || journal.current.history[1].devices.len != 2 then return false
-  let roster = journal.current.history[1].devices
-  let reader = if blobs.same roster[0].entry.account target then roster[0] else roster[1]
-  if !blobs.same reader.entry.account target || reader.entry.role != membership.Reader || reader.entry.scope != 1 then return false
-  entry = reader
-  true
+  if journal.current.count < 2 then return false
+  let prior = journal.current.history[journal.current.count - 2]
+  let current = journal.current.history[journal.current.count - 1]
+  var found = false
+  for member in current.devices {
+    if !blobs.same member.entry.account target then continue
+    var introduced = true
+    for older in prior.devices { if blobs.same older.id member.id then introduced = false }
+    if !introduced then continue
+    if found then return false
+    entry = member
+    found = true
+  }
+  found
 }
 
 fn emit keeper ref std.vault.Link, target arr 16 byte, self ref membership.journal.Subject, output ref buffer byte -> bool = {
-  use membership.journal membership.box std.fswrap std.vault std.fs
-  if journal.grant keeper self 1 true != fs.Ok || !blobs.same journal.current.origin self.account.id || journal.current.count != 2 then return false
-  let fsid = journal.current.fs
-  let floor = journal.current.history[0].head
-  let head = journal.current.history[1].head
+  use membership.journal std.fs
+  if journal.grant keeper self 1 true != fs.Ok || !blobs.same journal.current.origin self.account.id then return false
   var reader = membership.Device { entry = membership.Enrollment { role = membership.Reader } }
   if !recipient target reader then return false
-  var plain = buffer byte
-  membership.append plain "GRDNKEY1"
-  for i in 0..2 {
+  let count = journal.current.count
+  let fsid = journal.current.fs
+  let floor = journal.current.history[count - 2].head
+  let head = journal.current.history[count - 1].head
+  var ctx = context fsid floor reader.id
+  var nonce = arr 32 byte
+  var coins = arr 64 byte
+  var wrap = arr journal.WRAP byte
+  let ok = randombytes nonce && randombytes coins && std.fswrap.sealchallenge reader.entry.recipient ctx coins nonce wrap
+  erasebytes coins
+  var frames = buffer byte
+  let pair = membership.consent.Accounts { self.account, std.vault.FsAccount { target, reader.verifier } }
+  let sealed = ok && epochsfor keeper reader self.id pair floor nonce frames
+  erasebytes nonce
+  if !sealed || journal.writerstamp (copy self) head 1 keeper != fs.Ok then return false
+  membership.append output "GRDNKPK2"
+  membership.append output wrap
+  membership.append output (encode (u32 frames.len))
+  membership.append output frames
+  true
+}
+
+fn epochsfor keeper ref std.vault.Link, reader membership.Device, owner std.fs.Digest, pair membership.consent.Accounts, floor std.fs.Digest, nonce std.fs.Digest, out ref buffer byte -> bool = {
+  use membership.journal
+  let fsid = journal.current.fs
+  for i in 0..journal.current.count {
+    use membership.box std.vault
     let epoch = journal.current.history[i].head
+    var directory = buffer byte
+    if !evidence.directory journal.current.history[i] pair directory then return false
+    var proof = buffer byte
+    if box.sealkey nonce fsid floor box.Transition directory proof != vault.Ok then return false
+    membership.append out (encode (u32 proof.len))
+    membership.append out proof
     var policy = buffer byte
     if !loadrecord (journal.policykey (u64 (i + 1)) false) journal.POLICY_MAX policy then return false
     var cache = buffer byte
-    if !loadrecord (journal.rosterkey fsid epoch self.id) (112 + journal.WRAP + journal.CIPHER_MAX) cache then return false
-    if cache.len < 16 || !blobs.same cache[0..8] "GRDNRST1" || load u32 cache 8 != u32 (i + 1) then return false
-    let offset = 16 + 48 * (i + 1) + journal.WRAP
+    if !loadrecord (journal.rosterkey fsid epoch owner) (16 + 48 * membership.DEVICES + journal.WRAP + journal.CIPHER_MAX) cache then return false
+    if cache.len < 16 || !blobs.same cache[0..8] "GRDNRST1" then return false
+    let n = int (load u32 cache 8)
+    let offset = 16 + 48 * n + journal.WRAP
     let length = int (load u32 cache 12)
-    if length < box.HEADER + 17 || length > journal.CIPHER_MAX || cache.len != offset + length then return false
-    var ctx = fswrap.Context { fsid, epoch, reader.id, fswrap.EPOCH_SECRET }
+    if n < 1 || n > membership.DEVICES || length < box.HEADER + 17 || length > journal.CIPHER_MAX || cache.len != offset + length then return false
+    var ctx = std.fswrap.Context { fsid, epoch, reader.id, std.fswrap.EPOCH_SECRET }
     let status, wrap = vault.fsenvelope keeper epoch reader.entry.recipient ctx
     if status != vault.Ok || wrap.len != journal.WRAP then return false
+    var plain = buffer byte
     membership.append plain (encode (u32 policy.len))
     membership.append plain (encode (u32 length))
     membership.append plain policy
     membership.append plain wrap
     membership.append plain cache[offset..cache.len]
+    var frame = buffer byte
+    if box.sealkey nonce fsid floor box.Transition plain frame != vault.Ok then return false
+    membership.append out (encode (u32 frame.len))
+    membership.append out frame
   }
-  if plain.len > MAX - PREFIX - box.HEADER - 16 then return false
-  var ctx = context fsid floor reader.id
-  var nonce = arr 32 byte
-  var coins = arr 64 byte
-  var wrap = arr 1169 byte
-  var cipher = buffer byte
-  let ok = randombytes nonce && randombytes coins && fswrap.sealchallenge reader.entry.recipient ctx coins nonce wrap && box.sealkey nonce fsid floor box.Transition plain cipher == vault.Ok
-  erasebytes coins
-  erasebytes nonce
-  if !ok || journal.writerstamp (copy self) head 1 keeper != fs.Ok then return false
-  membership.append output "GRDNKPK1"
-  membership.append output wrap
-  membership.append output (encode (u32 cipher.len))
-  membership.append output cipher
   true
 }
 
@@ -81,11 +109,12 @@ type Part = rec
   close int,
   wrap int,
   roster int,
-  end int
+  end int,
+  accounts slice std.vault.FsAccount
 
 fn part data str, pos int, result ref Part -> bool = {
   use membership.journal
-  if pos < 8 || data.len - pos < 8 then return false
+  if pos < 0 || data.len - pos < 8 then return false
   let policy = int (load u32 data pos)
   let roster = int (load u32 data (pos + 4))
   if policy < journal.SIGNED || policy > journal.POLICY_MAX || roster < membership.box.HEADER + 17 || roster > journal.CIPHER_MAX then return false
@@ -93,16 +122,30 @@ fn part data str, pos int, result ref Part -> bool = {
   let wrap = start + policy
   let end = wrap + journal.WRAP + roster
   if end > data.len then return false
-  result = Part { start, start + journal.SIGNED, wrap, wrap + journal.WRAP, end }
+  result.policy = start
+  result.close = start + journal.SIGNED
+  result.wrap = wrap
+  result.roster = wrap + journal.WRAP
+  result.end = end
   true
 }
 
--- Authenticate both links before installing either. Each trusted directory
+fn readframe data str, start int, limit int, nonce std.fs.Digest, fsid arr 16 byte, floor std.fs.Digest, plain ref buffer byte -> int = {
+  use membership.box
+  if data.len - start < 4 then return -1
+  let n = int (load u32 data start)
+  let pos = start + 4
+  if n < box.HEADER + 17 || n > limit || n > data.len - pos then return -1
+  if !box.frame nonce fsid floor box.Transition data[pos..pos + box.HEADER] data[pos + box.HEADER..pos + n] true plain then return -1
+  pos + n
+}
+
+-- Authenticate the chain and the invitation floor before installing any link. Each directory
 -- key comes from the Playbit receipt for the locally selected invitation.
 -- A verified sibling is durable evidence even when its package is refused.
 fn install keeper ref std.vault.Link, pair membership.consent.Accounts, self ref membership.journal.Subject, sealed str -> std.fs.Status = {
-  use membership.journal std.fs membership.box std.vault
-  if sealed.len < PREFIX + box.HEADER + 17 || sealed.len > MAX || !blobs.same sealed[0..8] "GRDNKPK1" || int (load u32 sealed 1177) != sealed.len - PREFIX then return fs.Invalid
+  use membership.journal std.fs std.vault
+  if sealed.len < PREFIX + membership.box.HEADER + 17 || sealed.len > MAX || !blobs.same sealed[0..8] "GRDNKPK2" || int (load u32 sealed 1177) != sealed.len - PREFIX then return fs.Invalid
   if !journal.identify keeper self || !blobs.same (encode pair.recipient) (encode self.account) || !blobs.same pair.owner.id journal.current.origin then return fs.Denied
   let fsid = journal.current.fs
   let floor = journal.current.floor
@@ -110,14 +153,29 @@ fn install keeper ref std.vault.Link, pair membership.consent.Accounts, self ref
   let opened, nonce = vault.fschallenge keeper self.recipient ctx sealed[8..1177]
   if opened != vault.Ok then return fs.Denied
   var data = buffer byte
-  if !box.frame nonce fsid floor box.Transition sealed[PREFIX..PREFIX + box.HEADER] sealed[PREFIX + box.HEADER..sealed.len] true data then return fs.Damaged
-  if data.len < 8 || !blobs.same data[0..8] "GRDNKEY1" then return fs.Damaged
-  var parts = arr 2 Part
-  if !part data 8 (ref parts[0]) || !part data parts[0].end (ref parts[1]) then return fs.Damaged
-  if parts[1].end != data.len || !blobs.same (sha256 data[parts[0].policy..parts[0].policy + membership.RECORD]) floor then return fs.Damaged
+  var parts = buffer Part
+  var pos = PREFIX
+  while pos < sealed.len {
+    if parts.len == epochwire.CLOSES + 1 || sealed.len - pos < 4 then return fs.Damaged
+    var directory = buffer byte
+    pos = readframe sealed pos DIR_FRAME nonce fsid floor directory
+    var accounts = buffer vault.FsAccount
+    if pos < 0 || !evidence.verified (membership.consent.issuer ()) directory pair accounts then return fs.Denied
+    var plain = buffer byte
+    pos = readframe sealed pos FRAME nonce fsid floor plain
+    if pos < 0 then return fs.Damaged
+    let start = data.len
+    membership.append data plain
+    var p = Part { accounts = accounts }
+    if !part data start p || p.end != data.len then return fs.Damaged
+    push parts p
+  }
+  if parts.len < 2 then return fs.Damaged
+  let anchor = parts[parts.len - 2].policy
+  if !blobs.same (sha256 data[anchor..anchor + membership.RECORD]) floor then return fs.Denied
   if journal.current.forked then return fs.Conflict
   var checked = journal.current
-  for i in 0..2 {
+  for i in 0..parts.len {
     let p = parts[i]
     if load u64 data (p.policy + 24) != u64 (i + 1) then return fs.Damaged
     var next = membership.Policy { }
@@ -127,22 +185,19 @@ fn install keeper ref std.vault.Link, pair membership.consent.Accounts, self ref
     if ok != fs.Ok then return ok
     if membership.install checked next != fs.Ok then return fs.Damaged
   }
-  if journal.current.count > 2 then return fs.Stale
+  if journal.current.count > parts.len then return fs.Stale
   for p in parts {
     let applied = journal.acceptpolicy data[p.policy..p.close] data[p.close..p.wrap] false
     if applied != fs.Ok then return applied
   }
-  var directory = buffer vault.FsAccount
-  push directory pair.owner
-  for i in 0..2 {
-    if i == 1 then push directory pair.recipient
+  for i in 0..parts.len {
     let p = parts[i]
     let epoch = journal.current.history[i].head
-    let retained = journal.retainroster keeper epoch data[p.wrap..p.roster] data[p.roster..p.end] directory
+    let retained = journal.retainroster keeper epoch data[p.wrap..p.roster] data[p.roster..p.end] p.accounts
     if retained != fs.Ok then return retained
   }
   if let grant = membership.access journal.current self.id then {
-    if grant.role != membership.Reader || grant.scope != 1 || !blobs.same grant.account self.account.id then return fs.Denied
+    if !blobs.same grant.account self.account.id then return fs.Denied
     let ok, stamp = vault.fsstamp keeper self.account.id self.writer self.recipient
     if ok == vault.Ok && blobs.same self.stamp.revision stamp.revision && blobs.same self.stamp.selection stamp.selection then return fs.Ok
   }

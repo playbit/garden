@@ -23,3 +23,16 @@ fn main = {
   fsclient.reads s opened.file "Retained bytes from the owner's private filesystem."
   print "first reader: verified founder's note, writes denied\n"
 }
+
+fn recovered = {
+  use std.fs
+  let tx, _ = endpoint fs.Attach
+  var root = fs.Root { tx }
+  let ready, offered = fs.session root
+  assert ready == fs.Ok
+  var s = try offered
+  fsclient.body s "owner's first note" "Retained bytes from the owner's private filesystem."
+  fsclient.body s "before replacement" "Saved while the original reader was enrolled."
+  assert (fs.open s "unauthorized" fs.WRITE (fs.any ())).status == fs.Denied
+  print "replacement: verified files from both earlier epochs\n"
+}

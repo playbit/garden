@@ -48,8 +48,9 @@ fn main = {
   use sys.fs sys.fs.invite sys.fs.membership.journal sys.fs.privateblob
   var operator = try invite.bootservice ()
   var keeper = try invite.custody operator
-  assert journal.current.count == 3
-  let head = journal.current.history[2].head
+  assert journal.current.count >= 2
+  let last = journal.current.count - 1
+  let head = journal.current.history[last].head
   var sample = Sample { }
   let ready, account = std.vault.fsaccount keeper
   assert ready == std.vault.Ok
@@ -66,7 +67,7 @@ fn main = {
     sample = try decode Sample bytes
     let missing, _ = privateblob.keys keeper head journal.current.fs head
     assert missing != std.vault.Ok
-    for i in 0..2 {
+    for i in 0..last {
       let previous = journal.current.history[i].head
       let held, old = privateblob.keys keeper previous journal.current.fs head
       assert held == std.vault.Ok
