@@ -366,31 +366,6 @@ const STATEMENT int = 168
 
 fn statementmagic copied bool -> u64 = if copied then load u64 "GRDNCOP1" 0 else load u64 "GRDNSTM1" 0
 
-fn signedgroup state ref State, head std.fs.Digest, id std.fs.Digest, mount std.fs.Epoch, scope int, source int, event str, vault ref std.vault.Link, keyname str -> opt buffer byte = {
-  let i = slot state head
-  if state.forked || i < 0 || event.len < 152 || event.len > epochwire.BYTES || scope < 1 || source < 0 then return None
-  let p = ref state.history[i]
-  let j = device p id
-  if j < 0 || p.devices[j].entry.role != Writer then return None
-  let h = try decode epochwire.Header event[0..96]
-  let e = try decode epochwire.Edit event[96..152]
-  let prefix = author state.fs id mount
-  if h.magic != load u64 "GRDNEPC1" 0 || h.kind != 2 || !blobs.same h.fs state.fs || !blobs.same h.epoch head || e.stamp.seq == 0 || e.stamp.replica[0] != prefix[0] || e.stamp.replica[1] != prefix[1] || e.author != prefix[0] then return None
-  var body = buffer byte
-  if source > 0 then append body (encode source)
-  append body event[96..event.len]
-  if body.len > epochwire.BYTES - 96 then return None
-  let statement = Statement { statementmagic (source > 0), state.fs, head, p.devices[j].entry.account, id, mount, scope, e.stamp.seq, sha256 body }
-  let header = encode statement
-  let status, sig = std.vault.fssign vault keyname std.vault.WriterKey (sha256 header)
-  if status != std.vault.Ok then return None
-  var bytes = buffer byte
-  append bytes header
-  append bytes sig
-  append bytes body
-  Some bytes
-}
-
 fn signedpolicy record Record, vault ref std.vault.Link, keyname str, bytes ref buffer byte -> std.vault.Status = {
   let encoded = encode record
   let status, sig = std.vault.fssign vault keyname std.vault.OwnerKey (sha256 encoded)

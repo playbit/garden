@@ -210,6 +210,39 @@ fn identify keeper ref std.vault.Link, s ref Subject -> bool = {
   false
 }
 
+-- Capture the proposed edit before the vault call. A change of account,
+-- enrolled keys or membership head while signing invalidates the result.
+fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, source int, event str, keeper ref std.vault.Link, out ref buffer byte -> std.fs.Status = {
+  use std.fs std.vault
+  let i = slot current head
+  if i < 0 || i + 1 != current.count || current.forked || !current.history[i].complete then return fs.Denied
+  if event.len < 152 || event.len > epochwire.BYTES || scope < 1 || source < 0 then return fs.Invalid
+  if !s.valid || !blobs.same s.fsid current.fs || !blobs.same current.history[i].openedfor s.id then return fs.Denied
+  let j = device (ref current.history[i]) s.id
+  if j < 0 || current.history[i].devices[j].entry.role != Writer then return fs.Denied
+  let h = try decode epochwire.Header event[0..96]
+  let e = try decode epochwire.Edit event[96..152]
+  let prefix = author current.fs s.id mount
+  if h.magic != load u64 "GRDNEPC1" 0 || h.kind != 2 || !blobs.same h.fs current.fs || !blobs.same h.epoch head || e.stamp.seq == 0 || e.stamp.replica[0] != prefix[0] || e.stamp.replica[1] != prefix[1] || e.author != prefix[0] then return fs.Invalid
+  var body = buffer byte
+  if source > 0 then append body (encode source)
+  append body event[96..event.len]
+  if body.len > epochwire.BYTES - 96 then return fs.Invalid
+  let statement = Statement { statementmagic (source > 0), current.fs, head, s.account.id, s.id, mount, scope, e.stamp.seq, sha256 body }
+  let header = encode statement
+  let status, sig = vault.fssign keeper s.writer vault.WriterKey (sha256 header)
+  if status != vault.Ok then return if status == vault.Full then fs.Full else fs.Denied
+  let checked, now = vault.fsstamp keeper s.account.id s.writer s.recipient
+  if checked != vault.Ok || !blobs.same now.revision s.stamp.revision || !blobs.same now.selection s.stamp.selection then return fs.Denied
+  if current.forked || current.count != i + 1 || !blobs.same current.history[i].head head then return fs.Conflict
+  var bytes = buffer byte
+  append bytes header
+  append bytes sig
+  append bytes body
+  out = bytes
+  fs.Ok
+}
+
 fn grant keeper ref std.vault.Link, s ref Subject, scope int, writing bool -> std.fs.Status = {
   use std.fs
   if !identify keeper s then return fs.Denied
