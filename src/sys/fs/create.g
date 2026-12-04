@@ -14,19 +14,6 @@ fn status s std.vault.Status -> std.fs.Status = {
   }
 }
 
--- Before the owner pin commits, a different explicit creation request may
--- use the same empty archive. Its draft policy and keys have separate names.
-fn identity archive arr 16 byte, account std.vault.FsAccount, first int, last int -> arr 16 byte = {
-  var bytes = buffer byte
-  membership.append bytes "garden.fs.create.v1\0"
-  membership.append bytes archive
-  membership.append bytes (encode account)
-  membership.append bytes (encode first)
-  membership.append bytes (encode last)
-  let digest = sha256 bytes
-  try decode arr 16 byte digest[0..16]
-}
-
 type Founder = rec
   account std.vault.FsAccount,
   owner std.fs.Digest,
@@ -113,11 +100,13 @@ fn create keeper ref std.vault.Link, archive arr 16 byte, first int, last int ->
   if first < 2 || last < first || last == 9223372036854775807 || blobs.same archive (arr 16 byte) then return fs.Invalid
   let ready, account = std.vault.fsaccount keeper
   if ready != std.vault.Ok then return status ready
-  let fsid = identity archive account first last
+  let claim = journal.Founding { load u64 "GRDNFND1" 0, archive, account, first, last }
+  let fsid = journal.foundingid claim
   if journal.current.pinned then {
     if !blobs.same journal.current.fs fsid || !blobs.same journal.current.origin account.id then return fs.Conflict
   } else {
-    if history.len != 0 || epocharchive.active () then return fs.Conflict
+    let reserved = journal.reserve claim
+    if reserved != fs.Ok then return reserved
     filesystem = fsid
     publication.domains[0] = fsid
     var founder = Founder { account = account }
@@ -140,7 +129,7 @@ fn provision m ref Mount -> std.fs.Status = {
     let opened = recordmount storage
     if opened != 0 then return fs.status (blobs.failure opened)
   } else return std.fs.Unavailable
-  let restored = restore m std.fs.Ok
+  let restored = loadmount m std.fs.Ok true
   if restored != std.fs.Ok then return restored
   if let notices = m.notices then if let first = recv notices then {
     var grant = first

@@ -1181,6 +1181,16 @@ reader authenticates every frame before returning the object.
 
 #### Local private mount
 
+The local creation service reserves the empty archive under SHA-256 of
+`garden.fs.create.intent.v1`. Its 88-byte record is `GRDNFND1`, the
+16-byte physical archive ID, the confirmed 16-byte account ID and its
+32-byte verifier, then the founding writer's inclusive bounds as two
+little-endian signed 64-bit integers. The first 16 bytes of SHA-256 of
+this record form the logical filesystem ID. The reservation commits before
+any vault key allocation. An unpinned reserved archive admits only a
+matching creation request. The final pin selects the existing membership
+journal and roster format.
+
 A private archive has one immutable anchor under SHA-256 of the ASCII
 string `garden.fs.mount.pin.v1`. Its 2,144 bytes are `GRDNMNT1`, the
 locally verified owner's 16-byte account ID and 32-byte Ed25519 public

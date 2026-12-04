@@ -55,6 +55,17 @@ def run(private, host):
         filesystem("fscreate", create, b"needs the confirmed owner's unlocked vault", denied)
         signin("alice")
         filesystem("fscreate", [], b"needs a valid founding File ID interval", denied)
+        boot(["fs=2", "vault=3", *create], ["_build/tests/fsfounder/reserve.g.bin", instance.vault])
+        subprocess.run(["node", "host/macos/profile.mjs", BUILD / (instance.name + ".vault"), secret],
+                       cwd=pong.REPO, check=True, timeout=25)
+        adapter.wait_log(instance.name, b"founder: reserved archive and allocated vault keys")
+        instance.cut()
+        filesystem("fs", [], denied)
+        # An abandoned preparation used to leave four keys and an import per
+        # interval. More requests than would fill the 37 slots still leave room
+        # to finish the original owner's policy.
+        for first in range(2000, 2010):
+            filesystem("fscreate", [f"fsids={first}-{first}"], b"conflicts with the existing archive", denied)
         filesystem("fscreate", create, ready, denied)
         filesystem("fscreate", create, ready, denied)
         filesystem("fscreate", ["fsids=2000-2999"], b"conflicts with the existing archive", denied)

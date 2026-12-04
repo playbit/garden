@@ -1062,7 +1062,7 @@ fn sessions m ref Mount, mounted std.fs.Status = {
   }
 }
 
-fn restore m ref Mount, admission std.fs.Status -> std.fs.Status = {
+fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Status = {
   use membership.journal std.fs
   initialize m
   if admission != fs.Ok then return admission
@@ -1070,12 +1070,18 @@ fn restore m ref Mount, admission std.fs.Status -> std.fs.Status = {
   if pin == fs.Ok then {
     filesystem = journal.current.fs
     publication.domains[0] = filesystem
-  } else if pin != fs.Missing then return pin
+  } else if pin != fs.Missing then return pin else if !creating then {
+    let reserved, claim = journal.founding ()
+    if reserved == fs.Ok then return if blobs.same claim.physical m.filesystem then fs.Denied else fs.Damaged
+    if reserved != fs.Missing then return reserved
+  }
   let mounted = archive.restore GENERATIONS
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
   journal.replay ()
 }
+
+fn restore m ref Mount, admission std.fs.Status -> std.fs.Status = loadmount m admission false
 
 fn run m ref Mount, admission std.fs.Status = {
   let mounted = restore m admission

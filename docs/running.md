@@ -924,8 +924,9 @@ Reads and replacements of existing files also work on a boot without a range.
 
 Creation requires an empty filesystem namespace and a confirmed local
 account. Retry an interrupted creation boot with the same account and
-interval. The existing owner pin prevents another account or allocation from
-taking over. The end-to-end check uses a disposable AP for initial sign-in
+interval. Garden reserves the archive for that request before generating
+vault keys. Ordinary file sessions stay closed across restarts until the
+owner pin commits. The end-to-end check uses a disposable AP for initial sign-in
 and cold boots the filesystem offline.
 [AP test peer](../ap/guest.md#run-two-gardens) · [Owner creation check](../tools/sharing/test-fs-create.py)
 

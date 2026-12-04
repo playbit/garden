@@ -171,8 +171,8 @@ replica can establish only the latest head it has learned.
 The operator selects the creation service for one boot of an empty archive.
 The vault supplies the confirmed owner's account verifier. The filesystem
 derives its logical ID from the physical archive ID, account credential and
-founding writer interval. An interrupted attempt with the same inputs reuses
-the same vault keys. The first roster grants that device write access at the
+founding writer interval. It commits this choice on the empty archive before
+allocating vault keys. Every retry uses the same keys and interval. The first roster grants that device write access at the
 root, restricted to the chosen interval for births.
 
 ```mermaid
@@ -180,6 +180,7 @@ sequenceDiagram
     participant C as Creation service
     participant V as Owner's vault
     participant A as Local archive
+    C->>A: Reserve the empty archive for this account and interval
     C->>V: Enroll writer and recipient keys for the confirmed account
     C->>V: Sign first policy and invitation, wrap epoch key to this device
     C->>A: Save verified encrypted roster and signed policy
@@ -189,9 +190,9 @@ sequenceDiagram
 ```
 
 The pin makes the prepared records visible to ordinary filesystem mounts.
-Before it commits, a power cut leaves the namespace as it was. After it
-commits, the normal service can reopen the signed policy and addressed
-wrap offline. The creation boot admits no file sessions. Boot a regular
+Once the reservation commits, a power cut leaves the archive closed to
+ordinary mounts until that owner completes creation. After the pin commits,
+the normal service can reopen the signed policy and addressed wrap offline. The creation boot admits no file sessions. Boot a regular
 filesystem with a subrange of the signed allocation to create files.
 The relay receives encrypted records and file bytes. Each enrolled endpoint
 retains decoded revisions in its private record store. Anyone who can read
