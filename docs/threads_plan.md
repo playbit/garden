@@ -17,6 +17,9 @@ Status: design spec, draft for review. Nothing here is built.
 - Whether to build the workers at all, or to stop at fast channels
   between cells. Section 2.2 puts two measurements before step T5. **Q0.**
 - Whether `go` becomes `coro_spawn` (4.4, **Q2**).
+- Whether a worker gets its own copy of the globals and no shared
+  scheduler, as in Goose (2.3, **Q7**). That would replace E039 and
+  most of section 5.
 
 [Concurrency invariants](concurrency.md) · [Coroutines and channels](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
 [Cells and supervisor threads](m3.md) · [Data stacks](stacks.md) · [Shared ABI](../cell/sys.h) · [Task pipes](../cell/task.h)
@@ -242,6 +245,64 @@ If the ring comes within about ten times of the in-cell channel and
 agents manage it, what is left of the case for T5 is the cheap start and
 the rich messages, and it should be argued again with those numbers in
 hand. Otherwise T5 goes ahead. The factor of ten is a proposal.
+
+### 2.3 A third shape: a worker with its own globals
+
+Raised on 2026-12-04, after the decision above. Not decided (**Q7**).
+
+[Goose](https://aardappel.github.io/goose/) starts a worker with
+`thread_spawn` on an OS thread. Its home page says a worker "is compiled
+as its own program with its own data stacks and its own copies of the
+globals", and that flat values cross between workers through typed
+queues by one `memcpy`. The language has no shared mutable memory, no
+locks and no atomics. A worker stays on its thread: nothing is stolen.
+
+| | Sections 3 to 5 of this spec | Goose's model |
+|---|---|---|
+| A writable global in a parallel unit | Refused (E039) | The unit has its own copy |
+| Where a unit runs | On any helper, and it may be stolen | On one thread for its life |
+| Scheduler | Shared: rings, an injection queue, stealing, locked channels | None shared. Each worker runs today's single-thread runtime. |
+| What crosses between units | Any value, over channels | Flat values, over queues |
+
+The copy answers the weakest point of 4.2. An app keeps its state in
+globals, so E039 refuses most functions an app would want to run in
+parallel. With a copy, a worker reads that state as it was at the start
+and writes only its own.
+
+It also removes most of section 5. With no shared run queue there is
+nothing to steal, and a channel inside a worker needs no lock.
+
+Garden can carry this model two ways.
+
+1. **A cell per worker.** `thread_spawn f args` is a spawn whose RAM
+   starts as a copy of the parent's and not of the pristine binary, with
+   the child entering at `f`. The cell is stopped at the `SPAWN` op, so
+   `sv` can take the copy. No registers are restored. A cell stays
+   single-threaded, and the launcher, seccomp, the kernel hook and the
+   invariants stand. It needs a fast start (2.2) and the ring between
+   cells.
+2. **A thread in the cell** with a copy of the globals for each worker,
+   as Goose does it. A start costs microseconds and no task is made. It
+   needs step T5 as written, and a way for one address space to hold
+   several sets of globals: either every global access goes through a
+   base that differs by worker, or each function a worker reaches is
+   compiled a second time.
+
+What either carrier has to settle:
+
+- **What is copied.** Runtime state (frames, channels, the completion
+  queue) starts fresh in the child. The checker knows which globals `f`
+  reaches (lang/roots.c), so the copy can be those alone.
+- **Handles.** A handle in a copied global names nothing in the child.
+  It reads as moved, or the checker refuses an `f` that reaches it.
+- **Variable-size globals.** They live on data stacks, outside `.bss`.
+  **Guess:** the copy maps a copy of each such stack's live pages.
+- **Unverified:** whether a Goose worker's globals start from the
+  spawner's current values or from their initial ones. The spec page
+  did not load past its section 5 from where this was written.
+
+The measurements of 2.2 choose the carrier: what a ring hand-off costs,
+and where the milliseconds of a spawn go.
 
 ## 3) The model
 
@@ -857,6 +918,9 @@ current frame, so the struct stays small.
 - **Q0.** Build the workers at all (2.2)? Proposed: measure the ring
   between cells and the agent benchmark before T5, and decide then.
   Which of the two comes first is also open.
+- **Q7.** Take Goose's model, a worker with its own copy of the
+  globals and no shared scheduler (2.3)? If so, as a cell or as a
+  thread in the cell? Proposed: decide with the numbers of 2.2.
 - **Q1.** Decided: a start form of its own, `thread_spawn` (4.4).
 - **Q2.** Rename `go` to `coro_spawn` (4.4)? Proposed: if the benchmark
   shows no loss.
