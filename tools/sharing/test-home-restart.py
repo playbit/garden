@@ -2,11 +2,10 @@
 """A Home that restarts still reaches the vault, and typing leaves no key on the disk.
 
 Home owns the display and faults on F12. Init restarts it and gives the new
-Home a new control Channel to the vault. The AP client's worker for the old
-Home must end with it: a worker left behind keeps five of the cell's 64 data
-stacks, and the ninth restart would find none. The email and account key are
-then typed, key by key, so no clipboard fixture carries them, and the store
-image is scanned for both after the sign-in."""
+Home a new control Channel to the vault. The AP keeps one account worker,
+releases each old binding and reports the account status to its replacement.
+After repeated restarts the test types the email and account key and scans
+the store image for both."""
 import argparse
 import importlib.util
 import os

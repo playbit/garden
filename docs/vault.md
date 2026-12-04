@@ -327,8 +327,9 @@ the two records would be part of every coroutine frame of the cell. One
 function sends a request and another takes its reply, so the two byte
 arrays share a data stack, and a signature or a derived key comes back
 as a fixed array. A cell has 64 data stacks and a coroutine keeps its
-deepest chain's for life. A coroutine that stays does its vault work in
-a worker that ends.
+deepest chain's for life. The AP's account worker keeps its reservation
+across Home restarts. Each pending account proof has a separate worker
+that ends when the proof completes or its Home binding closes.
 [Frame and stack cost](measurements/vault-signing.md#static-data)
 
 ## The stored root
@@ -566,11 +567,10 @@ record leaves a key the AP client forgets at the first profile record
 after its next start.
 [Running two Gardens](../ap/guest.md#run-two-gardens)
 
-When Home restarts, the AP client tells the old Home's worker to stop
-and waits for its end before it serves the new Home. The worker forgets
-the key of an attempt its Home left unconfirmed. The AP client then reads
-the vault again, which forgets a key from a Home that ended between its
-deposit and its BEGIN.
+When Home restarts, the AP account worker releases any pending proof and
+its unconfirmed key. It reloads the vault to clear a key deposited just
+before the old Home ended. The new Home receives the resulting account
+status and starts its own sequence of sign-in attempts on fresh channels.
 
 When the vault's cell ends, init says so and the run goes on. The AP
 client's requests then get Closed, and what it holds in memory still
