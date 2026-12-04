@@ -42,6 +42,7 @@ type State = rec
   maxdelay int,
   backoff int,
   activity int,
+  pacetime int,
   validated bool,
   confirmed bool,
   handshakekeys bool
@@ -52,6 +53,11 @@ type Alarm = rec time int, space int, loss bool
 const NEVER int = 0x7fffffffffffffff
 const GRANULARITY int = 1000000
 
+-- Bound a burst to ten in-flight datagrams. After that, release a token
+-- every tenth of a timer tick. ACK-only packets consume no token.
+const SEND_INTERVAL int = GRANULARITY / 10
+
+fn sendat s ref State -> int = larger 0 (s.pacetime - 9 * SEND_INTERVAL)
 fn smaller a int, b int -> int = if a < b then a else b
 fn larger a int, b int -> int = if a > b then a else b
 fn plus a int, b int -> int = if a > NEVER - b then NEVER else a + b
@@ -94,6 +100,7 @@ fn sent s ref State, space int, pn int, now int, bytes int, eliciting bool -> bo
     q.pure[pn % 128] = Sample { pn + 1, now }
     return true
   }
+  s.pacetime = plus (larger now s.pacetime) SEND_INTERVAL
   s.packets[s.npackets] = Sent { space, pn, now, bytes, eliciting }
   s.npackets = s.npackets + 1
   s.flight = s.flight + bytes
@@ -286,6 +293,7 @@ fn timer s ref State, now int -> Alarm = {
     let delay = times (pto s false) (int (u64 1 << u64 s.backoff))
     alarm = Alarm { plus s.activity delay, level, false }
   }
+  if alarm.time >= 0 && !s.confirmed && !s.validated && s.handshakekeys then alarm.space = 1
   alarm
 }
 

@@ -1,11 +1,11 @@
 -- Client bindings for the QUIC system cell, sys.quic.main.
 
 -- Authenticated QUIC connections and ordered streams. A
--- connection and each stream allow one outstanding operation. A caller
--- can use separate streams in separate coroutines.
-type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13
+-- connection and each stream allow one outstanding reply. The one-way
+-- Drain interrupts input waits. Separate streams can use separate coroutines.
+type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13 | SendStatus#14 | Drain#15
 
-type Status = enum#u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6
+type Status = enum#u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6 | Drained#7
 type Header = rec op Op, status Status
 
 -- These records have the Channel wire layout in cell/quic.h. Distinct
@@ -203,5 +203,10 @@ fn read s ref Stream -> Result = readresult s false
 -- a turn to service other local channels without hot-polling the provider.
 fn waitread s ref Stream -> Result = readresult s true
 
+-- The send direction remains observable after its last application write.
+fn sendstatus s ref Stream -> Status = if send s.out (encode Header { op = SendStatus }) then writestatus s SendStatus else Lost
+
+-- Finish the sending direction. Reads can continue to Eof.
 fn finish s ref Stream -> Status = if send s.out (encode Header { op = Fin }) then writestatus s Fin else Lost
+
 fn reset s ref Stream -> Status = if send s.out (encode Header { op = Reset }) then writestatus s Reset else Lost

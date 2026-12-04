@@ -102,7 +102,11 @@ The UDP endpoint sends and receives one `sys_udp_datagram` per message. Its
 eight-byte header contains kind, a port in native byte order, and four IPv4
 address octets. Up to 1,452 bytes follow, including zero for an empty
 datagram. Oversized incoming packets are discarded whole. A full supervisor
-mailbox pauses reception. A full Linux send buffer returns `SYS_E_FULL`.
+mailbox pauses reception. A full mailbox or Linux send buffer returns `SYS_E_FULL`.
+The IPv4 socket sets Don't Fragment. If Linux rejects a send of at most
+1,200 bytes with EMSGSIZE, the device returns a header-only
+`SYS_UDP_PATH_TOO_SMALL` event for that destination. The provider stops its
+connections to that peer.
 A `sys_udp_timer` replaces the endpoint's one-shot monotonic deadline.
 Zero disarms it. Expiration echoes the armed deadline, so the caller can
 recognize an event already queued before a replacement. A `sys_udp_route`
@@ -114,7 +118,8 @@ The final receive capability's release closes the socket and timer.
 
 All fields have Garden's little-endian C layout. The operation and status
 are unsigned 32-bit values. Requests set status to zero. Each response
-echoes its operation. Keep one outstanding request on each connection or
+echoes its operation. DRAIN has no response and can interrupt an outstanding
+input wait. Keep one outstanding request expecting a reply on each connection or
 stream, including across delegates. A request initially refused by
 `MSG_SEND` stays with the caller. A closed response Channel ends the
 corresponding conversation. The precise offsets and limits live in
@@ -125,19 +130,37 @@ corresponding conversation. The precise offsets and limits live in
 | Service | CONNECT with a fresh reply Channel | Connection endpoints after certificate chain, validity, DNS name, handshake and ALPN checks succeed. |
 | Service | CONNECT_OPEN with a private 32-byte scope and 1–256 replay-safe prefix bytes | The provider opens stream 0 and delivers its prefix once. The first OPEN on the verified connection returns that stream. |
 | Connection | OPEN | Endpoints for a locally initiated bidirectional stream, or AGAIN at the stream limit. |
+| Connection | OPEN_UNI / ACCEPT_UNI | Open a local unidirectional stream, or accept a peer unidirectional stream. ACCEPT_UNI waits up to 200 ms before returning AGAIN. |
+| Connection | DRAIN | One-way, valid through connection closure. Stop receiving new datagrams and finish input waits using queued streams, bytes, FIN and resets. Pending and future ACCEPT_UNI and WAIT_READ return DRAINED when no input is available. CLOSE can then carry the application result. |
 | Connection | ACCEPT | Endpoints for a peer-initiated bidirectional stream, or AGAIN while none is pending. |
 | Stream | WRITE with 1–2,048 bytes | OK accepts all bytes into the send window. AGAIN accepts zero. Retry the same bytes. |
 | Stream | READ | OK carries 1–2,048 bytes. AGAIN means no bytes ready. EOF follows the final byte. |
 | Stream | WAIT_READ | Same ordered read as READ. Waits for data, EOF or reset for up to 200 ms, then returns AGAIN so the caller can service other channels. |
 | Connection | CLOSE | Sends an application close with the supplied little-endian 62-bit code in a u64. The connection and stream endpoints then close. |
+| Stream | SEND_STATUS | Observe the local send direction. OK means open, EOF means locally finished, STREAM_RESET means canceled and INVALID means receive-only. |
 | Stream | FIN | Ends local writes after the accepted bytes. Reads continue. |
 | Stream | RESET | Abandons both directions. A peer's reset of one direction is reported on that direction. |
 
+When all twelve stream endpoints are issued and a matching peer stream is
+queued, ACCEPT_UNI returns INVALID during DRAIN. After peer closure, both
+ACCEPT and ACCEPT_UNI return INVALID under the same conditions, or LOST
+when no stream of the requested type is queued. The caller can release an
+issued endpoint and retry the accept to receive the queued stream.
+
 A stream's local send buffer remains valid until the peer acknowledges its
 bytes. Reading consumes bytes and advances both stream and connection flow
-control. Dropping a live stream abandons it. Dropping a connection ends its
-streams. Loss of the connection closes all its endpoint pairs and releases
-transport state. Closing the service leaves established connections usable.
+control. Dropping a live stream abandons it. Dropping a live connection ends
+its streams. On connection loss the provider discards packet keys and
+recovery state. Issued receive endpoints can still read their contiguous
+buffered bytes. They report EOF after all bytes through FIN, STREAM_RESET
+for a reset and LOST for incomplete input. A STOP_SENDING already processed
+remains observable through SEND_STATUS. A retained endpoint counts toward
+the same twelve-stream limit until its caller drops it.
+
+If incoming peer streams were awaiting ACCEPT or ACCEPT_UNI at connection
+loss, the connection keeps its slot until the caller accepts the last one
+or drops the connection. Otherwise loss frees the slot immediately. Closing
+the service leaves established connections usable.
 
 The provider sends datagrams of at most 1,200 bytes. The handshake deadline
 is five seconds and the advertised idle timeout is thirty seconds.
@@ -199,7 +222,11 @@ With a certificate trust anchor the G client verifies P-256 ECDSA or Ed25519 cre
 directly pinned leaf or a chain to a supplied DER anchor, with at most four
 intermediates. It checks DNS SAN, certificate validity, issuer constraints
 and the server's CertificateVerify and Finished before offering a connection.
-A DNS wildcard may occupy the entire leftmost label. Peers
+A DNS wildcard may occupy the entire leftmost label. Garden has no TLS
+client credential. During a full handshake it answers a server certificate
+request with an empty Certificate and Finished. AP account authentication
+uses the application protocol.
+Peers
 requiring RSA signatures or certificate revocation checks fall outside this
 profile. Unknown critical extensions and unsupported policy or name constraints
 cause certificate validation to fail. [TLS 1.3 compliance requirements](https://www.rfc-editor.org/rfc/rfc8446.html#section-9.1)
@@ -247,7 +274,8 @@ TLS HelloRetryRequest remains unsupported. [QUIC and TLS](https://www.rfc-editor
 The native provider holds four connection slots, four locally initiated and
 four peer-initiated stream slots per connection, and twelve
 simultaneously issued stream endpoints across its dispatcher. The stream
-service reports AGAIN at the admission limit. Each stream buffers 8 KiB of
+service normally reports AGAIN at the admission limit. The [caller contract](#caller-contract)
+describes accept results during teardown. Each stream buffers 8 KiB of
 incoming data and 8 KiB waiting to send. Once the packet engine accepts a
 STREAM frame it retains the bytes for retransmission. Each stream can track
 128 frame acknowledgments, covering 115.5 KiB with 924-byte payloads.
@@ -255,7 +283,8 @@ RFC 9002 recovery tracks at most 128 in-flight packets per
 connection across three packet number spaces. The dispatcher sends at most
 ten packets per connection before scheduling its next wake.
 
-Use a built checkout for the RFC vectors and the independent peer.
+The [client conformance table](quic-conformance.md) maps RFC obligations to evidence,
+profile limitations and open checks. Use a built checkout for the vectors and independent peers.
 
 ```sh
 gmake quic-vectors

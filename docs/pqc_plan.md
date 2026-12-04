@@ -107,12 +107,14 @@ flowchart LR
 
 ## 3. AP and account authentication
 
-Coordinate the vault, Playbit account authority and the AP verifier.
-The current AP login signs the account challenge with a 64-byte Ed25519
-proof. Uploads use the admitted session. Version the proof on the wire and the verifier at
-the authority. Enroll an ML-DSA credential through an authenticated account
-operation. If a transition uses dual signatures, bind both keys to the
-account and require both signatures over the same versioned challenge.
+Playbit enrolls, rotates and recovers the account credential. The AP verifies
+one sign-in challenge on stream 0 of the v3 connection. An enrolled account
+must supply both Ed25519 and ML-DSA-65 signatures over the same account,
+verifier and challenge. Accounts with an existing Ed25519-only verifier can
+still sign in with their current key. Sharing and uploads use the admitted
+connection. [Playbit account authority](https://github.com/playbit/archipelago/pull/1160) ·
+[Garden AP verifier](https://github.com/playbit/garden-ap/pull/7)
+
 Migrate the AP's TLS authentication with the operator of its trust anchor.
 [AP login proof](../ap/protocol.md#email-sign-in) ·
 [Account key custody](sharing.md#sign-out-and-the-authority-gate)
@@ -120,9 +122,9 @@ Migrate the AP's TLS authentication with the operator of its trust anchor.
 **Accept**
 
 - Enroll, sign in, upload, rotate, recover on a new device and revoke a
-  disposable account. Current proofs work only for their own protocol and
-  challenge. Check that the AP can verify both using only the account's
-  public credentials. After cutover, an old credential or incomplete dual
+  disposable account. Verify that the AP checks both signatures against the
+  account’s public verifier and rejects a proof for another account, server
+  name or challenge. After cutover, an old credential or incomplete dual
   proof fails. Revocation invalidates sessions and resume tokens within the
   [existing admission deadline](../ap/protocol.md#token-lifetime-and-reconnect).
 - On a fresh guest, verify a PQ handshake signature using a chain with PQ
