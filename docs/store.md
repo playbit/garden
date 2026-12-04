@@ -1181,15 +1181,18 @@ reader authenticates every frame before returning the object.
 
 #### Local private mount
 
-The local creation service reserves the empty archive under SHA-256 of
-`garden.fs.create.intent.v1`. Its 88-byte record is `GRDNFND1`, the
-16-byte physical archive ID, the confirmed 16-byte account ID and its
-32-byte verifier, then the founding writer's inclusive bounds as two
-little-endian signed 64-bit integers. The first 16 bytes of SHA-256 of
-this record form the logical filesystem ID. The reservation commits before
-any vault key allocation. An unpinned reserved archive admits only a
-matching creation request. The final pin selects the existing membership
-journal and roster format.
+The local creation service reserves the empty archive in physical generation
+slot 1, under SHA-256 of `GRDNFIL1` followed by little-endian uint64 1.
+Its 88-byte record is `GRDNFND1`, the 16-byte physical archive ID, the
+confirmed 16-byte account ID and its 32-byte verifier, then the founding
+writer's inclusive bounds as two little-endian signed 64-bit integers.
+The first 16 bytes of SHA-256 of this record form the logical filesystem ID.
+The reservation commits before any vault key allocation. Older services see
+an unknown archive format at slot 1 and refuse the mount. The current
+service opens an unpinned reservation only to resume its original request.
+The membership pin activates the signed journal. On these archives physical
+slot 2 holds logical generation 1, and logical generation *g* uses physical
+slot *g* + 1. Logical receipt numbers and history capacity are unchanged.
 
 A private archive has one immutable anchor under SHA-256 of the ASCII
 string `garden.fs.mount.pin.v1`. Its 2,144 bytes are `GRDNMNT1`, the
@@ -1236,7 +1239,7 @@ durable, the ordinary journal replay restores the completed close offline.
 
 ### Verified membership journal (GRDNEPC1)
 
-Slot 1 selects the archive format. A verified mount starts with a founding
+The first logical journal slot selects its format. A verified mount starts with a founding
 record, then appends one verified close or namespace statement per slot under
 the same consecutive generation keys as GRDNFIL7. A paired mount continues to
 read and write its existing formats. Mixing the two histories fails mount.

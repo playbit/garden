@@ -86,12 +86,18 @@ fn status s blobs.Status -> std.fs.Status = {
   fs.Damaged
 }
 
-fn key generation int -> std.fs.Digest = {
+-- A locally founded archive starts with its permanent format marker.
+-- Generation numbers inside signed records and receipts still start at one.
+global journalbase int
+
+fn physicalkey slot int -> std.fs.Digest = {
   var b = arr 16 byte
   store b 0 (load u64 "GRDNFIL1" 0)
-  store b 8 generation
+  store b 8 slot
   sha256 b
 }
+
+fn key generation int -> std.fs.Digest = physicalkey (journalbase + generation)
 
 fn receipt grant int, id std.fs.RequestId -> int = {
   for i in 0..history.len {
@@ -1070,11 +1076,15 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   if pin == fs.Ok then {
     filesystem = journal.current.fs
     publication.domains[0] = filesystem
-  } else if pin != fs.Missing then return pin else if !creating then {
-    let reserved, claim = journal.founding ()
-    if reserved == fs.Ok then return if blobs.same claim.physical m.filesystem then fs.Denied else fs.Damaged
-    if reserved != fs.Missing then return reserved
-  }
+  } else if pin != fs.Missing then return pin
+  let reserved, claim = journal.founding ()
+  if reserved == fs.Ok then {
+    if !blobs.same claim.physical m.filesystem then return fs.Damaged
+    if pin == fs.Ok then {
+      if !blobs.same (journal.foundingid claim) journal.current.fs || !blobs.same claim.account.id journal.current.origin then return fs.Damaged
+    } else if !creating then return fs.Denied
+    journalbase = 1
+  } else if reserved != fs.Missing then return reserved
   let mounted = archive.restore GENERATIONS
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged

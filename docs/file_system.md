@@ -191,7 +191,9 @@ sequenceDiagram
 
 The pin makes the prepared records visible to ordinary filesystem mounts.
 Once the reservation commits, a power cut leaves the archive closed to
-ordinary mounts until that owner completes creation. After the pin commits,
+ordinary mounts until that owner completes creation. The first physical
+journal slot identifies the format, so an older service also refuses the
+reserved mount. After the pin commits,
 the normal service can reopen the signed policy and addressed wrap offline. The creation boot admits no file sessions. Boot a regular
 filesystem with a subrange of the signed allocation to create files.
 The relay receives encrypted records and file bytes. Each enrolled endpoint

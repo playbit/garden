@@ -17,6 +17,8 @@ fn main = {
   assert status == vault.Ok
   let claim = journal.Founding { load u64 "GRDNFND1" 0, m.filesystem, account, m.first, m.last }
   assert journal.reserve claim == std.fs.Ok
+  var magic = arr 8 byte
+  assert recordread (fs.physicalkey 1) 0 magic == 88 && fs.blobs.same magic "GRDNFND1"
   fs.filesystem = journal.foundingid claim
   var owner = fs.create.Founder { account = account }
   assert fs.create.prepare keeper owner == std.fs.Ok

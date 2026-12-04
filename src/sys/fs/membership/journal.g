@@ -47,8 +47,6 @@ type Founding = rec
   first int,
   last int
 
-fn foundingkey -> std.fs.Digest = sha256 "garden.fs.create.intent.v1"
-
 fn foundingid claim Founding -> arr 16 byte = {
   let digest = sha256 (encode claim)
   try decode arr 16 byte digest[0..16]
@@ -57,12 +55,14 @@ fn foundingid claim Founding -> arr 16 byte = {
 fn founding -> std.fs.Status, Founding = {
   use std.fs
   var bytes = arr 88 byte
-  let n = recordread (foundingkey ()) 0 bytes
+  let n = recordread (physicalkey 1) 0 bytes
   if n == -66 then return fs.Missing, Founding { }
   if n < 0 then return status (blobs.failure n), Founding { }
+  if n < 8 then return fs.Damaged, Founding { }
+  if !blobs.same bytes[0..8] "GRDNFND1" then return fs.Missing, Founding { }
   if n != bytes.len then return fs.Damaged, Founding { }
   let claim = try decode Founding bytes
-  if claim.magic != load u64 "GRDNFND1" 0 || blobs.same claim.physical (arr 16 byte) || claim.first < 2 || claim.last < claim.first || claim.last == 9223372036854775807 then return fs.Damaged, Founding { }
+  if blobs.same claim.physical (arr 16 byte) || claim.first < 2 || claim.last < claim.first || claim.last == 9223372036854775807 then return fs.Damaged, Founding { }
   fs.Ok, claim
 }
 
@@ -81,7 +81,9 @@ fn reserve claim Founding -> std.fs.Status = {
   let found, prior = founding ()
   if found == fs.Ok then return if blobs.same (encode prior) (encode claim) then fs.Ok else fs.Conflict
   if found != fs.Missing then return found
-  write (foundingkey ()) (encode claim) true
+  let saved = write (physicalkey 1) (encode claim) true
+  if saved == fs.Ok then journalbase = 1
+  saved
 }
 
 -- The caller supplies the verifier through its privileged owner-admission
