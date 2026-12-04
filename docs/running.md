@@ -243,6 +243,15 @@ The same suite drops a real file-close reply, moves and deletes the file,
 reuses its name, and reboots before rebinding. It compares FileRefs,
 descriptor IDs, raw bytes, lengths and program hashes. It also drops the
 source reply, publishes a later edit and retries the earlier request.
+On a cloned disk a test filesystem interrupts the final pin handoff for a
+completed save and an abandoned save. At restart the test filesystem closes
+the first session during the grant query and withholds the replacement’s
+grant reply. While the client reads `src sessions`, Source times out that
+query and renews again. The next grant first returns `Unavailable`. The
+filesystem transfers the completed save’s pin and drops its reply. It
+withholds the abandoned save’s release before applying it. Graph reads
+continue through both timeouts. Source retries each receipt with its original
+ID. A final reboot has no handoff to repeat.
 
 For an editor save, use a fresh 32-digit lowercase hexadecimal ID encoding
 the 16 bytes of the filesystem request ID (two nonzero little-endian u64s).
@@ -890,3 +899,58 @@ Each run checks the recovered and replayed projections. The expected
 fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
+
+### Mounted membership recovery
+
+```sh
+gmake
+gmake _build/storeverify
+python3 -B tests/fs-epochs.py
+```
+
+The harness builds the filesystem owner from the production sources and
+`tests/fixtures/fsepochmount.g` in a temporary tree. That fixture supplies
+verified membership and statement evidence inside the mounted filesystem
+cell. The harness clones a 256 MiB Team disk at genesis. A separate root
+client uses the ordinary file protocol. For deterministic cuts the harness
+builds a second owner that stops immediately before or after the synchronous
+journal finish. The withdrawal run uses the first owner. Its verifier supplies
+the exact body statement, including its descriptor times, before the client
+publishes.
+
+On the first disk C, A2 and B2 leave generation 1 fenced through reboot.
+Publishing B1 completes generation 2. The second disk reboots with B2 visible,
+then receives A2 and C. Losing power before acknowledgment reopens generation
+4. Both disks retain File ID 2, one “final” head and the same conditional
+token after duplicate delivery. With A2 withheld, C restores “draft” and
+withdraws the B2-dependent shortcut. The fixture checks both stale tokens
+at open and close, reads the pinned “field notes”, then conditionally saves
+“checked” and recovers its receipt on reboot. Denied body and metadata edits
+leave their candidate Blob IDs absent. Separate disks exercise the statement
+and fact limits. Unrelated evidence receives `Full`. After reboot B1 uses
+the last statement slot, and a 64-fact edit uses the last 64 fact slots
+despite an intervening attempt to reserve them for a successor. The harness
+also checks a close that omits B2’s dependency, contradictory successors,
+two valid queued closes, and an unknown journal version. Six waiting
+successors are refused at journal slot 3 on separate disks. They select a
+parent cycle, a birth with inherited metadata, an alias edit with a child
+placement, a fallback without a move, or a move with either impossible
+rank. On each disk B1 completes the earlier close at slot 4 after reboot,
+and the ordinary client reopens File ID 2 as “draft”. Each boot is followed
+by `storeverify`.
+
+A move that carries different bytes under B1's body stamp is refused when
+its assigning statement is present. If B1 arrives after the successor close
+has been journaled, the disk retains B1 and restores the completed earlier
+head at generation 2. The ordinary client reports a damaged successor.
+In both delivery orders a Source session opens while waiting and queries its
+File ID 2 grant again on the same channel after the missing member arrives.
+Its first private write returns `Conflict` while the close waits. A damaged
+close also conflicts with a private write.
+A consistent successor that still lacks A2 keeps current access unavailable
+across reboot, then installs generation 3 when A2 arrives.
+
+Two independent births of File ID 10 disprove a committed close when its
+last member arrives. Duplicate delivery and reboot preserve journal slot 5,
+generation 3 and the damaged fence. With both births delivered first, the
+same close is refused and an ordinary client still reads “draft” after reboot.

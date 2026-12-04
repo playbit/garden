@@ -11,9 +11,10 @@ fn main = {
     var a = attachment
     assert !a.payload && a.scope == 1
     if a.acknowledge then try send a.tx std.fs.Reply { }
+    var scope = 0
     for request in a.rx {
       var q = request
-      let reply = fs.handle 1 0 q ""
+      let reply = fs.handle 1 a.scope scope q ""
       if q.op == std.fs.CLOSE && q.request.number == 2 then {
         assert reply.status == std.fs.Ok
         print "fs: durable replacement before reply\n"
