@@ -449,9 +449,11 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
   fs.Reply { info = saved.info }
 }
 
-fn mapped info std.fs.FileInfo -> std.fs.Reply = mapbytes info 0 0
+-- Every read fills this scratch before the same worker copies it into
+-- its own Memory. There is no suspension point between those operations.
+global mapchunk arr blobs.CHUNK byte
 
-fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
+fn mapbytes owner int, info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
   use std.fs
   let n = load int info.descriptor 8
   if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
@@ -461,15 +463,19 @@ fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
   let size = if count == 0 || count > n - offset then n - offset else count
   let pages = if size == 0 then 1 else (size + 4095) / 4096
   if let mem = memcreate (pages * 4096) then {
-    var chunk = arr blobs.CHUNK byte
     var pin = blobs.Pin { info.blob, info.descriptor }
+    let lease = leaseindex owner
     var p = 0
     while p < size {
       let end = if size - p > blobs.CHUNK then p + blobs.CHUNK else size
-      let result = blobs.read pin (offset + p) chunk[0..end - p]
-      if result != blobs.Ok then return fs.Reply { status = status result }
-      if !memwrite mem p chunk[0..end - p] then return fs.Reply { status = fs.Full }
+      let read = blobs.read pin (offset + p) mapchunk[0..end - p]
+      if read != blobs.Ok then return fs.Reply { status = status read }
+      if !memwrite mem p mapchunk[0..end - p] then return fs.Reply { status = fs.Full }
       p = end
+      if p < size && p % fs.WINDOW == 0 then {
+        yield ()
+        if lease >= 0 && leases[lease].phase == Retired then return fs.Reply { status = fs.Denied }
+      }
     }
     return fs.Reply { info = info, count = (if count == 0 then 0 else size), memory = Some (clone mem) }
   }
@@ -768,7 +774,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
       let checked = verifybody i info.blob
       if checked != fs.Ok then return fs.Reply { status = checked }
     }
-    if q.op == fs.MAP then return mapbytes info q.offset q.count
+    if q.op == fs.MAP then return mapbytes owner info q.offset q.count
   }
   if q.op != fs.GET && q.op != fs.PUT then return fs.Reply { status = fs.Invalid }
   if q.offset < 0 || q.count < 0 then return fs.Reply { status = fs.Invalid }
@@ -847,7 +853,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
-        if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
+        if port.payload then reply = mapbytes owner info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
       }
       if keeper.owner != 0 && !authorized owner then {
         keeper.retired = true
@@ -888,17 +894,21 @@ type Lease = rec
 
 global leases arr SESSIONS Lease
 
+fn leaseindex owner int -> int = {
+  if owner != 0 then for i in 0..SESSIONS { if leases[i].owner == owner then return i }
+  -1
+}
+
 fn authorized owner int -> bool = {
-  for lease in leases { if lease.owner == owner then return lease.phase != Retired }
-  false
+  let i = leaseindex owner
+  i >= 0 && leases[i].phase != Retired
 }
 
 -- Retained revisions and payload grants can be read without a file handle.
 -- A directly mounted worker without a session table still yields between blocks.
 fn sessionpin owner int, id std.fs.Digest -> std.fs.Status, blobs.Pin = {
   var active = Idle
-  var slot = -1
-  for i in 0..SESSIONS { if leases[i].owner == owner then slot = i }
+  let slot = leaseindex owner
   let phase = if slot < 0 then ref active else ref leases[slot].phase
   let checked = blobs.openpin id phase
   if copy phase == Retired then return std.fs.Denied, blobs.Pin { }

@@ -62,7 +62,12 @@ fn mappin owner int, grant int, q ref std.fs.Request -> std.fs.Reply = {
   if checked != fs.Ok then return fs.Reply { status = checked }
   let live = retained grant q.offset blob
   if live != fs.Ok then return fs.Reply { status = live }
-  mapped fs.FileInfo { filesystem = filesystem, file = q.offset, blob = blob, descriptor = pin.descriptor }
+  let result = mapbytes owner fs.FileInfo { filesystem = filesystem, file = q.offset, blob = blob, descriptor = pin.descriptor } 0 0
+  if result.status == fs.Ok && load int pin.descriptor 8 > fs.WINDOW then {
+    let final = retained grant q.offset blob
+    if final != fs.Ok then return fs.Reply { status = final }
+  }
+  result
 }
 
 -- A published save pins this generation until the grant releases its request.

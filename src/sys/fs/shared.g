@@ -99,7 +99,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   let checked = blobs.pin pin.id
   if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
   if !blobs.same checked.pin.descriptor descriptor then return fs.Reply { status = fs.Damaged }
-  if q.op == fs.SHARE_MAP then return mapped fs.FileInfo { blob = pin.id, descriptor = descriptor }
+  if q.op == fs.SHARE_MAP then return mapbytes 0 fs.FileInfo { blob = pin.id, descriptor = descriptor } 0 0
   if !cached then {
     let kept = assets.marker receipt "GRDNSHR1"
     if kept != fs.Ok then return fs.Reply { status = kept }
