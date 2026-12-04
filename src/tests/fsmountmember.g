@@ -47,21 +47,31 @@ fn restore = {
 
 -- Supply the originating device's verified writer evidence and retained
 -- body. The signed rotation withdraws this birth and keeps its local receipt.
-fn savereceipt head std.fs.Digest = {
+fn birth head std.fs.Digest, subject sys.fs.membership.journal.Subject, mount std.fs.Epoch -> buffer byte = {
   use sys.fs sys.fs.blobs
   assert blobs.begin 5 == blobs.Ok && blobs.append "draft" == blobs.Ok
   let pinned = blobs.seal 1 2
   assert pinned.status == blobs.Ok
-  var replica = arr 2 u64
-  replica[0] = 37
-  let token = std.fs.Token { replica, 1 }
+  let token = std.fs.Token { fs.membership.author subject.fsid subject.id mount, 1 }
   let edit = fs.publication.event token (buffer fs.resolver.Stamp)
   var facts = buffer fs.resolver.Fact
   push facts fs.resolver.Fact { op = fs.resolver.Birth, id = 2, parent = 1, name = "draft", rank = 1, origin = edit.stamp }
   facts[0].fields.body = fs.resolver.Value { edit.stamp, pinned.pin.descriptor }
-  let save = fs.epochs.Save { epoch = head, key = fs.epochs.Key { token, sha256 "writer fixture" }, edit = edit }
+  let save = fs.epochs.Save { epoch = head, key = fs.epochs.Key { publication = token }, edit = edit }
+  fs.epochwire.statement save facts
+}
+
+fn savereceipt head std.fs.Digest, subject sys.fs.membership.journal.Subject, owner ref std.vault.Link = {
+  use sys.fs.membership.journal sys.fs
+  var mount = arr 2 u64
+  mount[0] = 37
+  var signed = buffer byte
+  let proposed = birth head subject mount
+  assert journal.signedgroup subject head mount 1 0 proposed owner signed == std.fs.Ok
+  var verified = buffer byte
+  assert fs.membership.statement journal.current signed verified == std.fs.Ok
   var local = fs.Saved { grant = 1, request = std.fs.RequestId { 7, 1 }, info = std.fs.FileInfo { file = 2 }, savepin = true }
-  assert fs.epocharchive.receive (fs.epochwire.statement save facts) local true == std.fs.Ok
+  assert fs.epocharchive.receive verified local true == std.fs.Ok
 }
 
 -- Use the normal filesystem restore path on the local immutable record
@@ -110,7 +120,7 @@ fn mounted phase int, owner ref std.vault.Link = {
     retain owner "epoch" fsid head entry initial anchors
     assert journal.permits custody 1 false true == std.fs.Ok
     assert journal.permits custody 1 true false == std.fs.Denied
-    savereceipt head
+    savereceipt head custody.subject owner
   }
   entry.role = membership.Reader
   entry.first = 0
