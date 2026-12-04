@@ -86,7 +86,8 @@ fn run mode int = {
 -- The first rebase is by 8170 bytes. A hole and already received bytes
 -- survive that unaligned shift; retransmissions can span the delivered base.
 fn ticketwindow = {
-  var s = std.quic.handshake.State { verified = true }
+  let s = ref cold
+  s = std.quic.handshake.State { verified = true }
   let level = std.quic.packet.Application
   let one = decode "0400000f0000003c00000000000002aabb0000"
   var pair = arr 38 byte
@@ -114,7 +115,8 @@ fn ticketwindow = {
 -- A single maximum-size record can start at any offset. The CRYPTO frame
 -- that completes it can also contain a subsequent record.
 fn fullticket = {
-  var s = std.quic.handshake.State { verified = true }
+  let s = ref cold
+  s = std.quic.handshake.State { verified = true }
   let level = std.quic.packet.Application
   let small = decode "0400000f0000003c00000000000002aabb0000"
   var large = arr 8192 byte
@@ -133,7 +135,8 @@ fn fullticket = {
 }
 
 fn parameters = {
-  var state = std.quic.handshake.State { }
+  let state = ref cold
+  state = std.quic.handshake.State { }
   state.originalsize = 8
   for i in 0..8 { state.original[i] = byte 49 + byte i }
   let token = "000102030405060708090a0b0c0d0e0f"
@@ -479,14 +482,16 @@ fn versionnegotiation = {
 }
 
 -- RFC 9000 section 7.5. Receive the far end before the missing
--- first byte, independently of the size of the usual ServerHello.
+-- first 4 KiB, independently of the size of the usual ServerHello.
 fn initialwindow = {
   use std.quic.handshake std.quic.packet
-  var s = handshake.State { }
-  let data = arr 4095 byte
-  assert handshake.feed s packet.Initial 1 data "" 0 0
-  assert s.iready == 0
-  assert !handshake.feed s packet.Initial 4096 "x" "" 0 0
+  let s = ref cold
+  s = handshake.State { }
+  var data = arr 4096 byte
+  for i in 0..data.len { data[i] = byte (i % 251) }
+  assert handshake.feed s packet.Initial 4096 data "" 0 0
+  assert s.iready == 0 && quiccrypto.same s.initial[4096..8192] data
+  assert !handshake.feed s packet.Initial 8192 "x" "" 0 0
   assert s.error == std.quic.errors.CRYPTO_BUFFER_EXCEEDED
 }
 

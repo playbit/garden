@@ -36,7 +36,7 @@ type Ticket = rec
   params Params
 
 -- The hybrid ServerHello carries a 1,120-byte key share.
--- ClientHello (3 KiB), Initial (4 KiB), Handshake (64 KiB), and Finished.
+-- ClientHello (3 KiB), Initial (8 KiB), Handshake (64 KiB), and Finished.
 type State = rec
   hsready bool,
   verified bool,
@@ -77,8 +77,8 @@ type State = rec
   retried bool,
   retrysize int,
   retryid arr 20 byte,
-  initial arr 4096 byte,
-  iseen arr 512 byte,
+  initial arr 8192 byte,
+  iseen arr 1024 byte,
   iready int,
   iused int,
   flight arr 65536 byte,
