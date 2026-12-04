@@ -46,7 +46,7 @@ fn main = {
   assert std.ap.equal (ap.cachedbase p) "https://new.test"
   var cases = arr 6 DialCase
   cases[0] = DialCase { 97, 443, "", 2 }
-  cases[1] = DialCase { 97, 443, "https://new.test", 1 }
+  cases[1] = DialCase { 97, 443, "https://new.test", 2 }
   cases[2] = DialCase { 97, 443, "https://new.test/other", 0 }
   cases[3] = DialCase { 98, 443, "https://new.test", 0 }
   cases[4] = DialCase { 97, 0, "https://new.test", 0 }

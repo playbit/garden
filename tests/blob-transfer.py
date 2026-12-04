@@ -375,33 +375,35 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             data.write_bytes(b"abc")
             command(3, identifier)
             wait("signed-out reader verified original bytes")
-            later = vectors["later"]
-            identifier = bytes.fromhex(later["id"])
-            (public / blob_key(identifier)).write_bytes(bytes.fromhex(later["descriptor"]))
-            command(3, identifier)
-            wait("signed-out reader verified original bytes", 2)
-
             # Bring the same AP back with a new origin while the reader stays signed out.
-            with origin(private, host, args) as rotated, provider(stage, bind, port, rotated, ssh):
-                new_public = Path(rotated["GARDEN_TEST_PUBLIC_DIR"])
-                empty = vectors["empty"]
-                identifier = bytes.fromhex(empty["id"])
-                record = bytes.fromhex(empty["descriptor"])
-                key = blob_key(identifier)
-                (public / key).write_bytes(record)
-                (new_public / blob_key(record[32:])).write_bytes(b"")
-                # A descriptor from the old origin must use that origin for its payload.
-                command(6, identifier)
-                wait("interrupted fetch unavailable, blob absent")
-                command(10)
-                wait("cached read base " + publication["GARDEN_TEST_READ_BASE"], 2)
-                # Once its descriptor is gone too, rediscover and read both objects at the new base.
-                (public / key).unlink()
-                (new_public / key).write_bytes(record)
-                command(3, identifier)
-                wait("signed-out reader verified original bytes", 3)
-                command(10)
-                wait("cached read base " + rotated["GARDEN_TEST_READ_BASE"])
+            with origin(private, host, args) as rotated:
+                with provider(stage, bind, port, rotated, ssh):
+                    new_public = Path(rotated["GARDEN_TEST_PUBLIC_DIR"])
+                    empty = vectors["empty"]
+                    identifier = bytes.fromhex(empty["id"])
+                    record = bytes.fromhex(empty["descriptor"])
+                    key = blob_key(identifier)
+                    (public / key).write_bytes(record)
+                    (new_public / key).write_bytes(record)
+                    (new_public / blob_key(record[32:])).write_bytes(b"")
+                    # A descriptor from the old origin must use that origin for its payload.
+                    command(6, identifier)
+                    wait("interrupted fetch unavailable, blob absent")
+                    command(10)
+                    wait("cached read base " + rotated["GARDEN_TEST_READ_BASE"])
+                    # The old descriptor is still readable. A fresh fetch must start at the new origin.
+                    command(3, identifier)
+                    wait("signed-out reader verified original bytes", 2)
+
+                # Rotate back while the cached origin is still live and lacks this descriptor.
+                with provider(stage, bind, port, publication, ssh):
+                    later = vectors["later"]
+                    identifier = bytes.fromhex(later["id"])
+                    (public / blob_key(identifier)).write_bytes(bytes.fromhex(later["descriptor"]))
+                    command(3, identifier)
+                    wait("signed-out reader verified original bytes", 3)
+                    command(10)
+                    wait("cached read base " + publication["GARDEN_TEST_READ_BASE"], 2)
     print(f"verified {fixture['length']} bytes, Blob ID {blob_id.hex()}")
 
 

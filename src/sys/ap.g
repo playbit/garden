@@ -696,7 +696,8 @@ fn refreshprofile service std.quic.Service, profile Profile, order int -> int = 
   0
 }
 
--- Another connection may already have replaced the failed base.
+-- A failed open refreshes the origin. Only an unpinned request retries
+-- at the new base. A pinned payload leaves it for the next whole fetch.
 fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -> bool = {
   if open.size < 0 || p.blobport == 0 then return false
   let cached = cachedbase p
@@ -704,13 +705,12 @@ fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
   var url = cached
   for attempt in 0..2 {
     if attempt == 1 then {
-      if open.base.len > 0 then break
       url = cachedbase p
       if std.ap.equal cached url then {
         let _ = discoverbase q p (discoverystart ())
         url = cachedbase p
       }
-      if std.ap.equal cached url then break
+      if open.base.len > 0 || std.ap.equal cached url then break
     }
     if url.len > 0 && readbase q p open url then return true
   }

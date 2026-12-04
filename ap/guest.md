@@ -123,7 +123,9 @@ profile space remembers up to eight providers, keyed by the verified TLS
 name, blob port and CA. A signed-out reader tries that base first, including
 after reboot while the AP is offline. When it cannot open an unpinned
 descriptor there, it checks for a new base once and retries if the base
-changed. The payload request stays bound to the descriptor's origin.
+changed. If that origin cannot open the payload, the current fetch fails and
+the reader checks for a new base for the next whole fetch. The descriptor
+and payload of a successful fetch always come from the same origin.
 
 A profile upgraded to `ap.playbit.garden` needs to discover the HTTPS blob
 origin once under the new TLS name. With the blob service enabled, open
@@ -304,5 +306,5 @@ It interrupts a PUT, restarts the provider, and reopens the receipt. A
 signed-out Garden discovers the independent read origin, reboots with the
 AP stopped, and fetches both immutable objects from its cached base. The
 fixture also exercises empty and shared payloads and failed verification.
-When the AP comes back advertising a new origin, the running reader fetches
-there after the old origin stops serving the descriptor.
+When the AP advertises a new origin, the running reader recovers after the
+old origin loses its payload or its descriptor.
