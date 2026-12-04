@@ -68,6 +68,9 @@ answer and laying out the column.
 ## Not measured
 
 The browser tab of the issue. No build of the web host's kernel and
-emulator was at hand (docs/web.md, "Building and running"). By the
-issue's breakdown a kept tree leaves only the selection and formatting,
-0.28 ms of its 1.4 s.
+emulator was at hand (docs/web.md, "Building and running"). The issue's
+0.28 ms is the selection and formatting of the namespace alone. A list
+from a kept tree also opens the store's two readers and resolves its
+where to a commit and its root, which the issue's profile counted with
+loading the tree, so the browser's time for such a list is open until
+it is measured.
