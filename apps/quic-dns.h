@@ -89,26 +89,50 @@ static size_t dns_name(const uint8_t* msg, size_t n, size_t* pos, uint8_t out[25
 
 enum dns_result { DNS_IGNORE, DNS_FAILED, DNS_ADDRESS, DNS_RETRY_PLAIN };
 
-/* RFC 6891 section 7: FORMERR without OPT means the resolver may only
- * understand ordinary DNS. An EDNS-aware resolver includes OPT in its error. */
-static enum dns_result dns_error(const uint8_t* msg, size_t n, size_t p, int plain) {
-    size_t  answers = dns_word(msg + 6) + dns_word(msg + 8);
-    size_t  records = answers + dns_word(msg + 10);
+/* Both names are expanded wire names. A zone can start at any label. */
+static int dns_in_zone(const uint8_t* name, size_t len, const uint8_t* zone, size_t zlen) {
+    size_t p = 0;
+    while (len - p > zlen)
+        p += 1 + name[p];
+    return len - p == zlen && !memcmp(name + p, zone, zlen);
+}
+
+/* RFC 2308 section 2.2 and RFC 6891 section 7: distinguish an empty A
+ * answer backed by its zone's SOA, a referral, and FORMERR without OPT. */
+static enum dns_result dns_negative(
+    const uint8_t* msg, size_t n, size_t p, const uint8_t* name, size_t len) {
+    unsigned        rcode = msg[3] & 15;
+    enum dns_result result = DNS_IGNORE;
+    if (rcode)
+        result = rcode == 1 && lookup.query[11] ? DNS_RETRY_PLAIN : DNS_FAILED;
+    size_t  additional = dns_word(msg + 6) + dns_word(msg + 8);
+    size_t  records = additional + dns_word(msg + 10);
     uint8_t owner[255];
     for (size_t i = 0; i < records; i++) {
-        if (!dns_name(msg, n, &p, owner) || n - p < 10)
+        size_t olen = dns_name(msg, n, &p, owner);
+        if (!olen || n - p < 10)
             return DNS_IGNORE;
-        if (i >= answers && dns_word(msg + p) == 41)
-            plain = 0;
-        size_t size = dns_word(msg + p + 8);
-        p += 10;
-        if (size > n - p)
+        size_t kind = dns_word(msg + p), class = dns_word(msg + p + 2);
+        size_t end = p + 10 + dns_word(msg + p + 8);
+        if (end > n)
             return DNS_IGNORE;
-        p += size;
+        if (i >= additional && kind == 41) {
+            if (!rcode && msg[p + 4]) /* extended RCODE */
+                return DNS_IGNORE;
+            if (result == DNS_RETRY_PLAIN)
+                result = DNS_FAILED;
+        } else if (!rcode && i < additional && kind == 6 && class == 1) {
+            int covers = dns_in_zone(name, len, owner, olen);
+            p += 10;
+            /* MNAME, RNAME, then five 32-bit integers. */
+            if (!dns_name(msg, end, &p, owner) || !dns_name(msg, end, &p, owner) || end - p != 20)
+                return DNS_IGNORE;
+            if (covers)
+                result = DNS_FAILED;
+        }
+        p = end;
     }
-    if (p != n)
-        return DNS_IGNORE;
-    return plain ? DNS_RETRY_PLAIN : DNS_FAILED;
+    return p == n ? result : DNS_IGNORE;
 }
 
 static enum dns_result dns_answer(const uint8_t* msg, size_t n, uint8_t ip[4]) {
@@ -116,7 +140,7 @@ static enum dns_result dns_answer(const uint8_t* msg, size_t n, uint8_t ip[4]) {
         return DNS_IGNORE;
     unsigned rcode = msg[3] & 15;
     if (dns_word(msg + 4) == 0 && rcode == 1 && !(msg[2] & 2))
-        return dns_error(msg, n, 12, lookup.query[11] != 0);
+        return dns_negative(msg, n, 12, NULL, 0);
     if (dns_word(msg + 4) != 1)
         return DNS_IGNORE;
     uint8_t wanted[255], actual[255];
@@ -128,8 +152,8 @@ static enum dns_result dns_answer(const uint8_t* msg, size_t n, uint8_t ip[4]) {
     p += 4;
     if (msg[2] & 2)
         return DNS_FAILED;
-    if (rcode == 1 || rcode == 3) /* FORMERR or NXDOMAIN */
-        return dns_error(msg, n, p, rcode == 1 && opt);
+    if (rcode == 1 || rcode == 3 || (!rcode && !dns_word(msg + 6)))
+        return dns_negative(msg, n, p, wanted, len);
     if (rcode)
         return DNS_IGNORE;
     for (size_t i = 0; i < dns_word(msg + 6); i++) {

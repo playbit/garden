@@ -104,8 +104,48 @@ fn dnsfallback = {
   assert dns.answer good plain ip == dns.Resolved && std.ap.equal ip (decode "c0000207")
 }
 
--- A and a share their NXDOMAIN. The blob origin z can proceed immediately.
-fn concurrentdns = {
+fn dnsnodata = {
+  use std.quic.dns
+  let q = dns.question "origin.test" (arr 2 byte) true
+  var reply = buffer 128 byte
+  for b in q[0..q.len - dns.OPT_SIZE] { push reply b }
+  reply[2] = 0x81
+  reply[3] = 0x80
+  reply[9] = 1
+  reply[11] = 0
+  let authority = reply.len
+  -- TEST. IN SOA ns.test. admin.test. followed by the five SOA integers.
+  for b in decode "045445535400000600010000003c0021" { push reply b }
+  let data = reply.len
+  for b in decode "026e73c0130561646d696ec0130000000100000002000000030000000400000005" { push reply b }
+  var ip = arr 4 byte
+  assert dns.answer reply q ip == dns.Failed
+  reply[authority + 1] = 66 -- unrelated zone BEST.
+  assert dns.answer reply q ip == dns.Ignore
+  reply[authority + 1] = 84
+  reply[authority + 9] = 3 -- wrong class
+  assert dns.answer reply q ip == dns.Ignore
+  reply[authority + 9] = 1
+  reply[data + 5] = 64 -- invalid RNAME
+  assert dns.answer reply q ip == dns.Ignore
+  reply[data + 5] = 5
+  reply[data - 1] = 32 -- record fits but the final SOA integer is short
+  assert dns.answer reply[0..reply.len - 1] q ip == dns.Ignore
+  reply[data - 1] = 33
+  reply[9] = 0
+  reply[11] = 1 -- additional SOA cannot establish NODATA
+  assert dns.answer reply q ip == dns.Ignore
+  reply[9] = 1
+  assert dns.answer reply q ip == dns.Ignore -- missing additional record
+  let opt = reply.len
+  for b in q[q.len - dns.OPT_SIZE..q.len] { push reply b }
+  assert dns.answer reply q ip == dns.Failed
+  reply[opt + 5] = 1 -- extended RCODE, e.g. BADVERS
+  assert dns.answer reply q ip == dns.Ignore
+}
+
+-- A and a share their negative reply. The blob origin z can proceed immediately.
+fn concurrentdns negative str = {
   let replies, results = channel std.quic.ConnOffer 3
   -- Start with the route question outstanding on the UDP device.
   var lookup = sys.quic.Lookup { expires = monotime () + 5sec }
@@ -121,9 +161,12 @@ fn concurrentdns = {
     sys.quic.dial lookup connections req
   }
   assert lookup.count == 3
-  -- A UDP datagram from the resolver containing the matching negative reply.
-  let nxdomain = decode "010035000000000000008183000100000000000001610000010001"
-  sys.quic.incoming lookup connections nxdomain
+  let deadline = lookup.expires
+  let referral = decode "010035000000000000008180000100000001000001610000010001c00c000200010000003c0002c00c"
+  sys.quic.incoming lookup connections referral
+  sys.quic.incoming lookup connections negative[0..negative.len - 1]
+  assert lookup.count == 3 && lookup.expires == deadline
+  sys.quic.incoming lookup connections negative
   assert lookup.count == 1 && lookup.expires == 0
   for _ in 0..2 {
     let reply = try recv results
@@ -147,7 +190,9 @@ fn main = {
   use std.http3
   dns ()
   dnsfallback ()
-  concurrentdns ()
+  dnsnodata ()
+  concurrentdns (decode "010035000000000000008183000100000000000001610000010001")
+  concurrentdns (decode "010035000000000000008180000100000001000001610000010001c00c000600010000003c0018c00cc00c0000000100000002000000030000000400000005")
   let origin = try http3.base "https://origin.test:444/assets/v1/"
   assert origin.port == 444 && std.ap.equal origin.prefix "/assets/v1"
   if let _ = http3.base "https://origin.test/assets/../private" then panic "relative prefix accepted"
