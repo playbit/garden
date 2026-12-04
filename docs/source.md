@@ -469,8 +469,8 @@ flowchart LR
   keep in step. That was 2 ms for `src/` when the graph was made
   (docs/measurements/l3c-source-graph.md). `src/` is now some 4,300
   definitions, and reading it for a listing takes 114 ms in the source
-  cell on the Mac (docs/measurements/source-kept-tree.md) and 1.4 s in
-  a browser tab (playbit/garden#1). So `show`, `find` and `list`
+  cell on the Mac and about 2 s in a browser tab
+  (docs/measurements/source-kept-tree.md). So `show`, `find` and `list`
   keep the tree they read, resolved, in the source cell's memory, and
   a later one takes it when its where names the same root, which names
   the same contents, and no operation began with `graph_begin` between
