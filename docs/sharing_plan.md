@@ -8,12 +8,16 @@ Home takes the friend from that hash to a running compositor client.
 
 ## First acceptance test
 
-**Open on a clean physical Mac.** The public AP now negotiates
-`garden-ap/2`. Two ordinary accounts completed the Clicker run through
-offline replay on a physical recipient with developer tools. The clean
-macOS guest passed Gatekeeper and lacked hardware virtualization. The
-remaining run needs a supported physical recipient with stock tools.
-[December 2 qualification](measurements/m13-clicker-release.md#2026-12-02-post-vault-release-on-the-public-ap) · [Post-cutover rerun recipe](measurements/m13-clicker-release.md#rerun-the-open-acceptance)
+**Physical Mac qualification.** On December 4 two ordinary accounts completed
+the public `garden-ap/3` journey on an in-use M4 Pro Mac mini with a fresh
+Garden profile. Gatekeeper opened the notarized app. The recipient recovered
+an interrupted fetch, built Clicker and replayed the pin offline. A separate
+build with access to Xcode, Command Line Tools, Homebrew and the network denied
+produced the same binary. This satisfies the agreed M13 in-use Mac gate.
+The full journey on a physical Mac with only stock tools remains untested.
+The clean macOS VM could open the distribution through Gatekeeper but lacked
+the hardware virtualization needed to start Garden.
+[M13 release record](https://github.com/playbit/garden/pull/40) · [Stock-tools rerun recipe](measurements/m13-clicker-release.md#rerun-the-open-acceptance)
 
 1. Build the release zip. On the author's Garden, change Clicker's on-colour
    to a distinctive value **after** packaging. Commit the edit, select
@@ -60,8 +64,8 @@ pin with the compiler in Garden.app and starts it as a compositor client.
 The Home fixture exercises Share, Add and offline replay. The compiler
 measurements cover a physical Mac with developer tools denied and a
 tool-free macOS guest using a forwarded Garden instance. The two-account
-AP fixture covers the transport. Qualify the combined Finder-to-Home
-workflow on the clean physical Mac specified above.
+AP fixture covers the transport. Step 2 describes the remaining stock-tools
+check for the complete Finder-to-Home journey.
 [Home fixture](../tools/sharing/test-home-share.py) · [Compiler measurements](measurements/bundled-compiler.md) · [AP fixture](../tools/sharing/test-ap.py)
 
 The AP relays source from an online publisher. A first fetch needs an
@@ -105,14 +109,10 @@ the production authority retains only a public verifier as key material.
 [Authority gate](sharing.md#sign-out-and-the-authority-gate) ·
 [Vault acceptance](vault_plan.md#5-add-the-account-tier-and-sync)
 
-## The quic cell and the G replacement
+## QUIC release qualification
 
-Both the temporary C provider and `sys.quic.main` speak the caller's stream
-interface. Keep the RFC vectors, independent echo peer, certificate rejection,
-backpressure, stream cleanup and reconnect tests usable during cutover. The
-native measurements already meet the memory and throughput budgets. Repeat
-those checks, the two-account AP transfer, interrupted fetch and offline
-relaunch on the release candidate. After qualification, retire the guest C
-provider, its TLS/crypto dependencies, build rules and the AGENTS.md exception
-together.
-[Stream interface and cutover criteria](quic.md) · [Native measurements](measurements/quic-native.md)
+Repeat the RFC vectors, independent quic-go peer, bulk and four-connection
+memory checks on the candidate. With the same provider, exercise two-account
+source sharing, an interrupted fetch, offline relaunch and an interrupted
+retained upload followed by a signed-out HTTP/3 read.
+[Stream interface and budgets](quic.md) · [Native measurements](measurements/quic-native.md)

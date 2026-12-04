@@ -48,8 +48,9 @@ makes the canvas. [cdp-run.mjs](../host/web/cdp-run.mjs) drives a
 headless Chromium through the same URLs and prints the console.
 
 One app for the web target is `GARDEN_BUILD=_build/web tools/build-app.sh <app>`,
-then `host/web/mkcpio.sh`, which packs every binary under `_build/web`'s
-`tests`, `apps` and `programs`. A program of a namespace of one's own is
+then `host/web/mkcpio.sh`. It packs the built C cells with source in
+`apps/` or `tests/`, G cells under those two build directories, and
+binaries under `_build/web/programs/`. A program of a namespace of one's own is
 then `run=programs/<namespace>/<name>.g`. The packer also writes
 `resource-programs` beside the image. The page uses these executable
 manifest entries to start init when a cell or catalog program needs resources.

@@ -30,7 +30,7 @@ shader_hash = "6ce43b15df8e8f2c762443926d092be314c74d23fcb0fd1a9de1d1499c895e4e"
 
 def locator(data):
     descriptor = struct.pack("<8sQQQ32s", b"GRDNBLB1", len(data), 0, 0, hashlib.sha256(data).digest())
-    return hashlib.sha256(descriptor).hexdigest()
+    return hashlib.sha256(descriptor).digest()
 
 
 def state(instance, root, wanted, timeout=120):
@@ -90,7 +90,7 @@ def run(host, private, evidence):
             raw = bytearray(hashlib.sha256(f"offline assets {repo} {name[:2]}".encode()).digest()[:6])
             raw[0] = (raw[0] & 0xfc) | 2
             roles += ["quic=3", "gardenap=4", "apsetup=1", "vault=5", "mac=" + raw.hex(":")]
-            cells += ["quic.bin", "gardenap.g.bin", "vault.g.bin"]
+            cells += ["quicprovider.g.bin", "gardenap.g.bin", "vault.g.bin"]
         if name == author:
             roles += ["sourceassets=1", "fsids=45000-45400"]
         if stale_grant:
@@ -106,10 +106,10 @@ def run(host, private, evidence):
 
     def profile(name, actor, enroll):
         args = ["node", repo / "host/macos/profile.mjs", build / (name + ".sock"),
-                host, rport + "," + port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
+                host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
             args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]
-        subprocess.run(args, check=True, timeout=15)
+        subprocess.run(args, check=True, timeout=15, env={**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
         adapter.wait_log(name, b"Garden AP profile unlocked")
 
     def halt(name):
@@ -125,51 +125,55 @@ def run(host, private, evidence):
     def publish(root):
         pong.src(author, "publish", root, "--export-public")
 
+    def files(data):
+        descriptor = blob.blob_key(locator(data))
+        payload = blob.blob_key(hashlib.sha256(data).digest())
+        return objects / descriptor, objects / payload
+
     try:
         blob.profiles(private)
         with ExitStack() as services:
-            relay, rport = adapter.start_relay(private, host, "0")
-            services.callback(relay.wait, 5)
-            services.callback(relay.terminate)
-            with blob.provider(private, host, "0") as port:
-                for name, actor in [(author, "alice"), (friend, "bob")]:
-                    boot(name)
-                    profile(name, actor, True)
-                pong.src(author, "import", tree)
-                first = pong.src(author, "hash", "main", "gradient.main").split()[0]
-                extra = pong.src(author, "hash", "main", "bodies.main").split()[0]
-                objects = private / "objects"
-                refused = pong.garden("src", author, "publish", first, check=False)
-                assert refused.returncode and refused.stderr.endswith("--export-public\n") and not list(objects.iterdir()), refused
-                publish(first)
-                record = objects / locator(shader)
-                assert record.read_bytes()[64:] == shader and list(objects.iterdir()) == [record]
-                state(friend, first, "absent")
-                add(first, "installed")
-                log = (build / f"{friend}.console").read_text()
-                assert "public asset cache miss " + locator(shader) in log
-                assert "verified public asset 530 bytes " + shader_hash in log
-                print(f"cache miss {locator(shader)}, verified {len(shader)} bytes {shader_hash}", flush=True)
-                publish(extra)
-                assert {p.name for p in objects.iterdir()} == {locator(b) for b in (shader, b"", large)}
-                # The previous installation remains usable through each failed Add.
-                record = objects / locator(large)
-                old = record.read_bytes()
-                record.unlink()
-                add(extra, "failed")
-                record.write_bytes(old[:-1] + bytes([old[-1] ^ 1]))
-                add(extra, "failed")
-                record.write_bytes(old)
-                state(friend, first, "installed")
-            with blob.provider(private, host, port, cut=True):
-                add(extra, "failed")
+            publication = services.enter_context(blob.origin(private, host))
+            port, _ = services.enter_context(blob.provider(private, host, "0", publication, None))
+            for name, actor in [(author, "alice"), (friend, "bob")]:
+                boot(name)
+                profile(name, actor, True)
+            pong.src(author, "import", tree)
+            first = pong.src(author, "hash", "main", "gradient.main").split()[0]
+            extra = pong.src(author, "hash", "main", "bodies.main").split()[0]
+            objects = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
+            refused = pong.garden("src", author, "publish", first, check=False)
+            assert refused.returncode and refused.stderr.endswith("--export-public\n") and not list(objects.iterdir()), refused
+            publish(first)
+            descriptor, payload = files(shader)
+            assert hashlib.sha256(descriptor.read_bytes()).digest() == locator(shader)
+            assert payload.read_bytes() == shader and set(objects.iterdir()) == {descriptor, payload}
+            state(friend, first, "absent")
+            add(first, "installed")
+            log = (build / f"{friend}.console").read_text()
+            assert "public asset cache miss " + locator(shader).hex() in log
+            assert "verified public asset 530 bytes " + shader_hash in log
+            print(f"cache miss {locator(shader).hex()}, verified {len(shader)} bytes {shader_hash}", flush=True)
+            publish(extra)
+            assert set(objects.iterdir()) == {path for data in (shader, b"", large) for path in files(data)}
+            # The previous installation remains usable through each failed Add.
+            _, record = files(large)
+            old = record.read_bytes()
+            record.unlink()
+            add(extra, "failed")
+            record.write_bytes(old[:-1] + bytes([old[-1] ^ 1]))
+            add(extra, "failed")
+            state(friend, first, "installed")
+            # The descriptor still commits to the full object when the HTTP/3 body is short.
+            record.write_bytes(old[:65536])
+            add(extra, "failed")
             halt(friend)
             boot(friend)
             profile(friend, "bob", False)
             state(friend, first, "installed")
             assert pong.garden("build", friend, extra, check=False).returncode
-            with blob.provider(private, host, port):
-                add(extra, "installed")
+            record.write_bytes(old)
+            add(extra, "installed")
             halt(author)
             halt(friend)
         boot(friend, online=False)
@@ -219,6 +223,5 @@ if __name__ == "__main__":
     parser.add_argument("--capture", type=Path, help="PNG of the offline recipient's GPU window")
     args = parser.parse_args()
     os.umask(0o077)
-    # Both listeners run TestGardenProfiles with their own ALPN and port.
     with tempfile.TemporaryDirectory(prefix="garden-resource-", dir="/tmp") as tmp:
         run(args.host, Path(tmp), args.capture)

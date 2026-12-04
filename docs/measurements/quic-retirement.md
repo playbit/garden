@@ -1,0 +1,76 @@
+# 2026-12-03, M13 guest QUIC retirement, verified echo and peak RSS
+
+Garden `d13b7e5313d177cb924748f7321269ef9174cfe0` includes the account
+vault from main at `8e7e98d`. The development build and bundled release SDK
+produced the same 239,620-byte `quicprovider.g.bin`, SHA-256
+`db8374e94404704549975d923590033f0f75753dfda37f3a214aac326679caa6`.
+The packaged starter root was
+`adde652fb3c05cddf039312af0bc357f375cf0e86eb3b3a18f35a8bb7f5e30ae`.
+
+The shared M5 Max (Mac17,7) ran macOS 27.2 (26B123) with 16 KiB host
+pages. Garden Linux 7.3.3 ran with 4 KiB guest pages, four VZ vCPUs,
+2 GiB of RAM, EL0 cells and no nesting. The independent peer was
+quic-go v0.65.0 over VZ NAT. Each row is one boot. Throughput counts
+verified echo bytes once, from the first WRITE through the peer's FIN.
+
+| Workload | Verified bytes | Elapsed (ns) | KiB/s | Provider VmHWM (KiB) | wait4 peak (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 256 KiB echo, stock supervisor | 262,144 | 481,928,750 | 531.2 | — | — |
+| 256 KiB echo, measurement supervisor | 262,144 | 524,009,958 | 488.5 | 1,844 | 17,156 |
+| Four concurrent connections, measurement supervisor | 4 | — | — | 3,292 | 17,156 |
+
+Both memory runs used the shipping provider and a measurement supervisor
+that read cell 0's Linux high-water mark before termination, then collected
+lifetime peak RSS at reap. The cutover floors and ceilings are 128 KiB/s
+for bulk echo and 65,536 KiB peak RSS per provider on both workloads.
+[Budgets and prior measurements](quic-native.md) · [Candidate acceptance and remaining qualification](https://github.com/playbit/garden/pull/40)
+
+## After merging the hybrid AP handshake
+
+Garden `17da4b8757500eb7d49f8e32674fcb8f71b49267` incorporates main
+`67f354419eb130806738f1d1f8a3c8956304142a`, including the C-provider
+and AP-handshake changes. On the same Mac and guest configuration, the
+257,380-byte shipping G provider had SHA-256
+`f2de0f7e30862b28e25be3cbe50e91c93d9b76865d32df0b8a45b3889cbf69bb`.
+The quic-go peer negotiated X25519 on the echo test ALPN and X25519MLKEM768
+on `garden-ap/2`. Each bulk boot verified all 262,144 bytes.
+
+| Peer group | Supervisor | Workload | Elapsed (ns) | KiB/s | VmHWM (KiB) | wait4 peak (KiB) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| X25519 | Stock | Bulk | 539,141,625 | 474.8 | — | — |
+| X25519MLKEM768 | Stock | Bulk | 483,308,917 | 529.7 | — | — |
+| X25519 | Measurement | Bulk | 478,364,958 | 535.2 | 2,128 | 17,156 |
+| X25519MLKEM768 | Measurement | Bulk | 483,662,292 | 529.3 | 2,148 | 17,156 |
+| X25519 | Measurement | Four connections | — | — | 3,612 | 17,156 |
+| X25519MLKEM768 | Measurement | Four connections | — | — | 3,636 | 17,156 |
+
+Guest hello linked against main's runtime and against the runtime with
+the retired send-batch helper removed produced identical binaries
+(`106ee7491f844c3b21f3d7666bf807d78b8eb0fb9dd4e0aa91d67024825ed9e8`).
+One boot of each on the shared host took 24,770 and 39,722 ns per synchronous
+round trip and 31 and 34 ns per batched op, respectively.
+
+## 2026-12-03, one AP connection on UDP 443
+
+Garden `25a9715daa69027b9f8970b8d8551729b6a582fe` incorporated the
+guest-owned public profile and DNS changes from main `97515674`. It ran
+on the same shared M5 Max and VZ NAT configuration. The development build
+and packaged SDK produced the same 257,764-byte G provider with SHA-256
+`ae71c5fad352898eae030212b1577333fdc395f7bfc3e8d21a3ef3b647a74119`.
+The independent quic-go v0.65.0 peer echoed each of the 262,144 payload
+bytes. Each four-connection run kept the connections and their streams open
+together and verified four distinct replies.
+
+| Peer group | Supervisor | Workload | Elapsed (ns) | KiB/s | VmHWM (KiB) | wait4 peak (KiB) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| X25519 | Stock | Bulk | 501,988,166 | 510.0 | — | — |
+| X25519MLKEM768 | Stock | Bulk | 486,161,375 | 526.6 | — | — |
+| X25519 | Measurement | Bulk | 478,226,250 | 535.3 | 2,152 | 17,156 |
+| X25519MLKEM768 | Measurement | Bulk | 468,621,958 | 546.3 | 2,156 | 17,156 |
+| X25519 | Measurement | Four connections | — | — | 3,636 | 17,156 |
+| X25519MLKEM768 | Measurement | Four connections | — | — | 3,644 | 17,156 |
+
+The hybrid peer used `garden-ap/3`. The stock supervisor timed the echo.
+The measurement supervisor collected the provider's Linux high-water mark
+before termination and lifetime peak at reap. The cutover budgets remain
+128 KiB/s and 65,536 KiB. [Procedure and budgets](quic-native.md)

@@ -75,6 +75,8 @@ fn integer out ref buffer byte, first byte, mask int, value int = {
 }
 
 -- accept-encoding: identity, a literal with static name reference 31
+-- A server can send its complete response and stop reading our request
+-- before FIN. Its STOP only affects the sending direction (RFC 9114 §4.1).
 fn get s ref quic.Stream, o ref Origin, digest arr 32 byte -> bool = {
   var block = buffer byte
   push block 0
@@ -97,7 +99,11 @@ fn get s ref quic.Stream, o ref Origin, digest arr 32 byte -> bool = {
   header[0] = 1
   var pos = 1
   quic.packet.put header pos block.len
-  ap.writebytes s header[0..pos] && ap.writebytes s block && quic.finish s == quic.Ok
+  let deadline = monotime () + 10sec
+  var status = ap.writestatus s header[0..pos] deadline
+  if status == quic.Ok then status = ap.writestatus s block deadline
+  if status == quic.Ok then status = quic.finish s
+  status == quic.Ok || status == quic.StreamReset
 }
 
 fn control conn ref quic.Connection -> opt quic.Stream = {

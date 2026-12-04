@@ -1,16 +1,10 @@
 -- C signs in normally as Bob. Its test-only copy of the secret is enough
 -- to seal a directed BYE; it is not a member of Alice's account.
-fn outsider q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile -> int = {
+fn outsider -> int = {
   use std.ap sys.ap.store std.quic
-  let _, c = quic.connect q p.ip p.port p.name[0..p.namesize] ap.ALPN p.ca[0..p.casize]
-  var conn = try c
-  let _, opened = quic.firststream conn
-  var s = try opened
-  var r = ap.Reader { deadline = monotime () + 10sec }
+  var s = try sys.ap.link.openstream ()
+  var r = ap.Reader { }
   var state = ap.Session { envelope = ap.StoreEnvelope }
-  let nonce = ap.emailchallenge r s p.email
-  let signed, signature = sys.ap.account.proof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
-  assert signed && ap.writebytes s (ap.proofframe signature) && ap.signedin r s state == ap.Admitted && ap.equal state.account p.account
   var seed = arr 16 byte
   var id = arr 16 byte
   for i in 0..16 {
@@ -34,7 +28,7 @@ fn outsider q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile -
         bye[4] = 6
         assert sys.ap.transmit state s sys.ap.epoch f[33..49] bye
       }
-    } else if op == ap.ACCEPTED then print "fixture outsider directed BYE accepted\n" else assert op == ap.TOKEN
+    } else if op == ap.ACCEPTED then print "fixture outsider directed BYE accepted\n" else assert false
   }
   0
 }
@@ -55,7 +49,10 @@ fn main = {
   while record.len == 0 { record = try recv profiles }
   var enrollment = ap.Enrollment { }
   ap.active = try ap.profile record enrollment
-  let done = ap.provision std.quic.Service { clone q.out } (vault.share v) enrollment false
+  let owner = ap.link.start q v
+  let done = ap.provision (vault.share v) enrollment false
   assert done.status == vault.Ok && ap.active.enrolled
-  let _ = outsider q v ap.active
+  ap.serving = true
+  let _ = outsider ()
+  drop owner
 }

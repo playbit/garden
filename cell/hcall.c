@@ -187,29 +187,6 @@ int64_t cell_msg_send(
     return cell_msg_send_attached(endpoint, payload, size, caps, count, flags);
 }
 
-void cell_msg_send_batch(int64_t endpoint, struct cell_send* messages, uint32_t count) {
-    cell_assert(count > 0 && count < SYS_RING_SLOT_COUNT);
-    uint32_t first = ring->head;
-    for (uint32_t i = 0; i < count; i++) {
-        uint32_t slot = ring_enqueue(
-            SYS_OP_MSG_SEND,
-            (uint64_t)endpoint,
-            (uintptr_t)messages[i].payload,
-            messages[i].size,
-            0,
-            0,
-            0);
-        ring->slots[slot].flags = SYS_MSG_NOW;
-    }
-    hcall_flush();
-    /* A full ring may have flushed during submission. The bounded batch has
-     * not reused any of its own slots, so their individual results are intact. */
-    for (uint32_t i = 0; i < count; i++) {
-        messages[i].result = ring->slots[first].result;
-        first = ring_next(first);
-    }
-}
-
 /* Two slots and one doorbell: sv serves them in order under its lock, so
  * the message is sent before the cell waits, and a WAIT after a refused
  * send completes at once with 0 (cell/sys.h, SYS_OP_WAIT). Both slots go

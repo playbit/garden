@@ -214,10 +214,8 @@ flowchart TB
    C11, assembly, clang and lld. The ABI is expressed as C structs.
    Seeded Mac tests exercise capabilities, ring parsing and mailbox delivery
    under ASan and UBSan. Mapping lifetimes are [next](sv_plan.md#track-a-the-core-under-test).
-10. **Third-party code policy.** Garden owns the foundation. The temporary
-    [QUIC cell](sharing.md#the-quic-cell) is the one guest exception for its
-    QUIC library and required TLS/crypto backend. When G takes over, remove
-    both and the exception. The interfaces Garden implements include Linux UAPI
+10. **Third-party code policy.** Garden owns the foundation.
+    The interfaces Garden implements include Linux UAPI
     headers for ioctl numbers and structs, the Arm ARM, the Linux kernel API
     document. The toolchain (clang, lld, llvm-objcopy) is a build
     dependency, not part of the system. Two things beside the foundation
@@ -501,8 +499,8 @@ and global graph beyond today's linked instances.
 - **Guest implementation in G.** The intended destination for Garden's C
   code running in the guest, including `sv` and the cell library, is G.
   Which language and tooling milestones make each conversion practical is
-  open. The [QUIC plan](sharing_plan.md#the-quic-cell-and-the-g-replacement)
-  gives one system cell a concrete replacement test.
+  open. The [QUIC release qualification](sharing_plan.md#quic-release-qualification)
+  exercises one such conversion against an independent peer.
 - **Placement and movement.** Each cell runs in one single-threaded Linux
   task. Moving running cells between hosts requires a portable snapshot and
   a placement lease. [Movement invariants](concurrency.md)

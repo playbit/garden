@@ -1,12 +1,9 @@
--- Client bindings for the QUIC system cell. Both providers speak this Channel protocol.
--- The std.quic subnamespaces implement Garden’s experimental QUIC transport in G,
--- served by sys.quic. The C provider in apps/quic.c uses ngtcp2 and
--- wolfSSL, the third-party implementation configured in deps/quic.
+-- Client bindings for the QUIC system cell, sys.quic.main.
 
 -- Authenticated QUIC connections and ordered streams. A
 -- connection and each stream allow one outstanding operation. A caller
 -- can use separate streams in separate coroutines.
-type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13 | WriteMemory#14
+type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13
 
 type Status = enum#u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6
 type Header = rec op Op, status Status
@@ -154,51 +151,38 @@ fn firststream c ref Connection -> Status, opt Stream = {
 
 type Result = rec status Status, bytes arr byte
 
-fn command s ref Stream, op Op, bytes str -> Result = {
-  if bytes.len > 2048 then return Result { status = Invalid }
+-- A stream operation returns at most 2048 payload bytes. A buffered reader
+-- can receive them in place without reserving a variable-size result stack.
+fn exchange s ref Stream, op Op, bytes str, dest ref arr 2048 byte -> Status, int = {
+  if bytes.len > 2048 then return Invalid, 0
   var packet = arr 2056 byte
   store packet 0 Header { op = op }
   for i in 0..bytes.len { packet[8 + i] = bytes[i] }
-  if !send s.out (copy packet[0..8 + bytes.len]) then return Result { status = Lost }
+  if !send s.out (copy packet[0..8 + bytes.len]) then return Lost, 0
   if let r = recv s.inbox then {
     if r.len >= 8 && r.len <= 2056 then if let h = decode Header r[0..8] then {
-      if h.op != op then return Result { status = Invalid }
+      if h.op != op then return Invalid, 0
       if (op == Read || op == WaitRead) && h.status == Ok then {
-        if r.len > 8 then return Result { status = Ok, bytes = copy r[8..r.len] }
-      } else if r.len == 8 then return Result { status = h.status }
+        let n = r.len - 8
+        if n == 0 then return Invalid, 0
+        for i in 0..n { dest[i] = r[8 + i] }
+        return Ok, n
+      } else if r.len == 8 then return h.status, 0
     }
-    return Result { status = Invalid }
+    return Invalid, 0
   }
-  Result { status = Lost }
+  Lost, 0
+}
+
+fn command s ref Stream, op Op, bytes str -> Result = {
+  var data = arr 2048 byte
+  let status, n = exchange s op bytes data
+  if n == 0 then return Result { status = status }
+  Result { status = status, bytes = copy data[0..n] }
 }
 
 -- Ok accepts the whole nonempty write, Again accepts zero bytes.
 fn write s ref Stream, bytes str -> Status = if bytes.len == 0 then Invalid else (command s Write bytes).status
-
--- Probe with an empty ordinary Write. Previously packaged providers can
--- decode and refuse it without closing the stream on an unknown opcode.
-const WRITE_WINDOW int = 65536
-
-fn haswritewindow s ref Stream -> bool = send s.out (encode Header { op = Write }) && writestatus s Write == Ok
-
-type WriteBuffer = rec memory cap Memory, bytes view byte in memory
-
-fn writememory s ref Stream, window ref WriteBuffer, count int -> Status = {
-  if count < 1 || count > WRITE_WINDOW then return Invalid
-  var request = arr 12 byte
-  store request 0 Header { op = WriteMemory }
-  store request 8 (u32 count)
-  if !sendraw s.out request (Some (clone window.memory)) then return Lost
-  writestatus s WriteMemory
-}
-
-fn writestatus s ref Stream, op Op -> Status = {
-  if let r = recv s.inbox then {
-    if let h = decode Header r then if h.op == op then return h.status
-    return Invalid
-  }
-  Lost
-}
 
 -- Eof follows the peer's final ordered bytes. Again has an empty payload.
 fn read s ref Stream -> Result = command s Read ""

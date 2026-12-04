@@ -1,6 +1,8 @@
 -- Four boots under tests/blobs.py cut power before and after seal.
 const LARGE int = 2097152 + 17
 
+const LARGE_ID str = "a8338792a6903e2f75642355ae9a30389101c1ed49e58190f6da4e52d2529a65"
+
 -- The read-only boot starts with just the published fixture IDs.
 fn digest hex str -> std.fs.Digest = {
   assert hex.len == 64
@@ -181,7 +183,7 @@ fn main = {
   print "blobs: archive open\n"
   let emptyid = sha256 (fs.blobinfo 0 0 0 (sha256 ""))
   let smallid = sha256 (fs.blobinfo 3 1 2 (sha256 "abc"))
-  let largeid = digest "a8338792a6903e2f75642355ae9a30389101c1ed49e58190f6da4e52d2529a65"
+  let largeid = digest LARGE_ID
   let empty = blobs.pin emptyid
   if empty.status == blobs.Unavailable then {
     assert blobs.begin 0 == blobs.Ok

@@ -1,17 +1,9 @@
 # quic-go is only a host test peer. Each VM gets a caller with the host
 # socket and the public half of a fresh trust anchor compiled into it.
 QUIC_CASE ?= all
-QUIC_PROVIDER ?= $(B)/apps/quic.bin
+QUIC_PROVIDER ?= $(B)/apps/quicprovider.g.bin
 QUIC_MAC ?=
 QUIC_HOST ?= $(shell ipconfig getifaddr en0)
-
-test-host: $(B)/quic-clock.ok
-$(B)/quic-clock.ok: tests/quic/clock.c apps/quic-clock.h cell/cell.h cell/sys.h tests/quic/echo.mk Makefile
-	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_FLAGS) $< -o $(B)/quic-clock
-	@$(B)/quic-clock
-	@touch $@
-
 .PHONY: quic-echo quic-echo-client
 quic-echo:
 	go -C tests/quic/peer build -mod=readonly -o ../../../$(B)/quic-peer .

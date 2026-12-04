@@ -12,7 +12,7 @@ type Ephemeral = rec
 
 type Agreement = rec group int, secret arr 64 byte
 
-fn requireshybrid alpn str -> bool = x509.equal alpn "garden-ap/2" || x509.equal alpn "garden-blob/2" || x509.equal alpn "garden-info/1"
+fn requireshybrid alpn str -> bool = x509.equal alpn "garden-ap/3"
 
 fn derive shared str, hellohash str, psk str -> Secrets = {
   let early = crypto.hmac (arr 32 byte) psk

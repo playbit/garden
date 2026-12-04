@@ -50,10 +50,6 @@ func run(test, alpn, provider, address, mac string) error {
 	}
 	defer raw.Close()
 	var sock net.PacketConn = raw
-	window := &sendWindowSocket{PacketConn: raw}
-	if test == "sendwindow" {
-		sock = window
-	}
 	loss := &lossSocket{PacketConn: raw}
 	if test == "loss" {
 		sock = loss
@@ -109,11 +105,7 @@ func run(test, alpn, provider, address, mac string) error {
 	}
 	peer := make(chan error, 1)
 	go func() {
-		if test == "sendwindow" {
-			peer <- window.serve(ctx, l)
-		} else {
-			peer <- serve(ctx, l, test, restart)
-		}
+		peer <- serve(ctx, l, test, restart)
 	}()
 	cmd := exec.CommandContext(ctx, "./run.sh", "incognito=1", "quic=0", "quic_client=1", "mac="+mac, provider, filepath.Join(dir, "caller.bin"))
 	log, err := os.CreateTemp("_build", "quic-"+test+"-*.log")
@@ -182,8 +174,8 @@ func run(test, alpn, provider, address, mac string) error {
 }
 
 func main() {
-	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup, sendwindow, memorywrite, pqc or all")
-	provider := flag.String("provider", "_build/apps/quic.bin", "Garden provider binary")
+	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup, pqc or all")
+	provider := flag.String("provider", "_build/apps/quicprovider.g.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
 	flag.Parse()
@@ -214,13 +206,9 @@ func main() {
 		os.Exit(1)
 	}
 	if *test == "pqc" {
-		for _, tc := range []struct{ test, alpn string }{
-			{"bulk", "garden-ap/2"}, {"connections", "garden-ap/2"},
-			{"retry", "garden-info/1"}, {"loss", "garden-blob/2"}, {"verify", "garden-ap/2"},
-			{"classical", "garden-ap/2"}, {"classical", "garden-blob/2"}, {"classical", "garden-info/1"},
-		} {
-			if err := run(tc.test, tc.alpn, *provider, *address, mac.String()); err != nil {
-				fmt.Fprintf(os.Stderr, "quic %s %s: %v\n", tc.test, tc.alpn, err)
+		for _, mode := range []string{"bulk", "connections", "retry", "loss", "verify", "classical"} {
+			if err := run(mode, "garden-ap/3", *provider, *address, mac.String()); err != nil {
+				fmt.Fprintf(os.Stderr, "quic %s garden-ap/3: %v\n", mode, err)
 				os.Exit(1)
 			}
 		}
@@ -228,10 +216,6 @@ func main() {
 		return
 	}
 	tests := []string{"echo", "gecho", "p256", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "disconnect", "restart", "restartlong", "retry", "cleanup"}
-	// These cases require optional provider capabilities.
-	if *test == "sendwindow" || *test == "memorywrite" {
-		tests = []string{*test}
-	}
 	ran := false
 	for _, name := range tests {
 		if *test != "all" && *test != name {

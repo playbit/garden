@@ -77,22 +77,22 @@ fn discard state ref std.ap.Session, timer std.quic.RetryClock = {
   store.binding.control = Some control
   let get, reads = channel arr byte
   let put, inbox = channel arr byte
-  var stream = std.quic.Stream { get, inbox }
-  var r = ap.Reader { }
-  let parent, closed = channel arr byte
-  let replies, fromparent = channel std.quic.StreamOffer
-  store.binding.transport = Some std.quic.Connection { parent, fromparent }
-  let source = go slowbody reads put (copy message[0..message.len]) timer closed
-  store.events state stream r sys.ap.epoch 1
-  drop stream
-  assert try await source
-  assert !store.binding.paired && !r.malformed
-  drop replies
+  store.binding.worker = Some (go membership (copy state) (std.quic.Stream { get, inbox }))
+  assert slowbody reads put (copy message[0..message.len]) timer
+  assert !store.binding.paired
   assert send done true
   print "selected pair survived a slow unrelated broadcast and closed during the next one\n"
 }
 
-fn slowbody reads rchan arr byte, put wchan arr byte, body arr byte, timer std.quic.RetryClock, parent rchan arr byte -> bool = {
+fn membership state std.ap.Session, stream std.quic.Stream -> int = {
+  var member = state
+  var s = stream
+  var r = std.ap.Reader { }
+  sys.ap.store.events member s r sys.ap.epoch 1
+  0
+}
+
+fn slowbody reads rchan arr byte, put wchan arr byte, body arr byte, timer std.quic.RetryClock -> bool = {
   use std.quic
   var clock = timer
   var pos = 0
@@ -120,7 +120,7 @@ fn slowbody reads rchan arr byte, put wchan arr byte, body arr byte, timer std.q
   let waiting = try decode quic.Header (try recv reads)
   assert waiting.op == quic.WaitRead
   sys.ap.store.fence ()
-  if let _ = recv parent then return false
-  -- The provider ends pending WaitRead when its parent connection closes.
-  send put (encode quic.Header { quic.WaitRead, quic.Eof })
+  -- Canceling only this worker drops its stream and the pending WaitRead.
+  if let _ = recv reads then return false
+  true
 }

@@ -296,7 +296,7 @@ including after a crash or writable fork. A retry can resend identical
 ciphertext. The current retained-blob service exposes its v1 descriptor
 and raw bytes. An encrypted representation must keep the inner descriptor
 and plaintext digest private even from that provider.
-[Retained-blob wire](../ap/protocol.md#retained-blobs-over-garden-blob2) ·
+[Retained-blob wire](../ap/protocol.md#retained-blobs) ·
 [Authenticated encryption](https://www.rfc-editor.org/rfc/rfc5116#section-3)
 
 | Observer | What is visible |
@@ -438,9 +438,9 @@ flowchart LR
 
 ### Remote retention
 
-The `garden-blob/2` provider stages uploads on private disk or streams
+The AP stages authenticated uploads on private disk or streams
 multipart parts to a private bucket. It publishes the verified payload and then its
-descriptor. Its receipt confirms that both are readable at the advertised
+descriptor. Its receipt confirms that both are readable at the configured read
 base. The filesystem records the receipt after a successful export. If an
 export is interrupted, the caller must request it again after restart. The
 provider reports how many bytes it retained so the upload can continue.
@@ -448,7 +448,7 @@ The reboot fixture persists a pending job and retries it on unlock.
 Local namespace, reader and offline-use pins have their own lifetimes.
 A signed-out Garden with the read base can fetch and verify both objects
 after the publisher and AP stop.
-[Protocol, limits and durability](../ap/protocol.md#retained-blobs-over-garden-blob2)
+[Protocol, limits and durability](../ap/protocol.md#retained-blobs)
 
 ### G source assets and `resource`
 
@@ -1246,7 +1246,7 @@ groups, disjoint File ID ranges and request limits. The retained-blob
 protocol defines admission and the receipt for a verified upload.
 Independently verifiable remote ranges and production retention and
 quota policy remain open. [Local records](store.md#private-records-and-local-blobs) ·
-[Retained uploads](../ap/protocol.md#retained-blobs-over-garden-blob2)
+[Retained uploads](../ap/protocol.md#retained-blobs)
 
 The step 7 policy fixes who can sign a change, which old groups survive
 rotation, and how to recover work. Before using it on personal data,
