@@ -125,6 +125,24 @@ fn authority keeper std.vault.Link, checks rchan sys.fs.membership.journal.Check
   0
 }
 
+-- A fresh attach can use the reselected account. The former session
+-- keeps its original authority even while the account ID is the same.
+fn reattach ask wchan sys.fs.membership.journal.Check = {
+  use std.fs
+  let tx, requests = channel fs.Request 1
+  let answers, rx = channel fs.Reply 1
+  let done, retired = channel int 1
+  let port = fs.Attach { rx = requests, tx = answers, scope = 1, acknowledge = true }
+  let worker = go sys.fs.serve 2 551 port fs.Ok sys.fs.shared.Client { } sys.fs.membership.journal.Gate { out = Some ask } false done
+  let attached = try recv rx
+  assert attached.status == fs.Ok
+  var session = fs.Session { Some tx, Some rx, false }
+  let root = fs.lookup session 1
+  assert root.status == fs.Ok && (fs.info session root.file).info.file == 1
+  drop session
+  assert try recv retired == 2 && try await worker == 0
+}
+
 fn main = {
   use std.fs sys.fs.membership.journal
   let _, incoming = endpoint Setup
@@ -136,25 +154,30 @@ fn main = {
   let port = fs.Attach { rx = requests, tx = answers, scope = 1, acknowledge = true }
   let ask, checks = channel journal.Check
   let verifier = go authority (std.vault.share (ref setup.keeper)) checks
-  let gate = journal.Gate { Some ask }
+  let gate = journal.Gate { out = Some (clone ask) }
   let worker = go sys.fs.serve 1 550 port fs.Ok sys.fs.shared.Client { } gate false done
   let attached = try recv rx
   assert attached.status == fs.Ok
   var session = fs.Session { Some tx, Some rx, false }
   let info = fs.call session fs.Request { op = fs.GRANT_INFO }
   assert info.status == fs.Ok && info.info.filesystem[0] == 53
+  var remembered = fs.Token { }
   if setup.phase > 0 then {
     assert (fs.open session "new" fs.WRITE (fs.any ())).status == fs.Denied
     let root = fs.lookup session 1
     assert root.status == fs.Ok && (fs.info session root.file).info.file == 1
-    assert (fs.close session root.file 0 fs.RequestId { }).status == fs.Ok
+    if setup.phase == 3 then remembered = root.file else assert (fs.close session root.file 0 fs.RequestId { }).status == fs.Ok
   }
   try send setup.ready true
   let _ = try recv setup.resume
   if setup.phase == 3 then {
+    assert (fs.info session remembered).status == fs.Denied
+    for file in sys.fs.files { assert file.owner != 550 }
+    reattach (clone ask)
     let after = fs.call session fs.Request { op = fs.GRANT_INFO }
     assert after.status == fs.Denied
   }
+  drop ask
   drop session
   assert try recv retired == 1 && try await worker == 0 && try await verifier == 0
   try send setup.ready true

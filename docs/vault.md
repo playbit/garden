@@ -234,7 +234,7 @@ requests. Generic get, sign, derive and expand cannot read these rows.
 | Operation | Result |
 |---|---|
 | `fsaccount` | On the filesystem grant, return the confirmed account ID and Ed25519 verifier. A pending sign-out or missing confirmed identity gives Absent. |
-| `fsstamp` | On the filesystem grant, identify the current sealed identity, both account signing slots and the named device keys. A file session checks this stamp on each request and derives the device public keys again when it changes. |
+| `fsstamp` | Return a selection digest for this account login and its device keys, plus a revision covering the sealed identity and both account signing slots. File sessions bind to the selection at admission. A revision change makes the filesystem verify its public credentials again. Signing out and signing back in requires a fresh file session. |
 | `fsattest` | On the same grant, sign an invitation, device certificate or possession proof under its own purpose. The request must name the currently confirmed ID and verifier. |
 | `fsgenerate` | Create an owner signer, writer signer, hybrid recipient key or epoch secret. |
 | `fspublic` | Return the ML-DSA-65 public key, hybrid recipient public key or epoch commitment for the requested role. |

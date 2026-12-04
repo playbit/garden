@@ -910,7 +910,9 @@ The first boot admits a writer and stops after persisting a signed rotation.
 The second recovers the rotation to reader. The third replaces both device
 keys and receives fresh wraps for the earlier epochs. On the fourth boot,
 the replacement opens all three rosters offline, looks up a file by ID,
-and loses access to its open session after sign-out.
+and holds the handle across sign-out and sign-in to the same account. The
+old session is denied and drops its handles. A newly attached session reads
+the root again.
 
 The harness clones a 256 MiB Team disk at genesis. The test owner supplies
 verified membership and statement evidence inside the mounted filesystem

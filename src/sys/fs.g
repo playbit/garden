@@ -766,6 +766,10 @@ fn resolvescope id int, scope ref int -> std.fs.Status = {
   status
 }
 
+fn releasehandles owner int = {
+  for i in 0..HANDLES { if files[i].owner == owner then { let _ = release i } }
+}
+
 -- Source can receive public receipts while its private subtree is waiting.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
   use std.fs membership.journal
@@ -775,7 +779,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   var ready = mounted
   var info = fs.FileInfo { }
   var scope = -1
-  if ready == fs.Ok && !source then ready = journal.check keeper port.scope port.payload false
+  if ready == fs.Ok && (!source || port.scope > 0) then ready = journal.check keeper port.scope port.payload false
   if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
     let access = resolvescope port.scope scope
     if !source then ready = access
@@ -803,10 +807,14 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
     }
+    if keeper.retired && ready == fs.Ok then {
+      releasehandles owner
+      ready = fs.Denied
+    }
     trim prefix
     if !send port.tx reply then break
   }
-  for i in 0..HANDLES { if files[i].owner == owner then { let _ = release i } }
+  releasehandles owner
   try send done slot
   0
 }

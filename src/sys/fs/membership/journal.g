@@ -81,7 +81,7 @@ type Subject = rec
   id std.fs.Digest,
   writer std.fs.Digest,
   recipient std.fs.Digest,
-  stamp std.fs.Digest
+  stamp std.vault.FsStamp
 
 type Custody = rec link opt std.vault.Link, subject Subject
 
@@ -192,7 +192,7 @@ fn identify keeper ref std.vault.Link, s ref Subject -> bool = {
   let fsid = current.fs
   if s.valid && blobs.same s.fsid fsid then {
     let status, live = vault.fsstamp keeper s.account.id s.writer s.recipient
-    if status == vault.Ok && blobs.same live s.stamp then return true
+    if status == vault.Ok && blobs.same live.revision s.stamp.revision then return true
   }
   s.valid = false
   let status, identity = vault.fsaccount keeper
@@ -203,7 +203,7 @@ fn identify keeper ref std.vault.Link, s ref Subject -> bool = {
   if began != vault.Ok then return false
   if let id = localsubject fsid identity keeper writer recipient then {
     let done, after = vault.fsstamp keeper identity.id writer recipient
-    if done != vault.Ok || !blobs.same before after then return false
+    if done != vault.Ok || !blobs.same before.revision after.revision then return false
     s = Subject { true, fsid, identity, id, writer, recipient, after }
     return true
   }
@@ -222,7 +222,7 @@ fn grant keeper ref std.vault.Link, s ref Subject, scope int, writing bool -> st
     if found != fs.Ok then return if found == fs.Unavailable then fs.Denied else found
     opened = true
   }
-  if opened && (!identify keeper s || !blobs.same first.id s.id || !blobs.same first.account.verifier s.account.verifier) then return fs.Denied
+  if opened && (!identify keeper s || !blobs.same first.id s.id || !blobs.same first.account.verifier s.account.verifier || !blobs.same first.stamp.selection s.stamp.selection) then return fs.Denied
   if let e = access current s.id then {
     if pending || writing && e.role != Writer || !blobs.same e.account s.account.id || !blobs.same current.history[current.count - 1].head epocharchive.selected.head || epocharchive.fence != fs.Ok then return fs.Denied
     return tree.access (tree.byid e.scope) (tree.byid scope)
@@ -352,7 +352,7 @@ fn replay -> std.fs.Status = {
 
 -- One verifier serves every file session. The file workers carry no crypto
 -- buffers. Recheck the head after delivery in case policy moved meanwhile.
-type Verdict = rec status std.fs.Status, head std.fs.Digest
+type Verdict = rec status std.fs.Status, head std.fs.Digest, selection std.fs.Digest
 
 type Check = rec
   scope int,
@@ -360,21 +360,38 @@ type Check = rec
   writing bool,
   answer wchan Verdict
 
-type Gate = rec out opt wchan Check
+type Gate = rec
+  out opt wchan Check,
+  bound bool,
+  retired bool,
+  selection std.fs.Digest
 
 fn decide c ref Custody, request Check = {
   let status = permits c request.scope request.payload request.writing
-  let _ = send request.answer Verdict { status, epocharchive.selected.head }
+  let selection = if c.subject.valid then c.subject.stamp.selection else arr 32 byte
+  let _ = send request.answer Verdict { status, epocharchive.selected.head, selection }
 }
 
 fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status = {
   use std.fs
-  if !current.pinned then return fs.Ok
+  if gate.retired then return fs.Denied
+  if !current.pinned then {
+    gate.bound = true
+    return fs.Ok
+  }
   if let port = gate.out then {
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
     if send port Check { scope, payload, writing, answer } then if let v = recv result then {
       if current.forked || pending || epocharchive.fence != fs.Ok || !blobs.same v.head epocharchive.selected.head then return fs.Denied
+      if gate.bound && !blobs.same gate.selection v.selection then {
+        gate.retired = true
+        return fs.Denied
+      }
+      if v.status == fs.Ok then {
+        gate.selection = v.selection
+        gate.bound = true
+      }
       return v.status
     }
   }

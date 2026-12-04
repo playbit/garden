@@ -273,12 +273,13 @@ fn exercise -> int = {
     assert std.vault.forget ap "identity" == std.vault.Ok
     let gone, _ = std.vault.fsaccount owner
     assert gone == std.vault.Absent
+    accountfixture ap owner
   }
   try send advance true
   assert try recv waiting
   drop child
   if phase == 3 then capacity owner
-  if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else if phase == 2 then print "vaultmember: replaced both device keys and received fresh historical wraps\n" else print "vaultmember: reopened encrypted rosters offline and denied the live session after sign-out\n"
+  if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else if phase == 2 then print "vaultmember: replaced both device keys and received fresh historical wraps\n" else print "vaultmember: reopened encrypted rosters offline and required a fresh session after signing back in\n"
   0
 }
 

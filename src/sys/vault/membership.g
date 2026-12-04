@@ -127,6 +127,8 @@ fn rowstamp c ref Compartment, name str, out ref buffer 256 byte -> bool = {
   true
 }
 
+-- The tier allocates a fresh private Space after sign-out, even when
+-- the same account and the same device credentials return.
 fn stamp c ref Compartment, q ref std.vault.FsRequest, reply ref std.vault.FsReply -> std.vault.Status = {
   use std.vault
   if !c.filesystem || q.role != vault.WriterKey || q.name.len == 0 || q.to.len == 0 || q.data.len != 16 then return vault.Invalid
@@ -137,11 +139,15 @@ fn stamp c ref Compartment, q ref std.vault.FsRequest, reply ref std.vault.FsRep
   for b in issuer.owner { push state b }
   for b in c.owner { push state b }
   for b in tier.locator.logical { push state b }
-  if !rowstamp issuer "identity" state || !rowstamp c q.name state || !rowstamp c q.to state then return vault.Absent
+  for b in tier.locator.physical { push state b }
+  if !rowstamp c q.name state || !rowstamp c q.to state then return vault.Absent
+  let selection = sha256 state
+  if !rowstamp issuer "identity" state then return vault.Absent
   for slot in 1..std.account.KEYSLOTS + 1 {
     let _ = rowstamp issuer (std.account.signername (byte slot)) state
   }
-  for b in sha256 state { push reply.data b }
+  let stamp = vault.FsStamp { selection, sha256 state }
+  for b in encode stamp { push reply.data b }
   vault.Ok
 }
 

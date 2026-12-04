@@ -233,6 +233,7 @@ type FsRequest = rec
 
 type FsReply = rec serial u32, status Status, data buffer 3309 byte
 type FsAccount = rec id arr 16 byte, verifier arr 32 byte
+type FsStamp = rec selection arr 32 byte, revision arr 32 byte
 type FsProof = enum#byte Invitation#1 | Device#2 | Possession#3
 
 -- The account key attests a filesystem statement under a distinct purpose.
@@ -298,12 +299,12 @@ fn fsaccount v ref Link -> Status, FsAccount = {
 
 -- A change to the selected account or either device key changes the stamp.
 -- The filesystem obtains the account and device from the verified keys first.
-fn fsstamp v ref Link, account arr 16 byte, writer str, recipient str -> Status, arr 32 byte = {
+fn fsstamp v ref Link, account arr 16 byte, writer str, recipient str -> Status, FsStamp = {
   var context = fswrap.Context { }
   let status, bytes = fscall v StampFs WriterKey writer recipient context account ""
-  if status != Ok then return status, arr 32 byte
-  if let stamp = decode arr 32 byte bytes then return Ok, stamp
-  Damaged, arr 32 byte
+  if status != Ok then return status, FsStamp { }
+  if let stamp = decode FsStamp bytes then return Ok, stamp
+  Damaged, FsStamp { }
 }
 
 fn fsattest v ref Link, expected FsAccount, purpose FsProof, digest arr 32 byte -> Status, arr 64 byte = {

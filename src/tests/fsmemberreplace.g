@@ -52,7 +52,7 @@ fn checkonce requests rchan arr byte, replies wchan arr byte, keeper std.vault.L
   assert q.op == std.vault.StampFs && q.data.len == 16
   let status, stamp = std.vault.fsstamp live (try decode arr 16 byte q.data) q.name q.to
   var answer = std.vault.FsReply { serial = q.serial, status = status }
-  for b in stamp { push answer.data b }
+  for b in encode stamp { push answer.data b }
   try send replies (encode answer)
   0
 }
