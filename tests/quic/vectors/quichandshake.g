@@ -88,7 +88,7 @@ fn run mode int = {
     return
   }
   assert ok && s.verified
-  assert quiccrypto.same s.finished (decode FINISHED)
+  assert quiccrypto.same s.clientflight[0..s.clientsize] (decode FINISHED)
   assert keys s.app.read APS && keys s.app.write APC
   assert s.params.bidilocal == 16 && s.params.bidiremote == 32 && s.params.data == 300 && s.params.streams == 2
   assert s.params.maxackdelayms == 25 && s.params.ackdelayexponent == 3
@@ -168,6 +168,20 @@ fn parameters = {
   assert !std.quic.handshake.transportparams state (decode "000831323334353637380f084142434445464748030101") "ABCDEFGH"
   assert !std.quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647480a0115") "ABCDEFGH"
   assert !std.quic.handshake.transportparams state (decode "000831323334353637380f0841424344454647481000") "ABCDEFGH"
+  -- Unknown parameter IDs consume no slots or state. A duplicate known
+  -- ID is still detected on the far side of a long extension sequence.
+  var many = arr 512 byte
+  var p = 0
+  std.quic.tls.append many p (decode "00083132333435363738")
+  for n in 0..90 {
+    std.quic.packet.put many p (64 + n)
+    std.quic.packet.put many p 1
+    std.quic.tls.put many p 1 n
+  }
+  std.quic.tls.append many p (decode "0f084142434445464748")
+  assert std.quic.handshake.transportparams state many[0..p] "ABCDEFGH"
+  std.quic.tls.append many p (decode "00083132333435363738")
+  assert !std.quic.handshake.transportparams state many[0..p] "ABCDEFGH"
   var server = decode SERVER
   let hrr = decode "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
   for i in 0..32 { server[6 + i] = hrr[i] }
@@ -176,6 +190,44 @@ fn parameters = {
   var keys = std.quic.tls.Ephemeral { }
   if std.quic.tls.serverhello server[4..server.len] keys false resumed alert then assert false
   assert alert == 47
+}
+
+fn clientcertificate = {
+  use std.quic.handshake std.quic.packet std.quic.errors
+  let s = ref cold
+  -- One unrecognized extension and signature_algorithms with Ed25519.
+  let request = decode "0d00001000000dfafa000101000d000400020807"
+  s.phase = 3
+  s.requested = false
+  s.used = 0
+  assert handshake.message s packet.Handshake request "" 0 0
+  assert s.phase == 3 && s.requested && s.used == request.len
+  assert !handshake.message s packet.Handshake request "" 0 0 && s.error == errors.alert 10
+  s.phase = 5
+  s.resumed = true
+  s.authuntil = 10
+  s.authdeadline = 10
+  assert !handshake.message s packet.Handshake request "" 0 0 && s.error == errors.alert 10
+  assert !handshake.certrequest s (decode "000000") && s.error == errors.alert 109
+  assert !handshake.certrequest s (decode "01000000") && s.error == errors.alert 47
+  assert !handshake.certrequest s (decode "000007000d0003000108") && s.error == errors.alert 50
+  assert !handshake.certrequest s (decode "000010000d000400020807000d000400020403") && s.error == errors.alert 47
+  assert !handshake.certrequest s (decode "00000400390000") && s.error == errors.alert 47
+
+  -- Independent HMAC-SHA256 vector. Application keys stop at server
+  -- Finished; the client MAC includes Certificate; resumption includes both.
+  s.used = 0
+  s.clientsize = 0
+  for i in 0..32 {
+    s.secrets.handshake[i] = byte i
+    s.secrets.client[i] = byte (32 + i)
+    s.secrets.server[i] = byte (64 + i)
+  }
+  assert handshake.record s "fixture transcript"
+  assert handshake.serverfinished s (decode "14000020f6cfe7d2574ab767b7c5542e888d3fa1763ce813aace7dad4802435c16e2d45d")
+  assert quiccrypto.same s.app.read.cipher[0..16] (decode "2260cebbae574d95e227dd8606065869")
+  assert quiccrypto.same s.clientflight[0..s.clientsize] (decode "0b0000040000000014000020c00e20755e8d1924392ffb0820d537a7b5248a4ec92a2022d9a26040a4eefc06")
+  assert quiccrypto.same s.resmaster (decode "8a716731c921ce360d43e3b09c10bb1642002d229aafd73ef27e51a3b0cd6444")
 }
 
 -- Protect with one endpoint's keys and parse with the other's. Packet
@@ -615,6 +667,7 @@ fn initialwindow = {
 }
 
 fn main = {
+  clientcertificate ()
   initialwindow ()
   versionnegotiation ()
   hybrid ()

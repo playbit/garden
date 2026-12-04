@@ -120,6 +120,7 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 	}
 	if mode == "p256" {
 		conf.CurvePreferences = []tls.CurveID{tls.CurveP256}
+		conf.ClientAuth = tls.RequestClientCert
 	}
 	if alpn == "garden-ap/3" {
 		if mode == "classical" {
@@ -298,6 +299,12 @@ func serve(ctx context.Context, l *quic.Listener, test string, restart *restartS
 	}
 	cs := c.ConnectionState().TLS
 	fmt.Printf("quic peer: %s group %#04x, resumed %t\n", cs.NegotiatedProtocol, uint16(cs.CurveID), cs.DidResume)
+	if test == "p256" {
+		if cs.DidResume || len(cs.PeerCertificates) != 0 {
+			return errors.New("expected an empty client Certificate in a full TLS handshake")
+		}
+		fmt.Println("quic peer: verified anonymous client Certificate and Finished")
+	}
 	if test == "implicit" {
 		return implicit(ctx, c)
 	}

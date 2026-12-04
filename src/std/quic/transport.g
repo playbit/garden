@@ -424,7 +424,7 @@ fn installed s ref State -> bool = {
     s.cids[0].size = s.peersize
     s.cids[0].token = p.token
     for i in 0..s.peersize { s.cids[0].bytes[i] = s.peer[i] }
-    if !queue s 1 (cryptoframe 0 s.hs.finished) then return false
+    if !queue s 1 (cryptoframe 0 s.hs.clientflight[0..s.hs.clientsize]) then return false
     s.finishedsent = true
     s.result = Ok
   }

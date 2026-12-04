@@ -202,7 +202,10 @@ The client verifies P-256 ECDSA or Ed25519 credentials. Its certificate profile 
 directly pinned leaf or a chain to a supplied DER anchor, with at most four
 intermediates. It checks DNS SAN, certificate validity, issuer constraints
 and the server's CertificateVerify and Finished before offering a connection.
-A DNS wildcard may occupy the entire leftmost label.
+A DNS wildcard may occupy the entire leftmost label. Garden has no TLS
+client credential. During a full handshake it answers a server certificate
+request with an empty Certificate and Finished. AP account authentication
+uses the application protocol.
 AP servers must present one of the two advertised signature schemes. Peers
 requiring RSA signatures or certificate revocation checks fall outside this
 profile. Unknown critical extensions and unsupported policy or name constraints

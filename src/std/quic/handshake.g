@@ -69,7 +69,9 @@ type State = rec
   hsread crypto.Keys,
   hswrite crypto.Keys,
   app keys.State,
-  finished arr 36 byte,
+  requested bool,
+  clientflight arr 44 byte,
+  clientsize int,
   secrets tls.Secrets,
   key x509.Key,
   ephemeral tls.Ephemeral,
@@ -204,8 +206,7 @@ fn record s ref State, bytes str -> bool = {
 -- Keep sequence 1 even when staying on the original server address.
 fn transportparams s ref State, data str, peerscid str -> bool = {
   var p = 0
-  var count = 0
-  var seen = arr 64 int
+  var seen = arr 17 bool
   var source = false
   var original = false
   var retryseen = false
@@ -213,12 +214,12 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
   while p < data.len {
     let kind = packet.number data p
     let n = packet.number data p
-    if p < 0 || count == seen.len || n > data.len - p then return false
-    for i in 0..count { if seen[i] == kind then return false }
-    seen[count] = kind
-    count = count + 1
+    if p < 0 || n > data.len - p then return false
     let b = data[p..p + n]
     p = p + n
+    if kind >= seen.len then continue
+    if seen[kind] then return false
+    seen[kind] = true
     if kind == 0 then {
       if !x509.equal b s.original[0..s.originalsize] then return false
       original = true
@@ -325,6 +326,39 @@ fn extensions s ref State, body str, peerscid str -> bool = {
   true
 }
 
+-- RFC 9846 section 4.4.2. With no client identity, only the request
+-- context and mandatory signature list affect the anonymous response.
+fn certrequest s ref State, body str -> bool = {
+  var p = 0
+  let context = tls.take body p 1
+  if p < 0 || context > body.len - p then return refused s (errors.alert 50)
+  if context != 0 then return refused s (errors.alert 47)
+  let size = tls.take body p 2
+  if p < 0 || size != body.len - p then return refused s (errors.alert 50)
+  var seen = arr 8192 byte
+  var signatures = false
+  while p < body.len {
+    let id = tls.take body p 2
+    let n = tls.take body p 2
+    if p < 0 || n > body.len - p then return refused s (errors.alert 50)
+    let bit = byte 1 << byte (id % 8)
+    if seen[id / 8] & bit != 0 then return refused s (errors.alert 47)
+    seen[id / 8] = seen[id / 8] | bit
+    if id == 13 || id == 50 then {
+      var j = p
+      let schemes = tls.take body j 2
+      if n < 4 || schemes != n - 2 || schemes % 2 != 0 then return refused s (errors.alert 50)
+      if id == 13 then signatures = true
+    } else if id == 0 || id == 10 || id == 16 || id >= 41 && id <= 45 || id == 49 || id == 51 || id == 57 then {
+      return refused s (errors.alert 47)
+    }
+    p = p + n
+  }
+  if !signatures then return refused s (errors.alert 109)
+  s.requested = true
+  true
+}
+
 fn certificate s ref State, body str, wall int, now int -> bool = {
   var p = 0
   if tls.take body p 1 != 0 then return refused s (errors.alert 50)
@@ -365,6 +399,7 @@ fn signature s ref State, body str -> bool = {
   true
 }
 
+-- Certificate with an empty request context and certificate_list.
 fn serverfinished s ref State, bytes str -> bool = {
   if bytes.len != 36 then return refused s (errors.alert 50)
   let expected = tls.finished s.secrets.server (sha256 s.transcript[0..s.used])
@@ -375,11 +410,17 @@ fn serverfinished s ref State, bytes str -> bool = {
   let transcript = sha256 s.transcript[0..s.used]
   let app = tls.application s.secrets.handshake transcript
   keys.install s.app app.server app.client
-  s.finished[0] = 20
-  s.finished[3] = 32
-  let mac = tls.finished s.secrets.client transcript
-  for i in 0..32 { s.finished[4 + i] = mac[i] }
-  if !record s s.finished then return false
+  var finishhash = transcript
+  if s.requested then {
+    tls.put s.clientflight s.clientsize 4 0x0b000004
+    tls.put s.clientflight s.clientsize 4 0
+    if !record s s.clientflight[0..s.clientsize] then return false
+    finishhash = sha256 s.transcript[0..s.used]
+  }
+  let start = s.clientsize
+  tls.put s.clientflight s.clientsize 4 0x14000020
+  tls.append s.clientflight s.clientsize (tls.finished s.secrets.client finishhash)
+  if !record s s.clientflight[start..s.clientsize] then return false
   s.resmaster = crypto.expand app.handshake "res master" (sha256 s.transcript[0..s.used]) 32
   s.secrets = tls.Secrets { }
   s.verified = true
@@ -471,6 +512,8 @@ fn message s ref State, level packet.Level, bytes str, peerscid str, wall int, n
   if s.phase == 2 && kind == 8 then {
     if !extensions s body peerscid then return false
     if s.resumed then s.phase = 4
+  } else if s.phase == 3 && kind == 13 && !s.requested then {
+    return certrequest s body && record s bytes
   } else if s.phase == 3 && kind == 11 then {
     if !certificate s body wall now then {
       s.failedverify = true
