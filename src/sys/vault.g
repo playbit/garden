@@ -35,7 +35,9 @@ const KEY byte = 2
 const DEPOSITED byte = 3
 
 const MEMBERSHIP byte = 4
+const DUAL_ACCOUNT byte = 5
 const MEMBERSHIP_VERSION u32 = 2
+const ACCOUNT_VERSION u32 = 3
 const TIER_SALT str = "garden.vault.account-tier.v1"
 const SEALED int = std.vault.VALUE_MAX + 16
 
@@ -247,7 +249,7 @@ fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, rep
   var row = Row { used = true, kind = kind, purpose = purpose, owner = c.owner, name = tag }
   seal c row plain
   rows[place] = row
-  if c.filesystem || kind == MEMBERSHIP then kept.version = MEMBERSHIP_VERSION
+  if kind == DUAL_ACCOUNT then kept.version = ACCOUNT_VERSION else if kept.version == VERSION && (c.filesystem || kind == MEMBERSHIP) then kept.version = MEMBERSHIP_VERSION
   vault.Ok
 }
 
@@ -258,8 +260,21 @@ fn read c ref Compartment, name str, kind byte, purpose byte, out ref buffer std
   if place < 0 then return tier.lookup c name kind purpose out
   let rows = itemrows c
   let stored = rows[place].kind
+  if stored == DUAL_ACCOUNT && c.account && (kind == KEY || kind == DEPOSITED) && purpose == purposeof std.vault.Derives then return classicalpart c rows[place] out
   if stored != kind && !(kind == KEY && stored == DEPOSITED) || rows[place].purpose != purpose then return std.vault.Absent
   readrow c rows[place] out
+}
+
+-- Existing tier and Ed25519 derivations use the 16-byte account secret.
+fn classicalpart c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
+  use std.vault
+  var encoded = buffer vault.VALUE_MAX byte
+  let found = readrow c row encoded
+  if found != vault.Ok then return found
+  if !accountproof.valid encoded || row.purpose != purposeof vault.Derives then return vault.Damaged
+  trim out
+  for b in encoded[20..36] { push out b }
+  vault.Ok
 }
 
 fn readrow c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
@@ -371,6 +386,7 @@ fn serve c ref Compartment, q ref std.vault.Request -> std.vault.Reply = {
     vault.Get => reply.status = read c q.name DATA 0 reply.data
     vault.Keep => reply.status = keepitem c q false
     vault.KeepAccount => reply.status = keepitem c q true
+    vault.SignAccount => { }
     vault.Sign => {
       var seed = buffer vault.VALUE_MAX byte
       reply.status = read c q.name KEY (purposeof vault.Signs) seed
@@ -468,7 +484,7 @@ fn unlock secret str = {
     let _ = fresh ()
     return
   }
-  if kept.version != VERSION && kept.version != MEMBERSHIP_VERSION && kept.version != RESETTING then return
+  if kept.version != VERSION && kept.version != MEMBERSHIP_VERSION && kept.version != ACCOUNT_VERSION && kept.version != RESETTING then return
   for i in 0..SLOTS {
     if kept.slots[i].kind == DEVICE && unwrap kept.slots[i] then {
       opened ()
@@ -482,7 +498,10 @@ fn deposit name str, secret str -> std.vault.Status = {
   use std.vault
   let available = ready ()
   if available != vault.Ok then return available
-  if secret.len < vault.SECRET_MIN || secret.len > vault.SECRET_MAX then return vault.Invalid
+  let dual = secret.len == accountproof.SIZE
+  if dual then {
+    if !accountproof.valid secret || !same name (std.account.keyname 1) && !same name (std.account.keyname 2) then return vault.Invalid
+  } else if secret.len < vault.SECRET_MIN || secret.len > vault.SECRET_MAX then return vault.Invalid
   for i in 0..CLIENTS {
     if compartments[i].live && compartments[i].account then {
       if retirement.pending then {
@@ -490,7 +509,7 @@ fn deposit name str, secret str -> std.vault.Status = {
         enter issuer
         if !completeout issuer then return vault.Full
       }
-      return storelocal compartments[i] name DEPOSITED (purposeof vault.Derives) secret false
+      return storelocal compartments[i] name (if dual then DUAL_ACCOUNT else DEPOSITED) (purposeof vault.Derives) secret false
     }
   }
   vault.Invalid
@@ -568,6 +587,13 @@ fn confirm c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
   if q.data.len < 20 || q.data[0] != 1 then return vault.Invalid
   let slot = q.data[1]
   if slot != 1 && slot != 2 || !same q.name (std.account.keyname slot) then return vault.Invalid
+  let place = find c (nametag c q.name)
+  if place >= 0 && kept.rows[place].kind == DUAL_ACCOUNT then {
+    var encoded = buffer vault.VALUE_MAX byte
+    let matches = readrow c kept.rows[place] encoded == vault.Ok && accountproof.valid encoded && same encoded[4..20] q.data[2..18]
+    erasebytes encoded[0..encoded.len]
+    if !matches then return vault.Invalid
+  }
   let display = int q.data[18]
   if display > 254 || q.data.len < 20 + display || int q.data[19 + display] + 20 + display != q.data.len then return vault.Invalid
   var secret = buffer vault.VALUE_MAX byte
@@ -679,6 +705,11 @@ fn answer c ref Compartment, packet str -> arr byte = {
   }
   if let decoded = decode vault.Request packet then {
     var q = decoded
+    if q.op == vault.SignAccount then {
+      var reply = vault.AccountReply { serial = q.serial }
+      reply.status = accountproof.prove c q reply
+      return encode reply
+    }
     return encode (serve c q)
   }
   encode vault.Reply { status = vault.Invalid }

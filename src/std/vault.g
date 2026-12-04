@@ -20,7 +20,7 @@ const SEED int = 32
 
 -- Deposit and Reset are Home's, on its control Channel. The rest are a
 -- client's, on its compartment Channel.
-type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9 | PutAccount#10 | KeepAccount#11 | Confirm#12 | SignOut#13 | SelectAccount#14 | ForgetUnused#15
+type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9 | PutAccount#10 | KeepAccount#11 | Confirm#12 | SignOut#13 | SelectAccount#14 | ForgetUnused#15 | SignAccount#16
 
 -- What a key item does, fixed when it is kept. A data item has no use.
 type Use = enum#u32 Plain#0 | Signs#1 | Derives#2
@@ -44,6 +44,26 @@ type Request = rec
 
 -- data is a get's value, a sign's 64-byte signature or a derive's 32 bytes.
 type Reply = rec serial u32, status Status, data buffer VALUE_MAX byte
+
+type AccountReply = rec
+  serial u32,
+  status Status,
+  account arr 16 byte,
+  data buffer 3374 byte
+
+fn accountproof v ref Link, slot byte, name str, identity str, login ap.Login, nonce str -> bool, arr byte, arr 16 byte = {
+  let zero = arr 16 byte
+  if slot < 1 || slot > 2 || name.len > 253 || identity.len < 1 || identity.len > 254 || nonce.len != 32 then return false, copy "", zero
+  var body = buffer 287 byte
+  push body (byte (u32 login))
+  for b in identity { push body b }
+  for b in nonce { push body b }
+  let encoded = collect v (submit v SignAccount Plain (account.keyname slot) "" body name)
+  if let reply = decode AccountReply encoded then {
+    if reply.status == Ok && (reply.data.len == 64 && ap.equal reply.account zero || reply.data.len == 3374 && reply.data[0] == 1 && !ap.equal reply.account zero) then return true, copy reply.data[0..reply.data.len], reply.account
+  }
+  false, copy "", zero
+}
 
 -- A request's record, for a caller that serves or encodes it itself.
 fn request op Op, name str, data str -> opt Request = {

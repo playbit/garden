@@ -1617,6 +1617,13 @@ that commit, a version 1 vault refuses to unlock it. When loading version
 an older vault explicitly reset the instance.
 [Membership items](vault.md#filesystem-membership-keys)
 
+The first dual account credential commits version 3 and row kind 5 together.
+The sealed row holds the account ID, the 16-byte classical account secret and
+an independent 32-byte ML-DSA seed. An interrupted deposit leaves the previous
+root or the complete new credential. Version 3 opens version 1 and 2 roots.
+Further filesystem writes preserve version 3, so older vaults refuse to unlock
+a root that has held a dual credential.
+
 The authenticated local kind 3 identifies a deposited derive key in the
 existing row layout. Account-marked rows use a separate root-zero KVT
 in a PRIVATE child. The parent’s `locator` records phase (0 absent,

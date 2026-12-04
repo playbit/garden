@@ -71,8 +71,13 @@ if (account) {
   if (selector.length > 254 || !email.includes('@') || /[\s\p{Cc}]/u.test(email)) throw Error('invalid email');
   if (!/^[0-9a-f]{32}$/.test(account)) throw Error('expected a 16-byte account ID in hex');
   const seed = readPrivate(seedFile).toString().trim();
-  if (!/^[0-9a-f]{32}$/.test(seed)) throw Error('expected a 16-byte Playbit account seed in hex');
+  if (!/^(?:[0-9a-f]{32}|47414331[0-9a-f]{128})$/.test(seed)) {
+    throw Error('expected a 16-byte account seed or a recovered dual credential in hex');
+  }
   accountKey = Buffer.from(seed, 'hex');
+  if (accountKey.length === 68 && accountKey.subarray(4, 20).toString('hex') !== account) {
+    throw Error('credential belongs to a different account');
+  }
   // The key slot is filled in once the vault has taken the deposit.
   enrollment = Buffer.concat([Buffer.from([0]), Buffer.from(account, 'hex'), selector]);
   try {

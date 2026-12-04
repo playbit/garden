@@ -85,12 +85,15 @@ def tensor_digest(size, header):
     return h.digest()
 
 
-def profiles(private):
+def profiles(private, dual):
     objects = private / "objects"
     objects.mkdir()
     for actor in ("alice", "bob"):
-        for suffix in ("id", "seed"):
-            (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
+        if dual:
+            subprocess.run(["node", ROOT / "ap/testdata/account-proof-v1.mjs", private, actor], check=True)
+        else:
+            for suffix in ("id", "seed"):
+                (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
     (private / "reader.unlock").write_bytes(secrets.token_bytes(32))
     subprocess.run([os.environ.get("OPENSSL", "openssl"), "req", "-x509", "-newkey", "ed25519",
                     "-nodes", "-days", "30", "-subj", "/CN=garden.test",
@@ -153,7 +156,11 @@ def ap_stage(private, args, size):
         # The remote AP accesses S3 through its instance role.
         archive = private / "ap-fixture.tar"
         with tarfile.open(archive, "w") as tar:
-            for name in ("alice.id", "alice.seed", "bob.id", "bob.seed", "tls.crt", "tls.key"):
+            for name in ("alice.id", "alice.seed", "bob.id", "bob.seed", "alice.verifier", "bob.verifier", "tls.crt", "tls.key"):
+                if name.endswith(".verifier") and not (private / name).exists():
+                    continue
+                if name.endswith(".seed") and (private / name).with_suffix(".verifier").exists():
+                    continue
                 tar.add(private / name, arcname=name)
         with archive.open("rb") as data:
             run("tar", "-xf", "-", "-C", remote, stdin=data)
@@ -440,6 +447,7 @@ def main():
     parser.add_argument("--read-ca", type=Path, help="PEM trust root for the Garden read origin")
     parser.add_argument("--s3-bucket", help="private S3 bucket writable by the test host's instance role")
     parser.add_argument("--s3-region")
+    parser.add_argument("--dual", action="store_true", help="use recovered dual account credentials")
     args = parser.parse_args()
     s3 = (args.s3_bucket, args.s3_region, args.read_base)
     if any(s3) and not (all(s3) and args.ap_ssh):
@@ -469,7 +477,7 @@ def main():
         if size:
             subprocess.run(["xcrun", "clang", "-Wall", "-Wextra", "-Werror",
                             ROOT / "tests/blob/footprint.c", "-o", private / "vm-footprint"], check=True)
-        profiles(private)
+        profiles(private, args.dual)
         with origin(private, args.host, args) as publication, ap_stage(private, args, size) as (stage, ssh):
             acceptance(private, args.host, publication, args, stage, ssh, size)
     except BaseException:

@@ -27,7 +27,7 @@ operation or topic mismatch closes the connection with application code 1.
 | --- | --- | --- |
 | 0x01 | C → AP | SignIn(email 1–254) |
 | 0x02 | AP → C | Challenge(nonce 32) |
-| 0x03 | C → AP | Proof(Ed25519 signature 64) |
+| 0x03 | C → AP | Proof(account signature) |
 | 0x04 | AP → C | SignedIn(account ID 16, peer ID 16, token 32, display label 1–254) |
 | 0x05 | C → AP | Resume(token 32) |
 | 0x06 | AP → C | Resumed(peer ID 16) |
@@ -48,7 +48,7 @@ operation or topic mismatch closes the connection with application code 1.
 On a verified handshake, send the Playbit email as UTF-8, folding ASCII A–Z
 to a–z. Every well-formed email gets the same Challenge shape. Generate a
 fresh random nonce, bound to one proof on this connection. The client signs
-the following bytes with its Playbit account signing key. Labels are ASCII,
+the following transcript according to its enrolled credential. Labels are ASCII,
 and `00` is one zero byte.
 
 ```text
@@ -64,6 +64,36 @@ SignedIn gives Home the canonical account ID, display label, a fresh random
 nonzero peer ID and a resume token. Only a complete success reply confirms
 the identity. Unknown email, bad proof and failed account checks yield the
 same terminal Denied reply. Wait for SignedIn before joining.
+
+#### Account proof suites
+
+The account authority selects the suite by storing one complete public
+credential. A 32-byte public key selects the existing Ed25519 proof over
+the protocol transcript. Its signature is 64 bytes. An enrolled dual
+credential selects the following fixed-width encoding. All fields are raw
+bytes. The ASCII domain is `garden.ap.account-proof.v1`.
+
+```text
+verifier  = 01 || Ed25519 public key (32) || ML-DSA-65 public key (1952)
+digest    = SHA-256(domain || 00 || canonical account ID (16) || verifier || transcript)
+proof     = 01 || Ed25519 signature (64) || ML-DSA-65 signature (3309)
+```
+
+Both signatures cover the same 32-byte digest. ML-DSA-65 uses FIPS 204
+pure mode with the domain as its context, without a terminating zero.
+The relay transcript above includes the normalized email. The blob
+transcript below includes the canonical binary account ID. Each includes
+the verified server name and its fresh nonce. In a PROOF frame the size
+prefix is 65 or 3,375 bytes including the opcode.
+
+Generate an independent 32-byte ML-DSA seed at enrollment. Recover the
+canonical account ID and both signing keys from the authenticated account
+credential before issuing a dual proof. Verify both signatures against
+the full stored verifier, including its suite byte. An unknown encoding,
+incomplete proof or suite mismatch denies admission. A change to either
+key invalidates outstanding admission under the existing deadline.
+The sign-in reply must match the enrolled canonical account ID.
+[Deterministic relay and blob examples](testdata/account-proof-v1.json)
 
 Both guest providers expose the same connection and stream operations to
 the AP cell. Neither exposes a TLS exporter. A server Challenge supplies
@@ -262,8 +292,8 @@ open a fresh connection and sign a new challenge.
 
 A dedicated listener negotiates `garden-blob/2` over fully handshaken,
 server-authenticated QUIC. One bidirectional stream 0 carries one operation.
-It uses the frame prefix and TLS name checks above. The first frame is GET or Identify by account ID. For PUT the client uses its existing account key to
-sign `"garden.blob.login.v2" || 00 || verified DNS name || 00 || account ID || nonce`.
+It uses the frame prefix and TLS name checks above. The first frame is GET or Identify by account ID. For PUT the client uses its enrolled account credential and the transcript
+ `"garden.blob.login.v2" || 00 || verified DNS name || 00 || account ID || nonce`.
 The provider verifies this blob-specific transcript before sending Welcome.
 Email sign-in belongs to the relay. Account expiry and rechecks cover this connection.
 A first-frame PUT receives Denied. A reader supplies only the 32-byte Blob ID.
@@ -272,7 +302,7 @@ A first-frame PUT receives Denied. A reader supplies only the 32-byte Blob ID.
 | --- | --- | --- |
 | 01 Identify | C → P | 16-byte account ID |
 | 02 Challenge | P → C | fresh 32-byte nonce |
-| 03 Proof | C → P | 64-byte Ed25519 signature |
+| 03 Proof | C → P | Account signature for the blob challenge |
 | 04 Welcome | P → C | 16-byte peer ID |
 | 07 Denied | P → C | empty |
 | 30 GET | C → P | Blob ID |

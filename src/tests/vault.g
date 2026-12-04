@@ -438,7 +438,7 @@ fn first = {
 
 fn second = {
   use sys.vault
-  vault.kept.version = vault.MEMBERSHIP_VERSION + 1
+  vault.kept.version = vault.ACCOUNT_VERSION + 1
   vault.unlock (devicesecret 1)
   assert vault.state == vault.Shut
   vault.kept.version = vault.VERSION
@@ -457,6 +457,19 @@ fn second = {
   vault.enter fsrole
   assert vault.storelocal fsrole "epoch" vault.MEMBERSHIP (byte (u32 std.vault.EpochKey)) (arr 32 byte) false == std.vault.Ok
   assert vault.kept.version == vault.MEMBERSHIP_VERSION
+  var encoded = arr 68 byte
+  for i in 0..4 { encoded[i] = vault.accountproof.MAGIC[i] }
+  assert vault.deposit (std.account.keyname 2) encoded == std.vault.Invalid
+  assert vault.kept.version == vault.MEMBERSHIP_VERSION
+  for i in 4..68 { encoded[i] = byte i }
+  assert vault.deposit (std.account.keyname 2) encoded == std.vault.Ok
+  assert vault.kept.version == vault.ACCOUNT_VERSION
+  assert vault.storelocal fsrole "second epoch" vault.MEMBERSHIP (byte (u32 std.vault.EpochKey)) (arr 32 byte) false == std.vault.Ok
+  assert vault.kept.version == vault.ACCOUNT_VERSION
+  vault.state = vault.Shut
+  vault.unlock (devicesecret 1)
+  assert vault.state == vault.Open && vault.kept.version == vault.ACCOUNT_VERSION
+  assert status 0 std.vault.Derive (std.account.keyname 2) "reopen" == std.vault.Ok
   assert vault.same (ask 1 std.vault.Get "note" "").data "theirs"
   var q = std.vault.Request { op = std.vault.Reset }
   assert used () > 1

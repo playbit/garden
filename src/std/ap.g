@@ -46,10 +46,14 @@ fn identify account arr 16 byte -> buffer 21 byte = {
 
 fn writebytes s ref quic.Stream, data str -> bool = writebytesuntil s data (monotime () + 10sec)
 
-fn writebytesuntil s ref quic.Stream, data str, deadline MonoTime -> bool = {
+fn writebytesuntil s ref quic.Stream, data str, deadline MonoTime -> bool = writeguarded s data deadline {
+  true
+}
+
+fn writeguarded s ref quic.Stream, data str, deadline MonoTime, current (fn -> bool) -> bool = {
   var pos = 0
   while pos < data.len {
-    if monotime () >= deadline then return false
+    if !current () || monotime () >= deadline then return false
     let end = if data.len < pos + 2048 then data.len else pos + 2048
     let status = quic.write s data[pos..end]
     if status == quic.Ok then pos = end else if status != quic.Again then return false
@@ -203,12 +207,14 @@ fn transcript name str, identity str, login Login, nonce str -> arr byte = {
   copy message[0..message.len]
 }
 
-fn proofframe signature str -> buffer 69 byte = {
-  assert signature.len == 64
-  var request = buffer 69 byte
-  for b in header PROOF 64 { push request b }
+const ACCOUNT_DOMAIN str = "garden.ap.account-proof.v1"
+
+fn proofframe signature str -> arr byte = {
+  assert signature.len == 64 || signature.len == 3374 && signature[0] == 1
+  var request = buffer byte
+  for b in header PROOF signature.len { push request b }
   for b in signature { push request b }
-  request
+  copy request[0..request.len]
 }
 
 fn welcome r ref Reader, s ref quic.Stream, state ref Session -> Admission = {

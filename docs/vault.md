@@ -185,6 +185,7 @@ each key item has one use, fixed when it is kept.
 | `get name` | Data item | The value |
 | `keep name secret use` | Key item | Stored to sign or to derive |
 | `sign name message` | Key item kept to sign | A 64-byte Ed25519 signature |
+| `signaccount` | AP compartment and named account slot | A relay or blob proof over the server name, account selector and fresh nonce. The sealed credential selects the suite. |
 | `derive name context` | Key item kept to derive | HMAC-SHA256 of the context, 32 bytes |
 | `expand source salt info to use` | Key item kept to derive | A new key item `to` holding 32 bytes of HKDF-SHA256 of `source` |
 | `forget name` | Either | Removed |
@@ -289,7 +290,7 @@ Invalid with serial 0.
 | Request, 1,456 bytes | Offset | Size |
 | --- | --- | --- |
 | Serial | 0 | 4 |
-| Operation: put 1, get 2, keep 3, sign 4, derive 5, expand 6, forget 7, deposit 8, reset 9, putaccount 10, keepaccount 11, confirm 12, signout 13, selectaccount 14, forgetunused 15 | 4 | 4 |
+| Operation: put 1, get 2, keep 3, sign 4, derive 5, expand 6, forget 7, deposit 8, reset 9, putaccount 10, keepaccount 11, confirm 12, signout 13, selectaccount 14, forgetunused 15, signaccount 16 | 4 | 4 |
 | Use: none 0, sign 1, derive 2 | 8 | 4 |
 | Name | 16 | 8 + 64 |
 | Expand's new name | 88 | 8 + 64 |
@@ -301,6 +302,11 @@ Invalid with serial 0.
 | Serial | 0 | 4 |
 | Status | 4 | 4 |
 | Value, signature or derived bytes | 8 | 8 + 1,024 |
+
+For signaccount, the reply carries the serial, status, 16-byte canonical account ID
+and a counted proof of up to 3,374 bytes. Classical credentials return a zero
+account field and a 64-byte signature. For dual credentials both signatures
+cover the account ID and its complete verifier. [AP proof format](../ap/protocol.md#email-sign-in)
 
 Membership calls use a separate fixed-size request and reply on the same
 compartment Channel. The request holds the serial, operation, role, source
@@ -332,7 +338,7 @@ boot. See the
 
 | `kept` | Offset | Size |
 | --- | --- | --- |
-| Version, 1 or 2 when ready or 0x80000001 during reset | 0 | 4 |
+| Version, 1, 2 or 3 when ready or 0x80000001 during reset | 0 | 4 |
 | Four slots | 4 | 4 × 81 |
 | 64 ordinary or AP rows | 328 | 64 × 1,128 |
 | 37 filesystem rows | 72,520 | 37 × 1,128 |
@@ -346,7 +352,7 @@ boot. See the
 | Row | Offset | Size |
 | --- | --- | --- |
 | In use | 0 | 1 |
-| Kind: data 1, key 2, deposited key 3, filesystem membership key 4 (v2) | 1 | 1 |
+| Kind: data 1, key 2, deposited key 3, filesystem membership key 4 (v2), dual account credential 5 (v3) | 1 | 1 |
 | Use for data or key rows: none 0, sign 1, derive 2. For membership rows: owner 0, writer 1, recipient 2, epoch 3 | 2 | 1 |
 | Value's length | 4 | 4 |
 | Owner | 8 | 16 |

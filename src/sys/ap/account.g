@@ -149,14 +149,10 @@ fn forgotten = {
   active.enrolled = false
 }
 
--- The vault's signature over a login transcript, by the slot's signing
--- key. The transcript's bytes stay in here, off the caller's data stacks.
-fn proof v ref std.vault.Link, slot byte, name str, identity str, login std.ap.Login, nonce str -> bool, arr 64 byte = std.vault.sign v (std.account.signername slot) (std.ap.transcript name identity login nonce)
-
 -- One sign-in with the key deposited under the attempt's slot. The vault
 -- expands that key into the signing seed and signs the challenge.
 fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, email str, serial u64 -> Candidate = {
-  use std.ap std.account std.vault
+  use std.ap std.vault std.account
   var answer = Candidate { serial = serial, status = account.OFFLINE }
   let signer = account.signername slot
   let cleaned = forgetunused v signer
@@ -175,11 +171,11 @@ fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, e
         var session = ap.Session { }
         let nonce = ap.emailchallenge reader s email
         if nonce.len == 32 then {
-          let signed, signature = proof v slot p.name[0..p.namesize] email ap.EmailLogin nonce
+          let signed, signature, expected = vault.accountproof v slot p.name[0..p.namesize] email ap.EmailLogin nonce
           if signed && ap.writebytes s (ap.proofframe signature) then {
             let admission = ap.signedin reader s session
             if admission == ap.Refused then answer.status = account.REFUSED
-            if admission == ap.Admitted then {
+            if admission == ap.Admitted && (ap.equal expected (arr 16 byte) || ap.equal expected session.account) then {
               let scoped, scope = vault.derive v (account.keyname slot) session.token
               if scoped then {
                 answer.profile = p

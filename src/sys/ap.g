@@ -358,13 +358,8 @@ fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, vers
 
 -- Home advances the account epoch on sign-out and account change. Recheck
 -- it before every submitted write, including retries under backpressure.
-fn writecurrent s ref std.quic.Stream, bytes str, version int, deadline MonoTime -> bool = {
-  while epoch == version && monotime () < deadline {
-    let written = std.quic.write s bytes
-    if written == std.quic.Ok then return true
-    if written != std.quic.Again then return false
-  }
-  false
+fn writecurrent s ref std.quic.Stream, bytes str, version int, deadline MonoTime -> bool = std.ap.writeguarded s bytes deadline {
+  epoch == version
 }
 
 fn transmit state ref std.ap.Session, s ref std.quic.Stream, version int, dest str, data str -> bool = std.ap.sendstream state dest data.len { bytes =>
@@ -431,8 +426,8 @@ fn conversation t ref Transfer, p ref Profile, s ref std.quic.Stream, r ref std.
     if p.email.len == 0 then return
     let nonce = ap.emailchallenge r s p.email
     if nonce.len != 32 || epoch != version then return
-    let signed, signature = account.proof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
-    if !signed || epoch != version then return
+    let signed, signature, expected = std.vault.accountproof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
+    if !signed || !ap.equal expected (arr 16 byte) && !ap.equal expected p.account || epoch != version then return
     if !writecurrent s (ap.proofframe signature) version r.deadline || ap.signedin r s state != ap.Admitted || epoch != version || !ap.equal state.account p.account then return
     active.token = state.token
     if ap.equal p.scope (arr 32 byte) then {
@@ -768,8 +763,8 @@ fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open 
       if !writecurrent stream (ap.identify p.account) version r.deadline then return false
       let nonce = ap.challenge r stream
       if nonce.len != 32 || epoch != version then return false
-      let signed, signature = account.proof v p.slot name p.account ap.BlobLogin nonce
-      if !signed || epoch != version then return false
+      let signed, signature, expected = std.vault.accountproof v p.slot name p.account ap.BlobLogin nonce
+      if !signed || !ap.equal expected (arr 16 byte) && !ap.equal expected p.account || epoch != version then return false
       if !writecurrent stream (ap.proofframe signature) version r.deadline then return false
       var state = ap.Session { }
       if ap.welcome r stream state != ap.Admitted || epoch != version then return false

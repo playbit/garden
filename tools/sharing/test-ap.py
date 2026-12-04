@@ -159,6 +159,7 @@ def halt_guests(names):
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
+    parser.add_argument("--dual", action="store_true", help="use recovered dual account credentials")
     parser.add_argument("--provider", choices=["c", "g"], default="c")
     args = parser.parse_args()
     os.umask(0o077)
@@ -209,8 +210,11 @@ def run_pair(args, author, recipient):
 
     try:
         for actor in ("alice", "bob"):
-            for suffix in (".id", ".seed"):
-                (private / (actor + suffix)).write_text(secrets.token_hex(16))
+            if args.dual:
+                subprocess.run(["node", pong.REPO / "ap/testdata/account-proof-v1.mjs", private, actor], check=True)
+            else:
+                for suffix in (".id", ".seed"):
+                    (private / (actor + suffix)).write_text(secrets.token_hex(16))
         subprocess.run([os.environ.get("OPENSSL", "openssl"), "req", "-x509", "-newkey", "ed25519",
                         "-nodes", "-days", "1", "-subj", "/CN=garden.test",
                         "-addext", "subjectAltName=DNS:garden.test",

@@ -143,13 +143,8 @@ fn matches selection ref std.account.Selection, version int, p ref Profile -> bo
 
 -- Always prove the confirmed account on this connection. Source's independently
 -- renewable resume token and its early Join belong to the source connection.
-fn writepart s ref std.quic.Stream, bytes str, version int, deadline MonoTime -> bool = {
-  while current version && monotime () < deadline {
-    let status = std.quic.write s bytes
-    if status == std.quic.Ok then return true
-    if status != std.quic.Again then return false
-  }
-  false
+fn writepart s ref std.quic.Stream, bytes str, version int, deadline MonoTime -> bool = std.ap.writeguarded s bytes deadline {
+  current version
 }
 
 fn join p ref Profile, selection ref std.account.Selection, v ref std.vault.Link, s ref std.quic.Stream, r ref std.ap.Reader, state ref std.ap.Session, version int -> bool = {
@@ -157,8 +152,8 @@ fn join p ref Profile, selection ref std.account.Selection, v ref std.vault.Link
   if !matches selection version p then return false
   let nonce = ap.emailchallenge r s p.email
   if nonce.len != 32 || !matches selection version p then return false
-  let signed, signature = account.proof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
-  if !signed || !matches selection version p then return false
+  let signed, signature, expected = std.vault.accountproof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
+  if !signed || !ap.equal expected (arr 16 byte) && !ap.equal expected p.account || !matches selection version p then return false
   if !writepart s (ap.proofframe signature) version r.deadline || ap.signedin r s state != ap.Admitted then return false
   if !matches selection version p || !ap.equal state.account p.account then return false
   let derived, secret = std.vault.derive v (std.account.keyname p.slot) (context selection.logical)

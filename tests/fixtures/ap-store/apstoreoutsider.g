@@ -9,8 +9,8 @@ fn outsider q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile -
   var r = ap.Reader { deadline = monotime () + 10sec }
   var state = ap.Session { envelope = ap.StoreEnvelope }
   let nonce = ap.emailchallenge r s p.email
-  let signed, signature = sys.ap.account.proof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
-  assert signed && ap.writebytes s (ap.proofframe signature) && ap.signedin r s state == ap.Admitted && ap.equal state.account p.account
+  let signed, signature, expected = std.vault.accountproof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
+  assert signed && (ap.equal expected (arr 16 byte) || ap.equal expected p.account) && ap.writebytes s (ap.proofframe signature) && ap.signedin r s state == ap.Admitted && ap.equal state.account p.account
   var seed = arr 16 byte
   var id = arr 16 byte
   for i in 0..16 {
