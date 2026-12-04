@@ -268,7 +268,7 @@ type FsAccount = rec id arr 16 byte, verifier arr 32 byte
 type FsNotice = rec out opt wchan arr byte, inbox opt rchan arr byte
 
 type FsStamp = rec selection arr 32 byte, revision arr 32 byte
-type FsProof = enum#byte Invitation#1 | Device#2 | Possession#3
+type FsProof = enum#byte Invitation#1 | Device#2 | Possession#3 | Offer#4
 
 -- The account key attests a filesystem statement under a distinct purpose.
 fn fsproof purpose FsProof, id str, digest str -> arr 32 byte = {

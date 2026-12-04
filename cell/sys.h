@@ -1152,6 +1152,7 @@
 #define SYS_BOOT_VAULT      26
 #define SYS_BOOT_BLOB_READ  27 /* anonymous browser object reader, duplex Channel for fs */
 #define SYS_BOOT_AP_SETUP   28 /* init to gateway: SEND-only development provisioning Channel */
+#define SYS_BOOT_FS_CONSENT 29 /* operator-selected invitation action and expected account */
 #define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
 #define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
 #define SYS_BOOT_GPU_CELL   17

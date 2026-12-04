@@ -170,6 +170,13 @@ fn proofs owner ref std.vault.Link, ordinary ref std.vault.Link = {
   var fsid = arr 16 byte
   fsid[0] = 7
   let floor = sha256 "floor"
+  var wire = arr 81 byte
+  store wire 0 account
+  wire[48] = 5
+  store wire 49 floor
+  var context = std.fswrap.Context { }
+  let refused, result = std.vault.fscall owner std.vault.AttestFs std.vault.OwnerKey "" "" context wire ""
+  assert refused == std.vault.Invalid && result.len == 0
   var other = account
   other.id[0] = other.id[0] ^ 1
   let stale, _ = std.vault.fsattest owner other std.vault.Device floor
@@ -186,13 +193,13 @@ fn proofs owner ref std.vault.Link, ordinary ref std.vault.Link = {
   assert !ed25519.verify account.verifier (std.vault.fsproof std.vault.Invitation account.id subject) entry.certificate
   var pending = membership.Pending { }
   var wrapped = arr 1169 byte
-  assert membership.beginchallenge fsid state.owner account entry pending wrapped
-  assert !membership.beginchallenge fsid state.owner account entry pending wrapped
+  assert membership.sealchallenge fsid state.owner account entry pending wrapped
+  assert !membership.sealchallenge fsid state.owner account entry pending wrapped
   var answer = membership.Answer { }
   assert !membership.consume pending entry answer
   assert membership.answerchallenge state owner "writer" "personal recipient" entry wrapped answer == std.vault.Ok
   assert membership.consume pending entry answer && !membership.consume pending entry answer
-  assert membership.beginchallenge fsid state.owner account entry pending wrapped
+  assert membership.sealchallenge fsid state.owner account entry pending wrapped
   assert !membership.consume pending entry answer
   wrapped[1168] = wrapped[1168] ^ 1
   assert membership.answerchallenge state owner "writer" "personal recipient" entry wrapped answer == std.vault.Invalid

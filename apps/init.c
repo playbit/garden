@@ -117,6 +117,7 @@ static int           fs_retried;
 static int64_t       fs_boot(void);
 static int           hex_digit(char c);
 static uint8_t       fs_payload[32];
+static char          fs_consent[80]; /* immutable local instruction, outside peer traffic */
 static int           fs_pinned;
 static int64_t       source_asset_scope, source_asset_session, source_asset_updates, fs_root;
 static int64_t       blob_provider, blob_requests, source_fs_root, source_fs_accept;
@@ -931,6 +932,14 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             system_catalog = cap;
             catalog_size = m->code;
             return;
+        case SYS_BOOT_FS_CONSENT: {
+            size_t n = length(m->path, sizeof m->path);
+            if (cap || fs_consent[0] || n < 21 || n >= sizeof fs_consent
+                || (memcmp(m->path, "offer.", 6) && memcmp(m->path, "join.", 5)))
+                fail("fsconsent= needs offer.ACCOUNT or join.OWNER.PACKET");
+            memcpy(fs_consent, m->path, n);
+            return;
+        }
         case SYS_BOOT_FS_PAYLOAD:
             if (cap || fs_pinned || length(m->path, sizeof m->path) != 64)
                 fail("fspayload=: expected descriptor ID");
@@ -1144,6 +1153,10 @@ static void roles(void) {
     if ((quic != NONE) != (quic_client != NONE) || (quic != NONE) != (udp != 0)) {
         fail("quic= needs a UDP Channel and a Garden AP or QUIC client");
     }
+    if (fs_consent[0]
+        && (fs == NONE || vault == NONE || !peer || peer_cell != NONE || replicator != NONE
+            || ap_client || fs_pair[0].scope || blob_read_port))
+        fail("filesystem invitation needs its own port and vault");
     if (fs_pair[0].scope && (peer_cell == source_cell || ap_client))
         fail("filesystem pair needs its own port");
     if (peer_cell != NONE && replicator != NONE) {
@@ -2300,10 +2313,14 @@ static void wire(void) {
     build_port = 0;
     drop(input_write);
     drop(agent);
-    drop(peer);
+    /* A replacement invitation cell receives fresh ends of the same operator port. */
+    if (!fs_consent[0]) {
+        drop(peer);
+        peer = 0;
+    }
     drop(gpu);
     drop(gpu_ring);
-    input_write = agent = peer = gpu = gpu_ring = 0;
+    input_write = agent = gpu = gpu_ring = 0;
 }
 
 /* ---- The binary cache (docs/source.md 9) -------------------------------- */
@@ -2583,6 +2600,30 @@ struct fs_mount {
 
 static int64_t send_fs_mount(
     int64_t admin, const struct fs_mount* m, int64_t caps[SYS_MSG_CAPS], uint32_t n) {
+    if (fs_consent[0]) {
+        struct {
+            struct fs_mount     mount;
+            char                instruction[80];
+            struct sys_cap_slot rx, tx;
+        } boot = { .mount = *m, .rx.tag = 1, .tx.tag = 1 };
+        memcpy(boot.instruction, fs_consent, sizeof fs_consent);
+        cell_assert(n <= SYS_MSG_CAPS - 2);
+        int64_t rx = cell_cap_clone(peer, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        int64_t tx = cell_cap_clone(peer, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        int64_t sent = rx < 0 ? rx : tx;
+        if (sent >= 0) {
+            caps[n] = rx;
+            caps[n + 1] = tx;
+            sent = cell_msg_send(admin, &boot, sizeof boot, caps, n + 2, 0);
+        }
+        if (sent < 0) {
+            if (rx > 0)
+                drop(rx);
+            if (tx > 0)
+                drop(tx);
+        }
+        return sent;
+    }
     if (!fs_pair[0].scope)
         return cell_msg_send(admin, m, sizeof *m, caps, n, 0);
     cell_assert(n <= SYS_MSG_CAPS - 2);
