@@ -70,7 +70,9 @@ fn offer p ref Port, keeper ref std.vault.Link, target arr 16 byte, share bool, 
     if !consent.beginchallenge journal.current request packet receipt entry pending wrapped then return false
     if !reply p 0 wrapped then return false
     var response = arr 3373 byte
-    if !start p || !read p response then return false
+    var action = arr 1 byte
+    if !start p || !read p action || !read p response then return false
+    if action[0] != (if share then 1 else 0) then return false
     var answer = try decode membership.Answer response
     let ready, stamp = vault.fsstamp keeper self.account.id self.writer self.recipient
     if ready != vault.Ok || !blobs.same stamp.revision self.stamp.revision || !blobs.same stamp.selection self.stamp.selection then return false

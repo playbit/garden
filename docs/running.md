@@ -972,7 +972,7 @@ python3 "$tool" answer _build/recipient.peer.sock challenge answer
 python3 "$tool" finish _build/owner.peer.sock answer
 ```
 
-A successful finish confirms the invited device holds all three keys. To
+A successful finish confirms the invited device holds all three keys. The owner checks that the final command matches its boot mode before it can commit a grant. To
 grant the first reader access to a founded, owner-only filesystem, boot
 the owner with `fsconsent=share.RECIPIENT_ID`. This grants read access at the
 root, including previously retained revisions. Supply a fresh, disjoint

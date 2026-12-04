@@ -100,6 +100,7 @@ fn part data str, pos int, result ref Part -> bool = {
 
 -- Authenticate both links before installing either. Each trusted directory
 -- key comes from the Playbit receipt for the locally selected invitation.
+-- A verified sibling is durable evidence even when its package is refused.
 fn install keeper ref std.vault.Link, pair membership.consent.Accounts, sealed str -> std.fs.Status = {
   use membership.journal std.fs membership.box std.vault
   if sealed.len < PREFIX + box.HEADER + 17 || sealed.len > MAX || !blobs.same sealed[0..8] "GRDNKPK1" || int (load u32 sealed 1177) != sealed.len - PREFIX then return fs.Invalid
@@ -124,6 +125,7 @@ fn install keeper ref std.vault.Link, pair membership.consent.Accounts, sealed s
     var next = membership.Policy { }
     var event = buffer byte
     let ok = membership.policy checked data[p.policy..p.close] data[p.close..p.wrap] next event
+    if ok == fs.Conflict && checked.forked then return journal.acceptpolicy data[p.policy..p.close] data[p.close..p.wrap] false
     if ok != fs.Ok then return ok
     if membership.install checked next != fs.Ok then return fs.Damaged
   }
