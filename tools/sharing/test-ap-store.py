@@ -51,6 +51,7 @@ def run(host):
                         "_build/tests/apstoreoutsider.g.bin" if instance == c else "_build/tests/apstoreguest.g.bin",
                         "_build/apps/vault.g.bin")
             live.append(instance)
+            adapter.wait_log(instance, b"DHCP: eth0 address and route ready", seconds=60)
             profile(instance, actor, enroll)
 
         def profile(instance, actor, enroll):

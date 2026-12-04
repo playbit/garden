@@ -625,6 +625,13 @@ static uint32_t arm_hint(const struct checker* ck, uint32_t expected, uint32_t p
     return expected ? expected : stmt ? 0 : prior;
 }
 
+/* Decision: where an if or a match has a value, an arm that is a literal
+ * is checked after the arms that are not, so that it takes their type, as
+ * a literal operand takes the other side's (check_binary), whichever comes
+ * first: in "i16 (if x < 0 then 0 else x)" the 0 is an int as x is and the
+ * conversion applies to the int, and in "if c then 0 else n" the 0 is the
+ * i16 that n is. A literal names nothing, so checking it outside the scope
+ * of the arm's bindings, after the arms that follow it, is the same. */
 static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     const struct node* e = at(ck, n);
     uint32_t           mark = ck->scope_len;
@@ -641,6 +648,13 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
         scope_bind(ck, B_LET, e->tok, x, 0);
     } else {
         check_cond(ck, e->a); /* narrowed until the pop below */
+    }
+    if (e->c != 0 && !stmt && is_literal(ck, e->b) && !is_literal(ck, e->c)) {
+        scope_pop(ck, mark); /* the literal arm last (above) */
+        uint32_t et = check_expr(ck, e->c, expected, stmt, NULL);
+        uint32_t tt = check_expr(ck, e->b, arm_hint(ck, expected, et, stmt), stmt, NULL);
+        int      lit = 1;
+        return join_arm(ck, join_arm(ck, TY_NONE, &lit, et, e->c), &lit, tt, e->b);
     }
     uint32_t tt = check_expr(ck, e->b, expected, e->c == 0 ? X_STMT : stmt, NULL);
     scope_pop(ck, mark);
@@ -693,7 +707,13 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
     uint8_t covered[VARIANTS_MAX];
     memset(covered, 0, sizeof covered);
     uint32_t result = TY_NONE;
-    int      lit = 1; /* every arm's value so far is all literal (join_arm) */
+    int      lit = 1;  /* every arm's value so far is all literal (join_arm) */
+    int      last = 0; /* the literal arms last (check_if) */
+    uint32_t first = e->b != 0 ? at(ck, e->b)->b : 0;
+    for (uint32_t arm = e->b; arm != 0 && !stmt && first != 0; arm = at(ck, arm)->next) {
+        uint32_t b = at(ck, arm)->b;
+        last |= is_literal(ck, first) && b != 0 && !is_literal(ck, b);
+    }
     for (uint32_t arm = e->b; arm != 0; arm = at(ck, arm)->next) {
         const struct node* a = at(ck, arm);
         uint32_t           mark = ck->scope_len;
@@ -771,10 +791,21 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
                 bind_arm(ck, a->a, v != 0 ? at(ck, v)->a : 0, opt_elem);
             }
         }
+        if (last && a->b != 0 && is_literal(ck, a->b)) {
+            scope_pop(ck, mark);
+            continue;
+        }
         uint32_t t = check_expr(ck, a->b, arm_hint(ck, expected, result, stmt), stmt, NULL);
         scope_pop(ck, mark);
         if (!stmt) {
             result = join_arm(ck, result, &lit, t, a->b);
+        }
+    }
+    for (uint32_t arm = e->b; arm != 0 && last; arm = at(ck, arm)->next) {
+        uint32_t b = at(ck, arm)->b;
+        if (b != 0 && is_literal(ck, b)) {
+            uint32_t t = check_expr(ck, b, arm_hint(ck, expected, result, stmt), stmt, NULL);
+            result = join_arm(ck, result, &lit, t, b);
         }
     }
     /* Exhaustive (lang.md 4): every variant has an arm. */

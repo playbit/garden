@@ -151,22 +151,34 @@ fn firststream c ref Connection -> Status, opt Stream = {
 
 type Result = rec status Status, bytes arr byte
 
-fn command s ref Stream, op Op, bytes str -> Result = {
-  if bytes.len > 2048 then return Result { status = Invalid }
+-- A stream operation returns at most 2048 payload bytes. A buffered reader
+-- can receive them in place without reserving a variable-size result stack.
+fn exchange s ref Stream, op Op, bytes str, dest ref arr 2048 byte -> Status, int = {
+  if bytes.len > 2048 then return Invalid, 0
   var packet = arr 2056 byte
   store packet 0 Header { op = op }
   for i in 0..bytes.len { packet[8 + i] = bytes[i] }
-  if !send s.out (copy packet[0..8 + bytes.len]) then return Result { status = Lost }
+  if !send s.out (copy packet[0..8 + bytes.len]) then return Lost, 0
   if let r = recv s.inbox then {
     if r.len >= 8 && r.len <= 2056 then if let h = decode Header r[0..8] then {
-      if h.op != op then return Result { status = Invalid }
+      if h.op != op then return Invalid, 0
       if (op == Read || op == WaitRead) && h.status == Ok then {
-        if r.len > 8 then return Result { status = Ok, bytes = copy r[8..r.len] }
-      } else if r.len == 8 then return Result { status = h.status }
+        let n = r.len - 8
+        if n == 0 then return Invalid, 0
+        for i in 0..n { dest[i] = r[8 + i] }
+        return Ok, n
+      } else if r.len == 8 then return h.status, 0
     }
-    return Result { status = Invalid }
+    return Invalid, 0
   }
-  Result { status = Lost }
+  Lost, 0
+}
+
+fn command s ref Stream, op Op, bytes str -> Result = {
+  var data = arr 2048 byte
+  let status, n = exchange s op bytes data
+  if n == 0 then return Result { status = status }
+  Result { status = status, bytes = copy data[0..n] }
 }
 
 -- Ok accepts the whole nonempty write, Again accepts zero bytes.

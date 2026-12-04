@@ -21,7 +21,6 @@ const PUT byte = 49
 const OFFSET byte = 50
 const COMMIT byte = 52
 const RETAINED byte = 53
-const MISSING byte = 56
 const FULL byte = 58
 const BUSY byte = 59
 const CHUNK int = 16384
@@ -31,11 +30,12 @@ const NO_DEADLINE MonoTime = 0
 -- QUIC detects a lost connection while the provider verifies or syncs
 -- before replying. Once the first reply byte arrives the idle timer
 -- bounds gaps in the control frame, independently of object size.
+-- The AP cell wrote the PUT frame header before granting this stream.
 fn beginput r ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin -> arr byte = {
   var body = arr 96 byte
   store body 0 pin.id
   store body 32 pin.descriptor
-  if !std.ap.writeframeuntil stream PUT body (monotime () + TIMEOUT) then return copy ""
+  if !std.ap.writebytesuntil stream body (monotime () + TIMEOUT) then return copy ""
   r.deadline = 0
   std.ap.readframe r stream
 }
@@ -55,7 +55,6 @@ fn terminal frame str -> blobs.Status = {
   if frame.len != 1 then return blobs.Integrity
   if frame[0] == FULL then return blobs.Full
   if frame[0] == BUSY then return blobs.Busy
-  if frame[0] == MISSING then return blobs.Unavailable
   blobs.Integrity
 }
 

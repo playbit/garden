@@ -179,7 +179,8 @@ fn attempt v ref std.vault.Link, p Profile, slot byte, email str, serial u64 -> 
   if expanded != vault.Ok then return answer
   var response = link.request link.Prove slot email
   let result = response.grant
-  if result.admission == ap.Refused || result.admission == ap.Incompatible then answer.status = account.REFUSED
+  if result.admission == ap.Refused then answer.status = account.REFUSED
+  if result.admission == ap.Incompatible then answer.status = account.INCOMPATIBLE
   if result.admission != ap.Admitted then return answer
   answer.profile = p
   answer.profile.slot = slot
