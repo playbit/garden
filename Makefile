@@ -346,15 +346,16 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 	@mv $@.tmp $@
 
 include tests/quic/native.mk
-# The selected-store peers use a fixture KVR. Build the same guest binaries
-# against the live AP source without shipping their programs in the source graph.
+# The AP and retained-blob fixtures use disposable accounts and guest stores.
+# Build them against the live AP and filesystem sources in the developer image.
 AP_STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g)
+AP_STORE_SOURCES := $(AP_STORE_FIXTURES) src/tests/blobs.g src/tests/fsclient.g
 AP_STORE_APPS := $(addprefix tests/,$(notdir $(AP_STORE_FIXTURES)))
 AP_STORE_TREE := $(B)/ap-store-src
-$(AP_STORE_TREE)/.ready: Makefile $(AP_STORE_FIXTURES)
+$(AP_STORE_TREE)/.ready: Makefile $(AP_STORE_SOURCES)
 	@mkdir -p $(@D)/tests
 	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
-	@for path in $(AP_STORE_FIXTURES); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
+	@for path in $(AP_STORE_SOURCES); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
 	@touch $@
 $(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): private APP_SRC := $(AP_STORE_TREE)
 $(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): $(AP_STORE_TREE)/.ready $(SRC_TREE)
