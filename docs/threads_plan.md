@@ -256,6 +256,17 @@ parser, lang.md, the primer, the fixtures and the 46 uses in `src/`,
 all at once with no alias (AGENTS.md). `thread` and `cell` after `spawn`
 are kind words. `cell` is already a type name.
 
+**Related, not part of this spec (Q12).** G starts a cell two ways
+today: `spawn f args`, from this binary at `f`, and a program spawn,
+`spawn p end`, from another binary that `sv` finds by its code hash.
+Raised on 2026-12-04: let `spawn cell name.of.function` always start
+another binary, so that a thread is this ELF with the current globals
+and a cell is another ELF with initial ones, and `sv` has one way to
+start a cell. Proposed: fold both forms under `spawn cell` in T3a with
+no change of behaviour, and drop the same-binary start in a change of
+its own once worker pools have moved to threads. `tests.actors`,
+`tests.ping` and the primer benchmark's `workers` task use it today.
+
 What bounded the choice:
 
 - **One feature, kinds of isolation.** A coroutine shares everything
@@ -906,3 +917,6 @@ step that changes what a cell is.
 - **Q10.** Decided: a thread's globals start as a copy of the
   starter's current values (4.2).
 - **Q11.** Decided: `spawn cell f` and `spawn thread f` (4.1).
+- **Q12.** Should `spawn cell` always start another binary, and the
+  same-binary start go (4.1)? Proposed: yes, after threads exist, as a
+  change of its own.
