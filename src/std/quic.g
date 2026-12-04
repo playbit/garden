@@ -55,9 +55,11 @@ fn retryclock q ref Service -> opt RetryClock = {
 
 fn retryafter clock ref RetryClock, ms u32 -> bool = ms != 0 && ms <= 3200 && send clock.out (encode ms)
 
--- Authenticate name against the supplied DER trust anchor and negotiate
--- the exact ALPN. A zero IPv4 address resolves the name with the guest's
--- DHCP resolver. An explicit address uses those four network-order octets.
+-- Authenticate name against a DER certificate or an ML-DSA-65 pin and
+-- negotiate the exact ALPN. The pin is "GRDNPIN1" followed by the 64-byte
+-- SHA-512 digest of the leaf key's DER SubjectPublicKeyInfo.
+-- A zero IPv4 address uses the guest's DHCP resolver. An explicit
+-- address uses those four network-order octets.
 fn connect q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str -> Status, opt Connection = dial q ip port name alpn ca Connect "" ""
 
 fn dial q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str, op Op, scope str, prefix str -> Status, opt Connection = {

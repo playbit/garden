@@ -390,7 +390,13 @@ fn view = {
   ui.close ()
 }
 
-fn insert f ref std.ui.Field, text str, ascii bool = {
+fn insert f ref std.ui.Field, pasted str, ascii bool = {
+  var end = pasted.len
+  if ascii && end > 0 && pasted[end - 1] == 10 then {
+    end = end - 1
+    if end > 0 && pasted[end - 1] == 13 then end = end - 1
+  }
+  let text = pasted[0..end]
   if text.len > 256 - f.len then return
   var pos = 0
   while pos < text.len {

@@ -157,9 +157,13 @@ only upload destination. The identity port defaults to the AP port for custom
 hosts and to 4434 for the public AP on 443.
 
 In a custom agent setup record (opcode 6), the optional enrollment is followed
-by the read CA in DER and its big-endian u16 length, the ASCII read base and
-its big-endian u16 length, then the nonzero big-endian u16 identity port.
-The complete record fits in 3,978 bytes.
+by the read trust anchor and its big-endian u16 length, the ASCII read base
+and its big-endian u16 length, then the nonzero big-endian u16 identity
+port. Both the AP and read anchor accept a DER certificate or the 72-byte
+pin `GRDNPIN1 || SHA-512(DER SubjectPublicKeyInfo)` for an ML-DSA-65
+leaf key. For either field, the profile tool accepts a certificate or an
+ML-DSA-65 public key in PEM or DER and encodes the appropriate wire form. A zero-length read anchor reuses
+the AP anchor. The complete record fits in 3,978 bytes.
 
 For a cold read the native guest negotiates `h3` with that origin and
 requests the descriptor and payload without credentials. An

@@ -34,7 +34,7 @@ def run(host, native, network, public_account, dual):
     alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     keys = {}
     for actor in ("alice", "bob"):
-        if dual and actor == "bob":
+        if dual and actor == ("alice" if network else "bob"):
             subprocess.run(["node", pong.REPO / "ap/testdata/account-proof-v1.mjs", private, actor], check=True)
             keys[actor] = (private / (actor + ".seed")).read_text().strip()
             continue
@@ -190,7 +190,12 @@ def run(host, native, network, public_account, dual):
         label(email)
         key(15)
         entered = keys[key_owner or actor]
-        paste(entered)
+        # Account recovery writes a complete line. The network harness types
+        # individual key presses, while the local harness uses the clipboard.
+        if network:
+            paste(entered)
+        else:
+            paste(entered + ("\n" if len(entered) == 136 else "\r\n"))
         label("*" * len(entered))
 
     def submit_held(deadline=None):
@@ -235,7 +240,7 @@ def run(host, native, network, public_account, dual):
             adapter.wait_log(name, route, seconds=60)
             click("Account key")
             paste(keys["alice"])
-            label("*" * 23)
+            label("*" * len(keys["alice"]))
             key(28)
             if public_account:
                 # SignedIn closes the form. Opening the same header button then offers Sign out.
@@ -310,7 +315,7 @@ def run(host, native, network, public_account, dual):
             form("alice")
         else:
             paste(keys["alice"])
-            label("*" * 23)
+            label("*" * len(keys["alice"]))
         # A profile record while the relay holds the proof has the AP client
         # read the vault again. The attempt's key must still be there after.
         (private / "hold-email").touch()
@@ -530,7 +535,7 @@ if __name__ == "__main__":
     parser.add_argument("--public-account-stdin", action="store_true", help="use a dedicated test account from JSON on stdin (printable ASCII email and account_key)")
     parser.add_argument("--network", choices=["fixture", "public"], help="boot without a link and reconnect the running VM")
     parser.add_argument("--native-clipboard", action="store_true", help="use an unlocked Mac window and a named AppKit pasteboard")
-    parser.add_argument("--dual", action="store_true", help="use a recovered dual credential for Bob and a classical key for Alice")
+    parser.add_argument("--dual", action="store_true", help="use a recovered dual credential for Bob in the dialog test or Alice in the network test")
     args = parser.parse_args()
     if args.network != "public" and not args.host:
         parser.error("--host is required for the fixture")
@@ -539,9 +544,12 @@ if __name__ == "__main__":
     if args.public_account_stdin and args.network != "public":
         parser.error("--public-account-stdin requires --network public")
     account = json.load(sys.stdin) if args.public_account_stdin else None
-    if args.public_account_stdin and (not isinstance(account, dict) or not isinstance(account.get("email"), str)
-            or not isinstance(account.get("account_key"), str) or not re.fullmatch(r"a[1-9A-HJ-NP-Za-km-z]{22}", account["account_key"])):
-        parser.error("expected email and a Playbit account key")
+    if args.public_account_stdin:
+        if not isinstance(account, dict) or not isinstance(account.get("email"), str) or not isinstance(account.get("account_key"), str):
+            parser.error("expected email and a Playbit account key")
+        account["account_key"] = re.sub(r"\r?\n\Z", "", account["account_key"])
+        if not re.fullmatch(r"a[1-9A-HJ-NP-Za-km-z]{22}|47414331(?!0{32})[0-9a-fA-F]{128}", account["account_key"]):
+            parser.error("expected a classical or recovered GAC1 account key")
     if account and (not re.fullmatch(r"[!-~]{1,254}", account["email"]) or "@" not in account["email"]):
         parser.error("the image-only input test needs a printable ASCII email address (US keyboard)")
     run(args.host, args.native_clipboard, args.network, account, args.dual)
