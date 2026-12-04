@@ -446,7 +446,40 @@ fn hybridretry = {
   assert off == hello.len && (transport.drive conn timeout).len == 1200
 }
 
+fn versionnegotiation = {
+  use std.quic std.quic.transport
+  conn = transport.State { result = quic.Again, probe = -1 }
+  conn.local[0] = 99
+  conn.original[0] = 88
+  conn.loss.spaces[0].next = 1
+  var packet = arr 39 byte
+  packet[0] = 0x80
+  packet[5] = 12
+  packet[6] = 99
+  packet[18] = 12
+  packet[19] = 88
+  packet[34] = 2
+  packet[38] = 1
+  transport.input conn packet 1 0
+  assert conn.result == quic.Again
+  packet[38] = 3
+  packet[19] = 77
+  assert !transport.owns conn packet
+  packet[19] = 88
+  assert !transport.owns conn packet[0..38]
+  conn.hs.retried = true
+  assert !transport.owns conn packet
+  conn.hs.retried = false
+  conn.firstpeer = true
+  assert !transport.owns conn packet
+  conn.firstpeer = false
+  assert transport.owns conn packet
+  transport.input conn packet 2 0
+  assert conn.result == quic.Lost && !conn.closing
+}
+
 fn main = {
+  versionnegotiation ()
   hybrid ()
   hybridretry ()
   ticketwindow ()

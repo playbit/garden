@@ -347,7 +347,23 @@ fn handleretry s ref State, bytes str, h ref retry.Header = {
   assert initialflight s s.hs.transcript[0..s.hs.used] (recovery.smaller 940 (1130 - token.len))
 }
 
+-- RFC 9000 sections 6.2 and 17.2.1. A v1-only client abandons a
+-- matching first flight when the peer offers only other versions.
+fn incompatible s ref State, bytes str -> bool = {
+  if s.result != Again || s.firstpeer || s.hs.retried || s.loss.spaces[0].next == 0 then return false
+  let src = 6 + s.local.len
+  let versions = src + 1 + s.original.len
+  if bytes.len < versions + 4 || (bytes.len - versions) % 4 != 0 || bytes[0] & 0x80 == 0 then return false
+  var p = 1
+  if tls.take bytes p 4 != 0 || int bytes[5] != s.local.len || int bytes[src] != s.original.len then return false
+  if !same bytes[6..src] s.local || !same bytes[src + 1..versions] s.original then return false
+  p = versions
+  while p < bytes.len { if tls.take bytes p 4 == 1 then return false }
+  true
+}
+
 fn owns s ref State, bytes str -> bool = {
+  if incompatible s bytes then return true
   if let h = retry.header bytes then {
     if same bytes[h.dest..h.dest + h.destlen] s.local then return true
   }
@@ -475,6 +491,10 @@ fn frames s ref State, space int, data str, now int, wall int, trigger ref int -
 -- Reserved bits are checked only after successful authentication.
 fn input s ref State, data str, now int, wall int = {
   if data.len == 0 || data.len > 1452 || s.result != Again && s.result != Ok then return
+  if incompatible s data then {
+    s.result = Lost
+    return
+  }
   if let h = retry.header data then {
     var r = h
     if s.firstpeer && stateless s data then s.result = Lost else handleretry s data r
