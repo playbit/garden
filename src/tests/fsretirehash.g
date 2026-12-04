@@ -1,32 +1,26 @@
 -- A large file makes both OPEN verification and CLOSE preparation yield.
 -- Retirement must leave the active slot reserved until the request returns.
-fn open owner int, mode int -> std.fs.Reply = {
-  var request = std.fs.Request { op = std.fs.OPEN, mode = mode, expected = std.fs.any (), path = "note" }
-  var scope = 0
-  var gate = sys.fs.membership.journal.Gate { }
-  sys.fs.handle owner 1 scope request "" gate
-}
-
-fn close owner int, file std.fs.Token, number u64 -> std.fs.Reply = {
+fn request owner int, op int, file std.fs.Token, mode int, number u64 -> std.fs.Reply = {
   use std.fs
+  var q = fs.Request { op = op, file = file, mode = mode, request = fs.RequestId { 1, number } }
+  if op == fs.OPEN then {
+    q.expected = fs.any ()
+    q.path = "note"
+  }
+  if op == fs.GET || op == fs.MAP then q.count = 1
   var scope = 0
-  var request = fs.Request { op = fs.CLOSE, file = file, mode = fs.SYNC, request = fs.RequestId { 1, number } }
   var gate = sys.fs.membership.journal.Gate { }
-  sys.fs.handle owner 1 scope request "" gate
+  sys.fs.handle owner 1 scope q "" gate
 }
 
-fn opening -> std.fs.Status = {
-  let reply = open 3 std.fs.READ
+fn pending owner int, op int, file std.fs.Token -> std.fs.Status = {
+  let reply = request owner op file (if op == std.fs.CLOSE then std.fs.SYNC else std.fs.READ) 2
   reply.status
 }
 
-fn closing file std.fs.Token -> std.fs.Status = {
-  let reply = close 2 file 2
-  reply.status
-}
-
-fn retire owner int, slot int, worker task std.fs.Status = {
+fn retire owner int, slot int, op int, file std.fs.Token = {
   use sys.fs
+  let worker = go pending owner op file
   for _ in 0..32 {
     if fs.files[slot].hashstate == fs.Hashing then break
     yield ()
@@ -40,6 +34,17 @@ fn retire owner int, slot int, worker task std.fs.Status = {
   assert try await worker == std.fs.Denied
   assert fs.files[slot].owner == 0 && fs.slot 4 token == next && fs.history.len == 1
   assert fs.release next == std.fs.Ok
+}
+
+fn iteratorread op int = {
+  use std.fs
+  let list = request 5 fs.LIST (fs.any ()) 0 0
+  assert list.status == fs.Ok
+  let next = request 5 fs.NEXT list.file 0 0
+  assert next.status == fs.Ok
+  let file = sys.fs.slot 5 next.file
+  assert file >= 0 && !sys.fs.files[file].verified
+  retire 5 file op next.file
 }
 
 -- Cancel an idle mounted worker, then release the lease on its final notice.
@@ -56,7 +61,7 @@ fn sessionlease = {
   fs.leases[0].bound = true
   journal.current.pinned = true
   fs.sweep table custody
-  assert fs.leases[0].owner == 1 && fs.leases[0].retired && !fs.authorized 1
+  assert fs.leases[0].owner == 1 && fs.leases[0].phase == fs.Retired && !fs.authorized 1
   let slot = try recv done
   assert slot == 0 && fs.finish table slot == 0 && fs.leases[0].owner == 0
   drop client
@@ -67,20 +72,21 @@ fn main = {
   let _, root = channel fs.Attach
   var m = sys.fs.Mount { root = root, first = 2, last = 100 }
   sys.fs.initialize m
-  let first = open 1 fs.WRITE
+  let first = request 1 fs.OPEN (fs.any ()) fs.WRITE 0
   assert first.status == fs.Ok
   let size = sys.fs.blobs.EXTENT + 1
   let written = sys.fs.writeat (sys.fs.slot 1 first.file) size "x"
   assert written.status == fs.Ok
-  let published = close 1 first.file 1
+  let published = request 1 fs.CLOSE first.file fs.SYNC 1
   assert published.status == fs.Ok
-  let draft = open 2 fs.WRITE
+  let draft = request 2 fs.OPEN (fs.any ()) fs.WRITE 0
   assert draft.status == fs.Ok
   let slot = sys.fs.slot 2 draft.file
   let edited = sys.fs.writeat slot size "y"
   assert edited.status == fs.Ok
-  retire 2 slot (go closing draft.file)
-  retire 3 0 (go opening)
+  retire 2 slot fs.CLOSE draft.file
+  retire 3 0 fs.OPEN (fs.any ())
+  for n in 0..3 { iteratorread (if n == 0 then fs.GET else if n == 1 then fs.MAP else fs.RETAIN) }
   sessionlease ()
   print "fs: retired hashing reads and writes released their own slots\n"
 }
