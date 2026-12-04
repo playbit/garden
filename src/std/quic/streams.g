@@ -102,7 +102,7 @@ fn openuni s ref State -> int = {
 
 fn accept s ref State -> int = acceptfrom s 1
 
-fn acceptfrom s ref State, kind int -> int = {
+fn pendingfrom s ref State, kind int -> int = {
   var index = -1
   for i in 4..8 {
     let p = ref s.slots[i]
@@ -110,6 +110,11 @@ fn acceptfrom s ref State, kind int -> int = {
       if index < 0 || p.id < s.slots[index].id then index = i
     }
   }
+  index
+}
+
+fn acceptfrom s ref State, kind int -> int = {
+  let index = pendingfrom s kind
   if index >= 0 then s.slots[index].attached = true
   index
 }

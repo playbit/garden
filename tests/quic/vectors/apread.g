@@ -105,7 +105,10 @@ fn httpbody suffix str, size int, end std.quic.Status, code ref u64, healthy boo
   let completed, finish = channel u64 1
   let result, actual = channel u64 1
   let peer = go complete finish result healthy
-  assert sys.ap.sendbody open s (buffer 1024 byte) completed peer
+  let endinput, command = channel arr byte 1
+  let outcome = std.http3.peer.Completion { completed, endinput }
+  assert sys.ap.sendbody open s (buffer 1024 byte) outcome peer
+  assert std.ap.equal (try recv command) (encode quic.Header { op = quic.Drain })
   code = try recv actual
   try await reader
 }

@@ -69,7 +69,9 @@ static uint32_t call(int64_t to, int64_t from, const void* data, uint32_t size, 
     EXPECT(e->size >= sizeof reply.msg && e->size <= sizeof reply, "reply length");
     memcpy(&reply, e->payload, e->size);
     EXPECT(reply.msg.op == ((const struct quic_message*)data)->op, "reply operation");
-    if (reply.msg.op == QUIC_CONNECT || reply.msg.op == QUIC_OPEN || reply.msg.op == QUIC_ACCEPT) {
+    if (reply.msg.op == QUIC_CONNECT || reply.msg.op == QUIC_OPEN || reply.msg.op == QUIC_ACCEPT
+        || reply.msg.op == QUIC_OPEN_UNI || reply.msg.op == QUIC_ACCEPT_UNI)
+    {
         struct quic_offer offer;
         EXPECT(e->size == sizeof offer, "capability reply size");
         memcpy(&offer, e->payload, sizeof offer);
@@ -300,6 +302,70 @@ static uint32_t read_ready(struct endpoint s) {
     return status;
 }
 
+static void drain(int64_t service) {
+    struct endpoint saved[5];
+    for (unsigned i = 0; i < 5; i++) {
+        EXPECT(
+            connect_peer(
+                service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
+                == QUIC_OK,
+            "reconnect with unread endpoints");
+        struct endpoint conn = received;
+        saved[i] = stream(conn, QUIC_OPEN);
+        request.bytes[0] = (uint8_t)(i % 3);
+        EXPECT(command(saved[i], QUIC_WRITE, 1) == QUIC_OK, "select drain case");
+        EXPECT(command(saved[i], QUIC_FIN, 0) == QUIC_OK, "drain request FIN");
+        if (i % 3 == 0)
+            EXPECT(
+                read_ready(saved[i]) == QUIC_OK && reply_size == 1 && reply.bytes[0] == value(0),
+                "read last DATA before connection close");
+
+        struct endpoint stopped = { 0 };
+        if (i % 3 == 2) {
+            stopped = stream(conn, QUIC_OPEN_UNI);
+            EXPECT(write_bytes(stopped, 0, 1) == QUIC_OK, "announce send-only stream");
+            struct endpoint confirmed = stream(conn, QUIC_OPEN_UNI);
+            EXPECT(write_bytes(confirmed, 0, 1) == QUIC_OK, "confirm STOP_SENDING");
+            EXPECT(command(confirmed, QUIC_FIN, 0) == QUIC_OK, "finish confirmation");
+            release(confirmed);
+        }
+        struct endpoint signal = stream(conn, QUIC_OPEN);
+        EXPECT(write_bytes(signal, 0, 1) == QUIC_OK, "authorize peer close");
+        uint32_t status;
+        do {
+            status = command(signal, QUIC_WAIT_READ, 0);
+        } while (status == QUIC_AGAIN);
+        EXPECT(status == QUIC_LOST, "connection closed with unfinished receive stream");
+        release(signal);
+        if (i % 3 == 2) {
+            EXPECT(
+                command(stopped, QUIC_SEND_STATUS, 0) == QUIC_STREAM_RESET,
+                "retain peer STOP_SENDING after connection close");
+            release(stopped);
+            struct endpoint pending = stream(conn, QUIC_ACCEPT_UNI);
+            EXPECT(
+                read_ready(pending) == QUIC_OK && reply_size == 1 && reply.bytes[0] == 'u',
+                "accept queued peer stream after connection close");
+            EXPECT(read_ready(pending) == QUIC_EOF, "queued peer stream FIN");
+            release(pending);
+        }
+        release(conn);
+    }
+    // Five dead connections have reused the four transport slots. Each saved
+    // stream must still report its own bytes and terminal receive status.
+    for (unsigned i = 0; i < 5; i++) {
+        if (i % 3 == 1) {
+            uint32_t n = 0;
+            while (n < 4097)
+                EXPECT(read_bytes(saved[i], &n, 4097) == QUIC_OK, "drain buffered response");
+        }
+        EXPECT(
+            command(saved[i], QUIC_WAIT_READ, 0) == (i % 3 == 2 ? QUIC_STREAM_RESET : QUIC_EOF),
+            "preserve terminal receive status");
+        release(saved[i]);
+    }
+}
+
 /* ACCEPT may offer the implicit lower stream before or after the one
  * carrying 'H'. Only the higher stream can supply data at this point. */
 static void implicit(struct endpoint conn, struct endpoint first) {
@@ -371,6 +437,12 @@ void cell_main(const struct sys_boot_info* boot) {
     deadline = cell_ticks() + 40 * cell_ticks_per_second();
     int64_t service = (int64_t)boot->boot_cap;
     EXPECT(service > 0, "service grant");
+    if (CASE("drain")) {
+        drain(service);
+        drop(service);
+        SAY("quic caller: PASS drain\n");
+        cell_exit(0);
+    }
     if (CASE("classical")) {
         EXPECT(
             connect_peer(

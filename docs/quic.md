@@ -116,7 +116,8 @@ The final receive capability's release closes the socket and timer.
 
 All fields have Garden's little-endian C layout. The operation and status
 are unsigned 32-bit values. Requests set status to zero. Each response
-echoes its operation. Keep one outstanding request on each connection or
+echoes its operation. DRAIN has no response and can interrupt an outstanding
+input wait. Keep one outstanding request expecting a reply on each connection or
 stream, including across delegates. A request initially refused by
 `MSG_SEND` stays with the caller. A closed response Channel ends the
 corresponding conversation. The precise offsets and limits live in
@@ -127,6 +128,8 @@ corresponding conversation. The precise offsets and limits live in
 | Service | CONNECT with a fresh reply Channel | Connection endpoints after certificate chain, validity, DNS name, handshake and ALPN checks succeed. |
 | Service | CONNECT_OPEN with a private 32-byte scope and 1–256 replay-safe prefix bytes | The provider opens stream 0 and delivers its prefix once. The first OPEN on the verified connection returns that stream. |
 | Connection | OPEN | Endpoints for a locally initiated bidirectional stream, or AGAIN at the stream limit. |
+| Connection | OPEN_UNI / ACCEPT_UNI | Open a local unidirectional stream, or accept a peer unidirectional stream. ACCEPT_UNI waits up to 200 ms before returning AGAIN. |
+| Connection | DRAIN | One-way, valid through connection closure. Stop receiving new datagrams and finish input waits using queued streams, bytes, FIN and resets. Pending and future ACCEPT_UNI and WAIT_READ return DRAINED when no input is available. CLOSE can then carry the application result. |
 | Connection | ACCEPT | Endpoints for a peer-initiated bidirectional stream, or AGAIN while none is pending. |
 | Stream | WRITE with 1–2,048 bytes | OK accepts all bytes into the send window. AGAIN accepts zero. Retry the same bytes. |
 | Stream | READ | OK carries 1–2,048 bytes. AGAIN means no bytes ready. EOF follows the final byte. |
@@ -138,9 +141,18 @@ corresponding conversation. The precise offsets and limits live in
 
 A stream's local send buffer remains valid until the peer acknowledges its
 bytes. Reading consumes bytes and advances both stream and connection flow
-control. Dropping a live stream abandons it. Dropping a connection ends its
-streams. Loss of the connection closes all its endpoint pairs and releases
-transport state. Closing the service leaves established connections usable.
+control. Dropping a live stream abandons it. Dropping a live connection ends
+its streams. On connection loss the provider discards packet keys and
+recovery state. Issued receive endpoints can still read their contiguous
+buffered bytes. They report EOF after all bytes through FIN, STREAM_RESET
+for a reset and LOST for incomplete input. A STOP_SENDING already processed
+remains observable through SEND_STATUS. A retained endpoint counts toward
+the same twelve-stream limit until its caller drops it.
+
+If incoming peer streams were awaiting ACCEPT or ACCEPT_UNI at connection
+loss, the connection keeps its slot until the caller accepts the last one
+or drops the connection. Otherwise loss frees the slot immediately. Closing
+the service leaves established connections usable.
 
 The provider sends datagrams of at most 1,200 bytes. The handshake deadline
 is five seconds and the advertised idle timeout is thirty seconds.

@@ -590,8 +590,7 @@ fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
         if let selected = stream then {
           var s = selected
           if std.http3.get s o open.digest then {
-            let done, finish = channel u64 1
-            let peer = go std.http3.peer.run conn control finish
+            let done, peer = std.http3.peer.start conn control
             return sendbody open s url done peer
           }
         }
@@ -605,7 +604,7 @@ fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
 -- terminates the request and releases its QUIC connection on scope exit.
 -- Check the response before handing this origin to the filesystem. A
 -- retired HTTP endpoint may still serve a non-success status.
-fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte, done wchan u64, peer task bool -> bool = {
+fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte, outcome std.http3.peer.Completion, peer task bool -> bool = {
   var body = std.http3.Body { reader = std.ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT, idle = fs.transfer.TIMEOUT }, expected = open.size }
   var bytes = arr 3844 byte
   let out, input = channel arr byte
@@ -629,7 +628,8 @@ fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 by
     }
     if !send out (fs.transfer.chunk n bytes) then break
   }
-  let _ = send done (if body.wireerror == 0 then u64 0x100 else body.wireerror)
+  var done = outcome
+  std.http3.peer.finish done (if body.wireerror == 0 then u64 0x100 else body.wireerror)
   var healthy = false
   if let result = await peer then healthy = result
   if offered then {

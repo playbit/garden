@@ -15,7 +15,7 @@ from aioquic.asyncio import QuicConnectionProtocol, serve
 from aioquic.h3.connection import H3Connection
 from aioquic.h3.events import HeadersReceived
 from aioquic.quic.configuration import QuicConfiguration
-from aioquic.quic.events import ProtocolNegotiated
+from aioquic.quic.events import ProtocolNegotiated, StreamDataReceived
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -52,12 +52,26 @@ OBJECTS = {path_for(data): data for data in (DESCRIPTOR, PAYLOAD)}
 
 
 class Origin(QuicConnectionProtocol):
+    def __init__(self, *args, early=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.early = early
+
     def quic_event_received(self, event):
         if isinstance(event, ProtocolNegotiated):
             self.http = H3Connection(self._quic)
         if not hasattr(self, "http"):
             return
-        for msg in self.http.handle_event(event):
+        messages = self.http.handle_event(event)
+        if self.early and isinstance(event, StreamDataReceived) and event.stream_id % 4 == 0:
+            # The caller forwarded only the HEADERS frame prefix and is waiting
+            # for STOP before it writes the field section.
+            assert not event.end_stream and not messages
+            self.early = False
+            self.http.send_headers(event.stream_id, [(b":status", b"200")])
+            self.http.send_data(event.stream_id, DESCRIPTOR, end_stream=True)
+            self.http.terminate_request(event.stream_id)
+            return
+        for msg in messages:
             if not isinstance(msg, HeadersReceived):
                 continue
             headers = dict(msg.headers)
@@ -103,7 +117,12 @@ async def check(host, mac):
     root = certificate("Garden H3 test root")
     conf = QuicConfiguration(is_client=False, alpn_protocols=["h3"], supported_versions=[1])
     conf.certificate, conf.private_key = certificate("garden.test", root)
-    server = await serve(str(host), 0, configuration=conf, create_protocol=Origin)
+    # First fetch exercises an early response; subsequent fetches use the path.
+    cases = iter([True])
+    def protocol(*args, **kwargs):
+        return Origin(*args, early=next(cases, False), **kwargs)
+
+    server = await serve(str(host), 0, configuration=conf, create_protocol=protocol)
     try:
         port = server._transport.get_extra_info("sockname")[1]
         with tempfile.TemporaryDirectory(dir="_build", prefix="quic-h3-") as directory:
@@ -121,11 +140,15 @@ async def check(host, mac):
                         await guest.wait()
             console = (work / "guest.log").read_text()
             init = re.search(r"^sv: cell (\d+) is init:", console, re.M)
-            markers = ["sv: all cells exited", "quicprovider.g.bin,", "h3client: descriptor and payload verified through FIN",
+            markers = ["sv: all cells exited", "h3client: verified response after STOP during HEADERS write", "quicprovider.g.bin,", "h3client: descriptor and payload verified through FIN",
                        *(f"sv: cell {i}: exit 0:" for i in (0, 1, init[1] if init else "missing"))]
             if status or any(marker not in console for marker in markers):
                 raise RuntimeError(f"HTTP/3 guest failed\n{console}")
-            print("aioquic: descriptor and 32768-byte payload verified across peer key update")
+            timings = re.findall(r"h3client: completion (\d+) us", console)
+            if len(timings) != 3:
+                raise RuntimeError(f"missing HTTP/3 completion measurements\n{console}")
+            print("aioquic: verified early response after STOP during HEADERS write, descriptor and 32768-byte payload across peer key update")
+            print("aioquic: body FIN through critical-stream drain and local close (us):", ", ".join(timings))
     finally:
         server.close()
 

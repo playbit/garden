@@ -266,7 +266,7 @@ fn main = {
   fieldsections ()
   controls ()
   wireerrors ()
-  stoppedrequest ()
+  for stop in 0..3 { stoppedrequest stop }
   connectionend (decode "000400") std.quic.Lost std.quic.Lost std.quic.Ok 0
   connectionend (decode "0240") std.quic.Lost std.quic.Again std.quic.Lost 0x201
   connectionend (decode "0220") std.quic.Lost std.quic.Again std.quic.Lost 0
@@ -275,6 +275,9 @@ fn main = {
   connectionend (decode "000400") std.quic.StreamReset std.quic.Lost std.quic.Lost 0x104
   connectionend (decode "000400070100") std.quic.Lost std.quic.Lost std.quic.Lost 0x100
   connectionend (decode "0220") std.quic.Lost std.quic.Lost std.quic.StreamReset 0x104
+  connectionend (decode "000400") std.quic.Drained std.quic.Drained std.quic.Ok 0
+  connectionend (decode "0221") std.quic.Drained std.quic.Drained std.quic.Ok 0x201
+  connectionend (decode "000400") std.quic.Eof std.quic.Drained std.quic.Ok 0x104
   checkclose std.quic.Ok 0x200
   checkclose std.quic.StreamReset 0x104
   print "quichttp3: recursive DNS, origin paths, static QPACK, Huffman padding and SETTINGS matched\n"
@@ -362,7 +365,7 @@ fn checkclose status std.quic.Status, expected u64 = {
     use std.quic
     let write, observed = channel arr byte 2
     let reply, inbox = channel quic.StreamOffer 2
-    assert send reply quic.StreamOffer { head = quic.Header { quic.AcceptUni, quic.Again } }
+    assert send reply quic.StreamOffer { head = quic.Header { quic.AcceptUni, quic.Drained } }
     assert send reply quic.StreamOffer { head = quic.Header { op = quic.Close } }
     let connection = quic.Connection { write, inbox }
     let tx, requests = channel arr byte 1
@@ -382,16 +385,15 @@ fn checkclose status std.quic.Status, expected u64 = {
     assert std.ap.equal close[0..8] (encode quic.Header { op = quic.Close })
 }
 
--- The peer stopped the request's send direction after accepting HEADERS.
--- Its final response on the opposite direction still belongs to this GET.
-fn stoppedrequest = {
+-- STOP during either HEADERS write or FIN leaves the final response readable.
+fn stoppedrequest stop int = {
     use std.http3 std.quic
     let tx, _ = channel arr byte 8
     let replies, rx = channel arr byte 8
     var stream = quic.Stream { tx, rx }
-    assert send replies (encode quic.Header { quic.Write, quic.Ok })
-    assert send replies (encode quic.Header { quic.Write, quic.Ok })
-    assert send replies (encode quic.Header { quic.Fin, quic.StreamReset })
+    for _ in 0..stop { assert send replies (encode quic.Header { quic.Write, quic.Ok }) }
+    let op = if stop < 2 then quic.Write else quic.Fin
+    assert send replies (encode quic.Header { op, quic.StreamReset })
     var o = try http3.base "https://peer.test"
     assert http3.get stream o (arr 32 byte)
     var response = arr 17 byte
@@ -414,12 +416,14 @@ fn connectionend data str, ending std.quic.Status, acceptstate std.quic.Status, 
     use std.quic
     let tx, observed = channel arr byte 3
     let replies, rx = channel quic.StreamOffer 3
-    let reads, _ = channel arr byte 2
-    let answers, input = channel arr byte 2
+    let reads, _ = channel arr byte 3
+    let answers, input = channel arr byte 3
     var packet = arr 32 byte
     store packet 0 quic.Header { quic.WaitRead, quic.Ok }
-    for i in 0..data.len { packet[8 + i] = data[i] }
-    assert send answers (copy packet[0..8 + data.len])
+    packet[8] = data[0]
+    assert send answers (copy packet[0..9])
+    for i in 1..data.len { packet[7 + i] = data[i] }
+    assert send answers (copy packet[0..7 + data.len])
     assert send answers (encode quic.Header { quic.WaitRead, ending })
     assert send replies quic.StreamOffer { head = quic.Header { op = quic.AcceptUni }, out = Some reads, inbox = Some input }
     assert send replies quic.StreamOffer { head = quic.Header { quic.AcceptUni, acceptstate } }

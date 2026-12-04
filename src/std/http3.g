@@ -99,9 +99,11 @@ fn get s ref quic.Stream, o ref Origin, digest arr 32 byte -> bool = {
   header[0] = 1
   var pos = 1
   quic.packet.put header pos block.len
-  if !ap.writebytes s header[0..pos] || !ap.writebytes s block then return false
-  let ended = quic.finish s
-  ended == quic.Ok || ended == quic.StreamReset
+  let deadline = monotime () + 10sec
+  var status = ap.writestatus s header[0..pos] deadline
+  if status == quic.Ok then status = ap.writestatus s block deadline
+  if status == quic.Ok then status = quic.finish s
+  status == quic.Ok || status == quic.StreamReset
 }
 
 fn control conn ref quic.Connection -> opt quic.Stream = {
@@ -139,13 +141,13 @@ const DECOMPRESSION_FAILED int = 0x200
 
 fn required r ref ap.Reader, s ref quic.Stream, dst view byte -> int = {
   let status = ap.takestatus r s dst
-  if status == quic.Ok then 0 else if status == quic.Eof then -FRAME_ERROR else if status == quic.Lost then DISCONNECTED else -1
+  if status == quic.Ok then 0 else if status == quic.Eof then -FRAME_ERROR else if status == quic.Lost || status == quic.Drained then DISCONNECTED else -1
 }
 
 fn frameint r ref ap.Reader, s ref quic.Stream -> int = {
   var b = arr 8 byte
   let first = ap.takestatus r s b[0..1]
-  if first != quic.Ok then return if first == quic.Eof then FIN else if first == quic.Lost then DISCONNECTED else -1
+  if first != quic.Ok then return if first == quic.Eof then FIN else if first == quic.Lost || first == quic.Drained then DISCONNECTED else -1
   let n = int (u64 1 << u64 (b[0] >> 6))
   let failure = required r s b[1..n]
   if failure < 0 then return failure

@@ -1,7 +1,8 @@
 /* M13 QUIC service. Each Channel has one request issuer. A CONNECT carries
  * a SEND capability to a fresh reply Channel, so callers may share the
  * service's SEND end. Connection and stream replies go to the requesting
- * endpoint. One outstanding request per connection or stream. */
+ * endpoint. One outstanding reply per connection or stream. DRAIN has no
+ * reply and may be sent while a receive operation is outstanding. */
 #ifndef CELL_QUIC_H
 #define CELL_QUIC_H
 
@@ -29,8 +30,9 @@ enum quic_op {
     QUIC_CLOSE,      /* connection: little-endian u64 application error code, less than 2^62 */
     QUIC_WAIT_RETRY, /* reserve a private retry clock; arm with a little-endian u32 ms */
     QUIC_OPEN_UNI,
-    QUIC_ACCEPT_UNI, /* waits up to 200 ms for a peer unidirectional stream */
-    QUIC_SEND_STATUS /* observe the send direction without writing bytes */
+    QUIC_ACCEPT_UNI,  /* waits up to 200 ms for a peer unidirectional stream */
+    QUIC_SEND_STATUS, /* observe the send direction without writing bytes */
+    QUIC_DRAIN        /* one-way: finish outstanding and future input waits on queued input */
 };
 
 enum quic_status {
@@ -40,7 +42,8 @@ enum quic_status {
     QUIC_STREAM_RESET,
     QUIC_LOST,
     QUIC_VERIFY,
-    QUIC_INVALID
+    QUIC_INVALID,
+    QUIC_DRAINED /* no pending input after local DRAIN */
 };
 
 /* Every request starts with op and status zero. Every reply echoes op.

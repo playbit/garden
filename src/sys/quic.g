@@ -20,11 +20,24 @@ const ZERO MonoTime = 0
 
 type Stream = rec port Port, reply opt wchan arr byte, readdeadline MonoTime
 
+-- A lost connection releases its packet engine immediately. An issued
+-- receive endpoint can outlive it with at most one receive window of data.
+type Ended = rec
+  stream Stream,
+  bytes buffer std.quic.streams.RXWINDOW byte,
+  offset int,
+  last std.quic.Status,
+  stopped bool
+
+global ended arr 12 Ended
+
 type Connection = rec
   live bool,
+  peerclosed bool,
   peer std.quic.device.Address,
   prefixed bool,
   acceptdeadline MonoTime,
+  draininput bool,
   cachekey arr 32 byte,
   pending opt wchan std.quic.ConnOffer,
   port Port,
@@ -281,6 +294,10 @@ fn streamoffer connections ref arr 4 Connection, c int, s int, op std.quic.Op, o
     connections[c].streams[s].reply = Some put
     watch connections[c].streams[s].port c s rx events
     count = count + 1
+    if connections[c].peerclosed then {
+      preserve connections c s
+      release connections c s
+    }
   }
   sent
 }
@@ -311,8 +328,55 @@ fn close connections ref arr 4 Connection, g ref std.quic.device.Grants, c int =
   connections[c] = Connection { }
 }
 
+fn readended d ref Ended -> std.quic.Result = {
+  use std.quic
+  if d.offset == d.bytes.len then return quic.Result { status = d.last }
+  let start = d.offset
+  d.offset = quic.streams.minimum d.bytes.len (start + 2048)
+  quic.Result { quic.Ok, copy d.bytes[start..d.offset] }
+}
+
+-- The reader can already be forwarding a command. Keep its generation
+-- and reply direction across reuse of both the connection and stream ID.
+fn preserve connections ref arr 4 Connection, c int, s int = {
+  use std.quic
+  let p = ref connections[c].streams[s]
+  if p.port.gen == 0 then return
+  let stopped = quic.streams.sendstatus states[c].stream s == quic.StreamReset
+  for i in 0..ended.len {
+    let d = ref ended[i]
+    if d.stream.port.gen != 0 then continue
+    loop {
+      let r = quic.transport.read states[c] s
+      if r.status != quic.Ok then {
+        if !stopped && r.status != quic.Eof && r.status != quic.StreamReset && d.bytes.len == 0 then return
+        d.last = if r.status == quic.Again then quic.Lost else r.status
+        d.stopped = stopped
+        break
+      }
+      for b in r.bytes { push d.bytes b }
+    }
+    if let job = p.port.reader then d.stream.port.reader = Some job
+    if let reply = p.reply then d.stream.reply = Some reply
+    d.stream.port.gen = p.port.gen
+    let waiting = p.readdeadline != 0
+    p = Stream { }
+    if waiting then {
+      let r = readended d
+      if !respond d.stream quic.WaitRead r then {
+        ended[i] = Ended { }
+        count = count - 1
+      }
+    }
+    return
+  }
+  assert false
+}
+
 -- A first flight written before the address is there is lost and sent again
 -- a second later. Nothing is written until the device has a route.
+-- Keep the queued incoming streams for ACCEPT. The peer may
+-- have sent its control stream in the same flight as CLOSE.
 fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed bool, events wchan Event -> MonoTime = {
   let now = monotime ()
   var next = retrydeadline now
@@ -342,12 +406,24 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
             connectreply out op status
             close connections g c
           }
-        } else if status != quic.Ok then close connections g c
+        } else if status != quic.Ok then {
+          if !connections[c].peerclosed then {
+            for s in 0..connections[c].streams.len {
+              preserve connections c s
+              release connections c s
+            }
+          }
+          if quic.streams.pendingfrom states[c].stream 1 < 0 && quic.streams.pendingfrom states[c].stream 3 < 0 then close connections g c else if !connections[c].peerclosed then {
+            connections[c].peerclosed = true
+            connections[c].draininput = true
+            states[c] = transport.State { result = quic.Lost, stream = states[c].stream }
+          }
+        }
       }
       if connections[c].live then {
         let acceptby = connections[c].acceptdeadline
         if acceptby != 0 then {
-          let accepted, index = open c quic.AcceptUni
+          let accepted, index = open connections c quic.AcceptUni
           if accepted != quic.Again || now >= acceptby then {
             connections[c].acceptdeadline = 0
             if let out = connections[c].reply then {
@@ -372,10 +448,11 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
         for s in 0..connections[c].streams.len {
           let until = connections[c].streams[s].readdeadline
           if until != 0 then {
-            let r = transport.read states[c] s
+            var r = transport.read states[c] s
+            if connections[c].draininput && r.status == quic.Again then r.status = quic.Drained
             if r.status != quic.Again || now >= until then {
               connections[c].streams[s].readdeadline = 0
-              if !respond connections c s quic.WaitRead r then release connections c s
+              if !respond connections[c].streams[s] quic.WaitRead r then release connections c s
             } else if next == 0 || until < next then next = until
           }
         }
@@ -388,9 +465,17 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
 }
 
 -- Bound the aggregate number of promoted G channels and reader stacks.
-fn open c int, op std.quic.Op -> std.quic.Status, int = {
+fn open connections ref arr 4 Connection, c int, op std.quic.Op -> std.quic.Status, int = {
   use std.quic
-  if count >= 12 then return quic.Again, 0
+  if connections[c].peerclosed then {
+    if op != quic.Accept && op != quic.AcceptUni then return quic.Lost, 0
+    if quic.streams.pendingfrom states[c].stream (if op == quic.Accept then 1 else 3) < 0 then return quic.Lost, 0
+    if count >= ended.len then return quic.Invalid, 0
+  } else if op == quic.AcceptUni && connections[c].draininput then {
+    if quic.streams.pendingfrom states[c].stream 3 < 0 then return quic.Drained, 0
+    if count >= ended.len then return quic.Invalid, 0
+  }
+  if count >= ended.len then return quic.Again, 0
   if op == quic.OpenUni || op == quic.AcceptUni then return quic.transport.unistream states[c] (op == quic.AcceptUni)
   if op == quic.Open then return quic.transport.open states[c]
   quic.transport.accept states[c]
@@ -400,6 +485,10 @@ fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Ev
   use std.quic
   if e.size < 8 then return false
   if let h = decode quic.Header e.body[0..8] then {
+    if h.op == quic.Drain && e.size == 8 && h.status == quic.Ok then {
+      connections[c].draininput = true
+      return true
+    }
     if h.op == quic.Close then {
       if e.size == 16 && h.status == quic.Ok then {
         let code = load u64 e.body 8
@@ -414,7 +503,7 @@ fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Ev
       var status = quic.Invalid
       var s = -1
       if h.status == quic.Ok && h.op != quic.Close then {
-        let result, id = open c h.op
+        let result, id = open connections c h.op
         status = result
         s = id
       }
@@ -454,33 +543,35 @@ fn command c int, s int, h ref std.quic.Header, bytes str -> std.quic.Result = {
   quic.Result { status = quic.Invalid }
 }
 
-fn respond connections ref arr 4 Connection, c int, s int, op std.quic.Op, result std.quic.Result -> bool = {
+fn respond stream ref Stream, op std.quic.Op, result std.quic.Result -> bool = {
   let n = result.bytes.len
   assert n <= 2048
   var response = arr 2056 byte
   store response 0 std.quic.Header { op, result.status }
   for i in 0..n { response[8 + i] = result.bytes[i] }
-  if let out = connections[c].streams[s].reply then {
+  if let out = stream.reply then {
     let sent = select {
       send out (copy response[0..8 + n]) => true
       default => false
     }
-    connections[c].streams[s].reply = Some out
+    stream.reply = Some out
     return sent
   }
   false
 }
 
 fn data connections ref arr 4 Connection, c int, s int, e ref Event -> bool = {
+  use std.quic
   if connections[c].streams[s].readdeadline != 0 || e.size < 8 || e.size > 2056 then return false
-  if let h = decode std.quic.Header e.body[0..8] then {
+  if let h = decode quic.Header e.body[0..8] then {
     var header = h
-    let result = command c s header e.body[8..e.size]
-    if h.op == std.quic.WaitRead && result.status == std.quic.Again then {
+    var result = command c s header e.body[8..e.size]
+    if connections[c].draininput && h.op == quic.WaitRead && result.status == quic.Again then result.status = quic.Drained
+    if h.op == quic.WaitRead && result.status == quic.Again then {
       connections[c].streams[s].readdeadline = monotime () + 200ms
       return true
     }
-    return respond connections c s h.op result
+    return respond connections[c].streams[s] h.op result
   }
   false
 }
@@ -488,10 +579,24 @@ fn data connections ref arr 4 Connection, c int, s int, e ref Event -> bool = {
 fn handle connections ref arr 4 Connection, g ref std.quic.device.Grants, e ref Event, events wchan Event = {
   let c = e.c
   let s = e.stream
-  if !connections[c].live then return
   if s == -1 then {
     if e.gen == connections[c].port.gen && (e.size < 0 || !control connections c e events) then close connections g c
-  } else if e.gen == connections[c].streams[s].port.gen && (e.size < 0 || !data connections c s e) then release connections c s
+  } else if e.gen == connections[c].streams[s].port.gen then {
+    if e.size < 0 || !data connections c s e then release connections c s
+  } else for i in 0..ended.len {
+    use std.quic
+    let d = ref ended[i]
+    if e.gen != d.stream.port.gen then continue
+    if e.size >= 8 && e.size <= 2056 then if let h = decode quic.Header e.body[0..8] then {
+      var r = quic.Result { status = quic.Lost }
+      if h.status == quic.Ok && e.size == 8 && (h.op == quic.Read || h.op == quic.WaitRead) then r = readended d
+      if h.status == quic.Ok && d.stopped && (e.size == 8 && (h.op == quic.SendStatus || h.op == quic.Fin) || e.size > 8 && h.op == quic.Write) then r.status = quic.StreamReset
+      if respond d.stream h.op r then return
+    }
+    ended[i] = Ended { }
+    count = count - 1
+    return
+  }
 }
 
 fn dial lookup ref Lookup, connections ref arr 4 Connection, incoming std.quic.Request = {
@@ -592,7 +697,7 @@ fn incoming lookup ref Lookup, connections ref arr 4 Connection, bytes str = {
     let data = bytes[8..bytes.len]
     var owner = -1
     for c in 0..4 {
-      if !connections[c].live || !device.same connections[c].peer d then continue
+      if !connections[c].live || connections[c].draininput || !device.same connections[c].peer d then continue
       if quic.transport.stateless states[c] data then {
         states[c].result = quic.Lost
         states[c].closing = false
@@ -621,7 +726,7 @@ fn main = {
     let transportdue = pump connections g routed (clone events)
     let next = dnspump lookup connections g transportdue
     if serviceclosed then {
-      var live = lookup.count != 0
+      var live = lookup.count != 0 || count != 0
       for c in 0..4 { live = live || connections[c].live }
       if !live && retry.port.gen == 0 then break
     }
