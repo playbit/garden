@@ -4,9 +4,9 @@
  * tree (lib/kvt.c), with the refs beside them, and the sessions in root 1,
  * a plain map. A tree is read whole into the compiler as a unit of files
  * in memory, and every write is that tree edited and read again
- * (docs/source.md 4, "A write is an import"). Show, find and list take
- * the tree an earlier one of them read when they read the same root and
- * no operation began with graph_begin since.
+ * (docs/source.md 4, "A write is an import"). Show, find, list and hash
+ * take the tree an earlier one of them read when they read the same root
+ * and no operation began with graph_begin since.
  *
  * The embedder gives the store, open, the work memory, the time, the two
  * sinks the graph says things through (lang/out.h) and, for a new store,
@@ -129,12 +129,15 @@ struct graph {
     struct apps*         apps; /* the apps a ref's advance folds, outside the passes, or read */
     uint32_t             file_of[NS_MAX];     /* each namespace's file in the unit, plus one */
     uint8_t              ns_hash[NS_MAX][32]; /* each namespace's object, as stored */
-    /* The root whose tree the unit, the checker, the model and the source
-     * work hold, read and resolved, while read_kept: show, find and list
-     * read it. graph_begin drops it, and every operation that writes them
-     * begins with it. A root names its contents, so the tree is the one a
-     * read of the root would make. */
+    /* The root whose tree the model holds while read_kept, as a read of
+     * the root that said nothing left it; the unit and the checker hold it
+     * too, resolved, while read_resolved also: show, find and list read
+     * that, and hash makes the unit and the checker again for its check,
+     * in passes that may overwrite the source work. graph_begin drops it,
+     * and every operation that writes them begins with it. A root names
+     * its contents, so the tree is the one a read of the root would make. */
     bool     read_kept;
+    bool     read_resolved;
     uint8_t  read_root[32];
     uint32_t trees_read; /* by graph_tree_read, counted for the model test */
 };
@@ -143,7 +146,8 @@ struct graph {
 size_t graph_work_bytes(void);
 /* Readies g on the store s, open and writable, with work: graph_work_bytes
  * of it, aligned as malloc aligns, and the sinks out and err. The work is
- * g's alone: between operations it holds the tree show, find or list read. */
+ * g's alone: between operations it holds the tree show, find, list or hash
+ * read. */
 void graph_attach(
     struct graph* g, struct kv* s, char* work, uint64_t now_ms, struct out* out, struct out* err);
 /* An empty store made the source graph's: root 1 forked from root 0, then
