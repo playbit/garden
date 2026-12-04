@@ -12,7 +12,8 @@ Status: design spec, draft for review. Nothing here is built.
   globals, as in [Goose](https://aardappel.github.io/goose/). It shares
   no mutable memory with the thread that started it. This replaced an
   earlier choice of a scheduler shared by all coroutines (2.2).
-- It is started by a form of its own, not by `go`.
+- It is started by `spawn thread f args`. Today's `spawn f args`
+  becomes `spawn cell f args` (4.1).
 - Its globals start as a copy of the starter's current values (4.2).
 - Strict seccomp stays. A cell asks Linux for nothing new.
 
@@ -20,9 +21,7 @@ Status: design spec, draft for review. Nothing here is built.
 
 - Whether a thread stays on one Linux thread for its life or may resume
   on another (5.3, **Q1**).
-- The spelling of the start (4.1, **Q11**). This document writes
-  `spawn thread f args`, and `spawn cell f args` for today's `spawn`.
-- Whether `go` is renamed to match (4.6, **Q2**).
+- Whether `go` becomes `spawn coro f` to match (4.6, **Q2**).
 
 [Concurrency invariants](concurrency.md) · [Coroutines and channels](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
 [Cells and supervisor threads](m3.md) · [Data stacks](stacks.md) · [Shared ABI](../cell/sys.h) · [Task pipes](../cell/task.h)
@@ -243,15 +242,21 @@ fn main = {
 fn worker work rchan int, done wchan int = { for v in work { try send done (v * 10) } }
 ```
 
-**The spelling is open (Q11).** Three were put up on 2026-12-04:
+**The spelling is decided:** `spawn thread f`, and `spawn cell f` for
+what `spawn f` is today. Three were weighed on 2026-12-04:
 
 | Cell | Thread | Note |
 |---|---|---|
-| `spawn cell f` | `spawn thread f` | Written here. One keyword and a kind word. `spawn f` today becomes `spawn cell f`. |
+| `spawn cell f` | `spawn thread f` | **Decided.** One keyword and a kind word. |
 | `spawn_cell f` | `spawn_thread f` | Two keywords. No keyword or builtin of G has an underscore today. |
 | `spawn f` | `thread_spawn f` | Nothing existing is renamed. |
 
-What bounds the choice:
+Renaming `spawn f` to `spawn cell f` is a change of its own: the
+parser, lang.md, the primer, the fixtures and the 46 uses in `src/`,
+all at once with no alias (AGENTS.md). `thread` and `cell` after `spawn`
+are kind words. `cell` is already a type name.
+
+What bounded the choice:
 
 - **One feature, kinds of isolation.** A coroutine shares everything
   with its starter. A thread starts from a copy of the current globals.
@@ -396,8 +401,7 @@ Graded: the pass rate, the tokens an agent spends, the primer's size,
 and under b whether the 13 existing tasks still all pass. Step T3 is
 enough to run it.
 
-**Renaming `go` (Q2).** To `spawn coro f` under the spelling written
-here, or `coro_spawn f` under the others.
+**Renaming `go` to `spawn coro f` (Q2).**
 
 - For: the three starts would read as one feature, and each would say
   what it starts. And `go` brings Go's promise that the coroutine may
@@ -816,6 +820,7 @@ Milestone name: **T**. Each step builds, boots and runs `tests/hello`.
 | T0 | The concurrency.md amendment of section 10, alone. | A person accepts it. |
 | T1 | Atomics on views. | Done: `std.atomic`. |
 | T2 | Scheduler state of lang/crt.c in one struct. Under way as its own change. | Emitted programs behave as before. The 17 ns round trip holds. |
+| T3a | `spawn f` becomes `spawn cell f`, everywhere at once. | The suite and the boot tests pass. The primer benchmark's 13 tasks still pass. |
 | T3 | `spawn thread` in the parser and checker: `thread T`, the reach summary, E039, the flat rule for arguments and results, the copy line of `lang check`. Thread-local globals and the copy routine in the emitter. Threads run on the home worker (5.3), with `TPIDR_EL0` switched between blocks. | `build_` and `err_` fixtures. A program with two threads and a channel between them runs in a cell of today. Every program in `src/` without `spawn thread` emits identical C. The cost of a start and of a global access, recorded. |
 | T4 | Thread channels, inboxes, the ready queue, `await` on a thread, cancel. Still one worker in a cell. The host stress test under ThreadSanitizer with real threads. | The stress test runs clean. `src/tests/pingpong.g` across two threads on one worker: the lock cost per round trip, recorded. |
 | T5 | Workers below G: the launcher, the kernel check, the pipes, the worker block, `sv`'s write, the cell runtime's locks. A C test, `tests/workers.c`, runs a function on each helper and faults a stack on each. | The test passes on the Mac, and on the Pi when there is one. `tests/hello` in a cell with three parked helpers, before and after, as a measurement entry. The handoff, race and stack tests pass. |
@@ -881,8 +886,8 @@ step that changes what a cell is.
 - **Q1.** May a thread resume on another worker (5.3)? Proposed: yes.
   It is what lets threads run with one worker, before T5 and under a
   recorder.
-- **Q2.** Rename `go` to match the other starts (4.6)? Proposed: if
-  the benchmark shows no loss.
+- **Q2.** Rename `go` to `spawn coro f` (4.6)? Proposed: if the
+  benchmark shows no loss.
 - **Q3.** Data stacks: 64 for the cell, or 64 for each thread (5.6)?
 - **Q4.** A failed check in a thread ends the cell (4.5). Goose has a
   start that confines it to the worker. Wanted here, later?
@@ -900,6 +905,4 @@ step that changes what a cell is.
   Good enough to start, or should `sv` serve more ops on the fault slot?
 - **Q10.** Decided: a thread's globals start as a copy of the
   starter's current values (4.2).
-- **Q11.** The spelling: `spawn cell` and `spawn thread`, `spawn_cell`
-  and `spawn_thread`, or `spawn` and `thread_spawn` (4.1). Proposed:
-  the first.
+- **Q11.** Decided: `spawn cell f` and `spawn thread f` (4.1).
