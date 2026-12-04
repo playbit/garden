@@ -96,6 +96,10 @@ carry one 41-byte Resume frame on stream 0. Its four-byte length is 37.
 Only this frame is eligible for 0-RTT. Revalidate the token and its expiry
 after verifying the client Finished. An early flight alone cannot consume a
 token, create membership, start an upload or send an authenticated reply.
+The client must wait for SignedIn or Resumed before opening any operation
+stream. The AP must wait for both Finished and successful admission before
+dispatching operations. QUIC can buffer bytes on other streams while this
+check runs. Buffered bytes confer no authority.
 
 ```mermaid
 sequenceDiagram

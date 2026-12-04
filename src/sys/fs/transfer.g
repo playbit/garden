@@ -164,9 +164,8 @@ fn finishput reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs
   if retained answer pin.id then blobs.Ok else terminal answer
 }
 
--- The descriptor and its payload must come from the same read base. The
--- provider reports the effective base with its first response, including
--- when it selected one from its offline cache.
+-- The provider returns the profile's read base with the descriptor. The
+-- payload request names that same base so both objects come from one origin.
 fn object port wchan Open, digest std.fs.Digest, size int, base str -> Offer = {
   let response, result = channel Offer 1
   let _, wait = channel bool

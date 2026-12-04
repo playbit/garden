@@ -59,7 +59,14 @@ node host/macos/profile.mjs _build/alice.account \
   "$PRIVATE_DIR/alice.secret" "$ACCOUNT_ID_HEX" "$PRIVATE_SEED_FILE" "$EMAIL"
 ```
 
-The default profile resolves `ap.playbit.garden` on the host and sends its IPv4 address, UDP port 443 and DNS name to the guest. The guest verifies the public chain against Amazon Root CA 3, checks the name during TLS, and signs the same name in the account challenge. Run the profile command again on the next boot to refresh DNS. A custom test relay takes four additional arguments after the socket, `HOST PORT TLS-NAME CA-PEM`. The Go host client defaults to the same public endpoint using the system trust store.
+The default profile sends `ap.playbit.garden`, UDP port 443 and a zero IPv4 address.
+The guest resolves the name when opening the AP connection. Garden.app also supplies
+an IPv4 address when its host resolver succeeds. A signed-out Garden can open its
+profile and read from the CDN while the AP is offline. The guest verifies the AP
+chain against Amazon Root CA 3, checks the name during TLS and signs the same name
+in the account challenge. A custom test relay takes four additional arguments
+after the socket, `HOST PORT TLS-NAME CA-PEM`. The Go host client defaults to the
+same public endpoint using the system trust store.
 
 Use an owner-only directory for the device secret's file and a mode-0600
 seed file containing the 16-byte Playbit account secret in hex. The tool
@@ -225,11 +232,13 @@ sequenceDiagram
     Relay->>Directory: Resolve email and read verifier and status
     Directory-->>Relay: Account ID, current public key and status
     Relay->>Relay: Verify signed email challenge
-    Relay-->>Account: SignedIn with canonical ID, peer, token and display label
+    Relay-->>Account: SignedIn with enabled features, account ID, token and display label
     Account-->>Home: Offer for this attempt
     Home->>Account: Confirm current attempt
     Account->>Vault: Put the identity naming the slot
     Account-->>Home: Display identity
+    Account->>Relay: Join a topic on a new stream
+    Relay-->>Account: Joined with a fresh peer ID and current members
 ```
 
 The standalone runner delivers the relay's name and trust anchor on console port 6 and the device secret on port 9. Home reads Paste actions through the desktop clipboard service.

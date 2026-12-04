@@ -21,7 +21,10 @@ bins=$({
   done
   cd "$b"
   for dir in apps tests; do
-    if [ -d "$dir" ]; then find "$dir" -name '*.g.bin' -type f; fi
+    if [ -d "$dir" ]; then
+      # An incremental tree can still hold the removed blob-discovery fixture.
+      find "$dir" -type f -name '*.g.bin' ! -path 'tests/apdiscovery.g.bin'
+    fi
   done
   if [ -d programs ]; then find programs -name '*.bin' -type f; fi
 } | LC_ALL=C sort)
