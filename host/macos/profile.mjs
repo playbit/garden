@@ -10,12 +10,12 @@ import { dirname } from 'node:path';
 
 const args = process.argv.slice(2);
 const [socket, ...profile] = args;
-const publicName = 'ap.garden.playbit.app';
+const publicName = 'ap.playbit.garden';
 // The short form uses public DNS and a CA root that survives leaf renewal.
 // The explicit form also serves local relays with an independent TLS name.
 const [host, portPair, name, cert, secretPath, account, seedFile, email] =
   [2, 5].includes(args.length)
-    ? [publicName, '4433,4434', publicName, new URL('./amazon-root-ca-3.pem', import.meta.url), ...profile]
+    ? [publicName, '443,4434', publicName, new URL('./amazon-root-ca-3.pem', import.meta.url), ...profile]
     : profile;
 const [portText, blobPort] = (portPair ?? '').split(',');
 const portNumber = s => /^[0-9]+$/.test(s) && +s > 0 && +s <= 65535;

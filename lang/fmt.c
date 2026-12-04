@@ -1185,6 +1185,9 @@ static void fmt_def_head(struct fmt* f, const struct node* d, const char* name, 
         put_s(f, " ");
         fmt_type(f, d->a);
     } else if (d->kind == N_FN) {
+        if (d->flags & NF_SCRUB) {
+            put_s(f, "scrub ");
+        }
         if (d->flags & NF_RAW) {
             put_s(f, "raw ");
         }

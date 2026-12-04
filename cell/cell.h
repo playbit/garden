@@ -22,6 +22,10 @@ void* memcpy(void* restrict dst, const void* restrict src, size_t n);
 void* memmove(void* dst, const void* src, size_t n);
 int   memcmp(const void* a, const void* b, size_t n);
 
+/* Call on the fixed native stack and erase its retired frames. */
+uint8_t cell_scrub_call(uint8_t (*body)(void*), void* args);
+void    cell_erase(void* data, size_t size);
+
 /* One slot, one doorbell. Returns the slot's result (cell/sys.h). */
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f);
 /* The same with the slot's flags set: COMMIT's SYS_COMMIT_SYNC. */
@@ -113,6 +117,14 @@ int64_t cell_msg_send(
     const int64_t* handles,
     uint64_t       count,
     uint32_t       flags);
+struct cell_send {
+    const void* payload;
+    uint64_t    size;
+    int64_t     result;
+};
+/* Submit 1..SYS_RING_SLOT_COUNT-1 independent byte messages with SYS_MSG_NOW.
+ * Each receives its ordinary send result. Payloads stay live through the call. */
+void cell_msg_send_batch(int64_t endpoint, struct cell_send* messages, uint32_t count);
 void cell_msg_recv(int64_t endpoint, uint64_t credits);
 /* cell_msg_send and cell_wait in one doorbell (docs/mailbox.md 3), for a
  * cell that sends and then waits for the answer: one exit where the two
@@ -342,6 +354,30 @@ int64_t cell_sync_endpoint(void);
  * invalidate pointers returned by cell_event_next/peek. */
 int64_t cell_sync_bind(struct kv* store);
 int64_t cell_sync_close(void);
+/* Optional admission of a winning leaf in the current merge transaction.
+ * A quota refusal skips just this leaf and sets the owner's Full ACK bit. */
+typedef int64_t (*cell_sync_admit)(
+    struct kvt*,
+    int64_t,
+    const uint8_t*,
+    uint32_t,
+    const struct kvt_entry*,
+    const struct kvt_entry*);
+void cell_sync_set_admit(cell_sync_admit admit);
+
+/* A selected private child tree. Open writes its new ID on creation.
+ * Publish that ID durably before flushing a newly created child. A zero
+ * length write is a tombstone. Retirement deletes the whole Space. */
+int64_t cell_replica_open(const uint8_t* logical, size_t ln, uint8_t* id, size_t size, int create);
+int64_t cell_replica_publish(
+    int64_t port, uint64_t generation, const uint8_t* logical, size_t size);
+int64_t cell_replica_limits(const uint8_t* data, size_t size);
+int64_t cell_replica_flush(void);
+int64_t cell_replica_reclaim(struct kv* s);
+int64_t cell_replica_retire(const uint8_t* id, size_t size);
+int64_t cell_replica_read(const uint8_t* key, size_t kn, uint8_t* dst, size_t capacity);
+int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn);
+int64_t cell_replica_usage(const uint8_t* prefix, size_t len, int64_t* bytes);
 
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
  * id kvt_init takes, the key from the store's space id, which names the

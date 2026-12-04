@@ -8,7 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| `tests/hello`, one synchronous NOP / batched NOP | 23.956 µs / 27 ns, medians of 14 boots on the shared Mac (22.144–32.984 µs / 26–41 ns). G3 single boot 71.361 µs / 69 ns. Snapshot grants, two boots 24.933–25.244 µs / 30–31 ns. | [Dec 2, snapshot grants](kvr-snapshot-grant.md) · [Dec 2, selected KV](kvr-owner-mapping.md) · [Dec 2, G3](g3-label-replacement.md#guest-hello) · [Dec 1, the ring as bytes](sv-a2-ring-bytes.md#testshello) |
+| `tests/hello`, one synchronous NOP / batched NOP | 25.185 µs / 27 ns after the QUIC batch sender, one boot. The baseline measured 24.028 µs / 29 ns. Previous 14-boot series 23.956 µs / 27 ns. | [Dec 3, upload sender](blob-upload-provider.md#guest-hello) · [Dec 2, snapshot grants](kvr-snapshot-grant.md) · [Dec 2, selected KV](kvr-owner-mapping.md) · [Dec 2, G3](g3-label-replacement.md#guest-hello) · [Dec 1, the ring as bytes](sv-a2-ring-bytes.md#testshello) |
 | Same benchmark, larger reference series | 22.044 µs / 26 ns, medians across 82 boots (21.503–23.367 µs / 25–30 ns). | [Nov 27, huge pages off](huge-pages-off.md#testshello) |
 | Same benchmark, A3 mailbox close | 63.091 µs / 60 ns, medians of three boots on the shared Mac (38.865–64.592 µs / 42–67 ns). | [Dec 2, last SEND drop](sv-mailbox-close.md) |
 | Browser synchronous / batched NOP | 9.78 µs / 122.5 ns, medians of 16 runs, measured by the host clock in headless Chromium 149. | [Nov 29, unkernel](unkernel-df6d726.md) |
@@ -31,11 +31,11 @@ For a subsystem change, go directly to the relevant series.
 
 | Subsystem | Measurements |
 |---|---|
-| Store and files | [Page I/O and write amplification](store-v3.md) · [Store limits](store-limits.md) · [Growing record tables](store-record-growth.md) · [Deletion](store-3c.md) · [Blob seal and pin](local-blobs.md) · [Multi-extent blobs](multi-extent-local-blobs.md) · [Retained blob storage and memory](blob-retention.md) · [Public HTTP/3 blob reads](public-blob-reads.md) · [Offline file resolver](fs-offline-resolver.md) |
+| Store and files | [Page I/O and write amplification](store-v3.md) · [Store limits](store-limits.md) · [Growing record tables](store-record-growth.md) · [Deletion](store-3c.md) · [Blob seal and pin](local-blobs.md) · [Multi-extent blobs](multi-extent-local-blobs.md) · [Retained blob storage and memory](blob-retention.md) · [Public HTTP/3 blob reads](public-blob-reads.md) · [Wired upload baseline](wired-blob-uploads.md) · [Optimized uploads and virtual networking](blob-upload-provider.md) · [Clock correction on resumed uploads](quic-event-clock.md) · [Offline file resolver](fs-offline-resolver.md) |
 | KV, trees and replication | [KV workloads](k1-step-4-numbers.md) · [Tree diff and merge](k2-step-4-numbers.md) · [Peer sync](k3-step-4-numbers.md) · [Replicator](k4-step-5-numbers.md) · [Snapshot costs](k6-snapshots.md) |
 | Cells and G | [C0 clone/drop pair](sv-c0-cap-pair.md) · [Ring test coverage and planted bugs](sv-a2-ring-bytes.md#the-host-tests) · [Stack growth](stack-growth-costs.md) · [Coroutine buffers](coroutine-buffer-scope.md) · [Filesystem close and coroutine scheduling](fs-seal-yield.md) · [Bound roots](lang-a8e-review.md) · [Capability loans](capability-loans.md) |
 | Graphics | [GPU buffer transfers](m7-a2-wgpu.md) · [Presentation modes](surface-presentation.md) · [Home UI kit](home-kit.md) · [Changing text](changing-text.md) |
-| Networking and tools | [Native QUIC](quic-native.md) · [AP reconnect](ap-reconnect.md) · [Vault operations](vault-signing.md) · [Packaged compiler](bundled-compiler.md) · [Compiler tests](lang-test-full-form.md) · [CI toolchain and app-index tests](ci-app-index.md) · [CI on the Playbit Mac mini](ci-playbit-mac.md) · [Shared CI package cache](ci-blob-cache.md) · [Host compiler sanitizer and batching experiments](ci-lang-batch.md) |
+| Networking and tools | [Native QUIC](quic-native.md) · [Hybrid AP handshakes](pqc-ap-quic.md) · [AP reconnect](ap-reconnect.md) · [Vault operations](vault-signing.md) · [Packaged compiler](bundled-compiler.md) · [Compiler tests](lang-test-full-form.md) · [CI toolchain and app-index tests](ci-app-index.md) · [CI on the Playbit Mac mini](ci-playbit-mac.md) · [Shared CI package cache](ci-blob-cache.md) · [Host compiler sanitizer and batching experiments](ci-lang-batch.md) |
 
 Find other entries by benchmark, symbol or title, for example
 `rg -il 'tests/kvbench' docs/measurements`. Read only the cited entry.

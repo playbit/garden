@@ -451,6 +451,7 @@ static struct kv       remote_db, sentinel_db;
 static struct kvt      remote_tree, sentinel_tree;
 static uint64_t        sentinel_id[2];
 static int             hints;
+static uint8_t         last_hint[32];
 
 static void send_data(const void* bytes, uint32_t n) {
     if (n <= SYS_MSG_MAX) {
@@ -475,6 +476,25 @@ static void control_frame(uint16_t type, const void* payload, uint32_t bytes) {
     send_data(frame, n);
 }
 
+/* A selected owner can refuse an actual APPLY without a logical quota
+ * change. Keep the pair and tree unchanged until AP's delayed local echo. */
+static int     storage_retry_requested;
+static int64_t storage_full(
+    struct kvt*             t,
+    int64_t                 w,
+    const uint8_t*          key,
+    uint32_t                len,
+    const struct kvt_entry* old,
+    const struct kvt_entry* next) {
+    (void)t;
+    (void)w;
+    (void)key;
+    (void)len;
+    (void)old;
+    (void)next;
+    return SYS_E_FULL;
+}
+
 static uint32_t receive_frame(void) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
@@ -485,6 +505,12 @@ static uint32_t receive_frame(void) {
         }
         CHECK((int64_t)e->endpoint == data);
         uint32_t n = e->size;
+        if (n == 1 && !e->ncaps && e->payload[0] == KVR_STORAGE_RETRY) {
+            CHECK(!storage_retry_requested);
+            storage_retry_requested = 1;
+            cell_event_done();
+            continue;
+        }
         if (e->ncaps) {
             CHECK(e->ncaps == 1 && n == 4);
             memcpy(&n, e->payload, 4);
@@ -507,6 +533,7 @@ static uint32_t receive_frame(void) {
         if (wire[4] != 105)
             return n;
         CHECK(n == 56);
+        memcpy(last_hint, wire + 24, sizeof last_hint);
         hints++;
     }
 }
@@ -734,6 +761,12 @@ static void paired(int64_t bootstrap) {
     control_frame(105, hint, sizeof hint);
     control_frame(101, sentinel_id, 16);
     expect_frame(103, 8);
+    /* A requester unable to open its own snapshot declines HAVE. Its
+     * later pull must still reach this server on the same endpoint. */
+    control_frame(101, logical_id, 16);
+    expect_frame(102, 8);
+    const uint8_t snapshot_refusal[2] = { 0, 0 };
+    control_frame(KVTS_ERROR, snapshot_refusal, sizeof snapshot_refusal);
     remote_pulls();
     control_frame(104, NULL, 0);
     /* Wait for a protocol barrier before withdrawing the selection. */
@@ -745,7 +778,35 @@ static void paired(int64_t bootstrap) {
     CHECK(cell_commit(&remote_db.host, 1, 0) > 0);
     memcpy(hint, logical_id, 16);
     root_hash(&remote_tree, hint + 16);
+    cell_sync_set_admit(storage_full);
     control_frame(105, hint, sizeof hint);
+    expect_frame(101, 24);
+    remote_serves();
+    expect_frame(104, 8);
+    CHECK(storage_retry_requested);
+    check_row(&selected, 89, 0);
+    control_frame(104, NULL, 0);
+    /* An intervening OPEN gets NONE while the peer cannot open a snapshot.
+     * The timer must clear that result. If a timed OPEN also gets NONE,
+     * the serving peer announces relief by repeating its unchanged root. */
+    control_frame(105, hint, sizeof hint);
+    expect_frame(101, 24);
+    control_frame(103, NULL, 0);
+    expect_frame(104, 8);
+    control_frame(104, NULL, 0);
+    storage_retry_requested = 0;
+    uint8_t retry = KVR_STORAGE_RETRY;
+    int     before_retry = hints;
+    root_hash(&selected, root);
+    send_data(&retry, sizeof retry);
+    expect_frame(101, 24);
+    CHECK(hints > before_retry && !memcmp(last_hint, root, 32));
+    control_frame(103, NULL, 0);
+    expect_frame(104, 8);
+    CHECK(!storage_retry_requested); /* A permanent NONE must be allowed to stay idle. */
+    control_frame(104, NULL, 0);
+    cell_sync_set_admit(NULL);
+    control_frame(105, hint, sizeof hint); /* Peer recovered, same root and endpoint. */
     expect_frame(101, 24);
     remote_serves();
     expect_frame(104, 8);

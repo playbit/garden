@@ -31,9 +31,12 @@ type Ticket = rec
   authuntil int,
   authdeadline int,
   scope arr 32 byte,
+  group int,
   early bool,
   params Params
 
+-- The hybrid ServerHello carries a 1,120-byte key share.
+-- ClientHello (3 KiB), Initial (2 KiB), Handshake (64 KiB), and Finished.
 type State = rec
   hsready bool,
   verified bool,
@@ -61,8 +64,8 @@ type State = rec
   finished arr 36 byte,
   secrets tls.Secrets,
   key x509.Key,
-  privatekey arr 32 byte,
-  pscalar arr 32 byte,
+  ephemeral tls.Ephemeral,
+  group int,
   ca arr 3972 byte,
   casize int,
   host arr 253 byte,
@@ -74,8 +77,8 @@ type State = rec
   retried bool,
   retrysize int,
   retryid arr 20 byte,
-  initial arr 1024 byte,
-  iseen arr 128 byte,
+  initial arr 2048 byte,
+  iseen arr 256 byte,
   iready int,
   iused int,
   flight arr 65536 byte,
@@ -87,12 +90,13 @@ type State = rec
   tbase int,
   tready int,
   tused int,
-  transcript arr 69632 byte,
+  transcript arr 73728 byte,
   used int
 
-fn begin s ref State, random str, scalar str, pscalar str, name str, alpn str, ca str, transport str, originaldcid str, cached ref Ticket, wall int, now int, early bool -> arr byte = {
+fn begin s ref State, random str, scalar str, otherseed str, name str, alpn str, ca str, transport str, originaldcid str, cached ref Ticket, wall int, now int, early bool -> arr byte = {
   s = State { }
-  if random.len != 32 || scalar.len != 32 || !x509.dnsname name || alpn.len < 1 || alpn.len > 63 || ca.len < 1 || ca.len > 3972 || transport.len > 512 || originaldcid.len < 8 || originaldcid.len > 20 then {
+  s.ephemeral.hybrid = tls.requireshybrid alpn
+  if random.len != 32 || scalar.len != 32 || otherseed.len != (if s.ephemeral.hybrid then 64 else 32) || !x509.dnsname name || alpn.len < 1 || alpn.len > 63 || ca.len < 1 || ca.len > 3972 || transport.len > 512 || originaldcid.len < 8 || originaldcid.len > 20 then {
     s.failed = true
     return copy ""
   }
@@ -103,17 +107,23 @@ fn begin s ref State, random str, scalar str, pscalar str, name str, alpn str, c
     s.failed = true
     return copy ""
   }
-  var pshare = arr 65 byte
-  if let pub = p256dh.share pscalar then {
-    pshare = pub
+  var other = arr 1184 byte
+  let othersize = if s.ephemeral.hybrid then 1184 else 65
+  if s.ephemeral.hybrid then {
+    if !mlkem.generate otherseed s.ephemeral.kem other then {
+      s.failed = true
+      return copy ""
+    }
   } else {
-    s.failed = true
-    return copy ""
+    if let pub = p256dh.share otherseed then {
+      for i in 0..65 { other[i] = pub[i] }
+      for i in 0..32 { s.ephemeral.pscalar[i] = otherseed[i] }
+    } else {
+      s.failed = true
+      return copy ""
+    }
   }
-  for i in 0..32 {
-    s.privatekey[i] = scalar[i]
-    s.pscalar[i] = pscalar[i]
-  }
+  for i in 0..32 { s.ephemeral.xscalar[i] = scalar[i] }
   for i in 0..ca.len { s.ca[i] = ca[i] }
   s.casize = ca.len
   for i in 0..name.len { s.host[i] = name[i] }
@@ -132,7 +142,8 @@ fn begin s ref State, random str, scalar str, pscalar str, name str, alpn str, c
   let elapsed = now - cached.received
   var size = 0
   var age = 0
-  if cached.size > 0 && cached.size <= cached.bytes.len && elapsed >= 0 && elapsed / 1000000000 < cached.validuntil - cached.issued && wall >= cached.issued && wall < cached.validuntil && wall < cached.authuntil && now < cached.authdeadline && x509.equal cached.scope s.scope then {
+  let groupok = !s.ephemeral.hybrid || cached.group == tls.X25519MLKEM768
+  if groupok && cached.size > 0 && cached.size <= cached.bytes.len && elapsed >= 0 && elapsed / 1000000000 < cached.validuntil - cached.issued && wall >= cached.issued && wall < cached.validuntil && wall < cached.authuntil && now < cached.authdeadline && x509.equal cached.scope s.scope then {
     size = cached.size
     age = (elapsed / 1000000 + cached.ageadd) % 4294967296
     s.offered = true
@@ -143,7 +154,7 @@ fn begin s ref State, random str, scalar str, pscalar str, name str, alpn str, c
     s.authuntil = cached.authuntil
     s.authdeadline = cached.authdeadline
   }
-  let client = tls.hello random share pshare name alpn transport cached.bytes[0..size] age s.psk s.earlyoffered
+  let client = tls.hello random share other[0..othersize] name alpn transport cached.bytes[0..size] age s.psk s.earlyoffered
   if s.earlyoffered then {
     let secret = crypto.hmac (arr 32 byte) s.psk
     s.earlywrite = crypto.traffic (crypto.expand secret "c e traffic" (sha256 client) 32)
@@ -394,32 +405,41 @@ fn ticket s ref State, bytes str, wall int, now int -> int = {
     out.validuntil = if wall + lifetime < s.authuntil then wall + lifetime else s.authuntil
     out.psk = crypto.expand s.resmaster "resumption" bytes[noncepos..noncepos + nonce] 32
     for i in 0..size { out.bytes[i] = bytes[ticketpos + i] }
+    out.group = s.group
     out.params = Params { idlems = s.params.idlems, data = s.params.data, bidilocal = s.params.bidilocal, bidiremote = s.params.bidiremote, streams = s.params.streams, unidata = s.params.unidata, unistreams = s.params.unistreams, activeids = s.params.activeids }
     s.newticket = out
   }
   0
 }
 
+-- The raw group secret lives only while installing the handshake keys.
+-- The scrubbed return covers both successful and refused ServerHellos.
+scrub fn serverkeys s ref State, bytes str -> bool = {
+  var alert = 0
+  let agreement = tls.serverhello bytes[4..bytes.len] s.ephemeral s.offered s.resumed alert
+  s.ephemeral = tls.Ephemeral { }
+  var installed = false
+  if let shared = agreement then {
+    if record s bytes then {
+      if !s.resumed then erasebytes s.psk
+      s.group = shared.group
+      let size = if shared.group == tls.X25519MLKEM768 then 64 else 32
+      s.secrets = tls.derive shared.secret[0..size] (sha256 s.transcript[0..s.used]) s.psk
+      s.hsread = crypto.traffic s.secrets.server
+      s.hswrite = crypto.traffic s.secrets.client
+      s.hsready = true
+      s.phase = 2
+      installed = true
+    }
+  } else s.error = errors.alert alert
+  erasebytes s.psk
+  installed
+}
+
 fn message s ref State, level packet.Level, bytes str, peerscid str, wall int, now int -> bool = {
   let kind = bytes[0]
   let body = bytes[4..bytes.len]
-  if level == packet.Initial && s.phase == 1 && kind == 2 then {
-    var alert = 0
-    if let shared = tls.serverhello body s.privatekey s.pscalar s.offered s.resumed alert then {
-      if !record s bytes then return false
-      if !s.resumed then s.psk = arr 32 byte
-      s.secrets = tls.derive shared (sha256 s.transcript[0..s.used]) s.psk
-      s.psk = arr 32 byte
-      s.hsread = crypto.traffic s.secrets.server
-      s.hswrite = crypto.traffic s.secrets.client
-      s.privatekey = arr 32 byte
-      s.pscalar = arr 32 byte
-      s.hsready = true
-      s.phase = 2
-      return true
-    }
-    return refused s (errors.alert alert)
-  }
+  if level == packet.Initial && s.phase == 1 && kind == 2 then { return serverkeys s bytes }
   if level == packet.Application then {
     if !s.verified || kind != 4 then return refused s (errors.alert 10)
     let error = ticket s body wall now

@@ -102,6 +102,7 @@ enum node_kind {
 
 #define NF_BLOCK_IT   4u /* N_BLOCK: a unary callback binds the implicit parameter */
 #define NF_RAW        1u /* N_FN: a raw fn */
+#define NF_SCRUB      2u /* N_FN: erase its native call stack on return */
 #define NF_DEPRECATED 2u /* N_PARAM of a rec or variant: a field read and never written */
 
 struct node {

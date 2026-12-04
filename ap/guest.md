@@ -22,8 +22,10 @@ flowchart LR
 
 Build Garden with `gmake`. The AP integration tests take a standalone test
 peer in `GARDEN_AP_FIXTURE`. It supplies disposable accounts and lets the
-harness interrupt and resume the connection. To use the Playbit fixture,
-run these commands in a garden-ap checkout:
+harness interrupt and resume the connection. The PQC acceptance reads
+the negotiated TLS group from the Go peer for each relay join, blob
+upload connection and discovery connection. Build a garden-ap checkout
+that includes the [group observations](https://github.com/playbit/garden-ap/pull/6).
 
 ```sh
 mkdir -p _build
@@ -56,7 +58,7 @@ node host/macos/profile.mjs _build/alice.account \
   "$PRIVATE_DIR/alice.secret" "$ACCOUNT_ID_HEX" "$PRIVATE_SEED_FILE" "$EMAIL"
 ```
 
-The default profile resolves `ap.garden.playbit.app` on the host and sends its IPv4 address and DNS name to the guest. The guest verifies the public chain against Amazon Root CA 3, checks the name during TLS, and signs the same name in the account challenge. Run the profile command again on the next boot to refresh DNS. A custom test relay takes four additional arguments after the socket, `HOST PORT TLS-NAME CA-PEM`. The Go host client defaults to the same public endpoint using the system trust store.
+The default profile resolves `ap.playbit.garden` on the host and sends its IPv4 address, UDP port 443 and DNS name to the guest. The guest verifies the public chain against Amazon Root CA 3, checks the name during TLS, and signs the same name in the account challenge. Run the profile command again on the next boot to refresh DNS. A custom test relay takes four additional arguments after the socket, `HOST PORT TLS-NAME CA-PEM`. The Go host client defaults to the same public endpoint using the system trust store.
 
 Use an owner-only directory for the device secret's file and a mode-0600
 seed file containing the 16-byte Playbit account secret in hex. The tool
@@ -94,7 +96,7 @@ mark an outstanding Publish or Add as failed and return the adapter to waiting f
 the next Publish or Add. A locked profile accepts another unlock attempt.
 The source store remains usable when the adapter closes.
 
-Garden.app and the short-form profile use UDP 4433 for the public relay and
+Garden.app and the short-form profile use UDP 443 for the public relay and
 4434 for its blob listener. An explicit profile can name the two ports as
 `RELAY-PORT,PUBLIC-BLOB-PORT`. A profile with a public blob port uses opcode 3
 and appends the port as a big-endian u16. A relay-only profile uses opcode 1.
@@ -108,6 +110,13 @@ separately over `garden-info/1` at profile unlock and relay reconnect. Its
 profile space remembers up to eight providers, keyed by the verified TLS
 name, blob port and CA. A signed-out reader can use that base after reboot
 or while the AP is offline.
+
+A profile upgraded to `ap.playbit.garden` needs to discover the HTTPS blob
+origin once under the new TLS name. With the blob service enabled, open
+Garden on a network allowed to reach UDP 4434 so it can cache the origin.
+Until then, sign-in can succeed on UDP 443 while Add fails for a program
+that needs an uncached asset. After discovery, the guest can read missing
+assets from any network that can reach the cached HTTPS origin.
 
 For a cold read the native guest negotiates `h3` with the advertised HTTPS
 origin and requests the descriptor and payload without credentials. An
@@ -193,9 +202,10 @@ device secret, can use the credential.
 The signed standalone Mac app keeps the profile's device secret in its
 private macOS Keychain group. The vault opens offline, and the AP cell
 accepts DNS updates on the profile port. If a restored disk has lost its
-device secret, the vault stays locked and Home opens signed out. Home asks before it resets
-the vault, and a sign-in follows a reset. Until then the original device
-secret still opens the earlier credential.
+device secret, the vault stays locked and Home opens signed out. The
+original device secret opens the earlier credential until a reset commits.
+Home asks before resetting. If replica cleanup is pending, Home offers
+to retry sign-in with the key already entered.
 Only Home and the AP cell receive the account Channel. Home deposits the
 account key with the vault and submits a generation and a key slot with
 each attempt. The AP cell offers a confirmed identity after SignedIn and

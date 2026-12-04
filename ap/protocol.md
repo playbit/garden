@@ -2,6 +2,11 @@
 
 Garden uses separate QUIC listeners for source sharing and retained blobs.
 Each listener negotiates its protocol by exact ALPN.
+Garden clients require the TLS 1.3 group X25519MLKEM768 (`0x11ec`) for
+`garden-ap/2`, `garden-blob/2` and `garden-info/1`. A resumed connection
+also makes a fresh hybrid exchange. Only a ticket issued under the hybrid
+policy can carry an early relay prefix. The advertised public HTTP/3 read
+origin negotiates its own key exchange. [RFC 10024](https://datatracker.ietf.org/doc/html/rfc10024#section-4)
 
 ## Relay, `garden-ap/2`
 

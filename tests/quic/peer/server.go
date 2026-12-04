@@ -11,10 +11,12 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	quic "github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/qlog"
 )
 
 // Drop one Initial and one full-size application datagram on the receive
@@ -164,7 +166,7 @@ func (s *restartSocket) reset(addr net.Addr, long bool) error {
 	return err
 }
 
-func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode string) (*quic.Listener, error) {
+func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode string, offered chan<- bool) (*quic.Listener, error) {
 	conf := &tls.Config{
 		Certificates: cert, NextProtos: []string{alpn},
 		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},
@@ -172,8 +174,30 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 	if mode == "p256" {
 		conf.CurvePreferences = []tls.CurveID{tls.CurveP256}
 	}
+	if alpn == "garden-ap/2" || alpn == "garden-blob/2" || alpn == "garden-info/1" {
+		if mode == "classical" {
+			conf.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+				select {
+				case offered <- slices.Contains(hello.SupportedCurves, tls.X25519MLKEM768) && slices.Contains(hello.SupportedProtos, alpn):
+				default:
+				}
+				return nil, nil
+			}
+		} else {
+			conf.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256}
+			conf.VerifyConnection = func(cs tls.ConnectionState) error {
+				if cs.CurveID != tls.X25519MLKEM768 || cs.NegotiatedProtocol != alpn {
+					return fmt.Errorf("negotiated %s and %q, expected X25519MLKEM768 and %q", cs.CurveID, cs.NegotiatedProtocol, alpn)
+				}
+				return nil
+			}
+		}
+	}
 	if len(cert) == 4 {
 		conf.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if mode == "p256" && hello.HelloRetryRequest {
+				return nil, errors.New("P-256 key share missing from the first non-AP ClientHello")
+			}
 			switch hello.ServerName {
 			case "expired.garden.test":
 				return &cert[1], nil
@@ -187,6 +211,7 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 		}
 	}
 	qconf := &quic.Config{
+		Tracer:   qlog.DefaultConnectionTracer,
 		Versions: []quic.Version{quic.Version1}, HandshakeIdleTimeout: 5 * time.Second,
 		MaxIdleTimeout: 15 * time.Second, MaxIncomingStreams: 4, MaxIncomingUniStreams: -1,
 		InitialStreamReceiveWindow: 4096, MaxStreamReceiveWindow: 4096,
@@ -325,6 +350,8 @@ func serve(ctx context.Context, l *quic.Listener, test string, restart *restartS
 	if err != nil {
 		return err
 	}
+	cs := c.ConnectionState().TLS
+	fmt.Printf("quic peer: %s group %#04x, resumed %t\n", cs.NegotiatedProtocol, uint16(cs.CurveID), cs.DidResume)
 	if test == "implicit" {
 		return implicit(ctx, c)
 	}

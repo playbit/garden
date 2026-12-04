@@ -202,20 +202,26 @@ fn start connections ref arr 4 Connection, q ref std.quic.Request = {
   }
   for i in 0..4 {
     if !connections[i].live then {
-      var seed = arr 120 byte
-      var good = randombytes seed
-      for _ in 0..4 {
-        if !good || quic.p256dh.valid seed[88..120] then break
-        good = randombytes seed[88..120]
-      }
-      if !good || !quic.p256dh.valid seed[88..120] then {
-        seed = arr 120 byte
-        connectreply (clone q.reply) q.head.op quic.Lost
-        return
-      }
       let n = int q.namesize
       let a = n + int q.alpnsize
       let b = a + int q.casize
+      let hybrid = quic.tls.requireshybrid q.body[n..a]
+      let seedsize = if hybrid then 152 else 120
+      var seed = arr 152 byte
+      var good = randombytes seed[0..seedsize]
+      if !hybrid && good then {
+        for _ in 0..4 {
+          if quic.p256dh.valid seed[88..120] then break
+          good = randombytes seed[88..120]
+          if !good then break
+        }
+        good = good && quic.p256dh.valid seed[88..120]
+      }
+      if !good then {
+        erasebytes seed
+        connectreply (clone q.reply) q.head.op quic.Lost
+        return
+      }
       var offset = b
       var size = 0
       var cached = quic.handshake.Ticket { }
@@ -225,9 +231,9 @@ fn start connections ref arr 4 Connection, q ref std.quic.Request = {
         connections[i].cachekey = cachekey q b
         cached = taketicket connections[i].cachekey
       }
-      let result = quic.transport.start states[i] q.body[0..n] q.body[n..a] q.body[a..b] seed (monotime ()) (walltime () / 1000000000) cached q.body[offset..offset + size]
+      let result = quic.transport.start states[i] q.body[0..n] q.body[n..a] q.body[a..b] seed[0..seedsize] (monotime ()) (walltime () / 1000000000) cached q.body[offset..offset + size]
       cached = quic.handshake.Ticket { }
-      seed = arr 120 byte
+      erasebytes seed
       if result != quic.Ok && result != quic.Again then {
         states[i] = quic.transport.State { }
         connectreply (clone q.reply) q.head.op result
@@ -322,6 +328,11 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
       if status != quic.Again then {
         if let out = connections[c].pending then {
           if status == quic.Ok then {
+            let hs = ref states[c].hs
+            if hs.group == quic.tls.X25519MLKEM768 then {
+              let mode = if hs.resumed then "resumed" else "full"
+              print "quic: " hs.alpn[0..hs.alpnsize] " X25519MLKEM768 (0x11ec) " mode "\n"
+            }
             if !offer connections c out (clone events) then close connections g c
           } else {
             let op = if connections[c].prefixed then quic.ConnectOpen else quic.Connect

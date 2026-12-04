@@ -800,6 +800,14 @@ same "prog: the checked endpoint type survives an unused block" \
 if grep -q 'struct sys_program g_program' "$OUT/hash_program_interface.4.c"; then
   fail prog "a standalone entry with a generic endpoint has no checked prog interface"
 fi
+# A fresh Memory clone is moved with READ rights. A named gift can own a
+# live mapping and must keep its original handle.
+if ! grep -Eq '= g_sendraw\(.*[,] 1\);' "$OUT/build_bytes.c" ||
+   ! grep -Eq '= g_sendraw\(.*[,] 0\);' "$OUT/build_bytes.c"; then
+  fail sendraw "fresh clone and mapped gift use distinct ownership"
+else
+  passed=$((passed + 1))
+fi
 if grep -q 'struct sys_program g_program' "$OUT/build_prog_pin.c" ||
    ! grep -q '= f_setup();' "$OUT/build_prog_pin.c"; then
   fail prog "whole-text initialization and named-root catalog identity"
@@ -953,6 +961,8 @@ fi
 rm -rf "$OUT/cursor-tree"
 mkdir -p "$OUT/cursor-tree"
 printf 'fn f `use` int -> int = `use`\n\nfn g -> int = 1\n' > "$OUT/cursor-tree/a.g"
+# A column-zero call to a function named scrub continues its caller's body.
+printf 'fn scrub value str -> bool = value.len > 0\nfn call -> bool =\nscrub "yes"\n' > "$OUT/cursor-tree/call.g"
 if "$lang" cursor "$OUT/cursor-tree" > "$OUT/cursor-tree.out" 2>&1; then
   passed=$((passed + 1))
 else

@@ -564,6 +564,7 @@ void xencode(struct emitter* em, uint32_t n, const char* dst); /* into the arr b
 void xsendraw(struct emitter* em, uint32_t n, char* out);
 void xmemcopy(struct emitter* em, uint32_t n, char* out, const char* right);
 void xrandombytes(struct emitter* em, uint32_t n, char* out);
+void xerasebytes(struct emitter* em, uint32_t n);
 void xstore(struct emitter* em, uint32_t n);
 void xload(struct emitter* em, uint32_t n, char* out);
 void xsha256(struct emitter* em, uint32_t n, char* out);

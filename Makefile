@@ -346,7 +346,20 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 	@mv $@.tmp $@
 
 include tests/quic/native.mk
-G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS)
+# The selected-store peers use a fixture KVR. Build the same guest binaries
+# against the live AP source without shipping their programs in the source graph.
+AP_STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g)
+AP_STORE_APPS := $(addprefix tests/,$(notdir $(AP_STORE_FIXTURES)))
+AP_STORE_TREE := $(B)/ap-store-src
+$(AP_STORE_TREE)/.ready: Makefile $(AP_STORE_FIXTURES)
+	@mkdir -p $(@D)/tests
+	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
+	@for path in $(AP_STORE_FIXTURES); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
+	@touch $@
+$(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): private APP_SRC := $(AP_STORE_TREE)
+$(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): $(AP_STORE_TREE)/.ready $(SRC_TREE)
+
+G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS) $(AP_STORE_APPS)
 ifeq ($(TARGET),web)
 GRADIENT_FIXTURE := tests/fixtures/source-resource
 G_APPS += tests/gpugradient.g
@@ -703,7 +716,7 @@ build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/g
 test-host: $(B)/paste-shortcut.ok
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
-test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
+test: quic-vectors $(B)/quic-handshake-clock.bin $(B)/tests/hello.bin $(B)/app.env
 	@python3 tests/float-integer.py
 	@set -eu; log=$(B)/hello.log; \
 	if ! ./run.sh incognito=1 $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
@@ -712,6 +725,9 @@ test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
 	   ! grep -q '^batched: ' "$$log" || ! grep -q '^sv: cell 0: exit 0:' "$$log"; then \
 	  echo "make test: hello did not report its greeting, timings and successful exit" >&2; exit 1; \
 	fi
+	@set -eu; log=$(B)/quic-handshake-clock.log; \
+	./run.sh incognito=1 $(B)/quic-handshake-clock.bin > "$$log" 2>&1 && \
+	  grep -q '^sv: cell 0: exit 0:' "$$log" || { cat "$$log"; exit 1; }
 
 # Isolated AppKit pasteboard acceptance. The helper supplies and reads data
 # in separate processes while the production adapter serves port frames.

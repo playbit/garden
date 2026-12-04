@@ -1,7 +1,18 @@
--- TLS 1.3 for QUIC v1. TLS_AES_128_GCM_SHA256 with X25519 and secp256r1
--- are offered. Each encryption level transports TLS handshake messages
--- directly in CRYPTO frames (RFC 9001 section 4).
+-- TLS 1.3 for QUIC v1. Each encryption level transports TLS handshake
+-- messages directly in CRYPTO frames (RFC 9001 section 4).
 type Secrets = rec handshake arr 32 byte, client arr 32 byte, server arr 32 byte
+
+const X25519MLKEM768 int = 0x11ec
+
+type Ephemeral = rec
+  hybrid bool,
+  xscalar arr 32 byte,
+  pscalar arr 32 byte,
+  kem mlkem.Private
+
+type Agreement = rec group int, secret arr 64 byte
+
+fn requireshybrid alpn str -> bool = x509.equal alpn "garden-ap/2" || x509.equal alpn "garden-blob/2" || x509.equal alpn "garden-info/1"
 
 fn derive shared str, hellohash str, psk str -> Secrets = {
   let early = crypto.hmac (arr 32 byte) psk
@@ -59,16 +70,17 @@ fn extension out view byte, p ref int, kind int, length int = {
   put out p 2 length
 }
 
--- A new private scalar and independent random are supplied by the cell.
--- transport is the encoded QUIC transport parameters extension body.
--- RFC 8446 4.2.9: offer only PSK with fresh ephemeral Diffie-Hellman.
+-- RFC 8446 4.2.9: offer only PSK with fresh ephemeral key agreement.
 -- pre_shared_key must be last. The binder covers the ClientHello
 -- through identities with the final lengths, excluding the binders list.
-fn hello random str, publickey str, pshare str, name str, alpn str, transport str, ticket str, age int, psk str, early bool -> arr byte = {
-  assert random.len == 32 && publickey.len == 32 && pshare.len == 65
+-- Includes the largest hybrid share, name, transport parameters and ticket.
+-- RFC 10024 section 4.1: ML-KEM encapsulation key followed by X25519.
+fn hello random str, xshare str, other str, name str, alpn str, transport str, ticket str, age int, psk str, early bool -> arr byte = {
+  let hybrid = requireshybrid alpn
+  assert random.len == 32 && xshare.len == 32 && other.len == (if hybrid then 1184 else 65)
   assert name.len > 0 && name.len <= 253 && alpn.len > 0 && alpn.len <= 63 && transport.len <= 512
   assert ticket.len <= 512 && psk.len == 32
-  var b = arr 1792 byte
+  var b = arr 3072 byte
   var p = 4
   put b p 2 0x0303
   append b p random
@@ -83,10 +95,16 @@ fn hello random str, publickey str, pshare str, name str, alpn str, transport st
   put b p 1 0
   put b p 2 name.len
   append b p name
-  extension b p 10 6
-  put b p 2 4
-  put b p 2 29
-  put b p 2 23
+  if hybrid then {
+    extension b p 10 4
+    put b p 2 2
+    put b p 2 X25519MLKEM768
+  } else {
+    extension b p 10 6
+    put b p 2 4
+    put b p 2 29
+    put b p 2 23
+  }
   extension b p 13 6
   put b p 2 4
   put b p 2 0x0403
@@ -98,14 +116,23 @@ fn hello random str, publickey str, pshare str, name str, alpn str, transport st
   extension b p 43 3
   put b p 1 2
   put b p 2 0x0304
-  extension b p 51 107
-  put b p 2 105
-  put b p 2 29
-  put b p 2 32
-  append b p publickey
-  put b p 2 23
-  put b p 2 65
-  append b p pshare
+  if hybrid then {
+    extension b p 51 1222
+    put b p 2 1220
+    put b p 2 X25519MLKEM768
+    put b p 2 1216
+    append b p other
+    append b p xshare
+  } else {
+    extension b p 51 107
+    put b p 2 105
+    put b p 2 29
+    put b p 2 32
+    append b p xshare
+    put b p 2 23
+    put b p 2 65
+    append b p other
+  }
   extension b p 57 transport.len
   append b p transport
   extension b p 45 2
@@ -140,7 +167,9 @@ fn hello random str, publickey str, pshare str, name str, alpn str, transport st
 -- RFC 8446 section 4.1.3. Reject unknown, duplicate and unsolicited
 -- extensions, HelloRetryRequest, downgrade or a different key share.
 -- The HelloRetryRequest random from RFC 8446 section 4.1.3.
-fn serverhello body str, scalar str, pscalar str, offered bool, resumed ref bool, alert ref int -> opt arr 32 byte = {
+-- RFC 10024 sections 4.2-4.3: ciphertext || X25519 share on the
+-- wire, ML-KEM secret || X25519 secret into the TLS key schedule.
+fn serverhello body str, keys ref Ephemeral, offered bool, resumed ref bool, alert ref int -> opt Agreement = {
   resumed = false
   alert = 50
   if body.len < 40 then return None
@@ -155,8 +184,8 @@ fn serverhello body str, scalar str, pscalar str, offered bool, resumed ref bool
   let extlen = take body p 2
   if p < 0 || extlen != body.len - p then return None
   var version = false
-  var share = false
-  var key = arr 32 byte
+  var selected = 0
+  var key = arr 64 byte
   while p < body.len {
     alert = 50
     let kind = take body p 2
@@ -174,14 +203,21 @@ fn serverhello body str, scalar str, pscalar str, offered bool, resumed ref bool
       let width = take body p 2
       if width != n - 4 then return None
       alert = 47
-      if share then return None
-      if group == 29 && width == 32 then {
-        if !x25519.agree scalar body[p..p + width] key then return None
+      if selected != 0 then return None
+      if keys.hybrid then {
+        if group != X25519MLKEM768 || width != 1120 then return None
+        if !x25519.agree keys.xscalar body[p + 1088..p + width] key[32..64] then return None
+        if !mlkem.decapsulate keys.kem body[p..p + 1088] key[0..32] then {
+          alert = 80
+          return None
+        }
+      } else if group == 29 && width == 32 then {
+        if !x25519.agree keys.xscalar body[p..p + width] key[0..32] then return None
       } else if group == 23 && width == 65 then {
-        if !p256dh.agree pscalar body[p..p + width] key then return None
+        if !p256dh.agree keys.pscalar body[p..p + width] key[0..32] then return None
       } else return None
       p = p + width
-      share = true
+      selected = group
     } else if kind == 41 && offered then {
       if n != 2 then return None
       alert = 47
@@ -192,10 +228,10 @@ fn serverhello body str, scalar str, pscalar str, offered bool, resumed ref bool
       return None
     }
   }
-  if !share || !version then {
+  if selected == 0 || !version then {
     alert = 109
     return None
   }
   alert = 0
-  Some key
+  Some Agreement { selected, key }
 }

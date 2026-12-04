@@ -1,7 +1,32 @@
+-- A pre-bulk provider closes a stream on an unknown opcode. Its ordinary
+-- WRITE (wire value 4) rejects an empty body and accepts the next payload.
+fn inlinepeer requests rchan arr byte, replies wchan arr byte -> bool = {
+  for i in 0..2 {
+    let r = try recv requests
+    if r.len != 8 + i || load u32 r 0 != 4 || load u32 r 4 != 0 then return false
+    if i == 1 && r[8] != 42 then return false
+    let status = if i == 0 then std.quic.Invalid else std.quic.Ok
+    if !send replies (encode std.quic.Header { std.quic.Write, status }) then return false
+  }
+  true
+}
+
+fn legacywrites = {
+  use std.quic
+  let out, requests = channel arr byte
+  let replies, inbox = channel arr byte
+  let peer = go inlinepeer requests replies
+  var s = quic.Stream { out, inbox }
+  assert !quic.haswritewindow s
+  assert quic.write s "*" == quic.Ok
+  assert try await peer
+}
+
 -- The host fixture provides a fresh address, ALPN and public trust anchor.
 -- A second cell owns this caller and holds only the QUIC service endpoint.
 fn run ip arr 4 byte, port u16, name str, alpn str, ca str = {
   use std.quic
+  legacywrites ()
   var q = quic.service ()
   var scope = arr 32 byte
   scope[0] = 1

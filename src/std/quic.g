@@ -6,7 +6,7 @@
 -- Authenticated QUIC connections and ordered streams. A
 -- connection and each stream allow one outstanding operation. A caller
 -- can use separate streams in separate coroutines.
-type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13
+type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13 | WriteMemory#14
 
 type Status = enum#u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6
 type Header = rec op Op, status Status
@@ -105,6 +105,7 @@ fn stream c ref Connection, op Op -> Status, opt Stream = {
 
 fn open c ref Connection -> Status, opt Stream = stream c Open
 fn accept c ref Connection -> Status, opt Stream = stream c Accept
+fn prefixfits name str, alpn str, ca str, prefix str -> bool = name.len + alpn.len + ca.len <= 3972 - 34 - prefix.len
 
 -- Send only an application-defined replay-safe prefix before authentication.
 -- The private scope binds cached credentials to the caller's security context.
@@ -113,7 +114,7 @@ fn accept c ref Connection -> Status, opt Stream = stream c Accept
 -- authenticated path if the same anchor leaves no space for the prefix.
 fn connectopen q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str, scope arr 32 byte, prefix str -> Status, opt Connection, opt Stream = {
   if prefix.len == 0 || prefix.len > PREFIX_MAX then return Invalid, None, None
-  let fits = name.len + alpn.len + ca.len <= 3972 - 34 - prefix.len
+  let fits = prefixfits name alpn ca prefix
   let op = if fits then ConnectOpen else Connect
   let status, connection = dial q ip port name alpn ca op scope prefix
   if let value = connection then {
@@ -173,6 +174,31 @@ fn command s ref Stream, op Op, bytes str -> Result = {
 
 -- Ok accepts the whole nonempty write, Again accepts zero bytes.
 fn write s ref Stream, bytes str -> Status = if bytes.len == 0 then Invalid else (command s Write bytes).status
+
+-- Probe with an empty ordinary Write. Previously packaged providers can
+-- decode and refuse it without closing the stream on an unknown opcode.
+const WRITE_WINDOW int = 65536
+
+fn haswritewindow s ref Stream -> bool = send s.out (encode Header { op = Write }) && writestatus s Write == Ok
+
+type WriteBuffer = rec memory cap Memory, bytes view byte in memory
+
+fn writememory s ref Stream, window ref WriteBuffer, count int -> Status = {
+  if count < 1 || count > WRITE_WINDOW then return Invalid
+  var request = arr 12 byte
+  store request 0 Header { op = WriteMemory }
+  store request 8 (u32 count)
+  if !sendraw s.out request (Some (clone window.memory)) then return Lost
+  writestatus s WriteMemory
+}
+
+fn writestatus s ref Stream, op Op -> Status = {
+  if let r = recv s.inbox then {
+    if let h = decode Header r then if h.op == op then return h.status
+    return Invalid
+  }
+  Lost
+}
 
 -- Eof follows the peer's final ordered bytes. Again has an empty payload.
 fn read s ref Stream -> Result = command s Read ""

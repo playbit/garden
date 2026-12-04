@@ -19,6 +19,7 @@ fn main = {
   store bytes 0 (Hdr { 1, 2 })
   let head = int (load u64 bytes 0)
   store bytes 0 (Hdr { u64 (head + 1), 2 })
+  try sendraw out bytes[0..8] (Some (clone m))
   try sendraw out (encode (Hello { 1, i32 head, true })) (Some m)
   try send out (encode (Hello { 2, -1, false }))
   for msg in inbox {

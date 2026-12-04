@@ -59,6 +59,14 @@ static const struct builtin builtins[] = {
     { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
     { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
+    { "std.replica.open", "str, view byte, bool -> int", SB_NONE },
+    { "std.replica.publish", "ref wchan arr byte, u64, str -> int", SB_NONE },
+    { "std.replica.limits", "str -> int", SB_NONE },
+    { "std.replica.flush", "-> int", SB_NONE },
+    { "std.replica.retire", "str -> int", SB_NONE },
+    { "std.replica.read", "str, view byte -> int", SB_NONE },
+    { "std.replica.write", "str, str -> int", SB_NONE },
+    { "std.replica.usage", "str -> int, int", SB_NONE },
     { "recordmount", "cap Space -> int", SB_NONE },
     { "yield", "", SB_NONE },
     { "recordstage", "int -> int", SB_NONE },
@@ -100,6 +108,7 @@ static const struct builtin builtins[] = {
     { "moveobj", "", SB_MOVEOBJ },
     { "objref", "", SB_OBJREF },
     { "commit", "", SB_COMMIT }, /* commit a b: the roots named written back, durable */
+    { "erasebytes", "view byte", SB_ERASEBYTES },
     { "decode", "", SB_DECODE }, /* decode T bytes -> opt T */
     { "buffer", "", SB_EMPTY },  /* a type written as a value is its empty value */
     { "arr", "", SB_EMPTY },     /* arr n T, its zero value; arr T has none */

@@ -43,3 +43,40 @@ _start:
   mov x0, #0
   b cell_exit
 .size _start, . - _start
+
+/* AAPCS64 6.4.5, The Stack: SP is 16-byte aligned and grows down. C arguments
+ * are borrowed from a live frame above this boundary. The opaque blr
+ * keeps all body/compiler spills and transitive calls below it. Erase
+ * the entire available interval; a compiler's estimated frame size
+ * cannot bound transitive calls or cover compiler-created copies.
+ * The fault handler runs on a separate stack and must never enter here. */
+.section .text.cell_scrub_call, "ax"
+.globl cell_scrub_call
+.type cell_scrub_call, %function
+cell_scrub_call:
+    mov x2, sp
+    tst x2, #15
+    b.ne .Lbad_scrub_stack
+    mov x3, #SYS_STACK_BOTTOM
+    cmp x2, x3
+    b.ls .Lbad_scrub_stack
+    mov x3, #SYS_STACK_TOP
+    cmp x2, x3
+    b.hi .Lbad_scrub_stack
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    mov x16, x0
+    mov x0, x1
+    blr x16
+    ldp x29, x30, [sp], #16
+    mov x2, sp
+    mov x3, #SYS_STACK_BOTTOM
+.Lscrub_frames:
+    stp xzr, xzr, [sp, #-16]!
+    cmp sp, x3
+    b.hi .Lscrub_frames
+    mov sp, x2
+    ret
+.Lbad_scrub_stack:
+    brk #0
+.size cell_scrub_call, . - cell_scrub_call

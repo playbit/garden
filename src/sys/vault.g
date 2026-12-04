@@ -16,9 +16,19 @@ const BYTES int = 4096
 const SLOTS int = 4
 
 const VERSION u32 = 1
+
+-- The new wrapped key and empty rows are durable. Old child cleanup remains.
+const RESETTING u32 = 0x80000001
+
 const DEVICE byte = 1
 const DATA byte = 1
 const KEY byte = 2
+
+-- The kind is authenticated with the row. Only the control or host
+-- deposit path can produce an account credential eligible for the tier.
+const DEPOSITED byte = 3
+
+const TIER_SALT str = "garden.vault.account-tier.v1"
 const SEALED int = std.vault.VALUE_MAX + 16
 
 -- The instance key under one way of unlocking, as a LUKS2 key slot is.
@@ -105,6 +115,13 @@ fn enter c ref Compartment = {
 fn opened = {
   state = Open
   for i in 0..CLIENTS { if compartments[i].live then enter compartments[i] }
+  if ready () != std.vault.Ok then return
+  if retirement.pending then {
+    var account = Compartment { account = true, label = retirement.label }
+    enter account
+    let _ = completeout account
+  }
+  tier.unavailable = tier.restore ()
 }
 
 -- AES-256-GCM under a key used for one row. The nonce is constant.
@@ -153,7 +170,18 @@ fn find c ref Compartment, tag str -> int = {
 }
 
 -- One commit: the row is whole on disk or the earlier one still is.
-fn store c ref Compartment, name str, kind byte, purpose byte, plain str, replace bool -> std.vault.Status = {
+fn storelocal c ref Compartment, name str, kind byte, purpose byte, plain str, replace bool -> std.vault.Status = {
+  let result = stagerow c name kind purpose plain replace
+  if result == std.vault.Ok then {
+    commit kept
+    tier.budgets ()
+  }
+  result
+}
+
+-- Stage a validated row. A first confirmation journals the sealed row
+-- before committing it, so device unlock can also finish creating its tier.
+fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, replace bool -> std.vault.Status = {
   use std.vault
   if name.len == 0 then return vault.Invalid
   let tag = nametag c name
@@ -169,6 +197,18 @@ fn store c ref Compartment, name str, kind byte, purpose byte, plain str, replac
       bytes = bytes + int kept.rows[i].size
     }
   }
+  if !c.account && !tier.active && tier.locator.phase != 0 then return tier.unavailable
+  if tier.active && !c.account then {
+    var remote = tier.compartment c.label
+    var existing = Row { }
+    let found = tier.fetch remote name existing
+    if found == vault.Ok then return vault.Exists
+    if found != vault.Absent then return found
+    let count, size = std.replica.usage remote.owner
+    if count < 0 then return vault.Damaged
+    items = items + count
+    bytes = bytes + size - count * tier.OVERHEAD
+  }
   if place >= 0 then {
     if !replace || kept.rows[place].kind != kind then return vault.Exists
     bytes = bytes - int kept.rows[place].size
@@ -180,39 +220,74 @@ fn store c ref Compartment, name str, kind byte, purpose byte, plain str, replac
   var row = Row { used = true, kind = kind, purpose = purpose, owner = c.owner, name = tag }
   seal c row plain
   kept.rows[place] = row
-  commit kept
   vault.Ok
 }
 
 -- An item of another kind or use is absent to this read.
 fn read c ref Compartment, name str, kind byte, purpose byte, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
-  use std.vault
-  if name.len == 0 then return vault.Invalid
+  if name.len == 0 then return std.vault.Invalid
   let place = find c (nametag c name)
-  if place < 0 then return vault.Absent
-  if kept.rows[place].kind != kind || kept.rows[place].purpose != purpose then return vault.Absent
-  var plain = arr vault.VALUE_MAX byte
-  if !unseal c kept.rows[place] plain then return vault.Damaged
+  if place < 0 then return tier.lookup c name kind purpose out
+  let stored = kept.rows[place].kind
+  if stored != kind && !(kind == KEY && stored == DEPOSITED) || kept.rows[place].purpose != purpose then return std.vault.Absent
+  readrow c kept.rows[place] out
+}
+
+fn readrow c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
+  var plain = arr std.vault.VALUE_MAX byte
+  if !unseal c row plain then return std.vault.Damaged
   trim out
-  for i in 0..int kept.rows[place].size { push out plain[i] }
-  vault.Ok
+  for i in 0..int row.size { push out plain[i] }
+  std.vault.Ok
 }
 
 fn forget c ref Compartment, name str -> std.vault.Status = {
   if name.len == 0 then return std.vault.Invalid
   let place = find c (nametag c name)
-  if place < 0 then return std.vault.Absent
+  if place < 0 then return tier.remove c name
   kept.rows[place] = Row { }
   commit kept
+  tier.budgets ()
   std.vault.Ok
+}
+
+-- Candidate cleanup runs after any durable replacement has settled. Check
+-- the sealed identity here, in the same request that removes the item.
+fn forgetunused c ref Compartment, name str -> std.vault.Status = {
+  use std.vault
+  for i in 1..std.account.KEYSLOTS + 1 {
+    let slot = byte i
+    if same name (std.account.keyname slot) || same name (std.account.signername slot) then {
+      var saved = buffer vault.VALUE_MAX byte
+      let found = read c "identity" DATA 0 saved
+      if found == vault.Ok && saved.len >= 2 && saved[1] == slot then return vault.Exists
+      if found != vault.Ok && found != vault.Absent && found != vault.Damaged then return found
+      return forget c name
+    }
+  }
+  vault.Invalid
 }
 
 fn purposeof u std.vault.Use -> byte = byte (u32 u)
 
+-- HMAC pads every short key to a block with zero bytes and hashes a
+-- long key first. Compare effective keys so another encoding of the
+-- reserved HKDF salt cannot reach the internal derivation.
+fn tiersalt salt str -> bool = {
+  if salt.len > 64 then return shorttiersalt (sha256 salt)
+  shorttiersalt salt
+}
+
+fn shorttiersalt salt str -> bool = {
+  if salt.len < TIER_SALT.len || !same salt[0..TIER_SALT.len] TIER_SALT then return false
+  for i in TIER_SALT.len..salt.len { if salt[i] != 0 then return false }
+  true
+}
+
 -- HKDF-SHA256 with one block of output (RFC 5869 sections 2.2 and 2.3).
 fn expand c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
   use std.vault
-  if q.purpose == vault.Plain then return vault.Invalid
+  if q.purpose == vault.Plain || tiersalt q.data then return vault.Invalid
   var source = buffer vault.VALUE_MAX byte
   let found = read c q.name KEY (purposeof vault.Derives) source
   if found != vault.Ok then return found
@@ -221,25 +296,51 @@ fn expand c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
   for b in q.info { push info b }
   push info 1
   let okm = mac prk "" info
-  store c q.to KEY (purposeof q.purpose) okm false
+  storelocal c q.to KEY (purposeof q.purpose) okm false
 }
 
+fn keepitem c ref Compartment, q ref std.vault.Request, marked bool -> std.vault.Status = {
+  use std.vault
+  let n = q.data.len
+  if !(q.purpose == vault.Signs && n == vault.SEED || q.purpose == vault.Derives && n >= vault.SECRET_MIN && n <= vault.SECRET_MAX) then return vault.Invalid
+  if marked then return tier.writeitem c q.name KEY (purposeof q.purpose) q.data
+  storelocal c q.name KEY (purposeof q.purpose) q.data false
+}
+
+-- AP can learn the committed replacement while its old child is busy.
+-- Signing, ordinary items and a successful sign-out still wait for cleanup.
 fn serve c ref Compartment, q ref std.vault.Request -> std.vault.Reply = {
   use std.vault
   var reply = vault.Reply { serial = q.serial, status = vault.Invalid }
-  if state != Open then {
-    reply.status = vault.Locked
+  let available = ready ()
+  if available != vault.Ok then {
+    reply.status = available
     return reply
   }
-  match q.op {
-    vault.Put => reply.status = store c q.name DATA 0 q.data true
-    vault.Get => reply.status = read c q.name DATA 0 reply.data
-    vault.Keep => {
-      let n = q.data.len
-      if q.purpose == vault.Signs && n == vault.SEED || q.purpose == vault.Derives && n >= vault.SECRET_MIN && n <= vault.SECRET_MAX then {
-        reply.status = store c q.name KEY (purposeof q.purpose) q.data false
-      }
+  if retirement.pending then {
+    var account = Compartment { account = true, label = retirement.label }
+    enter account
+    if c.account && same c.label retirement.label && q.op == vault.Get && same q.name "identity" && retirement.replacement.used then {
+      reply.status = vault.Damaged
+      let row = ref retirement.replacement
+      if row.kind == DATA && same row.name (nametag c "identity") then reply.status = readrow c row reply.data
+      let _ = completeout account
+      return reply
     }
+    if !completeout account then {
+      reply.status = vault.Full
+      return reply
+    }
+  }
+  if !c.account && !tier.active then tier.unavailable = tier.restore ()
+  match q.op {
+    vault.Put => {
+      if !c.account || !tier.active || !same q.name "identity" then reply.status = storelocal c q.name DATA 0 q.data true
+    }
+    vault.PutAccount => reply.status = tier.writeitem c q.name DATA 0 q.data
+    vault.Get => reply.status = read c q.name DATA 0 reply.data
+    vault.Keep => reply.status = keepitem c q false
+    vault.KeepAccount => reply.status = keepitem c q true
     vault.Sign => {
       var seed = buffer vault.VALUE_MAX byte
       reply.status = read c q.name KEY (purposeof vault.Signs) seed
@@ -257,7 +358,13 @@ fn serve c ref Compartment, q ref std.vault.Request -> std.vault.Reply = {
       }
     }
     vault.Expand => reply.status = expand c q
-    vault.Forget => reply.status = forget c q.name
+    vault.Forget => {
+      if c.account && tier.active && (same q.name "identity" || same q.name (std.account.keyname tier.slot) || same q.name (std.account.signername tier.slot)) then reply.status = signout c else reply.status = forget c q.name
+    }
+    vault.ForgetUnused => { if c.account then reply.status = forgetunused c q.name }
+    vault.Confirm => { if c.account then reply.status = confirm c q }
+    vault.SelectAccount => { if c.account then reply.status = tier.publish tier.ports c q }
+    vault.SignOut => { if c.account then reply.status = signout c }
     vault.Deposit => { }
     vault.Reset => { }
   }
@@ -292,15 +399,33 @@ fn unwrap slot ref Slot -> bool = {
   true
 }
 
--- A new instance key under the device secret held, and no item.
+-- Finish an authorized reset before interpreting anything from the old
+-- instance. A refusal leaves the new wrapped instance and marker on disk.
+fn ready -> std.vault.Status = {
+  if state != Open then return std.vault.Locked
+  if kept.version == RESETTING then {
+    if !tier.retire () then return std.vault.Full
+    if retirement.pending then {
+      retirement = Retirement { }
+      commit retirement
+    }
+    kept.version = VERSION
+    commit kept
+  }
+  std.vault.Ok
+}
+
+-- Commit the new instance under the device that authorized the reset
+-- before starting physical deletion. Only that device can resume it.
 fn fresh -> std.vault.Status = {
   if !hasdevice then return std.vault.Locked
-  kept = Kept { version = VERSION }
+  if state == Open && kept.version == RESETTING then return ready ()
+  kept = Kept { version = RESETTING }
   assert randombytes instance[0..32]
   wrap kept.slots[0]
   commit kept
   opened ()
-  std.vault.Ok
+  if kept.version == RESETTING then std.vault.Full else std.vault.Ok
 }
 
 -- A secret that opens no slot stays held, for a reset the person asks for.
@@ -313,7 +438,7 @@ fn unlock secret str = {
     let _ = fresh ()
     return
   }
-  if kept.version != VERSION then return
+  if kept.version != VERSION && kept.version != RESETTING then return
   for i in 0..SLOTS {
     if kept.slots[i].kind == DEVICE && unwrap kept.slots[i] then {
       opened ()
@@ -325,11 +450,17 @@ fn unlock secret str = {
 -- The account's compartment gains a key item kept to derive.
 fn deposit name str, secret str -> std.vault.Status = {
   use std.vault
-  if state != Open then return vault.Locked
+  let available = ready ()
+  if available != vault.Ok then return available
   if secret.len < vault.SECRET_MIN || secret.len > vault.SECRET_MAX then return vault.Invalid
   for i in 0..CLIENTS {
     if compartments[i].live && compartments[i].account then {
-      return store compartments[i] name KEY (purposeof vault.Derives) secret false
+      if retirement.pending then {
+        var issuer = Compartment { account = true, label = retirement.label }
+        enter issuer
+        if !completeout issuer then return vault.Full
+      }
+      return storelocal compartments[i] name DEPOSITED (purposeof vault.Derives) secret false
     }
   }
   vault.Invalid
@@ -339,6 +470,104 @@ fn govern q ref std.vault.Request -> std.vault.Reply = {
   var reply = std.vault.Reply { serial = q.serial, status = std.vault.Invalid }
   if q.op == std.vault.Reset then reply.status = fresh () else if q.op == std.vault.Deposit then reply.status = deposit q.name q.data
   reply
+}
+
+-- Persist the sign-out request before retiring a Space or deleting a key.
+-- Recovery can finish the intent without a network or an AP session.
+type Retirement = rec
+  pending bool,
+  keep byte,
+  label buffer 231 byte,
+  replacement Row
+
+persist retirement Retirement
+
+fn clearrow c ref Compartment, name str = {
+  let place = find c (nametag c name)
+  if place >= 0 then kept.rows[place] = Row { }
+}
+
+fn completeout c ref Compartment -> bool = {
+  if !tier.retire () then return false
+  let tag = nametag c "identity"
+  var place = find c tag
+  if retirement.replacement.used then {
+    if place < 0 && retirement.keep == 0 then {
+      for i in 0..ROWS {
+        if !kept.rows[i].used then {
+          place = i
+          break
+        }
+      }
+    }
+    if place < 0 then return false
+    kept.rows[place] = retirement.replacement
+  } else clearrow c "identity"
+  for i in 1..std.account.KEYSLOTS + 1 {
+    let slot = byte i
+    if (!retirement.replacement.used || retirement.keep != 0) && slot != retirement.keep then {
+      clearrow c (std.account.keyname slot)
+      clearrow c (std.account.signername slot)
+    }
+  }
+  commit kept
+  if retirement.replacement.used then {
+    var saved = buffer std.vault.VALUE_MAX byte
+    if read c "identity" DATA 0 saved != std.vault.Ok || saved.len < 20 then return false
+    tier.locator = tier.Locator { phase = tier.CREATING, logical = std.account.storeid saved[2..18], label = c.label }
+    commit tier.locator
+  }
+  retirement = Retirement { }
+  commit retirement
+  true
+}
+
+fn signout c ref Compartment -> std.vault.Status = {
+  if !retirement.pending then {
+    retirement = Retirement { pending = true, label = c.label }
+    commit retirement
+  }
+  if completeout c then std.vault.Ok else std.vault.Full
+}
+
+-- Only the AP compartment can publish a verified identity. A legacy
+-- locally sealed key still signs for AP. Until deposited under the new
+-- authenticated kind its provenance is unknown and its tier stays closed.
+fn confirm c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
+  use std.vault
+  if q.data.len < 20 || q.data[0] != 1 then return vault.Invalid
+  let slot = q.data[1]
+  if slot != 1 && slot != 2 || !same q.name (std.account.keyname slot) then return vault.Invalid
+  let display = int q.data[18]
+  if display > 254 || q.data.len < 20 + display || int q.data[19 + display] + 20 + display != q.data.len then return vault.Invalid
+  var secret = buffer vault.VALUE_MAX byte
+  let found = read c q.name DEPOSITED (purposeof vault.Derives) secret
+  if found != vault.Ok then return found
+  if secret.len != 16 then return vault.Invalid
+  var old = buffer vault.VALUE_MAX byte
+  let status = read c "identity" DATA 0 old
+  if status != vault.Ok && status != vault.Absent && status != vault.Damaged then return status
+  let replacing = status == vault.Damaged || status == vault.Ok && (old.len < 20 || !same old[2..18] q.data[2..18])
+  if replacing || tier.locator.phase == 0 || status == vault.Absent then {
+    var next = Row { used = true, kind = DATA, owner = c.owner, name = nametag c "identity" }
+    var keep = slot
+    if replacing then seal c next q.data else {
+      let written = stagerow c "identity" DATA 0 q.data true
+      if written != vault.Ok then return written
+      next = kept.rows[find c next.name]
+      if status == vault.Absent then keep = 0
+    }
+    retirement = Retirement { true, keep, c.label, next }
+    commit retirement
+    if !completeout c then return vault.Full
+  } else if !same old q.data then {
+    let written = storelocal c "identity" DATA 0 q.data true
+    if written != vault.Ok then return written
+  }
+  let selected = tier.selectstore secret q.data[2..18] c.label
+  if selected != vault.Ok then return selected
+  tier.slot = slot
+  vault.Ok
 }
 
 -- The unlock source's records: a big-endian length, then a kind, a tag of
@@ -360,9 +589,9 @@ fn hostrecord record str -> std.vault.Status = {
   if record.len < 5 then return vault.Invalid
   let body = record[5..record.len]
   if record[0] == PORT_DEVICE && body.len == 32 then {
-    if state == Open then return if same body device[0..32] then vault.Ok else vault.Locked
+    if state == Open then return if same body device[0..32] then ready () else vault.Locked
     unlock body
-    return if state == Open then vault.Ok else vault.Locked
+    return ready ()
   }
   if record[0] == PORT_DEVICE && body.len == 0 then {
     if state == Waiting then state = Shut
@@ -446,6 +675,8 @@ const GRANT_CONTROL int = 3
 const GRANT_END int = 4
 const GRANT_ERASE int = 5
 const GRANT_PROGRAM int = 6
+const GRANT_SELECTION int = 7
+const GRANT_NOTIFY int = 8
 
 type Grant = rec
   kind int,
@@ -465,7 +696,10 @@ fn admit g ref Grant, opening rchan bool = {
     let generation = compartments[slot].generation + 1
     compartments[slot] = Compartment { live = true, account = account, generation = generation }
     for i in 0..n { push compartments[slot].label g.label[i] }
-    if state == Open then enter compartments[slot]
+    if state == Open then {
+      enter compartments[slot]
+      tier.budgets ()
+    }
     compartments[slot].reader = Some (go client slot generation rx tx opening)
   }
 }
@@ -473,7 +707,7 @@ fn admit g ref Grant, opening rchan bool = {
 -- Init retires the inactive label before its heap and store can be reused.
 -- The AP compartment uses a different key derivation even if a boot changes roles.
 fn erase g ref Grant -> int = {
-  if state != Open then return -7
+  if ready () != std.vault.Ok then return -7
   var c = Compartment { }
   for b in g.label {
     if b == 0 then break
@@ -491,7 +725,10 @@ fn erase g ref Grant -> int = {
       dirty = true
     }
   }
-  if dirty then commit kept
+  if dirty then {
+    commit kept
+    tier.budgets ()
+  }
   0
 }
 
@@ -504,8 +741,9 @@ fn grants boot rchan Grant, waiting rchan bool = {
       if g.slot >= 0 && g.slot < CLIENTS then {
         let generation = compartments[g.slot].generation + 1
         compartments[g.slot] = Compartment { generation = generation }
+        tier.budgets ()
       }
-    } else if g.kind == GRANT_ERASE then {
+    } else if g.kind == GRANT_SELECTION then tier.ports.selection = g.tx else if g.kind == GRANT_NOTIFY then tier.ports.notify = g.tx else if g.kind == GRANT_ERASE then {
       if let tx = g.tx then { let _ = send tx (encode (erase g)) }
     } else if g.kind == GRANT_CONTROL then {
       if let tx = g.tx then if let rx = g.rx then controller = Some (go control rx tx (clone waiting))

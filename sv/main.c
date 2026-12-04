@@ -459,8 +459,8 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=", "gateway=",     "peer=",      "replicator=", "gpu=",      "source=", "home=",
-    "quic=",       "quic_client=", "clipboard=", "fs=",         "fsclient=", "vault="
+    "compositor=",  "gateway=",   "peer=", "replicator=", "gpu=",   "source=",    "home=", "quic=",
+    "quic_client=", "clipboard=", "fs=",   "fsclient=",   "vault=", "storeowner="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 /* A role's number is a binary's place on the line, of two digits at most. */
