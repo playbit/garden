@@ -162,6 +162,18 @@ def run(host, native, network, public_account):
         paste(keys[key_owner or actor])
         label("*" * 23)
 
+    def submit_held(deadline=None):
+        seen = private / "hold-email.seen"
+        seen.unlink(missing_ok=True)
+        if deadline is None:
+            deadline = time.monotonic() + 15
+        key(28)
+        while time.monotonic() < deadline:
+            if seen.exists():
+                return
+            time.sleep(.05)
+        raise RuntimeError("AP did not receive the sign-in request before the deadline")
+
     def local():
         assert root == pong.src(name, "hash", "main", "local.main").split()[0]
         assert pong.src(name, "status", root).startswith("installed")
@@ -236,11 +248,7 @@ def run(host, native, network, public_account):
         local()
         form("alice")
         (private / "hold-email").touch()
-        key(28)
-        deadline = time.monotonic() + 15
-        while not (private / "hold-email.seen").exists():
-            if time.monotonic() > deadline: raise RuntimeError("fixture did not receive the proof")
-            time.sleep(.05)
+        submit_held()
         key(1)
         (private / "hold-email").unlink()
         time.sleep(.4)
@@ -268,13 +276,8 @@ def run(host, native, network, public_account):
         label("*" * 23)
         # A profile record while the relay holds the proof has the AP client
         # read the vault again. The attempt's key must still be there after.
-        (private / "hold-email.seen").unlink(missing_ok=True)
         (private / "hold-email").touch()
-        key(28)
-        deadline = time.monotonic() + 15
-        while not (private / "hold-email.seen").exists():
-            if time.monotonic() > deadline: raise RuntimeError("fixture did not receive the proof")
-            time.sleep(.05)
+        submit_held()
         subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
                         host, port, "garden.test", private / "tls.crt", unlock], check=True, timeout=25)
         time.sleep(.5)
@@ -352,9 +355,16 @@ def run(host, native, network, public_account):
             time.sleep(.03)
         assert routes.read_bytes() == previous, "old account joined after sign-out"
         print("Local sign-out completed with TLS held. The old account did not rejoin", flush=True)
+        form("alice")
+        (private / "hold-email").touch()
+        submit_held()
+        deadline = time.monotonic() + 5  # Alice's admission times out after ten seconds.
+        click("Cancel")
         form("bob")
-        key(28)
+        submit_held(deadline)
+        (private / "hold-email").unlink()
         label("bob")
+        print("Bob reached the AP while Alice’s canceled response was held and completed sign-in", flush=True)
         # Another device secret does not open the vault. Home opens signed
         # out and asks before a reset. Until one, the first secret still
         # opens what the vault kept.
