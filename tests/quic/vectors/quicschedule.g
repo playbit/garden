@@ -82,7 +82,7 @@ fn schedule initial int = {
   let cancel = seed % 2 == 0
   for tick in 1..2048 {
     let now = tick * 2000000
-    if written < model.len then {
+    if !reset && written < model.len then {
       let n = quic.recovery.smaller (model.len - written) 1751
       let status = quic.streams.write tx 0 model[written..written + n]
       check (status == quic.Ok || status == quic.Again) tick
@@ -94,7 +94,6 @@ fn schedule initial int = {
     if cancel && !reset && tx.sentbytes >= 4096 then {
       check (quic.streams.reset tx 0 == quic.Ok) tick
       reset = true
-      written = model.len
     }
     sendpacket 0 tick now
     if tick % 3 == 0 then sendpacket 1 tick now
@@ -118,6 +117,7 @@ fn schedule initial int = {
       let final = if cancel then tx.sentbytes else model.len
       check (if cancel then reset && got.status == quic.StreamReset else got.status == quic.Eof && read == model.len) tick
       check (rx.slots[0].final == final && rx.recvbytes == final && rx.recvcredit == 65536 + final) tick
+      if cancel && !tx.slots[0].resetacked || !cancel && (!tx.slots[0].finacked || tx.slots[0].acked != model.len) then continue
       -- A second terminal frame that agrees is harmless. A different
       -- final size is FINAL_SIZE_ERROR even after EOF or remote reset.
       var frame = arr 16 byte
