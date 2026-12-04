@@ -1497,6 +1497,7 @@ int graph_read_loaded(struct graph* g, int resolve) {
 }
 
 int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve) {
+    g->trees_read++;
     return model_load(g, root) ? graph_read_loaded(g, resolve) : 2;
 }
 
@@ -1876,8 +1877,8 @@ static int readers_begin(struct graph* g) {
     return 1;
 }
 
-/* Any operation but show, find and list may write the work memory, where
- * the tree they read is kept. */
+/* Every operation that may write the work memory begins here, which drops
+ * the tree show, find and list keep there. */
 int graph_begin(struct graph* g) {
     g->read_kept = false;
     return readers_begin(g);

@@ -957,6 +957,24 @@ static int read_lines(enum read_op op, const char* where, const char* name, int 
     return status;
 }
 
+/* read_lines, which must have read a tree whole reads times: 0 when it
+ * takes the kept tree, 1 when it reads one (graph_tree_read). */
+static int read_counted(
+    enum read_op op, const char* where, const char* name, int k, char* text, uint32_t reads) {
+    static const char* const ops[] = { "list", "show", "find" };
+    uint32_t                 before = ga.trees_read;
+    int                      status = read_lines(op, where, name, k, text);
+    need(
+        ga.trees_read - before == reads,
+        "%s %s at %s read %u trees whole, not %u",
+        ops[op],
+        name,
+        where,
+        ga.trees_read - before,
+        reads);
+    return status;
+}
+
 /* A check of the tree at where, which reads the same root without
  * resolving it and checks it in the work memory: the tree kept there is
  * dropped. */
@@ -968,7 +986,8 @@ static void unkept(const char* where) {
 /* Show, find and list keep the tree they read (lang/graph.c, read_begin).
  * Every namespace of every commit and of the session is listed one after
  * another, each where's first list after another where's tree, and then
- * listed again after a check: the same lines and status. Then the session,
+ * listed again after a check: the same lines and status, the first read
+ * from the kept tree reading none whole and the second one. Then the session,
  * moved to a commit's root under the kept tree, lists as the commit does.
  * Then each of the session's definitions and a name that is none are shown
  * and found from the kept tree and after a check. */
@@ -991,9 +1010,8 @@ static void kept_reads(void) {
     for (uint32_t i = 0; i < count; i++) {
         for (uint32_t n = 0; n < NS_N; n++) {
             int same = n > 0 || (i > 0 && memcmp(roots[i - 1], roots[i], 32) == 0);
-            int kept = ga.read_kept && memcmp(ga.read_root, roots[i], 32) == 0;
-            need(kept == same, "%s: list %s finds its tree kept: %d", where[i], ns_path[n], kept);
-            warm_status[n] = read_lines(READ_LIST, where[i], ns_path[n], (int)(n % 2), warm[n]);
+            warm_status[n] = read_counted(
+                READ_LIST, where[i], ns_path[n], (int)(n % 2), warm[n], same ? 0 : 1);
             need(
                 ga.read_kept && memcmp(ga.read_root, roots[i], 32) == 0,
                 "%s: list %s keeps its tree",
@@ -1002,7 +1020,8 @@ static void kept_reads(void) {
         }
         for (uint32_t n = 0; n < NS_N; n++) {
             unkept(where[i]);
-            int status = read_lines(READ_LIST, where[i], ns_path[n], (int)((n + 1) % 2), fresh);
+            int status = read_counted(
+                READ_LIST, where[i], ns_path[n], (int)((n + 1) % 2), fresh, 1);
             need(
                 status == warm_status[n] && strcmp(fresh, warm[n]) == 0,
                 "list %s at %s, status %d from the kept tree:\n%s--- %d read again:\n%s",
@@ -1029,17 +1048,19 @@ static void kept_reads(void) {
         graph_end(&ga, 0);
         struct session moved = s;
         memcpy(moved.root, roots[other], 32);
-        read_lines(READ_LIST, sess, "", 0, fresh);
+        read_counted(READ_LIST, sess, "", 0, fresh, 1); /* graph_begin above dropped it */
         need(ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0, "%s is kept", sess);
         need(graph_session_put(&ga, &moved), "%s moves to %s's root", sess, where[other]);
         for (uint32_t n = 0; n < NS_N; n++) {
-            warm_status[n] = read_lines(READ_LIST, sess, ns_path[n], (int)(n % 2), warm[n]);
+            warm_status[n] = read_counted(
+                READ_LIST, sess, ns_path[n], (int)(n % 2), warm[n], n == 0 ? 1 : 0);
             need(
                 ga.read_kept && memcmp(ga.read_root, roots[other], 32) == 0,
                 "%s is read at the root it moved to",
                 sess);
             unkept(where[other]);
-            int status = read_lines(READ_LIST, where[other], ns_path[n], (int)((n + 1) % 2), fresh);
+            int status = read_counted(
+                READ_LIST, where[other], ns_path[n], (int)((n + 1) % 2), fresh, 1);
             need(
                 status == warm_status[n] && strcmp(fresh, warm[n]) == 0,
                 "list %s of %s moved to %s, status %d:\n%s--- %d of %s:\n%s",
@@ -1067,10 +1088,10 @@ static void kept_reads(void) {
             snprintf(name, sizeof name, "nothing.here");
         }
         for (enum read_op op = READ_SHOW; op <= READ_FIND; op++) {
-            need(ga.read_kept, "%s is kept for %s", sess, name);
-            int status = read_lines(op, sess, name, 0, warm[0]);
+            int hit = ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0;
+            int status = read_counted(op, sess, name, 0, warm[0], hit ? 0 : 1);
             unkept(sess);
-            int again = read_lines(op, sess, name, 1, fresh);
+            int again = read_counted(op, sess, name, 1, fresh, 1);
             need(
                 status == again && strcmp(warm[0], fresh) == 0,
                 "%s %s, status %d from the kept tree:\n%s--- %d read again:\n%s",

@@ -5,7 +5,8 @@
  * a plain map. Every operation reads its tree whole into the compiler as a
  * unit of files in memory, and every write is that tree edited and read
  * again (docs/source.md 4, "A write is an import"). Show, find and list
- * after one of them take the tree it read when they read the same root.
+ * take the tree an earlier one of them read when they read the same root
+ * and no operation began with graph_begin since.
  *
  * The embedder gives the store, open, the work memory, the time, the two
  * sinks the graph says things through (lang/out.h) and, for a new store,
@@ -131,8 +132,9 @@ struct graph {
      * read it. graph_begin drops it, and every operation that writes them
      * begins with it. A root names its contents, so the tree is the one a
      * read of the root would make. */
-    bool    read_kept;
-    uint8_t read_root[32];
+    bool     read_kept;
+    uint8_t  read_root[32];
+    uint32_t trees_read; /* by graph_tree_read, counted for the model test */
 };
 
 /* The bytes of the work memory graph_attach takes. */

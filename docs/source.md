@@ -423,8 +423,8 @@ store from boot to boot and the same tree in every Garden.
   take it from a Garden that still names it. The objects of abandoned
   sessions stay. A definition is hundreds of bytes; this is revisited
   when the store measures otherwise.
-- **Limits.** Every operation reads its tree whole into the compiler
-  (below), so the compiler's limits for a source tree are the graph's:
+- **Limits.** A tree is read whole into the compiler (below), so the
+  compiler's limits for a source tree are the graph's:
 
   | limit | value | why |
   |---|---|---|
@@ -462,7 +462,7 @@ flowchart LR
   R --> O["the objects that are new written#59;<br/>the namespaces above them#59; the session's entry"]
 ```
 
-- **Every operation reads its tree whole.** The working root's
+- **A tree is read whole.** The working root's
   namespaces and definitions become the files of a tree in memory, a
   stored definition as its full form, and the compiler reads them as it
   reads `src/`: one unit. Nothing in the compiler is incremental to
@@ -472,10 +472,13 @@ flowchart LR
   cell on the Mac (docs/measurements/source-kept-tree.md) and 1.4 s in
   a browser tab (playbit/garden#1). So `show`, `find` and `list`
   keep the tree they read, resolved, in the source cell's memory, and
-  the next of them takes it when its where names the same root, which
-  names the same contents. Any other operation drops it as it begins
-  (lang/graph.c, `graph_begin`), so a `diff` or a `hash` between two
-  lists costs the second a read.
+  a later one takes it when its where names the same root, which names
+  the same contents, and no operation began with `graph_begin` between
+  (lang/graph.c). Every operation that reads or edits a tree begins
+  with it, `diff` and `hash` among them, and so do most others,
+  `sessions` and `log` among them: one of those between two lists
+  costs the second a read. A `drop` of a pin does not begin with it,
+  touches no tree and leaves the kept one.
 - **Every write is that tree edited and read again.** A put splices its
   text, in the short form as a person wrote it, into the namespace's
   file among the stored full forms; a delete drops an entry; an import
@@ -1628,8 +1631,9 @@ Each of these is open to being overruled:
     that each edit the stored objects in their own way. One path
     writes definitions, the one `make` tests on every build, and what
     a put means is what the same edit of a file means. It costs a read
-    of the whole tree for every operation, milliseconds, and the limit
-    of one unit on a tree.
+    of the whole tree for every write, and for every read but a `show`,
+    `find` or `list` of a root still kept, and the limit of one unit on
+    a tree.
 37. **A bare name has no stored meaning.** A stored text that meant
     the builtin `push` means the function `push` once one is defined
     where it sees it, and the write that defines it stores that text
