@@ -47,21 +47,34 @@ fn iteratorread op int = {
   retire 5 file op next.file
 }
 
--- Cancel an idle mounted worker, then release the lease on its final notice.
+-- Map an already verified file, retire the session during its copy, then
+-- release the lease on the final worker notice.
 fn sessionlease = {
   use sys.fs sys.fs.membership.journal
   var table = fs.Sessions { }
   var custody = journal.Custody { }
   let notify, done = channel int fs.SESSIONS
-  let client, inbox = channel std.fs.Request 1
+  let client, inbox = channel std.fs.Request
   let out, replies = channel std.fs.Reply 1
   fs.admit table custody std.fs.Attach { rx = inbox, tx = out, acknowledge = true, scope = 1 } std.fs.Ok false (clone notify) (clone done)
   let admission = try recv replies
   assert admission.status == std.fs.Ok
+  try send client std.fs.Request { op = std.fs.OPEN, path = "note", mode = std.fs.READ }
+  let opened = try recv replies
+  assert opened.status == std.fs.Ok
+  try send client std.fs.Request { op = std.fs.MAP, file = opened.file }
+  yield ()
+  select {
+    recv replies _ => panic "whole-file map finished without yielding"
+    default => { }
+  }
   fs.leases[0].bound = true
   journal.current.pinned = true
   fs.sweep table custody
   assert fs.leases[0].owner == 1 && fs.leases[0].phase == fs.Retired && !fs.authorized 1
+  var refused = try recv replies
+  assert refused.status == std.fs.Denied
+  if let _ = refused.memory then panic "retired map returned a Memory"
   let slot = try recv done
   assert slot == 0 && fs.finish table slot == 0 && fs.leases[0].owner == 0
   drop client
