@@ -18,6 +18,16 @@ fn read p ref webread.Port, out view byte -> bool = {
   true
 }
 
+-- An explicit status lets the operator finish even though init keeps the port
+-- for a replacement cell. Every successful frame fits one peer message.
+fn reply p ref webread.Port, payload str -> bool = {
+  var frame = buffer 3374 byte
+  assert payload.len <= 3373
+  push frame 0
+  for b in payload { push frame b }
+  send p.out (copy frame[0..frame.len])
+}
+
 fn offer p ref webread.Port, keeper ref std.vault.Link, target arr 16 byte -> bool = {
   use membership.journal membership.consent std.vault
   var self = journal.Subject { }
@@ -25,9 +35,9 @@ fn offer p ref webread.Port, keeper ref std.vault.Link, target arr 16 byte -> bo
   let key = journal.keyname journal.current.fs self.account.id vault.OwnerKey
   var request = consent.Outstanding { }
   var packet = buffer byte
-  if consent.issue journal.current keeper key target request packet != vault.Ok then return false
+  if consent.issue keeper key target request packet != vault.Ok then return false
   let head = request.head
-  if !send p.out (copy packet[0..packet.len]) then return false
+  if !reply p packet then return false
   var receipt = arr 168 byte
   var bytes = arr membership.ENTRY byte
   if !read p receipt || !read p bytes then return false
@@ -37,7 +47,7 @@ fn offer p ref webread.Port, keeper ref std.vault.Link, target arr 16 byte -> bo
     var pending = membership.Pending { }
     var wrapped = arr 1169 byte
     if !consent.beginchallenge journal.current request packet receipt entry pending wrapped then return false
-    if !send p.out (copy wrapped[0..1169]) then return false
+    if !reply p wrapped then return false
     var response = arr 3373 byte
     if !read p response then return false
     var answer = try decode membership.Answer response
@@ -65,53 +75,44 @@ fn join p ref webread.Port, keeper ref std.vault.Link, owner arr 16 byte, expect
   if added != vault.Ok && added != vault.Exists then return false
   var entry = membership.Enrollment { role = membership.Reader, scope = 1 }
   if membership.enrolllocal journal.current.fs keeper writer recipient entry != vault.Ok || !blobs.same account.id entry.account then return false
-  if !send p.out (encode entry) then return false
+  if !reply p (encode entry) then return false
   var wrapped = arr 1169 byte
   if !read p wrapped then return false
   var answer = membership.Answer { }
-  if membership.answerchallenge journal.current keeper writer recipient entry wrapped answer != vault.Ok then return false
-  send p.out (encode answer)
+  var pinned = membership.State { pinned = journal.current.pinned, fs = journal.current.fs, owner = journal.current.owner }
+  if membership.answerchallenge pinned keeper writer recipient entry wrapped answer != vault.Ok then return false
+  reply p (encode answer)
 }
 
-fn run b ref Boot -> bool = {
-  let m = ref b.mount
+fn run m ref Mount, instruction str, endpointin rchan arr byte, endpointout wchan arr byte -> bool = {
   if mount m != std.fs.Ok then return false
   let notices = m.notices
-  let rx = b.rx
-  let tx = b.tx
   if let changes = notices then if let incoming = recv changes then {
     var grant = incoming
     if let outgoing = grant.out then if let inbox = grant.inbox then {
       var keeper = std.vault.link outgoing inbox
-      var p = webread.Port { out = try tx, inbox = try rx }
+      var p = webread.Port { out = endpointout, inbox = endpointin }
       var id = arr 16 byte
       if !read p id then return false
       var n = 0
-      while n < b.instruction.len && b.instruction[n] != 0 { n = n + 1 }
+      while n < instruction.len && instruction[n] != 0 { n = n + 1 }
       let text = std.base58.encode id
-      if n == 6 + text.len && blobs.same b.instruction[0..6] "offer." && blobs.same b.instruction[6..n] text then {
+      if n == 6 + text.len && blobs.same instruction[0..6] "offer." && blobs.same instruction[6..n] text then {
         if !offer p keeper id then return false
-        return send p.out (copy "GRDNPRF1")
+        return reply p "GRDNPRF1"
       }
       let sep = 5 + text.len
-      if n > sep + 1 && blobs.same b.instruction[0..5] "join." && blobs.same b.instruction[5..sep] text && b.instruction[sep] == 46 then return join p keeper id b.instruction[sep + 1..n]
+      if n > sep + 1 && blobs.same instruction[0..5] "join." && blobs.same instruction[5..sep] text && instruction[sep] == 46 then return join p keeper id instruction[sep + 1..n]
     }
   }
   false
 }
 
--- Terminate the port and retain the exclusive mount until explicit shutdown.
-fn main = {
-  let _, boot = endpoint Boot
-  var b = try recv boot
-  let ok = run b
-  if ok then print "fs: invitation device proof complete\n" else print "fs: invitation refused\n"
-  let _, idle = channel std.fs.Attach
-  var source = idle
-  if let root = b.mount.source then source = root
+-- These receivers never touch the exclusive mount or its account state.
+fn refuse client rchan std.fs.Attach, source rchan std.fs.Attach = {
   loop {
     let request = select {
-      recv b.mount.root incoming => incoming
+      recv client incoming => incoming
       recv source incoming => incoming
     }
     if request.acknowledge then {
@@ -121,4 +122,25 @@ fn main = {
       }
     }
   }
+}
+
+fn main = {
+  let _, boot = endpoint Boot
+  var b = try recv boot
+  let _, idle = channel std.fs.Attach
+  var source = idle
+  if let root = b.mount.source then {
+    source = clone root
+    b.mount.source = Some root
+  }
+  let sessions = go refuse (clone b.mount.root) source
+  let tx = b.tx
+  let rx = b.rx
+  let out = try tx
+  let inbox = try rx
+  if run (ref b.mount) b.instruction inbox (clone out) then print "fs: invitation device proof complete\n" else {
+    let _ = send out (encode (byte 1))
+    print "fs: invitation refused\n"
+  }
+  let _ = await sessions
 }

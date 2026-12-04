@@ -45,6 +45,11 @@ def exchange(path, body, size):
         port.settimeout(60)
         port.connect(path)
         port.sendall(body)
+        status = port.recv(1)
+        if status == bytes([1]):
+            raise RuntimeError("filesystem refused the invitation exchange")
+        if status != bytes([0]):
+            raise RuntimeError("invalid or missing filesystem response")
         reply = bytearray()
         while len(reply) < size:
             chunk = port.recv(size - len(reply))
