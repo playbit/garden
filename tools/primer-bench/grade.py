@@ -43,8 +43,14 @@ def grade(ws, name):
         binary = garden_app.build(os.path.join(gdir, "src"), "bench." + name, gdir)
     except garden_app.Failed as e:
         return {"task": name, "ok": False, "notes": ["build: " + str(e)[:1500]]}
-    run = garden_app.Run(binary)
+    # A grade that could not be taken, an instance that did not boot or a
+    # check that raised, is an error: no verdict on the program, not cached.
+    try:
+        run = garden_app.Run(binary)
+    except (garden_app.Failed, subprocess.TimeoutExpired) as e:
+        return {"task": name, "ok": False, "error": True, "notes": ["grader error: " + str(e)[:1500]]}
     c = Check(run, source)
+    error = False
     try:
         t["check"](c)
     except garden_app.Failed as e:
@@ -52,15 +58,17 @@ def grade(ws, name):
         c.notes.append("FAIL " + str(e))
     except Exception:
         c.ok = False
+        error = True
         c.notes.append("grader error: " + traceback.format_exc()[-800:])
     finally:
         tree = run.tree()
         lines = run.lines()
         run.close()
-    return {"task": name, "ok": c.ok, "notes": c.notes, "tree": tree[-60:], "console": lines[-60:]}
+    return {"task": name, "ok": c.ok, "error": error, "notes": c.notes, "tree": tree[-60:], "console": lines[-60:]}
 
 
 def main(argv):
+    garden_app.exit_on_signals()
     if not argv or argv[0].startswith("-"):
         print(__doc__)
         return 2
@@ -74,7 +82,7 @@ def main(argv):
     for n in names:
         r = grade(ws, n)
         old[n] = r
-        print(f"{n:12} {'PASS' if r['ok'] else 'FAIL'}  " + "; ".join(x for x in r["notes"] if x.startswith(("FAIL", "build", "no ", "grader")))[:300])
+        print(f"{n:12} {'ERROR' if r.get('error') else 'PASS' if r['ok'] else 'FAIL'}  " + "; ".join(x for x in r["notes"] if x.startswith(("FAIL", "build", "no ", "grader")))[:300])
     with open(path, "w") as f:
         json.dump(list(old.values()), f, indent=1)
     return 0

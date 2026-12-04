@@ -23,9 +23,11 @@ that is halted at the end. Steps run in order:
                      persistent roots are kept
 
 At the end it prints the app's scene nodes, its console lines and whether
-its cell still runs or how it ended.
+its cell still runs or how it ended. The console lines are all but the
+kernel's and those that begin with a system cell's name (compositor:,
+gpu:, vzrun:, gateway:, init:, garden:) or sv: about another cell.
 """
-import os, re, shutil, subprocess, sys, time
+import os, re, shutil, signal, subprocess, sys, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # The benchmark's state: slot locks, workspaces, the pristine src/, grading
@@ -35,6 +37,10 @@ STATE = os.path.join(REPO, "_build", "primer-bench")
 SLOTS = int(os.environ.get("PB_SLOTS", "3"))
 GARDEN = os.path.join(REPO, "_build/garden")
 SYSTEM = ("compositor:", "gpu:", "vzrun:", "gateway:", "init:", "garden:")
+KERNEL = re.compile(r"^\[\s*\d+\.\d+\]")
+# A wait for a slot ends before an agent's shell timeout of 600 s would kill
+# the caller.
+SLOT_WAIT = 480
 
 KEYS = {"escape": 1, "esc": 1, "backspace": 14, "tab": 15, "enter": 28, "return": 28,
         "space": 57, "up": 103, "left": 105, "right": 106, "down": 108,
@@ -53,6 +59,15 @@ KEYS[' '] = 57
 
 class Failed(Exception):
     pass
+
+
+def exit_on_signals():
+    """A SIGTERM, SIGHUP or SIGINT, as when a shell's timeout kills the
+    caller, exits through the finally blocks that halt the instance."""
+    def leave(sig, frame):
+        raise SystemExit(128 + sig)
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, leave)
 
 
 def sh(args, timeout=60, check=True):
@@ -89,11 +104,47 @@ def build(src, program, outdir):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def take_slot():
-    """A VM slot: at most SLOTS instances of this benchmark at once."""
+def reap(name):
+    """End instance name if it still runs, and delete the files garden made
+    for it in _build. The vzrun process is killed only when its command line
+    names this instance's socket, so a reused pid is left alone."""
+    try:
+        sh([GARDEN, "halt", "-n", name], timeout=30, check=False)
+    except subprocess.TimeoutExpired:
+        pass
+    pidpath = os.path.join(REPO, "_build", name + ".pid")
+    try:
+        pid = int(open(pidpath).read().strip())
+    except (OSError, ValueError):
+        pid = 0
+    if pid > 0:
+        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], stdout=subprocess.PIPE).stdout.decode()
+        if name + ".sock" in cmd:
+            for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 2)):
+                try:
+                    os.kill(pid, sig)
+                except ProcessLookupError:
+                    break
+                end = time.time() + wait
+                while time.time() < end:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.1)
+    for suffix in ("console", "sock", "peer.sock", "vault", "agent.log", "store.img", "pid"):
+        try:
+            os.remove(os.path.join(REPO, "_build", f"{name}.{suffix}"))
+        except FileNotFoundError:
+            pass
+
+
+def take_slot(name):
+    """A VM slot: at most SLOTS instances of this benchmark at once. A slot
+    whose holder died is taken over after its instance is ended."""
     lockdir = os.path.join(STATE, "locks")
     os.makedirs(lockdir, exist_ok=True)
-    deadline = time.time() + 900
+    deadline = time.time() + SLOT_WAIT
     while time.time() < deadline:
         for k in range(SLOTS):
             d = os.path.join(lockdir, f"slot{k}")
@@ -101,6 +152,8 @@ def take_slot():
                 os.mkdir(d)
                 with open(os.path.join(d, "pid"), "w") as f:
                     f.write(str(os.getpid()))
+                with open(os.path.join(d, "name"), "w") as f:
+                    f.write(name)
                 return d
             except FileExistsError:
                 try:
@@ -110,15 +163,19 @@ def take_slot():
                     if time.time() - os.path.getmtime(d) > 30:
                         shutil.rmtree(d, ignore_errors=True)
                 except ProcessLookupError:
+                    try:
+                        reap(open(os.path.join(d, "name")).read().strip())
+                    except FileNotFoundError:
+                        pass
                     shutil.rmtree(d, ignore_errors=True)
         time.sleep(0.25)
-    raise Failed("no VM slot free within 15 minutes")
+    raise Failed(f"no VM slot free within {SLOT_WAIT} s: other runs hold all {SLOTS}; try again")
 
 
 class Instance:
     def __init__(self):
         self.name = f"pb{os.getpid()}"
-        self.slot = take_slot()
+        self.slot = take_slot(self.name)
         self.consolepath = os.path.join(REPO, "_build", self.name + ".console")
         try:
             code, out = sh([GARDEN, "boot", "-n", self.name, "offscreen=1", "incognito=1",
@@ -127,6 +184,7 @@ class Instance:
             if code != 0:
                 raise Failed("the instance did not boot (not your program's fault):\n" + out[-2000:])
         except BaseException:
+            reap(self.name)
             self.release()
             raise
         self.cells = []
@@ -177,15 +235,7 @@ class Instance:
 
     def halt(self):
         try:
-            code, _ = sh([GARDEN, "halt", "-n", self.name], timeout=30, check=False)
-            if code == 0:
-                # garden halt returns after vzrun ends, so the files garden
-                # made for this instance in _build are unused from here.
-                for suffix in ("console", "sock", "peer.sock", "vault", "agent.log", "store.img"):
-                    try:
-                        os.remove(os.path.join(REPO, "_build", f"{self.name}.{suffix}"))
-                    except FileNotFoundError:
-                        pass
+            reap(self.name)
         finally:
             self.release()
 
@@ -210,7 +260,7 @@ def app_lines(text, cells):
             if m and int(m.group(1)) in ours:
                 keep.append(line)
             continue
-        if line.startswith(SYSTEM) or line.startswith("["):
+        if line.startswith(SYSTEM) or KERNEL.match(line):
             continue
         keep.append(line)
     return keep
@@ -343,6 +393,7 @@ class Run:
 
 
 def main(argv):
+    exit_on_signals()
     src, client, quiet = "src", True, False
     while argv and argv[0].startswith("--"):
         if argv[0] == "--src":

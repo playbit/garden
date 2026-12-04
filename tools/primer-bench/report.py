@@ -96,6 +96,8 @@ def graded(cond, task):
             sys.exit(f"{ws}: no such workspace")
         print(f"grading {cond}-{task}", file=sys.stderr)
         r = grade.grade(ws, task)
+        if r.get("error"):
+            sys.exit(f"{cond}-{task}: the grade could not be taken; run report.py again\n" + "\n".join(r["notes"]))
         with open(path, "w") as f:
             json.dump(r, f, indent=1)
     with open(path) as f:
@@ -149,6 +151,7 @@ def table(rows, tokens, against):
 
 
 def main():
+    garden_app.exit_on_signals()
     ap = argparse.ArgumentParser(description="Grade the finished agents of results/agents.txt and print the tables of a round.")
     ap.add_argument("transcripts", help="the directory of the agents' transcripts, <agent-id>.output or <agent-id>.jsonl")
     ap.add_argument("--against", metavar="NAME", default="primer", help="the condition each cost is compared with (default primer)")

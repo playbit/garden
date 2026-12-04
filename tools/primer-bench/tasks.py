@@ -2,7 +2,9 @@
 
 Each task is a whole Garden program, bench.<name>.main in src/bench/<name>.g.
 Split: DEV tasks may be read in detail to learn what a primer lacks; TEST
-tasks are only counted.
+tasks are only counted. A check tests what a program draws, prints and how
+it ends, and that it uses the feature a task is about (go, spawn); it does
+not test every clause of a spec, such as why a pipeline's stages end.
 """
 import re, time
 
@@ -22,9 +24,30 @@ def task(name, split, spec):
     return wrap
 
 
+def code(source):
+    """The source without its comments, for checks of what a program uses."""
+    out = []
+    for line in source.splitlines():
+        instr, i = False, 0
+        while i < len(line):
+            ch = line[i]
+            if instr and ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                instr = not instr
+            elif not instr and line.startswith("--", i):
+                line = line[:i]
+                break
+            i += 1
+        out.append(line)
+    return "\n".join(out)
+
+
 class Check:
     def __init__(self, run, source):
-        self.run, self.source, self.notes, self.ok = run, source, [], True
+        self.run, self.notes, self.ok = run, [], True
+        self.source = code(source)
 
     def need(self, cond, what):
         if not cond:
@@ -293,6 +316,11 @@ def _(c):
     time.sleep(0.4)
     n, nx, ny, cells = board()
     c.need(n == 64 and nx == 8 and ny == 8, f"64 squares of 40x40 in 8 columns and 8 rows (found {n}, {nx}x{ny})")
+    if n == 64 and nx == 8 and ny == 8:
+        sq = [r for r in c.rects() if r[3] == 40 and r[4] == 40]
+        xs, ys = sorted(set(r[1] for r in sq)), sorted(set(r[2] for r in sq))
+        gaps = {b - a for a, b in zip(xs, xs[1:])} | {b - a for a, b in zip(ys, ys[1:])}
+        c.need(len(gaps) == 1, f"the same gap between neighbours (steps {sorted(gaps)})")
     if n == 64:
         c.need({k for k, v in cells.items() if v == "3c00200020002000"} == GRID_WALLS, "the walls are where told")
         c.need([k for k, v in cells.items() if v == "3c0000003c000000"] == [(0, 0)], "the player starts at 0,0")
@@ -398,6 +426,13 @@ def _(c):
     c.step("key", "enter")
     c.need(c.wait_text("primes below 1000: 168", 10000), "primes below 1000: 168 next")
     c.need(re.search(r"\bspawn\b", c.source) is not None, "the source spawns cells")
+    # A count that takes seconds, then typing while it runs: the field shows
+    # what was typed only if the window's cell is not the one counting.
+    c.step("type", "3000000000")
+    c.step("key", "enter")
+    c.need(c.wait_text("counting below 3000000000", 2000), "counting below 3000000000 while a worker counts")
+    c.step("type", "12")
+    c.need(c.wait_text("12", 1500), "the field takes typing while a worker counts")
 
 
 @task("calc", "test", f"""
