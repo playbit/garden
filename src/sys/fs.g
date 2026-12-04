@@ -24,7 +24,10 @@ type Mount = rec
   webrecv opt rchan arr byte,
   notices opt rchan std.vault.FsNotice
 
+type HashState = enum#byte Idle#0 | Hashing#1 | Retired#2
+
 type Handle = rec
+  hashstate HashState,
   owner int,
   token std.fs.Token,
   node int,
@@ -154,7 +157,10 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
   }
   if !fs.same expected (fs.any ()) && (node < 0 || !fs.same expected reply.info.revision && (mode != fs.EDIT_INFO || target < 0 || !fs.same expected (tree.infoat target history.len).revision)) then reply.status = fs.Conflict
   if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then {
+    f.hashstate = Hashing
     reply.status = status (blobs.openpin reply.info.blob).status
+    if f.hashstate == Retired then reply.status = fs.Denied
+    f.hashstate = Idle
     f.verified = reply.status == fs.Ok
   }
   if epocharchive.fence != fs.Ok then reply.status = if mode == fs.READ then epocharchive.fence else fs.Conflict
@@ -378,7 +384,11 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
   let created = if fs.hasblob info then load int info.descriptor 16 else now
   var preparation = blobs.Preparation { }
   if f.spilled && (f.size > blobs.EXTENT || epocharchive.active ()) then {
+    f.hashstate = Hashing
     let checked, exists = blobs.prepare i f.size created now
+    let retired = f.hashstate == Retired
+    f.hashstate = Idle
+    if retired then return fs.Reply { status = fs.Denied }
     if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
     preparation = blobs.Preparation { Some checked.pin, exists }
     if receipt tree.nodes[scope].id id != 0 then return fs.Reply { status = fs.Conflict }
@@ -766,7 +776,12 @@ fn resolvescope id int, scope ref int -> std.fs.Status = {
 }
 
 fn releasehandles owner int = {
-  for i in 0..HANDLES { if files[i].owner == owner then { let _ = release i } }
+  for i in 0..HANDLES {
+    let f = ref files[i]
+    if f.owner == owner then {
+      if f.hashstate == Idle then { let _ = release i } else f.hashstate = Retired
+    }
+  }
 }
 
 -- Source can receive public receipts while its private subtree is waiting.
@@ -804,7 +819,13 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
-      if access != fs.Ok then reply.status = access else if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
+      if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
+        if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
+      }
+      if keeper.owner != 0 && !authorized owner then {
+        keeper.retired = true
+        reply = fs.Reply { status = fs.Denied }
+      }
     }
     if keeper.retired && ready == fs.Ok then {
       releasehandles owner
@@ -833,11 +854,18 @@ fn initialize m ref Mount = {
 type Lease = rec
   owner int,
   bound bool,
+  retired bool,
   source bool,
   selection std.fs.Digest
 
+global leases arr SESSIONS Lease
+
+fn authorized owner int -> bool = {
+  for lease in leases { if lease.owner == owner then return !lease.retired }
+  false
+}
+
 type Sessions = rec
-  leases arr SESSIONS Lease,
   watcher opt task int,
   count int,
   workers arr SESSIONS opt task int,
@@ -850,8 +878,8 @@ type Sessions = rec
 -- after a fresh attach has already reused its slot.
 fn finish table ref Sessions, owner int = {
   for i in 0..SESSIONS {
-    if table.leases[i].owner == owner then {
-      table.leases[i] = Lease { }
+    if leases[i].owner == owner then {
+      leases[i] = Lease { }
       table.workers[i] = None
       return
     }
@@ -867,8 +895,9 @@ fn sweep table ref Sessions, custody ref membership.journal.Custody = {
     custody.link = Some vault
   }
   for i in 0..SESSIONS {
-    let lease = table.leases[i]
-    if !lease.bound || live && blobs.same lease.selection custody.subject.stamp.selection then continue
+    let lease = leases[i]
+    if !lease.bound || lease.retired || live && blobs.same lease.selection custody.subject.stamp.selection then continue
+    leases[i].retired = true
     releasehandles lease.owner
     if !lease.source then finish table lease.owner
   }
@@ -877,7 +906,7 @@ fn sweep table ref Sessions, custody ref membership.journal.Custody = {
 fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int = {
   var slot = -1
   for i in 0..SESSIONS {
-    if table.leases[i].owner == 0 then {
+    if leases[i].owner == 0 then {
       slot = i
       break
     }
@@ -885,7 +914,7 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.At
   if slot < 0 then {
     sweep table custody
     for i in 0..SESSIONS {
-      if table.leases[i].owner == 0 then {
+      if leases[i].owner == 0 then {
         slot = i
         break
       }
@@ -903,7 +932,7 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.At
       keeper.out = Some (clone gate)
       table.gate.out = Some gate
     }
-    table.leases[slot] = Lease { owner = table.count, source = source }
+    leases[slot] = Lease { owner = table.count, source = source }
     table.workers[slot] = Some (go serve table.count table.count a mounted dest keeper source notify)
   } else if a.acknowledge then {
     select {
@@ -959,7 +988,7 @@ fn sessions m ref Mount, mounted std.fs.Status = {
         let owner = request.owner
         if journal.decide custody request == fs.Ok && custody.subject.valid then {
           for i in 0..SESSIONS {
-            let lease = ref table.leases[i]
+            let lease = ref leases[i]
             if lease.owner == owner && !lease.bound then {
               lease.bound = true
               lease.selection = custody.subject.stamp.selection

@@ -1,0 +1,63 @@
+-- A large file makes both OPEN verification and CLOSE preparation yield.
+-- Retirement must leave the active slot reserved until the request returns.
+fn open owner int, mode int -> std.fs.Reply = {
+  var request = std.fs.Request { op = std.fs.OPEN, mode = mode, expected = std.fs.any (), path = "note" }
+  var scope = 0
+  sys.fs.handle owner 1 scope request ""
+}
+
+fn close owner int, file std.fs.Token, number u64 -> std.fs.Reply = {
+  use std.fs
+  var scope = 0
+  var request = fs.Request { op = fs.CLOSE, file = file, mode = fs.SYNC, request = fs.RequestId { 1, number } }
+  sys.fs.handle owner 1 scope request ""
+}
+
+fn opening -> std.fs.Status = {
+  let reply = open 3 std.fs.READ
+  reply.status
+}
+
+fn closing file std.fs.Token -> std.fs.Status = {
+  let reply = close 2 file 2
+  reply.status
+}
+
+fn retire owner int, slot int, worker task std.fs.Status = {
+  use sys.fs
+  for _ in 0..32 {
+    if fs.files[slot].hashstate == fs.Hashing then break
+    yield ()
+  }
+  assert fs.files[slot].owner == owner && fs.files[slot].hashstate == fs.Hashing
+  fs.releasehandles owner
+  assert fs.files[slot].hashstate == fs.Retired
+  let next = fs.issue 4 0 std.fs.READ fs.history.len
+  assert next >= 0 && next != slot
+  let token = fs.files[next].token
+  assert try await worker == std.fs.Denied
+  assert fs.files[slot].owner == 0 && fs.slot 4 token == next && fs.history.len == 1
+  assert fs.release next == std.fs.Ok
+}
+
+fn main = {
+  use std.fs
+  let _, root = channel fs.Attach
+  var m = sys.fs.Mount { root = root, first = 2, last = 100 }
+  sys.fs.initialize m
+  let first = open 1 fs.WRITE
+  assert first.status == fs.Ok
+  let size = sys.fs.blobs.EXTENT + 1
+  let written = sys.fs.writeat (sys.fs.slot 1 first.file) size "x"
+  assert written.status == fs.Ok
+  let published = close 1 first.file 1
+  assert published.status == fs.Ok
+  let draft = open 2 fs.WRITE
+  assert draft.status == fs.Ok
+  let slot = sys.fs.slot 2 draft.file
+  let edited = sys.fs.writeat slot size "y"
+  assert edited.status == fs.Ok
+  retire 2 slot (go closing draft.file)
+  retire 3 0 (go opening)
+  print "fs: retired hashing reads and writes released their own slots\n"
+}
