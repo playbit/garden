@@ -372,7 +372,7 @@ declaration order. An omitted field without a zero is `E009`.
 | `p.x`, `xs[i]`, `xs.len`, `xs[a..b]` | Field, checked index, length (`int`), checked half-open range. Require `0 <= i < xs.len` and `0 <= a <= b <= xs.len`. A range yields a view, or a slice when taken from a slice. |
 | `R { x, y }`, `R { f = x }`, `A { x }`, `Dot` | Positional and named construction, variant with fields, fieldless variant. A multiline field list may end in a comma. |
 | `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position. |
-| `match e { A x y => expr; B => expr }` | One arm per variant, binding payload fields in order. For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. |
+| `match e { A x y => expr; B => expr }` | One arm per variant, binding payload fields in order. For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
 | `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive. A channel loop receives until closure. |
 | `while c { … }`, `loop { … }` | Conditional and unconditional repetition. `break` and `continue` target a loop within the same function or trailing block. |
 | `return`, `return x`, `return x, y` | Return the declared results. Inside a trailing block, plain `return` exits the block. `return x from f` exits its lexically enclosing function `f`. |
