@@ -10,13 +10,6 @@ fn pinkey grant int, file int, blob std.fs.Digest -> std.fs.Digest = {
   sha256 key
 }
 
-fn retain grant int, info std.fs.FileInfo -> std.fs.Status = {
-  let checked = blobs.pin info.blob
-  if checked.status != blobs.Ok then return status checked.status
-  let k = pinkey grant info.file info.blob
-  marker k "GRDNAPN1"
-}
-
 fn marker k std.fs.Digest, magic str -> std.fs.Status = {
   var value = arr 8 byte
   let existing = recordread k 0 value
@@ -39,33 +32,37 @@ fn marker k std.fs.Digest, magic str -> std.fs.Status = {
 
 -- A save receipt pins the same grant/file/descriptor while pending
 -- and after source takes ownership. Other requests can pin it too.
-fn mappin grant int, q ref std.fs.Request -> std.fs.Reply = {
+fn retained grant int, file int, blob std.fs.Digest -> std.fs.Status = {
   use std.fs
-  if q.offset < 1 || !blobs.same q.filesystem filesystem then return fs.Reply { status = fs.Missing }
-  let blob = try decode fs.Digest q.data[0..32]
-  let k = pinkey grant q.offset blob
+  let k = pinkey grant file blob
   var value = arr 8 byte
   let found = recordread k 0 value
   if found == -66 then {
-    var held = false
     for saved in history {
-      if saved.savepin && saved.grant == grant && saved.info.file == q.offset && blobs.same saved.info.blob blob then {
+      if saved.savepin && saved.grant == grant && saved.info.file == file && blobs.same saved.info.blob blob then {
         let state = savestate grant saved.request
-        if state < 0 then return fs.Reply { status = fs.Damaged }
-        if state != RELEASED then {
-          held = true
-          break
-        }
+        if state < 0 then return fs.Damaged
+        if state != RELEASED then return fs.Ok
       }
     }
-    if !held then return fs.Reply { status = fs.Missing }
-  } else {
-    if found < 0 then return fs.Reply { status = status (blobs.failure found) }
-    if found != value.len || !blobs.same value "GRDNAPN1" then return fs.Reply { status = fs.Damaged }
+    return fs.Missing
   }
-  let p = blobs.pin blob
-  if p.status != blobs.Ok then return fs.Reply { status = status p.status }
-  mapped fs.FileInfo { filesystem = filesystem, file = q.offset, blob = blob, descriptor = p.pin.descriptor }
+  if found < 0 then return status (blobs.failure found)
+  if found != value.len || !blobs.same value "GRDNAPN1" then return fs.Damaged
+  fs.Ok
+}
+
+fn mappin owner int, grant int, q ref std.fs.Request -> std.fs.Reply = {
+  use std.fs
+  if q.offset < 1 || !blobs.same q.filesystem filesystem then return fs.Reply { status = fs.Missing }
+  let blob = try decode fs.Digest q.data[0..32]
+  let held = retained grant q.offset blob
+  if held != fs.Ok then return fs.Reply { status = held }
+  let checked, pin = sessionpin owner blob
+  if checked != fs.Ok then return fs.Reply { status = checked }
+  let live = retained grant q.offset blob
+  if live != fs.Ok then return fs.Reply { status = live }
+  mapped fs.FileInfo { filesystem = filesystem, file = q.offset, blob = blob, descriptor = pin.descriptor }
 }
 
 -- A published save pins this generation until the grant releases its request.
@@ -94,15 +91,18 @@ fn savestate grant int, request std.fs.RequestId -> int = {
   -1
 }
 
-fn savedpin saved ref Saved, op int -> std.fs.Reply = {
+fn savedpin owner int, saved Saved, op int -> std.fs.Reply = {
   use std.fs
   if !saved.savepin then return fs.Reply { status = fs.Missing }
   if op == fs.COMPLETE_SAVE then return fs.Reply { status = marker (releasekey saved.grant saved.request) "GRDNSCP1" }
   let state = savestate saved.grant saved.request
   if state < 0 then return fs.Reply { status = fs.Damaged }
   if state != PENDING then return fs.Reply { status = fs.Missing }
-  let verified = blobs.pin saved.info.blob
-  if verified.status != blobs.Ok then return fs.Reply { status = status verified.status }
-  if !blobs.same verified.pin.descriptor saved.info.descriptor then return fs.Reply { status = fs.Damaged }
+  let verified, pin = sessionpin owner saved.info.blob
+  if verified != fs.Ok then return fs.Reply { status = verified }
+  let live = savestate saved.grant saved.request
+  if live < 0 then return fs.Reply { status = fs.Damaged }
+  if live != PENDING then return fs.Reply { status = fs.Missing }
+  if !blobs.same pin.descriptor saved.info.descriptor then return fs.Reply { status = fs.Damaged }
   fs.Reply { info = saved.info }
 }
