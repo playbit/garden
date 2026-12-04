@@ -1,6 +1,13 @@
 -- RFC 8446 TLS 1.3 and RFC 9001 CRYPTO streams for an authenticated QUIC
 -- v1 client. Each encryption level has its own offset space. The TLS
 -- transcript includes complete messages in handshake order exactly once.
+type PeerID = rec
+  valid bool,
+  seq int,
+  size int,
+  bytes arr 20 byte,
+  token arr 16 byte
+
 type Params = rec
   bidilocal int,
   bidiremote int,
@@ -12,6 +19,7 @@ type Params = rec
   idlems int,
   maxackdelayms int,
   ackdelayexponent int,
+  preferred PeerID,
   hastoken bool,
   token arr 16 byte
 
@@ -80,10 +88,12 @@ type State = rec
   initial arr 8192 byte,
   iseen arr 1024 byte,
   iready int,
+  iend int,
   iused int,
   flight arr 65536 byte,
   fseen arr 8192 byte,
   fready int,
+  fend int,
   fused int,
   tickets arr 8192 byte,
   tseen arr 1024 byte,
@@ -191,6 +201,7 @@ fn record s ref State, bytes str -> bool = {
   true
 }
 
+-- Keep sequence 1 even when staying on the original server address.
 fn transportparams s ref State, data str, peerscid str -> bool = {
   var p = 0
   var count = 0
@@ -224,7 +235,12 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
     } else if kind == 12 then {
       if n != 0 then return false
     } else if kind == 13 then {
-      if n < 42 || b[24] == 0 || b[24] > 20 || n != 41 + int b[24] then return false
+      if peerscid.len == 0 || n < 42 || b[24] == 0 || b[24] > 20 || n != 41 + int b[24] then return false
+      let size = int b[24]
+      if x509.equal b[25..25 + size] peerscid then return false
+      out.preferred = PeerID { valid = true, seq = 1, size = size }
+      for i in 0..size { out.preferred.bytes[i] = b[25 + i] }
+      for i in 0..16 { out.preferred.token[i] = b[25 + size + i] }
     } else if kind <= 14 then {
       var pos = 0
       let v = packet.number b pos
@@ -441,6 +457,7 @@ fn message s ref State, level packet.Level, bytes str, peerscid str, wall int, n
   let body = bytes[4..bytes.len]
   if level == packet.Initial && s.phase == 1 && kind == 2 then { return serverkeys s bytes }
   if level == packet.Application then {
+    if kind == 13 then return refused s errors.PROTOCOL_VIOLATION
     if !s.verified || kind != 4 then return refused s (errors.alert 10)
     let error = ticket s body wall now
     if error != 0 then return refused s error
@@ -532,6 +549,8 @@ fn application s ref State, offset int, data str, peerscid str, wall int, now in
   true
 }
 
+-- RFC 9001 section 4.1.3. A buffered suffix, including one above a
+-- hole, cannot become a handshake message after TLS changes level.
 fn feed s ref State, level packet.Level, offset int, data str, peerscid str, wall int, now int -> bool = {
   if s.failed then return false
   if offset < 0 || data.len > 0x3fffffffffffffff - offset then {
@@ -544,9 +563,11 @@ fn feed s ref State, level packet.Level, offset int, data str, peerscid str, wal
     return ok
   }
   if level == packet.Initial then {
-    s.error = insert s.initial s.iseen s.iready offset data
+    if data.len > 0 then s.iend = recovery.larger s.iend (offset + data.len)
+    if s.hsready && s.iend > s.iused then s.error = errors.PROTOCOL_VIOLATION else s.error = insert s.initial s.iseen s.iready offset data
   } else if level == packet.Handshake then {
-    s.error = insert s.flight s.fseen s.fready offset data
+    if data.len > 0 then s.fend = recovery.larger s.fend (offset + data.len)
+    if s.verified && s.fend > s.fused then s.error = errors.PROTOCOL_VIOLATION else s.error = insert s.flight s.fseen s.fready offset data
   }
   if s.error != 0 then {
     s.failed = true
@@ -569,6 +590,10 @@ fn feed s ref State, level packet.Level, offset int, data str, peerscid str, wal
         s.fused = start + n
         ok = message s level s.flight[start..start + n] peerscid wall now
       }
+    }
+    if ok && (s.hsready && s.iend > s.iused || s.verified && s.fend > s.fused) then {
+      s.failed = true
+      return refused s errors.PROTOCOL_VIOLATION
     }
     if n < 0 || !ok then {
       if n < 0 then s.error = errors.CRYPTO_BUFFER_EXCEEDED

@@ -46,12 +46,11 @@ fn reconstruct expected int, truncated int, width int -> int = {
   if expected < 0 || expected > 0x4000000000000000 || width < 1 || width > 4 then return -1
   let window = int (u64 1 << u64 (8 * width))
   let half = window / 2
-  var candidate = expected / window * window + truncated
-  if candidate <= expected - half && candidate < 0x4000000000000000 - window then {
-    candidate = candidate + window
-  } else if candidate > expected + half && candidate >= window then candidate = candidate - window
-  if candidate >= 0x4000000000000000 then return -1
-  candidate
+  let candidate = int (u64 expected & (0xffffffffffffffff ^ u64 window - 1)) + truncated
+  let higher = if candidate <= expected - half then window else 0
+  let lower = if candidate > expected + half then window else 0
+  let n = candidate + (if candidate < 0x4000000000000000 - window then higher else 0) - (if candidate >= window then lower else 0)
+  if n >= 0x4000000000000000 then -1 else n
 }
 
 type Header = rec
@@ -61,15 +60,18 @@ type Header = rec
   scid int,
   slen int,
   pn int,
-  end int
+  end int,
+  discard bool
 
 -- Short headers use the local endpoint's chosen CID length. A long header
 -- ends at its encoded Length, so one UDP datagram can coalesce levels.
 -- Server Initial packets have an empty token.
+-- Keep the boundary of a discarded long packet so the next coalesced
+-- packet can still be processed (RFC 9000 sections 12.2 and 17.2.2).
 fn header data str, shortlen int -> opt Header = {
-  if data.len < 1 || data[0] & 0x40 == 0 || shortlen < 0 || shortlen > 20 then return None
+  if data.len < 1 || shortlen < 0 || shortlen > 20 then return None
   if data[0] & 0x80 == 0 then {
-    if data.len < 1 + shortlen + 20 then return None
+    if data[0] & 0x40 == 0 || data.len < 1 + shortlen + 20 then return None
     return Some Header { level = Application, dcid = 1, dlen = shortlen, pn = 1 + shortlen, end = data.len }
   }
   var p = 1
@@ -79,15 +81,22 @@ fn header data str, shortlen int -> opt Header = {
   var h = Header { level = (if kind == 0 then Initial else if kind == 1 then Early else Handshake) }
   h.dlen = tls.take data p 1
   h.dcid = p
-  if p < 0 || h.dlen > 20 || h.dlen > data.len - p then return None
+  if p < 0 || h.dlen > data.len - p then return None
   p = p + h.dlen
   h.slen = tls.take data p 1
   h.scid = p
-  if p < 0 || h.slen > 20 || h.slen > data.len - p then return None
+  if p < 0 || h.slen > data.len - p then return None
   p = p + h.slen
-  if h.level == Initial then { if number data p != 0 then return None }
+  h.discard = data[0] & 0x40 == 0 || h.slen > 20 || h.dlen > 20
+  if h.level == Initial then {
+    let token = number data p
+    if p < 0 || token > data.len - p then return None
+    h.discard = h.discard || token != 0
+    p = p + token
+  }
   let size = number data p
-  if p < 0 || size < 20 || size > data.len - p then return None
+  if p < 0 || size > data.len - p then return None
+  h.discard = h.discard || size < 20
   h.pn = p
   h.end = p + size
   Some h
@@ -98,15 +107,16 @@ type Opened = rec number int, offset int, length int
 fn unmask data view byte, h ref Header, key ref crypto.Keys, expected int -> opt Opened = {
   if !crypto.header key data[0..h.end] h.pn true then return None
   let wide = 1 + int (data[0] & 3)
-  var p = h.pn
-  let number = reconstruct expected (tls.take data p wide) wide
-  if number < 0 || h.end - p < 16 then return None
+  var truncated = u64 0
+  for i in 0..4 { truncated = truncated << 8 | u64 data[h.pn + i] }
+  let number = reconstruct expected (int (truncated >> u64 (8 * (4 - wide)))) wide
+  let p = h.pn + wide
   Some Opened { number, p, h.end - p - 16 }
 }
 
 fn unprotect data view byte, h ref Header, key ref crypto.Keys, expected int -> opt Opened = {
   if let o = unmask data h key expected then {
-    if crypto.open key (u64 o.number) data[0..o.offset] data[o.offset..h.end] then return Some o
+    if crypto.openpacket key o.number data[0..h.end] h.pn (o.offset - h.pn) then return Some o
   }
   None
 }
@@ -114,7 +124,7 @@ fn unprotect data view byte, h ref Header, key ref crypto.Keys, expected int -> 
 fn application data view byte, h ref Header, key ref keys.State, expected int, now int, pto int, nextsend int -> opt Opened = {
   if let o = unmask data h key.read expected then {
     let phase = data[0] & 4 != 0
-    if keys.receive key phase o.number data[0..o.offset] data[o.offset..h.end] now pto nextsend then return Some o
+    if keys.receive key phase o.number data[0..h.end] h.pn (o.offset - h.pn) now pto nextsend then return Some o
   }
   None
 }

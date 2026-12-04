@@ -43,11 +43,23 @@ fn run mode int = {
   var flight = decode FLIGHT
   let scid = "ABCDEFGH"
   let now = if mode == 7 then 1800007200 else 1800000000
+  if mode == 8 then assert std.quic.handshake.feed s std.quic.packet.Initial (server.len + 1) "x" scid now 0
   assert std.quic.handshake.feed s std.quic.packet.Initial 3 server[3..server.len] scid now 0
   assert !s.hsready
-  assert std.quic.handshake.feed s std.quic.packet.Initial 0 server[0..15] scid now 0
+  let initial = std.quic.handshake.feed s std.quic.packet.Initial 0 server[0..15] scid now 0
+  if mode == 8 then {
+    assert !initial && s.error == std.quic.errors.PROTOCOL_VIOLATION
+    return
+  }
+  assert initial
   assert s.hsready && !s.verified
   assert keys s.hsread HSS && keys s.hswrite HSC
+  if mode == 9 then {
+    assert !std.quic.handshake.feed s std.quic.packet.Initial server.len "x" scid now 0
+    assert s.error == std.quic.errors.PROTOCOL_VIOLATION
+    return
+  }
+  if mode == 10 then assert std.quic.handshake.feed s std.quic.packet.Handshake (flight.len + 1) "x" scid now 0
   if mode == 1 then flight[flight.len - 1] = flight[flight.len - 1] ^ 1
   if mode == 2 then flight[flight.len - 37] = flight[flight.len - 37] ^ 1
   if mode == 4 then flight[34] = flight[34] ^ 1
@@ -55,6 +67,15 @@ fn run mode int = {
   assert std.quic.handshake.feed s std.quic.packet.Handshake 39 flight[39..flight.len] scid now 0
   if mode == 5 then flight[40] = flight[40] ^ 1
   let ok = std.quic.handshake.feed s std.quic.packet.Handshake 0 flight[0..45] scid now 0
+  if mode == 10 then {
+    assert !ok && s.error == std.quic.errors.PROTOCOL_VIOLATION
+    return
+  }
+  if mode == 11 then {
+    assert ok && !std.quic.handshake.feed s std.quic.packet.Handshake flight.len "x" scid now 0
+    assert s.error == std.quic.errors.PROTOCOL_VIOLATION
+    return
+  }
   if mode != 0 then {
     assert !ok && s.failed && !s.verified
     if mode < 4 || mode == 6 || mode == 7 then assert s.failedverify
@@ -196,6 +217,99 @@ fn phases = {
   assert std.quic.keys.sendready client (limit - 1) client.sendbase true 300 && client.phase
 }
 
+-- Exercise every protected packet-number width at both sides of a GHASH
+-- boundary. The tag authenticates the unprotected header through the PN.
+fn widths = {
+  use std.quic.packet std.quic.tls std.quic.crypto
+  var key = crypto.traffic (quictls.b32 APC)
+  for width in 1..5 {
+    for size in 15..18 {
+      var bytes = arr 80 byte
+      var p = 0
+      tls.put bytes p 1 (0x40 + width - 1)
+      tls.append bytes p "CID"
+      tls.put bytes p width 7
+      for j in 0..size { bytes[p + j] = byte (j + 1) }
+      let end = p + size + 16
+      assert crypto.seal key 7 bytes[0..p] bytes[p..end]
+      assert crypto.header key bytes[0..end] 4 false
+      if let header = packet.header bytes[0..end] 3 then {
+        var h = header
+        if let o = packet.unprotect bytes[0..end] h key 7 then {
+          assert o.number == 7 && o.offset == p && o.length == size
+          for j in 0..size { assert bytes[p + j] == byte (j + 1) }
+        } else assert false
+      } else assert false
+    }
+  }
+}
+
+fn phaseorder = {
+  use std.quic std.quic.keys std.quic.packet std.quic.transport
+  conn = transport.State { result = quic.Ok, peersize = 12, probe = -1 }
+  conn.hs.verified = true
+  quic.recovery.init conn.loss 1200
+  conn.loss.confirmed = true
+  let client = quictls.b32 APC
+  let server = quictls.b32 APS
+  keys.install conn.hs.app server client
+  var peer = keys.State { }
+  keys.install peer client server
+  let ping = decode "01"
+  transport.input conn (packet.seal peer.write packet.Application false 2 conn.local "" "" ping false) 0 0
+  keys.rotate peer 4
+  transport.input conn (packet.seal peer.write packet.Application true 4 conn.local "" "" ping false) 1 0
+  assert conn.result == quic.Ok && conn.hs.app.phase
+  transport.input conn (packet.seal peer.write packet.Application true 1 conn.local "" "" ping false) 2 0
+  assert conn.result == quic.Lost && conn.closecode == quic.errors.KEY_UPDATE
+}
+
+fn usage = {
+  use std.quic std.quic.transport std.quic.keys
+  for space in 0..3 {
+    conn = transport.State { result = quic.Again, probe = -1, idle = 30000000000 }
+    quic.recovery.init conn.loss 1200
+    conn.hs.hsready = space == 1
+    conn.earlyactive = space == 2
+    conn.loss.spaces[space].next = keys.PACKET_LIMIT - 2
+    assert transport.queue conn space (decode "01")
+    assert (transport.drive conn 0).len > 0
+    assert transport.queue conn space (decode "01")
+    assert (transport.drive conn 1).len == 0 && conn.closecode == quic.errors.AEAD_LIMIT_REACHED
+    assert (transport.drive conn 2).len > 0 && (transport.drive conn 3).len == 0
+  }
+  conn = transport.State { result = quic.Ok }
+  quic.recovery.init conn.loss 1200
+  conn.hs.verified = true
+  conn.invalidpackets = keys.INVALID_LIMIT - 2
+  var packetkey = quic.crypto.traffic (quictls.b32 APC)
+  let packet = quic.packet.seal packetkey quic.packet.Application false 0 conn.local "" "" "x" false
+  transport.input conn packet 0 0
+  assert conn.result == quic.Lost && conn.closecode == quic.errors.AEAD_LIMIT_REACHED
+}
+
+fn validationprobe = {
+  use std.quic std.quic.transport std.quic.packet std.quic.recovery std.quic.history
+  conn = transport.State { result = quic.Again, probe = -1, idle = 30000000000 }
+  recovery.init conn.loss 1200
+  conn.hs.hsready = true
+  conn.hs.hswrite = quic.crypto.traffic (quictls.b32 HSC)
+  conn.loss.handshakekeys = true
+  assert history.record conn.receive[0] 0 0
+  conn.receive[0].pending = true
+  for n in 0..10 { assert recovery.sent conn.loss 0 n 0 1200 true }
+  assert (transport.drive conn 1000000).len == 0 && conn.receive[0].pending
+  let probe = transport.drive conn 999000000
+  if let h = packet.header probe 12 then {
+    assert h.level == packet.Handshake && conn.loss.spaces[0].retired
+    var header = h
+    var bytes = copy probe[0..probe.len]
+    if let p = packet.unprotect bytes header conn.hs.hswrite 0 then {
+      assert p.length == 1 && bytes[p.offset] == 1
+    } else assert false
+  } else assert false
+}
+
 global conn std.quic.transport.State
 
 -- The peer opens stream credit after the handshake. The prefix has to
@@ -290,6 +404,10 @@ fn wireclose level std.quic.packet.Level, hex str, expected int, frame int, veri
     conn.hs.verified = true
     conn.result = std.quic.Ok
   } else if level == std.quic.packet.Handshake then {
+    conn.initialread = std.quic.crypto.initial "clientid" true
+    let initial = std.quic.packet.seal conn.initialread std.quic.packet.Initial false 0 conn.local conn.peer[0..12] "" (decode "01") false
+    std.quic.transport.input conn initial 0 1800000000
+    assert conn.firstpeer && conn.initialpeersize == 12
     conn.hs.hsready = true
     conn.hs.hsread = write
     conn.hs.hswrite = read
@@ -337,6 +455,7 @@ fn errors = {
   wireclose app "4001" 10 1 false
   wireclose app "0206000000" 10 2 false
   wireclose app "06000418000000" 0x10a 6 false
+  wireclose app "0600040d000000" 10 6 false
   wireclose app "06000404002000" 13 6 false
   wireclose app "06800020000100" 13 6 false
   wireclose std.quic.packet.Initial "0a0000" 10 10 false
@@ -504,10 +623,14 @@ fn main = {
   fullticket ()
   agreement ()
   errors ()
+  widths ()
+  phaseorder ()
+  usage ()
+  validationprobe ()
   phases ()
   prefixcredit ()
   firstopen ()
   parameters ()
-  for mode in 0..8 { run mode }
+  for mode in 0..12 { run mode }
   print "quichandshake: independent TLS transcript, traffic secrets, refusals and delayed stream credit passed\n"
 }

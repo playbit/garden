@@ -8,8 +8,10 @@ const STREAM_STATE int = 5
 const FINAL_SIZE int = 6
 const FRAME_ENCODING int = 7
 const TRANSPORT_PARAMETER int = 8
+const CONNECTION_ID_LIMIT int = 9
 const PROTOCOL_VIOLATION int = 10
 const CRYPTO_BUFFER_EXCEEDED int = 13
+const KEY_UPDATE int = 14
 const AEAD_LIMIT_REACHED int = 15
 
 fn alert description int -> int = 0x100 + description

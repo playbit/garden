@@ -557,13 +557,25 @@ fn dnspump lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.d
   if next == 0 || next > due then due else next
 }
 
+-- RFC 9000 §9: the client discards packets from unknown server addresses.
+-- A reset's apparent DCID may match another connection to this server.
+-- Linux could not send even a minimum datagram without fragmentation.
 fn incoming lookup ref Lookup, connections ref arr 4 Connection, bytes str = {
-  use std.quic
-  if bytes.len <= 8 || bytes.len > 1460 then return
-  if let hdr = decode quic.device.Datagram bytes[0..8] then {
+  use std.quic std.quic.device
+  if bytes.len < 8 || bytes.len > 1460 then return
+  if let hdr = decode device.Datagram bytes[0..8] then {
     var d = hdr
-    if d.kind != 1 then return
-    if lookup.expires != 0 && quic.device.same resolver d then {
+    if d.kind == 4 && bytes.len == 8 then {
+      for c in 0..4 {
+        if connections[c].live && device.same connections[c].peer d then {
+          states[c].result = quic.Lost
+          states[c].closing = false
+        }
+      }
+      return
+    }
+    if d.kind != 1 || bytes.len == 8 then return
+    if lookup.expires != 0 && device.same resolver d then {
       use std.quic.dns
       var ip = arr 4 byte
       let result = dns.answer bytes[8..bytes.len] lookup.query ip
@@ -576,13 +588,18 @@ fn incoming lookup ref Lookup, connections ref arr 4 Connection, bytes str = {
       } else dnsfinish lookup connections (if result == dns.Resolved then ip else arr 4 byte)
       return
     }
-    let now = monotime ()
+    let data = bytes[8..bytes.len]
+    var owner = -1
     for c in 0..4 {
-      if connections[c].live && quic.device.same connections[c].peer d && quic.transport.owns states[c] bytes[8..bytes.len] then {
-        quic.transport.input states[c] bytes[8..bytes.len] now (walltime () / 1000000000)
+      if !connections[c].live || !device.same connections[c].peer d then continue
+      if quic.transport.stateless states[c] data then {
+        states[c].result = quic.Lost
+        states[c].closing = false
         return
       }
+      if owner < 0 && quic.transport.owns states[c] data then owner = c
     }
+    if owner >= 0 then quic.transport.input states[owner] data (monotime ()) (walltime () / 1000000000)
   }
 }
 
