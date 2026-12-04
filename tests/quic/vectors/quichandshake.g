@@ -581,7 +581,7 @@ fn hybrid = {
 -- Drop the first flight. A probe retransmits the missing first fragment.
 -- A valid 1,100-byte Retry token leaves only small CRYPTO frames in
 -- each new Initial. They must carry the very same hybrid ClientHello.
-fn hybridretry = {
+fn hybridretry cidlen int = {
   use std.quic std.quic.transport std.quic.packet
   var entropy = arr 152 byte
   for i in 0..entropy.len { entropy[i] = byte i }
@@ -599,11 +599,13 @@ fn hybridretry = {
   retry[4] = 1
   retry[5] = 12
   for i in 0..12 { retry[6 + i] = entropy[76 + i] }
-  retry[18] = 20
-  for i in 0..20 { retry[19 + i] = byte i }
-  -- Go crypto/cipher.NewGCM with the public RFC 9001 section 5.8 key.
-  quiccrypto.unhex "c8b1b0d5b5f7a2979d7babfb1a0f8d34" retry[1139..1155]
-  transport.input conn retry timeout 10
+  retry[18] = byte cidlen
+  for i in 0..cidlen { retry[19 + i] = byte i }
+  -- Independent AES-GCM tags with the public RFC 9001 section 5.8 key.
+  let end = 19 + cidlen + 1100
+  let tag = if cidlen == 20 then "c8b1b0d5b5f7a2979d7babfb1a0f8d34" else "d1570bfc105744047651f94b9a7da5c2"
+  quiccrypto.unhex tag retry[end..end + 16]
+  transport.input conn retry[0..end + 16] timeout 10
   assert conn.hs.retried && conn.tokensize == 1100 && conn.loss.spaces[0].next == 3
   var off = 0
   for i in 0..conn.work.len {
@@ -618,6 +620,19 @@ fn hybridretry = {
     off = off + size
   }
   assert off == hello.len && (transport.drive conn timeout).len == 1200
+  -- The first server Initial acknowledges packet 3 and selects its own
+  -- 20-byte CID. All remaining queued fragments must fit that header.
+  let servercid = "abcdefghijklmnopqrst"
+  let ack = packet.seal conn.initialread packet.Initial false 0 conn.local servercid "" (decode "0203000000") false
+  transport.input conn ack timeout 10
+  assert conn.firstpeer && conn.peersize == servercid.len && conn.result == quic.Again
+  var wire = transport.drive conn timeout
+  var hdr = try packet.header wire 12
+  assert quiccrypto.same wire[hdr.dcid..hdr.dcid + hdr.dlen] servercid
+  let opened = try packet.unprotect wire hdr conn.initialwrite 4
+  let w = ref conn.work[1]
+  assert opened.number == 4 && w.pn == 4 && w.size <= opened.length
+  assert quiccrypto.same wire[opened.offset..opened.offset + w.size] w.frame[0..w.size]
 }
 
 fn versionnegotiation = {
@@ -671,7 +686,8 @@ fn main = {
   initialwindow ()
   versionnegotiation ()
   hybrid ()
-  hybridretry ()
+  hybridretry 20
+  hybridretry 8
   ticketwindow ()
   fullticket ()
   agreement ()

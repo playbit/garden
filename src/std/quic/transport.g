@@ -333,15 +333,16 @@ fn stateless s ref State, bytes str -> bool = {
 
 -- The fixed Initial prefix and CID length fields take 7 bytes. Length,
 -- packet number and tag take 2, 4 and 16. The CIDs and token vary.
-fn initialroom s ref State -> int = {
-  1200 - 7 - s.peersize - s.local.len - packet.varsize s.tokensize - s.tokensize - 2 - 4 - 16
+fn initialroom s ref State, destlen int -> int = {
+  1200 - 7 - destlen - s.local.len - packet.varsize s.tokensize - s.tokensize - 2 - 4 - 16
 }
 
 -- A Retry keeps the ClientHello and packet number sequence. Its new
 -- destination CID selects fresh Initial keys and restarts loss recovery.
 -- RFC 9000 section 17.2.5.3 preserves packet numbers across Retry.
--- Allow 7 bytes for CRYPTO type, offset and length when splitting the
--- ClientHello. Wait for 1-RTT to retransmit the prefix under the new CID.
+-- Queue fragments for the longest CID the first server Initial can select,
+-- with 7 bytes for CRYPTO type, offset and length. Wait for 1-RTT to
+-- retransmit the prefix under the new CID.
 fn handleretry s ref State, bytes str, h ref retry.Header = {
   let cid = bytes[h.src..h.src + h.srclen]
   let token = bytes[h.token..bytes.len - 16]
@@ -364,7 +365,7 @@ fn handleretry s ref State, bytes str, h ref retry.Header = {
   s.loss.spaces[0].next = initialpn
   s.loss.spaces[2].next = applicationpn
   for i in 0..s.work.len { s.work[i].live = false }
-  assert initialflight s s.hs.transcript[0..s.hs.used] (recovery.smaller 940 (initialroom s - 7))
+  assert initialflight s s.hs.transcript[0..s.hs.used] (recovery.smaller 940 (initialroom s s.peer.len - 7))
 }
 
 -- RFC 9000 sections 6.2 and 17.2.1. A v1-only client abandons a
@@ -747,7 +748,7 @@ fn drive s ref State, now int -> arr byte = {
   var p = 0
   if s.receive[space].pending then {
     var ack = history.encode s.receive[space] s.receive[space].count now
-    let room = if space == 0 then recovery.smaller payload.len (initialroom s) else payload.len
+    let room = if space == 0 then recovery.smaller payload.len (initialroom s s.peersize) else payload.len
     if ack.len > room then ack = history.encode s.receive[space] 1 now
     if k < 0 || ack.len + s.work[k].size <= room || s.probe != space then {
       if k >= 0 && ack.len + s.work[k].size > room then k = -1
