@@ -45,7 +45,7 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)" --provider g
 ```
 
-For the milestone 3 server-identity check, build the Go 1.27.4 fixture from
+For the milestone 3 dual-account and server-identity checks, build the Go 1.27.4 fixture from
 [garden-ap PR 7](https://github.com/playbit/garden-ap/pull/7). Run both guest
 workloads with an OpenSSL that supports ML-DSA and seed-only key output
 (tested with 3.6.4).
