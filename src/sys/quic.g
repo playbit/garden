@@ -512,7 +512,7 @@ fn dnsfinish lookup ref Lookup, connections ref arr 4 Connection, ip arr 4 byte 
   for i in 0..lookup.count {
     if let saved = lookup.requests[i] then {
       var req = saved
-      if !std.quic.x509.equal lookup.name req.body[0..int req.namesize] then {
+      if !std.quic.x509.matches lookup.name req.body[0..int req.namesize] then {
         lookup.requests[waiting] = Some req
         waiting = waiting + 1
       } else {

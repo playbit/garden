@@ -581,7 +581,7 @@ static void dns_finish(const uint8_t ip[4]) {
     unsigned waiting = 0;
     for (unsigned i = 0; i < lookup.count; i++) {
         struct dns_dial* dial = &lookup.dials[i];
-        if (dial->request.name_len != length || memcmp(dial->request.data, name, length)) {
+        if (dial->request.name_len != length || !dns_same_name(dial->request.data, name, length)) {
             lookup.dials[waiting++] = *dial;
             continue;
         }

@@ -59,6 +59,15 @@ fn dns = {
   assert quic.dns.answer response[0..end] q ip == quic.dns.Failed
   response[13] = 98
   assert quic.dns.answer response[0..end] q ip == quic.dns.Ignore
+
+  response[2] = 0x81
+  response[3] = 0x83
+  assert quic.dns.answer response[0..end] q ip == quic.dns.Ignore
+  response[13] = 111
+  response[9] = 1
+  assert quic.dns.answer response[0..end] q ip == quic.dns.Ignore
+  response[9] = 0
+  assert quic.dns.answer response[0..end] q ip == quic.dns.Failed
 }
 
 fn dnsfallback = {
@@ -95,28 +104,31 @@ fn dnsfallback = {
   assert dns.answer good plain ip == dns.Resolved && std.ap.equal ip (decode "c0000207")
 }
 
--- Two AP dials and a different blob origin arrive before DNS answers.
--- Completing the AP question must leave the origin waiting for its own.
+-- A and a share their NXDOMAIN. The blob origin z can proceed immediately.
 fn concurrentdns = {
   let replies, results = channel std.quic.ConnOffer 3
   -- Start with the route question outstanding on the UDP device.
   var lookup = sys.quic.Lookup { expires = monotime () + 5sec }
-  push lookup.name 97
+  push lookup.name 65
+  lookup.query = std.quic.dns.question lookup.name (arr 2 byte) true
+  sys.quic.resolver = std.quic.device.Address { port = 53 }
   var connections = arr 4 sys.quic.Connection
   for i in 0..3 {
     var req = std.quic.Request { head = std.quic.Header { op = std.quic.Connect }, port = u16 (443 + i), namesize = 1, alpnsize = 1, casize = 1, reply = clone replies }
-    req.body[0] = if i == 1 then 122 else 97
+    req.body[0] = if i == 0 then 65 else if i == 1 then 122 else 97
     req.body[1] = 98
     req.body[2] = 99
     sys.quic.dial lookup connections req
   }
   assert lookup.count == 3
-  sys.quic.dnsfinish lookup connections (arr 4 byte)
+  -- A UDP datagram from the resolver containing the matching negative reply.
+  let nxdomain = decode "010035000000000000008183000100000000000001610000010001"
+  sys.quic.incoming lookup connections nxdomain
+  assert lookup.count == 1 && lookup.expires == 0
   for _ in 0..2 {
     let reply = try recv results
     assert reply.head.status == std.quic.Lost
   }
-  assert lookup.count == 1
   select {
     recv results _ => panic "different hostname received the first answer"
     default => {}

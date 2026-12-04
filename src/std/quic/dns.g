@@ -72,9 +72,9 @@ fn name msg str, pos ref int -> opt buffer 255 byte = {
 type Answer = enum#byte Ignore#0 | Failed#1 | Resolved#2 | RetryPlain#3
 
 -- RFC 6891 section 7. OPT may appear anywhere in the additional section.
-fn formerr msg str, start int, edns bool -> Answer = {
+fn erroranswer msg str, start int, retryplain bool -> Answer = {
   let answers = word msg 6 + word msg 8
-  var plain = edns
+  var plain = retryplain
   var p = start
   for i in 0..answers + word msg 10 {
     if let _ = name msg p then { } else return Ignore
@@ -93,14 +93,14 @@ fn answer msg str, query str, ip ref arr 4 byte -> Answer = {
   let questionend = query.len - (if edns then OPT_SIZE else 0)
   if questionend < 18 then return Ignore
   let rcode = msg[3] & 15
-  if word msg 4 == 0 && rcode == 1 && msg[2] & 2 == 0 then return formerr msg 12 edns
+  if word msg 4 == 0 && rcode == 1 && msg[2] & 2 == 0 then return erroranswer msg 12 edns
   if word msg 4 != 1 then return Ignore
   var p = 12
   if let echoed = name msg p then {
     if !x509.equal echoed query[12..questionend - 4] || p + 4 > msg.len || word msg p != 1 || word msg (p + 2) != 1 then return Ignore
     p = p + 4
     if msg[2] & 2 != 0 then return Failed
-    if rcode == 1 then return formerr msg p edns
+    if rcode == 1 || rcode == 3 then return erroranswer msg p (rcode == 1 && edns)
     if rcode != 0 then return Ignore
     var owner = echoed
     for _ in 0..word msg 6 {

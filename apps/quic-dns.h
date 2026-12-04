@@ -23,6 +23,13 @@ static uint8_t dns_lower(uint8_t c) {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 }
 
+static int dns_same_name(const uint8_t* a, const uint8_t* b, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (dns_lower(a[i]) != dns_lower(b[i]))
+            return 0;
+    return 1;
+}
+
 static void dns_begin(const struct quic_connect* q, uint64_t deadline) {
     lookup.retry = 0;
     lookup.expires = deadline;
@@ -84,11 +91,10 @@ enum dns_result { DNS_IGNORE, DNS_FAILED, DNS_ADDRESS, DNS_RETRY_PLAIN };
 
 /* RFC 6891 section 7: FORMERR without OPT means the resolver may only
  * understand ordinary DNS. An EDNS-aware resolver includes OPT in its error. */
-static enum dns_result dns_formerr(const uint8_t* msg, size_t n, size_t p) {
+static enum dns_result dns_error(const uint8_t* msg, size_t n, size_t p, int plain) {
     size_t  answers = dns_word(msg + 6) + dns_word(msg + 8);
     size_t  records = answers + dns_word(msg + 10);
     uint8_t owner[255];
-    int     plain = lookup.query[11] != 0;
     for (size_t i = 0; i < records; i++) {
         if (!dns_name(msg, n, &p, owner) || n - p < 10)
             return DNS_IGNORE;
@@ -110,7 +116,7 @@ static enum dns_result dns_answer(const uint8_t* msg, size_t n, uint8_t ip[4]) {
         return DNS_IGNORE;
     unsigned rcode = msg[3] & 15;
     if (dns_word(msg + 4) == 0 && rcode == 1 && !(msg[2] & 2))
-        return dns_formerr(msg, n, 12);
+        return dns_error(msg, n, 12, lookup.query[11] != 0);
     if (dns_word(msg + 4) != 1)
         return DNS_IGNORE;
     uint8_t wanted[255], actual[255];
@@ -122,8 +128,8 @@ static enum dns_result dns_answer(const uint8_t* msg, size_t n, uint8_t ip[4]) {
     p += 4;
     if (msg[2] & 2)
         return DNS_FAILED;
-    if (rcode == 1)
-        return dns_formerr(msg, n, p);
+    if (rcode == 1 || rcode == 3) /* FORMERR or NXDOMAIN */
+        return dns_error(msg, n, p, rcode == 1 && opt);
     if (rcode)
         return DNS_IGNORE;
     for (size_t i = 0; i < dns_word(msg + 6); i++) {
