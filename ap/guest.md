@@ -210,6 +210,11 @@ device secret, the vault stays locked and Home opens signed out. The
 original device secret opens the earlier credential until a reset commits.
 Home asks before resetting. If replica cleanup is pending, Home offers
 to retry sign-in with the key already entered.
+To sign in from Home, enter the email and paste the key into **Account key**.
+The field accepts the 23-character Playbit account key or the 136 lowercase
+hex digits of a recovered `GAC1` package. Home masks both forms and sends
+the credential directly to the vault. The AP receives the email and slot.
+
 Only Home and the AP cell receive the account Channel. Home deposits the
 account key with the vault and submits a generation and a key slot with
 each attempt. The AP cell offers a confirmed identity after SignedIn and

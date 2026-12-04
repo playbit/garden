@@ -1,11 +1,3 @@
--- The host or Home deposits one recovered credential into a sign-in slot.
--- The complete package is authenticated as one local vault row.
-const MAGIC str = "GAC1"
-
-const SIZE int = 68
-
-fn valid encoded str -> bool = encoded.len == SIZE && same encoded[0..4] MAGIC && !same encoded[4..20] (arr 16 byte)
-
 scrub fn signboth ed str, pq str, account str, transcript str, randomness str, out ref std.vault.AccountReply -> bool = {
   if ed.len != 32 || pq.len != 32 || account.len != 16 then return false
   let expanded = sign.expandseed ed
@@ -65,7 +57,7 @@ scrub fn signrow c ref Compartment, row ref Row, expected str, message str, repl
   let encoded = plain[0..int row.size]
   let dual = row.kind == DUAL_ACCOUNT
   if dual then {
-    if !valid encoded then {
+    if !std.account.dualkey encoded then {
       reply.status = vault.Damaged
       return false
     }

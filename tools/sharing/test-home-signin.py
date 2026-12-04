@@ -17,7 +17,7 @@ adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 pong = adapter.pong
 
-def run(host, native):
+def run(host, native, dual):
     os.umask(0o077)
     # Short: the instance's sockets are paths, and a worktree's _build is deep.
     name = "hs" + secrets.token_hex(4)
@@ -29,6 +29,10 @@ def run(host, native):
     alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     keys = {}
     for actor in ("alice", "bob"):
+        if dual and actor == "bob":
+            subprocess.run(["node", pong.REPO / "ap/testdata/account-proof-v1.mjs", private, actor], check=True)
+            keys[actor] = (private / (actor + ".seed")).read_text().strip()
+            continue
         seed = secrets.token_bytes(16)
         value = int.from_bytes(seed, "big")
         digits = ""
@@ -87,7 +91,7 @@ def run(host, native):
         """Where Home drew this text, or a line that starts with it."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            matches = re.findall(r'text at (\d+),(\d+).* visible .* "' + re.escape(text) + ('' if starts else '"'), tree())
+            matches = re.findall(r'text at -?\d+,-?\d+.* visible (\d+),(\d+) .* "' + re.escape(text) + ('' if starts else '"'), tree())
             if matches:
                 return tuple(map(int, matches[-1 if last else 0]))
             time.sleep(.08)
@@ -116,8 +120,9 @@ def run(host, native):
         paste(actor + "@example.invalid")
         label(actor + "@example.invalid")
         key(15)
-        paste(keys[key_owner or actor])
-        label("*" * 23)
+        entered = keys[key_owner or actor]
+        paste(entered)
+        label("*" * len(entered))
 
     def local():
         assert root == pong.src(name, "hash", "main", "local.main").split()[0]
@@ -350,5 +355,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
     parser.add_argument("--native-clipboard", action="store_true", help="use an unlocked Mac window and a named AppKit pasteboard")
+    parser.add_argument("--dual", action="store_true", help="use a recovered dual credential for Bob and a classical key for Alice")
     args = parser.parse_args()
-    run(args.host, args.native_clipboard)
+    run(args.host, args.native_clipboard, args.dual)

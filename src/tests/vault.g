@@ -481,7 +481,7 @@ fn second = {
   assert vault.storelocal fsrole "epoch" vault.MEMBERSHIP (byte (u32 std.vault.EpochKey)) (arr 32 byte) false == std.vault.Ok
   assert vault.kept.version == vault.MEMBERSHIP_VERSION
   var encoded = arr 68 byte
-  for i in 0..4 { encoded[i] = vault.accountproof.MAGIC[i] }
+  for i in 0..4 { encoded[i] = account.DUAL_MAGIC[i] }
   assert vault.deposit (account.keyname 2) encoded == std.vault.Invalid
   assert vault.kept.version == vault.MEMBERSHIP_VERSION
   for i in 4..68 { encoded[i] = byte i }

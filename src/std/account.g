@@ -27,6 +27,13 @@ fn serial packet str -> u64 = {
   n
 }
 
+-- Recovered credential v1 carries the account ID, classical secret and ML-DSA seed.
+const DUAL_MAGIC str = "GAC1"
+
+const DUAL_BYTES int = 68
+
+fn dualkey encoded str -> bool = encoded.len == DUAL_BYTES && ap.equal encoded[0..4] DUAL_MAGIC && !ap.equal encoded[4..20] (arr 16 byte)
+
 fn seed text str -> opt arr 16 byte = {
   if text.len != 23 || text[0] != 97 then return None
   let alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"

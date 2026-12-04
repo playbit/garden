@@ -55,6 +55,7 @@ fn main = {
   snapshots ()
   fragments ()
   dialogeof ()
+  recoveredkey ()
   resetpending seed
   profiles ()
   print "Garden AP transcript and encryption vectors passed\n"
@@ -157,6 +158,29 @@ fn dialogeof = {
   }
 }
 
+-- Home accepts the same encoded recovery package as the host profile tool.
+fn recoveredkey = {
+  use sys.home.signin std.account
+  let digits = "0123456789abcdef"
+  var package = arr account.DUAL_BYTES byte
+  for i in 0..package.len { package[i] = byte i }
+  for i in 0..4 { package[i] = account.DUAL_MAGIC[i] }
+  var text = buffer 136 byte
+  for b in package {
+    push text digits[int b / 16]
+    push text digits[int b % 16]
+  }
+  var result = buffer account.DUAL_BYTES byte
+  assert signin.readkey text result && std.ap.equal package result
+  trim result
+  text[text.len - 1] = 122
+  assert !signin.readkey text result
+  trim result
+  text[text.len - 1] = 51
+  for i in 8..40 { text[i] = 48 }
+  assert !signin.readkey text result
+}
+
 -- A reset can commit before physical cleanup finishes. Only a fresh deposit
 -- may resume the held sign-in; another reset could erase newer vault items.
 fn resetpending seed arr 16 byte = {
@@ -169,13 +193,13 @@ fn resetpending seed arr 16 byte = {
   for attempt in 0..3 {
     signin.dialog = true
     signin.error = signin.Locked
-    signin.secret = seed
+    for b in seed { push signin.secret b }
     signin.reset ()
     let reset = try decode vault.Request signin.outgoing
     assert reset.op == vault.Reset
     if attempt == 0 then {
       signin.kept (encode vault.Reply { serial = reset.serial, status = vault.Locked })
-      assert signin.error == signin.Unkept && std.ap.equal signin.secret (arr 16 byte)
+      assert signin.error == signin.Unkept && signin.secret.len == 0
     } else {
       signin.kept (encode vault.Reply { serial = reset.serial, status = vault.Full })
       assert signin.error == signin.ResetPending && !signin.pending && !signin.editing ()
@@ -192,7 +216,7 @@ fn resetpending seed arr 16 byte = {
       }
     }
     signin.cancel ()
-    assert !signin.dialog && std.ap.equal signin.secret (arr 16 byte)
+    assert !signin.dialog && signin.secret.len == 0
   }
 }
 

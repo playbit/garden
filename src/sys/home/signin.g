@@ -34,7 +34,7 @@ global resetting bool = false
 -- the address the AP client signs in with.
 global slot byte = 0
 
-global secret arr 16 byte = arr 16 byte
+global secret buffer std.account.DUAL_BYTES byte
 global address buffer 254 byte = buffer 254 byte
 
 fn request op byte, body str = {
@@ -43,7 +43,8 @@ fn request op byte, body str = {
 }
 
 fn wipe = {
-  for i in 0..16 { secret[i] = 0 }
+  erasebytes secret[0..secret.len]
+  trim secret
   depositing = false
   resetting = false
 }
@@ -51,6 +52,7 @@ fn wipe = {
 fn close = {
   use std.ui
   email = ui.Field { }
+  erasebytes key.text
   key = ui.Field { }
   wipe ()
   pending = false
@@ -198,6 +200,24 @@ fn reply packet str = {
   }
 }
 
+scrub fn readkey text str, out ref buffer std.account.DUAL_BYTES byte -> bool = {
+  if text.len == 23 then {
+    if let seed = std.account.seed text then {
+      for b in seed { push out b }
+      return true
+    }
+    return false
+  }
+  if text.len != 2 * std.account.DUAL_BYTES then return false
+  for i in 0..std.account.DUAL_BYTES {
+    let hi = look.hexdigit text[2 * i]
+    let lo = look.hexdigit text[2 * i + 1]
+    if hi < 0 || lo < 0 then return false
+    push out (byte (hi * 16 + lo))
+  }
+  std.account.dualkey out
+}
+
 fn submit = {
   use std.ui
   if pending || error == Unconfirmed || error == Locked then return
@@ -220,7 +240,7 @@ fn submit = {
     ui.again ()
     return
   }
-  if key.len != 23 || email.len == 0 || email.len > 254 then {
+  if key.len != 23 && key.len != 2 * std.account.DUAL_BYTES || email.len == 0 || email.len > 254 then {
     error = Missing
     ui.again ()
     return
@@ -247,15 +267,17 @@ fn submit = {
     let b = email.text[i]
     push address (if b >= 65 && b <= 90 then b + 32 else b)
   }
-  let decoded = std.account.seed key.text[0..23]
+  wipe ()
+  let valid = readkey key.text[0..key.len] (ref secret)
+  erasebytes key.text
   key = ui.Field { }
-  if let bytes = decoded then {
-    secret = bytes
+  if valid then {
     slot = 1
     error = Clear
     pending = true
     deposit ()
   } else {
+    wipe ()
     error = Refused
     second = true
   }

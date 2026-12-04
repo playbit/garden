@@ -271,7 +271,7 @@ fn classicalpart c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_
   var encoded = buffer vault.VALUE_MAX byte
   let found = readrow c row encoded
   if found != vault.Ok then return found
-  let valid = accountproof.valid encoded && row.purpose == purposeof vault.Derives
+  let valid = std.account.dualkey encoded && row.purpose == purposeof vault.Derives
   if valid then {
     trim out
     for b in encoded[20..36] { push out b }
@@ -502,12 +502,12 @@ fn unlock secret str = {
 
 -- The account's compartment gains a key item kept to derive.
 fn deposit name str, secret str -> std.vault.Status = {
-  use std.vault
+  use std.vault std.account
   let available = ready ()
   if available != vault.Ok then return available
-  let dual = secret.len == accountproof.SIZE
+  let dual = secret.len == account.DUAL_BYTES
   if dual then {
-    if !accountproof.valid secret || !same name (std.account.keyname 1) && !same name (std.account.keyname 2) then return vault.Invalid
+    if !account.dualkey secret || !same name (account.keyname 1) && !same name (account.keyname 2) then return vault.Invalid
   } else if secret.len < vault.SECRET_MIN || secret.len > vault.SECRET_MAX then return vault.Invalid
   for i in 0..CLIENTS {
     if compartments[i].live && compartments[i].account then {
@@ -597,7 +597,7 @@ fn confirm c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
   let place = find c (nametag c q.name)
   if place >= 0 && kept.rows[place].kind == DUAL_ACCOUNT then {
     var encoded = buffer vault.VALUE_MAX byte
-    let matches = readrow c kept.rows[place] encoded == vault.Ok && accountproof.valid encoded && same encoded[4..20] q.data[2..18]
+    let matches = readrow c kept.rows[place] encoded == vault.Ok && std.account.dualkey encoded && same encoded[4..20] q.data[2..18]
     erasebytes encoded[0..encoded.len]
     if !matches then return vault.Invalid
   }
