@@ -104,28 +104,29 @@ struct graph {
     /* 0 clean, 1 private edits, -1 error or conflicting proposed head. */
     int (*private_edits)(struct graph*, const struct session*, const uint8_t* next_root);
     int (*save_assets)(struct graph*, int64_t writer, const struct session*);
-    struct kv*          s;   /* the embedder's, open */
-    struct out*         out; /* the embedder's: what an operation answers */
-    struct out*         err; /* and what is wrong, the compiler's diagnostics among it */
-    struct kvt          t;
-    uint64_t            now_ms;   /* the embedder's time, for a write's clock */
-    int                 changed;  /* an operation committed a transaction */
-    uint32_t            puts;     /* objects a write put that the store did not hold */
-    uint8_t             last[32]; /* the hash the last operation printed: a root, a commit */
-    int64_t             r0;       /* the operation's readers of root 0 and root 1 */
-    int64_t             r1;
-    struct unit         u;
-    char*               unit_mem;
-    struct checker*     ck;
-    char*               passes;
-    struct source_work* source; /* direct definition references and the component walk */
-    struct graph_model* m;      /* the tree */
-    struct graph_model* text;   /* a put's or a replace's text, in the passes, which neither runs */
-    uint8_t*            def;  /* a definition object being written: its kind byte, then its bytes */
-    uint8_t*            obj;  /* a namespace or commit object being assembled, the same */
-    struct apps*        apps; /* the apps a ref's advance folds, outside the passes, or read */
-    uint32_t            file_of[NS_MAX];     /* each namespace's file in the unit, plus one */
-    uint8_t             ns_hash[NS_MAX][32]; /* each namespace's object, as stored */
+    struct kv*           s;   /* the embedder's, open */
+    struct out*          out; /* the embedder's: what an operation answers */
+    struct out*          err; /* and what is wrong, the compiler's diagnostics among it */
+    struct kvt           t;
+    uint64_t             now_ms;   /* the embedder's time, for a write's clock */
+    int                  changed;  /* an operation committed a transaction */
+    uint32_t             puts;     /* objects a write put that the store did not hold */
+    uint8_t              last[32]; /* the hash the last operation printed: a root, a commit */
+    int64_t              r0;       /* the operation's readers of root 0 and root 1 */
+    int64_t              r1;
+    struct unit          u;
+    char*                unit_mem;
+    struct checker*      ck;
+    char*                passes;
+    struct source_cache* source_cache; /* recursive members decoded during the read transaction */
+    struct source_work*  source;       /* direct definition references and the component walk */
+    struct graph_model*  m;            /* the tree */
+    struct graph_model*  text; /* a put's or a replace's text, in the passes, which neither runs */
+    uint8_t*             def; /* a definition object being written: its kind byte, then its bytes */
+    uint8_t*             obj; /* a namespace or commit object being assembled, the same */
+    struct apps*         apps; /* the apps a ref's advance folds, outside the passes, or read */
+    uint32_t             file_of[NS_MAX];     /* each namespace's file in the unit, plus one */
+    uint8_t              ns_hash[NS_MAX][32]; /* each namespace's object, as stored */
 };
 
 /* The bytes of the work memory graph_attach takes. */

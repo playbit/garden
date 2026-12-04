@@ -734,12 +734,19 @@ an immutable record and a directory can coexist at this key.
 
 The directory occupies one 2 MiB block. Offset 0 holds the eight ASCII
 bytes `GRDNJNL1`. At offset 8 are 18 consecutive 16-byte manifest IDs,
-for sixteen filesystem writers, the sequential stage and the receiving stream. A zero slot is empty. Creation commits a new
+for sixteen filesystem writers, the sequential stage and the receiving stream.
+Offset 296 holds either eight zero bytes or ASCII `GRDNSEL1`. The latter
+introduces sixteen more 16-byte slots starting at offset 304. Each file
+handle owns its matching ciphertext slot during a private save. Creating
+the first such draft commits the extension tag with its slot. Earlier
+directories have a zero-filled tail. An earlier reader can use its original
+slots and leaves the extension for a later sweep. A zero slot is empty. Creation commits a new
 manifest together with its slot. A checkpoint commits a written extent and
 its manifest entry together. Rewrites go through the same owner. Publication
 sets the manifest length, installs the immutable index entry and clears the
-directory slot in one commit. `recordpublish` queues that commit in order.
-`recordfinish` waits for durability.
+directory slot in one commit. Directory creation, extent checkpoints and
+ordinary retirement queue in commit order. `recordpublish` returns after
+local publication. `recordfinish` waits for that generation and its predecessors.
 
 Discard, duplicate seal and boot recovery clear the slot and retire the
 manifest. The store's ownership walk reclaims its descendants even when the
@@ -778,6 +785,31 @@ the eight bytes `GRDNSHR1` under SHA-256 of `GRDNSHR1` followed by the
 32-byte descriptor ID after verifying the blob. A private file with the
 same bytes supplies no public receipt. Source separately owns the program
 roots that select the retained public records.
+
+### Encrypted retained files (GRDNEBL1)
+
+The private file ID is SHA-256 of a 152-byte encrypted descriptor.
+Bytes 0–7 are ASCII `GRDNEBL1`, bytes 8–39 hold a fresh 32-byte salt,
+bytes 40–135 are ciphertext and bytes 136–151 are its AES-256-GCM tag.
+The decrypted 96 bytes contain the ordinary 64-byte `GRDNBLB1` descriptor
+and SHA-256 of the stored payload ciphertext, including its tags. The
+provider carries the encrypted descriptor and payload as two ordinary v1
+blobs with zero content times. A retry reuses those blobs. A fresh seal
+draws a fresh salt. A person reopening an older public blob uses its
+existing descriptor and Blob ID.
+
+The descriptor and payload use separate working keys from the epoch.
+For each, HMAC-SHA256 of `GRDNEBL1 || filesystem[16] || epoch[32] ||
+salt[32] || purpose[1]`, under its working key, produces an AES-256 key.
+Purpose 1 selects the descriptor. The context is its authenticated data
+and its nonce is twelve zero bytes. Purpose 2 selects the payload. Each
+16,384-byte plaintext chunk has its own 16-byte tag. An empty file has
+one tagged empty chunk. The nonce is four zero bytes followed by the
+big-endian 64-bit chunk index. Append the plaintext descriptor's SHA-256
+and three little-endian 64-bit values to the context for authenticated
+data. They are the plaintext offset, total size and chunk length.
+The reader verifies all chunks and the original file digest before it
+publishes the decoded revision. [Encoder and reader](../src/sys/fs/privateblob.g)
 
 ### Retained source resources
 
@@ -1078,9 +1110,256 @@ Within one boot a restarted service skips IDs already published in its
 granted range. Replacements retain the original ID even after range
 exhaustion. See [allocating and testing File IDs](running.md#local-file-service).
 
+### Private membership records
+
+An invitation is `GRDNINV1 || filesystem[16] || account[16] ||
+owner_public_key[1952] || floor[32] || signature[64]`.
+The account signs SHA-256 of `garden.fs.account.v1\0 || purpose[1] ||
+account[16] || digest[32]` with Ed25519. For an invitation the purpose is
+1 and the digest is SHA-256 of the preceding 2,024 bytes. A device
+certificate uses purpose 2 and the device credential digest. A possession
+proof uses purpose 3 and the one-use enrollment challenge digest. The floor
+names the earliest acceptable current policy at admission.
+
+For a cross-account invitation, append a 168-byte offer to this bootstrap.
+Its prefix is `GRDNOFR1 || owner_account[16] || recipient_account[16] ||
+SHA256(bootstrap)[32] || random_nonce[32]`. Append the owner's 64-byte
+account signature with purpose 4 over the prefix digest. The authenticated
+recipient accepts by signing the digest of the complete offer with purpose
+5. The issuer checks both registered keys. Its receipt is `GRDNCNS1 ||
+SHA256(offer)[32] || owner_verifier[32] || recipient_verifier[32]` followed
+by its 64-byte Ed25519 signature over those 104 bytes. The issuer pin is
+part of the image. The two endpoints check their locally selected accounts
+and exact offer before using the attested verifiers. The recipient stores
+the verified bootstrap using the existing mount pin format.
+
+The founder commits each locally created membership successor in an immutable
+admission record. The successor epoch number determines the lookup key.
+For epoch 2, hash `garden.fs.founding.reader.v1 || filesystem[16]` with
+SHA-256. For epoch 3 and later, append the preceding 32-byte policy head to
+that input before hashing. This applies to both admission and removal. The
+80-byte header is `GRDNRDR1 || policy_size_le32 || cache_size_le32 ||
+founder_device[32] || successor_head[32]`. The payload is the signed
+successor policy, its close, and the founder’s addressed `GRDNRST1` cache.
+The cache lists each distinct (account ID, verifier) pair used to sign
+device certificates in the successor roster. A continuing device can keep
+its certificate when its account signs a replacement device with a new key. If the successor’s policy index is missing at
+boot, recovery reads the admission record for that predecessor, verifies
+the signature, epoch number and preceding head, materializes the exact
+cache, and indexes the signed policy. The candidate epoch secret occupies
+one vault slot per predecessor head, including after interrupted attempts.
+
+A removal notice starts with `GRDNROT1 || transition_size_le32`, followed
+by a transition box under the previous epoch key and a roster box under the
+successor key. The transition plaintext starts with the signed policy and
+close size (4 bytes), SHA-256 of the roster box (32), removed account (16),
+founder device (32) and the founder’s first and last file IDs (8 each,
+little-endian). The signed policy and close follow, then pairs of
+`device[32] || hybrid_epoch_wrap[1169]` for every continuing device except
+the founder, in device ID order. The founder retains its own wrap locally.
+Each receiver reconstructs the expected roster from its previous verified
+grants and checks it against the owner-signed roster hash. It also checks
+the complete list of addressed devices before advancing. A continuing
+device imports its own wrap against the owner-signed epoch commitment.
+
+```mermaid
+sequenceDiagram
+    participant O as Founder
+    participant C as Continuing device
+    participant R as Removed device
+    O->>O: Commit signed close and successor roster
+    O->>C: Removal notice with addressed wraps
+    O->>R: Same removal notice
+    C->>C: Verify close, import own wrap and open new files
+    R->>R: Verify close and retire old write authority
+```
+
+A lost-device notice uses `GRDNREP1` with the same two boxes. Between the
+founder allocation and the signed policy it carries the retired device ID
+(32 bytes), replacement enrollment (3,280), its account and verifier (48),
+and a Playbit-attested invitation packet and receipt (2,424). The old device
+can verify the close using its previous key. Other continuing devices can
+import their addressed wraps. The replacement gets its keys separately
+using the invitation it accepted.
+
+A delivery starts with `GRDNKPK3 || nonce_wrap[1169] || frames_size_le32`.
+The hybrid nonce wrap is addressed to the new device. Its context epoch is
+SHA-256 of `garden.fs.reader.delivery.v3 || invitation_policy_head[32]`.
+The first length-prefixed transition box holds an inventory followed by
+the filesystem owner's 3,309-byte ML-DSA-65 signature. The inventory
+starts with a little-endian uint32 count and lists the sealed size
+(little-endian uint32) and signed statement ID (32 bytes) of each group in
+delivery order. The count is at most 64. The signature uses the owner
+context and signs SHA-256 of `garden.fs.reader.inventory.v1`, the canonical
+HPKE context binding, SHA-256 of the nonce wrap, SHA-256 of all subsequent
+length-prefixed epoch boxes and SHA-256 of the inventory, concatenated in
+that order. This binds the snapshot to the recipient, accepted predecessor
+and exact signed policy chain. The group inventory and signature stay
+encrypted to the recipient.
+
+Following the inventory are two to seventeen pairs of length-prefixed transition boxes under
+that random key, in epoch order, bound to the filesystem and invitation
+head. Each length prefix is a little-endian uint32. The first box for genesis holds the original founder verifier (32 bytes),
+the first successor’s 64-byte account signature on the founding device ID,
+and the accepted first invitation and issuer receipt (2,424 bytes). The
+accepted offer binds the genesis head and filesystem owner key. The
+recipient verifies the original enrollment, then uses the Playbit-attested
+founder key to verify the same filesystem, founder account, writer key and
+hybrid wrapping key. This evidence applies only to the sole root writer of
+genesis. The first box for each subsequent epoch lists the account ID (16 bytes) and verifier (32) for every distinct
+signer in that epoch’s roster. Every signer entry includes its 2,256-byte
+invitation packet and 168-byte issuer receipt. Regenerating delivery after
+account-key rotation uses the evidence retained for the original signer.
+The recipient checks the pinned Playbit issuer, filesystem and owner key.
+The second box contains `policy_size_le32 || roster_box_size_le32 ||
+signed_policy_and_close || epoch_wrap[1169] || encrypted_roster`.
+The epoch wrap binds the device and the signed head. The last policy must
+immediately follow the head in the accepted invitation. The receiver
+checks every owner signature and link before installing the chain, then
+checks each unwrapped secret against the signed epoch commitment. After
+admission, rotating the recipient's account signing key preserves delivery
+to that same account and device. Installing still requires its addressed
+hybrid key and a valid membership grant.
+
+After device possession succeeds, the founder stores the verified packet
+and receipt for each attested account verifier. The lookup key is SHA-256
+of `garden.fs.accepted.verifier.v1 || filesystem[16] || account[16] ||
+verifier[32]`. A subsequent accepted offer for the same verifier can reuse
+the stored evidence. These records let a new device verify historical
+roster signers using Playbit’s attestation.
+
+One `size_le32 || GRDNBOX1 ciphertext` follows for each member of each
+signed close, in epoch order and then dependency order. The remaining
+frames contain the current epoch's admitted groups in dependency order.
+Each group is at most 71,073 bytes. The archive admits at most 64 groups
+in total. For a closed epoch the receiver verifies exact inclusion against
+the signed close and fills that close before advancing. For current groups
+it verifies the writer’s signature, device grant, epoch and dependencies.
+Before installing a policy, the receiver checks that the complete group
+stream length matches the signed inventory. It checks each frame's size and
+statement ID in order before admitting it. A transfer that drops a whole
+frame is refused. An older complete signed export can be replayed.
+Repeating delivery can add current groups under the same policy head.
+A retried installation accepts previously verified groups.
+
+An owner policy starts with `GRDNPOL1 || filesystem[16] || number_le64 ||
+predecessor[32] || close_hash[32] || roster_hash[32] || epoch_commitment[32]`.
+The policy head is SHA-256 of these 160 bytes. The next 3,309 bytes are an
+ML-DSA-65 signature on that head under context `garden.fs.owner.v1`.
+The first policy uses number 1 and a zero predecessor. The close lists
+56-byte journal keys in publication order. The signed hash covers the
+entire list. The roster has at most 16 devices. Each entry binds account,
+writer and recipient public keys, its account certificate, role, subtree
+and file ID range. A replacement device needs its own enrollment and wrap
+for each epoch it may recover.
+
+A writer statement starts with `GRDNSTM1 || filesystem[16] || head[32] ||
+account[16] || device[32] || original_mount[16] || scope_le64 ||
+sequence_le64 || group_hash[32]`. The writer signs SHA-256 of this
+168-byte prefix using ML-DSA-65 with context `garden.fs.writer.v1`.
+The 3,309-byte signature precedes the group body. A copy uses the magic
+`GRDNCOP1` and begins its body with the source root File ID as a positive
+little-endian 64-bit integer. Every body then carries a little-endian
+64-bit count followed by that many 32-byte encrypted descriptor IDs, then
+the edit, dependencies and facts. The group hash covers the complete body.
+Each fact assigning a file body at this edit's stamp has one nonzero ID
+in fact order. Inherited fields and metadata-only edits add no ID.
+A reader opens that ID under the statement's epoch and checks the inner
+descriptor against the signed fact before using the file.
+The recipient reads the source rows from the signed dependency snapshot
+under the device's grant. It checks the copied bodies and types, preserves
+each source alias, and remaps targets within the selected subtree to the
+corresponding new IDs. A deep copy must include each physical child.
+Only the observed entry at the destination binding can be replaced.
+An ordinary birth or retarget must name a target in the operation root.
+An import from another mounted filesystem uses `GRDNIMP1` with the same
+layout as `GRDNSTM1`. Its signed facts start with the copied root, followed
+by consecutive births whose parents appear earlier in that tree. An optional
+final delete names the leaf previously at the destination binding. A new
+alias can name a birth in this group. The verifier checks the complete
+destination tree against the writer's enrolled ID interval and physical
+grant. Each distinct canonical source descriptor receives a fresh
+destination-epoch seal. Multiple births with that descriptor list the same
+encrypted descriptor ID in fact order.
+Traversal checks the reader's current grant.
+The verifier checks the group's digest and the enrolled writer's scope
+before presenting an event to the journal.
+
+A sealed membership object starts with `GRDNBOX1 || salt[32] ||
+plaintext_length_le32`. Each 32 KiB plaintext frame has its own 16-byte
+AES-256-GCM tag. The context concatenates ASCII `garden.fs.object.v1`,
+the filesystem's 16 bytes, the 32-byte epoch, a one-byte purpose
+(transition 1, roster 2, writer group 3) and the 44-byte header. Use
+HMAC-SHA256 of that context under the epoch's policy working key for
+transitions and rosters, or its group working key for writer groups.
+The result is the AES key. The same context supplies the authenticated
+data and the 96-bit big-endian frame index supplies the nonce. The
+reader authenticates every frame before returning the object.
+[Membership verifier](../src/sys/fs/membership.g) ·
+[Encrypted records](../src/sys/fs/membership/box.g) ·
+[Vault roles and wrapping](vault.md#filesystem-membership-keys)
+
+#### Local private mount
+
+The local creation service reserves the empty archive in physical generation
+slot 1, under SHA-256 of `GRDNFIL1` followed by little-endian uint64 1.
+Its 88-byte record is `GRDNFND1`, the 16-byte physical archive ID, the
+confirmed 16-byte account ID and its 32-byte verifier, then the founding
+writer's inclusive bounds as two little-endian signed 64-bit integers.
+The first 16 bytes of SHA-256 of this record form the logical filesystem ID.
+The reservation commits before any vault key allocation. Older services see
+an unknown archive format at slot 1 and refuse the mount. The current
+service opens an unpinned reservation only to resume its original request.
+The membership pin activates the signed journal. On these archives physical
+slot 2 holds logical generation 1, and logical generation *g* uses physical
+slot *g* + 1. Logical receipt numbers and history capacity are unchanged.
+
+A private archive has one immutable anchor under SHA-256 of the ASCII
+string `garden.fs.mount.pin.v1`. Its 2,144 bytes are `GRDNMNT1`, the
+locally verified owner's 16-byte account ID and 32-byte Ed25519 public
+key, and the 2,088-byte signed invitation. Only an empty namespace can
+take a new anchor. On restart the service verifies the invitation and uses
+its logical filesystem ID to replay the namespace in the same physical
+archive. A different invitation cannot replace the anchor.
+
+Each signed policy and its close occupy one immutable record. Its key is
+SHA-256 of `GRDNPLY1 || filesystem[16] || number_le64 || fork[1]`. The
+last byte is zero for the first accepted policy at that number and one
+for a competing owner-signed policy. The value is the 3,469-byte signed
+policy followed by its close. Garden writes this evidence before its
+derived journal event. Restart rechecks the chain, finishes a missing
+derived event and fences a mount with a verified fork.
+
+A device retains the owner-issued wrap and encrypted roster under SHA-256
+of `garden.fs.member.cache.v1\0 || filesystem[16] || head[32] || device[32]`.
+The record contains `GRDNRST1`, a little-endian 32-bit account count, a
+little-endian 32-bit ciphertext length, that many 48-byte verified
+account ID and public key pairs, the 1,169-byte wrap and the encrypted
+roster. The local directory keys were verified independently at admission.
+After reboot, the filesystem uses its live vault grant to recheck the
+account, device, epoch commitment and signed roster before opening a
+private session. Each subsequent request rechecks the current grant.
+
+For a body write, the mounted writer encrypts its private edit into a
+temporary record. The vault signs the edit and the encrypted descriptor ID.
+After membership, causal history and receipt admission succeed, the writer
+retains the local body and both ciphertext carriers before the receipt.
+The originating device stores the encrypted writer group under SHA-256 of
+ASCII `garden.fs.local.group.v1`, the 16-byte filesystem ID and the
+32-byte signed statement prefix digest. This write precedes the journal
+record containing the local receipt. A later close of the membership epoch
+can withdraw the file while the original group and save pin remain available.
+If a signed close arrived before its groups, the mounted filesystem checks
+its retained envelopes when a client requests access. For each missing publication it opens the addressed historical
+roster and envelope, matches the signed epoch, publication ID and digest
+to the close, and admits the writer statement in causal order. A missing
+dependency leaves the close pending. Once the last required group is
+durable, the ordinary journal replay restores the completed close offline.
+[Recovery implementation](../src/sys/fs/membership/journal/recovery.g)
+
 ### Verified membership journal (GRDNEPC1)
 
-Slot 1 selects the archive format. A verified mount starts with a founding
+The first logical journal slot selects its format. A verified mount starts with a founding
 record, then appends one verified close or namespace statement per slot under
 the same consecutive generation keys as GRDNFIL7. A paired mount continues to
 read and write its existing formats. Mixing the two histories fails mount.
@@ -1095,7 +1374,7 @@ for its kind, and a 40-byte local receipt suffix.
 | ---: | ---: | --- |
 | 0 | 8 | ASCII `GRDNEPC1` |
 | 8 | 16 | Full filesystem ID |
-| 24 | 8 | Kind as uint64, founding 0, close 1, statement 2 |
+| 24 | 8 | Kind as uint64, founding 0, close 1, statement 2, local unchanged close 3 |
 | 32 | 32 | Founding head, predecessor of the close, or statement's membership head |
 | 64 | 32 | Zero for founding, verified successor head for a close, verified statement digest for a save |
 
@@ -1150,15 +1429,30 @@ parent IDs are local to the record's filesystem. Only the in-memory resolver
 uses numeric domain slots. The suffix holds int64 grant root and subject
 File IDs, the two uint64 words of the request ID and a uint64 save-pin flag
 (0 or 1). Received evidence has 40 zero bytes. A local publishing close can
-record its own receipt in that commit. Before local publication the mounted
-service requires the verifier’s prepared statement for the grant root. It
-hashes the private draft and forms its descriptor using the file’s original
-creation time and the approved modification time. A new file uses the approved
-time for both. After checking the client token, the service compares the
-complete edit and dependencies and validates the receipt before retaining the
-body under its immutable key. Verified mounts refuse copy destinations before
-importing any transferred bytes. Replaying the slot recovers the reply at
-its original generation.
+record its own receipt in that commit. On an enrolled writer's device, the
+service hashes the private draft, preserves the file's creation time and
+uses the close time for its modification time. A new file uses that time
+for both. The writer signs the complete edit, dependencies and encrypted
+descriptor IDs. The
+service checks the enrolled writer, file grant, client token, current
+epoch, journal capacity and local receipt before retaining the body under
+its immutable key. A mount applying an already verified edit requires an
+exact match with the timestamps and bytes that the writer approved. A
+verified mount without an enrolled writer refuses a copy reservation. An
+enrolled writer can import a tree with internal aliases using the signed
+copy receipt described below. Replaying the slot recovers the reply at its
+original generation.
+
+An unchanged local metadata close has kind 3. It carries the selected
+membership head, a zero digest, the 24-byte previous revision token and a
+local receipt with the save-pin flag clear. Replay checks the grant, file
+and previous revision at this position. It restores the receipt without
+changing the shared namespace. A peer cannot supply this local record.
+The 1,024-slot archive reserves 81 slots for membership evidence, leaving
+at most 943 unchanged-close receipts. A default close orders its records
+without waiting for a durability barrier. A synchronous close waits for
+the local body, ciphertext carriers, signed group envelope and receipt to
+survive a restart.
 
 **Bounds.** A journal holds one founding record, up to 16 closes, 64 distinct
 statements including pending and excluded variants, and 256 total facts.
@@ -1238,6 +1532,30 @@ flowchart TD
   I --> A[Acknowledge]
   R[Remount] -->|replay committed slots| P
 ```
+
+#### Local signed delete receipt (GRDNDEL1)
+
+A local delete slot starts with the eight ASCII bytes `GRDNDEL1`, followed
+by a complete `GRDNEPC1` statement (kind 2) and its 40-byte local receipt.
+The receipt names a positive physical grant and deleted File ID and has a
+zero save-pin flag. The signed statement lists the observed File IDs.
+The writer retains the encrypted group before committing this record. Replay
+checks those IDs against the preceding local view and restores the original
+entry metadata for retries. A recipient stores the ordinary verified statement
+with a zero receipt. Existing journals can append the new local record after
+any supported membership history. The maximum wrapped record is 65,584
+bytes. A reader supporting only `GRDNEPC1` stops at the first `GRDNDEL1`.
+
+#### Local signed copy receipt (GRDNCPR1)
+
+A successful import commits `GRDNCPR1`, the kind-2 `GRDNEPC1` event and
+the same 40-byte suffix. The positive grant and request ID identify the
+retry. The File ID names the first birth and the save-pin flag is zero.
+The receiver retains the verified bodies, their encrypted descriptors and
+payloads, then the encrypted signed group, before committing the slot.
+Replay validates the subtree births and any leaf replacement against the
+preceding view, then restores the original root File ID and revision.
+The size limit is 65,584 bytes. Earlier readers stop at this version.
 
 ## The binary cache
 
@@ -1484,8 +1802,9 @@ assertion per type and field of every root.
 ## The vault's root
 
 The vault's local item root, `kept`, contains a
-version, four slots that hold the instance key wrapped, and 64 sealed
-rows. Its record is 72,520 bytes. The offsets of its fields, the labels
+version, four slots that hold the wrapped instance key, 64 ordinary or AP
+rows, and 37 filesystem rows. The current record occupies 114,256 bytes.
+The offsets of its fields, the labels
 of its key derivations and both AES-256-GCM sealings are
 [the vault's](vault.md#the-stored-root), and are part of this contract.
 Reset first commits an empty root with version `0x80000001` and a new
@@ -1496,6 +1815,16 @@ requests. A root whose version this vault does not know stays locked until the
 person resets it. The Garden AP client keeps no root: its identity is a
 row here. Ordinary programs’ rows use the same layout. Their compartment
 derivation uses the separate domain documented in the vault key table.
+
+Version 1 used 72,520 bytes. Version 2 appends 37 rows reserved for the
+filesystem and adds sealed row kind 4 for membership keys. The original
+64 rows, their offsets and their seals stay valid. The first write to the
+filesystem compartment or of a membership key commits the row and version
+2 together. Until then a version 1 vault can still open the root. After
+that commit, a version 1 vault refuses to unlock it. When loading version
+1, the vault starts with an empty filesystem compartment, including after
+an older vault explicitly reset the instance.
+[Membership items](vault.md#filesystem-membership-keys)
 
 The authenticated local kind 3 identifies a deposited derive key in the
 existing row layout. Account-marked rows use a separate root-zero KVT

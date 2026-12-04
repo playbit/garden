@@ -102,6 +102,7 @@ int graph_model_member(
 int    graph_read_loaded(struct graph* g, int resolve);
 int    graph_source_member(struct graph* g, const uint8_t hash[32], struct source_member* member);
 size_t graph_source_bytes(void);
+size_t graph_source_cache_bytes(void);
 void   graph_source_begin(struct graph* g);
 int    graph_source_resolve(struct graph* g);
 enum source_format { SOURCE_TEXT_ONLY, SOURCE_BOUND };

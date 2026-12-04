@@ -170,13 +170,26 @@ int64_t cell_record_edit(int64_t slot, int64_t off, const uint8_t* bytes, int64_
     return record_draft_write((int)slot, off, bytes, n);
 }
 
+int64_t cell_record_edit_read(int64_t slot, int64_t off, uint8_t* dst, int64_t n) {
+    if (slot < 0 || slot >= RECORD_DRAFTS)
+        return SYS_E_BOUNDS;
+    if (slot == active_draft)
+        return KV_E_BUSY;
+    int64_t extent = record_draft_size((int)slot);
+    if (extent < 0)
+        return extent;
+    if (!fits(extent, off, n))
+        return SYS_E_BOUNDS;
+    return record_draft_read((int)slot, off, n, dst, NULL);
+}
+
 int64_t cell_record_adopt(int64_t slot, int64_t size) {
     if (slot < 0 || slot >= RECORD_DRAFTS || size < 0 || size > RECORD_LIMIT)
         return SYS_E_BOUNDS;
     if (slot == active_draft)
         return KV_E_BUSY;
     if (!size)
-        return record_draft_drop((int)slot);
+        return record_draft_drop((int)slot, 0);
     if (stage.handle || active_draft >= 0)
         return KV_E_BUSY;
     int64_t r = record_draft_adopt((int)slot, size);
@@ -444,7 +457,7 @@ int64_t record_install_journal(const uint64_t id[2], int64_t handle) {
     if (r < 0)
         return r;
     memcpy(entry.id, id, sizeof entry.id);
-    return put_index(journal_key, &entry, sizeof entry, handle, 0, SYS_COMMIT_SYNC);
+    return put_index(journal_key, &entry, sizeof entry, handle, 0, 0);
 }
 
 int64_t record_index(
@@ -479,7 +492,7 @@ int64_t cell_record_finish(const uint8_t* key, int64_t size, uint32_t flags) {
         int slot = active_draft;
         active_draft = -1;
         if (r < 0 || !size) {
-            int64_t discarded = record_draft_drop(slot);
+            int64_t discarded = record_draft_drop(slot, flags);
             return r < 0 ? r : discarded;
         }
         return record_draft_finish(slot, key, active_size, flags);

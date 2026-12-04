@@ -110,7 +110,7 @@ def blob_key(digest):
 
 
 @contextmanager
-def origin(private, host, args=None):
+def origin(private, host, args=None, peer=None):
     if args and args.s3_bucket:
         yield {"GARDEN_TEST_READ_BASE": args.read_base,
                "GARDEN_TEST_S3_REGION": args.s3_region, "GARDEN_TEST_S3_BUCKET": args.s3_bucket}
@@ -118,7 +118,9 @@ def origin(private, host, args=None):
     public = Path(tempfile.mkdtemp(prefix="public-", dir=private))
     env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
            "GARDEN_TEST_LISTEN": f"{host}:0", "GARDEN_TEST_PUBLIC_DIR": str(public)}
-    with process([os.environ["GARDEN_AP_FIXTURE"], "-test.run=^TestGardenBlobOrigin$"],
+    if peer is None:
+        peer = [os.environ["GARDEN_AP_FIXTURE"], "-test.run=^TestGardenBlobOrigin$"]
+    with process(peer,
                  env=env, stdout=subprocess.PIPE, text=True) as proc:
         line = proc.stdout.readline().strip()
         if not line.startswith(host + ":"):
@@ -275,8 +277,12 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 peak = subprocess.check_output([private / "vm-footprint", pid], text=True).strip()
                 print(f"{actor} VM peak physical footprint {peak} bytes", flush=True)
 
+    private_id = None
     with provider(stage, bind, port, publication, ssh) as (port, control):
         with garden("alice", port, enroll=True) as (command, wait):
+            other_account = bytes.fromhex((private / "bob.id").read_text())
+            command(4, other_account + bytes(16))
+            wait("other account put denied")
             if size:
                 header = tensor_header(size)
                 command(7, struct.pack("<Q", size) + header)
@@ -297,6 +303,31 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 print(f"sealed {size} bytes, SHA-256 {digest.hex()}, Blob ID {blob_id.hex()}", flush=True)
                 command(8)
             else:
+                command(11)
+                wait("private blob upload complete")
+                match = re.search(rb"private blob retained ([0-9a-f]{64}) ([0-9a-f]{64})",
+                                  (private / "alice.console").read_bytes())
+                assert match
+                private_id, payload_id = (bytes.fromhex(value.decode()) for value in match.groups())
+                if "GARDEN_TEST_PUBLIC_DIR" in publication:
+                    public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
+                    desc = (public / blob_key(private_id)).read_bytes()
+                    payload = (public / blob_key(payload_id)).read_bytes()
+                    assert len(desc) == 152 and desc[:8] == b"GRDNEBL1"
+                    assert len(payload) == 16503 + 2 * 16
+                    assert hashlib.sha256(desc).digest() == private_id
+                    assert hashlib.sha256(payload).digest() == payload_id
+                    subprocess.run(["go", "run", ROOT / "tests/blob/private.go",
+                                    public / blob_key(private_id), public / blob_key(payload_id)], check=True)
+                    plain = bytes((7 + i * 13) % 251 for i in range(16503))
+                    raw_id = hashlib.sha256(plain).digest()
+                    inner = b"GRDNBLB1" + struct.pack("<Qqq", len(plain), 123456789, 987654321) + raw_id
+                    assert raw_id not in desc and inner not in desc and plain[:64] not in payload
+                    assert not (public / blob_key(raw_id)).exists()
+                    assert not (public / blob_key(hashlib.sha256(inner).digest())).exists()
+                    for wire, digest in ((desc, private_id), (payload, payload_id)):
+                        outer = b"GRDNBLB1" + struct.pack("<Qqq", len(wire), 0, 0) + digest
+                        assert (public / blob_key(hashlib.sha256(outer).digest())).read_bytes() == outer
                 command(1)
             wait(f"upload prefix sent {cut}")
             until = time.monotonic() + 60
@@ -336,17 +367,24 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             raise RuntimeError(f"Go AP did not observe authenticated hybrid connections: {state}")
         # Denial comes from the guest grant boundary while the AP is available.
         with garden("signed-out", port) as (command, wait):
-            command(4)
+            command(4, bytes(32))
             wait("signed-out put denied")
         after_denial = control("state")
         if len(after_denial) != 7 or after_denial[5:] != state[5:]:
             raise RuntimeError("signed-out upload opened an AP connection")
     # A first-launch reader has the read origin in its profile while the AP is offline.
     with garden("reader", port) as (command, wait):
+        if private_id is not None:
+            command(12, private_id)
+            wait("private blob fetched and authenticated")
         command(3)
         wait("signed-out reader verified original bytes")
         if size:
             wait("model fetched " + descriptor.hex() + " " + blob_id.hex())
+    if private_id is not None:
+        with garden("reader", port) as (command, wait):
+            command(13, private_id)
+            wait("private blob reopened offline")
     if size:
         for actor in ("alice", "reader"):
             disk = private / (actor + ".img")

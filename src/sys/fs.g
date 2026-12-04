@@ -21,9 +21,13 @@ type Mount = rec
   provider opt wchan transfer.Open,
   source opt rchan std.fs.Attach,
   websend opt wchan arr byte,
-  webrecv opt rchan arr byte
+  webrecv opt rchan arr byte,
+  notices opt rchan std.vault.FsNotice
+
+type HashState = enum#byte Idle#0 | Hashing#1 | Retired#2
 
 type Handle = rec
+  hashstate HashState,
   owner int,
   token std.fs.Token,
   node int,
@@ -43,6 +47,7 @@ type Handle = rec
   size int,
   cursor int,
   spilled bool,
+  cipherdraft bool,
   writeerror std.fs.Status,
   verified bool,
   headsready bool,
@@ -81,12 +86,18 @@ fn status s blobs.Status -> std.fs.Status = {
   fs.Damaged
 }
 
-fn key generation int -> std.fs.Digest = {
+-- A locally founded archive starts with its permanent format marker.
+-- Generation numbers inside signed records and receipts still start at one.
+global journalbase int
+
+fn physicalkey slot int -> std.fs.Digest = {
   var b = arr 16 byte
   store b 0 (load u64 "GRDNFIL1" 0)
-  store b 8 generation
+  store b 8 slot
   sha256 b
 }
+
+fn key generation int -> std.fs.Digest = physicalkey (journalbase + generation)
 
 fn receipt grant int, id std.fs.RequestId -> int = {
   for i in 0..history.len {
@@ -125,7 +136,7 @@ fn selected f ref Handle -> std.fs.Reply = {
   fs.Reply { info = info }
 }
 
-fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefix ref tree.Trace -> std.fs.Reply = {
+fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefix ref tree.Trace, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs
   if node < 0 && (mode == fs.READ || mode == fs.EDIT_INFO) then return fs.Reply { status = fs.Missing }
   if node >= 0 && mode == fs.WRITE + fs.EXCLUSIVE then return fs.Reply { status = fs.Occupied }
@@ -152,21 +163,35 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
     reply.info = tree.infoat node history.len
   }
   if !fs.same expected (fs.any ()) && (node < 0 || !fs.same expected reply.info.revision && (mode != fs.EDIT_INFO || target < 0 || !fs.same expected (tree.infoat target history.len).revision)) then reply.status = fs.Conflict
-  if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then {
-    reply.status = status (blobs.openpin reply.info.blob).status
-    f.verified = reply.status == fs.Ok
-  }
+  if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then reply.status = verifybody i reply.info.blob gate tree.nodes[scope].id
   if epocharchive.fence != fs.Ok then reply.status = if mode == fs.READ then epocharchive.fence else fs.Conflict
   if reply.status != fs.Ok then f.owner = 0 else reply.file = f.token
   reply
 }
 
-fn openfile owner int, scope int, parent int, q ref std.fs.Request, path str, trace ref tree.Trace -> std.fs.Reply = {
+-- A lazy iterator handle has the same verification and retirement rules as OPEN.
+fn verifybody i int, id std.fs.Digest, gate ref membership.journal.Gate, grant int -> std.fs.Status = {
+  let f = ref files[i]
+  f.hashstate = Hashing
+  let checked = blobs.openpin id (ref f.hashstate)
+  var result = status checked.status
+  if checked.status == blobs.Unavailable && membership.journal.current.pinned && f.hashstate != Retired then result = membership.journal.fetchbody gate grant f.token
+  let retired = f.hashstate == Retired
+  f.hashstate = Idle
+  if retired then {
+    let _ = release i
+    return std.fs.Denied
+  }
+  f.verified = result == std.fs.Ok
+  result
+}
+
+fn openfile owner int, scope int, parent int, q ref std.fs.Request, path str, trace ref tree.Trace, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs
   if q.mode != fs.READ && q.mode != fs.WRITE && q.mode != fs.WRITE + fs.EXCLUSIVE && q.mode != fs.EDIT_INFO then return fs.Reply { status = fs.Invalid }
   let access, anchor, node, start = tree.walk scope parent path trace
   if access != fs.Ok then return fs.Reply { status = access }
-  var r = opened owner scope node q.mode q.expected trace
+  var r = opened owner scope node q.mode q.expected trace gate
   if r.status == fs.Ok && q.mode != fs.READ then {
     let f = ref files[slot owner r.file]
     f.parent = anchor
@@ -263,8 +288,9 @@ fn putmemory i int, offset int, mem cap Memory, count int -> std.fs.Reply = {
 
 fn release i int -> std.fs.Status = {
   let code = if files[i].spilled then recordadopt i 0 else 0
+  let cipher = if files[i].cipherdraft then recordadopt (privateblob.SEAL_SLOT + i) 0 else 0
   files[i].owner = 0
-  if code < 0 then status (blobs.failure code) else std.fs.Ok
+  if code < 0 then status (blobs.failure code) else if cipher < 0 then status (blobs.failure cipher) else std.fs.Ok
 }
 
 fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation blobs.Preparation -> std.fs.Status = {
@@ -292,7 +318,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
       let end = if f.size - pos > blobs.CHUNK then pos + blobs.CHUNK else f.size
       let wrote = blobs.append stages[i][pos..end]
       if wrote != blobs.Ok then {
-        blobs.discard ()
+        blobs.discardstage sync
         return status wrote
       }
       pos = end
@@ -303,7 +329,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
     if epocharchive.active () then blobs.finishchecked created now sync info.blob else blobs.finish created now sync
   }
   if sealed.status != blobs.Ok then {
-    blobs.discard ()
+    blobs.discardstage sync
     return status sealed.status
   }
   info.blob = sealed.pin.id
@@ -354,8 +380,8 @@ fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -
   fs.Ok
 }
 
-fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str -> std.fs.Reply = {
-  use std.fs
+fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str, gate ref membership.journal.Gate -> std.fs.Reply = {
+  use std.fs membership.journal
   let f = ref files[i]
   if f.writeerror != fs.Ok then return fs.Reply { status = f.writeerror }
   let sync = flags == fs.SYNC || flags == fs.SYNC_SAVE
@@ -370,14 +396,18 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
   let bodywrite = f.fields & archive.BODY != 0
   var now = 0
   if bodywrite then {
-    if epocharchive.active () then {
+    if epocharchive.active () && !journal.current.pinned then {
       if let t = epocharchive.savetime tree.nodes[scope].id info.file then now = t else return fs.Reply { status = fs.Denied }
     } else now = walltime ()
   }
   let created = if fs.hasblob info then load int info.descriptor 16 else now
   var preparation = blobs.Preparation { }
   if f.spilled && (f.size > blobs.EXTENT || epocharchive.active ()) then {
-    let checked, exists = blobs.prepare i f.size created now
+    f.hashstate = Hashing
+    let checked, exists = blobs.prepare i f.size created now (ref f.hashstate)
+    let retired = f.hashstate == Retired
+    f.hashstate = Idle
+    if retired then return fs.Reply { status = fs.Denied }
     if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
     preparation = blobs.Preparation { Some checked.pin, exists }
     if receipt tree.nodes[scope].id id != 0 then return fs.Reply { status = fs.Conflict }
@@ -392,6 +422,15 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
       let sealed = sealstage i info sync now preparation
       if sealed != fs.Ok then return fs.Reply { status = sealed }
     }
+  }
+  if journal.current.pinned then {
+    let grant = tree.nodes[scope].id
+    let closing = journal.Closing { f.token, id, flags, info.descriptor, preparation.retained, gate.selection, None }
+    let written = journal.close gate grant closing
+    if written != fs.Ok then return fs.Reply { status = written }
+    let kept = receipt grant id
+    if kept == 0 then return fs.Reply { status = fs.Damaged }
+    return fs.Reply { info = history[kept - 1].info }
   }
   finishclose i info first owner scope id flags sync now preparation
 }
@@ -418,9 +457,11 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
   fs.Reply { info = saved.info }
 }
 
-fn mapped info std.fs.FileInfo -> std.fs.Reply = mapbytes info 0 0
+-- Every read fills this scratch before the same worker copies it into
+-- its own Memory. There is no suspension point between those operations.
+global mapchunk arr blobs.CHUNK byte
 
-fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
+fn mapbytes owner int, info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
   use std.fs
   let n = load int info.descriptor 8
   if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
@@ -430,15 +471,19 @@ fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
   let size = if count == 0 || count > n - offset then n - offset else count
   let pages = if size == 0 then 1 else (size + 4095) / 4096
   if let mem = memcreate (pages * 4096) then {
-    var chunk = arr blobs.CHUNK byte
     var pin = blobs.Pin { info.blob, info.descriptor }
+    let lease = leaseindex owner
     var p = 0
     while p < size {
       let end = if size - p > blobs.CHUNK then p + blobs.CHUNK else size
-      let result = blobs.read pin (offset + p) chunk[0..end - p]
-      if result != blobs.Ok then return fs.Reply { status = status result }
-      if !memwrite mem p chunk[0..end - p] then return fs.Reply { status = fs.Full }
+      let read = blobs.read pin (offset + p) mapchunk[0..end - p]
+      if read != blobs.Ok then return fs.Reply { status = status read }
+      if !memwrite mem p mapchunk[0..end - p] then return fs.Reply { status = fs.Full }
       p = end
+      if p < size && p % fs.WINDOW == 0 then {
+        yield ()
+        if lease >= 0 && leases[lease].phase == Retired then return fs.Reply { status = fs.Denied }
+      }
     }
     return fs.Reply { info = info, count = (if count == 0 then 0 else size), memory = Some (clone mem) }
   }
@@ -540,8 +585,26 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
   fs.Reply { info = saved.info }
 }
 
-fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
+fn writable owner int, q ref std.fs.Request -> bool = {
   use std.fs
+  let op = q.op
+  if op == fs.OPEN then return q.mode != fs.READ
+  if op == fs.LOOKUP then return q.mode != 0
+  if op == fs.CLOSE then {
+    if q.mode == fs.DISCARD then return false
+    if q.mode != 0 then return true
+    let i = slot owner q.file
+    if i < 0 then return true
+    let mode = files[i].mode
+    return mode != fs.READ && mode != fs.REFS && mode != fs.LIST
+  }
+  if op == fs.RECOVER || op == fs.VERIFY_SAVE then return false
+  if op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.GRANT_INFO || op == fs.RETAIN || op == fs.RETAINED_MAP || op == fs.COPY_EXPORT then return false
+  true
+}
+
+fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str, gate ref membership.journal.Gate -> std.fs.Reply = {
+  use std.fs membership.journal
   if epocharchive.fence != fs.Ok then {
     if q.op == fs.OPEN || q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
     if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
@@ -560,14 +623,23 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     if tree.components path == 0 then return fs.Reply { status = fs.Invalid }
   }
   if q.op == fs.COPY || q.op == fs.COPY_PREPARE then return copies.start owner scope q path
-  if q.op == fs.COPY_EXPORT then return copytransfer.snapshot owner scope q
-  if q.op == fs.COPY_IMPORT then return copytransfer.receive owner scope q
+  if q.op == fs.COPY_EXPORT then return copytransfer.snapshot owner scope q gate
+  if q.op == fs.COPY_IMPORT then return copytransfer.receive owner scope q gate
+  if q.op == fs.DELETE && journal.current.pinned then {
+    if q.mode != 0 || q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
+    let grant = tree.nodes[scope].id
+    let removed = journal.remove gate grant q.file q.request
+    if removed != fs.Ok then return fs.Reply { status = removed }
+    let kept = receipt grant q.request
+    if kept == 0 then return fs.Reply { status = fs.Damaged }
+    return fs.Reply { info = history[kept - 1].info }
+  }
   if q.op == fs.MOVE || q.op == fs.DELETE then return mutate owner scope q path
   if q.op == fs.OPEN || q.op == fs.LIST then {
     var trace = tree.emptytrace ()
     let access, parent = parentnode owner scope q.file trace
     if access != fs.Ok then return fs.Reply { status = access }
-    if q.op == fs.OPEN then return openfile owner scope parent q path trace
+    if q.op == fs.OPEN then return openfile owner scope parent q path trace gate
     let i = issue owner parent fs.LIST history.len
     if i < 0 then return fs.Reply { status = fs.Full }
     files[i].chain = trace
@@ -589,10 +661,10 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     let node = tree.byid q.offset
     if tree.access scope node != fs.Ok then return fs.Reply { status = fs.Missing }
     var trace = tree.emptytrace ()
-    if q.mode == 0 then return opened owner scope node fs.READ (fs.any ()) trace
+    if q.mode == 0 then return opened owner scope node fs.READ (fs.any ()) trace gate
     if q.mode != fs.WRITE || fs.same q.expected (fs.any ()) then return fs.Reply { status = fs.Invalid }
     if !blobs.same q.filesystem filesystem then return fs.Reply { status = fs.Missing }
-    let r = opened owner scope node fs.WRITE q.expected trace
+    let r = opened owner scope node fs.WRITE q.expected trace gate
     if r.status == fs.Ok then {
       let f = ref files[slot owner r.file]
       if f.target != node then {
@@ -609,7 +681,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   if q.op == fs.GRANT_INFO || q.op == fs.RETAINED_MAP then {
     if tree.access 0 scope != fs.Ok then return fs.Reply { status = fs.Denied }
     if q.op == fs.GRANT_INFO then return fs.Reply { info = fs.FileInfo { filesystem = filesystem, file = grant } }
-    return assets.mappin grant q
+    return assets.mappin owner grant q
   }
   if q.op == fs.RECOVER || q.op == fs.VERIFY_SAVE || q.op == fs.RELEASE_SAVE || q.op == fs.COMPLETE_SAVE then {
     if tree.access 0 scope != fs.Ok then return fs.Reply { status = fs.Denied }
@@ -620,7 +692,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     let saved = receipt grant q.request
     if saved == 0 then return fs.Reply { status = fs.Missing }
     if q.op == fs.RECOVER then return fs.Reply { info = history[saved - 1].info }
-    return assets.savedpin (ref history[saved - 1]) q.op
+    return assets.savedpin owner history[saved - 1] q.op
   }
   let i = slot owner q.file
   if i < 0 then {
@@ -677,7 +749,17 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     if access != fs.Ok then return fs.Reply { status = access }
     if selection.status != fs.Ok then return fs.Reply { status = selection.status }
     if !fs.hasblob info then return fs.Reply { status = fs.Missing }
-    return fs.Reply { status = assets.retain grant info, info = info }
+    let checked = verifybody i info.blob gate grant
+    if checked != fs.Ok then return fs.Reply { status = checked }
+    if journal.current.pinned then {
+      let live = journal.check gate grant false false
+      if live != fs.Ok then return fs.Reply { status = live }
+      if !authorized owner || slot owner q.file != i then return fs.Reply { status = fs.Denied }
+    }
+    if epocharchive.fence != fs.Ok then return fs.Reply { status = epocharchive.fence }
+    let fresh = current scope f false
+    if fresh != fs.Ok then return fs.Reply { status = fresh }
+    return fs.Reply { status = assets.marker (assets.pinkey grant info.file info.blob) "GRDNAPN1", info = info }
   }
   if closing then {
     if f.mode == fs.READ && q.mode != 0 then return fs.Reply { status = fs.Invalid }
@@ -693,24 +775,23 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
       if f.fields & archive.BODY == 0 || f.size != 0 || q.count < 0 || q.count > MAP_MAX then return fs.Reply { status = fs.Invalid }
       if let body = map full then {
         if q.count > body.len then return fs.Reply { status = fs.Invalid }
-        reply = publish i owner scope q.request q.mode body[0..q.count]
+        reply = publish i owner scope q.request q.mode body[0..q.count] gate
       } else reply.status = fs.Full
     } else {
       if q.count != 0 then return fs.Reply { status = fs.Invalid }
-      reply = publish i owner scope q.request q.mode ""
+      reply = publish i owner scope q.request q.mode "" gate
     }
-    let _ = release i
+    if slot owner q.file == i then { let _ = release i }
     return reply
   }
   if (q.op == fs.GET || q.op == fs.MAP) && f.mode == fs.READ then {
     if selection.status != fs.Ok then return fs.Reply { status = selection.status }
     if q.op == fs.MAP && !fs.hasblob info then return fs.Reply { status = fs.Missing }
     if !f.verified && fs.hasblob info then {
-      let checked = blobs.pin info.blob
-      if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
-      f.verified = true
+      let checked = verifybody i info.blob gate grant
+      if checked != fs.Ok then return fs.Reply { status = checked }
     }
-    if q.op == fs.MAP then return mapbytes info q.offset q.count
+    if q.op == fs.MAP then return mapbytes owner info q.offset q.count
   }
   if q.op != fs.GET && q.op != fs.PUT then return fs.Reply { status = fs.Invalid }
   if q.offset < 0 || q.count < 0 then return fs.Reply { status = fs.Invalid }
@@ -747,27 +828,39 @@ fn resolvescope id int, scope ref int -> std.fs.Status = {
   status
 }
 
+fn releasehandles owner int = {
+  for i in 0..HANDLES {
+    let f = ref files[i]
+    if f.owner == owner then {
+      if f.hashstate == Idle then { let _ = release i } else f.hashstate = Retired
+    }
+  }
+}
+
 -- Source can receive public receipts while its private subtree is waiting.
-fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, source bool, done wchan int -> int = {
-  use std.fs
+-- Source can reacquire its configured subtree for a fresh private lookup.
+fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
+  use std.fs membership.journal
   var provider = dest
+  var keeper = custody
+  if let work = provider.out then {
+    keeper.transfer.out = Some (clone work)
+    provider.out = Some work
+  }
   var port = a
   var ready = mounted
   var info = fs.FileInfo { }
   var scope = -1
-  if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
-    let access = resolvescope port.scope scope
-    if !source then ready = access
-  }
+  if ready == fs.Ok && !source then ready = journal.check keeper port.scope port.payload false
+  if ready == fs.Ok && !port.payload && !source then ready = resolvescope port.scope scope
   if ready == fs.Ok && port.payload then {
-    let verified = blobs.pin port.blob
-    ready = status verified.status
-    info = fs.FileInfo { blob = port.blob, descriptor = verified.pin.descriptor }
+    let verified, pin = sessionpin owner port.blob
+    ready = verified
+    info = fs.FileInfo { blob = port.blob, descriptor = pin.descriptor }
   }
   var prefix = buffer fs.PART byte
   let admission = if source then mounted else ready
-  if !port.acknowledge || send port.tx fs.Reply { status = admission } && admission == fs.Ok then for message in port.rx {
-    var request = message
+  if !port.acknowledge || send port.tx fs.Reply { status = admission } && admission == fs.Ok then for var request in port.rx {
     var reply = fs.Reply { status = ready }
     if prefix.len != 0 then {
       if request.op != fs.OPEN && request.op != fs.MOVE && request.op != fs.COPY && request.op != fs.COPY_PREPARE then break
@@ -779,12 +872,24 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_MAP then {
       reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
-      if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
+      let access = journal.check keeper port.scope port.payload (writable owner request)
+      if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
+        if port.payload then reply = mapbytes owner info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
+      }
+      if keeper.owner != 0 && !authorized owner then {
+        keeper.retired = true
+        reply = fs.Reply { status = fs.Denied }
+      }
+    }
+    if keeper.retired && ready == fs.Ok then {
+      if source then reply = fs.Reply { status = fs.Stale }
+      releasehandles owner
+      ready = fs.Denied
     }
     trim prefix
-    if !send port.tx reply then break
+    if !send port.tx reply || keeper.retired then break
   }
-  for i in 0..HANDLES { if files[i].owner == owner then { let _ = release i } }
+  releasehandles owner
   try send done slot
   0
 }
@@ -801,31 +906,100 @@ fn initialize m ref Mount = {
   push publication.rows resolver.Row { file = publication.file 1 }
 }
 
+type Lease = rec
+  owner int,
+  bound bool,
+  phase HashState,
+  source bool,
+  selection std.fs.Digest
+
+global leases arr SESSIONS Lease
+
+fn leaseindex owner int -> int = {
+  if owner != 0 then for i in 0..SESSIONS { if leases[i].owner == owner then return i }
+  -1
+}
+
+fn authorized owner int -> bool = {
+  let i = leaseindex owner
+  i >= 0 && leases[i].phase != Retired
+}
+
+-- Retained revisions and payload grants can be read without a file handle.
+-- A directly mounted worker without a session table still yields between blocks.
+fn sessionpin owner int, id std.fs.Digest -> std.fs.Status, blobs.Pin = {
+  var active = Idle
+  let slot = leaseindex owner
+  let phase = if slot < 0 then ref active else ref leases[slot].phase
+  let checked = blobs.openpin id phase
+  if copy phase == Retired then return std.fs.Denied, blobs.Pin { }
+  status checked.status, checked.pin
+}
+
 type Sessions = rec
+  watcher opt task int,
   count int,
   workers arr SESSIONS opt task int,
   provider shared.Client,
+  gate membership.journal.Gate,
   transferworker opt task int,
   webworker opt task int
 
-fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int = {
+-- A worker returns its slot just before exiting. A retired worker keeps
+-- counting toward the session limit until its completion arrives.
+fn finish table ref Sessions, slot int -> int = {
+  assert slot >= 0 && slot < SESSIONS && leases[slot].owner != 0
+  leases[slot] = Lease { }
+  table.workers[slot] = None
+  slot
+}
+
+fn sweep table ref Sessions, custody ref membership.journal.Custody = {
+  if !membership.journal.current.pinned then return
+  var live = false
+  if let held = custody.link then {
+    var vault = held
+    live = membership.journal.identify vault (ref custody.subject)
+    custody.link = Some vault
+  }
+  for i in 0..SESSIONS {
+    let lease = leases[i]
+    if !lease.bound || lease.phase == Retired || live && blobs.same lease.selection custody.subject.stamp.selection then continue
+    leases[i].phase = Retired
+    releasehandles lease.owner
+    if !lease.source then table.workers[i] = None
+  }
+}
+
+fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int, retired rchan int = {
   var slot = -1
   for i in 0..SESSIONS {
-    if let task = table.workers[i] then {
-      table.workers[i] = Some task
-    } else {
+    if leases[i].owner == 0 then {
       slot = i
       break
+    }
+  }
+  if slot < 0 then {
+    sweep table custody
+    slot = select {
+      recv retired i => finish table i
+      default => -1
     }
   }
   if slot >= 0 && table.count < 9223372036854775807 then {
     table.count = table.count + 1
     var dest = shared.Client { }
-    if source then if let port = table.provider.out then {
+    if source || membership.journal.current.pinned then if let port = table.provider.out then {
       dest.out = Some (clone port)
       table.provider.out = Some port
     }
-    table.workers[slot] = Some (go serve slot table.count a mounted dest source notify)
+    var keeper = membership.journal.Gate { owner = table.count }
+    if let gate = table.gate.out then {
+      keeper.out = Some (clone gate)
+      table.gate.out = Some gate
+    }
+    leases[slot] = Lease { owner = table.count, source = source }
+    table.workers[slot] = Some (go serve slot table.count a mounted dest keeper source notify)
   } else if a.acknowledge then {
     select {
       send a.tx std.fs.Reply { status = std.fs.Full } => { }
@@ -834,14 +1008,39 @@ fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool
   }
 }
 
+-- Forward closure as a final wake so a vault exit also closes idle private sessions.
+fn watch notices rchan std.vault.FsNotice, wake wchan bool -> int = {
+  for _ in notices { if !send wake true then return 0 }
+  let _ = send wake true
+  0
+}
+
+type Opening = rec port opt std.fs.Attach, source bool
+
 fn sessions m ref Mount, mounted std.fs.Status = {
-  if mounted != std.fs.Ok then print "fs: archive unavailable\n"
+  use membership.journal std.fs
+  if mounted != fs.Ok then print "fs: archive unavailable\n"
   var table = Sessions { }
-  let notify, retired = channel int 8
-  let _, idle = channel std.fs.Attach
+  var custody = journal.Custody { }
+  let wake, changes = channel bool 1
+  if let notices = m.notices then if let first = recv notices then {
+    var grant = first
+    if let tx = grant.out then if let rx = grant.inbox then {
+      custody.link = Some (std.vault.link tx rx)
+      table.watcher = Some (go watch notices wake)
+    }
+  }
+  let ask, checks = channel journal.Check
+  table.gate.out = Some ask
+  let notify, retired = channel int SESSIONS
+  let _, idle = channel fs.Attach
   var source = idle
+  var transfers = journal.current.pinned
   if let root = m.source then {
     source = root
+    transfers = true
+  }
+  if transfers then {
     let port, work = channel shared.Operation 1
     table.provider.out = Some port
     if let tx = m.websend then if let rx = m.webrecv then {
@@ -852,21 +1051,64 @@ fn sessions m ref Mount, mounted std.fs.Status = {
     table.transferworker = Some (go shared.worker work shared.Provider { m.provider })
   }
   loop {
+    var opening = Opening { }
     select {
-      recv m.root a => admit table a mounted false (clone notify)
-      recv source a => admit table a mounted true (clone notify)
-      recv retired i => { table.workers[i] = None }
+      recv changes _ => sweep table custody
+      recv retired i => { let _ = finish table i }
+      recv m.root a => { opening.port = Some a }
+      recv source a => {
+        opening.source = true
+        opening.port = Some a
+      }
+      recv checks request => {
+        let owner = request.owner
+        if mounted == fs.Ok && !request.payload && epocharchive.fence == fs.Unavailable then {
+          if let held = custody.link then {
+            var keeper = held
+            let recovered = journal.recovery.recover keeper (ref custody.subject)
+            custody.link = Some keeper
+            if recovered == fs.Damaged then print "fs: damaged evidence for the signed close\n"
+          }
+        }
+        if journal.decide custody request == fs.Ok && custody.subject.valid then {
+          for i in 0..SESSIONS {
+            let lease = ref leases[i]
+            if lease.owner == owner && !lease.bound then {
+              lease.bound = true
+              lease.selection = custody.subject.stamp.selection
+            }
+          }
+        }
+      }
     }
+    if let a = opening.port then admit table custody a mounted opening.source (clone notify) (clone retired)
   }
 }
 
-fn restore m ref Mount, admission std.fs.Status -> std.fs.Status = {
+fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Status = {
+  use membership.journal std.fs
   initialize m
-  if admission != std.fs.Ok then return admission
+  if admission != fs.Ok then return admission
+  let pin = journal.restore ()
+  if pin == fs.Ok then {
+    filesystem = journal.current.fs
+    publication.domains[0] = filesystem
+  } else if pin != fs.Missing then return pin
+  let reserved, claim = journal.founding ()
+  if reserved == fs.Ok then {
+    if !blobs.same claim.physical m.filesystem then return fs.Damaged
+    if pin == fs.Ok then {
+      if !blobs.same (journal.foundingid claim) journal.current.fs || !blobs.same claim.account.id journal.current.origin then return fs.Damaged
+    } else if !creating then return fs.Denied
+    journalbase = 1
+  } else if reserved != fs.Missing then return reserved
   let mounted = archive.restore GENERATIONS
-  if mounted == std.fs.Ok && !projection.check () then return std.fs.Damaged
-  mounted
+  if mounted != fs.Ok then return mounted
+  if !projection.check () then return fs.Damaged
+  journal.replay ()
 }
+
+fn restore m ref Mount, admission std.fs.Status -> std.fs.Status = loadmount m admission false
 
 fn run m ref Mount, admission std.fs.Status = {
   let mounted = restore m admission

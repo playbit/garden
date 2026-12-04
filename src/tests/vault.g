@@ -438,7 +438,7 @@ fn first = {
 
 fn second = {
   use sys.vault
-  vault.kept.version = vault.VERSION + 1
+  vault.kept.version = vault.MEMBERSHIP_VERSION + 1
   vault.unlock (devicesecret 1)
   assert vault.state == vault.Shut
   vault.kept.version = vault.VERSION
@@ -452,10 +452,17 @@ fn second = {
   assert vault.same (ask 1 std.vault.Get "note" "").data "theirs"
   let signed = ask 0 std.vault.Sign "seed" (transcript ())
   assert signed.status == std.vault.Ok && hexsame signed.data PROOF
+  var fsrole = vault.Compartment { filesystem = true }
+  for b in "fs" { push fsrole.label b }
+  vault.enter fsrole
+  assert vault.storelocal fsrole "epoch" vault.MEMBERSHIP (byte (u32 std.vault.EpochKey)) (arr 32 byte) false == std.vault.Ok
+  assert vault.kept.version == vault.MEMBERSHIP_VERSION
+  assert vault.same (ask 1 std.vault.Get "note" "").data "theirs"
   var q = std.vault.Request { op = std.vault.Reset }
   assert used () > 1
   assert (vault.govern q).status == std.vault.Ok
   assert vault.state == vault.Open && used () == 0
+  for row in vault.kept.filesystem { assert !row.used }
   assert status 0 std.vault.Get "note" "" == std.vault.Absent
   assert status 0 std.vault.Sign "seed" "m" == std.vault.Absent
   assert status 0 std.vault.Put "note" "after the reset" == std.vault.Ok

@@ -658,6 +658,7 @@ fn openput version int -> opt std.quic.Stream = {
 fn uploadstream p ref Profile, open ref fs.transfer.Open -> bool = {
   let version = epoch
   if !p.enrolled || !serving || store.changing != 0 then return false
+  if !std.ap.equal open.account (arr 16 byte) && !std.ap.equal open.account p.account then return false
   let opening = go openput version
   if let result = await opening then if let opened = result then {
     if epoch != version then return false
