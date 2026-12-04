@@ -3280,17 +3280,15 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
 
 /* The arms of a match or the cases of a select: each in a scope of its own,
  * the value the shortest-lived of all. */
-static void join_into(struct stacks* st, struct xr* out, const struct xr* branch) {
+static void join_into(struct stacks* st, struct xr* out, const struct xr* branch, uint32_t form) {
     struct xr w = *branch;
     out->stacks |= w.stacks;
     as_borrow(st, out->type, &w); /* a branch borrowed as the form's reference */
     const struct xr* v = &w;
-    /* either branch's type: out's may still be its first branch's (walk_if),
-     * and a slice is wanted only where a slice is, so one read-only branch
-     * makes the form read-only */
+    /* the form's type, form: out's may still be its first branch's
+     * (walk_if), and a branch may be one part of a tuple (walk_plain) */
     int static_beside =
-        (out->root.kind == R_STATIC || v->root.kind == R_STATIC)
-        && (read_only(st, out->type) || read_only(st, v->type));
+        (out->root.kind == R_STATIC || v->root.kind == R_STATIC) && read_only(st, form);
     if (v->wide
         || (out->root.kind != R_NONE && v->root.kind != R_NONE && !root_eq(out->root, v->root)
             && !static_beside))
@@ -3415,7 +3413,7 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
         xwalk(st, e->c, pos, &b);
         as_borrow(st, ntype(st, n), &b);
         scope_end(st, m, pos, &b, e->c, "the branch's value");
-        join_into(st, out, &b);
+        join_into(st, out, &b, ntype(st, n));
         if (place) {
             join_place(st, out, &b, 0);
         }
@@ -3518,7 +3516,7 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         xwalk(st, at(st, arm)->b, pos, &v);
         as_borrow(st, ntype(st, n), &v); /* while the arm's bindings are live */
         scope_end(st, mark, pos, &v, at(st, arm)->b, "the arm's value");
-        join_into(st, out, &v);
+        join_into(st, out, &v, ntype(st, n));
         if (by_address(st, ntype(st, n)) && yields_place(&v)) {
             join_place(st, out, &v, first);
             first = 0;
@@ -3595,7 +3593,7 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
         xwalk(st, cs->c, pos, &v);
         as_borrow(st, ntype(st, n), &v);
         scope_end(st, mark, pos, &v, cs->c, "the case's value");
-        join_into(st, out, &v);
+        join_into(st, out, &v, ntype(st, n));
         if (by_address(st, ntype(st, n)) && yields_place(&v)) {
             join_place(st, out, &v, first);
             first = 0;
@@ -4052,7 +4050,7 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
                     hold_result_root(st, v.root, v.wide, n);
                 }
                 st->tuple_part = enclosing;
-                join_into(st, out, &v);
+                join_into(st, out, &v, ntype(st, n));
                 /* copied where the results go: each result's pin is its own
                  * (pins), for the name a let binds of it (walk_let); the
                  * results' together refuse their copy as a whole */

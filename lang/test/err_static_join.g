@@ -1,5 +1,6 @@
 -- expect: E022 joined:4 Shrunk out under t
 -- expect: E022 called:4 Shrunk out under t
+-- expect: E021 usep:4 RootEscapes it -> h.r
 -- A slice that may be static data or a slice of one binding is bounded by
 -- that binding alone (lang.md 2, "Binding and references"): static data
 -- neither ends nor shrinks, and nothing is written into it through a
@@ -7,6 +8,8 @@
 -- of its storage, whether the slice comes from an if in place, either arm
 -- first, or from a function that returns either, as one value or one of
 -- two results, and a shrink of the binding it may be a slice of still is.
+-- Only a value that is all slices: static data is also raw memory, which a
+-- ref beside a slice in two results writes.
 fn either bytes str, pos int -> str = if pos >= bytes.len then "" else bytes[pos..bytes.len]
 fn two bytes str, pos int -> str, int = {
   if pos >= bytes.len then return "", 0
@@ -36,4 +39,16 @@ fn called = {
   let t = either out 0
   trim out
   print t "\n"
+}
+type Item = rec n int
+type H = rec r ref Item
+fn pair x str -> ref H, str = {
+  return ref (at 0x1000 H), x
+}
+fn usep = {
+  var it = Item { 1 }
+  let buf = copy "abcdefghijklmnopqrstuvwxyz"
+  let h, s = pair buf
+  h.r = ref it
+  print s
 }
