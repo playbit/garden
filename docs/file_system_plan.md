@@ -41,7 +41,10 @@ keys, an ordinary file open can fetch and verify the missing bytes.
 The owner sends a targeted invitation. After the recipient explicitly
 accepts, Playbit attests to their registered signing key for that offer.
 The owner verifies the attestation and the account-bound device challenge
-before publishing the new roster. [Invitation exchange](running.md#verify-an-invited-device)
+before publishing the new roster. The first-reader operator flow closes the
+founding epoch, preserves the owner as writer with a fresh interval, and
+delivers both epoch keys to the reader. Delivering signed file groups and
+encrypted bodies end to end remains open. [Invitation exchange](running.md#verify-an-invited-device)
 
 Use the existing account admission work to establish principals. Specify
 the membership and epoch protocol, reader and writer grants, device

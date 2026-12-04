@@ -15,18 +15,18 @@ type Outstanding = rec digest std.fs.Digest, head std.fs.Digest, recipient arr 1
 
 -- Issue only from the mounted owner's live policy. The local operation keeps
 -- its own digest. A different offer for the same recipient cannot satisfy it.
-fn issue state ref State, keeper ref std.vault.Link, owner str, target arr 16 byte, request ref Outstanding, packet ref buffer byte -> std.vault.Status = {
+fn issue keeper ref std.vault.Link, owner str, target arr 16 byte, request ref Outstanding, packet ref buffer byte -> std.vault.Status = {
   use std.vault
-  if !blobs.same request.digest (arr 32 byte) || !state.pinned || state.forked || state.count < 1 then return vault.Invalid
-  if blobs.same target (arr 16 byte) || blobs.same target state.origin then return vault.Invalid
+  if !blobs.same request.digest (arr 32 byte) || !journal.current.pinned || journal.current.forked || journal.current.count < 1 then return vault.Invalid
+  if blobs.same target (arr 16 byte) || blobs.same target journal.current.origin then return vault.Invalid
   let ready, account = vault.fsaccount keeper
   if ready != vault.Ok then return ready
-  if !blobs.same account.id state.origin then return vault.Invalid
-  let head = state.history[state.count - 1].head
+  if !blobs.same account.id journal.current.origin then return vault.Invalid
+  let head = journal.current.history[journal.current.count - 1].head
   var bootstrap = buffer byte
-  let made = invitelocal state.fs head keeper owner bootstrap
+  let made = invitelocal journal.current.fs head keeper owner bootstrap
   if made != vault.Ok then return made
-  if !blobs.same bootstrap[24..40] account.id || !blobs.same bootstrap[40..1992] state.owner then return vault.Invalid
+  if !blobs.same bootstrap[24..40] account.id || !blobs.same bootstrap[40..1992] journal.current.owner then return vault.Invalid
   var nonce = arr 32 byte
   if !randombytes nonce || blobs.same nonce (arr 32 byte) then return vault.Invalid
   var offer = buffer byte

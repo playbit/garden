@@ -1133,6 +1133,30 @@ part of the image. The two endpoints check their locally selected accounts
 and exact offer before using the attested verifiers. The recipient stores
 the verified bootstrap using the existing mount pin format.
 
+The first-reader operation uses one immutable local admission record per
+filesystem, keyed by SHA-256 of `garden.fs.founding.reader.v1 || filesystem[16]`.
+Its 80-byte header is `GRDNRDR1 || policy_size_le32 || cache_size_le32 ||
+founder_device[32] || successor_head[32]`. The payload is the signed second
+policy, its close and the founder's complete `GRDNRST1` cache. Its durable
+publication commits the decision. Recovery verifies the second policy
+against the founding head, materializes the exact cache and then indexes the
+signed policy. The candidate epoch secret has one vault slot per founding
+head. A refused or interrupted attempt cannot allocate a new slot per offer.
+
+The first-reader transfer package is at most 32,768 bytes. Its header is
+`GRDNKPK1 || nonce_wrap[1169] || box_size_le32`, followed by a transition
+box under the wrapped random key. The wrap uses the enrollment nonce suite
+and the recipient device credential. Its context epoch is SHA-256 of
+`garden.fs.reader.delivery.v1 || founding_head[32]`, distinct from a
+possession challenge. The transition box uses the filesystem and founding
+head as context. Its plaintext starts with `GRDNKEY1` followed by two
+parts in epoch order. Each part contains `policy_size_le32 ||
+roster_box_size_le32 || signed_policy_and_close || epoch_wrap[1169] ||
+encrypted_roster`. Each epoch wrap uses its own signed head and the
+device's credential. The recipient verifies the signed chain and the
+registered account keys from the accepted offer. Installing the roster
+verifies the commitment for each recovered epoch secret.
+
 An owner policy starts with `GRDNPOL1 || filesystem[16] || number_le64 ||
 predecessor[32] || close_hash[32] || roster_hash[32] || epoch_commitment[32]`.
 The policy head is SHA-256 of these 160 bytes. The next 3,309 bytes are an
