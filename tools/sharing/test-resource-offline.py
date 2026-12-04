@@ -89,7 +89,7 @@ def run(host, private, evidence):
         if online:
             raw = bytearray(hashlib.sha256(f"offline assets {repo} {name[:2]}".encode()).digest()[:6])
             raw[0] = (raw[0] & 0xfc) | 2
-            roles += ["quic=3", "quic_client=4", "peer=4", "vault=5", "mac=" + raw.hex(":")]
+            roles += ["quic=3", "gardenap=4", "apsetup=1", "vault=5", "mac=" + raw.hex(":")]
             cells += ["quic.bin", "gardenap.g.bin", "vault.g.bin"]
         if name == author:
             roles += ["sourceassets=1", "fsids=45000-45400"]
@@ -105,7 +105,7 @@ def run(host, private, evidence):
         pong.garden("boot", name, *roles, *binaries, *([renderer.relative_to(repo)] if renderer else []))
 
     def profile(name, actor, enroll):
-        args = ["node", repo / "host/macos/profile.mjs", build / (name + ".account"),
+        args = ["node", repo / "host/macos/profile.mjs", build / (name + ".sock"),
                 host, rport + "," + port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
             args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]

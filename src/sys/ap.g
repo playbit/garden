@@ -4,7 +4,8 @@
 -- The vault owns the account key: this cell asks it for proofs.
 
 -- Init grants up to seven handles first, then the two vault handles and
--- optionally the two selected-store handles. A later message rebinds Home.
+-- optionally the two selected-store handles and a vault-open notification.
+-- A later message rebinds Home.
 type Boot = rec
   service opt wchan std.quic.Request,
   out opt wchan arr byte,
@@ -54,35 +55,16 @@ fn accountchanged live bool = {
   }
 }
 
-fn portrecord input rchan arr byte, closed ref bool, carry ref buffer 8000 byte -> opt buffer 3980 byte = {
-  var record = buffer 3980 byte
-  var length = 0
-  loop {
-    if carry.len >= 2 then {
-      length = int carry[0] * 256 + int carry[1]
-      if length < 1 || length > 3978 then {
-        trim carry
-        return None
-      }
-      if carry.len >= length + 2 then break
-    }
-    if let chunk = recv input then {
-      if chunk.len == 0 || chunk.len > 4000 then {
-        trim carry
-        return None
-      }
-      for b in chunk { push carry b }
-    } else {
-      closed = true
-      return None
-    }
-  }
-  for i in 0..length + 2 { push record carry[i] }
-  var rest = buffer 4000 byte
-  for i in length + 2..carry.len { push rest carry[i] }
-  trim carry
-  for b in rest { push carry b }
-  Some record
+-- The bootstrap endpoint and its public TLS root ship with the AP client.
+-- Init grants the bound DER bytes from the initramfs system asset catalog.
+resource AMAZON_ROOT_CA_3 "sys/ap/amazon-root-ca-3.der" = v1 "18ce6cfe7bf14e60b2e347b8dfe868cb31d02ebb3ada271569f50343b46db3a4" 442
+
+fn publicprofile -> Profile = {
+  let name = "ap.playbit.garden"
+  var p = Profile { port = 443, blobport = 4434, namesize = name.len, casize = AMAZON_ROOT_CA_3.len }
+  for i in 0..name.len { p.name[i] = name[i] }
+  for i in 0..p.casize { p.ca[i] = AMAZON_ROOT_CA_3[i] }
+  p
 }
 
 -- A headless enrollment: the key slot the host deposited the account key
@@ -92,30 +74,35 @@ type Enrollment = rec slot byte, account arr 16 byte, email buffer 254 byte
 -- The relay's address, name and trust anchor, and no key. A blob port and
 -- an enrollment are optional.
 fn profile record str, enrolling ref Enrollment -> opt Profile = {
-  if record.len < 12 || record.len > 3980 || record[2] != 1 && record[2] != 3 && record[2] != 4 then return None
+  if record.len == 0 then return None
   var p = Profile { }
-  for i in 0..4 { p.ip[i] = record[3 + i] }
-  p.port = u16 record[7] << 8 | u16 record[8]
-  let n = int record[9]
-  let end = 12 + n + int record[10] * 256 + int record[11]
-  if n == 0 || n > 253 || end <= 12 + n || end > record.len || p.port == 0 then return None
-  p.namesize = n
-  p.casize = end - 12 - n
-  for i in 0..n { p.name[i] = record[12 + i] }
-  for i in 0..p.casize { p.ca[i] = record[12 + n + i] }
-  var tail = record.len - end
-  if record[2] == 3 || record[2] == 4 then {
-    if tail < 2 then return None
-    p.blobport = u16 record[record.len - 2] << 8 | u16 record[record.len - 1]
-    if p.blobport == 0 then return None
-    tail = tail - 2
-    if record[2] == 4 then {
-      if tail < 3 then return None
-      let length = int record[record.len - 4] * 256 + int record[record.len - 3]
-      if length == 0 || length > tail - 2 || length > p.ca.len - p.casize then return None
-      tail = tail - length - 2
-      for i in 0..length { p.ca[p.casize + i] = record[end + tail + i] }
-      p.readcasize = length
+  var end = 1
+  var tail = record.len - 1
+  if record[0] == 0 then p = publicprofile () else {
+    if record.len < 10 || record.len > 3978 || record[0] != 1 && record[0] != 3 && record[0] != 4 then return None
+    for i in 0..4 { p.ip[i] = record[1 + i] }
+    p.port = u16 record[5] << 8 | u16 record[6]
+    let n = int record[7]
+    end = 10 + n + int record[8] * 256 + int record[9]
+    if n == 0 || n > 253 || end <= 10 + n || end > record.len || p.port == 0 then return None
+    p.namesize = n
+    p.casize = end - 10 - n
+    for i in 0..n { p.name[i] = record[10 + i] }
+    for i in 0..p.casize { p.ca[i] = record[10 + n + i] }
+    tail = record.len - end
+    if record[0] == 3 || record[0] == 4 then {
+      if tail < 2 then return None
+      p.blobport = u16 record[record.len - 2] << 8 | u16 record[record.len - 1]
+      if p.blobport == 0 then return None
+      tail = tail - 2
+      if record[0] == 4 then {
+        if tail < 3 then return None
+        let length = int record[record.len - 4] * 256 + int record[record.len - 3]
+        if length == 0 || length > tail - 2 || length > p.ca.len - p.casize then return None
+        tail = tail - length - 2
+        for i in 0..length { p.ca[p.casize + i] = record[end + tail + i] }
+        p.readcasize = length
+      }
     }
   }
   enrolling = Enrollment { }
@@ -537,7 +524,7 @@ fn enroll q ref std.quic.Service, v ref std.vault.Link, e ref Enrollment, live b
 -- change before that advances no epoch, since no wake would follow it and
 -- nothing holds the account yet. A coroutine of its own, so that the
 -- stacks of a sign-in are held only while one runs: a cell has 64, and
--- the one that reads the port stays for good.
+-- the development provisioning worker can live for the whole boot.
 type Provision = rec status std.vault.Status, changed bool
 
 fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollment, live bool -> Provision = {
@@ -560,7 +547,15 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
   done
 }
 
--- The profile port names the relay. The identity comes from the vault,
+-- A locked vault closes the writer when a later device secret opens it.
+fn retryunlock opened rchan arr byte, records wchan arr byte -> int = {
+  let _ = recv opened
+  let _ = send records (copy "\0")
+  0
+}
+
+-- An explicit development boot can supply a profile through the agent.
+-- Both boot paths read the identity from the vault,
 -- which a headless Garden cannot do without. With Home, a locked vault
 -- leaves this cell signed out, and Home asks the person about a reset.
 -- The first identity read is no account change to a session: none ran
@@ -570,48 +565,51 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
 -- from main. Main sends to no coroutine of this cell and awaits none: it
 -- only receives. So none that waits on main to read its inbox, as a Home's
 -- worker does with its wake, can close a ring of waits through it.
-fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
+-- An ordinary boot selects the built-in profile and retries the identity
+-- read if the vault opens after first reporting Locked. Development
+-- boots receive provisioning and enrollment records from the gateway.
+-- Ignore empty setup probes sent before a headless key deposit.
+fn unlock setup opt rchan arr byte, opened opt rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var q = service
   var v = keeper
-  var discovery = HomeWork { }
-  var closed = false
-  var carry = buffer 8000 byte
+  var builtin = false
+  var retry = HomeWork { }
+  let records = if let supplied = setup then supplied else {
+    builtin = true
+    let tx, rx = channel arr byte 1
+    try send tx (copy "\0")
+    if let input = opened then retry.worker = Some (go retryunlock input tx)
+    rx
+  }
   var ready = false
   var unlocked = false
-  while !closed {
-    if let record = portrecord (clone records) closed carry then {
-      var enrolling = Enrollment { }
-      if record[2] == 2 && record.len == 7 then {
-        if ready then {
-          if !std.ap.equal active.ip record[3..7] then retirediscovery ()
-          for i in 0..4 { active.ip[i] = record[3 + i] }
-          if active.blobport != 0 then discovery.worker = Some (go refreshprofile std.quic.Service { clone q.out } active (discoverystart ()))
-        }
-      } else if let named = profile record enrolling then {
-        if !ready then {
-          retirediscovery ()
-          active = named
-        }
-        let work = go provision std.quic.Service { clone q.out } (std.vault.share v) enrolling ready
-        var done = Provision { status = std.vault.Closed }
-        if let ended = await work then done = ended
-        let open = done.status == std.vault.Ok || done.status == std.vault.Absent
-        if ready && done.changed then {
-          let _ = send wake (copy "\0")
-          if home then { let _ = send notify (copy "") }
-        }
-        if !open then print "Garden AP profile locked\n" else if !unlocked then {
-          unlocked = true
-          print "Garden AP profile unlocked\n"
-        }
-        if !ready && (open || home) then {
-          if active.blobport != 0 then discovery.worker = Some (go refreshprofile std.quic.Service { clone q.out } active (discoverystart ()))
-          ready = send out (Some active)
-          serving = ready
-          if ready && home then { let _ = send notify (copy "") }
-        }
-      } else print "Garden AP profile refused\n"
+  for record in records {
+    if record.len == 0 then continue
+    var enrolling = Enrollment { }
+    if let named = profile record enrolling then {
+      if !ready then active = named
+    } else {
+      print "Garden AP profile refused\n"
+      continue
     }
+    let work = go provision std.quic.Service { clone q.out } (std.vault.share v) enrolling ready
+    var done = Provision { status = std.vault.Closed }
+    if let ended = await work then done = ended
+    let open = done.status == std.vault.Ok || done.status == std.vault.Absent
+    if ready && done.changed then {
+      let _ = send wake (copy "\0")
+      if home then { let _ = send notify (copy "") }
+    }
+    if !open then print "Garden AP profile locked\n" else if !unlocked then {
+      unlocked = true
+      print "Garden AP profile unlocked\n"
+    }
+    if !ready && (open || home) then {
+      ready = send out (Some active)
+      serving = ready
+      if ready && home then { let _ = send notify (copy "") }
+    }
+    if builtin && open then break
   }
   if !ready then { let _ = send out None }
 }
@@ -623,8 +621,7 @@ type ReadBase = rec provider std.fs.Digest, url buffer 1024 byte
 persist readbases buffer 8 ReadBase
 
 -- Issue an order while taking the endpoint snapshot, before starting a
--- coroutine. A route change retires all outstanding replies. On the same
--- route only a successfully verified reply supersedes an earlier one.
+-- coroutine. Only a successfully verified reply supersedes an earlier one.
 global discoverysequence int = 0
 
 global latestdiscovery int = 0
@@ -633,8 +630,6 @@ fn discoverystart -> int = {
   discoverysequence = discoverysequence + 1
   discoverysequence
 }
-
-fn retirediscovery = { latestdiscovery = discoverysequence }
 
 fn providerid p ref Profile -> std.fs.Digest = {
   var identity = buffer 288 byte
@@ -701,15 +696,28 @@ fn refreshprofile service std.quic.Service, profile Profile, order int -> int = 
   0
 }
 
+-- A failed open refreshes the origin. Only an unpinned request retries
+-- at the new base. A pinned payload leaves it for the next whole fetch.
 fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -> bool = {
   if open.size < 0 || p.blobport == 0 then return false
-  var url = cachedbase p
-  if open.base.len > 0 then {
-    if !std.ap.equal open.base url then return false
-  } else if url.len == 0 then {
-    let _ = discoverbase q p (discoverystart ())
-    url = cachedbase p
+  let cached = cachedbase p
+  if open.base.len > 0 && !std.ap.equal open.base cached then return false
+  var url = cached
+  for attempt in 0..2 {
+    if attempt == 1 then {
+      url = cachedbase p
+      if std.ap.equal cached url then {
+        let _ = discoverbase q p (discoverystart ())
+        url = cachedbase p
+      }
+      if open.base.len > 0 || std.ap.equal cached url then break
+    }
+    if url.len > 0 && readbase q p open url then return true
   }
+  false
+}
+
+fn readbase q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open, url buffer 1024 byte -> bool = {
   if let origin = std.http3.base url then {
     var o = origin
     var ip = arr 4 byte
@@ -738,15 +746,20 @@ fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
 
 -- One channel message fits the cross-cell inline limit. A dropped reader
 -- terminates the request and releases its QUIC connection on scope exit.
+-- Check the response before handing this origin to the filesystem. A
+-- retired HTTP endpoint may still serve a non-success status.
 fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte -> bool = {
   var body = std.http3.Body { reader = std.ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT, idle = fs.transfer.TIMEOUT }, expected = open.size }
   var bytes = arr 3844 byte
   let out, input = channel arr byte
-  if send open.reply fs.transfer.Offer { base = url, body = Some input } then {
-    loop {
-      let n = std.http3.read body s bytes[4..bytes.len]
-      if !send out (fs.transfer.chunk n bytes) || n <= 0 then break
+  var pending = fs.transfer.Offer { body = Some input }
+  loop {
+    let n = std.http3.read body s bytes[4..bytes.len]
+    if let reader = pending.body then {
+      if n < 0 && n != -2 then return false
+      if !send open.reply fs.transfer.Offer { base = url, body = Some reader } then break
     }
+    if !send out (fs.transfer.chunk n bytes) || n <= 0 then break
   }
   true
 }
@@ -838,7 +851,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     recover = true
     h.worker = Some (go homes channelin records quic.Service { clone q.out } (vault.share v) commands out (clone queue))
   }
-  let _ = go unlock (try setup) quic.Service { clone q.out } (vault.share v) offer (clone queue) notifyhome recover
+  let _ = go unlock setup compartment.profile quic.Service { clone q.out } (vault.share v) offer (clone queue) notifyhome recover
   var t = Transfer { }
   var ready = false
   while !ready {
@@ -851,6 +864,8 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
       }
     }
   }
+  var discovery = HomeWork { }
+  if active.blobport != 0 then discovery.worker = Some (go refreshprofile quic.Service { clone q.out } active (discoverystart ()))
   var storework = HomeWork { }
   if let control = compartment.out then if let selections = compartment.inbox then {
     if let timer = clock then storework.worker = Some (go store.serve quic.Service { clone q.out } timer (vault.share v) selections control) else print "Garden AP store retry clock unavailable.\n"
@@ -914,7 +929,7 @@ fn refresh keeper std.vault.Link -> bool = {
   changed
 }
 
--- The profile port and sharing session outlive the desktop. The old
+-- The AP profile and sharing session outlive the desktop. The old
 -- Home's worker is told to stop and has ended before a new Home is
 -- accepted, so what it was writing to the vault is whole. The vault is
 -- then read again: a Home that ended between its deposit and its BEGIN

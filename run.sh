@@ -5,7 +5,7 @@ _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service"
-  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> quic_client=<cell> [vault=<cell>] [mac=<address>]] [prog=<G binary>]... [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
+  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [prog=<G binary>]... [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
   exit 0
 elif [ $# -eq 0 ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
@@ -18,9 +18,8 @@ fi
 # in points, which shows what a cell draws on its WebGPU surface and so
 # needs gpu=<cell> (docs/vzrun.md 2), and agent=1, also vzrun's: the
 # agent port on the socket _build/garden.sock (docs/m6.md 2); peer=<cell> is
-# sv's cell holding the peer Channel. For a QUIC client with that role, the
-# host provides _build/garden.account. A raw peer uses _build/garden.peer.sock
-# (docs/kvts.md 5), as does replicator=<cell>, which syncs stores through that port
+# sv's cell holding the peer Channel. A raw peer uses _build/garden.peer.sock
+# (docs/kvts.md 5), as does replicator=<cell>, which syncs stores through that port on raw-link boots
 # (docs/kvr.md 3). With AP, the replicator is an ordinary selected-store cell
 # and storeowner=<cell> can select its fixture tree (docs/kvr.md 9).
 # vault=<cell> holds the vault port on _build/garden.vault (docs/vault.md);
@@ -39,7 +38,7 @@ fi
 # eighth of it a slot's share, so a test that grows a cell past a GiB
 # asks for a larger machine (tests/grown.c). Everything else
 # is a binary to run as a cell. A line with a role word (compositor=,
-# gateway=, peer=, replicator=, gpu=, source=, home=, quic=, quic_client=, vault=, storeowner=) gets init last, _build/apps/init.bin, and
+# gateway=, peer=, replicator=, gpu=, source=, home=, quic=, quic_client=, gardenap=, vault=, storeowner=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles
 # (docs/source.md 8), and every index typed is the cell's.
 options=""
@@ -64,12 +63,12 @@ for arg; do
     ;;
   first=* | fork=* | snapshot=* | discard=*) raw=1; options="$options $arg" ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
-  compositor=* | gateway=* | source=* | home=* | clipboard=* | fs=* | fsclient=* | storeowner=* | quic_client=*)
+  compositor=* | gateway=* | source=* | home=* | clipboard=* | fs=* | fsclient=* | storeowner=* | quic_client=* | gardenap=*)
     roles=1
     options="$options $arg" ;;
   peer=* | replicator=*)
     roles=1
-    peer_ports="peer=$PWD/_build/garden.peer.sock account=$PWD/_build/garden.account"
+    peer_ports="peer=$PWD/_build/garden.peer.sock"
     options="$options $arg" ;;
   vault=*)
     roles=1

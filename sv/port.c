@@ -215,10 +215,6 @@ int port_open(uint32_t which) {
     return open_node(which, which == PORT_BUILD ? 8 : which == PORT_VAULT ? 9 : 1 + which);
 }
 
-int port_open_peer(int account) {
-    return account ? open_node(PORT_PEER, 6) : port_open(PORT_PEER);
-}
-
 int port_open_blob_read(void) {
     return open_node(PORT_PEER, WEB_BLOB_VSOCK);
 }

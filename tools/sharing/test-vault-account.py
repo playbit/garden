@@ -90,14 +90,14 @@ def run(host):
             mac = bytearray(hashlib.sha256(name.encode()).digest()[:6])
             mac[0] = (mac[0] & 0xfc) | 2
             if name == a and staged:
-                pong.garden("boot", name, "offscreen=1", "service=0", "mac=" + mac.hex(":"), "system=" + staged)
+                pong.garden("boot", name, "offscreen=1", "service=0", "mac=" + mac.hex(":"), "apsetup=1", "system=" + staged)
                 live.append(name)
                 return
             desktop = ["home=6", "gpu=7"] if name == a else []
             gui = ["_build/apps/home.g.bin", "_build/apps/gpu.bin"] if desktop else []
             vault = compile_client("recipient") if name == c else "_build/apps/vault.g.bin"
             pong.garden("boot", name, *desktop, "offscreen=1", "service=0", "gateway=0", "source=1",
-                        "quic=2", "quic_client=3", "peer=3", "vault=4", "replicator=5",
+                        "quic=2", "gardenap=3", "apsetup=1", "vault=4", "replicator=5",
                         "mac=" + mac.hex(":"), "_build/apps/gateway.bin", "_build/apps/source.bin",
                         "_build/apps/quic.bin", "_build/apps/gardenap.g.bin", vault,
                         "_build/apps/replicator.bin", *gui)
@@ -121,7 +121,7 @@ def run(host):
             raise RuntimeError(f"Home did not draw {text}")
 
         def profile(name, actor=None):
-            args = ["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"), host,
+            args = ["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"), host,
                     port, "garden.test", private / "tls.crt", private / (name + ".unlock")]
             if actor:
                 args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"),
