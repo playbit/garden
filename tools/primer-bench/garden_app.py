@@ -18,6 +18,8 @@ that is halted at the end. Steps run in order:
                      a kernel KEY_* code number
   type TEXT          type TEXT (ASCII; capitals and symbols with shift); quote
                      a TEXT that holds a step word: type "write down notes"
+
+A step and its arguments may also be one quoted argument: "click 100 80".
   tree               print the app's scene nodes now
   console            print the app's console lines so far
   restart            stop the app's cell and start the same binary again; its
@@ -28,7 +30,7 @@ its cell still runs or how it ended. The console lines are all but the
 kernel's and those that begin with a system cell's name (compositor:,
 gpu:, vzrun:, gateway:, init:, garden:) or sv: about another cell.
 """
-import os, re, shutil, signal, subprocess, sys, time
+import fcntl, os, re, shutil, signal, subprocess, sys, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # The benchmark's state: slot locks, workspaces, the pristine src/, grading
@@ -145,47 +147,31 @@ def reap(name):
 
 
 def take_slot(name):
-    """A VM slot: at most SLOTS instances of this benchmark at once. A slot
-    whose holder died is taken over after its instance is ended."""
+    """A VM slot: at most SLOTS instances of this benchmark at once. A slot is
+    a file its holder keeps locked with flock, which the kernel lets go when
+    the holder ends, however it ends. The file names the holder's instance
+    until the holder has ended it, so a slot whose holder was killed is
+    taken over after that instance is ended. Returns the slot's descriptor."""
     lockdir = os.path.join(STATE, "locks")
     os.makedirs(lockdir, exist_ok=True)
     deadline = time.time() + SLOT_WAIT
-    while time.time() < deadline:
+    while True:
         for k in range(SLOTS):
-            d = os.path.join(lockdir, f"slot{k}")
+            fd = os.open(os.path.join(lockdir, f"slot{k}"), os.O_RDWR | os.O_CREAT, 0o644)
             try:
-                os.mkdir(d)
-                with open(os.path.join(d, "pid"), "w") as f:
-                    f.write(str(os.getpid()))
-                with open(os.path.join(d, "name"), "w") as f:
-                    f.write(name)
-                return d
-            except FileExistsError:
-                try:
-                    pid = int(open(os.path.join(d, "pid")).read())
-                    os.kill(pid, 0)
-                except (ValueError, FileNotFoundError):
-                    # Its holder is still writing it, or has just let it go.
-                    try:
-                        if time.time() - os.path.getmtime(d) > 30:
-                            shutil.rmtree(d, ignore_errors=True)
-                    except FileNotFoundError:
-                        pass
-                except ProcessLookupError:
-                    # Rename it first, so that of several waiters one alone
-                    # reaps it, and none removes a slot another has retaken.
-                    mine = f"{d}.reap.{os.getpid()}"
-                    try:
-                        os.rename(d, mine)
-                    except FileNotFoundError:
-                        continue
-                    try:
-                        reap(open(os.path.join(mine, "name")).read().strip())
-                    except FileNotFoundError:
-                        pass
-                    shutil.rmtree(mine, ignore_errors=True)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(fd)
+                continue
+            left = os.read(fd, 256).decode("utf-8", "replace").strip()
+            if left:
+                reap(left)
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, name.encode(), 0)
+            return fd
+        if time.time() >= deadline:
+            raise BootFailed(f"no VM slot free within {SLOT_WAIT} s: other runs hold all {SLOTS}; try again")
         time.sleep(0.25)
-    raise Failed(f"no VM slot free within {SLOT_WAIT} s: other runs hold all {SLOTS}; try again")
 
 
 class Instance:
@@ -256,7 +242,9 @@ class Instance:
             self.release()
 
     def release(self):
-        shutil.rmtree(self.slot, ignore_errors=True)
+        # The instance is ended: the slot names none, and closing unlocks it.
+        os.ftruncate(self.slot, 0)
+        os.close(self.slot)
 
 
 def app_lines(text, cells):
@@ -408,6 +396,55 @@ class Run:
         self.inst.halt()
 
 
+OPS = {"wait": 1, "click": 2, "clicktext": -1, "move": 2, "down": 1, "up": 1, "wheel": 2,
+       "key": 1, "type": -1, "tree": 0, "console": 0, "restart": 0}
+
+
+def parse_steps(args):
+    """The steps of run-app's arguments, or what is wrong with them. Every
+    argument is split into words, a quoted one too ("click 100 80"), but
+    for the one after type or clicktext: that is its text as given, step
+    words and spaces included, and unquoted words after it continue the
+    text up to the next step word."""
+    words = []  # (word, verbatim)
+    for a in args:
+        if words and not words[-1][1] and words[-1][0] in ("type", "clicktext"):
+            words.append((a, True))
+        else:
+            words.extend((w, False) for w in a.split())
+    steps, i = [], 0
+    while i < len(words):
+        op, verbatim = words[i]
+        if verbatim or op not in OPS:
+            return f"{op}: not a step"
+        n = OPS[op]
+        if n < 0:
+            if i + 1 >= len(words):
+                return f"{op} needs a text"
+            text, j = [words[i + 1][0]], i + 2
+            while j < len(words) and not (words[j][0] in OPS and not words[j][1]):
+                text.append(words[j][0])
+                j += 1
+            steps.append([op, " ".join(text)])
+            i = j
+            continue
+        step = [w for w, _ in words[i:i + 1 + n]]
+        if len(step) != 1 + n:
+            return f"{op} needs {n} argument{'s' if n > 1 else ''}"
+        if op in ("wait", "click", "move", "wheel") and not all(re.fullmatch(r"-?\d+", w) for w in step[1:]):
+            return f"{' '.join(step)}: {op} takes numbers"
+        if op in ("down", "up") and step[1] not in ("left", "middle", "right"):
+            return f"{' '.join(step)}: a button is left, middle or right"
+        if op == "key":
+            try:
+                keycode(step[1])
+            except Failed as e:
+                return str(e)
+        steps.append(step)
+        i += 1 + n
+    return steps
+
+
 def main(argv):
     exit_on_signals()
     src, client, quiet = "src", True, False
@@ -428,39 +465,10 @@ def main(argv):
         print(__doc__)
         return 2
     program = argv[0].removesuffix(".main")
-    # A step is a step word and its arguments, as separate arguments or as
-    # one quoted argument ("click 100 80"). The text of type and clicktext
-    # is the argument after the word, whatever it holds, then any further
-    # arguments up to the next step word.
-    ops = {"wait": 1, "click": 2, "clicktext": -1, "move": 2, "down": 1, "up": 1, "wheel": 2,
-           "key": 1, "type": -1, "tree": 0, "console": 0, "restart": 0}
-    args, parsed, i = argv[1:], [], 0
-
-    def starts_step(a):
-        return a in ops or (" " in a and a.split(" ")[0] in ops)
-
-    while i < len(args):
-        a = args[i]
-        op = a.split(" ")[0]
-        if op not in ops:
-            print(f"run-app: {op}: not a step (see run-app --help)")
-            return 2
-        if " " in a:
-            parsed.append([op, a[len(op):].strip()] if ops[op] < 0 else a.split())
-            i += 1
-        elif ops[op] >= 0:
-            parsed.append(args[i:i + 1 + ops[op]])
-            i += 1 + ops[op]
-        else:
-            if i + 1 >= len(args):
-                print(f"run-app: {op} needs a text")
-                return 2
-            words, j = [args[i + 1]], i + 2
-            while j < len(args) and not starts_step(args[j]):
-                words.append(args[j])
-                j += 1
-            parsed.append([op] + words)
-            i = j
+    parsed = parse_steps(argv[1:])
+    if isinstance(parsed, str):
+        print(f"run-app: {parsed} (see run-app --help)")
+        return 2
     outdir = os.path.join(STATE, "bin", os.path.basename(os.path.dirname(os.path.abspath(src))) or "x")
     try:
         binary = build(src, program, outdir)

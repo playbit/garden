@@ -73,7 +73,9 @@ first time and that workspaces and grading start from; `grading/`, `bin/`,
 `src/`.
 
 Each `run-app` call and each graded task boots its own instance and halts it
-at the end. At most three run at once, or `PB_SLOTS` of them, and a call
-waits up to 8 minutes for a free slot, less than the 10-minute shell timeout
-`TASK.md` gives agents. A `run-app` killed by a signal halts its instance,
-and a slot whose holder died is taken over only after its instance is ended.
+at the end. At most three run at once, or `PB_SLOTS` of them: a slot is a
+file under `locks/` that its holder keeps locked with flock, and a call
+waits up to 8 minutes for one, less than the 10-minute shell timeout
+`TASK.md` gives agents. A `run-app` killed by a signal halts its instance.
+One killed outright leaves its instance named in its slot, and the next
+holder of the slot ends that instance first.
