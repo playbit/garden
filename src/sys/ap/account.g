@@ -286,11 +286,9 @@ fn signout v ref std.vault.Link -> bool = {
   true
 }
 
--- Acknowledge durable changes to Home before waiting for a sharing session
--- to wake. A word on stop ends this loop: a select never hears that it was
--- canceled, and would hold its data stacks for good. An attempt its Home
--- left unconfirmed goes with it.
-fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, stop rchan bool = {
+-- Finish the current vault operation before rebinding Home. Release any
+-- pending proof and slot before the caller reloads the account.
+fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, rebind rchan HomeBinding -> opt HomeBinding = {
   var v = keeper
   let out, results = channel Candidate 1
   var job = HomeWork { }
@@ -351,10 +349,10 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
           }
         }
       }
-      recv stop _ => {
+      recv rebind next => {
         job.worker = None
         release v slot
-        return
+        return Some next
       }
       recv results value => {
         if value.serial == serial && pending then {
@@ -369,4 +367,5 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
       }
     }
   }
+  None
 }

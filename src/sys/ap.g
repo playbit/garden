@@ -926,8 +926,25 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   }
 }
 
-fn homeaccount q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, stop rchan bool -> int = {
-  account.serve q keeper rx tx wake stop
+type HomeBinding = rec input rchan arr byte, output wchan arr byte, refresh bool
+
+-- This worker keeps its stack reservation across Home restarts. Each binding
+-- gets a new proof inbox after the previous candidate and slot are released.
+fn homeaccount q std.quic.Service, keeper std.vault.Link, first HomeBinding, wake wchan arr byte, changes rchan HomeBinding, bound wchan bool -> int = {
+  var v = keeper
+  var home = first
+  loop {
+    let next = account.serve std.quic.Service { clone q.out } (std.vault.share v) (clone home.input) (clone home.output) (clone wake) (clone changes)
+    if let binding = next then {
+      home = binding
+      if home.refresh then {
+        var changed = false
+        let _ = account.reload v true changed
+        if changed then { let _ = send wake (copy "\0") }
+      }
+      if !send bound true then return 0
+    } else return 0
+  }
   0
 }
 
@@ -944,41 +961,23 @@ fn status -> arr byte = {
   std.account.packet std.account.STATUS 0 label
 }
 
--- The vault read again, in a coroutine of its own as provision is.
-fn refresh keeper std.vault.Link -> bool = {
-  var v = keeper
-  var changed = false
-  let _ = account.reload v true changed
-  changed
-}
-
--- The AP profile and sharing session outlive the desktop. The old
--- Home's worker is told to stop and has ended before a new Home is
--- accepted, so what it was writing to the vault is whole. The vault is
--- then read again: a Home that ended between its deposit and its BEGIN
--- left a key this cell never heard of.
+-- Home may close between depositing a key and sending BEGIN. After the
+-- worker has released the old candidate, reload the vault before sending
+-- the replacement Home its first account status.
 fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, keeper std.vault.Link, input rchan arr byte, output wchan arr byte, wake wchan arr byte -> int = {
-  var v = keeper
   var dest = output
   var ready = false
-  let first, stopped = channel bool
-  var halt = first
-  var worker = go homeaccount std.quic.Service { clone q.out } (std.vault.share v) input (clone dest) (clone wake) stopped
+  let replace, changes = channel HomeBinding
+  let bound, readybinding = channel bool
+  let _ = go homeaccount q keeper HomeBinding { input, clone dest, false } wake changes bound
   loop {
     select {
       recv bindings grant => {
         var next = grant
         if let tx = next.tohome then if let rx = next.home then {
-          let _ = send halt true
-          let _ = await worker
           dest = tx
-          if ready then {
-            let work = go refresh (std.vault.share v)
-            if let changed = await work then if changed then { let _ = send wake (copy "\0") }
-          }
-          let again, ended = channel bool
-          halt = again
-          worker = go homeaccount std.quic.Service { clone q.out } (std.vault.share v) rx (clone dest) (clone wake) ended
+          if !send replace HomeBinding { rx, clone dest, ready } then return 0
+          if let _ = recv readybinding then { } else return 0
           if ready then { let _ = send dest (status ()) }
         }
       }
