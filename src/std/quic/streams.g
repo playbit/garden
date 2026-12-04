@@ -102,7 +102,7 @@ fn openuni s ref State -> int = {
 
 fn accept s ref State -> int = acceptfrom s 1
 
-fn acceptfrom s ref State, kind int -> int = {
+fn pendingfrom s ref State, kind int -> int = {
   var index = -1
   for i in 4..8 {
     let p = ref s.slots[i]
@@ -110,6 +110,11 @@ fn acceptfrom s ref State, kind int -> int = {
       if index < 0 || p.id < s.slots[index].id then index = i
     }
   }
+  index
+}
+
+fn acceptfrom s ref State, kind int -> int = {
+  let index = pendingfrom s kind
   if index >= 0 then s.slots[index].attached = true
   index
 }
@@ -172,12 +177,20 @@ fn collect s ref State, index int = {
   }
 }
 
-fn write s ref State, index int, data str -> Status = {
-  if !active s index || data.len == 0 || data.len > 2048 then return Invalid
+fn sendstatus s ref State, index int -> Status = {
+  if !active s index then return Invalid
   let p = ref s.slots[index]
   if p.id % 4 == 3 then return Invalid
   if p.resetting then return StreamReset
   if p.fin then return Eof
+  Ok
+}
+
+fn write s ref State, index int, data str -> Status = {
+  if data.len == 0 || data.len > 2048 then return Invalid
+  let state = sendstatus s index
+  if state != Ok then return state
+  let p = ref s.slots[index]
   if data.len > p.tx.len - (p.written - p.offered) || data.len > MAXIMUM - p.written then return Again
   for i in 0..data.len { p.tx[(p.written + i) % p.tx.len] = data[i] }
   p.written = p.written + data.len

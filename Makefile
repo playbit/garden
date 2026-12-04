@@ -337,7 +337,7 @@ $(B)/c-entries.ok: $(C_APPS:%=$(B)/%.bin) tools/c-entries.py check-c-entries
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
-ifneq ($(filter build test quic-vectors release-sdk $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build test quic-vectors quic-conformance quic-echo release-sdk $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -348,9 +348,9 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 include tests/quic/native.mk
 # Native storage fixtures run against the production modules in their own source tree.
 STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g tests/fixtures/fs-store/*.g)
-STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fsclient.g fsclosedgroups fsmemberreplace.g fsmembersessions.g fsmembership.g fsmountmember.g fswrap.g vault.g)
-STORE_FIXTURE_INPUTS := $(STORE_FIXTURE_HELPERS) $(wildcard src/tests/fsclosedgroups/*.g)
-STORE_FIXTURE_APPS := $(addprefix tests/,$(notdir $(STORE_FIXTURES)))
+STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fsclient.g fswrap.g mldsa.g vault.g) tests/fixtures/fs-store/fsclosedgroups
+STORE_FIXTURE_INPUTS := $(STORE_FIXTURE_HELPERS) tests/fixtures/fs-store/fsclosedgroups/receipt.g
+STORE_FIXTURE_APPS := $(addprefix tests/,$(notdir $(STORE_FIXTURES))) tests/fsclosedgroups/receipt.g
 STORE_FIXTURE_TREE := $(B)/store-fixture-src
 $(STORE_FIXTURE_TREE)/.ready: Makefile tests/fixtures/ap-store tests/fixtures/fs-store $(STORE_FIXTURES) $(STORE_FIXTURE_INPUTS)
 	@mkdir -p $(@D)/tests

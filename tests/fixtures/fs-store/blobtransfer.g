@@ -133,16 +133,18 @@ fn main = {
         }
       }
     } else if op == 4 then {
-      assert !p.enrolled
+      var account = arr 16 byte
+      for i in 0..16 { account[i] = id[i] }
+      if p.enrolled then assert !std.ap.equal account (arr 16 byte) && !std.ap.equal account p.account
       let reply, result = channel fs.transfer.Offer
       let _, done = channel bool
-      try send dest fs.transfer.Open { upload = true, reply = reply, done = done }
+      try send dest fs.transfer.Open { account = account, upload = true, reply = reply, done = done }
       var refused = try recv result
       assert refused.status == blobs.Unavailable
-      if let _ = refused.tx then panic "signed-out writer grant"
-      if let _ = refused.rx then panic "signed-out reader grant"
-      if let _ = refused.body then panic "signed-out body grant"
-      print "signed-out put denied\n"
+      if let _ = refused.tx then panic "unexpected writer grant"
+      if let _ = refused.rx then panic "unexpected reader grant"
+      if let _ = refused.body then panic "unexpected body grant"
+      if p.enrolled then print "other account put denied\n" else print "signed-out put denied\n"
     } else panic "unknown blob fixture request"
   }
   drop owner

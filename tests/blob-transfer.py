@@ -280,6 +280,9 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
     private_id = None
     with provider(stage, bind, port, publication, ssh) as (port, control):
         with garden("alice", port, enroll=True) as (command, wait):
+            other_account = bytes.fromhex((private / "bob.id").read_text())
+            command(4, other_account + bytes(16))
+            wait("other account put denied")
             if size:
                 header = tensor_header(size)
                 command(7, struct.pack("<Q", size) + header)
@@ -364,7 +367,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             raise RuntimeError(f"Go AP did not observe authenticated hybrid connections: {state}")
         # Denial comes from the guest grant boundary while the AP is available.
         with garden("signed-out", port) as (command, wait):
-            command(4)
+            command(4, bytes(32))
             wait("signed-out put denied")
         after_denial = control("state")
         if len(after_denial) != 7 or after_denial[5:] != state[5:]:

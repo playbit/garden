@@ -257,7 +257,7 @@ fn uploadchecked domain ref Domain, id std.fs.Digest, provider ref shared.Provid
 }
 
 -- The public ID addresses the descriptor ciphertext directly at GET. Carry
--- the server-selected read base forward to its payload carrier on a miss.
+-- the profile’s read base forward to its payload carrier on a miss.
 -- The writer statement binds this body assignment, including its timestamps.
 fn open domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, provider ref shared.Provider -> blobs.Result = openchecked domain id expected provider {
   true

@@ -113,13 +113,14 @@ func (s *restartSocket) reset(addr net.Addr, long bool) error {
 	return err
 }
 
-func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode string, offered chan<- bool) (*quic.Listener, error) {
+func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode string, offered chan<- bool, keys *bulkKeys) (*quic.Listener, error) {
 	conf := &tls.Config{
 		Certificates: cert, NextProtos: []string{alpn},
 		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},
 	}
 	if mode == "p256" {
 		conf.CurvePreferences = []tls.CurveID{tls.CurveP256}
+		conf.ClientAuth = tls.RequestClientCert
 	}
 	if alpn == "garden-ap/3" {
 		if mode == "classical" {
@@ -163,6 +164,13 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 		MaxIdleTimeout: 15 * time.Second, MaxIncomingStreams: 4, MaxIncomingUniStreams: -1,
 		InitialStreamReceiveWindow: 4096, MaxStreamReceiveWindow: 4096,
 		InitialConnectionReceiveWindow: 32768, MaxConnectionReceiveWindow: 32768,
+	}
+	if mode == "bulk" {
+		qconf.Tracer = keys.trace
+	}
+	if mode == "drain" {
+		qconf.MaxIncomingStreams = 1
+		qconf.MaxIncomingUniStreams = 1
 	}
 	if s, ok := sock.(*restartSocket); ok {
 		t := &quic.Transport{Conn: sock, ConnectionIDLength: 8, StatelessResetKey: &s.key}
@@ -276,6 +284,14 @@ func implicit(ctx context.Context, c *quic.Conn) error {
 }
 
 func serve(ctx context.Context, l *quic.Listener, test string, restart *restartSocket) error {
+	if test == "drain" {
+		for range 5 {
+			if err := serve(ctx, l, "drain-one", nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if test == "connections" {
 		// Each goroutine owns one connection until it has sent the echoed FIN.
 		done := make(chan error, 4)
@@ -295,6 +311,12 @@ func serve(ctx context.Context, l *quic.Listener, test string, restart *restartS
 	}
 	cs := c.ConnectionState().TLS
 	fmt.Printf("quic peer: %s group %#04x, resumed %t\n", cs.NegotiatedProtocol, uint16(cs.CurveID), cs.DidResume)
+	if test == "p256" {
+		if cs.DidResume || len(cs.PeerCertificates) != 0 {
+			return errors.New("expected an empty client Certificate in a full TLS handshake")
+		}
+		fmt.Println("quic peer: verified anonymous client Certificate and Finished")
+	}
 	if test == "implicit" {
 		return implicit(ctx, c)
 	}
@@ -303,6 +325,55 @@ func serve(ctx context.Context, l *quic.Listener, test string, restart *restartS
 		return err
 	}
 	switch test {
+	case "drain-one":
+		mode, err := io.ReadAll(io.LimitReader(s, 2))
+		if err != nil || len(mode) != 1 || mode[0] > 2 {
+			return fmt.Errorf("drain mode %x: %v", mode, err)
+		}
+		if mode[0] == 2 {
+			s.CancelWrite(7)
+			pending, err := c.OpenUniStreamSync(ctx)
+			if err != nil {
+				return err
+			}
+			if _, err := pending.Write([]byte{'u'}); err != nil {
+				return err
+			}
+			if err := pending.Close(); err != nil {
+				return err
+			}
+			control, err := c.AcceptUniStream(ctx)
+			if err != nil {
+				return err
+			}
+			control.CancelRead(13)
+			// The second client uni stream needs the credit from the
+			// first one's RESET in response to our STOP_SENDING.
+			if _, err := c.AcceptUniStream(ctx); err != nil {
+				return err
+			}
+		} else {
+			size := 1
+			if mode[0] == 1 {
+				size = 4097
+			}
+			data := make([]byte, size)
+			for i := range data {
+				data[i] = byte((i * 13) ^ (i >> 8) ^ (i >> 13))
+			}
+			if _, err := s.Write(data); err != nil {
+				return err
+			}
+			if err := s.Close(); err != nil {
+				return err
+			}
+		}
+		// With one stream of credit, quic-go advertises the second stream
+		// only after Garden has acknowledged the first stream's FIN or reset.
+		if _, err := c.AcceptStream(ctx); err != nil {
+			return err
+		}
+		return c.CloseWithError(0, "drain")
 	case "receive":
 		return slowReader(ctx, c, s)
 	case "restart", "restartlong":

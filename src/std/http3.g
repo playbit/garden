@@ -77,6 +77,7 @@ fn integer out ref buffer byte, first byte, mask int, value int = {
 -- accept-encoding: identity, a literal with static name reference 31
 -- A server can send its complete response and stop reading our request
 -- before FIN. Its STOP only affects the sending direction (RFC 9114 §4.1).
+-- A peer close can also leave a whole response, including FIN, queued for read.
 fn get s ref quic.Stream, o ref Origin, digest arr 32 byte -> bool = {
   var block = buffer byte
   push block 0
@@ -103,7 +104,7 @@ fn get s ref quic.Stream, o ref Origin, digest arr 32 byte -> bool = {
   var status = ap.writestatus s header[0..pos] deadline
   if status == quic.Ok then status = ap.writestatus s block deadline
   if status == quic.Ok then status = quic.finish s
-  status == quic.Ok || status == quic.StreamReset
+  status == quic.Ok || status == quic.StreamReset || status == quic.Lost
 }
 
 fn control conn ref quic.Connection -> opt quic.Stream = {
@@ -127,15 +128,27 @@ fn control conn ref quic.Connection -> opt quic.Stream = {
 -- makes the response unavailable in either position.
 const FIN int = -4
 
+const DISCONNECTED int = -5
+
+-- RFC 9114 section 8 and RFC 9204 section 6 wire errors. A descriptor
+-- mismatch or a non-200 status is a local object failure, with no wire error.
+const FRAME_UNEXPECTED int = 0x105
+
+const FRAME_ERROR int = 0x106
+const EXCESSIVE_LOAD int = 0x107
+const ID_ERROR int = 0x108
+const MESSAGE_ERROR int = 0x10e
+const DECOMPRESSION_FAILED int = 0x200
+
 fn required r ref ap.Reader, s ref quic.Stream, dst view byte -> int = {
   let status = ap.takestatus r s dst
-  if status == quic.Ok then 0 else if status == quic.Eof then -2 else -1
+  if status == quic.Ok then 0 else if status == quic.Eof then -FRAME_ERROR else if status == quic.Lost || status == quic.Drained then DISCONNECTED else -1
 }
 
 fn frameint r ref ap.Reader, s ref quic.Stream -> int = {
   var b = arr 8 byte
   let first = ap.takestatus r s b[0..1]
-  if first != quic.Ok then return if first == quic.Eof then FIN else -1
+  if first != quic.Ok then return if first == quic.Eof then FIN else if first == quic.Lost || first == quic.Drained then DISCONNECTED else -1
   let n = int (u64 1 << u64 (b[0] >> 6))
   let failure = required r s b[1..n]
   if failure < 0 then return failure
@@ -148,39 +161,61 @@ type Body = rec
   remaining int,
   expected int,
   consumed int,
+  declared bool,
+  wireerror u64,
   headers bool,
   trailers bool
 
 -- Return the available DATA length, zero on a clean end, or a negative
 -- status on failure. Extension frames are skipped with bounded scratch.
+-- No MAX_PUSH_ID was sent. A promise still needs a complete Push ID.
 fn next body ref Body, s ref quic.Stream -> int = {
   if body.remaining > 0 then return body.remaining
   loop {
     let kind = frameint body.reader s
-    if kind == FIN then return if body.headers && body.consumed == body.expected then 0 else -2
+    if kind == FIN then {
+      if !body.headers || body.declared && body.consumed != body.expected then return -MESSAGE_ERROR
+      return if body.consumed == body.expected then 0 else -2
+    }
     if kind < 0 then return kind
     let size = frameint body.reader s
-    if size == FIN then return -2
+    if size == FIN then return -FRAME_ERROR
     if size < 0 then return size
     if kind == 0 then {
-      if !body.headers || body.trailers || size > body.expected - body.consumed then return -2
+      if !body.headers || body.trailers then return -FRAME_UNEXPECTED
+      if size > body.expected - body.consumed then return if body.declared then -MESSAGE_ERROR else -2
       if size > 0 then {
         body.remaining = size
         return size
       }
     } else if kind == 1 then {
       var bytes = arr 8192 byte
-      if size > bytes.len || body.trailers then return -2
+      if body.trailers then return -FRAME_UNEXPECTED
+      if size > bytes.len then return -EXCESSIVE_LOAD
       let failure = required body.reader s bytes[0..size]
       if failure < 0 then return failure
-      let code = qpack.response bytes[0..size] body.expected body.headers
+      var length = -1
+      let code = qpack.response bytes[0..size] body.headers length
+      if code < 0 then return code
       if code >= 100 && code < 200 && code != 101 then continue
       if code > 200 then return -3
-      if code != 200 then return -2
+      if length >= 0 && length != body.expected then return -2
+      if !body.headers then body.declared = length >= 0
       body.trailers = body.headers
       body.headers = true
     } else {
-      if kind >= 2 && kind <= 9 || kind == 13 then return -2
+      if kind == 5 then {
+        if size == 0 then return -FRAME_ERROR
+        var id = arr 8 byte
+        let failure = required body.reader s id[0..1]
+        if failure < 0 then return failure
+        let n = int (u64 1 << u64 (id[0] >> 6))
+        if n > size then return -FRAME_ERROR
+        let rest = required body.reader s id[1..n]
+        if rest < 0 then return rest
+        return -ID_ERROR
+      }
+      if kind >= 2 && kind <= 9 || kind == 13 then return -FRAME_UNEXPECTED
       var scratch = arr 2048 byte
       var left = size
       while left > 0 {
@@ -194,12 +229,20 @@ fn next body ref Body, s ref quic.Stream -> int = {
 }
 
 fn read body ref Body, s ref quic.Stream, dst view byte -> int = {
-  let left = next body s
-  if left <= 0 then return left
-  let n = if left < dst.len then left else dst.len
-  let failure = required body.reader s dst[0..n]
-  if failure < 0 then return failure
-  body.remaining = left - n
-  body.consumed = body.consumed + n
-  n
+  var result = next body s
+  if result > 0 then {
+    let n = if result < dst.len then result else dst.len
+    let failure = required body.reader s dst[0..n]
+    if failure == 0 then {
+      body.remaining = body.remaining - n
+      body.consumed = body.consumed + n
+      return n
+    }
+    result = failure
+  }
+  if result <= -0x100 then {
+    body.wireerror = u64 (0 - result)
+    return -2
+  }
+  if result == DISCONNECTED then -1 else result
 }

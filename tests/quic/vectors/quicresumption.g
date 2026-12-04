@@ -54,7 +54,7 @@ fn resumed cached ref std.quic.handshake.Ticket, mode int, wall int = {
   let flight = if mode == 0 then RFLIGHT else if mode == 1 then NFLIGHT else DFLIGHT
   assert std.quic.handshake.feed s std.quic.packet.Handshake 0 (quichandshake.decode flight) "ABCDEFGH" wall 0
   assert s.verified && s.earlyaccepted == (mode == 0)
-  assert quiccrypto.same s.finished (quichandshake.decode (if mode == 0 then RFINISHED else if mode == 1 then NFINISHED else DFINISHED))
+  assert quiccrypto.same s.clientflight[0..s.clientsize] (quichandshake.decode (if mode == 0 then RFINISHED else if mode == 1 then NFINISHED else DFINISHED))
   assert quichandshake.keys s.app.write (if mode == 0 then RAPC else if mode == 1 then NAPC else DAPC)
   assert quichandshake.keys s.app.read (if mode == 0 then RAPS else if mode == 1 then NAPS else DAPS)
   if mode == 0 then {
