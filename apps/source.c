@@ -18,6 +18,7 @@
  * write is kept. lang's C library here is lang/cell/libc.c's.
  *   ./run.sh agent=1 incognito=1 gateway=0 source=1 _build/apps/gateway.bin
  *       _build/apps/source.bin, then _build/garden src import src */
+#include <stdio.h>
 #include <string.h>
 
 #include "cell/cell.h"
@@ -1559,8 +1560,9 @@ static void serve(const struct source_request* q) {
      * Roll back intermediate KV writers (including a proposed root 0 tree)
      * to the last such boundary. A merge conflict has its own session. */
     if (graph.changed && status != 0 && status != 3
-        && (q->kind == SOURCE_COMMIT || q->kind == SOURCE_IMPORT || q->kind == SOURCE_REBIND
-            || q->kind == SOURCE_SAVE_FILE || q->kind == SOURCE_SAVE_INTENT))
+        && (q->kind == SOURCE_COMMIT || q->kind == SOURCE_IMPORT || q->kind == SOURCE_MOVE
+            || q->kind == SOURCE_REBIND || q->kind == SOURCE_SAVE_FILE
+            || q->kind == SOURCE_SAVE_INTENT))
     {
         store_restore();
         graph.changed = 0;

@@ -108,7 +108,8 @@ enum node_kind {
 struct node {
     uint8_t  kind;
     uint8_t  flags;
-    uint32_t tok; /* the token that names or begins the node */
+    uint16_t qualifier_ns; /* namespace reached at this word of an unresolved qualifier */
+    uint32_t tok;          /* the token that names or begins the node */
     uint32_t a;
     uint32_t b;
     uint32_t c;
@@ -239,6 +240,8 @@ struct unit {
     uint32_t                 rename_count;
     uint32_t                 rename_node;
     const char*              rename_name;
+    uint32_t                 move_ns;   /* a subtree's original root during a stored rendering */
+    const char*              move_path; /* its new full name */
 };
 
 /* Builds the tree of every file's tokens into u->nodes, each file's
@@ -371,6 +374,8 @@ struct file* tree_file(struct unit* u, uint32_t ns, const char* path, uint32_t l
 int tree_lex(struct unit* u, struct file* file, uint32_t len);
 /* The child of ns named s, 0 for none. */
 uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len);
+uint32_t ns_full(const struct unit* u, const char* path);
+bool     ns_within(const struct unit* u, uint32_t ns, uint32_t ancestor);
 /* "tests.clicker" for a namespace, "" for the root; returns buf. */
 const char* ns_str(const struct unit* u, uint32_t ns, char* buf, uint32_t max);
 

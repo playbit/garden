@@ -413,18 +413,6 @@ static uint32_t qualifier_ns(struct resolver* rs, uint32_t qual) {
     return ns;
 }
 
-/* Whether namespace m is n or one under it. */
-static bool ns_within(const struct unit* u, uint32_t m, uint32_t n) {
-    /* Bound: one turn per level of the namespace, at most NS_DEPTH_MAX. */
-    for (uint32_t i = 0; m != 0 && i <= NS_DEPTH_MAX; i++) {
-        if (m == n) {
-            return true;
-        }
-        m = u->nss[m].parent;
-    }
-    return false;
-}
-
 /* What a name of nothing is read as (unresolved): a reference; a use
  * path, all of whose words name namespaces and whose first word a local
  * hides (bind_use); or a word that no name resolves, "cap @Memory"
@@ -515,6 +503,18 @@ static void unresolved(
         uint32_t head = at(rs, qual)->tok;
         prefix = alias_ns(rs, text(rs, head), length(rs, head));
         rs->u->nodes[qual].d = prefix; /* preserve a missing member when erasing its input alias */
+    }
+    if (qual && as == AS_NAME) {
+        /* A draft can name an existing namespace followed by a missing member.
+         * Remember how much of its qualifier a namespace move can carry. */
+        uint32_t ns = namespace_head(rs, at(rs, qual)->tok);
+        for (uint32_t q = qual; q && ns;) {
+            _Static_assert(NS_MAX <= UINT16_MAX, "qualifier namespace index");
+            rs->u->nodes[q].qualifier_ns = (uint16_t)ns;
+            q = at(rs, q)->next;
+            if (q)
+                ns = ns_child(rs->u, ns, text(rs, at(rs, q)->tok), length(rs, at(rs, q)->tok));
+        }
     }
     char     name[DEF_STR_MAX + 1];
     uint32_t len = 0;

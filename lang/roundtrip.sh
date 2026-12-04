@@ -199,6 +199,7 @@ cp lang/test/tree_use/lib/fs.g "$uses/lib/fs.g"
 cp lang/test/tree_use/plain.g "$uses/app.g"
 mkdir -p "$uses/lib/fs"
 cp lang/test/tree_use/lib/fs/extra.g "$uses/lib/fs/extra.g"
+printf '%064d\n' 7 >"$uses/lib/fs/tool.binary.g"
 graph a.store open main uses >/dev/null
 root=$(graph a.store import uses "$uses")
 hash=$(graph a.store hash uses app.calc)
@@ -233,6 +234,25 @@ if echo 'fn calc = { use unknown.ns; ns.work () }' | "$lang" graph "$OUT/a.store
 fi
 grep -q 'Unresolved unknown.ns' "$OUT/error" || fail "missing namespace diagnostic"
 [ "$(graph a.store list uses app)" = "$before" ] || fail "failed edit changed the draft"
+
+# Move a file and its directory together. The known prefix of a draft follows
+# the subtree, and a refused move leaves its root available for the next edit.
+echo 'fn circle -> lib.fs.Shape = lib.fs.Circle 2' | graph a.store put uses app >/dev/null
+before=$(graph a.store move uses lib.fs tools.io)
+for dst in app tools.io.child lib.bad-name a.b.c.d.e.f.g.h; do
+    if "$lang" graph "$OUT/a.store" move uses tools.io "$dst" >/dev/null 2>&1; then
+        fail "accepted namespace move to $dst"
+    fi
+done
+graph a.store export uses "$OUT/short"
+[ "$(graph a.store import uses "$OUT/short")" = "$before" ] || fail "namespace move lost its root"
+[ ! -e "$OUT/short/lib/fs.g" ] && [ -f "$OUT/short/tools/io/extra.g" ] || fail "incomplete moved subtree"
+cmp "$uses/lib/fs/tool.binary.g" "$OUT/short/tools/io/tool.binary.g"
+"$lang" full "$OUT/short" app.circle | grep -Fqx 'fn circle -> @tools.io.Shape = @tools.io.Circle 2' ||
+    fail "moved enum or constructor lost its binding"
+grep -Fqx '  @tools.io.absent.value ()' "$OUT/short/app.g" || fail "lost moved draft value"
+grep -Fqx '  @tools.io.deep.Missing' "$OUT/short/app.g" || fail "lost moved draft type"
+graph a.store move uses tools.io lib.fs >/dev/null
 
 # An unresolved suffix may extend beyond the deepest existing namespace.
 echo 'const HERE int = 1' | graph a.store put uses a.b.c.d.e.f.g.h >/dev/null

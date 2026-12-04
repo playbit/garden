@@ -135,6 +135,26 @@ def overlapping_imports(name, garden, first, second):
     print("The MCP error named the accepted commit and the invalid local namespace.")
 
 
+def namespace_swap(garden, directory):
+    for name, value in [("left", 11), ("right", 22)]:
+        child = directory / name / "nested.g"
+        child.parent.mkdir(parents=True)
+        child.write_text(f"fn value -> int = {value}\n")
+    (directory / "client.g").write_text(
+        "fn first -> int = left.nested.value ()\nfn second -> int = right.nested.value ()\n"
+        "fn main = { assert (first ()) == 11; assert (second ()) == 22 }\n")
+    garden("src", "import", directory)
+    garden("src", "open", "main", "swap")
+    for old, new in [("left", "holding"), ("right", "left"), ("holding", "right")]:
+        garden("src", "move", "swap", old, new)
+    for caller, target in [("first", "right"), ("second", "left")]:
+        shown = garden("src", "show", "swap", "client." + caller)
+        assert f"fn {target}.nested.value -> int" in shown, shown
+    result = garden("run", "-w", "12", "client.main", "swap")
+    assert re.search(r"^garden: cell \d+ \(.*\) exited with 0$", result, re.M), result
+    garden("src", "abort", "swap")
+
+
 def main():
     name = "mirror" + uuid.uuid4().hex[:8]
 
@@ -148,6 +168,7 @@ def main():
         garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1",
                "_build/apps/gateway.bin", "_build/apps/source.bin")
         try:
+            namespace_swap(garden, Path(temp) / "swap")
             garden("src", "import", source)
             garden("src", "export", "main", source)
             personal = source / "local/demo.g"

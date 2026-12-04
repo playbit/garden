@@ -208,18 +208,8 @@ static int private_edits(struct graph* g, const struct session* s, const uint8_t
     }
     return 1;
 }
-/* graph_move has checked and rebuilt the tree by the time it publishes
- * the session. Transfer the moved resource's proofs in that same writer. */
-static int move_provenance(struct graph* g, int64_t writer, const struct session* s) {
-    const char* to = asset_request->other;
-    uint32_t    d = names_full(g->ck, to);
-    if (!d)
-        return 0;
-    const struct node* n = &g->u.nodes[g->ck->defs[d].node];
-    if (n->kind != N_RESOURCE || !strcmp(asset_request->name, to))
-        return 1;
-    if (strcmp(s->ref, "main"))
-        return 1;
+static int move_resource(
+    struct graph* g, int64_t writer, const struct node* n, const char* from, const char* to) {
     char path[ASSET_PATH_MAX + 1];
     if (!asset_path(&g->u, n, path))
         return 0;
@@ -234,7 +224,7 @@ static int move_provenance(struct graph* g, int64_t writer, const struct session
     /* Clear stale destination proofs first, including grants for which the
      * original name used the legacy A proof. Read from the frozen snapshot. */
     for (unsigned copy = 0; copy < 2; copy++) {
-        const char* name = copy ? asset_request->name : to;
+        const char* name = copy ? from : to;
         sha256(name, strlen(name), key + 1);
         struct kv_cursor c;
         int64_t          r = kv_seek(g->s, g->r1, &c, key, 105);
@@ -251,6 +241,28 @@ static int move_provenance(struct graph* g, int64_t writer, const struct session
             r = kv_next(g->s, &c);
         }
         if (r < 0 && r != KV_E_NOTFOUND)
+            return 0;
+    }
+    return 1;
+}
+/* The rebuilt tree carries each resource's public binding. Transfer its private
+ * proofs from the old name in the same writer that publishes the session. */
+static int move_provenance(struct graph* g, int64_t writer, const struct session* s) {
+    const char* from = asset_request->name;
+    const char* to = asset_request->other;
+    if (!g->u.asset_count || strcmp(s->ref, "main") || !strcmp(from, to))
+        return 1;
+    size_t len = strlen(to);
+    for (uint32_t d = 1; d < g->ck->def_count; d++) {
+        const struct node* n = &g->u.nodes[g->ck->defs[d].node];
+        if (n->kind != N_RESOURCE)
+            continue;
+        char name[DEF_STR_MAX], old[DEF_STR_MAX];
+        def_str(g->ck, d, name);
+        if (strncmp(name, to, len) || (name[len] && name[len] != '.'))
+            continue;
+        int bytes = snprintf(old, sizeof old, "%s%s", from, name + len);
+        if (bytes < 0 || (size_t)bytes >= sizeof old || !move_resource(g, writer, n, old, name))
             return 0;
     }
     return 1;
