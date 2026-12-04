@@ -49,3 +49,26 @@ the retired send-batch helper removed produced identical binaries
 (`106ee7491f844c3b21f3d7666bf807d78b8eb0fb9dd4e0aa91d67024825ed9e8`).
 One boot of each on the shared host took 24,770 and 39,722 ns per synchronous
 round trip and 31 and 34 ns per batched op, respectively.
+
+## 2026-12-03, one AP connection on UDP 443
+
+Garden `46ccb228cc0d2b5c782950398b98a5aab91fafba` used the same shared
+M5 Max and VZ NAT configuration. The packaged 255,444-byte G provider had
+SHA-256 `68c6d0d83ab8db442419601501761948b78e807cc31eb65818570b6f7cc7b30a`.
+The independent quic-go v0.65.0 peer echoed each of the 262,144 payload
+bytes. Each four-connection run kept the connections and their streams open
+together and verified four distinct replies.
+
+| Peer group | Supervisor | Workload | Elapsed (ns) | KiB/s | VmHWM (KiB) | wait4 peak (KiB) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| X25519 | Stock | Bulk | 449,991,375 | 568.9 | — | — |
+| X25519MLKEM768 | Stock | Bulk | 632,246,291 | 404.9 | — | — |
+| X25519 | Measurement | Bulk | 455,173,166 | 562.4 | 2,128 | 17,156 |
+| X25519MLKEM768 | Measurement | Bulk | 452,697,458 | 565.5 | 2,148 | 17,028 |
+| X25519 | Measurement | Four connections | — | — | 3,612 | 17,156 |
+| X25519MLKEM768 | Measurement | Four connections | — | — | 3,636 | 17,156 |
+
+The hybrid peer used `garden-ap/3`. The stock supervisor timed the echo.
+The measurement supervisor collected the provider's Linux high-water mark
+before termination and lifetime peak at reap. The cutover budgets remain
+128 KiB/s and 65,536 KiB. [Procedure and budgets](quic-native.md)
