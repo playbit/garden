@@ -19,11 +19,14 @@ def main():
         disk = Path(temporary) / "store.img"
         with disk.open("xb") as store:
             store.truncate(256 << 20)
-        for marker in MARKERS:
+        for phase, marker in enumerate(MARKERS):
+            # The writer and reader fixture shares one slot's budget with its
+            # vault and the mounted archive that stages the withdrawn save.
+            ram_mib = 2112 if phase < 2 else 2048
             result = subprocess.run([
                 BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                 "console=hvc0 share=garden driver_async_probe=virtio-pci prog0=/garden/tests/fsmountmember.g.bin prog1=/garden/tests/fsmemberreplace.g.bin prog2=/garden/tests/fsmembersessions.g.bin -- /garden/tests/vaultmember.g.bin",
-                "2048", "4", f"share={BUILD}", f"disk={disk}",
+                str(ram_mib), "4", f"share={BUILD}", f"disk={disk}",
             ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
             if result.returncode or marker not in result.stdout or "sv: cell 0: exit 0:" not in result.stdout:
                 raise RuntimeError(result.stdout)

@@ -564,6 +564,7 @@ fn writable owner int, q ref std.fs.Request -> bool = {
     let mode = files[i].mode
     return mode != fs.READ && mode != fs.REFS && mode != fs.LIST
   }
+  if op == fs.RECOVER || op == fs.VERIFY_SAVE then return false
   if op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.GRANT_INFO || op == fs.RETAIN || op == fs.RETAINED_MAP || op == fs.COPY_EXPORT then return false
   true
 }
