@@ -81,17 +81,16 @@ fn takestatus r ref Reader, s ref quic.Stream, dest view byte -> quic.Status = {
     let now = monotime ()
     if r.deadline != 0 && now >= r.deadline || r.limit != 0 && now >= r.limit then return quic.Again
     if r.begin == r.end then {
-      let result = quic.waitread s
-      if result.status == quic.Again then continue
-      if result.status != quic.Ok then return result.status
+      let status, size = quic.readinto s true r.pending
+      if status == quic.Again then continue
+      if status != quic.Ok then return status
       if r.idle != 0 then {
         let arrived = monotime ()
         if r.deadline != 0 && arrived >= r.deadline then return quic.Again
         r.deadline = arrived + r.idle
       }
-      for i in 0..result.bytes.len { r.pending[i] = result.bytes[i] }
       r.begin = 0
-      r.end = result.bytes.len
+      r.end = size
       continue
     }
     let n = if r.end - r.begin < dest.len - used then r.end - r.begin else dest.len - used

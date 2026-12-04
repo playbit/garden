@@ -154,26 +154,15 @@ fn firststream c ref Connection -> Status, opt Stream = {
 
 type Result = rec status Status, bytes arr byte
 
-fn command s ref Stream, op Op, bytes str -> Result = {
-  if bytes.len > 2048 then return Result { status = Invalid }
-  var packet = arr 2056 byte
-  store packet 0 Header { op = op }
-  for i in 0..bytes.len { packet[8 + i] = bytes[i] }
-  if !send s.out (copy packet[0..8 + bytes.len]) then return Result { status = Lost }
-  if let r = recv s.inbox then {
-    if r.len >= 8 && r.len <= 2056 then if let h = decode Header r[0..8] then {
-      if h.op != op then return Result { status = Invalid }
-      if (op == Read || op == WaitRead) && h.status == Ok then {
-        if r.len > 8 then return Result { status = Ok, bytes = copy r[8..r.len] }
-      } else if r.len == 8 then return Result { status = h.status }
-    }
-    return Result { status = Invalid }
-  }
-  Result { status = Lost }
-}
-
 -- Ok accepts the whole nonempty write, Again accepts zero bytes.
-fn write s ref Stream, bytes str -> Status = if bytes.len == 0 then Invalid else (command s Write bytes).status
+fn write s ref Stream, bytes str -> Status = {
+  if bytes.len == 0 || bytes.len > 2048 then return Invalid
+  var packet = arr 2056 byte
+  store packet 0 Header { op = Write }
+  for i in 0..bytes.len { packet[8 + i] = bytes[i] }
+  if !send s.out (copy packet[0..8 + bytes.len]) then return Lost
+  writestatus s Write
+}
 
 -- Probe with an empty ordinary Write. Previously packaged providers can
 -- decode and refuse it without closing the stream on an unknown opcode.
@@ -200,14 +189,39 @@ fn writestatus s ref Stream, op Op -> Status = {
   Lost
 }
 
+-- Fill the caller's buffer directly. Concurrent HTTP/3 control and QPACK
+-- streams each keep one Reader and need no independently owned payload.
+fn readinto s ref Stream, wait bool, dest ref arr 2048 byte -> Status, int = {
+  let op = if wait then WaitRead else Read
+  if !send s.out (encode Header { op = op }) then return Lost, 0
+  if let r = recv s.inbox then {
+    if r.len >= 8 && r.len <= 2056 then if let h = decode Header r[0..8] then {
+      if h.op == op then {
+        if h.status == Ok && r.len > 8 then {
+          for i in 8..r.len { dest[i - 8] = r[i] }
+          return Ok, r.len - 8
+        }
+        if h.status != Ok && r.len == 8 then return h.status, 0
+      }
+    }
+    return Invalid, 0
+  }
+  Lost, 0
+}
+
+fn readresult s ref Stream, wait bool -> Result = {
+  var data = arr 2048 byte
+  let status, size = readinto s wait data
+  if status == Ok then return Result { status = Ok, bytes = copy data[0..size] }
+  Result { status = status }
+}
+
 -- Eof follows the peer's final ordered bytes. Again has an empty payload.
-fn read s ref Stream -> Result = command s Read ""
+fn read s ref Stream -> Result = readresult s false
 
 -- Wait up to 200 ms for bytes, EOF or reset. Again gives the caller
 -- a turn to service other local channels without hot-polling the provider.
-fn waitread s ref Stream -> Result = command s WaitRead ""
+fn waitread s ref Stream -> Result = readresult s true
 
--- Finish the sending direction. Reads can continue to Eof.
-fn finish s ref Stream -> Status = (command s Fin "").status
-
-fn reset s ref Stream -> Status = (command s Reset "").status
+fn finish s ref Stream -> Status = if send s.out (encode Header { op = Fin }) then writestatus s Fin else Lost
+fn reset s ref Stream -> Status = if send s.out (encode Header { op = Reset }) then writestatus s Reset else Lost
