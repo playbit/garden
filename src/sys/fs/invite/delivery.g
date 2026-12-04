@@ -34,9 +34,7 @@ fn install p ref Port, keeper ref std.vault.Link, owner arr 16 byte, expected st
     var package = buffer byte
     membership.append package header
     for _ in keys.PREFIX..meta { push package 0 }
-    var self = journal.Subject { }
-    if !read p package[keys.PREFIX..meta] || keys.install keeper pair self package != std.fs.Ok then return false
-    if !history.receive p keeper self (n - meta) then return false
+    if !read p package[keys.PREFIX..meta] || keys.install p keeper pair package (n - meta) != std.fs.Ok then return false
     return reply p 0 "GRDNKEYS"
   }
   false

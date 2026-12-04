@@ -8,9 +8,14 @@ fn main = {
   var s = try grant
   let list = fs.list s (fs.any ())
   assert list.status == fs.Ok
-  let file = fs.next s list.file
   let name = "owner's first note"
-  assert file.status == fs.Ok && file.info.file == 1000 && sys.fs.blobs.same file.data[0..file.count] name
+  var found = false
+  for _ in 0..4 {
+    let file = fs.next s list.file
+    assert file.status == fs.Ok
+    if file.info.file == 1000 then found = sys.fs.blobs.same file.data[0..file.count] name
+  }
+  assert found
   let end = fs.next s list.file
   assert end.status == fs.End
   assert (fs.open s "other" fs.WRITE (fs.any ())).status == fs.Denied
@@ -32,6 +37,9 @@ fn recovered = {
   assert ready == fs.Ok
   var s = try offered
   fsclient.body s "owner's first note" "Retained bytes from the owner's private filesystem."
+  fsclient.body s "history a" "First saved entry"
+  fsclient.body s "history b" "Second saved entry"
+  fsclient.body s "history c" "Third saved entry"
   fsclient.body s "before replacement" "Saved while the original reader was enrolled."
   assert (fs.open s "unauthorized" fs.WRITE (fs.any ())).status == fs.Denied
   print "replacement: verified files from both earlier epochs\n"

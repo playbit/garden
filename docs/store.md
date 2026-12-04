@@ -1141,8 +1141,9 @@ that input before hashing. This applies to both admission and removal. The
 80-byte header is `GRDNRDR1 || policy_size_le32 || cache_size_le32 ||
 founder_device[32] || successor_head[32]`. The payload is the signed
 successor policy, its close, and the founder’s addressed `GRDNRST1` cache.
-The cache lists the accounts whose device certificates appear in the
-successor roster. If the successor’s policy index is missing at
+The cache lists each distinct (account ID, verifier) pair used to sign
+device certificates in the successor roster. A continuing device can keep
+its certificate when its account signs a replacement device with a new key. If the successor’s policy index is missing at
 boot, recovery reads the admission record for that predecessor, verifies
 the signature, epoch number and preceding head, materializes the exact
 cache, and indexes the signed policy. The candidate epoch secret occupies
@@ -1209,7 +1210,9 @@ One `size_le32 || GRDNBOX1 ciphertext` follows for each member of each
 signed close, in epoch order and then dependency order. Each group is at
 most 71,073 bytes. The archive admits at most 64 groups in total. The
 recipient checks each writer signature, dependency and exact inclusion
-in its epoch’s close before retaining the encrypted group.
+in its epoch’s close before retaining the encrypted group. Installation fills
+one signed close before advancing to the next. After an interrupted delivery
+the receiver accepts a replay of the same verified groups.
 
 An owner policy starts with `GRDNPOL1 || filesystem[16] || number_le64 ||
 predecessor[32] || close_hash[32] || roster_hash[32] || epoch_commitment[32]`.

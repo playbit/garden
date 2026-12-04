@@ -1053,7 +1053,9 @@ can reopen them offline.
 
 Boot the owner with the removal service and
 `fsconsent=notify.RECIPIENT_ID.PREVIOUS_HEAD` to regenerate the notice for
-the other devices. They can apply it using the `advance` command below.
+the other devices. Keep the notice with the predecessor head. The owner
+can regenerate it after later membership changes. A device that missed
+several changes applies their notices in order using `advance` below.
 A recovered old disk can verify the close. New writes use the fresh key
 immediately after publication.
 

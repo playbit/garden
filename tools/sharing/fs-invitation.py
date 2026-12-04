@@ -209,11 +209,11 @@ def main():
                 + len(package).to_bytes(4, 'little') + package)
         if exchange(a.socket, body, 8) != b'GRDNKEYS':
             raise RuntimeError("reader key installation failed")
-        print("Installed both addressed epoch wraps and the signed namespace history")
+        print("Installed addressed epoch wraps and the signed namespace history")
         return
     elif a.step == 'publish':
         head = exchange(a.socket, b'\x01' + file(a.answer, 3373), 32)
-        print(f"Published reader policy {base58(head)}")
+        print(f"Published membership policy {base58(head)}")
         return
     else:
         if exchange(a.socket, b'\x00' + file(a.answer, 3373), 8) != b'GRDNPRF1':

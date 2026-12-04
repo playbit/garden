@@ -23,3 +23,14 @@ fn main = save "after reader removal" "Only the remaining member has this epoch 
 fn shared = save "before replacement" "Saved while the original reader was enrolled." 3 2000
 
 fn replaced = save "after device replacement" "Only the remaining member has this epoch key." 4 4000
+
+fn history = {
+  use std.fs
+  let tx, _ = endpoint fs.Attach
+  var root = fs.Root { tx }
+  var s = fsclient.connected root
+  assert (fsclient.save s "history a" "First saved entry" 11).file == 1016
+  assert (fsclient.save s "history b" "Second saved entry" 12).file == 1017
+  assert (fsclient.save s "history c" "Third saved entry" 13).file == 1018
+  print "founder: four separate publications ready\n"
+}

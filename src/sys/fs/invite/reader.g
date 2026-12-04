@@ -67,9 +67,33 @@ fn publish keeper ref std.vault.Link, self membership.journal.Subject, accepted 
 }
 
 fn transition keeper ref std.vault.Link, self membership.journal.Subject, plain str, directory slice std.vault.FsAccount, committed ref arr 32 byte -> std.fs.Status = {
-  use membership.journal std.fs std.vault membership.box
+  use membership.journal std.fs
   let number = journal.current.count + 1
   if number < 2 || number > epochwire.CLOSES + 1 then return fs.Full
+  let previous = journal.current.history[number - 2].head
+  var transaction = buffer byte
+  let prepared = candidate keeper self plain directory transaction
+  if prepared != fs.Ok then return prepared
+  let fresh = journal.writerstamp self previous 1 keeper
+  if fresh != fs.Ok then return fresh
+  let saved = journal.write (journal.reader.key number) transaction true
+  if saved != fs.Ok then return saved
+  let applied = journal.reader.materialize number transaction
+  if applied != fs.Ok then return applied
+  let start = journal.reader.HEADER
+  let end = start + int (load u32 transaction 8)
+  let replayed = journal.acceptpolicy transaction[start..start + journal.SIGNED] transaction[start + journal.SIGNED..end] true
+  if replayed != fs.Ok then return replayed
+  var mounted = self
+  let allowed = journal.grant keeper mounted 1 true
+  if allowed == fs.Ok then committed = try decode fs.Digest transaction[48..80]
+  allowed
+}
+
+-- Only the finished admission record stays live during durable publication.
+fn candidate keeper ref std.vault.Link, self membership.journal.Subject, plain str, directory slice std.vault.FsAccount, transaction ref buffer byte -> std.fs.Status = {
+  use membership.journal std.vault std.fs membership.box
+  let number = journal.current.count + 1
   let index = membership.device (ref journal.current.history[number - 2]) self.id
   if index < 0 || !blobs.same self.account.id journal.current.origin then return fs.Denied
   let founder = journal.current.history[number - 2].devices[index].entry
@@ -91,30 +115,22 @@ fn transition keeper ref std.vault.Link, self membership.journal.Subject, plain 
   var signed = buffer byte
   let signing = membership.signedpolicy record keeper owner signed
   if signing != vault.Ok then return create.status signing
-  var next = membership.Policy { }
-  var event = buffer byte
-  let checked = membership.policy journal.current signed close next event
+  let head = sha256 (encode record)
+  let checked = checkpolicy signed close head plain directory
   if checked != fs.Ok then return checked
-  let head = next.head
   var ctx = std.fswrap.Context { fsid, head, self.id, std.fswrap.EPOCH_SECRET }
   let wrapped, bytes = vault.fsenvelope keeper candidate founder.recipient ctx
   if wrapped != vault.Ok then return create.status wrapped
   var cipher = buffer byte
   let sealed = box.seal keeper candidate fsid head box.Roster plain cipher
   if sealed != vault.Ok then return create.status sealed
-  var state = journal.current
-  let staged = membership.install state next
-  if staged != fs.Ok then return staged
-  var verified = membership.Policy { }
-  let rosterok = membership.verifyroster state head plain directory verified
-  if rosterok != fs.Ok || bytes.len != journal.WRAP then return fs.Damaged
+  if bytes.len != journal.WRAP then return fs.Damaged
   var header = arr journal.reader.HEADER byte
   store header 0 (load u64 "GRDNRDR1" 0)
   store header 8 (u32 (signed.len + close.len))
   store header 12 (u32 (16 + 48 * directory.len + bytes.len + cipher.len))
   store header 16 self.id
   store header 48 head
-  var transaction = buffer byte
   membership.append transaction header
   membership.append transaction signed
   membership.append transaction close
@@ -124,19 +140,19 @@ fn transition keeper ref std.vault.Link, self membership.journal.Subject, plain 
   for account in directory { membership.append transaction (encode account) }
   membership.append transaction bytes
   membership.append transaction cipher
-  let fresh = journal.writerstamp self previous 1 keeper
-  if fresh != fs.Ok then return fresh
-  let saved = journal.write (journal.reader.key number) transaction true
-  if saved != fs.Ok then return saved
-  let applied = journal.reader.materialize number transaction
-  if applied != fs.Ok then return applied
-  let replayed = journal.acceptpolicy signed close true
-  if replayed != fs.Ok then return replayed
-  var mounted = self
-  let allowed = journal.grant keeper mounted 1 true
-  if allowed != fs.Ok then return allowed
-  committed = head
   fs.Ok
+}
+
+fn checkpolicy signed str, close str, head std.fs.Digest, plain str, directory slice std.vault.FsAccount -> std.fs.Status = {
+  var state = membership.journal.current
+  var next = membership.Policy { }
+  var event = buffer byte
+  let checked = membership.policy state signed close next event
+  if checked != std.fs.Ok then return checked
+  let staged = membership.install state next
+  if staged != std.fs.Ok then return staged
+  var verified = membership.Policy { }
+  membership.verifyroster state head plain directory verified
 }
 
 fn replace keeper ref std.vault.Link, self membership.journal.Subject, accepted std.vault.FsAccount, entry ref membership.Enrollment, lost std.fs.Digest, first int, last int, published ref arr 32 byte -> bool = {
