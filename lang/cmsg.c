@@ -56,8 +56,9 @@
  *    bytes is decoded.
  *  - atomicload, atomicstore, atomicadd, atomicswap and atomiccas: an
  *    integer in bytes that another cell shares, read or written in one
- *    sequentially consistent step at an offset checked for bounds and for
- *    alignment to its size, which the processor requires (Decision: one
+ *    sequentially consistent step at an offset checked for bounds, and at
+ *    an address, the view's start plus the offset, checked for alignment
+ *    to its size, which the processor requires (Decision: one
  *    order, Go's, since a program that needs a weaker one has not been
  *    written); fence orders the accesses around it the same way.
  *  - sha256 bytes: the content address (lib/sha256.c), which names a

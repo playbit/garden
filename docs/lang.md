@@ -821,17 +821,6 @@ a cell-lifetime channel initialized before entry. Overflow drops the oldest
 record. Frame capacity is `SYS_CQ_ENTRIES`. Input capacity is `SYS_INPUT_QUEUE`,
 including pointer moves, so a burst of moves can displace a button or key.
 
-#### Atomics
-
-The atomics read and write an integer (`int`, `byte`, `i8` to `i32`, `u16`
-to `u64`) in bytes that another cell may share, such as a mapped Memory
-object. Each is one sequentially consistent step, the order of Go's
-`sync/atomic`: every cell sees all atomics and fences in one order that
-agrees with each cell's program order. The offset must be a multiple of the
-integer's size, which the processor requires. An access out of bounds or
-misaligned ends the cell. A float or a record is refused (`E008`): use
-`store` and `load` with an atomic as the flag that publishes it.
-
 `print` uses the prelude’s page-sized buffer, issuing one `WRITE` per page of
 output. A sequence of string literals can become one literal write. Eligible
 consecutive system calls with unused results can share one flush. A loop
@@ -839,6 +828,20 @@ consisting only of such calls without view arguments can flush after the loop.
 Literal writes can be queued. Data-stack bytes pass through a RAM page for
 `WRITE`. Counted arrays, literals and mapped objects can be written directly.
 A failed generated check reports the function and statement, then traps.
+
+#### Atomics
+
+The atomics read and write an integer (`int`, `byte`, `i8` to `i32`, `u16`
+to `u64`) in bytes that more than one party may access at once, such as a
+mapped Memory object that another cell reads. Each is one sequentially
+consistent step, the order of Go's `sync/atomic`: every cell sees all
+atomics and fences in one order that agrees with each cell's program order.
+The address, the start of the bytes plus the offset, must be a multiple of
+the integer's size, which the processor requires: a mapped object starts on
+a page, so there an offset that is a multiple of the size is enough. An
+access out of bounds or misaligned ends the cell. A float or a record, or a
+reference to an integer, is refused (`E008`): use `store` and `load` with an
+atomic as the flag that publishes it.
 
 ## 3) Memory: data stacks, roots and persistence
 

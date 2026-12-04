@@ -237,8 +237,9 @@ fn encode v T -> arr byte
 fn store bytes view byte, off int, v T
 
 -- Writes the integer v into bytes at offset off in one sequentially
--- consistent step, which another cell sharing the bytes sees whole. off is
--- a multiple of v's size. Out of bounds or misaligned ends the cell.
+-- consistent step, which another cell sharing the bytes sees whole. The
+-- address, the bytes' start plus off, is a multiple of v's size. Out of
+-- bounds or misaligned ends the cell.
 fn atomicstore bytes view byte, off int, v T
 
 -- Adds v to the integer at offset off in one step, wrapping, and gives the
