@@ -57,6 +57,12 @@ fn authorize keeper ref std.vault.Link, subject membership.journal.Subject, owne
     var verified = buffer byte
     let valid = membership.statement journal.current signed verified
     if valid != fs.Ok then return valid
+    let available = epocharchive.prepare verified
+    if available != fs.Ok then return available
+    var saved = Saved { op = fs.COPY, grant = grant, request = request.id, info = fs.FileInfo { file = request.first } }
+    let admissible = epocharchive.checkreceipt saved
+    epocharchive.discard ()
+    if admissible != fs.Ok then return admissible
     if let mem = memcreate ((signed.len + 4095) / 4096 * 4096) then if let bytes = map mem then {
       for j in 0..signed.len { bytes[j] = signed[j] }
       out.signed = signed.len

@@ -1298,9 +1298,11 @@ descriptor IDs. The
 service checks the enrolled writer, file grant, client token, current
 epoch, journal capacity and local receipt before retaining the body under
 its immutable key. A mount applying an already verified edit requires an
-exact match with the timestamps and bytes that the writer approved. Verified
-mounts refuse copy destinations before importing any transferred bytes.
-Replaying the slot recovers the reply at its original generation.
+exact match with the timestamps and bytes that the writer approved. A
+verified mount without an enrolled writer refuses a copy reservation. An
+enrolled writer can import a tree with internal aliases using the signed
+copy receipt described below. Replaying the slot recovers the reply at its
+original generation.
 
 An unchanged local metadata close has kind 3. It carries the selected
 membership head, a zero digest, the 24-byte previous revision token and a
