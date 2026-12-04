@@ -240,8 +240,11 @@ ML-DSA-65 for CertificateVerify. The leaf must contain that exact key, match
 the configured DNS name and pass the server usage and validity checks. TLS
 then verifies the server’s signature over the handshake transcript. Replacing
 the anchor with a pin, or changing the pin, invalidates existing resumption
-tickets and early data. Distribute the pin through an authenticated channel
-before switching the AP to its matching private key.
+tickets and early data. A development instance selects its endpoint and trust
+anchor once per boot. Distribute the pin through an authenticated channel,
+restart the instance and provision the pin before signing in. The profile
+tool rejects a changed endpoint or anchor on a running instance before
+depositing an account key.
 [ML-DSA public key encoding](https://www.rfc-editor.org/rfc/rfc9881.html#section-4) ·
 [ML-DSA in TLS](https://datatracker.ietf.org/doc/html/draft-ietf-tls-mldsa-06#section-3)
 

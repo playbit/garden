@@ -543,6 +543,15 @@ fn provision service std.quic.Service, keeper std.vault.Link, enrolling Enrollme
   done
 }
 
+-- Account fields can change during a boot. The endpoint and its two TLS
+-- anchors belong to the original profile.
+fn sameendpoint b Profile -> bool = {
+  let a = ref active
+  if a.port != b.port || a.blobport != b.blobport || a.casize != b.casize || a.readcasize != b.readcasize then return false
+  if !std.ap.equal a.ip b.ip || !std.ap.equal a.name[0..a.namesize] b.name[0..b.namesize] then return false
+  std.ap.equal a.ca[0..a.casize + a.readcasize] b.ca[0..b.casize + b.readcasize]
+}
+
 -- A locked vault closes the writer when a later device secret opens it.
 fn retryunlock opened rchan arr byte, records wchan arr byte -> int = {
   let _ = recv opened
@@ -583,7 +592,10 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, service std.quic.
     if record.len == 0 then continue
     var enrolling = Enrollment { }
     if let named = profile record enrolling then {
-      if !ready then active = named
+      if !ready then active = named else if !sameendpoint named then {
+        print "Garden AP profile refused: restart to change endpoint or TLS trust anchor\n"
+        continue
+      }
     } else {
       print "Garden AP profile refused\n"
       continue

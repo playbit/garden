@@ -306,8 +306,20 @@ def run(host, native, network, provider, public_account, dual):
                 pass
             discovery.settimeout(5)
             assert len(discovery.recv(65535)) >= 1200
+        ports = f"{port},{discovery.getsockname()[1]}" if discovery else port
         subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
-                        host, port, "garden.test", private / "tls.crt", unlock], check=True, timeout=25)
+                        host, ports, "garden.test", private / "tls.crt", unlock], check=True, timeout=25)
+        if dual:
+            # A different TLS pin must be refused before attempting to unlock
+            # or enroll on the already configured connection.
+            openssl = os.environ.get("OPENSSL", "/opt/homebrew/opt/openssl@3/bin/openssl")
+            probe = private / "different-public.pem"
+            subprocess.run([openssl, "genpkey", "-algorithm", "ML-DSA-65", "-out", private / "different.key",
+                            "-outpubkey", probe], check=True)
+            refused = subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
+                                     host, ports, "garden.test", probe, unlock, (private / "alice.id").read_text(),
+                                     private / "alice.seed", "alice@example.invalid"], capture_output=True, timeout=25)
+            assert refused.returncode != 0 and b"restart this Garden instance" in refused.stderr, refused.stderr
         time.sleep(.5)
         (private / "hold-email").unlink()
         label("alice")

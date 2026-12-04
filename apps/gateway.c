@@ -1109,18 +1109,63 @@ static void run_pass(const uint8_t* payload) {
     done(AGENT_RUN, r.id);
 }
 
+/* One endpoint and trust policy per development boot. Only retain the public
+ * prefix and provider suffix. Account enrollment occupies the gap between them.
+ * Other records on this development channel can be commands to a test cell. */
+static uint8_t  ap_profile[SYS_MSG_MAX];
+static uint32_t ap_prefix, ap_suffix;
+
+static int64_t provision_ap(const struct agent_header* h, const uint8_t* p) {
+    const uint32_t n = h->size;
+    const int      select = h->type == AGENT_AP_SELECT;
+    if (!ap_setup)
+        return SYS_E_RIGHTS;
+    uint32_t prefix = 0, suffix = 0;
+    if (n && p[0] == 0) {
+        prefix = 1;
+    } else if (n >= 10 && n <= 3978 && (p[0] == 1 || p[0] == 3 || p[0] == 4)) {
+        uint32_t ca = (uint32_t)p[8] * 256 + p[9];
+        prefix = 10 + p[7] + ca;
+        if (!ca || !p[7] || p[7] > 253 || !(p[5] || p[6]) || prefix > n)
+            prefix = 0;
+        if (p[0] == 3)
+            suffix = 2;
+        if (p[0] == 4)
+            suffix = 4 + (uint32_t)p[n - 4] * 256 + p[n - 3];
+        if ((suffix && !(p[n - 2] || p[n - 1])) || (p[0] == 4 && suffix == 4))
+            prefix = 0;
+    }
+    if (!prefix || suffix > n - prefix) {
+        if (select)
+            return SYS_E_INVALID;
+        return cell_msg_send(ap_setup, n ? p : NULL, n, NULL, 0, 0);
+    }
+    if (select && prefix + suffix != n)
+        return SYS_E_INVALID;
+    if (ap_prefix
+        && (prefix != ap_prefix || suffix != ap_suffix || memcmp(ap_profile, p, prefix)
+            || memcmp(ap_profile + prefix, p + n - suffix, suffix)))
+        return AGENT_AP_RESTART;
+    int64_t result = cell_msg_send(ap_setup, select ? NULL : p, select ? 0 : n, NULL, 0, 0);
+    if (result >= 0 && !ap_prefix) {
+        memcpy(ap_profile, p, prefix);
+        memcpy(ap_profile + prefix, p + n - suffix, suffix);
+        ap_prefix = prefix;
+        ap_suffix = suffix;
+    }
+    return result;
+}
+
 static void record(const struct agent_header* h, const uint8_t* payload) {
     switch (h->type) {
+        case AGENT_AP_SELECT:
         case AGENT_AP_SETUP:
             if (h->size > SYS_MSG_MAX) {
                 error(h, AGENT_E_SIZE);
                 return;
             }
             records_taken++;
-            done(
-                h->type,
-                ap_setup ? cell_msg_send(ap_setup, h->size ? payload : NULL, h->size, NULL, 0, 0)
-                         : SYS_E_RIGHTS);
+            done(h->type, provision_ap(h, payload));
             return;
         case AGENT_PING:
             if (h->size != 8) {

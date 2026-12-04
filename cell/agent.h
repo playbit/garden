@@ -149,6 +149,11 @@ struct agent_header {
 
 /* Operator port only. One provisioning message to AP on an apsetup=1 boot. */
 #define AGENT_AP_SETUP 33
+/* Select the boot's public AP profile before depositing an enrollment key.
+ * The payload is the setup record without enrollment. AP receives an empty probe.
+ * A different selected profile requires restarting the instance. */
+#define AGENT_AP_SELECT  34
+#define AGENT_AP_RESTART (-200)
 
 /* The cell a STOP, a PAUSE or a RESUME acts on as a record showed it: its
  * index and its incarnation, the CELL's (struct sys_inspect_cell), so that

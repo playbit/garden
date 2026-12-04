@@ -118,7 +118,9 @@ The built-in profile uses UDP 443 for the public relay and
 and appends the port as a big-endian u16. A relay-only profile uses opcode 1.
 The G provider also accepts a securely provisioned ML-DSA-65 public-key
 pin in the explicit profile’s certificate argument. Supply a PEM
-`PUBLIC KEY` or DER SubjectPublicKeyInfo obtained from the operator.
+`PUBLIC KEY` or DER SubjectPublicKeyInfo obtained from the operator. Restart the development instance to change its
+endpoint, relay pin or read-origin pin. The profile tool checks this selection
+before asking the vault to unlock or deposit a key.
 Set `GARDEN_BLOB_CA` when the read origin has its own certificate or pin. The profile writer then emits opcode 4, with the read CA in DER,
 its big-endian u16 length, and the blob port appended in that order. Both
 anchors must fit in the same 3,978-byte provisioning message. With a blob port,

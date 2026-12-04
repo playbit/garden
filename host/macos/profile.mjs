@@ -8,12 +8,12 @@ import { dirname } from 'node:path';
 
 // AGENT_AP_SETUP is one message to the development AP. The gateway
 // acknowledges the send with DONE. EXITED records may arrive first.
-const AP_SETUP = 33, DONE = 107, ERROR = 108;
-async function setup(path, body) {
+const AP_SETUP = 33, AP_SELECT = 34, AP_RESTART = -200n, DONE = 107, ERROR = 108;
+async function setup(path, body, op = AP_SETUP) {
   const client = createConnection(path);
   client.setTimeout(10000, () => client.destroy(Error('AP setup timed out')));
   const header = Buffer.alloc(8);
-  header.writeUInt32LE(AP_SETUP);
+  header.writeUInt32LE(op);
   header.writeUInt32LE(body.length, 4);
   client.write(Buffer.concat([header, body]));
   let bytes = Buffer.alloc(0);
@@ -25,8 +25,9 @@ async function setup(path, body) {
         const size = bytes.readUInt32LE(4);
         if (size > 1048576) throw Error('invalid agent response');
         if (bytes.length < 8 + size) break;
-        if (type === DONE && size === 16 && bytes.readUInt32LE(8) === AP_SETUP) {
+        if (type === DONE && size === 16 && bytes.readUInt32LE(8) === op) {
           const result = bytes.readBigInt64LE(16);
+          if (result === AP_RESTART) throw Error('restart this Garden instance to change its AP endpoint or TLS trust anchor');
           if (result < 0n) throw Error(`AP setup refused (${result})`);
           return;
         }
@@ -129,8 +130,18 @@ if (secret.length !== 32) throw Error('expected a 32-byte device secret');
 const length = provider.length + 10 + (name?.length ?? 0) + ca.length + enrollment.length;
 if (length > 3978) throw Error('profile exceeds the guest limit');
 
-// Verify the route to this AP before committing an enrollment key to a vault slot.
-if (accountKey) await setup(socket, Buffer.alloc(0));
+let endpoint = Buffer.from([0]);
+if (custom) {
+  const header = Buffer.alloc(10);
+  header[0] = readCA ? 4 : blobPort ? 3 : 1;
+  if (isIPv4(host)) Buffer.from(host.split('.').map(Number)).copy(header, 1);
+  header.writeUInt16BE(+portText, 5);
+  header[7] = name.length;
+  header.writeUInt16BE(ca.length, 8);
+  endpoint = Buffer.concat([header, Buffer.from(name), ca]);
+}
+// Select this boot's public route before unlocking or depositing account keys.
+if (!vaultOnly) await setup(socket, Buffer.concat([endpoint, provider]), AP_SELECT);
 
 // The vault answers each record with 0, 6, the kind, a status and the
 // record's tag. An answer with another tag is one an earlier run left.
@@ -179,14 +190,4 @@ if (opened === LOCKED) {
   enrollment = Buffer.alloc(0);
 }
 
-if (custom) {
-  const header = Buffer.alloc(10);
-  header[0] = readCA ? 4 : blobPort ? 3 : 1;
-  if (isIPv4(host)) Buffer.from(host.split('.').map(Number)).copy(header, 1);
-  header.writeUInt16BE(+portText, 5);
-  header[7] = name.length;
-  header.writeUInt16BE(ca.length, 8);
-  await setup(socket, Buffer.concat([header, Buffer.from(name), ca, enrollment, provider]));
-} else if (!vaultOnly) {
-  await setup(socket, Buffer.concat([Buffer.from([0]), enrollment]));
-}
+if (!vaultOnly) await setup(socket, Buffer.concat([endpoint, enrollment, provider]));
