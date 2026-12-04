@@ -362,7 +362,7 @@ int graph_conflicts_count(struct graph* g, const char* session, uint32_t* count)
 /* What a write clears of a merge session's conflicts: the definitions it
  * names, everything in a namespace (a replace, a namespace's delete), or
  * everything (an import). */
-enum { CLEAR_NAMES = 1, CLEAR_NS, CLEAR_ALL };
+enum { CLEAR_NAMES = 1, CLEAR_NS, CLEAR_SUBTREE, CLEAR_ALL };
 
 /* Whether the merge session s holds a conflict of the subject, the
  * definition or the namespace's comment, whose full name is the name in
@@ -378,8 +378,8 @@ int graph_conflict_held(
  * in one transaction of root 1: for CLEAR_NAMES the definitions of the
  * count names in namespace path, for CLEAR_NS the comment of namespace
  * path and the definitions in it, not the namespaces under it, for
- * CLEAR_ALL every one. A session that is not a merge session has none.
- * 1, or 0 said. */
+ * CLEAR_SUBTREE also the descendants, and CLEAR_ALL every one.
+ * A session that is not a merge session has none. 1, or 0 said. */
 int graph_conflicts_clear(
     struct graph*          g,
     const struct session*  s,

@@ -251,19 +251,6 @@ static int render(struct checker* ck, struct unit* u, enum command cmd, const ch
     return write_out(u, name);
 }
 
-/* The namespace with the full name s, the root for no name; 0 for none
- * such, which a name with an empty word, "lib.", is. */
-static uint32_t ns_full(const struct unit* u, const char* s) {
-    uint32_t ns = NS_ROOT;
-    /* Bound: each turn consumes a word and its dot. */
-    while (s != NULL && ns != 0) {
-        const char* dot = strchr(s, '.');
-        ns = ns_child(u, ns, s, dot != NULL ? (uint32_t)(dot - s) : (uint32_t)strlen(s));
-        s = dot != NULL ? dot + 1 : NULL;
-    }
-    return ns;
-}
-
 /* list, show and find: the listing rendered and written. */
 static int read_out(
     struct checker* ck, struct unit* u, enum command cmd, const char* name, uint32_t columns) {

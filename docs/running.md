@@ -221,8 +221,9 @@ writes the tree back for git. The ignored `src/.base` records the base
 commit so that an import can merge intervening changes. [Mirror and merge](source.md#7-the-mirror)
 
 Run `python3 tests/source-import.py` to export the bundled graph, add a personal
-copy of UI demo, and import it over multiple records. The test interrupts a transfer and
-interleaves two CLI imports before commit and before export.
+copy of Hello, and import it over multiple records. The test interrupts a transfer and
+interleaves two CLI imports before commit and before export. It also swaps two
+namespaces and runs their callers to check that each reaches its original function.
 
 A boot with binaries is a test run. On a store with a staged root,
 `_build/garden boot` boots current and `system=<root>` selects a slot by

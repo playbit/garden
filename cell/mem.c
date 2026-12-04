@@ -1,6 +1,6 @@
-/* cell/mem.c: the three builtins the compiler may call in freestanding code,
- * memset, memcpy and memmove, and memcmp, which the key-value store
- * (lib/kv.c) compares keys with.
+/* cell/mem.c: the three memory builtins the compiler may call in
+ * freestanding code, memset, memcpy and memmove, and memcmp, which the
+ * key-value store (lib/kv.c) compares keys with.
  *
  * memset and memcpy move 16 bytes at a time, a pair of 64-bit words that
  * the compiler writes as one stp (and memcpy reads as one ldp). A call of
