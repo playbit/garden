@@ -106,7 +106,11 @@ restart or an unavailable destination terminate that conversation. After
 rejoining, an outstanding Add starts a fresh inventory from the verified
 objects in the recipient's store. Three consecutive unsuccessful admissions
 mark an outstanding Publish or Add as failed and return the adapter to waiting for
-the next Publish or Add. A locked profile accepts another unlock attempt.
+the next Publish or Add. When the AP requires a feature this Garden lacks,
+Home shows **Update Garden** on the restored account and on remote sharing
+requests. The saved account and installed pins remain usable offline. Garden
+retries admission after an account change or reboot. A locked profile accepts
+another unlock attempt.
 The source store remains usable when the adapter closes.
 
 The built-in profile supplies the read origin, `https://blob.garden`,

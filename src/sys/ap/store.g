@@ -458,7 +458,7 @@ fn serve timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte,
     let version = epoch
     if p.enrolled && retrygeneration == p.generation && current version then {
       account.selectaccount v
-    } else if !matches selection version p then {
+    } else if link.incompatible || !matches selection version p then {
       if let change = recv changes then { if !change then break } else break
       backoff = u32 100
       continue

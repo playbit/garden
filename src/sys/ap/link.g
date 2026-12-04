@@ -26,10 +26,26 @@ type State = rec
   slot byte,
   account arr 16 byte
 
-type Route = rec out opt wchan Request
+type Route = rec out opt wchan Request, home opt wchan bool
 
 global queue Route
 global generation int
+
+-- A required feature cannot change on retry with this client. Keep the
+-- saved identity for offline use and retry on account change or reboot.
+global incompatible bool
+
+-- Home reads the current account status on wake or rebind. Its worker
+-- may itself be waiting for the connection owner, so never wait here.
+fn notifyhome route ref Route = {
+  if let tx = route.home then {
+    select {
+      send tx true => { }
+      default => { }
+    }
+    route.home = Some tx
+  }
+}
 
 fn sender route ref Route -> opt wchan Request = {
   if let out = route.out then {
@@ -213,7 +229,7 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
     p.scope = arr 32 byte
     return Reply { grant = dial state q v p req.version true }
   }
-  if !serving || !p.enrolled || p.slot != req.slot then return Reply { }
+  if !serving || !p.enrolled || p.slot != req.slot || incompatible then return Reply { }
   if state.slot != 0 && (state.slot != p.slot || !ap.equal state.account p.account) then return Reply { }
   if state.slot == 0 then {
     var answer = dial state q v p req.version false
@@ -223,7 +239,13 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
       active.token = arr 32 byte
       answer = dial state q v p req.version false
     }
-    if answer.admission != ap.Admitted || epoch != req.version then return Reply { }
+    if epoch != req.version then return Reply { }
+    if answer.admission == ap.Incompatible then {
+      incompatible = true
+      print "Garden AP requires an updated Garden.\n"
+      notifyhome queue
+    }
+    if answer.admission != ap.Admitted then return Reply { }
     active.token = answer.token
     active.scope = answer.scope
   }

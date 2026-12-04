@@ -67,7 +67,9 @@ fn publish hash str, full str = {
 }
 
 fn proceed = {
-  if (author || !localprogram) && hasaccount && signin.name.len == 0 then {
+  if (author || !localprogram) && signin.needsupdate then {
+    fail signin.UPDATENOTICE
+  } else if (author || !localprogram) && hasaccount && signin.name.len == 0 then {
     phase = SigningIn
     signin.dialog = true
     signin.second = false
@@ -127,6 +129,7 @@ fn build = {
 fn watching -> bool = phase == Fetching || phase == Connecting || phase == Shared
 
 fn advance = {
+  if signin.needsupdate && watching () then fail signin.UPDATENOTICE
   if phase == SigningIn && signin.dialog && signin.name.len > 0 && !signin.pending then signin.close ()
   if phase == SigningIn && !signin.dialog then {
     if signin.name.len == 0 then fail "Sign in was cancelled." else confirmed ()
