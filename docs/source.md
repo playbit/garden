@@ -432,7 +432,7 @@ store from boot to boot and the same tree in every Garden.
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
   | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 2,175 KiB | `SRC_MAX`: the unit's text. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
+  | a tree's text, as full forms | 3 MiB | `SRC_MAX`: the unit's text, which sizes the compiler's tables, 188 MiB of the source cell's static data. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -1447,12 +1447,11 @@ Open:
   has no name: it changes a heading by giving the namespace's whole
   text again. Nothing puts a definition directly after a heading but
   that, or a `put` after the definition before it.
-- Where the unit's megabyte, counted over full forms (section 4),
-  meets a tree. The full forms of `src/` are 9 per cent longer than its
-  files, and those of the largest tree written so far, 606 KiB in 50
-  files, 26 per cent: 746 KiB (docs/measurements/l3c-source-graph.md).
-  At that rate a tree of files past about 833 KiB does not fit, and
-  that tree is 73 per cent of it.
+- Where the unit's 3 MiB, counted over full forms (section 4), meets a
+  tree. The full forms of `src/` are 17 per cent longer than its files:
+  2,223,669 bytes for 1,908,245 on 2026-12-04, 71 per cent of the unit,
+  in 546,647 tokens of `LEX_TOKENS_MAX`'s 786,432. At that rate a tree
+  of files past about 2.6 MiB does not fit.
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
   and the coroutine pass, as the ones reached do ([Reading and checking](lang.md#reading-and-checking)).

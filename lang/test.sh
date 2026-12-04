@@ -984,7 +984,7 @@ done < lang/test/cursor.txt
 # The protocol: a text longer than a unit holds is refused and the next
 # request is answered; a line that is no length and a newline ends the
 # process with status 2.
-oversized=$(((2175 + 2 * 536) * 1024 + 1)) # EDIT_BYTES_MAX + 1
+oversized=$(((3072 + 2 * 768) * 1024 + 1)) # EDIT_BYTES_MAX + 1
 got=$({
   printf '8\nfn f = 1'
   printf '%s\n' "$oversized"
