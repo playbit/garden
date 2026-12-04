@@ -26,59 +26,6 @@ type lossSocket struct {
 	initial, data atomic.Bool
 }
 
-// Keep the data connection's first flight off the wire until the caller
-// has queued more than 64 KiB. Its one-byte signal on a second connection
-// fits a small datagram and can arrive while every data packet is lost.
-type sendWindowSocket struct {
-	net.PacketConn
-	release, dropped atomic.Bool
-}
-
-func (s *sendWindowSocket) ReadFrom(buf []byte) (int, net.Addr, error) {
-	for {
-		n, addr, err := s.PacketConn.ReadFrom(buf)
-		if err != nil || n < 512 || buf[0]&0x80 != 0 || s.release.Load() {
-			return n, addr, err
-		}
-		s.dropped.Store(true)
-	}
-}
-
-func (s *sendWindowSocket) serve(ctx context.Context, listener *quic.Listener) error {
-	data, err := listener.Accept(ctx)
-	if err != nil {
-		return err
-	}
-	control, err := listener.Accept(ctx)
-	if err != nil {
-		return err
-	}
-	signal, err := control.AcceptStream(ctx)
-	if err != nil {
-		return err
-	}
-	deadline, _ := ctx.Deadline()
-	if err := signal.SetDeadline(deadline); err != nil {
-		return err
-	}
-	var b [1]byte
-	if _, err = io.ReadFull(signal, b[:]); err != nil || b[0] != '!' || !s.dropped.Load() {
-		return fmt.Errorf("missing window-growth signal after loss: %v", err)
-	}
-	s.release.Store(true)
-	if _, err = signal.Write(b[:]); err != nil {
-		return err
-	}
-	if err = signal.Close(); err != nil {
-		return err
-	}
-	stream, err := data.AcceptStream(ctx)
-	if err != nil {
-		return err
-	}
-	return echo(ctx, stream)
-}
-
 func (s *lossSocket) ReadFrom(buf []byte) (int, net.Addr, error) {
 	for {
 		n, addr, err := s.PacketConn.ReadFrom(buf)
@@ -174,7 +121,7 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 	if mode == "p256" {
 		conf.CurvePreferences = []tls.CurveID{tls.CurveP256}
 	}
-	if alpn == "garden-ap/2" || alpn == "garden-blob/2" || alpn == "garden-info/1" {
+	if alpn == "garden-ap/3" {
 		if mode == "classical" {
 			conf.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 				select {
@@ -216,10 +163,6 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 		MaxIdleTimeout: 15 * time.Second, MaxIncomingStreams: 4, MaxIncomingUniStreams: -1,
 		InitialStreamReceiveWindow: 4096, MaxStreamReceiveWindow: 4096,
 		InitialConnectionReceiveWindow: 32768, MaxConnectionReceiveWindow: 32768,
-	}
-	if mode == "sendwindow" {
-		qconf.InitialStreamReceiveWindow, qconf.MaxStreamReceiveWindow = 1<<20, 1<<20
-		qconf.InitialConnectionReceiveWindow, qconf.MaxConnectionReceiveWindow = 1<<20, 1<<20
 	}
 	if s, ok := sock.(*restartSocket); ok {
 		t := &quic.Transport{Conn: sock, ConnectionIDLength: 8, StatelessResetKey: &s.key}

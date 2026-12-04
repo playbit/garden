@@ -72,11 +72,11 @@ def run(host, private, binaries, dual):
     def provision(online=False, actor=None):
         base = ["node", pong.REPO / "host/macos/profile.mjs"]
         endpoint = pong.BUILD / (name + (".sock" if online else ".vault"))
-        args = [host, rport + "," + port, "garden.test", private / "tls.crt"] if online else []
+        args = [host, port, "garden.test", private / "tls.crt"] if online else []
         args.append(secret)
         if actor:
             args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]
-        subprocess.run([*base, endpoint, *args], check=True, timeout=25)
+        subprocess.run([*base, endpoint, *args], check=True, timeout=25, env={**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
 
     def read(online, marker):
         boot("apps/fs.g.bin", online=online, reader=True)
@@ -97,9 +97,6 @@ def run(host, private, binaries, dual):
     with ap.guest_nics(name):
         try:
             with ExitStack() as services:
-                relay, rport = ap.start_relay(private, host, "0")
-                services.callback(relay.wait, 5)
-                services.callback(relay.terminate)
                 origin = private / "resource-origin"
                 subprocess.run(["go", "test", "-c", "-o", origin, "."], cwd=pong.REPO / "tests/quic/peer", check=True)
                 publication = services.enter_context(blob.origin(private, host, argparse.Namespace(s3_bucket=None),

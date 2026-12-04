@@ -19,13 +19,12 @@ fn main = {
   let replies, read = channel arr byte
   let _ = go emptyvault requests replies
   let replace, bindings = channel sys.ap.Boot
-  let notify, updates = channel arr byte
-  let transport, _ = channel std.quic.Request
+  let notify, updates = channel bool
   let commands, input = channel arr byte
   let output, responses = channel arr byte
   let wake, _ = channel arr byte 1
-  let _ = go sys.ap.homes bindings updates std.quic.Service { transport } (std.vault.link write read) input output wake
-  try send notify (copy "")
+  let _ = go sys.ap.homes bindings updates (std.vault.link write read) input output wake
+  try send notify true
   assert (try recv responses)[0] == std.account.STATUS
   attempt commands responses
   for _ in 0..3 {

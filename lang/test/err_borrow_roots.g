@@ -6,7 +6,6 @@
 -- expect: E021 field:2 RootEscapes a -> the result
 -- expect: E021 store:2 RootEscapes a -> kept.v
 -- expect: E021 arm:2 RootEscapes a temporary -> name
--- expect: E022 arm:3 Shrunk x under name
 -- expect: E021 two:2 RootEscapes a -> the result
 -- expect: E021 twolast:2 RootEscapes a -> the result
 -- expect: E021 own:1 RootEscapes b -> the block's result
@@ -31,11 +30,10 @@
 -- bindings, an if let's and an arm's being copies of what they bind, is a
 -- temporary of the statement, its stack held until the statement ends:
 -- borrowed in it, at an argument, through a join, as a range or a slice
--- field, and refused past it, bound by a let, one or two, kept across a
--- whole new value of what it came from. One copied out is a value, an
--- element or a number read out of it too, and one of a binding outside
--- the block is that binding's. Two results of a call whose arr part is
--- returned as a str are a temporary.
+-- field, and refused past it, bound by a let, one or two. One copied out
+-- is a value, an element or a number read out of it too, and one of a
+-- binding outside the block is that binding's. Two results of a call whose
+-- arr part is returned as a str are a temporary.
 type Text = enum Str s arr byte | Num n int
 type Note = rec n int, b str
 type V = rec v view byte

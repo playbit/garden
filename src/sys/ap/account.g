@@ -2,11 +2,7 @@
 -- A network worker returns a candidate, and Home confirms it only while the
 -- dialog still owns the attempt. The account key and the signing seed stay
 -- in the vault: this cell names them and never holds them (docs/vault.md).
-type Candidate = rec
-  serial u64,
-  status byte,
-  profile Profile,
-  peer arr 16 byte
+type Candidate = rec serial u64, status byte, profile Profile
 
 -- The account ID, display label and email, and the slot of the key pair
 -- in use form one sealed identity item.
@@ -57,13 +53,34 @@ fn retire v ref std.vault.Link, slot byte = if slot != 0 && slot != active.slot 
 -- this cell hears of the attempt, which is after the key's deposit. A
 -- read of the vault between the two still forgets that key. The attempt
 -- then finds none and is refused, and the next one works.
-global claimed arr std.account.KEYSLOTS bool = arr std.account.KEYSLOTS bool
+type Claim = enum#byte Free#0 | Held#1 | Releasing#2
+
+global claims arr std.account.KEYSLOTS Claim
+
+-- A proof for a new slot occupies the instance's single connection. Other
+-- operations can resume on the confirmed account when the dialog settles.
+type Attempts = rec done opt wchan bool, wait opt rchan bool
+
+global attempts Attempts
+
+fn settled a ref Attempts -> bool = {
+  if let held = a.wait then {
+    let wait = clone held
+    a.wait = Some held
+    let _ = recv wait
+  }
+  claims[0] == Free && claims[1] == Free
+}
 
 -- Claims a slot for an attempt. Not one that an attempt holds or the
 -- identity names.
 fn claim slot byte -> bool = {
-  if slot < 1 || int slot > std.account.KEYSLOTS || slot == active.slot || claimed[int slot - 1] then return false
-  claimed[int slot - 1] = true
+  if slot < 1 || int slot > std.account.KEYSLOTS || slot == active.slot || claims[int slot - 1] != Free then return false
+  if claims[0] == Free && claims[1] == Free then {
+    let done, wait = channel bool
+    attempts = Attempts { Some done, Some wait }
+  }
+  claims[int slot - 1] = Held
   true
 }
 
@@ -71,8 +88,11 @@ fn claim slot byte -> bool = {
 -- identity names it by now, and the slot is free.
 fn release v ref std.vault.Link, slot byte = {
   if slot < 1 || int slot > std.account.KEYSLOTS then return
+  claims[int slot - 1] = Releasing
+  if slot != active.slot then link.discard slot
   retire v slot
-  claimed[int slot - 1] = false
+  claims[int slot - 1] = Free
+  if claims[0] == Free && claims[1] == Free then attempts = Attempts { }
 }
 
 -- A failed confirmation can leave the earlier credential current after AP
@@ -135,7 +155,7 @@ fn loadidentity v ref std.vault.Link, live bool, changed ref bool -> std.vault.S
     if uncertain then changed = true
     uncertain = false
   }
-  for slot in 1..std.account.KEYSLOTS + 1 { if !claimed[slot - 1] then retire v (byte slot) }
+  for slot in 1..std.account.KEYSLOTS + 1 { if claims[slot - 1] == Free then retire v (byte slot) }
   result
 }
 
@@ -149,10 +169,10 @@ fn forgotten = {
   active.enrolled = false
 }
 
--- One sign-in with the key deposited under the attempt's slot. The vault
--- expands that key into the signing seed and signs the challenge.
-fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, email str, serial u64 -> Candidate = {
-  use std.vault std.account
+-- Claim a candidate on the single AP connection. Confirmation admits the
+-- other workers, and canceling the dialog releases an unconfirmed candidate.
+fn attempt v ref std.vault.Link, p Profile, slot byte, email str, serial u64 -> Candidate = {
+  use std.account std.vault std.ap
   var answer = Candidate { serial = serial, status = account.OFFLINE }
   let signer = account.signername slot
   let cleaned = forgetunused v signer
@@ -160,52 +180,27 @@ fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, e
   let expanded = vault.expand v (account.keyname slot) "app.playbit.account-key.v1" "app.playbit.account.signing.v1" signer vault.Signs
   if expanded == vault.Absent then answer.status = account.REFUSED
   if expanded != vault.Ok then return answer
-  if p.casize != 0 then {
-    use std.ap std.quic
-    let _, conn = quic.connect q p.ip p.port p.name[0..p.namesize] ap.ALPN p.ca[0..p.casize]
-    if let accepted = conn then {
-      var connection = accepted
-      let _, stream = quic.firststream connection
-      if let ready = stream then {
-        var s = ready
-        var reader = ap.Reader { deadline = monotime () + 10sec }
-        var session = ap.Session { }
-        var nonce = arr 32 byte
-        if ap.emailchallenge reader s email nonce then {
-          var proof = ap.AccountProof { }
-          let signed = vault.accountproof v slot p.name[0..p.namesize] email ap.EmailLogin nonce proof
-          if signed && ap.writebytes s proof.frame then {
-            let admission = ap.signedin reader s session
-            if admission == ap.Refused then answer.status = account.REFUSED
-            if admission == ap.Admitted && (ap.equal proof.account (arr 16 byte) || ap.equal proof.account session.account) then {
-              let scoped, scope = vault.derive v (account.keyname slot) session.token
-              if scoped then {
-                answer.profile = p
-                answer.profile.slot = slot
-                answer.profile.enrolled = true
-                answer.profile.account = session.account
-                answer.profile.display = session.display
-                answer.profile.token = session.token
-                answer.profile.scope = scope
-                trim answer.profile.email
-                for b in email { push answer.profile.email b }
-                answer.peer = session.id
-                answer.status = account.OFFER
-              }
-            }
-          }
-        }
-        if reader.malformed then quic.closewitherror connection 1
-      }
-    }
-  }
+  var response = link.request link.Prove slot email
+  let result = response.grant
+  if result.admission == ap.Refused then answer.status = account.REFUSED
+  if result.admission == ap.Incompatible then answer.status = account.INCOMPATIBLE
+  if result.admission != ap.Admitted then return answer
+  answer.profile = p
+  answer.profile.slot = slot
+  answer.profile.enrolled = true
+  answer.profile.account = result.account
+  answer.profile.display = result.display
+  answer.profile.token = result.token
+  answer.profile.scope = result.scope
+  trim answer.profile.email
+  for b in email { push answer.profile.email b }
+  answer.status = account.OFFER
   answer
 }
 
-fn prove service std.quic.Service, keeper std.vault.Link, p Profile, slot byte, email arr byte, serial u64, out wchan Candidate -> int = {
-  var q = service
+fn prove keeper std.vault.Link, p Profile, slot byte, email arr byte, serial u64, out wchan Candidate -> int = {
   var v = keeper
-  let _ = send out (attempt q v p slot email serial)
+  let _ = send out (attempt v p slot email serial)
   0
 }
 
@@ -228,7 +223,7 @@ fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
   if busy then return false
   busy = true
   let replaced = active.slot
-  if live then fence ()
+  if live then fence c.profile.slot c.profile.account
   let stored = vault.outcome v (vault.submit v vault.Confirm vault.Plain (std.account.keyname c.profile.slot) "" (identity c.profile) "")
   if stored != vault.Ok then {
     store.upcoming = std.account.Selection { }
@@ -254,19 +249,19 @@ fn confirm v ref std.vault.Link, c ref Candidate, live bool -> bool = {
 }
 
 -- Fence every authenticated transport before submitting the durable intent.
-fn fence = {
+fn fence slot byte, id arr 16 byte = {
   store.fence ()
   epoch = epoch + 1
-  uploadconnection = None
   active.token = arr 32 byte
   active.scope = arr 32 byte
+  link.keep slot id
 }
 
 fn signout v ref std.vault.Link -> bool = {
   use std.vault
   if busy then return false
   busy = true
-  fence ()
+  fence 0 (arr 16 byte)
   var status = vault.Full
   let deadline = monotime () + 3sec
   while status == vault.Full && monotime () < deadline {
@@ -286,9 +281,8 @@ fn signout v ref std.vault.Link -> bool = {
   true
 }
 
--- Finish the current vault operation before rebinding Home. Release any
--- pending proof and slot before the caller reloads the account.
-fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, rebind rchan HomeBinding -> opt HomeBinding = {
+-- Settle the old Home’s candidate before binding its replacement.
+fn serve keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, rebind rchan HomeBinding -> opt HomeBinding = {
   var v = keeper
   let out, results = channel Candidate 1
   var job = HomeWork { }
@@ -313,7 +307,7 @@ fn serve q std.quic.Service, keeper std.vault.Link, rx rchan arr byte, tx wchan 
             let named = if command.len > 10 then command[9] else byte 0
             if command.len <= 264 && claim named then {
               slot = named
-              job.worker = Some (go prove std.quic.Service { clone q.out } (std.vault.share v) active slot (copy command[10..command.len]) serial (clone out))
+              job.worker = Some (go prove (std.vault.share v) active slot (copy command[10..command.len]) serial (clone out))
             } else {
               let _ = send tx (account.packet account.REFUSED serial "")
             }

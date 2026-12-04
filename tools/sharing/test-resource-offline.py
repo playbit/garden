@@ -143,12 +143,12 @@ def run_pair(host, private, evidence, offscreen, author, friend):
 
     def profile(name, actor, enroll):
         args = ["node", repo / "host/macos/profile.mjs", build / (name + ".sock"),
-                host, rport + "," + port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
+                host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
             args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]
         marker = b"Garden AP enrolled" if enroll else b"Garden AP profile unlocked"
         count = adapter.count_log(name, marker)
-        subprocess.run(args, check=True, timeout=25)
+        subprocess.run(args, check=True, timeout=25, env={**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
         adapter.wait_log(name, marker, count=count + 1)
 
     def halt(name):
@@ -174,9 +174,6 @@ def run_pair(host, private, evidence, offscreen, author, friend):
     try:
         blob.profiles(private)
         with ExitStack() as services:
-            relay, rport = adapter.start_relay(private, host, "0")
-            services.callback(relay.wait, 5)
-            services.callback(relay.terminate)
             publication = services.enter_context(blob.origin(private, host, argparse.Namespace(s3_bucket=None),
                                                               [origin, "-test.run=^TestResourceOrigin$"]))
             public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])

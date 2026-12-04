@@ -128,9 +128,6 @@ if [ -n "$pinned" ]; then
   binary=program.g.bin
 else
   case "$1" in
-  apps/quic.c)
-    die "apps/quic.c links its transport and TLS libraries: run gmake"
-    ;;
   apps/source.c)
     die "apps/source.c links lang's library besides the runtime, which make builds it with: run make"
     ;;

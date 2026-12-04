@@ -1,4 +1,4 @@
--- Uploads borrow an authenticated garden-blob/2 stream until done. Reads
+-- Uploads borrow a stream on the authenticated AP session until done. Reads
 -- receive chunks with a u32 blobs.Status followed by body bytes. A status
 -- alone ends the body, including a successfully verified end of stream.
 type Offer = rec
@@ -22,20 +22,21 @@ const PUT byte = 49
 const OFFSET byte = 50
 const COMMIT byte = 52
 const RETAINED byte = 53
-const MISSING byte = 56
 const FULL byte = 58
 const BUSY byte = 59
 const CHUNK int = 16384
 const TIMEOUT Duration = 120sec
+const NO_DEADLINE MonoTime = 0
 
 -- QUIC detects a lost connection while the provider verifies or syncs
 -- before replying. Once the first reply byte arrives the idle timer
 -- bounds gaps in the control frame, independently of object size.
+-- The AP cell wrote the PUT frame header before granting this stream.
 fn beginput r ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin -> arr byte = {
   var body = arr 96 byte
   store body 0 pin.id
   store body 32 pin.descriptor
-  if !std.ap.writeframeuntil stream PUT body (monotime () + TIMEOUT) then return copy ""
+  if !std.ap.writebytesuntil stream body (monotime () + TIMEOUT) then return copy ""
   r.deadline = 0
   std.ap.readframe r stream
 }
@@ -55,7 +56,6 @@ fn terminal frame str -> blobs.Status = {
   if frame.len != 1 then return blobs.Integrity
   if frame[0] == FULL then return blobs.Full
   if frame[0] == BUSY then return blobs.Busy
-  if frame[0] == MISSING then return blobs.Unavailable
   blobs.Integrity
 }
 
@@ -79,58 +79,25 @@ fn pollerror r ref std.ap.Reader, stream ref std.quic.Stream, stopped bool -> bl
   terminal reply[4..5]
 }
 
-type Stage = rec window opt std.quic.WriteBuffer
-
-const NO_DEADLINE MonoTime = 0
-
--- bound an eager upload before checking for a remote refusal
-const POLL_BYTES int = 262144
-
--- Keep the window stable across Again. The provider accepts the entire
--- prefix or zero bytes and copies accepted data before acknowledging it.
+-- Check a refusal buffered with OFFSET before reading or sending object bytes.
 fn sendrange reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs.Pin, start int, end int -> blobs.Status = {
-  use std.quic
   if start < 0 || end < start then return blobs.Bounds
-  if start == end then return blobs.Ok
-  var stage = Stage { }
-  var limit = CHUNK
-  if reader.begin == reader.end && end - start > 2048 && quic.haswritewindow stream then {
-    if let m = memcreate quic.WRITE_WINDOW then if let bytes = map m then {
-      stage.window = Some quic.WriteBuffer { m, bytes }
-      limit = quic.WRITE_WINDOW
-    }
+  if start < end && reader.begin != reader.end then {
+    let failure = pollerror reader stream false
+    if failure != blobs.Ok then return failure
   }
   var buf = arr CHUNK byte
   var pos = start
-  var checked = start
-  loop {
-    if reader.begin != reader.end || pos != checked && (limit == CHUNK || pos == end || pos - checked >= POLL_BYTES) then {
-      let failure = pollerror reader stream false
-      if failure != blobs.Ok then return failure
-      checked = pos
-    }
-    if pos == end then return blobs.Ok
-    let n = if end - pos < limit then end - pos else limit
-    var read = blobs.Unavailable
-    if let holder = stage.window then {
-      var w = holder
-      read = blobs.read pin pos w.bytes[0..n]
-      stage.window = Some w
-    } else read = blobs.read pin pos buf[0..n]
+  while pos < end {
+    let n = if end - pos < CHUNK then end - pos else CHUNK
+    let read = blobs.read pin pos buf[0..n]
     if read != blobs.Ok then return read
     var used = 0
     var deadline = NO_DEADLINE
     while used < n {
-      var next = n
-      var status = quic.Invalid
-      if let holder = stage.window then {
-        var w = holder
-        status = quic.writememory stream w n
-        stage.window = Some w
-      } else {
-        if n - used > 2048 then next = used + 2048
-        status = quic.write stream buf[used..next]
-      }
+      use std.quic
+      let next = if n - used < 2048 then n else used + 2048
+      let status = quic.write stream buf[used..next]
       if status == quic.Ok then {
         used = next
         deadline = 0
@@ -142,8 +109,11 @@ fn sendrange reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs
         if deadline == 0 then deadline = now + TIMEOUT else if now >= deadline then return blobs.Unavailable
       }
     }
+    let failure = pollerror reader stream false
+    if failure != blobs.Ok then return failure
     pos = pos + n
   }
+  blobs.Ok
 }
 
 fn readfailure r ref std.ap.Reader -> blobs.Status = if r.malformed then blobs.Integrity else blobs.Unavailable
@@ -191,9 +161,8 @@ fn finishput reader ref std.ap.Reader, stream ref std.quic.Stream, pin ref blobs
   if retained answer pin.id then blobs.Ok else terminal answer
 }
 
--- The descriptor and its payload must come from the same read base. The
--- provider reports the effective base with its first response, including
--- when it selected one from its offline cache.
+-- The provider returns the profile's read base with the descriptor. The
+-- payload request names that same base so both objects come from one origin.
 fn object port wchan Open, digest std.fs.Digest, size int, base str -> Offer = {
   let response, result = channel Offer 1
   let _, wait = channel bool

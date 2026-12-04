@@ -7,7 +7,7 @@ Thunderbolt bridge. The access point ran on a dedicated t4g.small in
 Oregon with a 120 GiB encrypted gp3 volume. Its instance role could
 publish to the trial S3 bucket.
 The anonymous read origin was CloudFront at `blobtest.blob.garden`.
-[Fixture](../../tests/blob-transfer.py) · [Retained blob protocol](../../ap/protocol.md#retained-blobs-over-garden-blob2)
+[Fixture](../../tests/blob-transfer.py) · [Retained blob protocol](../../ap/protocol.md#retained-blobs)
 
 ## Choosing the read origin
 

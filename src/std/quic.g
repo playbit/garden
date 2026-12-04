@@ -1,12 +1,9 @@
--- Client bindings for the QUIC system cell. Both providers speak this Channel protocol.
--- The std.quic subnamespaces implement Garden’s experimental QUIC transport in G,
--- served by sys.quic. The C provider in apps/quic.c uses ngtcp2 and
--- wolfSSL, the third-party implementation configured in deps/quic.
+-- Client bindings for the QUIC system cell, sys.quic.main.
 
 -- Authenticated QUIC connections and ordered streams. A
 -- connection and each stream allow one outstanding operation. A caller
 -- can use separate streams in separate coroutines.
-type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13 | WriteMemory#14
+type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13
 
 type Status = enum#u32 Ok#0 | Again#1 | Eof#2 | StreamReset#3 | Lost#4 | Verify#5 | Invalid#6
 type Header = rec op Op, status Status
@@ -58,10 +55,8 @@ fn retryclock q ref Service -> opt RetryClock = {
 
 fn retryafter clock ref RetryClock, ms u32 -> bool = ms != 0 && ms <= 3200 && send clock.out (encode ms)
 
--- Authenticate name and negotiate the exact ALPN. Supply a DER certificate
--- for ca, or, with the G provider, "GRDNPIN1" followed by the 64-byte
--- SHA-512 digest of the leaf's DER ML-DSA-65 SubjectPublicKeyInfo.
--- A zero IPv4 address resolves the name with the guest's
+-- Authenticate name against the supplied DER trust anchor and negotiate
+-- the exact ALPN. A zero IPv4 address resolves the name with the guest's
 -- DHCP resolver. An explicit address uses those four network-order octets.
 fn connect q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str -> Status, opt Connection = dial q ip port name alpn ca Connect "" ""
 
@@ -164,23 +159,6 @@ fn write s ref Stream, bytes str -> Status = {
   for i in 0..bytes.len { packet[8 + i] = bytes[i] }
   if !send s.out (copy packet[0..8 + bytes.len]) then return Lost
   writestatus s Write
-}
-
--- Probe with an empty ordinary Write. Previously packaged providers can
--- decode and refuse it without closing the stream on an unknown opcode.
-const WRITE_WINDOW int = 65536
-
-fn haswritewindow s ref Stream -> bool = send s.out (encode Header { op = Write }) && writestatus s Write == Ok
-
-type WriteBuffer = rec memory cap Memory, bytes view byte in memory
-
-fn writememory s ref Stream, window ref WriteBuffer, count int -> Status = {
-  if count < 1 || count > WRITE_WINDOW then return Invalid
-  var request = arr 12 byte
-  store request 0 Header { op = WriteMemory }
-  store request 8 (u32 count)
-  if !sendraw s.out request (Some (clone window.memory)) then return Lost
-  writestatus s WriteMemory
 }
 
 fn writestatus s ref Stream, op Op -> Status = {

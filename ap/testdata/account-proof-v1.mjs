@@ -40,18 +40,13 @@ try {
             account: account.toString("hex"), ed_seed: seed.toString("hex"), pq_seed: pqSeed.toString("hex"),
             nonce: nonce.toString("hex"), verifier_sha256: hash(verifier).toString("hex")
         };
-        const transcripts = {
-            relay: Buffer.concat([Buffer.from("garden.ap.email.v2\0localhost\0alice@example.invalid\0"), nonce]),
-            blob: Buffer.concat([Buffer.from("garden.blob.login.v2\0localhost\0"), account, nonce])
-        };
-        for (const [name, transcript] of Object.entries(transcripts)) {
-            const digest = hash(Buffer.concat([Buffer.from(domain + "\0"), account, verifier, transcript]));
-            writeFileSync(input, digest);
-            const pq = execFileSync(process.env.OPENSSL || "openssl", ["pkeyutl", "-sign", "-rawin", "-inkey", key,
-                "-pkeyopt", "context-string:" + domain, "-pkeyopt", "deterministic:1", "-in", input]);
-            const proof = Buffer.concat([Buffer.from([1]), sign(null, digest, ed), pq]);
-            vector[name] = { digest: digest.toString("hex"), proof_sha256: hash(proof).toString("hex") };
-        }
+        const transcript = Buffer.concat([Buffer.from("garden.ap.email.v2\0localhost\0alice@example.invalid\0"), nonce]);
+        const digest = hash(Buffer.concat([Buffer.from(domain + "\0"), account, verifier, transcript]));
+        writeFileSync(input, digest);
+        const pq = execFileSync(process.env.OPENSSL || "openssl", ["pkeyutl", "-sign", "-rawin", "-inkey", key,
+            "-pkeyopt", "context-string:" + domain, "-pkeyopt", "deterministic:1", "-in", input]);
+        const proof = Buffer.concat([Buffer.from([1]), sign(null, digest, ed), pq]);
+        vector.relay = { digest: digest.toString("hex"), proof_sha256: hash(proof).toString("hex") };
         console.log(JSON.stringify(vector, null, 2));
     }
 } finally {

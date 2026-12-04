@@ -1144,17 +1144,18 @@ static int64_t provision_ap(const struct agent_header* h, const uint8_t* p) {
     uint32_t prefix = 0, suffix = 0;
     if (p[0] == 0) {
         prefix = 1;
-    } else if (n >= 10 && n <= 3978 && (p[0] == 1 || p[0] == 3 || p[0] == 4)) {
+    } else if (n >= 16 && n <= 3978 && p[0] == 6) {
         uint32_t ca = (uint32_t)p[8] * 256 + p[9];
         prefix = 10 + p[7] + ca;
-        if (!ca || !p[7] || p[7] > 253 || !(p[5] || p[6]) || prefix > n)
-            prefix = 0;
-        if (p[0] == 3)
-            suffix = 2;
-        if (p[0] == 4)
-            suffix = 4 + (uint32_t)p[n - 4] * 256 + p[n - 3];
-        if ((suffix && !(p[n - 2] || p[n - 1])) || (p[0] == 4 && suffix == 4))
-            prefix = 0;
+        uint32_t base = (uint32_t)p[n - 4] * 256 + p[n - 3];
+        if (!ca || !p[7] || p[7] > 253 || !(p[5] || p[6]) || !(p[n - 2] || p[n - 1])
+            || prefix > n - 6 || base > 1024 || base > n - 6 - prefix)
+            return SYS_E_INVALID;
+        uint32_t end = n - 4 - base;
+        uint32_t read_ca = (uint32_t)p[end - 2] * 256 + p[end - 1];
+        if (read_ca > n - prefix - 6 - base || (read_ca && !base))
+            return SYS_E_INVALID;
+        suffix = 6 + base + read_ca;
     }
     if (!prefix || suffix > n - prefix)
         return SYS_E_INVALID;

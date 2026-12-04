@@ -843,16 +843,17 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
          * where it goes (a binding, a field, a pushed element, an
          * assignment, lang/cstack.c); converting a value to one in a
          * value position would need a stack lang/stacks.c did not
-         * give it. */
+         * give it. An explicit Some is a new value, which has one. */
         char x[TYPE_STR_MAX];
         char y[TYPE_STR_MAX];
         check_error(
             em->ck,
             E_STACKS,
             "Stacks",
-            "%s converted to %s here needs a binding first",
+            "%s converted to %s here needs %s",
             type_str(em->ck, from, x),
-            type_str(em->ck, to, y));
+            type_str(em->ck, to, y),
+            t->kind == TY_OPT ? "an explicit Some" : "a binding first");
     }
     strcpy(out, tmp);
 }
@@ -1456,7 +1457,9 @@ static void assign_place(struct emitter* em, uint32_t n, char* p, uint32_t* decl
 
 /* x = Item { ... }, xs[i] = Item { ... }: the values, then the place, then
  * the stores into it, in place, since a link in the value is an offset
- * from the field's final address. */
+ * from the field's final address. A place of opt Item takes the value as
+ * Some (lang.md 2, "Types"): the option cleared and tagged, the stores
+ * into its payload. */
 static void assign_cons(struct emitter* em, uint32_t n, uint32_t b, uint32_t decl) {
     const struct node* e = at(em, n);
     char               vals[FN_PARAMS_MAX][CX_MAX];
@@ -1466,6 +1469,11 @@ static void assign_cons(struct emitter* em, uint32_t n, uint32_t b, uint32_t dec
     }
     assign_place(em, e->a, p, &decl);
     prepare_overwrite(em, b, p, decl, 0);
+    if (ntype(em, e->b) != decl && ty(em, decl)->kind == TY_OPT) {
+        eline(em, "memset(&%s, 0, sizeof %s);", p, p);
+        eline(em, "%s.tag = 1;", p);
+        strcat(p, ".v");
+    }
     cons_store(em, e->b, vals, p);
 }
 

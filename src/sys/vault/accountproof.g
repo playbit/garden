@@ -23,30 +23,25 @@ scrub fn signboth ed str, pq str, account str, transcript str, randomness str, o
 }
 
 fn prove c ref Compartment, q ref std.vault.Request, reply ref std.vault.AccountReply -> std.vault.Status = {
-  use std.vault std.ap
-  if !c.account || q.serial == 0 || q.to.len != 0 || q.purpose != vault.Plain || !std.quic.x509.dnsname q.info || q.data.len < 34 then return vault.Invalid
+  use std.vault
+  if !c.account || q.serial == 0 || q.to.len != 0 || q.purpose != vault.Plain || !std.quic.x509.dnsname q.info || q.data.len < 33 || q.data.len > 286 then return vault.Invalid
   let slot = if same q.name (std.account.keyname 1) then 1 else if same q.name (std.account.keyname 2) then 2 else 0
   if slot == 0 then return vault.Invalid
   let available = ready ()
   if available != vault.Ok then return available
   if retirement.pending then return vault.Absent
-  let login = if q.data[0] == 1 then ap.EmailLogin else ap.BlobLogin
   let end = q.data.len - 32
-  let identity = q.data[1..end]
-  if login == ap.EmailLogin then {
-    if identity.len > 254 then return vault.Invalid
-    for b in identity { if b == 0 then return vault.Invalid }
-  } else if q.data[0] != 2 || identity.len != 16 then return vault.Invalid
-  let message = ap.transcript q.info identity login q.data[end..q.data.len]
+  let email = q.data[0..end]
+  for b in email { if b == 0 then return vault.Invalid }
+  let message = std.ap.transcript q.info email q.data[end..q.data.len]
   let place = find c (nametag c q.name)
   if place < 0 then return vault.Absent
-  let expected = if login == ap.BlobLogin then identity else ""
   reply.status = vault.Invalid
-  if signrow c kept.rows[place] expected message reply then vault.Ok else reply.status
+  if signrow c kept.rows[place] message reply then vault.Ok else reply.status
 }
 
 -- Authenticate the suite and derive both signing keys from the same row.
-scrub fn signrow c ref Compartment, row ref Row, expected str, message str, reply ref std.vault.AccountReply -> bool = {
+scrub fn signrow c ref Compartment, row ref Row, message str, reply ref std.vault.AccountReply -> bool = {
   use std.vault
   var plain = arr vault.VALUE_MAX byte
   if !unseal c row plain then {
@@ -61,7 +56,6 @@ scrub fn signrow c ref Compartment, row ref Row, expected str, message str, repl
       reply.status = vault.Damaged
       return false
     }
-    if expected.len != 0 && !same expected encoded[4..20] then return false
   } else if row.kind != KEY && row.kind != DEPOSITED || encoded.len < vault.SECRET_MIN || encoded.len > vault.SECRET_MAX then return false
   let seed = if dual then encoded[20..36] else encoded
   let ed = expandkey seed "app.playbit.account-key.v1" "app.playbit.account.signing.v1"

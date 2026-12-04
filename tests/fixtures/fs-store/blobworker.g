@@ -15,7 +15,6 @@ const UPLOAD byte = 3
 const CUT byte = 4
 const FETCH byte = 5
 const CHECK byte = 6
-const CHECKDENIAL byte = 7
 const MODEL byte = 8
 const PRIVATE_UPLOAD byte = 11
 const PRIVATE_FETCH byte = 12
@@ -24,30 +23,32 @@ const PRIVATE_OFFLINE byte = 13
 global verified sys.fs.blobs.Result
 
 -- OFFSET and the provider's terminal reply may arrive in one stream read.
--- For a nonempty blob the buffered refusal must precede even the window query.
+-- For a nonempty blob the buffered refusal must precede any payload write.
+-- Opcode 0x38 was retired with the separate provider.
 fn bufferederror = {
-  use std.quic sys.fs std.ap
+  use std.quic sys.fs sys.fs.blobs std.ap
+  assert fs.transfer.terminal "8" == blobs.Integrity
   let commands, _ = channel arr byte 1
   let replies, inbox = channel arr byte 1
   assert send replies (encode quic.Header { quic.Read, quic.Again })
   var stream = quic.Stream { commands, inbox }
   var r = ap.Reader { begin = 13, end = 18 }
   store r.pending 13 (ap.header fs.transfer.FULL 0)
-  assert fs.transfer.pollerror r stream false == fs.blobs.Full && r.begin == r.end
+  assert fs.transfer.pollerror r stream false == blobs.Full && r.begin == r.end
   let commands2, _ = channel arr byte 2
   let replies2, inbox2 = channel arr byte 2
   var commits = quic.Stream { commands2, inbox2 }
-  var pin = fs.blobs.Pin { }
+  var pin = blobs.Pin { }
   assert send replies2 (encode quic.Header { quic.Write, quic.StreamReset })
   for attempt in 0..2 {
     store pin.descriptor 8 (attempt * 65537)
     r.begin = 13
-    assert fs.transfer.finishput r commits pin 0 == fs.blobs.Full
+    assert fs.transfer.finishput r commits pin 0 == blobs.Full
   }
   store pin.descriptor 8 (int 0)
   assert send replies2 (encode quic.Header { quic.Write, quic.Ok })
   var malformed = ap.Reader { end = 4 }
-  assert fs.transfer.finishput malformed commits pin 0 == fs.blobs.Integrity
+  assert fs.transfer.finishput malformed commits pin 0 == blobs.Integrity
 }
 
 -- The ordinary file client and service share this worker's named archive.
@@ -119,13 +120,6 @@ fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status
   use sys.fs.transfer sys.fs sys.fs.blobs std.ap
   var r = ap.Reader { idle = transfer.TIMEOUT }
   var opened = verified
-  if request.op == CHECKDENIAL then {
-    let descriptor = std.fs.blobinfo 0 0 0 (sha256 "")
-    var empty = blobs.Pin { sha256 descriptor, descriptor }
-    let denied = transfer.beginput r stream empty
-    assert denied.len == 1 && denied[0] == ap.DENIED
-    return blobs.Ok
-  }
   if opened.status != blobs.Ok || !blobs.same opened.pin.id request.id then return blobs.Unavailable
   let size = load int opened.pin.descriptor 8
   let answer = transfer.beginput r stream opened.pin
@@ -186,7 +180,7 @@ fn run request ref Request -> sys.fs.blobs.Status = {
     if load int opened.pin.descriptor 8 == 3 then {
       var body = arr 3 byte
       assert fs.blobs.read opened.pin 0 body == fs.blobs.Ok && fs.blobs.same body "abc"
-    } else if load int opened.pin.descriptor 8 == blobs.LARGE then {
+    } else if fs.blobs.same request.id (blobs.digest blobs.LARGE_ID) then {
       assert blobs.readlarge request.id
     } else if load int opened.pin.descriptor 8 > 0 then checkmodel opened
     return fs.blobs.Ok

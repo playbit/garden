@@ -1,6 +1,6 @@
 # Run the deterministic crypto, handshake, timer and stream vectors in
 # independent cells on one disposable Garden instance.
-QUIC_VECTORS := quiccrypto quickeccak quicmlkem quictls quiccert quichandshake quicrecovery quicstreams quichttp3 apdiscovery
+QUIC_VECTORS := quiccrypto quickeccak quicmlkem quictls quiccert quichandshake quicrecovery quicstreams quichttp3 apread
 QUIC_VECTOR_APPS := $(addprefix tests/,$(addsuffix .g,$(QUIC_VECTORS)))
 QUIC_VECTOR_BINS := $(QUIC_VECTOR_APPS:%=$(B)/%.bin)
 QUIC_VECTOR_TREE := _build/quic-vector-src/tree

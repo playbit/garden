@@ -187,7 +187,7 @@ each key item has one use, fixed when it is kept.
 | `get name` | Data item | The value |
 | `keep name secret use` | Key item | Stored to sign or to derive |
 | `sign name message` | Key item kept to sign | A 64-byte Ed25519 signature |
-| `signaccount` | AP compartment and named account slot | A relay or blob proof over the server name, account selector and fresh nonce. The sealed credential selects the suite. |
+| `signaccount` | AP compartment and named account slot | A control-stream sign-in proof over the server name, normalized email and fresh nonce. The sealed credential selects the suite. |
 | `derive name context` | Key item kept to derive | HMAC-SHA256 of the context, 32 bytes |
 | `expand source salt info to use` | Key item kept to derive | A new key item `to` holding 32 bytes of HKDF-SHA256 of `source` |
 | `forget name` | Either | Removed |
@@ -485,10 +485,10 @@ the vault.
 
 The account key never reaches `sys.ap`. Home deposits the key the person
 typed with the vault and tells the AP client the email and the key slot.
-The AP client requests an account proof for relay sign-in or blob upload.
+The AP client requests an account proof on the shared connection’s control stream.
 The vault authenticates the deposited row, derives its Ed25519 seed and,
 for a dual credential, uses the independent ML-DSA seed in that same row.
-The classical secret also supplies the QUIC ticket scope.
+The classical secret also supplies the QUIC ticket scope. Sharing and retained uploads use the admitted connection.
 
 | Item in the account's compartment | Kind | Holds |
 | --- | --- | --- |
@@ -558,13 +558,12 @@ A headless enrollment takes the same path. `profile.mjs` deposits the
 account key on the vault's socket and sends the slot, the account ID and
 the email through the development agent. The AP client signs in through the relay
 and confirms the identity when the relay admits the account the host named.
-It keeps no token from that connection. An enrollment may replace a
+The AP client keeps the resume token in memory. An enrollment may replace a
 credential in use, or an identity that no longer reads, as a confirmation
-from Home does. Until the AP client's profile is ready, no sharing
-session runs and no blob upload signs in, so neither can hold an account
-that an enrollment in that time replaces. A tool that ends between its deposit and its profile
-record leaves a key the AP client forgets at the first profile record
-after its next start.
+from Home does. Sharing and retained uploads wait for the AP client's
+profile and use the account admitted on its connection. A tool that ends
+between its deposit and its profile record leaves a key the AP client
+forgets at the first profile record after its next start.
 [Running two Gardens](../ap/guest.md#run-two-gardens)
 
 When Home restarts, the AP account worker releases any pending proof and
@@ -604,8 +603,8 @@ finds every item.
 | A refused replacement, power cuts around the confirming `put`, a vault cell that ends, an enrollment over an identity that does not read, the disk image scanned for keys and emails, and the functions the AP client reaches | [Headless harness](../tools/sharing/test-vault.py) |
 | Sign-in, cancel, refusal, offline reboot, a wrong device secret, the earlier credential under the right one, and reset | [Home harness](../tools/sharing/test-home-signin.py) |
 | A Home that faults and restarts nine times beside the AP client and the filesystem, then signs in with a typed key, and the disk image scanned after it | [Home restart harness](../tools/sharing/test-home-restart.py) |
-| Two accounts on both QUIC providers, with a wrong device secret before the right one | [AP harness](../tools/sharing/test-ap.py) |
-| A blob upload whose login proof the vault signs | [Blob harness](../tests/blob-transfer.py) |
+| Two accounts on the native QUIC provider, with a wrong device secret before the right one | [AP harness](../tools/sharing/test-ap.py) |
+| A retained upload on the admitted AP connection | [Blob harness](../tests/blob-transfer.py) |
 | What a signature costs through the vault | [Measurement](measurements/vault-signing.md) |
 
 No inspector reads a cell's memory, so no test looks into the AP client's

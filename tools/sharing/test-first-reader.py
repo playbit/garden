@@ -59,10 +59,7 @@ def run(host, private, programs, accept):
            for actor in ("alice", "bob")}
     guests = {actor: "fr" + secrets.token_hex(4) for actor in ids}
     live = []
-    relay, relay_port = ap.start_relay(private, host, "0")
     with ExitStack() as services:
-        services.callback(relay.wait, 5)
-        services.callback(relay.terminate)
         publication = services.enter_context(blob.origin(private, host, argparse.Namespace(s3_bucket=None)))
         blob_port, _ = services.enter_context(blob.provider(private, host, "0", publication, []))
         services.enter_context(ap.guest_nics(*guests.values()))
@@ -87,12 +84,12 @@ def run(host, private, programs, accept):
             path = pong.BUILD / (name + (".sock" if online else ".vault"))
             profile = ["node", pong.REPO / "host/macos/profile.mjs", path]
             if online:
-                profile.extend([host, relay_port + "," + blob_port, "garden.test", private / "tls.crt"])
+                profile.extend([host, blob_port, "garden.test", private / "tls.crt"])
             profile.append(private / "reader.unlock")
             if enroll:
                 profile.extend([(private / (actor + ".id")).read_text(), private / (actor + ".seed"),
                                 actor + "@example.invalid"])
-            subprocess.run(profile, check=True, timeout=35)
+            subprocess.run(profile, check=True, timeout=35, env={**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
             if online:
                 marker = b"Garden AP enrolled" if enroll else b"Garden AP profile unlocked"
                 ap.wait_log(name, marker, seconds=40)

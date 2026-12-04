@@ -37,7 +37,7 @@ fn accountkey -> arr 16 byte = {
   key
 }
 
--- The transcript and proof of ap/testdata/v2.json, which Node generated
+-- The transcript and proof of ap/testdata/v3.json, which Node generated
 -- from the account key 00 01 .. 0f (tests/fixtures/ap-store/apvector.g).
 fn transcript -> buffer 128 byte = {
   var message = buffer 128 byte
@@ -445,8 +445,7 @@ fn credentialproof name str, account str = {
   var q = try std.vault.request std.vault.SignAccount name ""
   q.serial = 1
   for b in "localhost" { push q.info b }
-  push q.data 2
-  for b in account { push q.data b }
+  for b in "alice@example.invalid" { push q.data b }
   for b in arr 32 byte { push q.data b }
   var proof = std.vault.AccountReply { }
   assert vault.accountproof.prove c q proof == std.vault.Ok

@@ -1,6 +1,6 @@
 /* M13 transport conformance. The only boot capability this caller needs is
  * SEND on the service. The test peer's address and public CA are supplied at
- * build time in fixture.h; the same binary talks to either provider. */
+ * build time in fixture.h. */
 #include "cell/cell.h"
 #include "cell/quic.h"
 #include "fixture.h"
@@ -183,69 +183,6 @@ static void one_echo(struct endpoint s) {
     } while (status == QUIC_AGAIN);
     EXPECT(status == QUIC_OK, "first write");
     finish_echo(s, 0, QUIC_DATA_MAX);
-}
-
-static uint32_t memory_write(struct endpoint s, int64_t buffer, uint32_t count) {
-    struct {
-        struct quic_message msg;
-        uint32_t            count;
-    } packet = { { QUIC_WRITE_MEMORY, 0 }, count };
-    int64_t gift = cell_cap_clone(buffer, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
-    EXPECT(gift > 0, "clone write window");
-    return call(s.send, s.recv, &packet, sizeof packet, gift);
-}
-
-static void memory_echo(struct endpoint s) {
-    EXPECT(command(s, QUIC_WRITE, 0) == QUIC_OK && reply_size == 0, "query write window");
-    int64_t buffer = cell_mem_create(SYS_PAGE_SIZE);
-    EXPECT(buffer > 0, "allocate write window");
-    uint8_t* bytes = cell_mem_map(buffer, NULL);
-    EXPECT(bytes, "map write window");
-    for (uint32_t i = 0; i < SYS_PAGE_SIZE; i++)
-        bytes[i] = value(i);
-    EXPECT(memory_write(s, buffer, 0) == QUIC_INVALID, "empty window write");
-    EXPECT(memory_write(s, buffer, QUIC_WRITE_WINDOW + 1) == QUIC_INVALID, "window write limit");
-    EXPECT(memory_write(s, buffer, SYS_PAGE_SIZE + 1) == QUIC_INVALID, "short write window");
-    EXPECT(memory_write(s, buffer, SYS_PAGE_SIZE) == QUIC_OK, "complete window write");
-    memset(bytes, 0, SYS_PAGE_SIZE);
-    drop(buffer);
-    finish_echo(s, 0, SYS_PAGE_SIZE);
-}
-
-/* The peer drops every full-size application packet until the second
- * connection signals that the first stream accepted more than 64 KiB. */
-static void send_window(int64_t service, struct endpoint data) {
-    EXPECT(
-        connect_peer(service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
-            == QUIC_OK,
-        "window control connection");
-    struct endpoint control = received;
-    struct endpoint signal = stream(control, QUIC_OPEN);
-    uint32_t        sent = 0, read = 0;
-    while (sent < 68 * 1024) {
-        uint32_t r = write_bytes(data, sent, QUIC_DATA_MAX);
-        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "write during loss");
-        if (r == QUIC_OK)
-            sent += QUIC_DATA_MAX;
-    }
-    request.bytes[0] = '!';
-    EXPECT(command(signal, QUIC_WRITE, 1) == QUIC_OK, "signal window growth");
-    uint32_t r;
-    do {
-        r = command(signal, QUIC_READ, 0);
-    } while (r == QUIC_AGAIN);
-    EXPECT(r == QUIC_OK && reply_size == 1 && reply.bytes[0] == '!', "peer restored packets");
-    release(signal);
-    release(control);
-    while (sent < 1 << 20) {
-        r = write_bytes(data, sent, QUIC_DATA_MAX);
-        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "write after loss");
-        if (r == QUIC_OK)
-            sent += QUIC_DATA_MAX;
-        r = read_bytes(data, &read, sent);
-        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "read retransmitted data");
-    }
-    finish_echo(data, read, sent);
 }
 
 static void say_number(uint64_t n) {
@@ -493,11 +430,7 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY(" ns\n");
     }
     struct endpoint s = stream(conn, CASE("implicit") ? QUIC_ACCEPT : QUIC_OPEN);
-    if (CASE("sendwindow")) {
-        send_window(service, s);
-    } else if (CASE("memorywrite")) {
-        memory_echo(s);
-    } else if (CASE("implicit")) {
+    if (CASE("implicit")) {
         implicit(conn, s);
     } else if (CASE("receive")) {
         slow_reader(conn, s);

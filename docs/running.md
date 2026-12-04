@@ -342,7 +342,7 @@ OPENSSL="$(brew --prefix openssl@3)/bin/openssl" \
     python3 tools/sharing/test-resource-offline.py --host "$(ipconfig getifaddr en0)" --offscreen
 ```
 
-The two guests sign in to separate disposable accounts. The owner creates a
+The two guests sign in to separate disposable accounts. Sharing and uploads use one AP connection per guest. The owner creates a
 private filesystem and imports a shader with a unique path and contents. The
 other guest receives only the program hash and joins its relay room. The
 test checks that Add received zero objects and bytes, the HTTP/3 origin is

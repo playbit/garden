@@ -7,9 +7,5 @@
   "relay": {
     "digest": "56fa5a099a65d90d9759af176331d827a8f83968ea7294e91a0996c1a7d8046b",
     "proof_sha256": "31e4da6f026d9b7006aa88ce8b96bcf02afffa36ecedc417d71adf01c55df564"
-  },
-  "blob": {
-    "digest": "14c5f8634d3c350e5fe1d7c5cd17f294f194acb9a160d67384177b0e83e33aaa",
-    "proof_sha256": "24311d01e7caa8c8e9a409e5d22f0d08177aba22bc64cd6cae983f84d8913032"
   }
 }

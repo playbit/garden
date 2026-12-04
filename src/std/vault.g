@@ -63,16 +63,15 @@ fn proofreply encoded str, out ref ap.AccountProof -> bool = {
   false
 }
 
-fn submitproof v ref Link, slot byte, name str, identity str, login ap.Login, nonce str -> u32 = {
-  if slot < 1 || slot > 2 || name.len > 253 || identity.len < 1 || identity.len > 254 || nonce.len != 32 then return 0
-  var body = arr 287 byte
-  body[0] = byte (u32 login)
-  for i in 0..identity.len { body[1 + i] = identity[i] }
-  for i in 0..32 { body[1 + identity.len + i] = nonce[i] }
-  submit v SignAccount Plain (account.keyname slot) "" body[0..33 + identity.len] name
+fn submitproof v ref Link, slot byte, name str, email str, nonce str -> u32 = {
+  if slot < 1 || slot > 2 || name.len > 253 || email.len < 1 || email.len > 254 || nonce.len != 32 then return 0
+  var body = arr 286 byte
+  for i in 0..email.len { body[i] = email[i] }
+  for i in 0..32 { body[email.len + i] = nonce[i] }
+  submit v SignAccount Plain (account.keyname slot) "" body[0..32 + email.len] name
 }
 
-fn accountproof v ref Link, slot byte, name str, identity str, login ap.Login, nonce str, out ref ap.AccountProof -> bool = proofreply (collect v (submitproof v slot name identity login nonce)) out
+fn accountproof v ref Link, slot byte, name str, email str, nonce str, out ref ap.AccountProof -> bool = proofreply (collect v (submitproof v slot name email nonce)) out
 
 -- A request's record, for a caller that serves or encodes it itself.
 fn request op Op, name str, data str -> opt Request = {

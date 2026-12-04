@@ -12,6 +12,7 @@ const STATUS byte = 6
 const REFUSED byte = 7
 const OFFLINE byte = 8
 const UNCONFIRMED byte = 9
+const INCOMPATIBLE byte = 10
 
 fn packet op byte, serial u64, body str -> arr byte = {
   var bytes = buffer 300 byte
