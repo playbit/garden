@@ -268,7 +268,7 @@ def main():
             garden("halt")
             # The fixture retires the selection after mapping a slot. Init is
             # still waiting on Source when Source asks it for a fresh grant.
-            boot("fsids=53300-53399", filesystem="_build/tests/fspinhandoff.g.bin")
+            boot("fsids=53400-53499", filesystem="_build/tests/fspinhandoff.g.bin")
             success("start", cached, "renew-working-tree")
             assert wait_log("fs: retired Source grant during resource launch").count(
                 "fs: retired Source grant during resource launch") == 1

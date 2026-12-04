@@ -19,7 +19,6 @@ _Static_assert(sizeof(struct save_row) == 938, "GRDNSAV1 selection");
 enum { SAVE_PENDING, SAVE_DONE, SAVE_ABANDONED };
 enum { IMPORT_UNCOMMITTED, IMPORT_COMMITTED, IMPORT_UNCHANGED };
 static struct save_intent edit;
-static uint8_t            save_key[41]; /* E, grant, mount, editor request ID */
 static struct fs_result   file_before[RESOURCES_MAX];
 static uint8_t            file_requests[RESOURCES_MAX][16];
 static char               selected_names[RESOURCES_MAX][SOURCE_NAME_SIZE];
@@ -30,14 +29,17 @@ static int save_error(const char* message) {
     out_put3(graph.err, "source: ", message, "\n");
     return 2;
 }
+static void save_key_prefix(const uint8_t filesystem[16]) {
+    save_key[0] = 'E';
+    put64(save_key + 1, (uint64_t)asset_scope);
+    memcpy(save_key + 9, filesystem, 16);
+}
 static int grant_key(const char* id) {
     struct fs_message grant = { .op = FGRANT_INFO };
     struct fs_result  r;
     if (!begin_asset_lookup(&grant, NULL, &r) || r.status || r.id != asset_scope)
         return 0;
-    save_key[0] = 'E';
-    put64(save_key + 1, (uint64_t)asset_scope);
-    memcpy(save_key + 9, r.filesystem, 16);
+    save_key_prefix(r.filesystem);
     if (!id)
         return 1;
     if (!*id) {
@@ -254,11 +256,15 @@ static int move_provenance(struct graph* g, int64_t writer, const struct session
 }
 /* Once fs has transferred or released every pin, shrink the outcome to
  * its header. A terminal journal with rows still owes this handoff. */
+static int clear_terminal_rows(void) {
+    struct kv_stat before;
+    kv_stat(graph.s, &before);
+    edit.count = 0;
+    return write_intent() && sync_edit(&before);
+}
 static int close_pending_pins(void) {
     if (!edit.count)
         return 1;
-    struct kv_stat before;
-    kv_stat(graph.s, &before);
     for (unsigned i = 0; i < edit.count; i++) {
         struct fs_result r;
         const uint8_t*   id = edit.rows[i].request;
@@ -266,37 +272,94 @@ static int close_pending_pins(void) {
             || r.status)
             return 0;
     }
-    edit.count = 0;
-    return write_intent() && sync_edit(&before);
+    return clear_terminal_rows();
 }
-/* A working-tree grant can arrive while membership is waiting. Keep the
- * scan pending between source operations until its terminal rows are cleared. */
-static int recover_pin_handoffs(void) {
-    int complete = 0;
-    if (graph_begin(&graph) && grant_key(NULL)) {
-        struct kv_cursor c;
-        int64_t          r = kv_seek(graph.s, graph.r1, &c, save_key, 25);
-        while (!r && c.key_len == sizeof save_key && !memcmp(c.key, save_key, 25)) {
-            if (c.value_len >= offsetof(struct save_intent, rows)
-                && c.value[offsetof(struct save_intent, state)] != SAVE_PENDING
-                && c.value[offsetof(struct save_intent, count)] != 0)
-            {
-                memcpy(save_key, c.key, sizeof save_key);
-                if (load_edit() != 1 || !close_pending_pins()) {
-                    SAY("source: editor pin release needs retry\n");
-                    goto done;
-                }
-                r = kv_seek(graph.s, graph.r1, &c, save_key, sizeof save_key);
-                if (r != 0)
-                    break;
-            }
-            r = kv_next(graph.s, &c);
-        }
-        complete = r == 0 || r == KV_E_NOTFOUND;
+
+static void send_pin_request(int op, const uint8_t* request) {
+    struct fs_message q = { .op = op };
+    if (request) {
+        q.client = get64(request);
+        q.number = get64(request + 8);
     }
-done:
+    cell_msg_recv(asset_session, 1);
+    if (cell_msg_send(asset_session, &q, sizeof q, NULL, 0, SYS_MSG_NOW) < 0) {
+        retire_asset_session();
+        return;
+    }
+    pin_recovery.op = op;
+    pin_recovery.until = build_now() + FS_WAIT_NS;
+}
+/* Reopen the entry from a fresh reader after each reply. A foreground retry
+ * can clear its rows or record the accepted mirror commit between replies. */
+static void advance_pin_handoffs(int completed) {
+    uint32_t seek_len = 25;
+    if (completed == FGRANT_INFO) {
+        save_key_prefix(pin_recovery.reply.filesystem);
+    } else {
+        memcpy(save_key, pin_recovery.key, sizeof save_key);
+        seek_len = sizeof save_key;
+        int found = load_edit();
+        if (found < 0)
+            return;
+        if (found && edit.count) {
+            if (edit.state != (completed == FCOMPLETE_SAVE ? SAVE_DONE : SAVE_ABANDONED)
+                || pin_recovery.row >= edit.count)
+                return;
+            if (++pin_recovery.row < edit.count) {
+                send_pin_request(completed, edit.rows[pin_recovery.row].request);
+                return;
+            }
+            if (!clear_terminal_rows())
+                return;
+        }
+    }
+
+    struct kv_cursor c;
+    int64_t          r = kv_seek(graph.s, graph.r1, &c, save_key, seek_len);
+    while (!r && c.key_len == sizeof save_key && !memcmp(c.key, save_key, 25)) {
+        if (c.value_len >= offsetof(struct save_intent, rows)
+            && c.value[offsetof(struct save_intent, state)] != SAVE_PENDING
+            && c.value[offsetof(struct save_intent, count)] != 0)
+        {
+            memcpy(save_key, c.key, sizeof save_key);
+            if (load_edit() != 1)
+                return;
+            memcpy(pin_recovery.key, save_key, sizeof save_key);
+            pin_recovery.row = 0;
+            send_pin_request(
+                edit.state == SAVE_DONE ? FCOMPLETE_SAVE : FRELEASE_SAVE, edit.rows[0].request);
+            return;
+        }
+        r = kv_next(graph.s, &c);
+    }
+    if (!r || r == KV_E_NOTFOUND)
+        recover_asset_pins = 0;
+}
+static void poll_pin_handoffs(void) {
+    uint64_t now = build_now();
+    if (pin_recovery.until) {
+        if (now < pin_recovery.until)
+            return;
+        if (fs_receive(&pin_recovery.reply, NULL, 0))
+            pin_recovery.until = 0;
+    }
+    if (!asset_session) {
+        if (asset_updates)
+            request_asset_session(now);
+        return;
+    }
+    if (!pin_recovery.op) {
+        send_pin_request(FGRANT_INFO, NULL);
+        return;
+    }
+    int completed = pin_recovery.op;
+    pin_recovery.op = 0;
+    if (pin_recovery.reply.status
+        || (completed == FGRANT_INFO && pin_recovery.reply.id != asset_scope))
+        return;
+    if (graph_begin(&graph))
+        advance_pin_handoffs(completed);
     graph_end(&graph, 0);
-    return complete;
 }
 static int save_outcome(struct graph* g, int64_t w, const struct session* s) {
     int checkout = 0;

@@ -330,8 +330,6 @@ fn checkfinal generation int = {
   print "epoch: recovered generation " generation " journal 5; duplicate replay unchanged\n"
 }
 
-fn checkedbody -> std.fs.BlobInfo = std.fs.blobinfo 7 0 1701000000123 (sha256 "checked")
-
 -- Supply the exact locally verified body statement. A normal client
 -- still has to pass conditional open and close and publish the matching edit.
 fn approve = {
@@ -344,7 +342,7 @@ fn approve = {
   let ctx = fs.publication.context ()
   let edit = fs.publication.event token ctx
   var fields = row.fields
-  fields.body = fs.resolver.Value { edit.stamp, checkedbody () }
+  fields.body = fs.resolver.Value { edit.stamp, fsepochread.checkedbody () }
   let fact = fs.resolver.Fact { op = fs.resolver.Change, id = 2, fields = fields }
   var changes = buffer fs.resolver.Fact
   push changes fact
@@ -401,7 +399,7 @@ fn withdrawal = {
   assert unapproved.status == fs.Ok && (close unapproved.file 96).status == fs.Denied
   approve ()
   let denied = open fs.WRITE restored.info.revision
-  let wrong = sha256 (fs.blobinfo 0 0 (load int (checkedbody ()) 24) (sha256 ""))
+  let wrong = sha256 (fs.blobinfo 0 0 (load int (fsepochread.checkedbody ()) 24) (sha256 ""))
   assert (blobs.pin wrong).status == blobs.Unavailable
   assert denied.status == fs.Ok && (close denied.file 94).status == fs.Denied
   assert (blobs.pin wrong).status == blobs.Unavailable
@@ -410,14 +408,14 @@ fn withdrawal = {
   let sparse, length = fs.write (ref client) spilled.file offset "x"
   assert sparse == fs.Ok && length == 1
   let hashed, sum = blobs.digest (sys.fs.slot 9001 spilled.file) "" (offset + 1)
-  let spillid = sha256 (fs.blobinfo (offset + 1) 0 (load int (checkedbody ()) 24) sum)
+  let spillid = sha256 (fs.blobinfo (offset + 1) 0 (load int (fsepochread.checkedbody ()) 24) sum)
   assert hashed == blobs.Ok && (close spilled.file 98).status == fs.Denied
   assert (blobs.pin spillid).status == blobs.Unavailable
   let metadata = open fs.WRITE restored.info.revision
   let put, _ = fs.write (ref client) metadata.file 0 "checked"
   assert put == fs.Ok && (fs.setinfo (ref client) metadata.file (fsaliases.kind "other")).status == fs.Ok
   assert (close metadata.file 97).status == fs.Denied
-  assert (blobs.pin (sha256 (checkedbody ()))).status == blobs.Unavailable
+  assert (blobs.pin (sha256 (fsepochread.checkedbody ()))).status == blobs.Unavailable
   let fresh = open fs.WRITE restored.info.revision
   let wrote, n = fs.write (ref client) fresh.file 0 "checked"
   assert fresh.status == fs.Ok && wrote == fs.Ok && n == 7

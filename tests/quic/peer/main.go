@@ -182,7 +182,7 @@ func run(test, alpn, provider, address, mac string) error {
 }
 
 func main() {
-	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup, sendwindow, pqc or all")
+	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup, sendwindow, memorywrite, pqc or all")
 	provider := flag.String("provider", "_build/apps/quic.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
@@ -228,8 +228,8 @@ func main() {
 		return
 	}
 	tests := []string{"echo", "gecho", "p256", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "disconnect", "restart", "restartlong", "retry", "cleanup"}
-	// This capacity check is specific to providers with a growing send window.
-	if *test == "sendwindow" {
+	// These cases require optional provider capabilities.
+	if *test == "sendwindow" || *test == "memorywrite" {
 		tests = []string{*test}
 	}
 	ran := false

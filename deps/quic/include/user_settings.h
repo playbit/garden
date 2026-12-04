@@ -41,6 +41,15 @@ int quic_seed(unsigned char*, unsigned int);
 #define NO_ED25519_SIGN
 #define NO_ED25519_MAKE_KEY
 #define ECC_TIMING_RESISTANT
+/* Both Garden cell targets require Armv8 AES, PMULL and SHA2. Use the
+ * upstream Arm routines in the same freestanding C build as the TLS code. */
+#define WOLFSSL_ARMASM
+#define WOLFSSL_ARMASM_INLINE
+/* Web cells target Armv8.0. Keep ML-KEM on the baseline NEON path when
+ * the target does not provide the Armv8.1 rounding multiply instructions. */
+#ifndef __ARM_FEATURE_QRDMX
+    #define WOLFSSL_AARCH64_NO_SQRDMLSH
+#endif
 #define HAVE_AESGCM
 #define WOLFSSL_AES_COUNTER
 #define WOLFSSL_AES_DIRECT

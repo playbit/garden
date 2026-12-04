@@ -245,9 +245,13 @@ descriptor IDs, raw bytes, lengths and program hashes. It also drops the
 source reply, publishes a later edit and retries the earlier request.
 On a cloned disk a test filesystem interrupts the final pin handoff for a
 completed save and an abandoned save. At restart the test filesystem closes
-the first session during the grant query. The first query on the replacement
-returns `Unavailable`. With only `src show` requests from the client, Source
-recovers both pins. On the next boot neither pin needs another handoff.
+the first session during the grant query and withholds the replacement’s
+grant reply. While the client reads `src sessions`, Source times out that
+query and renews again. The next grant first returns `Unavailable`. The
+filesystem transfers the completed save’s pin and drops its reply. It
+withholds the abandoned save’s release before applying it. Graph reads
+continue through both timeouts. Source retries each receipt with its original
+ID. A final reboot has no handoff to repeat.
 
 For an editor save, use a fresh 32-digit lowercase hexadecimal ID encoding
 the 16 bytes of the filesystem request ID (two nonzero little-endian u64s).
@@ -917,13 +921,15 @@ Source attaches before sign-in and acquires its configured subtree on the same
 channel after sign-in. It stays idle across sign-out and sign-in to the same
 account. The old session reports `Stale`, and a fresh session recovers the grant.
 
-The harness clones a 256 MiB Team disk at genesis. The test owner supplies
+The harness builds the filesystem owner from the production sources and
+`tests/fixtures/fsepochmount.g` in a temporary tree. That fixture supplies
 verified membership and statement evidence inside the mounted filesystem
-cell. A separate root client uses the ordinary file protocol. For deterministic
-cuts the harness builds a temporary owner that stops immediately before or
-after the synchronous journal finish. The withdrawal run uses the unmodified
-image. Its verifier supplies the exact body statement, including its descriptor
-times, before the client publishes.
+cell. The harness clones a 256 MiB Team disk at genesis. A separate root
+client uses the ordinary file protocol. For deterministic cuts the harness
+builds a second owner that stops immediately before or after the synchronous
+journal finish. The withdrawal run uses the first owner. Its verifier supplies
+the exact body statement, including its descriptor times, before the client
+publishes.
 
 On the first disk C, A2 and B2 leave generation 1 fenced through reboot.
 Publishing B1 completes generation 2. The second disk reboots with B2 visible,
