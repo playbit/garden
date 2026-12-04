@@ -60,8 +60,8 @@ Home's order. At its start Home asks `list` of the root, `diff` of
 `find main`, which reads `main` again and keeps it. Every namespace then
 comes from the kept tree. A function's selection asks `find`, `hash`,
 which drops it, and `show`, which reads and keeps it again, so the next
-namespace comes from the kept tree too. A first visit still takes 15 to
-30 ms more than a row Home has. The source cell answers a kept list at
+namespace comes from the kept tree too. A first visit still takes 12 to
+28 ms more than a row Home has. The source cell answers a kept list at
 the floor of the table above, so that time is outside it: Home taking the
 answer and laying out the column.
 

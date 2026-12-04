@@ -161,6 +161,7 @@ static char            apps_b[SERIAL];
 static uint32_t        indexes[3]; /* app indexes compared with a scan, their entries, and of them
                                        those given back by apps */
 static uint32_t kept_n;            /* reads from a kept tree compared with a fresh read */
+static uint32_t kept_moved;        /* of them, the session's after it moved under the tree */
 
 int64_t kv_host_grow(struct kv* s) {
     (void)s;
@@ -1051,6 +1052,7 @@ static void kept_reads(void) {
                 where[other],
                 fresh);
             kept_n++;
+            kept_moved++;
         }
         need(graph_session_put(&ga, &s), "%s moves back", sess);
     }
@@ -2932,6 +2934,7 @@ int main(void) {
         run(seed);
         phase_two();
     }
+    need(kept_moved > 0, "a session moved under a kept tree in some seed");
     directed();
     meet_case();
     pong_case();
