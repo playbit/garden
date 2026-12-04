@@ -68,6 +68,7 @@ type State = rec
   group int,
   ca arr 3972 byte,
   casize int,
+  pqpin bool,
   host arr 253 byte,
   hostsize int,
   alpn arr 63 byte,
@@ -126,6 +127,7 @@ fn begin s ref State, random str, scalar str, otherseed str, name str, alpn str,
   for i in 0..32 { s.ephemeral.xscalar[i] = scalar[i] }
   for i in 0..ca.len { s.ca[i] = ca[i] }
   s.casize = ca.len
+  s.pqpin = x509.mldsapin ca
   for i in 0..name.len { s.host[i] = name[i] }
   s.hostsize = name.len
   for i in 0..alpn.len { s.alpn[i] = alpn[i] }
@@ -154,7 +156,7 @@ fn begin s ref State, random str, scalar str, otherseed str, name str, alpn str,
     s.authuntil = cached.authuntil
     s.authdeadline = cached.authdeadline
   }
-  let client = tls.hello random share other[0..othersize] name alpn transport cached.bytes[0..size] age s.psk s.earlyoffered
+  let client = tls.hello random share other[0..othersize] name alpn transport cached.bytes[0..size] age s.psk s.earlyoffered s.pqpin
   if s.earlyoffered then {
     let secret = crypto.hmac (arr 32 byte) s.psk
     s.earlywrite = crypto.traffic (crypto.expand secret "c e traffic" (sha256 client) 32)
@@ -344,7 +346,13 @@ fn signature s ref State, body str -> bool = {
   tls.append signed end context
   end = end + 1
   tls.append signed end (sha256 s.transcript[0..s.used])
-  if scheme != 0x0403 && scheme != 0x0807 then return refused s (errors.alert 47)
+  if s.pqpin then {
+    if scheme != int x509.MLDSA65 || s.key.scheme != x509.MLDSA65 then return refused s (errors.alert 47)
+    let key = s.ca[s.casize - mldsa.PublicBytes..s.casize]
+    if !mldsa.verify key "" signed[0..end] body[p..body.len] then return refused s (errors.alert 51)
+    return true
+  }
+  if scheme != int x509.ECDSA && scheme != int x509.ED25519 then return refused s (errors.alert 47)
   if !x509.verify s.key (u16 scheme) signed[0..end] body[p..body.len] then return refused s (errors.alert 51)
   true
 }

@@ -116,8 +116,10 @@ The built-in profile uses UDP 443 for the public relay and
 4434 for its blob listener. An explicit profile can name the two ports as
 `RELAY-PORT,PUBLIC-BLOB-PORT`. A profile with a public blob port uses opcode 3
 and appends the port as a big-endian u16. A relay-only profile uses opcode 1.
-Set `GARDEN_BLOB_CA` to a PEM certificate when the read origin has its own
-trust anchor. The profile writer then emits opcode 4, with the read CA in DER,
+The G provider also accepts a securely provisioned ML-DSA-65 public-key
+pin in the explicit profile’s certificate argument. Supply a PEM
+`PUBLIC KEY` or DER SubjectPublicKeyInfo obtained from the operator.
+Set `GARDEN_BLOB_CA` when the read origin has its own certificate or pin. The profile writer then emits opcode 4, with the read CA in DER,
 its big-endian u16 length, and the blob port appended in that order. Both
 anchors must fit in the same 3,978-byte provisioning message. With a blob port,
 the vault signs the upload proof for `garden-blob/2`. The AP cell closes the upload

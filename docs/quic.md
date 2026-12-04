@@ -225,14 +225,25 @@ Both can span QUIC Initial packets. For other ALPNs, including public
 HTTP/3 reads, the G client offers X25519 and P-256 with independent scalars.
 It uses rejection sampling for P-256. [TLS group encoding](https://datatracker.ietf.org/doc/html/rfc10024#section-4.1)
 
-The client verifies P-256 ECDSA or Ed25519 credentials. Its certificate profile accepts a
+With a certificate trust anchor the G client verifies P-256 ECDSA or Ed25519 credentials. It accepts a
 directly pinned leaf or a chain to a supplied DER anchor, with at most four
 intermediates. It checks DNS SAN, certificate validity, issuer constraints
 and the server's CertificateVerify and Finished before offering a connection.
-AP servers must present one of the two advertised signature schemes. Peers
+Peers
 requiring RSA signatures or certificate revocation checks fall outside this
 profile. Unknown critical extensions and unsupported policy or name constraints
 cause certificate validation to fail. [TLS 1.3 compliance requirements](https://www.rfc-editor.org/rfc/rfc8446.html#section-9.1)
+
+An operator can provision the AP’s ML-DSA-65 public key as a DER
+SubjectPublicKeyInfo (1,974 bytes). With this pin the G client offers only
+ML-DSA-65 for CertificateVerify. The leaf must contain that exact key, match
+the configured DNS name and pass the server usage and validity checks. TLS
+then verifies the server’s signature over the handshake transcript. Replacing
+the anchor with a pin, or changing the pin, invalidates existing resumption
+tickets and early data. Distribute the pin through an authenticated channel
+before switching the AP to its matching private key.
+[ML-DSA public key encoding](https://www.rfc-editor.org/rfc/rfc9881.html#section-4) ·
+[ML-DSA in TLS](https://datatracker.ietf.org/doc/html/draft-ietf-tls-mldsa-06#section-3)
 
 QUIC Retry tokens are bounded at 1,100 bytes. The packet engine validates
 the Retry tag, repeats the original ClientHello under fresh Initial keys,

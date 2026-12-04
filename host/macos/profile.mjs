@@ -82,10 +82,20 @@ function readPrivate(path) {
   }
 }
 
-const ca = custom ? new X509Certificate(readFileSync(cert)).raw : Buffer.alloc(0);
+// RFC 9881 ML-DSA-65 SubjectPublicKeyInfo, including the zero unused-bits octet.
+const mldsa65 = Buffer.from('308207b2300b0609608648016503040312038207a100', 'hex');
+function trustAnchor(path) {
+  const input = readFileSync(path);
+  const pem = /^-----BEGIN PUBLIC KEY-----\s+([A-Za-z0-9+/=\s]+?)\s+-----END PUBLIC KEY-----\s*$/.exec(input.toString('ascii'));
+  const der = pem ? Buffer.from(pem[1], 'base64') : input;
+  if (der.length === mldsa65.length + 1952 && der.subarray(0, mldsa65.length).equals(mldsa65)) return der;
+  if (pem) throw Error('the TLS public-key pin must be ML-DSA-65');
+  return new X509Certificate(input).raw;
+}
+const ca = custom ? trustAnchor(cert) : Buffer.alloc(0);
 const readCAFile = process.env.GARDEN_BLOB_CA;
 if (readCAFile && !blobPort) throw Error('GARDEN_BLOB_CA requires a public blob port');
-const readCA = readCAFile ? new X509Certificate(readFileSync(readCAFile)).raw : undefined;
+const readCA = readCAFile ? trustAnchor(readCAFile) : undefined;
 const provider = Buffer.alloc(readCA ? readCA.length + 4 : blobPort ? 2 : 0);
 if (readCA) {
     readCA.copy(provider);
