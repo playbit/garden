@@ -644,6 +644,12 @@ static void push_cons(struct emitter* em, uint32_t n, uint32_t xt, char* out) {
     }
     push_slot(em, xs, out, p, b);
     snprintf(slot, sizeof slot, "(*%s)", out);
+    if (ntype(em, v) != ty(em, xt)->a && ty(em, ty(em, xt)->a)->kind == TY_OPT) {
+        /* an element of opt Item takes the value as Some (lang.md 2) */
+        eline(em, "memset(&%s, 0, sizeof %s);", slot, slot);
+        eline(em, "%s.tag = 1;", slot);
+        strcat(slot, ".v");
+    }
     cons_store(em, v, vals, slot);
     push_len(em, xt, p, b);
 }
@@ -670,11 +676,11 @@ static void push_holder(struct emitter* em, uint32_t n, uint32_t xt, char* out) 
         snprintf(len, sizeof len, "(int64_t)%s.len", b);
     }
     temp_init(em, TY_INT, len, before);
-    if (at(em, v)->kind == N_CONS) {
+    if (at(em, v)->kind == N_CONS && ntype(em, v) == ty(em, xt)->a) {
         snprintf(slot, sizeof slot, "(*%s)", out);
         xcons(em, v, slot, val); /* in place: a link in it is from here */
     } else {
-        vemit(em, v, out, ty(em, xt)->a);
+        vemit(em, v, out, ty(em, xt)->a); /* of opt Item, Some built in place */
     }
     eline(em, "if (%s != %s) {", len, before);
     em->indent++;
