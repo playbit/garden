@@ -319,7 +319,9 @@ fn view = {
       cancel ()
       return
     }
-    if code == ui.KEY_ENTER then submit () else if !pending && editing () then {
+    if code == ui.KEY_ENTER then {
+      if !needsupdate then submit ()
+    } else if !pending && editing () then {
       if available && code == 47 && ui.keymods[i] == std.scene.MOD_META then {
         clip.requestpaste ui.keygestures[i]
       } else if code == 15 then {
