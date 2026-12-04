@@ -365,7 +365,10 @@ type Statement = rec
 const STATEMENT int = 168
 const GROUP_BODY_MAX int = 16 + epochwire.MEMBER_FACTS * 32 + epochwire.BYTES - 96
 
-fn statementmagic copied bool -> u64 = if copied then load u64 "GRDNCOP1" 0 else load u64 "GRDNSTM1" 0
+-- Positive values select a same-filesystem copy's source ID.
+const IMPORT int = -1
+
+fn statementmagic source int -> u64 = if source == IMPORT then load u64 "GRDNIMP1" 0 else if source > 0 then load u64 "GRDNCOP1" 0 else load u64 "GRDNSTM1" 0
 
 fn signedpolicy record Record, vault ref std.vault.Link, keyname str, bytes ref buffer byte -> std.vault.Status = {
   let encoded = encode record
@@ -435,8 +438,32 @@ fn copyfacts rows view resolver.Row, facts view resolver.Fact, source int, grant
   true
 }
 
+-- An import can create a tree of physical entries and remove the previous
+-- leaf at its binding. Each new alias must point to a birth in that tree.
+fn importfacts rows view resolver.Row, facts view resolver.Fact, root int -> bool = {
+  if facts.len == 0 then return false
+  let first = facts[0]
+  if first.op != resolver.Birth || first.id <= 1 || !publication.covered rows root first.parent then return false
+  let replaced = resolver.index.lookup rows (publication.file first.parent) first.name
+  let count = if replaced == 0 then facts.len else facts.len - 1
+  if count < 1 then return false
+  if replaced != 0 then {
+    if facts[count].op != resolver.Delete || facts[count].id != replaced then return false
+    for row in rows { if row.parent == replaced then return false }
+  }
+  for i in 0..count {
+    let f = facts[i]
+    if f.op != resolver.Birth || f.id < first.id || f.id - first.id != i then return false
+    if i > 0 && (f.parent < first.id || f.parent >= f.id) then return false
+    let to = f.fields.alias.target
+    if to.id != 0 && (to.fs != 1 || to.id < first.id || to.id - first.id >= count) then return false
+  }
+  true
+}
+
 fn scoped rows view resolver.Row, facts view resolver.Fact, save ref epochs.Save, grant Enrollment, root int, source int -> bool = {
   if !publication.covered rows grant.scope root || !resolver.validbase rows facts save.edit then return false
+  if source == IMPORT && !importfacts rows facts root then return false
   if source > 0 && !copyfacts rows facts source grant.scope then return false
   for f in facts {
     let a = f.fields.alias
@@ -508,8 +535,9 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
   if bytes.len < STATEMENT + SIG + 64 || bytes.len > STATEMENT + SIG + GROUP_BODY_MAX then return fs.Invalid
   let h = try decode Statement bytes[0..STATEMENT]
   let body = bytes[STATEMENT + SIG..bytes.len]
-  let copied = h.magic == statementmagic true
-  if !copied && h.magic != statementmagic false || !blobs.same h.fs state.fs || !blobs.same h.fs filesystem || !blobs.same h.group (sha256 body) || h.scope < 1 || h.sequence == 0 then return fs.Damaged
+  let copied = h.magic == statementmagic 1
+  let imported = h.magic == statementmagic IMPORT
+  if !copied && !imported && h.magic != statementmagic 0 || !blobs.same h.fs state.fs || !blobs.same h.fs filesystem || !blobs.same h.group (sha256 body) || h.scope < 1 || h.sequence == 0 then return fs.Damaged
   if state.forked then return fs.Conflict
   let i = slot state h.head
   if i < 0 || !state.history[i].complete then return fs.Unavailable
@@ -520,7 +548,7 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
   let digest = sha256 bytes[0..STATEMENT]
   if grant.role != Writer || !blobs.same grant.account h.account || !std.mldsa.verify grant.writer (std.vault.fsdomain std.vault.WriterKey) digest bytes[STATEMENT..STATEMENT + SIG] then return fs.Denied
   var start = 0
-  var source = 0
+  var source = if imported then IMPORT else 0
   if copied then {
     if body.len < 64 then return fs.Damaged
     source = load int body 0

@@ -115,7 +115,7 @@ fn signfacts mount std.fs.Epoch, scope int, save sys.fs.epochs.Save, facts view 
   membership.append body (encode (objects.len / 32))
   membership.append body objects
   membership.append body event[96..event.len]
-  let magic = if source > 0 then load u64 "GRDNCOP1" 0 else load u64 "GRDNSTM1" 0
+  let magic = if source == membership.IMPORT then load u64 "GRDNIMP1" 0 else if source > 0 then load u64 "GRDNCOP1" 0 else load u64 "GRDNSTM1" 0
   let h = membership.Statement { magic, state.fs, save.epoch, account.id, subject, mount, scope, save.edit.stamp.seq, sha256 body }
   var bytes = buffer byte
   membership.append bytes (encode h)
@@ -187,6 +187,13 @@ fn aliasclaims mount std.fs.Epoch, founding sys.fs.epochs.Key = {
   assert membership.statement state (signfacts mount 11 save facts 14 "") out == std.fs.Ok
   facts[1].parent = 11
   assert membership.statement state (signfacts mount 11 save facts 14 "") out == std.fs.Denied
+  facts[1].parent = 20
+  assert membership.statement state (signfacts mount 11 save facts membership.IMPORT "") out == std.fs.Denied
+  facts[1].fields.alias.target.id = 20
+  assert membership.statement state (signfacts mount 11 save facts membership.IMPORT "") out == std.fs.Ok
+  assert membership.statement state (signfacts mount 11 save facts 0 "") out == std.fs.Denied
+  facts[1].parent = 11
+  assert membership.statement state (signfacts mount 11 save facts membership.IMPORT "") out == std.fs.Denied
 }
 
 -- A signed close cannot select the same publication in two epochs. The

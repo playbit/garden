@@ -616,7 +616,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   }
   if q.op == fs.COPY || q.op == fs.COPY_PREPARE then return copies.start owner scope q path
   if q.op == fs.COPY_EXPORT then return copytransfer.snapshot owner scope q
-  if q.op == fs.COPY_IMPORT then return copytransfer.receive owner scope q
+  if q.op == fs.COPY_IMPORT then return copytransfer.receive owner scope q gate
   if q.op == fs.DELETE && journal.current.pinned then {
     if q.mode != 0 || q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
     let grant = tree.nodes[scope].id
