@@ -141,11 +141,11 @@ def main():
         print("Installed both addressed epoch wraps")
         return
     elif a.step == 'publish':
-        head = exchange(a.socket, file(a.answer, 3373), 32)
+        head = exchange(a.socket, b'\x01' + file(a.answer, 3373), 32)
         print(f"Published reader policy {base58(head)}")
         return
     else:
-        if exchange(a.socket, file(a.answer, 3373), 8) != b'GRDNPRF1':
+        if exchange(a.socket, b'\x00' + file(a.answer, 3373), 8) != b'GRDNPRF1':
             raise RuntimeError("owner refused the device proof")
         print("Owner verified the invited device")
         return
