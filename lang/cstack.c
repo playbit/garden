@@ -676,11 +676,11 @@ static void push_holder(struct emitter* em, uint32_t n, uint32_t xt, char* out) 
         snprintf(len, sizeof len, "(int64_t)%s.len", b);
     }
     temp_init(em, TY_INT, len, before);
-    if (at(em, v)->kind == N_CONS) {
+    if (at(em, v)->kind == N_CONS && ntype(em, v) == ty(em, xt)->a) {
         snprintf(slot, sizeof slot, "(*%s)", out);
         xcons(em, v, slot, val); /* in place: a link in it is from here */
     } else {
-        vemit(em, v, out, ty(em, xt)->a);
+        vemit(em, v, out, ty(em, xt)->a); /* of opt Item, Some built in place */
     }
     eline(em, "if (%s != %s) {", len, before);
     em->indent++;

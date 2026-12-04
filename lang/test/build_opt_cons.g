@@ -1,13 +1,15 @@
 -- expect: ok
 -- run: 1 5 7 9 4 7 8 none 2 0
+-- run: named 4
 -- A construction of T where an opt T is wanted is Some of it (lang.md 2,
 -- "Types"), built in place in the option's payload: assigned to a field,
 -- to an element, to a local, through a ref and through a reference
 -- parameter, a variant into an opt of its enum, and pushed onto a buffer
--- of options.
+-- of options, a record that holds a str too.
 type TapMark = rec x int, y int
 type Shape = enum Dot | Circle r int | Rect w int, h int
 type Holder = rec m opt TapMark, a arr 2 opt TapMark, s opt Shape
+type Named = rec name str, n int
 
 fn set o ref opt TapMark, x int = {
   o = TapMark { x, 2 }
@@ -42,5 +44,8 @@ fn main = {
   print " " (xof b[0]) " " (if let _ = b[1] then "some" else "none")
   b[1] = TapMark { x = 2 }
   if let m = b[1] then print " " m.x " " m.y "\n"
+  var ns = buffer opt Named
+  push ns Named { "named", 4 }
+  if let m = ns[0] then print m.name " " m.n "\n"
   exit 0
 }
