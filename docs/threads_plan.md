@@ -321,10 +321,13 @@ today: `spawn f args`, from this binary at `f`, and a program spawn,
 Raised on 2026-12-04: let `spawn cell name.of.function` always start
 another binary, so that a thread is this ELF with the current globals
 and a cell is another ELF with initial ones, and `sv` has one way to
-start a cell. Proposed: fold both forms under `spawn cell` in T3a with
-no change of behaviour, and drop the same-binary start in a change of
-its own once worker pools have moved to threads. `tests.actors`,
-`tests.ping` and the primer benchmark's `workers` task use it today.
+start a cell. Rasmus named that the final state on 2026-12-04:
+`spawn cell fn end` with `fn` a program's function, and
+`spawn thread fn args` with `fn` in this binary. Proposed order: fold
+both forms under `spawn cell` in T3a with no change of behaviour, and
+drop the same-binary start in a change of its own once worker pools
+have moved to threads. `tests.actors`, `tests.ping` and the primer
+benchmark's `workers` task use it today.
 
 What bounded the choice:
 
@@ -351,6 +354,8 @@ What bounded the choice:
 - **A copy of each global `f` reaches**, as the starter has it at the
   `spawn thread`. Initializers do not run again. The thread's writes
   stay in the thread, and the starter's later writes do not reach it.
+  The copy is made at the start and is not copy-on-write: the workers
+  of a cell share one page table.
 - **Its own runtime.** `go`, `await`, `channel`, `select` and `yield`
   work inside a thread as in `main`, on the thread's own frames and
   channels, with the same limits (5.6) and the same 17 ns.
@@ -979,6 +984,6 @@ step that changes what a cell is.
 - **Q10.** Decided: a thread's globals start as a copy of the
   starter's current values (4.2).
 - **Q11.** Decided: `spawn cell f` and `spawn thread f` (4.1).
-- **Q12.** Should `spawn cell` always start another binary, and the
-  same-binary start go (4.1)? Proposed: yes, after threads exist, as a
-  change of its own.
+- **Q12.** `spawn cell` is to start another binary always, and the
+  same-binary start is to go (4.1). Open: the order. Proposed: after
+  threads exist, as a change of its own.
