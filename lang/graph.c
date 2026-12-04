@@ -1877,8 +1877,9 @@ static int readers_begin(struct graph* g) {
     return 1;
 }
 
-/* Every operation that may write the work memory begins here, which drops
- * the tree show, find and list keep there. */
+/* Every operation but show, find and list begins here, which drops the
+ * tree they keep in the work memory; they open their readers with
+ * readers_begin. */
 int graph_begin(struct graph* g) {
     g->read_kept = false;
     return readers_begin(g);

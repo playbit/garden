@@ -1090,8 +1090,18 @@ static void kept_reads(void) {
         for (enum read_op op = READ_SHOW; op <= READ_FIND; op++) {
             int hit = ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0;
             int status = read_counted(op, sess, name, 0, warm[0], hit ? 0 : 1);
+            need(
+                ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0,
+                "%s keeps %s's tree",
+                op == READ_SHOW ? "show" : "find",
+                sess);
             unkept(sess);
             int again = read_counted(op, sess, name, 1, fresh, 1);
+            need(
+                ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0,
+                "%s keeps %s's tree it read",
+                op == READ_SHOW ? "show" : "find",
+                sess);
             need(
                 status == again && strcmp(warm[0], fresh) == 0,
                 "%s %s, status %d from the kept tree:\n%s--- %d read again:\n%s",

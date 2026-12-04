@@ -1630,9 +1630,9 @@ Each of these is open to being overruled:
     that each edit the stored objects in their own way. One path
     writes definitions, the one `make` tests on every build, and what
     a put means is what the same edit of a file means. It costs a read
-    of the whole tree for every write, and for every read but a `show`,
-    `find` or `list` of a root still kept, and the limit of one unit on
-    a tree.
+    of the whole tree for every write, and for every other operation
+    that reads a tree but a `show`, `find` or `list` of a root still
+    kept, and the limit of one unit on a tree.
 37. **A bare name has no stored meaning.** A stored text that meant
     the builtin `push` means the function `push` once one is defined
     where it sees it, and the write that defines it stores that text

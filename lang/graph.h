@@ -2,11 +2,11 @@
  * docs/store.md, "The source graph"): definitions, namespaces and commits
  * as objects named by their content in root 0 of a key-value store, a
  * tree (lib/kvt.c), with the refs beside them, and the sessions in root 1,
- * a plain map. Every operation reads its tree whole into the compiler as a
- * unit of files in memory, and every write is that tree edited and read
- * again (docs/source.md 4, "A write is an import"). Show, find and list
- * take the tree an earlier one of them read when they read the same root
- * and no operation began with graph_begin since.
+ * a plain map. A tree is read whole into the compiler as a unit of files
+ * in memory, and every write is that tree edited and read again
+ * (docs/source.md 4, "A write is an import"). Show, find and list take
+ * the tree an earlier one of them read when they read the same root and
+ * no operation began with graph_begin since.
  *
  * The embedder gives the store, open, the work memory, the time, the two
  * sinks the graph says things through (lang/out.h) and, for a new store,
