@@ -52,21 +52,23 @@ round trip and 31 and 34 ns per batched op, respectively.
 
 ## 2026-12-03, one AP connection on UDP 443
 
-Garden `46ccb228cc0d2b5c782950398b98a5aab91fafba` used the same shared
-M5 Max and VZ NAT configuration. The packaged 255,444-byte G provider had
-SHA-256 `68c6d0d83ab8db442419601501761948b78e807cc31eb65818570b6f7cc7b30a`.
+Garden `25a9715daa69027b9f8970b8d8551729b6a582fe` incorporated the
+guest-owned public profile and DNS changes from main `97515674`. It ran
+on the same shared M5 Max and VZ NAT configuration. The development build
+and packaged SDK produced the same 257,764-byte G provider with SHA-256
+`ae71c5fad352898eae030212b1577333fdc395f7bfc3e8d21a3ef3b647a74119`.
 The independent quic-go v0.65.0 peer echoed each of the 262,144 payload
 bytes. Each four-connection run kept the connections and their streams open
 together and verified four distinct replies.
 
 | Peer group | Supervisor | Workload | Elapsed (ns) | KiB/s | VmHWM (KiB) | wait4 peak (KiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| X25519 | Stock | Bulk | 449,991,375 | 568.9 | — | — |
-| X25519MLKEM768 | Stock | Bulk | 632,246,291 | 404.9 | — | — |
-| X25519 | Measurement | Bulk | 455,173,166 | 562.4 | 2,128 | 17,156 |
-| X25519MLKEM768 | Measurement | Bulk | 452,697,458 | 565.5 | 2,148 | 17,028 |
-| X25519 | Measurement | Four connections | — | — | 3,612 | 17,156 |
-| X25519MLKEM768 | Measurement | Four connections | — | — | 3,636 | 17,156 |
+| X25519 | Stock | Bulk | 501,988,166 | 510.0 | — | — |
+| X25519MLKEM768 | Stock | Bulk | 486,161,375 | 526.6 | — | — |
+| X25519 | Measurement | Bulk | 478,226,250 | 535.3 | 2,152 | 17,156 |
+| X25519MLKEM768 | Measurement | Bulk | 468,621,958 | 546.3 | 2,156 | 17,156 |
+| X25519 | Measurement | Four connections | — | — | 3,636 | 17,156 |
+| X25519MLKEM768 | Measurement | Four connections | — | — | 3,644 | 17,156 |
 
 The hybrid peer used `garden-ap/3`. The stock supervisor timed the echo.
 The measurement supervisor collected the provider's Linux high-water mark
