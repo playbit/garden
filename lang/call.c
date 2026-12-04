@@ -1344,22 +1344,22 @@ uint32_t spawn_name_node(const struct checker* ck, uint32_t n) {
 }
 
 /* Remembers the spawn at node n of the pinned program target, once
- * however often the node is checked: 1, or 0 said past SITES_MAX. */
-static int site_add(struct checker* ck, uint32_t n, uint32_t target) {
+ * however often the node is checked: false, said, past SITES_MAX. */
+static bool site_add(struct checker* ck, uint32_t n, uint32_t target) {
     /* Bound: the sites of one target, SITES_MAX at most. */
     for (uint32_t s = ck->first_site[target]; s != 0; s = ck->sites[s].next) {
         if (ck->sites[s].node == n) {
-            return 1;
+            return true;
         }
     }
     if (ck->site_count == SITES_MAX + 1) {
         check_error(ck, 4, "Limit", "more than %u spawns of pinned programs", SITES_MAX);
-        return 0;
+        return false;
     }
     uint32_t s = ck->site_count++;
     ck->sites[s] = (struct program_site){ n, ck->def, ck->stmt, ck->first_site[target] };
     ck->first_site[target] = s;
-    return 1;
+    return true;
 }
 
 /* A spawn's name as written is a word: 1 to SYS_SPAWN_WORD_MAX - 1 bytes of
