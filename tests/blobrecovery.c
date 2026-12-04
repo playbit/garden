@@ -21,6 +21,7 @@ static void seed(void) {
     cell_assert(cell_record_edit_read(SLOT, end - 2, tail, 2) == KV_E_BUSY);
     cell_assert(cell_record_finish(key, sizeof key, SYS_COMMIT_SYNC) >= 0);
     cell_assert(cell_record_edit(SLOT, end - 1, &byte, 1) == 0);
+    cell_assert(cell_record_edit(RECORD_BASE_DRAFTS + SLOT, end - 1, &byte, 1) == 0);
     cell_write("abandoned checkpoint ready\n", sizeof "abandoned checkpoint ready\n" - 1);
 }
 
@@ -41,6 +42,10 @@ void cell_main(const struct sys_boot_info* boot) {
     uint64_t draft[2];
     memcpy(draft, journal + 1 + 2 * SLOT, sizeof draft);
     cell_assert(draft[0] || draft[1]);
+    uint64_t seal[2];
+    cell_assert(!memcmp(journal + 1 + 2 * RECORD_BASE_DRAFTS, "GRDNSEL1", 8));
+    memcpy(seal, journal + 2 + 2 * (RECORD_BASE_DRAFTS + SLOT), sizeof seal);
+    cell_assert(seal[0] || seal[1]);
     cell_assert(cell_space_close(dir) == 0);
 
     int64_t hold = cell_cap_clone(store, SYS_RIGHT_READ);
@@ -51,6 +56,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(cell_space_close(hold) == 0);
     cell_assert(cell_record_read(key, sizeof key, end - 1, &byte, 1) == end && byte == 42);
     cell_assert(cell_space_open(store, draft) == SYS_E_INVALID);
+    cell_assert(cell_space_open(store, seal) == SYS_E_INVALID);
     cell_write(
         "recovery retried after window pressure\n",
         sizeof "recovery retried after window pressure\n" - 1);

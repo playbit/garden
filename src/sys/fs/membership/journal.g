@@ -395,9 +395,13 @@ fn replay -> std.fs.Status = {
   fs.Ok
 }
 
--- One verifier serves every file session. The file workers carry no crypto
--- buffers. Recheck the head after delivery in case policy moved meanwhile.
-type Verdict = rec status std.fs.Status, head std.fs.Digest, selection std.fs.Digest
+-- File workers encrypt their own drafts. The mount verifies grants and
+-- publishes signed statements. A reply stays bound to its selected head.
+type Verdict = rec
+  status std.fs.Status,
+  head std.fs.Digest,
+  selection std.fs.Digest,
+  domain privateblob.Domain
 
 type Closing = rec
   file std.fs.Token,
@@ -405,7 +409,8 @@ type Closing = rec
   flags int,
   descriptor std.fs.BlobInfo,
   retained bool,
-  selection std.fs.Digest
+  selection std.fs.Digest,
+  staged opt privateblob.Staged
 
 type Check = rec
   scope int,
@@ -413,7 +418,8 @@ type Check = rec
   writing bool,
   owner int,
   answer wchan Verdict,
-  save opt Closing
+  save opt Closing,
+  keys bool
 
 type Gate = rec
   out opt wchan Check,
@@ -423,16 +429,17 @@ type Gate = rec
   selection std.fs.Digest
 
 fn decide c ref Custody, request Check -> std.fs.Status = {
+  var domain = privateblob.Domain { }
   let status = if let save = request.save then {
     if let held = c.link then {
       var keeper = held
-      let written = commit keeper c.subject request.owner request.scope save
+      let written = if request.keys then closekeys keeper c.subject request.owner request.scope save domain else commit keeper c.subject request.owner request.scope save
       c.link = Some keeper
       written
     } else std.fs.Denied
   } else permits c request.scope request.payload request.writing
   let selection = if c.subject.valid then c.subject.stamp.selection else arr 32 byte
-  let _ = send request.answer Verdict { status, epocharchive.selected.head, selection }
+  let _ = send request.answer Verdict { status, epocharchive.selected.head, selection, domain }
   status
 }
 
@@ -446,7 +453,7 @@ fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status =
   if let port = gate.out then {
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
-    if send port Check { scope, payload, writing, gate.owner, answer, None } then if let v = recv result then {
+    if send port Check { scope, payload, writing, gate.owner, answer, None, false } then if let v = recv result then {
       if current.forked || pending || epocharchive.fence != fs.Ok || !blobs.same v.head epocharchive.selected.head then return fs.Denied
       if gate.bound && !blobs.same gate.selection v.selection then {
         gate.retired = true
@@ -462,15 +469,50 @@ fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status =
   fs.Denied
 }
 
--- Only a live filesystem session can ask its mount's verifier to sign a close.
-fn close gate ref Gate, scope int, save Closing -> std.fs.Status = {
-  if !gate.bound || gate.retired || !current.pinned then return std.fs.Denied
+fn closekeys keeper ref std.vault.Link, subject Subject, owner int, grant int, save Closing, out ref privateblob.Domain -> std.fs.Status = {
+  if !authorized owner || !blobs.same save.selection subject.stamp.selection || mountedgrant subject grant true != std.fs.Ok then return std.fs.Denied
+  let i = fs.slot owner save.file
+  if i < 0 || files[i].fields & archive.BODY == 0 || !blobs.same files[i].membership epocharchive.selected.head then return std.fs.Conflict
+  let head = files[i].membership
+  let checked, domain = privateblob.keys keeper head filesystem head
+  if checked != std.vault.Ok then return std.fs.Denied
+  out = domain
+  std.fs.Ok
+}
+
+fn closecheck gate ref Gate, scope int, save Closing, keys bool -> Verdict = {
   if let port = gate.out then {
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
-    if send port Check { scope, false, true, gate.owner, answer, Some save } then if let v = recv result then return v.status
+    if send port Check { scope, false, true, gate.owner, answer, Some save, keys } then if let v = recv result then return v
   }
-  std.fs.Denied
+  Verdict { status = std.fs.Denied }
+}
+
+-- File-sized work runs on the originating session. Other grants and
+-- attachments can continue while it stages ciphertext one chunk at a time.
+fn close gate ref Gate, scope int, request Closing -> std.fs.Status = {
+  if !gate.bound || gate.retired || !current.pinned then return std.fs.Denied
+  let i = fs.slot gate.owner request.file
+  if i < 0 then return std.fs.Conflict
+  var save = request
+  if files[i].fields & archive.BODY != 0 then {
+    let keys = closecheck gate scope save true
+    if keys.status != std.fs.Ok then return keys.status
+    if !authorized gate.owner || fs.slot gate.owner save.file != i || !blobs.same keys.selection gate.selection || !blobs.same keys.domain.epoch epocharchive.selected.head then return std.fs.Conflict
+    let f = ref files[i]
+    f.cipherdraft = true
+    f.hashstate = Hashing
+    var domain = keys.domain
+    var staged = privateblob.Staged { }
+    let ready = privateblob.stage domain i gate.owner save.file save.descriptor staged
+    let retired = f.hashstate == Retired
+    f.hashstate = Idle
+    if retired then return std.fs.Denied
+    if ready != std.fs.Ok then return ready
+    save.staged = Some staged
+  }
+  (closecheck gate scope save false).status
 }
 
 fn groupkey fsid arr 16 byte, digest std.fs.Digest -> std.fs.Digest = {
@@ -520,31 +562,16 @@ fn commit keeper ref std.vault.Link, subject Subject, owner int, grant int, clos
   let key, working = std.vault.fsworking keeper head std.vault.GroupKey
   if key != std.vault.Ok then return std.fs.Denied
   var staged = privateblob.Staged { }
-  var result = std.fs.Ok
+  var objects = buffer 1 std.fs.Digest
   if body then {
-    let keycode, domain = privateblob.keys keeper head filesystem head
-    if keycode != std.vault.Ok then return std.fs.Denied
-    if !transfer.acquire () then return status blobs.Busy
-    var keys = domain
-    result = privateblob.stage keys i saved staged
+    if let prepared = closing.staged then staged = prepared else return std.fs.Invalid
+    push objects (sha256 staged.descriptor)
   }
-  if result == std.fs.Ok then {
-    var objects = buffer 1 std.fs.Digest
-    if body then push objects (sha256 staged.descriptor)
-    var signed = buffer byte
-    result = signedgroup subject head epoch grant 0 event objects keeper signed
-    if result == std.fs.Ok then {
-      if records != epocharchive.records.len || !authorized owner || fs.slot owner closing.file != i then result = std.fs.Conflict else result = storegroup working head signed saved i closing.retained staged
-    }
-  }
-  if body then {
-    if result != std.fs.Ok then {
-      let cleared = recordadopt transfer.FETCH_SLOT 0
-      if cleared < 0 then result = status (blobs.failure cleared)
-    }
-    transfer.release ()
-  }
-  result
+  var signed = buffer byte
+  let signedstatus = signedgroup subject head epoch grant 0 event objects keeper signed
+  if signedstatus != std.fs.Ok then return signedstatus
+  if records != epocharchive.records.len || !authorized owner || fs.slot owner closing.file != i then return std.fs.Conflict
+  storegroup working head signed saved i closing.retained staged
 }
 
 -- Do all projection and persistence without yielding. A failed publication
@@ -561,7 +588,8 @@ fn storegroup working std.fs.Digest, head std.fs.Digest, signed str, saved ref S
     var preparation = blobs.Preparation { retained = retained }
     if files[i].spilled then preparation.pin = Some blobs.Pin { saved.info.blob, saved.info.descriptor }
     result = sealstage i (ref saved.info) saved.sync (load int saved.info.descriptor 24) preparation
-    if result == fs.Ok then result = status (privateblob.install staged saved.sync)
+    if result == fs.Ok then result = status (privateblob.install i staged saved.sync)
+    if result == fs.Ok then files[i].cipherdraft = false
   }
   if result == fs.Ok then result = retaingroup working head signed saved.sync
   if result == fs.Ok then result = epocharchive.install saved true

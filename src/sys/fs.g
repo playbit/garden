@@ -47,6 +47,7 @@ type Handle = rec
   size int,
   cursor int,
   spilled bool,
+  cipherdraft bool,
   writeerror std.fs.Status,
   verified bool,
   headsready bool,
@@ -270,8 +271,9 @@ fn putmemory i int, offset int, mem cap Memory, count int -> std.fs.Reply = {
 
 fn release i int -> std.fs.Status = {
   let code = if files[i].spilled then recordadopt i 0 else 0
+  let cipher = if files[i].cipherdraft then recordadopt (privateblob.SEAL_SLOT + i) 0 else 0
   files[i].owner = 0
-  if code < 0 then status (blobs.failure code) else std.fs.Ok
+  if code < 0 then status (blobs.failure code) else if cipher < 0 then status (blobs.failure cipher) else std.fs.Ok
 }
 
 fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation blobs.Preparation -> std.fs.Status = {
@@ -406,7 +408,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
   }
   if journal.current.pinned then {
     let grant = tree.nodes[scope].id
-    let closing = journal.Closing { f.token, id, flags, info.descriptor, preparation.retained, gate.selection }
+    let closing = journal.Closing { f.token, id, flags, info.descriptor, preparation.retained, gate.selection, None }
     let written = journal.close gate grant closing
     if written != fs.Ok then return fs.Reply { status = written }
     let kept = receipt grant id

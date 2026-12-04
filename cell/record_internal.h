@@ -9,10 +9,12 @@ struct record_entry {
 };
 _Static_assert(sizeof(struct record_entry) == 24, "local record index entry");
 
-#define RECORD_DRAFTS     18 /* sixteen filesystem writers, sequential seal and network ingress */
-#define RECORD_PREFIX     64
-#define RECORD_PAGE_IDS   ((int64_t)SYS_BLOCK_SIZE / 16)
-#define RECORD_HEADER_IDS 5 /* magic, length and descriptor occupy 80 bytes */
+#define RECORD_BASE_DRAFTS 18 /* sixteen writers, sequential seal and network ingress */
+#define RECORD_SEAL_DRAFTS 16 /* one ciphertext companion per filesystem handle */
+#define RECORD_DRAFTS      (RECORD_BASE_DRAFTS + RECORD_SEAL_DRAFTS)
+#define RECORD_PREFIX      64
+#define RECORD_PAGE_IDS    ((int64_t)SYS_BLOCK_SIZE / 16)
+#define RECORD_HEADER_IDS  5 /* magic, length and descriptor occupy 80 bytes */
 #define RECORD_BODY_MAX \
     (((int64_t)SYS_SPACE_BLOCKS_MAX * RECORD_PAGE_IDS - RECORD_HEADER_IDS) * RECORD_EXTENT_SIZE)
 #define RECORD_LIMIT (RECORD_PREFIX + RECORD_BODY_MAX)

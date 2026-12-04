@@ -13,6 +13,9 @@ const CHUNK int = 16384
 const DESCRIPTOR int = 152
 const RECORD int = CHUNK + 16
 
+-- Slots 18 through 33 are paired with the sixteen file handles.
+const SEAL_SLOT int = 18
+
 fn keys vault ref std.vault.Link, epochname str, filesystem arr 16 byte, epoch std.fs.Digest -> std.vault.Status, Domain = {
   let one, dk = std.vault.fsworking vault epochname std.vault.DescriptorKey
   if one != std.vault.Ok then return one, Domain { }
@@ -95,10 +98,10 @@ fn convertchunk c ref Cipher, source ref blobs.Pin, size int, index int, encrypt
   var body = arr RECORD byte
   let read = if encrypt then blobs.read source pos body[0..n] else blobs.read source wirepos body[0..n + 16]
   if read != blobs.Ok then return read
-  writechunk c size index body[0..n + 16] encrypt
+  writechunk c transfer.FETCH_SLOT size index body[0..n + 16] encrypt
 }
 
-fn writechunk c ref Cipher, size int, index int, body view byte, encrypt bool -> blobs.Status = {
+fn writechunk c ref Cipher, slot int, size int, index int, body view byte, encrypt bool -> blobs.Status = {
   let pos = index * CHUNK
   let wirepos = pos + index * 16
   let n = body.len - 16
@@ -106,12 +109,12 @@ fn writechunk c ref Cipher, size int, index int, body view byte, encrypt bool ->
   if !encrypt && n == 0 then return blobs.Ok
   let off = if encrypt then wirepos else pos
   let count = if encrypt then n + 16 else n
-  let wrote = recordedit transfer.FETCH_SLOT (blobs.HEADER + off) body[0..count]
+  let wrote = recordedit slot (blobs.HEADER + off) body[0..count]
   if wrote < 0 then blobs.failure wrote else blobs.Ok
 }
 
--- The file worker owns its input slot. The journal owns FETCH_SLOT until
--- the verified signed statement has passed receipt admission.
+-- The file worker owns a private source and a separate ciphertext draft
+-- until the verifier admits the completed statement or the handle closes.
 type Staged = rec payload blobs.Pin, descriptor arr DESCRIPTOR byte, retained bool
 
 fn draftchunk c ref Cipher, file int, size int, index int -> blobs.Status = {
@@ -124,28 +127,27 @@ fn draftchunk c ref Cipher, file int, size int, index int -> blobs.Status = {
   } else {
     for j in 0..n { body[j] = stages[file][pos + j] }
   }
-  writechunk c size index body[0..n + 16] true
+  writechunk c (SEAL_SLOT + file) size index body[0..n + 16] true
 }
 
-fn stage domain ref Domain, file int, saved ref Saved, out ref Staged -> std.fs.Status = {
+fn stage domain ref Domain, file int, owner int, token std.fs.Token, inner std.fs.BlobInfo, out ref Staged -> std.fs.Status = {
   use std.fs
-  let inner = saved.info.descriptor
   let size = load int inner 8
   if size < 0 || size > blobs.CAPACITY - blobs.HEADER || storedsize size > blobs.CAPACITY - blobs.HEADER then return fs.Full
   var salt = arr 32 byte
   if !randombytes salt then return fs.Unavailable
-  let cleared = recordadopt transfer.FETCH_SLOT 0
+  let cleared = recordadopt (SEAL_SLOT + file) 0
   if cleared < 0 then return status (blobs.failure cleared)
   var c = cipher domain salt true
-  store c.aad 89 saved.info.blob
+  store c.aad 89 (sha256 inner)
   let count = chunks size
   for i in 0..count {
-    if !authorized saved.session || slot saved.session saved.closed != file then return fs.Conflict
+    if !authorized owner || slot owner token != file || !blobs.same domain.epoch epocharchive.selected.head then return fs.Conflict
     let wrote = draftchunk c file size i
     if wrote != blobs.Ok then return status wrote
     if i + 1 < count then yield ()
   }
-  let checked, retained = blobs.prepare transfer.FETCH_SLOT (storedsize size) 0 0
+  let checked, retained = blobs.prepare (SEAL_SLOT + file) (storedsize size) 0 0
   if checked.status != blobs.Ok then return status checked.status
   let digest = try decode fs.Digest checked.pin.descriptor[32..64]
   var revision = Revision { inner, digest }
@@ -153,12 +155,12 @@ fn stage domain ref Domain, file int, saved ref Saved, out ref Staged -> std.fs.
   fs.Ok
 }
 
-fn install staged ref Staged, sync bool -> blobs.Status = {
+fn install file int, staged ref Staged, sync bool -> blobs.Status = {
   if staged.retained then {
-    let cleared = recordadopt transfer.FETCH_SLOT 0
+    let cleared = recordadopt (SEAL_SLOT + file) 0
     if cleared < 0 then return blobs.failure cleared
   } else {
-    let adopted = blobs.adopt transfer.FETCH_SLOT (load int staged.payload.descriptor 8)
+    let adopted = blobs.adopt (SEAL_SLOT + file) (load int staged.payload.descriptor 8)
     if adopted != blobs.Ok then return adopted
     let kept = blobs.install staged.payload sync
     if kept.status != blobs.Ok then return kept.status
