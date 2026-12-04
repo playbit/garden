@@ -100,7 +100,11 @@ The UDP endpoint sends and receives one `sys_udp_datagram` per message. Its
 eight-byte header contains kind, a port in native byte order, and four IPv4
 address octets. Up to 1,452 bytes follow, including zero for an empty
 datagram. Oversized incoming packets are discarded whole. A full supervisor
-mailbox pauses reception. A full Linux send buffer returns `SYS_E_FULL`.
+mailbox pauses reception. A full mailbox or Linux send buffer returns `SYS_E_FULL`.
+The IPv4 socket sets Don't Fragment. If Linux rejects a send of at most
+1,200 bytes with EMSGSIZE, the device returns a header-only
+`SYS_UDP_PATH_TOO_SMALL` event for that destination. The provider stops its
+connections to that peer.
 A `sys_udp_timer` replaces the endpoint's one-shot monotonic deadline.
 Zero disarms it. Expiration echoes the armed deadline, so the caller can
 recognize an event already queued before a replacement. A `sys_udp_route`
@@ -128,6 +132,7 @@ corresponding conversation. The precise offsets and limits live in
 | Stream | READ | OK carries 1–2,048 bytes. AGAIN means no bytes ready. EOF follows the final byte. |
 | Stream | WAIT_READ | Same ordered read as READ. Waits for data, EOF or reset for up to 200 ms, then returns AGAIN so the caller can service other channels. |
 | Connection | CLOSE | Sends an application close with the supplied little-endian 62-bit code in a u64. The connection and stream endpoints then close. |
+| Stream | SEND_STATUS | Observe the local send direction. OK means open, EOF means locally finished, STREAM_RESET means canceled and INVALID means receive-only. |
 | Stream | FIN | Ends local writes after the accepted bytes. Reads continue. |
 | Stream | RESET | Abandons both directions. A peer's reset of one direction is reported on that direction. |
 
