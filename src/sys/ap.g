@@ -937,12 +937,9 @@ fn homeaccount q std.quic.Service, keeper std.vault.Link, first HomeBinding, wak
     let next = account.serve std.quic.Service { clone q.out } (std.vault.share v) (clone home.input) (clone home.output) (clone wake) (clone changes)
     if let binding = next then {
       home = binding
-      if home.refresh then {
-        var changed = false
-        let _ = account.reload v true changed
-        if changed then { let _ = send wake (copy "\0") }
-      }
-      if !send bound true then return 0
+      var changed = false
+      if home.refresh then { let _ = account.reload v true changed }
+      if !send bound changed then return 0
     } else return 0
   }
   0
@@ -969,7 +966,7 @@ fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, keeper
   var ready = false
   let replace, changes = channel HomeBinding
   let bound, readybinding = channel bool
-  let _ = go homeaccount q keeper HomeBinding { input, clone dest, false } wake changes bound
+  let _ = go homeaccount q keeper HomeBinding { input, clone dest, false } (clone wake) changes bound
   loop {
     select {
       recv bindings grant => {
@@ -977,7 +974,9 @@ fn homes bindings rchan Boot, updates rchan arr byte, q std.quic.Service, keeper
         if let tx = next.tohome then if let rx = next.home then {
           dest = tx
           if !send replace HomeBinding { rx, clone dest, ready } then return 0
-          if let _ = recv readybinding then { } else return 0
+          if let changed = recv readybinding then {
+            if changed then { let _ = send wake (copy "\0") }
+          } else return 0
           if ready then { let _ = send dest (status ()) }
         }
       }
