@@ -64,7 +64,13 @@ fn openstream -> opt std.quic.Stream = {
   None
 }
 
-fn ensure = { let _ = request Ensure active.slot "" }
+-- Connecting a restored account must leave the profile port free for DNS
+-- updates and Home's local identity available when the AP is offline.
+fn ensure slot byte, version int = {
+  if let out = sender queue then {
+    let _ = send out Request { op = Ensure, slot = slot, version = version }
+  }
+}
 
 fn keep slot byte, account arr 16 byte = {
   let _ = ask Request { op = Keep, slot = slot, account = account }

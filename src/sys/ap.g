@@ -542,8 +542,8 @@ fn unlock records rchan arr byte, keeper std.vault.Link, out wchan opt Profile, 
         if !ready && (open || home) then {
           ready = send out (Some active)
           serving = ready
-          if ready && active.enrolled then link.ensure ()
           if ready && home then { let _ = send notify (copy "") }
+          if ready && active.enrolled then { let _ = go link.ensure active.slot epoch }
         }
       } else print "Garden AP profile refused\n"
     }
