@@ -271,10 +271,13 @@ fn classicalpart c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_
   var encoded = buffer vault.VALUE_MAX byte
   let found = readrow c row encoded
   if found != vault.Ok then return found
-  if !accountproof.valid encoded || row.purpose != purposeof vault.Derives then return vault.Damaged
-  trim out
-  for b in encoded[20..36] { push out b }
-  vault.Ok
+  let valid = accountproof.valid encoded && row.purpose == purposeof vault.Derives
+  if valid then {
+    trim out
+    for b in encoded[20..36] { push out b }
+  }
+  erasebytes encoded[0..encoded.len]
+  if valid then vault.Ok else vault.Damaged
 }
 
 fn readrow c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
@@ -336,12 +339,16 @@ fn expand c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
   var source = buffer vault.VALUE_MAX byte
   let found = read c q.name KEY (purposeof vault.Derives) source
   if found != vault.Ok then return found
-  let prk = mac q.data "" source
-  var info = buffer 257 byte
-  for b in q.info { push info b }
-  push info 1
-  let okm = mac prk "" info
+  let okm = expandkey source q.data q.info
   storelocal c q.to KEY (purposeof q.purpose) okm false
+}
+
+fn expandkey secret str, salt str, label str -> arr 32 byte = {
+  let prk = mac salt "" secret
+  var info = buffer 257 byte
+  for b in label { push info b }
+  push info 1
+  mac prk "" info
 }
 
 fn keepitem c ref Compartment, q ref std.vault.Request, marked bool -> std.vault.Status = {

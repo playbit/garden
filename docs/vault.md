@@ -476,13 +476,14 @@ the vault.
 
 The account key never reaches `sys.ap`. Home deposits the key the person
 typed with the vault and tells the AP client the email and the key slot.
-The AP client has the vault expand the deposited key into the Ed25519
-seed, and the vault signs the email and blob login proofs and derives the
-QUIC ticket scope.
+The AP client requests an account proof for relay sign-in or blob upload.
+The vault authenticates the deposited row, derives its Ed25519 seed and,
+for a dual credential, uses the independent ML-DSA seed in that same row.
+The classical secret also supplies the QUIC ticket scope.
 
 | Item in the account's compartment | Kind | Holds |
 | --- | --- | --- |
-| `account-key.1`, `account-key.2` | Key, to derive | The 16-byte account key of a slot |
+| `account-key.1`, `account-key.2` | Key, to derive | A 16-byte account key or a 68-byte recovered dual account package |
 | `signing-key.1`, `signing-key.2` | Key, to sign | The seed: HKDF with salt `app.playbit.account-key.v1` and info `app.playbit.account.signing.v1` |
 | `identity` | Data | `01`, the slot in use, the 16-byte account ID, then the display label and the email, each after its length as one byte |
 
@@ -522,8 +523,8 @@ sequenceDiagram
     AP->>Vault: expand account-key.N into signing-key.N
     AP->>Relay: SignIn
     Relay-->>AP: Fresh challenge
-    AP->>Vault: sign signing-key.N, transcript
-    Vault-->>AP: Signature
+    AP->>Vault: SignAccount, slot, audience, selector and nonce
+    Vault-->>AP: Account ID and suite-selected proof
     AP->>Relay: Signed proof
     Relay-->>AP: SignedIn
     AP->>Vault: derive account-key.N, token

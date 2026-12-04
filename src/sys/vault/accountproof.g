@@ -48,28 +48,39 @@ fn prove c ref Compartment, q ref std.vault.Request, reply ref std.vault.Account
   let message = ap.transcript q.info identity login q.data[end..q.data.len]
   let place = find c (nametag c q.name)
   if place < 0 then return vault.Absent
-  let row = ref kept.rows[place]
-  var ed = buffer vault.VALUE_MAX byte
-  let found = read c (std.account.signername (byte slot)) KEY (purposeof vault.Signs) ed
-  var status = found
-  if found == vault.Ok then {
-    status = vault.Invalid
-    if ed.len != 32 then status = vault.Damaged else if row.kind == DEPOSITED || row.kind == KEY then {
-      for b in sign.signature ed message { push reply.data b }
-      status = vault.Ok
-    } else if row.kind == DUAL_ACCOUNT then {
-      var encoded = buffer vault.VALUE_MAX byte
-      status = readrow c row encoded
-      if status == vault.Ok then {
-        status = vault.Invalid
-        if valid encoded && (login != ap.BlobLogin || same identity encoded[4..20]) then {
-          var randomness = arr 32 byte
-          if !randombytes randomness then status = vault.Full else if signboth ed encoded[36..68] encoded[4..20] message randomness reply then status = vault.Ok
-        }
-      }
-      erasebytes encoded[0..encoded.len]
-    }
+  let expected = if login == ap.BlobLogin then identity else ""
+  reply.status = vault.Invalid
+  if signrow c kept.rows[place] expected message reply then vault.Ok else reply.status
+}
+
+-- Authenticate the suite and derive both signing keys from the same row.
+scrub fn signrow c ref Compartment, row ref Row, expected str, message str, reply ref std.vault.AccountReply -> bool = {
+  use std.vault
+  var plain = arr vault.VALUE_MAX byte
+  if !unseal c row plain then {
+    reply.status = vault.Damaged
+    return false
   }
-  erasebytes ed[0..ed.len]
-  status
+  if row.purpose != purposeof vault.Derives then return false
+  let encoded = plain[0..int row.size]
+  let dual = row.kind == DUAL_ACCOUNT
+  if dual then {
+    if !valid encoded then {
+      reply.status = vault.Damaged
+      return false
+    }
+    if expected.len != 0 && !same expected encoded[4..20] then return false
+  } else if row.kind != KEY && row.kind != DEPOSITED || encoded.len < vault.SECRET_MIN || encoded.len > vault.SECRET_MAX then return false
+  let seed = if dual then encoded[20..36] else encoded
+  let ed = expandkey seed "app.playbit.account-key.v1" "app.playbit.account.signing.v1"
+  if !dual then {
+    for b in sign.signature ed message { push reply.data b }
+    return true
+  }
+  var randomness = arr 32 byte
+  if !randombytes randomness then {
+    reply.status = vault.Full
+    return false
+  }
+  signboth ed encoded[36..68] encoded[4..20] message randomness reply
 }

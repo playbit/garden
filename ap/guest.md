@@ -61,7 +61,11 @@ node host/macos/profile.mjs _build/alice.account \
 The default profile resolves `ap.playbit.garden` on the host and sends its IPv4 address, UDP port 443 and DNS name to the guest. The guest verifies the public chain against Amazon Root CA 3, checks the name during TLS, and signs the same name in the account challenge. Run the profile command again on the next boot to refresh DNS. A custom test relay takes four additional arguments after the socket, `HOST PORT TLS-NAME CA-PEM`. The Go host client defaults to the same public endpoint using the system trust store.
 
 Use an owner-only directory for the device secret's file and a mode-0600
-seed file containing the 16-byte Playbit account secret in hex. The tool
+credential file containing the 16-byte Playbit account secret in hex, or
+a recovered dual account package encoded in hex. A dual package is the four
+ASCII bytes `GAC1`, the canonical 16-byte account ID, the 16-byte classical
+secret and the independent 32-byte ML-DSA seed, in that order. The fixture
+operator provisions the matching public verifier at the AP. The tool
 writes the device secret to the vault's socket, `<name>.vault`, and waits
 for the vault's answer. Enrollment creates the 32-byte device secret
 exclusively when the file is missing, deposits the account key with the

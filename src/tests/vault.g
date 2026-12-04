@@ -436,8 +436,31 @@ fn first = {
   print "vault: first boot passed\n"
 }
 
-fn second = {
+-- The account proof opens its entire credential before choosing a suite.
+fn credentialproof name str, account str = {
   use sys.vault
+  let registered = row 0 name
+  assert registered >= 0
+  let c = ref vault.compartments[0]
+  var q = try std.vault.request std.vault.SignAccount name ""
+  q.serial = 1
+  for b in "localhost" { push q.info b }
+  push q.data 2
+  for b in account { push q.data b }
+  for b in arr 32 byte { push q.data b }
+  var proof = std.vault.AccountReply { }
+  assert vault.accountproof.prove c q proof == std.vault.Ok
+  assert proof.data.len == 3374 && vault.same proof.account account
+  let stored = ref vault.kept.rows[registered]
+  let kind = stored.kind
+  stored.kind = vault.DEPOSITED
+  var damaged = std.vault.AccountReply { }
+  assert vault.accountproof.prove c q damaged == std.vault.Damaged && damaged.data.len == 0
+  stored.kind = kind
+}
+
+fn second = {
+  use sys.vault std.account
   vault.kept.version = vault.ACCOUNT_VERSION + 1
   vault.unlock (devicesecret 1)
   assert vault.state == vault.Shut
@@ -459,17 +482,18 @@ fn second = {
   assert vault.kept.version == vault.MEMBERSHIP_VERSION
   var encoded = arr 68 byte
   for i in 0..4 { encoded[i] = vault.accountproof.MAGIC[i] }
-  assert vault.deposit (std.account.keyname 2) encoded == std.vault.Invalid
+  assert vault.deposit (account.keyname 2) encoded == std.vault.Invalid
   assert vault.kept.version == vault.MEMBERSHIP_VERSION
   for i in 4..68 { encoded[i] = byte i }
-  assert vault.deposit (std.account.keyname 2) encoded == std.vault.Ok
+  assert vault.deposit (account.keyname 2) encoded == std.vault.Ok
   assert vault.kept.version == vault.ACCOUNT_VERSION
   assert vault.storelocal fsrole "second epoch" vault.MEMBERSHIP (byte (u32 std.vault.EpochKey)) (arr 32 byte) false == std.vault.Ok
   assert vault.kept.version == vault.ACCOUNT_VERSION
   vault.state = vault.Shut
   vault.unlock (devicesecret 1)
   assert vault.state == vault.Open && vault.kept.version == vault.ACCOUNT_VERSION
-  assert status 0 std.vault.Derive (std.account.keyname 2) "reopen" == std.vault.Ok
+  assert status 0 std.vault.Derive (account.keyname 2) "reopen" == std.vault.Ok
+  credentialproof (account.keyname 2) encoded[4..20]
   assert vault.same (ask 1 std.vault.Get "note" "").data "theirs"
   var q = std.vault.Request { op = std.vault.Reset }
   assert used () > 1
