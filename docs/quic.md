@@ -237,7 +237,8 @@ RFC 9002 recovery tracks at most 128 in-flight packets per
 connection across three packet number spaces. The dispatcher sends at most
 ten packets per connection before scheduling its next wake.
 
-Use a built checkout for the RFC vectors and the independent peer.
+The [client conformance table](quic-conformance.md) maps RFC obligations to evidence,
+profile limitations and open checks. Use a built checkout for the vectors and independent peers.
 
 ```sh
 gmake quic-vectors
