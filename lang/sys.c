@@ -60,7 +60,7 @@ static const struct builtin builtins[] = {
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
     { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
     /* atomics on shared bytes (lang.md 2, "Atomics"): sequentially
-     * consistent, an integer at an aligned offset, checked */
+     * consistent, an integer at an aligned address, checked */
     { "atomicload", "", SB_LOAD }, /* atomicload T bytes off -> T */
     { "atomicstore", "view byte, int, T", SB_NONE },
     { "atomicadd", "view byte, int, T -> T", SB_NONE },  /* the old value */
