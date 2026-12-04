@@ -21,11 +21,11 @@ fn loadrecord key std.fs.Digest, limit int, out ref buffer byte -> bool = {
   archive.readexact key 0 out size == std.fs.Ok
 }
 
-fn recipient target arr 16 byte, entry ref membership.Device -> bool = {
+fn recipient index int, target arr 16 byte, entry ref membership.Device -> bool = {
   use membership.journal
-  if journal.current.count < 2 then return false
-  let prior = journal.current.history[journal.current.count - 2]
-  let current = journal.current.history[journal.current.count - 1]
+  if index < 0 || index + 1 >= journal.current.count then return false
+  let prior = journal.current.history[index]
+  let current = journal.current.history[index + 1]
   var found = false
   for member in current.devices {
     if !blobs.same member.entry.account target then continue
@@ -43,8 +43,8 @@ fn emit keeper ref std.vault.Link, target arr 16 byte, self ref membership.journ
   use membership.journal std.fs
   if journal.grant keeper self 1 true != fs.Ok || !blobs.same journal.current.origin self.account.id then return false
   var reader = membership.Device { entry = membership.Enrollment { role = membership.Reader } }
-  if !recipient target reader then return false
   let count = journal.current.count
+  if !recipient (count - 2) target reader then return false
   let fsid = journal.current.fs
   let floor = journal.current.history[count - 2].head
   let head = journal.current.history[count - 1].head
@@ -141,11 +141,14 @@ fn readframe data str, start int, limit int, nonce std.fs.Digest, fsid arr 16 by
 }
 
 -- Authenticate the chain and the invitation floor before installing any link. Each directory
--- key comes from the Playbit receipt for the locally selected invitation.
+-- key comes from the selected invitation or a verified historical Playbit receipt.
 -- A verified sibling is durable evidence even when its package is refused.
-fn install keeper ref std.vault.Link, pair membership.consent.Accounts, self ref membership.journal.Subject, sealed str -> std.fs.Status = {
+-- A close authenticates the preceding roster's history. Fill that close
+-- before advancing so later closes cannot reserve space for the same gap.
+fn install port ref Port, keeper ref std.vault.Link, pair membership.consent.Accounts, sealed str, length int -> std.fs.Status = {
   use membership.journal std.fs std.vault
   if sealed.len < PREFIX + membership.box.HEADER + 17 || sealed.len > MAX || !blobs.same sealed[0..8] "GRDNKPK2" || int (load u32 sealed 1177) != sealed.len - PREFIX then return fs.Invalid
+  var self = journal.Subject { }
   if !journal.identify keeper self || !blobs.same (encode pair.recipient) (encode self.account) || !blobs.same pair.owner.id journal.current.origin then return fs.Denied
   let fsid = journal.current.fs
   let floor = journal.current.floor
@@ -186,20 +189,27 @@ fn install keeper ref std.vault.Link, pair membership.consent.Accounts, self ref
     if membership.install checked next != fs.Ok then return fs.Damaged
   }
   if journal.current.count > parts.len then return fs.Stale
-  for p in parts {
-    let applied = journal.acceptpolicy data[p.policy..p.close] data[p.close..p.wrap] false
-    if applied != fs.Ok then return applied
-  }
+  var remaining = length
+  let first = parts[0]
+  let started = journal.acceptpolicy data[first.policy..first.close] data[first.close..first.wrap] false
+  if started != fs.Ok then return started
   for i in 0..parts.len {
+    if i + 1 < parts.len then {
+      let next = parts[i + 1]
+      let applied = journal.acceptpolicy data[next.policy..next.close] data[next.close..next.wrap] false
+      if applied != fs.Ok then return applied
+    }
     let p = parts[i]
     let epoch = journal.current.history[i].head
     let retained = journal.retainroster keeper epoch data[p.wrap..p.roster] data[p.roster..p.end] p.accounts
     if retained != fs.Ok then return retained
+    if i + 1 < parts.len && !history.receive port keeper self (i + 1) remaining then return fs.Damaged
   }
+  if remaining != 0 then return fs.Damaged
   if let grant = membership.access journal.current self.id then {
     if !blobs.same grant.account self.account.id then return fs.Denied
     let ok, stamp = vault.fsstamp keeper self.account.id self.writer self.recipient
-    if ok == vault.Ok && blobs.same self.stamp.revision stamp.revision && blobs.same self.stamp.selection stamp.selection then return fs.Ok
+    if ok == vault.Ok && blobs.same self.stamp.revision stamp.revision && blobs.same self.stamp.selection stamp.selection then return journal.mountedgrant self grant.scope false
   }
   fs.Denied
 }

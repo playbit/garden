@@ -42,7 +42,8 @@ def build_guests(private, output):
     programs = {}
     for name, entry in (("invite", "sys.fs.invite.main"), ("delivery", "sys.fs.invite.delivery.main"),
                         ("remove", "sys.fs.invite.removal.main"), ("read", "tests.reader.main"),
-                        ("write", "tests.afterremoval.main"), ("shared", "tests.afterremoval.shared"),
+                        ("history", "tests.afterremoval.history"), ("write", "tests.afterremoval.main"),
+                        ("shared", "tests.afterremoval.shared"),
                         ("replaced", "tests.afterremoval.replaced"), ("recovered", "tests.reader.recovered"),
                         ("exclusion", "tests.exclusion.main")):
         out = output / name
@@ -136,6 +137,9 @@ def run(host, private, programs, accept):
             boot("alice", "_build/apps/fs.g.bin", ["fsids=1000-1015"], "_build/tests/fsfounder.g.bin")
             ap.wait_log(guests["alice"], b"founder: encrypted note saved")
             halt("alice")
+            boot("alice", "_build/apps/fs.g.bin", ["fsids=1016-1031"], programs["history"])
+            ap.wait_log(guests["alice"], b"founder: four separate publications ready")
+            halt("alice")
             boot("alice", programs["invite"], ["fsids=2000-2999", "fsconsent=share." + ids["bob"]])
             packet, receipt, device, challenge, answer, package = [
                 private / path for path in ("packet", "receipt", "device", "challenge", "answer", "delivery")]
@@ -191,7 +195,9 @@ def run(host, private, programs, accept):
             boot("alice", programs["delivery"], ["fsconsent=deliver." + ids["bob"]], online=True)
             phase("alice", "deliver", ids["bob"], package)
             halt("alice")
-            for path, success in ((private / "original-delivery", False), (package, True)):
+            interrupted = private / "partial-delivery"
+            interrupted.write_bytes(package.read_bytes()[:-1])
+            for path, success in ((private / "original-delivery", False), (interrupted, False), (package, True)):
                 boot("fresh", programs["delivery"], [instruction("--install")])
                 phase("fresh", "install", ids["alice"], packet, receipt, path, expected=success)
                 halt("fresh")
@@ -223,6 +229,14 @@ def run(host, private, programs, accept):
                 boot("alice", programs["remove"], ["fsids=3000-3999", removing])
                 phase("alice", "remove", ids["bob"], previous, output)
                 halt("alice")
+            # A still-offline device can request the earlier replacement notice after removal.
+            late = private / "earlier-replacement.notice"
+            boot("alice", programs["remove"], ["fsconsent=notify." + ids["bob"] + "." + old_head])
+            phase("alice", "notify", ids["bob"], old_head, late)
+            halt("alice")
+            boot("bob", programs["remove"], ["fsconsent=advance." + ids["alice"] + "." + old_head])
+            assert phase("bob", "advance", ids["alice"], old_head, late).split()[-1] == previous
+            halt("bob")
             for _ in range(2):
                 boot("alice", "_build/apps/fs.g.bin", ["fsids=3000-3999"], programs["write"])
                 ap.wait_log(guests["alice"], b"founder: new epoch note ready")

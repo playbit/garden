@@ -25,6 +25,19 @@ fn replace keeper ref std.vault.Link, custody ref sys.fs.membership.journal.Cust
   assert membership.enrolllocal fsid keeper writer recipient fresh == vault.Ok
   assert vault.fsimport keeper recipient first.head oldctx original first.record.commitment == vault.Invalid
   assert journal.permits custody 1 false false == fs.Denied
+  successor keeper fresh account second.head
+  var anchors = buffer vault.FsAccount
+  push anchors account
+  assert journal.permits custody 1 false false == fs.Denied
+  fsmountmember.retain keeper "epoch" fsid first.head fresh initial anchors
+  assert journal.permits custody 1 false false == fs.Denied
+  fsmountmember.retain keeper "next" fsid second.head fresh previous anchors
+  assert journal.permits custody 1 false false == fs.Ok
+}
+
+-- Install the fresh grant containing certificates from both account keys.
+fn successor keeper ref std.vault.Link, fresh ref sys.fs.membership.Enrollment, account std.vault.FsAccount, previous std.fs.Digest = {
+  use sys.fs.membership.journal sys.fs.membership std.vault std.fs
   assert vault.fsgenerate keeper "replacement epoch" vault.EpochKey == vault.Ok
   let ready, commitment = vault.fspublic keeper "replacement epoch" vault.EpochKey
   assert ready == vault.Ok
@@ -32,30 +45,29 @@ fn replace keeper ref std.vault.Link, custody ref sys.fs.membership.journal.Cust
   assert std.mldsa.publickey (fsmembership.seed "continuing founder") founder.writer
   assert std.fswrap.publickey (fsmembership.seed "continuing recipient") founder.recipient
   founder.account = account.id
-  let founderid = membership.credential fsid account.id founder.writer founder.recipient
-  let attested, proof = vault.fsattest keeper account vault.Device founderid
-  assert attested == vault.Ok
-  founder.certificate = proof
+  let founderid = membership.credential journal.current.fs account.id founder.writer founder.recipient
+  -- The continuing writer still uses a certificate from before the account
+  -- rotated its verifier. The replacement reader uses the current key.
+  let secret = fsmembership.seed "previous account verifier"
+  let expanded = sys.vault.sign.expandseed secret
+  let previouskey = vault.FsAccount { account.id, sys.vault.sign.basepoint expanded[0..32] }
+  founder.certificate = sys.vault.sign.signature secret (vault.fsproof vault.Device account.id founderid)
   let removed = fsmembership.accountkeys ()
   var gone = membership.Enrollment { account = removed.id, role = membership.Reader, scope = 1 }
   assert std.mldsa.publickey (fsmembership.seed "removed writer") gone.writer
   assert std.fswrap.publickey (fsmembership.seed "removed recipient") gone.recipient
-  let goneid = membership.credential fsid removed.id gone.writer gone.recipient
+  let goneid = membership.credential journal.current.fs removed.id gone.writer gone.recipient
   gone.certificate = sys.vault.sign.signature (fsmembership.seed "account") (vault.fsproof vault.Device removed.id goneid)
-  let roster = rotationroster fsid founder fresh gone
-  let record = membership.Record { load u64 "GRDNPOL1" 0, fsid, 3, second.head, sha256 "", sha256 roster, try decode arr 32 byte commitment }
+  let roster = rotationroster journal.current.fs founder (copy fresh) gone
+  let record = membership.Record { load u64 "GRDNPOL1" 0, journal.current.fs, 3, previous, sha256 "", sha256 roster, try decode arr 32 byte commitment }
   var signed = buffer byte
   assert membership.signedpolicy record keeper "owner" signed == vault.Ok
   assert journal.acceptpolicy signed "" false == fs.Ok
   var anchors = buffer vault.FsAccount
   push anchors account
   push anchors removed
-  fsmountmember.retain keeper "replacement epoch" fsid (sha256 (encode record)) fresh roster anchors
-  assert journal.permits custody 1 false false == fs.Denied
-  fsmountmember.retain keeper "epoch" fsid first.head fresh initial anchors
-  assert journal.permits custody 1 false false == fs.Denied
-  fsmountmember.retain keeper "next" fsid second.head fresh previous anchors
-  assert journal.permits custody 1 false false == fs.Ok
+  push anchors previouskey
+  fsmountmember.retain keeper "replacement epoch" journal.current.fs (sha256 (encode record)) fresh roster anchors
 }
 
 -- Canonical order for the reader, founder, and the account to be removed.

@@ -5,7 +5,7 @@ fn rotate keeper ref std.vault.Link, target arr 16 byte, previous std.fs.Digest,
   var self = journal.Subject { }
   if journal.grant keeper self 1 true != fs.Ok || !blobs.same journal.current.origin self.account.id then return false
   let index = membership.slot journal.current previous
-  if index < 0 || index < journal.current.count - 2 then return false
+  if index < 0 then return false
   var plain = buffer byte
   if !change.roster self.id index target None first last plain then return false
   var head = arr 32 byte
@@ -25,6 +25,7 @@ fn rotate keeper ref std.vault.Link, target arr 16 byte, previous std.fs.Digest,
 -- receives historical wraps through delivery. Previous members use this notice.
 fn emit keeper ref std.vault.Link, self membership.journal.Subject, index int, head std.fs.Digest, target arr 16 byte, replacing opt change.Replacement, first int, last int, plain str, notice ref buffer byte -> bool = {
   use membership.journal membership.box std.vault std.fs
+  let livehead = journal.current.history[journal.current.count - 1].head
   let previous = journal.current.history[index].head
   var signed = buffer byte
   if !keys.loadrecord (journal.policykey (u64 (index + 2)) false) journal.POLICY_MAX signed then return false
@@ -41,7 +42,7 @@ fn emit keeper ref std.vault.Link, self membership.journal.Subject, index int, h
     membership.append contents replacement.retired
     membership.append contents (encode replacement.entry)
     var enrolled = membership.Device { entry = membership.Enrollment { role = membership.Reader } }
-    if !keys.recipient target enrolled then return false
+    if !keys.recipient index target enrolled then return false
     let signer = vault.FsAccount { target, enrolled.verifier }
     var proof = arr evidence.SIZE byte
     if archive.readexact (evidence.key signer) 0 proof evidence.SIZE != fs.Ok || !evidence.authentic (membership.consent.issuer ()) proof signer then return false
@@ -64,7 +65,7 @@ fn emit keeper ref std.vault.Link, self membership.journal.Subject, index int, h
   }
   var sealed = buffer byte
   if box.seal keeper previous journal.current.fs previous box.Transition contents sealed != vault.Ok then return false
-  if journal.writerstamp self head 1 keeper != fs.Ok then return false
+  if journal.writerstamp self livehead 1 keeper != fs.Ok then return false
   var header = arr 12 byte
   store header 0 (load u64 (if let _ = replacing then "GRDNREP1" else "GRDNROT1") 0)
   store header 8 (u32 sealed.len)
@@ -159,10 +160,10 @@ fn replacementnotice keeper ref std.vault.Link, target arr 16 byte, previous std
   use membership.journal
   var self = journal.Subject { }
   if journal.grant keeper self 1 true != std.fs.Ok || !blobs.same self.account.id journal.current.origin || journal.current.count < 2 then return false
-  let index = journal.current.count - 2
+  let index = membership.slot journal.current previous
+  if index < 0 || index + 1 >= journal.current.count then return false
   var prior = journal.current.history[index]
   var current = journal.current.history[index + 1]
-  if !blobs.same prior.head previous then return false
   var retired = arr 32 byte
   var found = false
   for member in prior.devices {
@@ -173,7 +174,7 @@ fn replacementnotice keeper ref std.vault.Link, target arr 16 byte, previous std
   }
   if !found then return false
   var entry = membership.Device { entry = membership.Enrollment { role = membership.Reader } }
-  if !keys.recipient target entry then return false
+  if !keys.recipient index target entry then return false
   let replacing = Some change.Replacement { retired, entry.entry }
   let founder = membership.device current self.id
   if founder < 0 then return false

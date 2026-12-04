@@ -177,7 +177,9 @@ fn retainroster keeper ref std.vault.Link, head std.fs.Digest, wrapped str, ciph
   use std.fs std.vault
   if wrapped.len != WRAP || ciphertext.len > CIPHER_MAX || accounts.len < 1 || accounts.len > DEVICES then return fs.Invalid
   for j in 0..accounts.len {
-    for k in 0..j { if blobs.same accounts[j].id accounts[k].id then return fs.Invalid }
+    for k in 0..j {
+      if blobs.same accounts[j].id accounts[k].id && blobs.same accounts[j].verifier accounts[k].verifier then return fs.Invalid
+    }
   }
   let fsid = current.fs
   let active, account = vault.fsaccount keeper
