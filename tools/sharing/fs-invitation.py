@@ -16,17 +16,21 @@ KEY_PACKAGE_LIMIT = 32768 + 64 * (4 + 71073)
 ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
-def account(text):
+def identifier(text, width):
     alphabet = ALPHABET
-    if not 16 <= len(text) <= 22 or any(c not in alphabet for c in text):
-        raise ValueError("expected a 16-byte base58 account ID")
+    if not width <= len(text) <= (width * 11 + 7) // 8 or any(c not in alphabet for c in text):
+        raise ValueError(f"expected a {width}-byte base58 identifier")
     n = 0
     for c in text:
         n = n * 58 + alphabet.index(c)
     raw = bytes(len(text) - len(text.lstrip('1'))) + n.to_bytes((n.bit_length() + 7) // 8, 'big')
-    if len(raw) != 16 or not any(raw):
-        raise ValueError("invalid Garden account ID")
+    if len(raw) != width or not any(raw):
+        raise ValueError("invalid Garden identifier")
     return raw
+
+
+def account(text):
+    return identifier(text, 16)
 
 
 def base58(raw):
@@ -130,7 +134,8 @@ def main():
     for name, inputs in [('offer', ['recipient']), ('join', ['owner', 'packet', 'receipt']),
                          ('challenge', ['receipt', 'device']), ('answer', ['challenge']),
                          ('finish', ['answer']), ('publish', ['answer']), ('deliver', ['recipient']),
-                         ('install', ['owner', 'packet', 'receipt', 'package'])]:
+                         ('install', ['owner', 'packet', 'receipt', 'package']),
+                         ('remove', ['recipient', 'previous']), ('advance', ['owner', 'previous', 'notice'])]:
         command = steps.add_parser(name)
         command.add_argument('socket')
         if name == 'deliver':
@@ -138,7 +143,7 @@ def main():
                                  help='time allowed for encrypted uploads and package delivery (default 600)')
         for arg in inputs:
             command.add_argument(arg)
-        if name not in ('finish', 'publish', 'install'):
+        if name not in ('finish', 'publish', 'install', 'advance'):
             command.add_argument('output', type=Path)
     join = steps.add_parser('join-option')
     join.add_argument('owner')
@@ -162,6 +167,19 @@ def main():
         body, size = file(a.challenge, 1169), 3373
     elif a.step == 'deliver':
         body, size = account(a.recipient), None
+    elif a.step == 'remove':
+        body = account(a.recipient) + b'GRDNREM1' + identifier(a.previous, 32)
+        size = None
+    elif a.step == 'advance':
+        with Path(a.notice).open('rb') as source:
+            notice = source.read(7114)
+        # 3,469 signed policy bytes, up to 64 closed group entries, 60 box bytes.
+        if not 3529 <= len(notice) <= 7113:
+            raise ValueError("invalid encrypted removal notice size")
+        body = account(a.owner) + b'GRDNADV1' + identifier(a.previous, 32)
+        head = exchange(a.socket, body + len(notice).to_bytes(4, 'little') + notice, 32)
+        print(f"Accepted successor policy {base58(head)}")
+        return
     elif a.step == 'install':
         with Path(a.package).open('rb') as source:
             package = source.read(KEY_PACKAGE_LIMIT + 1)

@@ -29,7 +29,8 @@ def build_guests(private, output):
     tree = private / "src"
     shutil.copytree(pong.REPO / "src", tree, ignore=shutil.ignore_patterns("tests", ".base"))
     (tree / "tests").mkdir()
-    shutil.copy2(fixture / "reader.g", tree / "tests/reader.g")
+    for name in ("reader", "afterremoval"):
+        shutil.copy2(fixture / (name + ".g"), tree / "tests" / (name + ".g"))
     shutil.copy2(pong.REPO / "src/tests/fsclient.g", tree / "tests/fsclient.g")
     consent = tree / "sys/fs/membership/consent.g"
     issuer = (private / "issuer.hex").read_text().strip()
@@ -40,7 +41,8 @@ def build_guests(private, output):
     consent.write_text(text)
     programs = {}
     for name, entry in (("invite", "sys.fs.invite.main"), ("delivery", "sys.fs.invite.delivery.main"),
-                        ("read", "tests.reader.main")):
+                        ("remove", "sys.fs.invite.removal.main"), ("read", "tests.reader.main"),
+                        ("write", "tests.afterremoval.main")):
         out = output / name
         out.mkdir()
         source = out / "program.c"
@@ -106,6 +108,7 @@ def run(host, private, programs, accept):
             if expected:
                 if result.returncode:
                     raise RuntimeError(f"{op} failed: {result.stderr.decode(errors='replace')}")
+                return result.stdout.decode().strip()
             else:
                 assert result.returncode and b"filesystem refused" in result.stderr, result.stderr
 
@@ -132,7 +135,7 @@ def run(host, private, programs, accept):
             phase("bob", "join", ids["alice"], packet, receipt, device)
             phase("alice", "challenge", receipt, device, challenge)
             phase("bob", "answer", challenge, answer)
-            phase("alice", "publish", answer)
+            previous = phase("alice", "publish", answer).split()[-1]
             halt("alice")
             halt("bob")
             boot("alice", programs["delivery"], ["fsconsent=deliver." + ids["bob"]], online=True)
@@ -155,6 +158,30 @@ def run(host, private, programs, accept):
                 ap.wait_log(guests["bob"], marker, seconds=60)
                 halt("bob")
             print("First reader fetched the encrypted note and reopened it offline after restart.", flush=True)
+            notice = private / "removal"
+            retry = private / "removal-retry"
+            removing = "fsconsent=remove." + ids["bob"] + "." + previous
+            for output in (notice, retry):
+                boot("alice", programs["remove"], ["fsids=3000-3999", removing])
+                phase("alice", "remove", ids["bob"], previous, output)
+                halt("alice")
+            for _ in range(2):
+                boot("alice", "_build/apps/fs.g.bin", ["fsids=3000-3999"], programs["write"])
+                ap.wait_log(guests["alice"], b"founder: new epoch note ready")
+                halt("alice")
+            advancing = "fsconsent=advance." + ids["alice"] + "." + previous
+            tampered = private / "altered-removal"
+            contents = bytearray(notice.read_bytes())
+            contents[-1] ^= 1
+            tampered.write_bytes(contents)
+            for path in (tampered, notice, retry):
+                boot("bob", programs["remove"], [advancing])
+                phase("bob", "advance", ids["alice"], previous, path, expected=(path != tampered))
+                halt("bob")
+            boot("bob", "_build/apps/fs.g.bin", client="_build/tests/fsfounder.g.bin")
+            ap.wait_log(guests["bob"], b"founder: session denied")
+            halt("bob")
+            print("Founder reopened the new epoch note. The removed reader accepted the close and lost its mount.", flush=True)
         finally:
             ap.halt_guests(live)
             live.clear()

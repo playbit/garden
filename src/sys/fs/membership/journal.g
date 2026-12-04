@@ -423,8 +423,8 @@ fn replay -> std.fs.Status = {
   for i in 1..epochwire.CLOSES + 2 {
     let key = policykey (u64 i) false
     var n = recordread key 0 packet[0..0]
-    if n == -66 && i == 2 then {
-      let grant = reader.restore ()
+    if n == -66 && i > 1 then {
+      let grant = reader.restore i
       if grant == fs.Missing then return fs.Ok
       if grant != fs.Ok then return grant
       n = recordread key 0 packet[0..0]
