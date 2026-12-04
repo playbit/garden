@@ -1189,8 +1189,9 @@ There are two to seventeen pairs of length-prefixed transition boxes under
 that random key, in epoch order, bound to the filesystem and invitation
 head. Each length prefix is a little-endian uint32. The first box in each
 pair lists the account ID (16 bytes) and verifier (32) for every distinct
-signer in that epoch’s roster. A signer outside the accepting pair is
-followed by a 2,256-byte invitation packet and a 168-byte issuer receipt.
+signer in that epoch’s roster. Every signer entry includes its 2,256-byte
+invitation packet and 168-byte issuer receipt. Regenerating delivery after
+account-key rotation uses the evidence retained for the original signer.
 The recipient checks the pinned Playbit issuer, filesystem and owner key.
 The second box contains `policy_size_le32 || roster_box_size_le32 ||
 signed_policy_and_close || epoch_wrap[1169] || encrypted_roster`.

@@ -419,26 +419,7 @@ fn consentfixture invite str = {
   membership.append receipt verified
   let pair = try consent.accounts issuer a.id id packet receipt
   assert fs.blobs.same pair.recipient.verifier recipient && fs.blobs.same pair.owner.verifier a.verifier
-  -- A later reader knows Anne and its own verifier. It needs the original
-  -- Playbit receipt to admit Bob's historical device certificate.
-  let before = membership.journal.current
-  membership.journal.current.origin = a.id
-  membership.journal.current.fs = try decode arr 16 byte packet[8..24]
-  membership.journal.current.owner = try decode arr 1952 byte packet[40..1992]
-  var later = pair
-  later.recipient.id[0] = later.recipient.id[0] ^ 4
-  later.recipient.verifier = seed "later verifier"
-  var directory = buffer byte
-  membership.append directory (encode pair.recipient)
-  membership.append directory packet
-  membership.append directory receipt
-  var keys = buffer std.vault.FsAccount
-  assert fs.invite.evidence.verified issuer directory later keys && keys.len == 1
-  var rejected = buffer std.vault.FsAccount
-  assert !fs.invite.evidence.verified (consent.issuer ()) directory later rejected
-  directory[16] = directory[16] ^ 1
-  assert !fs.invite.evidence.verified issuer directory later rejected && rejected.len == 0
-  membership.journal.current = before
+  verifierhistory issuer pair packet receipt
   if let _ = consent.accounts (consent.issuer ()) a.id id packet receipt then panic "foreign issuer"
   if let _ = consent.accounts issuer id a.id packet receipt then panic "wrong target"
   packet[1992] = packet[1992] ^ 1
@@ -449,4 +430,38 @@ fn consentfixture invite str = {
   packet[2160] = packet[2160] ^ 1
   receipt[72] = receipt[72] ^ 1
   if let _ = consent.accounts issuer a.id id packet receipt then panic "changed recipient verifier"
+}
+
+-- A regenerated package must carry each historical certificate's signer
+-- even when a different account key is selected at delivery time.
+fn verifierhistory issuer std.fs.Digest, pair sys.fs.membership.consent.Accounts, packet str, receipt str = {
+  use sys.fs.membership sys.fs.invite.evidence sys.fs
+  let before = membership.journal.current
+  membership.journal.current.origin = pair.owner.id
+  membership.journal.current.fs = try decode arr 16 byte packet[8..24]
+  membership.journal.current.owner = try decode arr 1952 byte packet[40..1992]
+  var proof = buffer byte
+  membership.append proof packet
+  membership.append proof receipt
+  var devices = buffer membership.Device
+  var signers = buffer std.vault.FsAccount
+  push signers pair.owner
+  push signers pair.recipient
+  for a in signers {
+    assert membership.journal.write (evidence.key a) proof true == std.fs.Ok
+    push devices membership.Device { entry = membership.Enrollment { role = membership.Reader, account = a.id }, verifier = a.verifier }
+  }
+  var policy = membership.Policy { devices = devices }
+  var directory = buffer byte
+  assert evidence.directory issuer policy directory
+  assert directory.len == 2 * (48 + evidence.SIZE)
+  var keys = buffer std.vault.FsAccount
+  assert evidence.verified issuer directory keys && keys.len == 2
+  assert evidence.same keys[0] pair.owner && evidence.same keys[1] pair.recipient
+  var rejected = buffer std.vault.FsAccount
+  assert !evidence.verified (membership.consent.issuer ()) directory rejected
+  assert !evidence.verified issuer directory[0..48] rejected
+  directory[16] = directory[16] ^ 1
+  assert !evidence.verified issuer directory rejected && rejected.len == 0
+  membership.journal.current = before
 }

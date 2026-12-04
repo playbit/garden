@@ -55,8 +55,7 @@ fn emit keeper ref std.vault.Link, target arr 16 byte, self ref membership.journ
   let ok = randombytes nonce && randombytes coins && std.fswrap.sealchallenge reader.entry.recipient ctx coins nonce wrap
   erasebytes coins
   var frames = buffer byte
-  let pair = membership.consent.Accounts { self.account, std.vault.FsAccount { target, reader.verifier } }
-  let sealed = ok && epochsfor keeper reader self.id pair floor nonce frames
+  let sealed = ok && epochsfor keeper reader self.id floor nonce frames
   erasebytes nonce
   if !sealed || journal.writerstamp (copy self) head 1 keeper != fs.Ok then return false
   membership.append output "GRDNKPK2"
@@ -66,14 +65,14 @@ fn emit keeper ref std.vault.Link, target arr 16 byte, self ref membership.journ
   true
 }
 
-fn epochsfor keeper ref std.vault.Link, reader membership.Device, owner std.fs.Digest, pair membership.consent.Accounts, floor std.fs.Digest, nonce std.fs.Digest, out ref buffer byte -> bool = {
+fn epochsfor keeper ref std.vault.Link, reader membership.Device, owner std.fs.Digest, floor std.fs.Digest, nonce std.fs.Digest, out ref buffer byte -> bool = {
   use membership.journal
   let fsid = journal.current.fs
   for i in 0..journal.current.count {
     use membership.box std.vault
     let epoch = journal.current.history[i].head
     var directory = buffer byte
-    if !evidence.directory journal.current.history[i] pair directory then return false
+    if !evidence.directory (membership.consent.issuer ()) (ref journal.current.history[i]) directory then return false
     var proof = buffer byte
     if box.sealkey nonce fsid floor box.Transition directory proof != vault.Ok then return false
     membership.append out (encode (u32 proof.len))
@@ -141,7 +140,7 @@ fn readframe data str, start int, limit int, nonce std.fs.Digest, fsid arr 16 by
 }
 
 -- Authenticate the chain and the invitation floor before installing any link. Each directory
--- key comes from the selected invitation or a verified historical Playbit receipt.
+-- key carries its own Playbit receipt, including keys in the selected invitation.
 -- A verified sibling is durable evidence even when its package is refused.
 -- A close authenticates the preceding roster's history. Fill that close
 -- before advancing so later closes cannot reserve space for the same gap.
@@ -163,7 +162,7 @@ fn install port ref Port, keeper ref std.vault.Link, pair membership.consent.Acc
     var directory = buffer byte
     pos = readframe sealed pos DIR_FRAME nonce fsid floor directory
     var accounts = buffer vault.FsAccount
-    if pos < 0 || !evidence.verified (membership.consent.issuer ()) directory pair accounts then return fs.Denied
+    if pos < 0 || !evidence.verified (membership.consent.issuer ()) directory accounts then return fs.Denied
     var plain = buffer byte
     pos = readframe sealed pos FRAME nonce fsid floor plain
     if pos < 0 then return fs.Damaged

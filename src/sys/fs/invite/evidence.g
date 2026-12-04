@@ -21,6 +21,10 @@ fn authentic issuer std.fs.Digest, bytes str, account std.vault.FsAccount -> boo
   false
 }
 
+fn retained issuer std.fs.Digest, signer std.vault.FsAccount, proof view byte -> bool = {
+  archive.readexact (key signer) 0 proof SIZE == std.fs.Ok && authentic issuer proof signer
+}
+
 fn remember pair membership.consent.Accounts, packet str, receipt str -> bool = {
   var bytes = buffer byte
   membership.append bytes packet
@@ -36,13 +40,27 @@ fn remember pair membership.consent.Accounts, packet str, receipt str -> bool = 
       if membership.journal.write k bytes true != std.fs.Ok then return false
     } else {
       var stored = arr SIZE byte
-      if size != SIZE || archive.readexact k 0 stored size != std.fs.Ok || !authentic (membership.consent.issuer ()) stored account then return false
+      if size != SIZE || !retained (membership.consent.issuer ()) account stored then return false
     }
   }
   true
 }
 
-fn directory policy membership.Policy, pair membership.consent.Accounts, out ref buffer byte -> bool = {
+-- The live exchange just retained the accepting pair. Check that every
+-- other signer in the history has transferable evidence before committing.
+fn available pair membership.consent.Accounts -> bool = {
+  for i in 0..membership.journal.current.count {
+    for member in membership.journal.current.history[i].devices {
+      let signer = std.vault.FsAccount { member.entry.account, member.verifier }
+      if same signer pair.owner || same signer pair.recipient then continue
+      var saved = arr SIZE byte
+      if !retained (membership.consent.issuer ()) signer saved then return false
+    }
+  }
+  true
+}
+
+fn directory issuer std.fs.Digest, policy ref membership.Policy, out ref buffer byte -> bool = {
   var accounts = buffer std.vault.FsAccount
   for member in policy.devices {
     let signer = std.vault.FsAccount { member.entry.account, member.verifier }
@@ -51,26 +69,22 @@ fn directory policy membership.Policy, pair membership.consent.Accounts, out ref
     if known then continue
     push accounts signer
     membership.append out (encode signer)
-    if !same pair.owner signer && !same pair.recipient signer then {
-      var saved = arr SIZE byte
-      if archive.readexact (key signer) 0 saved SIZE != std.fs.Ok || !authentic (membership.consent.issuer ()) saved signer then return false
-      membership.append out saved
-    }
+    var saved = arr SIZE byte
+    if !retained issuer signer saved then return false
+    membership.append out saved
   }
   accounts.len > 0
 }
 
-fn verified issuer std.fs.Digest, bytes str, pair membership.consent.Accounts, accounts ref buffer std.vault.FsAccount -> bool = {
+fn verified issuer std.fs.Digest, bytes str, accounts ref buffer std.vault.FsAccount -> bool = {
   var pos = 0
   while pos < bytes.len {
-    if bytes.len - pos < 48 || accounts.len == membership.DEVICES then return false
+    if bytes.len - pos < 48 + SIZE || accounts.len == membership.DEVICES then return false
     let signer = try decode std.vault.FsAccount bytes[pos..pos + 48]
     pos = pos + 48
     for a in accounts { if same a signer then return false }
-    if !same pair.owner signer && !same pair.recipient signer then {
-      if bytes.len - pos < SIZE || !authentic issuer bytes[pos..pos + SIZE] signer then return false
-      pos = pos + SIZE
-    }
+    if !authentic issuer bytes[pos..pos + SIZE] signer then return false
+    pos = pos + SIZE
     push accounts signer
   }
   accounts.len > 0
