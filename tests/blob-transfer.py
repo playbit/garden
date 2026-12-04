@@ -391,7 +391,6 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="AP IPv4 address reachable by the Garden VMs")
-    parser.add_argument("--provider", choices=["g"], default="g", help="native Garden QUIC provider")
     parser.add_argument("--ap-ssh", help="isolated Linux AP SSH destination (verified host key)")
     parser.add_argument("--ap-ssh-config", type=Path, help="optional OpenSSH config for the AP host")
     parser.add_argument("--ap-volume", type=Path, help="absolute remote AP staging mount")

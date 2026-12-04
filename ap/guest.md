@@ -43,7 +43,7 @@ with fresh identities and an ephemeral port, and creates two named stores.
 
 ```sh
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
-  python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)" --provider g
+  python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)"
 ```
 
 Garden’s AP client defaults to `ap.playbit.garden:443`. It requests Amazon
@@ -293,7 +293,7 @@ With the same test peer, run the two-store acceptance from Garden:
 
 ```sh
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
-  python3 tests/blob-transfer.py --host "$(ipconfig getifaddr en0)" --provider g
+  python3 tests/blob-transfer.py --host "$(ipconfig getifaddr en0)"
 ```
 
 It interrupts a PUT, restarts the provider, and reopens the receipt. A

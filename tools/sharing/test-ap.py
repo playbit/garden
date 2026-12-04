@@ -161,7 +161,6 @@ def halt_guests(names):
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
-    parser.add_argument("--provider", choices=["g"], default="g", help="native Garden QUIC provider")
     args = parser.parse_args()
     os.umask(0o077)
     tag = secrets.token_hex(4)
