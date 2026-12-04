@@ -569,6 +569,7 @@ void xrandombytes(struct emitter* em, uint32_t n, char* out);
 void xerasebytes(struct emitter* em, uint32_t n);
 void xstore(struct emitter* em, uint32_t n);
 void xload(struct emitter* em, uint32_t n, char* out);
+void xatomic(struct emitter* em, const char* name, uint32_t n, char* out);
 void xsha256(struct emitter* em, uint32_t n, char* out);
 
 /* ---- lang/croot.c ----------------------------------------------------------- */

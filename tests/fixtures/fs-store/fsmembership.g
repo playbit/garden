@@ -276,6 +276,33 @@ fn writes record sys.fs.membership.Record = {
   assert membership.statement state good out == std.fs.Conflict
 }
 
+-- Python hashlib and struct.pack("<I") give the transcript digest below.
+-- OpenSSL pkeyutl signed it with ML-DSA-65, SHA-256("owner") as its key
+-- seed, context garden.fs.owner.v1 and deterministic:1. The wrap and
+-- epoch frames here are opaque inputs to the owner's signature.
+fn inventoryvector = {
+  use sys.fs.invite.keys sys.fs.invite.history sys.fs.membership
+  var fsid = arr 16 byte
+  var wrap = arr 1169 byte
+  for i in 0..fsid.len { fsid[i] = byte i }
+  for i in 0..wrap.len { wrap[i] = byte (i % 256) }
+  var ctx = keys.context fsid (seed "accepted policy") (seed "recipient device")
+  var frames = buffer byte
+  membership.append frames (encode (u32 7))
+  membership.append frames "first-a"
+  membership.append frames (encode (u32 6))
+  membership.append frames "last-b"
+  var listed = buffer byte
+  membership.append listed (encode (u32 2))
+  membership.append listed (encode history.Frame { 95, seed "first group" })
+  membership.append listed (encode history.Frame { 300, seed "last group" })
+  let digest = keys.inventorydigest ctx wrap frames listed
+  assert mldsa.hex digest "1b2da5a9aef7ae891c2fee7d8773d0097facfa9d6fe8c6a24a4b9e14ef2a913b"
+  var sig = arr 3309 byte
+  assert std.mldsa.sign (seed "owner") (std.vault.fsdomain std.vault.OwnerKey) digest (arr 32 byte) sig
+  assert mldsa.hex (sha256 sig) "14326f1f3b0ea874d19881a4cbccfc12cc68ef3cd902931ad84de19605e1e3d3"
+}
+
 -- Go crypto/aes, crypto/cipher.NewGCM and crypto/hmac produce this
 -- complete ciphertext digest from the named keys, epoch and salt above.
 fn boxes = {
@@ -386,6 +413,7 @@ fn main = {
   let first = found ()
   writes first
   boxes ()
+  inventoryvector ()
   print "fsmembership: account, owner chain, writer bounds, revocation, fork and encrypted records passed\n"
 }
 

@@ -502,7 +502,7 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * and a writer never writes past the last tail it was told plus
  * GPU_QUEUE. The message is the synchronization: what was written before
  * a send is there for whoever takes the message. So a client needs no
- * atomic operation, which the app language does not have.
+ * atomic operation.
  *
  * A note says where things stand, not what changed. A side sends one when
  * its head has moved, with its tail as it is then; and for its tail alone

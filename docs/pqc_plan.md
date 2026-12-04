@@ -95,6 +95,10 @@ flowchart LR
   must open the earlier files and reject a different device, account or
   genesis head. After another founder rotation, regenerate the delivery
   offline and reopen the same history on a replacement device.
+- Save another file without changing membership and export a fresh delivery.
+  Remove its last complete group or swap two complete groups. The reader
+  must refuse both packages, accept the intact retry and reopen the new
+  file offline. [Signed delivery inventory](store.md#private-membership-records)
 - Anyone with the recipient public key can produce a wrap. Supply a valid
   wrap of a different secret for the right recipient and epoch. The vault
   must reject it against the owner's signed commitment before installing
