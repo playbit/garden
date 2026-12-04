@@ -88,7 +88,7 @@ Section numbers refer to [RFC 9002](https://www.rfc-editor.org/rfc/rfc9002.html)
 
 | Reference | Client behavior | Disposition and evidence |
 | --- | --- | --- |
-| RFC 9114 §§3–4.3, 6.1 | Use TLS h3 and a client bidirectional GET with HTTPS authority and digest path. | **Tested** — `http3.base/get`, `quichttp3`, two distinct server stacks serving verified descriptor and payload bytes. `quichttp3.stoppedrequest` reads the response when STOP_SENDING interrupts either HEADERS write or the request FIN. One request per connection. |
+| RFC 9114 §§3–4.3, 6.1 | Use TLS h3 and a client bidirectional GET with HTTPS authority and digest path. | **Tested** — `http3.base/get`, `quichttp3`, two distinct server stacks serving verified descriptor and payload bytes. `quichttp3.interruptedrequest` checks both HEADERS writes and request FIN. A peer STOP or connection close lets the caller read an already complete response. A missing response FIN still fails the read. One request per connection. |
 | RFC 9114 §§4.1, 4.3.2, 7.1–7.2.2 | Consume informational responses, final headers, DATA and optional trailers. Verify the declared size and require clean FIN after a complete frame. | **Tested** — `http3.next/read`, `quichttp3`, `apread`, aioquic; blob acceptance checks the descriptor and payload digests. **Tested** — `apread` and `quichttp3` distinguish QUIC FIN, truncated frame, malformed message, and refusal by the immutable-object reader. RFC 9114 §8 permits escalating stream errors to a connection error. Garden uses one request per connection. |
 | RFC 9114 §§5–7, 9 | Create a control stream starting with SETTINGS, consume peer control and QPACK streams, skip unknown settings/frames, validate GOAWAY. | **Inspected** — `http3.control`, `http3.peer.settings/control/run`. **Tested** — SETTINGS vectors and two live stacks. **Tested** — `quichttp3` covers reserved frames, unknown extensions, push IDs, GOAWAY, critical peer streams and cancellation of the locally opened control stream. `peer.run` owns the connection close. |
 | RFC 9114 §§4.4–4.6, 6.2.2, 10.9 | CONNECT, server push, anonymous early requests. | **Outside** — the client issues GET, grants no Push IDs and sends h3 requests after TLS verification. It must still handle unexpected push streams and frames. |
@@ -97,7 +97,7 @@ Section numbers refer to [RFC 9002](https://www.rfc-editor.org/rfc/rfc9002.html)
 At body completion the connection owner wakes pending input waits, drains the accepted bytes, and checks the peer streams and the local control stream’s send state before the filesystem publishes success.
 `quichttp3.checkclose` queues completion and STOP_SENDING together and observes
 H3_CLOSED_CRITICAL_STREAM in the CLOSE request. `apread.httpbodies` observes the
-filesystem result. `quichttp3.connectionend` checks that global connection loss
+filesystem result. `quichttp3.acceptbacklog` checks a peer stream queued between an accept timeout and the outgoing status check, and an exhausted stream-slot limit. `quichttp3.connectionend` checks that global connection loss
 after a complete response preserves it, while an observed critical-stream FIN,
 reset, rejecting GOAWAY or QPACK error takes precedence. A clean FIN and an error on another stream have no network-wide
 ordering. The decision uses the errors observed by the owner before completion.

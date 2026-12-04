@@ -129,6 +129,8 @@ fn finish result ref Completion, code u64 = {
 
 -- After local drain or peer disconnect, every worker can finish reading
 -- its queued bytes. A stream error takes priority over successful body FIN.
+-- SEND_STATUS can observe closure after ACCEPT_UNI returned AGAIN.
+-- Only the accept endpoint knows when its queued streams are exhausted.
 fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> bool = {
   var outgoing = controlstream
   var c = connection
@@ -144,9 +146,9 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
       if outgoingstate == quic.StreamReset || outgoingstate == quic.Eof then quic.closewitherror c 0x104
       return false
     }
-    let lost = status == quic.Lost || outgoingstate == quic.Lost
+    let terminal = status == quic.Lost || status == quic.Drained
     loop {
-      let ready = if (lost || status == quic.Drained) && active > 0 then recv inbox else select {
+      let ready = if terminal && active > 0 then recv inbox else select {
         recv inbox event => Some event
         default => None
       }
@@ -176,7 +178,7 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
       occupied[i] = true
       active = active + 1
       workers[i].job = Some (go serve stream i (clone events))
-    } else if lost then return select {
+    } else if status == quic.Lost then return select {
       recv done code => code == 0x100
       default => true
     } else if status == quic.Drained then {

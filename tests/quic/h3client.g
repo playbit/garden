@@ -2,34 +2,48 @@
 -- The descriptor supplies both the length and digest of the second GET.
 global bytes arr 32769 byte
 
--- Hold the first real WRITE reply until the origin's STOP arrives. The GET
--- then sees the native provider's STREAM_RESET on its second HEADERS write.
-fn stopafterprefix wire std.quic.Stream, requests rchan arr byte, replies wchan arr byte -> bool = {
+type Interruption = enum#byte Ordinary#0 | StopWrite#1 | LoseFin#2
+
+-- Hold the last accepted WRITE reply until the origin's STOP or CLOSE
+-- arrives. GET's next operation then sees the real provider status.
+fn interrupted wire std.quic.Stream, requests rchan arr byte, replies wchan arr byte, mode Interruption -> bool = {
   use std.quic
   var s = wire
-  let prefix = try recv requests
-  assert prefix.len > 8 && prefix[8] == 1 && quic.write s prefix[8..prefix.len] == quic.Ok
-  let until = monotime () + 5sec
-  while quic.sendstatus s == quic.Ok { assert monotime () < until }
-  assert send replies (encode quic.Header { op = quic.Write })
-  let block = try recv requests
-  assert block.len > 8 && std.ap.equal block[0..8] (encode quic.Header { op = quic.Write })
-  let status = quic.write s block[8..block.len]
-  assert status == quic.StreamReset
-  send replies (encode quic.Header { quic.Write, status })
+  let count = if mode == StopWrite then 1 else 2
+  for i in 0..count {
+    let part = try recv requests
+    assert part.len > 8 && std.ap.equal part[0..8] (encode quic.Header { op = quic.Write })
+    assert quic.write s part[8..part.len] == quic.Ok
+    if i + 1 == count then {
+      let until = monotime () + 5sec
+      while quic.sendstatus s == quic.Ok { assert monotime () < until }
+    }
+    assert send replies (encode quic.Header { op = quic.Write })
+  }
+  let next = try recv requests
+  if mode == StopWrite then {
+    assert next.len > 8 && std.ap.equal next[0..8] (encode quic.Header { op = quic.Write })
+    let status = quic.write s next[8..next.len]
+    assert status == quic.StreamReset
+    return send replies (encode quic.Header { quic.Write, status })
+  }
+  assert std.ap.equal next (encode quic.Header { op = quic.Fin })
+  let status = quic.finish s
+  assert status == quic.Lost
+  send replies (encode quic.Header { quic.Fin, status })
 }
 
-fn fetch q ref std.quic.Service, ip arr 4 byte, origin ref std.http3.Origin, ca str, key arr 32 byte, size int, stop bool -> bool = {
+fn fetch q ref std.quic.Service, ip arr 4 byte, origin ref std.http3.Origin, ca str, key arr 32 byte, size int, mode Interruption -> bool = {
   use std.http3 std.quic
   let _, connection = quic.connect q ip origin.port origin.host "h3" ca
   var conn = try connection
   let control = try http3.control conn
   let _, opened = quic.firststream conn
   var stream = try opened
-  if stop then {
+  if mode != Ordinary then {
     let commands, requests = channel arr byte
     let replies, results = channel arr byte
-    let relay = go stopafterprefix (quic.Stream { clone stream.out, clone stream.inbox }) requests replies
+    let relay = go interrupted (quic.Stream { clone stream.out, clone stream.inbox }) requests replies mode
     var gated = quic.Stream { commands, results }
     assert http3.get gated origin key && try await relay
   } else if !http3.get stream origin key then return false
@@ -57,14 +71,15 @@ fn fetch q ref std.quic.Service, ip arr 4 byte, origin ref std.http3.Origin, ca 
 fn run ip arr 4 byte, url str, ca str, id arr 32 byte = {
   var q = std.quic.service ()
   var origin = try std.http3.base url
-  assert fetch q ip origin ca id 64 true
+  assert fetch q ip origin ca id 64 StopWrite
   print "h3client: verified response after STOP during HEADERS write\n"
-  assert fetch q ip origin ca id 64 false
+  assert fetch q ip origin ca id 64 LoseFin
+  print "h3client: verified queued response after CLOSE before request FIN\n"
   assert std.ap.equal bytes[0..8] "GRDNBLB1"
   let size = load int bytes 8
   assert size == bytes.len - 1
   var digest = arr 32 byte
   for i in 0..32 { digest[i] = bytes[32 + i] }
-  assert fetch q ip origin ca digest size false
+  assert fetch q ip origin ca digest size Ordinary
   print "h3client: descriptor and payload verified through FIN\n"
 }

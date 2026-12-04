@@ -77,6 +77,7 @@ fn integer out ref buffer byte, first byte, mask int, value int = {
 -- accept-encoding: identity, a literal with static name reference 31
 -- A server can send its complete response and stop reading our request
 -- before FIN. Its STOP only affects the sending direction (RFC 9114 §4.1).
+-- A peer close can also leave a whole response, including FIN, queued for read.
 fn get s ref quic.Stream, o ref Origin, digest arr 32 byte -> bool = {
   var block = buffer byte
   push block 0
@@ -103,7 +104,7 @@ fn get s ref quic.Stream, o ref Origin, digest arr 32 byte -> bool = {
   var status = ap.writestatus s header[0..pos] deadline
   if status == quic.Ok then status = ap.writestatus s block deadline
   if status == quic.Ok then status = quic.finish s
-  status == quic.Ok || status == quic.StreamReset
+  status == quic.Ok || status == quic.StreamReset || status == quic.Lost
 }
 
 fn control conn ref quic.Connection -> opt quic.Stream = {

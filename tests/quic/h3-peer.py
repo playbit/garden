@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from aioquic.asyncio import QuicConnectionProtocol, serve
-from aioquic.h3.connection import H3Connection
+from aioquic.h3.connection import ErrorCode, H3Connection
 from aioquic.h3.events import HeadersReceived
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import ProtocolNegotiated, StreamDataReceived
@@ -82,10 +82,18 @@ class Origin(QuicConnectionProtocol):
             self.http.send_headers(msg.stream_id, [(b":status", b"200"), (b"content-length", str(len(data)).encode())])
             if data is DESCRIPTOR:
                 self.http.send_data(msg.stream_id, data, end_stream=True)
+                self.transmit()
+                self.response = asyncio.create_task(self.close_after_descriptor())
             else:
                 self.http.send_data(msg.stream_id, data[:1024], end_stream=False)
                 self.transmit()
                 self.response = asyncio.create_task(self.finish_payload(msg.stream_id))
+
+    async def close_after_descriptor(self):
+        # The response has reached the guest before the connection closes.
+        # The caller holds back request FIN until the provider observes CLOSE.
+        await self.ping()
+        self.close(error_code=ErrorCode.H3_NO_ERROR)
 
     async def finish_payload(self, stream):
         # Require a peer round trip between the two writes and again under the
@@ -140,14 +148,15 @@ async def check(host, mac):
                         await guest.wait()
             console = (work / "guest.log").read_text()
             init = re.search(r"^sv: cell (\d+) is init:", console, re.M)
-            markers = ["sv: all cells exited", "h3client: verified response after STOP during HEADERS write", "quicprovider.g.bin,", "h3client: descriptor and payload verified through FIN",
+            markers = ["sv: all cells exited", "h3client: verified response after STOP during HEADERS write",
+                       "h3client: verified queued response after CLOSE before request FIN", "quicprovider.g.bin,", "h3client: descriptor and payload verified through FIN",
                        *(f"sv: cell {i}: exit 0:" for i in (0, 1, init[1] if init else "missing"))]
             if status or any(marker not in console for marker in markers):
                 raise RuntimeError(f"HTTP/3 guest failed\n{console}")
             timings = re.findall(r"h3client: completion (\d+) us", console)
             if len(timings) != 3:
                 raise RuntimeError(f"missing HTTP/3 completion measurements\n{console}")
-            print("aioquic: verified early response after STOP during HEADERS write, descriptor and 32768-byte payload across peer key update")
+            print("aioquic: verified response after STOP during HEADERS write, descriptor after CLOSE before request FIN, and 32768-byte payload across peer key update")
             print("aioquic: body FIN through critical-stream drain and local close (us):", ", ".join(timings))
     finally:
         server.close()

@@ -237,8 +237,12 @@ fn cnamenodata = {
   concurrentdns packet
 }
 
+type SendCase = rec step int, status std.quic.Status, ending std.quic.Status
+
+type EndCase = rec data str, ending std.quic.Status, acceptstate std.quic.Status, sendstate std.quic.Status, error u64
+
 fn main = {
-  use std.http3
+  use std.http3 std.quic
   dns ()
   dnsfallback ()
   dnsnodata ()
@@ -266,18 +270,29 @@ fn main = {
   fieldsections ()
   controls ()
   wireerrors ()
-  for stop in 0..3 { stoppedrequest stop }
-  connectionend (decode "000400") std.quic.Lost std.quic.Lost std.quic.Ok 0
-  connectionend (decode "0240") std.quic.Lost std.quic.Again std.quic.Lost 0x201
-  connectionend (decode "0220") std.quic.Lost std.quic.Again std.quic.Lost 0
-  connectionend (decode "0340") std.quic.Lost std.quic.Lost std.quic.Lost 0
-  connectionend (decode "000400") std.quic.Eof std.quic.Lost std.quic.Lost 0x104
-  connectionend (decode "000400") std.quic.StreamReset std.quic.Lost std.quic.Lost 0x104
-  connectionend (decode "000400070100") std.quic.Lost std.quic.Lost std.quic.Lost 0x100
-  connectionend (decode "0220") std.quic.Lost std.quic.Lost std.quic.StreamReset 0x104
-  connectionend (decode "000400") std.quic.Drained std.quic.Drained std.quic.Ok 0
-  connectionend (decode "0221") std.quic.Drained std.quic.Drained std.quic.Ok 0x201
-  connectionend (decode "000400") std.quic.Eof std.quic.Drained std.quic.Ok 0x104
+  for i in 0..2 { assert acceptbacklog (i == 0) }
+  var sends = buffer 9 SendCase
+  for step in 0..3 {
+    push sends SendCase { step, quic.StreamReset, quic.Eof }
+    push sends SendCase { step, quic.Lost, quic.Eof }
+  }
+  push sends SendCase { 2, quic.Lost, quic.Lost }
+  push sends SendCase { 2, quic.Invalid, quic.Eof }
+  push sends SendCase { 2, quic.Again, quic.Eof }
+  for c in sends { interruptedrequest c.step c.status c.ending }
+  var cases = arr 11 EndCase
+  cases[0] = EndCase { "000400", quic.Lost, quic.Lost, quic.Ok, 0 }
+  cases[1] = EndCase { "0240", quic.Lost, quic.Lost, quic.Lost, 0x201 }
+  cases[2] = EndCase { "0220", quic.Lost, quic.Lost, quic.Lost, 0 }
+  cases[3] = EndCase { "0340", quic.Lost, quic.Lost, quic.Lost, 0 }
+  cases[4] = EndCase { "000400", quic.Eof, quic.Lost, quic.Lost, 0x104 }
+  cases[5] = EndCase { "000400", quic.StreamReset, quic.Lost, quic.Lost, 0x104 }
+  cases[6] = EndCase { "000400070100", quic.Lost, quic.Lost, quic.Lost, 0x100 }
+  cases[7] = EndCase { "0220", quic.Lost, quic.Lost, quic.StreamReset, 0x104 }
+  cases[8] = EndCase { "000400", quic.Drained, quic.Drained, quic.Ok, 0 }
+  cases[9] = EndCase { "0221", quic.Drained, quic.Drained, quic.Ok, 0x201 }
+  cases[10] = EndCase { "000400", quic.Eof, quic.Drained, quic.Ok, 0x104 }
+  for c in cases { connectionend (decode c.data) c.ending c.acceptstate c.sendstate c.error }
   checkclose std.quic.Ok 0x200
   checkclose std.quic.StreamReset 0x104
   print "quichttp3: recursive DNS, origin paths, static QPACK, Huffman padding and SETTINGS matched\n"
@@ -385,27 +400,71 @@ fn checkclose status std.quic.Status, expected u64 = {
     assert std.ap.equal close[0..8] (encode quic.Header { op = quic.Close })
 }
 
--- STOP during either HEADERS write or FIN leaves the final response readable.
-fn stoppedrequest stop int = {
+-- STOP or connection loss during the send can leave a complete response
+-- queued. The receiver still needs the body bytes and their terminal FIN.
+fn interruptedrequest step int, sendstate std.quic.Status, ending std.quic.Status = {
     use std.http3 std.quic
     let tx, _ = channel arr byte 8
     let replies, rx = channel arr byte 8
     var stream = quic.Stream { tx, rx }
-    for _ in 0..stop { assert send replies (encode quic.Header { quic.Write, quic.Ok }) }
-    let op = if stop < 2 then quic.Write else quic.Fin
-    assert send replies (encode quic.Header { op, quic.StreamReset })
+    for _ in 0..step { assert send replies (encode quic.Header { quic.Write, quic.Ok }) }
+    let op = if step < 2 then quic.Write else quic.Fin
+    assert send replies (encode quic.Header { op, sendstate })
     var o = try http3.base "https://peer.test"
-    assert http3.get stream o (arr 32 byte)
+    let readable = http3.get stream o (arr 32 byte)
+    if sendstate == quic.Invalid || sendstate == quic.Again then {
+        assert !readable
+        return
+    }
+    assert readable
     var response = arr 17 byte
     store response 0 quic.Header { quic.WaitRead, quic.Ok }
     let payload = decode "01030000d9000178"
     for i in 0..payload.len { response[8 + i] = payload[i] }
     assert send replies (copy response[0..8 + payload.len])
-    assert send replies (encode quic.Header { quic.WaitRead, quic.Eof })
+    assert send replies (encode quic.Header { quic.WaitRead, ending })
     var body = http3.Body { expected = 1 }
     var bytes = arr 1 byte
     assert http3.read body stream bytes == 1 && bytes[0] == 120
-    assert http3.read body stream bytes == 0
+    assert http3.read body stream bytes == (if ending == quic.Eof then 0 else -1)
+}
+
+-- SEND_STATUS observes peer close after an ACCEPT_UNI reply was produced.
+-- A new stream can be queued between those two operations. Withhold its
+-- input until after terminal ACCEPT_UNI to exercise the worker join order.
+fn acceptbacklog exhausted bool -> bool = {
+    use std.quic
+    let tx, requests = channel arr byte 1
+    let replies, rx = channel quic.StreamOffer 1
+    let control, polls = channel arr byte 1
+    let status, poll = channel arr byte 1
+    let done, finish = channel u64 1
+    assert send done (u64 0x100)
+    let owner = go std.http3.peer.run (quic.Connection { tx, rx }) (quic.Stream { control, poll }) finish
+    let reads, _ = channel arr byte 2
+    let answers, input = channel arr byte 1
+    for i in 0..(if exhausted then 1 else 4) {
+        assert std.ap.equal (try recv requests) (encode quic.Header { op = quic.AcceptUni })
+        if !exhausted && i == 1 then {
+            assert send replies quic.StreamOffer { head = quic.Header { op = quic.AcceptUni }, out = Some (clone reads), inbox = Some (clone input) }
+        } else {
+            let result = if exhausted then quic.Invalid else if i < 3 then quic.Again else quic.Lost
+            assert send replies quic.StreamOffer { head = quic.Header { quic.AcceptUni, result } }
+        }
+        assert std.ap.equal (try recv polls) (encode quic.Header { op = quic.SendStatus })
+        assert send status (encode quic.Header { quic.SendStatus, quic.Lost })
+    }
+    if !exhausted then {
+        var packet = arr 10 byte
+        store packet 0 quic.Header { quic.WaitRead, quic.Ok }
+        packet[8] = 2
+        packet[9] = 33
+        assert send answers (copy packet[0..10])
+        let close = try recv requests
+        assert close.len == 16 && load u64 close 8 == 0x201
+        assert send replies quic.StreamOffer { head = quic.Header { op = quic.Close } }
+    }
+    !try await owner
 }
 
 -- The body already received a complete response. Accept the peer stream,
