@@ -111,6 +111,9 @@ The source store remains usable when the adapter closes.
 
 The built-in profile supplies the read origin, `https://blob.garden`,
 so a signed-out Garden can fetch a blob on its first launch with the AP offline.
+Existing public upload jobs and receipts keep their original provider ID across
+the move to the single connection. On an upload the AP cell writes the PUT
+frame header before granting the stream to the filesystem.
 For a custom profile set `GARDEN_BLOB_READ_BASE` to the absolute HTTPS base and `GARDEN_BLOB_CA` when the read origin has a
 separate trust anchor. In a custom agent setup record (opcode 5), append the read CA in DER and
 its big-endian u16 length, followed by the ASCII read base and its
@@ -281,10 +284,12 @@ With the same test peer, run the two-store acceptance from Garden:
 
 ```sh
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
-  python3 tests/blob-transfer.py --host "$(ipconfig getifaddr en0)" --provider g --size-mib 1
+  python3 tests/blob-transfer.py --host "$(ipconfig getifaddr en0)" --provider g
 ```
 
 It interrupts a PUT, restarts the provider, and reopens the receipt. A
 fresh signed-out Garden fetches both immutable objects over HTTP/3 from the
 configured base with the AP stopped. The fixture also exercises empty and shared
-payloads and failed verification.
+payloads, failed verification, and a signed-out upload request while the AP is
+reachable. For the file-backed model fixture, repeat the command with
+`--size-mib 1` or `--size-bytes 1048613`.

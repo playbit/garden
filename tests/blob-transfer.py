@@ -321,7 +321,10 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
                 assert (public / blob_key(blob_id)).read_bytes() == descriptor
                 with (public / blob_key(digest)).open("rb") as stored:
-                    assert hashlib.file_digest(stored, "sha256").digest() == digest
+                    actual = hashlib.sha256()
+                    for chunk in iter(lambda: stored.read(1 << 20), b""):
+                        actual.update(chunk)
+                    assert actual.digest() == digest
         with garden("alice", port) as (command, wait):
             wait("reopened retained receipt " + blob_id.hex())
             command(2)

@@ -169,7 +169,7 @@ fn run request ref Request -> sys.fs.blobs.Status = {
     if load int opened.pin.descriptor 8 == 3 then {
       var body = arr 3 byte
       assert fs.blobs.read opened.pin 0 body == fs.blobs.Ok && fs.blobs.same body "abc"
-    } else if load int opened.pin.descriptor 8 == blobs.LARGE then {
+    } else if fs.blobs.same request.id (blobs.digest blobs.LARGE_ID) then {
       assert blobs.readlarge request.id
     } else if load int opened.pin.descriptor 8 > 0 then checkmodel opened
     return fs.blobs.Ok
