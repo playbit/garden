@@ -31,7 +31,7 @@
 #define VARIANTS_MAX   256u                  /* variants of one enum, and arms of one match */
 #define FIELDS_MAX     256u                  /* fields of one rec or variant */
 #define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
-#define SYS_MAX        80u                   /* builtins, lang/sys.c */
+#define SYS_MAX        88u                   /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
 /* A spawn's word, without its NUL: cell/sys.h's SYS_SPAWN_WORD_MAX less
  * one, which the emitted C holds it to (lang/cco.c, xspawn). */
