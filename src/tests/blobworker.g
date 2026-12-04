@@ -21,9 +21,9 @@ global verified sys.fs.blobs.Result
 
 -- OFFSET and the provider's terminal reply may arrive in one stream read.
 -- For a nonempty blob the buffered refusal must precede any payload write.
+-- Opcode 0x38 was retired with the separate provider.
 fn bufferederror = {
   use std.quic sys.fs sys.fs.blobs std.ap
-  -- Opcode 0x38 was retired with the separate provider.
   assert fs.transfer.terminal "8" == blobs.Integrity
   let commands, _ = channel arr byte 1
   let replies, inbox = channel arr byte 1
