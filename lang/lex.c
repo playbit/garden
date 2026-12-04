@@ -2,6 +2,7 @@
  * "Lexical". One pass over the bytes, one token per step. A line's end after a token that can end a
  * statement is a ";" (lang.md 2, "Semicolons"), a token of no text. The
  * parser is the only reader. */
+#include <stdbool.h>
 #include <string.h>
 #include "lang/lex.h"
 
@@ -247,22 +248,20 @@ uint32_t lex(
     uint32_t*   quotes) {
     uint32_t n = 0;
     uint32_t i = 0;
-    uint32_t line = 1;
     int      ends = 0; /* the token before this one is on this line and ends_line */
     /* Bound: every step consumes at least one byte, clears ends or returns. */
     while (n < max) {
-        uint32_t end = i; /* where the token before this one ended */
-        uint32_t end_line = line;
+        uint32_t end = i;       /* where the token before this one ended */
+        bool     broke = false; /* a line break lies between it and this one */
         while (i < len && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n')) {
             if (src[i] == '\n') {
-                line++;
+                broke = true;
             }
             i++;
         }
         struct tok  counted;
         struct tok* t = toks ? &toks[n] : &counted;
         t->off = i;
-        t->line = line;
         t->len = 0;
         t->kind = T_EOF;
         t->qual = 0;
@@ -271,13 +270,12 @@ uint32_t lex(
         char c = i < len ? src[i] : 0;
         char next = i + 1 < len ? src[i + 1] : 0;
         int  comment = c == '-' && next == '-';
-        if (ends && (line != end_line || i == len || comment)) {
+        if (ends && (broke || i == len || comment)) {
             /* The line ends after that token, at its end, at the file's or
              * at a comment, which runs to the line's end: a ";" of no text
              * directly after the token, before the comment. */
             t->kind = T_SEMI;
             t->off = end + base;
-            t->line = end_line;
             ends = 0;
             n++;
             continue;
@@ -324,4 +322,14 @@ uint32_t lex(
         n++;
     }
     return 0;
+}
+
+uint32_t lex_lines(const char* src, uint32_t from, uint32_t to) {
+    uint32_t n = 0;
+    for (uint32_t i = from; i < to; i++) {
+        if (src[i] == '\n') {
+            n++;
+        }
+    }
+    return n;
 }
