@@ -114,6 +114,9 @@ if (secret.length !== 32) throw Error('expected a 32-byte device secret');
 const length = provider.length + 10 + (name?.length ?? 0) + ca.length + enrollment.length;
 if (length > 3978) throw Error('profile exceeds the guest limit');
 
+// Verify the route to this AP before committing an enrollment key to a vault slot.
+if (accountKey) await setup(socket, Buffer.alloc(0));
+
 // The vault answers each record with 0, 6, the kind, a status and the
 // record's tag. An answer with another tag is one an earlier run left.
 const OK = 0, LOCKED = 2, EXISTS = 3;

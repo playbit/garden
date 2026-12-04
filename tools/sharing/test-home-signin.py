@@ -171,9 +171,13 @@ def run(host, native, network, provider, public_account):
         if network:
             boot()
             if network == "public":
-                refused = subprocess.run(["node", "host/macos/profile.mjs", "--record", pong.BUILD / (name + ".sock")],
-                                         input=b"\0", capture_output=True, timeout=10)
-                assert refused.returncode and b"AP setup refused (-6)" in refused.stderr
+                # Both enrollment forms must be refused before either Home key slot is used.
+                custom = ["ap.playbit.garden", "443", "ap.playbit.garden", "src/sys/ap/amazon-root-ca-3.der"]
+                for actor, relay_args in (("alice", []), ("bob", custom)):
+                    refused = subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
+                        *relay_args, unlock, (private / (actor + ".id")).read_text(), private / (actor + ".seed"),
+                        actor + "@example.invalid"], capture_output=True, timeout=10)
+                    assert refused.returncode and b"AP setup refused (-6)" in refused.stderr
             account_button = label("Sign in")
             form("alice")
             key(28)

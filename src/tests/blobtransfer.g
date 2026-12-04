@@ -93,7 +93,8 @@ fn main = {
   let port = try setup
   let worker, requests = channel blobworker.Request
   let _ = try spawn (prog blobworker.main) "archive" requests
-  let profile = try recv port
+  var profile = try recv port
+  while profile.len == 0 { profile = try recv port }
   var enrolling = ap.Enrollment { }
   var p = try ap.profile profile enrolling
   var changed = false

@@ -568,6 +568,7 @@ fn retryunlock opened rchan arr byte, records wchan arr byte -> int = {
 -- An ordinary boot selects the built-in profile and retries the identity
 -- read if the vault opens after first reporting Locked. Development
 -- boots receive provisioning and enrollment records from the gateway.
+-- Ignore empty setup probes sent before a headless key deposit.
 fn unlock setup opt rchan arr byte, opened opt rchan arr byte, service std.quic.Service, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var q = service
   var v = keeper
@@ -583,6 +584,7 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, service std.quic.
   var ready = false
   var unlocked = false
   for record in records {
+    if record.len == 0 then continue
     var enrolling = Enrollment { }
     if let named = profile record enrolling then {
       if !ready then active = named

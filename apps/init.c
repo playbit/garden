@@ -1560,12 +1560,16 @@ static void start_gateway(void) {
     if (ap_setup && ap_client) {
         int64_t writer = cell_channel_create(
             SYS_CHANNEL_DEPTH,
-            SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
-            SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER,
+            SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER,
             &ap_setup_reader);
         if (writer < 0 || uncounted(ap_setup_reader) < 0)
             fail("AP setup Channel");
-        tell_or_fail(to_gateway, SYS_BOOT_AP_SETUP, quic_client, 0, NULL, writer);
+        struct sys_boot_message m = { .kind = SYS_BOOT_AP_SETUP, .cell = (uint32_t)quic_client };
+        const struct sys_attachment grant = { (uint64_t)writer, SYS_RIGHT_SEND, SYS_CAP_MOVE };
+        if (sys_boot_slots(&m, 1) < 0
+            || cell_msg_send_attached(to_gateway, &m, sizeof m, &grant, 1, 0) < 0)
+            fail("the gateway's AP setup grant");
     }
     if (source_end != 0) {
         tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
@@ -2083,11 +2087,16 @@ static void start_quic(void) {
         drop(blob_requests);
         blob_requests = 0;
     }
+    struct sys_attachment attachments[AP_FIRST_GRANTS];
     for (uint32_t i = 0; i < count; i++) {
         if (grants[i] < 0)
             fail("AP client grant");
+        attachments[i] =
+            (struct sys_attachment){ (uint64_t)grants[i], SYS_RIGHT_SAME, SYS_CAP_MOVE };
     }
-    if (cell_msg_send(boot, slots, sizeof slots, grants, count, 0) < 0)
+    if (slots[3].tag)
+        attachments[3].rights = SYS_RIGHT_RECV;
+    if (cell_msg_send_attached(boot, slots, sizeof slots, attachments, count, 0) < 0)
         fail("AP client boot");
     ap_compartment(boot);
     drop(ap_source);

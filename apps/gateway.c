@@ -1112,14 +1112,16 @@ static void run_pass(const uint8_t* payload) {
 static void record(const struct agent_header* h, const uint8_t* payload) {
     switch (h->type) {
         case AGENT_AP_SETUP:
-            if (!h->size || h->size > SYS_MSG_MAX)
+            if (h->size > SYS_MSG_MAX) {
                 error(h, AGENT_E_SIZE);
-            else
-                done(
-                    h->type,
-                    ap_setup ? cell_msg_send(ap_setup, payload, h->size, NULL, 0, 0)
-                             : SYS_E_RIGHTS);
-            break;
+                return;
+            }
+            records_taken++;
+            done(
+                h->type,
+                ap_setup ? cell_msg_send(ap_setup, h->size ? payload : NULL, h->size, NULL, 0, 0)
+                         : SYS_E_RIGHTS);
+            return;
         case AGENT_PING:
             if (h->size != 8) {
                 error(h, AGENT_E_SIZE);
