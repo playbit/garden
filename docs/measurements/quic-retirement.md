@@ -74,3 +74,28 @@ The hybrid peer used `garden-ap/3`. The stock supervisor timed the echo.
 The measurement supervisor collected the provider's Linux high-water mark
 before termination and lifetime peak at reap. The cutover budgets remain
 128 KiB/s and 65,536 KiB. [Procedure and budgets](quic-native.md)
+
+## 2026-12-04, conformance candidate
+
+Garden `2cc43406cf3efcd97e9d074595c9e8b9cfa26151` used the same
+Mac17,7, guest configuration and quic-go v0.65.0 peer described above.
+The development build and packaged SDK contained the same 258,516-byte
+`quicprovider.g.bin`, SHA-256
+`a0c5a163864fa43ef3d295688df952b7ed62fe7072d251c0ddc4b06e751ed8bc`.
+The paired local AP fixture was `33c413bb6d8c319562ef149bcc6858f4dd013154`.
+
+| Peer group | Supervisor | Workload | Elapsed (ns) | KiB/s | VmHWM (KiB) | wait4 peak (KiB) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| X25519 | Stock | Bulk | 513,728,750 | 498.3 | — | — |
+| X25519MLKEM768 | Stock | Bulk | 510,860,417 | 501.1 | — | — |
+| X25519 | Measurement | Bulk | 635,997,625 | 402.5 | 2,160 | 17,156 |
+| X25519MLKEM768 | Measurement | Bulk | 616,678,292 | 415.1 | 2,184 | 17,156 |
+| X25519 | Measurement | Four connections | — | — | 3,664 | 17,156 |
+| X25519MLKEM768 | Measurement | Four connections | — | — | 3,692 | 17,156 |
+
+Each bulk run verified 262,144 bytes. The stock guest console identified
+the G binary and the peer observed Garden acknowledge the first packet
+sent with the updated keys. Both stock runs exceeded the 128 KiB/s
+minimum. Provider lifetime peak stayed below 65,536 KiB on all four
+instrumented runs. [Procedure and budgets](quic-native.md) ·
+[Final candidate rerun](https://github.com/playbit/garden/pull/44)
