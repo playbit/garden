@@ -253,7 +253,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
                     private / "tls.crt", private / (actor + ".unlock")]
             if enroll:
-                # The vault takes the account key. The upload's proof is the vault's signature.
+                # The vault signs the AP sign-in challenge. PUT uses that admitted connection.
                 provision += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
             env = {**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]}
             if args.read_ca:
