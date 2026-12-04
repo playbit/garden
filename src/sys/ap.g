@@ -696,15 +696,28 @@ fn refreshprofile service std.quic.Service, profile Profile, order int -> int = 
   0
 }
 
+-- Another connection may already have replaced the failed base.
 fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -> bool = {
   if open.size < 0 || p.blobport == 0 then return false
-  var url = cachedbase p
-  if open.base.len > 0 then {
-    if !std.ap.equal open.base url then return false
-  } else if url.len == 0 then {
-    let _ = discoverbase q p (discoverystart ())
-    url = cachedbase p
+  let cached = cachedbase p
+  if open.base.len > 0 && !std.ap.equal open.base cached then return false
+  var url = cached
+  for attempt in 0..2 {
+    if attempt == 1 then {
+      if open.base.len > 0 then break
+      url = cachedbase p
+      if std.ap.equal cached url then {
+        let _ = discoverbase q p (discoverystart ())
+        url = cachedbase p
+      }
+      if std.ap.equal cached url then break
+    }
+    if url.len > 0 && readbase q p open url then return true
   }
+  false
+}
+
+fn readbase q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open, url buffer 1024 byte -> bool = {
   if let origin = std.http3.base url then {
     var o = origin
     var ip = arr 4 byte
@@ -733,15 +746,20 @@ fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
 
 -- One channel message fits the cross-cell inline limit. A dropped reader
 -- terminates the request and releases its QUIC connection on scope exit.
+-- Check the response before handing this origin to the filesystem. A
+-- retired HTTP endpoint may still serve a non-success status.
 fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte -> bool = {
   var body = std.http3.Body { reader = std.ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT, idle = fs.transfer.TIMEOUT }, expected = open.size }
   var bytes = arr 3844 byte
   let out, input = channel arr byte
-  if send open.reply fs.transfer.Offer { base = url, body = Some input } then {
-    loop {
-      let n = std.http3.read body s bytes[4..bytes.len]
-      if !send out (fs.transfer.chunk n bytes) || n <= 0 then break
+  var pending = fs.transfer.Offer { body = Some input }
+  loop {
+    let n = std.http3.read body s bytes[4..bytes.len]
+    if let reader = pending.body then {
+      if n < 0 && n != -2 then return false
+      if !send open.reply fs.transfer.Offer { base = url, body = Some reader } then break
     }
+    if !send out (fs.transfer.chunk n bytes) || n <= 0 then break
   }
   true
 }

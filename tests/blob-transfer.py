@@ -375,15 +375,33 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             data.write_bytes(b"abc")
             command(3, identifier)
             wait("signed-out reader verified original bytes")
-            for count, name in enumerate(("later", "empty"), 2):
-                vector = vectors[name]
-                record = bytes.fromhex(vector["descriptor"])
-                identifier = bytes.fromhex(vector["id"])
-                (public / blob_key(identifier)).write_bytes(record)
-                if name == "empty":
-                    (public / blob_key(record[32:])).write_bytes(b"")
+            later = vectors["later"]
+            identifier = bytes.fromhex(later["id"])
+            (public / blob_key(identifier)).write_bytes(bytes.fromhex(later["descriptor"]))
+            command(3, identifier)
+            wait("signed-out reader verified original bytes", 2)
+
+            # Bring the same AP back with a new origin while the reader stays signed out.
+            with origin(private, host, args) as rotated, provider(stage, bind, port, rotated, ssh):
+                new_public = Path(rotated["GARDEN_TEST_PUBLIC_DIR"])
+                empty = vectors["empty"]
+                identifier = bytes.fromhex(empty["id"])
+                record = bytes.fromhex(empty["descriptor"])
+                key = blob_key(identifier)
+                (public / key).write_bytes(record)
+                (new_public / blob_key(record[32:])).write_bytes(b"")
+                # A descriptor from the old origin must use that origin for its payload.
+                command(6, identifier)
+                wait("interrupted fetch unavailable, blob absent")
+                command(10)
+                wait("cached read base " + publication["GARDEN_TEST_READ_BASE"], 2)
+                # Once its descriptor is gone too, rediscover and read both objects at the new base.
+                (public / key).unlink()
+                (new_public / key).write_bytes(record)
                 command(3, identifier)
-                wait("signed-out reader verified original bytes", count)
+                wait("signed-out reader verified original bytes", 3)
+                command(10)
+                wait("cached read base " + rotated["GARDEN_TEST_READ_BASE"])
     print(f"verified {fixture['length']} bytes, Blob ID {blob_id.hex()}")
 
 
