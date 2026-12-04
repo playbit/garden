@@ -42,6 +42,26 @@ fn retire owner int, slot int, worker task std.fs.Status = {
   assert fs.release next == std.fs.Ok
 }
 
+-- Cancel an idle mounted worker, then release the lease on its final notice.
+fn sessionlease = {
+  use sys.fs sys.fs.membership.journal
+  var table = fs.Sessions { }
+  var custody = journal.Custody { }
+  let notify, done = channel int fs.SESSIONS
+  let client, inbox = channel std.fs.Request 1
+  let out, replies = channel std.fs.Reply 1
+  fs.admit table custody std.fs.Attach { rx = inbox, tx = out, acknowledge = true, scope = 1 } std.fs.Ok false (clone notify) (clone done)
+  let admission = try recv replies
+  assert admission.status == std.fs.Ok
+  fs.leases[0].bound = true
+  journal.current.pinned = true
+  fs.sweep table custody
+  assert fs.leases[0].owner == 1 && fs.leases[0].retired && !fs.authorized 1
+  let slot = try recv done
+  assert slot == 0 && fs.finish table slot == 0 && fs.leases[0].owner == 0
+  drop client
+}
+
 fn main = {
   use std.fs
   let _, root = channel fs.Attach
@@ -61,5 +81,6 @@ fn main = {
   assert edited.status == fs.Ok
   retire 2 slot (go closing draft.file)
   retire 3 0 (go opening)
+  sessionlease ()
   print "fs: retired hashing reads and writes released their own slots\n"
 }

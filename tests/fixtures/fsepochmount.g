@@ -407,7 +407,8 @@ fn withdrawal = {
   let offset = sys.fs.STAGE_BYTES
   let sparse, length = fs.write (ref client) spilled.file offset "x"
   assert sparse == fs.Ok && length == 1
-  let hashed, sum = blobs.digest (sys.fs.slot 9001 spilled.file) "" (offset + 1)
+  let slot = sys.fs.slot 9001 spilled.file
+  let hashed, sum = blobs.digest slot "" (offset + 1) (ref sys.fs.files[slot].hashstate)
   let spillid = sha256 (fs.blobinfo (offset + 1) 0 (load int (fsepochread.checkedbody ()) 24) sum)
   assert hashed == blobs.Ok && (close spilled.file 98).status == fs.Denied
   assert (blobs.pin spillid).status == blobs.Unavailable

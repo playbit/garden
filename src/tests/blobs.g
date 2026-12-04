@@ -156,7 +156,8 @@ fn damage = {
   assert recordfinish (sha256 d) >= 0
   assert (blobs.pin (sha256 d)).status == blobs.Integrity
   assert recordedit 0 blobs.HEADER "abc" == 0
-  let checked, retained = blobs.prepare 0 3 100 200
+  var phase = sys.fs.Idle
+  let checked, retained = blobs.prepare 0 3 100 200 phase
   assert checked.status == blobs.Integrity && !retained
   assert recordadopt 0 0 == 0
   assert recordstage 66 == 0

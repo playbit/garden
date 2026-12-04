@@ -159,7 +159,7 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
   if !fs.same expected (fs.any ()) && (node < 0 || !fs.same expected reply.info.revision && (mode != fs.EDIT_INFO || target < 0 || !fs.same expected (tree.infoat target history.len).revision)) then reply.status = fs.Conflict
   if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then {
     f.hashstate = Hashing
-    reply.status = status (blobs.openpin reply.info.blob).status
+    reply.status = status (blobs.openpin reply.info.blob (ref f.hashstate)).status
     if f.hashstate == Retired then reply.status = fs.Denied
     f.hashstate = Idle
     f.verified = reply.status == fs.Ok
@@ -387,7 +387,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
   var preparation = blobs.Preparation { }
   if f.spilled && (f.size > blobs.EXTENT || epocharchive.active ()) then {
     f.hashstate = Hashing
-    let checked, exists = blobs.prepare i f.size created now
+    let checked, exists = blobs.prepare i f.size created now (ref f.hashstate)
     let retired = f.hashstate == Retired
     f.hashstate = Idle
     if retired then return fs.Reply { status = fs.Denied }
@@ -884,16 +884,13 @@ type Sessions = rec
   transferworker opt task int,
   webworker opt task int
 
--- Worker completion names its unique owner. A canceled worker may finish
--- after a fresh attach has already reused its slot.
-fn finish table ref Sessions, owner int = {
-  for i in 0..SESSIONS {
-    if leases[i].owner == owner then {
-      leases[i] = Lease { }
-      table.workers[i] = None
-      return
-    }
-  }
+-- A worker returns its slot just before exiting. A retired worker keeps
+-- counting toward the session limit until its completion arrives.
+fn finish table ref Sessions, slot int -> int = {
+  assert slot >= 0 && slot < SESSIONS && leases[slot].owner != 0
+  leases[slot] = Lease { }
+  table.workers[slot] = None
+  slot
 }
 
 fn sweep table ref Sessions, custody ref membership.journal.Custody = {
@@ -909,11 +906,11 @@ fn sweep table ref Sessions, custody ref membership.journal.Custody = {
     if !lease.bound || lease.retired || live && blobs.same lease.selection custody.subject.stamp.selection then continue
     leases[i].retired = true
     releasehandles lease.owner
-    if !lease.source then finish table lease.owner
+    if !lease.source then table.workers[i] = None
   }
 }
 
-fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int = {
+fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int, retired rchan int = {
   var slot = -1
   for i in 0..SESSIONS {
     if leases[i].owner == 0 then {
@@ -923,11 +920,9 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.At
   }
   if slot < 0 then {
     sweep table custody
-    for i in 0..SESSIONS {
-      if leases[i].owner == 0 then {
-        slot = i
-        break
-      }
+    slot = select {
+      recv retired i => finish table i
+      default => -1
     }
   }
   if slot >= 0 && table.count < 9223372036854775807 then {
@@ -943,7 +938,7 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.At
       table.gate.out = Some gate
     }
     leases[slot] = Lease { owner = table.count, source = source }
-    table.workers[slot] = Some (go serve table.count table.count a mounted dest keeper source notify)
+    table.workers[slot] = Some (go serve slot table.count a mounted dest keeper source notify)
   } else if a.acknowledge then {
     select {
       send a.tx std.fs.Reply { status = std.fs.Full } => { }
@@ -974,7 +969,7 @@ fn sessions m ref Mount, mounted std.fs.Status = {
   }
   let ask, checks = channel journal.Check
   table.gate.out = Some ask
-  let notify, retired = channel int 8
+  let notify, retired = channel int SESSIONS
   let _, idle = channel fs.Attach
   var source = idle
   if let root = m.source then {
@@ -991,9 +986,9 @@ fn sessions m ref Mount, mounted std.fs.Status = {
   loop {
     select {
       recv changes _ => sweep table custody
-      recv retired owner => finish table owner
-      recv m.root a => admit table custody a mounted false (clone notify)
-      recv source a => admit table custody a mounted true (clone notify)
+      recv retired i => { let _ = finish table i }
+      recv m.root a => admit table custody a mounted false (clone notify) (clone retired)
+      recv source a => admit table custody a mounted true (clone notify) (clone retired)
       recv checks request => {
         let owner = request.owner
         if journal.decide custody request == fs.Ok && custody.subject.valid then {
