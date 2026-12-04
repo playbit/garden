@@ -324,6 +324,21 @@ $(B)/obj/cell/start.o: CELL_FLAGS += $(CELL_ISA_FLAG)
 $(CELL_LIB_OBJS): $(B)/obj/cell-lib/%.o: lib/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
+# The runtime's 128-bit division (cell/div.c) on the host, under ASan and
+# UBSan: an app's loop count seldom has operands wider than 64 bits, and
+# this test is what runs the wider path. cell/cell.h, which div.c includes,
+# includes headers of cell/ and lib/.
+$(B)/divtest: cell/div.c cell/test/div_test.c $(wildcard cell/*.h lib/*.h) Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+
+$(B)/divtest.ok: $(B)/divtest
+	@echo "test $<"
+	@$<
+	@touch $@
+
 # ---- apps ----------------------------------------------------------------
 # C cells and tests keep their source path under _build. Every G namespace
 # that defines main builds its own .g.bin alongside the rest of the image.
@@ -696,7 +711,7 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 
 test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
-    $(B)/captest.ok $(B)/ringtest.ok
+    $(B)/captest.ok $(B)/ringtest.ok $(B)/divtest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
 
 # The trusted Linux launcher executes the flat Garden binary after confinement.
