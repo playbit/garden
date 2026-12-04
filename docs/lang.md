@@ -193,7 +193,7 @@ head of an ordinary call a local hides a builtin.
 | `slice T`, `str` | Read-only sequence, 16-byte header. `str` means `slice byte`. |
 | `ref T` | Read/write reference with a static root. |
 | `link T` | Signed 32-bit offset from its field to a `T` in the same pool or array. |
-| `opt T` | `Some v` or `None`. A value option has a tag and payload. `opt ref T` uses null and `opt link T` uses offset zero. |
+| `opt T` | `Some v` or `None`. A value option has a tag and payload. `opt ref T` uses null and `opt link T` uses offset zero. A slice has no option: `opt str` is `E026`, so hold the slice in a record and take an `opt` of that. |
 | `packed E` | Enum `E` sized to the end of its active variant. |
 | `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Mailbox`, `Display`, `Input`, `Clipboard`, `Space`, `Any`. |
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
