@@ -2244,17 +2244,14 @@ static uint32_t walk_args(
 }
 
 /* Whether a value of type t only reads through the references it holds:
- * a slice, an opt of one, or a tuple of those and of values that hold no
- * reference. Static data such a value may point into beside another root
- * neither ends nor shrinks, and nothing is written into it through the
- * value, so the other root alone bounds the value: it is no second root
- * that makes it wide (join_into, call_root). Decision: a slice alone, since
- * static data is also raw memory (N_AT), which a view or a ref writes. */
+ * a slice, or a tuple of slices and of values that hold no reference.
+ * Static data such a value may point into beside another root neither
+ * ends nor shrinks, and nothing is written into it through the value, so
+ * the other root alone bounds the value: it is no second root that makes
+ * it wide (join_into, call_root). Decision: a slice alone, since static
+ * data is also raw memory (N_AT), which a view or a ref writes. */
 static int read_only(struct stacks* st, uint32_t t) {
     const struct type* x = ty(st, type_through(st->ck, t));
-    if (x->kind == TY_OPT) {
-        x = ty(st, x->a);
-    }
     if (x->kind == TY_SLICE) {
         return 1;
     }
@@ -2262,12 +2259,8 @@ static int read_only(struct stacks* st, uint32_t t) {
         return 0;
     }
     for (uint32_t l = x->a; l != 0; l = ty(st, l)->b) {
-        uint32_t           p = type_through(st->ck, ty(st, l)->a);
-        const struct type* y = ty(st, p);
-        if (y->kind == TY_OPT) {
-            y = ty(st, y->a);
-        }
-        if (y->kind != TY_SLICE && (is_ref_type(st, p) || has_root(st, p))) {
+        uint32_t p = type_through(st->ck, ty(st, l)->a);
+        if (ty(st, p)->kind != TY_SLICE && (is_ref_type(st, p) || has_root(st, p))) {
             return 0;
         }
     }
@@ -3292,8 +3285,12 @@ static void join_into(struct stacks* st, struct xr* out, const struct xr* branch
     out->stacks |= w.stacks;
     as_borrow(st, out->type, &w); /* a branch borrowed as the form's reference */
     const struct xr* v = &w;
-    int              static_beside =
-        (out->root.kind == R_STATIC || v->root.kind == R_STATIC) && read_only(st, out->type);
+    /* either branch's type: out's may still be its first branch's (walk_if),
+     * and a slice is wanted only where a slice is, so one read-only branch
+     * makes the form read-only */
+    int static_beside =
+        (out->root.kind == R_STATIC || v->root.kind == R_STATIC)
+        && (read_only(st, out->type) || read_only(st, v->type));
     if (v->wide
         || (out->root.kind != R_NONE && v->root.kind != R_NONE && !root_eq(out->root, v->root)
             && !static_beside))

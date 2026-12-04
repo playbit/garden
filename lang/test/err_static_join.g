@@ -4,9 +4,9 @@
 -- that binding alone (lang.md 2, "Binding and references"): static data
 -- neither ends nor shrinks, and nothing is written into it through a
 -- slice. So a shrink of another binding under such a slice is no shrink
--- of its storage, whether the slice comes from an if in place, from a
--- function that returns either, as one value or one of two results, and
--- a shrink of the binding it may be a slice of still is.
+-- of its storage, whether the slice comes from an if in place, either arm
+-- first, or from a function that returns either, as one value or one of
+-- two results, and a shrink of the binding it may be a slice of still is.
 fn either bytes str, pos int -> str = if pos >= bytes.len then "" else bytes[pos..bytes.len]
 fn two bytes str, pos int -> str, int = {
   if pos >= bytes.len then return "", 0
@@ -18,9 +18,10 @@ fn apart = {
   let t = either tx 0
   let u, n = two tx 1
   let w = if tx.len > 9 then "" else tx[0..1]
+  let v = if tx.len > 9 then tx else ""
   push out 1
   trim out
-  print t u n w "\n"
+  print t u n w v "\n"
 }
 fn joined = {
   var out = buffer byte
