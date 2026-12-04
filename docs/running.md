@@ -960,13 +960,14 @@ python3 "$tool" offer _build/owner.peer.sock RECIPIENT_ID packet
 python3 "$tool" join-option OWNER_ID packet
 ```
 
-From a Playbit service checkout, the named recipient uses Node 25 or later
-and a file readable only by them containing their Playbit account key.
+From the root of the Playbit client source release that includes the invitation
+command, the named recipient uses Node 25 or later and a file readable only
+by them containing their Playbit account key.
 Select the environment whose issuer the Garden image pins. The public
 image uses `public`. The command writes the signed receipt to a new file.
 
 ```sh
-node service/ap/scripts/garden-invitation.mjs accept public EMAIL ACCOUNT_KEY_FILE OWNER_ID packet receipt
+node scripts/garden-invitation.mjs accept public EMAIL ACCOUNT_KEY_FILE OWNER_ID packet receipt
 ```
 
 Boot the recipient with the same filesystem binary and the complete
