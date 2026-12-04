@@ -344,6 +344,7 @@ def run(host, native, network, public_account):
         click("Sign out")
         # Let the handshake finish after Home submits sign-out. An old
         # account must not join even when the peer can still admit it.
+        label("Signing out", starts=True)
         gate.unlink()
         label("Sign in")
         deadline = time.monotonic() + 10
