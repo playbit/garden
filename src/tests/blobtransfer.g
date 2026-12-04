@@ -27,10 +27,10 @@ fn exchange q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile, 
         use std.ap
         var r = ap.Reader { }
         if !ap.writebytes stream (ap.identify p.account) then return blobs.Unavailable
-        let nonce = ap.challenge r stream
-        if nonce.len != 32 then return blobs.Unavailable
-        let signed, signature, expected = std.vault.accountproof v p.slot name p.account ap.BlobLogin nonce
-        if !signed || !ap.equal expected (arr 16 byte) && !ap.equal expected p.account || !ap.writebytes stream (ap.proofframe signature) then return blobs.Unavailable
+        var nonce = arr 32 byte
+        if !ap.challenge r stream nonce then return blobs.Unavailable
+        let proof = std.vault.accountproof v p.slot name p.account ap.BlobLogin nonce
+        if proof.status != std.vault.Ok || !ap.equal proof.account (arr 16 byte) && !ap.equal proof.account p.account || !ap.writebytes stream (ap.proofframe proof.data) then return blobs.Unavailable
         var state = ap.Session { }
         if ap.welcome r stream state != ap.Admitted then return blobs.Unavailable
       }

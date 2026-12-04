@@ -219,7 +219,8 @@ new names and then puts the one data item that names them.
 | Name | 64 bytes | |
 | Data value, message to sign, derive context, expand salt | 1,024 bytes | The AP client's identity is at most 528 bytes and a login transcript 562 |
 | Expand info | 256 bytes | |
-| Key item's secret | 16 to 64 bytes, 32 to sign | An account key is 16 bytes and an Ed25519 seed 32 |
+| Ordinary key item's secret | 16 to 64 bytes, 32 to sign | A classical account key is 16 bytes and an Ed25519 seed is 32 bytes |
+| Dual account credential | 68 bytes | The two deposit slots accept the account ID, classical secret and ML-DSA seed in one sealed `GAC1` row |
 | Ordinary or AP compartment items / value bytes | 16 / 4,096 | The AP client keeps an identity and two key pairs |
 | Filesystem compartment items / value bytes | 37 / 4,096 | Owner, writer and recipient keys, plus generated and imported secrets for 17 policies |
 | Rows in the root | 64 ordinary or AP, 37 reserved for the filesystem | Four ordinary or AP compartments and one filesystem compartment may be open at once |

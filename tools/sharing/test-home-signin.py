@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the Home dialog over a private guest Channel and a local QUIC relay."""
 import argparse
+import hashlib
 from home_clipboard import Clipboard
 import importlib.util
 import os
@@ -53,6 +54,7 @@ def run(host, native, dual):
         return pong.garden(op, name, *args).stdout
 
     staged = None
+    discovery = None
 
     def boot(opens=True, vault_exit=False):
         """Boot, give the vault the device secret and the AP cell the relay.
@@ -63,15 +65,21 @@ def run(host, native, dual):
         if staged:
             cli("boot", *clipboard.options, "service=0", "system=" + staged)
         else:
+            # Production gives the AP both blob and selected-store channels.
+            # Keep them live during the dual proof and concurrent profile reload.
+            storage = dual and not vault_exit
             cli("boot", *clipboard.options, "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
-                "quic=4", "quic_client=5", "peer=5", "clipboard=6", "vault=7", *["_build/apps/" + f + ".bin" for f in
+                "quic=4", "quic_client=5", "peer=5", "clipboard=6", "vault=7",
+                *(["fs=8", "replicator=9"] if storage else []), *["_build/apps/" + f + ".bin" for f in
                 ("home.g", "gateway", "source", "gpu", "quicprovider.g", "gardenap.g", "clipboard.g")],
-                "_build/tests/vaultend.g.bin" if vault_exit else "_build/apps/vault.g.bin")
+                "_build/tests/vaultend.g.bin" if vault_exit else "_build/apps/vault.g.bin",
+                *(["_build/apps/fs.g.bin", "_build/apps/replicator.bin"] if storage else []))
         live = True
         with socket.socket(socket.AF_UNIX) as raw:
             raw.connect(str(pong.BUILD / (name + ".peer.sock")))
+            ports = f"{port},{discovery.getsockname()[1]}" if discovery else port
             status = subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
-                                     host, port, "garden.test", private / "tls.crt", unlock]).returncode
+                                     host, ports, "garden.test", private / "tls.crt", unlock]).returncode
             if status != (0 if opens else 2):
                 raise RuntimeError(f"profile.mjs exited {status}")
             adapter.wait_log(name, b"Garden AP profile unlocked" if opens else b"Garden AP profile locked")
@@ -142,7 +150,8 @@ def run(host, native, dual):
             "init=_build/apps/init.bin", "gateway=_build/apps/gateway.bin",
             "source=_build/apps/source.bin", "gpu=_build/apps/gpu.bin", "home=_build/apps/home.g.bin",
             "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin",
-            "vault=_build/apps/vault.g.bin")).group(1)
+            "vault=_build/apps/vault.g.bin", *(["fs=_build/apps/fs.g.bin",
+            "replicator=_build/apps/replicator.bin"] if dual else []))).group(1)
         cli("shot", "-f", str(private / "signed-out.png"))
         click("Sign in")
         label("Email")
@@ -161,6 +170,10 @@ def run(host, native, dual):
         time.sleep(.4)
         assert '"alice"' not in tree()
         halt()
+        if dual:
+            # An unanswered UDP Initial keeps real blob discovery in flight.
+            discovery = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            discovery.bind((host, 0))
         boot()
         label("Sign in")
         local()
@@ -190,14 +203,34 @@ def run(host, native, dual):
         while not (private / "hold-email.seen").exists():
             if time.monotonic() > deadline: raise RuntimeError("fixture did not receive the proof")
             time.sleep(.05)
+        if discovery:
+            discovery.setblocking(False)
+            try:
+                while discovery.recv(65535):
+                    pass
+            except BlockingIOError:
+                pass
+            with socket.socket(socket.AF_UNIX) as port8:
+                port8.connect(str(pong.BUILD / (name + ".account")))
+                port8.sendall(bytes([0, 5, 2]) + socket.inet_aton(host))
+            discovery.settimeout(5)
+            assert len(discovery.recv(65535)) >= 1200
         subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".account"),
                         host, port, "garden.test", private / "tls.crt", unlock], check=True, timeout=25)
         time.sleep(.5)
         (private / "hold-email").unlink()
         label("alice")
-        assert (private / "capture").stat().st_size == 0
+        if discovery:
+            discovery.close()
+            discovery = None
+            print("Full AP grants admitted Home during discovery and profile reload", flush=True)
+        capture = private / "capture"
+        source_join = "10" + hashlib.sha256(b"garden.ap.source.topic.v1\0" + bytes.fromhex(root)).hexdigest()
+        assert source_join not in capture.read_text().splitlines()
+        if not dual:
+            assert capture.stat().st_size == 0
         cli("shot", "-f", str(private / "signed-in.png"))
-        print("Wrong key refused. Corrected key admitted with no topic join, a profile record during its verification notwithstanding", flush=True)
+        print("Wrong key refused. Corrected key admitted with no source topic join, a profile record during its verification notwithstanding", flush=True)
         halt()
         boot()
         label("alice")
@@ -237,14 +270,14 @@ def run(host, native, dual):
         local()
         print("Second account admitted after reconnect in the same Home", flush=True)
         # Warm this profile, then sign out while its next connection waits for TLS.
-        pong.src(name, "publish", root)
         routes = private / "routes"
+        before = capture.read_text().splitlines().count(source_join)
+        pong.src(name, "publish", root)
         deadline = time.monotonic() + 12
-        while not any(line.startswith("bob ") for line in routes.read_text().splitlines()):
+        while capture.read_text().splitlines().count(source_join) == before:
             if time.monotonic() >= deadline:
                 raise RuntimeError("Bob did not join before the sign-out test")
             time.sleep(.03)
-        previous = routes.read_bytes()
         click("bob")
         gate = private / "hold-handshake"
         gate.touch()
@@ -256,6 +289,7 @@ def run(host, native, dual):
             time.sleep(.03)
         click("Sign out")
         label("Sign in")
+        previous = routes.read_bytes()
         gate.unlink()
         deadline = time.monotonic() + 10
         while not (private / "hold-handshake.closed").exists():
@@ -345,6 +379,8 @@ def run(host, native, dual):
         print("Home reported an unconfirmed sign-out; the same disk reopened as Alice", flush=True)
         print("Synthetic screenshots:", private, flush=True)
     finally:
+        if discovery:
+            discovery.close()
         clipboard.close()
         if live: pong.garden("halt", name, check=False)
         if relay:

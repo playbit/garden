@@ -179,18 +179,19 @@ type Session = rec
 -- Admission ends at WELCOME. Only an explicit share joins a source topic.
 type Admission = enum#u32 Unreachable#0 | Refused#1 | Admitted#2
 
-fn challenge r ref Reader, s ref quic.Stream -> arr byte = {
+fn challenge r ref Reader, s ref quic.Stream, nonce ref arr 32 byte -> bool = {
   r.deadline = monotime () + 10sec
   let frame = readframe r s
-  if frame.len != 33 || frame[0] != CHALLENGE then return copy ""
-  copy frame[1..33]
+  if frame.len != 33 || frame[0] != CHALLENGE then return false
+  for i in 0..32 { nonce[i] = frame[1 + i] }
+  true
 }
 
 type Login = enum#u32 EmailLogin#1 | BlobLogin#2
 
--- What an account proves it owns its key by signing. The vault signs it
--- (std.vault.sign), so the caller can check that it still owns the account
--- between the challenge and the signed request.
+-- SignAccount reconstructs the protocol-specific transcript from the peer
+-- name, selector and nonce. A dual credential also binds its account and
+-- public keys before signing. The caller rechecks its account before send.
 fn transcript name str, identity str, login Login, nonce str -> arr byte = {
   assert nonce.len == 32
   var message = buffer 576 byte
@@ -209,12 +210,12 @@ fn transcript name str, identity str, login Login, nonce str -> arr byte = {
 
 const ACCOUNT_DOMAIN str = "garden.ap.account-proof.v1"
 
-fn proofframe signature str -> arr byte = {
+fn proofframe signature str -> buffer 3379 byte = {
   assert signature.len == 64 || signature.len == 3374 && signature[0] == 1
-  var request = buffer byte
+  var request = buffer 3379 byte
   for b in header PROOF signature.len { push request b }
   for b in signature { push request b }
-  copy request[0..request.len]
+  request
 }
 
 fn welcome r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
@@ -283,16 +284,14 @@ fn signedin r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
   Admitted
 }
 
-fn emailchallenge r ref Reader, s ref quic.Stream, email str -> arr byte = {
-  if !writeframe s SIGNIN email then return copy ""
+fn emailchallenge r ref Reader, s ref quic.Stream, email str, nonce ref arr 32 byte -> bool = {
+  if !writeframe s SIGNIN email then return false
   let n, op = prefix r s
   if n != 33 || op != CHALLENGE then {
     if n > 0 then r.malformed = true
-    return copy ""
+    return false
   }
-  var nonce = arr 32 byte
-  if !take r s nonce then return copy ""
-  copy nonce[0..32]
+  take r s nonce
 }
 
 fn snapshot r ref Reader, s ref quic.Stream, state ref Session -> bool = {

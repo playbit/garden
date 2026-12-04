@@ -243,8 +243,8 @@ sequenceDiagram
     Home->>Account: Email, slot, attempt
     Account->>Relay: SignIn
     Relay-->>Account: Fresh challenge
-    Account->>Vault: Transcript
-    Vault-->>Account: Signature
+    Account->>Vault: SignAccount with slot, peer name, protocol, selector and nonce
+    Vault-->>Account: Proof and canonical account ID for a dual credential
     Account->>Relay: Signed proof
     Relay->>Directory: Resolve email and read verifier and status
     Directory-->>Relay: Account ID, current public key and status

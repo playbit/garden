@@ -148,15 +148,15 @@ fn writepart s ref std.quic.Stream, bytes str, version int, deadline MonoTime ->
 }
 
 fn join p ref Profile, selection ref std.account.Selection, v ref std.vault.Link, s ref std.quic.Stream, r ref std.ap.Reader, state ref std.ap.Session, version int -> bool = {
-  use std.ap
+  use std.ap std.vault
   if !matches selection version p then return false
-  let nonce = ap.emailchallenge r s p.email
-  if nonce.len != 32 || !matches selection version p then return false
-  let signed, signature, expected = std.vault.accountproof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
-  if !signed || !ap.equal expected (arr 16 byte) && !ap.equal expected p.account || !matches selection version p then return false
-  if !writepart s (ap.proofframe signature) version r.deadline || ap.signedin r s state != ap.Admitted then return false
+  var nonce = arr 32 byte
+  if !ap.emailchallenge r s p.email nonce || !matches selection version p then return false
+  let proof = vault.accountproof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
+  if proof.status != vault.Ok || !ap.equal proof.account (arr 16 byte) && !ap.equal proof.account p.account || !matches selection version p then return false
+  if !writepart s (ap.proofframe proof.data) version r.deadline || ap.signedin r s state != ap.Admitted then return false
   if !matches selection version p || !ap.equal state.account p.account then return false
-  let derived, secret = std.vault.derive v (std.account.keyname p.slot) (context selection.logical)
+  let derived, secret = vault.derive v (std.account.keyname p.slot) (context selection.logical)
   if !derived || !matches selection version p then return false
   state.root = secret
   state.envelope = ap.StoreEnvelope
@@ -453,7 +453,8 @@ fn waitretry pending ref bool, clock ref std.quic.RetryClock, ms u32, changes rc
   false
 }
 
-fn serve service std.quic.Service, timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte, control wchan arr byte -> int = {
+fn serve service std.quic.Service, timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte, control wchan arr byte, started rchan bool -> int = {
+  if let _ = recv started then { } else return 0
   var q = service
   var clock = timer
   var v = keeper

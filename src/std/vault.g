@@ -51,19 +51,24 @@ type AccountReply = rec
   account arr 16 byte,
   data buffer 3374 byte
 
-fn accountproof v ref Link, slot byte, name str, identity str, login ap.Login, nonce str -> bool, arr byte, arr 16 byte = {
-  let zero = arr 16 byte
-  if slot < 1 || slot > 2 || name.len > 253 || identity.len < 1 || identity.len > 254 || nonce.len != 32 then return false, copy "", zero
-  var body = buffer 287 byte
-  push body (byte (u32 login))
-  for b in identity { push body b }
-  for b in nonce { push body b }
-  let encoded = collect v (submit v SignAccount Plain (account.keyname slot) "" body name)
+fn proofreply encoded str -> AccountReply = {
   if let reply = decode AccountReply encoded then {
-    if reply.status == Ok && (reply.data.len == 64 && ap.equal reply.account zero || reply.data.len == 3374 && reply.data[0] == 1 && !ap.equal reply.account zero) then return true, copy reply.data[0..reply.data.len], reply.account
+    let zero = arr 16 byte
+    if reply.status == Ok && (reply.data.len == 64 && ap.equal reply.account zero || reply.data.len == 3374 && reply.data[0] == 1 && !ap.equal reply.account zero) then return reply
   }
-  false, copy "", zero
+  AccountReply { status = Invalid }
 }
+
+fn submitproof v ref Link, slot byte, name str, identity str, login ap.Login, nonce str -> u32 = {
+  if slot < 1 || slot > 2 || name.len > 253 || identity.len < 1 || identity.len > 254 || nonce.len != 32 then return 0
+  var body = arr 287 byte
+  body[0] = byte (u32 login)
+  for i in 0..identity.len { body[1 + i] = identity[i] }
+  for i in 0..32 { body[1 + identity.len + i] = nonce[i] }
+  submit v SignAccount Plain (account.keyname slot) "" body[0..33 + identity.len] name
+}
+
+fn accountproof v ref Link, slot byte, name str, identity str, login ap.Login, nonce str -> AccountReply = proofreply (collect v (submitproof v slot name identity login nonce))
 
 -- A request's record, for a caller that serves or encodes it itself.
 fn request op Op, name str, data str -> opt Request = {

@@ -217,7 +217,9 @@ fn retryselection = {
   let service, calls = channel quic.Request
   let owner, input = channel arr byte
   let control, frames = channel arr byte
-  let worker = go store.serve quic.Service { service } quic.RetryClock { timer, expired } link input control
+  let start, started = channel bool 1
+  try send start true
+  let worker = go store.serve quic.Service { service } quic.RetryClock { timer, expired } link input control started
   let delay = try recv arms
   assert load u32 delay 0 == 100
   assert send ticks quic.StreamOffer { head = quic.Header { quic.WaitRetry, quic.Ok } }
