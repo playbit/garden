@@ -1040,6 +1040,14 @@ fn sessions m ref Mount, mounted std.fs.Status = {
       recv source a => admit table custody a mounted true (clone notify) (clone retired)
       recv checks request => {
         let owner = request.owner
+        if mounted == fs.Ok && !request.payload && epocharchive.fence == fs.Unavailable then {
+          if let held = custody.link then {
+            var keeper = held
+            let recovered = journal.recovery.recover keeper (ref custody.subject)
+            custody.link = Some keeper
+            if recovered == fs.Damaged then print "fs: damaged evidence for the signed close\n"
+          }
+        }
         if journal.decide custody request == fs.Ok && custody.subject.valid then {
           for i in 0..SESSIONS {
             let lease = ref leases[i]

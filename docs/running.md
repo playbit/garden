@@ -926,6 +926,11 @@ Source attaches before sign-in and acquires its configured subtree on the same
 channel after sign-in. It stays idle across sign-out and sign-in to the same
 account. The old session reports `Stale`, and a fresh session recovers the grant.
 
+Two more boots use a fresh disk and a signed close that lists a child before
+its parent. With only the child available, the archive makes no progress.
+After the parent envelope arrives, the filesystem recovers both edits
+offline. Repeating recovery adds no journal entries.
+
 The harness builds the filesystem owner from the production sources and
 `tests/fixtures/fsepochmount.g` in a temporary tree. That fixture supplies
 verified membership and statement evidence inside the mounted filesystem

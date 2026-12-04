@@ -528,6 +528,21 @@ fn base state ref State, i int, s ref epochs.Save, facts view resolver.Fact, gra
   fs.Ok
 }
 
+-- The encrypted descriptor list precedes the edit in each signed body.
+fn editoffset body str, copied bool -> int = {
+  let begin = if copied then 8 else 0
+  if body.len < begin + 64 || copied && load int body 0 <= 0 then return -1
+  let objects = load int body begin
+  let start = begin + 8
+  if objects < 0 || objects > epochwire.MEMBER_FACTS || body.len - start < objects * 32 + 56 then return -1
+  for i in 0..objects {
+    let pos = start + i * 32
+    if blobs.same body[pos..pos + 32] (arr 32 byte) then return -1
+  }
+  let tail = start + objects * 32
+  if body.len - tail > epochwire.BYTES - 96 then -1 else tail
+}
+
 -- The local evidence decoder interns alias domains. Keep its temporary
 -- table private until the archive accepts and persists the returned bytes.
 fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status = {
@@ -547,24 +562,10 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
   let grant = p.devices[j].entry
   let digest = sha256 bytes[0..STATEMENT]
   if grant.role != Writer || !blobs.same grant.account h.account || !std.mldsa.verify grant.writer (std.vault.fsdomain std.vault.WriterKey) digest bytes[STATEMENT..STATEMENT + SIG] then return fs.Denied
-  var start = 0
-  var source = if imported then IMPORT else 0
-  if copied then {
-    if body.len < 64 then return fs.Damaged
-    source = load int body 0
-    if source <= 0 then return fs.Damaged
-    start = 8
-  }
-  if body.len - start < 64 then return fs.Damaged
-  let objects = load int body start
-  start = start + 8
-  if objects < 0 || objects > epochwire.MEMBER_FACTS || body.len - start < objects * 32 + 56 then return fs.Damaged
-  for index in 0..objects {
-    let pos = start + 32 * index
-    if blobs.same body[pos..pos + 32] (arr 32 byte) then return fs.Damaged
-  }
-  start = start + objects * 32
-  if body.len - start > epochwire.BYTES - 96 then return fs.Damaged
+  let start = editoffset body copied
+  if start < 0 then return fs.Damaged
+  let source = if copied then load int body 0 else if imported then IMPORT else 0
+  let objects = load int body (if copied then 8 else 0)
   let tail = body[start..body.len]
   let e = try decode epochwire.Edit tail[0..56]
   let prefix = author h.fs h.device h.mount

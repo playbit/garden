@@ -1216,7 +1216,13 @@ ASCII `garden.fs.local.group.v1`, the 16-byte filesystem ID and the
 32-byte signed statement prefix digest. This write precedes the journal
 record containing the local receipt. A later close of the membership epoch
 can withdraw the file while the original group and save pin remain available.
-[Recovery implementation](../src/sys/fs/membership/journal.g)
+If a signed close arrived before its groups, the mounted filesystem checks
+its retained envelopes when a client requests access. For each missing publication it opens the addressed historical
+roster and envelope, matches the signed epoch, publication ID and digest
+to the close, and admits the writer statement in causal order. A missing
+dependency leaves the close pending. Once the last required group is
+durable, the ordinary journal replay restores the completed close offline.
+[Recovery implementation](../src/sys/fs/membership/journal/recovery.g)
 
 ### Verified membership journal (GRDNEPC1)
 
