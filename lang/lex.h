@@ -110,8 +110,9 @@ struct tok {
     uint8_t zero;  /* the name of a unit of the number 0 (set by the parser) */
 };
 
-/* Token and text budgets are independent; dense units can exhaust tokens first. */
-#define LEX_TOKENS_MAX (536u << 10)
+/* Token and text budgets are independent; dense units can exhaust tokens
+ * first. A quarter of SRC_MAX: src/'s full forms are about four bytes a token. */
+#define LEX_TOKENS_MAX (768u << 10)
 
 /* Tokenizes src[0..len) into toks, T_EOF last, each token's offset counted
  * from base: a file's place in the unit's text. With NULL toks, only count. Adds the bytes of

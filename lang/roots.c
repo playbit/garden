@@ -2785,6 +2785,19 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         hold_end(st, &hs);
         return;
     }
+    if (strncmp(bi->name, "std.atomic.", 11) == 0 && strcmp(bi->name, "std.atomic.fence") != 0) {
+        /* an atomic's offset and values evaluated first and its bytes
+         * last, as a store's (lang/cmsg.c xatomic) */
+        if (args == 0) {
+            return; /* reported by the checker */
+        }
+        uint32_t na = 1;
+        for (uint32_t a = at(st, args)->next; a != 0 && na < FN_PARAMS_MAX; a = at(st, a)->next) {
+            xwalk(st, a, P_VALUE, &xa[na++]);
+        }
+        xwalk(st, args, P_VALUE, &xa[0]);
+        return;
+    }
     if (strcmp(bi->name, "encode") == 0 || strcmp(bi->name, "store") == 0) {
         /* bytes carry a flat value (lang.md 3, "Messages are flat") and no
          * handle, which is a right rather than bytes; store takes a

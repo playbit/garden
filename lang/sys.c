@@ -59,6 +59,14 @@ static const struct builtin builtins[] = {
     { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
     { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
+    /* atomics on shared bytes (lang.md 2, "Atomics"; src/std/atomic.g):
+     * sequentially consistent, an integer at an aligned address, checked */
+    { "std.atomic.load", "str, int -> T", SB_LOAD }, /* std.atomic.load T bytes off */
+    { "std.atomic.store", "view byte, int, T", SB_NONE },
+    { "std.atomic.add", "view byte, int, T -> T", SB_NONE },  /* the old value */
+    { "std.atomic.swap", "view byte, int, T -> T", SB_NONE }, /* the old value */
+    { "std.atomic.cas", "view byte, int, T, T -> bool", SB_NONE },
+    { "std.atomic.fence", "", SB_NONE },
     { "std.replica.open", "str, view byte, bool -> int", SB_NONE },
     { "std.replica.publish", "ref wchan arr byte, u64, str -> int", SB_NONE },
     { "std.replica.limits", "str -> int", SB_NONE },

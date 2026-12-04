@@ -569,7 +569,7 @@ operand can retain a place that a later operand changes. These forms have specif
 | `place = e` | For an ordinary fixed-size assignment, evaluate `e`, then locate, check and write `place`. Rules for in-place construction appear below. |
 | `push xs v` | Evaluate `v`, then locate the buffer, check room and take the slot. A pushed slice-holding element is built in its slot. |
 | `for x in xs` | Take the initial length, read each element on its turn, stop early if the collection becomes shorter than the next index. Appends beyond the initial length are never visited. A view and `arr n T` have fixed lengths. Storage containing the iterated view, slice or inline array/buffer must remain live throughout. |
-| `load T bytes off`, `store bytes off v` | Evaluate offset, then value if present, then bytes. Check bounds just before access. |
+| `load T bytes off`, `store bytes off v`, the [atomics](#atomics) | Evaluate offset, then values if present, then bytes. Check bounds just before access. |
 | `sendraw ch bytes gift` | Evaluate the channel, then the gift, then the bytes. A gift’s source binding has moved when the bytes are evaluated. |
 
 A construction evaluates its ordinary fixed-size field operands before
@@ -753,10 +753,12 @@ use the [Garden source mirror](running.md#local-g-source-resources).
 The matching compiler can build the original revision directly.
 
 Device bindings are bodyless functions in `std.display`, `std.input` and
-`std.clipboard.device`. They resolve, render and travel with a program like
+`std.clipboard.device`, and the [atomics](#atomics) are in `std.atomic`.
+They resolve, render and travel with a program like
 ordinary namespace definitions. The declarations describe the value
 parameters and result. Calls to `std.display.info`, `std.display.frames`
-and `std.input.events` supply the result's record type `T` first.
+and `std.input.events` supply the result's record type `T` first, and
+`std.atomic.load` its integer type.
 
 A declaration's signature reads the prelude alone. A standalone text's own
 `type T` is not the `T` of `fn send ch wchan T, v T -> bool`. A caller of
@@ -805,6 +807,11 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `recordfinish key` | `int` | Empty key discards the stage. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
 | `std.display.info T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
+| `std.atomic.load T bytes off` | `T` | Read an integer of type `T` from a `str` in one [atomic](#atomics) step. |
+| `std.atomic.store bytes off v` | none | Write the integer `v` to a `view byte` in one atomic step. |
+| `std.atomic.add bytes off v`, `std.atomic.swap bytes off v` | `T` | Add `v` to the integer at `off`, wrapping, or write `v` over it, in one atomic step. Give the value that was there. |
+| `std.atomic.cas bytes off old new` | `bool` | Write `new` only if the integer at `off` is `old`, in one atomic step. Say whether it did. |
+| `std.atomic.fence ()` | none | Order every access before it before every access after it, as the atomics are ordered. |
 | `std.clipboard.device.open (ref device)` | `opt wchan arr byte, opt rchan arr byte` | Open one binary protocol session on a `cap Clipboard`. Both directional ends inherit the grant’s delegation rights. On refusal both are `None`. |
 | `std.display.map d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
@@ -823,6 +830,20 @@ consisting only of such calls without view arguments can flush after the loop.
 Literal writes can be queued. Data-stack bytes pass through a RAM page for
 `WRITE`. Counted arrays, literals and mapped objects can be written directly.
 A failed generated check reports the function and statement, then traps.
+
+#### Atomics
+
+The atomics of `std.atomic` read and write an integer (`int`, `byte`, `i8`
+to `i32`, `u16` to `u64`) in bytes that more than one party may access at
+once, such as a mapped Memory object that another cell reads. Each is one sequentially
+consistent step, the order of Go's `sync/atomic`: every cell sees all
+atomics and fences in one order that agrees with each cell's program order.
+The address, the start of the bytes plus the offset, must be a multiple of
+the integer's size, which the processor requires: a mapped object starts on
+a page, so there an offset that is a multiple of the size is enough. An
+access out of bounds or misaligned ends the cell. A float or a record, or a
+reference to an integer, is refused (`E008`): use `store` and `load` with an
+atomic as the flag that publishes it.
 
 ## 3) Memory: data stacks, roots and persistence
 
@@ -1657,7 +1678,8 @@ references in source order. This determines function, global and stack order. A 
    The last two passes stop at the first failing root.
 
 A standalone `.g` text supplies root-namespace definitions alongside the
-prelude and the standard device bindings. `lang fmt file.g` renders its text.
+prelude, the standard device bindings and `std.atomic`. `lang fmt file.g`
+renders its text.
 `lang check file.g [name]` checks every definition or the specified one and
 its reach. `lang build file.g` uses `main` as entry and includes all text
 definitions, even an unreferenced global’s initializer. `lang hash file.g main`
@@ -1665,7 +1687,7 @@ covers only `main` and what it reaches. To build an enrollable binary, use
 `lang build src name` with the named entry in a source directory. Whole-text
 binaries retain their extra initializers and carry no catalog interface.
 
-A source unit holds up to 548,864 tokens and 2,175 KiB of text, excluding
+A source unit holds up to 786,432 tokens and 3 MiB of text, excluding
 the two backticks around each quoted identifier. Other limits include 64 bytes
 per name of a definition, variant or namespace, eight namespace levels, 4,096
 definitions and free comments per file, and parser nesting depth 64. The bounded compiler tables
