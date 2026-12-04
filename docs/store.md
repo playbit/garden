@@ -1182,10 +1182,22 @@ can verify the close using its previous key. Other continuing devices can
 import their addressed wraps. The replacement gets its keys separately
 using the invitation it accepted.
 
-A delivery starts with `GRDNKPK2 || nonce_wrap[1169] || frames_size_le32`.
+A delivery starts with `GRDNKPK3 || nonce_wrap[1169] || frames_size_le32`.
 The hybrid nonce wrap is addressed to the new device. Its context epoch is
-SHA-256 of `garden.fs.reader.delivery.v2 || invitation_policy_head[32]`.
-There are two to seventeen pairs of length-prefixed transition boxes under
+SHA-256 of `garden.fs.reader.delivery.v3 || invitation_policy_head[32]`.
+The first length-prefixed transition box holds an inventory followed by
+the filesystem owner's 3,309-byte ML-DSA-65 signature. The inventory
+starts with a little-endian uint32 count and lists the sealed size
+(little-endian uint32) and signed statement ID (32 bytes) of each group in
+delivery order. The count is at most 64. The signature uses the owner
+context and signs SHA-256 of `garden.fs.reader.inventory.v1`, the canonical
+HPKE context binding, SHA-256 of the nonce wrap, SHA-256 of all subsequent
+length-prefixed epoch boxes and SHA-256 of the inventory, concatenated in
+that order. This binds the snapshot to the recipient, accepted predecessor
+and exact signed policy chain. The group inventory and signature stay
+encrypted to the recipient.
+
+Following the inventory are two to seventeen pairs of length-prefixed transition boxes under
 that random key, in epoch order, bound to the filesystem and invitation
 head. Each length prefix is a little-endian uint32. The first box for genesis holds the original founder verifier (32 bytes),
 the first successor’s 64-byte account signature on the founding device ID,
@@ -1223,6 +1235,10 @@ Each group is at most 71,073 bytes. The archive admits at most 64 groups
 in total. For a closed epoch the receiver verifies exact inclusion against
 the signed close and fills that close before advancing. For current groups
 it verifies the writer’s signature, device grant, epoch and dependencies.
+Before installing a policy, the receiver checks that the complete group
+stream length matches the signed inventory. It checks each frame's size and
+statement ID in order before admitting it. A transfer that drops a whole
+frame is refused. An older complete signed export can be replayed.
 Repeating delivery can add current groups under the same policy head.
 A retried installation accepts previously verified groups.
 

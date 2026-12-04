@@ -1,16 +1,16 @@
 fn deliver p ref Port, keeper ref std.vault.Link, target arr 16 byte, provider ref shared.Provider -> bool = {
-  use membership.journal
+  use membership.journal std.fs
   var package = buffer byte
   var self = journal.Subject { }
-  if !keys.emit keeper target self package then return false
+  if journal.grant keeper self 1 true != fs.Ok || !blobs.same journal.current.origin self.account.id then return false
   var groups = buffer epochwire.STATEMENTS history.Item
   let size = history.plan groups
-  if size < 0 then return false
+  if size < 0 || !keys.emit keeper target self groups package then return false
   if let port = provider.out then {
     provider.out = Some port
     if !retain keeper self provider then return false
   }
-  if journal.writerstamp self journal.current.history[journal.current.count - 1].head 1 keeper != std.fs.Ok then return false
+  if journal.writerstamp self journal.current.history[journal.current.count - 1].head 1 keeper != fs.Ok then return false
   if !reply p 0 (encode (u32 (package.len + size))) then return false
   history.sendbytes p package && history.sendgroups p keeper self groups
 }

@@ -213,14 +213,31 @@ def run(host, private, programs, accept):
             boot("alice", programs["delivery"], ["fsconsent=deliver." + ids["bob"]], online=True)
             phase("alice", "deliver", ids["bob"], update)
             halt("alice")
-            boot("bob", programs["delivery"], [instruction("--install")])
-            phase("bob", "install", ids["alice"], packet, receipt, update)
-            halt("bob")
+            # A saved transfer can end cleanly between groups or contain
+            # complete frames out of order. Keep the original signed inventory.
+            encoded = update.read_bytes()
+            prefix = 8 + 1169 + 4  # Package magic, addressed wrap and metadata length.
+            offset = prefix + int.from_bytes(encoded[prefix - 4:prefix], "little")
+            frames = []
+            while offset < len(encoded):
+                frames.append(offset)
+                assert encoded[offset + 4:offset + 12] == b"GRDNBOX1"
+                offset += 4 + int.from_bytes(encoded[offset:offset + 4], "little")
+            assert offset == len(encoded) and len(frames) >= 2
+            previous_frame, last_frame = frames[-2:]
+            incomplete = private / "missing-last-group.delivery"
+            incomplete.write_bytes(encoded[:last_frame])
+            reordered = private / "swapped-groups.delivery"
+            reordered.write_bytes(encoded[:previous_frame] + encoded[last_frame:] + encoded[previous_frame:last_frame])
+            for delivery in (incomplete, reordered, update):
+                boot("bob", programs["delivery"], [instruction("--install")])
+                phase("bob", "install", ids["alice"], packet, receipt, delivery, expected=(delivery == update))
+                halt("bob")
             for online in (True, False):
                 boot("bob", "_build/apps/fs.g.bin", client=programs["recovered"], online=online)
                 ap.wait_log(guests["bob"], b"verified files from both", seconds=60)
                 halt("bob")
-            print("The enrolled reader synced the new file at the same membership head and reopened it offline.", flush=True)
+            print("The reader refused missing and reordered groups, synced the complete delivery and reopened the new file offline.", flush=True)
             lost = subprocess.check_output(["python3", driver, "device-id", packet, device], text=True).strip()
             for path in (packet, receipt, device, challenge, answer, package):
                 path.rename(private / ("original-" + path.name))
