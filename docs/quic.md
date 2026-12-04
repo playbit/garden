@@ -2,10 +2,12 @@
 
 Milestone 13 uses a transport cell to connect a Garden application to an
 IPv4 peer using QUIC v1. The local application chooses the peer address,
-expected DNS name, ALPN and DER trust anchor. For the first peer these
-are a host UDP socket, the echo server's name, its per-run ALPN and the
-public certificate of its per-run test CA. The AP client supplies its own
-values. The QUIC cell keeps TLS secrets and packet buffers in volatile
+expected DNS name, ALPN and trust anchor. Callers can supply a DER
+certificate. The native G provider also accepts an ML-DSA-65 pin in the
+CONNECT request. The profile tool reads a PEM or DER public key and sends
+`GRDNPIN1` followed by the 64-byte SHA-512 digest of its DER
+SubjectPublicKeyInfo. The echo test uses the public certificate of its
+per-run CA and its own ALPN. The AP client supplies its configured values. The QUIC cell keeps TLS secrets and packet buffers in volatile
 cell memory. Linux supplies UDP, kernel randomness and a monotonic clock.
 Linux kTLS handles TLS records on an established TCP connection after the
 handshake. QUIC carries TLS handshake messages in CRYPTO frames over UDP

@@ -35,8 +35,9 @@ type Ticket = rec
   early bool,
   params Params
 
--- The hybrid ServerHello carries a 1,120-byte key share.
--- ClientHello (3 KiB), Initial (2 KiB), Handshake (64 KiB), and Finished.
+-- The transcript has room for ClientHello (3 KiB), Initial (2 KiB),
+-- Handshake (64 KiB), and Finished. The 64 KiB limit bounds reassembly
+-- of the peer's Handshake CRYPTO stream. Each message uses its actual length.
 type State = rec
   hsready bool,
   verified bool,
