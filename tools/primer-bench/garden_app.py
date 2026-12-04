@@ -16,7 +16,8 @@ that is halted at the end. Steps run in order:
   key NAME           press and release a key: enter escape backspace tab space
                      up down left right home end delete, a letter or digit, or
                      a kernel KEY_* code number
-  type TEXT          type TEXT (ASCII; capitals and symbols with shift)
+  type TEXT          type TEXT (ASCII; capitals and symbols with shift); quote
+                     a TEXT that holds a step word: type "write down notes"
   tree               print the app's scene nodes now
   console            print the app's console lines so far
   restart            stop the app's cell and start the same binary again; its
@@ -59,6 +60,10 @@ KEYS[' '] = 57
 
 class Failed(Exception):
     pass
+
+
+class BootFailed(Failed):
+    """The instance did not boot: no verdict on the program."""
 
 
 def exit_on_signals():
@@ -160,14 +165,25 @@ def take_slot(name):
                     pid = int(open(os.path.join(d, "pid")).read())
                     os.kill(pid, 0)
                 except (ValueError, FileNotFoundError):
-                    if time.time() - os.path.getmtime(d) > 30:
-                        shutil.rmtree(d, ignore_errors=True)
-                except ProcessLookupError:
+                    # Its holder is still writing it, or has just let it go.
                     try:
-                        reap(open(os.path.join(d, "name")).read().strip())
+                        if time.time() - os.path.getmtime(d) > 30:
+                            shutil.rmtree(d, ignore_errors=True)
                     except FileNotFoundError:
                         pass
-                    shutil.rmtree(d, ignore_errors=True)
+                except ProcessLookupError:
+                    # Rename it first, so that of several waiters one alone
+                    # reaps it, and none removes a slot another has retaken.
+                    mine = f"{d}.reap.{os.getpid()}"
+                    try:
+                        os.rename(d, mine)
+                    except FileNotFoundError:
+                        continue
+                    try:
+                        reap(open(os.path.join(mine, "name")).read().strip())
+                    except FileNotFoundError:
+                        pass
+                    shutil.rmtree(mine, ignore_errors=True)
         time.sleep(0.25)
     raise Failed(f"no VM slot free within {SLOT_WAIT} s: other runs hold all {SLOTS}; try again")
 
@@ -182,7 +198,7 @@ class Instance:
                             "compositor=0", "gateway=1", "gpu=2", "_build/apps/compositor.g.bin",
                             "_build/apps/gateway.bin", "_build/apps/gpu.bin"], timeout=90, check=False)
             if code != 0:
-                raise Failed("the instance did not boot (not your program's fault):\n" + out[-2000:])
+                raise BootFailed("the instance did not boot (not your program's fault):\n" + out[-2000:])
         except BaseException:
             reap(self.name)
             self.release()
@@ -252,7 +268,7 @@ def app_lines(text, cells):
         line = raw.strip()
         if not line:
             continue
-        m = re.match(r"sv: cell (\d+): .*started by cell (\d+)", line)
+        m = re.match(r"sv: cell (\d+): .*(?:started|spawned) by cell (\d+)", line)
         if m and int(m.group(2)) in ours:
             ours.add(int(m.group(1)))
         if line.startswith("sv:"):
@@ -412,28 +428,38 @@ def main(argv):
         print(__doc__)
         return 2
     program = argv[0].removesuffix(".main")
-    steps = []
-    for s in argv[1:]:
-        steps.append(s.split(" ") if " " in s else [s])
-    # Steps may come as separate words: join a step's words up to the next step word.
-    flat = [w for s in steps for w in s]
+    # A step is a step word and its arguments, as separate arguments or as
+    # one quoted argument ("click 100 80"). The text of type and clicktext
+    # is the argument after the word, whatever it holds, then any further
+    # arguments up to the next step word.
     ops = {"wait": 1, "click": 2, "clicktext": -1, "move": 2, "down": 1, "up": 1, "wheel": 2,
            "key": 1, "type": -1, "tree": 0, "console": 0, "restart": 0}
-    parsed, i = [], 0
-    while i < len(flat):
-        op = flat[i]
+    args, parsed, i = argv[1:], [], 0
+
+    def starts_step(a):
+        return a in ops or (" " in a and a.split(" ")[0] in ops)
+
+    while i < len(args):
+        a = args[i]
+        op = a.split(" ")[0]
         if op not in ops:
             print(f"run-app: {op}: not a step (see run-app --help)")
             return 2
-        n = ops[op]
-        if n >= 0:
-            parsed.append(flat[i:i + 1 + n])
-            i += 1 + n
+        if " " in a:
+            parsed.append([op, a[len(op):].strip()] if ops[op] < 0 else a.split())
+            i += 1
+        elif ops[op] >= 0:
+            parsed.append(args[i:i + 1 + ops[op]])
+            i += 1 + ops[op]
         else:
-            j = i + 1
-            while j < len(flat) and flat[j] not in ops:
+            if i + 1 >= len(args):
+                print(f"run-app: {op} needs a text")
+                return 2
+            words, j = [args[i + 1]], i + 2
+            while j < len(args) and not starts_step(args[j]):
+                words.append(args[j])
                 j += 1
-            parsed.append(flat[i:j])
+            parsed.append([op] + words)
             i = j
     outdir = os.path.join(STATE, "bin", os.path.basename(os.path.dirname(os.path.abspath(src))) or "x")
     try:

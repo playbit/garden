@@ -189,10 +189,16 @@ of the four, and ends its cell with exit status 0.
 """)
 def _(c):
     c.exited0(5000)
-    for l in ["worker 0: 5239625", "worker 1: 36552125", "worker 2: 99114625",
-              "worker 3: 192927125", "total 333833500"]:
+    want = ["worker 0: 5239625", "worker 1: 36552125", "worker 2: 99114625",
+            "worker 3: 192927125", "total 333833500"]
+    for l in want:
         c.line(l)
-    c.need(re.search(r"\bspawn\b", c.source) is not None, "the source spawns cells")
+    ls = c.lines()
+    if all(x in ls for x in want):
+        order = [ls.index(x) for x in want]
+        c.need(order == sorted(order), "the lines are in index order, the total last")
+    spawned = sum(1 for l in c.lines() if "spawned by cell" in l and " bytes at " in l)
+    c.need(spawned >= 4, f"four cells were spawned (the console shows {spawned})")
 
 
 # ---- Programs with a window ----
@@ -317,7 +323,8 @@ def _(c):
     n, nx, ny, cells = board()
     c.need(n == 64 and nx == 8 and ny == 8, f"64 squares of 40x40 in 8 columns and 8 rows (found {n}, {nx}x{ny})")
     if n == 64 and nx == 8 and ny == 8:
-        sq = [r for r in c.rects() if r[3] == 40 and r[4] == 40]
+        sq = [r for r in c.rects() if r[3] == 40 and r[4] == 40 and r[0] in
+              ("3c00200020002000", "3c0000003c000000", "3c003b003b003b00")]
         xs, ys = sorted(set(r[1] for r in sq)), sorted(set(r[2] for r in sq))
         gaps = {b - a for a, b in zip(xs, xs[1:])} | {b - a for a, b in zip(ys, ys[1:])}
         c.need(len(gaps) == 1, f"the same gap between neighbours (steps {sorted(gaps)})")
@@ -425,7 +432,8 @@ def _(c):
     c.step("type", "1000")
     c.step("key", "enter")
     c.need(c.wait_text("primes below 1000: 168", 10000), "primes below 1000: 168 next")
-    c.need(re.search(r"\bspawn\b", c.source) is not None, "the source spawns cells")
+    spawned = sum(1 for l in c.lines() if "spawned by cell" in l and " bytes at " in l)
+    c.need(spawned >= 2, f"a cell was spawned for each count (the console shows {spawned})")
     # A count that takes seconds, then typing while it runs: the field shows
     # what was typed only if the window's cell is not the one counting.
     c.step("type", "3000000000")

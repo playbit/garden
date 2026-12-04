@@ -47,8 +47,10 @@ def grade(ws, name):
     # check that raised, is an error: no verdict on the program, not cached.
     try:
         run = garden_app.Run(binary)
-    except (garden_app.Failed, subprocess.TimeoutExpired) as e:
+    except (garden_app.BootFailed, subprocess.TimeoutExpired) as e:
         return {"task": name, "ok": False, "error": True, "notes": ["grader error: " + str(e)[:1500]]}
+    except garden_app.Failed as e:
+        return {"task": name, "ok": False, "notes": ["FAIL " + str(e)[:1500]]}
     c = Check(run, source)
     error = False
     try:
@@ -61,9 +63,14 @@ def grade(ws, name):
         error = True
         c.notes.append("grader error: " + traceback.format_exc()[-800:])
     finally:
-        tree = run.tree()
-        lines = run.lines()
-        run.close()
+        tree, lines = [], []
+        try:
+            tree = run.tree()
+            lines = run.lines()
+        except Exception:
+            error = True
+        finally:
+            run.close()
     return {"task": name, "ok": c.ok, "error": error, "notes": c.notes, "tree": tree[-60:], "console": lines[-60:]}
 
 
