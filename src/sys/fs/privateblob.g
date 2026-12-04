@@ -147,7 +147,7 @@ fn stage domain ref Domain, file int, owner int, token std.fs.Token, inner std.f
     if wrote != blobs.Ok then return status wrote
     if i + 1 < count then yield ()
   }
-  let checked, retained = blobs.prepare (SEAL_SLOT + file) (storedsize size) 0 0
+  let checked, retained = blobs.prepare (SEAL_SLOT + file) (storedsize size) 0 0 (ref files[file].hashstate)
   if checked.status != blobs.Ok then return status checked.status
   let digest = try decode fs.Digest checked.pin.descriptor[32..64]
   var revision = Revision { inner, digest }
@@ -200,7 +200,8 @@ fn convertowned domain ref Domain, salt str, inner std.fs.BlobInfo, source ref b
 }
 
 fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = {
-  let checked = blobs.openpin plain.id
+  var phase = Idle
+  let checked = blobs.openpin plain.id phase
   if checked.status != blobs.Ok then return checked.status, arr 32 byte
   if !blobs.same checked.pin.descriptor plain.descriptor then return blobs.Integrity, arr 32 byte
   let size = load int plain.descriptor 8
@@ -221,7 +222,8 @@ fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = 
 
 -- A cached carrier's ID binds its zero times, exact size and raw digest.
 fn local expected ref blobs.Pin -> blobs.Result = {
-  let found = blobs.openpin expected.id
+  var phase = Idle
+  let found = blobs.openpin expected.id phase
   if found.status == blobs.Ok && !blobs.same found.pin.descriptor expected.descriptor then return blobs.Result { status = blobs.Integrity }
   found
 }
