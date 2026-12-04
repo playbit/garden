@@ -71,20 +71,55 @@ fn name msg str, pos ref int -> opt buffer 255 byte = {
 
 type Answer = enum#byte Ignore#0 | Failed#1 | Resolved#2 | RetryPlain#3
 
--- RFC 6891 section 7. OPT may appear anywhere in the additional section.
-fn formerr msg str, start int, edns bool -> Answer = {
-  let answers = word msg 6 + word msg 8
-  var plain = edns
-  var p = start
-  for i in 0..answers + word msg 10 {
-    if let _ = name msg p then { } else return Ignore
-    if p + 10 > msg.len then return Ignore
-    if i >= answers && word msg p == 41 then plain = false
-    p = p + 10 + word msg (p + 8)
-    if p > msg.len then return Ignore
+-- Both names are expanded wire names. A zone can start at any label.
+fn inzone host str, zone str -> bool = {
+  var p = 0
+  while host.len - p > zone.len { p = p + 1 + int host[p] }
+  x509.equal host[p..host.len] zone
+}
+
+-- RFC 6891 section 6.1.2. Skip each option's code, length and opaque data.
+fn options data str -> bool = {
+  var p = 0
+  while p < data.len {
+    if data.len - p < 4 then return false
+    p = p + 4 + word data (p + 2)
   }
-  if p != msg.len then return Ignore
-  if plain then RetryPlain else Failed
+  p == data.len
+}
+
+-- RFC 2308 section 2.2 and RFC 6891 section 7. For NOERROR the answer
+-- section has been consumed and host is the final CNAME target. Error
+-- replies can also have answer records, which still precede Authority.
+fn negative msg str, start int, host str, edns bool -> Answer = {
+  let rcode = msg[3] & 15
+  var result = if rcode == 0 then Ignore else if rcode == 1 && edns then RetryPlain else Failed
+  var allowopt = edns
+  let additional = word msg 6 + word msg 8
+  var p = start
+  let first = if rcode == 0 then word msg 6 else 0
+  for i in first..additional + word msg 10 {
+    let record = p
+    if let owner = name msg p then {
+      if p + 10 > msg.len then return Ignore
+      let kind = word msg p
+      let end = p + 10 + word msg (p + 8)
+      if end > msg.len then return Ignore
+      if kind == 41 then {
+        if rcode == 0 then {
+          if !allowopt || i < additional || msg[record] != 0 || word msg (p + 4) != 0 || !options msg[p + 10..end] then return Ignore
+          allowopt = false
+        } else if i >= additional && result == RetryPlain then result = Failed
+      } else if rcode == 0 && i < additional && kind == 6 && word msg (p + 2) == 1 then {
+        p = p + 10
+        for _ in 0..2 { if let _ = name msg[0..end] p then { } else return Ignore }
+        if end - p != 20 then return Ignore
+        if inzone host owner then result = Failed
+      }
+      p = end
+    } else return Ignore
+  }
+  if p == msg.len then result else Ignore
 }
 
 fn answer msg str, query str, ip ref arr 4 byte -> Answer = {
@@ -93,39 +128,50 @@ fn answer msg str, query str, ip ref arr 4 byte -> Answer = {
   let questionend = query.len - (if edns then OPT_SIZE else 0)
   if questionend < 18 then return Ignore
   let rcode = msg[3] & 15
-  if word msg 4 == 0 && rcode == 1 && msg[2] & 2 == 0 then return formerr msg 12 edns
+  if word msg 4 == 0 && rcode == 1 && msg[2] & 2 == 0 then return negative msg 12 "" edns
   if word msg 4 != 1 then return Ignore
   var p = 12
   if let echoed = name msg p then {
     if !x509.equal echoed query[12..questionend - 4] || p + 4 > msg.len || word msg p != 1 || word msg (p + 2) != 1 then return Ignore
     p = p + 4
     if msg[2] & 2 != 0 then return Failed
-    if rcode == 1 then return formerr msg p edns
+    if rcode == 1 || rcode == 3 then return negative msg p echoed edns
     if rcode != 0 then return Ignore
     var owner = echoed
-    for _ in 0..word msg 6 {
-      if let actual = name msg p then {
-        if p + 10 > msg.len then return Ignore
-        let kind = word msg p
-        let class = word msg (p + 2)
-        let size = word msg (p + 8)
-        p = p + 10
-        if size > msg.len - p then return Ignore
-        if class == 1 && x509.equal owner actual then {
-          if kind == 1 && size == 4 then {
-            for i in 0..4 { ip[i] = msg[p + i] }
-            return Resolved
+    let start = p
+    let answers = word msg 6
+    var remaining = answers
+    loop {
+      let before = remaining
+      p = start
+      for _ in 0..answers {
+        if let actual = name msg p then {
+          if p + 10 > msg.len then return Ignore
+          let kind = word msg p
+          let class = word msg (p + 2)
+          let size = word msg (p + 8)
+          p = p + 10
+          if size > msg.len - p || kind == 41 then return Ignore
+          if class == 1 && x509.equal owner actual then {
+            if kind == 1 then {
+              if size != 4 then return Ignore
+              for i in 0..4 { ip[i] = msg[p + i] }
+              return Resolved
+            }
+            if kind == 5 then {
+              if remaining == 0 then return Ignore
+              remaining = remaining - 1
+              var end = p
+              if let alias = name msg[0..p + size] end then {
+                if end != p + size then return Ignore
+                owner = alias
+              } else return Ignore
+            }
           }
-          if kind == 5 then {
-            var end = p
-            if let alias = name msg end then {
-              if end != p + size then return Ignore
-              owner = alias
-            } else return Ignore
-          }
-        }
-        p = p + size
-      } else return Ignore
+          p = p + size
+        } else return Ignore
+      }
+      if before == remaining then return negative msg p owner edns
     }
   }
   Ignore

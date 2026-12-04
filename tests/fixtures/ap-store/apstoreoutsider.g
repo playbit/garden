@@ -52,9 +52,9 @@ fn main = {
   let fromvault = compartment.vault
   var q = std.quic.Service { try service }
   var v = vault.link (try tovault) (try fromvault)
-  var closed = false
-  var carry = buffer 8000 byte
-  let record = try ap.portrecord (try records) closed carry
+  let profiles = try records
+  var record = try recv profiles
+  while record.len == 0 { record = try recv profiles }
   var enrollment = ap.Enrollment { }
   ap.active = try ap.profile record enrollment
   let done = ap.provision std.quic.Service { clone q.out } (vault.share v) enrollment false

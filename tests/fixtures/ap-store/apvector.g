@@ -355,43 +355,39 @@ fn retirewrite commands rchan arr byte, replies wchan arr byte, status std.quic.
 -- The optional enrollment precedes the read CA, its length and the blob port.
 fn profiles = {
   use sys.ap
-  var record = arr 40 byte
-  record[1] = 12
-  record[2] = 1
-  record[8] = 1
+  var record = arr 38 byte
+  record[0] = 1
+  record[6] = 1
+  record[7] = 1
   record[9] = 1
-  record[11] = 1
-  record[12] = 97
-  record[13] = 77
+  record[10] = 97
+  record[11] = 77
   var e = ap.Enrollment { }
-  let relay = try ap.profile record[0..14] e
+  let relay = try ap.profile record[0..12] e
   assert relay.casize == 1 && relay.ca[0] == 77 && relay.blobport == 0 && relay.readcasize == 0 && e.slot == 0
-  record[1] = 14
-  record[2] = 3
-  record[15] = 2
-  let blob = try ap.profile record[0..16] e
+  record[0] = 3
+  record[13] = 2
+  let blob = try ap.profile record[0..14] e
   assert blob.blobport == 2 && blob.readcasize == 0 && e.slot == 0
-  record[1] = 18
-  record[2] = 4
-  record[14] = 88
-  record[15] = 99
-  record[17] = 2
-  record[19] = 3
-  let distinct = try ap.profile record[0..20] e
+  record[0] = 4
+  record[12] = 88
+  record[13] = 99
+  record[15] = 2
+  record[17] = 3
+  let distinct = try ap.profile record[0..18] e
   assert distinct.casize == 1 && distinct.readcasize == 2 && distinct.blobport == 3 && e.slot == 0
   assert distinct.ca[0] == 77 && distinct.ca[1] == 88 && distinct.ca[2] == 99
-  record[17] = 4
-  if let _ = ap.profile record[0..20] e then panic "oversized read CA"
-  record[17] = 0
-  if let _ = ap.profile record[0..20] e then panic "empty read CA"
-  record[1] = 38
-  record[14] = 2
-  for i in 0..16 { record[15 + i] = byte i }
-  for i in 0..3 { record[31 + i] = "a@b"[i] }
-  record[34] = 88
-  record[35] = 99
-  record[37] = 2
-  record[39] = 3
+  record[15] = 4
+  if let _ = ap.profile record[0..18] e then panic "oversized read CA"
+  record[15] = 0
+  if let _ = ap.profile record[0..18] e then panic "empty read CA"
+  record[12] = 2
+  for i in 0..16 { record[13 + i] = byte i }
+  for i in 0..3 { record[29 + i] = "a@b"[i] }
+  record[32] = 88
+  record[33] = 99
+  record[35] = 2
+  record[37] = 3
   let enrolled = try ap.profile record e
   assert enrolled.blobport == 3 && enrolled.readcasize == 2 && enrolled.ca[1] == 88 && enrolled.ca[2] == 99
   assert e.slot == 2 && e.account[15] == 15 && std.ap.equal e.email "a@b"

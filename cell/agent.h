@@ -147,6 +147,9 @@ struct agent_header {
 /* Operator port only. The payload is an inactive data label, 1..SYS_BOOT_PATH_MAX-1 bytes. */
 #define AGENT_RETIRE 32
 
+/* Operator port only. One provisioning message to AP on an apsetup=1 boot. */
+#define AGENT_AP_SETUP 33
+
 /* The cell a STOP, a PAUSE or a RESUME acts on as a record showed it: its
  * index and its incarnation, the CELL's (struct sys_inspect_cell), so that
  * a cell that started in the slot since is refused, SYS_E_INVALID. The

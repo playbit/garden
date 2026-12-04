@@ -24,7 +24,16 @@ spec.loader.exec_module(vault)
 adapter, pong, BUILD = vault.adapter, vault.pong, vault.BUILD
 
 # Linux input codes of the US layout (linux/input-event-codes.h).
-LETTERS = dict(zip("qwertyuiop", range(16, 26))) | dict(zip("asdfghjkl", range(30, 39))) | dict(zip("zxcvbnm", range(44, 51)))
+KEYS = {}
+for first, plain, shifted in (
+    (2, "1234567890-=", "!@#$%^&*()_+"),
+    (16, "qwertyuiop[]", "QWERTYUIOP{}"),
+    (30, "asdfghjkl;'`", 'ASDFGHJKL:"~'),
+    (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
+):
+    for offset, (lower, upper) in enumerate(zip(plain, shifted)):
+        KEYS[lower] = (first + offset, False)
+        KEYS[upper] = (first + offset, True)
 SHIFT, TAB, ENTER, F12 = 42, 15, 28, 88
 RESTARTS = 9
 
@@ -32,9 +41,7 @@ RESTARTS = 9
 def strokes(text):
     events = []
     for c in text:
-        shifted = c.isupper() or c == "@"
-        code = LETTERS.get(c.lower()) or {"@": 3, ".": 52}.get(c) or (int(c) + 1 if c in "123456789" else None)
-        assert code, f"no key for {c!r}"
+        code, shifted = KEYS[c]
         events += ([f"key {SHIFT} down"] if shifted else []) + [f"key {code} down", f"key {code} up"]
         events += [f"key {SHIFT} up"] if shifted else []
     return events
@@ -84,11 +91,11 @@ def run(host):
         nonlocal live
         # fs= with Home and the AP client: the line whose grants to the AP client take two messages.
         cli("boot", "offscreen=1", "service=0", "home=0", "gateway=1", "source=2", "gpu=3", "quic=4",
-            "quic_client=5", "peer=5", "vault=6", "fs=7", home, "_build/apps/gateway.bin", "_build/apps/source.bin",
+            "gardenap=5", "apsetup=1", "vault=6", "fs=7", home, "_build/apps/gateway.bin", "_build/apps/source.bin",
             "_build/apps/gpu.bin", "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin",
             "_build/apps/vault.g.bin", "_build/apps/fs.g.bin")
         live = True
-        subprocess.run(["node", "host/macos/profile.mjs", BUILD / (name + ".account"), host, port, "garden.test",
+        subprocess.run(["node", "host/macos/profile.mjs", BUILD / (name + ".sock"), host, port, "garden.test",
                         private / "tls.crt", private / "device.secret"], cwd=pong.REPO, check=True, timeout=25)
         adapter.wait_log(name, b"Garden AP profile unlocked")
 

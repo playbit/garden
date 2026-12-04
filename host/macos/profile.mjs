@@ -1,39 +1,69 @@
-// Unlock the vault of a named VM and tell its AP cell where the relay is,
-// and optionally enroll an account. The device secret and the account key
-// travel only on the vault's local Unix socket, to the vault's cell. The
-// profile socket carries no key (docs/vault.md).
+// Unlock a named VM and optionally provision its AP through the agent.
+// The device secret and account key travel on the vault's local socket
+// directly to the vault cell (docs/vault.md).
 import { randomBytes, X509Certificate } from 'node:crypto';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve4 } from 'node:dns/promises';
 import { createConnection, isIPv4 } from 'node:net';
 import { dirname } from 'node:path';
 
+// AGENT_AP_SETUP is one message to the development AP. The gateway
+// acknowledges the send with DONE. EXITED records may arrive first.
+const AP_SETUP = 33, DONE = 107, ERROR = 108;
+async function setup(path, body) {
+  const client = createConnection(path);
+  client.setTimeout(10000, () => client.destroy(Error('AP setup timed out')));
+  const header = Buffer.alloc(8);
+  header.writeUInt32LE(AP_SETUP);
+  header.writeUInt32LE(body.length, 4);
+  client.write(Buffer.concat([header, body]));
+  let bytes = Buffer.alloc(0);
+  try {
+    for await (const chunk of client) {
+      bytes = Buffer.concat([bytes, chunk]);
+      while (bytes.length >= 8) {
+        const type = bytes.readUInt32LE();
+        const size = bytes.readUInt32LE(4);
+        if (size > 1048576) throw Error('invalid agent response');
+        if (bytes.length < 8 + size) break;
+        if (type === DONE && size === 16 && bytes.readUInt32LE(8) === AP_SETUP) {
+          const result = bytes.readBigInt64LE(16);
+          if (result < 0n) throw Error(`AP setup refused (${result})`);
+          return;
+        }
+        if (type === ERROR) throw Error('agent refused AP setup');
+        bytes = bytes.subarray(8 + size);
+      }
+    }
+    throw Error('agent closed before acknowledging AP setup');
+  } finally {
+    client.destroy();
+  }
+}
+
 const args = process.argv.slice(2);
+if (args.length === 2 && args[0] === '--record') {
+  await setup(args[1], readFileSync(0));
+  process.exit(0);
+}
 const [socket, ...profile] = args;
-const publicName = 'ap.playbit.garden';
-// The short form uses public DNS and a CA root that survives leaf renewal.
-// The explicit form also serves local relays with an independent TLS name.
+const custom = args.length === 6 || args.length === 9;
 const [host, portPair, name, cert, secretPath, account, seedFile, email] =
-  [2, 5].includes(args.length)
-    ? [publicName, '443,4434', publicName, new URL('./amazon-root-ca-3.pem', import.meta.url), ...profile]
-    : profile;
+  custom ? profile : [null, null, null, null, ...profile];
 const [portText, blobPort] = (portPair ?? '').split(',');
 const portNumber = s => /^[0-9]+$/.test(s) && +s > 0 && +s <= 65535;
-if ((portPair ?? '').split(',').length > 2 || (blobPort !== undefined && !portNumber(blobPort)) ||
-    ![2, 5, 6, 9].includes(args.length) ||
-    !/^[a-z0-9.-]{1,253}$/.test(name ?? '') ||
-    !portNumber(portText)) {
-  throw Error('usage: node profile.mjs SOCKET [HOST RELAY-PORT[,PUBLIC-BLOB-PORT] TLS-NAME CA-PEM] DEVICE-SECRET-FILE [ACCOUNT-HEX SEED-FILE EMAIL]');
+if (![2, 5, 6, 9].includes(args.length) ||
+    (custom && (portPair.split(',').length > 2 || (blobPort !== undefined && !portNumber(blobPort)) ||
+     !/^[a-z0-9.-]{1,253}$/.test(name) || !portNumber(portText) || (!isIPv4(host) && host !== name)))) {
+  throw Error('usage: node profile.mjs VAULT.vault DEVICE-SECRET-FILE or profile.mjs AGENT.sock [IPv4-OR-TLS-NAME RELAY-PORT[,BLOB-PORT] TLS-NAME CA-FILE] DEVICE-SECRET-FILE [ACCOUNT-HEX SEED-FILE EMAIL]');
 }
-if (!socket.endsWith('.account')) {
-  throw Error('expected the named Garden account socket (<name>.account)');
-}
-const vaultSocket = socket.slice(0, -'.account'.length) + '.vault';
+const vaultOnly = args.length === 2 && socket.endsWith('.vault');
+if (!vaultOnly && !socket.endsWith('.sock')) throw Error('expected the named Garden agent socket (<name>.sock)');
+const vaultSocket = vaultOnly ? socket : socket.slice(0, -'.sock'.length) + '.vault';
 const directory = lstatSync(dirname(socket));
 if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o022)) {
   throw Error('expected a socket directory writable only by its owner');
 }
-for (const path of [socket, vaultSocket]) {
+for (const path of vaultOnly ? [vaultSocket] : [socket, vaultSocket]) {
   const endpoint = lstatSync(path);
   if (!endpoint.isSocket() || endpoint.uid !== process.getuid()) {
     throw Error(`expected your local Garden socket at ${path}`);
@@ -52,9 +82,7 @@ function readPrivate(path) {
   }
 }
 
-const ip = isIPv4(host) ? host : (await resolve4(host))[0];
-if (!isIPv4(ip)) throw Error('profile endpoint has no IPv4 address');
-const ca = new X509Certificate(readFileSync(cert)).raw;
+const ca = custom ? new X509Certificate(readFileSync(cert)).raw : Buffer.alloc(0);
 const readCAFile = process.env.GARDEN_BLOB_CA;
 if (readCAFile && !blobPort) throw Error('GARDEN_BLOB_CA requires a public blob port');
 const readCA = readCAFile ? new X509Certificate(readFileSync(readCAFile)).raw : undefined;
@@ -88,8 +116,11 @@ if (account) {
 }
 const secret = readPrivate(secretPath);
 if (secret.length !== 32) throw Error('expected a 32-byte device secret');
-const length = provider.length + 12 + name.length + ca.length + enrollment.length;
-if (length > 3980) throw Error('profile exceeds the guest limit');
+const length = provider.length + 10 + (name?.length ?? 0) + ca.length + enrollment.length;
+if (length > 3978) throw Error('profile exceeds the guest limit');
+
+// Verify the route to this AP before committing an enrollment key to a vault slot.
+if (accountKey) await setup(socket, Buffer.alloc(0));
 
 // The vault answers each record with 0, 6, the kind, a status and the
 // record's tag. An answer with another tag is one an earlier run left.
@@ -131,28 +162,21 @@ if (opened === OK && accountKey) {
   if (!slot) throw Error('both account key slots are in use: restart the instance and run this once without an account, which clears an abandoned attempt');
   enrollment[0] = slot;
 }
-// Closed whole, as the profile socket is below.
 vault.destroy();
 if (opened === LOCKED) {
-  // The AP cell hears where the relay is. Its profile is locked, or open
-  // under the secret that did open the vault.
   console.error('this device secret does not open the vault');
   process.exitCode = 2;
   enrollment = Buffer.alloc(0);
 }
 
-const header = Buffer.alloc(12);
-header.writeUInt16BE(provider.length + 10 + name.length + ca.length + enrollment.length);
-header[2] = readCA ? 4 : blobPort ? 3 : 1;
-Buffer.from(ip.split('.').map(Number)).copy(header, 3);
-header.writeUInt16BE(+portText, 7);
-header[9] = name.length;
-header.writeUInt16BE(ca.length, 10);
-// The record is the kernel's once the write returns, and the runner reads it
-// from there. Close then. A half-close that waits for the runner to close in
-// turn hung about one run in a hundred, when the runner saw the bytes and
-// never the half-close, until this side's timer ended it ten seconds later.
-const port = createConnection(socket);
-port.setTimeout(10000, () => port.destroy(Error('profile socket timed out')));
-port.once('error', e => { console.error(e.message); process.exitCode = 1; });
-port.once('connect', () => port.write(Buffer.concat([header, Buffer.from(name), ca, enrollment, provider]), () => port.destroy()));
+if (custom) {
+  const header = Buffer.alloc(10);
+  header[0] = readCA ? 4 : blobPort ? 3 : 1;
+  if (isIPv4(host)) Buffer.from(host.split('.').map(Number)).copy(header, 1);
+  header.writeUInt16BE(+portText, 5);
+  header[7] = name.length;
+  header.writeUInt16BE(ca.length, 8);
+  await setup(socket, Buffer.concat([header, Buffer.from(name), ca, enrollment, provider]));
+} else if (!vaultOnly) {
+  await setup(socket, Buffer.concat([Buffer.from([0]), enrollment]));
+}

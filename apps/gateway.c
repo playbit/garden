@@ -85,6 +85,8 @@ static uint64_t errors;
  * for the halt line (docs/m6.md 8, acceptance 6). */
 static uint64_t inspect_calls, inspect_min, inspect_max, inspect_sum;
 
+static int64_t ap_setup; /* SEND only, granted on explicit development boots */
+
 /* The home: a root's home's Channel, from a CLIENT naming it, the clone
  * with SEND and the one with RECV; 0 for none, or once it closed. */
 static int64_t  home_send, home_recv;
@@ -1109,6 +1111,17 @@ static void run_pass(const uint8_t* payload) {
 
 static void record(const struct agent_header* h, const uint8_t* payload) {
     switch (h->type) {
+        case AGENT_AP_SETUP:
+            if (h->size > SYS_MSG_MAX) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            done(
+                h->type,
+                ap_setup ? cell_msg_send(ap_setup, h->size ? payload : NULL, h->size, NULL, 0, 0)
+                         : SYS_E_RIGHTS);
+            return;
         case AGENT_PING:
             if (h->size != 8) {
                 error(h, AGENT_E_SIZE);
@@ -1962,6 +1975,11 @@ static void boot_message(const struct sys_event* e) {
             }
             standing_wanted = 1;
             break;
+        case SYS_BOOT_AP_SETUP:
+            if (ap_setup || e->ncaps != 1)
+                fail("invalid AP setup grant");
+            ap_setup = (int64_t)e->caps[0];
+            return;
         case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
         case SYS_BOOT_INPUT:  input = (int64_t)e->caps[0]; break;
         case SYS_BOOT_INIT:   init = (int64_t)e->caps[0]; return;

@@ -89,6 +89,10 @@ global hostreader opt task int
 -- it, at the unlock source's first device secret or with no source at all.
 global gate opt wchan bool
 
+-- The built-in AP profile waits for this writer to close if the first
+-- unlock failed. Opening the vault a second time needs no host AP message.
+global openwake opt wchan arr byte
+
 fn same a str, b str -> bool = {
   if a.len != b.len then return false
   for i in 0..a.len { if a[i] != b[i] then return false }
@@ -133,13 +137,17 @@ fn opened = {
   if kept.version == VERSION then { for i in 0..FS_ITEMS { kept.filesystem[i] = Row { } } }
   state = Open
   for i in 0..CLIENTS { if compartments[i].live then enter compartments[i] }
-  if ready () != std.vault.Ok then return
+  if ready () != std.vault.Ok then {
+    openwake = None
+    return
+  }
   if retirement.pending then {
     var account = Compartment { account = true, label = retirement.label }
     enter account
     let _ = completeout account
   }
   tier.unavailable = tier.restore ()
+  openwake = None
 }
 
 -- AES-256-GCM under a key used for one row. The nonce is constant.
@@ -756,7 +764,8 @@ const GRANT_ERASE int = 5
 const GRANT_PROGRAM int = 6
 const GRANT_SELECTION int = 7
 const GRANT_NOTIFY int = 8
-const GRANT_FILESYSTEM int = 9
+const GRANT_OPEN int = 9
+const GRANT_FILESYSTEM int = 10
 
 type Grant = rec
   kind int,
@@ -826,6 +835,8 @@ fn grants boot rchan Grant, waiting rchan bool = {
         compartments[g.slot] = Compartment { generation = generation }
         tier.budgets ()
       }
+    } else if g.kind == GRANT_OPEN then {
+      if state != Open then openwake = g.tx
     } else if g.kind == GRANT_SELECTION then tier.ports.selection = g.tx else if g.kind == GRANT_NOTIFY then tier.ports.notify = g.tx else if g.kind == GRANT_ERASE then {
       if let tx = g.tx then { let _ = send tx (encode (erase g)) }
     } else if g.kind == GRANT_CONTROL then {
