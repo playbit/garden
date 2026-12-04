@@ -152,7 +152,7 @@ def main():
             garden("src", "export", "main", source)
             personal = source / "local/demo.g"
             personal.parent.mkdir(exist_ok=True)
-            shutil.copyfile(source / "tests/uidemo.g", personal)
+            shutil.copyfile(source / "tests/hello.g", personal)
             framed = sum(8 + (len(p.relative_to(source).as_posix().encode()) + p.stat().st_size + 7) // 8 * 8
                          for p in source.rglob("*.g"))
             if framed <= RECORD_TEXT:
