@@ -14,7 +14,6 @@ import secrets
 import shutil
 import signal
 import socket
-import ssl
 import subprocess
 import tempfile
 import time
@@ -119,38 +118,6 @@ class Garden:
             adapter.wait_log(self.name, outcome, count=seen + 1)
         adapter.wait_log(self.name, b"Garden AP profile unlocked")
 
-    def enrolling(self, actor):
-        """Enroll as profile.mjs does, and say when the AP cell's record left this process.
-
-        The vault is open already. A power cut is timed from that moment."""
-        key = bytes.fromhex((self.private / (actor + ".seed")).read_text())
-        slot = 0
-        with socket.socket(socket.AF_UNIX) as vault:
-            vault.settimeout(10)
-            vault.connect(str(BUILD / (self.name + ".vault")))
-            for candidate in (1, 2):
-                name = f"account-key.{candidate}".encode()
-                tag = secrets.token_bytes(4)
-                body = bytes([len(name)]) + name + key
-                vault.sendall((5 + len(body)).to_bytes(2, "big") + bytes([2]) + tag + body)
-                answer = b""
-                while len(answer) < 8:
-                    answer += vault.recv(8 - len(answer))
-                assert answer[:3] == bytes([0, 6, 2]) and answer[4:] == tag, answer.hex()
-                if answer[3] == 0:
-                    slot = candidate
-                    break
-                assert answer[3] == 3, f"the vault refused the deposit: {answer[3]}"
-        assert slot, "both account key slots are in use"
-        ca = ssl.PEM_cert_to_DER_cert((self.private / "tls.crt").read_text())
-        tls = b"garden.test"
-        record = (bytes([5]) + socket.inet_aton(self.host) + int(self.port).to_bytes(2, "big") + bytes([len(tls)])
-                  + len(ca).to_bytes(2, "big") + tls + ca + bytes([slot])
-                  + bytes.fromhex((self.private / (actor + ".id")).read_text()) + (actor + "@example.invalid").encode() + bytes(4))
-        subprocess.run(["node", "host/macos/profile.mjs", "--record", BUILD / (self.name + ".sock")],
-                       input=record, check=True, timeout=10)
-        return time.monotonic()
-
     def author(self):
         pong.src(self.name, "open", "main", "edit")
         pong.src(self.name, "put", "edit", "local", text="fn main = exit 19")
@@ -244,7 +211,9 @@ def run(host, cuts):
         outcomes = []
         for delay in cuts:
             other = "alice" if current == "bob" else "bob"
-            sent = g.enrolling(other)
+            # profile.mjs returns when the gateway acknowledges the enrollment record.
+            g.profile(other, wait=False)
+            sent = time.monotonic()
             while time.monotonic() < sent + delay:
                 pass
             g.cut()
