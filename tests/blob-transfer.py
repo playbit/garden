@@ -85,7 +85,7 @@ def tensor_digest(size, header):
     return h.digest()
 
 
-def profiles(private, dual):
+def profiles(private, dual=False):
     objects = private / "objects"
     objects.mkdir()
     for actor in ("alice", "bob"):
