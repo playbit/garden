@@ -31,6 +31,9 @@ the closure after the filesystem retains every exported asset.
 The mounted storage slice accepts verified membership evidence, persists
 pending closes, and replays the selected history through the file service.
 A confirmed account can found a private mount on an empty local archive.
+Once the mount has a signed body assignment and the device has its epoch
+keys, an ordinary file open can fetch and verify the missing bytes.
+[Cold file open](running.md#open-a-private-file-from-its-signed-metadata) ·
 [Create the first mount](running.md#create-a-private-filesystem) ·
 [Durable format](store.md#verified-membership-journal-grdnepc1) ·
 [Power-cut acceptance](running.md#mounted-membership-recovery)

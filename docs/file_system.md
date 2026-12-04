@@ -408,7 +408,12 @@ Readers can distinguish these states with `info`. Automatically created
 ancestors and ancestors restored solely for a surviving child have no blob.
 
 In the [step 7 design](#what-leaves-an-endpoint), the public Blob ID
-addresses an encrypted descriptor. An authorized cross-domain copy opens
+addresses an encrypted descriptor. On a local miss, a private mount finds
+the signed writer statement that assigned the body to this file revision.
+The statement names the encrypted descriptor. The mount uses the assigning
+epoch’s keys and checks the size, content times and digest against the
+signed revision before returning a handle. A verified copy supports
+subsequent offline opens. An authorized cross-domain copy opens
 and reseals the revision for the destination, preserving its content times.
 
 The current local store keeps every sealed blob. A store that reclaims

@@ -938,6 +938,26 @@ owner pin commits. The end-to-end check uses a disposable AP for initial sign-in
 and cold boots the filesystem offline.
 [AP test peer](../ap/guest.md#run-two-gardens) · [Owner creation check](../tools/sharing/test-fs-create.py)
 
+### Open a private file from its signed metadata
+
+Build Garden and the [Go AP test peer](../ap/guest.md#run-two-gardens).
+Set `GARDEN_AP_FIXTURE` to that peer and `GARDEN_TEST_HOST` to the Mac’s
+guest-reachable IPv4 address. Use OpenSSL 3 for the test certificate.
+
+```sh
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 -B tools/sharing/test-fs-fetch.py --host "$GARDEN_TEST_HOST"
+```
+
+The publisher uploads an encrypted file from a separate record store. The
+fixture places two owner-signed writer statements in the receiver’s mount.
+An ordinary filesystem boot begins with the file’s metadata alone. A cold
+offline open reports the file unavailable. If the account changes while
+the origin holds the first fetch, the open returns no data. The new account
+cannot attach to the mount. After the owner signs in again, the file still
+requires a fetch. A connected open reads the exact bytes and rejects the
+second assignment, which gives the same bytes a different signed timestamp.
+The owner then reopens the verified file with the AP and origin stopped.
+
 ### Mounted membership recovery
 
 ```sh

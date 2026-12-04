@@ -27,6 +27,48 @@ fn retained keeper ref std.vault.Link, head std.fs.Digest, member epochs.Key, pl
   fs.Ok
 }
 
+-- The projection fixes the assigning statement for this exact file version.
+-- New body facts consume signed locators in wire order, including copies.
+fn bodyordinal saved epochs.Save, file int, expected std.fs.BlobInfo -> int = {
+  var ordinal = 0
+  for k in saved.start..saved.start + saved.count {
+    let f = ref publication.facts[k]
+    if f.fields.body.bytes.len == 0 || !resolver.same f.fields.body.stamp saved.edit.stamp then continue
+    if f.id == file then return if blobs.same f.fields.body.bytes expected then ordinal else -1
+    ordinal = ordinal + 1
+  }
+  -1
+}
+
+fn assignment keeper ref std.vault.Link, subject Subject, group std.fs.Digest, file int, expected std.fs.BlobInfo, out ref shared.Assignment -> std.fs.Status = {
+  use std.fs
+  for saved in epocharchive.saves {
+    if !blobs.same saved.key.digest group then continue
+    if !epochs.contains epocharchive.selected.admitted saved.key then return fs.Denied
+    let i = slot current saved.epoch
+    if i < 0 || !current.history[i].complete || !blobs.same current.history[i].openedfor subject.id then return fs.Denied
+    let ordinal = bodyordinal saved file expected
+    if ordinal < 0 then return fs.Damaged
+    var signed = buffer byte
+    var clock = u64 0
+    let read = retained keeper saved.epoch saved.key signed clock
+    if read != fs.Ok then return read
+    let h = try decode Statement signed[0..STATEMENT]
+    let body = signed[STATEMENT + SIG..signed.len]
+    if !blobs.same (sha256 body) h.group then return fs.Damaged
+    let first = if h.magic == statementmagic 1 then 8 else 0
+    if ordinal >= load int body first then return fs.Damaged
+    let pos = first + 8 + ordinal * 32
+    out.id = try decode fs.Digest body[pos..pos + 32]
+    out.expected = expected
+    let got, domain = privateblob.keys keeper saved.epoch current.fs saved.epoch
+    if got != std.vault.Ok then return fs.Denied
+    out.domain = domain
+    return fs.Ok
+  }
+  fs.Unavailable
+}
+
 -- A missing envelope leaves the gap pending without repeated decryption.
 fn close keeper ref std.vault.Link, subject Subject, i int -> std.fs.Status = {
   use std.fs

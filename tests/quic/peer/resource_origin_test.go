@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/quic-go/quic-go/http3"
 )
@@ -33,6 +34,33 @@ func TestResourceOrigin(t *testing.T) {
 	defer listener.Close()
 	files := http.StripPrefix("/objects/", http.FileServer(http.Dir(public)))
 	handle := func(w http.ResponseWriter, r *http.Request) {
+		hold := filepath.Join(dir, "hold-body")
+		if key, err := os.ReadFile(hold); err == nil && r.URL.Path == "/objects/"+string(key) {
+			if err := os.WriteFile(filepath.Join(dir, "held-body"), key, 0600); err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() {
+				if err := os.WriteFile(filepath.Join(dir, "hold-done"), key, 0600); err != nil {
+					t.Error(err)
+				}
+			}()
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				if _, err := os.Stat(hold); os.IsNotExist(err) {
+					break
+				} else if err != nil {
+					t.Error(err)
+					return
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}
 		cut, err := os.ReadFile(filepath.Join(dir, "cut-body"))
 		if os.IsNotExist(err) || err == nil && r.URL.Path != "/objects/"+string(cut) {
 			files.ServeHTTP(w, r)

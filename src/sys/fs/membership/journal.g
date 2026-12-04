@@ -452,6 +452,7 @@ type Verdict = rec
   head std.fs.Digest,
   selection std.fs.Digest,
   domain privateblob.Domain,
+  assigned opt shared.Assignment,
   first int,
   last int,
   stamp std.fs.Token,
@@ -480,6 +481,7 @@ type Check = rec
   owner int,
   answer wchan Verdict,
   save opt Closing,
+  reading opt std.fs.Token,
   keys bool,
   removal opt Removal,
   importing opt copyimport.Request,
@@ -487,14 +489,42 @@ type Check = rec
 
 type Gate = rec
   out opt wchan Check,
+  transfer shared.Client,
   owner int,
   bound bool,
   retired bool,
   selection std.fs.Digest
 
+fn readassignment keeper ref std.vault.Link, subject Subject, owner int, scope int, file std.fs.Token -> Verdict = {
+  var a = shared.Assignment { owner = owner, file = file, head = epocharchive.selected.head }
+  if !shared.live a || mountedgrant subject scope false != std.fs.Ok then return Verdict { status = std.fs.Denied }
+  let i = fs.slot owner file
+  if files[i].target < 0 then return Verdict { status = std.fs.Missing }
+  let v = tree.versionat files[i].target files[i].generation
+  if v == 0 then return Verdict { status = std.fs.Missing }
+  let group = projection.versions[v - 1].bodygroup
+  let info = projection.versions[v - 1].info
+  let found = recovery.assignment keeper subject group info.file info.descriptor a
+  if found != std.fs.Ok then return Verdict { status = found }
+  let checked, stamp = std.vault.fsstamp keeper subject.account.id subject.writer subject.recipient
+  if checked != std.vault.Ok || !blobs.same stamp.revision subject.stamp.revision || !blobs.same stamp.selection subject.stamp.selection || !shared.live a || mountedgrant subject scope false != std.fs.Ok then return Verdict { status = std.fs.Denied }
+  Verdict { assigned = Some a }
+}
+
 fn decide c ref Custody, incoming Check -> std.fs.Status = {
   use std.fs
   var request = incoming
+  if let file = request.reading then {
+    var reply = Verdict { status = fs.Denied }
+    if let held = c.link then {
+      var keeper = held
+      reply = readassignment keeper c.subject request.owner request.scope file
+      c.link = Some keeper
+    }
+    let result = reply.status
+    let _ = send request.answer reply
+    return result
+  }
   if let importing = request.importing then {
     var verdict = Verdict { status = fs.Denied }
     if let held = c.link then {
@@ -527,6 +557,25 @@ fn decide c ref Custody, incoming Check -> std.fs.Status = {
   let selection = if c.subject.valid then c.subject.stamp.selection else arr 32 byte
   let _ = send request.answer Verdict { status = status, head = epocharchive.selected.head, selection = selection, domain = domain }
   status
+}
+
+fn fetchbody gate ref Gate, scope int, file std.fs.Token -> std.fs.Status = {
+  use std.fs
+  if gate.retired || !gate.bound then return fs.Denied
+  if let port = gate.out then {
+    gate.out = Some (clone port)
+    let reply, result = channel Verdict 1
+    if send port Check { scope = scope, owner = gate.owner, reading = Some file, answer = reply } then if let v = recv result then {
+      if v.status != fs.Ok then return v.status
+      if let assigned = v.assigned then {
+        let fetched = shared.recover (ref gate.transfer) assigned
+        let access = check gate scope false false
+        if access != fs.Ok then return access
+        return fetched
+      }
+    }
+  }
+  fs.Unavailable
 }
 
 fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status = {

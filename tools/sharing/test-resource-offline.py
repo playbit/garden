@@ -73,7 +73,10 @@ def run_pair(host, private, evidence, offscreen, author, friend):
     live = []
     fixture = repo / "tests/fixtures/source-resource"
     tree = private / "src"
-    shutil.copytree(repo / "src", tree, ignore=shutil.ignore_patterns(".base"))
+    shutil.copytree(repo / "src", tree, ignore=shutil.ignore_patterns(".base", "tests"))
+    (tree / "tests").mkdir()
+    for program in ("framebuffer.g", "gpugradient.g"):
+        shutil.copy2(repo / "src/tests" / program, tree / "tests" / program)
     shutil.copytree(fixture, tree, dirs_exist_ok=True)
     original = tree / "shaders/day.wgsl"
     shader_path = f"shaders/private-{author}.wgsl"

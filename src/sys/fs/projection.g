@@ -6,6 +6,7 @@ type Version = rec
   generation int,
   previous int,
   groups int,
+  bodygroup std.fs.Digest,
   heads slice Body,
   info std.fs.FileInfo
 
@@ -187,7 +188,8 @@ fn install saved ref Saved, rows view resolver.Row, heads view resolver.Head, co
       backlinks.set (ref backlinks.inverse) n (Some (backlinks.refkey alias))
     } else backlinks.set (ref backlinks.inverse) n None
     let pinnedheads = if epocharchive.active () then bodies else buffer Body
-    push versions Version { gen, h, count, pinnedheads, selected }
+    let bodygroup = if membership.journal.current.pinned && std.fs.hasblob selected then epocharchive.assigning (publication.token r.fields.body.stamp) else arr 32 byte
+    push versions Version { gen, h, count, bodygroup, pinnedheads, selected }
     node.head = versions.len
   }
   push history (copy saved)
