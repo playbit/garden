@@ -1,7 +1,7 @@
 // Unlock a named VM and optionally provision its AP through the agent.
 // The device secret and account key travel on the vault's local socket
 // directly to the vault cell (docs/vault.md).
-import { randomBytes, X509Certificate } from 'node:crypto';
+import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection, isIPv4 } from 'node:net';
 import { dirname } from 'node:path';
@@ -89,7 +89,9 @@ function trustAnchor(path) {
   const input = readFileSync(path);
   const pem = /^-----BEGIN PUBLIC KEY-----\s+([A-Za-z0-9+/=\s]+?)\s+-----END PUBLIC KEY-----\s*$/.exec(input.toString('ascii'));
   const der = pem ? Buffer.from(pem[1], 'base64') : input;
-  if (der.length === mldsa65.length + 1952 && der.subarray(0, mldsa65.length).equals(mldsa65)) return der;
+  if (der.length === mldsa65.length + 1952 && der.subarray(0, mldsa65.length).equals(mldsa65)) {
+    return Buffer.concat([Buffer.from('GRDNPIN1'), createHash('sha512').update(der).digest()]);
+  }
   if (pem) throw Error('the TLS public-key pin must be ML-DSA-65');
   return new X509Certificate(input).raw;
 }

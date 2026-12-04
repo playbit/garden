@@ -234,9 +234,12 @@ requiring RSA signatures or certificate revocation checks fall outside this
 profile. Unknown critical extensions and unsupported policy or name constraints
 cause certificate validation to fail. [TLS 1.3 compliance requirements](https://www.rfc-editor.org/rfc/rfc8446.html#section-9.1)
 
-An operator can provision the AP’s ML-DSA-65 public key as a DER
-SubjectPublicKeyInfo (1,974 bytes). With this pin the G client offers only
-ML-DSA-65 for CertificateVerify. The leaf must contain that exact key, match
+The operator supplies the AP’s ML-DSA-65 public key. The profile tool
+hashes its 1,974-byte DER SubjectPublicKeyInfo with SHA-512. The QUIC
+trust-anchor field carries the eight ASCII bytes `GRDNPIN1` followed by
+the 64-byte digest. The G client compares the certificate’s full DER
+SubjectPublicKeyInfo to this fingerprint and offers only
+ML-DSA-65 for CertificateVerify. The leaf must match
 the configured DNS name and pass the server usage and validity checks. TLS
 then verifies the server’s signature over the handshake transcript. Replacing
 the anchor with a pin, or changing the pin, invalidates existing resumption

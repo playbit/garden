@@ -311,6 +311,8 @@ fn extensions s ref State, body str, peerscid str -> bool = {
   true
 }
 
+-- message records the four-byte handshake header and this body before
+-- dispatching CertificateVerify. The transcript prefix stays immutable.
 fn certificate s ref State, body str, wall int, now int -> bool = {
   var p = 0
   if tls.take body p 1 != 0 then return refused s (errors.alert 50)
@@ -318,6 +320,7 @@ fn certificate s ref State, body str, wall int, now int -> bool = {
   if p < 0 || length != body.len - p then return refused s (errors.alert 50)
   let n = tls.take body p 3
   if p < 0 || n < 1 || n > body.len - p - 2 then return refused s (errors.alert 50)
+  let start = p
   let leaf = body[p..p + n]
   p = p + n
   if tls.take body p 2 != 0 then return refused s (errors.alert 50)
@@ -325,6 +328,7 @@ fn certificate s ref State, body str, wall int, now int -> bool = {
   var expiry = 0
   if let key = x509.chain leaf body[p..body.len] s.ca[0..s.casize] s.host[0..s.hostsize] wall alert expiry then {
     s.key = key
+    if s.pqpin then s.key.offset = s.used + 4 + start + key.offset
     s.authfrom = wall
     s.authuntil = if expiry < wall + MAX_RESUMPTION_LIFETIME then expiry else wall + MAX_RESUMPTION_LIFETIME
     let span = (s.authuntil - wall) * 1000000000
@@ -348,8 +352,9 @@ fn signature s ref State, body str -> bool = {
   tls.append signed end (sha256 s.transcript[0..s.used])
   if s.pqpin then {
     if scheme != int x509.MLDSA65 || s.key.scheme != x509.MLDSA65 then return refused s (errors.alert 47)
-    let key = s.ca[s.casize - mldsa.PublicBytes..s.casize]
-    if !mldsa.verify key "" signed[0..end] body[p..body.len] then return refused s (errors.alert 51)
+    let start = s.key.offset
+    if start < 0 || start > s.used - mldsa.PublicBytes then return refused s (errors.alert 51)
+    if !mldsa.verify s.transcript[start..start + mldsa.PublicBytes] "" signed[0..end] body[p..body.len] then return refused s (errors.alert 51)
     return true
   }
   if scheme != int x509.ECDSA && scheme != int x509.ED25519 then return refused s (errors.alert 47)

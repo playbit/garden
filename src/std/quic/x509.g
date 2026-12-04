@@ -9,9 +9,13 @@ type Item = rec
 
 type Cursor = rec pos int, end int, bad bool
 
--- The ML-DSA verifier reads its key directly from the configured SPKI.
--- Only classical keys are copied from a validated certificate path.
-type Key = rec scheme u16, size int, bytes arr 65 byte
+-- Classical EC keys fit inline. For ML-DSA the validated offset addresses
+-- the raw key in the leaf DER, which TLS retains in its transcript.
+type Key = rec
+  scheme u16,
+  size int,
+  bytes arr 65 byte,
+  offset int
 
 type Cert = rec
   valid bool,
@@ -116,16 +120,21 @@ fn publickey der str, spki Item -> Key = {
   let bits = take der c 3
   if !done c || !done alg || bits.end - bits.data != 1 + k.size || der[bits.data] != 0 then return Key { }
   if k.scheme == ECDSA && der[bits.data + 1] != 4 then return Key { }
-  if k.scheme != MLDSA65 then { for i in 0..k.size { k.bytes[i] = der[bits.data + i + 1] } }
+  if k.scheme == MLDSA65 then k.offset = bits.data + 1 else {
+    for i in 0..k.size { k.bytes[i] = der[bits.data + i + 1] }
+  }
   k
 }
 
--- RFC 9881 encodes this SPKI with 22 octets before the raw public key.
-fn mldsapin der str -> bool = {
-  if der.len != 22 + mldsa.PublicBytes then return false
-  var top = Cursor { end = der.len }
-  let spki = take der top 48
-  done top && (publickey der spki).scheme == MLDSA65
+-- The profile stores a suite tag and SHA-512 of the complete RFC 9881 SPKI.
+const PIN_TAG str = "GRDNPIN1"
+
+fn mldsapin anchor str -> bool = anchor.len == PIN_TAG.len + 64 && equal anchor[0..PIN_TAG.len] PIN_TAG
+
+fn fingerprint spki str -> arr 64 byte = {
+  var hash = sha512.start ()
+  sha512.update hash spki
+  sha512.finish hash
 }
 
 fn decimal der str, pos int, n int -> int = {
@@ -359,7 +368,8 @@ fn chain leaf str, entries str, anchor str, host str, now int, alert ref int, ex
   }
   var pin = equal leaf anchor
   if mldsapin anchor then {
-    if !current.valid || !equal leaf[current.spki.start..current.spki.end] anchor then return None
+    if !current.valid || current.key.scheme != MLDSA65 then return None
+    if !equal (fingerprint leaf[current.spki.start..current.spki.end]) anchor[PIN_TAG.len..anchor.len] then return None
     pin = true
   } else if current.key.scheme == MLDSA65 then return None
   if !live current now || current.ca && !pin || !current.dns || current.ku && !current.signing then return None

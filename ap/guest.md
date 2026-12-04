@@ -121,9 +121,11 @@ pin in the explicit profile’s certificate argument. Supply a PEM
 `PUBLIC KEY` or DER SubjectPublicKeyInfo obtained from the operator. Restart the development instance to change its
 endpoint, relay pin or read-origin pin. The profile tool checks this selection
 before asking the vault to unlock or deposit a key.
-Set `GARDEN_BLOB_CA` when the read origin has its own certificate or pin. The profile writer then emits opcode 4, with the read CA in DER,
+Set `GARDEN_BLOB_CA` when the read origin has its own certificate or pin. The profile writer then emits opcode 4, with the read trust anchor,
 its big-endian u16 length, and the blob port appended in that order. Both
-anchors must fit in the same 3,978-byte provisioning message. With a blob port,
+anchors must fit in the same 3,978-byte provisioning message. Each ML-DSA
+pin occupies 72 bytes, allowing independent relay and read-origin pins
+alongside a full hostname and account enrollment. With a blob port,
 the vault signs the upload proof for `garden-blob/2`. The AP cell closes the upload
 connection on account replacement or sign-out. It discovers the read base
 separately over `garden-info/1` at profile unlock and relay reconnect. Its

@@ -325,12 +325,17 @@ def run(host, native, network, provider, public_account, dual):
             # A different TLS pin must be refused before attempting to unlock
             # or enroll on the already configured connection.
             openssl = os.environ.get("OPENSSL", "/opt/homebrew/opt/openssl@3/bin/openssl")
-            probe = private / "different-public.pem"
-            subprocess.run([openssl, "genpkey", "-algorithm", "ML-DSA-65", "-out", private / "different.key",
-                            "-outpubkey", probe], check=True)
+            pins = [private / "relay.pub", private / "read.pub"]
+            for pin in pins:
+                subprocess.run([openssl, "genpkey", "-algorithm", "ML-DSA-65", "-out", os.devnull,
+                                "-outpubkey", pin], check=True)
+            # Both independent pins and the enrollment must reach the boot's
+            # route check within the existing provisioning message limit.
+            ports = ports if "," in ports else f"{ports},{ports}"
             refused = subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
-                                     host, ports, "garden.test", probe, unlock, (private / "alice.id").read_text(),
-                                     private / "alice.seed", "alice@example.invalid"], capture_output=True, timeout=25)
+                                     host, ports, "garden.test", pins[0], unlock, (private / "alice.id").read_text(),
+                                     private / "alice.seed", "alice@example.invalid"], capture_output=True, timeout=25,
+                                     env={**os.environ, "GARDEN_BLOB_CA": str(pins[1])})
             assert refused.returncode != 0 and b"restart this Garden instance" in refused.stderr, refused.stderr
         time.sleep(.5)
         (private / "hold-email").unlink()

@@ -186,22 +186,35 @@ fn rollback wall int = {
 -- With explicit SPKI trust, CertificateVerify authenticates the pinned key.
 fn pqcutover cached ref std.quic.handshake.Ticket, wall int = {
   use std.quic.handshake std.quic.x509 std.mldsa
-  var pin = arr 1974 byte
-  quiccrypto.unhex "308207b2300b0609608648016503040312038207a100" pin[0..22]
+  var spki = arr 1974 byte
+  quiccrypto.unhex "308207b2300b0609608648016503040312038207a100" spki[0..22]
   let seed = arr 32 byte
-  assert mldsa.publickey seed pin[22..pin.len]
+  assert mldsa.publickey seed spki[22..spki.len]
   var leaf = buffer byte
   for b in quichandshake.decode "308208e030820892a003020102020101300506032b657030193117301506035504030c0e4669787475726520497373756572301e170d3236303130313030303030305a170d3331303130313030303030305a30143112301006035504030c096c6f63616c686f7374" { push leaf b }
-  for b in pin { push leaf b }
+  for b in spki { push leaf b }
   for b in quichandshake.decode "a37a307830140603551d11040d300b82096c6f63616c686f7374300b0603551d0f04040302078030130603551d25040c300a06082b06010505070301301d0603551d0e041604144e395ec606e6cce4d0dc2e2f071c509e0ab1d365301f0603551d2304183016801494e0eae3c3d18eb57ea0bed286d3c98552fd3373300506032b65700341004a4bfd5811cf3374d3e921573b97e97785e92c2ba663861db6647ccce4d8c126657254688ed2c551cce6050b997a5b970f30fe2ddafd4a715c4688c43f09850f" { push leaf b }
+  var pin = buffer byte
+  for b in x509.PIN_TAG { push pin b }
+  for b in x509.fingerprint spki { push pin b }
   let s = ref reconnect
   let hello = start s cached "localhost" "test" pin wall cached.received
   assert hello.len > 0 && s.pqpin && !s.offered && !s.earlyoffered
-  let key = try x509.authenticate leaf pin "localhost" wall
-  assert key.scheme == x509.MLDSA65
-  s.key = key
+  -- TLS Certificate with one leaf, empty request context and entry extensions.
+  var cert = arr 4096 byte
+  var pos = 0
+  std.quic.tls.put cert pos 1 11
+  std.quic.tls.put cert pos 3 (leaf.len + 9)
+  std.quic.tls.put cert pos 1 0
+  std.quic.tls.put cert pos 3 (leaf.len + 5)
+  std.quic.tls.put cert pos 3 leaf.len
+  std.quic.tls.append cert pos leaf
+  std.quic.tls.put cert pos 2 0
+  s.phase = 3
+  assert handshake.message s std.quic.packet.Handshake cert[0..pos] "ABCDEFGH" wall cached.received
+  assert s.key.scheme == x509.MLDSA65
   if x509.authenticate leaf pin "different.test" wall then panic "accepted a different DNS name"
-  pin[100] = pin[100] ^ 1
+  pin[8] = pin[8] ^ 1
   if x509.authenticate leaf pin "localhost" wall then panic "accepted a different public key"
   if x509.authenticate (quichandshake.decode quichandshake.CA) pin "localhost" wall then panic "accepted a classical leaf"
 
@@ -209,7 +222,7 @@ fn pqcutover cached ref std.quic.handshake.Ticket, wall int = {
   for i in 0..64 { message[i] = 32 }
   let label = "TLS 1.3, server CertificateVerify"
   for i in 0..label.len { message[64 + i] = label[i] }
-  let digest = sha256 hello
+  let digest = sha256 s.transcript[0..s.used]
   for i in 0..32 { message[98 + i] = digest[i] }
   var body = arr 3313 byte
   quiccrypto.unhex "09050ced" body[0..4]
