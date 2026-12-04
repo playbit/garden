@@ -366,14 +366,14 @@ declaration order. An omitted field without a zero is `E009`.
 | Form | Rule |
 |---|---|
 | `f x y`, `f (g x) y`, `f ()` | Application by juxtaposition. Parenthesize a nested call. A bare function name is neither a call nor a value. A comma ends a call. |
-| `{ stmt; expr }` | Block. Statements run in order. The final expression supplies the block’s value. |
+| `{ stmt; expr }` | Block. Statements run in order. The final expression supplies the block’s value. A block also stands alone as a statement. |
 | `let x = e`, `var x = e` | Bind an inferred type. `var` permits reassignment. `let a, b = f ()` destructures two results. |
 | `place = e` | Assign to a writable binding, field, element or reference target. |
 | `p.x`, `xs[i]`, `xs.len`, `xs[a..b]` | Field, checked index, length (`int`), checked half-open range. Require `0 <= i < xs.len` and `0 <= a <= b <= xs.len`. A range yields a view, or a slice when taken from a slice. |
 | `R { x, y }`, `R { f = x }`, `A { x }`, `Dot` | Positional and named construction, variant with fields, fieldless variant. A multiline field list may end in a comma. |
-| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position. |
+| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position. `then` comes before a block too: `if c then { … }`. |
 | `match e { A x y => expr; B => expr }` | One arm per variant, binding payload fields in order. For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
-| `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive. A channel loop receives until closure. |
+| `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive, none when `hi <= lo`. A channel loop receives until closure. |
 | `while c { … }`, `loop { … }` | Conditional and unconditional repetition. `break` and `continue` target a loop within the same function or trailing block. |
 | `return`, `return x`, `return x, y` | Return the declared results. Inside a trailing block, plain `return` exits the block. `return x from f` exits its lexically enclosing function `f`. |
 | `try e` | Unwrap `Some`, or succeed without a value on `true`. `None` and `false` end the cell. |
@@ -418,7 +418,8 @@ Logical operators take booleans. `&&` and `||` short-circuit. Comparisons
 take numbers of the same type. Booleans and two values of the same fieldless
 `enum#T` also support `==` and `!=`.
 Integer arithmetic checks overflow and
-division by zero. Numeric type names convert explicitly (`u32 n`, `float x`).
+division by zero. Integer `/` truncates toward zero and `%` takes the sign
+of its left operand: `-7 / 2` is -3 and `-7 % 2` is -1. Numeric type names convert explicitly (`u32 n`, `float x`).
 An integer-to-integer conversion ends the cell if the value is outside the
 target type’s range.
 `byte`, `i8`, `i16`, `i32`, `int`, `u16`, `u32`, and `u64` each truncate
