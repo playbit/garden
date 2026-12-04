@@ -84,16 +84,20 @@ function readPrivate(path) {
 const ca = custom ? new X509Certificate(readFileSync(cert)).raw : Buffer.alloc(0);
 let provider = Buffer.alloc(0);
 if (custom) {
+  const uploadIdPort = process.env.GARDEN_UPLOAD_ID_PORT ??
+    (name === 'ap.playbit.garden' && +portText === 443 ? '4434' : portText);
+  if (!portNumber(uploadIdPort)) throw Error('expected GARDEN_UPLOAD_ID_PORT in 1..65535');
   const base = process.env.GARDEN_BLOB_READ_BASE;
   const readCAFile = process.env.GARDEN_BLOB_CA;
   if (readCAFile && !base) throw Error('GARDEN_BLOB_CA requires GARDEN_BLOB_READ_BASE');
   const origin = base ? readBase(base) : '';
   const readCA = readCAFile ? new X509Certificate(readFileSync(readCAFile)).raw : Buffer.alloc(0);
-  provider = Buffer.alloc(readCA.length + origin.length + 4);
+  provider = Buffer.alloc(readCA.length + origin.length + 6);
   readCA.copy(provider);
   provider.writeUInt16BE(readCA.length, readCA.length);
   provider.write(origin, readCA.length + 2, 'ascii');
-  provider.writeUInt16BE(origin.length, provider.length - 2);
+  provider.writeUInt16BE(origin.length, provider.length - 4);
+  provider.writeUInt16BE(+uploadIdPort, provider.length - 2);
 }
 let enrollment = Buffer.alloc(0);
 let accountKey;
@@ -169,7 +173,7 @@ if (opened === LOCKED) {
 
 if (custom) {
   const header = Buffer.alloc(10);
-  header[0] = 5;
+  header[0] = 6;
   if (isIPv4(host)) Buffer.from(host.split('.').map(Number)).copy(header, 1);
   header.writeUInt16BE(+portText, 5);
   header[7] = name.length;

@@ -114,11 +114,20 @@ so a signed-out Garden can fetch a blob on its first launch with the AP offline.
 Existing public upload jobs and receipts keep their original provider ID across
 the move to the single connection. On an upload the AP cell writes the PUT
 frame header before granting the stream to the filesystem.
-For a custom profile set `GARDEN_BLOB_READ_BASE` to the absolute HTTPS base and `GARDEN_BLOB_CA` when the read origin has a
-separate trust anchor. In a custom agent setup record (opcode 5), append the read CA in DER and
-its big-endian u16 length, followed by the ASCII read base and its
-big-endian u16 length. Both follow the optional enrollment. The complete
-record fits in 3,978 bytes.
+For a custom profile set `GARDEN_BLOB_READ_BASE` to the absolute HTTPS base and
+`GARDEN_BLOB_CA` when the read origin has a separate trust anchor. To upgrade a
+self-hosted profile that used separate AP and blob ports, set
+`GARDEN_UPLOAD_ID_PORT` to its original blob port every time you provision that
+profile. For example, an old `443,4434` profile uses AP port `443` with
+`GARDEN_UPLOAD_ID_PORT=4434`. Keep the original AP TLS name and trust anchor.
+Those three values identify stored upload jobs and receipts. The AP port is the
+only upload destination. The identity port defaults to the AP port for custom
+hosts and to 4434 for the public AP on 443.
+
+In a custom agent setup record (opcode 6), the optional enrollment is followed
+by the read CA in DER and its big-endian u16 length, the ASCII read base and
+its big-endian u16 length, then the nonzero big-endian u16 identity port.
+The complete record fits in 3,978 bytes.
 
 For a cold read the native guest negotiates `h3` with that origin and
 requests the descriptor and payload without credentials. An

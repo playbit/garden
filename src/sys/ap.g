@@ -20,6 +20,7 @@ type Boot = rec
 type Profile = rec
   ip arr 4 byte,
   port u16,
+  uploadidport u16,
   readbase buffer 1024 byte,
   name arr 253 byte,
   ca arr 3972 byte,
@@ -58,7 +59,7 @@ resource AMAZON_ROOT_CA_3 "sys/ap/amazon-root-ca-3.der" = v1 "18ce6cfe7bf14e60b2
 
 fn publicprofile -> Profile = {
   let name = "ap.playbit.garden"
-  var p = Profile { port = 443, namesize = name.len, casize = AMAZON_ROOT_CA_3.len }
+  var p = Profile { port = 443, uploadidport = 4434, namesize = name.len, casize = AMAZON_ROOT_CA_3.len }
   for b in "https://blob.garden" { push p.readbase b }
   for i in 0..name.len { p.name[i] = name[i] }
   for i in 0..p.casize { p.ca[i] = AMAZON_ROOT_CA_3[i] }
@@ -76,7 +77,7 @@ fn profile record str, enrolling ref Enrollment -> opt Profile = {
   var end = 1
   var tail = record.len - 1
   if record[0] == 0 then p = publicprofile () else {
-    if record.len < 10 || record.len > 3978 || record[0] != 5 then return None
+    if record.len < 10 || record.len > 3978 || record[0] != 6 then return None
     for i in 0..4 { p.ip[i] = record[1 + i] }
     p.port = u16 record[5] << 8 | u16 record[6]
     let n = int record[7]
@@ -86,8 +87,10 @@ fn profile record str, enrolling ref Enrollment -> opt Profile = {
     p.casize = end - 10 - n
     for i in 0..n { p.name[i] = record[10 + i] }
     for i in 0..p.casize { p.ca[i] = record[10 + n + i] }
-    if record.len - end < 4 then return None
-    let baseend = record.len - 2
+    if record.len - end < 6 then return None
+    p.uploadidport = u16 record[record.len - 2] << 8 | u16 record[record.len - 1]
+    if p.uploadidport == 0 then return None
+    let baseend = record.len - 4
     let baselen = int record[baseend] * 256 + int record[baseend + 1]
     if baselen > 1024 || baselen > baseend - end - 2 then return None
     let basepos = baseend - baselen
@@ -565,14 +568,12 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
   if !ready then { let _ = send out None }
 }
 
--- Public pending jobs and receipts already use this namespace. Its
--- original port is part of the stored identifier, independent of dialing.
+-- The original upload authority identifies stored jobs even after its AP moves.
 fn providerid p ref Profile -> std.fs.Digest = {
   var identity = buffer 288 byte
   for b in sha256 p.ca[0..p.casize] { push identity b }
-  let port = if p.port == 443 && std.ap.equal p.name[0..p.namesize] "ap.playbit.garden" then u16 4434 else p.port
-  push identity (byte (port >> 8))
-  push identity (byte (port & 255))
+  push identity (byte (p.uploadidport >> 8))
+  push identity (byte (p.uploadidport & 255))
   for b in p.name[0..p.namesize] { push identity b }
   sha256 identity
 }
