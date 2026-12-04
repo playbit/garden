@@ -91,7 +91,8 @@ def profiles(private):
     for actor in ("alice", "bob"):
         for suffix in ("id", "seed"):
             (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
-    (private / "reader.unlock").write_bytes(secrets.token_bytes(32))
+    for guest in ("reader", "signed-out"):
+        (private / (guest + ".unlock")).write_bytes(secrets.token_bytes(32))
     subprocess.run([os.environ.get("OPENSSL", "openssl"), "req", "-x509", "-newkey", "ed25519",
                     "-nodes", "-days", "30", "-subj", "/CN=garden.test",
                     "-addext", "subjectAltName=DNS:garden.test", "-out", private / "tls.crt",
@@ -330,10 +331,15 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         state = control("state")
         if len(state) != 7 or int(state[5]) < 1 or int(state[6]) != 0:
             raise RuntimeError(f"Go AP did not observe authenticated hybrid connections: {state}")
+        # Denial comes from the guest grant boundary while the AP is available.
+        with garden("signed-out", port) as (command, wait):
+            command(4)
+            wait("signed-out put denied")
+        after_denial = control("state")
+        if len(after_denial) != 7 or after_denial[5:] != state[5:]:
+            raise RuntimeError("signed-out upload opened an AP connection")
     # A first-launch reader has the read origin in its profile while the AP is offline.
     with garden("reader", port) as (command, wait):
-        command(4)
-        wait("signed-out put denied")
         command(3)
         wait("signed-out reader verified original bytes")
         if size:

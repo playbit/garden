@@ -626,12 +626,24 @@ fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 by
   true
 }
 
+-- Commit the operation before granting the writer. Its next 96 bytes
+-- can only supply the Blob ID and descriptor of a PUT. The temporary
+-- write buffers are released before the filesystem receives the stream.
+fn openput version int -> opt std.quic.Stream = {
+  if let opened = link.openstream () then {
+    var stream = opened
+    if writecurrent stream (std.ap.header fs.transfer.PUT 96) version (monotime () + 10sec) && epoch == version then return Some stream
+  }
+  None
+}
+
 -- The filesystem holds only this stream. Account changes close the parent
 -- in the AP cell, including while the remote filesystem worker owns it.
 fn uploadstream p ref Profile, open ref fs.transfer.Open -> bool = {
   let version = epoch
   if !p.enrolled || !serving || store.changing != 0 then return false
-  if let opened = link.openstream () then {
+  let opening = go openput version
+  if let result = await opening then if let opened = result then {
     if epoch != version then return false
     var stream = opened
     if send open.reply fs.transfer.Offer { tx = Some (clone stream.out), rx = Some (clone stream.inbox) } then {

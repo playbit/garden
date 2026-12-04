@@ -104,9 +104,14 @@ fn stalledput dest wchan sys.fs.transfer.Open, commands rchan bool = {
   let rx = offer.rx
   var s = quic.Stream { try tx, try rx }
   let descriptor = std.fs.blobinfo 1 0 0 (sha256 "x")
-  var pin = fs.blobs.Pin { sha256 descriptor, descriptor }
+  -- The first bytes the granted writer supplies are the ID and descriptor.
+  -- Receiving OFFSET proves the AP already wrote the PUT header.
+  var body = arr 96 byte
+  store body 0 (sha256 descriptor)
+  store body 32 descriptor
+  assert std.ap.writebytes s body
   var r = std.ap.Reader { idle = fs.transfer.TIMEOUT }
-  assert fs.transfer.offset (fs.transfer.beginput r s pin) 1 == 0
+  assert fs.transfer.offset (std.ap.readframe r s) 1 == 0
   print "fixture PUT waiting at offset zero\n"
   let _ = try recv commands
   assert quic.reset s == quic.Ok
