@@ -574,8 +574,11 @@ operand can retain a place that a later operand changes. These forms have specif
 A construction evaluates its ordinary fixed-size field operands before
 any store, even when assigning over its own inputs. Zero omitted fields
 individually. Build variable-size fields and fields holding slices in their
-destination after the other operands. `Some` of a variable-size value and
-conversion to `packed` require a destination (binding, field, pushed element
+destination after the other operands. A variable-size `T`, including a
+record that holds a slice, becomes `opt T` implicitly only as a field, a
+pushed element or an assigned value. As a result, a branch's value or an
+argument, write `Some v`, a new value that needs no destination (`E026`).
+Conversion to `packed` requires a destination (binding, field, pushed element
 or assignment). Bind the result before passing it as an argument (`E026`).
 
 For an in-place assignment that drops handles, a construction of the

@@ -843,16 +843,17 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
          * where it goes (a binding, a field, a pushed element, an
          * assignment, lang/cstack.c); converting a value to one in a
          * value position would need a stack lang/stacks.c did not
-         * give it. */
+         * give it. An explicit Some is a new value, which has one. */
         char x[TYPE_STR_MAX];
         char y[TYPE_STR_MAX];
         check_error(
             em->ck,
             E_STACKS,
             "Stacks",
-            "%s converted to %s here needs a binding first",
+            "%s converted to %s here needs %s",
             type_str(em->ck, from, x),
-            type_str(em->ck, to, y));
+            type_str(em->ck, to, y),
+            t->kind == TY_OPT ? "an explicit Some" : "a binding first");
     }
     strcpy(out, tmp);
 }
