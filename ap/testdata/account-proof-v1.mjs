@@ -15,7 +15,10 @@ if (args.length && (args.length < 2 || args.length > 3 || !["alice", "bob"].incl
     throw Error("expected no arguments or DIRECTORY alice|bob [ACCOUNT_ID_HEX]");
 }
 let account = sequence(16, 16);
-if (actor) account = accountId ? Buffer.from(accountId, "hex") : randomBytes(16);
+if (actor) {
+    account = accountId ? Buffer.from(accountId, "hex") : randomBytes(16);
+    if (account.equals(Buffer.alloc(16))) throw Error("account ID must be nonzero");
+}
 const seed = actor ? randomBytes(16) : sequence(16, 0);
 const pqSeed = actor ? randomBytes(32) : sequence(32, 128);
 const nonce = sequence(32, 96);
