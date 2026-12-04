@@ -485,11 +485,25 @@ flowchart LR
   definition of one name, a limit passed. Then nothing is changed. A
   reference to nothing, a type that does not fit and every other error
   are a session's to have (section 6) and a commit's to refuse.
-- **A move is the one write that is not a file's.** It renders every
-  reference to the definition with the new full name, and the
-  definition under it; a reader of files would have to find them. Where
-  the new name has no short form at a place that refers to it, the
-  file has the `@` there.
+- **Move resolves references in the original session tree.** Moving a
+  definition rewrites its references and those to its enum constructors.
+  Moving a namespace carries its ordered entries, comments, child namespaces
+  and binary leaves. References in every definition follow their target's
+  new full name. For a qualified missing member in a draft, the move writes
+  the known prefix as an absolute namespace. This keeps its meaning even
+  when the move brings a nearer namespace into scope. Export uses the
+  shortest unambiguous spelling for resolved definitions.
+  The namespace destination must be vacant and outside the subtree. A swap
+  takes three moves through a free name, then one commit. The live mirror
+  transfers moved resource declarations' private bindings with its session root.
+
+  ```mermaid
+  flowchart LR
+    A["Resolve session tree"] --> B["Render references using destination names"]
+    B --> C["Reparent and rename subtree"]
+    C --> D["Read and validate edited tree"]
+    D --> E["Publish session root and resource bindings"]
+  ```
 - **The store's pages.** A write copies the pages it changes and frees
   none (docs/kv.md), so the store grows with every operation whatever
   the objects are. On the Mac `lang` compacts at the end of a command
@@ -589,7 +603,7 @@ flowchart LR
   resolves each conflict by a write that names it, a `put` or a `delete`
   of the name (a delete of a definition, or of a namespace whose comment
   conflicted, that the session no longer holds keeps it deleted), a
-  `move` from it, a `replace` of its namespace or an `import`; a delete
+  `move` from it or its enclosing namespace, a `replace` of its namespace or an `import`; a delete
   or a replace of a namespace names its comment and the definitions in
   it, not the namespaces under it. It commits with both parents once
   none is left, and that commit may keep the base's root whole. A merge
@@ -656,7 +670,7 @@ to the port.
 | `find` | definitions by name, and those that refer to a name |
 | `put namespace text [after name]` | one or more definitions into the session, and the free comments of the text, the one at its top among them, as headings, in the text's order: a definition that exists is replaced where it stands, and what is new goes after the entry named, or at the end, together; a text that does not parse changes nothing |
 | `replace namespace text` | the namespace's comment, entries and order become the text's, a file's: what the text does not define is deleted. This is how a heading or a namespace's comment is changed or removed, and what an import does to every namespace |
-| `delete name`, `move name name` | the entry removed or renamed; a move rewrites every definition that refers to it, and one into another namespace puts the definition at that namespace's end. A persistent root's move makes another root, since a root's key is its name (docs/lang.md 3): what was kept under the old name stays there. A delete of a namespace's name removes a namespace that holds nothing |
+| `delete name`, `move name name` | the entry removed or renamed; a move carries a definition or namespace subtree and rewrites its references throughout the session. A single definition moved across namespaces goes at the end. A persistent root's move makes another root, since a root's key is its name (docs/lang.md 3): what was kept under the old name stays there. A delete of a namespace's name removes a namespace that holds nothing |
 | `place name [after name]` | the definition moved within its namespace: after another, or to the top |
 | `check` | the session's namespace checked; the diagnostics of docs/lang.md 5 |
 | `commit message` | a commit of the session, refused unless it checks or while it holds conflicts; the ref advanced, or, when the ref moved on, the commit merged into it as `merge` does, the session the merge session if that is not clean |

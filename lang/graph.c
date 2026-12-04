@@ -2370,6 +2370,49 @@ int graph_place(struct graph* g, const char* session, const char* name, const ch
     return graph_end(g, place(g, session, name, after));
 }
 
+/* Render against the old bindings, then change the one parent link that
+ * carries the subtree's entries, comments and binary leaves. */
+static int move_namespace(
+    struct graph*   g,
+    struct session* s,
+    uint32_t        ns,
+    const char*     from,
+    const char*     to,
+    const char*     parent,
+    const char*     name) {
+    size_t   from_len = strlen(from);
+    uint32_t len = (uint32_t)strlen(name);
+    if (!ns_word((const uint8_t*)name, len)) {
+        out_printf(g->err, "lang: invalid namespace name %s\n", to);
+        return 2;
+    }
+    if (ns_full(&g->u, to) || names_full(g->ck, to)) {
+        out_printf(g->err, "lang: the destination %s is occupied\n", to);
+        return 2;
+    }
+    if (!strncmp(to, from, from_len) && to[from_len] == '.') {
+        out_printf(g->err, "lang: cannot move %s into its own subtree\n", from);
+        return 2;
+    }
+    g->u.move_ns = ns;
+    g->u.move_path = to;
+    if (!model_from_unit(g, g->m, FMT_STORED))
+        return 2;
+    uint32_t dst = model_ns_path(g, parent, 1);
+    if (!dst)
+        return 2;
+    struct graph_ns* moved = &g->m->ns[ns];
+    moved->name = graph_pool_add(g, g->m, name, len);
+    if (moved->name == UINT32_MAX)
+        return 2;
+    moved->name_len = (uint8_t)len;
+    moved->parent = dst;
+    int status = write_model(g, s);
+    if (status)
+        return status;
+    return graph_conflicts_clear(g, s, from, NULL, 0, CLEAR_SUBTREE) ? 0 : 2;
+}
+
 /* A move: the session's tree read and resolved, every definition
  * rendered in its full form with the references to from named to, the
  * definition itself named so, into another namespace at its end. */
@@ -2391,13 +2434,20 @@ static int move(struct graph* g, const char* session, const char* from, const ch
     if (!split_name(g, from, from_ns, &from_name) || !split_name(g, to, to_ns, &to_name)) {
         return 2;
     }
-    uint32_t d = names_full(g->ck, from);
-    if (d == 0 || g->ck->defs[d].kind == D_VARIANT) {
-        out_put3(g->err, "lang: no definition is named ", from, "\n");
+    if (!*from || !*to) {
+        out_put(g->err, "lang: cannot move from or to the root namespace\n");
         return 2;
     }
-    if (!def_word((const uint8_t*)to_name, (uint32_t)strlen(to_name))) {
-        out_put3(g->err, "lang: ", to, " is no definition's name\n");
+    if (!graph_full_word((const uint8_t*)to, (uint32_t)strlen(to))) {
+        out_printf(g->err, "lang: invalid destination name %s\n", to);
+        return 2;
+    }
+    uint32_t subtree = ns_full(&g->u, from);
+    if (subtree && !g->u.nss[subtree].is_binary)
+        return move_namespace(g, &s, subtree, from, to, to_ns, to_name);
+    uint32_t d = names_full(g->ck, from);
+    if (d == 0 || g->ck->defs[d].kind == D_VARIANT) {
+        out_put3(g->err, "lang: no definition or namespace is named ", from, "\n");
         return 2;
     }
     struct unit* u = &g->u;
