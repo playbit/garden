@@ -44,3 +44,35 @@ fn recovered = {
   assert (fs.open s "unauthorized" fs.WRITE (fs.any ())).status == fs.Denied
   print "replacement: verified files from both earlier epochs\n"
 }
+
+-- A joined source begins with signed namespace metadata and no local bodies.
+fn copyfolder = {
+  use std.fs
+  let tx, _ = endpoint fs.Attach
+  var root = fs.Root { tx }
+  var source = fsclient.connected root
+  let status, grant = fs.subtree root (-1)
+  assert status == fs.Ok
+  var dest = try grant
+  let existing = fs.open dest "snapshot" fs.READ (fs.any ())
+  if existing.status == fs.Missing then {
+    fsclient.save dest "snapshot" "previous binding" 21
+  } else {
+    assert existing.status == fs.Ok
+    fsclient.reads dest existing.file "previous binding"
+    assert (fs.close dest existing.file 0 (fsclient.noid ())).status == fs.Ok
+  }
+  let directory = fs.lookup source 1
+  let parent = fs.lookup dest 1
+  let copied = fs.copybetween source directory dest parent "snapshot" 0 (fsclient.id 22)
+  if copied.status == fs.Unavailable then {
+    fsclient.body dest "snapshot" "previous binding"
+    assert (fs.recover dest (fsclient.id 22)).status == fs.Missing
+    print "copy: unavailable source preserved the destination\n"
+    return
+  }
+  assert copied.status == fs.Ok
+  fsclient.body dest "snapshot/owner's first note" "Retained bytes from the owner's private filesystem."
+  fsclient.body dest "snapshot/history c" "Third saved entry"
+  print "copy: opened previously cold descendants on the destination\n"
+}

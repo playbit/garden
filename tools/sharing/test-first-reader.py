@@ -42,6 +42,7 @@ def build_guests(private, output):
     programs = {}
     for name, entry in (("invite", "sys.fs.invite.main"), ("delivery", "sys.fs.invite.delivery.main"),
                         ("remove", "sys.fs.invite.removal.main"), ("read", "tests.reader.main"),
+                        ("copy", "tests.reader.copyfolder"),
                         ("history", "tests.afterremoval.history"), ("write", "tests.afterremoval.main"),
                         ("shared", "tests.afterremoval.shared"),
                         ("replaced", "tests.afterremoval.replaced"), ("recovered", "tests.reader.recovered"),
@@ -67,7 +68,10 @@ def run(host, private, programs, accept):
         blob_port, _ = services.enter_context(blob.provider(private, host, "0", publication, []))
         services.enter_context(ap.guest_nics(*guests.values()))
 
-        def boot(actor, fs=None, options=(), client=None, online=False, enroll=False):
+        selected_ports = {}
+
+        def boot(actor, fs=None, options=(), client=None, online=False, enroll=False, profile_dir=None):
+            profile_dir = profile_dir or private
             name = guests[actor]
             account = "bob" if actor == "fresh" else actor
             roles = ["offscreen=1", "service=0", "gateway=0", "source=1"]
@@ -88,10 +92,10 @@ def run(host, private, programs, accept):
             path = pong.BUILD / (name + (".sock" if online else ".vault"))
             profile = ["node", pong.REPO / "host/macos/profile.mjs", path]
             if online:
-                profile.extend([host, blob_port, "garden.test", private / "tls.crt"])
+                profile.extend([host, selected_ports.get(actor, blob_port), "garden.test", private / "tls.crt"])
             profile.append(private / ("fresh.unlock" if actor == "fresh" else "reader.unlock"))
             if enroll:
-                profile.extend([(private / (account + ".id")).read_text(), private / (account + ".seed"),
+                profile.extend([(profile_dir / (account + ".id")).read_text(), profile_dir / (account + ".seed"),
                                 account + "@example.invalid"])
             subprocess.run(profile, check=True, timeout=35, env={**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
             if online:
@@ -165,8 +169,17 @@ def run(host, private, programs, accept):
                 boot("bob", programs["delivery"], [instruction("--install")])
                 phase("bob", "install", ids["alice"], packet, receipt, path, expected=(path == package))
                 halt("bob")
-            for online, marker in ((False, b"bytes unavailable offline"),
-                                   (True, b"verified founder's note, writes denied"),
+            boot("bob", "_build/apps/fs.g.bin", client=programs["read"])
+            ap.wait_log(guests["bob"], b"bytes unavailable offline", seconds=60)
+            halt("bob")
+            for online, marker in ((False, b"unavailable source preserved the destination"),
+                                   (True, b"opened previously cold descendants on the destination")):
+                boot("bob", "_build/tests/fscopymounts.g.bin", ["fsids=6000-6999"],
+                     client=programs["copy"], online=online)
+                ap.wait_log(guests["bob"], marker, seconds=60)
+                halt("bob")
+            print("An offline copy preserved the destination. An online retry fetched its cold descendants.", flush=True)
+            for online, marker in ((True, b"verified founder's note, writes denied"),
                                    (False, b"verified founder's note, writes denied")):
                 boot("bob", "_build/apps/fs.g.bin", client=programs["read"], online=online)
                 ap.wait_log(guests["bob"], marker, seconds=60)
@@ -175,6 +188,18 @@ def run(host, private, programs, accept):
             boot("alice", "_build/apps/fs.g.bin", ["fsids=2000-2015"], programs["shared"])
             ap.wait_log(guests["alice"], b"founder: new epoch note ready")
             halt("alice")
+            update = private / "same-head.delivery"
+            boot("alice", programs["delivery"], ["fsconsent=deliver." + ids["bob"]], online=True)
+            phase("alice", "deliver", ids["bob"], update)
+            halt("alice")
+            boot("bob", programs["delivery"], [instruction("--install")])
+            phase("bob", "install", ids["alice"], packet, receipt, update)
+            halt("bob")
+            for online in (True, False):
+                boot("bob", "_build/apps/fs.g.bin", client=programs["recovered"], online=online)
+                ap.wait_log(guests["bob"], b"verified files from both", seconds=60)
+                halt("bob")
+            print("The enrolled reader synced the new file at the same membership head and reopened it offline.", flush=True)
             lost = subprocess.check_output(["python3", driver, "device-id", packet, device], text=True).strip()
             for path in (packet, receipt, device, challenge, answer, package):
                 path.rename(private / ("original-" + path.name))
@@ -195,6 +220,18 @@ def run(host, private, programs, accept):
             boot("alice", programs["delivery"], ["fsconsent=deliver." + ids["bob"]], online=True)
             phase("alice", "deliver", ids["bob"], package)
             halt("alice")
+            # Rotate only the admitted recipient's sign-in credential. The saved
+            # receipt and the device's existing writer and unwrap keys stay on its disk.
+            rotated = private / "rotated-recipient"
+            rotated.mkdir()
+            (rotated / "objects").mkdir()
+            for name in ("alice.id", "alice.seed", "alice.verifier", "bob.id", "tls.crt", "tls.key"):
+                if (private / name).exists():
+                    shutil.copyfile(private / name, rotated / name)
+            (rotated / "bob.seed").write_text(secrets.token_hex(16))
+            selected_ports["fresh"], _ = services.enter_context(blob.provider(rotated, host, "0", publication, []))
+            boot("fresh", online=True, enroll=True, profile_dir=rotated)
+            halt("fresh")
             interrupted = private / "partial-delivery"
             interrupted.write_bytes(package.read_bytes()[:-1])
             for path, success in ((private / "original-delivery", False), (interrupted, False), (package, True)):

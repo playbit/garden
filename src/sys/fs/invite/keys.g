@@ -148,7 +148,7 @@ fn install port ref Port, keeper ref std.vault.Link, pair membership.consent.Acc
   use membership.journal std.fs std.vault
   if sealed.len < PREFIX + membership.box.HEADER + 17 || sealed.len > MAX || !blobs.same sealed[0..8] "GRDNKPK2" || int (load u32 sealed 1177) != sealed.len - PREFIX then return fs.Invalid
   var self = journal.Subject { }
-  if !journal.identify keeper self || !blobs.same (encode pair.recipient) (encode self.account) || !blobs.same pair.owner.id journal.current.origin then return fs.Denied
+  if !journal.identify keeper self || !blobs.same pair.recipient.id self.account.id || !blobs.same pair.owner.id journal.current.origin then return fs.Denied
   let fsid = journal.current.fs
   let floor = journal.current.floor
   var ctx = context fsid floor self.id
@@ -202,7 +202,7 @@ fn install port ref Port, keeper ref std.vault.Link, pair membership.consent.Acc
     let epoch = journal.current.history[i].head
     let retained = journal.retainroster keeper epoch data[p.wrap..p.roster] data[p.roster..p.end] p.accounts
     if retained != fs.Ok then return retained
-    if i + 1 < parts.len && !history.receive port keeper self (i + 1) remaining then return fs.Damaged
+    if !history.receive port keeper self i remaining then return fs.Damaged
   }
   if remaining != 0 then return fs.Damaged
   if let grant = membership.access journal.current self.id then {

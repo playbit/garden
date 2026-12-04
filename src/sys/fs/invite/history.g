@@ -4,13 +4,29 @@ const LIMIT int = keys.MAX + epochwire.STATEMENTS * (4 + membership.box.WIRE_MAX
 
 type Item = rec key std.fs.Digest, clock u64, size int
 
+-- A signed close fixes the exact members of a prior epoch. At the current
+-- head each admitted group carries its own authorized writer signature.
+fn members epoch int, out ref buffer epochwire.STATEMENTS epochs.Key = {
+  use membership.journal
+  if epoch + 1 < journal.current.count then {
+    for member in journal.current.history[epoch + 1].closed { push out member }
+  } else {
+    let head = journal.current.history[epoch].head
+    for saved in epocharchive.saves {
+      if blobs.same saved.epoch head && epochs.contains epocharchive.selected.admitted saved.key then push out saved.key
+    }
+  }
+}
+
 fn plan items ref buffer epochwire.STATEMENTS Item -> int = {
   use membership.journal
   var total = 0
-  for epoch in 1..journal.current.count {
-    let floor = journal.current.history[epoch - 1].head
+  for epoch in 0..journal.current.count {
+    let floor = journal.current.history[epoch].head
     let start = items.len
-    for member in journal.current.history[epoch].closed {
+    var included = buffer epochwire.STATEMENTS epochs.Key
+    members epoch included
+    for member in included {
       var found = false
       for saved in epocharchive.saves {
         if !blobs.same floor saved.epoch || !epochs.same saved.key member then continue
@@ -63,15 +79,16 @@ fn sendgroups p ref Port, keeper ref std.vault.Link, self membership.journal.Sub
 }
 
 fn receive p ref Port, keeper ref std.vault.Link, self membership.journal.Subject, epoch int, remaining ref int -> bool = {
-  use membership.journal
-  let floor = journal.current.history[epoch - 1].head
-  var closed = buffer epochwire.STATEMENTS epochs.Key
-  for member in journal.current.history[epoch].closed { push closed member }
-  var seen = arr epochwire.STATEMENTS bool
-  for _ in 0..closed.len {
-    use membership.box std.fs std.vault
+  use membership.journal std.fs
+  let floor = journal.current.history[epoch].head
+  let closed = epoch + 1 < journal.current.count
+  var required = buffer epochwire.STATEMENTS epochs.Key
+  if closed then for member in journal.current.history[epoch + 1].closed { push required member }
+  var seen = buffer epochwire.STATEMENTS fs.Digest
+  while if closed then seen.len < required.len else copy remaining > 0 {
+    use membership.box std.vault
     var header = arr 4 byte
-    if copy remaining < 4 || !read p header then return false
+    if seen.len == epochwire.STATEMENTS || copy remaining < 4 || !read p header then return false
     let n = int (load u32 header 0)
     if n < box.HEADER + 17 || n > box.WIRE_MAX || n > copy remaining - 4 then return false
     remaining = copy remaining - 4 - n
@@ -83,10 +100,11 @@ fn receive p ref Port, keeper ref std.vault.Link, self membership.journal.Subjec
     var event = buffer byte
     if membership.statement journal.current signed event != fs.Ok || !blobs.same event[32..64] floor then return false
     let id = try decode fs.Digest event[64..96]
-    var index = -1
-    for i in 0..closed.len { if blobs.same closed[i].digest id then index = i }
-    if index < 0 || seen[index] then return false
-    seen[index] = true
+    let edit = try decode epochwire.Edit event[96..152]
+    let member = epochs.Key { publication.token edit.stamp, id }
+    if closed && !epochs.contains required member then return false
+    for prior in seen { if blobs.same prior id then return false }
+    push seen id
     let checked, stamp = vault.fsstamp keeper self.account.id self.writer self.recipient
     if checked != vault.Ok || !blobs.same stamp.revision self.stamp.revision || !blobs.same stamp.selection self.stamp.selection then return false
     let key = journal.groupkey journal.current.fs id
@@ -98,7 +116,7 @@ fn receive p ref Port, keeper ref std.vault.Link, self membership.journal.Subjec
       if size < 0 then return false
       var existing = buffer byte
       var clock = u64 0
-      let valid = journal.recovery.retained keeper floor closed[index] existing clock
+      let valid = journal.recovery.retained keeper floor member existing clock
       if valid != fs.Ok || !blobs.same existing signed then return false
     }
     var saved = Saved { }

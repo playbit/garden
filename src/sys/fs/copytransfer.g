@@ -17,14 +17,14 @@ fn firstblob index int -> bool = {
 
 -- The recipient supplies the top name and never learns a grant root's
 -- actual binding from this placeholder.
-fn snapshot owner int, scope int, q ref std.fs.Request -> std.fs.Reply = {
+fn snapshot owner int, scope int, q ref std.fs.Request, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs
   if blobs.same domain (arr 32 byte) then return fs.Reply { status = fs.Denied }
   if fs.same q.expected (fs.any ()) || !copies.modevalid q.mode then return fs.Reply { status = fs.Invalid }
   if !blobs.same q.filesystem filesystem then return fs.Reply { status = fs.CrossFilesystem }
-  let slot = slot owner q.file
-  if slot < 0 then return fs.Reply { status = fs.Stale }
-  let f = ref files[slot]
+  let index = slot owner q.file
+  if index < 0 then return fs.Reply { status = fs.Stale }
+  let f = ref files[index]
   if f.mode != fs.READ then return fs.Reply { status = fs.Invalid }
   let source = current scope f true
   if source != fs.Ok then return fs.Reply { status = source }
@@ -38,6 +38,16 @@ fn snapshot owner int, scope int, q ref std.fs.Request -> std.fs.Reply = {
     if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
     if n > LIMIT - size - width then return fs.Reply { status = fs.Full }
     size = size + width + n
+  }
+  if membership.journal.current.pinned then {
+    let ready = hydrate owner scope f.generation gate
+    if ready != fs.Ok then return fs.Reply { status = ready }
+    if slot owner q.file != index then return fs.Reply { status = fs.Stale }
+    let checked = current scope f true
+    if checked != fs.Ok then return fs.Reply { status = checked }
+    let gathered = copies.gather scope f.node f.generation q.mode
+    if gathered != fs.Ok then return fs.Reply { status = gathered }
+    push copies.rows[0].name 45
   }
   if let mem = memcreate ((size + 4095) / 4096 * 4096) then if let bytes = map mem then {
     store bytes 0 (load u64 "GRDNCPY1" 0)
@@ -70,6 +80,33 @@ fn snapshot owner int, scope int, q ref std.fs.Request -> std.fs.Reply = {
     return fs.Reply { memory = Some (clone mem), count = size }
   }
   fs.Reply { status = fs.Full }
+}
+
+-- Gather uses shared scratch. Keep the pinned physical file IDs locally over
+-- provider waits and rebuild the snapshot before serializing any rows.
+fn hydrate owner int, scope int, generation int, gate ref membership.journal.Gate -> std.fs.Status = {
+  use std.fs
+  var missing = buffer tree.NODES int
+  for i in 0..copies.rows.len {
+    if !firstblob i then continue
+    let row = ref copies.rows[i].info
+    let checked = blobs.descriptor row.blob row.blob
+    if checked.status == blobs.Unavailable then push missing row.file else if checked.status != blobs.Ok then return status checked.status
+  }
+  let head = epocharchive.selected.head
+  for file in missing {
+    let node = tree.byid file
+    let allowed = tree.access scope node
+    if allowed != fs.Ok then return allowed
+    if !authorized owner || !blobs.same head epocharchive.selected.head then return fs.Denied
+    let i = issue owner node fs.READ generation
+    if i < 0 then return fs.Full
+    let token = files[i].token
+    let verified = verifybody i (tree.infoat node generation).blob gate tree.nodes[scope].id
+    if slot owner token == i then { let _ = release i }
+    if verified != fs.Ok then return verified
+  }
+  if blobs.same head epocharchive.selected.head then fs.Ok else fs.Denied
 }
 
 -- The packet has already been checked in private memory. Bind the staged
