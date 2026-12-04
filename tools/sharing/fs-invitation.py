@@ -45,15 +45,17 @@ def file(path, size):
     return body
 
 
-def exchange(path, body, size):
+def exchange(path, body, size, timeout=60):
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as port:
-        port.settimeout(60)
+        port.settimeout(timeout)
         port.connect(path)
         tag = os.urandom(16)
         port.sendall(b'GRDNCMD1' + tag + body)
         # The bridge can retain an unread reply, including a partial one.
         # Match this call's tag across fragments before interpreting any bytes.
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + timeout
         pending = bytearray()
         skipped = 0
         while tag not in pending:
@@ -68,31 +70,44 @@ def exchange(path, body, size):
                 raise RuntimeError("filesystem closed the invitation exchange")
             pending.extend(chunk)
         del pending[:pending.index(tag) + len(tag)]
-        variable = size is None
-        wanted = 5 if variable else size + 1
-        while True:
-            if variable and len(pending) >= 5 and pending[0] == 0:
-                size = int.from_bytes(pending[1:5], 'little')
-                if not 1 <= size <= KEY_PACKAGE_LIMIT:
-                    raise RuntimeError("invalid key package length")
-                wanted = size + 5
-            if len(pending) >= wanted:
-                break
-            if pending and pending[0] != 0:
-                break
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise RuntimeError("filesystem invitation reply timed out")
-            port.settimeout(remaining)
-            chunk = port.recv(wanted - len(pending))
-            if not chunk:
-                raise RuntimeError("filesystem closed the invitation exchange")
-            pending.extend(chunk)
-        if pending[0] == 1:
-            raise RuntimeError("filesystem refused the invitation exchange")
-        if pending[0] != 0 or len(pending) != wanted:
-            raise RuntimeError("invalid filesystem response")
-        return pending[5:] if variable else pending[1:]
+
+        def take(n):
+            while len(pending) < n:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("filesystem invitation reply timed out")
+                port.settimeout(remaining)
+                part = port.recv(4096)
+                if not part:
+                    raise RuntimeError("filesystem closed the invitation exchange")
+                pending.extend(part)
+            part = bytes(pending[:n])
+            del pending[:n]
+            return part
+
+        def status():
+            code = take(1)[0]
+            if code == 1:
+                raise RuntimeError("filesystem refused the invitation exchange")
+            if code != 0:
+                raise RuntimeError("invalid filesystem response")
+
+        status()
+        if size is not None:
+            return take(size)
+        size = int.from_bytes(take(4), 'little')
+        if not 1 <= size <= KEY_PACKAGE_LIMIT:
+            raise RuntimeError("invalid key package length")
+        package = bytearray()
+        while len(package) < size:
+            if take(16) != tag:
+                raise RuntimeError("unexpected filesystem delivery tag")
+            status()
+            n = int.from_bytes(take(2), 'little')
+            if not 1 <= n <= min(3000, size - len(package)):
+                raise RuntimeError("invalid delivery chunk length")
+            package.extend(take(n))
+        return package
 
 
 def main():
@@ -104,6 +119,9 @@ def main():
                          ('install', ['owner', 'packet', 'receipt', 'package'])]:
         command = steps.add_parser(name)
         command.add_argument('socket')
+        if name == 'deliver':
+            command.add_argument('--timeout', type=int, default=600, metavar='SECONDS',
+                                 help='time allowed for encrypted uploads and package delivery (default 600)')
         for arg in inputs:
             command.add_argument(arg)
         if name not in ('finish', 'publish', 'install'):
@@ -153,7 +171,7 @@ def main():
     fd = os.open(a.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         with os.fdopen(fd, 'wb') as out:
-            out.write(exchange(a.socket, body, size))
+            out.write(exchange(a.socket, body, size, a.timeout if a.step == 'deliver' else 60))
     except BaseException:
         a.output.unlink(missing_ok=True)
         raise

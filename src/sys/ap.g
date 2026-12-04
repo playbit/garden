@@ -766,7 +766,9 @@ fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 by
 
 -- Bind the upload proof and stream handoff to the same active account.
 fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open ref fs.transfer.Open -> bool = {
+  use std.ap
   if !open.upload then return readobject q p open
+  if !ap.equal open.account (arr 16 byte) && !ap.equal open.account p.account then return false
   let version = epoch
   if p.blobport == 0 || !p.enrolled || !serving || store.changing != 0 then return false
   let name = p.name[0..p.namesize]
@@ -775,7 +777,6 @@ fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open 
     var conn = c
     let _, ready = std.quic.firststream conn
     if let s = ready then {
-      use std.ap
       var stream = s
       var r = ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT }
       if !writecurrent stream (ap.identify p.account) version r.deadline then return false

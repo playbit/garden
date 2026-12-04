@@ -1157,7 +1157,8 @@ static void roles(void) {
     }
     if (fs_consent[0]
         && (fs == NONE || vault == NONE || !peer || peer_cell != NONE || replicator != NONE
-            || ap_client || fs_pair[0].scope || blob_read_port))
+            || (ap_client && memcmp(fs_consent, "deliver.", 8)) || fs_pair[0].scope
+            || blob_read_port))
         fail("filesystem invitation needs its own port and vault");
     if (fs_pair[0].scope && (peer_cell == source_cell || ap_client))
         fail("filesystem pair needs its own port");

@@ -998,13 +998,19 @@ first-reader operation.
 python3 "$tool" publish _build/owner.peer.sock answer
 ```
 
-To deliver keys after either machine restarts, boot the owner with
-`fsconsent=deliver.RECIPIENT_ID` and the recipient with the option from
-`join-option --install`. Unlock the respective vaults. Keep the original
-packet and Playbit receipt. The package contains both signed policies,
-encrypted rosters, wraps addressed to this device and all encrypted
-namespace groups listed in the signed close. Transfer it using
-the same operator channel.
+After either machine restarts, boot the owner and reader with
+`_build/apps/fsdelivery.g.bin` as their filesystem. The owner selects
+`fsconsent=deliver.RECIPIENT_ID`. The reader uses the option printed by
+`join-option --install`. Unlock both vaults. Keep the accepted packet and
+Playbit receipt.
+
+For file contents, start the owner's delivery boot with its regular QUIC
+and Garden AP roles, signed into the founder account and configured with
+its blob provider. Garden retains the encrypted payload and descriptor
+of each body assignment in the signed close before returning the package.
+The provider authenticates the founder. An offline delivery boot exports
+the same signed namespace and both device-addressed epoch wraps. Files
+whose bytes are already retained at the provider remain available.
 
 ```sh
 python3 "$tool" deliver _build/owner.peer.sock RECIPIENT_ID reader.keys
@@ -1012,9 +1018,25 @@ python3 "$tool" join-option OWNER_ID packet --install
 python3 "$tool" install _build/recipient.peer.sock OWNER_ID packet receipt reader.keys
 ```
 
-Installing the same package again verifies the retained state. After reboot
-the reader can list the granted tree through an ordinary filesystem session.
-Reading each file also requires its encrypted descriptor and payload.
+The owner command allows ten minutes for uploads and delivery. Set
+`deliver --timeout SECONDS` for a longer transfer. After a refused or
+interrupted transfer, restart the delivery cell and retry. The provider
+can resume a partial upload. Installing the same package again verifies
+the reader's retained state.
+
+After installation, boot the reader's ordinary filesystem. It can list
+the granted tree offline. On its first online open of a missing file it
+fetches the encrypted descriptor and payload and verifies the original
+bytes. A later offline open uses the retained local copy.
+
+With the [Go AP test peer](../ap/guest.md#run-two-gardens) selected by
+`GARDEN_AP_FIXTURE`, run the two-device check using the Mac's
+guest-reachable IPv4 address. The fixture generates disposable accounts
+and a separate test issuer.
+
+```sh
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 -B tools/sharing/test-first-reader.py --host "$GARDEN_TEST_HOST"
+```
 
 ### Open a private file from its signed metadata
 

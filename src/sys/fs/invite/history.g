@@ -1,5 +1,5 @@
 -- Descriptors in the signed close are ordered by publication ID. Send their
--- encrypted groups in dependency order so the reader can admit one index a time.
+-- encrypted groups in dependency order so the reader can admit one at a time.
 const LIMIT int = keys.MAX + epochwire.STATEMENTS * (4 + membership.box.WIRE_MAX)
 
 type Item = rec key std.fs.Digest, clock u64, size int
@@ -37,7 +37,10 @@ fn sendbytes p ref Port, bytes str -> bool = {
   var pos = 0
   while pos < bytes.len {
     let n = if bytes.len - pos > 3000 then 3000 else bytes.len - pos
-    if !send p.wire.out (copy bytes[pos..pos + n]) then return false
+    var chunk = arr 3002 byte
+    store chunk 0 (u16 n)
+    for i in 0..n { chunk[i + 2] = bytes[pos + i] }
+    if !reply p 0 chunk[0..n + 2] then return false
     pos = pos + n
   }
   true
