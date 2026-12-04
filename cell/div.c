@@ -5,11 +5,11 @@
  * bits wide (lang/test/build_stride.g). compiler-rt, which has it
  * elsewhere, is not linked into a cell (AGENTS.md 5).
  *
- * Operands that fit in 64 bits, as such a count's do, take the hardware
- * udiv. Wider ones divide a bit at a time: the divisor shifted up to the
- * dividend's top bit, then at most 128 rounds of compare, subtract and
- * shift. cell/test/div_test.c runs both on the host. A zero divisor is the
- * caller's bug and ends the cell. */
+ * Operands that fit in 64 bits, as such a count's usually do, take the
+ * hardware udiv. Wider ones divide a bit at a time: the divisor shifted up
+ * to the dividend's top bit, then at most 128 rounds of compare, subtract
+ * and shift. cell/test/div_test.c runs both on the host. A zero divisor is
+ * the caller's bug and ends the cell. */
 #include "cell/cell.h"
 
 typedef unsigned __int128 u128;

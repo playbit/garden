@@ -325,9 +325,10 @@ $(CELL_LIB_OBJS): $(B)/obj/cell-lib/%.o: lib/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
 # The runtime's 128-bit division (cell/div.c) on the host, under ASan and
-# UBSan: the compiler calls it with operands of 64 bits, and this test is
-# what runs its wider path.
-$(B)/divtest: cell/div.c cell/test/div_test.c cell/cell.h Makefile
+# UBSan: an app's loop count seldom has operands wider than 64 bits, and
+# this test is what runs the wider path. cell/cell.h, which div.c includes,
+# includes headers of cell/ and lib/.
+$(B)/divtest: cell/div.c cell/test/div_test.c $(wildcard cell/*.h lib/*.h) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
