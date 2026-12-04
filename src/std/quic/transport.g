@@ -619,6 +619,8 @@ fn deadline s ref State -> int = {
   due
 }
 
+-- The packet stays in flight. RFC 9000 section 8.2.2 permits only
+-- one PATH_RESPONSE per challenge, including after a lost response.
 fn drive s ref State, now int -> arr byte = {
   if s.result == Ok && s.hs.verified && !keys.sendready s.hs.app s.loss.spaces[2].next s.loss.spaces[2].largest s.loss.confirmed now then {
     fail s errors.AEAD_LIMIT_REACHED 0
@@ -674,8 +676,9 @@ fn drive s ref State, now int -> arr byte = {
     tls.append payload p s.work[k].frame[0..s.work[k].size]
     s.work[k].pn = pn
   }
-  let pad = k >= 0 && space == 2 && s.work[k].frame[0] == 27
-  let bytes = seal s space pn payload[0..p] pad
+  let pathresponse = k >= 0 && space == 2 && s.work[k].frame[0] == 27
+  let bytes = seal s space pn payload[0..p] pathresponse
+  if pathresponse then s.work[k].live = false
   if s.firstpeer then s.senttopeer = true
   if !recovery.sent s.loss space pn now (if k >= 0 || space == 0 then bytes.len else 0) (k >= 0) then {
     fail s errors.INTERNAL 0

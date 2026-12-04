@@ -143,4 +143,37 @@ fn run count int = {
   print "quicschedule: " count " deterministic schedules passed\n"
 }
 
-fn main = run 8
+-- One lost PATH_RESPONSE must still count towards congestion and arm
+-- PTO. The probe carries a PING; only a new challenge earns a response.
+fn pathresponse = {
+  use std.quic std.quic.transport
+  setup 0
+  setup 1
+  let conn = ref endpoints[0]
+  let other = ref endpoints[1]
+  var challenge = arr 9 byte
+  challenge[0] = 26
+  for i in 1..9 { challenge[i] = byte (i * 17) }
+  let packet = quic.packet.seal other.hs.app.write quic.packet.Application false 0 conn.local "" "" challenge false
+  transport.input conn packet 100 0
+  var reply = transport.drive conn 100
+  assert reply.len == 1200 && conn.loss.flight == 1200
+  if let parsed = quic.packet.header reply 12 then {
+    var h = parsed
+    if let plain = quic.packet.unprotect reply h other.hs.app.read 0 then {
+      let body = reply[plain.offset..plain.offset + plain.length]
+      var p = 0
+      assert quic.packet.number body p == 2
+      for _ in 0..4 { assert quic.packet.number body p == 0 }
+      assert quic.packet.number body p == 27
+      assert quiccrypto.same body[p..p + 8] challenge[1..9]
+    } else assert false
+  } else assert false
+  let probe = transport.drive conn (transport.deadline conn)
+  assert probe.len > 0 && probe.len < 1200
+}
+
+fn main = {
+  pathresponse ()
+  run 8
+}
