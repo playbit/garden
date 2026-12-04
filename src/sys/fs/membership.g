@@ -363,6 +363,7 @@ type Statement = rec
   group std.fs.Digest
 
 const STATEMENT int = 168
+const GROUP_BODY_MAX int = 16 + epochwire.MEMBER_FACTS * 32 + epochwire.BYTES - 96
 
 fn statementmagic copied bool -> u64 = if copied then load u64 "GRDNCOP1" 0 else load u64 "GRDNSTM1" 0
 
@@ -504,7 +505,7 @@ fn base state ref State, i int, s ref epochs.Save, facts view resolver.Fact, gra
 -- table private until the archive accepts and persists the returned bytes.
 fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status = {
   use std.fs
-  if bytes.len < STATEMENT + SIG + 56 || bytes.len > STATEMENT + SIG + epochwire.BYTES - 96 then return fs.Invalid
+  if bytes.len < STATEMENT + SIG + 64 || bytes.len > STATEMENT + SIG + GROUP_BODY_MAX then return fs.Invalid
   let h = try decode Statement bytes[0..STATEMENT]
   let body = bytes[STATEMENT + SIG..bytes.len]
   let copied = h.magic == statementmagic true
@@ -526,6 +527,16 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
     if source <= 0 then return fs.Damaged
     start = 8
   }
+  if body.len - start < 64 then return fs.Damaged
+  let objects = load int body start
+  start = start + 8
+  if objects < 0 || objects > epochwire.MEMBER_FACTS || body.len - start < objects * 32 + 56 then return fs.Damaged
+  for index in 0..objects {
+    let pos = start + 32 * index
+    if blobs.same body[pos..pos + 32] (arr 32 byte) then return fs.Damaged
+  }
+  start = start + objects * 32
+  if body.len - start > epochwire.BYTES - 96 then return fs.Damaged
   let tail = body[start..body.len]
   let e = try decode epochwire.Edit tail[0..56]
   let prefix = author h.fs h.device h.mount
@@ -536,7 +547,13 @@ fn statement state ref State, bytes str, event ref buffer byte -> std.fs.Status 
   let domains = publication.domains
   let decoded = epochwire.unpack eh tail saves facts
   var result = fs.Damaged
-  if decoded then result = base state i (ref saves[0]) facts grant h.scope source
+  if decoded then {
+    var assigned = 0
+    for f in facts {
+      if f.fields.body.bytes.len != 0 && resolver.same f.fields.body.stamp e.stamp then assigned = assigned + 1
+    }
+    if assigned == objects then result = base state i (ref saves[0]) facts grant h.scope source
+  }
   publication.domains = domains
   if result != fs.Ok then return result
   var out = buffer byte

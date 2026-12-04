@@ -71,6 +71,7 @@ static const struct builtin builtins[] = {
     { "yield", "", SB_NONE },
     { "recordstage", "int -> int", SB_NONE },
     { "recordedit", "int, int, str -> int", SB_NONE },
+    { "recordeditread", "int, int, view byte -> int", SB_NONE },
     { "recordadopt", "int, int -> int", SB_NONE },
     { "recordwrite", "int, str -> int", SB_NONE },
     { "recordread", "str, int, view byte -> int", SB_NONE },

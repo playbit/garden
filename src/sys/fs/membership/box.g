@@ -3,7 +3,7 @@
 type Kind = enum#byte Transition#1 | Roster#2 | Group#3
 
 const CHUNK int = 32768
-const MAX int = STATEMENT + SIG + epochwire.BYTES - 96
+const MAX int = STATEMENT + SIG + GROUP_BODY_MAX
 const HEADER int = 44
 
 fn usage kind Kind -> std.vault.FsUse = if kind == Group then std.vault.GroupKey else std.vault.PolicyKey

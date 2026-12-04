@@ -149,7 +149,7 @@ fn readfailure r ref std.ap.Reader -> blobs.Status = if r.malformed then blobs.I
 
 -- The record stage is shared with regular file writers. Hold it only while
 -- copying verified local bytes, with no channel operations in between.
-fn retain bytes str, pin ref blobs.Pin -> blobs.Status = {
+fn retain bytes str, pin ref blobs.Pin, sync bool -> blobs.Status = {
   if bytes.len != load int pin.descriptor 8 || !blobs.same (sha256 bytes) pin.descriptor[32..64] then return blobs.Integrity
   let start = blobs.begin bytes.len
   if start != blobs.Ok then return start
@@ -158,16 +158,13 @@ fn retain bytes str, pin ref blobs.Pin -> blobs.Status = {
     let end = if bytes.len - pos > blobs.CHUNK then pos + blobs.CHUNK else bytes.len
     let wrote = blobs.append bytes[pos..end]
     if wrote != blobs.Ok then {
-      blobs.discard ()
+      blobs.discardstage sync
       return wrote
     }
     pos = end
   }
-  let sealed = blobs.seal (load int pin.descriptor 16) (load int pin.descriptor 24)
-  if sealed.status != blobs.Ok then {
-    blobs.discard ()
-    return sealed.status
-  }
+  let sealed = blobs.finish (load int pin.descriptor 16) (load int pin.descriptor 24) sync
+  if sealed.status != blobs.Ok then return sealed.status
   if blobs.same sealed.pin.id pin.id then blobs.Ok else blobs.Integrity
 }
 

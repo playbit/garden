@@ -13,7 +13,12 @@ static void seed(void) {
     cell_assert(cell_record_adopt(SLOT, RECORD_PREFIX) == SYS_E_BOUNDS);
     cell_assert(cell_record_adopt(SLOT, end - 1) == SYS_E_BOUNDS);
     cell_assert(cell_record_edit(SLOT, end + 10, &byte, 0) == 0);
+    uint8_t tail[2] = { 1, 1 };
+    cell_assert(cell_record_edit_read(SLOT, end - 2, tail, 2) == 0);
+    cell_assert(tail[0] == 0 && tail[1] == 42);
+    cell_assert(cell_record_edit_read(SLOT, end - 1, tail, 2) == SYS_E_BOUNDS);
     cell_assert(cell_record_adopt(SLOT, end) == 0);
+    cell_assert(cell_record_edit_read(SLOT, end - 2, tail, 2) == KV_E_BUSY);
     cell_assert(cell_record_finish(key, sizeof key, SYS_COMMIT_SYNC) >= 0);
     cell_assert(cell_record_edit(SLOT, end - 1, &byte, 1) == 0);
     cell_write("abandoned checkpoint ready\n", sizeof "abandoned checkpoint ready\n" - 1);

@@ -252,6 +252,9 @@ fn recordstage size int -> int
 -- poison that edit. Discard it with recordadopt slot 0.
 fn recordedit slot int, off int, bytes str -> int
 
+-- Read a range of a private edit before adoption. 0 or a negative error.
+fn recordeditread slot int, off int, dst view byte -> int
+
 -- Move an edit into the single stage at the given logical record size.
 -- A positive size must include every byte written to the edit.
 -- Size zero abandons the edit and retires its checkpointed extents.

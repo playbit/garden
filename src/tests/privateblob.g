@@ -73,7 +73,7 @@ fn publish provider ref sys.fs.shared.Provider -> sys.fs.blobs.Status = {
   var bytes = arr LENGTH byte
   fill bytes 0
   var plain = fs.blobs.Pin { sha256 (inner ()), inner () }
-  let kept = fs.transfer.retain bytes plain
+  let kept = fs.transfer.retain bytes plain true
   if kept != fs.blobs.Ok then return kept
   var id = arr 32 byte
   for attempt in 0..2 {

@@ -1131,10 +1131,15 @@ A writer statement starts with `GRDNSTM1 || filesystem[16] || head[32] ||
 account[16] || device[32] || original_mount[16] || scope_le64 ||
 sequence_le64 || group_hash[32]`. The writer signs SHA-256 of this
 168-byte prefix using ML-DSA-65 with context `garden.fs.writer.v1`.
-The 3,309-byte signature precedes the group's edit, dependencies and facts.
-For a copy within the filesystem, the signed prefix begins with
-`GRDNCOP1`. The body starts with the source root file ID as a positive
-little-endian 64-bit integer. The group hash covers that ID and the edit.
+The 3,309-byte signature precedes the group body. A copy uses the magic
+`GRDNCOP1` and begins its body with the source root File ID as a positive
+little-endian 64-bit integer. Every body then carries a little-endian
+64-bit count followed by that many 32-byte encrypted descriptor IDs, then
+the edit, dependencies and facts. The group hash covers the complete body.
+Each fact assigning a file body at this edit's stamp has one nonzero ID
+in fact order. Inherited fields and metadata-only edits add no ID.
+A reader opens that ID under the statement's epoch and checks the inner
+descriptor against the signed fact before using the file.
 The recipient reads the source rows from the signed dependency snapshot
 under the device's grant. It checks the copied bodies and types, preserves
 each source alias, and remaps targets within the selected subtree to the
@@ -1187,8 +1192,10 @@ After reboot, the filesystem uses its live vault grant to recheck the
 account, device, epoch commitment and signed roster before opening a
 private session. Each subsequent request rechecks the current grant.
 
-An enrolled writer's file close retains the local body, signs the edit with
-the vault and verifies it against the current membership and causal history.
+For a body write, the mounted writer encrypts its private edit into a
+temporary record. The vault signs the edit and the encrypted descriptor ID.
+After membership, causal history and receipt admission succeed, the writer
+retains the local body and both ciphertext carriers before the receipt.
 The originating device stores the encrypted writer group under SHA-256 of
 ASCII `garden.fs.local.group.v1`, the 16-byte filesystem ID and the
 32-byte signed statement prefix digest. This write precedes the journal
@@ -1271,7 +1278,8 @@ File IDs, the two uint64 words of the request ID and a uint64 save-pin flag
 record its own receipt in that commit. On an enrolled writer's device, the
 service hashes the private draft, preserves the file's creation time and
 uses the close time for its modification time. A new file uses that time
-for both. The writer signs the complete edit and dependencies. The
+for both. The writer signs the complete edit, dependencies and encrypted
+descriptor IDs. The
 service checks the enrolled writer, file grant, client token, current
 epoch, journal capacity and local receipt before retaining the body under
 its immutable key. A mount applying an already verified edit requires an
@@ -1287,7 +1295,8 @@ changing the shared namespace. A peer cannot supply this local record.
 The 1,024-slot archive reserves 81 slots for membership evidence, leaving
 at most 943 unchanged-close receipts. A default close orders its records
 without waiting for a durability barrier. A synchronous close waits for
-the body, encrypted group and receipt to survive a restart.
+the local body, ciphertext carriers, signed group envelope and receipt to
+survive a restart.
 
 **Bounds.** A journal holds one founding record, up to 16 closes, 64 distinct
 statements including pending and excluded variants, and 256 total facts.
