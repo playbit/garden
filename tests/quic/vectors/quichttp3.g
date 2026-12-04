@@ -263,17 +263,112 @@ fn main = {
     print "invalid Huffman output " bad.len "\n"
     panic "EOS accepted"
   }
-  assert http3.qpack.response (decode "0000d954023634") 64 false == 200
-  assert http3.qpack.response (decode "0000d954023634") 63 false < 0
-  assert http3.qpack.response (decode "0000d9ea") 64 false < 0
-  assert http3.qpack.response (decode "0100d9") 64 false < 0
-  assert http3.qpack.response (decode "0001d9") 64 false == 200
-  assert http3.qpack.response (decode "007f80ffffffffffffff3fd9") 64 false == 200
-  assert http3.qpack.response (decode "007f81ffffffffffffff3fd9") 64 false < 0
-  assert http3.qpack.response (decode "0080d9") 64 false < 0
-  assert http3.qpack.response (decode "0000d8") 64 false == 103
-  assert !http3.qpack.fieldname "bad/name"
-  assert http3.peer.settings (decode "01000700")
-  assert !http3.peer.settings (decode "01000100")
+  fieldsections ()
+  controls ()
+  wireerrors ()
+  checkclose std.quic.Ok 0x200
+  checkclose std.quic.StreamReset 0x104
   print "quichttp3: recursive DNS, origin paths, static QPACK, Huffman padding and SETTINGS matched\n"
+}
+
+fn fieldsections = {
+    use std.http3
+    var length = -1
+    assert http3.qpack.response (decode "0000d954023634") false length == 200 && length == 64
+    assert http3.qpack.response (decode "0000d9ea") false length == -2
+    assert http3.qpack.response (decode "0100d9") false length == -0x200
+    assert http3.qpack.response (decode "0001d9") false length == 200
+    assert http3.qpack.response (decode "007f80ffffffffffffff3fd9") false length == 200
+    assert http3.qpack.response (decode "007f81ffffffffffffff3fd9") false length == -0x200
+    assert http3.qpack.response (decode "0080d9") false length == -0x200
+    assert http3.qpack.response (decode "0000d8") false length == 103
+    assert http3.qpack.response (decode "0000") false length == -0x10e
+    assert http3.qpack.response (decode "0000") true length == 200
+    assert http3.qpack.response (decode "0000d9d9") false length == -0x10e
+    assert http3.qpack.response (decode "0000d9c0") false length == -0x10e
+    assert http3.qpack.response (decode "0000d922746508747261696c657273") false length == -0x10e
+    assert http3.qpack.response (decode "0000d921580176") false length == -0x10e
+    assert http3.qpack.response (decode "0000d921780120") false length == -0x10e
+    assert http3.qpack.response (decode "0000d92178017f") false length == -0x10e
+    assert http3.qpack.response (decode "0000d9217803610962") false length == 200
+    assert http3.qpack.response (decode "0000d9217881ff") false length == -0x200
+    assert !http3.qpack.fieldname "bad/name"
+
+    -- Every static entry has response semantics, including both status runs.
+    for index in 0..100 {
+        var field = buffer byte
+        push field 0
+        push field 0
+        push field 217
+        http3.integer field 192 63 index
+        let result = http3.qpack.response field false length
+        if index == 99 then { assert result == -0x200 } else if index < 2 || index >= 15 && index <= 28 || index >= 63 && index <= 71 then { assert result == -0x10e } else if index == 42 || index == 43 then { assert result == -2 } else assert result == 200
+    }
+}
+
+fn controls = {
+    use std.http3
+    assert http3.peer.settings (decode "01000700") == 0
+    assert http3.peer.settings (decode "2100") == 0
+    assert http3.peer.settings (decode "01000100") == 0x109
+    assert http3.peer.settings (decode "0300") == 0x109
+    assert http3.peer.settings (decode "01") == 0x106
+}
+
+-- Supply a complete peer stream followed by FIN. The parser returns the
+-- application error that its worker sends on the connection.
+fn peererror data str, kind int -> u64 = {
+    use std.quic std.http3
+    let out, _ = channel arr byte 1
+    let reply, inbox = channel arr byte 1
+    assert send reply (encode quic.Header { quic.WaitRead, quic.Eof })
+    var s = quic.Stream { out, inbox }
+    var r = std.ap.Reader { end = data.len }
+    for i in 0..data.len { r.pending[i] = data[i] }
+    if kind == 0 then http3.peer.control r s else http3.peer.instructions r s kind
+}
+
+fn wireerrors = {
+    -- First SETTINGS, control frame placement, nested length, decreasing GOAWAY.
+    assert peererror (decode "2100") 0 == 0x10a
+    assert peererror (decode "04000400") 0 == 0x105
+    assert peererror (decode "0400030100") 0 == 0x108
+    assert peererror (decode "040007020000") 0 == 0x106
+    assert peererror (decode "0400070102") 0 == 0x108
+    assert peererror (decode "0400070104070108") 0 == 0x108
+    assert peererror (decode "04002100070100") 0 == 0x100
+    assert peererror (decode "0400") 0 == 0x104
+    assert peererror (decode "04002101") 0 == 0x106
+    assert peererror (decode "0400ff") 0 == 0x106
+    assert peererror (decode "21") 2 == 0x201
+    assert peererror (decode "20") 2 == 0x104
+    assert peererror (decode "00") 3 == 0x202
+    assert peererror (decode "407f00") 3 == 0x104
+    assert peererror (decode "7fffffffffffffffffff40") 3 == 0x202
+}
+
+-- Run the HTTP/3 connection owner over ordinary caller channels and check
+-- the fixed wire layout, including a STOP on the outbound control stream.
+fn checkclose status std.quic.Status, expected u64 = {
+    use std.quic
+    let write, observed = channel arr byte 2
+    let reply, inbox = channel quic.StreamOffer 2
+    assert send reply quic.StreamOffer { head = quic.Header { quic.AcceptUni, quic.Again } }
+    assert send reply quic.StreamOffer { head = quic.Header { op = quic.Close } }
+    let connection = quic.Connection { write, inbox }
+    let tx, requests = channel arr byte 1
+    let responses, rx = channel arr byte 1
+    assert send responses (encode quic.Header { quic.SendStatus, status })
+    let control = quic.Stream { tx, rx }
+    let done, finish = channel u64 1
+    assert send done (u64 0x200)
+    assert !std.http3.peer.run connection control finish
+    let query = try recv requests
+    assert query.len == 8
+    assert std.ap.equal query (encode quic.Header { op = quic.SendStatus })
+    let accept = try recv observed
+    assert std.ap.equal accept (encode quic.Header { op = quic.AcceptUni })
+    let close = try recv observed
+    assert close.len == 16 && load u64 close 8 == expected
+    assert std.ap.equal close[0..8] (encode quic.Header { op = quic.Close })
 }

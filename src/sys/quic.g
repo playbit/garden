@@ -447,6 +447,7 @@ fn command c int, s int, h ref std.quic.Header, bytes str -> std.quic.Result = {
   if h.op == quic.Write && bytes.len > 0 then return quic.Result { status = transport.write states[c] s bytes }
   if bytes.len == 0 then {
     if h.op == quic.Read || h.op == quic.WaitRead then return transport.read states[c] s
+    if h.op == quic.SendStatus then return quic.Result { status = quic.streams.sendstatus states[c].stream s }
     if h.op == quic.Fin then return quic.Result { status = transport.finish states[c] s }
     if h.op == quic.Reset then return quic.Result { status = transport.reset states[c] s }
   }

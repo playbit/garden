@@ -86,7 +86,7 @@ fn readanswer offered rchan sys.fs.transfer.Offer, size int -> sys.fs.blobs.Stat
 
 -- A 200 without Content-Length delivers a complete DATA frame ("ab"),
 -- then the supplied prefix of the next frame and a QUIC terminal status.
-fn httpbody suffix str, size int, end std.quic.Status -> sys.fs.blobs.Status = {
+fn httpbody suffix str, size int, end std.quic.Status, code ref u64, healthy bool -> sys.fs.blobs.Status = {
   use std.quic sys.fs
   let reply, offered = channel fs.transfer.Offer
   let _, done = channel bool
@@ -102,8 +102,18 @@ fn httpbody suffix str, size int, end std.quic.Status -> sys.fs.blobs.Status = {
   for i in 0..suffix.len { frame[17 + i] = suffix[i] }
   assert send replies (copy frame[0..17 + suffix.len])
   assert send replies (encode quic.Header { quic.WaitRead, end })
-  assert sys.ap.sendbody open s (buffer 1024 byte)
+  let completed, finish = channel u64 1
+  let result, actual = channel u64 1
+  let peer = go complete finish result healthy
+  assert sys.ap.sendbody open s (buffer 1024 byte) completed peer
+  code = try recv actual
   try await reader
+}
+
+fn complete finish rchan u64, result wchan u64, healthy bool -> bool = {
+    let code = try recv finish
+    assert send result code
+    healthy
 }
 
 fn httpbodies = {
@@ -121,8 +131,35 @@ fn httpbodies = {
     let bytes = quichttp3.decode tails[i]
     for j in 0..2 {
       let end = if j == 0 then quic.Eof else quic.StreamReset
-      let status = httpbody bytes (if i == 0 then 2 else 4) end
+      var code = u64 0
+      let status = httpbody bytes (if i == 0 then 2 else 4) end code true
+      assert code == (if i >= 2 && j == 0 then u64 0x106 else u64 0x100)
       assert status == (if j != 0 then blobs.Unavailable else if i == 0 then blobs.Ok else blobs.Integrity)
     }
   }
+  -- Response bytes and FIN are ready as the connection owner observes the
+  -- critical stream close. The filesystem must never commit that response.
+  var finishcode = u64 0
+  assert httpbody "" 2 quic.Eof finishcode false == blobs.Unavailable
+  -- A malformed field section, invalid QPACK reference, prohibited frame
+  -- and unsolicited push each carry their own wire error. A descriptor
+  -- length mismatch alone carries no peer protocol error.
+  var bad = arr 5 str
+  bad[0] = "01030000c0"
+  bad[1] = "01030100d9"
+  bad[2] = "0200"
+  bad[3] = "050100"
+  bad[4] = "010200000000"
+  var errors = arr 5 u64
+  errors[0] = 0x10e
+  errors[1] = 0x200
+  errors[2] = 0x105
+  errors[3] = 0x108
+  errors[4] = 0x105
+  for i in 0..bad.len {
+      var code = u64 0
+      assert httpbody (quichttp3.decode bad[i]) 2 quic.Eof code true == blobs.Integrity
+      assert code == errors[i]
+  }
+
 }

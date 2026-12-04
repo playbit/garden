@@ -214,6 +214,9 @@ fn unidirectional = {
   assert same (quic.streams.read st 5).bytes "hi"
   quic.streams.release st 5
   assert (quic.streams.next st)[0] == 19
+  assert quic.streams.sendstatus st 0 == quic.Ok
+  assert control 5 2 0 0
+  assert quic.streams.sendstatus st 0 == quic.StreamReset
 }
 
 fn main = {

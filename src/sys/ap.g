@@ -590,11 +590,9 @@ fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
         if let selected = stream then {
           var s = selected
           if std.http3.get s o open.digest then {
-            let peer = go std.http3.peer.run conn
-            let served = sendbody open s url
-            drop peer
-            drop control
-            return served
+            let done, finish = channel u64 1
+            let peer = go std.http3.peer.run conn control finish
+            return sendbody open s url done peer
           }
         }
       }
@@ -607,20 +605,38 @@ fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
 -- terminates the request and releases its QUIC connection on scope exit.
 -- Check the response before handing this origin to the filesystem. A
 -- retired HTTP endpoint may still serve a non-success status.
-fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte -> bool = {
+fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte, done wchan u64, peer task bool -> bool = {
   var body = std.http3.Body { reader = std.ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT, idle = fs.transfer.TIMEOUT }, expected = open.size }
   var bytes = arr 3844 byte
   let out, input = channel arr byte
   var pending = fs.transfer.Offer { body = Some input }
+  var terminal = -1
+  var offered = false
+  var served = true
   loop {
     let n = std.http3.read body s bytes[4..bytes.len]
     if let reader = pending.body then {
-      if n < 0 && n != -2 then return false
+      if n < 0 && n != -2 then {
+        served = false
+        break
+      }
       if !send open.reply fs.transfer.Offer { base = url, body = Some reader } then break
+      offered = true
     }
-    if !send out (fs.transfer.chunk n bytes) || n <= 0 then break
+    if n <= 0 then {
+      terminal = n
+      break
+    }
+    if !send out (fs.transfer.chunk n bytes) then break
   }
-  true
+  let _ = send done (if body.wireerror == 0 then u64 0x100 else body.wireerror)
+  var healthy = false
+  if let result = await peer then healthy = result
+  if offered then {
+    if terminal == 0 && !healthy then terminal = -1
+    let _ = send out (fs.transfer.chunk terminal bytes)
+  }
+  served
 }
 
 -- The filesystem holds only this stream. Account changes close the parent

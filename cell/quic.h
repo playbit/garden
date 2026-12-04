@@ -29,7 +29,8 @@ enum quic_op {
     QUIC_CLOSE,      /* connection: little-endian u64 application error code, less than 2^62 */
     QUIC_WAIT_RETRY, /* reserve a private retry clock; arm with a little-endian u32 ms */
     QUIC_OPEN_UNI,
-    QUIC_ACCEPT_UNI /* waits up to 200 ms for a peer unidirectional stream */
+    QUIC_ACCEPT_UNI, /* waits up to 200 ms for a peer unidirectional stream */
+    QUIC_SEND_STATUS /* observe the send direction without writing bytes */
 };
 
 enum quic_status {

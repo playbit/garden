@@ -99,61 +99,73 @@ fn status index int -> int = {
   decimal values[i * 4..i * 4 + 3]
 }
 
+-- HTTP field-content permits SP and HTAB only inside a nonempty value.
+fn fieldvalue value str -> bool = {
+  if value.len == 0 then return true
+  if value[0] <= 32 || value[value.len - 1] <= 32 then return false
+  for b in value { if b < 32 && b != 9 || b == 127 then return false }
+  true
+}
+
 -- With zero inserts a static field section may use any nonnegative
 -- Base (RFC 9204 section 4.5.1.2). Consume the full Delta Base.
-fn response data str, expected int, trailer bool -> int = {
-  if data.len < 2 || data[0] != 0 || data[1] & 128 != 0 then return -1
+fn response data str, trailer bool, length ref int -> int = {
+  if data.len < 2 || data[0] != 0 || data[1] & 128 != 0 then return -DECOMPRESSION_FAILED
   var pos = 1
-  if prefixed data pos 127 < 0 then return -1
+  if prefixed data pos 127 < 0 then return -DECOMPRESSION_FAILED
   var code = 0
   var regular = trailer
-  var lengthseen = false
+  length = -1
+  var identity = true
   while pos < data.len {
     let kind = data[pos]
     var index = -1
     var name = buffer byte
     let indexed = kind & 128 != 0
     if indexed then {
-      if kind & 64 == 0 then return -1
+      if kind & 64 == 0 then return -DECOMPRESSION_FAILED
       index = prefixed data pos 63
     } else if kind & 64 != 0 then {
-      if kind & 16 == 0 then return -1
+      if kind & 16 == 0 then return -DECOMPRESSION_FAILED
       index = prefixed data pos 15
     } else if kind & 32 != 0 then {
-      if let value = string data pos 7 then name = value else return -1
-      if !fieldname name then return -1
-    } else return -1
-    if name.len == 0 && (index < 0 || index > 98) then return -1
+      if let value = string data pos 7 then name = value else return -DECOMPRESSION_FAILED
+      if !fieldname name then return -MESSAGE_ERROR
+    } else return -DECOMPRESSION_FAILED
+    if name.len == 0 && (index < 0 || index > 98) then return -DECOMPRESSION_FAILED
     var value = buffer byte
     if !indexed then {
-      if let v = string data pos 127 then value = v else return -1
-      for b in value { if b == 0 || b == 10 || b == 13 then return -1 }
+      if let v = string data pos 127 then value = v else return -DECOMPRESSION_FAILED
+      if !fieldvalue value then return -MESSAGE_ERROR
     }
     let indexedcode = status index
     if indexedcode != 0 || ap.equal name ":status" then {
-      if regular || code != 0 then return -1
+      if regular || code != 0 then return -MESSAGE_ERROR
       if indexed then {
         code = indexedcode
       } else {
-        if value.len != 3 then return -1
+        if value.len != 3 then return -MESSAGE_ERROR
         code = decimal value
-        if code < 100 || code > 599 then return -1
+        if code < 100 || code > 599 then return -MESSAGE_ERROR
       }
     } else {
-      if index == 0 || index == 1 || index >= 15 && index <= 23 || name.len > 0 && name[0] == 58 then return -1
-      if ap.equal name "connection" || ap.equal name "keep-alive" || ap.equal name "proxy-connection" || ap.equal name "transfer-encoding" || ap.equal name "upgrade" then return -1
+      if index == 0 || index == 1 || index >= 15 && index <= 23 || name.len > 0 && name[0] == 58 then return -MESSAGE_ERROR
+      if ap.equal name "connection" || ap.equal name "keep-alive" || ap.equal name "proxy-connection" || ap.equal name "transfer-encoding" || ap.equal name "upgrade" || ap.equal name "te" then return -MESSAGE_ERROR
       regular = true
       if index == 4 || ap.equal name "content-length" then {
-        if trailer || lengthseen then return -1
-        lengthseen = true
-        let length = if indexed then 0 else decimal value
-        if length < 0 || code == 200 && length != expected then return -1
+        if trailer || copy length >= 0 || code >= 100 && code < 200 || code == 204 then return -MESSAGE_ERROR
+        length = if indexed then 0 else decimal value
+        if copy length < 0 then return -MESSAGE_ERROR
       }
       if index == 42 || index == 43 || ap.equal name "content-encoding" then {
-        if (code == 200 || trailer) && (indexed || !ap.equal value "identity") then return -1
+        if indexed || value.len != 8 then identity = false else {
+          for i in 0..8 { if quic.x509.lower value[i] != "identity"[i] then identity = false }
+        }
       }
     }
   }
+  if !trailer && (code == 0 || code == 101) then return -MESSAGE_ERROR
+  if !identity && (trailer || code == 200) then return -2
   if trailer then 200 else code
 }
 

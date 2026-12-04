@@ -10,17 +10,22 @@ fn fetch q ref std.quic.Service, ip arr 4 byte, origin ref std.http3.Origin, ca 
   let _, opened = quic.firststream conn
   var stream = try opened
   if !http3.get stream origin key then return false
-  let peer = go http3.peer.run conn
+  let done, finish = channel u64 1
+  let peer = go http3.peer.run conn control finish
   var body = http3.Body { reader = std.ap.Reader { deadline = monotime () + 15sec, idle = 5sec }, expected = size }
   var offset = 0
   loop {
     let n = http3.read body stream bytes[offset..bytes.len]
-    if n < 0 then return false
+    if n < 0 then {
+      let _ = send done (if body.wireerror == 0 then u64 0x100 else body.wireerror)
+      let _ = await peer
+      return false
+    }
     if n == 0 then break
     offset = offset + n
   }
-  drop peer
-  drop control
+  let _ = send done (u64 0x100)
+  if !try await peer then return false
   offset == size && std.ap.equal (sha256 bytes[0..offset]) key
 }
 
