@@ -8,7 +8,7 @@ of the repository's, made the first time and reused after. With --docs, DIR
 is copied into the workspace as docs/, which TASK.md then allows reading.
 Prints the workspace's path.
 """
-import argparse, os, re, shutil, subprocess, sys
+import argparse, os, re, shlex, shutil, subprocess, sys
 
 sys.dont_write_bytecode = True  # no __pycache__ in the repository
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -69,7 +69,8 @@ def prepare(cond, primer_file, name, docs):
     os.symlink(os.path.join(REPO, "_build", "lang"), os.path.join(ws, "_build", "lang"))
     runapp = os.path.join(ws, "run-app")
     with open(runapp, "w") as f:
-        f.write(f'#!/bin/sh\nexec python3 {os.path.join(os.path.dirname(os.path.abspath(__file__)), "garden_app.py")} --src {ws}/src "$@"\n')
+        app = os.path.join(os.path.dirname(os.path.realpath(__file__)), "garden_app.py")
+        f.write(f'#!/bin/sh\nexec python3 {shlex.quote(app)} --src {shlex.quote(ws + "/src")} "$@"\n')
     os.chmod(runapp, 0o755)
     docs_rule = ""
     if docs:

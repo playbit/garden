@@ -32,7 +32,8 @@ gpu:, vzrun:, gateway:, init:, garden:) or sv: about another cell.
 """
 import fcntl, os, re, shutil, signal, subprocess, sys, time
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Resolved, as garden resolves the repository it names instance files by.
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 # The benchmark's state: slot locks, workspaces, the pristine src/, grading
 # copies, binaries and results.
 STATE = os.path.join(REPO, "_build", "primer-bench")
@@ -132,7 +133,7 @@ def reap(name):
     pids.update(int(p) for p in found if p.isdigit())
     for pid in pids:
         cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], stdout=subprocess.PIPE).stdout.decode()
-        if agent in cmd.split():
+        if f" {agent} " in f" {cmd.strip()} ":
             for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 2)):
                 try:
                     os.kill(pid, sig)
