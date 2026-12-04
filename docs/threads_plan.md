@@ -1,8 +1,15 @@
 # Threads in a cell
 
-Status: design spec, draft for review. Nothing here is decided or built.
+Status: design spec, draft for review. Nothing here is built.
 **Guess** marks an inference that no run or measurement has checked.
 **Q** marks a question for a person. Section 12 collects both.
+
+**Decided, 2026-12-04:** a pool of worker threads inside a cell, with a
+scheduler in the generated runtime in the manner of Go's (section 2).
+One thread per coroutine and a pool of worker cells were both turned
+down. **Open:** how a parallel coroutine is started, by a form of its
+own or by `go` alone (4.4, Q1). This document writes the form as
+`par f args` until that is settled.
 
 [Concurrency invariants](concurrency.md) · [Coroutines and channels](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
 [Cells and supervisor threads](m3.md) · [Data stacks](stacks.md) · [Shared ABI](../cell/sys.h) · [Task pipes](../cell/task.h)
@@ -20,8 +27,8 @@ Status: design spec, draft for review. Nothing here is decided or built.
   as `sv` knows it today: it alone uses the ring and reads the completion
   queue, and it runs `main` and every `go` coroutine. Helpers run only
   coroutines that the checker proved share no global state.
-- **Parallel start is its own word**, written `par f args` here. `go`
-  keeps its meaning and its cost. A program without `par` compiles to the
+- **Parallel start is a form of its own**, written `par f args` here
+  (proposed, Q1). `go` keeps its meaning and its cost. A program without `par` compiles to the
   C it compiles to today and its cell is single-threaded, so every
   current invariant holds for it as written.
 - **Globals stay unshared.** A `par` root may not reach a writable global
@@ -62,12 +69,18 @@ Measured costs that decide the design, all on the M5 Max VM:
 
 ## 2) The choice
 
-**A. Worker threads in a cell.** A cell becomes a Linux thread group of
-up to four sealed threads in one address space with one capability table.
+Decided: **A**. B and C are recorded with the reasons they lost.
+
+**A. A pool of worker threads in a cell.** A cell becomes a Linux thread
+group of up to four sealed threads in one address space with one
+capability table. The generated runtime schedules coroutines on them.
 
 **B. Single-threaded cells and a pool of worker cells.** Cells stay as
 they are. A program spawns worker cells, shares a `cap Memory` with them
 and distributes work over cross-cell channels.
+
+**C. One Linux thread per coroutine.** Every `go` gets a thread of its
+own and Linux schedules them. No scheduler in the runtime. Section 2.1.
 
 | | A: workers in a cell | B: pool of worker cells |
 |---|---|---|
@@ -105,10 +118,38 @@ changed invariant, and locks in the generated runtime. The design below
 confines each. A program that does not ask for parallelism is untouched
 in its source, its emitted C, its launcher path and its invariants.
 
-What would change the recommendation: a decision that no cell may ever
-hold more than one thread, for example to keep live migration to one
-register set. Then B with atomics is all there is, and G gets no
-parallel coroutines.
+What would reopen this: a decision that no cell may ever hold more than
+one thread, for example to keep live migration to one register set.
+Then B with atomics is all there is, and G gets no parallel coroutines.
+
+### 2.1 Why not one thread per coroutine
+
+C has two real merits. The runtime needs no run queues, no stealing and
+no worker parking. And Linux preempts, so a coroutine that computes for
+a second cannot starve another, which A never gives.
+
+It lost on four points.
+
+1. **A coroutine switch becomes a thread switch.** Two coroutines trade
+   a message in 17 ns today because a switch is a function return. With
+   a thread each it is a futex wake and a context switch. **Guess:** a
+   few microseconds in the guest, a hundred times slower, for every
+   `go` in every program and not only for parallel ones.
+2. **Seccomp would have to widen.** A sealed cell cannot `clone`. C
+   needs a filter that admits `clone`, `futex` and `sigaltstack`, and a
+   kernel hook that accepts that mode, or else every thread made before
+   sealing, which is a fixed pool with a queue in front of it. A cell
+   that needs only `read`, `write`, `exit` and signal return also stays
+   easy to carry to another kernel, seL4 for one.
+3. **`sv` stops the whole task before every read of cell memory.** A
+   group stop has to stop each thread. **Guess:** the cost of a ring op
+   would grow with the number of live coroutines, up to 128.
+4. **Stacks give C nothing.** G has no recursion and keeps variable-size
+   values on data stacks, so a stackless frame is already smaller than a
+   small or growable stack. Split stacks are not needed under A or C.
+
+The hard part is the same under A and C: the checker assumes a coroutine
+has every global to itself between suspension points (section 4).
 
 ## 3) The model
 
@@ -168,8 +209,13 @@ fn main = {
 }
 ```
 
-**Q2.** The word. `par` is short and is occam's. `spawn` is taken for
-cells, and `fork` means a store fork in Garden.
+**Q2.** The name. Two things bound it. It is a form like `go f args`,
+not a call, because G has no function values. And nothing creates a
+thread at that point: the workers exist from launch, and what starts is
+a coroutine that any worker may run. A name with "thread" in it would
+bring an agent's priors about shared memory and locks, which the checker
+refuses. `par` is short and is occam's. `spawn` is taken for cells, and
+`fork` means a store fork in Garden.
 
 ### 4.2 What a `par` root may reach
 
@@ -227,7 +273,7 @@ say where its object lives.
   On a helper the message goes through the fault slot, which already
   carries `WRITE` and `PANIC` (sv/cell.c `cell_fault_call`).
 
-### 4.4 Alternatives for globals, and why not plain `go`
+### 4.4 Alternatives for globals, and the start form
 
 | Rule | Verdict |
 |---|---|
@@ -237,9 +283,15 @@ say where its object lives.
 | Plain `go` runs in parallel wherever the checker proves it safe | No, see below. |
 | `par` must be proved safe | **Recommended.** |
 
-Inferring parallelism for `go` looks closest to Go, and it shares every
-mechanism in this document. It differs in one policy bit: which roots a
-helper may take. Three things speak against it.
+The last two rows are the open question, **Q1**: `go` alone, with the
+compiler choosing which coroutines helpers may take, or a start form of
+its own. Both share every mechanism in this document. They differ in one
+policy bit: which roots a helper may take. So the choice can be made
+late, and changed.
+
+For `go` alone: no new surface, nothing to add to the primer, and a
+program cannot misuse a word that does not exist. Three things speak
+against it.
 
 1. **Existing programs change behavior without a source change.** Today
    a coroutine cannot have run before its starter suspends. `src/` has
@@ -254,7 +306,23 @@ helper may take. Three things speak against it.
 3. **Silent cliffs.** A `print` added for debugging would silently make
    a coroutine serial. With `par` it is an error that names the reason.
 
-**Q1** is this choice. It is on the decision card.
+**G is written and read by agents, and that weighs toward the form.**
+
+- An agent learns from the compiler, not from a profiler. A start form
+  makes "this runs on another core" a claim the checker refuses with a
+  reason. Under inference the same mistake compiles and runs on one
+  core, and an agent does not notice slow.
+- An agent edits far from the start site. The error at the `par` names
+  the path to the edit that broke it.
+- An agent reads one definition at a time (`lang show`). Under
+  inference nobody can tell from `go f` whether it runs in parallel
+  without the whole program.
+
+**Proposed: measure it.** [tools/primer-bench](../tools/primer-bench/README.md)
+grades agents writing whole programs, a coroutine pipeline and a
+worker-cell task among them ([g-primer](measurements/g-primer.md)). Add
+one task that needs parallel work and run it under both surfaces: which
+do agents get right, and at what cost in primer tokens.
 
 ### 4.5 Sharing bytes, and atomics
 
@@ -650,9 +718,10 @@ current frame, so the struct stays small.
 
 ### Questions
 
-- **Q1.** Workers in a cell with `par`, workers in a cell with parallel
-  `go`, or the pool of cells. On the decision card. Recommended: `par`.
-- **Q2.** The word for parallel start. `par` is a placeholder.
+- **Q1.** A start form of its own, or `go` alone with the compiler
+  choosing (4.4). Recommended: the form, checked by a primer-bench task
+  under both.
+- **Q2.** The name of the form (4.1). `par` is a placeholder.
 - **Q3.** Worker count. Proposed: a binary with `par` gets every host
   core up to four, in every cell of that binary, and `workers=` caps it
   for tests and recording. A program that spawns many cells from such a
