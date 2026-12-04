@@ -14,7 +14,8 @@ fn main = {
     var scope = 0
     for request in a.rx {
       var q = request
-      let reply = fs.handle 1 a.scope scope q ""
+      var gate = fs.membership.journal.Gate { }
+      let reply = fs.handle 1 a.scope scope q "" gate
       if q.op == std.fs.CLOSE && q.request.number == 2 then {
         assert reply.status == std.fs.Ok
         print "fs: durable replacement before reply\n"

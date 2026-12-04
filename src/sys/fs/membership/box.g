@@ -49,6 +49,11 @@ fn seal vault ref std.vault.Link, epochname str, fsid arr 16 byte, epoch std.fs.
   if plain.len < 1 || plain.len > MAX then return std.vault.Invalid
   let status, working = std.vault.fsworking vault epochname (usage kind)
   if status != std.vault.Ok then return status
+  sealkey working fsid epoch kind plain ciphertext
+}
+
+fn sealkey working std.fs.Digest, fsid arr 16 byte, epoch std.fs.Digest, kind Kind, plain str, ciphertext ref buffer byte -> std.vault.Status = {
+  if plain.len < 1 || plain.len > MAX then return std.vault.Invalid
   var header = arr HEADER byte
   store header 0 (load u64 "GRDNBOX1" 0)
   if !randombytes header[8..40] then return std.vault.Invalid

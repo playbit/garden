@@ -361,8 +361,8 @@ fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -
   fs.Ok
 }
 
-fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str -> std.fs.Reply = {
-  use std.fs
+fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str, gate ref membership.journal.Gate -> std.fs.Reply = {
+  use std.fs membership.journal
   let f = ref files[i]
   if f.writeerror != fs.Ok then return fs.Reply { status = f.writeerror }
   let sync = flags == fs.SYNC || flags == fs.SYNC_SAVE
@@ -377,7 +377,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
   let bodywrite = f.fields & archive.BODY != 0
   var now = 0
   if bodywrite then {
-    if epocharchive.active () then {
+    if epocharchive.active () && !journal.current.pinned then {
       if let t = epocharchive.savetime tree.nodes[scope].id info.file then now = t else return fs.Reply { status = fs.Denied }
     } else now = walltime ()
   }
@@ -403,6 +403,19 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
       let sealed = sealstage i info sync now preparation
       if sealed != fs.Ok then return fs.Reply { status = sealed }
     }
+  }
+  if journal.current.pinned then {
+    if bodywrite then {
+      let sealed = sealstage i info true now preparation
+      if sealed != fs.Ok then return fs.Reply { status = sealed }
+    }
+    let grant = tree.nodes[scope].id
+    let closing = journal.Closing { f.token, id, flags, info.descriptor, gate.selection }
+    let written = journal.close gate grant closing
+    if written != fs.Ok then return fs.Reply { status = written }
+    let kept = receipt grant id
+    if kept == 0 then return fs.Reply { status = fs.Damaged }
+    return fs.Reply { info = history[kept - 1].info }
   }
   finishclose i info first owner scope id flags sync now preparation
 }
@@ -569,7 +582,7 @@ fn writable owner int, q ref std.fs.Request -> bool = {
   true
 }
 
-fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str -> std.fs.Reply = {
+fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs
   if epocharchive.fence != fs.Ok then {
     if q.op == fs.OPEN || q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
@@ -722,13 +735,13 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
       if f.fields & archive.BODY == 0 || f.size != 0 || q.count < 0 || q.count > MAP_MAX then return fs.Reply { status = fs.Invalid }
       if let body = map full then {
         if q.count > body.len then return fs.Reply { status = fs.Invalid }
-        reply = publish i owner scope q.request q.mode body[0..q.count]
+        reply = publish i owner scope q.request q.mode body[0..q.count] gate
       } else reply.status = fs.Full
     } else {
       if q.count != 0 then return fs.Reply { status = fs.Invalid }
-      reply = publish i owner scope q.request q.mode ""
+      reply = publish i owner scope q.request q.mode "" gate
     }
-    let _ = release i
+    if slot owner q.file == i then { let _ = release i }
     return reply
   }
   if (q.op == fs.GET || q.op == fs.MAP) && f.mode == fs.READ then {
@@ -819,7 +832,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
-        if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix
+        if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
       }
       if keeper.owner != 0 && !authorized owner then {
         keeper.retired = true

@@ -243,11 +243,10 @@ fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, sou
   let checked, now = vault.fsstamp keeper s.account.id s.writer s.recipient
   if checked != vault.Ok || !blobs.same now.revision s.stamp.revision || !blobs.same now.selection s.stamp.selection then return fs.Denied
   if !blobs.same head epocharchive.selected.head || mountedgrant s scope true != fs.Ok then return fs.Conflict
-  var bytes = buffer byte
-  append bytes header
-  append bytes sig
-  append bytes body
-  out = bytes
+  trim out
+  append out header
+  append out sig
+  append out body
   fs.Ok
 }
 
@@ -391,12 +390,20 @@ fn replay -> std.fs.Status = {
 -- buffers. Recheck the head after delivery in case policy moved meanwhile.
 type Verdict = rec status std.fs.Status, head std.fs.Digest, selection std.fs.Digest
 
+type Closing = rec
+  file std.fs.Token,
+  id std.fs.RequestId,
+  flags int,
+  descriptor std.fs.BlobInfo,
+  selection std.fs.Digest
+
 type Check = rec
   scope int,
   payload bool,
   writing bool,
   owner int,
-  answer wchan Verdict
+  answer wchan Verdict,
+  save opt Closing
 
 type Gate = rec
   out opt wchan Check,
@@ -406,7 +413,14 @@ type Gate = rec
   selection std.fs.Digest
 
 fn decide c ref Custody, request Check -> std.fs.Status = {
-  let status = permits c request.scope request.payload request.writing
+  let status = if let save = request.save then {
+    if let held = c.link then {
+      var keeper = held
+      let written = commit keeper c.subject request.owner request.scope save
+      c.link = Some keeper
+      written
+    } else std.fs.Denied
+  } else permits c request.scope request.payload request.writing
   let selection = if c.subject.valid then c.subject.stamp.selection else arr 32 byte
   let _ = send request.answer Verdict { status, epocharchive.selected.head, selection }
   status
@@ -422,7 +436,7 @@ fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status =
   if let port = gate.out then {
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
-    if send port Check { scope, payload, writing, gate.owner, answer } then if let v = recv result then {
+    if send port Check { scope, payload, writing, gate.owner, answer, None } then if let v = recv result then {
       if current.forked || pending || epocharchive.fence != fs.Ok || !blobs.same v.head epocharchive.selected.head then return fs.Denied
       if gate.bound && !blobs.same gate.selection v.selection then {
         gate.retired = true
@@ -436,4 +450,93 @@ fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status =
     }
   }
   fs.Denied
+}
+
+-- Only a live filesystem session can ask its mount's verifier to sign a close.
+fn close gate ref Gate, scope int, save Closing -> std.fs.Status = {
+  if !gate.bound || gate.retired || !current.pinned then return std.fs.Denied
+  if let port = gate.out then {
+    gate.out = Some (clone port)
+    let answer, result = channel Verdict 1
+    if send port Check { scope, false, true, gate.owner, answer, Some save } then if let v = recv result then return v.status
+  }
+  std.fs.Denied
+}
+
+fn groupkey fsid arr 16 byte, digest std.fs.Digest -> std.fs.Digest = {
+  var key = buffer byte
+  append key "garden.fs.local.group.v1"
+  append key fsid
+  append key digest
+  sha256 key
+}
+
+fn commit keeper ref std.vault.Link, subject Subject, owner int, grant int, closing Closing -> std.fs.Status = {
+  if !authorized owner || !blobs.same closing.selection subject.stamp.selection || mountedgrant subject grant true != std.fs.Ok then return std.fs.Denied
+  let i = fs.slot owner closing.file
+  let scope = tree.byid grant
+  if i < 0 || scope < 0 || receipt grant closing.id != 0 then return std.fs.Conflict
+  let f = ref files[i]
+  var info = std.fs.FileInfo { filesystem = filesystem }
+  var first = 0
+  let checked = checkclose scope f info first
+  if checked != std.fs.Ok then return checked
+  if first > 0 then {
+    let entry = try access current subject.id
+    let extra = info.file - first
+    if first < entry.first then first = entry.first
+    let last = if lastid < entry.last then lastid else entry.last
+    if first > last || extra > last - first then return std.fs.Full
+    info.file = first + extra
+  }
+  if f.fields & archive.BODY != 0 then {
+    info.descriptor = closing.descriptor
+    info.blob = sha256 info.descriptor
+  }
+  let head = f.membership
+  let records = epocharchive.records.len
+  info.revision = std.fs.Token { author filesystem subject.id epoch, closing.file.serial }
+  var saved = Saved { info = info, request = closing.id, grant = grant, session = owner, closed = closing.file, sync = closing.flags != 0, savepin = closing.flags == std.fs.SYNC_SAVE }
+  var event = buffer byte
+  let proposed = propose i first saved event
+  if proposed != std.fs.Ok then return proposed
+  let key, working = std.vault.fsworking keeper head std.vault.GroupKey
+  if key != std.vault.Ok then return std.fs.Denied
+  var signed = buffer byte
+  let status = signedgroup subject head epoch grant 0 event keeper signed
+  if status != std.fs.Ok then return status
+  if records != epocharchive.records.len || !authorized owner || fs.slot owner closing.file != i then return std.fs.Conflict
+  storegroup working head signed saved
+}
+
+-- Do all projection and persistence without yielding. A failed publication
+-- can leave an unreachable envelope, never a receipt with missing evidence.
+fn storegroup working std.fs.Digest, head std.fs.Digest, signed str, saved ref Saved -> std.fs.Status = {
+  use std.fs
+  var verified = buffer byte
+  let valid = statement current signed verified
+  if valid != fs.Ok then return valid
+  var sealed = buffer byte
+  if box.sealkey working filesystem head box.Group signed sealed != std.vault.Ok then return fs.Unavailable
+  let ready = epocharchive.prepare verified
+  if ready != fs.Ok then return ready
+  var result = epocharchive.checkreceipt saved
+  if result == fs.Ok then result = retaingroup working head signed
+  if result == fs.Ok then result = epocharchive.install saved true
+  if result != fs.Ok then epocharchive.discard ()
+  result
+}
+
+fn retaingroup working std.fs.Digest, head std.fs.Digest, signed str -> std.fs.Status = {
+  var sealed = buffer byte
+  if box.sealkey working filesystem head box.Group signed sealed != std.vault.Ok then return std.fs.Unavailable
+  write (groupkey filesystem (sha256 signed[0..STATEMENT])) sealed
+}
+
+-- The publication encoder's temporary rows are shared. Finish copying the
+-- proposal before yielding to the vault or another file worker.
+fn propose i int, first int, saved ref Saved, event ref buffer byte -> std.fs.Status = {
+  let f = ref files[i]
+  var command = publication.closecmd f.parent f.path first f.fields saved
+  epocharchive.proposal command saved (arr 32 byte) event
 }

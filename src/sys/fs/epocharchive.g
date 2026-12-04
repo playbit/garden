@@ -354,6 +354,14 @@ fn authorize c ref publication.Command, saved ref Saved -> std.fs.Status = {
   use std.fs
   if fence != fs.Ok then return fs.Conflict
   if approvedroot == 0 || approvedroot != saved.grant || saved.op != 0 || saves.len != kept.saves + 1 then return fs.Denied
+  var bytes = buffer byte
+  let result = proposal c saved saves[kept.saves].key.digest bytes
+  if result != fs.Ok then return result
+  if !blobs.same candidate.bytes bytes then return fs.Denied
+  checkreceipt saved
+}
+
+fn proposal c ref publication.Command, saved ref Saved, digest std.fs.Digest, bytes ref buffer byte -> std.fs.Status = {
   let ctx = publication.context ()
   let edit = publication.event c.stamp ctx
   var deps = buffer epochs.Key
@@ -361,9 +369,8 @@ fn authorize c ref publication.Command, saved ref Saved -> std.fs.Status = {
     push deps epochs.Key { publication.token stamp, assigning (publication.token stamp) }
   }
   var changes = buffer resolver.Fact
-  if !publication.effects publication.rows edit c saved changes || changes.len == 0 then return fs.Invalid
-  let s = epochs.Save { selected.head, epochs.Key { c.stamp, saves[kept.saves].key.digest }, deps, edit, 0, changes.len }
-  let bytes = epochwire.statement s changes
-  if !blobs.same candidate.bytes bytes then return fs.Denied
-  checkreceipt saved
+  if !publication.effects publication.rows edit c saved changes || changes.len == 0 then return std.fs.Invalid
+  let s = epochs.Save { selected.head, epochs.Key { c.stamp, digest }, deps, edit, 0, changes.len }
+  bytes = epochwire.statement s changes
+  std.fs.Ok
 }

@@ -1185,6 +1185,14 @@ roster. The local directory keys were verified independently at admission.
 After reboot, the filesystem uses its live vault grant to recheck the
 account, device, epoch commitment and signed roster before opening a
 private session. Each subsequent request rechecks the current grant.
+
+An enrolled writer's file close retains the local body, signs the edit with
+the vault and verifies it against the current membership and causal history.
+The originating device stores the encrypted writer group under SHA-256 of
+ASCII `garden.fs.local.group.v1`, the 16-byte filesystem ID and the
+32-byte signed statement prefix digest. This write precedes the journal
+record containing the local receipt. A later close of the membership epoch
+can withdraw the file while the original group and save pin remain available.
 [Recovery implementation](../src/sys/fs/membership/journal.g)
 
 ### Verified membership journal (GRDNEPC1)

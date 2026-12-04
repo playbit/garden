@@ -3,14 +3,16 @@
 fn open owner int, mode int -> std.fs.Reply = {
   var request = std.fs.Request { op = std.fs.OPEN, mode = mode, expected = std.fs.any (), path = "note" }
   var scope = 0
-  sys.fs.handle owner 1 scope request ""
+  var gate = sys.fs.membership.journal.Gate { }
+  sys.fs.handle owner 1 scope request "" gate
 }
 
 fn close owner int, file std.fs.Token, number u64 -> std.fs.Reply = {
   use std.fs
   var scope = 0
   var request = fs.Request { op = fs.CLOSE, file = file, mode = fs.SYNC, request = fs.RequestId { 1, number } }
-  sys.fs.handle owner 1 scope request ""
+  var gate = sys.fs.membership.journal.Gate { }
+  sys.fs.handle owner 1 scope request "" gate
 }
 
 fn opening -> std.fs.Status = {

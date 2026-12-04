@@ -41,43 +41,51 @@ fn restore = {
   var physical = arr 16 byte
   physical[0] = 97
   let _, root = channel std.fs.Attach 1
-  var mount = sys.fs.Mount { root = root, filesystem = physical }
+  var mount = sys.fs.Mount { root = root, filesystem = physical, first = 2, last = 100 }
+  mount.epoch[0] = 37
   assert sys.fs.restore mount std.fs.Ok == std.fs.Ok
 }
 
--- Supply the originating device's verified writer evidence and retained
--- body. The signed rotation withdraws this birth and keeps its local receipt.
-fn birth head std.fs.Digest, subject sys.fs.membership.journal.Subject, mount std.fs.Epoch -> buffer byte = {
-  use sys.fs sys.fs.blobs
-  assert blobs.begin 5 == blobs.Ok && blobs.append "draft" == blobs.Ok
-  let pinned = blobs.seal 1 2
-  assert pinned.status == blobs.Ok
-  let token = std.fs.Token { fs.membership.author subject.fsid subject.id mount, 1 }
-  let edit = fs.publication.event token (buffer fs.resolver.Stamp)
-  var facts = buffer fs.resolver.Fact
-  push facts fs.resolver.Fact { op = fs.resolver.Birth, id = 2, parent = 1, name = "draft", rank = 1, origin = edit.stamp }
-  facts[0].fields.body = fs.resolver.Value { edit.stamp, pinned.pin.descriptor }
-  let save = fs.epochs.Save { epoch = head, key = fs.epochs.Key { publication = token }, edit = edit }
-  fs.epochwire.statement save facts
+-- The simulated power cut happens after the signed rotation reaches storage.
+global rotation arr sys.fs.membership.journal.SIGNED byte
+
+fn savereceipt session ref std.fs.Session = {
+  use std.fs sys.fs.membership.journal
+  let id = fs.RequestId { 7, 1 }
+  let opened = fs.open session "draft" fs.WRITE (fs.any ())
+  assert opened.status == fs.Ok
+  let wrote, count = fs.write session opened.file 0 "draft"
+  assert wrote == fs.Ok && count == 5
+  journal.pending = true
+  assert (fs.close session opened.file fs.SYNC_SAVE id).status == fs.Denied
+  journal.pending = false
+  let saved = fs.close session opened.file fs.SYNC_SAVE id
+  assert saved.status == fs.Ok && saved.info.file == 2
+  let retry = fs.close session opened.file fs.SYNC_SAVE id
+  assert retry.status == fs.Ok && fs.same retry.info.revision saved.info.revision
+  let openedagain = fs.open session "draft" fs.READ (fs.any ())
+  assert openedagain.status == fs.Ok
+  let bytes = fs.call session fs.Request { op = fs.GET, file = openedagain.file, count = 5 }
+  assert bytes.status == fs.Ok && bytes.count == 5 && sys.fs.blobs.same bytes.data[0..5] "draft"
+  assert (fs.close session openedagain.file 0 fs.RequestId { }).status == fs.Ok
+  assert journal.putpolicy rotation "" false == fs.Ok
 }
 
-fn savereceipt head std.fs.Digest, subject sys.fs.membership.journal.Subject, owner ref std.vault.Link = {
-  use sys.fs.membership.journal sys.fs
-  var mount = arr 2 u64
-  mount[0] = 37
+-- Exclusion changes the projected namespace. The original encrypted writer
+-- evidence remains readable under its original epoch after a cold restart.
+fn retainedgroup owner ref std.vault.Link, head std.fs.Digest = {
+  use sys.fs.membership sys.fs
+  assert fs.epocharchive.saves.len == 1
+  let digest = fs.epocharchive.saves[0].key.digest
+  let key = membership.journal.groupkey fs.filesystem digest
+  var ciphertext = arr 8192 byte
+  let n = recordread key 0 ciphertext[0..0]
+  assert n > membership.STATEMENT + membership.SIG && n <= ciphertext.len
+  assert fs.archive.readexact key 0 ciphertext[0..n] n == std.fs.Ok
   var signed = buffer byte
-  let proposed = birth head subject mount
-  for attempt in 0..2 {
-    journal.pending = attempt == 0
-    let result = journal.signedgroup subject head mount 1 0 proposed owner signed
-    if attempt == 0 then {
-      assert result == std.fs.Denied && signed.len == 0
-    } else assert result == std.fs.Ok
-  }
-  var verified = buffer byte
-  assert fs.membership.statement journal.current signed verified == std.fs.Ok
-  var local = fs.Saved { grant = 1, request = std.fs.RequestId { 7, 1 }, info = std.fs.FileInfo { file = 2 }, savepin = true }
-  assert fs.epocharchive.receive verified local true == std.fs.Ok
+  assert membership.box.open owner head fs.filesystem head membership.box.Group ciphertext[0..n] signed == std.vault.Ok
+  assert fs.blobs.same (sha256 signed[0..membership.STATEMENT]) digest
+  assert fs.blobs.same (sha256 signed[membership.STATEMENT + membership.SIG..signed.len]) signed[membership.STATEMENT - 32..membership.STATEMENT]
 }
 
 -- Use the normal filesystem restore path on the local immutable record
@@ -126,7 +134,6 @@ fn mounted phase int, owner ref std.vault.Link = {
     retain owner "epoch" fsid head entry initial anchors
     assert journal.permits custody 1 false true == std.fs.Ok
     assert journal.permits custody 1 true false == std.fs.Denied
-    savereceipt head custody.subject owner
   }
   entry.role = membership.Reader
   entry.first = 0
@@ -144,7 +151,7 @@ fn mounted phase int, owner ref std.vault.Link = {
     var verified = membership.Policy { }
     var event = buffer byte
     assert membership.policy journal.current signed "" verified event == std.fs.Ok
-    assert journal.putpolicy signed "" false == std.fs.Ok
+    rotation = try decode arr journal.SIGNED byte signed
     assert journal.current.count == 1
   } else {
     assert fs.blobs.same fs.epocharchive.selected.head successor
@@ -153,6 +160,7 @@ fn mounted phase int, owner ref std.vault.Link = {
     assert journal.permits custody 1 false false == std.fs.Ok
     assert journal.permits custody 1 false true == std.fs.Denied
     assert journal.permits custody 2 false false != std.fs.Ok
+    retainedgroup owner head
   }
 }
 
@@ -174,20 +182,21 @@ fn main = {
   let port = fs.Attach { rx = requests, tx = answers, scope = 1, acknowledge = true }
   let ask, checks = channel journal.Check
   let verifier = go authority (std.vault.share (ref setup.keeper)) checks
-  let gate = journal.Gate { out = Some (clone ask) }
+  sys.fs.leases[0] = sys.fs.Lease { owner = 550 }
+  let gate = journal.Gate { owner = 550, out = Some (clone ask) }
   let worker = go sys.fs.serve 1 550 port fs.Ok sys.fs.shared.Client { } gate false done
   let attached = try recv rx
   assert attached.status == fs.Ok
   var session = fs.Session { Some tx, Some rx, false }
   let info = fs.call session fs.Request { op = fs.GRANT_INFO }
   assert info.status == fs.Ok && info.info.filesystem[0] == 53
-  if setup.phase > 0 then {
+  if setup.phase == 0 then savereceipt session else {
     assert (fs.open session "new" fs.WRITE (fs.any ())).status == fs.Denied
     let id = fs.RequestId { 7, 1 }
     let saved = fs.recover session id
     assert saved.status == fs.Ok && saved.info.file == 2
     let pinned = fs.call session fs.Request { op = fs.VERIFY_SAVE, request = id }
-    assert pinned.status == fs.Ok && sys.fs.blobs.same pinned.info.descriptor (fs.blobinfo 5 1 2 (sha256 "draft"))
+    assert pinned.status == fs.Ok && load int pinned.info.descriptor 8 == 5 && sys.fs.blobs.same pinned.info.descriptor[32..64] (sha256 "draft")
     let refused = fs.call session fs.Request { op = fs.RELEASE_SAVE, request = id }
     assert refused.status == fs.Denied
     let root = fs.lookup session 1

@@ -44,7 +44,8 @@ fn main = {
       }
       let terminal = q.op == fs.COMPLETE_SAVE || q.op == fs.RELEASE_SAVE
       var reply = fs.Reply { status = fs.Unavailable }
-      if !interrupt || !terminal then reply = sys.fs.handle 1 a.scope scope q ""
+      var gate = sys.fs.membership.journal.Gate { }
+      if !interrupt || !terminal then reply = sys.fs.handle 1 a.scope scope q "" gate
       if q.op == fs.RETAINED_MAP && reply.status == fs.Ok then mapped = true
       if withholdComplete && q.op == fs.COMPLETE_SAVE then {
         withholdComplete = false
