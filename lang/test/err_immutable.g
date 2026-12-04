@@ -3,6 +3,8 @@
 -- expect: E014 h:2 Immutable s is a let
 -- expect: E014 k:2 Immutable xs is a let
 -- expect: E014 m1:2 Immutable x is a let
+-- expect: E014 received:1 Immutable item is a let
+-- expect: E008 range:1 Type for var needs a receive channel
 -- A let and a parameter are immutable, through fields too, and are not
 -- referenced; a ref parameter takes a writable place (lang.md 2).
 type Item = rec id int, w float
@@ -12,3 +14,5 @@ fn h = { let s = Item { 1, 0 }; s.w = 2; }
 fn grow xs ref buffer int = { push xs 1; }
 fn k = { let xs = buffer int; grow xs; }
 fn m1 = { let x = 1; let _ = ref x; }
+fn received rx rchan Item = { for item in rx { item.id = 1 } }
+fn range = { for var i in 0..1 { assert i == 0 } }

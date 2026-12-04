@@ -42,7 +42,10 @@ fn main = {
   assert fs.membership.journal.current.count == 3
   if let requests = setup.root then {
     if setup.phase == 3 then {
-      var m = fs.Mount { root = clone requests, notices = setup.notices }
+      let _, assets = channel std.fs.Attach 1
+      let tx, _ = channel arr byte 1
+      let _, rx = channel arr byte 1
+      var m = fs.Mount { root = clone requests, notices = setup.notices, source = Some assets, websend = Some tx, webrecv = Some rx }
       fs.sessions m std.fs.Ok
       return
     }

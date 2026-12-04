@@ -3627,7 +3627,10 @@ static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
                 check_error(st->ck, E_MOVED, "Moved", "for over %s copies a handle", buf);
             }
         }
-        bind_new(st, WB_LOCAL, e->tok, NULL, n, it, &x);
+        uint32_t b = bind_new(st, WB_LOCAL, e->tok, NULL, n, it, &x);
+        if (b != 0) {
+            st->binds[b].mut = (e->flags & NF_FOR_VAR) != 0;
+        }
     }
     walk_branch(st, e->kind == N_LOOP ? e->a : e->b, P_STMT, &v);
     wscope_pop(st, mark);

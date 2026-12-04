@@ -1319,7 +1319,7 @@ delivery rules below. Endpoints close by holder count.
 |---|---|
 | `send tx v -> bool` | A receiver takes the value or there is room to buffer it. `false` when no receiver remains. An undelivered value drops its handles. |
 | `recv rx -> opt T` | `Some v` when a value arrives. After the last writer drops, drain buffered values, then return `None`. Dropping the last reader discards buffered values and drops their handles. |
-| `for v in rx { … }` | Receive and bind each value until `None`. |
+| `for v in rx { … }`, `for var v in rx { … }` | Receive until `None`. Both forms own each message. The second binds it directly in writable storage so its optional handles can be taken in place. |
 | `select { recv rx v => e; send tx x => e; default => e }` | Evaluate channels and send values once in source order. Run the first ready case, or the optional `default`. Otherwise suspend. A closed channel alone makes no case ready. Handles offered by unselected send cases drop. The selected arm supplies the result in value position. |
 
 A local rendezvous copies from the sender’s stable storage directly to the

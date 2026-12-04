@@ -164,6 +164,7 @@ enum {
     X_PROG = 43,          /* prog f: a reference to f's instance */
     X_UNIT = 47,          /* a number with a unit: its type and the folded value's bits,
                              u64; an int that is not negative is the X_INT of its value */
+    X_FOR_VAR = 48,       /* writable receive binding, the channel and the block */
 };
 
 /* ---- the hasher's tables ------------------------------------------------ */
@@ -734,7 +735,7 @@ static int put_plain(struct hasher* h, const struct node* e) {
     if (plain[e->kind].byte == 0) {
         return 0;
     }
-    put_u8(h, plain[e->kind].byte);
+    put_u8(h, e->kind == N_FOR && (e->flags & NF_FOR_VAR) ? X_FOR_VAR : plain[e->kind].byte);
     if (plain[e->kind].parts > 0) {
         put_expr(h, e->a);
     }

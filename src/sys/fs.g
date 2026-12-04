@@ -813,8 +813,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   }
   var prefix = buffer fs.PART byte
   let admission = if source then mounted else ready
-  if !port.acknowledge || send port.tx fs.Reply { status = admission } && admission == fs.Ok then for message in port.rx {
-    var request = message
+  if !port.acknowledge || send port.tx fs.Reply { status = admission } && admission == fs.Ok then for var request in port.rx {
     var reply = fs.Reply { status = ready }
     if prefix.len != 0 then {
       if request.op != fs.OPEN && request.op != fs.MOVE && request.op != fs.COPY && request.op != fs.COPY_PREPARE then break
