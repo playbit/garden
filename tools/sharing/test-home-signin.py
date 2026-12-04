@@ -155,6 +155,8 @@ def run(host, native, network, provider, public_account):
         click("Sign in")
         label("Email")
         email = public_account["email"] if public_account else actor + "@example.invalid"
+        if network == "public" and not public_account:
+            email = "o'brien+" + email
         paste(email)
         label(email)
         key(15)
@@ -455,7 +457,7 @@ def run(host, native, network, provider, public_account):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", help="fixture address reachable from the VM")
-    parser.add_argument("--public-account-stdin", action="store_true", help="use a dedicated test account from JSON on stdin (email and account_key)")
+    parser.add_argument("--public-account-stdin", action="store_true", help="use a dedicated test account from JSON on stdin (printable ASCII email and account_key)")
     parser.add_argument("--provider", choices=["g", "c"], default="g", help="guest QUIC provider")
     parser.add_argument("--network", choices=["fixture", "public"], help="boot without a link and reconnect the running VM")
     parser.add_argument("--native-clipboard", action="store_true", help="use an unlocked Mac window and a named AppKit pasteboard")
@@ -470,4 +472,6 @@ if __name__ == "__main__":
     if args.public_account_stdin and (not isinstance(account, dict) or not isinstance(account.get("email"), str)
             or not isinstance(account.get("account_key"), str) or not re.fullmatch(r"a[1-9A-HJ-NP-Za-km-z]{22}", account["account_key"])):
         parser.error("expected email and a Playbit account key")
+    if account and (not re.fullmatch(r"[!-~]{1,254}", account["email"]) or "@" not in account["email"]):
+        parser.error("the image-only input test needs a printable ASCII email address (US keyboard)")
     run(args.host, args.native_clipboard, args.network, args.provider, account)

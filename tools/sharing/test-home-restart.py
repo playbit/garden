@@ -24,7 +24,16 @@ spec.loader.exec_module(vault)
 adapter, pong, BUILD = vault.adapter, vault.pong, vault.BUILD
 
 # Linux input codes of the US layout (linux/input-event-codes.h).
-LETTERS = dict(zip("qwertyuiop", range(16, 26))) | dict(zip("asdfghjkl", range(30, 39))) | dict(zip("zxcvbnm", range(44, 51)))
+KEYS = {}
+for first, plain, shifted in (
+    (2, "1234567890-=", "!@#$%^&*()_+"),
+    (16, "qwertyuiop[]", "QWERTYUIOP{}"),
+    (30, "asdfghjkl;'`", 'ASDFGHJKL:"~'),
+    (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
+):
+    for offset, (lower, upper) in enumerate(zip(plain, shifted)):
+        KEYS[lower] = (first + offset, False)
+        KEYS[upper] = (first + offset, True)
 SHIFT, TAB, ENTER, F12 = 42, 15, 28, 88
 RESTARTS = 9
 
@@ -32,9 +41,7 @@ RESTARTS = 9
 def strokes(text):
     events = []
     for c in text:
-        shifted = c.isupper() or c in "@+_"
-        code = LETTERS.get(c.lower()) or {"@": 3, ".": 52, "+": 13, "-": 12, "_": 12, "0": 11}.get(c) or (int(c) + 1 if c in "123456789" else None)
-        assert code, f"no key for {c!r}"
+        code, shifted = KEYS[c]
         events += ([f"key {SHIFT} down"] if shifted else []) + [f"key {code} down", f"key {code} up"]
         events += [f"key {SHIFT} up"] if shifted else []
     return events
