@@ -218,7 +218,7 @@ _build/lang: $(LANG_SOURCES) Makefile
 	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
 # Standalone compiler tests load the prelude and the device bindings.
-G_BINDINGS := src/prelude.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/clipboard/device.g
+G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/clipboard/device.g
 $(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
     $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"

@@ -2785,7 +2785,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         hold_end(st, &hs);
         return;
     }
-    if (strncmp(bi->name, "atomic", 6) == 0) {
+    if (strncmp(bi->name, "std.atomic.", 11) == 0 && strcmp(bi->name, "std.atomic.fence") != 0) {
         /* an atomic's offset and values evaluated first and its bytes
          * last, as a store's (lang/cmsg.c xatomic) */
         if (args == 0) {

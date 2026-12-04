@@ -511,7 +511,7 @@ static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
     return to;
 }
 
-/* atomicstore, atomicadd, atomicswap and atomiccas take an integer, which
+/* std.atomic.store, add, swap and cas take an integer, which
  * the processor reads and writes whole (lang.md 2, "Atomics"): the value
  * after the bytes and the offset gives the type. A reference to one is
  * refused, since its type is the width the emitter writes. */
@@ -530,16 +530,15 @@ static void check_atomic(struct checker* ck, const char* name, uint32_t args) {
 /* load T bytes off -> T: a number of type T read from the bytes at off
  * (lang.md 2). Decision: load takes a number type, since a record read
  * from bytes is decoded, which verifies it, and a number needs no check.
- * atomicload T bytes off is the same read, atomic: T an integer type. */
+ * std.atomic.load T bytes off is the same read, atomic: T an integer type. */
 static uint32_t check_load(struct checker* ck, const char* name, uint32_t args) {
     uint32_t c = args;
     uint32_t t = type_from_exprs(ck, &c);
     uint32_t view = type_new(ck, TY_SLICE, TY_BYTE, 0); /* read, never written: a str */
-    int      atomic = strcmp(name, "atomicload") == 0;
+    int      atomic = strcmp(name, "std.atomic.load") == 0;
     char     buf[TYPE_STR_MAX];
     if (t != TY_ERR && atomic && !type_is_integer(type_scalar(ck, t))) {
-        check_error(
-            ck, 8, "Type", "atomicload takes an integer type, got %s", type_str(ck, t, buf));
+        check_error(ck, 8, "Type", "%s takes an integer type, got %s", name, type_str(ck, t, buf));
         t = TY_ERR;
     } else if (t != TY_ERR && !type_is_numeric(type_scalar(ck, t))) {
         check_error(ck, 8, "Type", "load takes a number type, got %s", type_str(ck, t, buf));
@@ -940,7 +939,9 @@ static uint32_t call_builtin(
             if (ok && strcmp(bi->name, "sendraw") == 0) {
                 check_gift(ck, args);
             }
-            if (ok && strncmp(bi->name, "atomic", 6) == 0) {
+            if (ok && strncmp(bi->name, "std.atomic.", 11) == 0
+                && strcmp(bi->name, "std.atomic.fence") != 0)
+            {
                 check_atomic(ck, bi->name, args);
             }
             if (strncmp(bi->name, "record", 6) == 0) {

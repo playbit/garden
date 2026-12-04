@@ -724,7 +724,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             out);
         return;
     }
-    if (!strcmp(bi->name, "fence")) {
+    if (!strcmp(bi->name, "std.atomic.fence")) {
         eline(em, "__atomic_thread_fence(__ATOMIC_SEQ_CST);");
         return;
     }
@@ -965,7 +965,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xstore(em, n);
         return;
     }
-    if (strncmp(bi->name, "atomic", 6) == 0) {
+    if (strncmp(bi->name, "std.atomic.", 11) == 0) { /* store, add, swap, cas */
         xatomic(em, bi->name, n, out);
         return;
     }

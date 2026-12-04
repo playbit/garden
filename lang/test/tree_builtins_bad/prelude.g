@@ -31,11 +31,6 @@ fn map m cap Memory -> opt view byte
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
 fn encode v map.T -> arr byte
 fn store bytes view byte, off int, v T
-fn atomicstore bytes view byte, off int, v T
-fn atomicadd bytes view byte, off int, v T -> T
-fn atomicswap bytes view byte, off int, v T -> T
-fn atomiccas bytes view byte, off int, old T, new T -> bool
-fn fence
 fn yield x int -> int
 fn recordmount space cap Space -> int
 fn recordstage size int -> int

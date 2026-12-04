@@ -753,10 +753,12 @@ use the [Garden source mirror](running.md#local-g-source-resources).
 The matching compiler can build the original revision directly.
 
 Device bindings are bodyless functions in `std.display`, `std.input` and
-`std.clipboard.device`. They resolve, render and travel with a program like
+`std.clipboard.device`, and the [atomics](#atomics) are in `std.atomic`.
+They resolve, render and travel with a program like
 ordinary namespace definitions. The declarations describe the value
 parameters and result. Calls to `std.display.info`, `std.display.frames`
-and `std.input.events` supply the result's record type `T` first.
+and `std.input.events` supply the result's record type `T` first, and
+`std.atomic.load` its integer type.
 
 A declaration's signature reads the prelude alone. A standalone text's own
 `type T` is not the `T` of `fn send ch wchan T, v T -> bool`. A caller of
@@ -764,7 +766,7 @@ A declaration's signature reads the prelude alone. A standalone text's own
 program [shared by hash](source.md) carries that type.
 
 The root builtins that take a type or any number of arguments have no
-declaration: `print`, `channel`, `endpoint`, `decode`, `load`, `atomicload`,
+declaration: `print`, `channel`, `endpoint`, `decode`, `load`,
 `push`, `trim`, `drop`, `clone`,
 `sleep`, `commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
 empty values `arr` and `buffer`, and the numeric conversions.
@@ -793,11 +795,6 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
-| `atomicload T bytes off` | `T` | Read an integer of type `T` from a `str` in one [atomic](#atomics) step. |
-| `atomicstore bytes off v` | none | Write the integer `v` to a `view byte` in one atomic step. |
-| `atomicadd bytes off v`, `atomicswap bytes off v` | `T` | Add `v` to the integer at `off`, wrapping, or write `v` over it, in one atomic step. Give the value that was there. |
-| `atomiccas bytes off old new` | `bool` | Write `new` only if the integer at `off` is `old`, in one atomic step. Say whether it did. |
-| `fence ()` | none | Order every access before it before every access after it, as the atomics are ordered. |
 | `recordmount space` | `int` | Consume a `cap Space` with READ, WRITE and DUPLICATE, and select its plain KV as the private record index before first use. Return zero on success or a negative error. A refused grant leaves the selected archive unchanged. |
 | `recordstage size` | `int` | Create one unpublished, zero-filled child of the selected archive. Positive sizes up to 512 MiB. The default archive is the cell's named single-writer store. Persistent roots use a separate program. |
 | `recordedit slot off bytes` | `int` | Write to one of 18 independent private edits (slots 0–17). Large offsets leave zero-filled gaps. A checkpoint failure marks the edit failed. |
@@ -810,6 +807,11 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `recordfinish key` | `int` | Empty key discards the stage. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
 | `std.display.info T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
+| `std.atomic.load T bytes off` | `T` | Read an integer of type `T` from a `str` in one [atomic](#atomics) step. |
+| `std.atomic.store bytes off v` | none | Write the integer `v` to a `view byte` in one atomic step. |
+| `std.atomic.add bytes off v`, `std.atomic.swap bytes off v` | `T` | Add `v` to the integer at `off`, wrapping, or write `v` over it, in one atomic step. Give the value that was there. |
+| `std.atomic.cas bytes off old new` | `bool` | Write `new` only if the integer at `off` is `old`, in one atomic step. Say whether it did. |
+| `std.atomic.fence ()` | none | Order every access before it before every access after it, as the atomics are ordered. |
 | `std.clipboard.device.open (ref device)` | `opt wchan arr byte, opt rchan arr byte` | Open one binary protocol session on a `cap Clipboard`. Both directional ends inherit the grant’s delegation rights. On refusal both are `None`. |
 | `std.display.map d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
@@ -831,9 +833,9 @@ A failed generated check reports the function and statement, then traps.
 
 #### Atomics
 
-The atomics read and write an integer (`int`, `byte`, `i8` to `i32`, `u16`
-to `u64`) in bytes that more than one party may access at once, such as a
-mapped Memory object that another cell reads. Each is one sequentially
+The atomics of `std.atomic` read and write an integer (`int`, `byte`, `i8`
+to `i32`, `u16` to `u64`) in bytes that more than one party may access at
+once, such as a mapped Memory object that another cell reads. Each is one sequentially
 consistent step, the order of Go's `sync/atomic`: every cell sees all
 atomics and fences in one order that agrees with each cell's program order.
 The address, the start of the bytes plus the offset, must be a multiple of

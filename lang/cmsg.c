@@ -54,13 +54,14 @@
  *    copy, so that a reader who sees the stored value sees every write
  *    before it; a load is one copy of a number, since a record read from
  *    bytes is decoded.
- *  - atomicload, atomicstore, atomicadd, atomicswap and atomiccas: an
+ *  - std.atomic.load, store, add, swap and cas (src/std/atomic.g): an
  *    integer in bytes that another cell shares, read or written in one
  *    sequentially consistent step at an offset checked for bounds, and at
  *    an address, the view's start plus the offset, checked for alignment
  *    to its size, which the processor requires (Decision: one
  *    order, Go's, since a program that needs a weaker one has not been
- *    written); fence orders the accesses around it the same way.
+ *    written); std.atomic.fence orders the accesses around it the same
+ *    way.
  *  - sha256 bytes: the content address (lib/sha256.c), which names a
  *    resource (docs/m4.md 3).
  *
@@ -1544,10 +1545,10 @@ static void aligned_check(
 
 /* load T bytes off -> T: the number at off. The bytes are evaluated after
  * the offset, so that their view is checked against what it left (lang.md
- * 2, "The order of evaluation"). atomicload T bytes off is the same read,
+ * 2, "The order of evaluation"). std.atomic.load T bytes off is the same read,
  * aligned and sequentially consistent. */
 void xload(struct emitter* em, uint32_t n, char* out) {
-    int      atomic = strcmp(sys_at(builtin_of(em->ck, n))->name, "atomicload") == 0;
+    int      atomic = strcmp(sys_at(builtin_of(em->ck, n))->name, "std.atomic.load") == 0;
     uint32_t t = ntype(em, n);
     uint32_t a = at(em, n)->b;
     uint32_t b = 0;
@@ -1574,8 +1575,8 @@ void xload(struct emitter* em, uint32_t n, char* out) {
         eline(em, "memcpy(&%s, %s.data + %s, sizeof %s);", out, v, o, out);
         return;
     }
-    bytes_check(em, v, o, size, "atomicload out of bounds");
-    aligned_check(em, v, o, size, "atomicload misaligned");
+    bytes_check(em, v, o, size, "std.atomic.load out of bounds");
+    aligned_check(em, v, o, size, "std.atomic.load misaligned");
     eline(
         em,
         "%s = __atomic_load_n((const __typeof__(%s)*)(%s.data + %s), __ATOMIC_SEQ_CST);",
@@ -1585,15 +1586,15 @@ void xload(struct emitter* em, uint32_t n, char* out) {
         o);
 }
 
-/* atomicstore bytes off v, atomicadd bytes off v -> T, atomicswap bytes
- * off v -> T and atomiccas bytes off old new -> bool: the integer at off,
+/* std.atomic.store bytes off v, add bytes off v -> T, swap bytes off v ->
+ * T and cas bytes off old new -> bool: the integer at off,
  * written, added to or exchanged in one sequentially consistent step, the
  * add wrapping (lang.md 2, "Atomics"). add and swap give the value that was
  * there; cas writes new only where old is, and says whether it did. The
  * offset and the values are evaluated first and the bytes last, as a
  * store's. */
 void xatomic(struct emitter* em, const char* name, uint32_t n, char* out) {
-    int      cas = strcmp(name, "atomiccas") == 0;
+    int      cas = strcmp(name, "std.atomic.cas") == 0;
     uint32_t b = at(em, n)->b;
     uint32_t off = b != 0 ? at(em, b)->next : 0;
     uint32_t val = off != 0 ? at(em, off)->next : 0;
@@ -1628,7 +1629,7 @@ void xatomic(struct emitter* em, const char* name, uint32_t n, char* out) {
     snprintf(what, sizeof what, "%s misaligned", name);
     aligned_check(em, v, o, size, what);
     snprintf(a, sizeof a, "(__typeof__(%s)*)(%s.data + %s)", x, v, o);
-    if (strcmp(name, "atomicstore") == 0) {
+    if (strcmp(name, "std.atomic.store") == 0) {
         eline(em, "__atomic_store_n(%s, %s, __ATOMIC_SEQ_CST);", a, x);
     } else if (cas) {
         snprintf(
@@ -1642,7 +1643,7 @@ void xatomic(struct emitter* em, const char* name, uint32_t n, char* out) {
         temp_init(em, TY_BOOL, init, out);
     } else {
         const char* fn =
-            strcmp(name, "atomicadd") == 0 ? "__atomic_fetch_add" : "__atomic_exchange_n";
+            strcmp(name, "std.atomic.add") == 0 ? "__atomic_fetch_add" : "__atomic_exchange_n";
         snprintf(init, sizeof init, "%s(%s, %s, __ATOMIC_SEQ_CST)", fn, a, x);
         temp_init(em, t, init, out);
     }
