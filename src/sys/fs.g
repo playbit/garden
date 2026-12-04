@@ -596,7 +596,7 @@ fn writable owner int, q ref std.fs.Request -> bool = {
 }
 
 fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str, gate ref membership.journal.Gate -> std.fs.Reply = {
-  use std.fs
+  use std.fs membership.journal
   if epocharchive.fence != fs.Ok then {
     if q.op == fs.OPEN || q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
     if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
@@ -617,6 +617,15 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   if q.op == fs.COPY || q.op == fs.COPY_PREPARE then return copies.start owner scope q path
   if q.op == fs.COPY_EXPORT then return copytransfer.snapshot owner scope q
   if q.op == fs.COPY_IMPORT then return copytransfer.receive owner scope q
+  if q.op == fs.DELETE && journal.current.pinned then {
+    if q.mode != 0 || q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
+    let grant = tree.nodes[scope].id
+    let removed = journal.remove gate grant q.file q.request
+    if removed != fs.Ok then return fs.Reply { status = removed }
+    let kept = receipt grant q.request
+    if kept == 0 then return fs.Reply { status = fs.Damaged }
+    return fs.Reply { info = history[kept - 1].info }
+  }
   if q.op == fs.MOVE || q.op == fs.DELETE then return mutate owner scope q path
   if q.op == fs.OPEN || q.op == fs.LIST then {
     var trace = tree.emptytrace ()
@@ -734,8 +743,8 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     if !fs.hasblob info then return fs.Reply { status = fs.Missing }
     let checked = verifybody i info.blob
     if checked != fs.Ok then return fs.Reply { status = checked }
-    if membership.journal.current.pinned then {
-      let live = membership.journal.check gate grant false false
+    if journal.current.pinned then {
+      let live = journal.check gate grant false false
       if live != fs.Ok then return fs.Reply { status = live }
       if !authorized owner || slot owner q.file != i then return fs.Reply { status = fs.Denied }
     }

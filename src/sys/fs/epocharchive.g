@@ -105,12 +105,14 @@ fn extend h epochwire.Header, tail str -> std.fs.Status = {
   fs.Ok
 }
 
-fn storeevent bytes str, local Receipt, slot int, sync bool -> std.fs.Status = {
+fn storeevent bytes str, local Receipt, slot int, sync bool, deletion bool -> std.fs.Status = {
+  let prefix = if deletion then "GRDNDEL1" else ""
   let suffix = encode local
-  let stage = recordstage (bytes.len + suffix.len)
+  let stage = recordstage (prefix.len + bytes.len + suffix.len)
   if stage < 0 then return status (blobs.failure stage)
-  var wrote = recordwrite 0 bytes
-  if wrote >= 0 then wrote = recordwrite bytes.len suffix
+  var wrote = if deletion then recordwrite 0 prefix else 0
+  if wrote >= 0 then wrote = recordwrite prefix.len bytes
+  if wrote >= 0 then wrote = recordwrite (prefix.len + bytes.len) suffix
   if wrote < 0 then {
     assert recordfinish "" == 0
     return status (blobs.failure wrote)
@@ -255,12 +257,29 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
     if saves.len != kept.saves + 1 || saved.grant < 1 || file < 1 || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
     let s = ref saves[kept.saves]
     let k = s.key
-    var subject = false
-    for i in s.start..s.start + s.count {
-      let f = ref publication.facts[i]
-      if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) && (!saved.savepin || resolver.same f.fields.body.stamp s.edit.stamp) then subject = true
+    if candidate.fence != fs.Ok || !epochs.contains candidate.choice.admitted k then return fs.Damaged
+    if saved.op == fs.DELETE then {
+      let node = tree.byid file
+      if node <= 0 || tree.bindingcheck (tree.byid saved.grant) node (-1) (-1) 0 != fs.Ok then return fs.Damaged
+      var count = 0
+      for i in 0..publication.rows.len {
+        let row = ref publication.rows[i]
+        if !publication.covered publication.rows file row.file.id then continue
+        if count >= s.count then return fs.Damaged
+        let f = ref publication.facts[s.start + count]
+        if f.op != resolver.Delete || f.id != row.file.id || resolver.rowof stagedrows row.file >= 0 then return fs.Damaged
+        count = count + 1
+      }
+      if count == 0 || count != s.count then return fs.Damaged
+      saved.info = tree.infoat node history.len
+    } else {
+      var subject = false
+      for i in s.start..s.start + s.count {
+        let f = ref publication.facts[i]
+        if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) && (!saved.savepin || resolver.same f.fields.body.stamp s.edit.stamp) then subject = true
+      }
+      if !subject || !publication.covered stagedrows saved.grant file then return fs.Damaged
     }
-    if !subject || candidate.fence != fs.Ok || !epochs.contains candidate.choice.admitted k || !publication.covered stagedrows saved.grant file then return fs.Damaged
     saved.stamp = k.publication
   }
   fs.Ok
@@ -270,7 +289,7 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
   use std.fs
   let local = Receipt { saved.grant, saved.info.file, saved.request, (if saved.savepin then 1 else 0) }
   if writing then {
-    let stored = storeevent candidate.bytes local (records.len + receipts + 1) (saved.grant == 0 || !membership.journal.current.pinned || saved.sync)
+    let stored = storeevent candidate.bytes local (records.len + receipts + 1) (saved.grant == 0 || !membership.journal.current.pinned || saved.sync) (saved.op == fs.DELETE)
     if stored != fs.Ok then return stored
   }
   push records (sha256 candidate.bytes)
@@ -293,7 +312,7 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
       }
     }
   }
-  if local.grant != 0 then {
+  if local.grant != 0 && saved.op != fs.DELETE then {
     let row = stagedrows[resolver.rowof stagedrows (publication.file local.file)]
     saved.info = publication.info row
     saved.info.revision = revision row (projection.alternatives stagedheads row.file.id)
@@ -322,19 +341,22 @@ fn receive bytes str, saved ref Saved, writing bool -> std.fs.Status = {
   result
 }
 
-fn replay k std.fs.Digest, size int -> std.fs.Status = {
+fn replay k std.fs.Digest, size int, deletion bool -> std.fs.Status = {
   use std.fs
-  if size < 136 || size > epochwire.BYTES + 40 then return fs.Damaged
+  let prefix = if deletion then 8 else 0
+  let extent = size - prefix
+  if extent < 136 || extent > epochwire.BYTES + 40 then return fs.Damaged
   var bytes = buffer byte
-  for _ in 0..size { push bytes 0 }
-  let read = archive.readexact k 0 bytes size
+  for _ in 0..extent { push bytes 0 }
+  let read = archive.readexact k prefix bytes size
   if read != fs.Ok then return read
-  let end = size - 40
-  let local = try decode Receipt bytes[end..size]
-  if local.pin > 1 || local.grant == 0 && !blobs.same bytes[end..size] (arr 40 byte) then return fs.Damaged
-  var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, savepin = local.pin == 1 }
+  let end = extent - 40
+  let local = try decode Receipt bytes[end..extent]
+  if local.pin > 1 || local.grant == 0 && !blobs.same bytes[end..extent] (arr 40 byte) then return fs.Damaged
+  if deletion && (local.grant <= 0 || local.pin != 0 || load u64 bytes 24 != 2) then return fs.Damaged
+  var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, savepin = local.pin == 1, op = (if deletion then fs.DELETE else 0) }
   if load u64 bytes 24 == 3 then {
-    if end != 120 || !blobs.same bytes[0..96] (epochwire.prefix 3 selected.head (arr 32 byte)) then return fs.Damaged
+    if local.pin != 0 || end != 120 || !blobs.same bytes[0..96] (epochwire.prefix 3 selected.head (arr 32 byte)) then return fs.Damaged
     saved.info.revision = try decode fs.Token bytes[96..120]
     return acknowledge saved false
   }
@@ -356,7 +378,7 @@ fn acknowledge saved ref Saved, writing bool -> std.fs.Status = {
     var bytes = epochwire.prefix 3 selected.head (arr 32 byte)
     for b in encode prior.revision { push bytes b }
     let local = Receipt { saved.grant, prior.file, saved.request, 0 }
-    let result = storeevent bytes local (records.len + receipts + 1) saved.sync
+    let result = storeevent bytes local (records.len + receipts + 1) saved.sync false
     if result != fs.Ok then return result
   }
   saved.info = prior

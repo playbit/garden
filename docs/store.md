@@ -1383,6 +1383,19 @@ flowchart TD
   R[Remount] -->|replay committed slots| P
 ```
 
+#### Local signed delete receipt (GRDNDEL1)
+
+A local delete slot starts with the eight ASCII bytes `GRDNDEL1`, followed
+by a complete `GRDNEPC1` statement (kind 2) and its 40-byte local receipt.
+The receipt names a positive physical grant and deleted File ID and has a
+zero save-pin flag. The signed statement lists the observed File IDs.
+The writer retains the encrypted group before committing this record. Replay
+checks those IDs against the preceding local view and restores the original
+entry metadata for retries. A recipient stores the ordinary verified statement
+with a zero receipt. Existing journals can append the new local record after
+any supported membership history. The maximum wrapped record is 65,584
+bytes. A reader supporting only `GRDNEPC1` stops at the first `GRDNDEL1`.
+
 ## The binary cache
 
 Init's default store (docs/kv.md 5) holds the binary cache of
