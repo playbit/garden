@@ -1,7 +1,8 @@
 -- Retained private revision v1. The public ID hashes the 152 encrypted
 -- descriptor bytes. AP v1 stores each ciphertext as an ordinary blob with
 -- zero timestamps, so its public metadata contains sizes and hashes of
--- ciphertext. The signed group names the encrypted descriptor ID.
+-- ciphertext. Mounted saves currently sign the local descriptor. The sharing
+-- protocol calls for the signed group to bind this encrypted descriptor ID.
 type Domain = rec
   filesystem arr 16 byte,
   epoch std.fs.Digest,
