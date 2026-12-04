@@ -263,29 +263,30 @@ fn stagerow c ref Compartment, name str, kind byte, purpose byte, plain str, rep
 
 -- An item of another kind or use is absent to this read.
 fn read c ref Compartment, name str, kind byte, purpose byte, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
-  if name.len == 0 then return std.vault.Invalid
+  use std.vault
+  if name.len == 0 then return vault.Invalid
   let place = find c (nametag c name)
   if place < 0 then return tier.lookup c name kind purpose out
   let rows = itemrows c
   let stored = rows[place].kind
-  if stored == DUAL_ACCOUNT && c.account && (kind == KEY || kind == DEPOSITED) && purpose == purposeof std.vault.Derives then return classicalpart c rows[place] out
-  if stored != kind && !(kind == KEY && stored == DEPOSITED) || rows[place].purpose != purpose then return std.vault.Absent
+  if stored == DUAL_ACCOUNT && c.account && (kind == KEY || kind == DEPOSITED) && purpose == purposeof vault.Derives then {
+    if classicalpart c rows[place] "" out then return vault.Ok
+    return vault.Damaged
+  }
+  if stored != kind && !(kind == KEY && stored == DEPOSITED) || rows[place].purpose != purpose then return vault.Absent
   readrow c rows[place] out
 }
 
--- Existing tier and Ed25519 derivations use the 16-byte account secret.
-fn classicalpart c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
-  use std.vault
-  var encoded = buffer vault.VALUE_MAX byte
-  let found = readrow c row encoded
-  if found != vault.Ok then return found
-  let valid = std.account.dualkey encoded && row.purpose == purposeof vault.Derives
-  if valid then {
-    trim out
-    for b in encoded[20..36] { push out b }
-  }
-  erasebytes encoded[0..encoded.len]
-  if valid then vault.Ok else vault.Damaged
+-- Only the native secret leaves this scrubbed call. The opened ML-DSA seed
+-- and the decryption workspace are erased together on every return.
+scrub fn classicalpart c ref Compartment, row ref Row, expected str, out ref buffer std.vault.VALUE_MAX byte -> bool = {
+  var encoded = arr std.account.DUAL_BYTES byte
+  if row.size != u32 encoded.len || row.purpose != purposeof std.vault.Derives then return false
+  if !unseal c row encoded || !std.account.dualkey encoded then return false
+  if expected.len != 0 && !same encoded[4..20] expected then return false
+  trim out
+  for b in encoded[20..36] { push out b }
+  true
 }
 
 fn readrow c ref Compartment, row ref Row, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
@@ -602,17 +603,13 @@ fn confirm c ref Compartment, q ref std.vault.Request -> std.vault.Status = {
   if q.data.len < 20 || q.data[0] != 1 then return vault.Invalid
   let slot = q.data[1]
   if slot != 1 && slot != 2 || !same q.name (std.account.keyname slot) then return vault.Invalid
-  let place = find c (nametag c q.name)
-  if place >= 0 && kept.rows[place].kind == DUAL_ACCOUNT then {
-    var encoded = buffer vault.VALUE_MAX byte
-    let matches = readrow c kept.rows[place] encoded == vault.Ok && std.account.dualkey encoded && same encoded[4..20] q.data[2..18]
-    erasebytes encoded[0..encoded.len]
-    if !matches then return vault.Invalid
-  }
   let display = int q.data[18]
   if display > 254 || q.data.len < 20 + display || int q.data[19 + display] + 20 + display != q.data.len then return vault.Invalid
   var secret = buffer vault.VALUE_MAX byte
-  let found = read c q.name DEPOSITED (purposeof vault.Derives) secret
+  let place = find c (nametag c q.name)
+  let found = if place >= 0 && kept.rows[place].kind == DUAL_ACCOUNT then {
+    if classicalpart c kept.rows[place] q.data[2..18] secret then vault.Ok else vault.Invalid
+  } else read c q.name DEPOSITED (purposeof vault.Derives) secret
   if found != vault.Ok then return found
   if secret.len != 16 then return vault.Invalid
   var old = buffer vault.VALUE_MAX byte
