@@ -77,6 +77,9 @@ func run(test, alpn, provider, address, mac string) error {
 	if err != nil {
 		return err
 	}
+	if test == "drain" {
+		alpn = "h3" // exercise the profile's peer unidirectional streams
+	}
 	if alpn == "" {
 		var nonce [8]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
@@ -85,7 +88,8 @@ func run(test, alpn, provider, address, mac string) error {
 		alpn = fmt.Sprintf("garden-echo-%x", nonce)
 	}
 	offered := make(chan bool, 1)
-	l, err := listen(sock, cert, alpn, test, offered)
+	var keys bulkKeys
+	l, err := listen(sock, cert, alpn, test, offered, &keys)
 	if err != nil {
 		return err
 	}
@@ -170,11 +174,14 @@ func run(test, alpn, provider, address, mac string) error {
 	if test == "loss" && !(loss.initial.Load() && loss.data.Load()) {
 		return fmt.Errorf("loss case did not drop both datagrams")
 	}
+	if test == "bulk" {
+		return keys.check()
+	}
 	return nil
 }
 
 func main() {
-	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, disconnect, restart, restartlong, retry, cleanup, pqc or all")
+	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, drain, disconnect, restart, restartlong, retry, cleanup, pqc or all")
 	provider := flag.String("provider", "_build/apps/quicprovider.g.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
@@ -215,7 +222,7 @@ func main() {
 		fmt.Println("quic pqc: PASS")
 		return
 	}
-	tests := []string{"echo", "gecho", "p256", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "disconnect", "restart", "restartlong", "retry", "cleanup"}
+	tests := []string{"echo", "gecho", "p256", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "drain", "disconnect", "restart", "restartlong", "retry", "cleanup"}
 	ran := false
 	for _, name := range tests {
 		if *test != "all" && *test != name {

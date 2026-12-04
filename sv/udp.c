@@ -19,6 +19,7 @@
 #define UDP_INPUT_KEY (UINT64_C(1) << 32)
 #define UDP_TIMER_KEY (UDP_INPUT_KEY + 1)
 #define UDP_LEASE_KEY (UDP_INPUT_KEY + 4)
+#define EMSGSIZE      90                  /* Linux asm-generic/errno.h */
 #define ENETUNREACH   101                 /* Linux asm-generic/errno.h */
 #define EPOLLET       (UINT32_C(1) << 31) /* Linux eventpoll.h */
 static int64_t  sock = -1, timer = -1;
@@ -48,6 +49,11 @@ void udp_open(uint32_t ep, uint32_t other, int dhcp) {
     if (sock < 0 || timer < 0) {
         sv_die("quic=: could not open the UDP socket or monotonic timer");
     }
+    /* linux/in.h: IP_MTU_DISCOVER = 10, IP_PMTUDISC_DO = 2. RFC 9000
+     * section 14 prohibits IPv4 fragmentation of QUIC datagrams. */
+    const int discover = 2;
+    if (linux_call6(LINUX_NR_setsockopt, sock, 0, 10, (intptr_t)&discover, sizeof discover, 0) < 0)
+        sv_die("could not require unfragmented UDP");
     deferred = dhcp;
     if (deferred) {
         lease = linux_openat(
@@ -220,6 +226,11 @@ int64_t udp_send(const uint8_t* bytes, uint64_t size) {
         }
         bound = 1;
     }
+    /* Reserve room for a path error before the synchronous send. This lock
+     * is held through sendto, so another event cannot consume that room. */
+    struct queue* q = object_queue(endpoint);
+    if (q->count == SYS_CHANNEL_DEPTH)
+        return SYS_E_FULL;
     int64_t n = linux_call6(
         LINUX_NR_sendto,
         sock,
@@ -231,6 +242,12 @@ int64_t udp_send(const uint8_t* bytes, uint64_t size) {
     /* The DHCP task has no route yet, or lost its lease. The datagram is
      * lost as on the wire and the transport retransmits it. Delivering it
      * late instead would give the transport the wait as its round trip. */
+    if (n == -EMSGSIZE && size - header <= 1200) {
+        msg.kind = SYS_UDP_PATH_TOO_SMALL;
+        push(q, &msg, header);
+        cell_offer(endpoint);
+        return SYS_E_IO;
+    }
     if (deferred && n == -ENETUNREACH)
         return 0;
     if (n == -LINUX_EAGAIN || n == -LINUX_ENOBUFS) {

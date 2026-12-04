@@ -1159,6 +1159,10 @@
 #define SYS_UDP_TIMER       2
 #define SYS_UDP_ROUTE       3
 #define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
+
+/* A device event carrying the peer tuple after a minimum-size send fails. */
+#define SYS_UDP_PATH_TOO_SMALL 4
+
 /* In an ordinary service envelope the first CLIENT carries the scene ends
  * when present, flags zero and the count of following service CLIENTs in code.
  * Init queues the complete envelope before starting the cell. */
@@ -1379,7 +1383,7 @@ struct sys_boot_info {
  * Send and receive one complete datagram, including an empty one, or drop it.
  * An over-limit incoming packet is lost in full, as UDP permits. */
 struct sys_udp_datagram {
-    uint16_t kind; /* SYS_UDP_DATAGRAM */
+    uint16_t kind; /* SYS_UDP_DATAGRAM, or SYS_UDP_PATH_TOO_SMALL with only the header */
     uint16_t port;
     uint8_t  address[4];
     uint8_t  data[SYS_UDP_MAX];

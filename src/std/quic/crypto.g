@@ -239,6 +239,28 @@ fn open keys ref Keys, pn u64, header str, body view byte -> bool = {
   true
 }
 
+-- RFC 9001 section 9.5. The protected length can move the boundary
+-- between GCM's associated data and ciphertext by up to three bytes.
+-- Evaluate all four public splits before selecting the tag. Even an
+-- out-of-range reconstructed number goes through authentication.
+fn openpacket keys ref Keys, pn int, packet view byte, offset int, width int -> bool = {
+  assert offset >= 1 && offset <= packet.len - 20 && width >= 1 && width <= 4
+  let end = packet.len - 16
+  let nonce = u64 (if pn >= 0 then pn else 0)
+  var expected = arr 16 byte
+  for candidate in 1..5 {
+    let n = offset + candidate
+    let t = tag keys nonce packet[0..n] packet[n..end]
+    let mask = if width == candidate then byte 255 else byte 0
+    for j in 0..16 { expected[j] = expected[j] | t[j] & mask }
+  }
+  var diff = byte 0
+  for j in 0..16 { diff = diff | expected[j] ^ packet[end + j] }
+  if diff != 0 || pn < 0 then return false
+  crypt keys nonce packet[offset + width..end]
+  true
+}
+
 -- RFC 9001 section 5.4. The sample always starts four bytes past the
 -- packet-number offset, independent of the packet-number width.
 fn header keys ref Keys, packet view byte, pnoff int, unprotect bool -> bool = {
@@ -248,6 +270,9 @@ fn header keys ref Keys, packet view byte, pnoff int, unprotect bool -> bool = {
   let first = packet[0] ^ mask[0] & bits
   let width = 1 + int ((if unprotect then first else packet[0]) & 3)
   packet[0] = first
-  for i in 0..width { packet[pnoff + i] = packet[pnoff + i] ^ mask[1 + i] }
+  for i in 0..4 {
+    let keep = if i < width then byte 255 else byte 0
+    packet[pnoff + i] = packet[pnoff + i] ^ mask[1 + i] & keep
+  }
   true
 }

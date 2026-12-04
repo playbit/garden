@@ -139,7 +139,69 @@ fn early = {
   assert std.quic.recovery.sent s 2 1 MS 120 true
 }
 
+-- Reordering and duplicate delivery must not move the timestamp of the
+-- largest acknowledged packet. Keep the measured delay even above 25 ms.
+fn reportdelay = {
+  use std.quic.history std.quic.packet
+  var h = history.State { }
+  assert history.record h 3 MS && history.record h 5 (2 * MS)
+  assert history.record h 4 (3 * MS) && !history.record h 5 (4 * MS)
+  let frame = history.encode h 1 (34 * MS + 7999)
+  var p = 0
+  assert packet.number frame p == 2 && packet.number frame p == 5
+  assert packet.number frame p == 4000
+}
+
+fn sendlimits = {
+  use std.quic.recovery
+  var s = recovery.State { }
+  var e = recovery.Events { }
+  recovery.init s 1200
+  for i in 0..10 {
+    assert recovery.sendat s == 0
+    assert recovery.sent s 0 i 0 1200 true
+  }
+  assert recovery.sendat s == recovery.SEND_INTERVAL && !recovery.cansend s 1200
+  assert recovery.sent s 2 0 0 0 false
+  acknowledge s 2 0 0 0 MS e
+  assert s.firstsample < 0 && recovery.sendat s == recovery.SEND_INTERVAL
+  s.handshakekeys = true
+  let a = recovery.timer s MS
+  assert a.space == 1 && !a.loss
+  recovery.expire s a a.time e
+  assert e.probe
+}
+
+fn sparseacks = {
+  use std.quic.recovery
+  var s = recovery.State { }
+  var e = recovery.Events { }
+  recovery.init s 1200
+  assert recovery.sent s 2 0 0 100 true
+  for n in 1..131 { assert recovery.sent s 2 n 0 0 false }
+  -- The ACK-only send time for PN 2 was overwritten by PN 130.
+  acknowledge s 2 0 2 0 MS e
+  assert e.acked.len == 1 && s.firstsample < 0
+  acknowledge s 2 130 130 0 (2 * MS) e
+  assert e.acked.len == 0 && s.firstsample < 0
+  recovery.init s 1200
+  s.confirmed = true
+  assert recovery.sent s 2 0 0 1200 true
+  acknowledge s 2 0 0 0 (10 * MS) e
+  for n in 1..5 { assert recovery.sent s 2 n (20 * n * MS) 1200 true }
+  acknowledge s 2 4 4 0 (90 * MS) e
+  assert s.window == 6000 && e.lost.len == 3
+  -- This loss report is separated from the first one by acknowledged
+  -- PN 4. The long time between the two short runs cannot collapse cwnd.
+  for n in 5..9 { assert recovery.sent s 2 n ((450 + 10 * n) * MS) 1200 true }
+  acknowledge s 2 8 8 0 (540 * MS) e
+  assert e.lost.len == 3 && s.window == 3000
+}
+
 fn main = {
+  sendlimits ()
+  sparseacks ()
+  reportdelay ()
   early ()
   timing ()
   congestion ()

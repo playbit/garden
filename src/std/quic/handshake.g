@@ -1,6 +1,13 @@
 -- RFC 8446 TLS 1.3 and RFC 9001 CRYPTO streams for an authenticated QUIC
 -- v1 client. Each encryption level has its own offset space. The TLS
 -- transcript includes complete messages in handshake order exactly once.
+type PeerID = rec
+  valid bool,
+  seq int,
+  size int,
+  bytes arr 20 byte,
+  token arr 16 byte
+
 type Params = rec
   bidilocal int,
   bidiremote int,
@@ -12,6 +19,7 @@ type Params = rec
   idlems int,
   maxackdelayms int,
   ackdelayexponent int,
+  preferred PeerID,
   hastoken bool,
   token arr 16 byte
 
@@ -36,7 +44,7 @@ type Ticket = rec
   params Params
 
 -- The hybrid ServerHello carries a 1,120-byte key share.
--- ClientHello (3 KiB), Initial (2 KiB), Handshake (64 KiB), and Finished.
+-- ClientHello (3 KiB), Initial (8 KiB), Handshake (64 KiB), and Finished.
 type State = rec
   hsready bool,
   verified bool,
@@ -61,7 +69,9 @@ type State = rec
   hsread crypto.Keys,
   hswrite crypto.Keys,
   app keys.State,
-  finished arr 36 byte,
+  requested bool,
+  clientflight arr 44 byte,
+  clientsize int,
   secrets tls.Secrets,
   key x509.Key,
   ephemeral tls.Ephemeral,
@@ -77,13 +87,15 @@ type State = rec
   retried bool,
   retrysize int,
   retryid arr 20 byte,
-  initial arr 2048 byte,
-  iseen arr 256 byte,
+  initial arr 8192 byte,
+  iseen arr 1024 byte,
   iready int,
+  iend int,
   iused int,
   flight arr 65536 byte,
   fseen arr 8192 byte,
   fready int,
+  fend int,
   fused int,
   tickets arr 8192 byte,
   tseen arr 1024 byte,
@@ -191,10 +203,10 @@ fn record s ref State, bytes str -> bool = {
   true
 }
 
+-- Keep sequence 1 even when staying on the original server address.
 fn transportparams s ref State, data str, peerscid str -> bool = {
   var p = 0
-  var count = 0
-  var seen = arr 64 int
+  var seen = arr 17 bool
   var source = false
   var original = false
   var retryseen = false
@@ -202,12 +214,12 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
   while p < data.len {
     let kind = packet.number data p
     let n = packet.number data p
-    if p < 0 || count == seen.len || n > data.len - p then return false
-    for i in 0..count { if seen[i] == kind then return false }
-    seen[count] = kind
-    count = count + 1
+    if p < 0 || n > data.len - p then return false
     let b = data[p..p + n]
     p = p + n
+    if kind >= seen.len then continue
+    if seen[kind] then return false
+    seen[kind] = true
     if kind == 0 then {
       if !x509.equal b s.original[0..s.originalsize] then return false
       original = true
@@ -224,7 +236,12 @@ fn transportparams s ref State, data str, peerscid str -> bool = {
     } else if kind == 12 then {
       if n != 0 then return false
     } else if kind == 13 then {
-      if n < 42 || b[24] == 0 || b[24] > 20 || n != 41 + int b[24] then return false
+      if peerscid.len == 0 || n < 42 || b[24] == 0 || b[24] > 20 || n != 41 + int b[24] then return false
+      let size = int b[24]
+      if x509.equal b[25..25 + size] peerscid then return false
+      out.preferred = PeerID { valid = true, seq = 1, size = size }
+      for i in 0..size { out.preferred.bytes[i] = b[25 + i] }
+      for i in 0..16 { out.preferred.token[i] = b[25 + size + i] }
     } else if kind <= 14 then {
       var pos = 0
       let v = packet.number b pos
@@ -309,6 +326,39 @@ fn extensions s ref State, body str, peerscid str -> bool = {
   true
 }
 
+-- RFC 9846 section 4.4.2. With no client identity, only the request
+-- context and mandatory signature list affect the anonymous response.
+fn certrequest s ref State, body str -> bool = {
+  var p = 0
+  let context = tls.take body p 1
+  if p < 0 || context > body.len - p then return refused s (errors.alert 50)
+  if context != 0 then return refused s (errors.alert 47)
+  let size = tls.take body p 2
+  if p < 0 || size != body.len - p then return refused s (errors.alert 50)
+  var seen = arr 8192 byte
+  var signatures = false
+  while p < body.len {
+    let id = tls.take body p 2
+    let n = tls.take body p 2
+    if p < 0 || n > body.len - p then return refused s (errors.alert 50)
+    let bit = byte 1 << byte (id % 8)
+    if seen[id / 8] & bit != 0 then return refused s (errors.alert 47)
+    seen[id / 8] = seen[id / 8] | bit
+    if id == 13 || id == 50 then {
+      var j = p
+      let schemes = tls.take body j 2
+      if n < 4 || schemes != n - 2 || schemes % 2 != 0 then return refused s (errors.alert 50)
+      if id == 13 then signatures = true
+    } else if id == 0 || id == 10 || id == 16 || id >= 41 && id <= 45 || id == 49 || id == 51 || id == 57 then {
+      return refused s (errors.alert 47)
+    }
+    p = p + n
+  }
+  if !signatures then return refused s (errors.alert 109)
+  s.requested = true
+  true
+}
+
 fn certificate s ref State, body str, wall int, now int -> bool = {
   var p = 0
   if tls.take body p 1 != 0 then return refused s (errors.alert 50)
@@ -349,6 +399,7 @@ fn signature s ref State, body str -> bool = {
   true
 }
 
+-- Certificate with an empty request context and certificate_list.
 fn serverfinished s ref State, bytes str -> bool = {
   if bytes.len != 36 then return refused s (errors.alert 50)
   let expected = tls.finished s.secrets.server (sha256 s.transcript[0..s.used])
@@ -359,11 +410,17 @@ fn serverfinished s ref State, bytes str -> bool = {
   let transcript = sha256 s.transcript[0..s.used]
   let app = tls.application s.secrets.handshake transcript
   keys.install s.app app.server app.client
-  s.finished[0] = 20
-  s.finished[3] = 32
-  let mac = tls.finished s.secrets.client transcript
-  for i in 0..32 { s.finished[4 + i] = mac[i] }
-  if !record s s.finished then return false
+  var finishhash = transcript
+  if s.requested then {
+    tls.put s.clientflight s.clientsize 4 0x0b000004
+    tls.put s.clientflight s.clientsize 4 0
+    if !record s s.clientflight[0..s.clientsize] then return false
+    finishhash = sha256 s.transcript[0..s.used]
+  }
+  let start = s.clientsize
+  tls.put s.clientflight s.clientsize 4 0x14000020
+  tls.append s.clientflight s.clientsize (tls.finished s.secrets.client finishhash)
+  if !record s s.clientflight[start..s.clientsize] then return false
   s.resmaster = crypto.expand app.handshake "res master" (sha256 s.transcript[0..s.used]) 32
   s.secrets = tls.Secrets { }
   s.verified = true
@@ -441,6 +498,7 @@ fn message s ref State, level packet.Level, bytes str, peerscid str, wall int, n
   let body = bytes[4..bytes.len]
   if level == packet.Initial && s.phase == 1 && kind == 2 then { return serverkeys s bytes }
   if level == packet.Application then {
+    if kind == 13 then return refused s errors.PROTOCOL_VIOLATION
     if !s.verified || kind != 4 then return refused s (errors.alert 10)
     let error = ticket s body wall now
     if error != 0 then return refused s error
@@ -454,6 +512,8 @@ fn message s ref State, level packet.Level, bytes str, peerscid str, wall int, n
   if s.phase == 2 && kind == 8 then {
     if !extensions s body peerscid then return false
     if s.resumed then s.phase = 4
+  } else if s.phase == 3 && kind == 13 && !s.requested then {
+    return certrequest s body && record s bytes
   } else if s.phase == 3 && kind == 11 then {
     if !certificate s body wall now then {
       s.failedverify = true
@@ -532,6 +592,8 @@ fn application s ref State, offset int, data str, peerscid str, wall int, now in
   true
 }
 
+-- RFC 9001 section 4.1.3. A buffered suffix, including one above a
+-- hole, cannot become a handshake message after TLS changes level.
 fn feed s ref State, level packet.Level, offset int, data str, peerscid str, wall int, now int -> bool = {
   if s.failed then return false
   if offset < 0 || data.len > 0x3fffffffffffffff - offset then {
@@ -544,9 +606,11 @@ fn feed s ref State, level packet.Level, offset int, data str, peerscid str, wal
     return ok
   }
   if level == packet.Initial then {
-    s.error = insert s.initial s.iseen s.iready offset data
+    if data.len > 0 then s.iend = recovery.larger s.iend (offset + data.len)
+    if s.hsready && s.iend > s.iused then s.error = errors.PROTOCOL_VIOLATION else s.error = insert s.initial s.iseen s.iready offset data
   } else if level == packet.Handshake then {
-    s.error = insert s.flight s.fseen s.fready offset data
+    if data.len > 0 then s.fend = recovery.larger s.fend (offset + data.len)
+    if s.verified && s.fend > s.fused then s.error = errors.PROTOCOL_VIOLATION else s.error = insert s.flight s.fseen s.fready offset data
   }
   if s.error != 0 then {
     s.failed = true
@@ -569,6 +633,10 @@ fn feed s ref State, level packet.Level, offset int, data str, peerscid str, wal
         s.fused = start + n
         ok = message s level s.flight[start..start + n] peerscid wall now
       }
+    }
+    if ok && (s.hsready && s.iend > s.iused || s.verified && s.fend > s.fused) then {
+      s.failed = true
+      return refused s errors.PROTOCOL_VIOLATION
     }
     if n < 0 || !ok then {
       if n < 0 then s.error = errors.CRYPTO_BUFFER_EXCEEDED

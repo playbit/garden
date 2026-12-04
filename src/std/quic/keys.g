@@ -12,6 +12,7 @@ type State = rec
   previous crypto.Keys,
   nextread crypto.Keys,
   nextwrite crypto.Keys,
+  keyerror bool,
   readsecret arr 32 byte,
   writesecret arr 32 byte,
   retained bool,
@@ -64,22 +65,39 @@ fn sendready s ref State, pn int, acknowledged int, confirmed bool, now int -> b
   pn - s.sendbase < PACKET_LIMIT - 1
 }
 
--- Even after expiry attempt a full AEAD authentication with a
--- secret key. A forged phase cannot skip the tag calculation.
-fn receive s ref State, phase bool, pn int, header str, body view byte, now int, pto int, nextsend int -> bool = {
+-- Select protection material from fixed addresses before checking the
+-- tag. The opposite phase uses old keys for an earlier number and next
+-- keys otherwise. After old keys expire, the latter serve as dummy keys.
+fn receive s ref State, phase bool, pn int, data view byte, offset int, width int, now int, pto int, nextsend int -> bool = {
   expire s now
-  if phase == s.phase then {
-    if !crypto.open s.read (u64 pn) header body || pn <= s.largestold then return false
-  } else if s.first == -1 && s.retained || s.first >= 0 && pn < s.first then {
-    if !s.retained then {
-      let _ = crypto.open s.nextread (u64 pn) header body
+  let current = if phase == s.phase then byte 255 else byte 0
+  let before = if pn < s.first then byte 255 else byte 0
+  let waiting = if s.first < 0 && s.retained then byte 255 else byte 0
+  let old = (before | waiting) & (current ^ 255)
+  let prior = old & (if s.retained then byte 255 else byte 0)
+  let future = (prior | current) ^ 255
+  var key = crypto.Keys { }
+  for i in 0..key.cipher.len {
+    key.cipher[i] = s.read.cipher[i] & current | s.previous.cipher[i] & prior | s.nextread.cipher[i] & future
+  }
+  for i in 0..key.iv.len {
+    key.iv[i] = s.read.iv[i] & current | s.previous.iv[i] & prior | s.nextread.iv[i] & future
+  }
+  if !crypto.openpacket key pn data offset width then return false
+  if current != 0 then {
+    if pn <= s.largestold then {
+      s.keyerror = true
       return false
     }
-    let ok = crypto.open s.previous (u64 pn) header body
-    if ok && pn > s.largestold then s.largestold = pn
-    return ok
+  } else if old != 0 then {
+    if !s.retained then return false
+    if pn > s.largestold then s.largestold = pn
+    return true
   } else {
-    if !crypto.open s.nextread (u64 pn) header body || pn <= s.largest then return false
+    if pn <= s.largest then {
+      s.keyerror = true
+      return false
+    }
     rotate s nextsend
   }
   if s.first == -1 && s.retained then s.olduntil = recovery.plus now (recovery.times pto 3)
