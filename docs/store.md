@@ -1133,15 +1133,19 @@ part of the image. The two endpoints check their locally selected accounts
 and exact offer before using the attested verifiers. The recipient stores
 the verified bootstrap using the existing mount pin format.
 
-The first-reader operation uses one immutable local admission record per
-filesystem, keyed by SHA-256 of `garden.fs.founding.reader.v1 || filesystem[16]`.
-Its 80-byte header is `GRDNRDR1 || policy_size_le32 || cache_size_le32 ||
-founder_device[32] || successor_head[32]`. The payload is the signed second
-policy, its close and the founder's complete `GRDNRST1` cache. Its durable
-publication commits the decision. Recovery verifies the second policy
-against the founding head, materializes the exact cache and then indexes the
-signed policy. The candidate epoch secret has one vault slot per founding
-head. A refused or interrupted attempt cannot allocate a new slot per offer.
+The founder commits each locally created membership successor in an immutable
+admission record. For the first reader (epoch two), its key is SHA-256 of
+`garden.fs.founding.reader.v1 || filesystem[16]`. For removal the key appends
+the preceding 32-byte policy head to that same input before hashing. The
+80-byte header is `GRDNRDR1 || policy_size_le32 || cache_size_le32 ||
+founder_device[32] || successor_head[32]`. The payload is the signed
+successor policy, its close, and the founder’s addressed `GRDNRST1` cache.
+The cache lists both accounts for the first reader grant and just the
+founder for its removal. If the successor’s policy index is missing at
+boot, recovery reads the admission record for that predecessor, verifies
+the signature, epoch number and preceding head, materializes the exact
+cache, and indexes the signed policy. The candidate epoch secret occupies
+one vault slot per predecessor head, including after interrupted attempts.
 
 The encrypted key section of a first-reader transfer is at most 32,768
 bytes. Its header is

@@ -29,13 +29,17 @@ fn roster self membership.journal.Subject, entry ref membership.Enrollment, firs
   true
 }
 
--- Adding a reader never decides between conflicting writes or omits an
+-- A membership change never decides between conflicting writes or omits an
 -- unresolved publication. Preserve every group in the open epoch.
 fn closebytes head std.fs.Digest, out ref buffer byte -> bool = {
   if epocharchive.fence != std.fs.Ok || !blobs.same epocharchive.selected.head head then return false
   var sorted = buffer epochwire.STATEMENTS epochs.Key
   for saved in epocharchive.saves {
-    if !blobs.same saved.epoch head || !epochs.contains epocharchive.selected.admitted saved.key then return false
+    if !blobs.same saved.epoch head then {
+      if membership.slot membership.journal.current saved.epoch < 0 then return false
+      continue
+    }
+    if !epochs.contains epocharchive.selected.admitted saved.key then return false
     push sorted saved.key
     var i = sorted.len - 1
     let id = encode saved.key.publication
@@ -53,11 +57,23 @@ fn closebytes head std.fs.Digest, out ref buffer byte -> bool = {
 -- Verify the staged successor without changing the live mount or consuming
 -- a vault slot for an uncommitted head.
 fn publish keeper ref std.vault.Link, self membership.journal.Subject, accepted std.vault.FsAccount, entry ref membership.Enrollment, first int, last int, committed ref arr 32 byte -> std.fs.Status = {
-  use membership.journal std.fs std.vault membership.box
-  if !blobs.same self.account.id journal.current.origin || !blobs.same accepted.id entry.account then return fs.Denied
+  if !blobs.same self.account.id membership.journal.current.origin || !blobs.same accepted.id entry.account then return std.fs.Denied
   var plain = buffer byte
-  if !roster self entry first last plain then return fs.Conflict
-  let previous = journal.current.history[0].head
+  if !roster self entry first last plain then return std.fs.Conflict
+  var directory = buffer std.vault.FsAccount
+  push directory self.account
+  push directory accepted
+  transition keeper self plain directory committed
+}
+
+fn transition keeper ref std.vault.Link, self membership.journal.Subject, plain str, directory slice std.vault.FsAccount, committed ref arr 32 byte -> std.fs.Status = {
+  use membership.journal std.fs std.vault membership.box
+  let number = journal.current.count + 1
+  if number < 2 || number > epochwire.CLOSES + 1 then return fs.Full
+  let index = membership.device (ref journal.current.history[number - 2]) self.id
+  if index < 0 || !blobs.same self.account.id journal.current.origin then return fs.Denied
+  let founder = journal.current.history[number - 2].devices[index].entry
+  let previous = journal.current.history[number - 2].head
   var close = buffer byte
   if !closebytes previous close then return fs.Conflict
   let fsid = journal.current.fs
@@ -71,7 +87,7 @@ fn publish keeper ref std.vault.Link, self membership.journal.Subject, accepted 
   if made != vault.Ok && made != vault.Exists then return create.status made
   let got, commitment = vault.fspublic keeper candidate vault.EpochKey
   if got != vault.Ok then return create.status got
-  let record = membership.Record { load u64 "GRDNPOL1" 0, fsid, 2, previous, sha256 close, sha256 plain, try decode fs.Digest commitment }
+  let record = membership.Record { load u64 "GRDNPOL1" 0, fsid, u64 number, previous, sha256 close, sha256 plain, try decode fs.Digest commitment }
   var signed = buffer byte
   let signing = membership.signedpolicy record keeper owner signed
   if signing != vault.Ok then return create.status signing
@@ -81,15 +97,11 @@ fn publish keeper ref std.vault.Link, self membership.journal.Subject, accepted 
   if checked != fs.Ok then return checked
   let head = next.head
   var ctx = std.fswrap.Context { fsid, head, self.id, std.fswrap.EPOCH_SECRET }
-  let founder = journal.current.history[0].devices[0].entry
   let wrapped, bytes = vault.fsenvelope keeper candidate founder.recipient ctx
   if wrapped != vault.Ok then return create.status wrapped
   var cipher = buffer byte
   let sealed = box.seal keeper candidate fsid head box.Roster plain cipher
   if sealed != vault.Ok then return create.status sealed
-  var directory = buffer vault.FsAccount
-  push directory self.account
-  push directory accepted
   var state = journal.current
   let staged = membership.install state next
   if staged != fs.Ok then return staged
@@ -99,7 +111,7 @@ fn publish keeper ref std.vault.Link, self membership.journal.Subject, accepted 
   var header = arr journal.reader.HEADER byte
   store header 0 (load u64 "GRDNRDR1" 0)
   store header 8 (u32 (signed.len + close.len))
-  store header 12 (u32 (112 + bytes.len + cipher.len))
+  store header 12 (u32 (16 + 48 * directory.len + bytes.len + cipher.len))
   store header 16 self.id
   store header 48 head
   var transaction = buffer byte
@@ -107,16 +119,16 @@ fn publish keeper ref std.vault.Link, self membership.journal.Subject, accepted 
   membership.append transaction signed
   membership.append transaction close
   membership.append transaction "GRDNRST1"
-  membership.append transaction (encode (u32 2))
+  membership.append transaction (encode (u32 directory.len))
   membership.append transaction (encode (u32 cipher.len))
   for account in directory { membership.append transaction (encode account) }
   membership.append transaction bytes
   membership.append transaction cipher
   let fresh = journal.writerstamp self previous 1 keeper
   if fresh != fs.Ok then return fresh
-  let saved = journal.write (journal.reader.key ()) transaction true
+  let saved = journal.write (journal.reader.key number) transaction true
   if saved != fs.Ok then return saved
-  let applied = journal.reader.materialize transaction
+  let applied = journal.reader.materialize number transaction
   if applied != fs.Ok then return applied
   let replayed = journal.acceptpolicy signed close true
   if replayed != fs.Ok then return replayed

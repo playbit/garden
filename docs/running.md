@@ -1030,6 +1030,32 @@ the granted tree offline. On its first online open of a missing file it
 fetches the encrypted descriptor and payload and verifies the original
 bytes. A later offline open uses the retained local copy.
 
+To remove the first reader, use the policy head printed by `publish`.
+If that reply was lost, boot the owner with `fsconsent=offer.RECIPIENT_ID`
+and run `offer` again with a new packet filename. It prints the owner’s
+current policy head. You can discard that packet.
+Boot the owner with `_build/apps/fsremoval.g.bin`,
+`fsconsent=remove.RECIPIENT_ID.PREVIOUS_HEAD`, and a fresh, disjoint
+`fsids=FIRST-LAST` allocation for its next writer epoch. Unlock the owner’s
+vault. This operation supports a filesystem whose only continuing device
+is the founder. It closes the shared epoch and wraps the new epoch key for
+the founder. A reader who kept the old key can still read old ciphertext.
+
+```sh
+python3 "$tool" remove _build/owner.peer.sock RECIPIENT_ID PREVIOUS_HEAD removal.notice
+```
+
+Return the encrypted notice to the removed reader. Boot its Garden with the
+same removal binary and `fsconsent=advance.OWNER_ID.PREVIOUS_HEAD`, unlock
+its vault and run the command below. Garden verifies the founder’s signed
+successor. The next ordinary mount refuses the removed device. New writes
+use the founder’s new key even if the reader stays offline. To retry after
+an interrupted exchange, use the same predecessor, account and writer range.
+
+```sh
+python3 "$tool" advance _build/recipient.peer.sock OWNER_ID PREVIOUS_HEAD removal.notice
+```
+
 Build the Go AP test peer from a checkout that includes
 [dual account verification](https://github.com/playbit/garden-ap/pull/7).
 Use the [fixture build commands](../ap/guest.md#run-two-gardens) to set
