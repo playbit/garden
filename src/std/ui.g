@@ -1301,7 +1301,8 @@ fn again = {
 }
 
 -- A frame: body describes the window, from the root, a column the
--- window's size; again in it describes it once more, up to four times.
+-- window's size; again in it describes it once more, up to four times,
+-- and an again in the fourth makes the next frame due.
 -- The keys the description leaves go with it, unless a field stopped at
 -- an Enter before them: they wait for the next frame, which is due.
 -- The description laid out, its nodes compared with what the compositor
@@ -1345,7 +1346,7 @@ fn describe body (fn) = {
     if current != 0 || sunk != 0 then panic "ui: FAILED: a box left open at the end of a description\n"
     if !redo then break
   }
-  changed = waiting
+  changed = waiting || redo
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   saidlost = lost > 0
   if poolcut && !saidpool then print "ui: more than 262144 bytes of text in a description: the rest is cut\n"
