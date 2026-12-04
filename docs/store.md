@@ -1185,6 +1185,14 @@ roster. The local directory keys were verified independently at admission.
 After reboot, the filesystem uses its live vault grant to recheck the
 account, device, epoch commitment and signed roster before opening a
 private session. Each subsequent request rechecks the current grant.
+
+An enrolled writer's file close retains the local body, signs the edit with
+the vault and verifies it against the current membership and causal history.
+The originating device stores the encrypted writer group under SHA-256 of
+ASCII `garden.fs.local.group.v1`, the 16-byte filesystem ID and the
+32-byte signed statement prefix digest. This write precedes the journal
+record containing the local receipt. A later close of the membership epoch
+can withdraw the file while the original group and save pin remain available.
 [Recovery implementation](../src/sys/fs/membership/journal.g)
 
 ### Verified membership journal (GRDNEPC1)
@@ -1204,7 +1212,7 @@ for its kind, and a 40-byte local receipt suffix.
 | ---: | ---: | --- |
 | 0 | 8 | ASCII `GRDNEPC1` |
 | 8 | 16 | Full filesystem ID |
-| 24 | 8 | Kind as uint64, founding 0, close 1, statement 2 |
+| 24 | 8 | Kind as uint64, founding 0, close 1, statement 2, local unchanged close 3 |
 | 32 | 32 | Founding head, predecessor of the close, or statement's membership head |
 | 64 | 32 | Zero for founding, verified successor head for a close, verified statement digest for a save |
 
@@ -1259,15 +1267,26 @@ parent IDs are local to the record's filesystem. Only the in-memory resolver
 uses numeric domain slots. The suffix holds int64 grant root and subject
 File IDs, the two uint64 words of the request ID and a uint64 save-pin flag
 (0 or 1). Received evidence has 40 zero bytes. A local publishing close can
-record its own receipt in that commit. Before local publication the mounted
-service requires the verifier’s prepared statement for the grant root. It
-hashes the private draft and forms its descriptor using the file’s original
-creation time and the approved modification time. A new file uses the approved
-time for both. After checking the client token, the service compares the
-complete edit and dependencies and validates the receipt before retaining the
-body under its immutable key. Verified mounts refuse copy destinations before
-importing any transferred bytes. Replaying the slot recovers the reply at
-its original generation.
+record its own receipt in that commit. On an enrolled writer's device, the
+service hashes the private draft, preserves the file's creation time and
+uses the close time for its modification time. A new file uses that time
+for both. The writer signs the complete edit and dependencies. The
+service checks the enrolled writer, file grant, client token, current
+epoch, journal capacity and local receipt before retaining the body under
+its immutable key. A mount applying an already verified edit requires an
+exact match with the timestamps and bytes that the writer approved. Verified
+mounts refuse copy destinations before importing any transferred bytes.
+Replaying the slot recovers the reply at its original generation.
+
+An unchanged local metadata close has kind 3. It carries the selected
+membership head, a zero digest, the 24-byte previous revision token and a
+local receipt with the save-pin flag clear. Replay checks the grant, file
+and previous revision at this position. It restores the receipt without
+changing the shared namespace. A peer cannot supply this local record.
+The 1,024-slot archive reserves 81 slots for membership evidence, leaving
+at most 943 unchanged-close receipts. A default close orders its records
+without waiting for a durability barrier. A synchronous close waits for
+the body, encrypted group and receipt to survive a restart.
 
 **Bounds.** A journal holds one founding record, up to 16 closes, 64 distinct
 statements including pending and excluded variants, and 256 total facts.

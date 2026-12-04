@@ -912,8 +912,10 @@ python3 -B tests/vault-membership.py
 The vault membership fixture uses five cold boots of one disposable disk.
 The first two use 2,112 MiB for the vault and its mounted test child. The
 three replacement and session boots use 2,048 MiB.
-The first boot admits a writer and stops after persisting a signed rotation.
-The second recovers the rotation to reader. The reader recovers its withdrawn
+The first boot opens a file, writes and closes it through a writer session,
+retries the close and reads the result before persisting a signed rotation.
+The second recovers the rotation to reader and opens the original encrypted
+writer group with the previous epoch key. The reader recovers its withdrawn
 save and verifies its pinned descriptor. Releasing the pin still requires write access. The third replaces both device
 keys and receives fresh wraps for the earlier epochs. On the fourth boot,
 the replacement opens all three rosters offline. A separate cell fills all
