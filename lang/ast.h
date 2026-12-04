@@ -143,6 +143,8 @@ struct node {
 #define PATHS_MAX      (1u << 21)
 #define NS_ROOT        1u    /* index 0 is "none" */
 #define REF_KEEP_FULL  0xFFu /* unit.ref_keep: no shorter form reads back as the definition */
+_Static_assert(
+    NS_MAX <= UINT16_MAX, "unit.ref_ns and node.qualifier_ns hold a namespace in 16 bits");
 
 /* A namespace: a file of the tree, a directory of it or both. The root's
  * name is empty. */
@@ -226,11 +228,13 @@ struct unit {
      * writes before the name (docs/lang.md 2), which an alias or the
      * number before a unit can change (lang/fmt.c). tok_local: per name token
      * that is a local's, the position of its binding among the bindings
-     * in scope there, from 1; 0 for a name that is no local's. */
+     * in scope there, from 1; 0 for a name that is no local's. A namespace
+     * is below NS_MAX and a position at most SCOPE_MAX (lang/check.h), so
+     * those two take 16 bits. */
     uint32_t* tok_def;
-    uint32_t* ref_ns;
+    uint16_t* ref_ns;
     uint8_t*  ref_keep; /* a count of words, or REF_KEEP_FULL: the full name and its "@" */
-    uint32_t* tok_local;
+    uint16_t* tok_local;
     char*     out; /* rendering buffer, also scratch for nested scopes during type checking */
     uint32_t  out_len;
     int       out_overflow; /* the rendering did not fit OUT_MAX */

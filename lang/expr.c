@@ -1690,6 +1690,6 @@ uint32_t check_expr(
             check_error(ck, 13, "Discarded", "%s", type_str(ck, dropped, buf));
         }
     }
-    ck->ntype[n] = t;
+    ck->ntype[n] = (uint16_t)t;
     return t;
 }

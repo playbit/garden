@@ -351,7 +351,7 @@ static uint32_t call_fn(
         return r;
     }
     uint32_t g = instance_get(ck, d, bindings, blocks, nblocks);
-    ck->ninst[n] = g;
+    ck->ninst[n] = (uint16_t)g;
     if (start != 2) {
         edge_add(ck, ck->gnode, g, start == 1);
     } else {
@@ -611,7 +611,7 @@ static uint32_t endpoint_type(struct checker* ck, uint32_t n) {
         handles[1] = type_new(ck, TY_RCHAN, t, 0);
         r = type_new(ck, TY_TUPLE, type_list(ck, handles, 2), 0);
     }
-    ck->ntype[n] = r;
+    ck->ntype[n] = (uint16_t)r;
     return r;
 }
 
@@ -910,7 +910,7 @@ static uint32_t check_prog(struct checker* ck, uint32_t n, uint32_t args) {
     uint32_t none[FN_VARS_MAX] = { 0 };
     uint32_t boot = prog_boot(ck, f, 1);
     if (!ck->executable)
-        ck->ninst[n] = instance_get(ck, f, none, NULL, 0);
+        ck->ninst[n] = (uint16_t)instance_get(ck, f, none, NULL, 0);
     if (boot == TY_ERR) {
         return TY_ERR;
     }

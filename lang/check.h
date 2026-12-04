@@ -38,6 +38,11 @@
 #define SPAWN_WORD_MAX 63u
 /* A definition's full name: its namespaces, a "." after each, and its name. */
 #define DEF_STR_MAX (NS_DEPTH_MAX * (NAME_MAX_BYTES + 1) + NAME_MAX_BYTES + 1)
+/* A type, an instance and a local's position fit the 16 bits of their
+ * tables per node and per token (checker.ntype, checker.ninst,
+ * unit.tok_local). */
+_Static_assert(TYPES_MAX - 1u <= UINT16_MAX && GNODES_MAX - 1u <= UINT16_MAX, "16-bit indices");
+_Static_assert(SCOPE_MAX <= UINT16_MAX, "a local's position in 16 bits");
 
 /* ---- types (lang/types.c) --------------------------------------------- */
 
@@ -270,9 +275,11 @@ struct checker {
     uint32_t     work[GNODES_MAX]; /* instances whose bodies wait to be checked */
     uint32_t     work_head;
     uint32_t     work_tail;
-    uint32_t ntype[AST_NODES_MAX]; /* the type of each expression and type node, as last checked */
-    uint32_t
-        ninst[AST_NODES_MAX]; /* the instance a call, go or spawn node calls, as last checked */
+    /* Per node, as last checked: the type of each expression and type node,
+     * and the instance a call, go or spawn node calls. Each is an index
+     * below TYPES_MAX or GNODES_MAX, which 16 bits hold. */
+    uint16_t ntype[AST_NODES_MAX];
+    uint16_t ninst[AST_NODES_MAX];
     /* the context */
     uint32_t def;   /* the definition being checked, for messages */
     uint32_t stmt;  /* its statement index, for messages */

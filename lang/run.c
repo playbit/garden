@@ -30,9 +30,9 @@ static struct layout layout(void) {
     l.nss = l.files + (size_t)FILES_MAX * sizeof(struct file);
     l.tok_def = l.nss + (size_t)NS_MAX * sizeof(struct ns);
     l.ref_ns = l.tok_def + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
-    l.ref_keep = l.ref_ns + (size_t)AST_NODES_MAX * sizeof(uint32_t);
-    l.tok_local = (l.ref_keep + AST_NODES_MAX + 3) & ~(size_t)3;
-    l.out = l.tok_local + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
+    l.ref_keep = l.ref_ns + (size_t)AST_NODES_MAX * sizeof(uint16_t);
+    l.tok_local = (l.ref_keep + AST_NODES_MAX + 1) & ~(size_t)1;
+    l.out = l.tok_local + (size_t)LEX_TOKENS_MAX * sizeof(uint16_t);
     l.src = l.out + OUT_MAX;
     l.paths = l.src + EDIT_BYTES_MAX + 1;
     l.end = (l.paths + PATHS_MAX + 15) & ~(size_t)15;
@@ -56,9 +56,9 @@ void run_unit(struct unit* u, char* mem, int names, struct out* err) {
     u->paths = mem + l.paths;
     if (names) {
         u->tok_def = (uint32_t*)(void*)(mem + l.tok_def);
-        u->ref_ns = (uint32_t*)(void*)(mem + l.ref_ns);
+        u->ref_ns = (uint16_t*)(void*)(mem + l.ref_ns);
         u->ref_keep = (uint8_t*)(mem + l.ref_keep);
-        u->tok_local = (uint32_t*)(void*)(mem + l.tok_local);
+        u->tok_local = (uint16_t*)(void*)(mem + l.tok_local);
     }
 }
 

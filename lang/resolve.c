@@ -356,7 +356,7 @@ static void refer(
         return;
     }
     reach(rs, d);
-    rs->u->ref_ns[n] = rs->ck->defs[d].ns;
+    rs->u->ref_ns[n] = (uint16_t)rs->ck->defs[d].ns;
     rs->u->ref_keep[n] = keep_of(rs, d, tok, lower, fields, unit);
 }
 
@@ -384,7 +384,7 @@ static void plain_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields
     uint32_t    local = lower ? is_local(rs, s, len) : 0;
     int         hidden = local != 0;
     uint32_t    d = plain_lookup(rs, tok, 0);
-    rs->u->tok_local[tok] = local;
+    rs->u->tok_local[tok] = (uint16_t)local;
     refer(rs, n, tok, d, hidden, lower, fields, 0);
     if (d == 0 && !hidden && len == 5 && memcmp(s, "print", 5) == 0) {
         reach_printers(rs);
