@@ -2,7 +2,7 @@
 
 G is Garden’s statically typed app language. A program consists of a root
 function and the definitions it reaches. A cell runs one compiled program
-on one thread. For a first program and build commands, see the [G primer](lang-primer.md).
+on one thread. For where a program lives, the mistakes to avoid and build commands, see the [G primer](lang-primer.md).
 
 | To look up | Section |
 |---|---|
