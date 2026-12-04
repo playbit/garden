@@ -473,8 +473,8 @@ takes a repeat as a press). One element has the keys: the field that was last pr
 or the one the program gave them (`std.ui.grab`); a press on anything else
 leaves them where they are. `std.ui.letgo` takes them from the field, and
 Escape typed in it does too. While no field has them the keys are the
-program's: its description reads the ones that came since the last
-(`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
+program's: its description reads the ones that came since the last,
+and any a field left after an Enter (`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
 and takes out what it read (`std.ui.used`), so that a field that takes the
 keys in the same description edits only the rest, and a description
 run again does not read them twice. The compositor sends a client its

@@ -48,8 +48,9 @@
 --                                    a field that shows hint while it is empty
 --     std.ui.grab ()                     the next field described takes the keys
 --     std.ui.letgo ()                    no field has the keys: they are the program's
---     std.ui.keys () -> int              how many keys came since the last description
---                                    that are the program's: std.ui.keycodes[i] (the
+--     std.ui.keys () -> int              how many keys came since the last description,
+--                                    or waited after a field's Enter, that are the
+--                                    program's: std.ui.keycodes[i] (the
 --                                    kernel's KEY_* code, std.ui.KEY_UP ...) and
 --                                    std.ui.keymods[i] (std.scene.MOD_*) for i below it;
 --                                    std.ui.character code, mods -> byte is a key's
@@ -553,9 +554,10 @@ const KEY_END u32 = 107
 const KEY_DOWN u32 = 108
 const KEY_DELETE u32 = 111
 
--- The number of keys that came since the last description and are the
--- program's, keycodes[0..n] and keymods[0..n]: all of them while no
--- field has the keys and none is about to take them (grab), else none.
+-- The number of keys that came since the last description, or waited
+-- after a field's Enter, and are the program's, keycodes[0..n] and
+-- keymods[0..n]: all of them while no field has the keys and none is
+-- about to take them (grab), else none.
 fn keys -> int = if focus == 0 && !grabbing then keyn else 0
 
 -- The first n of the keys taken out: the program read them. A field that
