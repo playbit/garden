@@ -193,6 +193,8 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 first = pong.src(author, "hash", "main", "gradient.main").split()[0]
                 extra = pong.src(author, "hash", "main", "bodies.main").split()[0]
                 held = pong.src(author, "hash", "main", "held.main").split()[0]
+                routes = private / "routes"
+                prior_routes = len(routes.read_text().splitlines())
                 refused = pong.garden("src", author, "publish", first, check=False)
                 assert refused.returncode and refused.stderr.endswith("--export-public\n"), refused
                 state(friend, first, "absent")
@@ -221,7 +223,9 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                     raw = bytes.fromhex(digest)
                     hidden.extend((raw, digest.encode(), blob.blob_key(raw).encode()))
                 frames = [bytes.fromhex(line) for line in (private / "capture").read_text().splitlines()]
-                assert frames.count(b"\x10" + topic) == 1, "another participant joined the unpublished program"
+                assert b"\x10" + topic in frames
+                actors = {line.split()[0] for line in routes.read_text().splitlines()[prior_routes:]}
+                assert actors == {"bob"}, f"unexpected participants before export: {actors}"
                 assert all(item not in frame for item in hidden for frame in frames)
                 assert not any(public.iterdir())
                 assert not any((private / "objects").iterdir())
