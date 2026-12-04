@@ -78,6 +78,7 @@ Measured costs that shape the design, all on the M5 Max VM:
 | Request and reply between two cells, one doorbell a side | 50 µs | [el0-cells](measurements/el0-cells.md) |
 | The same in G over two cross-cell channels | 104 µs | [lang-a7-actors](measurements/lang-a7-actors.md) |
 | A `SPAWN` to the child's first instruction | 2 to 3.6 ms | [cells-start-refused](measurements/cells-start-refused.md), [cell-ram-small-pages](measurements/cell-ram-small-pages.md) |
+| A `SPAWN` to the child's `STARTED`, and a ring between two cells | 0.75 ms, and 0.27 µs a round trip | Section 2.5, not yet an entry |
 
 ## 2) The choice
 
@@ -135,8 +136,8 @@ that talks over channels. They differ in cost.
 
 | | `spawn`, a worker cell | `spawn thread`, a thread |
 |---|---|---|
-| Start | 2 to 3.6 ms before its first instruction | **Guess:** microseconds. A block of memory, a copy, a queue push, at most one pipe write. |
-| A message between two that are running | 50 µs, 104 µs in G | **Guess:** tens of nanoseconds |
+| Start | 0.6 to 1.0 ms to its `STARTED`, measured (2.5) | **Guess:** microseconds. A block of memory, a copy, a queue push, at most one pipe write. |
+| A message between two that are running | 91 to 104 µs a round trip in G through `sv`. 0.27 to 0.43 µs over a ring in shared Memory (2.5). | **Guess:** what the ring costs, 0.3 µs a round trip, since both cross between two cores |
 | A message | Flat, 4,000 bytes at most | Flat (4.4) |
 | Globals at the start | Initialized again | A copy of the starter's |
 | Memory | 4 MiB of RAM, a slot, a service thread | Its copy of the globals, its runtime's tables, a native stack |
@@ -144,9 +145,10 @@ that talks over channels. They differ in cost.
 
 **A ring between cells.** With the atomics, a channel between two cells
 can be a ring in shared Memory, with `sv` entered only to wake a peer
-that sleeps. `src/tests/ringping.g` measures it (section 12). The same
-ring carries messages between threads (5.4). Putting it under the
-cross-cell channels of lang/crtsv.c is separate work.
+that sleeps. It was measured (2.5): about 340 times faster than a
+cross-cell channel while both cells run, and no faster when the peer
+sleeps. The same ring carries messages between threads (5.4). Putting
+it under the cross-cell channels of lang/crtsv.c is separate work.
 
 ### 2.4 Who this is for
 
@@ -159,6 +161,63 @@ cross-cell channels of lang/crtsv.c is separate work.
   decode, a map over a slice.
 - **Guess:** few programs in `src/` have such a task today. By a grep,
   all 46 uses of `spawn` in `src/` are under `src/tests`.
+
+### 2.5 Measured on 2026-12-04
+
+One Mac17,7 (18 CPUs), the guest with 4 CPUs and 2,048 MiB, kernel
+7.3.3, tree 806a185 plus the test. The Mac was busy with other builds
+and VMs: its load average was 38 to 135 in the first part and 10 to 12
+in the second, so these are upper bounds, and they are not yet a
+measurement entry. `tests/hello` ran a synchronous op in 28 to 36 µs,
+against 22 to 25 µs on a quiet machine.
+
+**A ring between two cells.** `tests.ringping`: each cell owns one
+Memory object and reads the other's through a clone. A put is a store
+and an atomic store of the tail. A get polls the other's tail, and
+after `spin` polls sleeps on a cross-cell channel, which the putter
+sends to when it sees the sleeper's flag. The test is not in the tree
+yet and lands with the ring's change. Five runs, a round trip each:
+
+| | Round trip |
+|---|---|
+| Both cells spin and never sleep | 271 to 434 ns |
+| Both sleep at once (`spin` 0) | 85 to 158 µs |
+| Spin 2,000 polls, then sleep | 355 ns to 4.1 µs, worse with load |
+| `tests.ping`, the same exchange through `sv`, same runs | 91 to 104 µs |
+| `tests.pingpong`, two coroutines in one cell, same runs | 19 to 21 ns |
+
+- A hand-off between two running cells costs about 135 ns. That is 340
+  times less than through `sv` and 14 times more than inside a cell.
+- A sleeping peer costs what a cross-cell send costs. The wake is the
+  price, so how long to spin before sleeping decides the result under
+  load.
+- The earlier guess of tens of nanoseconds was wrong by about five.
+
+**The parts of a spawn.** Timers in `sv`, 28 spawns over `tests/spawn`,
+`tests.ringping` and `tests.actors`, medians in microseconds:
+
+| Part | Median | Range |
+|---|---|---|
+| Checks and the slot's service thread | 10 | 1 to 32 |
+| RAM for the slot, the binary copied and admitted | 13 | 5 to 25 |
+| Pipes, `clone` and `exec` of the launcher | 37 | 26 to 80 |
+| The launcher sealed and stopped | 27 | 15 to 44 |
+| RAM mapped into the task | 4 | 2 to 36 |
+| Spaces, the first message and the Cell object | 175 | 127 to 373 |
+| All of the above, under `sv`'s lock | 272 | 199 to 451 |
+| From `SPAWN` to the child's `STARTED` | 753 | 557 to 978 |
+
+- Making the Linux task, from pipes to mapped RAM, is about 70 µs, a
+  tenth of the start. A pool of tasks made ahead of time would save
+  that and no more.
+- The largest part inside `sv` is what follows the task: the child's
+  spaces, its first message and its Cell object.
+- About 480 µs pass between `sv` finishing and the child's `STARTED`.
+  Nothing here times that part. **Guess:** the first touches of RAM in
+  `cell_init`.
+- `tests/spawn` itself printed 1.1 to 1.7 ms from `SPAWN` to its entry
+  running. The entries cited in section 1 measured 2 to 3.6 ms for
+  that, on earlier trees.
 
 ## 3) The model
 
@@ -566,11 +625,13 @@ crosses to a cell.
 - **The thread record** has the same shape for `await`: a status, the
   result's bytes and one waiter.
 
-**Guess:** a hand-off between two running threads costs tens of
-nanoseconds, the lock and the copy. The ring measured between two cells
-(section 12) is the lock-free form of the same record for one sender
-and one receiver. Start with the lock, and take the lock-free ring where
-a measurement asks for it.
+**Guess:** a hand-off between two running threads costs what it cost
+between two running cells, about 135 ns (2.5), since both move a cache
+line between two cores. The ring measured there is the lock-free form
+of the same record for one sender and one receiver. Start with the
+lock, and take the lock-free ring where a measurement asks for it.
+A thread that waits is woken by a pipe write inside the cell and not
+through `sv`. **Guess:** a few microseconds, against 45 µs.
 
 **Proposed:** compile the generated runtime for the Mac with a pthread
 shim and run a seeded stress test under ThreadSanitizer before any
@@ -850,8 +911,9 @@ step that changes what a cell is.
 
 | What | Baseline | Step |
 |---|---|---|
-| A shared-memory ring between two worker cells, peer running and peer asleep (`src/tests/ringping.g`) | 104 µs in G over `sv` | Under way |
-| The parts of a spawn: the slot's thread, RAM, the copy, clone and exec, sealing, mapping | 2 to 3.6 ms in all | Under way |
+| A shared-memory ring between two worker cells, peer running and peer asleep (`tests.ringping`) | 91 to 104 µs in G over `sv` | Taken under load (2.5). Again on a quiet machine, as an entry, with the ring's change. |
+| The parts of a spawn | 0.75 ms to `STARTED` | Taken (2.5). The 480 µs after `sv`'s part is not broken down. |
+| A pipe wake between two workers of a cell | none | T5 |
 | A `spawn thread` of a function that reaches 1 KiB and 1 MiB of globals | none | T3 |
 | A loop over a global, plain and thread-local | none | T3 |
 | `src/tests/pingpong.g` across two threads, one worker | 17 ns in one thread | T4 |
@@ -876,8 +938,8 @@ step that changes what a cell is.
    treating it as its handle. (4.4)
 8. Nothing in cell/stack.c touches a data stack while it holds its
    state. (6)
-9. A thread starts in a few microseconds and hands off in tens of
-   nanoseconds. (2.3, 5.2, 5.4)
+9. A thread starts in a few microseconds, hands off in about 135 ns
+   and wakes a waiting peer in a few microseconds. (2.3, 5.2, 5.4)
 10. lld places the two thread-local sections under cell/cell.ld, and
     the main thread can use the image's own in place. (5.1)
 11. The promotion of a channel in lang/crtsv.c is a shape the thread
