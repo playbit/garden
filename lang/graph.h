@@ -35,7 +35,8 @@
  * order, the texts in one pool. The texts of a tree read from the store
  * are full forms; a text a put brings is as its author wrote it, and the
  * parser reads both. Entries for the unit's definitions and free
- * comments, which a megabyte of text bounds well below this. */
+ * comments. SRC_MAX of short entries could be more than this, so
+ * graph_model_entry_new refuses past it. */
 #define GRAPH_ENTRIES_MAX (1u << 17)
 #define GRAPH_TEXT_MAX    (4u * SRC_MAX)
 
