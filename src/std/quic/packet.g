@@ -155,6 +155,7 @@ fn seal keys ref crypto.Keys, level Level, phase bool, pn int, dcid str, scid st
   let start = p
   tls.put b p 4 (pn % 0x100000000)
   let body = p
+  assert frames.len <= b.len - body - 16
   tls.append b p frames
   let end = if level == Initial || pad then 1200 else p + 16
   assert crypto.seal keys (u64 pn) b[0..body] b[body..end]

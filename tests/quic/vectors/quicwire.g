@@ -135,6 +135,44 @@ fn numbers = {
     }
 }
 
+-- A 20-byte destination CID and 1100-byte Retry token leave 37 bytes for
+-- frames. A five-byte ACK fits with 29 bytes of CRYPTO data; 30 needs a
+-- second packet. Check the plaintext after authenticating each packet.
+fn retryroom = {
+    use std.quic
+    for size in 29..31 {
+        setup ()
+        state.peersize = 20
+        state.tokensize = 1100
+        let data = "abcdefghijklmnopqrstuvwxyzABCD"
+        assert quic.transport.queue state 0 (quic.transport.cryptoframe 0 data[0..size])
+        assert quic.history.record state.receive[0] 0 1
+        state.receive[0].pending = true
+        let packets = if size == 29 then 1 else 2
+        for pn in 0..packets {
+            var wire = quic.transport.drive state 1
+            assert wire.len == 1200
+            var header = try quic.packet.header wire 12
+            let opened = try quic.packet.unprotect wire header state.initialwrite pn
+            let frames = wire[opened.offset..opened.offset + opened.length]
+            assert opened.number == pn && frames.len == 37
+            var p = 0
+            if pn == 0 then {
+                assert quic.packet.number frames p == 2
+                for _ in 0..4 { assert quic.packet.number frames p == 0 }
+            }
+            if pn == packets - 1 then {
+                assert quic.packet.number frames p == 6 && quic.packet.number frames p == 0
+                assert quic.packet.number frames p == size && size <= frames.len - p
+                assert quiccrypto.same frames[p..p + size] data[0..size]
+                p = p + size
+            }
+            for b in frames[p..frames.len] { assert b == 0 }
+        }
+        assert (quic.transport.drive state 1).len == 0
+    }
+}
+
 fn pathmtu = {
     use std.quic
     var conns = arr 4 sys.quic.Connection
@@ -158,5 +196,6 @@ fn main = {
     coalesced ()
     closing ()
     numbers ()
+    retryroom ()
     print "quicwire: frame levels, coalescing, closing and packet-number limits passed\n"
 }
