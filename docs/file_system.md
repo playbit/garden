@@ -1231,8 +1231,12 @@ cannot mask the result.
 | Two Team writers save different files through local Drafts handles using the same client and sequence. Deliver both groups in opposite orders, then retry each request after remount. | Both files and body heads appear on each replica. Each device recovers its own original result under Drafts. A claimed operation root outside the device grant, or a write outside the signed operation root, is refused. |
 | A writer signs two groups at different sequences birthing the same File ID from a base without it. Each has a dependent save. Deliver both branches in opposite orders. | While open, both births and both dependents are suspended on both replicas. A close choosing one birth and its save restores exactly that branch. A close choosing both is invalid. Replays preserve rows, heads, tokens and indexes. |
 
-The remaining step 7 fixtures cover the two observed-delete histories and
-private versus explicitly exported G resources. [Step 7 acceptance](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts)
+On an enrolled writer’s device, a recursive delete signs the physical File IDs
+visible under the selected entry. The local receipt recovers the entry’s
+metadata at deletion. Peers apply the signed IDs against the writer’s causal
+history. A concurrent edit to a child restores its bodyless parent. A direct
+edit to the parent preserves its new body while its untouched children stay
+deleted. [Step 7 acceptance](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts)
 
 ## 9. Decisions before freezing formats
 

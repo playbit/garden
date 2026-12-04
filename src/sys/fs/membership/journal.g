@@ -412,6 +412,12 @@ type Closing = rec
   selection std.fs.Digest,
   staged opt privateblob.Staged
 
+type Removal = rec
+  file std.fs.Token,
+  id std.fs.RequestId,
+  selection std.fs.Digest,
+  records int
+
 type Check = rec
   scope int,
   payload bool,
@@ -419,7 +425,8 @@ type Check = rec
   owner int,
   answer wchan Verdict,
   save opt Closing,
-  keys bool
+  keys bool,
+  removal opt Removal
 
 type Gate = rec
   out opt wchan Check,
@@ -430,7 +437,14 @@ type Gate = rec
 
 fn decide c ref Custody, request Check -> std.fs.Status = {
   var domain = privateblob.Domain { }
-  let status = if let save = request.save then {
+  let status = if let removal = request.removal then {
+    if let held = c.link then {
+      var keeper = held
+      let removed = commitdelete keeper c.subject request.owner request.scope removal
+      c.link = Some keeper
+      removed
+    } else std.fs.Denied
+  } else if let save = request.save then {
     if let held = c.link then {
       var keeper = held
       let written = if request.keys then closekeys keeper c.subject request.owner request.scope save domain else commit keeper c.subject request.owner request.scope save
@@ -453,7 +467,7 @@ fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status =
   if let port = gate.out then {
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
-    if send port Check { scope, payload, writing, gate.owner, answer, None, false } then if let v = recv result then {
+    if send port Check { scope, payload, writing, gate.owner, answer, None, false, None } then if let v = recv result then {
       if current.forked || pending || epocharchive.fence != fs.Ok || !blobs.same v.head epocharchive.selected.head then return fs.Denied
       if gate.bound && !blobs.same gate.selection v.selection then {
         gate.retired = true
@@ -467,6 +481,52 @@ fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status =
     }
   }
   fs.Denied
+}
+
+-- Capture the namespace the request observed before the custody worker
+-- checks its handle and grant and requests a writer signature.
+fn remove gate ref Gate, grant int, file std.fs.Token, id std.fs.RequestId -> std.fs.Status = {
+  if !gate.bound || gate.retired || !current.pinned then return std.fs.Denied
+  if let port = gate.out then {
+    gate.out = Some (clone port)
+    let answer, result = channel Verdict 1
+    let removal = Removal { file, id, gate.selection, epocharchive.records.len }
+    if send port Check { grant, false, true, gate.owner, answer, None, false, Some removal } then if let v = recv result then return v.status
+  }
+  std.fs.Denied
+}
+
+fn commitdelete keeper ref std.vault.Link, subject Subject, owner int, grant int, removal Removal -> std.fs.Status = {
+  if !authorized owner || !blobs.same removal.selection subject.stamp.selection || mountedgrant subject grant true != std.fs.Ok then return std.fs.Denied
+  let prior = receipt grant removal.id
+  if prior != 0 then return if history[prior - 1].op == std.fs.DELETE then std.fs.Ok else std.fs.Conflict
+  let i = fs.slot owner removal.file
+  if i < 0 then return std.fs.Stale
+  if removal.records != epocharchive.records.len then return std.fs.Conflict
+  let f = ref files[i]
+  if f.mode != std.fs.READ then return std.fs.Invalid
+  let scope = tree.byid grant
+  let access = fs.current scope f true
+  if access != std.fs.Ok then return access
+  let allowed = tree.bindingcheck scope f.node (-1) (-1) 0
+  if allowed != std.fs.Ok then return allowed
+  if history.len == GENERATIONS || serial == 18446744073709551615 then return std.fs.Full
+  serial = serial + 1
+  let head = epocharchive.selected.head
+  let stamp = std.fs.Token { author filesystem subject.id epoch, serial }
+  var saved = Saved { grant = grant, request = removal.id, op = std.fs.DELETE, stamp = stamp, sync = true }
+  var event = buffer byte
+  let proposed = propose i 0 saved event
+  if proposed != std.fs.Ok then return proposed
+  let key, working = std.vault.fsworking keeper head std.vault.GroupKey
+  if key != std.vault.Ok then return std.fs.Denied
+  var objects = buffer 1 std.fs.Digest
+  var signed = buffer byte
+  let valid = signedgroup subject head epoch grant 0 event objects keeper signed
+  if valid != std.fs.Ok then return valid
+  if removal.records != epocharchive.records.len || !authorized owner || fs.slot owner removal.file != i then return std.fs.Conflict
+  var staged = privateblob.Staged { }
+  storegroup working head signed saved i false staged
 }
 
 fn closekeys keeper ref std.vault.Link, subject Subject, owner int, grant int, save Closing, out ref privateblob.Domain -> std.fs.Status = {
@@ -484,7 +544,7 @@ fn closecheck gate ref Gate, scope int, save Closing, keys bool -> Verdict = {
   if let port = gate.out then {
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
-    if send port Check { scope, false, true, gate.owner, answer, Some save, keys } then if let v = recv result then return v
+    if send port Check { scope, false, true, gate.owner, answer, Some save, keys, None } then if let v = recv result then return v
   }
   Verdict { status = std.fs.Denied }
 }
@@ -584,7 +644,7 @@ fn storegroup working std.fs.Digest, head std.fs.Digest, signed str, saved ref S
   let ready = epocharchive.prepare verified
   if ready != fs.Ok then return ready
   var result = epocharchive.checkreceipt saved
-  if result == fs.Ok && files[i].fields & archive.BODY != 0 then {
+  if result == fs.Ok && saved.op == 0 && files[i].fields & archive.BODY != 0 then {
     var preparation = blobs.Preparation { retained = retained }
     if files[i].spilled then preparation.pin = Some blobs.Pin { saved.info.blob, saved.info.descriptor }
     result = sealstage i (ref saved.info) saved.sync (load int saved.info.descriptor 24) preparation
@@ -607,6 +667,6 @@ fn retaingroup working std.fs.Digest, head std.fs.Digest, signed str, sync bool 
 -- proposal before yielding to the vault or another file worker.
 fn propose i int, first int, saved ref Saved, event ref buffer byte -> std.fs.Status = {
   let f = ref files[i]
-  var command = publication.closecmd f.parent f.path first f.fields saved
+  var command = if saved.op == std.fs.DELETE then publication.bindingcmd saved.stamp f.node (-1) "" (-1) 0 else publication.closecmd f.parent f.path first f.fields saved
   epocharchive.proposal command saved (arr 32 byte) event
 }

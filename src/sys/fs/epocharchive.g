@@ -41,7 +41,7 @@ type Receipt = rec
   grant int,
   file int,
   request std.fs.RequestId,
-  pin u64
+  kind u64
 
 fn active -> bool = records.len != 0
 
@@ -255,12 +255,29 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
     if saves.len != kept.saves + 1 || saved.grant < 1 || file < 1 || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
     let s = ref saves[kept.saves]
     let k = s.key
-    var subject = false
-    for i in s.start..s.start + s.count {
-      let f = ref publication.facts[i]
-      if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) && (!saved.savepin || resolver.same f.fields.body.stamp s.edit.stamp) then subject = true
+    if candidate.fence != fs.Ok || !epochs.contains candidate.choice.admitted k then return fs.Damaged
+    if saved.op == fs.DELETE then {
+      let node = tree.byid file
+      if node <= 0 || tree.bindingcheck (tree.byid saved.grant) node (-1) (-1) 0 != fs.Ok then return fs.Damaged
+      var count = 0
+      for i in 0..publication.rows.len {
+        let row = ref publication.rows[i]
+        if !publication.covered publication.rows file row.file.id then continue
+        if count >= s.count then return fs.Damaged
+        let f = ref publication.facts[s.start + count]
+        if f.op != resolver.Delete || f.id != row.file.id || resolver.rowof stagedrows row.file >= 0 then return fs.Damaged
+        count = count + 1
+      }
+      if count == 0 || count != s.count then return fs.Damaged
+      saved.info = tree.infoat node history.len
+    } else {
+      var subject = false
+      for i in s.start..s.start + s.count {
+        let f = ref publication.facts[i]
+        if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) && (!saved.savepin || resolver.same f.fields.body.stamp s.edit.stamp) then subject = true
+      }
+      if !subject || !publication.covered stagedrows saved.grant file then return fs.Damaged
     }
-    if !subject || candidate.fence != fs.Ok || !epochs.contains candidate.choice.admitted k || !publication.covered stagedrows saved.grant file then return fs.Damaged
     saved.stamp = k.publication
   }
   fs.Ok
@@ -268,7 +285,7 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
 
 fn install saved ref Saved, writing bool -> std.fs.Status = {
   use std.fs
-  let local = Receipt { saved.grant, saved.info.file, saved.request, (if saved.savepin then 1 else 0) }
+  let local = Receipt { saved.grant, saved.info.file, saved.request, (if saved.op == fs.DELETE then 2 else if saved.savepin then 1 else 0) }
   if writing then {
     let stored = storeevent candidate.bytes local (records.len + receipts + 1) (saved.grant == 0 || !membership.journal.current.pinned || saved.sync)
     if stored != fs.Ok then return stored
@@ -293,7 +310,7 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
       }
     }
   }
-  if local.grant != 0 then {
+  if local.grant != 0 && saved.op != fs.DELETE then {
     let row = stagedrows[resolver.rowof stagedrows (publication.file local.file)]
     saved.info = publication.info row
     saved.info.revision = revision row (projection.alternatives stagedheads row.file.id)
@@ -331,10 +348,10 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
   if read != fs.Ok then return read
   let end = size - 40
   let local = try decode Receipt bytes[end..size]
-  if local.pin > 1 || local.grant == 0 && !blobs.same bytes[end..size] (arr 40 byte) then return fs.Damaged
-  var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, savepin = local.pin == 1 }
+  if local.kind > 2 || local.grant == 0 && !blobs.same bytes[end..size] (arr 40 byte) then return fs.Damaged
+  var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, savepin = local.kind == 1, op = (if local.kind == 2 then fs.DELETE else 0) }
   if load u64 bytes 24 == 3 then {
-    if end != 120 || !blobs.same bytes[0..96] (epochwire.prefix 3 selected.head (arr 32 byte)) then return fs.Damaged
+    if local.kind != 0 || end != 120 || !blobs.same bytes[0..96] (epochwire.prefix 3 selected.head (arr 32 byte)) then return fs.Damaged
     saved.info.revision = try decode fs.Token bytes[96..120]
     return acknowledge saved false
   }

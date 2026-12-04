@@ -123,11 +123,26 @@ fn closebounds session ref std.fs.Session = {
   assert sys.fs.epocharchive.saves.len == 1 && sys.fs.epocharchive.receipts == 1
 }
 
+-- The delete receipt names the observed parent after both physical entries
+-- have disappeared. The original body write stays available for rotation.
+fn deletesubtree session ref std.fs.Session = {
+  use std.fs
+  let child = fsclient.save session "scratch/child" "data" 90
+  let parent = fs.open session "scratch" fs.READ (fs.any ())
+  assert parent.status == fs.Ok && parent.info.file != child.file
+  let id = fs.RequestId { 7, 91 }
+  let removed = fs.delete session parent.file id
+  assert removed.status == fs.Ok && removed.info.file == parent.info.file && fs.same removed.info.revision parent.info.revision
+  assert (fs.open session "scratch" fs.READ (fs.any ())).status == fs.Missing
+  let retry = fs.delete session (fs.any ()) id
+  assert retry.status == fs.Ok && fs.same retry.info.revision removed.info.revision
+}
+
 -- Exclusion changes the projected namespace. The original encrypted writer
 -- evidence remains readable under its original epoch after a cold restart.
 fn retainedgroup owner ref std.vault.Link, head std.fs.Digest = {
   use sys.fs sys.fs.membership
-  assert fs.epocharchive.saves.len == 1
+  assert fs.epocharchive.saves.len == 3
   let digest = fs.epocharchive.saves[0].key.digest
   let key = membership.journal.groupkey fs.filesystem digest
   var ciphertext = arr 8192 byte
@@ -242,6 +257,8 @@ fn recovery session ref std.fs.Session = {
     assert saved.status == fs.Ok && saved.info.file == 2
     if n == 1 then prior = saved.info.revision else assert fs.same saved.info.revision prior
   }
+  let deleted = fs.recover session fs.RequestId { 7, 91 }
+  assert deleted.status == fs.Ok && deleted.info.file == 3
   let pinned = fs.call session fs.Request { op = fs.VERIFY_SAVE, request = id }
   assert pinned.status == fs.Ok && load int pinned.info.descriptor 8 == 5 && sys.fs.blobs.same pinned.info.descriptor[32..64] (sha256 "draft")
   let refused = fs.call session fs.Request { op = fs.RELEASE_SAVE, request = id }
@@ -263,6 +280,7 @@ fn fileclient phase int, tx wchan std.fs.Request, rx rchan std.fs.Reply, ready w
   if phase == 0 then {
     savereceipt session
     closebounds session
+    deletesubtree session
     assert sys.fs.membership.journal.putpolicy rotation "" false == fs.Ok
   } else recovery session
   try send ready true
