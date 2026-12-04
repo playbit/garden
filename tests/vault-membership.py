@@ -9,6 +9,7 @@ MARKERS = (
     "vaultmember: writer admitted and signed rotation staged",
     "vaultmember: recovered rotation and retained the reader roster",
     "vaultmember: replaced both device keys and received fresh historical wraps",
+    "vaultmember: continuing reader imported and replayed its successor wrap",
     "vaultmember: reopened encrypted rosters offline and required a fresh session after signing back in",
     "vaultmember: Source acquired its configured grant after sign-in and renewed its retired session",
 )
@@ -19,15 +20,16 @@ def run(driver, child, markers):
         disk = Path(temporary) / "store.img"
         with disk.open("xb") as store:
             store.truncate(256 << 20)
-        for phase, marker in enumerate(markers):
+        for marker in markers:
             # The writer and reader fixture shares one slot's budget with its
             # vault and the mounted archive that stages the withdrawn save.
-            ram_mib = 2112 if phase < 2 else 2048
+            ram_mib = 2112 if driver == "vaultmember" else 2048
             result = subprocess.run([
                 BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                 "console=hvc0 share=garden driver_async_probe=virtio-pci "
                 f"prog0=/garden/tests/{child}.g.bin prog1=/garden/tests/fsmemberreplace.g.bin "
-                f"prog2=/garden/tests/fsmembersessions.g.bin -- /garden/tests/{driver}.g.bin",
+                "prog2=/garden/tests/fsmembersessions.g.bin prog3=/garden/tests/fsreaderrotation.g.bin "
+                f"-- /garden/tests/{driver}.g.bin",
                 str(ram_mib), "4", f"share={BUILD}", f"disk={disk}",
             ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
             if result.returncode or marker not in result.stdout or "sv: cell 0: exit 0:" not in result.stdout:

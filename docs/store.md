@@ -1134,9 +1134,10 @@ and exact offer before using the attested verifiers. The recipient stores
 the verified bootstrap using the existing mount pin format.
 
 The founder commits each locally created membership successor in an immutable
-admission record. For the first reader (epoch two), its key is SHA-256 of
-`garden.fs.founding.reader.v1 || filesystem[16]`. For removal the key appends
-the preceding 32-byte policy head to that same input before hashing. The
+admission record. The successor epoch number determines the lookup key.
+For epoch 2, hash `garden.fs.founding.reader.v1 || filesystem[16]` with
+SHA-256. For epoch 3 and later, append the preceding 32-byte policy head to
+that input before hashing. This applies to both admission and removal. The
 80-byte header is `GRDNRDR1 || policy_size_le32 || cache_size_le32 ||
 founder_device[32] || successor_head[32]`. The payload is the signed
 successor policy, its close, and the founder’s addressed `GRDNRST1` cache.
