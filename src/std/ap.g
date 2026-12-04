@@ -37,16 +37,17 @@ fn header op byte, size int -> arr 5 byte = {
 }
 
 fn writebytes s ref quic.Stream, data str -> bool = writebytesuntil s data (monotime () + 10sec)
+fn writebytesuntil s ref quic.Stream, data str, deadline MonoTime -> bool = writestatus s data deadline == quic.Ok
 
-fn writebytesuntil s ref quic.Stream, data str, deadline MonoTime -> bool = {
+fn writestatus s ref quic.Stream, data str, deadline MonoTime -> quic.Status = {
   var pos = 0
   while pos < data.len {
-    if monotime () >= deadline then return false
+    if monotime () >= deadline then return quic.Again
     let end = if data.len < pos + 2048 then data.len else pos + 2048
     let status = quic.write s data[pos..end]
-    if status == quic.Ok then pos = end else if status != quic.Again then return false
+    if status == quic.Ok then pos = end else if status != quic.Again then return status
   }
-  true
+  quic.Ok
 }
 
 fn writeframe s ref quic.Stream, op byte, body str -> bool = writeframeuntil s op body (monotime () + 10sec)
