@@ -1078,6 +1078,167 @@ Within one boot a restarted service skips IDs already published in its
 granted range. Replacements retain the original ID even after range
 exhaustion. See [allocating and testing File IDs](running.md#local-file-service).
 
+### Verified membership journal (GRDNEPC1)
+
+Slot 1 selects the archive format. A verified mount starts with a founding
+record, then appends one verified close or namespace statement per slot under
+the same consecutive generation keys as GRDNFIL7. A paired mount continues to
+read and write its existing formats. Mixing the two histories fails mount.
+This version stores local plaintext verifier output. The record store supplies
+block integrity and atomic, synchronous publication. Blob descriptors refer
+to separately retained immutable bytes.
+
+All integers are little-endian. Each record has a 96-byte header, the payload
+for its kind, and a 40-byte local receipt suffix.
+
+| Offset | Size | Header |
+| ---: | ---: | --- |
+| 0 | 8 | ASCII `GRDNEPC1` |
+| 8 | 16 | Full filesystem ID |
+| 24 | 8 | Kind as uint64, founding 0, close 1, statement 2 |
+| 32 | 32 | Founding head, predecessor of the close, or statement's membership head |
+| 64 | 32 | Zero for founding, verified successor head for a close, verified statement digest for a save |
+
+A founding payload is empty. A close payload is its entire set of 56-byte
+keys in ascending bytewise order. A key is the 24-byte GRDNFIL7 publication
+identity followed by its 32-byte statement digest. Each publication can appear
+once across all close sets and must have a positive sequence. A close extends
+the latest known head, including a head waiting for evidence. The successor
+must be fresh in this chain. Check every close commitment against existing
+statements and earlier commitments on arrival. A matching statement key must
+belong to the epoch being closed, whichever arrives first. Even while waiting,
+the selector checks known members for competing births and verifies that
+their dependencies select exact keys in this or an earlier close, include
+the earlier close sets, agree on logical clocks, and include known ancestors.
+When a field names a known assigning statement, the same File ID and field
+in that statement must carry the claimed stamp and value. This applies to
+body descriptors, kinds and alias targets while other dependencies are missing.
+For a selected statement with missing dependencies, it follows parent links
+specified by that statement. A path may end where the missing base would
+supply its parent. A cycle or a deleted parent within the statement rejects
+the close. A birth starts with empty inherited fields. An edit that sets an
+existing file's alias target cannot place a child under it in the same
+statement. A fallback needs a move in its group. A move starts at rank
+two. A fallback starts at three because its base already has two distinct
+placements. Each successive rank needs a later clock, so the upper bound
+is one plus the number of distinct logical clocks in the context. The selector
+also checks each statement whose complete base is present against that base.
+Each member’s clock must exceed all clocks in preceding closes. This also
+applies to an absent member whose clock is supplied by a dependent. When
+checking whether the order is possible, an unconstrained clock can be one
+greater than the maximum in preceding closes, starting at one.
+
+A statement starts with a 56-byte edit header. Its 32-byte stamp is a uint64
+logical clock followed by the publication identity. Next come the uint64
+author ID and four uint32 values giving label bytes, dependency count,
+fact count and reserved zero. The label is UTF-8. Each dependency occupies
+64 bytes, its uint64 clock and exact statement key. Dependencies follow the
+resolver's strict stamp order. They supply the complete causal context.
+Each following fact has a 192-byte prefix.
+
+| Offset | Size | Fact |
+| ---: | ---: | --- |
+| 0 | 16 | Four uint32 values for operation (birth 0, change 1, move 2, fallback 3, delete 4), name bytes, kind bytes and descriptor bytes |
+| 16 | 24 | int64 File ID, int64 parent and uint64 placement rank |
+| 40 | 128 | Four stamps for placement origin, body assignment, kind assignment and alias assignment |
+| 168 | 24 | Full alias target filesystem and int64 File ID, all zero for no target |
+
+The prefix is followed immediately by name, kind and descriptor bytes.
+A present descriptor is the 64-byte GRDNBLB1 representation. Its SHA-256
+is the Blob ID. Empty body values have zero descriptor bytes. File and
+parent IDs are local to the record's filesystem. Only the in-memory resolver
+uses numeric domain slots. The suffix holds int64 grant root and subject
+File IDs, the two uint64 words of the request ID and a uint64 save-pin flag
+(0 or 1). Received evidence has 40 zero bytes. A local publishing close can
+record its own receipt in that commit. Before local publication the mounted
+service requires the verifier’s prepared statement for the grant root. It
+hashes the private draft and forms its descriptor using the file’s original
+creation time and the approved modification time. A new file uses the approved
+time for both. After checking the client token, the service compares the
+complete edit and dependencies and validates the receipt before retaining the
+body under its immutable key. Verified mounts refuse copy destinations before
+importing any transferred bytes. Replaying the slot recovers the reply at
+its original generation.
+
+**Bounds.** A journal holds one founding record, up to 16 closes, 64 distinct
+statements including pending and excluded variants, and 256 total facts.
+A close or dependency set has at most 64 entries. A statement has 1–64
+facts. Each absent close member reserves one statement slot and at least one
+fact slot. Unrelated evidence can use only fact space beyond 64 slots per
+absent member. While waiting, a successor that names additional missing
+members must have room to reserve 64 facts for each missing member across
+both closes. When less space remains, the named statements can use it and
+their actual edits must fit the aggregate limit. Replaying the close sets
+reconstructs these reservations. A refused input consumes no slot.
+Label, name and kind each have a 255-byte limit. Header and payload
+together fit in 65,536 bytes. The maximum record including the suffix is
+65,576 bytes. Existing tree, binding and disk limits also apply. A full
+archive refuses the addition. This version retains its evidence for its
+lifetime and has no checkpoint or eviction format.
+
+**Publication and recovery.** SHA-256 over header and payload identifies an
+exact delivery for local retry. Exact duplicate delivery consumes zero slots
+and generations. Conflicting bytes under the same statement key are damaged
+evidence. Distinct statement digests for the same publication can coexist
+and are passed to the epoch selector. The verifier supplies one authenticated
+membership chain. An unknown record layout, wrong filesystem, broken chain,
+bad extent, malformed edit, close already invalid at its slot or mixed
+archive stops recovery.
+An absent next key ends the journal. The mount checks the reconstructed
+forward rows, body heads, revisions and both indexes before accepting clients.
+
+The journal slot counts durable inputs. The namespace generation counts
+distinct completed selections. A missing close member produces a durable
+waiting slot. On remount the selector reconstructs the fence from that slot.
+Current path and ID opens, listings and reverse lookups wait for the missing
+evidence. Old writers conflict, including at publishing close. Readers and
+iterators that already hold a snapshot can finish it. Evidence for an unknown
+epoch stays in the journal. When the close completes, the completing input is
+the sole durable publication point for the new head and view. The service
+installs all derived state before processing another request. A power cut
+before the synchronous finish reopens the preceding slot. A cut after the
+finish recovers the whole publication, including a local receipt when present.
+
+If several closes are queued, an exact member of an earlier close can make
+progress through its own close independently of the later ones. Its slot
+installs the longest completed prefix in one generation. Only closed members
+enter that prefix. Current access stays fenced while the later close waits.
+When an exact member in its named epoch proves its own committed close or a
+successor inconsistent, the service journals and acknowledges the evidence.
+It retains the last installed generation unless an earlier close can now
+complete. Current reads report `Damaged` and writes conflict. Reboot
+reconstructs the same fence and a duplicate consumes no slot. A proposed
+close already contradicted by the evidence is refused before it gets a
+journal slot. The archive has no operation for replacing a committed close.
+
+**Conditional revision.** Define `mix(d, v) = SHA256(d || SHA256(v))`.
+Start with `mix(SHA256("GRDNREV2"), head)`, then mix each validated open
+statement digest in ascending bytewise order. For each row, mix its GRDNREV1
+fingerprint, the statement digests assigning its placement origin, direct
+edit and body, its selected Blob ID, its kind assignment digest and kind
+bytes, its alias assignment digest and any full alias reference. Mix the
+requested name, uint64 maximum rank and the fallback, children and active
+flags as one byte each. Finally, in resolver head order, mix each assigning
+statement digest and Blob ID. An absent assignment or Blob ID contributes
+32 zero bytes. Use the first 16 digest bytes and the next eight with bit 63
+set for the conditional token. A close can restore a previous descriptor
+while issuing a fresh token. Old file versions retain their selected body
+alternatives as well as their bytes.
+
+```mermaid
+flowchart TD
+  E[Verified local input] --> P[Project exact evidence with sys.fs.epochs]
+  P -->|missing close member| W[Commit input and fence current access]
+  W -->|missing statement arrives| P
+  P -->|earlier member validates through its own close| F[Commit member and install completed closed prefix]
+  F -->|later close incomplete| W
+  F -->|later close invalid| D[Retain higher policy and fence current access as damaged]
+  P -->|complete selection| C[Commit input at next journal key]
+  C --> I[Install head, rows, heads, indexes and tokens]
+  I --> A[Acknowledge]
+  R[Remount] -->|replay committed slots| P
+```
+
 ## The binary cache
 
 Init's default store (docs/kv.md 5) holds the binary cache of
@@ -1559,9 +1720,32 @@ receipt and writes the actual ID and descriptor into the declaration's
 private binding when publishing the session and success receipt. Once
 the pin handoff finishes, the terminal entry keeps only the header and
 sets its count to zero. A service restart under the same grant finishes
-terminal entries that still have rows. An unchanged resource import records
-a completed request with no rows. Each file needing a new mirror binding
-acquires its request pin at the publishing close.
+terminal entries that still have rows. If membership recovery delays access
+to the grant, Source retries the scan between operations. If its filesystem
+session closes or times out, the pending scan requests the same configured
+grant from init. Source serves graph requests while waiting for the grant
+and each `COMPLETE_SAVE` or `RELEASE_SAVE` reply. It reads queued replies
+before expiring a request. A missing reply leaves the terminal entry on
+disk. After the ten-second deadline, later activity retries under the
+configured grant. Source reopens the entry after each acknowledgment and
+clears its rows after the last one.
+Duplicate handoffs use the original filesystem request IDs. An
+unchanged resource import records a completed request with no rows. Each
+file needing a new mirror binding acquires its request pin at the publishing
+close.
+
+```mermaid
+flowchart TD
+  G[Confirm the filesystem and grant] --> S{Terminal editor entry with rows?}
+  S -->|no| D[Finish the scan]
+  S -->|yes| Q[Send COMPLETE_SAVE or RELEASE_SAVE for one row]
+  Q -->|acknowledged| R[Reopen the entry by its full key]
+  R -->|another row| Q
+  R -->|last row acknowledged| C[Sync the outcome header with zero rows]
+  R -->|foreground retry already cleared it| S
+  C --> S
+  Q -->|session lost or reboot| G
+```
 
 Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.
