@@ -333,15 +333,19 @@ def run(host, native, network, public_account):
         click("bob")
         gate = private / "hold-handshake"
         gate.touch()
-        pong.src(name, "publish", root)
+        # Publishing again reuses the admitted connection. Drop it while
+        # Bob is serving so its replacement reaches the TLS gate.
+        (private / "disconnect").touch()
         deadline = time.monotonic() + 12
         while not (private / "hold-handshake.seen").exists():
             if time.monotonic() >= deadline:
                 raise RuntimeError("warm handshake did not reach the fixture")
             time.sleep(.03)
         click("Sign out")
-        label("Sign in")
+        # Let the handshake finish after Home submits sign-out. An old
+        # account must not join even when the peer can still admit it.
         gate.unlink()
+        label("Sign in")
         deadline = time.monotonic() + 10
         while not (private / "hold-handshake.closed").exists():
             if time.monotonic() >= deadline:
