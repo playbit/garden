@@ -86,7 +86,7 @@ fn owner selectstore wchan arr byte, idle rchan bool = {
 fn fixtureprofile input rchan arr byte, profiles wchan arr byte, steps wchan bool = {
   loop {
     let record = try recv input
-    if record.len == 1 && record[0] == 254 then {
+    if record.len == 2 && record[0] == 255 && record[1] == 254 then {
       if !send steps true then return
     } else if !send profiles record then return
   }
