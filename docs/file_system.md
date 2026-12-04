@@ -104,7 +104,60 @@ too. Their unseen saves need recovery on the same terms as Ben's.
 One owner device serializes membership changes for a filesystem in this
 version. The invitation authenticates the filesystem ID and its founding
 membership signing key as Anne's, using a verified account-to-key binding.
-The invited device proves possession of its account-bound device keys.
+Anne signs a targeted offer containing Ben's account ID, a fresh nonce and the
+digest of the complete bootstrap. Ben explicitly accepts that offer with his
+Playbit account signing key. Playbit checks the authenticated account and
+both signatures, then signs both registered verifiers and the offer digest.
+Ben checks the issuer pinned for his environment and pins the exact bootstrap
+he accepted. Anne checks the receipt against her outstanding offer and policy
+head. Her encrypted one-use challenge requires Ben to unwrap with his device
+recipient key and sign with his account and ML-DSA writer keys. Only Anne's
+subsequent signed policy grants access.
+If Anne creates the filesystem offline under signing key A and first shares
+it under B, Playbit attests to B when Ben accepts. B signs the original
+device ID, which commits to its filesystem, account, writer key and hybrid
+wrapping key. Ben checks both the enrollment signed by A and B’s certificate
+for that same device before retaining the founding roster. The first signed
+successor keeps B’s certificate for later device recovery.
+
+The first-reader operation closes the founding epoch only when every local
+publication can be admitted without settling a conflict. Anne assigns
+herself a fresh, disjoint writer interval and grants Ben read access at
+the root, including retained history. After a restart she can regenerate
+the policy and key package for the same enrolled device.
+
+```mermaid
+sequenceDiagram
+    participant O as Owner Garden
+    participant A as Owner archive
+    participant R as Reader Garden
+    O->>A: Commit signed successor and owner roster cache together
+    A-->>O: Recover committed policy after restart
+    O->>R: Sealed policies, encrypted rosters and two addressed epoch wraps
+    R->>R: Check owner chain and both epoch commitments against accepted invitation
+```
+
+To replace a device, the owner selects its previously enrolled ID and
+offers the current head to the same account. After Playbit attests the new
+acceptance and the fresh device proves possession, one policy retires the
+old ID and preserves the role and subtree on the new ID. The owner can
+regenerate the signed history and wraps after restarting.
+
+```mermaid
+sequenceDiagram
+    participant O as Founder
+    participant P as Playbit
+    participant N as Replacement Garden
+    participant D as Previously enrolled devices
+    O->>N: Offer at current head for the selected account
+    N->>P: Accept the exact offer
+    P-->>O: Attest registered signing keys and offer
+    N->>O: Prove possession of fresh device keys
+    O->>O: Retire lost ID and commit successor
+    O->>N: Authenticated chain and one hybrid wrap per epoch
+    O->>D: Signed close and wraps for continuing devices
+```
+
 The owner signs a chain from that founding record. Each successor binds
 the filesystem ID, next epoch number, predecessor digest, previous epoch's
 close, new roster commitment and fresh epoch key commitment. Verify the
@@ -165,6 +218,41 @@ again. Two owner-signed successors to one predecessor are evidence of a
 fork. Stop advancing the shared view,
 surface both records and require owner reconciliation. A disconnected
 replica can establish only the latest head it has learned.
+
+#### Creating the first private mount
+
+The operator selects the creation service for one boot of an empty archive.
+The vault supplies the confirmed owner's account verifier. The filesystem
+derives its logical ID from the physical archive ID, account credential and
+founding writer interval. It commits this choice on the empty archive before
+allocating vault keys. Every retry uses the same keys and interval. The first roster grants that device write access at the
+root, restricted to the chosen interval for births.
+
+```mermaid
+sequenceDiagram
+    participant C as Creation service
+    participant V as Owner's vault
+    participant A as Local archive
+    C->>A: Reserve the empty archive for this account and interval
+    C->>V: Enroll writer and recipient keys for the confirmed account
+    C->>V: Sign first policy and invitation, wrap epoch key to this device
+    C->>A: Save verified encrypted roster and signed policy
+    C->>V: Recheck account selection and device keys
+    C->>A: Commit immutable owner pin
+    C->>A: Replay policy and verify root write grant
+```
+
+The pin makes the prepared records visible to ordinary filesystem mounts.
+Once the reservation commits, a power cut leaves the archive closed to
+ordinary mounts until that owner completes creation. The first physical
+journal slot identifies the format, so an older service also refuses the
+reserved mount. After the pin commits,
+the normal service can reopen the signed policy and addressed wrap offline. The creation boot admits no file sessions. Boot a regular
+filesystem with a subrange of the signed allocation to create files.
+The relay receives encrypted records and file bytes. Each enrolled endpoint
+retains decoded revisions in its private record store. Anyone who can read
+the underlying disk image can read those local bytes.
+[Development boot procedure](running.md#create-a-private-filesystem)
 
 #### What a recipient admits
 
@@ -311,13 +399,10 @@ the physical subtree under its Personal grant and publishes under a Team
 writer grant. Reseal each distinct selected source descriptor and payload
 once for Team, preserving content times and repeated references. Publish
 all remapped births and indexes together. Team can open the remapped
-internal alias. Its reader sees the private external alias's stored
-Personal pair and its **Team entry name**. Copy, sync and index rebuild
-issue zero requests for that target and transfer no target descriptor,
-payload or key. Traversal without a covering Personal grant conceals the
-target. Grant read access to the target and the same alias opens. Writing
-through it requires Personal write authority. If deleted, an authorized
-lookup can report a dangling alias. Team access alone cannot tell.
+internal alias. If any immediate target lies outside the physical
+selection, refuse the entire shared copy before resealing. The previous
+Team binding survives. A separate Personal grant has no effect on that
+decision. Copy and sync issue zero requests for the external target.
 
 #### Operations requested from other owners
 
@@ -373,7 +458,14 @@ Readers can distinguish these states with `info`. Automatically created
 ancestors and ancestors restored solely for a surviving child have no blob.
 
 In the [step 7 design](#what-leaves-an-endpoint), the public Blob ID
-addresses an encrypted descriptor. An authorized cross-domain copy opens
+addresses an encrypted descriptor. On a local miss, a private mount finds
+the signed writer statement that assigned the body to this file revision.
+The statement names the encrypted descriptor. The mount uses the assigning
+epoch’s addressed wrap and checks the size, content times and digest against the
+signed revision before returning a handle. Hashing yields between stored
+blocks and checks the session before publishing the verified copy. A pinned
+iterator handle uses the body selected at its generation. A verified copy supports
+subsequent offline opens. An authorized cross-domain copy opens
 and reseals the revision for the destination, preserving its content times.
 
 The current local store keeps every sealed blob. A store that reclaims
@@ -498,7 +590,9 @@ recover the original bindings. Init asks the source cell for the exact
 payloads. Source reads each retained revision through its working-subtree
 grant. If Source attaches during membership recovery, it can request public
 receipts while it waits. Once the configured File ID becomes accessible,
-the same session can use its private subtree. Init verifies the immutable
+the same session can use its private subtree. If sign-out retired a bound
+session, Source's next private lookup receives `Stale`. It obtains the
+configured subtree from init and retries the lookup once. Init verifies the immutable
 mapping against the executable before starting the cell. G exposes each slot
 as a slice before global initializers run. A named spawn uses its enrolled
 program's mapping. A same-binary spawn
@@ -800,8 +894,9 @@ own blob and type.
 Traverse only physical children. Once the selected entries have destination
 IDs, use the complete mapping from source `FileRef` to destination `FileRef`
 to copy each stored alias. If its **immediate** target is in the mapping,
-store the mapped pair. Otherwise store the original pair verbatim, including
-when crossing filesystems. This preserves chains, cycles, dangling targets
+store the mapped pair. For a cross-filesystem import into a shared mount,
+refuse the entire copy when an immediate target is outside the mapping.
+Local copies on an unshared destination can preserve the original pair. This preserves chains, cycles, dangling targets
 and forward references independently of walk order. For `COPY_SHALLOW` the
 mapping contains just the named file. A copy retains a stored alias
 temporarily dormant under the child rule in section 4. A deep copy with
@@ -809,11 +904,10 @@ the physical children keeps it dormant. A shallow copy activates it.
 
 For example, copy `Drafts` from Personal to Team. If `latest` points to
 `Drafts/report`, Team's `latest` points to Team's new report. If `budget`
-points to a file elsewhere in Personal, Team's `budget` keeps that
-Personal reference. Copy never probes the target or brings its name, blob,
-type, children or decryption key across the boundary through the alias.
-The copied entry's readers can see the stored reference. Following it is
-a separate operation under their own authority.
+points to a file elsewhere in Personal, the shared copy returns `Denied`
+before it stages any destination files. Copy a selection containing both
+targets, or remove the outside alias from the source selection. Team
+receives only links remapped to its own copied entries.
 
 Reading each selected entry's own data requires source authority. A
 recursive copy additionally requires authority to enumerate every included
@@ -844,8 +938,16 @@ the destination handle and mode. Init supplies trusted local mounts with a
 boot-private copy key derived from the supervisor's mount nonce using mount
 counter zero. Public mount epochs start at one. A fresh boot generates a
 fresh key. A receiver takes a private copy, verifies the tag and token,
-rechecks its grant, alias path and leaf, and retains verified blobs before
-publishing. Recover a completed result through the destination grant.
+rechecks its grant, alias path and leaf, and verifies every supplied body
+before retaining any of them. Recover a completed result through the destination grant.
+
+An enrolled private destination accepts a tree whose immediate alias targets
+are all included. Its enrolled writer allocates the new File IDs and signs
+the births under the destination epoch. Each distinct source descriptor,
+including its content times, is resealed once. An interrupted copy keeps
+the previous destination binding. A transfer containing an outside link
+returns `Denied` before resealing. Every recipient checks the same
+condition on the signed import before publishing the destination tree.
 
 The two-session packet limit is 16 MiB including metadata, tag and distinct
 payloads. Exceeding it returns `Full`. The local walk admits up to the
@@ -949,8 +1051,8 @@ edits it observed. Group all effects of one local publication together.
 A peer verifies authorization, identity, dependencies and the complete
 group before exposing its effects. Duplicate delivery is idempotent.
 Keep the previous consistent view while dependencies are in transit.
-An external alias reference is metadata. Receiving and publishing it
-requires no target record, payload, key or membership in the target filesystem.
+An alias reference is metadata. Shared cross-filesystem imports admit
+only targets born in the same copy group.
 Fetching file payload bytes is independent of receiving a complete
 namespace edit.
 
@@ -1207,15 +1309,13 @@ remain part of the encrypted end-to-end test below.
    the fixture's filenames, file plaintext, plaintext hashes or usable keys.
 4. With a fresh Team-only recipient, have Anne copy `Personal/Drafts` over
    an existing Team leaf. Use two entries sharing one source descriptor, an
-   internal alias and an external alias to a distinct private target.
-   Interrupt resealing midway. The old leaf and its indexes survive reboot.
-   Retry and check new File IDs, one new destination descriptor for both
-   bodies, preserved times and a working internal alias. Count requests
-   for the external target during copy, sync and denied traversal (expect
-   zero). Inspect transfer and cache for its descriptor, payload and key
-   (all absent). Supply a separate read grant covering the target. The same
-   alias now reads and refuses a write. Delete the target and repeat the
-   lookup under both grants as specified in section 4.
+   internal alias and a link to a Personal file outside the selection.
+   Verify the copy returns `Denied`, the previous Team leaf survives
+   reboot, and the target received zero requests. Grant the recipient
+   separate Personal access and repeat the refusal. Remove the outside
+   link and interrupt resealing. Retry and check fresh File IDs, one new
+   destination descriptor for both bodies, preserved times and an internal
+   alias that opens the new Team target.
 
 Run these variations on independent copies of the fixture. A negative
 write check uses an otherwise authorized writer so a missing write grant
@@ -1229,8 +1329,12 @@ cannot mask the result.
 | Two Team writers save different files through local Drafts handles using the same client and sequence. Deliver both groups in opposite orders, then retry each request after remount. | Both files and body heads appear on each replica. Each device recovers its own original result under Drafts. A claimed operation root outside the device grant, or a write outside the signed operation root, is refused. |
 | A writer signs two groups at different sequences birthing the same File ID from a base without it. Each has a dependent save. Deliver both branches in opposite orders. | While open, both births and both dependents are suspended on both replicas. A close choosing one birth and its save restores exactly that branch. A close choosing both is invalid. Replays preserve rows, heads, tokens and indexes. |
 
-The remaining step 7 fixtures cover the two observed-delete histories and
-private versus explicitly exported G resources. [Step 7 acceptance](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts)
+On an enrolled writer’s device, a recursive delete signs the physical File IDs
+visible under the selected entry. The local receipt recovers the entry’s
+metadata at deletion. Peers apply the signed IDs against the writer’s causal
+history. A concurrent edit to a child restores its bodyless parent. A direct
+edit to the parent preserves its new body while its untouched children stay
+deleted. [Step 7 acceptance](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts)
 
 ## 9. Decisions before freezing formats
 

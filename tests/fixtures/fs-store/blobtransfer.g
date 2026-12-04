@@ -94,7 +94,17 @@ fn main = {
     let op = record[0]
     var id = arr 32 byte
     for i in 0..32 { id[i] = record[i + 1] }
-    if op == 1 || op == 8 then {
+    if op == blobworker.PRIVATE_UPLOAD || op == blobworker.PRIVATE_FETCH || op == blobworker.PRIVATE_OFFLINE then {
+      assert p.enrolled == (op == blobworker.PRIVATE_UPLOAD)
+      let out, answer = channel blobs.Status
+      var job = blobworker.Request { op = op, id = id, reply = out }
+      if op != blobworker.PRIVATE_OFFLINE then job.objects = Some (clone dest)
+      try send worker job
+      assert try recv answer == blobs.Ok
+      if op == blobworker.PRIVATE_UPLOAD then print "private blob upload complete\n"
+      if op == blobworker.PRIVATE_FETCH then print "private blob fetched and authenticated\n"
+      if op == blobworker.PRIVATE_OFFLINE then print "private blob reopened offline\n"
+    } else if op == 1 || op == 8 then {
       assert p.enrolled
       if op == 1 then assert call (clone worker) blobworker.SEED id None == blobs.Ok
       assert uploads.queue id p.account (ap.providerid p)
@@ -123,16 +133,18 @@ fn main = {
         }
       }
     } else if op == 4 then {
-      assert !p.enrolled
+      var account = arr 16 byte
+      for i in 0..16 { account[i] = id[i] }
+      if p.enrolled then assert !std.ap.equal account (arr 16 byte) && !std.ap.equal account p.account
       let reply, result = channel fs.transfer.Offer
       let _, done = channel bool
-      try send dest fs.transfer.Open { upload = true, reply = reply, done = done }
+      try send dest fs.transfer.Open { account = account, upload = true, reply = reply, done = done }
       var refused = try recv result
       assert refused.status == blobs.Unavailable
-      if let _ = refused.tx then panic "signed-out writer grant"
-      if let _ = refused.rx then panic "signed-out reader grant"
-      if let _ = refused.body then panic "signed-out body grant"
-      print "signed-out put denied\n"
+      if let _ = refused.tx then panic "unexpected writer grant"
+      if let _ = refused.rx then panic "unexpected reader grant"
+      if let _ = refused.body then panic "unexpected body grant"
+      if p.enrolled then print "other account put denied\n" else print "signed-out put denied\n"
     } else panic "unknown blob fixture request"
   }
   drop owner

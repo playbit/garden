@@ -691,6 +691,12 @@ static void give_init(
     }
     if (filesystem)
         give_fs_option(b1, env_value(envp, "fsids="), SYS_BOOT_FS_MOUNT);
+    const char* consent = env_value(envp, "fsconsent=");
+    if (consent) {
+        if (root || !filesystem || !vault || !peer)
+            sv_die("fsconsent= needs an explicit filesystem, vault and host peer port");
+        give_fs_option(b1, consent, SYS_BOOT_FS_CONSENT);
+    }
     const char* pairing = env_value(envp, "fspeer=");
     if (pairing && vault) /* init refuses the pair beside the AP client, whose vault this is */
         sv_die("fspeer= and vault=: a filesystem pair has no vault");
@@ -2460,7 +2466,7 @@ static int vault_port_open(void) {
 /* A selected-store replicator talks to AP over Channels. Only the raw
  * topology consumes the host peer port. */
 static int raw_peer(const char** envp) {
-    return env_value(envp, "peer=") != NULL
+    return env_value(envp, "peer=") != NULL || env_value(envp, "fsconsent=") != NULL
         || (env_value(envp, "replicator=") != NULL && env_value(envp, "gardenap=") == NULL);
 }
 

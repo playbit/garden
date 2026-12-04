@@ -1771,7 +1771,7 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed) {
  * merge, and then only with no conflict to keep, so that nothing reads
  * its tables after it. */
 struct work_layout {
-    size_t ck, m, def, obj, apps, source, end;
+    size_t ck, source, m, def, obj, apps, cache, end;
 };
 
 static struct work_layout work_layout(void) {
@@ -1779,21 +1779,24 @@ static struct work_layout work_layout(void) {
     if (run_pass_bytes(RUN_HASH) > passes) {
         passes = run_pass_bytes(RUN_HASH);
     }
-    if (graph_merge_bytes() > passes) {
-        passes = graph_merge_bytes();
-    }
-    if (sizeof(struct graph_model) > passes) {
-        passes = sizeof(struct graph_model);
-    }
-    size_t             object = (GRAPH_OBJECT_MAX + 1 + 15) & ~(size_t)15;
+    /* A source walk may run beside an edit or merge. Compiler passes run
+     * after that walk, and a merge resolves the tree again before storing it.
+     * The recursive-member read cache lives for the full transaction. */
+    size_t editing = graph_merge_bytes();
+    if (sizeof(struct graph_model) > editing)
+        editing = sizeof(struct graph_model);
     struct work_layout l;
     l.ck = run_unit_bytes();
-    l.m = l.ck + ((sizeof(struct checker) + passes + 15) & ~(size_t)15);
+    size_t after = l.ck + sizeof(struct checker);
+    l.source = (after + editing + 15) & ~(size_t)15;
+    size_t source_end = l.source + graph_source_bytes();
+    l.m = ((after + passes > source_end ? after + passes : source_end) + 15) & ~(size_t)15;
+    size_t object = (GRAPH_OBJECT_MAX + 1 + 15) & ~(size_t)15;
     l.def = l.m + ((sizeof(struct graph_model) + 15) & ~(size_t)15);
     l.obj = l.def + object;
     l.apps = l.obj + object;
-    l.source = l.apps + ((sizeof(struct apps) + 15) & ~(size_t)15);
-    l.end = l.source + graph_source_bytes();
+    l.cache = l.apps + ((sizeof(struct apps) + 15) & ~(size_t)15);
+    l.end = l.cache + graph_source_cache_bytes();
     return l;
 }
 
@@ -1823,6 +1826,7 @@ void graph_attach(
     g->m = (struct graph_model*)(void*)(work + l.m);
     g->text = (struct graph_model*)(void*)g->passes;
     g->source = (struct source_work*)(void*)(work + l.source);
+    g->source_cache = (struct source_cache*)(void*)(work + l.cache);
     g->def = (uint8_t*)work + l.def;
     g->obj = (uint8_t*)work + l.obj;
     g->apps = (struct apps*)(void*)(work + l.apps); /* after the rest, outside the passes */

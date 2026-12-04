@@ -117,6 +117,7 @@ static int           fs_retried;
 static int64_t       fs_boot(void);
 static int           hex_digit(char c);
 static uint8_t       fs_payload[32];
+static char          fs_consent[80]; /* immutable local instruction, outside peer traffic */
 static int           fs_pinned;
 static int64_t       source_asset_scope, source_asset_session, source_asset_updates, fs_root;
 static int64_t       blob_provider, blob_requests, source_fs_root, source_fs_accept;
@@ -134,10 +135,11 @@ static int64_t       ap_control, ap_selection;  /* AP's SEND to KVR and RECV fro
 /* The vault (docs/vault.md): its cell, the unlock source's Channel from sv,
  * init's end of its boot Channel, on which every later grant goes, and the
  * ends of the Channels it serves, each until it is sent to its holder. */
-static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault;
+static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault, fs_vault_pending;
+static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem grant */
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Its incarnation, including a start still waiting to be wired, owns it. */
-#define VAULT_CLIENTS 4 /* sys.vault.CLIENTS */
+#define VAULT_CLIENTS 4 /* sys.vault.PROGRAM_SLOTS */
 static struct vault_client {
     int64_t  cell;
     uint64_t incarnation;
@@ -930,6 +932,18 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             system_catalog = cap;
             catalog_size = m->code;
             return;
+        case SYS_BOOT_FS_CONSENT: {
+            size_t n = length(m->path, sizeof m->path);
+            if (cap || fs_consent[0] || n < 21 || n >= sizeof fs_consent
+                || (memcmp(m->path, "offer.", 6) && memcmp(m->path, "share.", 6)
+                    && memcmp(m->path, "join.", 5) && memcmp(m->path, "deliver.", 8)
+                    && memcmp(m->path, "install.", 8) && memcmp(m->path, "remove.", 7)
+                    && memcmp(m->path, "advance.", 8) && memcmp(m->path, "replace.", 8)
+                    && memcmp(m->path, "notify.", 7)))
+                fail("invalid filesystem invitation action");
+            memcpy(fs_consent, m->path, n);
+            return;
+        }
         case SYS_BOOT_FS_PAYLOAD:
             if (cap || fs_pinned || length(m->path, sizeof m->path) != 64)
                 fail("fspayload=: expected descriptor ID");
@@ -1143,6 +1157,11 @@ static void roles(void) {
     if ((quic != NONE) != (quic_client != NONE) || (quic != NONE) != (udp != 0)) {
         fail("quic= needs a UDP Channel and a Garden AP or QUIC client");
     }
+    if (fs_consent[0]
+        && (fs == NONE || vault == NONE || !peer || peer_cell != NONE || replicator != NONE
+            || (ap_client && memcmp(fs_consent, "deliver.", 8)) || fs_pair[0].scope
+            || blob_read_port))
+        fail("filesystem invitation needs its own port and vault");
     if (fs_pair[0].scope && (peer_cell == source_cell || ap_client))
         fail("filesystem pair needs its own port");
     if (peer_cell != NONE && replicator != NONE) {
@@ -1791,23 +1810,25 @@ struct vault_grant {
     int64_t             kind, slot;
     struct sys_cap_slot tx, rx;
     char                label[SYS_BOOT_PATH_MAX];
+    struct sys_cap_slot fs_notice;
 };
-#define VAULT_GRANT_PORT      1
-#define VAULT_GRANT_ACCOUNT   2
-#define VAULT_GRANT_CONTROL   3
-#define VAULT_GRANT_END       4
-#define VAULT_GRANT_ERASE     5
-#define VAULT_GRANT_PROGRAM   6
-#define VAULT_GRANT_SELECTION 7
-#define VAULT_GRANT_NOTIFY    8
-#define VAULT_GRANT_OPEN      9
+#define VAULT_GRANT_PORT       1
+#define VAULT_GRANT_ACCOUNT    2
+#define VAULT_GRANT_CONTROL    3
+#define VAULT_GRANT_END        4
+#define VAULT_GRANT_ERASE      5
+#define VAULT_GRANT_PROGRAM    6
+#define VAULT_GRANT_SELECTION  7
+#define VAULT_GRANT_NOTIFY     8
+#define VAULT_GRANT_OPEN       9
+#define VAULT_GRANT_FILESYSTEM 10
 
 /* end goes to the vault as a clone with SEND and one with RECV and is
  * dropped; 0 sends the grant bare, which says of the port that there is
  * none. 0, or the error with end dropped all the same. */
 static int64_t vault_grant(int64_t kind, int64_t end, const char* label, int slot) {
     struct vault_grant g = { .kind = kind, .slot = slot };
-    int64_t            caps[2] = { 0, 0 };
+    int64_t            caps[3] = { 0 };
     int64_t            r = 0;
     if (label != NULL)
         memcpy(g.label, label, length(label, sizeof g.label - 1));
@@ -1817,13 +1838,22 @@ static int64_t vault_grant(int64_t kind, int64_t end, const char* label, int slo
         caps[1] = cell_cap_clone(end, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         r = caps[0] < 0 ? caps[0] : caps[1] < 0 ? caps[1] : 0;
     }
+    uint32_t n = end != 0 ? 2 : 0;
+    if (kind == VAULT_GRANT_FILESYSTEM) {
+        cell_assert(end && fs_notice_pending);
+        g.fs_notice.tag = 1;
+        caps[n++] = fs_notice_pending;
+        fs_notice_pending = 0;
+    }
     if (r == 0)
-        r = cell_msg_send(to_vault, &g, sizeof g, end != 0 ? caps : NULL, end != 0 ? 2 : 0, 0);
+        r = cell_msg_send(to_vault, &g, sizeof g, caps, n, 0);
     if (r < 0) {
         if (caps[0] > 0)
             drop(caps[0]);
         if (caps[1] > 0)
             drop(caps[1]);
+        if (caps[2] > 0)
+            drop(caps[2]);
     }
     drop(end);
     return r < 0 ? r : 0;
@@ -1971,6 +2001,11 @@ static void start_vault(void) {
         vault_writer_grant(VAULT_GRANT_SELECTION, owner_select);
         vault_writer_grant(VAULT_GRANT_NOTIFY, owner_admit);
         owner_select = owner_admit = 0;
+    }
+    if (fs_vault_pending) {
+        if (vault_grant(VAULT_GRANT_FILESYSTEM, fs_vault_pending, "fs", 0) < 0)
+            fail("the filesystem's vault compartment");
+        fs_vault_pending = 0;
     }
     if (ap_client) {
         if (!ap_setup) {
@@ -2283,10 +2318,14 @@ static void wire(void) {
     build_port = 0;
     drop(input_write);
     drop(agent);
-    drop(peer);
+    /* A replacement invitation cell receives fresh ends of the same operator port. */
+    if (!fs_consent[0]) {
+        drop(peer);
+        peer = 0;
+    }
     drop(gpu);
     drop(gpu_ring);
-    input_write = agent = peer = gpu = gpu_ring = 0;
+    input_write = agent = gpu = gpu_ring = 0;
 }
 
 /* ---- The binary cache (docs/source.md 9) -------------------------------- */
@@ -2561,11 +2600,35 @@ struct fs_mount {
     uint64_t            root, id[2], epoch[2];
     int64_t             first, last, error;
     uint8_t             copy_domain[SHA256_SIZE];
-    struct sys_cap_slot provider, source, web_send, web_recv;
+    struct sys_cap_slot provider, source, web_send, web_recv, vault_notices;
 };
 
 static int64_t send_fs_mount(
     int64_t admin, const struct fs_mount* m, int64_t caps[SYS_MSG_CAPS], uint32_t n) {
+    if (fs_consent[0]) {
+        struct {
+            struct fs_mount     mount;
+            char                instruction[80];
+            struct sys_cap_slot rx, tx;
+        } boot = { .mount = *m, .rx.tag = 1, .tx.tag = 1 };
+        memcpy(boot.instruction, fs_consent, sizeof fs_consent);
+        cell_assert(n <= SYS_MSG_CAPS - 2);
+        int64_t rx = cell_cap_clone(peer, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        int64_t tx = cell_cap_clone(peer, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        int64_t sent = rx < 0 ? rx : tx;
+        if (sent >= 0) {
+            caps[n] = rx;
+            caps[n + 1] = tx;
+            sent = cell_msg_send(admin, &boot, sizeof boot, caps, n + 2, 0);
+        }
+        if (sent < 0) {
+            if (rx > 0)
+                drop(rx);
+            if (tx > 0)
+                drop(tx);
+        }
+        return sent;
+    }
     if (!fs_pair[0].scope)
         return cell_msg_send(admin, m, sizeof *m, caps, n, 0);
     cell_assert(n <= SYS_MSG_CAPS - 2);
@@ -2673,9 +2736,75 @@ static int64_t fs_boot(void) {
             m.web_recv.tag = 1;
         }
     }
+    /* A paired mount consumes the two remaining capability slots for its
+     * externally configured peer. The regular filesystem gets a compartment
+     * keyed by its role, including on each service restart. */
+    int64_t server = 0, client = 0, notice = 0;
+    if (r >= 0 && vault != NONE && !fs_pair[0].scope) {
+        /* One notice channel carries the initial RPC grant, then selection
+         * invalidations. Even a mount with web and source fits SYS_MSG_CAPS. */
+        cell_assert(n < SYS_MSG_CAPS);
+        int64_t reader = 0;
+        r = pair(&client, &server);
+        if (r >= 0) {
+            r = cell_channel_create(
+                SYS_CHANNEL_DEPTH,
+                SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+                SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+                &reader);
+            if (r >= 0) {
+                notice = r;
+                r = uncounted(reader);
+            }
+        }
+        if (r >= 0) {
+            struct sys_cap_slot grant[2] = { { .tag = 1 }, { .tag = 1 } };
+            int64_t             ends[2] = {
+                cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+                cell_cap_clone(client, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
+            };
+            r = ends[0] < 0 ? ends[0] : ends[1];
+            if (r >= 0)
+                r = cell_msg_send(notice, grant, sizeof grant, ends, 2, 0);
+            if (r < 0) {
+                if (ends[0] > 0)
+                    drop(ends[0]);
+                if (ends[1] > 0)
+                    drop(ends[1]);
+            }
+        }
+        drop(client);
+        if (r >= 0) {
+            caps[n++] = reader;
+            m.vault_notices.tag = 1;
+        } else {
+            drop(reader);
+        }
+    }
     if (r >= 0)
         r = send_fs_mount(admin, &m, caps, n);
     drop(admin);
+    if (r >= 0 && server) {
+        cell_assert(!fs_notice_pending);
+        fs_notice_pending = notice;
+        if (to_vault) {
+            r = vault_grant(VAULT_GRANT_FILESYSTEM, server, "fs", 0);
+            /* The vault may exit before init consumes its exit event. A closed
+             * compartment denies private mounts. Legacy mounts can continue. */
+            if (r == SYS_E_CLOSED)
+                r = 0;
+            if (r < 0) {
+                drop(child);
+                return r;
+            }
+        } else {
+            cell_assert(!fs_vault_pending);
+            fs_vault_pending = server;
+        }
+    } else if (server) {
+        drop(server);
+        drop(notice);
+    }
     if (r < 0) {
         for (uint32_t i = 0; i < n; i++)
             drop(caps[i]);

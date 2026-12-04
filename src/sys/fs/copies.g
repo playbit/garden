@@ -1,6 +1,10 @@
 -- One private staging area. Namespace operations run to completion without
 -- suspension. Rows have parent-before-child order and never follow an alias.
-type Row = rec parent int, name buffer 255 byte, info std.fs.FileInfo
+type Row = rec
+  parent int,
+  name buffer 255 byte,
+  info std.fs.FileInfo,
+  offset int
 
 global rows buffer tree.NODES Row
 
@@ -29,7 +33,7 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
       if access != fs.Ok then return access
       if slots.len == tree.NODES then return fs.Full
       push slots b.node
-      push rows Row { index, b.name, tree.infoat b.node generation }
+      push rows Row { parent = index, name = b.name, info = tree.infoat b.node generation }
       binding = tree.visible b.sibling generation
     }
     index = index + 1
@@ -43,7 +47,6 @@ fn room first int, count int, last int -> bool = {
 
 fn destcheck scope int, parent int, occupied int, mode int -> std.fs.Status = {
   use std.fs
-  if epocharchive.active () then return fs.Denied
   let allowed = tree.access scope parent
   if allowed != fs.Ok then return allowed
   if tree.visible tree.nodes[parent].child history.len == 0 then if let _ = (tree.infoat parent history.len).alias then return fs.Conflict
@@ -99,6 +102,7 @@ fn start owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply = 
     if history[prev - 1].op != fs.COPY then return fs.Reply { status = fs.Conflict }
     return fs.Reply { info = history[prev - 1].info }
   }
+  if epocharchive.active () && (!membership.journal.current.pinned || q.op != fs.COPY_PREPARE) then return fs.Reply { status = fs.Denied }
   if fs.same q.destination (fs.any ()) then return fs.Reply { status = fs.Invalid }
   var trace = tree.emptytrace ()
   let access, base = parentnode owner scope q.destination trace

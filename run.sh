@@ -66,7 +66,7 @@ for arg; do
   compositor=* | gateway=* | source=* | home=* | clipboard=* | fs=* | fsclient=* | storeowner=* | quic_client=* | gardenap=*)
     roles=1
     options="$options $arg" ;;
-  peer=* | replicator=*)
+  peer=* | replicator=* | fsconsent=*)
     roles=1
     peer_ports="peer=$PWD/_build/garden.peer.sock"
     options="$options $arg" ;;

@@ -37,8 +37,7 @@ static void save_key_prefix(const uint8_t filesystem[16]) {
 static int grant_key(const char* id) {
     struct fs_message grant = { .op = FGRANT_INFO };
     struct fs_result  r;
-    if (!ensure_asset_session() || !fs_call(&grant, NULL, &r, NULL) || r.status
-        || r.id != asset_scope)
+    if (!begin_asset_lookup(&grant, NULL, &r) || r.status || r.id != asset_scope)
         return 0;
     save_key_prefix(r.filesystem);
     if (!id)

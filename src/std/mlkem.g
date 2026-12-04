@@ -1,5 +1,4 @@
--- FIPS 203, ML-KEM-768. The client generates the encapsulation key and
--- decapsulates once. Only the public matrix seed affects rejection sampling.
+-- FIPS 203, ML-KEM-768. Only the public matrix seed affects rejection sampling.
 const Q u32 = 3329
 
 type Poly = arr 256 u32
@@ -207,8 +206,8 @@ scrub fn generate seed str, out ref Private, publickey view byte -> bool = {
   true
 }
 
--- Algorithm 14 is used to check the recovered plaintext in decapsulation.
-fn encrypt key ref Private, message str, coins str, ciphertext view byte = {
+-- Algorithm 14 uses only the recipient public key.
+fn pkeencrypt t slice Poly, rho str, message str, coins str, ciphertext view byte = {
   var y = arr 3 Poly
   for i in 0..3 {
     y[i] = noise coins i
@@ -218,20 +217,49 @@ fn encrypt key ref Private, message str, coins str, ciphertext view byte = {
   for i in 0..3 {
     var u = arr 256 u32
     for j in 0..3 {
-      let a = matrix key.rho i j
+      let a = matrix rho i j
       product u a y[j]
     }
     inverse u
     let e = noise coins (3 + i)
     for j in 0..256 { u[j] = reduce (u[j] + e[j]) }
     encode u 10 ciphertext[i * 320..(i + 1) * 320]
-    product v key.t[i] y[i]
+    product v t[i] y[i]
   }
   inverse v
   let e = noise coins 6
   let m = decode message 1
   for i in 0..256 { v[i] = reduce (v[i] + e[i] + m[i]) }
   encode v 4 ciphertext[960..1088]
+}
+
+fn encrypt key ref Private, message str, coins str, ciphertext view byte = pkeencrypt key.t key.rho message coins ciphertext
+
+-- Algorithms 17 and 20. Reject noncanonical public coefficients at the
+-- encoding boundary (section 7.2). The caller supplies 32 fresh random bytes.
+scrub fn encapsulate publickey str, coins str, ciphertext view byte, secret view byte -> bool = {
+  if publickey.len != 1184 || coins.len != 32 || ciphertext.len != 1088 || secret.len != 32 then return false
+  var t = arr 3 Poly
+  for k in 0..3 {
+    for i in 0..128 {
+      let pos = 384 * k + 3 * i
+      let lo = u32 publickey[pos] | (u32 publickey[pos + 1] & 15) << 8
+      let hi = u32 publickey[pos + 1] >> 4 | u32 publickey[pos + 2] << 4
+      if lo >= Q || hi >= Q then return false
+      t[k][2 * i] = lo
+      t[k][2 * i + 1] = hi
+    }
+  }
+  var input = arr 64 byte
+  let hash = keccak.sha3_256 publickey
+  for i in 0..32 {
+    input[i] = coins[i]
+    input[32 + i] = hash[i]
+  }
+  let derived = keccak.sha3_512 input
+  pkeencrypt t publickey[1152..1184] coins derived[32..64] ciphertext
+  for i in 0..32 { secret[i] = derived[i] }
+  true
 }
 
 -- Algorithms 15 and 18. Every full-length input yields a secret. Select

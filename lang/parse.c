@@ -1467,11 +1467,15 @@ static uint32_t parse_while(struct parser* p) {
 
 static uint32_t parse_for(struct parser* p) {
     advance(p); /* for */
+    int      writable = accept(p, T_VAR);
     uint32_t name = parse_binding(p);
     if (name == 0 || expect(p, T_IN, "\"in\"") == 0) {
         return 0;
     }
     uint32_t n = node(p, N_FOR, name);
+    if (writable) {
+        p->u->nodes[n].flags |= NF_FOR_VAR;
+    }
     uint32_t e = parse_header(p);
     if (e == 0) {
         return 0;

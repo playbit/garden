@@ -188,19 +188,19 @@ fn counter iv str, pn u64, n u32 -> arr 16 byte = {
   block
 }
 
-fn crypt keys ref Keys, pn u64, body view byte = {
+fn gcmcrypt rounds str, iv str, pn u64, body view byte = {
   var pos = 0
   while pos < body.len {
-    let ctr = counter keys.iv pn (u32 (pos / 16 + 2))
-    let pad = aes keys.cipher ctr
+    let ctr = counter iv pn (u32 (pos / 16 + 2))
+    let pad = aes rounds ctr
     for i in 0..16 { if pos + i < body.len then body[pos + i] = body[pos + i] ^ pad[i] }
     pos = pos + 16
   }
 }
 
-fn tag keys ref Keys, pn u64, header str, body str -> arr 16 byte = {
+fn gcmtag rounds str, iv str, pn u64, header str, body str -> arr 16 byte = {
   let zero = arr 16 byte
-  let hash = aes keys.cipher zero
+  let hash = aes rounds zero
   let h = Field { paddedword hash 0, paddedword hash 8 }
   var y = absorb (absorb Field { } h header) h body
   y.hi = y.hi ^ u64 header.len << 3
@@ -209,35 +209,44 @@ fn tag keys ref Keys, pn u64, header str, body str -> arr 16 byte = {
   var out = arr 16 byte
   putbe out[0..8] y.hi
   putbe out[8..16] y.lo
-  let ctr = counter keys.iv pn 1
-  let mask = aes keys.cipher ctr
+  let ctr = counter iv pn 1
+  let mask = aes rounds ctr
   for i in 0..16 { out[i] = out[i] ^ mask[i] }
   out
 }
 
--- Body includes 16 bytes for the tag. Header is the full unprotected
--- header through the truncated packet number. Use the reconstructed pn.
-fn seal keys ref Keys, pn u64, header str, body view byte -> bool = {
-  if pn >= 0x4000000000000000 || body.len < 16 || body.len > 65535 || header.len > 65535 then return false
+-- AES-GCM with the caller's expanded AES-128 or AES-256 key and 96-bit
+-- IV. The low 64 bits of the IV are XORed with the record sequence number.
+fn gcmseal rounds str, iv str, pn u64, header str, body view byte -> bool = {
+  if iv.len != 12 || rounds.len != 176 && rounds.len != 240 then return false
+  if body.len < 16 || body.len > 65535 || header.len > 65535 then return false
   let end = body.len - 16
-  crypt keys pn body[0..end]
-  let t = tag keys pn header body[0..end]
+  gcmcrypt rounds iv pn body[0..end]
+  let t = gcmtag rounds iv pn header body[0..end]
   for i in 0..16 { body[end + i] = t[i] }
   true
 }
 
 -- Authentication precedes in-place decryption. A failed tag preserves
 -- the supplied ciphertext and releases no plaintext.
-fn open keys ref Keys, pn u64, header str, body view byte -> bool = {
-  if pn >= 0x4000000000000000 || body.len < 16 || body.len > 65535 || header.len > 65535 then return false
+fn gcmopen rounds str, iv str, pn u64, header str, body view byte -> bool = {
+  if iv.len != 12 || rounds.len != 176 && rounds.len != 240 then return false
+  if body.len < 16 || body.len > 65535 || header.len > 65535 then return false
   let end = body.len - 16
-  let t = tag keys pn header body[0..end]
+  let t = gcmtag rounds iv pn header body[0..end]
   var diff = byte 0
   for i in 0..16 { diff = diff | body[end + i] ^ t[i] }
   if diff != 0 then return false
-  crypt keys pn body[0..end]
+  gcmcrypt rounds iv pn body[0..end]
   true
 }
+
+fn tag keys ref Keys, pn u64, header str, body str -> arr 16 byte = gcmtag keys.cipher keys.iv pn header body
+
+-- QUIC supplies the unprotected header and the reconstructed packet number.
+fn seal keys ref Keys, pn u64, header str, body view byte -> bool = pn < 0x4000000000000000 && gcmseal keys.cipher keys.iv pn header body
+
+fn open keys ref Keys, pn u64, header str, body view byte -> bool = pn < 0x4000000000000000 && gcmopen keys.cipher keys.iv pn header body
 
 -- RFC 9001 section 9.5. The protected length can move the boundary
 -- between GCM's associated data and ciphertext by up to three bytes.
@@ -257,7 +266,7 @@ fn openpacket keys ref Keys, pn int, packet view byte, offset int, width int -> 
   var diff = byte 0
   for j in 0..16 { diff = diff | expected[j] ^ packet[end + j] }
   if diff != 0 || pn < 0 then return false
-  crypt keys nonce packet[offset + width..end]
+  gcmcrypt keys.cipher keys.iv nonce packet[offset + width..end]
   true
 }
 

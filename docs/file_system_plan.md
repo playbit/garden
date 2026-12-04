@@ -30,8 +30,29 @@ the closure after the filesystem retains every exported asset.
 
 The mounted storage slice accepts verified membership evidence, persists
 pending closes, and replays the selected history through the file service.
+A confirmed account can found a private mount on an empty local archive.
+Once the mount has a signed body assignment and the device has its epoch
+keys, an ordinary file open can fetch and verify the missing bytes.
+[Cold file open](running.md#open-a-private-file-from-its-signed-metadata) ·
+[Create the first mount](running.md#create-a-private-filesystem) ·
 [Durable format](store.md#verified-membership-journal-grdnepc1) ·
 [Power-cut acceptance](running.md#mounted-membership-recovery)
+
+The owner sends a targeted invitation. After the recipient explicitly
+accepts, Playbit attests to their registered signing key for that offer.
+The owner verifies the attestation and the account-bound device challenge
+before publishing the new roster. The first-reader operator flow closes the
+founding epoch, preserves the owner as writer with a fresh interval, and
+delivers both addressed epoch wraps and the signed groups in the founding
+close. Repeating delivery also transfers admitted writer groups from the current
+epoch, so a reader can sync later saves at the same membership head. An online
+founder can retain the encrypted file bodies with the blob provider. The joined reader fetches the note on first open and can
+reopen it offline. Removing an account closes the epoch for all its devices.
+Each continuing device receives its own hybrid wrap for the successor, keeps
+its role and subtree, and can open new files. The operator can invite the first reader and
+replace an enrolled device after a fresh acceptance. The replacement keeps
+the same role and subtree and receives its own wraps for retained history. Person-facing create, join and removal are still open.
+[Invitation exchange](running.md#verify-an-invited-device)
 
 Use the existing account admission work to establish principals. Specify
 the membership and epoch protocol, reader and writer grants, device
@@ -47,7 +68,8 @@ the same namespace resolver inside the authorized endpoints.
 Wrap each epoch secret separately to each enrolled device with a reviewed
 hybrid recipient encryption suite. Bind both public components to the
 device at enrollment. Use ML-DSA for owner policy and writer groups.
-Choose the wrapping suite and record its encoding before freezing step 7.
+Version 1 binds HPKE MLKEM768-X25519, HKDF-SHA256 and AES-256-GCM.
+Verify both directions against Go before persisting a personal filesystem.
 [PQC milestone and interoperability tests](pqc_plan.md#2-private-filesystem-membership)
 
 **Accept** Anne and another account sharing one filesystem, plus a third
@@ -68,12 +90,11 @@ reuse the resealed descriptor in the destination and preserve content times.
 Fail a reseal midway and verify that the old destination remains visible.
 Copy a tree from Personal into Team with one internal alias and one link
 to a private file outside the tree. Give a recipient only Team access.
-The internal alias opens the copied target. The external alias retains the
-Personal pair and denies traversal. Inspect a fresh recipient's transfer
-and cache for absence of the external target's descriptor, payload and
-key; copying must issue zero requests for that target. Grant read access
-to the external file and open the same alias without editing it. A write
-through it still requires write access. Repeat with the target deleted.
+The shared copy returns `Denied` before resealing or publishing any
+destination changes. Repeat with separate authority to the external file
+and with that file deleted. Each attempt makes zero requests for the
+target. Remove the external link and repeat the copy. The Team-only
+recipient can open the remapped internal alias after restart.
 Complete the child-edit and direct-parent-edit delete scenarios end to end.
 
 For a program that uses a private shader, give a nonmember only the
