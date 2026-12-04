@@ -1,8 +1,10 @@
 # Run the deterministic crypto, handshake, timer and stream vectors in
 # independent cells on one disposable Garden instance.
-QUIC_VECTORS := quiccrypto quickeccak quicmlkem quictls quiccert quichandshake quicrecovery quicstreams quichttp3 apread
+QUIC_VECTORS := quiccrypto quickeccak quicmlkem quictls quiccert quichandshake quicrecovery quicschedule quicstreams quichttp3 apread
 QUIC_VECTOR_APPS := $(addprefix tests/,$(addsuffix .g,$(QUIC_VECTORS)))
 QUIC_VECTOR_BINS := $(QUIC_VECTOR_APPS:%=$(B)/%.bin)
+# The extended corpus has its own entry point and runs on request.
+QUIC_VECTOR_APPS += tests/quicschedulelong.g
 QUIC_VECTOR_TREE := _build/quic-vector-src/tree
 
 # The compiler follows these links. The test namespaces stay outside the
@@ -29,3 +31,10 @@ quic-vectors: $(QUIC_VECTOR_BINS)
 	  grep -q "^sv: cell $$id: exit 0:" "$$log"; \
 	  id=$$((id + 1)); \
 	done
+
+.PHONY: quic-schedules
+quic-schedules: $(B)/tests/quicschedulelong.g.bin
+	./run.sh incognito=1 $< > $(B)/quic-schedules.log
+	@grep '^quicschedule: 128 deterministic schedules passed' $(B)/quic-schedules.log
+	@grep '^sv: cell 0: exit 0:' $(B)/quic-schedules.log
+quic-conformance: quic-schedules
