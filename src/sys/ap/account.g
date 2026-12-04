@@ -171,8 +171,9 @@ fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, e
         var session = ap.Session { }
         var nonce = arr 32 byte
         if ap.emailchallenge reader s email nonce then {
-          let proof = vault.accountproof v slot p.name[0..p.namesize] email ap.EmailLogin nonce
-          if proof.status == vault.Ok && ap.writebytes s (ap.proofframe proof.data) then {
+          var proof = ap.AccountProof { }
+          let signed = vault.accountproof v slot p.name[0..p.namesize] email ap.EmailLogin nonce proof
+          if signed && ap.writebytes s proof.frame then {
             let admission = ap.signedin reader s session
             if admission == ap.Refused then answer.status = account.REFUSED
             if admission == ap.Admitted && (ap.equal proof.account (arr 16 byte) || ap.equal proof.account session.account) then {

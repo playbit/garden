@@ -29,8 +29,9 @@ fn exchange q ref std.quic.Service, v ref std.vault.Link, p ref sys.ap.Profile, 
         if !ap.writebytes stream (ap.identify p.account) then return blobs.Unavailable
         var nonce = arr 32 byte
         if !ap.challenge r stream nonce then return blobs.Unavailable
-        let proof = std.vault.accountproof v p.slot name p.account ap.BlobLogin nonce
-        if proof.status != std.vault.Ok || !ap.equal proof.account (arr 16 byte) && !ap.equal proof.account p.account || !ap.writebytes stream (ap.proofframe proof.data) then return blobs.Unavailable
+        var proof = ap.AccountProof { }
+        let signed = std.vault.accountproof v p.slot name p.account ap.BlobLogin nonce proof
+        if !signed || !ap.equal proof.account (arr 16 byte) && !ap.equal proof.account p.account || !ap.writebytes stream proof.frame then return blobs.Unavailable
         var state = ap.Session { }
         if ap.welcome r stream state != ap.Admitted then return blobs.Unavailable
       }

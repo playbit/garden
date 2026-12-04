@@ -27,7 +27,8 @@ fn main = {
     let digest = sha256 reply.data
     let want = if op == 0 then "31e4da6f026d9b7006aa88ce8b96bcf02afffa36ecedc417d71adf01c55df564" else "24311d01e7caa8c8e9a409e5d22f0d08177aba22bc64cd6cae983f84d8913032"
     assert vault.hexsame digest want
-    let frame = ap.proofframe reply.data
+    var frame = buffer 3379 byte
+    ap.proofframe reply.data frame
     assert frame.len == 3379 && frame[2] == 13 && frame[3] == 47 && frame[4] == ap.PROOF
   }
   print "accountproof: relay and blob proofs match OpenSSL and Node\n"

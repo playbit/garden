@@ -51,12 +51,16 @@ type AccountReply = rec
   account arr 16 byte,
   data buffer 3374 byte
 
-fn proofreply encoded str -> AccountReply = {
+fn proofreply encoded str, out ref ap.AccountProof -> bool = {
   if let reply = decode AccountReply encoded then {
     let zero = arr 16 byte
-    if reply.status == Ok && (reply.data.len == 64 && ap.equal reply.account zero || reply.data.len == 3374 && reply.data[0] == 1 && !ap.equal reply.account zero) then return reply
+    if reply.status == Ok && (reply.data.len == 64 && ap.equal reply.account zero || reply.data.len == 3374 && reply.data[0] == 1 && !ap.equal reply.account zero) then {
+      out.account = reply.account
+      ap.proofframe reply.data out.frame
+      return true
+    }
   }
-  AccountReply { status = Invalid }
+  false
 }
 
 fn submitproof v ref Link, slot byte, name str, identity str, login ap.Login, nonce str -> u32 = {
@@ -68,7 +72,7 @@ fn submitproof v ref Link, slot byte, name str, identity str, login ap.Login, no
   submit v SignAccount Plain (account.keyname slot) "" body[0..33 + identity.len] name
 }
 
-fn accountproof v ref Link, slot byte, name str, identity str, login ap.Login, nonce str -> AccountReply = proofreply (collect v (submitproof v slot name identity login nonce))
+fn accountproof v ref Link, slot byte, name str, identity str, login ap.Login, nonce str, out ref ap.AccountProof -> bool = proofreply (collect v (submitproof v slot name identity login nonce)) out
 
 -- A request's record, for a caller that serves or encodes it itself.
 fn request op Op, name str, data str -> opt Request = {

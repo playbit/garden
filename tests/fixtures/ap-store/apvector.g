@@ -47,7 +47,8 @@ fn main = {
   assert ap.equal (ap.transcript "localhost" seed ap.BlobLogin nonce) blob
   var signature = arr 64 byte
   for i in 0..64 { signature[i] = byte i }
-  let frame = ap.proofframe signature
+  var frame = buffer 3379 byte
+  ap.proofframe signature frame
   assert frame.len == 69 && frame[3] == 65 && frame[4] == ap.PROOF && frame[5] == 0 && frame[68] == 63
   large root sender dest
   interruptedwrites root sender dest

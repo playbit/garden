@@ -411,7 +411,7 @@ fn session t ref Transfer, profile Profile, q ref std.quic.Service, v ref std.va
     var c = connected
     if let opened = stream then {
       var s = opened
-      requestdiscovery q
+      requestdiscovery discovery
       var r = std.ap.Reader { deadline = monotime () + 10sec }
       conversation t p s r v state source version earlyjoin joined retrycold
       if r.malformed && version == epoch then std.quic.closewitherror c 1
@@ -426,9 +426,10 @@ fn conversation t ref Transfer, p ref Profile, s ref std.quic.Stream, r ref std.
     if p.email.len == 0 then return
     var nonce = arr 32 byte
     if !ap.emailchallenge r s p.email nonce || epoch != version then return
-    let proof = std.vault.accountproof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
-    if proof.status != std.vault.Ok || !ap.equal proof.account (arr 16 byte) && !ap.equal proof.account p.account || epoch != version then return
-    if !writecurrent s (ap.proofframe proof.data) version r.deadline || ap.signedin r s state != ap.Admitted || epoch != version || !ap.equal state.account p.account then return
+    var proof = ap.AccountProof { }
+    let signed = std.vault.accountproof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce proof
+    if !signed || !ap.equal proof.account (arr 16 byte) && !ap.equal proof.account p.account || epoch != version then return
+    if !writecurrent s proof.frame version r.deadline || ap.signedin r s state != ap.Admitted || epoch != version || !ap.equal state.account p.account then return
     active.token = state.token
     if ap.equal p.scope (arr 32 byte) then {
       let scoped, scope = std.vault.derive v (std.account.keyname p.slot) state.token
@@ -579,7 +580,7 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
         if ready then {
           if !std.ap.equal active.ip record[3..7] then retirediscovery ()
           for i in 0..4 { active.ip[i] = record[3 + i] }
-          requestdiscovery q
+          requestdiscovery discovery
         }
       } else if let named = profile record enrolling then {
         if !ready then {
@@ -599,7 +600,7 @@ fn unlock records rchan arr byte, service std.quic.Service, keeper std.vault.Lin
           print "Garden AP profile unlocked\n"
         }
         if !ready && (open || home) then {
-          requestdiscovery q
+          requestdiscovery discovery
           ready = send out (Some active)
           serving = ready
           if ready && home then { let _ = send notify (copy "") }
@@ -688,31 +689,30 @@ fn discoverbase q ref std.quic.Service, p ref Profile, order int -> bool = {
   false
 }
 
--- Profile updates and source reconnects share one background lookup. When
--- the endpoint changes mid-flight, the worker queries the newest profile next.
-global discoveryworker opt task int
+-- Profile updates and source reconnects wake one worker. The buffered
+-- notice covers the latest profile even when the previous lookup is pending.
+type Discovery = rec notice opt wchan bool, order int
 
-global looking bool = false
-global requesteddiscovery int = 0
+global discovery Discovery
 
-fn requestdiscovery q ref std.quic.Service = {
+fn requestdiscovery d ref Discovery = {
   if active.blobport == 0 then return
-  requesteddiscovery = discoverystart ()
-  if !looking then {
-    looking = true
-    discoveryworker = Some (go refreshprofile std.quic.Service { clone q.out })
+  d.order = discoverystart ()
+  if let signal = d.notice then {
+    let _ = select {
+      send signal true => true
+      default => false
+    }
+    d.notice = Some signal
   }
 }
 
-fn refreshprofile service std.quic.Service -> int = {
+fn refreshprofile service std.quic.Service, input rchan bool -> int = {
   var q = service
-  loop {
-    let order = requesteddiscovery
+  for _ in input {
     var p = active
-    let _ = discoverbase q p order
-    if order == requesteddiscovery then break
+    let _ = discoverbase q p discovery.order
   }
-  looking = false
   0
 }
 
@@ -783,9 +783,10 @@ fn blobstream q ref std.quic.Service, v ref std.vault.Link, p ref Profile, open 
       if !writecurrent stream (ap.identify p.account) version r.deadline then return false
       var nonce = arr 32 byte
       if !ap.challenge r stream nonce || epoch != version then return false
-      let proof = std.vault.accountproof v p.slot name p.account ap.BlobLogin nonce
-      if proof.status != std.vault.Ok || !ap.equal proof.account (arr 16 byte) && !ap.equal proof.account p.account || epoch != version then return false
-      if !writecurrent stream (ap.proofframe proof.data) version r.deadline then return false
+      var proof = ap.AccountProof { }
+      let signed = std.vault.accountproof v p.slot name p.account ap.BlobLogin nonce proof
+      if !signed || !ap.equal proof.account (arr 16 byte) && !ap.equal proof.account p.account || epoch != version then return false
+      if !writecurrent stream proof.frame version r.deadline then return false
       var state = ap.Session { }
       if ap.welcome r stream state != ap.Admitted || epoch != version then return false
       uploadconnection = Some conn
@@ -860,6 +861,9 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   if let control = compartment.out then if let selections = compartment.inbox then {
     if let timer = clock then storework.worker = Some (go store.serve quic.Service { clone q.out } timer (vault.share v) selections control started) else print "Garden AP store retry clock unavailable.\n"
   }
+  let signal, notices = channel bool 1
+  discovery.notice = Some signal
+  let _ = go refreshprofile quic.Service { clone q.out } notices
   let _ = go unlock (try setup) quic.Service { clone q.out } (vault.share v) offer (clone queue) notifyhome recover
   var t = Transfer { }
   var ready = false

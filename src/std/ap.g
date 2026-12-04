@@ -210,12 +210,13 @@ fn transcript name str, identity str, login Login, nonce str -> arr byte = {
 
 const ACCOUNT_DOMAIN str = "garden.ap.account-proof.v1"
 
-fn proofframe signature str -> buffer 3379 byte = {
+type AccountProof = rec account arr 16 byte, frame buffer 3379 byte
+
+fn proofframe signature str, out ref buffer 3379 byte = {
   assert signature.len == 64 || signature.len == 3374 && signature[0] == 1
-  var request = buffer 3379 byte
-  for b in header PROOF signature.len { push request b }
-  for b in signature { push request b }
-  request
+  trim out
+  for b in header PROOF signature.len { push out b }
+  for b in signature { push out b }
 }
 
 fn welcome r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
