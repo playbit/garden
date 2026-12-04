@@ -489,8 +489,10 @@ flowchart LR
   definition rewrites its references and those to its enum constructors.
   Moving a namespace carries its ordered entries, comments, child namespaces
   and binary leaves. References in every definition follow their target's
-  new full name. In a draft, a resolved namespace prefix follows even when
-  a later word names nothing. Export uses the shortest unambiguous spelling.
+  new full name. For a qualified missing member in a draft, the move writes
+  the known prefix as an absolute namespace. This keeps its meaning even
+  when the move brings a nearer namespace into scope. Export uses the
+  shortest unambiguous spelling for resolved definitions.
   The namespace destination must be vacant and outside the subtree. A swap
   takes three moves through a free name, then one commit. The live mirror
   transfers moved resource declarations' private bindings with its session root.

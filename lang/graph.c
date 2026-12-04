@@ -2382,9 +2382,7 @@ static int move_namespace(
     const char*     name) {
     size_t   from_len = strlen(from);
     uint32_t len = (uint32_t)strlen(name);
-    if (!graph_full_word((const uint8_t*)to, (uint32_t)strlen(to))
-        || !ns_word((const uint8_t*)name, len))
-    {
+    if (!ns_word((const uint8_t*)name, len)) {
         out_printf(g->err, "lang: invalid namespace name %s\n", to);
         return 2;
     }
@@ -2440,16 +2438,16 @@ static int move(struct graph* g, const char* session, const char* from, const ch
         out_put(g->err, "lang: cannot move from or to the root namespace\n");
         return 2;
     }
+    if (!graph_full_word((const uint8_t*)to, (uint32_t)strlen(to))) {
+        out_printf(g->err, "lang: invalid destination name %s\n", to);
+        return 2;
+    }
     uint32_t subtree = ns_full(&g->u, from);
     if (subtree && !g->u.nss[subtree].is_binary)
         return move_namespace(g, &s, subtree, from, to, to_ns, to_name);
     uint32_t d = names_full(g->ck, from);
     if (d == 0 || g->ck->defs[d].kind == D_VARIANT) {
         out_put3(g->err, "lang: no definition or namespace is named ", from, "\n");
-        return 2;
-    }
-    if (!def_word((const uint8_t*)to_name, (uint32_t)strlen(to_name))) {
-        out_put3(g->err, "lang: ", to, " is no definition's name\n");
         return 2;
     }
     struct unit* u = &g->u;

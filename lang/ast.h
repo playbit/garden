@@ -375,7 +375,6 @@ int tree_lex(struct unit* u, struct file* file, uint32_t len);
 /* The child of ns named s, 0 for none. */
 uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len);
 uint32_t ns_full(const struct unit* u, const char* path);
-bool     ns_within(const struct unit* u, uint32_t ns, uint32_t ancestor);
 /* "tests.clicker" for a namespace, "" for the root; returns buf. */
 const char* ns_str(const struct unit* u, uint32_t ns, char* buf, uint32_t max);
 

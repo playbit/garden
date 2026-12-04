@@ -237,6 +237,13 @@ grep -q 'Unresolved unknown.ns' "$OUT/error" || fail "missing namespace diagnost
 
 # Move a file and its directory together. The known prefix of a draft follows
 # the subtree, and a refused move leaves its root available for the next edit.
+# Relative draft qualifiers keep their original namespace both inside the
+# subtree and where its arrival would shadow the qualifier in another caller.
+echo 'const HERE int = 1' | graph a.store put uses lib.peer >/dev/null
+echo 'fn missing -> int = 2' | graph a.store put uses tools.peer >/dev/null
+echo 'fn draft -> int = peer.missing ()' | graph a.store put uses lib.fs >/dev/null
+echo 'const HERE int = 1' | graph a.store put uses io >/dev/null
+echo 'fn waiting -> int = io.scale 2' | graph a.store put uses tools >/dev/null
 echo 'fn circle -> lib.fs.Shape = lib.fs.Circle 2' | graph a.store put uses app >/dev/null
 before=$(graph a.store move uses lib.fs tools.io)
 for dst in app tools.io.child lib.bad-name a.b.c.d.e.f.g.h; do
@@ -247,6 +254,8 @@ done
 graph a.store export uses "$OUT/short"
 [ "$(graph a.store import uses "$OUT/short")" = "$before" ] || fail "namespace move lost its root"
 [ ! -e "$OUT/short/lib/fs.g" ] && [ -f "$OUT/short/tools/io/extra.g" ] || fail "incomplete moved subtree"
+grep -Fqx 'fn draft -> int = @lib.peer.missing ()' "$OUT/short/tools/io.g" || fail "moved caller captured"
+grep -Fqx 'fn waiting -> int = @io.scale 2' "$OUT/short/tools.g" || fail "unmoved caller captured"
 cmp "$uses/lib/fs/tool.binary.g" "$OUT/short/tools/io/tool.binary.g"
 "$lang" full "$OUT/short" app.circle | grep -Fqx 'fn circle -> @tools.io.Shape = @tools.io.Circle 2' ||
     fail "moved enum or constructor lost its binding"

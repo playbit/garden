@@ -413,6 +413,18 @@ static uint32_t qualifier_ns(struct resolver* rs, uint32_t qual) {
     return ns;
 }
 
+/* Whether namespace m is n or one under it. */
+static bool ns_within(const struct unit* u, uint32_t m, uint32_t n) {
+    /* Bound: one turn per level of the namespace, at most NS_DEPTH_MAX. */
+    for (uint32_t i = 0; m != 0 && i <= NS_DEPTH_MAX; i++) {
+        if (m == n) {
+            return true;
+        }
+        m = u->nss[m].parent;
+    }
+    return false;
+}
+
 /* What a name of nothing is read as (unresolved): a reference; a use
  * path, all of whose words name namespaces and whose first word a local
  * hides (bind_use); or a word that no name resolves, "cap @Memory"

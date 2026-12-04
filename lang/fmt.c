@@ -213,12 +213,11 @@ static void put_path(struct fmt* f, uint32_t tok, uint32_t qual, uint32_t ns, ui
          * what it was in every form */
         uint32_t prefix = 0;
         if (u->move_ns && f->form == FMT_STORED) {
-            for (uint32_t q = qual; q && at(f, q)->qualifier_ns; q = at(f, q)->next) {
-                if (ns_within(u, at(f, q)->qualifier_ns, u->move_ns)) {
-                    prefix = at(f, q)->qualifier_ns;
-                    qual = at(f, q)->next;
-                    break;
-                }
+            /* A relative qualifier may be shadowed by the move even when
+             * both the caller and the prefix are outside the moved subtree. */
+            while (qual && at(f, qual)->qualifier_ns) {
+                prefix = at(f, qual)->qualifier_ns;
+                qual = at(f, qual)->next;
             }
         }
         if (prefix) {
