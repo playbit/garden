@@ -75,6 +75,8 @@ fn integer out ref buffer byte, first byte, mask int, value int = {
 }
 
 -- accept-encoding: identity, a literal with static name reference 31
+-- A server can send its complete response and stop reading our request
+-- before FIN. Its STOP only affects the sending direction (RFC 9114 §4.1).
 fn get s ref quic.Stream, o ref Origin, digest arr 32 byte -> bool = {
   var block = buffer byte
   push block 0
@@ -97,7 +99,9 @@ fn get s ref quic.Stream, o ref Origin, digest arr 32 byte -> bool = {
   header[0] = 1
   var pos = 1
   quic.packet.put header pos block.len
-  ap.writebytes s header[0..pos] && ap.writebytes s block && quic.finish s == quic.Ok
+  if !ap.writebytes s header[0..pos] || !ap.writebytes s block then return false
+  let ended = quic.finish s
+  ended == quic.Ok || ended == quic.StreamReset
 }
 
 fn control conn ref quic.Connection -> opt quic.Stream = {
@@ -121,6 +125,8 @@ fn control conn ref quic.Connection -> opt quic.Stream = {
 -- makes the response unavailable in either position.
 const FIN int = -4
 
+const DISCONNECTED int = -5
+
 -- RFC 9114 section 8 and RFC 9204 section 6 wire errors. A descriptor
 -- mismatch or a non-200 status is a local object failure, with no wire error.
 const FRAME_UNEXPECTED int = 0x105
@@ -133,13 +139,13 @@ const DECOMPRESSION_FAILED int = 0x200
 
 fn required r ref ap.Reader, s ref quic.Stream, dst view byte -> int = {
   let status = ap.takestatus r s dst
-  if status == quic.Ok then 0 else if status == quic.Eof then -FRAME_ERROR else -1
+  if status == quic.Ok then 0 else if status == quic.Eof then -FRAME_ERROR else if status == quic.Lost then DISCONNECTED else -1
 }
 
 fn frameint r ref ap.Reader, s ref quic.Stream -> int = {
   var b = arr 8 byte
   let first = ap.takestatus r s b[0..1]
-  if first != quic.Ok then return if first == quic.Eof then FIN else -1
+  if first != quic.Ok then return if first == quic.Eof then FIN else if first == quic.Lost then DISCONNECTED else -1
   let n = int (u64 1 << u64 (b[0] >> 6))
   let failure = required r s b[1..n]
   if failure < 0 then return failure
@@ -235,5 +241,5 @@ fn read body ref Body, s ref quic.Stream, dst view byte -> int = {
     body.wireerror = u64 (0 - result)
     return -2
   }
-  result
+  if result == DISCONNECTED then -1 else result
 }

@@ -20,21 +20,27 @@ fn settings data str -> u64 = {
   0
 }
 
+-- A lost connection closes every stream. Only a stream-specific FIN or
+-- reset is evidence that a critical stream closed during the connection.
+fn criticalend status quic.Status, fincode u64 -> u64 = {
+  if status == quic.Lost then 0 else if status == quic.Eof then fincode else 0x104
+}
+
 fn control r ref ap.Reader, s ref quic.Stream -> u64 = {
   var first = true
   var previous = 0x3fffffffffffffff
   loop {
     let frame = frameint r s
-    if frame < 0 then return if frame == -FRAME_ERROR then 0x106 else 0x104
+    if frame < 0 then return if frame == DISCONNECTED then 0 else if frame == -FRAME_ERROR then 0x106 else 0x104
     let size = frameint r s
-    if size < 0 then return if size == -1 then 0x104 else 0x106
+    if size < 0 then return if size == DISCONNECTED then 0 else if size == -1 then 0x104 else 0x106
     if first && frame != 4 then return 0x10a
     if frame == 4 then {
       if !first then return 0x105
       var data = arr 4096 byte
       if size > data.len then return 0x107
       let status = ap.takestatus r s data[0..size]
-      if status != quic.Ok then return if status == quic.Eof then 0x106 else 0x104
+      if status != quic.Ok then return criticalend status 0x106
       let error = settings data[0..size]
       if error != 0 then return error
       first = false
@@ -42,7 +48,7 @@ fn control r ref ap.Reader, s ref quic.Stream -> u64 = {
       var data = arr 8 byte
       if size > 8 then return 0x106
       let status = ap.takestatus r s data[0..size]
-      if status != quic.Ok then return if status == quic.Eof then 0x106 else 0x104
+      if status != quic.Ok then return criticalend status 0x106
       var p = 0
       let id = quic.packet.number data[0..size] p
       if p != size then return 0x106
@@ -56,7 +62,7 @@ fn control r ref ap.Reader, s ref quic.Stream -> u64 = {
       while left > 0 {
         let n = if left > scratch.len then scratch.len else left
         let status = ap.takestatus r s scratch[0..n]
-        if status != quic.Ok then return if status == quic.Eof then 0x106 else 0x104
+        if status != quic.Ok then return criticalend status 0x106
         left = left - n
       }
     }
@@ -69,7 +75,8 @@ fn control r ref ap.Reader, s ref quic.Stream -> u64 = {
 fn instructions r ref ap.Reader, s ref quic.Stream, kind int -> u64 = {
   var data = arr 10 byte
   loop {
-    if !ap.take r s data[0..1] then return 0x104
+    let status = ap.takestatus r s data[0..1]
+    if status != quic.Ok then return criticalend status 0x104
     if kind == 2 then {
       if data[0] != 32 then return 0x201
     } else {
@@ -78,7 +85,8 @@ fn instructions r ref ap.Reader, s ref quic.Stream, kind int -> u64 = {
         var n = 1
         loop {
           if n == data.len then return 0x202
-          if !ap.take r s data[n..n + 1] then return 0x104
+          let next = ap.takestatus r s data[n..n + 1]
+          if next != quic.Ok then return criticalend next 0x104
           n = n + 1
           if data[n - 1] < 128 then break
         }
@@ -108,6 +116,8 @@ fn serve incoming quic.Stream, slot int, events wchan Event -> int = {
 -- the local critical stream must close even if the GET needs no more writes.
 -- Both channel calls can yield to a critical-stream worker. Handle
 -- its pending events before allowing the reader to commit a clean FIN.
+-- Once QUIC closes, each worker finishes reading its buffered bytes.
+-- Its queued protocol result must win over the global Lost status.
 fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> bool = {
   var outgoing = controlstream
   var c = connection
@@ -115,6 +125,7 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
   var workers = arr 4 Worker
   var occupied = arr 4 bool
   let events, inbox = channel Event 8
+  var active = 0
   var closing = -1
   loop {
     if closing < 0 then {
@@ -126,12 +137,13 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
     }
     let status, opened = quic.stream c quic.AcceptUni
     let outgoingstate = quic.sendstatus outgoing
-    if outgoingstate != quic.Ok then {
+    if outgoingstate != quic.Ok && outgoingstate != quic.Lost then {
       if outgoingstate == quic.StreamReset || outgoingstate == quic.Eof then quic.closewitherror c 0x104
       return false
     }
+    let lost = status == quic.Lost || outgoingstate == quic.Lost
     loop {
-      let ready = select {
+      let ready = if lost && active > 0 then recv inbox else select {
         recv inbox event => Some event
         default => None
       }
@@ -143,6 +155,7 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
         } else {
           workers[e.slot].job = None
           occupied[e.slot] = false
+          active = active - 1
         }
         if failure != 0 then {
           quic.closewitherror c failure
@@ -158,8 +171,9 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
         return false
       }
       occupied[i] = true
+      active = active + 1
       workers[i].job = Some (go serve stream i (clone events))
-    } else if status != quic.Again then return false else if closing >= 0 then {
+    } else if lost then return closing < 0 || closing == 0x100 else if status != quic.Again then return false else if closing >= 0 then {
       quic.closewitherror c (u64 closing)
       return closing == 0x100
     }

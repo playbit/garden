@@ -266,6 +266,15 @@ fn main = {
   fieldsections ()
   controls ()
   wireerrors ()
+  stoppedrequest ()
+  connectionend (decode "000400") std.quic.Lost std.quic.Lost std.quic.Ok 0
+  connectionend (decode "0240") std.quic.Lost std.quic.Again std.quic.Lost 0x201
+  connectionend (decode "0220") std.quic.Lost std.quic.Again std.quic.Lost 0
+  connectionend (decode "0340") std.quic.Lost std.quic.Lost std.quic.Lost 0
+  connectionend (decode "000400") std.quic.Eof std.quic.Lost std.quic.Lost 0x104
+  connectionend (decode "000400") std.quic.StreamReset std.quic.Lost std.quic.Lost 0x104
+  connectionend (decode "000400070100") std.quic.Lost std.quic.Lost std.quic.Lost 0x100
+  connectionend (decode "0220") std.quic.Lost std.quic.Lost std.quic.StreamReset 0x104
   checkclose std.quic.Ok 0x200
   checkclose std.quic.StreamReset 0x104
   print "quichttp3: recursive DNS, origin paths, static QPACK, Huffman padding and SETTINGS matched\n"
@@ -371,4 +380,62 @@ fn checkclose status std.quic.Status, expected u64 = {
     let close = try recv observed
     assert close.len == 16 && load u64 close 8 == expected
     assert std.ap.equal close[0..8] (encode quic.Header { op = quic.Close })
+}
+
+-- The peer stopped the request's send direction after accepting HEADERS.
+-- Its final response on the opposite direction still belongs to this GET.
+fn stoppedrequest = {
+    use std.http3 std.quic
+    let tx, _ = channel arr byte 8
+    let replies, rx = channel arr byte 8
+    var stream = quic.Stream { tx, rx }
+    assert send replies (encode quic.Header { quic.Write, quic.Ok })
+    assert send replies (encode quic.Header { quic.Write, quic.Ok })
+    assert send replies (encode quic.Header { quic.Fin, quic.StreamReset })
+    var o = try http3.base "https://peer.test"
+    assert http3.get stream o (arr 32 byte)
+    var response = arr 17 byte
+    store response 0 quic.Header { quic.WaitRead, quic.Ok }
+    let payload = decode "01030000d9000178"
+    for i in 0..payload.len { response[8 + i] = payload[i] }
+    assert send replies (copy response[0..8 + payload.len])
+    assert send replies (encode quic.Header { quic.WaitRead, quic.Eof })
+    var body = http3.Body { expected = 1 }
+    var bytes = arr 1 byte
+    assert http3.read body stream bytes == 1 && bytes[0] == 120
+    assert http3.read body stream bytes == 0
+}
+
+-- The body already received a complete response. Accept the peer stream,
+-- then report the chosen connection/local control status while its worker
+-- consumes the queued bytes and terminal status. A protocol result that
+-- precedes Lost must win even when the worker runs after the owner.
+fn connectionend data str, ending std.quic.Status, acceptstate std.quic.Status, sendstate std.quic.Status, expected u64 = {
+    use std.quic
+    let tx, observed = channel arr byte 3
+    let replies, rx = channel quic.StreamOffer 3
+    let reads, _ = channel arr byte 2
+    let answers, input = channel arr byte 2
+    var packet = arr 32 byte
+    store packet 0 quic.Header { quic.WaitRead, quic.Ok }
+    for i in 0..data.len { packet[8 + i] = data[i] }
+    assert send answers (copy packet[0..8 + data.len])
+    assert send answers (encode quic.Header { quic.WaitRead, ending })
+    assert send replies quic.StreamOffer { head = quic.Header { op = quic.AcceptUni }, out = Some reads, inbox = Some input }
+    assert send replies quic.StreamOffer { head = quic.Header { quic.AcceptUni, acceptstate } }
+    assert send replies quic.StreamOffer { head = quic.Header { op = quic.Close } }
+    let commands, _ = channel arr byte 2
+    let status, poll = channel arr byte 2
+    assert send status (encode quic.Header { op = quic.SendStatus })
+    assert send status (encode quic.Header { quic.SendStatus, sendstate })
+    let done, finish = channel u64 1
+    assert send done (u64 0x100)
+    let usable = std.http3.peer.run (quic.Connection { tx, rx }) (quic.Stream { commands, poll }) finish
+    assert usable == (expected == 0)
+    if expected != 0 then {
+        let _ = try recv observed
+        let _ = try recv observed
+        let close = try recv observed
+        assert close.len == 16 && load u64 close 8 == expected
+    }
 }
