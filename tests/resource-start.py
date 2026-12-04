@@ -27,9 +27,9 @@ def main():
         assert (r.returncode == 0) == ok, (op, args, r.returncode, r.stdout, r.stderr)
         return (r.stdout + r.stderr).strip()
 
-    def boot(*opts, grant=True, compiler=False, renderer=None, extra=None):
+    def boot(*opts, grant=True, compiler=False, renderer=None, extra=None, filesystem="_build/apps/fs.g.bin"):
         screen = ["offscreen=1"] if renderer is None else ["display=640x400", "background=1", "gpu=3"]
-        binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/fs.g.bin"]
+        binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin", filesystem]
         if renderer is not None:
             binaries += ["_build/apps/gpu.bin", renderer.resolve().relative_to(ROOT)]
         if extra is not None:
@@ -265,6 +265,13 @@ def main():
             garden("stop", "-w", "5", "2")
             success("start", cached, "after-fs-restart")
             large, quota_probe = catalog_quota(temp, second)
+            garden("halt")
+            # The fixture retires the selection after mapping a slot. Init is
+            # still waiting on Source when Source asks it for a fresh grant.
+            boot("fsids=53400-53499", filesystem="_build/tests/fspinhandoff.g.bin")
+            success("start", cached, "renew-working-tree")
+            assert wait_log("fs: retired Source grant during resource launch").count(
+                "fs: retired Source grant during resource launch") == 1
             garden("halt")
             render(sdk_render, "SDK")
             render(guest_render, "In-instance build")

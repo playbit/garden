@@ -117,6 +117,14 @@ int64_t cell_msg_send(
     const int64_t* handles,
     uint64_t       count,
     uint32_t       flags);
+struct cell_send {
+    const void* payload;
+    uint64_t    size;
+    int64_t     result;
+};
+/* Submit 1..SYS_RING_SLOT_COUNT-1 independent byte messages with SYS_MSG_NOW.
+ * Each receives its ordinary send result. Payloads stay live through the call. */
+void cell_msg_send_batch(int64_t endpoint, struct cell_send* messages, uint32_t count);
 void cell_msg_recv(int64_t endpoint, uint64_t credits);
 /* cell_msg_send and cell_wait in one doorbell (docs/mailbox.md 3), for a
  * cell that sends and then waits for the answer: one exit where the two

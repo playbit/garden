@@ -41,11 +41,30 @@ enum {
     FSHARE_FETCH = 36,
     FSHARE_MAP = 37
 };
-enum { FREAD = 1, FWRITE = 2, FEXCLUSIVE = 4, FSYNC_SAVE = 5, FDISCARD = 2, FMISSING = 1 };
+enum {
+    FREAD = 1,
+    FWRITE = 2,
+    FEXCLUSIVE = 4,
+    FSYNC_SAVE = 5,
+    FDISCARD = 2,
+    FMISSING = 1,
+    FSTALE = 5
+};
 static struct system_assets catalog;
 static int                  importing_mirror, recover_asset_pins;
 static int64_t              asset_session, asset_updates;
 static uint64_t             retired_asset_session;
+static uint64_t             asset_renew_at;
+static uint8_t              save_key[41]; /* E, grant, mount, editor request ID */
+/* One background request on the shared filesystem session. With op set,
+ * until is nonzero in flight, zero after its reply is received. */
+static struct {
+    int              op;
+    uint64_t         until;
+    struct fs_result reply;
+    uint8_t          key[sizeof save_key]; /* editor entry owning the handoff */
+    unsigned         row;
+} pin_recovery;
 struct imported_asset {
     const uint8_t*       path;
     uint32_t             path_len;
@@ -205,6 +224,8 @@ static void retire_asset_session(void) {
         if (cell_cap_drop(asset_session) < 0)
             fail("drop source asset session");
         asset_session = 0;
+        pin_recovery.until = 0;
+        pin_recovery.op = 0;
     }
 }
 /* Consume the one-shot request and restore credit before calling fs. A
@@ -236,6 +257,7 @@ static int asset_event(const struct sys_event* e) {
         {
             retire_asset_session();
             asset_session = (int64_t)e->caps[0];
+            asset_renew_at = 0;
             recover_asset_pins = asset_scope != 0;
             cell_msg_recv(asset_updates, 1);
         } else if (e->kind == SYS_EVENT_CLOSED) {
@@ -251,6 +273,13 @@ static int asset_event(const struct sys_event* e) {
         return 0;
     if (e->kind != SYS_EVENT_CLOSED && e->kind != SYS_EVENT_MESSAGE)
         return 0;
+    if (e->endpoint == (uint64_t)asset_session && pin_recovery.until && e->kind == SYS_EVENT_MESSAGE
+        && !e->ncaps && e->size >= sizeof pin_recovery.reply)
+    {
+        memcpy(&pin_recovery.reply, e->payload, sizeof pin_recovery.reply);
+        pin_recovery.until = 0;
+        return 1;
+    }
     for (uint32_t j = 0; j < e->ncaps; j++)
         if (cell_cap_drop((int64_t)e->caps[j]) < 0)
             fail("drop unusable asset reply");
@@ -261,20 +290,29 @@ static int asset_event(const struct sys_event* e) {
 /* SOURCE_ADD verifies its complete closure within one budget. Leave time for
  * committing the pin and replying before the source broker's 120 s deadline. */
 static uint64_t install_deadline;
+#define FS_WAIT_NS (10 * UINT64_C(1000000000))
 static uint64_t fs_wait_until(void) {
-    uint64_t until = build_now() + 10 * UINT64_C(1000000000);
+    uint64_t until = build_now() + FS_WAIT_NS;
     return install_deadline && install_deadline < until ? install_deadline : until;
 }
 
-/* A timed-out exchange retires its endpoint so a late reply cannot be
- * mistaken for the next operation. Ask init for the same configured grant. */
+/* Init can refuse the attach without replying. Share one outstanding
+ * renewal between the dispatcher and callers, then retry after its deadline. */
+static int request_asset_session(uint64_t now) {
+    if (now < asset_renew_at)
+        return 1;
+    if (cell_msg_send(asset_updates, NULL, 0, NULL, 0, SYS_MSG_NOW) < 0)
+        return 0;
+    asset_renew_at = now + FS_WAIT_NS;
+    return 1;
+}
 static int ensure_asset_session(void) {
     if (asset_session)
         return 1;
-    if (!asset_updates || cell_msg_send(asset_updates, NULL, 0, NULL, 0, SYS_MSG_NOW) < 0)
+    if (!asset_updates)
         return 0;
     uint64_t until = fs_wait_until();
-    while (build_now() < until) {
+    for (uint64_t now = build_now(); now < until; now = build_now()) {
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
@@ -291,6 +329,8 @@ static int ensure_asset_session(void) {
             cell_event_remove(i);
             return asset_session != 0;
         }
+        if (!request_asset_session(now))
+            return 0;
     }
     return 0;
 }
@@ -321,34 +361,9 @@ static int fs_send(struct fs_message* q, const char* name, uint32_t len, int64_t
         *gift = 0;
     return sent == 0;
 }
-static int fs_exchange(
-    struct fs_message* q,
-    const char*        path,
-    struct fs_result*  result,
-    int64_t*           memory,
-    int64_t*           gift) {
-    if (!asset_session)
-        return 0;
-    uint32_t len = path ? (uint32_t)strlen(path) : 0;
-    if (len > 2048) {
-        struct fs_message prefix = { .op = FPREFIX };
-        if (!fs_send(&prefix, path, 2048, NULL)) {
-            retire_asset_session();
-            return 0;
-        }
-        path += 2048;
-        len -= 2048;
-    }
-    cell_msg_recv(asset_session, 1);
-    if (!fs_send(q, path, len, gift)) {
-        retire_asset_session();
-        return 0;
-    }
-    uint64_t until =
-        (q->op == FSHARE_EXPORT || q->op == FSHARE_FETCH) && install_deadline
-            ? install_deadline
-            : fs_wait_until();
-    while (build_now() < until) {
+static int fs_receive(struct fs_result* result, int64_t* memory, uint64_t until) {
+    /* The reply may already be queued when a long graph operation returns. */
+    do {
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
@@ -377,13 +392,67 @@ static int fs_exchange(
                 retire_asset_session();
             return valid;
         }
-    }
+    } while (build_now() < until);
     retire_asset_session();
     return 0;
+}
+static int fs_exchange(
+    struct fs_message* q,
+    const char*        path,
+    struct fs_result*  result,
+    int64_t*           memory,
+    int64_t*           gift) {
+    if (!asset_session)
+        return 0;
+    /* A private operation shares the channel with background pin recovery.
+     * Consume its reply before sending another request on this session. */
+    if (pin_recovery.until) {
+        uint64_t until = fs_wait_until();
+        if (!fs_receive(
+                &pin_recovery.reply, NULL, pin_recovery.until < until ? pin_recovery.until : until))
+            return 0;
+        pin_recovery.until = 0;
+    }
+    uint32_t len = path ? (uint32_t)strlen(path) : 0;
+    if (len > 2048) {
+        struct fs_message prefix = { .op = FPREFIX };
+        if (!fs_send(&prefix, path, 2048, NULL)) {
+            retire_asset_session();
+            return 0;
+        }
+        path += 2048;
+        len -= 2048;
+    }
+    cell_msg_recv(asset_session, 1);
+    if (!fs_send(q, path, len, gift)) {
+        retire_asset_session();
+        return 0;
+    }
+    uint64_t until =
+        (q->op == FSHARE_EXPORT || q->op == FSHARE_FETCH) && install_deadline
+            ? install_deadline
+            : fs_wait_until();
+    return fs_receive(result, memory, until);
 }
 static int fs_call(
     struct fs_message* q, const char* path, struct fs_result* result, int64_t* memory) {
     return fs_exchange(q, path, result, memory, NULL);
+}
+/* Start a private lookup with no handles from a previous session. A retired
+ * selection can be replaced once by init, which supplies the configured scope. */
+static int begin_asset_lookup(struct fs_message* q, const char* path, struct fs_result* r) {
+    if (!ensure_asset_session())
+        return 0;
+    uint64_t until = fs_wait_until();
+    if (fs_call(q, path, r, NULL)) {
+        if (r->status != FSTALE)
+            return 1;
+        retire_asset_session();
+    } else if (build_now() >= until) {
+        return 0;
+    }
+    /* Background pin recovery may already have consumed Stale and closed the session. */
+    return ensure_asset_session() && fs_call(q, path, r, NULL);
 }
 static int close_asset(struct fs_token token, int mode, struct fs_result* r) {
     struct fs_message q = { .op = FCLOSE, .file = token, .mode = mode };
@@ -450,7 +519,7 @@ static int write_asset(
 static int retain_file(const char* name, const char* path, struct asset_binding* binding) {
     struct fs_message open = { .op = FOPEN, .mode = FREAD };
     struct fs_result  r;
-    if (!ensure_asset_session() || !fs_call(&open, path, &r, NULL) || r.status > FMISSING)
+    if (!begin_asset_lookup(&open, path, &r) || r.status > FMISSING)
         return 0;
     if (r.status)
         return 0;
@@ -656,7 +725,7 @@ static const uint8_t* retained_bytes(
         if (bytes)
             return bytes;
     }
-    if (!asset_scope || !fs_call(&grant, NULL, &r, NULL) || r.status || r.id != asset_scope)
+    if (!asset_scope || !begin_asset_lookup(&grant, NULL, &r) || r.status || r.id != asset_scope)
         return NULL;
     struct provenance p;
     provenance_key(p.key, r.filesystem, asset->path, asset->slot.digest, asset->slot.size);

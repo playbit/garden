@@ -498,7 +498,9 @@ recover the original bindings. Init asks the source cell for the exact
 payloads. Source reads each retained revision through its working-subtree
 grant. If Source attaches during membership recovery, it can request public
 receipts while it waits. Once the configured File ID becomes accessible,
-the same session can use its private subtree. Init verifies the immutable
+the same session can use its private subtree. If sign-out retired a bound
+session, Source's next private lookup receives `Stale`. It obtains the
+configured subtree from init and retries the lookup once. Init verifies the immutable
 mapping against the executable before starting the cell. G exposes each slot
 as a slice before global initializers run. A named spawn uses its enrolled
 program's mapping. A same-binary spawn

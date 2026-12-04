@@ -1,5 +1,7 @@
 -- An ordinary root client on the rebooted disk. Identity lookup, pinned
 -- heads and reverse lookup must describe the same bytes as the path.
+fn checkedbody -> std.fs.BlobInfo = std.fs.blobinfo 7 0 1701000000123 (sha256 "checked")
+
 fn main = {
   use std.fs sys.fs.blobs
   let tx, _ = endpoint fs.Attach
@@ -38,7 +40,7 @@ fn main = {
   let text = got.data[0..got.count]
   for i in 0..4 {
     let name = if i == 0 then "draft" else if i == 1 then "field notes" else if i == 2 then "final" else "checked"
-    let blob = sha256 (if i == 3 then fsepochmount.checkedbody () else fsresolver.epochs.descriptor name)
+    let blob = sha256 (if i == 3 then checkedbody () else fsresolver.epochs.descriptor name)
     fsrefs.members (ref s) blob (if blobs.same name text then 2 else 0) 0 0 0
   }
   let status, body = fs.head s report.file 0

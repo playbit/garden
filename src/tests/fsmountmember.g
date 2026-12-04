@@ -45,6 +45,25 @@ fn restore = {
   assert sys.fs.restore mount std.fs.Ok == std.fs.Ok
 }
 
+-- Supply the originating device's verified writer evidence and retained
+-- body. The signed rotation withdraws this birth and keeps its local receipt.
+fn savereceipt head std.fs.Digest = {
+  use sys.fs sys.fs.blobs
+  assert blobs.begin 5 == blobs.Ok && blobs.append "draft" == blobs.Ok
+  let pinned = blobs.seal 1 2
+  assert pinned.status == blobs.Ok
+  var replica = arr 2 u64
+  replica[0] = 37
+  let token = std.fs.Token { replica, 1 }
+  let edit = fs.publication.event token (buffer fs.resolver.Stamp)
+  var facts = buffer fs.resolver.Fact
+  push facts fs.resolver.Fact { op = fs.resolver.Birth, id = 2, parent = 1, name = "draft", rank = 1, origin = edit.stamp }
+  facts[0].fields.body = fs.resolver.Value { edit.stamp, pinned.pin.descriptor }
+  let save = fs.epochs.Save { epoch = head, key = fs.epochs.Key { token, sha256 "writer fixture" }, edit = edit }
+  var local = fs.Saved { grant = 1, request = std.fs.RequestId { 7, 1 }, info = std.fs.FileInfo { file = 2 }, savepin = true }
+  assert fs.epocharchive.receive (fs.epochwire.statement save facts) local true == std.fs.Ok
+}
+
 -- Use the normal filesystem restore path on the local immutable record
 -- store. Stop after the second owner policy's intent is durable. The next
 -- boot must finish its archive publication before admitting a session.
@@ -91,6 +110,7 @@ fn mounted phase int, owner ref std.vault.Link = {
     retain owner "epoch" fsid head entry initial anchors
     assert journal.permits custody 1 false true == std.fs.Ok
     assert journal.permits custody 1 true false == std.fs.Denied
+    savereceipt head
   }
   entry.role = membership.Reader
   entry.first = 0
@@ -147,6 +167,13 @@ fn main = {
   assert info.status == fs.Ok && info.info.filesystem[0] == 53
   if setup.phase > 0 then {
     assert (fs.open session "new" fs.WRITE (fs.any ())).status == fs.Denied
+    let id = fs.RequestId { 7, 1 }
+    let saved = fs.recover session id
+    assert saved.status == fs.Ok && saved.info.file == 2
+    let pinned = fs.call session fs.Request { op = fs.VERIFY_SAVE, request = id }
+    assert pinned.status == fs.Ok && sys.fs.blobs.same pinned.info.descriptor (fs.blobinfo 5 1 2 (sha256 "draft"))
+    let refused = fs.call session fs.Request { op = fs.RELEASE_SAVE, request = id }
+    assert refused.status == fs.Denied
     let root = fs.lookup session 1
     assert root.status == fs.Ok && (fs.info session root.file).info.file == 1
     assert (fs.close session root.file 0 fs.RequestId { }).status == fs.Ok

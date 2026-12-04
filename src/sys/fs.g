@@ -564,6 +564,7 @@ fn writable owner int, q ref std.fs.Request -> bool = {
     let mode = files[i].mode
     return mode != fs.READ && mode != fs.REFS && mode != fs.LIST
   }
+  if op == fs.RECOVER || op == fs.VERIFY_SAVE then return false
   if op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.GRANT_INFO || op == fs.RETAIN || op == fs.RETAINED_MAP || op == fs.COPY_EXPORT then return false
   true
 }
@@ -785,6 +786,7 @@ fn releasehandles owner int = {
 }
 
 -- Source can receive public receipts while its private subtree is waiting.
+-- Source can reacquire its configured subtree for a fresh private lookup.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
   use std.fs membership.journal
   var provider = dest
@@ -825,6 +827,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       }
     }
     if keeper.retired && ready == fs.Ok then {
+      if source then reply = fs.Reply { status = fs.Stale }
       releasehandles owner
       ready = fs.Denied
     }

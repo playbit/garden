@@ -18,7 +18,7 @@ fn sourcesession assets std.fs.Root, ready wchan bool, resume rchan bool -> int 
   assert grantinfo source == fs.Ok
   try send ready true
   assert try recv resume
-  assert grantinfo source == fs.Denied
+  assert grantinfo source == fs.Stale
   if let rx = source.rx then {
     if let _ = recv rx then panic "retired Source session returned a reply"
   } else panic "missing Source session reply channel"
