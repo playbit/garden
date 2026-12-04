@@ -465,10 +465,17 @@ flowchart LR
 - **Every operation reads its tree whole.** The working root's
   namespaces and definitions become the files of a tree in memory, a
   stored definition as its full form, and the compiler reads them as it
-  reads `src/`: one unit. That is milliseconds for the trees there
-  are, 2 ms to read and write `src/` and 18 ms the largest tree written
-  so far (docs/measurements/l3c-source-graph.md), and nothing in the
-  compiler is incremental to keep in step.
+  reads `src/`: one unit. Nothing in the compiler is incremental to
+  keep in step. That was 2 ms for `src/` when the graph was made
+  (docs/measurements/l3c-source-graph.md). `src/` is now some 4,300
+  definitions, and reading it for a listing takes 114 ms in the source
+  cell on the Mac and 1.4 s in a browser tab
+  (docs/measurements/source-kept-tree.md). So `show`, `find` and `list`
+  keep the tree they read, resolved, in the source cell's memory, and
+  the next of them takes it when its where names the same root, which
+  names the same contents. Any other operation drops it as it begins
+  (lang/graph.c, `graph_begin`), so a `diff` or a `hash` between two
+  lists costs the second a read.
 - **Every write is that tree edited and read again.** A put splices its
   text, in the short form as a person wrote it, into the namespace's
   file among the stored full forms; a delete drops an entry; an import
