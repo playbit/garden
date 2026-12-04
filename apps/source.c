@@ -44,13 +44,13 @@ _Static_assert(
  * host backs it where it is touched, but sv promises the start every block
  * of .bss whole and charges it to the slot's share of RAM, an eighth of
  * the machine (cell/sys.h, SYS_CELL_RAM_SIZE), so its size is what this
- * cell costs. The compiler tables and stored graph need 197,013,104 bytes.
- * At 188 MiB the binary's initial reservation is 98 blocks: the 96 past
+ * cell costs. The compiler tables and stored graph need 187,575,984 bytes.
+ * At 179 MiB the binary's initial reservation is 93 blocks: the 91 past
  * the first two, with the reply object (SOURCE_REPLY_SIZE) and an import's
- * (SOURCE_IMPORT_MAX), 201 MiB, are within the 216 MiB a slot's share is
+ * (SOURCE_IMPORT_MAX), 191 MiB, are within the 216 MiB a slot's share is
  * on the 2 GiB VM of run.sh and garden boot.
  * The start reports both sizes and ends when the work exceeds the budget. */
-#define WORK_BYTES (188u << 20)
+#define WORK_BYTES (179u << 20)
 
 static char         work[WORK_BYTES] __attribute__((aligned(16)));
 static struct graph graph;
