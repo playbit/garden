@@ -6,56 +6,49 @@ Status: design spec, draft for review. Nothing here is built.
 
 **Decided, 2026-12-04:**
 
-- The shape: a pool of worker threads inside a cell, with a scheduler in
-  the generated runtime in the manner of Go's (section 2). One thread
-  per coroutine and a pool of worker cells were both turned down.
-- The start: a form of its own, `thread_spawn f args`, and not `go`
-  alone (4.4).
+- A thread lives inside a cell. A pool of worker cells and one Linux
+  thread per coroutine were turned down (section 2).
+- A thread is its own instance of the program, with its own copy of the
+  globals, as in [Goose](https://aardappel.github.io/goose/). It shares
+  no mutable memory with the thread that started it. This replaced an
+  earlier choice of a scheduler shared by all coroutines (2.2).
+- It is started by a form of its own, `thread_spawn f args`.
+- Strict seccomp stays. A cell asks Linux for nothing new.
 
 **Open:**
 
-- Whether to build the workers at all, or to stop at fast channels
-  between cells. Section 2.2 puts two measurements before step T5. **Q0.**
-- Whether `go` becomes `coro_spawn` (4.4, **Q2**).
-- Whether a worker gets its own copy of the globals and no shared
-  scheduler, as in Goose (2.3, **Q7**). That would replace E039 and
-  most of section 5.
+- Whether a thread stays on one Linux thread for its life or may resume
+  on another (5.3, **Q1**).
+- Whether `go` becomes `coro_spawn` (4.6, **Q2**).
 
 [Concurrency invariants](concurrency.md) · [Coroutines and channels](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
 [Cells and supervisor threads](m3.md) · [Data stacks](stacks.md) · [Shared ABI](../cell/sys.h) · [Task pipes](../cell/task.h)
 
 ## Summary
 
-- G has Go's surface today: `go`, `await`, channels and `select`, as
-  stackless coroutines on the one thread of a cell. The goal is to run
-  coroutines of one program on several cores.
-- **Worker threads inside a cell**, not a pool of worker cells. A local
-  channel round trip costs 17 ns and a round trip between two cells
-  costs 50 µs. A pool of cells cannot make `go`-style code parallel at a
-  useful grain, and it would rebuild threads out of processes.
-- **Measure before changing what a cell is.** No existing program gets
-  faster from this, and a ring in shared Memory between worker cells may
-  give most of the gain for none of the changes below G (2.2).
-- **One home worker, up to three helpers.** The home worker is the cell
-  as `sv` knows it today: it alone uses the ring and reads the completion
-  queue, and it runs `main` and every `go` coroutine. Helpers run only
-  coroutines that the checker proved share no global state.
-- **Parallel start is a form of its own**, `thread_spawn f args`. `go`
-  keeps its meaning and its cost. A program without `thread_spawn`
-  compiles to the C it compiles to today and its cell is
-  single-threaded, so every current invariant holds for it as written.
-- **Globals stay unshared.** A parallel root may not reach a writable global
-  or a persistent root. Shared mutable state between workers is a
-  `cap Memory` view with atomic operations, the same mechanism worker
-  cells use.
-- **Strict seccomp stays.** The launcher creates and seals every helper
-  before the program is mapped. Workers park with `read` and wake with
-  `write` on pipes, which strict mode allows.
-- **`sv` keeps stopping the cell to serve it.** Helpers reach `sv` only
-  through the fault slot. `sv` gains one pipe and one write.
-- **Work stealing uses FIFO rings, as Go's scheduler does**, not a
-  Chase-Lev deque. The owner's end of a Chase-Lev deque is LIFO, which
-  starves a coroutine behind one that yields.
+- **A thread is the program again, on another core.** `thread_spawn f
+  args` starts `f` with a copy of the globals `f` reaches, its own
+  coroutines and channels, and its own data stacks. Inside it everything
+  in G works as it does in `main`, at the same cost.
+- **Threads share nothing but channels.** A channel whose end is given
+  to a thread carries flat values between the two, as a channel between
+  cells does. Bytes are shared the way cells share them: a Memory object
+  and the atomics.
+- **No shared scheduler.** Each thread runs today's single-thread
+  runtime on its own state. There is no stealing of coroutines and no
+  lock on a local channel.
+- **Globals become thread-local** in a program that has `thread_spawn`.
+  One register read a function finds them. A program without
+  `thread_spawn` compiles to the C it compiles to today, and its cell is
+  single-threaded.
+- **`main`'s thread keeps the supervisor.** It alone uses the ring and
+  reads the completion queue. Another thread computes and talks over
+  channels, and reaches `sv` only to grow a stack, print or fail.
+- **Strict seccomp stays.** The launcher creates and seals every Linux
+  thread of the cell before the program is mapped. They park with `read`
+  and wake with `write` on pipes.
+- **`sv` keeps stopping the cell to serve it.** It gains one pipe and
+  one write.
 
 ## 1) Where things stand
 
@@ -65,13 +58,16 @@ Status: design spec, draft for review. Nothing here is built.
 | The scheduler is one FIFO run queue of frame indices. Frames (128), channels (64), the channel arena (64 KiB) and the queue heads are plain `.bss`, used without locks. | lang/crt.c |
 | The checker assumes a coroutine has every global to itself between two suspension points. A borrow into a shrinkable global cannot be held across one. | lang.md "Binding and references", E022 |
 | `go` takes no borrow of a local, parameter, temporary or shrinkable global. Handles move into it. | lang.md "Coroutines", E021, lang/test/err_go_borrows.g |
+| `spawn f args` starts a fresh cell from the parent's binary. `sv` clears its RAM and copies the binary in, and the child runs every global initializer again. | mailbox.md 6, sv/cell.c `cell_prepare` |
+| A channel becomes a cross-cell channel when one of its ends crosses in a message or a `spawn`. Its messages are then flat. | lang.md "Channels across cells", lang/crtsv.c |
 | The launcher enters strict seccomp before any program byte is mapped. After that the task can `read`, `write`, `exit` and return from a signal. | linux/cell/launcher.c:94 |
-| The kernel hook maps into a task only if that task's seccomp mode is strict. It looks at the task the pidfd names and no other. | linux/task-map.inc |
+| Every page of a cell is a shared mapping of one file that `sv` owns. The kernel hook maps into a task only if that task's seccomp mode is strict. It looks at the task the pidfd names and no other. | linux/task-map.inc |
 | `sv` stops the task with `SIGSTOP` and waits for the stop before it reads the ring or the fault slot. It reads message payloads in place. A cell in `WAIT` stays stopped. | sv/task.c, sv/cell.c `serve_slots`, `op_wait` |
 | One command pipe, one response pipe, one ring, one completion queue, one fault slot, one 1 MiB native stack and one 64 KiB signal stack per cell. | cell/task.h, cell/sys.h, launcher.c |
+| The atomics are in the language: `std.atomic.load`, `store`, `add`, `swap`, `cas` and `fence`, sequentially consistent, on bytes such as a mapped Memory object. | lang.md "Atomics" |
 | The kernel is built for four CPUs. The web host has one. | linux/garden.config, web.md |
 
-Measured costs that decide the design, all on the M5 Max VM:
+Measured costs that shape the design, all on the M5 Max VM:
 
 | Operation | Cost | Entry |
 |---|---|---|
@@ -79,423 +75,308 @@ Measured costs that decide the design, all on the M5 Max VM:
 | One synchronous op through the ring | 22 to 25 µs | [measurements](measurements/README.md) |
 | Request and reply between two cells, one doorbell a side | 50 µs | [el0-cells](measurements/el0-cells.md) |
 | The same in G over two cross-cell channels | 104 µs | [lang-a7-actors](measurements/lang-a7-actors.md) |
+| A `SPAWN` to the child's first instruction | 2 to 3.6 ms | [cells-start-refused](measurements/cells-start-refused.md), [cell-ram-small-pages](measurements/cell-ram-small-pages.md) |
 
 ## 2) The choice
 
-Decided: **A**. B and C are recorded with the reasons they lost.
+Four shapes were weighed. **D is decided.**
 
-**A. A pool of worker threads in a cell.** A cell becomes a Linux thread
-group of up to four sealed threads in one address space with one
-capability table. The generated runtime schedules coroutines on them.
-
-**B. Single-threaded cells and a pool of worker cells.** Cells stay as
-they are. A program spawns worker cells, shares a `cap Memory` with them
-and distributes work over cross-cell channels.
-
-**C. One Linux thread per coroutine.** Every `go` gets a thread of its
-own and Linux schedules them. No scheduler in the runtime. Section 2.1.
-
-| | A: workers in a cell | B: pool of worker cells |
+| | Shape | Verdict |
 |---|---|---|
-| A channel operation between two parallel tasks | Tens of nanoseconds plus a lock | 50 µs and up, through `sv` |
-| What a parallel task can be handed | Any value, by copy or move, as `go` takes today | A flat message of at most a page, 16 slots deep |
-| Globals, data stacks, capability table | One of each. Tasks move between workers freely because frames are stackless. | One per cell. A handle is valid in one cell, so a task holding one cannot move. |
-| Smallest useful task | **Guess:** a few microseconds | **Guess:** a millisecond |
-| Memory per extra core | Share of one 2 MiB block | A cell: 4 MiB of RAM, a slot, a service thread |
-| Fault domain | The cell | The worker cell |
-| Launcher, kernel hook, `sv` | Changed, section 7 and 8 | Unchanged |
-| concurrency.md 1, 5.2, 8 | Amended, section 10 | Unchanged |
-
-B is what [concurrency.md](concurrency.md) section 1 describes, and it
-already works. What it lacks is atomics, which the atomics change adds.
-B stays the right tool when the point is isolation, or when workers are
-different programs.
-
-B cannot reach the goal. Three reasons, in order of weight:
-
-1. **Grain.** Every hand-off in B costs three thousand times what a local
-   channel costs. Code written with `go` and channels cannot be made
-   parallel by moving it to cells unless each task runs for milliseconds.
-2. **A transparent pool is threads rebuilt from processes.** To let a
-   coroutine run on whichever worker cell is free, the cells would have
-   to share the frame table, the channels and every data stack at the
-   same addresses, and a coroutine holding a capability still could not
-   move. A crash in one worker would leave that shared state torn, so
-   the fault domain would be the group anyway.
-3. **Replay is not what B keeps.** Worker cells that share Memory are
-   already outside deterministic replay. Section 5.2 of concurrency.md
-   names concurrently modified shared memory as unreplayed.
-
-A's costs are real: a kernel check, a launcher that creates threads, a
-changed invariant, and locks in the generated runtime. The design below
-confines each. A program that does not ask for parallelism is untouched
-in its source, its emitted C, its launcher path and its invariants.
-
-What would reopen this: a decision that no cell may ever hold more than
-one thread, for example to keep live migration to one register set.
-Then B with atomics is all there is, and G gets no parallel coroutines.
+| A | A pool of Linux threads in a cell and one scheduler that runs any coroutine on any of them, in the manner of Go | Turned down, 2.2 |
+| B | Single-threaded cells and a pool of worker cells | Stays as it is, 2.3 |
+| C | One Linux thread per coroutine | Turned down, 2.1 |
+| D | A thread is a second instance of the program in the cell, with its own globals | **Decided** |
 
 ### 2.1 Why not one thread per coroutine
 
-C has two real merits. The runtime needs no run queues, no stealing and
-no worker parking. And Linux preempts, so a coroutine that computes for
-a second cannot starve another, which A never gives.
+- **A coroutine switch becomes a thread switch.** Two coroutines trade a
+  message in 17 ns because a switch is a function return. With a thread
+  each it is a wake and a context switch. **Guess:** a few microseconds,
+  a hundred times slower, for every `go` in every program.
+- **Seccomp would have to widen** to admit `clone` and `futex`, or every
+  thread be made before sealing, which is a fixed pool again. A cell
+  that needs only `read`, `write`, `exit` and signal return also stays
+  easy to carry to another kernel, seL4 for one.
+- **Stacks give it nothing.** G has no recursion and keeps variable-size
+  values on data stacks, so a stackless frame is already small.
 
-It lost on four points.
+### 2.2 Why not a shared scheduler
 
-1. **A coroutine switch becomes a thread switch.** Two coroutines trade
-   a message in 17 ns today because a switch is a function return. With
-   a thread each it is a futex wake and a context switch. **Guess:** a
-   few microseconds in the guest, a hundred times slower, for every
-   `go` in every program and not only for parallel ones.
-2. **Seccomp would have to widen.** A sealed cell cannot `clone`. C
-   needs a filter that admits `clone`, `futex` and `sigaltstack`, and a
-   kernel hook that accepts that mode, or else every thread made before
-   sealing, which is a fixed pool with a queue in front of it. A cell
-   that needs only `read`, `write`, `exit` and signal return also stays
-   easy to carry to another kernel, seL4 for one.
-3. **`sv` stops the whole task before every read of cell memory.** A
-   group stop has to stop each thread. **Guess:** the cost of a ring op
-   would grow with the number of live coroutines, up to 128.
-4. **Stacks give C nothing.** G has no recursion and keeps variable-size
-   values on data stacks, so a stackless frame is already smaller than a
-   small or growable stack. Split stacks are not needed under A or C.
+A was chosen first and then replaced. Its trouble is the globals.
 
-The hard part is the same under A and C: the checker assumes a coroutine
-has every global to itself between suspension points (section 4).
+- **The checker's rule.** A coroutine has every global to itself between
+  suspension points (E022). Two coroutines on two cores break that. Go
+  accepts the race as the program's bug. In G a racing `trim` under an
+  index breaks memory safety.
+- **So A had to refuse them.** A coroutine could run on another core
+  only if the checker proved it reached no writable global. `src/` has
+  502 globals, and an app keeps its state in them, since G has no heap
+  and no closures. Most functions an app would want to run in parallel
+  would be refused.
+- **And it needed locks everywhere.** One on every channel, one on every
+  frame, one on the tables, and a protocol for a coroutine that parks on
+  one core and wakes on another.
 
-### 2.2 Whether to build this at all
+D gives a thread a copy of the globals instead. Nothing is refused for
+touching one, and the runtime inside a thread is today's, without locks.
 
-Section 2 settles which shape threads take. Whether G needs them is a
-separate question, and it is open (**Q0**).
+### 2.3 What worker cells keep
 
-**What `spawn` is today.** `spawn f args` starts a fresh cell from the
-parent's binary. It is not a copy-on-write fork: `sv` clears the child's
-RAM and copies the binary in, and the child runs every global
-initializer again ([mailbox.md](mailbox.md) 6). Nothing of the parent's
-state carries over but the arguments.
+B is what [concurrency.md](concurrency.md) section 1 describes, and it
+works today. It stays the tool when the point is isolation, when the
+workers are different programs, or when a fault must not take the
+program down. D does not replace it.
 
-| | `spawn`, a worker cell | `thread_spawn`, this design |
+A thread and a worker cell are the same kind of thing: an isolated unit
+that talks over channels. They differ in cost.
+
+| | `spawn`, a worker cell | `thread_spawn`, a thread |
 |---|---|---|
-| Start | Median 5.0 ms into a fresh slot, 2.8 ms into a used one ([cell-started](measurements/cell-started.md)) | **Guess:** under a microsecond. A frame, a queue push and at most one pipe write. |
-| A message between two running units | 50 µs, 104 µs in G | **Guess:** tens of nanoseconds |
-| What a message holds | Flat bytes, 4000 at most | Any value, handles and tasks included |
-| Memory per unit | 4 MiB of RAM, a slot, a service thread | A frame and its data stacks |
-| Writable globals | Its own, initialized again | None (E039) |
-| Shared mutable state | A Memory object and atomics | A Memory object and atomics |
+| Start | 2 to 3.6 ms before its first instruction | **Guess:** microseconds. A block of memory, a copy, a queue push, at most one pipe write. |
+| A message between two that are running | 50 µs, 104 µs in G | **Guess:** tens of nanoseconds |
+| A message | Flat, 4,000 bytes at most | Flat (4.4) |
+| Globals at the start | Initialized again | A copy of the starter's |
+| Memory | 4 MiB of RAM, a slot, a service thread | Its copy of the globals, its runtime's tables, a native stack |
 | Fault domain | The worker cell | The whole cell |
 
-**Go's property does not carry over.** In Go any goroutine may run on
-any core, so a program written with goroutines and channels spreads over
-the cores with no further thought. That rests on Go's memory rule:
-goroutines share the heap, and a race is the program's bug. G refuses
-that rule (4.4, first row) and keeps an app's state in globals. So here
-a `go` coroutine stays on the home worker, and only a coroutine the
-checker proves to share nothing runs elsewhere. No existing G program
-gets faster. A program becomes parallel where its author writes
-`thread_spawn` over a root that shares nothing.
+**A ring between cells.** With the atomics, a channel between two cells
+can be a ring in shared Memory, with `sv` entered only to wake a peer
+that sleeps. `src/tests/ringping.g` measures it (section 12). The same
+ring carries messages between threads (5.4). Putting it under the
+cross-cell channels of lang/crtsv.c is separate work.
 
-That makes a parallel coroutine the same kind of thing as a worker cell:
-an isolated unit that talks over channels, in Erlang's manner more than
-Go's. The two differ in cost, about a thousandfold in start and in
-hand-off, and in what can be handed over.
+### 2.4 Who this is for
 
-**So the question is who needs the grain in between.** A task that runs
-for milliseconds is served by worker cells today. Only threads serve a
-task of microseconds: the tiles of a frame, the parts of a digest, the
-rows of a decode, a map over a slice. **Guess:** few programs in `src/`
-have such a task now. By a grep, all 46 uses of `spawn` in `src/` are
-under `src/tests`, so no app or system program has yet reached for the
-coarse form either.
-
-**Many cores.** This design stops at four workers because the kernel is
-built for four CPUs. The limit can rise with the kernel's. What grows
-with it is the stop `sv` makes before each ring op, which must stop
-every worker (guess 1 of section 12).
-
-**The cheaper thing: fast channels between cells.** With atomics, a
-channel between two cells can be a ring in shared Memory, written in G
-as a library. A send to a running peer is then a few atomic operations
-and no trip through `sv`. **Guess:** tens of nanoseconds where the
-cross-cell channel costs 50 µs. `sv` is entered only to wake a peer that
-sleeps. Nothing changes in the launcher, the kernel hook, seccomp, `sv`
-or the invariants. This is B of section 2 with its first objection, the
-grain, mostly answered. What it leaves:
-
-- A start still costs milliseconds. A pool started once hides that.
-- A message is flat bytes. A handle, a task or a channel does not cross.
-- Each worker is a cell: 4 MiB, a slot, its own globals.
-- A clone of a Memory handle is read-only (lang.md, `clone`). **Guess:**
-  a ring therefore takes one object a direction, the sender owning the
-  data and the tail and the receiver owning the head.
-- A peer that waits either spins, which holds a core, or sleeps in `sv`
-  and costs 50 µs to wake. A parked helper costs one pipe write.
-
-**Proposed gate.** T1 to T4 change the compiler and the generated
-runtime alone. T5 changes what a cell is. Before T5, measure:
-
-1. **The ring.** A shared-memory ring between two worker cells on T1's
-   atomics: the round trip with both sides running, and with the peer
-   asleep. Baselines: 17 ns in a cell, 50 µs between cells.
-2. **The agents.** The primer-bench task of 4.4, also written with
-   worker cells and that ring: do agents get it right as often as with
-   `thread_spawn`, and at what cost in tokens.
-
-If the ring comes within about ten times of the in-cell channel and
-agents manage it, what is left of the case for T5 is the cheap start and
-the rich messages, and it should be argued again with those numbers in
-hand. Otherwise T5 goes ahead. The factor of ten is a proposal.
-
-### 2.3 A third shape: a worker with its own globals
-
-Raised on 2026-12-04, after the decision above. Not decided (**Q7**).
-
-[Goose](https://aardappel.github.io/goose/) starts a worker with
-`thread_spawn` on an OS thread. Its home page says a worker "is compiled
-as its own program with its own data stacks and its own copies of the
-globals", and that flat values cross between workers through typed
-queues by one `memcpy`. The language has no shared mutable memory, no
-locks and no atomics. A worker stays on its thread: nothing is stolen.
-
-| | Sections 3 to 5 of this spec | Goose's model |
-|---|---|---|
-| A writable global in a parallel unit | Refused (E039) | The unit has its own copy |
-| Where a unit runs | On any helper, and it may be stolen | On one thread for its life |
-| Scheduler | Shared: rings, an injection queue, stealing, locked channels | None shared. Each worker runs today's single-thread runtime. |
-| What crosses between units | Any value, over channels | Flat values, over queues |
-
-The copy answers the weakest point of 4.2. An app keeps its state in
-globals, so E039 refuses most functions an app would want to run in
-parallel. With a copy, a worker reads that state as it was at the start
-and writes only its own.
-
-It also removes most of section 5. With no shared run queue there is
-nothing to steal, and a channel inside a worker needs no lock.
-
-Garden can carry this model two ways.
-
-1. **A cell per worker.** `thread_spawn f args` is a spawn whose RAM
-   starts as a copy of the parent's and not of the pristine binary, with
-   the child entering at `f`. The cell is stopped at the `SPAWN` op, so
-   `sv` can take the copy. No registers are restored. A cell stays
-   single-threaded, and the launcher, seccomp, the kernel hook and the
-   invariants stand. It needs a fast start (2.2) and the ring between
-   cells.
-2. **A thread in the cell** with a copy of the globals for each worker,
-   as Goose does it. A start costs microseconds and no task is made. It
-   needs step T5 as written, and a way for one address space to hold
-   several sets of globals: either every global access goes through a
-   base that differs by worker, or each function a worker reaches is
-   compiled a second time.
-
-What either carrier has to settle:
-
-- **What is copied.** Runtime state (frames, channels, the completion
-  queue) starts fresh in the child. The checker knows which globals `f`
-  reaches (lang/roots.c), so the copy can be those alone.
-- **Handles.** A handle in a copied global names nothing in the child.
-  It reads as moved, or the checker refuses an `f` that reaches it.
-- **Variable-size globals.** They live on data stacks, outside `.bss`.
-  **Guess:** the copy maps a copy of each such stack's live pages.
-- **Unverified:** whether a Goose worker's globals start from the
-  spawner's current values or from their initial ones. The spec page
-  did not load past its section 5 from where this was written.
-
-The measurements of 2.2 choose the carrier: what a ring hand-off costs,
-and where the milliseconds of a spawn go.
+- **No existing program gets faster.** A program becomes parallel where
+  its author writes `thread_spawn`. In Go any goroutine may run on any
+  core. That rests on Go's memory rule, which G refuses (2.2).
+- **It serves the grain worker cells cannot.** A task that runs for
+  milliseconds is served by a cell. A task of microseconds needs a
+  thread: the tiles of a frame, the parts of a digest, the rows of a
+  decode, a map over a slice.
+- **Guess:** few programs in `src/` have such a task today. By a grep,
+  all 46 uses of `spawn` in `src/` are under `src/tests`.
 
 ## 3) The model
 
 ```mermaid
 flowchart TB
   subgraph cell["one cell: one address space, one capability table, one ring"]
-    H["home worker<br/>main and every go coroutine<br/>globals and persistent roots<br/>the ring and the completion queue"]
-    Q["injection queue"]
-    W1["helper 1<br/>parallel coroutines"]
-    W2["helper 2<br/>parallel coroutines"]
-    H -- "thread_spawn f args" --> Q
-    Q --> W1
-    Q --> W2
-    W1 -. "steal" .- W2
-    W1 -- "wakes a go coroutine: home inbox and one byte" --> H
+    subgraph M["main thread"]
+      MG["its globals<br/>its coroutines and channels<br/>persistent roots<br/>the ring and the completion queue"]
+    end
+    subgraph T1["thread 1"]
+      G1["a copy of the globals<br/>its coroutines and channels"]
+    end
+    subgraph T2["thread 2"]
+      G2["a copy of the globals<br/>its coroutines and channels"]
+    end
+    M -- "thread_spawn f args" --> T1
+    M -- "thread_spawn f args" --> T2
+    M <-- "channel, flat values" --> T1
+    T1 <-- "channel, flat values" --> T2
   end
-  H -- "doorbell and WAIT, pipes 100 and 101" --> SV["sv: the slot's service thread"]
-  W1 -. "faults only, through the fault slot" .-> SV
-  SV -- "an event on the completion queue, then one byte" --> H
+  M -- "doorbell and WAIT, pipes 100 and 101" --> SV["sv: the slot's service thread"]
+  T1 -. "faults, print and panic, through the fault slot" .-> SV
+  SV -- "an event on the completion queue, then one byte" --> M
 ```
 
-- **The home worker is the cell.** It is the launcher's first thread. It
-  runs `main`, every coroutine `go` starts, every global initializer and
-  everything that touches a global, a persistent root, the ring or the
-  completion queue. Its run queue is today's FIFO, in today's order.
-- **A helper runs parallel coroutines and nothing else.** It has a native
-  stack, a signal stack and a run queue. It never writes the ring and
-  never reads the completion queue. It reaches `sv` only when it faults.
-- **A parked helper holds no state.** Between turns its native stack
-  holds the scheduler loop alone. So a snapshot taken while every helper
-  is parked needs the home worker's registers and nothing of the helpers'.
-- **With one worker, `thread_spawn` is `go`.** On the web host, under
-  `workers=1`, or when a recorder asks for it, a parallel coroutine goes
-  on the home worker's FIFO queue and the cell is single-threaded.
-- **With helpers, the home worker does not run parallel coroutines.**
-  Coroutines are not preempted. A parallel coroutine that computes for a
-  second would stop input handling if the home worker picked it up.
+Two words, kept apart in this document:
 
-Why a word and not plain `go`: section 4.4.
+- A **thread** is what `thread_spawn` starts: an instance of the
+  program. The **main thread** is the instance that runs `main`.
+- A **worker** is a Linux thread of the cell. The **home worker** is the
+  launcher's first thread, the one `sv` knows today. A **helper** is any
+  other.
+
+What holds:
+
+- **The main thread is the cell as it is today.** It runs on the home
+  worker and nowhere else. It owns the ring, the completion queue and
+  the persistent roots.
+- **A thread owns what it can reach.** Its globals, frames, channels and
+  data stacks are its own. No other thread has a pointer into them.
+- **A thread that waits holds no native stack.** Its coroutines are
+  frames, so when all of them are parked the thread is a block of
+  memory. A snapshot taken while every thread waits needs the home
+  worker's registers alone.
+- **The capability table is the cell's.** A handle is valid on every
+  thread, so a handle can move between threads. It still has one owner.
+- **Read-only data is shared.** Constants, string literals and resources
+  are one copy for all threads.
 
 ## 4) Language and checker
 
 ### 4.1 `thread_spawn`
 
-`thread_spawn f args` starts a coroutine that may run on any worker and
-returns its `task`, as `go` does. This document calls it a **parallel
-coroutine** and `f` its **parallel root**. `await`, drop and
-cancellation are unchanged. Arguments follow `go`'s rules: values are
-copied, handles move, E021 refuses a borrow of a local, parameter,
-temporary or shrinkable global.
+`thread_spawn f args` starts a thread at `f` and returns `opt thread T`,
+where `T` is `f`'s result. It is `None` when the cell has no room for
+another thread (5.6). `f` takes no block parameter.
 
 ```
 fn digest part arr byte -> arr 32 byte = sha256 part
 
 fn main = {
-  let a = thread_spawn digest (copy data[0..HALF])
-  let b = thread_spawn digest (copy data[HALF..])
+  let a = try thread_spawn digest (copy data[0..HALF])
+  let b = try thread_spawn digest (copy data[HALF..])
   print (try await a) (try await b) "\n"
 }
 ```
 
-**The name is decided.** Three things about it to carry along:
+A pool is `tests.actors` with one word changed:
 
-- It is a form like `go f args`, not a call, because G has no function
-  values. Function values are separate work and this spec does not
-  assume them.
-- Nothing creates a thread at that point. The workers exist from launch,
-  and what starts is a coroutine that any worker may run.
-- "Thread" brings an agent's priors about shared memory and locks, which
-  the checker refuses. E039 is what corrects that prior, so its message
-  has to say what to do instead. The benchmark of 4.4 shows whether it
-  does.
+```
+fn main = {
+  let jobs, work = channel int
+  let done, results = channel int 16
+  let a = try thread_spawn worker (clone work) (clone done)
+  let b = try thread_spawn worker work done
+  for i in 1..4 { try send jobs i }
+  var sum = 0
+  for _ in 0..3 { sum = sum + try recv results }
+}
 
-### 4.2 What a parallel root may reach
+fn worker work rchan int, done wchan int = { for v in work { try send done (v * 10) } }
+```
 
-The checker already summarizes, per function instance, what it shrinks
-of each global and propagates that over the call graph (lang/roots.c,
-`global_shrinks`). The new summary has the same shape: one bit per
-instance, **home**, set when the instance or anything it calls, inlines
-or passes a block to does one of these.
+About the name:
 
-| Sets `home` | Why |
+- It is a form like `go f args` and `spawn f args`, not a call, because
+  G has no function values. Function values are separate work and this
+  spec does not assume them.
+- No Linux thread is created at that point. The workers exist from
+  launch (section 7).
+- The atomics went into a namespace, `std.atomic`. A start form names a
+  function, so it has to be a word of the language like `go` and `spawn`.
+
+### 4.2 What a thread gets
+
+- **A copy of each global `f` reaches**, as the starter has it at the
+  `thread_spawn`. Initializers do not run again. The thread's writes
+  stay in the thread, and the starter's later writes do not reach it.
+- **Its own runtime.** `go`, `await`, `channel`, `select` and `yield`
+  work inside a thread as in `main`, on the thread's own frames and
+  channels, with the same limits (5.6) and the same 17 ns.
+- **Its arguments**, by copy or by move, under 4.4.
+- **Constants and resources**, shared and read-only.
+
+The checker knows what each function instance reaches in each global
+(lang/roots.c). `lang check` prints the copy with the stack report, so
+that its cost is visible before a run: `thread fn digest copies 3
+globals, 1,240 bytes`. A variable-size global is copied with its
+elements.
+
+**Current values or initial ones (Q10).** A thread's globals could
+instead start as a cell's do, from their initializers.
+
+| | A copy of the starter's values (proposed) | Initializers run again |
+|---|---|---|
+| What the thread knows at its start | The program's state, as a fork would | Its arguments alone |
+| Cost of a start | Grows with what `f` reaches | The initializers of what `f` reaches |
+| A global that holds a handle | Refused (4.3) | Allowed when its initializer makes the handle without the ring, as `channel` does |
+| Next to `spawn` | Differs: a cell starts from initializers | The same rule for both |
+
+Goose's tutorial says a worker has "its own copies of the globals it
+uses" and that a worker which increments a global "increments its own
+copy". It does not say which values the copy starts with (guess 15).
+The copy of current values is proposed because it is what makes a
+thread cheaper to use than a cell, and not only cheaper to run: the
+state does not have to be flattened into arguments.
+
+### 4.3 What a thread cannot reach
+
+`thread_spawn f` is an error, **E039 Thread**, when `f` or anything it
+calls reaches one of these. The message names the path:
+`E039 main:2 Thread digest reaches cap Display in global win through ui.draw`.
+
+| Refused in a thread | Why | What to do instead |
+|---|---|---|
+| A global that holds a handle | A handle has one owner. A copy would make two. | Pass the handle as an argument, which moves it. |
+| A persistent root | The store has one writer, and a root is mapped once. | Read what is needed in `main` and pass it. |
+| A builtin that puts an op on the ring: `map`, `memcreate`, `memread`, `memwrite`, `walltime`, `randombytes`, `spawn`, `endpoint`, `sendraw`, `exit`, the display, input, clipboard, mailbox and record calls | The ring has one producer and the completion queue one consumer: the main thread. | Do it in `main` and send the result. |
+| A `scrub fn` | `cell_scrub_call` erases the home worker's native stack. | Call it in `main`. |
+
+Allowed, because `sv` serves them through the fault slot (section 6):
+growing and trimming a data stack, `print`, `write`, a failed check and
+`panic`.
+
+Everything else is allowed: any function, any global without a handle,
+`go`, channels, `sha256`, `encode`, `decode`, `load`, `store`,
+`monotime`, `cpuTicks`, the atomics, and `thread_spawn` itself.
+
+Two things are decided at run time, since a handle does not say where
+its object lives:
+
+- **A channel that already crossed to another cell** cannot go to a
+  thread, and a channel that went to a thread cannot go to another
+  cell. Its operations are ring ops in one case and not in the other.
+  The crossing ends the cell with a message that says so. **Q5.**
+- **Dropping a capability or a cell** is a ring op with no result. A
+  thread queues the drop for the main thread.
+
+### 4.4 What crosses between threads
+
+Arguments, the result, and every value on a channel between threads
+follow the rules lang.md gives for a message between cells: the type is
+flat, with no `ref`, `view` or bare slice. `arr T` crosses with its
+elements. Channel ends, `cap Memory` and the other transferable handles
+cross by move. A `task` stays in its thread.
+
+- **One rule for both boundaries.** What can be sent to a cell can be
+  sent to a thread, so a program moves between `spawn` and
+  `thread_spawn` by changing the word.
+- **Channels, not queues.** Goose has one queue for each type, shared
+  by all threads. G has channels with two ends that move, and a thread
+  channel is one of those.
+- **Guess:** the 4,000-byte limit of a cross-cell message need not
+  apply, since the copy is inside one address space.
+- **A channel becomes a thread channel** when one of its ends crosses,
+  as a channel becomes a cross-cell channel today. Before that it is
+  local and costs what it costs now (5.4).
+- **A mapped record**, a Memory handle with a view `in` it, crosses with
+  its mapping, which is valid in every thread. **Guess:** this needs
+  only that the checker treat it as it treats the handle.
+
+### 4.5 `await`, drop and the end of a thread
+
+| | Rule |
 |---|---|
-| Reads or writes a global that is not frozen | The checker's exclusive-access reasoning (E022) holds only if every such coroutine is on one worker. |
-| Reads, writes or commits a persistent root | Same, and the store has one writer. |
-| Calls a builtin that puts an op on the ring or reads the completion queue: `print`, `write`, `exit`, `map`, `memcreate`, `memread`, `memwrite`, `walltime`, `randombytes`, `spawn`, `endpoint`, `sendraw`, the display, input, clipboard, mailbox and record calls | The ring has one producer and the queue one consumer. |
-| Is a `scrub fn` or calls one | `cell_scrub_call` erases the home worker's fixed native stack interval. |
+| `await t` on a `thread T` | Suspends the coroutine until `f` returns, then gives `opt T`. `None` if the thread was canceled. |
+| `f` returns | The thread ends. Its remaining coroutines are canceled and its handles dropped, as at the end of `main`. |
+| Drop a `thread T` | Cancels the thread, as dropping a task cancels its coroutine. It takes effect when the thread next has no coroutine running. A thread that computes without suspending runs to its next suspension point. |
+| `main` returns or the cell exits | Every thread ends with the cell. |
+| A failed check or a fault in a thread | Ends the cell, with the message or the fault record. There is one address space. **Q4.** |
 
-A global is **frozen** when no reachable code outside its own
-initializer writes it, takes a `ref` or `view` of it, or shrinks it.
-The program is compiled whole, so this is a walk the checker can do.
-Initializers finish before any helper runs.
+### 4.6 G is written and read by agents
 
-A `thread_spawn` whose root has `home` set is an error, **E039 Shared**,
-naming the first reason on the path: `E039 main:2 Shared digest reaches
-global count through hash.note`. Nothing else is refused.
-
-What stays allowed in a parallel root: its own frame and data stacks, frozen
-globals, constants, resources, pure builtins (`sha256`, `encode`,
-`decode`, `load`, `store`, `push`, `trim`, `monotime`, `cpuTicks`),
-channels, tasks, `thread_spawn` and `go`, and views of Memory it owns.
-
-- **`go` inside a parallel coroutine** queues the new coroutine on the home
-  worker. Starting it touches only the runtime.
-- **A `ref`, `view` or `slice` parameter** of a parallel root must be rooted
-  in static data or a frozen global at every `thread_spawn` that starts it.
-- **`lang check`** prints `thread_spawn fn digest need 1` in the stack
-  report beside the `go` lines.
-
-### 4.3 What needs the home worker at run time
-
-Three things cannot be decided statically, because a handle does not
-say where its object lives.
-
-- **A channel that crossed to another cell.** Its sends and receives are
-  ring ops (lang/crtsv.c). A parallel coroutine that operates on one moves
-  to the home worker: the operation queues the coroutine on the home
-  inbox and reports "try again", and the emitted code retries there.
-  `select` already retries after a wake that completed nothing.
-  **Guess:** `send`, `recv` and `for` over a channel need the same retry
-  in lang/cco.c, and that is a small change. The alternative is that the
-  home worker performs the op for the parked coroutine.
-- **Dropping a capability, a cell or the last end of a crossed channel.**
-  These are ring ops with no result the coroutine needs. A helper queues
-  the drop on the home inbox.
-- **A failed check.** An index or arithmetic failure prints and traps.
-  On a helper the message goes through the fault slot, which already
-  carries `WRITE` and `PANIC` (sv/cell.c `cell_fault_call`).
-
-### 4.4 Alternatives for globals, and the start form
-
-| Rule | Verdict |
-|---|---|
-| Go's: any coroutine touches any global, and a race is the program's bug | No. A racing `trim` under an index, or a torn `buffer` header, breaks memory safety, and E022 would prove nothing. |
-| Globals are read-only after initialization in a program that asks for workers | No. `src/` has 502 globals. G has no heap and no closures, so an app's state lives in globals. Almost no real program could opt in. |
-| Lock types or `atomic T` globals | Not now. Locks need scopes the borrow rules do not have, and they bring deadlock. Memory views with atomics cover the need (4.5). |
-| Plain `go` runs in parallel wherever the checker proves it safe | No, see below. |
-| `thread_spawn` must be proved safe | **Decided.** |
-
-The last two rows were **Q1**: `go` alone, with the compiler choosing
-which coroutines helpers may take, or a start form of its own. It was
-decided for the form on 2026-12-04, to be checked by measurement. Both
-share every mechanism in this document. They differ in one policy bit:
-which roots a helper may take. So the measurement can still overturn it.
-
-For `go` alone: no new surface, nothing to add to the primer, and a
-program cannot misuse a word that does not exist. Three things speak
-against it.
-
-1. **Existing programs change behavior without a source change.** Today
-   a coroutine cannot have run before its starter suspends. `src/` has
-   115 uses of `go`. Some would start racing their starter through
-   channels and `select` with `default`.
-2. **Chatty coroutines get slower.** Most `go` today is for waiting, not
-   for computing. A coroutine that exchanges small messages with `main`
-   costs 17 ns a round trip on one worker and a pipe wake on two. Go
-   hides this with preemption, spinning threads and a guarded `runnext`
-   slot. G has no preemption, so the home worker cannot safely pick up a
-   free coroutine either.
-3. **Silent cliffs.** A `print` added for debugging would silently make
-   a coroutine serial. With `thread_spawn` it is an error that names
-   the reason.
-
-**G is written and read by agents, and that weighs toward the form.**
-
-- An agent learns from the compiler, not from a profiler. A start form
-  makes "this runs on another core" a claim the checker refuses with a
-  reason. Under inference the same mistake compiles and runs on one
-  core, and an agent does not notice slow.
-- An agent edits far from the start site. The error at the
-  `thread_spawn` names the path to the edit that broke it.
-- An agent reads one definition at a time (`lang show`). Under
-  inference nobody can tell from `go f` whether it runs in parallel
-  without the whole program.
+- **A start form says it in the source.** An agent reads one definition
+  at a time (`lang show`). `thread_spawn f` tells it that `f` runs on
+  another core with its own globals, without the rest of the program.
+- **The compiler refuses with a reason.** An agent learns from an error,
+  not from a profiler. E039 names the path to what cannot be reached and
+  what to do instead.
+- **The copy is the trap.** A thread that writes a global and expects
+  `main` to see it compiles and runs wrong. Goose accepts this. **Guess:**
+  the copy line of `lang check` and one sentence in the primer are
+  enough. The benchmark below is the check.
+- **"Thread" brings priors** about shared memory and locks. The model
+  here has neither.
 
 **Measure it** (agreed). [tools/primer-bench](../tools/primer-bench/README.md)
-grades agents writing whole programs from the primer, a coroutine
-pipeline and a worker-cell task among them. All 130 runs of its 13 tasks
-pass today ([g-primer](measurements/g-primer.md)). Add one task that
-needs parallel work and run it under each surface:
+grades agents writing whole programs from the primer. All 130 runs of
+its 13 tasks pass today ([g-primer](measurements/g-primer.md)). Add one
+task that needs parallel work and one that tempts the copy trap, and run
+them under each surface:
 
-| Variant | Starts a coroutine | Starts a parallel coroutine |
+| Variant | Starts a coroutine | Starts a thread |
 |---|---|---|
 | a | `go f` | `thread_spawn f` |
 | b | `coro_spawn f` | `thread_spawn f` |
-| c, the control | `go f` | `go f`, the compiler choosing |
-| d, for 2.2 | `go f` | none: worker cells and a shared ring |
 
 Graded: the pass rate, the tokens an agent spends, the primer's size,
 and under b whether the 13 existing tasks still all pass. Step T3 is
-enough to run a to c, since it checks `thread_spawn` and emits it as
-`go`. The benchmark then shows whether agents write roots the checker
-accepts, not how fast they run.
+enough to run it.
 
 **Renaming `go` to `coro_spawn` (Q2).**
 
@@ -504,33 +385,21 @@ accepts, not how fast they run.
   another core, which is false in G.
 - Against: `go` with `await` and channels is a surface agents already
   write correctly. `src/` has 115 uses, and the primer, lang.md and the
-  fixtures change with them. No form or builtin of G has an underscore
-  today (`memcreate`, `sendraw`, `atomicload`), so both names would be
-  the first.
+  fixtures change with them. No keyword or builtin of G has an
+  underscore today.
 - Proposed: take the rename if variant b does no worse than a, as a
   change of its own that renames every use at once with no alias.
 
-### 4.5 Sharing bytes, and atomics
+### 4.7 Sharing bytes
 
-Two coroutines on two workers share mutable state the way two cells do:
-a Memory object and atomic operations on it. A Memory handle, or a
-record with a view `in` it, moves into a parallel coroutine as it moves
-into `go` today (lang/test/err_go_borrows.g, cases `k` and `m1`).
-**Guess:** the mapped-record form needs no checker change.
+Two threads share mutable bytes the way two cells do: a Memory object
+and `std.atomic`. `main` creates and maps the object, since both are
+ring ops, and gives a thread a mapped record of it or of a clone.
 
-The atomics are the ones the atomics change adds: load, store, add,
-swap, compare-and-swap and fence on a `view byte` at an aligned offset,
-sequentially consistent only. LSE is on every target, so each is one
-instruction. This spec asks nothing more of that change.
-
-No `atomic T` type and no atomic globals in this step. Nothing here
-shares a global between workers, so nothing would call them (AGENTS.md
-2.2).
-
-**Limit to know about.** A clone of a Memory handle is read-only, so two
-coroutines cannot both write one object, in a cell or across cells. A
-parallel fill of one buffer by disjoint parts is not expressible. That
-is the single-writer rule of m2.md 1 and it predates this work. **Q5.**
+A clone of a Memory handle is read-only, in a cell or across cells. So
+two threads cannot both write one object, and a parallel fill of one
+buffer by disjoint parts is not expressible. That is the single-writer
+rule of m2.md 1 and it predates this work. **Q6.**
 
 ## 5) The generated runtime (lang/crt.c)
 
@@ -539,112 +408,187 @@ The build already requires identical C for identical input
 (lang_plan.md 2), so a test can hold this. What follows is emitted only
 for a program with `thread_spawn`.
 
-### 5.1 Queues
+### 5.1 Thread-local globals
 
-- **Home run queue.** Today's FIFO, private to the home worker.
-- **Home inbox.** A locked FIFO of small records: a coroutine now ready
-  for the home worker, or a deferred drop (4.3). Any worker appends. The
-  home worker drains it between turns.
-- **Injection queue.** A locked FIFO of parallel coroutines made ready by
-  the home worker. Helpers take from it.
-- **Helper ring.** One per helper: a fixed ring of 128 frame indices,
-  the frame limit, so it cannot overflow. The owner pushes at the tail.
-  The owner and thieves take from the head with one compare-and-swap.
-  This is Go's `runq`, without `runnext`.
+Every global of the program and every table of the generated runtime is
+emitted `_Thread_local`. A thread's **block** is the memory that holds
+its set. `TPIDR_EL0` points at the block of the thread a worker is
+running, and EL0 may write that register.
 
-A helper looks in its ring, then the injection queue, then the other
-helpers' rings, then parks.
+- **Cost of an access.** clang's local-exec model for the cell target
+  reads `TPIDR_EL0` once in a function and adds a constant for each
+  global. Checked by compiling for `aarch64-unknown-none-elf`: one `mrs`
+  a function, no call.
+- **The main thread's block** is the image's own `.tdata` and `.tbss`,
+  used in place. cell/start.S sets `TPIDR_EL0` to it before `cell_main`.
+- **Two parts.** The emitter puts the program's globals in one named
+  section and the runtime's state in another, so that a start copies
+  from the first and clears the second. Checked: clang accepts a named
+  section on a thread-local.
+- **The cell runtime in `cell/` is not thread-local.** Its state is the
+  cell's, and it takes locks (section 6).
+- **The scheduler state in one struct.** The change that moves
+  lang/crt.c's scheduler state into a struct makes that struct the
+  thread-local, which is one base address for the whole runtime.
 
-**Why not Chase-Lev.** Its owner pops the newest entry. `yield` promises
-the end of the queue (lang.md 4), and a coroutine that yields in a loop
-would be popped again at once, ahead of everything older. Chase-Lev fits
-recursive fork and join, which G cannot write, since calls do not recurse.
+### 5.2 Starting a thread
 
-**Decision proposed, staged.** With three helpers at most, the injection
-queue alone may measure the same as rings with stealing. Step T4 ships
-the injection queue, measures, then adds the rings with the measurement
-that shows what they buy (AGENTS.md 2.5).
+```mermaid
+sequenceDiagram
+  participant S as starter, on its worker
+  participant B as the new thread's block
+  participant Q as ready queue
+  participant H as a parked helper
+  S->>S: take a free thread slot, or give None
+  S->>B: copy the globals f reaches, with the elements of variable-size ones
+  S->>B: clear the runtime's state
+  S->>B: write f's arguments into its first frame, moving handles
+  S->>Q: push the thread
+  S->>H: one byte on the helper pipe, if a helper is parked
+  H->>H: TPIDR_EL0 = the block#59; run the thread's scheduler
+```
 
-### 5.2 Locks
+- **The starter copies.** It is the only writer of its globals, and it
+  is not at a suspension point, so the copy is consistent with no lock.
+- **The copy is of what `f` reaches.** The emitter writes one copy
+  routine for each function named in a `thread_spawn`. A fixed-size
+  global is a `memcpy`. A variable-size global gets a data stack in the
+  new thread and its live bytes.
+- **`thread_spawn` does not suspend.** It returns the handle at once.
+- **Guess:** a start costs a few microseconds for a thread that reaches
+  a few kilobytes of globals.
 
-All are spin locks on one word, taken for tens of instructions.
+### 5.3 Which worker runs a thread
 
-| Lock | Guards |
-|---|---|
-| One per channel record | Its buffer, counts and wait queues. `select` takes its channels' locks in ascending channel index. |
-| One per frame | The task's status, awaiter, `dropped` and `canceled`. |
-| Table lock | Frame slots and generations, the data-stack bitmap, channel slots and the arena. Taken at `go`, `thread_spawn`, `channel` and release, not per message. |
-| Home inbox, injection queue | Themselves. |
+**Proposed (Q1): a thread runs on one worker at a time, and may resume
+on another.**
 
-The scheduler state of the home worker and the cross-cell state in
-lang/crtsv.c (credits, pulls, the stash) stay unlocked and home-only.
+A thread is in one of three states: **waiting** (every coroutine
+parked), **ready** (queued for a worker) or **running**. One
+compare-and-swap moves it.
 
-### 5.3 Parking and waking a coroutine
+- A helper takes a ready thread from the ready queue, points `TPIDR_EL0`
+  at its block and runs its scheduler loop, which is today's `g_sched`.
+- When the loop has nothing runnable, the thread becomes waiting and the
+  helper takes the next ready thread, or parks (5.5).
+- Whoever makes one of its coroutines runnable (5.4) moves it from
+  waiting to ready and pushes it.
+- The main thread never enters the ready queue. It runs on the home
+  worker.
+- With helpers, the home worker runs no other thread. Coroutines are not
+  preempted, so a thread that computes for a second would stop input
+  handling there.
+- With no helper, the home worker runs ready threads when the main
+  thread has nothing runnable. A cell started with `workers=1` is
+  single-threaded and its schedule is a function of its input.
 
-Today `g_fire` unlinks the woken coroutine's other cases from their
-channels, and the scheduler reads a frame's status after its function
-returns. Neither survives a second worker. Four rules replace them.
+Why this and not one helper for the life of a thread, as in Goose:
 
-1. **Publish last.** A parking coroutine writes its resume point and its
-   wait records before the unlock that makes it visible, and touches
-   nothing of its frame after. The root function returns whether it
-   parked or ended. The scheduler does not look at the frame to find out.
-2. **Claim first.** A waker claims a parked coroutine with one
-   compare-and-swap on its `fired` word before it copies a value or
-   queues it. A queue node whose coroutine is already claimed is dropped.
-3. **The woken coroutine unlinks itself.** Its remaining nodes leave
-   their queues in the resume helper, under each channel's lock, where
-   `g_unlink` is called today.
-4. **Ready goes where it belongs.** A `go` coroutine goes to the home
-   inbox, or straight on the home queue when the home worker woke it. A
-   parallel coroutine goes on the waker's ring, or the injection queue when
-   the home worker woke it.
+| | A thread may resume on another worker | A thread keeps its helper |
+|---|---|---|
+| Live threads | Up to the thread slots, on any number of workers | At most the helpers |
+| One CPU, or `workers=1` | Works, on the home worker | `thread_spawn` gives `None`, or helpers must always exist |
+| A recorder | Starts the cell with one worker | Cannot make the schedule repeat |
+| Before step T5 | Threads run on the home worker, so T3 and T4 can be tested | Nothing runs until T5 |
+| Cost | A state word and a queue | One pipe a helper, to wake the right one |
 
-### 5.4 Parking and waking a worker
+Moving is safe because a waiting thread is a block of memory and holds
+no native stack. Nothing is stolen: there is one ready queue, a locked
+FIFO of thread indices.
+
+- **Fairness.** A thread that always has a runnable coroutine would keep
+  its helper. Its loop returns to the helper after a bounded number of
+  turns when the ready queue is not empty, and the thread goes to the
+  queue's end.
+- **A coroutine that computes without suspending** keeps its worker, as
+  it does today. That is what a helper is for.
+
+### 5.4 Channels between threads
+
+A local channel is as it is today: a record in the thread's own tables,
+used without a lock, 17 ns a round trip.
+
+A channel becomes a **thread channel** when one of its ends crosses to
+another thread in a `thread_spawn` or in a message. The runtime then
+moves it to a table that is the cell's and not a thread's, with its
+buffered values in order, as lang/crtsv.c promotes a channel that
+crosses to a cell.
+
+- **The record** is a ring of fixed slots with a head, a tail and two
+  lists of waiters, under one spin lock on one word. Ends can be cloned,
+  so there may be many senders and many receivers.
+- **A waiter** is a thread index, a frame index and the frame's
+  generation.
+- **Waking a waiter** in another thread: claim it with one
+  compare-and-swap on the frame's `fired` word, append its frame index
+  to that thread's **inbox**, a locked list in the cell's memory, and
+  move the thread from waiting to ready. A thread drains its inbox into
+  its run queue between turns.
+- **`select`** over thread channels takes their locks in ascending
+  index. A woken coroutine unlinks its other cases itself, under each
+  channel's lock.
+- **Semantics** are those of a channel across cells (lang.md "Channels
+  across cells"): the declared depth, 16 at most, and a send that
+  completes when the value is buffered or taken.
+- **The thread record** has the same shape for `await`: a status, the
+  result's bytes and one waiter.
+
+**Guess:** a hand-off between two running threads costs tens of
+nanoseconds, the lock and the copy. The ring measured between two cells
+(section 12) is the lock-free form of the same record for one sender
+and one receiver. Start with the lock, and take the lock-free ring where
+a measurement asks for it.
+
+**Proposed:** compile the generated runtime for the Mac with a pthread
+shim and run a seeded stress test under ThreadSanitizer before any
+helper exists in a cell. A lost wake would hide in 5.4 and 5.5.
+
+### 5.5 Parking and waking a worker
 
 Two pipes carry wakes, one byte each (section 7).
 
-- **A helper** with nothing to take adds itself to the parked count,
-  looks once more, then reads the helper pipe. Whoever queues a `thread_spawn`
-  coroutine writes one byte if the parked count is not zero. The pipe is
-  a counting semaphore: any parked helper may take the byte.
-- **The home worker** with nothing to run does one of two things. If
-  every helper is parked and every queue is empty, the cell is idle: it
-  issues `WAIT` as today, or reports the deadlock as today. Otherwise
-  helpers are still working: it sets an idle flag, looks once more at
-  its inbox and the completion queue, and reads the home pipe.
-- **Who wakes the home worker:** a worker that appends to the inbox, `sv`
-  after it puts an event on the queue of a running cell (section 8), and
-  the helper whose parking makes the last one, so that the home worker
-  sees the cell idle and issues the `WAIT`.
+- **A helper** with no ready thread adds itself to the parked count,
+  looks once more, then reads the helper pipe. Whoever pushes a ready
+  thread writes one byte if the parked count is not zero. The pipe is a
+  counting semaphore: any parked helper may take the byte.
+- **The home worker**, when the main thread has nothing runnable, does
+  one of two things. If every other thread is waiting, the cell is idle:
+  it issues `WAIT` as today, or reports the deadlock as today.
+  Otherwise it sets an idle flag, looks once more at its inbox and the
+  completion queue, and reads the home pipe.
+- **Who wakes the home worker:** a thread that appends to the main
+  thread's inbox, `sv` after it puts an event on the queue of a running
+  cell (section 8), and the helper whose thread was the last to start
+  waiting, so that the home worker sees the cell idle and issues `WAIT`.
 
 So `WAIT` still means the whole cell is idle. `sv`'s deadlock rule, the
-hand-off of m3.md 2 and the states the inspector shows read as they do now.
+hand-off of m3.md 2 and the states the inspector shows read as they do
+now.
 
-This protocol is where a lost wake would hide. **Proposed:** compile the
-generated runtime for the Mac with a pthread shim and run it under
-ThreadSanitizer with a seeded stress test, before any helper exists in a
-cell. **Guess:** the freestanding shim in `lang/cell/` makes that cheap.
+### 5.6 Limits
 
-### 5.5 Limits
-
-Unchanged: 128 frames, 64 channels, 64 KiB of channel buffers, 64 data
-stacks, per cell. A parallel coroutine takes its data stacks from the same
-64. A stack belongs to one coroutine and a coroutine runs on one worker
-at a time, so growth and `trim` need nothing beyond the lock in 6.
+| Limit | Value | Note |
+|---|---|---|
+| Threads in a cell, with the main thread | 8 | **Guess.** A slot is a state word, an inbox and a block. |
+| Workers in a cell | 4 | `SYS_WORKERS_MAX`, section 9. |
+| Frames, channels, channel buffer space | 128, 64, 64 KiB, in each thread | Today's, now a thread's. |
+| Thread channels in a cell | 64 | **Guess.** |
+| Data stacks | 64 in a cell today | **Q3:** a thread's copy of variable-size globals takes stacks, so 64 for the cell may be few. |
+| A thread's block | The program's globals and the runtime's tables | From the cell's RAM, at the start. Its size is known at link time. |
 
 ## 6) The cell runtime (cell/)
 
-- **Which worker am I.** `TPIDR_EL0` holds the worker index. The worker
-  entry in cell/start.S writes it, which EL0 may do. A program that
-  overwrites it harms itself only.
-- **The ring stays the home worker's.** On a helper, `hcall` always takes
-  the fault-slot path, as it does today inside a fault
+- **Which thread am I.** `TPIDR_EL0` holds the block of the thread a
+  worker runs. The cell runtime does not read it. It finds its worker,
+  where it needs one, from the native stack it is on.
+- **The ring stays the home worker's.** On a helper, `hcall` always
+  takes the fault-slot path, as it does today inside a fault
   (`cell_handling_fault`). The ops `sv` serves there are `STACK_MAP`,
   `STACK_UNMAP`, `SPACE_MAP`, `SPACE_GROW`, `WRITE` and `PANIC`
-  (sv/cell.c `cell_fault_call`), which is what growing, trimming and
-  failing need. An explicit `trim` on a helper therefore uses the fault
-  slot where the home worker uses the ring (cell/stack.c `trim_pages`).
+  (sv/cell.c `cell_fault_call`), which is what growing, trimming,
+  printing and failing need. An explicit `trim` on a helper therefore
+  uses the fault slot where the home worker uses the ring
+  (cell/stack.c `trim_pages`).
 - **One exchange on the pipes at a time.** A spin lock, the pipe lock,
   is held from the write of an event to the read of its answer in
   cell/task.S. `sv` then sees one event and answers one byte, as now,
@@ -659,8 +603,7 @@ at a time, so growth and `trim` need nothing beyond the lock in 6.
   pipe lock. **Guess:** nothing in cell/stack.c touches a data-stack
   address while it holds its state, so a fault inside it is only a RAM
   commit, which needs the pipe lock alone.
-- **A fault on any worker ends the cell**, with the fault record. There
-  is no fault domain smaller than the address space.
+- **A fault on any worker ends the cell**, with the fault record.
 - **Atomics in C.** The runtime uses `__atomic_*` builtins. **Guess:**
   with LSE in the target and `-mno-outline-atomics`, clang emits them
   inline and no compiler-rt symbol is needed (AGENTS.md 5).
@@ -696,7 +639,8 @@ sequenceDiagram
 - **Why pipes and not a filter that allows `futex`.** A filter widens
   what a cell's bytes can reach in the kernel, needs a BPF program to
   audit, and the kernel hook would have to accept a second mode. `read`
-  and `write` are already allowed, and a pipe is a semaphore.
+  and `write` are already allowed, and a pipe is a semaphore. It also
+  keeps a cell easy to carry to another kernel.
 - **Two more pipes**, made by `sv` beside the two it makes now, only for
   a cell that gets helpers. The home pipe: the home worker reads, helpers
   and `sv` write. The helper pipe: helpers read, any worker writes. Both
@@ -706,7 +650,7 @@ sequenceDiagram
   `.bss`, as the one today. `sigaltstack` is per thread. The handlers
   are shared.
 - **A helper waits in launcher code** until the first wake. A program
-  that never wakes one never runs one.
+  that never starts a thread never runs one.
 - **Before sealing, a failure ends the group** with `exit_group`, which
   is still allowed then.
 - **The worker count** reaches the launcher as its argument. **Guess:**
@@ -724,7 +668,8 @@ with line links (AGENTS.md 3.9).
 **Unchanged:** one service thread per slot, `sv_lock`, the drain, the
 stop before every read of cell memory, `WAIT` and its parking, the
 hand-off, pause, stack eviction, the deadlock rule, the event format.
-`SIGSTOP` stops a thread group as it stops a task.
+`SIGSTOP` stops a thread group as it stops a task. `sv` does not know
+what a thread is: it sees workers, and only as a count.
 
 **Changed:**
 
@@ -737,12 +682,11 @@ hand-off, pause, stack eviction, the deadlock rule, the event format.
 | sv/cell.c, RAM | The start's commit and the share's charge step over the worker block as they step over the boot block. |
 | sv/vm.h, sv/task.c comments | "single-threaded" becomes "one home thread". |
 
-**Why keep the stop.** The alternative is that `sv`
-copy every slot and buffer once and stop nothing. That removes the cost
-below, and it may speed every cell. It is also a rewrite of the rule
-`sv` is built on, across dozens of reads of cell memory. Helpers do not
-need it: they reach `sv` only to grow a stack or commit RAM. Keep it as
-a separate change with its own measurement.
+**Why keep the stop.** The alternative is that `sv` copy every slot and
+buffer once and stop nothing. That may speed every cell. It is also a
+rewrite of the rule `sv` is built on, across dozens of reads of cell
+memory. Helpers do not need it: they reach `sv` only through the fault
+slot. Keep it as a separate change with its own measurement.
 
 **What the stop costs with helpers. Guess:** a group stop wakes every
 parked helper to stop it and again to continue it, so each doorbell of a
@@ -756,10 +700,10 @@ Compiled G never does either. Native code that does it on a helper
 leaves the cell one worker short. On the home worker it leaves a cell
 that `sv` sees as running forever, as it sees an endless loop today.
 **Guess:** a zombie leader still reports group stops, so `sv` would not
-notice. **Q4.**
+notice. **Q7.**
 
-**The web host** has one CPU, so every cell there gets one worker and
-the launcher never calls `clone`.
+**The web host** has one CPU, so every cell there gets one worker, the
+launcher never calls `clone`, and threads run on the home worker (5.3).
 
 ## 9) ABI: cell/sys.h and cell/task.h
 
@@ -768,19 +712,16 @@ the launcher never calls `clone`.
 | `SYS_BINARY_WORKERS` | a 32-bit word in the binary header after the ISA word | The most workers the program can use: 1, or `SYS_WORKERS_MAX` when it has a `thread_spawn`. `sv` reads the header words at every start already. Not a bit of the flags word: that word can be a 4-aligned address, so only bits 0 and 1 are free in it (lang/croot.c). |
 | `SYS_BINARY_WORKER` | a branch in the binary header after that word | Where the launcher enters a helper, as `SYS_BINARY_FAULT` is where it enters a fault. |
 | `SYS_WORKERS_MAX` | 4 | `CONFIG_NR_CPUS`, the Pi 5's cores and the CPUs vzrun gives. |
-| `SYS_WORKER_BLOCK_IPA` | the block below `SYS_BOOT_BLOCK_IPA` | Three native stacks of 512 KiB, each above 128 KiB that `sv` never maps. Committed at the start, only for a binary with the flag. **Guess:** 512 KiB is enough. The home stack is 1 MiB. |
+| `SYS_WORKER_BLOCK_IPA` | the block below `SYS_BOOT_BLOCK_IPA` | Three native stacks of 512 KiB, each above 128 KiB that `sv` never maps. Committed at the start, only for a binary with the word. **Guess:** 512 KiB is enough. The home stack is 1 MiB. |
 | `sys_boot_info.workers` | a new field | The count `sv` granted. Changes the struct's size and `SYS_BOOT_MAGIC`. |
 | `TASK_PARK_FD`, `TASK_WAKE_FD` | 102, 103 | The home pipe: read end, write end. |
 | `TASK_HELPER_PARK_FD`, `TASK_HELPER_WAKE_FD` | 104, 105 | The helper pipe. |
 | `task_park`, `task_wake` | two stubs in cell/task.S | `read` and `write` of one byte, with the `EINTR` retry the existing stubs have. |
 
 `struct task_event`, the ring, the completion queue and the fault slot
-do not change.
-
-An alternative to the worker block needs no memory-map change: a helper's
-native stack in a reserved data-stack slot, mapped by the existing
-`STACK_MAP` path. It costs more of the share, since each alias page is
-charged 16 KiB (stacks.md 6). Decide at T5 with numbers.
+do not change. Thread blocks, the ready queue, the inboxes and the
+thread channels are the program's memory, inside its RAM. `sv` and the
+ABI do not see them. cell/cell.ld gains the two thread-local sections.
 
 ## 10) Amendments to the docs
 
@@ -788,7 +729,7 @@ AGENTS.md asks that the vision change in a change of its own. The vision
 section of project.md says nothing of threads, so it does not change.
 What changes is an invariant of concurrency.md, which binds every
 milestone. That amendment goes first, alone, as a docs-only change, and
-no code lands before a person has accepted it.
+no code below G lands before a person has accepted it.
 
 ### concurrency.md 1, "Many cores", first paragraph
 
@@ -800,20 +741,20 @@ no code lands before a person has accepted it.
 >
 > A program can ask for **helper threads** in its cell (docs/lang.md 4,
 > `thread_spawn`). The launcher creates and seals them before the
-> program is mapped. A helper runs only coroutines that the compiler proved reach
-> no global, no persistent root and no supervisor operation. It shares
-> the cell's address space and capability table, never touches the ring,
-> and reaches the supervisor only through the fault slot. A cell without
-> helpers is single-threaded, and everything this document says of a
-> single-threaded cell holds for it.
+> program is mapped. A helper runs a second instance of the program
+> that has its own copy of the globals and shares no mutable memory with
+> the first. It shares the cell's address space and capability table,
+> never touches the ring, and reaches the supervisor only through the
+> fault slot. A cell without helpers is single-threaded, and everything
+> this document says of a single-threaded cell holds for it.
 
 The second paragraph, on worker cells sharing Memory, stays. Add one
-sentence: "Helpers share bytes the same way, through a Memory view and
+sentence: "Threads share bytes the same way, through a Memory view and
 atomic operations."
 
 ### concurrency.md 2, the table
 
-> | Execution context | Per thread: user registers, FP/SIMD state, and any interrupted signal frame, including the Linux alternate stack. A helper that is parked holds none: a snapshot taken while every helper is parked needs the home thread's alone, and the destination's launcher makes new helpers. |
+> | Execution context | Per Linux thread: user registers, FP/SIMD state, and any interrupted signal frame, including the Linux alternate stack. A helper that is parked holds none: a snapshot taken while every helper is parked needs the home thread's alone, and the destination's launcher makes new helpers. |
 
 ### concurrency.md 5.2, first paragraph and the invariant
 
@@ -821,13 +762,12 @@ atomic operations."
 > deterministic state machine. Record the input ring and the cell can be
 > replayed anywhere [the rest as now].
 >
-> A cell with helpers is not: which helper runs a coroutine, and the
-> order in which their channel operations meet, are not on the ring. A
-> recorder therefore starts the cell with one worker, where
-> `thread_spawn` is `go`. The run it records is one the cell with
-> helpers could have taken, because a coroutine started with
-> `thread_spawn` shares only channels, tasks and Memory views with the
-> rest of the program.
+> A cell with helpers is not: the order in which its threads' channel
+> operations meet is not on the ring. A recorder therefore starts the
+> cell with one worker, where every thread runs on the home thread in an
+> order the program and its input decide. The run it records is one the
+> cell with helpers could have taken, because threads share only
+> channels and Memory views.
 >
 > **Invariant: all nondeterminism enters a cell through the ring, or is
 > the schedule of its helpers, which a recorder does not give it.**
@@ -840,14 +780,13 @@ The stack-eviction paragraph stays. A stop stops every thread.
 
 ### Other lines that become untrue
 
-| File | Line today | Becomes |
+| Where | Now | Becomes |
 |---|---|---|
 | AGENTS.md 1 | "an isolated, single-threaded EL0 process" | "an isolated EL0 process" |
-| project.md 1 | "Each cell runs as a single Linux task at EL0" | "Each cell runs as Linux tasks at EL0 that share one address space, one unless the program asks for helpers" |
-| project.md 2, Supervisor | "starts and controls single-threaded children" | "starts and controls sealed children" |
+| project.md 1, 2 and 3 | "single-threaded" cell and task | "one home thread", with a pointer to concurrency.md 1 |
 | project.md 3, decision 4 | "keeps just its two pipe ends" | adds the helpers and the two wake pipes |
 | m3.md, opening | "Each cell executes in a single-threaded Linux EL0 process" | "Each cell executes in one Linux EL0 process" |
-| lang.md 4 | title, "Coroutines", "Scheduler" | a `thread_spawn` subsection, the E039 row, the scheduler paragraph of section 5 |
+| lang.md 4 | title, "Coroutines", "Channels across cells", "Handles" | a "Threads" subsection, `thread T` in the handle table, the E039 row |
 | lang-primer.md | no `thread_spawn` | one line, if its token budget allows. It is measured. |
 
 ## 11) Steps
@@ -857,22 +796,19 @@ Milestone name: **T**. Each step builds, boots and runs `tests/hello`.
 | Step | Builds | Acceptance |
 |---|---|---|
 | T0 | The concurrency.md amendment of section 10, alone. | A person accepts it. |
-| T1 | Atomics on views. Under way as its own change. | Its own. |
-| T2 | Scheduler state of lang/crt.c in a per-worker struct, one worker. Under way as its own change. | Emitted programs behave as before. The 17 ns round trip holds. |
-| T3 | `thread_spawn` in the parser and checker: the `home` summary, frozen globals, E039, the stack-report line. `thread_spawn` emits as `go`. | `build_` and `err_` fixtures. Every program in `src/` emits identical C. |
-| T4 | The runtime of section 5 for programs with `thread_spawn`, still on one thread in a cell. The host stress test under ThreadSanitizer with real threads. | The stress test runs clean. `src/tests/pingpong.g` with one parallel coroutine: the lock cost per round trip, recorded. A program without `thread_spawn`: identical C. |
+| T1 | Atomics on views. | Done: `std.atomic`. |
+| T2 | Scheduler state of lang/crt.c in one struct. Under way as its own change. | Emitted programs behave as before. The 17 ns round trip holds. |
+| T3 | `thread_spawn` in the parser and checker: `thread T`, the reach summary, E039, the flat rule for arguments and results, the copy line of `lang check`. Thread-local globals and the copy routine in the emitter. Threads run on the home worker (5.3), with `TPIDR_EL0` switched between blocks. | `build_` and `err_` fixtures. A program with two threads and a channel between them runs in a cell of today. Every program in `src/` without `thread_spawn` emits identical C. The cost of a start and of a global access, recorded. |
+| T4 | Thread channels, inboxes, the ready queue, `await` on a thread, cancel. Still one worker in a cell. The host stress test under ThreadSanitizer with real threads. | The stress test runs clean. `src/tests/pingpong.g` across two threads on one worker: the lock cost per round trip, recorded. |
 | T5 | Workers below G: the launcher, the kernel check, the pipes, the worker block, `sv`'s write, the cell runtime's locks. A C test, `tests/workers.c`, runs a function on each helper and faults a stack on each. | The test passes on the Mac, and on the Pi when there is one. `tests/hello` in a cell with three parked helpers, before and after, as a measurement entry. The handoff, race and stack tests pass. |
-| T6 | The compiler writes `SYS_BINARY_WORKERS`. G programs get helpers. | A parallel digest over 1, 2 and 4 workers. A latency test: input-to-frame time on the home worker while three helpers compute. |
-| Later | Per-entry worker counts for spawned cells. The copy-once drain. Split views for parallel writes. | By measurement. |
+| T6 | The compiler writes `SYS_BINARY_WORKERS`. Helpers take threads from the ready queue. | A parallel digest over 1, 2 and 4 workers. A latency test: input-to-frame time on the home worker while three threads compute. |
+| Beside | The ring between cells under the cross-cell channels of lang/crtsv.c. The primer-bench task of 4.6. | By measurement. |
+| Later | Per-entry worker counts for spawned cells. The copy-once drain. Split views for parallel writes. A lock-free thread channel. | By measurement. |
 
-T3 and T4 need no ABI change and can land before T0 is argued out,
-since `thread_spawn` is `go` until T6. T5 is the step that changes what
-a cell is, and the gate of section 2.2 stands before it: the ring
-between cells needs T1, and the agent benchmark needs T3.
-
-The per-worker struct of T2 should hold the home worker's run queue and
-`g_current`. Under this design a helper's state is its ring and a
-current frame, so the struct stays small.
+T3 and T4 need no ABI change and no change below G, so they can land
+before T0 is argued out. A program gets real parallelism at T6, and
+everything it does at T6 it already did, on one core, at T4. T5 is the
+step that changes what a cell is.
 
 ## 12) Guesses and questions
 
@@ -880,58 +816,70 @@ current frame, so the struct stays small.
 
 | What | Baseline | Step |
 |---|---|---|
+| A shared-memory ring between two worker cells, peer running and peer asleep (`src/tests/ringping.g`) | 104 µs in G over `sv` | Under way |
+| The parts of a spawn: the slot's thread, RAM, the copy, clone and exec, sealing, mapping | 2 to 3.6 ms in all | Under way |
+| A `thread_spawn` of a function that reaches 1 KiB and 1 MiB of globals | none | T3 |
+| A loop over a global, plain and thread-local | none | T3 |
+| `src/tests/pingpong.g` across two threads, one worker | 17 ns in one thread | T4 |
 | `tests/hello` synchronous NOP with three parked helpers | 22 to 25 µs | T5 |
-| `src/tests/pingpong.g` round trip with locks, one worker | 17 ns | T4 |
-| The same between the home worker and a parallel coroutine on a helper | none | T6 |
-| Injection queue alone against rings with stealing, three helpers | none | T4 |
+| The same round trip between two threads on two workers | none | T6 |
 | Parallel SHA-256 of 64 MiB on 1, 2 and 4 workers | none | T6 |
-| A shared-memory ring between two worker cells, peer running and peer asleep (2.2) | 50 µs over `sv` | after T1, before T5 |
-| primer-bench, one parallel task under variants a to d (4.4) | 130 of 130 runs pass | after T3, before T5 |
-| Frame time on the home worker while helpers compute | 0.948 ms per compositor turn | T6 |
+| Frame time on the home worker while threads compute | 0.948 ms per compositor turn | T6 |
+| primer-bench, a parallel task and a copy-trap task under variants a and b (4.6) | 130 of 130 runs pass | after T3 |
 
 ### Guesses to check before building on them
 
 1. `wait4` with `WUNTRACED` reports one stop for a thread group once
    every thread has stopped, parked readers included. (8)
 2. A one-byte write to a pipe wakes one blocked reader, not all. Linux
-   has used exclusive waits there since 5.5. (5.4)
+   has used exclusive waits there since 5.5. (5.5)
 3. Strict mode kills only the offending thread, and a zombie leader
    still reports group stops. (8)
 4. `sv` publishes `cq_head` for a running cell in one place. (8)
 5. clang inlines LSE atomics under the cell flags. (6)
 6. 512 KiB of native stack is enough for a helper. (9)
-7. A record with a view `in` a Memory handle moves into a parallel
-   coroutine with no checker change. (4.5)
-8. The retry that lets a coroutine move to the home worker is a small
-   change in lang/cco.c. (4.3)
-9. Nothing in cell/stack.c touches a data stack while it holds its
+7. A mapped record crosses to a thread with no more than the checker
+   treating it as its handle. (4.4)
+8. Nothing in cell/stack.c touches a data stack while it holds its
    state. (6)
-10. A few microseconds is the smallest task worth a `thread_spawn`. (2)
-11. A parallel coroutine starts in under a microsecond and hands off in
-    tens of nanoseconds. (2.2)
-12. A ring in shared Memory between two cells hands off in tens of
-    nanoseconds, and works as one object a direction. (2.2)
-13. Few programs in `src/` have a task of microseconds to split. (2.2)
+9. A thread starts in a few microseconds and hands off in tens of
+   nanoseconds. (2.3, 5.2, 5.4)
+10. lld places the two thread-local sections under cell/cell.ld, and
+    the main thread can use the image's own in place. (5.1)
+11. The promotion of a channel in lang/crtsv.c is a shape the thread
+    channel can follow. (5.4)
+12. The cross-cell message rules fit thread arguments without the
+    4,000-byte limit. (4.4)
+13. The copy line and one primer sentence keep agents out of the copy
+    trap. (4.6)
+14. Eight threads and 64 thread channels are enough. (5.6)
+15. Which values a Goose worker's globals start with. Its tutorial
+    says "its own copies of the globals it uses" and no more, and its
+    spec's threads section (11.2) could not be fetched past the page
+    limit of the tool that read it. (4.2)
 
 ### Questions
 
-- **Q0.** Build the workers at all (2.2)? Proposed: measure the ring
-  between cells and the agent benchmark before T5, and decide then.
-  Which of the two comes first is also open.
-- **Q7.** Take Goose's model, a worker with its own copy of the
-  globals and no shared scheduler (2.3)? If so, as a cell or as a
-  thread in the cell? Proposed: decide with the numbers of 2.2.
-- **Q1.** Decided: a start form of its own, `thread_spawn` (4.4).
-- **Q2.** Rename `go` to `coro_spawn` (4.4)? Proposed: if the benchmark
+- **Q1.** May a thread resume on another worker (5.3)? Proposed: yes.
+  It is what lets threads run with one worker, before T5 and under a
+  recorder.
+- **Q2.** Rename `go` to `coro_spawn` (4.6)? Proposed: if the benchmark
   shows no loss.
-- **Q3.** Worker count. Proposed: a binary with `thread_spawn` gets every host
-  core up to four, in every cell of that binary, and `workers=` caps it
-  for tests and recording. A program that spawns many cells from such a
-  binary gets many threads. Is a per-entry flag wanted from the start?
-- **Q4.** A worker that dies alone (section 8). Accept it as a hung cell
+- **Q3.** Data stacks: 64 for the cell, or 64 for each thread (5.6)?
+- **Q4.** A failed check in a thread ends the cell (4.5). Goose has a
+  start that confines it to the worker. Wanted here, later?
+- **Q5.** A channel cannot go both to a cell and to a thread (4.3). Good
+  enough to start, or should the main thread forward between the two?
+- **Q6.** Parallel writes to one Memory object (4.7). Out of scope here?
+- **Q7.** A worker that dies alone (section 8). Accept it as a hung cell
   for now, or watch each thread with a `PIDFD_THREAD` descriptor, which
   the 7.3 kernel has?
-- **Q5.** Parallel writes to one Memory object (4.5). Out of scope here?
-- **Q6.** `print` in a parallel coroutine is E039. The workaround while
-  debugging is to write `go`. Good enough, or should a helper's `print`
-  be queued to the home worker?
+- **Q8.** Worker count. Proposed: a binary with `thread_spawn` gets
+  every host core up to four, in every cell of that binary, and
+  `workers=` caps it for tests and recording. Is a per-entry count
+  wanted from the start?
+- **Q9.** A thread cannot call `map`, `memcreate` or `walltime` (4.3).
+  Good enough to start, or should `sv` serve more ops on the fault slot?
+- **Q10.** A thread's globals start as a copy of the starter's current
+  values (4.2). Or should they start from their initializers, as a
+  cell's do?
