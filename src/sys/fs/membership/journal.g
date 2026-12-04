@@ -224,7 +224,7 @@ fn mountedgrant s Subject, scope int, writing bool -> std.fs.Status = {
 
 -- Capture the proposed edit before the vault call. A change of account,
 -- enrolled keys or membership head while signing invalidates the result.
-fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, source int, event str, keeper ref std.vault.Link, out ref buffer byte -> std.fs.Status = {
+fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, source int, event str, objects slice std.fs.Digest, keeper ref std.vault.Link, out ref buffer byte -> std.fs.Status = {
   use std.fs std.vault
   if event.len < 152 || event.len > epochwire.BYTES || scope < 1 || source < 0 then return fs.Invalid
   if !blobs.same head epocharchive.selected.head || mountedgrant s scope true != fs.Ok then return fs.Denied
@@ -234,8 +234,10 @@ fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, sou
   if h.magic != load u64 "GRDNEPC1" 0 || h.kind != 2 || !blobs.same h.fs current.fs || !blobs.same h.epoch head || e.stamp.seq == 0 || e.stamp.replica[0] != prefix[0] || e.stamp.replica[1] != prefix[1] || e.author != prefix[0] then return fs.Invalid
   var body = buffer byte
   if source > 0 then append body (encode source)
+  if objects.len > epochwire.MEMBER_FACTS then return fs.Invalid
+  append body (encode objects.len)
+  for id in objects { append body id }
   append body event[96..event.len]
-  if body.len > epochwire.BYTES - 96 then return fs.Invalid
   let statement = Statement { statementmagic (source > 0), current.fs, head, s.account.id, s.id, mount, scope, e.stamp.seq, sha256 body }
   let header = encode statement
   let status, sig = vault.fssign keeper s.writer vault.WriterKey (sha256 header)
@@ -514,18 +516,40 @@ fn commit keeper ref std.vault.Link, subject Subject, owner int, grant int, clos
     if records != epocharchive.records.len || !authorized owner || fs.slot owner closing.file != i then return std.fs.Conflict
     return epocharchive.acknowledge saved true
   }
+  let body = f.fields & archive.BODY != 0
   let key, working = std.vault.fsworking keeper head std.vault.GroupKey
   if key != std.vault.Ok then return std.fs.Denied
-  var signed = buffer byte
-  let status = signedgroup subject head epoch grant 0 event keeper signed
-  if status != std.fs.Ok then return status
-  if records != epocharchive.records.len || !authorized owner || fs.slot owner closing.file != i then return std.fs.Conflict
-  storegroup working head signed saved i closing.retained
+  var staged = privateblob.Staged { }
+  var result = std.fs.Ok
+  if body then {
+    let keycode, domain = privateblob.keys keeper head filesystem head
+    if keycode != std.vault.Ok then return std.fs.Denied
+    if !transfer.acquire () then return status blobs.Busy
+    var keys = domain
+    result = privateblob.stage keys i saved staged
+  }
+  if result == std.fs.Ok then {
+    var objects = buffer 1 std.fs.Digest
+    if body then push objects (sha256 staged.descriptor)
+    var signed = buffer byte
+    result = signedgroup subject head epoch grant 0 event objects keeper signed
+    if result == std.fs.Ok then {
+      if records != epocharchive.records.len || !authorized owner || fs.slot owner closing.file != i then result = std.fs.Conflict else result = storegroup working head signed saved i closing.retained staged
+    }
+  }
+  if body then {
+    if result != std.fs.Ok then {
+      let cleared = recordadopt transfer.FETCH_SLOT 0
+      if cleared < 0 then result = status (blobs.failure cleared)
+    }
+    transfer.release ()
+  }
+  result
 }
 
 -- Do all projection and persistence without yielding. A failed publication
 -- can leave an unreachable envelope, never a receipt with missing evidence.
-fn storegroup working std.fs.Digest, head std.fs.Digest, signed str, saved ref Saved, i int, retained bool -> std.fs.Status = {
+fn storegroup working std.fs.Digest, head std.fs.Digest, signed str, saved ref Saved, i int, retained bool, staged ref privateblob.Staged -> std.fs.Status = {
   use std.fs
   var verified = buffer byte
   let valid = statement current signed verified
@@ -537,6 +561,7 @@ fn storegroup working std.fs.Digest, head std.fs.Digest, signed str, saved ref S
     var preparation = blobs.Preparation { retained = retained }
     if files[i].spilled then preparation.pin = Some blobs.Pin { saved.info.blob, saved.info.descriptor }
     result = sealstage i (ref saved.info) saved.sync (load int saved.info.descriptor 24) preparation
+    if result == fs.Ok then result = status (privateblob.install staged saved.sync)
   }
   if result == fs.Ok then result = retaingroup working head signed saved.sync
   if result == fs.Ok then result = epocharchive.install saved true

@@ -1,8 +1,8 @@
 -- Retained private revision v1. The public ID hashes the 152 encrypted
 -- descriptor bytes. AP v1 stores each ciphertext as an ordinary blob with
 -- zero timestamps, so its public metadata contains sizes and hashes of
--- ciphertext. Mounted saves currently sign the local descriptor. The sharing
--- protocol calls for the signed group to bind this encrypted descriptor ID.
+-- ciphertext. A mounted body write binds the encrypted descriptor ID in
+-- its writer statement before publishing the local receipt.
 type Domain = rec
   filesystem arr 16 byte,
   epoch std.fs.Digest,
@@ -95,12 +95,76 @@ fn convertchunk c ref Cipher, source ref blobs.Pin, size int, index int, encrypt
   var body = arr RECORD byte
   let read = if encrypt then blobs.read source pos body[0..n] else blobs.read source wirepos body[0..n + 16]
   if read != blobs.Ok then return read
-  if !chunk c index size n body[0..n + 16] encrypt then return blobs.Integrity
+  writechunk c size index body[0..n + 16] encrypt
+}
+
+fn writechunk c ref Cipher, size int, index int, body view byte, encrypt bool -> blobs.Status = {
+  let pos = index * CHUNK
+  let wirepos = pos + index * 16
+  let n = body.len - 16
+  if !chunk c index size n body encrypt then return blobs.Integrity
   if !encrypt && n == 0 then return blobs.Ok
   let off = if encrypt then wirepos else pos
   let count = if encrypt then n + 16 else n
   let wrote = recordedit transfer.FETCH_SLOT (blobs.HEADER + off) body[0..count]
   if wrote < 0 then blobs.failure wrote else blobs.Ok
+}
+
+-- The file worker owns its input slot. The journal owns FETCH_SLOT until
+-- the verified signed statement has passed receipt admission.
+type Staged = rec payload blobs.Pin, descriptor arr DESCRIPTOR byte, retained bool
+
+fn draftchunk c ref Cipher, file int, size int, index int -> blobs.Status = {
+  let pos = index * CHUNK
+  let n = if size - pos < CHUNK then size - pos else CHUNK
+  var body = arr RECORD byte
+  if files[file].spilled then {
+    let read = recordeditread file (blobs.HEADER + pos) body[0..n]
+    if read < 0 then return blobs.failure read
+  } else {
+    for j in 0..n { body[j] = stages[file][pos + j] }
+  }
+  writechunk c size index body[0..n + 16] true
+}
+
+fn stage domain ref Domain, file int, saved ref Saved, out ref Staged -> std.fs.Status = {
+  use std.fs
+  let inner = saved.info.descriptor
+  let size = load int inner 8
+  if size < 0 || size > blobs.CAPACITY - blobs.HEADER || storedsize size > blobs.CAPACITY - blobs.HEADER then return fs.Full
+  var salt = arr 32 byte
+  if !randombytes salt then return fs.Unavailable
+  let cleared = recordadopt transfer.FETCH_SLOT 0
+  if cleared < 0 then return status (blobs.failure cleared)
+  var c = cipher domain salt true
+  store c.aad 89 saved.info.blob
+  let count = chunks size
+  for i in 0..count {
+    if !authorized saved.session || slot saved.session saved.closed != file then return fs.Conflict
+    let wrote = draftchunk c file size i
+    if wrote != blobs.Ok then return status wrote
+    if i + 1 < count then yield ()
+  }
+  let checked, retained = blobs.prepare transfer.FETCH_SLOT (storedsize size) 0 0
+  if checked.status != blobs.Ok then return status checked.status
+  let digest = try decode fs.Digest checked.pin.descriptor[32..64]
+  var revision = Revision { inner, digest }
+  out = Staged { checked.pin, encode domain salt revision, retained }
+  fs.Ok
+}
+
+fn install staged ref Staged, sync bool -> blobs.Status = {
+  if staged.retained then {
+    let cleared = recordadopt transfer.FETCH_SLOT 0
+    if cleared < 0 then return blobs.failure cleared
+  } else {
+    let adopted = blobs.adopt transfer.FETCH_SLOT (load int staged.payload.descriptor 8)
+    if adopted != blobs.Ok then return adopted
+    let kept = blobs.install staged.payload sync
+    if kept.status != blobs.Ok then return kept.status
+  }
+  var desc = carrier (sha256 staged.descriptor) DESCRIPTOR
+  transfer.retain staged.descriptor desc sync
 }
 
 fn convert domain ref Domain, salt str, inner std.fs.BlobInfo, source ref blobs.Pin, encrypt bool -> blobs.Result = {
@@ -148,7 +212,7 @@ fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = 
   let bytes = encode domain salt revision
   let id = sha256 bytes
   var target = carrier id DESCRIPTOR
-  let saved = transfer.retain bytes target
+  let saved = transfer.retain bytes target true
   if saved != blobs.Ok then return saved, arr 32 byte
   blobs.Ok, id
 }
@@ -220,7 +284,7 @@ fn open domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> blo
   let verified = convert domain bytes[8..40] revision.inner payload false
   if verified.status != blobs.Ok then return verified
   if found.status == blobs.Unavailable then {
-    let saved = transfer.retain bytes desc
+    let saved = transfer.retain bytes desc true
     if saved != blobs.Ok then return blobs.Result { status = saved }
   }
   verified

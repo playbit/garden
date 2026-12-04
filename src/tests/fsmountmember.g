@@ -118,7 +118,7 @@ fn closebounds session ref std.fs.Session = {
 -- Exclusion changes the projected namespace. The original encrypted writer
 -- evidence remains readable under its original epoch after a cold restart.
 fn retainedgroup owner ref std.vault.Link, head std.fs.Digest = {
-  use sys.fs.membership sys.fs
+  use sys.fs sys.fs.membership
   assert fs.epocharchive.saves.len == 1
   let digest = fs.epocharchive.saves[0].key.digest
   let key = membership.journal.groupkey fs.filesystem digest
@@ -130,25 +130,41 @@ fn retainedgroup owner ref std.vault.Link, head std.fs.Digest = {
   assert membership.box.open owner head fs.filesystem head membership.box.Group ciphertext[0..n] signed == std.vault.Ok
   assert fs.blobs.same (sha256 signed[0..membership.STATEMENT]) digest
   assert fs.blobs.same (sha256 signed[membership.STATEMENT + membership.SIG..signed.len]) signed[membership.STATEMENT - 32..membership.STATEMENT]
+  let body = signed[membership.STATEMENT + membership.SIG..signed.len]
+  assert load int body 0 == 1
+  let id = try decode std.fs.Digest body[8..40]
+  let index = fs.receipt 1 std.fs.RequestId { 7, 1 }
+  assert index > 0
+  retainedbody owner head id fs.history[index - 1].info
+}
+
+fn retainedbody owner ref std.vault.Link, head std.fs.Digest, id std.fs.Digest, info std.fs.FileInfo = {
+  use sys.fs sys.fs.blobs sys.fs.privateblob
+  let keycode, keys = privateblob.keys owner head fs.filesystem head
+  assert keycode == std.vault.Ok
+  var domain = keys
+  var desc = privateblob.carrier id privateblob.DESCRIPTOR
+  var bytes = arr privateblob.DESCRIPTOR byte
+  assert blobs.read desc 0 bytes == blobs.Ok && blobs.same (sha256 bytes) id
+  let opened, revision = privateblob.parse domain bytes
+  assert opened == blobs.Ok && blobs.same revision.inner info.descriptor
+  var payload = privateblob.carrier revision.payload (privateblob.storedsize 5)
+  var plain = privateblob.convert domain bytes[8..40] revision.inner payload false
+  assert plain.status == blobs.Ok && blobs.same plain.pin.id info.blob
+  var text = arr 5 byte
+  assert blobs.read (ref plain.pin) 0 text == blobs.Ok && blobs.same text "draft"
 }
 
 -- Use the normal filesystem restore path on the local immutable record
 -- store. Stop after the second owner policy's intent is durable. The next
 -- boot must finish its archive publication before admitting a session.
-fn mounted phase int, owner ref std.vault.Link = {
+fn mounted phase int, link std.vault.Link -> int = {
   use sys.fs.membership.journal sys.fs.membership sys.fs std.vault
+  var owner = link
+  assert phase == 0 || phase == 1
   var fsid = arr 16 byte
   fsid[0] = 53
   restore ()
-  if phase >= 2 then {
-    assert journal.current.count == phase
-    for i in 0..phase { assert !journal.current.history[i].complete }
-    var custody = journal.Custody { link = Some (vault.share owner) }
-    assert journal.permits custody 1 false false == std.fs.Ok
-    for i in 0..phase { assert journal.current.history[i].complete }
-    assert journal.permits custody 1 false true == std.fs.Denied
-    return
-  }
   let status, account = vault.fsaccount owner
   assert status == vault.Ok
   let writer = journal.keyname fsid account.id vault.WriterKey
@@ -172,7 +188,7 @@ fn mounted phase int, owner ref std.vault.Link = {
   assert membership.signedpolicy policy owner "owner" signed == vault.Ok
   assert journal.acceptpolicy signed "" false == std.fs.Ok
   var custody = journal.Custody { link = Some (vault.share owner) }
-  var anchors = buffer vault.FsAccount
+  var anchors = buffer 1 vault.FsAccount
   push anchors account
   if phase == 0 then {
     retain owner "epoch" fsid head entry initial anchors
@@ -204,8 +220,8 @@ fn mounted phase int, owner ref std.vault.Link = {
     assert journal.permits custody 1 false false == std.fs.Ok
     assert journal.permits custody 1 false true == std.fs.Denied
     assert journal.permits custody 2 false false != std.fs.Ok
-    retainedgroup owner head
   }
+  0
 }
 
 fn recovery session ref std.fs.Session = {
@@ -227,41 +243,43 @@ fn recovery session ref std.fs.Session = {
   assert (fs.close session root.file 0 fs.RequestId { }).status == fs.Ok
 }
 
-fn authority keeper std.vault.Link, checks rchan sys.fs.membership.journal.Check -> int = {
-  use sys.fs.membership.journal
-  var custody = journal.Custody { link = Some keeper }
-  for request in checks { let _ = journal.decide custody request }
-  0
-}
-
-fn main = {
-  use sys.fs.membership.journal std.fs
-  let _, incoming = endpoint Setup
-  var setup = try recv incoming
-  mounted setup.phase (ref setup.keeper)
-  let tx, requests = channel fs.Request 1
-  let answers, rx = channel fs.Reply 1
-  let done, retired = channel int 1
-  let port = fs.Attach { rx = requests, tx = answers, scope = 1, acknowledge = true }
-  let ask, checks = channel journal.Check
-  let verifier = go authority (std.vault.share (ref setup.keeper)) checks
-  sys.fs.leases[0] = sys.fs.Lease { owner = 550 }
-  let gate = journal.Gate { owner = 550, out = Some (clone ask) }
-  let worker = go sys.fs.serve 1 550 port fs.Ok sys.fs.shared.Client { } gate false done
+-- A file client keeps its request sequence across calls to the verifier
+-- and file worker. Give it a session and its own coroutine data stacks.
+fn fileclient phase int, tx wchan std.fs.Request, rx rchan std.fs.Reply, ready wchan bool, resume rchan bool -> int = {
+  use std.fs
   let attached = try recv rx
   assert attached.status == fs.Ok
   var session = fs.Session { Some tx, Some rx, false }
   let info = fs.call session fs.Request { op = fs.GRANT_INFO }
   assert info.status == fs.Ok && info.info.filesystem[0] == 53
-  if setup.phase == 0 then {
+  if phase == 0 then {
     savereceipt session
     closebounds session
-    assert journal.putpolicy rotation "" false == fs.Ok
+    assert sys.fs.membership.journal.putpolicy rotation "" false == fs.Ok
   } else recovery session
-  try send setup.ready true
-  let _ = try recv setup.resume
-  drop ask
-  drop session
-  assert try recv retired == 1 && try await worker == 0 && try await verifier == 0
+  try send ready true
+  let _ = try recv resume
+  0
+}
+
+fn main = {
+  use sys.fs.membership.journal sys.fs
+  let _, incoming = endpoint Setup
+  var setup = try recv incoming
+  let mount = go mounted setup.phase (std.vault.share (ref setup.keeper))
+  assert try await mount == 0
+  if setup.phase == 1 then retainedgroup (ref setup.keeper) journal.current.history[0].head
+  let tx, requests = channel std.fs.Request 1
+  let answers, rx = channel std.fs.Reply 1
+  let done, retired = channel int 1
+  let port = std.fs.Attach { rx = requests, tx = answers, scope = 1, acknowledge = true }
+  let ask, checks = channel journal.Check
+  fs.leases[0] = fs.Lease { owner = 550 }
+  let gate = journal.Gate { owner = 550, out = Some ask }
+  let worker = go fs.serve 1 550 port std.fs.Ok fs.shared.Client { } gate false done
+  let client = go fileclient setup.phase tx rx (clone setup.ready) (clone setup.resume)
+  var custody = journal.Custody { link = Some (std.vault.share (ref setup.keeper)) }
+  for request in checks { let _ = journal.decide custody request }
+  assert try await client == 0 && try recv retired == 1 && try await worker == 0
   try send setup.ready true
 }

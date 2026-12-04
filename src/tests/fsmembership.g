@@ -104,14 +104,16 @@ fn claim head std.fs.Digest, mount std.fs.Epoch, file int, scope int, sequence u
   var facts = buffer resolver.Fact
   push facts resolver.Fact { op = resolver.Birth, id = file, parent = parent, name = "draft", rank = 1, origin = edit.stamp }
   let save = fs.epochs.Save { epoch = head, key = fs.epochs.Key { publication = fs.publication.token edit.stamp }, deps = deps, edit = edit, count = 1 }
-  signfacts mount scope save facts 0
+  signfacts mount scope save facts 0 ""
 }
 
-fn signfacts mount std.fs.Epoch, scope int, save sys.fs.epochs.Save, facts view sys.fs.resolver.Fact, source int -> buffer byte = {
+fn signfacts mount std.fs.Epoch, scope int, save sys.fs.epochs.Save, facts view sys.fs.resolver.Fact, source int, objects str -> buffer byte = {
   use sys.fs.membership
   let event = sys.fs.epochwire.statement save facts
   var body = buffer byte
   if source > 0 then membership.append body (encode source)
+  membership.append body (encode (objects.len / 32))
+  membership.append body objects
   membership.append body event[96..event.len]
   let magic = if source > 0 then load u64 "GRDNCOP1" 0 else load u64 "GRDNSTM1" 0
   let h = membership.Statement { magic, state.fs, save.epoch, account.id, subject, mount, scope, save.edit.stamp.seq, sha256 body }
@@ -140,8 +142,15 @@ fn aliasclaims mount std.fs.Epoch, founding sys.fs.epochs.Key = {
   push originals resolver.Fact { op = resolver.Birth, id = 14, parent = 1, name = "source", rank = 1, origin = stamp }
   push originals resolver.Fact { op = resolver.Birth, id = 15, parent = 14, name = "kept", rank = 1, origin = stamp }
   originals[1].fields.alias = resolver.Alias { stamp, resolver.File { 1, 1 } }
-  let signed = signfacts mount 1 save originals 0
   var out = buffer byte
+  let id = sha256 "encrypted descriptor"
+  assert membership.statement state (signfacts mount 1 save originals 0 id) out == std.fs.Damaged
+  originals[0].fields.body = resolver.Value { stamp, std.fs.blobinfo 0 1 1 (sha256 "") }
+  assert membership.statement state (signfacts mount 1 save originals 0 "") out == std.fs.Damaged
+  assert membership.statement state (signfacts mount 1 save originals 0 (arr 32 byte)) out == std.fs.Damaged
+  assert membership.statement state (signfacts mount 1 save originals 0 id) out == std.fs.Ok
+  originals[0].fields.body = resolver.Value { }
+  let signed = signfacts mount 1 save originals 0 ""
   assert membership.statement state signed out == std.fs.Ok
   var remote = fs.Saved { }
   assert fs.epocharchive.receive out remote false == std.fs.Ok
@@ -156,11 +165,11 @@ fn aliasclaims mount std.fs.Epoch, founding sys.fs.epochs.Key = {
   var facts = buffer resolver.Fact
   push facts resolver.Fact { op = resolver.Birth, id = 20, parent = 11, name = "copy", rank = 1, origin = stamp }
   facts[0].fields.alias = resolver.Alias { stamp, resolver.File { 1, 11 } }
-  assert membership.statement state (signfacts mount 11 save facts 0) out == std.fs.Ok
+  assert membership.statement state (signfacts mount 11 save facts 0 "") out == std.fs.Ok
   facts[0].fields.alias.target.id = 1
-  assert membership.statement state (signfacts mount 11 save facts 0) out == std.fs.Denied
-  assert membership.statement state (signfacts mount 11 save facts 14) out == std.fs.Denied
-  let shallow = signfacts mount 11 save facts 15
+  assert membership.statement state (signfacts mount 11 save facts 0 "") out == std.fs.Denied
+  assert membership.statement state (signfacts mount 11 save facts 14 "") out == std.fs.Denied
+  let shallow = signfacts mount 11 save facts 15 ""
   assert membership.statement state shallow out == std.fs.Ok
   var changed = shallow
   store changed (membership.STATEMENT + membership.SIG) (int 14)
@@ -170,14 +179,14 @@ fn aliasclaims mount std.fs.Epoch, founding sys.fs.epochs.Key = {
   let domains = publication.domains
   push publication.domains foreign
   facts[0].fields.alias.target = resolver.File { publication.domains.len, 999 }
-  assert membership.statement state (signfacts mount 11 save facts 15) out == std.fs.Denied
+  assert membership.statement state (signfacts mount 11 save facts 15 "") out == std.fs.Denied
   publication.domains = domains
   facts[0].fields = resolver.Fields { }
   push facts resolver.Fact { op = resolver.Birth, id = 21, parent = 20, name = "kept", rank = 1, origin = stamp }
   facts[1].fields.alias = resolver.Alias { stamp, resolver.File { 1, 1 } }
-  assert membership.statement state (signfacts mount 11 save facts 14) out == std.fs.Ok
+  assert membership.statement state (signfacts mount 11 save facts 14 "") out == std.fs.Ok
   facts[1].parent = 11
-  assert membership.statement state (signfacts mount 11 save facts 14) out == std.fs.Denied
+  assert membership.statement state (signfacts mount 11 save facts 14 "") out == std.fs.Denied
 }
 
 -- A signed close cannot select the same publication in two epochs. The

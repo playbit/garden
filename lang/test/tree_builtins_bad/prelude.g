@@ -35,6 +35,7 @@ fn yield x int -> int
 fn recordmount space cap Space -> int
 fn recordstage size int -> int
 fn recordedit slot int, off int, bytes str -> int
+fn recordeditread slot int, off int, dst view byte -> int
 fn recordadopt slot int, size int -> int
 fn recordwrite off int, bytes str -> int
 fn recordread key str, off int, dst view byte -> int

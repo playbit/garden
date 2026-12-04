@@ -84,7 +84,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
     if let mem = q.memory then {
       if let bytes = map mem then {
         if q.count > bytes.len then return fs.Reply { status = fs.Invalid }
-        let saved = transfer.retain bytes[0..q.count] pin
+        let saved = transfer.retain bytes[0..q.count] pin true
         if saved != blobs.Ok then return fs.Reply { status = status saved }
       } else return fs.Reply { status = fs.Full }
     } else return fs.Reply { status = fs.Invalid }

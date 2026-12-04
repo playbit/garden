@@ -170,6 +170,19 @@ int64_t cell_record_edit(int64_t slot, int64_t off, const uint8_t* bytes, int64_
     return record_draft_write((int)slot, off, bytes, n);
 }
 
+int64_t cell_record_edit_read(int64_t slot, int64_t off, uint8_t* dst, int64_t n) {
+    if (slot < 0 || slot >= RECORD_DRAFTS)
+        return SYS_E_BOUNDS;
+    if (slot == active_draft)
+        return KV_E_BUSY;
+    int64_t extent = record_draft_size((int)slot);
+    if (extent < 0)
+        return extent;
+    if (!fits(extent, off, n))
+        return SYS_E_BOUNDS;
+    return record_draft_read((int)slot, off, n, dst, NULL);
+}
+
 int64_t cell_record_adopt(int64_t slot, int64_t size) {
     if (slot < 0 || slot >= RECORD_DRAFTS || size < 0 || size > RECORD_LIMIT)
         return SYS_E_BOUNDS;
