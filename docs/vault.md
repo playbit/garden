@@ -42,8 +42,9 @@ client when present. A line or root can name the vault independently. The AP
 client requires it. The raw replicator and vault cannot share a boot.
 Init holds the private boot Channel for binding and retiring compartments
 and granting Home its control Channel.
-The filesystem role gets a separate compartment when mounted with the vault.
-Init assigns that role a dedicated slot. Its key uses the domain
+A paired mount uses its remaining grant slots for its configured peer.
+An unpaired filesystem mounted with the vault gets a dedicated compartment.
+The compartment key uses the domain
 `garden.vault.filesystem.v1` followed by a zero byte, even when an
 ordinary program has the same label. Restarting the filesystem gives its
 new incarnation a fresh Channel to the same compartment.
@@ -127,9 +128,10 @@ gives the program only receive rights to the envelope itself. A
 spawned program’s own boot channel has its caller’s protocol and remains
 available to that program. Item requests have no compartment selector.
 
-Init admits four simultaneous compartments. The AP client takes one on
-an AP boot. A live replacement reuses the outgoing incarnation’s slot. An additional
-label at capacity returns Full. Init revokes the slot on the owning
+Init admits four simultaneous program or AP compartments and reserves a fifth
+for the unpaired filesystem. The AP client takes one of the four on an AP
+boot. A live replacement reuses the outgoing incarnation’s slot. An
+additional label at capacity returns Full. Init revokes the slot on the owning
 incarnation’s exit, including a stopped cell. When the vault's queue is
 full, init keeps the slot until it can queue the end message. Init stages
 the binary pin before publishing a start's vault grant and commits the pin
