@@ -15,7 +15,7 @@ global name buffer 254 byte = buffer 254 byte
 
 -- Locked asks the person whether to reset the vault. Unkept says that no
 -- reset can help: this Garden has no key to make a vault with.
-type Error = enum#u32 Clear#0 | Missing#1 | Refused#2 | Offline#3 | Unconfirmed#4 | Locked#5 | Unkept#6 | ResetPending#7 | StorageFull#8
+type Error = enum#u32 Clear#0 | Missing#1 | Refused#2 | Offline#3 | Unconfirmed#4 | Locked#5 | Unkept#6 | ResetPending#7 | StorageFull#8 | Incompatible#9
 
 global error Error = Clear
 global generation u64 = 0
@@ -80,7 +80,7 @@ fn ask request arr byte = {
 -- Both states hold the typed key until a deposit succeeds or the person cancels.
 fn retrydeposit -> bool = error == ResetPending || error == StorageFull
 
-fn editing -> bool = name.len == 0 && error != Unconfirmed && error != Locked && !retrydeposit ()
+fn editing -> bool = name.len == 0 && error != Unconfirmed && error != Locked && error != Incompatible && !retrydeposit ()
 
 fn deposit = {
   depositing = true
@@ -193,6 +193,9 @@ fn reply packet str = {
       pending = false
       error = Refused
       second = true
+    } else if packet[0] == account.INCOMPATIBLE then {
+      pending = false
+      error = Incompatible
     } else unavailable ()
     ui.again ()
   }
@@ -200,7 +203,7 @@ fn reply packet str = {
 
 fn submit = {
   use std.ui
-  if pending || error == Unconfirmed || error == Locked then return
+  if pending || error == Unconfirmed || error == Locked || error == Incompatible then return
   pasting = false
   if !available || !keeps && (name.len == 0 || retrydeposit ()) then {
     unavailable ()
@@ -339,6 +342,7 @@ fn view = {
     Clear => { }
     Missing => ui.para "Enter your email and account key." look.BLACK
     Refused => ui.para "Email or account key was refused." look.BLACK
+    Incompatible => ui.para "Update Garden to sign in to this access point." look.BLACK
     Offline => ui.para "Sign-in service is unreachable." look.BLACK
     Unconfirmed => ui.para "Reopen Garden to check your sign-in." look.BLACK
     Locked => ui.para "This Garden cannot open its vault. Reset the vault to sign in. A reset forgets every secret the vault keeps." look.BLACK
@@ -350,7 +354,7 @@ fn view = {
   if !committing && !depositing && !resetting && look.button 3 "Cancel" true then cancel ()
   if pending then ui.text (if name.len == 0 || retrydeposit () then "Signing in…" else "Signing out…") look.BLACK else if error == Locked then {
     if look.button 4 "Reset vault" true then reset ()
-  } else if error != Unconfirmed && look.button 4 (if retrydeposit () then "Retry sign-in" else if name.len == 0 then "Sign in" else "Sign out") true then submit ()
+  } else if error != Unconfirmed && error != Incompatible && look.button 4 (if retrydeposit () then "Retry sign-in" else if name.len == 0 then "Sign in" else "Sign out") true then submit ()
   ui.close ()
   ui.close ()
   ui.close ()
