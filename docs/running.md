@@ -1031,8 +1031,8 @@ bytes. A later offline open uses the retained local copy.
 
 With the [Go AP test peer](../ap/guest.md#run-two-gardens) selected by
 `GARDEN_AP_FIXTURE`, run the two-device check using the Mac's
-guest-reachable IPv4 address. The fixture generates disposable accounts
-and a separate test issuer.
+guest-reachable IPv4 address. The fixture creates two disposable accounts
+with Ed25519 and ML-DSA-65 credentials and a separate invitation issuer.
 
 ```sh
 OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 -B tools/sharing/test-first-reader.py --host "$GARDEN_TEST_HOST"

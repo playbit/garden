@@ -170,7 +170,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="garden-reader-") as directory, \
          tempfile.TemporaryDirectory(prefix="first-reader-", dir=pong.BUILD) as binaries:
         private = Path(directory)
-        blob.profiles(private)
+        blob.profiles(private, dual=True)
 
         def authority(action):
             subprocess.run(["node", fixture / "authority.mjs", action, private], check=True)
