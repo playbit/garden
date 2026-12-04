@@ -47,7 +47,7 @@ def build_owner(tree, out):
 def add_power_cuts(tree):
     path = tree / "sys/fs/epocharchive.g"
     source = path.read_text()
-    anchor = "  let committed = recordfinish (key slot)"
+    anchor = "  let committed = if sync then recordfinish (key slot) else recordpublish (key slot)"
     assert source.count(anchor) == 1
     path.write_text(source.replace(anchor, '''  if slot == 5 && nextid == 10 then {
     print "epoch: staged B1 before publication\\n"

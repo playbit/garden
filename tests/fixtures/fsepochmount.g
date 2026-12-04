@@ -479,7 +479,7 @@ fn main = {
   } else if phase == 40 then {
     var bytes = event 1
     bytes[7] = 50
-    assert epocharchive.storeevent bytes epocharchive.Receipt { } 2 == std.fs.Ok
+    assert epocharchive.storeevent bytes epocharchive.Receipt { } 2 true == std.fs.Ok
     print "epoch: installed unknown record version\n"
   } else if phase == 30 then {
     withdrawal ()

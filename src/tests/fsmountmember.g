@@ -50,25 +50,69 @@ fn restore = {
 global rotation arr sys.fs.membership.journal.SIGNED byte
 
 fn savereceipt session ref std.fs.Session = {
-  use std.fs sys.fs.membership.journal
+  use std.fs
   let id = fs.RequestId { 7, 1 }
   let opened = fs.open session "draft" fs.WRITE (fs.any ())
   assert opened.status == fs.Ok
   let wrote, count = fs.write session opened.file 0 "draft"
   assert wrote == fs.Ok && count == 5
-  journal.pending = true
-  assert (fs.close session opened.file fs.SYNC_SAVE id).status == fs.Denied
-  journal.pending = false
-  let saved = fs.close session opened.file fs.SYNC_SAVE id
-  assert saved.status == fs.Ok && saved.info.file == 2
-  let retry = fs.close session opened.file fs.SYNC_SAVE id
-  assert retry.status == fs.Ok && fs.same retry.info.revision saved.info.revision
+  var revision = fs.Token { }
+  for attempt in 0..3 {
+    sys.fs.membership.journal.pending = attempt == 0
+    let saved = fs.close session opened.file fs.SYNC_SAVE id
+    if attempt == 0 then assert saved.status == fs.Denied else {
+      assert saved.status == fs.Ok && saved.info.file == 2
+      if attempt == 1 then revision = saved.info.revision else assert fs.same saved.info.revision revision
+    }
+  }
   let openedagain = fs.open session "draft" fs.READ (fs.any ())
   assert openedagain.status == fs.Ok
   let bytes = fs.call session fs.Request { op = fs.GET, file = openedagain.file, count = 5 }
   assert bytes.status == fs.Ok && bytes.count == 5 && sys.fs.blobs.same bytes.data[0..5] "draft"
   assert (fs.close session openedagain.file 0 fs.RequestId { }).status == fs.Ok
-  assert journal.putpolicy rotation "" false == fs.Ok
+}
+
+type Step = rec
+  op int,
+  mode int,
+  number u64,
+  path str,
+  body str,
+  expected std.fs.Status
+
+-- Run the two boundary cases over the same mounted file channel. A local
+-- receipt replays the old revision; an oversized publication leaves none.
+fn closebounds session ref std.fs.Session = {
+  use std.fs
+  var path = buffer fs.PATH_MAX byte
+  for i in 0..65 {
+    if i > 0 then push path 47
+    push path 97
+  }
+  var steps = buffer Step
+  push steps Step { fs.OPEN, fs.EDIT_INFO, 0, "draft", "", fs.Ok }
+  push steps Step { fs.CLOSE, fs.SYNC, 2, "", "", fs.Ok }
+  push steps Step { fs.CLOSE, fs.SYNC, 2, "", "", fs.Ok }
+  push steps Step { fs.OPEN, fs.WRITE, 0, path, "", fs.Ok }
+  push steps Step { fs.PUT, 0, 0, "", "unpublished", fs.Ok }
+  push steps Step { fs.CLOSE, 0, 3, "", "", fs.Full }
+  push steps Step { fs.RECOVER, 0, 3, "", "", fs.Missing }
+  var file = fs.Token { }
+  var prior = fs.Token { }
+  for s in steps {
+    var q = fs.Request { op = s.op, mode = s.mode, file = (if s.op == fs.OPEN || s.op == fs.RECOVER then fs.Token { } else file), request = fs.RequestId { 7, s.number }, path = s.path, count = s.body.len }
+    for i in 0..s.body.len { q.data[i] = s.body[i] }
+    let r = fs.call session q
+    if r.status != s.expected then print "closebounds: operation " s.op " expected " (int (u32 s.expected)) " received " (int (u32 r.status)) "\n"
+    assert r.status == s.expected
+    if s.op == fs.OPEN then {
+      file = r.file
+      prior = r.info.revision
+    }
+    if s.op == fs.CLOSE && s.expected == fs.Ok then assert fs.same r.info.revision prior
+    if s.op == fs.PUT then assert r.count == s.body.len
+  }
+  assert sys.fs.epocharchive.saves.len == 1 && sys.fs.epocharchive.receipts == 1
 }
 
 -- Exclusion changes the projected namespace. The original encrypted writer
@@ -164,6 +208,25 @@ fn mounted phase int, owner ref std.vault.Link = {
   }
 }
 
+fn recovery session ref std.fs.Session = {
+  use std.fs
+  assert (fs.open session "new" fs.WRITE (fs.any ())).status == fs.Denied
+  let id = fs.RequestId { 7, 1 }
+  var prior = fs.Token { }
+  for n in 1..3 {
+    let saved = fs.recover session fs.RequestId { 7, u64 n }
+    assert saved.status == fs.Ok && saved.info.file == 2
+    if n == 1 then prior = saved.info.revision else assert fs.same saved.info.revision prior
+  }
+  let pinned = fs.call session fs.Request { op = fs.VERIFY_SAVE, request = id }
+  assert pinned.status == fs.Ok && load int pinned.info.descriptor 8 == 5 && sys.fs.blobs.same pinned.info.descriptor[32..64] (sha256 "draft")
+  let refused = fs.call session fs.Request { op = fs.RELEASE_SAVE, request = id }
+  assert refused.status == fs.Denied
+  let root = fs.lookup session 1
+  assert root.status == fs.Ok && (fs.info session root.file).info.file == 1
+  assert (fs.close session root.file 0 fs.RequestId { }).status == fs.Ok
+}
+
 fn authority keeper std.vault.Link, checks rchan sys.fs.membership.journal.Check -> int = {
   use sys.fs.membership.journal
   var custody = journal.Custody { link = Some keeper }
@@ -172,7 +235,7 @@ fn authority keeper std.vault.Link, checks rchan sys.fs.membership.journal.Check
 }
 
 fn main = {
-  use std.fs sys.fs.membership.journal
+  use sys.fs.membership.journal std.fs
   let _, incoming = endpoint Setup
   var setup = try recv incoming
   mounted setup.phase (ref setup.keeper)
@@ -190,19 +253,11 @@ fn main = {
   var session = fs.Session { Some tx, Some rx, false }
   let info = fs.call session fs.Request { op = fs.GRANT_INFO }
   assert info.status == fs.Ok && info.info.filesystem[0] == 53
-  if setup.phase == 0 then savereceipt session else {
-    assert (fs.open session "new" fs.WRITE (fs.any ())).status == fs.Denied
-    let id = fs.RequestId { 7, 1 }
-    let saved = fs.recover session id
-    assert saved.status == fs.Ok && saved.info.file == 2
-    let pinned = fs.call session fs.Request { op = fs.VERIFY_SAVE, request = id }
-    assert pinned.status == fs.Ok && load int pinned.info.descriptor 8 == 5 && sys.fs.blobs.same pinned.info.descriptor[32..64] (sha256 "draft")
-    let refused = fs.call session fs.Request { op = fs.RELEASE_SAVE, request = id }
-    assert refused.status == fs.Denied
-    let root = fs.lookup session 1
-    assert root.status == fs.Ok && (fs.info session root.file).info.file == 1
-    assert (fs.close session root.file 0 fs.RequestId { }).status == fs.Ok
-  }
+  if setup.phase == 0 then {
+    savereceipt session
+    closebounds session
+    assert journal.putpolicy rotation "" false == fs.Ok
+  } else recovery session
   try send setup.ready true
   let _ = try recv setup.resume
   drop ask

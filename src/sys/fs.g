@@ -405,12 +405,8 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     }
   }
   if journal.current.pinned then {
-    if bodywrite then {
-      let sealed = sealstage i info true now preparation
-      if sealed != fs.Ok then return fs.Reply { status = sealed }
-    }
     let grant = tree.nodes[scope].id
-    let closing = journal.Closing { f.token, id, flags, info.descriptor, gate.selection }
+    let closing = journal.Closing { f.token, id, flags, info.descriptor, preparation.retained, gate.selection }
     let written = journal.close gate grant closing
     if written != fs.Ok then return fs.Reply { status = written }
     let kept = receipt grant id

@@ -9,6 +9,7 @@ global saves buffer epochs.Save
 const RECORDS int = epochwire.CLOSES + epochwire.STATEMENTS + 1
 
 global records buffer RECORDS std.fs.Digest
+global receipts int
 global selected epochs.Selection
 global fence std.fs.Status
 global policy std.fs.Digest
@@ -104,7 +105,7 @@ fn extend h epochwire.Header, tail str -> std.fs.Status = {
   fs.Ok
 }
 
-fn storeevent bytes str, local Receipt, slot int -> std.fs.Status = {
+fn storeevent bytes str, local Receipt, slot int, sync bool -> std.fs.Status = {
   let suffix = encode local
   let stage = recordstage (bytes.len + suffix.len)
   if stage < 0 then return status (blobs.failure stage)
@@ -114,7 +115,7 @@ fn storeevent bytes str, local Receipt, slot int -> std.fs.Status = {
     assert recordfinish "" == 0
     return status (blobs.failure wrote)
   }
-  let committed = recordfinish (key slot)
+  let committed = if sync then recordfinish (key slot) else recordpublish (key slot)
   if committed < 0 then return status (blobs.failure committed)
   std.fs.Ok
 }
@@ -269,7 +270,7 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
   use std.fs
   let local = Receipt { saved.grant, saved.info.file, saved.request, (if saved.savepin then 1 else 0) }
   if writing then {
-    let stored = storeevent candidate.bytes local (records.len + 1)
+    let stored = storeevent candidate.bytes local (records.len + receipts + 1) (saved.grant == 0 || !membership.journal.current.pinned || saved.sync)
     if stored != fs.Ok then return stored
   }
   push records (sha256 candidate.bytes)
@@ -332,7 +333,36 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
   let local = try decode Receipt bytes[end..size]
   if local.pin > 1 || local.grant == 0 && !blobs.same bytes[end..size] (arr 40 byte) then return fs.Damaged
   var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, savepin = local.pin == 1 }
+  if load u64 bytes 24 == 3 then {
+    if end != 120 || !blobs.same bytes[0..96] (epochwire.prefix 3 selected.head (arr 32 byte)) then return fs.Damaged
+    saved.info.revision = try decode fs.Token bytes[96..120]
+    return acknowledge saved false
+  }
   receive bytes[0..end] saved false
+}
+
+-- An unchanged metadata close has a local retry receipt. It consumes no
+-- writer statement, birth, or membership slot. Replay selects the same row
+-- at this position, before any subsequent withdrawal or replacement.
+fn acknowledge saved ref Saved, writing bool -> std.fs.Status = {
+  use std.fs
+  if !membership.journal.current.pinned || !active () || fence != fs.Ok || saved.savepin || saved.grant < 1 || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
+  let node = tree.byid saved.info.file
+  if node < 0 || !publication.covered publication.rows saved.grant saved.info.file then return fs.Damaged
+  let prior = tree.infoat node history.len
+  if !fs.same saved.info.revision prior.revision then return fs.Damaged
+  if receipts >= GENERATIONS - RECORDS || history.len == GENERATIONS then return fs.Full
+  if writing then {
+    var bytes = epochwire.prefix 3 selected.head (arr 32 byte)
+    for b in encode prior.revision { push bytes b }
+    let local = Receipt { saved.grant, prior.file, saved.request, 0 }
+    let result = storeevent bytes local (records.len + receipts + 1) saved.sync
+    if result != fs.Ok then return result
+  }
+  saved.info = prior
+  push history (copy saved)
+  receipts = receipts + 1
+  fs.Ok
 }
 
 -- A verified local body statement already binds the descriptor's timestamps.
@@ -362,6 +392,7 @@ fn authorize c ref publication.Command, saved ref Saved -> std.fs.Status = {
 }
 
 fn proposal c ref publication.Command, saved ref Saved, digest std.fs.Digest, bytes ref buffer byte -> std.fs.Status = {
+  use std.fs
   let ctx = publication.context ()
   let edit = publication.event c.stamp ctx
   var deps = buffer epochs.Key
@@ -369,8 +400,13 @@ fn proposal c ref publication.Command, saved ref Saved, digest std.fs.Digest, by
     push deps epochs.Key { publication.token stamp, assigning (publication.token stamp) }
   }
   var changes = buffer resolver.Fact
-  if !publication.effects publication.rows edit c saved changes || changes.len == 0 then return std.fs.Invalid
+  if !publication.effects publication.rows edit c saved changes then return fs.Invalid
+  if changes.len == 0 then {
+    trim bytes
+    return fs.Ok
+  }
+  if changes.len > epochwire.MEMBER_FACTS then return fs.Full
   let s = epochs.Save { selected.head, epochs.Key { c.stamp, digest }, deps, edit, 0, changes.len }
   bytes = epochwire.statement s changes
-  std.fs.Ok
+  if bytes.len > epochwire.BYTES then fs.Full else fs.Ok
 }

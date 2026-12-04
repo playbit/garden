@@ -25,7 +25,7 @@ fn restore -> std.fs.Status = {
   unpack current bytes
 }
 
-fn write k std.fs.Digest, bytes str -> std.fs.Status = {
+fn write k std.fs.Digest, bytes str, sync bool -> std.fs.Status = {
   let stage = recordstage bytes.len
   if stage < 0 then return status (blobs.failure stage)
   let wrote = recordwrite 0 bytes
@@ -33,7 +33,7 @@ fn write k std.fs.Digest, bytes str -> std.fs.Status = {
     assert recordfinish "" == 0
     return status (blobs.failure wrote)
   }
-  let finished = recordfinish k
+  let finished = if sync then recordfinish k else recordpublish k
   if finished < 0 then return status (blobs.failure finished)
   std.fs.Ok
 }
@@ -56,7 +56,7 @@ fn bind account std.vault.FsAccount, invitation str -> std.fs.Status = {
   store bytes 0 (load u64 "GRDNMNT1" 0)
   store bytes 8 account
   for i in 0..invitation.len { bytes[56 + i] = invitation[i] }
-  let saved = write (anchorkey ()) bytes
+  let saved = write (anchorkey ()) bytes true
   if saved != fs.Ok then return saved
   current = next
   filesystem = current.fs
@@ -150,7 +150,7 @@ fn retainroster keeper ref std.vault.Link, head std.fs.Digest, wrapped str, ciph
     for a in accounts { append bytes (encode a) }
     append bytes wrapped
     append bytes ciphertext
-    let saved = write k bytes
+    let saved = write k bytes true
     if saved == fs.Ok then current.history[slot current head] = verified
     return saved
   }
@@ -240,13 +240,20 @@ fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, sou
   let header = encode statement
   let status, sig = vault.fssign keeper s.writer vault.WriterKey (sha256 header)
   if status != vault.Ok then return if status == vault.Full then fs.Full else fs.Denied
-  let checked, now = vault.fsstamp keeper s.account.id s.writer s.recipient
-  if checked != vault.Ok || !blobs.same now.revision s.stamp.revision || !blobs.same now.selection s.stamp.selection then return fs.Denied
-  if !blobs.same head epocharchive.selected.head || mountedgrant s scope true != fs.Ok then return fs.Conflict
+  let fresh = writerstamp s head scope keeper
+  if fresh != fs.Ok then return fresh
   trim out
   append out header
   append out sig
   append out body
+  fs.Ok
+}
+
+fn writerstamp s Subject, head std.fs.Digest, scope int, keeper ref std.vault.Link -> std.fs.Status = {
+  use std.fs
+  let checked, now = std.vault.fsstamp keeper s.account.id s.writer s.recipient
+  if checked != std.vault.Ok || !blobs.same now.revision s.stamp.revision || !blobs.same now.selection s.stamp.selection then return fs.Denied
+  if !blobs.same head epocharchive.selected.head || mountedgrant s scope true != fs.Ok then return fs.Conflict
   fs.Ok
 }
 
@@ -308,7 +315,7 @@ fn putpolicy signed str, close str, fork bool -> std.fs.Status = {
   var bytes = buffer byte
   append bytes signed
   append bytes close
-  write k bytes
+  write k bytes true
 }
 
 fn acceptpolicy signed str, close str, replay bool -> std.fs.Status = {
@@ -395,6 +402,7 @@ type Closing = rec
   id std.fs.RequestId,
   flags int,
   descriptor std.fs.BlobInfo,
+  retained bool,
   selection std.fs.Digest
 
 type Check = rec
@@ -500,37 +508,46 @@ fn commit keeper ref std.vault.Link, subject Subject, owner int, grant int, clos
   var event = buffer byte
   let proposed = propose i first saved event
   if proposed != std.fs.Ok then return proposed
+  if event.len == 0 then {
+    let live = writerstamp subject head grant keeper
+    if live != std.fs.Ok then return live
+    if records != epocharchive.records.len || !authorized owner || fs.slot owner closing.file != i then return std.fs.Conflict
+    return epocharchive.acknowledge saved true
+  }
   let key, working = std.vault.fsworking keeper head std.vault.GroupKey
   if key != std.vault.Ok then return std.fs.Denied
   var signed = buffer byte
   let status = signedgroup subject head epoch grant 0 event keeper signed
   if status != std.fs.Ok then return status
   if records != epocharchive.records.len || !authorized owner || fs.slot owner closing.file != i then return std.fs.Conflict
-  storegroup working head signed saved
+  storegroup working head signed saved i closing.retained
 }
 
 -- Do all projection and persistence without yielding. A failed publication
 -- can leave an unreachable envelope, never a receipt with missing evidence.
-fn storegroup working std.fs.Digest, head std.fs.Digest, signed str, saved ref Saved -> std.fs.Status = {
+fn storegroup working std.fs.Digest, head std.fs.Digest, signed str, saved ref Saved, i int, retained bool -> std.fs.Status = {
   use std.fs
   var verified = buffer byte
   let valid = statement current signed verified
   if valid != fs.Ok then return valid
-  var sealed = buffer byte
-  if box.sealkey working filesystem head box.Group signed sealed != std.vault.Ok then return fs.Unavailable
   let ready = epocharchive.prepare verified
   if ready != fs.Ok then return ready
   var result = epocharchive.checkreceipt saved
-  if result == fs.Ok then result = retaingroup working head signed
+  if result == fs.Ok && files[i].fields & archive.BODY != 0 then {
+    var preparation = blobs.Preparation { retained = retained }
+    if files[i].spilled then preparation.pin = Some blobs.Pin { saved.info.blob, saved.info.descriptor }
+    result = sealstage i (ref saved.info) saved.sync (load int saved.info.descriptor 24) preparation
+  }
+  if result == fs.Ok then result = retaingroup working head signed saved.sync
   if result == fs.Ok then result = epocharchive.install saved true
   if result != fs.Ok then epocharchive.discard ()
   result
 }
 
-fn retaingroup working std.fs.Digest, head std.fs.Digest, signed str -> std.fs.Status = {
+fn retaingroup working std.fs.Digest, head std.fs.Digest, signed str, sync bool -> std.fs.Status = {
   var sealed = buffer byte
   if box.sealkey working filesystem head box.Group signed sealed != std.vault.Ok then return std.fs.Unavailable
-  write (groupkey filesystem (sha256 signed[0..STATEMENT])) sealed
+  write (groupkey filesystem (sha256 signed[0..STATEMENT])) sealed sync
 }
 
 -- The publication encoder's temporary rows are shared. Finish copying the
