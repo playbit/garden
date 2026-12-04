@@ -34,6 +34,7 @@ fn marker k std.fs.Digest, magic str -> std.fs.Status = {
 -- and after source takes ownership. Other requests can pin it too.
 fn retained grant int, file int, blob std.fs.Digest -> std.fs.Status = {
   use std.fs
+  if tree.access 0 (tree.byid grant) != fs.Ok then return fs.Denied
   let k = pinkey grant file blob
   var value = arr 8 byte
   let found = recordread k 0 value
@@ -105,6 +106,7 @@ fn savedpin owner int, saved Saved, op int -> std.fs.Reply = {
   if state != PENDING then return fs.Reply { status = fs.Missing }
   let verified, pin = sessionpin owner saved.info.blob
   if verified != fs.Ok then return fs.Reply { status = verified }
+  if tree.access 0 (tree.byid saved.grant) != fs.Ok then return fs.Reply { status = fs.Denied }
   let live = savestate saved.grant saved.request
   if live < 0 then return fs.Reply { status = fs.Damaged }
   if live != PENDING then return fs.Reply { status = fs.Missing }
