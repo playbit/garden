@@ -226,7 +226,7 @@ fn mountedgrant s Subject, scope int, writing bool -> std.fs.Status = {
 -- enrolled keys or membership head while signing invalidates the result.
 fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, source int, event str, objects slice std.fs.Digest, keeper ref std.vault.Link, out ref buffer byte -> std.fs.Status = {
   use std.fs std.vault
-  if event.len < 152 || event.len > epochwire.BYTES || scope < 1 || source < 0 then return fs.Invalid
+  if event.len < 152 || event.len > epochwire.BYTES || scope < 1 || source < IMPORT then return fs.Invalid
   if !blobs.same head epocharchive.selected.head || mountedgrant s scope true != fs.Ok then return fs.Denied
   let h = try decode epochwire.Header event[0..96]
   let e = try decode epochwire.Edit event[96..152]
@@ -238,7 +238,7 @@ fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, sou
   append body (encode objects.len)
   for id in objects { append body id }
   append body event[96..event.len]
-  let statement = Statement { statementmagic (source > 0), current.fs, head, s.account.id, s.id, mount, scope, e.stamp.seq, sha256 body }
+  let statement = Statement { statementmagic source, current.fs, head, s.account.id, s.id, mount, scope, e.stamp.seq, sha256 body }
   let header = encode statement
   let status, sig = vault.fssign keeper s.writer vault.WriterKey (sha256 header)
   if status != vault.Ok then return if status == vault.Full then fs.Full else fs.Denied
@@ -401,7 +401,12 @@ type Verdict = rec
   status std.fs.Status,
   head std.fs.Digest,
   selection std.fs.Digest,
-  domain privateblob.Domain
+  domain privateblob.Domain,
+  first int,
+  last int,
+  stamp std.fs.Token,
+  signed int,
+  proof opt cap Memory
 
 type Closing = rec
   file std.fs.Token,
@@ -426,7 +431,9 @@ type Check = rec
   answer wchan Verdict,
   save opt Closing,
   keys bool,
-  removal opt Removal
+  removal opt Removal,
+  importing opt copyimport.Request,
+  scratch opt cap Memory
 
 type Gate = rec
   out opt wchan Check,
@@ -435,7 +442,22 @@ type Gate = rec
   retired bool,
   selection std.fs.Digest
 
-fn decide c ref Custody, request Check -> std.fs.Status = {
+fn decide c ref Custody, incoming Check -> std.fs.Status = {
+  use std.fs
+  var request = incoming
+  if let importing = request.importing then {
+    var verdict = Verdict { status = fs.Denied }
+    if let held = c.link then {
+      var keeper = held
+      if let memory = request.scratch then {
+        verdict.status = if let stage = map memory then copyimport.authorize keeper c.subject request.owner request.scope importing stage verdict else fs.Full
+      }
+      c.link = Some keeper
+    }
+    let result = verdict.status
+    let _ = send request.answer verdict
+    return result
+  }
   var domain = privateblob.Domain { }
   let status = if let removal = request.removal then {
     if let held = c.link then {
@@ -443,17 +465,17 @@ fn decide c ref Custody, request Check -> std.fs.Status = {
       let removed = commitdelete keeper c.subject request.owner request.scope removal
       c.link = Some keeper
       removed
-    } else std.fs.Denied
+    } else fs.Denied
   } else if let save = request.save then {
     if let held = c.link then {
       var keeper = held
       let written = if request.keys then closekeys keeper c.subject request.owner request.scope save domain else commit keeper c.subject request.owner request.scope save
       c.link = Some keeper
       written
-    } else std.fs.Denied
+    } else fs.Denied
   } else permits c request.scope request.payload request.writing
   let selection = if c.subject.valid then c.subject.stamp.selection else arr 32 byte
-  let _ = send request.answer Verdict { status, epocharchive.selected.head, selection, domain }
+  let _ = send request.answer Verdict { status = status, head = epocharchive.selected.head, selection = selection, domain = domain }
   status
 }
 
@@ -467,7 +489,7 @@ fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status =
   if let port = gate.out then {
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
-    if send port Check { scope, payload, writing, gate.owner, answer, None, false, None } then if let v = recv result then {
+    if send port Check { scope = scope, payload = payload, writing = writing, owner = gate.owner, answer = answer } then if let v = recv result then {
       if current.forked || pending || epocharchive.fence != fs.Ok || !blobs.same v.head epocharchive.selected.head then return fs.Denied
       if gate.bound && !blobs.same gate.selection v.selection then {
         gate.retired = true
@@ -491,7 +513,7 @@ fn remove gate ref Gate, grant int, file std.fs.Token, id std.fs.RequestId -> st
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
     let removal = Removal { file, id, gate.selection, epocharchive.records.len }
-    if send port Check { grant, false, true, gate.owner, answer, None, false, Some removal } then if let v = recv result then return v.status
+    if send port Check { scope = grant, writing = true, owner = gate.owner, answer = answer, removal = Some removal } then if let v = recv result then return v.status
   }
   std.fs.Denied
 }
@@ -544,7 +566,7 @@ fn closecheck gate ref Gate, scope int, save Closing, keys bool -> Verdict = {
   if let port = gate.out then {
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
-    if send port Check { scope, false, true, gate.owner, answer, Some save, keys, None } then if let v = recv result then return v
+    if send port Check { scope = scope, writing = true, owner = gate.owner, answer = answer, save = Some save, keys = keys } then if let v = recv result then return v
   }
   Verdict { status = std.fs.Denied }
 }
@@ -572,7 +594,8 @@ fn close gate ref Gate, scope int, request Closing -> std.fs.Status = {
     if ready != std.fs.Ok then return ready
     save.staged = Some staged
   }
-  (closecheck gate scope save false).status
+  let final = closecheck gate scope save false
+  final.status
 }
 
 fn groupkey fsid arr 16 byte, digest std.fs.Digest -> std.fs.Digest = {

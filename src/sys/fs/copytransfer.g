@@ -72,12 +72,11 @@ fn snapshot owner int, scope int, q ref std.fs.Request -> std.fs.Reply = {
   fs.Reply { status = fs.Full }
 }
 
--- Hash the private stage. The sender may retain a writable mapping of
--- its gift, including while bytes are being copied.
+-- The packet has already been checked in private memory. Bind the staged
+-- record to the same expected Blob ID before publishing it.
 fn retain info ref std.fs.FileInfo, payload str -> std.fs.Status = {
-  use std.fs
   let existing = blobs.pin info.blob
-  if existing.status == blobs.Ok then return fs.Ok
+  if existing.status == blobs.Ok then return std.fs.Ok
   if existing.status != blobs.Unavailable then return status existing.status
   let begun = blobs.begin payload.len
   if begun != blobs.Ok then return status begun
@@ -91,20 +90,11 @@ fn retain info ref std.fs.FileInfo, payload str -> std.fs.Status = {
     }
     pos = end
   }
-  let size, digest = recordhash "" blobs.HEADER payload.len
-  if size != blobs.HEADER + payload.len || !blobs.same digest info.descriptor[32..64] then {
-    blobs.discard ()
-    return fs.Damaged
-  }
-  let sealed = blobs.seal (load int info.descriptor 16) (load int info.descriptor 24)
-  if sealed.status != blobs.Ok then {
-    blobs.discard ()
-    return status sealed.status
-  }
-  if !blobs.same sealed.pin.id info.blob then return fs.Damaged
-  fs.Ok
+  status (blobs.finishchecked (load int info.descriptor 16) (load int info.descriptor 24) true info.blob).status
 }
 
+-- Offsets refer to the receiver's private packet. Inspect every distinct
+-- payload before a single new body becomes visible in the retained store.
 fn unpack bytes str, mode int -> std.fs.Status = {
   use std.fs
   if bytes.len < HEADER || bytes.len > LIMIT || !blobs.same bytes[0..8] "GRDNCPY1" then return fs.Invalid
@@ -119,15 +109,13 @@ fn unpack bytes str, mode int -> std.fs.Status = {
     if bytes.len - pos < copywire.ROW then return fs.Invalid
     let width = copywire.ROW + int (load u16 bytes (pos + 136)) + int (load u16 bytes (pos + 138))
     if width > copywire.ROW_MAX || width > bytes.len - pos then return fs.Invalid
-    var wire = arr copywire.ROW_MAX byte
-    for j in 0..width { wire[j] = bytes[pos + j] }
-    if !copywire.readrow wire[0..width] sourcefs then return fs.Invalid
+    if !copywire.readrow bytes[pos..pos + width] sourcefs then return fs.Invalid
     pos = pos + width
     if firstblob i then {
       let n = load int copies.rows[i].info.descriptor 8
       if n < 0 || n > bytes.len - pos then return fs.Invalid
-      let retained = retain (ref copies.rows[i].info) bytes[pos..pos + n]
-      if retained != fs.Ok then return retained
+      if !blobs.same (sha256 bytes[pos..pos + n]) copies.rows[i].info.descriptor[32..64] then return fs.Damaged
+      copies.rows[i].offset = pos
       pos = pos + n
     }
   }
@@ -136,13 +124,20 @@ fn unpack bytes str, mode int -> std.fs.Status = {
 
 -- A gift can still have a writable mapping elsewhere. Verify and
 -- parse the same private bytes before admitting the source's rows.
-fn receive owner int, scope int, q ref std.fs.Request -> std.fs.Reply = {
+fn receive owner int, scope int, q ref std.fs.Request, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs
   let i = slot owner q.file
   if i < 0 then return fs.Reply { status = fs.Stale }
   let f = ref files[i]
   if f.mode != fs.COPY_PREPARE || f.reservation.request.client != q.request.client || f.reservation.request.number != q.request.number then return fs.Reply { status = fs.Invalid }
-  f.owner = 0
+  let result = imported owner scope q gate i
+  if slot owner q.file == i then files[i].owner = 0
+  result
+}
+
+fn imported owner int, scope int, q ref std.fs.Request, gate ref membership.journal.Gate, i int -> std.fs.Reply = {
+  use std.fs
+  let f = ref files[i]
   let previous = receipt tree.nodes[scope].id q.request
   if previous != 0 then {
     if history[previous - 1].op != fs.COPY then return fs.Reply { status = fs.Conflict }
@@ -180,8 +175,19 @@ fn receive owner int, scope int, q ref std.fs.Request -> std.fs.Reply = {
         var different = byte 0
         for j in 0..TAG { different = different | tag[j] ^ packet[end + j] }
         if different != 0 || load int packet 56 != f.reservation.mode || !fs.same f.token (try decode fs.Token packet[32..56]) then return fs.Reply { status = fs.Denied }
+        if epocharchive.active () && (!membership.journal.current.pinned || !blobs.same f.membership epocharchive.selected.head) then return fs.Reply { status = fs.Denied }
+        if epocharchive.active () && load int packet 24 > epochwire.MEMBER_FACTS then return fs.Reply { status = fs.Full }
         let loaded = unpack packet[0..end] f.reservation.mode
         if loaded != fs.Ok then return fs.Reply { status = loaded }
+        if epocharchive.active () then return copyimport.publish gate scope i name packet[0..end]
+        for j in 0..copies.rows.len {
+          let row = ref copies.rows[j]
+          if row.offset == 0 then continue
+          let info = ref row.info
+          let n = load int info.descriptor 8
+          let kept = retain info packet[row.offset..row.offset + n]
+          if kept != fs.Ok then return fs.Reply { status = kept }
+        }
         return copies.publish scope parent occupied name f.reservation.mode q.request
       }
     }

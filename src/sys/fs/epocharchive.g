@@ -105,12 +105,12 @@ fn extend h epochwire.Header, tail str -> std.fs.Status = {
   fs.Ok
 }
 
-fn storeevent bytes str, local Receipt, slot int, sync bool, deletion bool -> std.fs.Status = {
-  let prefix = if deletion then "GRDNDEL1" else ""
+fn storeevent bytes str, local Receipt, slot int, sync bool, op int -> std.fs.Status = {
+  let prefix = if op == std.fs.DELETE then "GRDNDEL1" else if op == std.fs.COPY then "GRDNCPR1" else ""
   let suffix = encode local
   let stage = recordstage (prefix.len + bytes.len + suffix.len)
   if stage < 0 then return status (blobs.failure stage)
-  var wrote = if deletion then recordwrite 0 prefix else 0
+  var wrote = if prefix.len != 0 then recordwrite 0 prefix else 0
   if wrote >= 0 then wrote = recordwrite prefix.len bytes
   if wrote >= 0 then wrote = recordwrite (prefix.len + bytes.len) suffix
   if wrote < 0 then {
@@ -272,6 +272,9 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
       }
       if count == 0 || count != s.count then return fs.Damaged
       saved.info = tree.infoat node history.len
+    } else if saved.op == fs.COPY then {
+      let facts = publication.facts[s.start..s.start + s.count]
+      if saved.savepin || !membership.importfacts publication.rows facts saved.grant || facts[0].id != file || !publication.covered stagedrows saved.grant file then return fs.Damaged
     } else {
       var subject = false
       for i in s.start..s.start + s.count {
@@ -289,7 +292,7 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
   use std.fs
   let local = Receipt { saved.grant, saved.info.file, saved.request, (if saved.savepin then 1 else 0) }
   if writing then {
-    let stored = storeevent candidate.bytes local (records.len + receipts + 1) (saved.grant == 0 || !membership.journal.current.pinned || saved.sync) (saved.op == fs.DELETE)
+    let stored = storeevent candidate.bytes local (records.len + receipts + 1) (saved.grant == 0 || !membership.journal.current.pinned || saved.sync) saved.op
     if stored != fs.Ok then return stored
   }
   push records (sha256 candidate.bytes)
@@ -341,9 +344,9 @@ fn receive bytes str, saved ref Saved, writing bool -> std.fs.Status = {
   result
 }
 
-fn replay k std.fs.Digest, size int, deletion bool -> std.fs.Status = {
+fn replay k std.fs.Digest, size int, op int -> std.fs.Status = {
   use std.fs
-  let prefix = if deletion then 8 else 0
+  let prefix = if op != 0 then 8 else 0
   let extent = size - prefix
   if extent < 136 || extent > epochwire.BYTES + 40 then return fs.Damaged
   var bytes = buffer byte
@@ -353,8 +356,8 @@ fn replay k std.fs.Digest, size int, deletion bool -> std.fs.Status = {
   let end = extent - 40
   let local = try decode Receipt bytes[end..extent]
   if local.pin > 1 || local.grant == 0 && !blobs.same bytes[end..extent] (arr 40 byte) then return fs.Damaged
-  if deletion && (local.grant <= 0 || local.pin != 0 || load u64 bytes 24 != 2) then return fs.Damaged
-  var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, savepin = local.pin == 1, op = (if deletion then fs.DELETE else 0) }
+  if op != 0 && (local.grant <= 0 || local.pin != 0 || load u64 bytes 24 != 2) then return fs.Damaged
+  var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, savepin = local.pin == 1, op = op }
   if load u64 bytes 24 == 3 then {
     if local.pin != 0 || end != 120 || !blobs.same bytes[0..96] (epochwire.prefix 3 selected.head (arr 32 byte)) then return fs.Damaged
     saved.info.revision = try decode fs.Token bytes[96..120]
@@ -378,7 +381,7 @@ fn acknowledge saved ref Saved, writing bool -> std.fs.Status = {
     var bytes = epochwire.prefix 3 selected.head (arr 32 byte)
     for b in encode prior.revision { push bytes b }
     let local = Receipt { saved.grant, prior.file, saved.request, 0 }
-    let result = storeevent bytes local (records.len + receipts + 1) saved.sync false
+    let result = storeevent bytes local (records.len + receipts + 1) saved.sync 0
     if result != fs.Ok then return result
   }
   saved.info = prior

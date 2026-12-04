@@ -1152,6 +1152,15 @@ each source alias, and remaps targets within the selected subtree to the
 corresponding new IDs. A deep copy must include each physical child.
 Only the observed entry at the destination binding can be replaced.
 An ordinary birth or retarget must name a target in the operation root.
+An import from another mounted filesystem uses `GRDNIMP1` with the same
+layout as `GRDNSTM1`. Its signed facts start with the copied root, followed
+by consecutive births whose parents appear earlier in that tree. An optional
+final delete names the leaf previously at the destination binding. A new
+alias can name a birth in this group. The verifier checks the complete
+destination tree against the writer's enrolled ID interval and physical
+grant. Each distinct canonical source descriptor receives a fresh
+destination-epoch seal. Multiple births with that descriptor list the same
+encrypted descriptor ID in fact order.
 Traversal checks the reader's current grant.
 The verifier checks the group's digest and the enrolled writer's scope
 before presenting an event to the journal.
@@ -1395,6 +1404,17 @@ entry metadata for retries. A recipient stores the ordinary verified statement
 with a zero receipt. Existing journals can append the new local record after
 any supported membership history. The maximum wrapped record is 65,584
 bytes. A reader supporting only `GRDNEPC1` stops at the first `GRDNDEL1`.
+
+#### Local signed copy receipt (GRDNCPR1)
+
+A successful import commits `GRDNCPR1`, the kind-2 `GRDNEPC1` event and
+the same 40-byte suffix. The positive grant and request ID identify the
+retry. The File ID names the first birth and the save-pin flag is zero.
+The receiver retains the verified bodies, their encrypted descriptors and
+payloads, then the encrypted signed group, before committing the slot.
+Replay validates the subtree births and any leaf replacement against the
+preceding view, then restores the original root File ID and revision.
+The size limit is 65,584 bytes. Earlier readers stop at this version.
 
 ## The binary cache
 

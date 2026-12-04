@@ -846,8 +846,16 @@ the destination handle and mode. Init supplies trusted local mounts with a
 boot-private copy key derived from the supervisor's mount nonce using mount
 counter zero. Public mount epochs start at one. A fresh boot generates a
 fresh key. A receiver takes a private copy, verifies the tag and token,
-rechecks its grant, alias path and leaf, and retains verified blobs before
-publishing. Recover a completed result through the destination grant.
+rechecks its grant, alias path and leaf, and verifies every supplied body
+before retaining any of them. Recover a completed result through the destination grant.
+
+An enrolled private destination accepts a tree whose immediate alias targets
+are all included. Its enrolled writer allocates the new File IDs and signs
+the births under the destination epoch. Each distinct source descriptor,
+including its content times, is resealed once. An interrupted copy keeps
+the previous destination binding. A transfer containing an outside link
+currently returns `Denied` before resealing. A Team-only recipient still
+needs a way to authenticate that a source entry held that outside link.
 
 The two-session packet limit is 16 MiB including metadata, tag and distinct
 payloads. Exceeding it returns `Full`. The local walk admits up to the
