@@ -45,6 +45,24 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)" --provider g
 ```
 
+For the milestone 3 server-identity check, build the Go 1.27.4 fixture from
+[garden-ap PR 7](https://github.com/playbit/garden-ap/pull/7). Run both guest
+workloads with an OpenSSL that supports ML-DSA and seed-only key output
+(tested with 3.6.4).
+
+```sh
+export OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl
+host=$(ipconfig getifaddr en0)
+python3 tools/sharing/test-ap.py --host "$host" --provider g --pq-server --dual
+python3 tests/blob-transfer.py --host "$host" --provider g --pq-server --dual
+```
+
+`--pq-server` gives the Go AP an ephemeral ML-DSA-65 TLS certificate and
+provisions its public key as the native guest’s trust anchor. The fixture
+requests seed-only PKCS#8 output because Go’s loader rejects an ML-DSA
+private key containing both its seed and its expanded form. `--dual`
+independently selects the account proof used for sign-in and blob upload.
+
 Garden’s AP client defaults to `ap.playbit.garden:443`. It requests Amazon
 Root CA 3 from the initramfs asset catalog. The QUIC provider resolves the
 hostname with the DNS server from the guest's DHCP lease and checks the
