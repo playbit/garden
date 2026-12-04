@@ -1,6 +1,6 @@
 $ check
 = 0
-36 definitions, 1 programs
+41 definitions, 1 programs
 $ fmt
 = 0
 $ cc app.main
@@ -33,6 +33,11 @@ fn map m cap Memory -> opt view byte
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
 fn encode value X -> arr byte  -- A signature's own names for its type variable and parameters.
 fn store bytes view byte, off int, v T
+fn atomicstore bytes view byte, off int, v T
+fn atomicadd bytes view byte, off int, v T -> T
+fn atomicswap bytes view byte, off int, v T -> T
+fn atomiccas bytes view byte, off int, old T, new T -> bool
+fn fence
 fn yield
 fn recordmount space cap Space -> int
 fn recordstage size int -> int

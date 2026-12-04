@@ -236,6 +236,27 @@ fn encode v T -> arr byte
 -- off. Out of bounds ends the cell.
 fn store bytes view byte, off int, v T
 
+-- Writes the integer v into bytes at offset off in one sequentially
+-- consistent step, which another cell sharing the bytes sees whole. off is
+-- a multiple of v's size. Out of bounds or misaligned ends the cell.
+fn atomicstore bytes view byte, off int, v T
+
+-- Adds v to the integer at offset off in one step, wrapping, and gives the
+-- value that was there. As atomicstore for off.
+fn atomicadd bytes view byte, off int, v T -> T
+
+-- Writes v over the integer at offset off in one step and gives the value
+-- that was there. As atomicstore for off.
+fn atomicswap bytes view byte, off int, v T -> T
+
+-- Writes new at offset off in one step if the integer there is old, and
+-- says whether it did. As atomicstore for off.
+fn atomiccas bytes view byte, off int, old T, new T -> bool
+
+-- Orders every access before it before every access after it, for each
+-- cell that shares the bytes, as the atomics above are ordered.
+fn fence
+
 -- Poll incoming events and let ready coroutines run.
 fn yield
 

@@ -569,7 +569,7 @@ operand can retain a place that a later operand changes. These forms have specif
 | `place = e` | For an ordinary fixed-size assignment, evaluate `e`, then locate, check and write `place`. Rules for in-place construction appear below. |
 | `push xs v` | Evaluate `v`, then locate the buffer, check room and take the slot. A pushed slice-holding element is built in its slot. |
 | `for x in xs` | Take the initial length, read each element on its turn, stop early if the collection becomes shorter than the next index. Appends beyond the initial length are never visited. A view and `arr n T` have fixed lengths. Storage containing the iterated view, slice or inline array/buffer must remain live throughout. |
-| `load T bytes off`, `store bytes off v` | Evaluate offset, then value if present, then bytes. Check bounds just before access. |
+| `load T bytes off`, `store bytes off v`, the [atomics](#atomics) | Evaluate offset, then values if present, then bytes. Check bounds just before access. |
 | `sendraw ch bytes gift` | Evaluate the channel, then the gift, then the bytes. A gift’s source binding has moved when the bytes are evaluated. |
 
 A construction evaluates its ordinary fixed-size field operands before
@@ -764,7 +764,7 @@ A declaration's signature reads the prelude alone. A standalone text's own
 program [shared by hash](source.md) carries that type.
 
 The root builtins that take a type or any number of arguments have no
-declaration: `print`, `channel`, `endpoint`, `decode`, `load`,
+declaration: `print`, `channel`, `endpoint`, `decode`, `load`, `atomicload`,
 `push`, `trim`, `drop`, `clone`,
 `sleep`, `commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
 empty values `arr` and `buffer`, and the numeric conversions.
@@ -793,6 +793,11 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `encode v` | `arr byte` | Copy the representation of a flat, handle-free value into a sized byte array. |
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
+| `atomicload T bytes off` | `T` | Read an integer of type `T` from a `str` in one [atomic](#atomics) step. |
+| `atomicstore bytes off v` | none | Write the integer `v` to a `view byte` in one atomic step. |
+| `atomicadd bytes off v`, `atomicswap bytes off v` | `T` | Add `v` to the integer at `off`, wrapping, or write `v` over it, in one atomic step. Give the value that was there. |
+| `atomiccas bytes off old new` | `bool` | Write `new` only if the integer at `off` is `old`, in one atomic step. Say whether it did. |
+| `fence ()` | none | Order every access before it before every access after it, as the atomics are ordered. |
 | `recordmount space` | `int` | Consume a `cap Space` with READ, WRITE and DUPLICATE, and select its plain KV as the private record index before first use. Return zero on success or a negative error. A refused grant leaves the selected archive unchanged. |
 | `recordstage size` | `int` | Create one unpublished, zero-filled child of the selected archive. Positive sizes up to 512 MiB. The default archive is the cell's named single-writer store. Persistent roots use a separate program. |
 | `recordedit slot off bytes` | `int` | Write to one of 18 independent private edits (slots 0–17). Large offsets leave zero-filled gaps. A checkpoint failure marks the edit failed. |
@@ -815,6 +820,17 @@ empty values `arr` and `buffer`, and the numeric conversions.
 a cell-lifetime channel initialized before entry. Overflow drops the oldest
 record. Frame capacity is `SYS_CQ_ENTRIES`. Input capacity is `SYS_INPUT_QUEUE`,
 including pointer moves, so a burst of moves can displace a button or key.
+
+#### Atomics
+
+The atomics read and write an integer (`int`, `byte`, `i8` to `i32`, `u16`
+to `u64`) in bytes that another cell may share, such as a mapped Memory
+object. Each is one sequentially consistent step, the order of Go's
+`sync/atomic`: every cell sees all atomics and fences in one order that
+agrees with each cell's program order. The offset must be a multiple of the
+integer's size, which the processor requires. An access out of bounds or
+misaligned ends the cell. A float or a record is refused (`E008`): use
+`store` and `load` with an atomic as the flag that publishes it.
 
 `print` uses the prelude’s page-sized buffer, issuing one `WRITE` per page of
 output. A sequence of string literals can become one literal write. Eligible
