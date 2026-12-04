@@ -505,7 +505,7 @@ fn input s ref State, data str, now int, wall int = {
             s.firstpeer = true
           } else if !same id s.peer[0..s.peersize] then continue
         }
-        if !history.record s.receive[space] opened.number then continue
+        if !history.record s.receive[space] opened.number now then continue
         s.lastrecv = now
         s.restartidle = true
         var trigger = 0
@@ -642,9 +642,9 @@ fn drive s ref State, now int -> arr byte = {
   var payload = arr 1100 byte
   var p = 0
   if s.receive[space].pending then {
-    var ack = history.encode s.receive[space] s.receive[space].count
+    var ack = history.encode s.receive[space] s.receive[space].count now
     let room = if space == 0 then recovery.smaller payload.len (1138 - s.tokensize) else payload.len
-    if k < 0 && ack.len > room then ack = history.encode s.receive[space] 1
+    if k < 0 && ack.len > room then ack = history.encode s.receive[space] 1 now
     if ack.len <= room && (k < 0 || ack.len + s.work[k].size <= room) then {
       tls.append payload p ack
       s.receive[space].pending = false

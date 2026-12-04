@@ -139,7 +139,21 @@ fn early = {
   assert std.quic.recovery.sent s 2 1 MS 120 true
 }
 
+-- Reordering and duplicate delivery must not move the timestamp of the
+-- largest acknowledged packet. Keep the measured delay even above 25 ms.
+fn reportdelay = {
+  use std.quic.history std.quic.packet
+  var h = history.State { }
+  assert history.record h 3 MS && history.record h 5 (2 * MS)
+  assert history.record h 4 (3 * MS) && !history.record h 5 (4 * MS)
+  let frame = history.encode h 1 (34 * MS + 7999)
+  var p = 0
+  assert packet.number frame p == 2 && packet.number frame p == 5
+  assert packet.number frame p == 4000
+}
+
 fn main = {
+  reportdelay ()
   early ()
   timing ()
   congestion ()

@@ -4,13 +4,15 @@ type State = rec
   groups arr 32 recovery.Range,
   count int,
   floor int,
+  largestreceived int,
   pending bool
 
 fn expected h ref State -> int = if h.count == 0 then 0 else h.groups[0].hi + 1
 
 -- Returns true once per authenticated packet, including pure ACKs.
-fn record h ref State, pn int -> bool = {
+fn record h ref State, pn int, now int -> bool = {
   if pn < h.floor then return false
+  if pn >= expected h then h.largestreceived = now
   var pos = 0
   while pos < h.count && pn < h.groups[pos].lo { pos = pos + 1 }
   if pos < h.count && pn <= h.groups[pos].hi then return false
@@ -42,13 +44,14 @@ fn record h ref State, pn int -> bool = {
   true
 }
 
-fn encode h ref State, count int -> arr byte = {
+-- RFC 9000 sections 13.2.5 and 19.3. We advertise the default exponent 3.
+fn encode h ref State, count int, now int -> arr byte = {
   assert count > 0 && count <= h.count
   var out = arr 544 byte
   var p = 0
   packet.put out p 2
   packet.put out p h.groups[0].hi
-  packet.put out p 0
+  packet.put out p ((now - h.largestreceived) / 8000)
   packet.put out p (count - 1)
   packet.put out p (h.groups[0].hi - h.groups[0].lo)
   for i in 1..count {
