@@ -11,6 +11,8 @@ import time
 
 # Two wrapped policies plus up to 64 length-prefixed encrypted groups.
 KEY_PACKAGE_LIMIT = 32768 + 64 * (4 + 71073)
+# GRDNROT1 header, prior-key box with the close and addressed wraps, successor roster box.
+ROTATION_LIMIT = 12 + (60 + 100 + 7053 + 15 * (32 + 1169)) + (16 + 16 * 3280 + 44 + 32)
 
 
 ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -50,7 +52,7 @@ def file(path, size):
     return body
 
 
-def exchange(path, body, size, timeout=60):
+def exchange(path, body, size, timeout=60, limit=KEY_PACKAGE_LIMIT):
     if timeout <= 0:
         raise ValueError("timeout must be positive")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as port:
@@ -114,7 +116,7 @@ def exchange(path, body, size, timeout=60):
         if size is not None:
             return take(size)
         size = int.from_bytes(take(4), 'little')
-        if not 1 <= size <= KEY_PACKAGE_LIMIT:
+        if not 1 <= size <= limit:
             raise RuntimeError("invalid key package length")
         package = bytearray()
         while len(package) < size:
@@ -172,9 +174,8 @@ def main():
         size = None
     elif a.step == 'advance':
         with Path(a.notice).open('rb') as source:
-            notice = source.read(7114)
-        # 3,469 signed policy bytes, up to 64 closed group entries, 60 box bytes.
-        if not 3529 <= len(notice) <= 7113:
+            notice = source.read(ROTATION_LIMIT + 1)
+        if not 12 <= len(notice) <= ROTATION_LIMIT or notice[:8] != b'GRDNROT1':
             raise ValueError("invalid encrypted removal notice size")
         body = account(a.owner) + b'GRDNADV1' + identifier(a.previous, 32)
         head = exchange(a.socket, body + len(notice).to_bytes(4, 'little') + notice, 32)
@@ -203,7 +204,8 @@ def main():
     fd = os.open(a.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         with os.fdopen(fd, 'wb') as out:
-            packet = exchange(a.socket, body, size, a.timeout if a.step == 'deliver' else 60)
+            limit = ROTATION_LIMIT if a.step == 'remove' else KEY_PACKAGE_LIMIT
+            packet = exchange(a.socket, body, size, a.timeout if a.step == 'deliver' else 60, limit)
             out.write(packet)
     except BaseException:
         a.output.unlink(missing_ok=True)

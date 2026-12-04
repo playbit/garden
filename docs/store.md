@@ -1140,12 +1140,37 @@ the preceding 32-byte policy head to that same input before hashing. The
 80-byte header is `GRDNRDR1 || policy_size_le32 || cache_size_le32 ||
 founder_device[32] || successor_head[32]`. The payload is the signed
 successor policy, its close, and the founder’s addressed `GRDNRST1` cache.
-The cache lists both accounts for the first reader grant and just the
-founder for its removal. If the successor’s policy index is missing at
+The cache lists the accounts whose device certificates appear in the
+successor roster. If the successor’s policy index is missing at
 boot, recovery reads the admission record for that predecessor, verifies
 the signature, epoch number and preceding head, materializes the exact
 cache, and indexes the signed policy. The candidate epoch secret occupies
 one vault slot per predecessor head, including after interrupted attempts.
+
+A removal notice starts with `GRDNROT1 || transition_size_le32`, followed
+by a transition box under the previous epoch key and a roster box under the
+successor key. The transition plaintext starts with the signed policy and
+close size (4 bytes), SHA-256 of the roster box (32), removed account (16),
+founder device (32) and the founder’s first and last file IDs (8 each,
+little-endian). The signed policy and close follow, then pairs of
+`device[32] || hybrid_epoch_wrap[1169]` for every continuing device except
+the founder, in device ID order. The founder retains its own wrap locally.
+Each receiver reconstructs the expected roster from its previous verified
+grants and checks it against the owner-signed roster hash. It also checks
+the complete list of addressed devices before advancing. A continuing
+device imports its own wrap against the owner-signed epoch commitment.
+
+```mermaid
+sequenceDiagram
+    participant O as Founder
+    participant C as Continuing device
+    participant R as Removed device
+    O->>O: Commit signed close and successor roster
+    O->>C: Removal notice with addressed wraps
+    O->>R: Same removal notice
+    C->>C: Verify close, import own wrap and open new files
+    R->>R: Verify close and retire old write authority
+```
 
 The encrypted key section of a first-reader transfer is at most 32,768
 bytes. Its header is

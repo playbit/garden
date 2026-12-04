@@ -309,7 +309,56 @@ fn boxes = {
   assert box.frame working state.fs epoch box.Group header sealed[44..sealed.len] true plain && fs.blobs.same plain large
 }
 
+-- Remove both devices of an account while preserving another writer's subtree.
+fn rotation = {
+  use sys.fs sys.fs.membership sys.fs.membership.journal sys.fs.invite.removal
+  journal.current = membership.State { count = 1 }
+  var origin = arr 16 byte
+  origin[0] = 7
+  journal.current.origin = origin
+  var target = arr 16 byte
+  target[0] = 9
+  var prior = buffer membership.Device
+  for i in 0..5 {
+    var device = membership.Device { entry = membership.Enrollment { role = membership.Reader } }
+    device.id[0] = byte (i + 1)
+    device.entry.account = if i < 2 then target else origin
+    device.entry.scope = if i == 2 then 12 else 1
+    if i == 0 || i == 2 || i == 4 then {
+      device.entry.role = membership.Writer
+      device.entry.first = 2 + i
+      device.entry.last = 2 + i
+    } else { device.entry.role = membership.Reader }
+    push prior device
+  }
+  journal.current.history[0] = membership.Policy { complete = true, devices = prior }
+  let founder = prior[4].id
+  var wire = buffer byte
+  assert removal.roster founder 0 target 20 22 wire
+  assert load u32 wire 8 == 3 && wire.len == 16 + 3 * membership.ENTRY
+  for i in 0..3 {
+    let start = 16 + i * membership.ENTRY
+    let e = try decode membership.Enrollment wire[start..start + membership.ENTRY]
+    var expected = prior[i + 2].entry
+    if i == 0 then {
+      expected.first = 23
+      expected.last = 25
+    }
+    if i == 2 then {
+      expected.first = 20
+      expected.last = 22
+    }
+    assert fs.blobs.same (encode e) (encode expected)
+  }
+  var refused = buffer byte
+  assert !removal.roster founder 0 target 3 5 refused
+  assert !removal.roster founder 0 target 9223372036854775805 9223372036854775806 refused
+  assert !removal.roster founder 0 origin 20 22 refused
+  assert !removal.roster founder 0 (arr 16 byte) 20 22 refused
+}
+
 fn main = {
+  rotation ()
   let first = found ()
   writes first
   boxes ()
