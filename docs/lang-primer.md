@@ -13,7 +13,7 @@ src <name>`, `src/prelude.g`, and `src/tests`: `uidemo` (window),
   `buffer 64 byte` from `digit (x % 10)`; `print` formats numbers itself.
 - In the kit, call `ui.again ()` after a click changes state, and after
   `ui.frame` to tick.
-- Reserved: `at raw align from rec in type use go select default`.
+- Reserved, among others: `at raw align from rec in type use go select default`.
 
 Check a program with `_build/lang check src a.b.main` and build it with
 `tools/build-app.sh a.b.main` (or `garden_build`). Load a window program as

@@ -74,8 +74,8 @@ primer, with a 90% bootstrap interval over the 13 tasks.
 - **The old primer saved nothing measurable** over one sentence (0.94 of its
   cost, 0.85–1.02). It taught syntax the agents did not need and left out the
   kit, persistence, coroutines and cells.
-- **159 tokens of pointers recover about half the saving; six rules more
-  recover the rest.** The rules are the mistakes agents made most: `then`
+- **159 tokens of pointers recover about 60% of the saving over the old
+  primer; six rules more recover the rest.** The rules are the mistakes agents made most: `then`
   before a block, `} else {` on one line, a negative argument in parentheses,
   a typed constant, a variant built with braces, no character literals and
   no number-to-text call, `ui.again` after a click and after a frame, and
@@ -97,7 +97,7 @@ primer, with a 90% bootstrap interval over the 13 tasks.
 | 3 | 1,190 tokens; this primer | 26 | 35.6 M | $20.11 |
 | 4 | 1,523 tokens | 13 | 16.0 M | $9.61 |
 | 5 | pointers alone | 13 | 20.4 M | $10.82 |
-| All | | 130 | 196.6 M | $109.55 |
+| All | | 130 | 196.5 M | $109.55 |
 
 ## Found on the way
 
