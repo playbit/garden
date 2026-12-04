@@ -42,13 +42,15 @@
 --     std.ui.key k int                   the key of the next element, k >= 0
 --     std.ui.press k int, b std.ui.Box -> std.ui.Press   a pressable box keyed k, open; close it
 --     std.ui.paint color u64             the open box's colour, set after press
---     std.ui.field k int, f ref std.ui.Field, b std.ui.Box, color u64 -> bool   true on Enter
+--     std.ui.field k int, f ref std.ui.Field, b std.ui.Box, color u64 -> bool   true at an Enter;
+--                                    the keys after it wait for the next description
 --     std.ui.hinted k, f, b, color, hint str, hintcolor u64 -> bool
 --                                    a field that shows hint while it is empty
 --     std.ui.grab ()                     the next field described takes the keys
 --     std.ui.letgo ()                    no field has the keys: they are the program's
---     std.ui.keys () -> int              how many keys came since the last description
---                                    that are the program's: std.ui.keycodes[i] (the
+--     std.ui.keys () -> int              how many keys came since the last description,
+--                                    or waited after a field's Enter, that are the
+--                                    program's: std.ui.keycodes[i] (the
 --                                    kernel's KEY_* code, std.ui.KEY_UP ...) and
 --                                    std.ui.keymods[i] (std.scene.MOD_*) for i below it;
 --                                    std.ui.character code, mods -> byte is a key's
@@ -99,7 +101,10 @@
 -- sends a window its keys once a button was pressed on a node of its
 -- that asks, so a field types after the first press anywhere in
 -- the window, not before. A field is one line: text longer than it is
--- wide moves left to keep the caret in view.
+-- wide moves left to keep the caret in view. An Enter ends the line: the
+-- field edits up to it and is true, and the keys after it wait for the
+-- field's next description, run again or at the next frame, so that a
+-- program sees every Enter however fast the keys come.
 -- After a frame std.ui.records, std.ui.puts and std.ui.deletes say what it sent, and
 -- std.ui.buildticks, std.ui.layoutticks and std.ui.reconcileticks what it took.
 --
@@ -495,12 +500,13 @@ fn press k int, b Box -> Press = {
 
 -- A field with key k editing f, its text in color: a pressable box that
 -- clips, the text and, while it has the keys, the caret. The keys that
--- came since the last description edit f first. True when Enter was one
--- of them.
+-- came since the last description edit f first, up to an Enter: true
+-- there, and the keys after it wait for the field's next description,
+-- run again or at the next frame, so that each Enter is one true.
 fn field k int, f ref Field, b Box, color u64 -> bool = hinted k f b color "" color
 
--- A field that shows hint in hintcolor while it is empty. A press on it
--- gives it the keys, and so does grab.
+-- A field that shows hint in hintcolor while it is empty, true at each
+-- Enter as field is. A press on it gives it the keys, and so does grab.
 fn hinted k int, f ref Field, b Box, color u64, hint str, hintcolor u64 -> bool = {
   var bb = b
   bb.clip = true
@@ -530,6 +536,10 @@ global keymods arr 64 u32 = arr 64 u32
 global keygestures arr 64 u32 = arr 64 u32
 global keyn int = 0
 
+-- A field stopped at an Enter in this description with keys after it:
+-- they are kept for its next description, which is then due.
+global waiting bool = false
+
 -- The kernel's KEY_* codes a field reads, and the arrows up and down,
 -- which a program reads.
 const KEY_ESC u32 = 1
@@ -544,9 +554,10 @@ const KEY_END u32 = 107
 const KEY_DOWN u32 = 108
 const KEY_DELETE u32 = 111
 
--- The number of keys that came since the last description and are the
--- program's, keycodes[0..n] and keymods[0..n]: all of them while no
--- field has the keys and none is about to take them (grab), else none.
+-- The number of keys that came since the last description, or waited
+-- after a field's Enter, and are the program's, keycodes[0..n] and
+-- keymods[0..n]: all of them while no field has the keys and none is
+-- about to take them (grab), else none.
 fn keys -> int = if focus == 0 && !grabbing then keyn else 0
 
 -- The first n of the keys taken out: the program read them. A field that
@@ -562,10 +573,12 @@ fn used n int = {
   keyn = keyn - k
 }
 
--- No field has the keys: they are the program's (keys).
+-- No field has the keys: they are the program's (keys), those an Enter
+-- left in this description too.
 fn letgo = {
   focus = 0
   grabbing = false
+  waiting = false
 }
 
 -- A UTF-8 scalar occupies one display cell in the kit’s font (intern).
@@ -575,18 +588,23 @@ fn textcells text str -> int = {
   n
 }
 
--- The keys that came, applied to f: true when one was Enter. At Escape
--- the field lets go of the keys, and those after it are the program's, in
--- a description again.
+-- The keys that came, applied to f up to an Enter: true there, and the
+-- keys after it wait for f's next description (waiting). At Escape the
+-- field lets go of the keys, and those after it are the program's, in a
+-- description again.
 fn edit f ref Field -> bool = {
-  var submit = false
   for q in 0..keyn {
     let code = keycodes[q]
     if code == KEY_ESC then {
       used (q + 1)
       letgo ()
       if keyn > 0 then again ()
-      return submit
+      return false
+    }
+    if code == KEY_ENTER then {
+      used (q + 1)
+      waiting = keyn > 0
+      return true
     }
     if code == KEY_LEFT || code == KEY_BACKSPACE then {
       let end = f.caret
@@ -607,7 +625,7 @@ fn edit f ref Field -> bool = {
           f.len = f.len - (end - f.caret)
         }
       }
-    } else if code == KEY_HOME then f.caret = 0 else if code == KEY_END then f.caret = f.len else if code == KEY_ENTER then submit = true else {
+    } else if code == KEY_HOME then f.caret = 0 else if code == KEY_END then f.caret = f.len else {
       let c = character code keymods[q]
       if c != 0 && f.len < 256 then {
         var j = f.len
@@ -622,7 +640,7 @@ fn edit f ref Field -> bool = {
     }
   }
   keyn = 0
-  submit
+  false
 }
 
 -- The character of a key on a US keyboard, shifted when SHIFT is held: the
@@ -1285,7 +1303,10 @@ fn again = {
 }
 
 -- A frame: body describes the window, from the root, a column the
--- window's size; again in it describes it once more, up to four times.
+-- window's size; again in it describes it once more, up to four times,
+-- and an again in the fourth makes the next frame due.
+-- The keys the description leaves go with it, unless a field stopped at
+-- an Enter before them: they wait for the next frame, which is due.
 -- The description laid out, its nodes compared with what the compositor
 -- holds and what differs sent, then a present.
 -- No id was free for a node while nodes of the last description that
@@ -1327,14 +1348,14 @@ fn describe body (fn) = {
     if current != 0 || sunk != 0 then panic "ui: FAILED: a box left open at the end of a description\n"
     if !redo then break
   }
-  changed = false
+  changed = waiting || redo
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   saidlost = lost > 0
   if poolcut && !saidpool then print "ui: more than 262144 bytes of text in a description: the rest is cut\n"
   saidpool = poolcut
   let t1 = cpuTicks ()
   layout ()
-  keyn = 0
+  if !waiting then keyn = 0
   buildticks = t1 - t0
   layoutticks = cpuTicks () - t1
 }
@@ -1386,6 +1407,7 @@ fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placement
 fn begin = {
   latin.begin ()
   redo = false
+  waiting = false
   count = 1
   sunk = 0
   lost = 0

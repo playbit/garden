@@ -1293,8 +1293,11 @@ static int conflict_parse(const uint8_t* v, uint32_t len, struct conflict* c, co
 
 /* Whether a conflict is in namespace path: a definition's whose name is
  * the path's and one more word, or the namespace's comment. */
-static int conflict_in(const struct conflict* c, const char* name, const char* path) {
+static int conflict_in(const struct conflict* c, const char* name, const char* path, int scope) {
     size_t plen = strlen(path);
+    if (scope == CLEAR_SUBTREE)
+        return c->name_len >= plen && !memcmp(name, path, plen)
+            && (c->name_len == plen || name[plen] == '.');
     if (c->subject == SUBJECT_COMMENT || c->subject == SUBJECT_BINARY) {
         return c->name_len == plen && memcmp(name, path, plen) == 0;
     }
@@ -1366,7 +1369,7 @@ int graph_conflicts_clear(
                 ok = 0;
                 break;
             }
-            if (scope == CLEAR_ALL || conflict_in(&x, name, path)) {
+            if (scope == CLEAR_ALL || conflict_in(&x, name, path, scope)) {
                 uint8_t  at[KV_KEY_MAX];
                 uint32_t at_len = c.key_len;
                 memcpy(at, c.key, at_len);

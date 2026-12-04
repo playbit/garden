@@ -106,5 +106,5 @@ primer, with a 90% bootstrap interval over the 13 tasks.
   run in five read `std.ui.edit` and worked around it. The benchmark types
   slowly enough that it never happened in a check.
 - A `while` loop that steps by a variable compiled to C that called
-  `__udivti3`, which the cell runtime lacks, so the link failed (seen once,
-  in a sieve).
+  `__udivti3`, which the cell runtime lacked until `cell/div.c`, so the link
+  failed (seen once, in a sieve).

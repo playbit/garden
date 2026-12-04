@@ -165,6 +165,12 @@ static void put_namespace(struct fmt* f, uint32_t ns, uint8_t words) {
     if (words == REF_KEEP_FULL)
         put_s(f, "@");
     while (ns > NS_ROOT && count < words) {
+        if (f->form == FMT_STORED && ns == f->u->move_ns) {
+            put_s(f, f->u->move_path);
+            if (count)
+                put_s(f, ".");
+            break;
+        }
         chain[count++] = ns;
         ns = f->u->nss[ns].parent;
     }
@@ -205,7 +211,19 @@ static void put_path(struct fmt* f, uint32_t tok, uint32_t qual, uint32_t ns, ui
     if (ns == 0) {
         /* as written: a full name keeps its "@", and one of nothing stays
          * what it was in every form */
-        if (qual && at(f, qual)->d && f->form != FMT_WRITTEN) {
+        uint32_t prefix = 0;
+        if (u->move_ns && f->form == FMT_STORED) {
+            /* A relative qualifier may be shadowed by the move even when
+             * both the caller and the prefix are outside the moved subtree. */
+            while (qual && at(f, qual)->qualifier_ns) {
+                prefix = at(f, qual)->qualifier_ns;
+                qual = at(f, qual)->next;
+            }
+        }
+        if (prefix) {
+            put_namespace(f, prefix, REF_KEEP_FULL);
+            put_s(f, ".");
+        } else if (qual && at(f, qual)->d && f->form != FMT_WRITTEN) {
             put_namespace(f, at(f, qual)->d, REF_KEEP_FULL);
             put_s(f, ".");
             qual = at(f, qual)->next;

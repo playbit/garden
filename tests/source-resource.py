@@ -339,6 +339,12 @@ def save_protocol(garden, boot, temp, instance):
     garden("src", "open", "main", "mirror")
     assert binding("DAY") == replacement
     assert replacement[0] != day_ref
+    assert "invalid destination" in src("move", "shader.ALSO", ".MOVED", success=False)
+    assert binding("ALSO") == replacement
+    src("move", "shader", "editor.effects")
+    assert src("binding", "editor.effects.DAY").split() == replacement
+    assert set(src("users", "file", replacement[0]).split()) == {"editor.effects.DAY", "editor.effects.ALSO"}
+    src("move", "editor.effects", "shader")
     src("move", "shader.DAY", "shader.MOVED")
     assert binding("MOVED") == replacement
     assert set(src("users", "file", replacement[0]).split()) == {"shader.MOVED", "shader.ALSO"}

@@ -253,8 +253,9 @@ fn insert f ref Field, s str -> bool = {
   true
 }
 
+-- The keys that came, applied to f up to an Enter, as std.ui.edit: true
+-- there, and the keys after it wait for f's next description.
 fn edit f ref Field, paste (fn u32) -> bool = {
-  var submit = false
   for q in 0..keyn {
     let code = keycodes[q]
     let mods = keymods[q]
@@ -262,9 +263,14 @@ fn edit f ref Field, paste (fn u32) -> bool = {
       used (q + 1)
       letgo ()
       if keyn > 0 then again ()
-      return submit
+      return false
     }
-    if code == KEY_ENTER then submit = true else if mods == scene.MOD_META && code == 47 then paste keygestures[q] else if code == KEY_BACKSPACE || code == KEY_DELETE then {
+    if code == KEY_ENTER then {
+      used (q + 1)
+      waiting = keyn > 0
+      return true
+    }
+    if mods == scene.MOD_META && code == 47 then paste keygestures[q] else if code == KEY_BACKSPACE || code == KEY_DELETE then {
       if f.anchor == f.caret then f.anchor = if code == KEY_BACKSPACE then std.text.prevstop f.text[0..f.len] f.caret else std.text.nextstop f.text[0..f.len] f.caret
       assert insert f ""
     } else if code == KEY_LEFT || code == KEY_RIGHT || code == KEY_HOME || code == KEY_END then {
@@ -279,7 +285,7 @@ fn edit f ref Field, paste (fn u32) -> bool = {
     }
   }
   keyn = 0
-  submit
+  false
 }
 
 global pressed u64

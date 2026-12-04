@@ -63,6 +63,19 @@ uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len
     return 0;
 }
 
+/* The namespace with the full name s, the root for no name; 0 for none
+ * such, which a name with an empty word, "lib.", is. */
+uint32_t ns_full(const struct unit* u, const char* s) {
+    uint32_t ns = NS_ROOT;
+    /* Bound: each turn consumes a word and its dot. */
+    while (s != NULL && ns != 0) {
+        const char* dot = strchr(s, '.');
+        ns = ns_child(u, ns, s, dot != NULL ? (uint32_t)(dot - s) : (uint32_t)strlen(s));
+        s = dot != NULL ? dot + 1 : NULL;
+    }
+    return ns;
+}
+
 const char* ns_str(const struct unit* u, uint32_t ns, char* buf, uint32_t max) {
     uint32_t chain[NS_DEPTH_MAX];
     uint32_t count = 0;
