@@ -22,6 +22,20 @@ adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 pong = adapter.pong
 
+BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def valid_account_key(text):
+    if len(text) != 23:
+        return bool(re.fullmatch(r"47414331(?!0{32})[0-9a-f]{128}", text))
+    if text[0] != "a" or any(digit not in BASE58 for digit in text[1:]):
+        return False
+    value = 0
+    for digit in text[1:]:
+        value = value * 58 + BASE58.index(digit)
+    return value.bit_length() <= 128
+
+
 def run(host, native, network, public_account, dual):
     os.umask(0o077)
     # Short: the instance's sockets are paths, and a worktree's _build is deep.
@@ -31,7 +45,6 @@ def run(host, native, network, public_account, dual):
     pong.CLI = clipboard.cli
     relay = None
     live = False
-    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     keys = {}
     for actor in ("alice", "bob"):
         if dual and actor == ("alice" if network else "bob"):
@@ -43,7 +56,7 @@ def run(host, native, network, public_account, dual):
         digits = ""
         for _ in range(22):
             value, digit = divmod(value, 58)
-            digits = alphabet[digit] + digits
+            digits = BASE58[digit] + digits
         keys[actor] = "a" + digits
         (private / (actor + ".seed")).write_text(seed.hex())
         (private / (actor + ".id")).write_text(secrets.token_hex(16))
@@ -548,7 +561,7 @@ if __name__ == "__main__":
         if not isinstance(account, dict) or not isinstance(account.get("email"), str) or not isinstance(account.get("account_key"), str):
             parser.error("expected email and a Playbit account key")
         account["account_key"] = re.sub(r"\r?\n\Z", "", account["account_key"])
-        if not re.fullmatch(r"a[1-9A-HJ-NP-Za-km-z]{22}|47414331(?!0{32})[0-9a-fA-F]{128}", account["account_key"]):
+        if not valid_account_key(account["account_key"]):
             parser.error("expected a classical or recovered GAC1 account key")
     if account and (not re.fullmatch(r"[!-~]{1,254}", account["email"]) or "@" not in account["email"]):
         parser.error("the image-only input test needs a printable ASCII email address (US keyboard)")
