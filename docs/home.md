@@ -481,7 +481,10 @@ run again does not read them twice. The compositor sends a client its
 keys once a button was pressed on a node of its that asks for input,
 and the window's own background is one, under everything else: so keys
 arrive after the first press anywhere in the window, and not before. A field is one line, and text longer than
-it is wide moves left to keep the caret in view.
+it is wide moves left to keep the caret in view. An Enter ends the line:
+the field edits up to it and is true, and the keys that came after it
+wait for the field's next description, run again or at the next frame,
+so that a program sees every Enter however fast the keys come.
 A scroll box's offset is the compositor's, moved by the wheel, and the
 kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its
