@@ -1456,7 +1456,9 @@ static void assign_place(struct emitter* em, uint32_t n, char* p, uint32_t* decl
 
 /* x = Item { ... }, xs[i] = Item { ... }: the values, then the place, then
  * the stores into it, in place, since a link in the value is an offset
- * from the field's final address. */
+ * from the field's final address. A place of opt Item takes the value as
+ * Some (lang.md 2, "Types"): the option cleared and tagged, the stores
+ * into its payload. */
 static void assign_cons(struct emitter* em, uint32_t n, uint32_t b, uint32_t decl) {
     const struct node* e = at(em, n);
     char               vals[FN_PARAMS_MAX][CX_MAX];
@@ -1466,6 +1468,11 @@ static void assign_cons(struct emitter* em, uint32_t n, uint32_t b, uint32_t dec
     }
     assign_place(em, e->a, p, &decl);
     prepare_overwrite(em, b, p, decl, 0);
+    if (ntype(em, e->b) != decl && ty(em, decl)->kind == TY_OPT) {
+        eline(em, "memset(&%s, 0, sizeof %s);", p, p);
+        eline(em, "%s.tag = 1;", p);
+        strcat(p, ".v");
+    }
     cons_store(em, e->b, vals, p);
 }
 

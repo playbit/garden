@@ -644,6 +644,12 @@ static void push_cons(struct emitter* em, uint32_t n, uint32_t xt, char* out) {
     }
     push_slot(em, xs, out, p, b);
     snprintf(slot, sizeof slot, "(*%s)", out);
+    if (ntype(em, v) != ty(em, xt)->a && ty(em, ty(em, xt)->a)->kind == TY_OPT) {
+        /* an element of opt Item takes the value as Some (lang.md 2) */
+        eline(em, "memset(&%s, 0, sizeof %s);", slot, slot);
+        eline(em, "%s.tag = 1;", slot);
+        strcat(slot, ".v");
+    }
     cons_store(em, v, vals, slot);
     push_len(em, xt, p, b);
 }
