@@ -107,6 +107,21 @@ def run(host, private, programs, accept):
             pong.garden("halt", name)
             live.remove(name)
 
+        def enroll_alternate(actor, account, directory):
+            alternate = private / directory
+            alternate.mkdir()
+            (alternate / "objects").mkdir()
+            for name in ("alice.id", "bob.id", "tls.crt", "tls.key"):
+                shutil.copyfile(private / name, alternate / name)
+            other = "bob" if account == "alice" else "alice"
+            for suffix in (".seed", ".verifier"):
+                if (private / (other + suffix)).exists():
+                    shutil.copyfile(private / (other + suffix), alternate / (other + suffix))
+            (alternate / (account + ".seed")).write_text(secrets.token_hex(16))
+            selected_ports[actor], _ = services.enter_context(blob.provider(alternate, host, "0", publication, []))
+            boot(actor, online=True, enroll=True, profile_dir=alternate)
+            halt(actor)
+
         def phase(actor, op, *args, expected=True):
             port = pong.BUILD / (guests[actor] + ".peer.sock")
             result = subprocess.run(["python3", driver, op, port, *args], capture_output=True, timeout=150)
@@ -132,7 +147,8 @@ def run(host, private, programs, accept):
             halt(actor)
 
         try:
-            for actor in guests:
+            enroll_alternate("alice", "alice", "founding-account")
+            for actor in ("bob", "fresh"):
                 boot(actor, online=True, enroll=True)
                 halt(actor)
             boot("alice", "_build/apps/fscreate.g.bin", ["fsids=1000-1999"])
@@ -143,6 +159,11 @@ def run(host, private, programs, accept):
             halt("alice")
             boot("alice", "_build/apps/fs.g.bin", ["fsids=1016-1031"], programs["history"])
             ap.wait_log(guests["alice"], b"founder: four separate publications ready")
+            halt("alice")
+            # The filesystem and its four publications predate the signing key
+            # that Playbit will attest when the first reader accepts.
+            del selected_ports["alice"]
+            boot("alice", online=True, enroll=True)
             halt("alice")
             boot("alice", programs["invite"], ["fsids=2000-2999", "fsconsent=share." + ids["bob"]])
             packet, receipt, device, challenge, answer, package = [
@@ -220,18 +241,17 @@ def run(host, private, programs, accept):
             boot("alice", programs["delivery"], ["fsconsent=deliver." + ids["bob"]], online=True)
             phase("alice", "deliver", ids["bob"], package)
             halt("alice")
+            # The first successor retains B's certificate even after the
+            # founder signs into the same account with C on this disk.
+            enroll_alternate("alice", "alice", "later-founder")
+            boot("alice", programs["delivery"], ["fsconsent=deliver." + ids["bob"]])
+            package = private / "regenerated.keys"
+            phase("alice", "deliver", ids["bob"], package)
+            halt("alice")
+            print("Founder regenerated the accepted delivery offline after a second signing-key rotation.", flush=True)
             # Rotate only the admitted recipient's sign-in credential. The saved
             # receipt and the device's existing writer and unwrap keys stay on its disk.
-            rotated = private / "rotated-recipient"
-            rotated.mkdir()
-            (rotated / "objects").mkdir()
-            for name in ("alice.id", "alice.seed", "alice.verifier", "bob.id", "tls.crt", "tls.key"):
-                if (private / name).exists():
-                    shutil.copyfile(private / name, rotated / name)
-            (rotated / "bob.seed").write_text(secrets.token_hex(16))
-            selected_ports["fresh"], _ = services.enter_context(blob.provider(rotated, host, "0", publication, []))
-            boot("fresh", online=True, enroll=True, profile_dir=rotated)
-            halt("fresh")
+            enroll_alternate("fresh", "bob", "rotated-recipient")
             interrupted = private / "partial-delivery"
             interrupted.write_bytes(package.read_bytes()[:-1])
             for path, success in ((private / "original-delivery", False), (interrupted, False), (package, True)):

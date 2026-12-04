@@ -170,10 +170,23 @@ fn openroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head s
   fs.Ok
 }
 
+type FounderCertificate = rec verifier arr 32 byte, signature arr 64 byte
+
+fn certifies policy ref Policy, proof FounderCertificate -> bool = {
+  if policy.record.number != 1 || policy.devices.len != 1 then return false
+  let original = policy.devices[0]
+  if original.entry.role != Writer || original.entry.scope != 1 || !blobs.same original.entry.account current.origin then return false
+  std.quic.ed25519.verify proof.verifier (std.vault.fsproof std.vault.Device current.origin original.id) proof.signature
+}
+
+fn retainroster keeper ref std.vault.Link, head std.fs.Digest, wrapped str, ciphertext str, accounts slice std.vault.FsAccount -> std.fs.Status = {
+  retainverified keeper head wrapped ciphertext accounts None
+}
+
 -- The signed policy binds the plaintext roster and its exact epoch key.
 -- Validate before persistence. An idempotent fresh wrap keeps the existing
 -- verified local copy, which may have different encapsulation randomness.
-fn retainroster keeper ref std.vault.Link, head std.fs.Digest, wrapped str, ciphertext str, accounts slice std.vault.FsAccount -> std.fs.Status = {
+fn retainverified keeper ref std.vault.Link, head std.fs.Digest, wrapped str, ciphertext str, accounts slice std.vault.FsAccount, founder opt FounderCertificate -> std.fs.Status = {
   use std.fs std.vault
   if wrapped.len != WRAP || ciphertext.len > CIPHER_MAX || accounts.len < 1 || accounts.len > DEVICES then return fs.Invalid
   for j in 0..accounts.len {
@@ -189,6 +202,7 @@ fn retainroster keeper ref std.vault.Link, head std.fs.Digest, wrapped str, ciph
     var verified = Policy { }
     let opened = openroster keeper recipient subject head wrapped ciphertext accounts verified
     if opened != fs.Ok then return opened
+    if let proof = founder then { if !certifies verified proof then return fs.Denied }
     let k = rosterkey fsid head subject
     var header = arr 16 byte
     let existing = recordread k 0 header[0..0]

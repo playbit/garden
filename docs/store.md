@@ -1187,8 +1187,14 @@ The hybrid nonce wrap is addressed to the new device. Its context epoch is
 SHA-256 of `garden.fs.reader.delivery.v2 || invitation_policy_head[32]`.
 There are two to seventeen pairs of length-prefixed transition boxes under
 that random key, in epoch order, bound to the filesystem and invitation
-head. Each length prefix is a little-endian uint32. The first box in each
-pair lists the account ID (16 bytes) and verifier (32) for every distinct
+head. Each length prefix is a little-endian uint32. The first box for genesis holds the original founder verifier (32 bytes),
+the first successor’s 64-byte account signature on the founding device ID,
+and the accepted first invitation and issuer receipt (2,424 bytes). The
+accepted offer binds the genesis head and filesystem owner key. The
+recipient verifies the original enrollment, then uses the Playbit-attested
+founder key to verify the same filesystem, founder account, writer key and
+hybrid wrapping key. This evidence applies only to the sole root writer of
+genesis. The first box for each subsequent epoch lists the account ID (16 bytes) and verifier (32) for every distinct
 signer in that epoch’s roster. Every signer entry includes its 2,256-byte
 invitation packet and 168-byte issuer receipt. Regenerating delivery after
 account-key rotation uses the evidence retained for the original signer.

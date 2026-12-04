@@ -988,7 +988,10 @@ grant the first reader access to a founded, owner-only filesystem, boot
 the owner with `fsconsent=share.RECIPIENT_ID`. This grants read access at the
 root, including previously retained revisions. Supply a fresh, disjoint
 `fsids=FIRST-LAST` allocation for the owner's next writer epoch. The issuer
-attests identity. The owner's filesystem signs the read grant.
+attests identity. The owner's filesystem signs the read grant. If the
+founder changed account signing keys after creating the filesystem, the
+Playbit-attested key recertifies the original founding device at this
+first share. Its writer key, wrapping key and filesystem ID stay the same.
 
 Use the offer, join, challenge and answer commands above. Finish the owner
 operation with `publish`. It prints the new signed policy head. The share

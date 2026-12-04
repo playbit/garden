@@ -463,5 +463,31 @@ fn verifierhistory issuer std.fs.Digest, pair sys.fs.membership.consent.Accounts
   assert !evidence.verified issuer directory[0..48] rejected
   directory[16] = directory[16] ^ 1
   assert !evidence.verified issuer directory rejected && rejected.len == 0
+  var founding = buffer byte
+  membership.append founding (seed "old founder verifier")
+  let device = seed "original founder device"
+  membership.append founding (sys.vault.sign.signature (seed "account") (std.vault.fsproof std.vault.Device pair.owner.id device))
+  membership.append founding proof
+  let head = try decode std.fs.Digest packet[1992..2024]
+  var original = buffer std.vault.FsAccount
+  let cert = try evidence.foundingproof issuer head founding original
+  assert original.len == 1 && fs.blobs.same original[0].verifier (seed "old founder verifier")
+  var founder = membership.Device { id = device, entry = membership.Enrollment { account = pair.owner.id, role = membership.Writer, scope = 1 } }
+  var enrolled = buffer membership.Device
+  push enrolled founder
+  var genesis = membership.Policy { record = membership.Record { number = 1 }, devices = enrolled }
+  assert membership.journal.certifies genesis cert
+  enrolled[0].id[0] = enrolled[0].id[0] ^ 1
+  genesis.devices = enrolled
+  assert !membership.journal.certifies genesis cert
+  enrolled[0] = founder
+  enrolled[0].entry.account = pair.recipient.id
+  genesis.devices = enrolled
+  assert !membership.journal.certifies genesis cert
+  enrolled[0] = founder
+  genesis.devices = enrolled
+  genesis.record.number = 2
+  assert !membership.journal.certifies genesis cert
+  if let _ = evidence.foundingproof issuer (seed "another genesis") founding original then panic "wrong founding head"
   membership.journal.current = before
 }

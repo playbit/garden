@@ -89,6 +89,12 @@ flowchart LR
   start device enrollment. A fresh challenge requires the recipient's
   unwrapping, writer and account keys. Enrollment alone leaves file access
   closed until the owner publishes policy and recipient wraps.
+- Create and write a filesystem offline under founder key A. Rotate to B
+  before the first share. After the named recipient accepts, use the
+  Playbit-attested B to recertify the original founding device. The reader
+  must open the earlier files and reject a different device, account or
+  genesis head. After another founder rotation, regenerate the delivery
+  offline and reopen the same history on a replacement device.
 - Anyone with the recipient public key can produce a wrap. Supply a valid
   wrap of a different secret for the right recipient and epoch. The vault
   must reject it against the owner's signed commitment before installing
