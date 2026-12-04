@@ -123,7 +123,7 @@ type Pending = rec
   context std.fswrap.Context,
   digest std.fs.Digest
 
-fn beginchallenge fsid arr 16 byte, ownerkey str, account std.vault.FsAccount, e ref Enrollment, pending ref Pending, wrapped view byte -> bool = {
+fn sealchallenge fsid arr 16 byte, ownerkey str, account std.vault.FsAccount, e ref Enrollment, pending ref Pending, wrapped view byte -> bool = {
   if pending.live || ownerkey.len != 1952 || !blobs.same e.account account.id then return false
   let subject = credential fsid account.id e.writer e.recipient
   if !std.quic.ed25519.verify account.verifier (std.vault.fsproof std.vault.Device account.id subject) e.certificate then return false

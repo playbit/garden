@@ -186,13 +186,13 @@ fn proofs owner ref std.vault.Link, ordinary ref std.vault.Link = {
   assert !ed25519.verify account.verifier (std.vault.fsproof std.vault.Invitation account.id subject) entry.certificate
   var pending = membership.Pending { }
   var wrapped = arr 1169 byte
-  assert membership.beginchallenge fsid state.owner account entry pending wrapped
-  assert !membership.beginchallenge fsid state.owner account entry pending wrapped
+  assert membership.sealchallenge fsid state.owner account entry pending wrapped
+  assert !membership.sealchallenge fsid state.owner account entry pending wrapped
   var answer = membership.Answer { }
   assert !membership.consume pending entry answer
   assert membership.answerchallenge state owner "writer" "personal recipient" entry wrapped answer == std.vault.Ok
   assert membership.consume pending entry answer && !membership.consume pending entry answer
-  assert membership.beginchallenge fsid state.owner account entry pending wrapped
+  assert membership.sealchallenge fsid state.owner account entry pending wrapped
   assert !membership.consume pending entry answer
   wrapped[1168] = wrapped[1168] ^ 1
   assert membership.answerchallenge state owner "writer" "personal recipient" entry wrapped answer == std.vault.Invalid

@@ -1118,9 +1118,20 @@ The account signs SHA-256 of `garden.fs.account.v1\0 || purpose[1] ||
 account[16] || digest[32]` with Ed25519. For an invitation the purpose is
 1 and the digest is SHA-256 of the preceding 2,024 bytes. A device
 certificate uses purpose 2 and the device credential digest. A possession
-proof uses purpose 3 and the one-use enrollment challenge digest. The recipient obtains the account verification key through an
-authenticated account operation. The floor names the earliest acceptable
-current policy at admission.
+proof uses purpose 3 and the one-use enrollment challenge digest. The floor
+names the earliest acceptable current policy at admission.
+
+For a cross-account invitation, append a 168-byte offer to this bootstrap.
+Its prefix is `GRDNOFR1 || owner_account[16] || recipient_account[16] ||
+SHA256(bootstrap)[32] || random_nonce[32]`. Append the owner's 64-byte
+account signature with purpose 4 over the prefix digest. The authenticated
+recipient accepts by signing the digest of the complete offer with purpose
+5. The issuer checks both registered keys. Its receipt is `GRDNCNS1 ||
+SHA256(offer)[32] || owner_verifier[32] || recipient_verifier[32]` followed
+by its 64-byte Ed25519 signature over those 104 bytes. The issuer pin is
+part of the image. The two endpoints check their locally selected accounts
+and exact offer before using the attested verifiers. The recipient stores
+the verified bootstrap using the existing mount pin format.
 
 An owner policy starts with `GRDNPOL1 || filesystem[16] || number_le64 ||
 predecessor[32] || close_hash[32] || roster_hash[32] || epoch_commitment[32]`.

@@ -38,6 +38,11 @@ keys, an ordinary file open can fetch and verify the missing bytes.
 [Durable format](store.md#verified-membership-journal-grdnepc1) ·
 [Power-cut acceptance](running.md#mounted-membership-recovery)
 
+The owner sends a targeted invitation. After the recipient explicitly
+accepts, Playbit attests to their registered signing key for that offer.
+The owner verifies the attestation and the account-bound device challenge
+before publishing the new roster. [Invitation exchange](running.md#verify-an-invited-device)
+
 Use the existing account admission work to establish principals. Specify
 the membership and epoch protocol, reader and writer grants, device
 enrollment/recovery and authenticated encryption before enabling encrypted

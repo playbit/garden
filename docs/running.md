@@ -938,6 +938,43 @@ owner pin commits. The end-to-end check uses a disposable AP for initial sign-in
 and cold boots the filesystem offline.
 [AP test peer](../ap/guest.md#run-two-gardens) · [Owner creation check](../tools/sharing/test-fs-create.py)
 
+### Verify an invited device
+
+Start with a founded owner filesystem and an empty recipient filesystem.
+Both vaults must already contain their confirmed Playbit accounts. The
+operator names the expected remote account at boot. Keep the two boots
+running through the exchange. Rebooting the owner abandons its offer.
+
+On the owner, boot the same roles as private creation with
+`_build/apps/fsinvite.g.bin` as the filesystem and
+`fsconsent=offer.RECIPIENT_ID`. Unlock the owner's vault and run the offer
+command. Send the packet to the recipient through a private channel. The
+recipient explicitly accepts with Playbit and saves the issuer's receipt.
+The standard image pins the public Playbit Ed25519 issuer. A test image
+must pin its own authority independently at build time.
+
+```sh
+tool=tools/sharing/fs-invitation.py
+python3 "$tool" offer _build/owner.peer.sock RECIPIENT_ID packet
+python3 "$tool" join-option OWNER_ID packet
+```
+
+Boot the recipient with the same filesystem binary and the complete
+`fsconsent=join` option printed above. Unlock its vault. Each command below
+runs on the named device. Transfer the receipt, device credential, encrypted
+challenge and answer as needed. Files are created exclusively.
+
+```sh
+python3 "$tool" join _build/recipient.peer.sock OWNER_ID packet receipt device
+python3 "$tool" challenge _build/owner.peer.sock receipt device challenge
+python3 "$tool" answer _build/recipient.peer.sock challenge answer
+python3 "$tool" finish _build/owner.peer.sock answer
+```
+
+A successful finish confirms the invited device holds all three keys. File
+access additionally requires owner-signed policy, encrypted roster and
+addressed epoch wraps. The development exchange ends after device proof.
+
 ### Open a private file from its signed metadata
 
 Build Garden and the [Go AP test peer](../ap/guest.md#run-two-gardens).

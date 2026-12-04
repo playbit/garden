@@ -66,7 +66,11 @@ secrets and device private keys in the filesystem's vault compartment.
 
 ```mermaid
 flowchart LR
-    O["Owner vault"] -->|"Wrap epoch key for Ben's enrolled device"| R["Relay or retained store"]
+    O["Owner vault"] -->|"Targeted signed offer"| B["Recipient"]
+    B -->|"Explicit signed acceptance"| P["Playbit"]
+    P -->|"Signed verifiers bound to the exact offer"| B
+    B -->|"Receipt and device possession proof"| O
+    O -->|"Wrap epoch key for Ben's enrolled device"| R["Relay or retained store"]
     R -->|"Authenticated wrap"| V["Ben's vault"]
     V -->|"Working key"| F["Ben's filesystem cell"]
     R -->|"Encrypted records and blobs"| F
@@ -79,6 +83,12 @@ flowchart LR
   opens a retained file offline after restart.
   Substituting the device, filesystem, epoch, key use or suite version,
   or supplying only one private component, yields no usable epoch key.
+- Playbit issues an account-key attestation only after the named recipient
+  explicitly accepts the owner-signed offer. A different authenticated
+  account, bootstrap, issuer, offer nonce or substituted signing key cannot
+  start device enrollment. A fresh challenge requires the recipient's
+  unwrapping, writer and account keys. Enrollment alone leaves file access
+  closed until the owner publishes policy and recipient wraps.
 - Anyone with the recipient public key can produce a wrap. Supply a valid
   wrap of a different secret for the right recipient and epoch. The vault
   must reject it against the owner's signed commitment before installing

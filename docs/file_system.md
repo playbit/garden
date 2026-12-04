@@ -104,7 +104,15 @@ too. Their unseen saves need recovery on the same terms as Ben's.
 One owner device serializes membership changes for a filesystem in this
 version. The invitation authenticates the filesystem ID and its founding
 membership signing key as Anne's, using a verified account-to-key binding.
-The invited device proves possession of its account-bound device keys.
+Anne signs a targeted offer containing Ben's account ID, a fresh nonce and the
+digest of the complete bootstrap. Ben explicitly accepts that offer with his
+Playbit account signing key. Playbit checks the authenticated account and
+both signatures, then signs both registered verifiers and the offer digest.
+Ben checks the issuer pinned for his environment and pins the exact bootstrap
+he accepted. Anne checks the receipt against her outstanding offer and policy
+head. Her encrypted one-use challenge requires Ben to unwrap with his device
+recipient key and sign with his account and ML-DSA writer keys. Only Anne's
+subsequent signed policy grants access.
 The owner signs a chain from that founding record. Each successor binds
 the filesystem ID, next epoch number, predecessor digest, previous epoch's
 close, new roster commitment and fresh epoch key commitment. Verify the

@@ -73,6 +73,7 @@ fn found -> sys.fs.membership.Record = {
   var invite = membership.invitation fs.filesystem account.id ownerkey before
   let accountsig = sign.signature (seed "account") (vault.fsproof vault.Invitation account.id (sha256 invite))
   membership.append invite accountsig
+  consentfixture invite
   var wrong = account
   wrong.verifier[0] = wrong.verifier[0] ^ 1
   assert membership.pin state wrong invite == std.fs.Denied
@@ -307,4 +308,46 @@ fn main = {
   writes first
   boxes ()
   print "fsmembership: account, owner chain, writer bounds, revocation, fork and encrypted records passed\n"
+}
+
+-- The fixture supplies its own issuer. The boot role pins Playbit.
+fn consentfixture invite str = {
+  use sys.fs.membership sys.fs.membership.consent sys.fs sys.vault.sign
+  let a = account
+  var id = a.id
+  id[0] = id[0] ^ 1
+  let expanded = sign.expandseed (seed "test issuer")
+  let issuer = sign.basepoint expanded[0..32]
+  let bob = sign.expandseed (seed "recipient account")
+  let recipient = sign.basepoint bob[0..32]
+  var offer = buffer byte
+  membership.append offer "GRDNOFR1"
+  membership.append offer a.id
+  membership.append offer id
+  membership.append offer (sha256 invite)
+  membership.append offer (seed "invitation nonce")
+  let sig = sign.signature (seed "account") (std.vault.fsproof std.vault.Offer a.id (sha256 offer))
+  membership.append offer sig
+  var packet = buffer byte
+  membership.append packet invite
+  membership.append packet offer
+  var receipt = buffer byte
+  membership.append receipt "GRDNCNS1"
+  membership.append receipt (sha256 offer)
+  membership.append receipt a.verifier
+  membership.append receipt recipient
+  let verified = sign.signature (seed "test issuer") receipt
+  membership.append receipt verified
+  let pair = try consent.accounts issuer a.id id packet receipt
+  assert fs.blobs.same pair.recipient.verifier recipient && fs.blobs.same pair.owner.verifier a.verifier
+  if let _ = consent.accounts (consent.issuer ()) a.id id packet receipt then panic "foreign issuer"
+  if let _ = consent.accounts issuer id a.id packet receipt then panic "wrong target"
+  packet[1992] = packet[1992] ^ 1
+  if let _ = consent.accounts issuer a.id id packet receipt then panic "wrong floor"
+  packet[1992] = packet[1992] ^ 1
+  packet[2160] = packet[2160] ^ 1
+  if let _ = consent.accounts issuer a.id id packet receipt then panic "wrong offer"
+  packet[2160] = packet[2160] ^ 1
+  receipt[72] = receipt[72] ^ 1
+  if let _ = consent.accounts issuer a.id id packet receipt then panic "changed recipient verifier"
 }
