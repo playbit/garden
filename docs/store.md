@@ -1279,13 +1279,8 @@ A present descriptor is the 64-byte GRDNBLB1 representation. Its SHA-256
 is the Blob ID. Empty body values have zero descriptor bytes. File and
 parent IDs are local to the record's filesystem. Only the in-memory resolver
 uses numeric domain slots. The suffix holds int64 grant root and subject
-File IDs, the two uint64 words of the request ID and a uint64 receipt kind.
-Zero records an ordinary close, one records a save pin and two records a
-recursive delete. For a local delete the signed group lists the exact physical
-File IDs the writer observed. The device retains the encrypted group before
-committing the deletion and its receipt together. Replay checks those IDs
-against the preceding local view and restores the deleted entry’s original
-metadata for retries. Received evidence has 40 zero bytes. A local publishing close can
+File IDs, the two uint64 words of the request ID and a uint64 save-pin flag
+(0 or 1). Received evidence has 40 zero bytes. A local publishing close can
 record its own receipt in that commit. On an enrolled writer's device, the
 service hashes the private draft, preserves the file's creation time and
 uses the close time for its modification time. A new file uses that time
@@ -1300,7 +1295,7 @@ Replaying the slot recovers the reply at its original generation.
 
 An unchanged local metadata close has kind 3. It carries the selected
 membership head, a zero digest, the 24-byte previous revision token and a
-local receipt of kind zero. Replay checks the grant, file
+local receipt with the save-pin flag clear. Replay checks the grant, file
 and previous revision at this position. It restores the receipt without
 changing the shared namespace. A peer cannot supply this local record.
 The 1,024-slot archive reserves 81 slots for membership evidence, leaving
@@ -1387,6 +1382,19 @@ flowchart TD
   I --> A[Acknowledge]
   R[Remount] -->|replay committed slots| P
 ```
+
+#### Local signed delete receipt (GRDNDEL1)
+
+A local delete slot starts with the eight ASCII bytes `GRDNDEL1`, followed
+by a complete `GRDNEPC1` statement (kind 2) and its 40-byte local receipt.
+The receipt names a positive physical grant and deleted File ID and has a
+zero save-pin flag. The signed statement lists the observed File IDs.
+The writer retains the encrypted group before committing this record. Replay
+checks those IDs against the preceding local view and restores the original
+entry metadata for retries. A recipient stores the ordinary verified statement
+with a zero receipt. Existing journals can append the new local record after
+any supported membership history. The maximum wrapped record is 65,584
+bytes. A reader supporting only `GRDNEPC1` stops at the first `GRDNDEL1`.
 
 ## The binary cache
 

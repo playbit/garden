@@ -136,6 +136,11 @@ fn deletesubtree session ref std.fs.Session = {
   assert (fs.open session "scratch" fs.READ (fs.any ())).status == fs.Missing
   let retry = fs.delete session (fs.any ()) id
   assert retry.status == fs.Ok && fs.same retry.info.revision removed.info.revision
+  let k = sys.fs.key (sys.fs.epocharchive.records.len + sys.fs.epocharchive.receipts)
+  var bytes = arr 40 byte
+  let size = recordread k 0 bytes
+  assert size >= 144 && sys.fs.blobs.same bytes[0..16] "GRDNDEL1GRDNEPC1" && load u64 bytes 32 == 2
+  assert recordread k (size - 40) bytes == size && load int bytes 8 == parent.info.file && load u64 bytes 32 == 0
 }
 
 -- Exclusion changes the projected namespace. The original encrypted writer
