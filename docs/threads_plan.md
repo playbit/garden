@@ -12,21 +12,24 @@ Status: design spec, draft for review. Nothing here is built.
   globals, as in [Goose](https://aardappel.github.io/goose/). It shares
   no mutable memory with the thread that started it. This replaced an
   earlier choice of a scheduler shared by all coroutines (2.2).
-- It is started by a form of its own, `thread_spawn f args`.
+- It is started by a form of its own, not by `go`.
+- Its globals start as a copy of the starter's current values (4.2).
 - Strict seccomp stays. A cell asks Linux for nothing new.
 
 **Open:**
 
 - Whether a thread stays on one Linux thread for its life or may resume
   on another (5.3, **Q1**).
-- Whether `go` becomes `coro_spawn` (4.6, **Q2**).
+- The spelling of the start (4.1, **Q11**). This document writes
+  `spawn thread f args`, and `spawn cell f args` for today's `spawn`.
+- Whether `go` is renamed to match (4.6, **Q2**).
 
 [Concurrency invariants](concurrency.md) · [Coroutines and channels](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
 [Cells and supervisor threads](m3.md) · [Data stacks](stacks.md) · [Shared ABI](../cell/sys.h) · [Task pipes](../cell/task.h)
 
 ## Summary
 
-- **A thread is the program again, on another core.** `thread_spawn f
+- **A thread is the program again, on another core.** `spawn thread f
   args` starts `f` with a copy of the globals `f` reaches, its own
   coroutines and channels, and its own data stacks. Inside it everything
   in G works as it does in `main`, at the same cost.
@@ -37,9 +40,9 @@ Status: design spec, draft for review. Nothing here is built.
 - **No shared scheduler.** Each thread runs today's single-thread
   runtime on its own state. There is no stealing of coroutines and no
   lock on a local channel.
-- **Globals become thread-local** in a program that has `thread_spawn`.
+- **Globals become thread-local** in a program that has `spawn thread`.
   One register read a function finds them. A program without
-  `thread_spawn` compiles to the C it compiles to today, and its cell is
+  `spawn thread` compiles to the C it compiles to today, and its cell is
   single-threaded.
 - **`main`'s thread keeps the supervisor.** It alone uses the ring and
   reads the completion queue. Another thread computes and talks over
@@ -131,7 +134,7 @@ program down. D does not replace it.
 A thread and a worker cell are the same kind of thing: an isolated unit
 that talks over channels. They differ in cost.
 
-| | `spawn`, a worker cell | `thread_spawn`, a thread |
+| | `spawn`, a worker cell | `spawn thread`, a thread |
 |---|---|---|
 | Start | 2 to 3.6 ms before its first instruction | **Guess:** microseconds. A block of memory, a copy, a queue push, at most one pipe write. |
 | A message between two that are running | 50 µs, 104 µs in G | **Guess:** tens of nanoseconds |
@@ -149,7 +152,7 @@ cross-cell channels of lang/crtsv.c is separate work.
 ### 2.4 Who this is for
 
 - **No existing program gets faster.** A program becomes parallel where
-  its author writes `thread_spawn`. In Go any goroutine may run on any
+  its author writes `spawn thread`. In Go any goroutine may run on any
   core. That rests on Go's memory rule, which G refuses (2.2).
 - **It serves the grain worker cells cannot.** A task that runs for
   milliseconds is served by a cell. A task of microseconds needs a
@@ -172,8 +175,8 @@ flowchart TB
     subgraph T2["thread 2"]
       G2["a copy of the globals<br/>its coroutines and channels"]
     end
-    M -- "thread_spawn f args" --> T1
-    M -- "thread_spawn f args" --> T2
+    M -- "spawn thread f args" --> T1
+    M -- "spawn thread f args" --> T2
     M <-- "channel, flat values" --> T1
     T1 <-- "channel, flat values" --> T2
   end
@@ -184,7 +187,7 @@ flowchart TB
 
 Two words, kept apart in this document:
 
-- A **thread** is what `thread_spawn` starts: an instance of the
+- A **thread** is what `spawn thread` starts: an instance of the
   program. The **main thread** is the instance that runs `main`.
 - A **worker** is a Linux thread of the cell. The **home worker** is the
   launcher's first thread, the one `sv` knows today. A **helper** is any
@@ -208,9 +211,9 @@ What holds:
 
 ## 4) Language and checker
 
-### 4.1 `thread_spawn`
+### 4.1 `spawn thread`
 
-`thread_spawn f args` starts a thread at `f` and returns `opt thread T`,
+`spawn thread f args` starts a thread at `f` and returns `opt thread T`,
 where `T` is `f`'s result. It is `None` when the cell has no room for
 another thread (5.6). `f` takes no block parameter.
 
@@ -218,20 +221,20 @@ another thread (5.6). `f` takes no block parameter.
 fn digest part arr byte -> arr 32 byte = sha256 part
 
 fn main = {
-  let a = try thread_spawn digest (copy data[0..HALF])
-  let b = try thread_spawn digest (copy data[HALF..])
+  let a = try spawn thread digest (copy data[0..HALF])
+  let b = try spawn thread digest (copy data[HALF..])
   print (try await a) (try await b) "\n"
 }
 ```
 
-A pool is `tests.actors` with one word changed:
+A pool is `tests.actors` with the kind of its spawns changed:
 
 ```
 fn main = {
   let jobs, work = channel int
   let done, results = channel int 16
-  let a = try thread_spawn worker (clone work) (clone done)
-  let b = try thread_spawn worker work done
+  let a = try spawn thread worker (clone work) (clone done)
+  let b = try spawn thread worker work done
   for i in 1..4 { try send jobs i }
   var sum = 0
   for _ in 0..3 { sum = sum + try recv results }
@@ -240,20 +243,38 @@ fn main = {
 fn worker work rchan int, done wchan int = { for v in work { try send done (v * 10) } }
 ```
 
-About the name:
+**The spelling is open (Q11).** Three were put up on 2026-12-04:
 
-- It is a form like `go f args` and `spawn f args`, not a call, because
-  G has no function values. Function values are separate work and this
-  spec does not assume them.
+| Cell | Thread | Note |
+|---|---|---|
+| `spawn cell f` | `spawn thread f` | Written here. One keyword and a kind word. `spawn f` today becomes `spawn cell f`. |
+| `spawn_cell f` | `spawn_thread f` | Two keywords. No keyword or builtin of G has an underscore today. |
+| `spawn f` | `thread_spawn f` | Nothing existing is renamed. |
+
+What bounds the choice:
+
+- **One feature, kinds of isolation.** A coroutine shares everything
+  with its starter. A thread starts from a copy of the current globals.
+  A cell starts from initial values in its own address space. The kind
+  word says which.
+- **Not one `spawn` with the compiler choosing.** Besides the globals, a
+  cell has its own ring and so can do I/O, a fault in it does not end
+  its parent, and a message to it costs about a thousand times more. A
+  choice by the compiler would turn a thread into a cell when a function
+  gained a `walltime` call, with no error.
+- **The binary does not tell them apart.** `spawn f args` starts a cell
+  "from this binary at `f`" (lang.md 4), so `f` is compiled in for a
+  cell as for a thread. Only a program spawn starts another binary.
+- It is a form like `go f args`, not a call, because G has no function
+  values. Function values are separate work and this spec does not
+  assume them.
 - No Linux thread is created at that point. The workers exist from
   launch (section 7).
-- The atomics went into a namespace, `std.atomic`. A start form names a
-  function, so it has to be a word of the language like `go` and `spawn`.
 
 ### 4.2 What a thread gets
 
 - **A copy of each global `f` reaches**, as the starter has it at the
-  `thread_spawn`. Initializers do not run again. The thread's writes
+  `spawn thread`. Initializers do not run again. The thread's writes
   stay in the thread, and the starter's later writes do not reach it.
 - **Its own runtime.** `go`, `await`, `channel`, `select` and `yield`
   work inside a thread as in `main`, on the thread's own frames and
@@ -267,26 +288,23 @@ that its cost is visible before a run: `thread fn digest copies 3
 globals, 1,240 bytes`. A variable-size global is copied with its
 elements.
 
-**Current values or initial ones (Q10).** A thread's globals could
-instead start as a cell's do, from their initializers.
+**Current values, decided.** The other reading was that a thread's
+globals start as a cell's do, from their initializers.
 
-| | A copy of the starter's values (proposed) | Initializers run again |
+| | A copy of the starter's values (decided) | Initializers run again |
 |---|---|---|
 | What the thread knows at its start | The program's state, as a fork would | Its arguments alone |
 | Cost of a start | Grows with what `f` reaches | The initializers of what `f` reaches |
 | A global that holds a handle | Refused (4.3) | Allowed when its initializer makes the handle without the ring, as `channel` does |
-| Next to `spawn` | Differs: a cell starts from initializers | The same rule for both |
+| Next to a cell | Differs, and that is the difference between the two | The same rule for both |
 
 Goose's tutorial says a worker has "its own copies of the globals it
 uses" and that a worker which increments a global "increments its own
 copy". It does not say which values the copy starts with (guess 15).
-The copy of current values is proposed because it is what makes a
-thread cheaper to use than a cell, and not only cheaper to run: the
-state does not have to be flattened into arguments.
 
 ### 4.3 What a thread cannot reach
 
-`thread_spawn f` is an error, **E039 Thread**, when `f` or anything it
+`spawn thread f` is an error, **E039 Thread**, when `f` or anything it
 calls reaches one of these. The message names the path:
 `E039 main:2 Thread digest reaches cap Display in global win through ui.draw`.
 
@@ -303,7 +321,7 @@ growing and trimming a data stack, `print`, `write`, a failed check and
 
 Everything else is allowed: any function, any global without a handle,
 `go`, channels, `sha256`, `encode`, `decode`, `load`, `store`,
-`monotime`, `cpuTicks`, the atomics, and `thread_spawn` itself.
+`monotime`, `cpuTicks`, the atomics, and `spawn thread` itself.
 
 Two things are decided at run time, since a handle does not say where
 its object lives:
@@ -324,8 +342,8 @@ elements. Channel ends, `cap Memory` and the other transferable handles
 cross by move. A `task` stays in its thread.
 
 - **One rule for both boundaries.** What can be sent to a cell can be
-  sent to a thread, so a program moves between `spawn` and
-  `thread_spawn` by changing the word.
+  sent to a thread, so a program moves between a cell and a thread by
+  changing the kind word.
 - **Channels, not queues.** Goose has one queue for each type, shared
   by all threads. G has channels with two ends that move, and a thread
   channel is one of those.
@@ -351,7 +369,7 @@ cross by move. A `task` stays in its thread.
 ### 4.6 G is written and read by agents
 
 - **A start form says it in the source.** An agent reads one definition
-  at a time (`lang show`). `thread_spawn f` tells it that `f` runs on
+  at a time (`lang show`). `spawn thread f` tells it that `f` runs on
   another core with its own globals, without the rest of the program.
 - **The compiler refuses with a reason.** An agent learns from an error,
   not from a profiler. E039 names the path to what cannot be reached and
@@ -371,22 +389,22 @@ them under each surface:
 
 | Variant | Starts a coroutine | Starts a thread |
 |---|---|---|
-| a | `go f` | `thread_spawn f` |
-| b | `coro_spawn f` | `thread_spawn f` |
+| a | `go f` | `spawn thread f` |
+| b | `spawn coro f` | `spawn thread f` |
 
 Graded: the pass rate, the tokens an agent spends, the primer's size,
 and under b whether the 13 existing tasks still all pass. Step T3 is
 enough to run it.
 
-**Renaming `go` to `coro_spawn` (Q2).**
+**Renaming `go` (Q2).** To `spawn coro f` under the spelling written
+here, or `coro_spawn f` under the others.
 
-- For: `coro_spawn`, `thread_spawn` and `spawn` would each say what they
-  start. And `go` brings Go's promise that the coroutine may run on
-  another core, which is false in G.
+- For: the three starts would read as one feature, and each would say
+  what it starts. And `go` brings Go's promise that the coroutine may
+  run on another core, which is false in G.
 - Against: `go` with `await` and channels is a surface agents already
   write correctly. `src/` has 115 uses, and the primer, lang.md and the
-  fixtures change with them. No keyword or builtin of G has an
-  underscore today.
+  fixtures change with them.
 - Proposed: take the rename if variant b does no worse than a, as a
   change of its own that renames every use at once with no alias.
 
@@ -403,10 +421,10 @@ rule of m2.md 1 and it predates this work. **Q6.**
 
 ## 5) The generated runtime (lang/crt.c)
 
-A program with no `thread_spawn` gets today's runtime, byte for byte.
+A program with no `spawn thread` gets today's runtime, byte for byte.
 The build already requires identical C for identical input
 (lang_plan.md 2), so a test can hold this. What follows is emitted only
-for a program with `thread_spawn`.
+for a program with `spawn thread`.
 
 ### 5.1 Thread-local globals
 
@@ -451,10 +469,10 @@ sequenceDiagram
 - **The starter copies.** It is the only writer of its globals, and it
   is not at a suspension point, so the copy is consistent with no lock.
 - **The copy is of what `f` reaches.** The emitter writes one copy
-  routine for each function named in a `thread_spawn`. A fixed-size
+  routine for each function named in a `spawn thread`. A fixed-size
   global is a `memcpy`. A variable-size global gets a data stack in the
   new thread and its live bytes.
-- **`thread_spawn` does not suspend.** It returns the handle at once.
+- **`spawn thread` does not suspend.** It returns the handle at once.
 - **Guess:** a start costs a few microseconds for a thread that reaches
   a few kilobytes of globals.
 
@@ -487,7 +505,7 @@ Why this and not one helper for the life of a thread, as in Goose:
 | | A thread may resume on another worker | A thread keeps its helper |
 |---|---|---|
 | Live threads | Up to the thread slots, on any number of workers | At most the helpers |
-| One CPU, or `workers=1` | Works, on the home worker | `thread_spawn` gives `None`, or helpers must always exist |
+| One CPU, or `workers=1` | Works, on the home worker | `spawn thread` gives `None`, or helpers must always exist |
 | A recorder | Starts the cell with one worker | Cannot make the schedule repeat |
 | Before step T5 | Threads run on the home worker, so T3 and T4 can be tested | Nothing runs until T5 |
 | Cost | A state word and a queue | One pipe a helper, to wake the right one |
@@ -509,7 +527,7 @@ A local channel is as it is today: a record in the thread's own tables,
 used without a lock, 17 ns a round trip.
 
 A channel becomes a **thread channel** when one of its ends crosses to
-another thread in a `thread_spawn` or in a message. The runtime then
+another thread in a `spawn thread` or in a message. The runtime then
 moves it to a table that is the cell's and not a thread's, with its
 buffered values in order, as lang/crtsv.c promotes a channel that
 crosses to a cell.
@@ -709,7 +727,7 @@ launcher never calls `clone`, and threads run on the home worker (5.3).
 
 | Name | Value | Reason for the value |
 |---|---|---|
-| `SYS_BINARY_WORKERS` | a 32-bit word in the binary header after the ISA word | The most workers the program can use: 1, or `SYS_WORKERS_MAX` when it has a `thread_spawn`. `sv` reads the header words at every start already. Not a bit of the flags word: that word can be a 4-aligned address, so only bits 0 and 1 are free in it (lang/croot.c). |
+| `SYS_BINARY_WORKERS` | a 32-bit word in the binary header after the ISA word | The most workers the program can use: 1, or `SYS_WORKERS_MAX` when it has a `spawn thread`. `sv` reads the header words at every start already. Not a bit of the flags word: that word can be a 4-aligned address, so only bits 0 and 1 are free in it (lang/croot.c). |
 | `SYS_BINARY_WORKER` | a branch in the binary header after that word | Where the launcher enters a helper, as `SYS_BINARY_FAULT` is where it enters a fault. |
 | `SYS_WORKERS_MAX` | 4 | `CONFIG_NR_CPUS`, the Pi 5's cores and the CPUs vzrun gives. |
 | `SYS_WORKER_BLOCK_IPA` | the block below `SYS_BOOT_BLOCK_IPA` | Three native stacks of 512 KiB, each above 128 KiB that `sv` never maps. Committed at the start, only for a binary with the word. **Guess:** 512 KiB is enough. The home stack is 1 MiB. |
@@ -740,7 +758,7 @@ no code below G lands before a person has accepted it.
 > ring and never blocks on another cell.
 >
 > A program can ask for **helper threads** in its cell (docs/lang.md 4,
-> `thread_spawn`). The launcher creates and seals them before the
+> `spawn thread`). The launcher creates and seals them before the
 > program is mapped. A helper runs a second instance of the program
 > that has its own copy of the globals and shares no mutable memory with
 > the first. It shares the cell's address space and capability table,
@@ -787,7 +805,7 @@ The stack-eviction paragraph stays. A stop stops every thread.
 | project.md 3, decision 4 | "keeps just its two pipe ends" | adds the helpers and the two wake pipes |
 | m3.md, opening | "Each cell executes in a single-threaded Linux EL0 process" | "Each cell executes in one Linux EL0 process" |
 | lang.md 4 | title, "Coroutines", "Channels across cells", "Handles" | a "Threads" subsection, `thread T` in the handle table, the E039 row |
-| lang-primer.md | no `thread_spawn` | one line, if its token budget allows. It is measured. |
+| lang-primer.md | no `spawn thread` | one line, if its token budget allows. It is measured. |
 
 ## 11) Steps
 
@@ -798,7 +816,7 @@ Milestone name: **T**. Each step builds, boots and runs `tests/hello`.
 | T0 | The concurrency.md amendment of section 10, alone. | A person accepts it. |
 | T1 | Atomics on views. | Done: `std.atomic`. |
 | T2 | Scheduler state of lang/crt.c in one struct. Under way as its own change. | Emitted programs behave as before. The 17 ns round trip holds. |
-| T3 | `thread_spawn` in the parser and checker: `thread T`, the reach summary, E039, the flat rule for arguments and results, the copy line of `lang check`. Thread-local globals and the copy routine in the emitter. Threads run on the home worker (5.3), with `TPIDR_EL0` switched between blocks. | `build_` and `err_` fixtures. A program with two threads and a channel between them runs in a cell of today. Every program in `src/` without `thread_spawn` emits identical C. The cost of a start and of a global access, recorded. |
+| T3 | `spawn thread` in the parser and checker: `thread T`, the reach summary, E039, the flat rule for arguments and results, the copy line of `lang check`. Thread-local globals and the copy routine in the emitter. Threads run on the home worker (5.3), with `TPIDR_EL0` switched between blocks. | `build_` and `err_` fixtures. A program with two threads and a channel between them runs in a cell of today. Every program in `src/` without `spawn thread` emits identical C. The cost of a start and of a global access, recorded. |
 | T4 | Thread channels, inboxes, the ready queue, `await` on a thread, cancel. Still one worker in a cell. The host stress test under ThreadSanitizer with real threads. | The stress test runs clean. `src/tests/pingpong.g` across two threads on one worker: the lock cost per round trip, recorded. |
 | T5 | Workers below G: the launcher, the kernel check, the pipes, the worker block, `sv`'s write, the cell runtime's locks. A C test, `tests/workers.c`, runs a function on each helper and faults a stack on each. | The test passes on the Mac, and on the Pi when there is one. `tests/hello` in a cell with three parked helpers, before and after, as a measurement entry. The handoff, race and stack tests pass. |
 | T6 | The compiler writes `SYS_BINARY_WORKERS`. Helpers take threads from the ready queue. | A parallel digest over 1, 2 and 4 workers. A latency test: input-to-frame time on the home worker while three threads compute. |
@@ -818,7 +836,7 @@ step that changes what a cell is.
 |---|---|---|
 | A shared-memory ring between two worker cells, peer running and peer asleep (`src/tests/ringping.g`) | 104 µs in G over `sv` | Under way |
 | The parts of a spawn: the slot's thread, RAM, the copy, clone and exec, sealing, mapping | 2 to 3.6 ms in all | Under way |
-| A `thread_spawn` of a function that reaches 1 KiB and 1 MiB of globals | none | T3 |
+| A `spawn thread` of a function that reaches 1 KiB and 1 MiB of globals | none | T3 |
 | A loop over a global, plain and thread-local | none | T3 |
 | `src/tests/pingpong.g` across two threads, one worker | 17 ns in one thread | T4 |
 | `tests/hello` synchronous NOP with three parked helpers | 22 to 25 µs | T5 |
@@ -863,8 +881,8 @@ step that changes what a cell is.
 - **Q1.** May a thread resume on another worker (5.3)? Proposed: yes.
   It is what lets threads run with one worker, before T5 and under a
   recorder.
-- **Q2.** Rename `go` to `coro_spawn` (4.6)? Proposed: if the benchmark
-  shows no loss.
+- **Q2.** Rename `go` to match the other starts (4.6)? Proposed: if
+  the benchmark shows no loss.
 - **Q3.** Data stacks: 64 for the cell, or 64 for each thread (5.6)?
 - **Q4.** A failed check in a thread ends the cell (4.5). Goose has a
   start that confines it to the worker. Wanted here, later?
@@ -874,12 +892,14 @@ step that changes what a cell is.
 - **Q7.** A worker that dies alone (section 8). Accept it as a hung cell
   for now, or watch each thread with a `PIDFD_THREAD` descriptor, which
   the 7.3 kernel has?
-- **Q8.** Worker count. Proposed: a binary with `thread_spawn` gets
+- **Q8.** Worker count. Proposed: a binary with `spawn thread` gets
   every host core up to four, in every cell of that binary, and
   `workers=` caps it for tests and recording. Is a per-entry count
   wanted from the start?
 - **Q9.** A thread cannot call `map`, `memcreate` or `walltime` (4.3).
   Good enough to start, or should `sv` serve more ops on the fault slot?
-- **Q10.** A thread's globals start as a copy of the starter's current
-  values (4.2). Or should they start from their initializers, as a
-  cell's do?
+- **Q10.** Decided: a thread's globals start as a copy of the
+  starter's current values (4.2).
+- **Q11.** The spelling: `spawn cell` and `spawn thread`, `spawn_cell`
+  and `spawn_thread`, or `spawn` and `thread_spawn` (4.1). Proposed:
+  the first.
