@@ -273,6 +273,7 @@ fn lifecycle root ref std.fs.Root, ap ref std.vault.Link = {
 -- serves its channels. Production runs those two endpoints in separate cells.
 -- Retain every supported epoch with the device and owner slots already
 -- present. Cold unlock recalculates ordinary sync quotas before our grant.
+-- Source stays idle from sign-out until this account signs back in.
 fn exercise -> int = {
   legacy ()
   let existing = sys.vault.kept.version
@@ -321,7 +322,8 @@ fn exercise -> int = {
     lifecycle root ap
   } else if phase == 4 then {
     for i in 0..4 {
-      if i == 0 || i == 2 then assert std.vault.forget ap "identity" == std.vault.Ok else {
+      if i == 0 || i == 2 then assert std.vault.forget ap "identity" == std.vault.Ok
+      if i == 1 || i == 2 then {
         putaccount ap
         confirmaccount ap
       }

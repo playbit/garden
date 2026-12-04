@@ -785,6 +785,7 @@ fn releasehandles owner int = {
 }
 
 -- Source can receive public receipts while its private subtree is waiting.
+-- Source can reacquire its configured subtree for a fresh private lookup.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
   use std.fs membership.journal
   var provider = dest
@@ -825,6 +826,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       }
     }
     if keeper.retired && ready == fs.Ok then {
+      if source then reply = fs.Reply { status = fs.Stale }
       releasehandles owner
       ready = fs.Denied
     }

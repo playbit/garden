@@ -914,8 +914,8 @@ eight private session slots and leaves one root handle open in each. Sign-out
 closes every idle reply channel. After sign-in to the same account, a fresh
 session opens and reads all sixteen available file handles. On the fifth boot,
 Source attaches before sign-in and acquires its configured subtree on the same
-channel after sign-in. Signing out retires that session. A fresh session
-recovers the grant.
+channel after sign-in. It stays idle across sign-out and sign-in to the same
+account. The old session reports `Stale`, and a fresh session recovers the grant.
 
 The harness clones a 256 MiB Team disk at genesis. The test owner supplies
 verified membership and statement evidence inside the mounted filesystem

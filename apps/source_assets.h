@@ -41,7 +41,15 @@ enum {
     FSHARE_FETCH = 36,
     FSHARE_MAP = 37
 };
-enum { FREAD = 1, FWRITE = 2, FEXCLUSIVE = 4, FSYNC_SAVE = 5, FDISCARD = 2, FMISSING = 1 };
+enum {
+    FREAD = 1,
+    FWRITE = 2,
+    FEXCLUSIVE = 4,
+    FSYNC_SAVE = 5,
+    FDISCARD = 2,
+    FMISSING = 1,
+    FSTALE = 5
+};
 static struct system_assets catalog;
 static int                  importing_mirror, recover_asset_pins;
 static int64_t              asset_session, asset_updates;
@@ -385,6 +393,16 @@ static int fs_call(
     struct fs_message* q, const char* path, struct fs_result* result, int64_t* memory) {
     return fs_exchange(q, path, result, memory, NULL);
 }
+/* Start a private lookup with no handles from a previous session. A retired
+ * selection can be replaced once by init, which supplies the configured scope. */
+static int begin_asset_lookup(struct fs_message* q, const char* path, struct fs_result* r) {
+    if (!ensure_asset_session() || !fs_call(q, path, r, NULL))
+        return 0;
+    if (r->status != FSTALE)
+        return 1;
+    retire_asset_session();
+    return ensure_asset_session() && fs_call(q, path, r, NULL);
+}
 static int close_asset(struct fs_token token, int mode, struct fs_result* r) {
     struct fs_message q = { .op = FCLOSE, .file = token, .mode = mode };
     return asset_session && fs_call(&q, NULL, r, NULL) && !r->status;
@@ -450,7 +468,7 @@ static int write_asset(
 static int retain_file(const char* name, const char* path, struct asset_binding* binding) {
     struct fs_message open = { .op = FOPEN, .mode = FREAD };
     struct fs_result  r;
-    if (!ensure_asset_session() || !fs_call(&open, path, &r, NULL) || r.status > FMISSING)
+    if (!begin_asset_lookup(&open, path, &r) || r.status > FMISSING)
         return 0;
     if (r.status)
         return 0;
@@ -656,7 +674,7 @@ static const uint8_t* retained_bytes(
         if (bytes)
             return bytes;
     }
-    if (!asset_scope || !fs_call(&grant, NULL, &r, NULL) || r.status || r.id != asset_scope)
+    if (!asset_scope || !begin_asset_lookup(&grant, NULL, &r) || r.status || r.id != asset_scope)
         return NULL;
     struct provenance p;
     provenance_key(p.key, r.filesystem, asset->path, asset->slot.digest, asset->slot.size);
