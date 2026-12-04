@@ -18,12 +18,12 @@ that is halted at the end. Steps run in order:
                      a kernel KEY_* code number
   type TEXT          type TEXT (ASCII; capitals and symbols with shift); quote
                      a TEXT that holds a step word: type "write down notes"
-
-A step and its arguments may also be one quoted argument: "click 100 80".
   tree               print the app's scene nodes now
   console            print the app's console lines so far
   restart            stop the app's cell and start the same binary again; its
                      persistent roots are kept
+
+A step and its arguments may also be one quoted argument: "click 100 80".
 
 At the end it prints the app's scene nodes, its console lines and whether
 its cell still runs or how it ended. The console lines are all but the
@@ -119,14 +119,17 @@ def reap(name):
         sh([GARDEN, "halt", "-n", name], timeout=30, check=False)
     except subprocess.TimeoutExpired:
         pass
-    pidpath = os.path.join(REPO, "_build", name + ".pid")
+    pids = set()
     try:
-        pid = int(open(pidpath).read().strip())
+        pids.add(int(open(os.path.join(REPO, "_build", name + ".pid")).read().strip()))
     except (OSError, ValueError):
-        pid = 0
-    if pid > 0:
+        pass
+    # vzrun writes its pid file a moment after it starts.
+    found = subprocess.run(["pgrep", "-f", name + ".sock"], stdout=subprocess.PIPE).stdout.decode().split()
+    pids.update(int(p) for p in found if p.isdigit())
+    for pid in pids:
         cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], stdout=subprocess.PIPE).stdout.decode()
-        if name + ".sock" in cmd:
+        if "vzrun" in cmd and name + ".sock" in cmd:
             for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 2)):
                 try:
                     os.kill(pid, sig)
@@ -186,8 +189,7 @@ class Instance:
             if code != 0:
                 raise BootFailed("the instance did not boot (not your program's fault):\n" + out[-2000:])
         except BaseException:
-            reap(self.name)
-            self.release()
+            self.halt()
             raise
         self.cells = []
         self.mark = self.size()
@@ -238,8 +240,11 @@ class Instance:
     def halt(self):
         try:
             reap(self.name)
-        finally:
-            self.release()
+        except BaseException:
+            # Not known to be ended: the slot keeps naming it for its next holder.
+            os.close(self.slot)
+            raise
+        self.release()
 
     def release(self):
         # The instance is ended: the slot names none, and closing unlocks it.
@@ -402,14 +407,18 @@ OPS = {"wait": 1, "click": 2, "clicktext": -1, "move": 2, "down": 1, "up": 1, "w
 
 def parse_steps(args):
     """The steps of run-app's arguments, or what is wrong with them. Every
-    argument is split into words, a quoted one too ("click 100 80"), but
-    for the one after type or clicktext: that is its text as given, step
-    words and spaces included, and unquoted words after it continue the
-    text up to the next step word."""
+    argument is split into words, a quoted one too ("click 100 80"), but for
+    a text: the argument after type or clicktext, or the rest of an argument
+    that begins with one of them ("type write down notes"), is its text as
+    given, and unquoted words after it continue the text up to the next
+    step word."""
     words = []  # (word, verbatim)
     for a in args:
+        quoted = re.match(r"\s*(type|clicktext) (.*)$", a, re.S)
         if words and not words[-1][1] and words[-1][0] in ("type", "clicktext"):
             words.append((a, True))
+        elif quoted:
+            words.extend([(quoted.group(1), False), (quoted.group(2), True)])
         else:
             words.extend((w, False) for w in a.split())
     steps, i = [], 0
@@ -431,7 +440,9 @@ def parse_steps(args):
         step = [w for w, _ in words[i:i + 1 + n]]
         if len(step) != 1 + n:
             return f"{op} needs {n} argument{'s' if n > 1 else ''}"
-        if op in ("wait", "click", "move", "wheel") and not all(re.fullmatch(r"-?\d+", w) for w in step[1:]):
+        if op == "wait" and not re.fullmatch(r"\d+", step[1]):
+            return f"{' '.join(step)}: wait takes milliseconds"
+        if op in ("click", "move", "wheel") and not all(re.fullmatch(r"-?\d+", w) for w in step[1:]):
             return f"{' '.join(step)}: {op} takes numbers"
         if op in ("down", "up") and step[1] not in ("left", "middle", "right"):
             return f"{' '.join(step)}: a button is left, middle or right"

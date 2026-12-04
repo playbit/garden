@@ -78,4 +78,5 @@ file under `locks/` that its holder keeps locked with flock, and a call
 waits up to 8 minutes for one, less than the 10-minute shell timeout
 `TASK.md` gives agents. A `run-app` killed by a signal halts its instance.
 One killed outright leaves its instance named in its slot, and the next
-holder of the slot ends that instance first.
+holder of the slot ends that instance first, finding its vzrun by the pid
+file or the command line.
