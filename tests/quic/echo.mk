@@ -5,7 +5,7 @@ QUIC_PROVIDER ?= $(B)/apps/quicprovider.g.bin
 QUIC_MAC ?=
 QUIC_HOST ?= $(shell ipconfig getifaddr en0)
 .PHONY: quic-echo quic-echo-client
-quic-echo:
+quic-echo: $(QUIC_PROVIDER)
 	go -C tests/quic/peer build -mod=readonly -o ../../../$(B)/quic-peer .
 	$(B)/quic-peer -host "$(QUIC_HOST)" -provider "$(QUIC_PROVIDER)" -case "$(QUIC_CASE)" -mac "$(QUIC_MAC)"
 
@@ -31,5 +31,5 @@ $(B)/quic-h3-venv/.ready: tests/quic/echo.mk
 	@touch $@
 
 .PHONY: quic-conformance quic-h3-client
-quic-conformance: $(B)/quic-h3-venv/.ready
-	$(B)/quic-h3-venv/bin/python tests/quic/h3-peer.py --host "$(QUIC_HOST)"
+quic-conformance: $(B)/apps/quicprovider.g.bin $(B)/quic-h3-venv/.ready
+	$(B)/quic-h3-venv/bin/python tests/quic/h3-peer.py --host "$(QUIC_HOST)" $(if $(QUIC_MAC),--mac "$(QUIC_MAC)")

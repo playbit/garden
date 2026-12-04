@@ -337,7 +337,7 @@ $(B)/c-entries.ok: $(C_APPS:%=$(B)/%.bin) tools/c-entries.py check-c-entries
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
-ifneq ($(filter build test quic-vectors release-sdk $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build test quic-vectors quic-conformance quic-echo release-sdk $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok

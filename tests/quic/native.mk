@@ -34,7 +34,9 @@ quic-vectors: $(QUIC_VECTOR_BINS)
 
 .PHONY: quic-schedules
 quic-schedules: $(B)/tests/quicschedulelong.g.bin
-	./run.sh incognito=1 $< > $(B)/quic-schedules.log
-	@grep '^quicschedule: 128 deterministic schedules passed' $(B)/quic-schedules.log
-	@grep '^sv: cell 0: exit 0:' $(B)/quic-schedules.log
+	@set -eu; log=$$(mktemp "$(B)/quic-schedules-XXXXXX"); \
+	if ! ./run.sh incognito=1 $< > "$$log" 2>&1 || \
+	   ! grep -q '^quicschedule: 128 deterministic schedules passed' "$$log" || \
+	   ! grep -q '^sv: cell 0: exit 0:' "$$log"; then cat "$$log"; exit 1; fi; \
+	grep '^quicschedule:' "$$log"
 quic-conformance: quic-schedules

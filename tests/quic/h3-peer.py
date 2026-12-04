@@ -1,6 +1,7 @@
 """A second QUIC stack serves immutable objects to Garden's ordinary HTTP/3 reader."""
 import argparse
 import asyncio
+import fcntl
 import hashlib
 import ipaddress
 import re
@@ -98,7 +99,7 @@ def client(work, host, port, ca):
     subprocess.run(["gmake", "--no-print-directory", "quic-h3-client", f"QUIC_TEST_DIR={work}"], check=True)
 
 
-async def check(host):
+async def check(host, mac):
     root = certificate("Garden H3 test root")
     conf = QuicConfiguration(is_client=False, alpn_protocols=["h3"], supported_versions=[1])
     conf.certificate, conf.private_key = certificate("garden.test", root)
@@ -108,10 +109,9 @@ async def check(host):
         with tempfile.TemporaryDirectory(dir="_build", prefix="quic-h3-") as directory:
             work = Path(directory).resolve().relative_to(Path.cwd())
             client(work, host, port, root[0])
-            mac = (b"\x02" + hashlib.sha256(str(work.resolve()).encode()).digest()[:5]).hex(":")
             cmd = ["./run.sh", "incognito=1", "quic=0", "quic_client=1", "mac=" + mac,
                    "_build/apps/quicprovider.g.bin", str(work / "caller.bin")]
-            with Path("_build/quic-h3.log").open("wb") as log:
+            with (work / "guest.log").open("wb") as log:
                 guest = await asyncio.create_subprocess_exec(*cmd, stdout=log, stderr=subprocess.STDOUT)
                 try:
                     status = await asyncio.wait_for(guest.wait(), timeout=45)
@@ -119,7 +119,7 @@ async def check(host):
                     if guest.returncode is None:
                         guest.kill()
                         await guest.wait()
-            console = Path("_build/quic-h3.log").read_text()
+            console = (work / "guest.log").read_text()
             init = re.search(r"^sv: cell (\d+) is init:", console, re.M)
             markers = ["sv: all cells exited", "quicprovider.g.bin,", "h3client: descriptor and payload verified through FIN",
                        *(f"sv: cell {i}: exit 0:" for i in (0, 1, init[1] if init else "missing"))]
@@ -133,4 +133,15 @@ async def check(host):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True, type=ipaddress.IPv4Address)
-    asyncio.run(check(parser.parse_args().host))
+    parser.add_argument("--mac", help="locally administered unicast MAC for a parallel VM")
+    args = parser.parse_args()
+    default = b"\x02" + hashlib.sha256(b"Garden HTTP/3 VM\0" + bytes(Path.cwd())).digest()[:5]
+    mac = args.mac or default.hex(":")
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", mac) or int(mac[:2], 16) & 3 != 2:
+        parser.error("expected a locally administered unicast MAC")
+    with Path(f"_build/quic-h3-{mac.lower()}.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error(f"HTTP/3 fixture MAC {mac} is in use")
+        asyncio.run(check(args.host, mac))
