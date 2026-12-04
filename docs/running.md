@@ -332,31 +332,38 @@ from the SDK, in-instance compiler and binary cache with the full Noto font.
 
 ### Install a resource-bearing program offline
 
-Build the native image, then run the two-instance test on a Mac with a visible
-GPU window. Supply a local IPv4 address reachable from the guests. Capturing
-the window requires Screen Recording permission.
+Build the native image and set `GARDEN_AP_FIXTURE` to the Go test peer.
+Supply a local IPv4 address reachable from both Garden guests.
+[Build the AP test peer](../ap/guest.md#run-two-gardens)
 
 ```sh
 gmake
 OPENSSL="$(brew --prefix openssl@3)/bin/openssl" \
-    python3 tools/sharing/test-resource-offline.py --host "$(ipconfig getifaddr en0)" \
-    --capture _build/offline-gradient.png
+    python3 tools/sharing/test-resource-offline.py --host "$(ipconfig getifaddr en0)" --offscreen
 ```
 
-The sender imports the gradient fixture under its working-tree grant and runs
-`garden src publish HASH --export-public` to authorize export to anyone who
-knows the blob locator. The test assigns separate relay and public blob ports
-on the same host. The recipient receives only the main source hash and runs
-`garden src add HASH`. Its native catalog omits the shader. The console
-reports the initial miss and the verified 530-byte SHA-256. The test also
-checks a missing, corrupt and interrupted download, a reboot before retry,
-empty bytes, an unreachable declaration and a 1,048,536-byte payload.
+The two guests sign in to separate disposable accounts. The owner creates a
+private filesystem and imports a shader with a unique path and contents. The
+other guest receives only the program hash and joins its relay room. The
+test checks that Add received zero objects and bytes, the HTTP/3 origin is
+empty, and the relay capture and the recipient's stopped disk omit the
+shader marker, path, byte digest and blob locator.
 
-After stopping the sender and both providers, the test reboots the recipient
-on its own disk with no peer, network service or author grant. It drops and
-re-adds the large-payload verifier from local receipts and runs it by source
-hash. It builds `gradient.main` by installed hash and boots the resulting
-executable with the direct GPU role. Success includes 1,200 measured frames, `gpugradient: ok` and exit 0.
+The owner runs `garden src publish HASH --export-public`. The recipient
+installs the program and verifies the shader bytes from the HTTP/3 origin.
+A second program uses the same shader, an empty file and a 1,048,536-byte
+file. The test checks missing, corrupt and truncated bodies and retries
+after a reboot.
+
+With the owner, relay and origin stopped, the recipient builds and runs
+from its own disk. It drops a shared program pin and collects cached objects
+while another program still holds the shader. A running cell waits for
+input while the test drops the remaining pins and collects again. On input
+the cell reads and hashes both the shader and the large file.
+
+For the GPU check, omit `--offscreen` on a Mac with a visible display.
+The guest renders 1,200 frames from the installed shader. To save a picture,
+pass `--capture _build/offline-gradient.png` and allow Screen Recording.
 
 ### Share a program between two Gardens
 
