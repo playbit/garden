@@ -4,12 +4,19 @@ Status: design spec, draft for review. Nothing here is built.
 **Guess** marks an inference that no run or measurement has checked.
 **Q** marks a question for a person. Section 12 collects both.
 
-**Decided, 2026-12-04:** a pool of worker threads inside a cell, with a
-scheduler in the generated runtime in the manner of Go's (section 2).
-One thread per coroutine and a pool of worker cells were both turned
-down. **Open:** how a parallel coroutine is started, by a form of its
-own or by `go` alone (4.4, Q1). This document writes the form as
-`par f args` until that is settled.
+**Decided, 2026-12-04:**
+
+- The shape: a pool of worker threads inside a cell, with a scheduler in
+  the generated runtime in the manner of Go's (section 2). One thread
+  per coroutine and a pool of worker cells were both turned down.
+- The start: a form of its own, `thread_spawn f args`, and not `go`
+  alone (4.4).
+
+**Open:**
+
+- Whether to build the workers at all, or to stop at fast channels
+  between cells. Section 2.2 puts two measurements before step T5. **Q0.**
+- Whether `go` becomes `coro_spawn` (4.4, **Q2**).
 
 [Concurrency invariants](concurrency.md) · [Coroutines and channels](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
 [Cells and supervisor threads](m3.md) · [Data stacks](stacks.md) · [Shared ABI](../cell/sys.h) · [Task pipes](../cell/task.h)
@@ -19,19 +26,22 @@ own or by `go` alone (4.4, Q1). This document writes the form as
 - G has Go's surface today: `go`, `await`, channels and `select`, as
   stackless coroutines on the one thread of a cell. The goal is to run
   coroutines of one program on several cores.
-- **Recommendation: worker threads inside a cell**, not a pool of worker
-  cells. A local channel round trip costs 17 ns and a round trip between
-  two cells costs 50 µs. A pool of cells cannot make `go`-style code
-  parallel at a useful grain, and it would rebuild threads out of processes.
+- **Worker threads inside a cell**, not a pool of worker cells. A local
+  channel round trip costs 17 ns and a round trip between two cells
+  costs 50 µs. A pool of cells cannot make `go`-style code parallel at a
+  useful grain, and it would rebuild threads out of processes.
+- **Measure before changing what a cell is.** No existing program gets
+  faster from this, and a ring in shared Memory between worker cells may
+  give most of the gain for none of the changes below G (2.2).
 - **One home worker, up to three helpers.** The home worker is the cell
   as `sv` knows it today: it alone uses the ring and reads the completion
   queue, and it runs `main` and every `go` coroutine. Helpers run only
   coroutines that the checker proved share no global state.
-- **Parallel start is a form of its own**, written `par f args` here
-  (proposed, Q1). `go` keeps its meaning and its cost. A program without `par` compiles to the
-  C it compiles to today and its cell is single-threaded, so every
-  current invariant holds for it as written.
-- **Globals stay unshared.** A `par` root may not reach a writable global
+- **Parallel start is a form of its own**, `thread_spawn f args`. `go`
+  keeps its meaning and its cost. A program without `thread_spawn`
+  compiles to the C it compiles to today and its cell is
+  single-threaded, so every current invariant holds for it as written.
+- **Globals stay unshared.** A parallel root may not reach a writable global
   or a persistent root. Shared mutable state between workers is a
   `cap Memory` view with atomic operations, the same mechanism worker
   cells use.
@@ -151,6 +161,88 @@ It lost on four points.
 The hard part is the same under A and C: the checker assumes a coroutine
 has every global to itself between suspension points (section 4).
 
+### 2.2 Whether to build this at all
+
+Section 2 settles which shape threads take. Whether G needs them is a
+separate question, and it is open (**Q0**).
+
+**What `spawn` is today.** `spawn f args` starts a fresh cell from the
+parent's binary. It is not a copy-on-write fork: `sv` clears the child's
+RAM and copies the binary in, and the child runs every global
+initializer again ([mailbox.md](mailbox.md) 6). Nothing of the parent's
+state carries over but the arguments.
+
+| | `spawn`, a worker cell | `thread_spawn`, this design |
+|---|---|---|
+| Start | Median 5.0 ms into a fresh slot, 2.8 ms into a used one ([cell-started](measurements/cell-started.md)) | **Guess:** under a microsecond. A frame, a queue push and at most one pipe write. |
+| A message between two running units | 50 µs, 104 µs in G | **Guess:** tens of nanoseconds |
+| What a message holds | Flat bytes, 4000 at most | Any value, handles and tasks included |
+| Memory per unit | 4 MiB of RAM, a slot, a service thread | A frame and its data stacks |
+| Writable globals | Its own, initialized again | None (E039) |
+| Shared mutable state | A Memory object and atomics | A Memory object and atomics |
+| Fault domain | The worker cell | The whole cell |
+
+**Go's property does not carry over.** In Go any goroutine may run on
+any core, so a program written with goroutines and channels spreads over
+the cores with no further thought. That rests on Go's memory rule:
+goroutines share the heap, and a race is the program's bug. G refuses
+that rule (4.4, first row) and keeps an app's state in globals. So here
+a `go` coroutine stays on the home worker, and only a coroutine the
+checker proves to share nothing runs elsewhere. No existing G program
+gets faster. A program becomes parallel where its author writes
+`thread_spawn` over a root that shares nothing.
+
+That makes a parallel coroutine the same kind of thing as a worker cell:
+an isolated unit that talks over channels, in Erlang's manner more than
+Go's. The two differ in cost, about a thousandfold in start and in
+hand-off, and in what can be handed over.
+
+**So the question is who needs the grain in between.** A task that runs
+for milliseconds is served by worker cells today. Only threads serve a
+task of microseconds: the tiles of a frame, the parts of a digest, the
+rows of a decode, a map over a slice. **Guess:** few programs in `src/`
+have such a task now. By a grep, all 46 uses of `spawn` in `src/` are
+under `src/tests`, so no app or system program has yet reached for the
+coarse form either.
+
+**Many cores.** This design stops at four workers because the kernel is
+built for four CPUs. The limit can rise with the kernel's. What grows
+with it is the stop `sv` makes before each ring op, which must stop
+every worker (guess 1 of section 12).
+
+**The cheaper thing: fast channels between cells.** With atomics, a
+channel between two cells can be a ring in shared Memory, written in G
+as a library. A send to a running peer is then a few atomic operations
+and no trip through `sv`. **Guess:** tens of nanoseconds where the
+cross-cell channel costs 50 µs. `sv` is entered only to wake a peer that
+sleeps. Nothing changes in the launcher, the kernel hook, seccomp, `sv`
+or the invariants. This is B of section 2 with its first objection, the
+grain, mostly answered. What it leaves:
+
+- A start still costs milliseconds. A pool started once hides that.
+- A message is flat bytes. A handle, a task or a channel does not cross.
+- Each worker is a cell: 4 MiB, a slot, its own globals.
+- A clone of a Memory handle is read-only (lang.md, `clone`). **Guess:**
+  a ring therefore takes one object a direction, the sender owning the
+  data and the tail and the receiver owning the head.
+- A peer that waits either spins, which holds a core, or sleeps in `sv`
+  and costs 50 µs to wake. A parked helper costs one pipe write.
+
+**Proposed gate.** T1 to T4 change the compiler and the generated
+runtime alone. T5 changes what a cell is. Before T5, measure:
+
+1. **The ring.** A shared-memory ring between two worker cells on T1's
+   atomics: the round trip with both sides running, and with the peer
+   asleep. Baselines: 17 ns in a cell, 50 µs between cells.
+2. **The agents.** The primer-bench task of 4.4, also written with
+   worker cells and that ring: do agents get it right as often as with
+   `thread_spawn`, and at what cost in tokens.
+
+If the ring comes within about ten times of the in-cell channel and
+agents manage it, what is left of the case for T5 is the cheap start and
+the rich messages, and it should be argued again with those numbers in
+hand. Otherwise T5 goes ahead. The factor of ten is a proposal.
+
 ## 3) The model
 
 ```mermaid
@@ -158,9 +250,9 @@ flowchart TB
   subgraph cell["one cell: one address space, one capability table, one ring"]
     H["home worker<br/>main and every go coroutine<br/>globals and persistent roots<br/>the ring and the completion queue"]
     Q["injection queue"]
-    W1["helper 1<br/>par coroutines"]
-    W2["helper 2<br/>par coroutines"]
-    H -- "par f args" --> Q
+    W1["helper 1<br/>parallel coroutines"]
+    W2["helper 2<br/>parallel coroutines"]
+    H -- "thread_spawn f args" --> Q
     Q --> W1
     Q --> W2
     W1 -. "steal" .- W2
@@ -175,49 +267,55 @@ flowchart TB
   runs `main`, every coroutine `go` starts, every global initializer and
   everything that touches a global, a persistent root, the ring or the
   completion queue. Its run queue is today's FIFO, in today's order.
-- **A helper runs `par` coroutines and nothing else.** It has a native
+- **A helper runs parallel coroutines and nothing else.** It has a native
   stack, a signal stack and a run queue. It never writes the ring and
   never reads the completion queue. It reaches `sv` only when it faults.
 - **A parked helper holds no state.** Between turns its native stack
   holds the scheduler loop alone. So a snapshot taken while every helper
   is parked needs the home worker's registers and nothing of the helpers'.
-- **With one worker, `par` is `go`.** On the web host, under `workers=1`,
-  or when a recorder asks for it, a `par` coroutine goes on the home
-  worker's FIFO queue and the cell is single-threaded.
-- **With helpers, the home worker does not run `par` coroutines.**
-  Coroutines are not preempted. A `par` coroutine that computes for a
+- **With one worker, `thread_spawn` is `go`.** On the web host, under
+  `workers=1`, or when a recorder asks for it, a parallel coroutine goes
+  on the home worker's FIFO queue and the cell is single-threaded.
+- **With helpers, the home worker does not run parallel coroutines.**
+  Coroutines are not preempted. A parallel coroutine that computes for a
   second would stop input handling if the home worker picked it up.
 
 Why a word and not plain `go`: section 4.4.
 
 ## 4) Language and checker
 
-### 4.1 `par`
+### 4.1 `thread_spawn`
 
-`par f args` starts a coroutine that may run on any worker and returns
-its `task`, as `go` does. `await`, drop and cancellation are unchanged.
-Arguments follow `go`'s rules: values are copied, handles move, E021
-refuses a borrow of a local, parameter, temporary or shrinkable global.
+`thread_spawn f args` starts a coroutine that may run on any worker and
+returns its `task`, as `go` does. This document calls it a **parallel
+coroutine** and `f` its **parallel root**. `await`, drop and
+cancellation are unchanged. Arguments follow `go`'s rules: values are
+copied, handles move, E021 refuses a borrow of a local, parameter,
+temporary or shrinkable global.
 
 ```
 fn digest part arr byte -> arr 32 byte = sha256 part
 
 fn main = {
-  let a = par digest (copy data[0..HALF])
-  let b = par digest (copy data[HALF..])
+  let a = thread_spawn digest (copy data[0..HALF])
+  let b = thread_spawn digest (copy data[HALF..])
   print (try await a) (try await b) "\n"
 }
 ```
 
-**Q2.** The name. Two things bound it. It is a form like `go f args`,
-not a call, because G has no function values. And nothing creates a
-thread at that point: the workers exist from launch, and what starts is
-a coroutine that any worker may run. A name with "thread" in it would
-bring an agent's priors about shared memory and locks, which the checker
-refuses. `par` is short and is occam's. `spawn` is taken for cells, and
-`fork` means a store fork in Garden.
+**The name is decided.** Three things about it to carry along:
 
-### 4.2 What a `par` root may reach
+- It is a form like `go f args`, not a call, because G has no function
+  values. Function values are separate work and this spec does not
+  assume them.
+- Nothing creates a thread at that point. The workers exist from launch,
+  and what starts is a coroutine that any worker may run.
+- "Thread" brings an agent's priors about shared memory and locks, which
+  the checker refuses. E039 is what corrects that prior, so its message
+  has to say what to do instead. The benchmark of 4.4 shows whether it
+  does.
+
+### 4.2 What a parallel root may reach
 
 The checker already summarizes, per function instance, what it shrinks
 of each global and propagates that over the call graph (lang/roots.c,
@@ -237,21 +335,21 @@ initializer writes it, takes a `ref` or `view` of it, or shrinks it.
 The program is compiled whole, so this is a walk the checker can do.
 Initializers finish before any helper runs.
 
-A `par` whose root has `home` set is an error, **E039 Shared**, naming
-the first reason on the path: `E039 main:2 Shared digest reaches global
-count through hash.note`. Nothing else is refused.
+A `thread_spawn` whose root has `home` set is an error, **E039 Shared**,
+naming the first reason on the path: `E039 main:2 Shared digest reaches
+global count through hash.note`. Nothing else is refused.
 
-What stays allowed in a `par` root: its own frame and data stacks, frozen
+What stays allowed in a parallel root: its own frame and data stacks, frozen
 globals, constants, resources, pure builtins (`sha256`, `encode`,
 `decode`, `load`, `store`, `push`, `trim`, `monotime`, `cpuTicks`),
-channels, tasks, `par` and `go`, and views of Memory it owns.
+channels, tasks, `thread_spawn` and `go`, and views of Memory it owns.
 
-- **`go` inside a `par` coroutine** queues the new coroutine on the home
+- **`go` inside a parallel coroutine** queues the new coroutine on the home
   worker. Starting it touches only the runtime.
-- **A `ref`, `view` or `slice` parameter** of a `par` root must be rooted
-  in static data or a frozen global at every `par` that starts it.
-- **`lang check`** prints `par fn digest need 1` in the stack report
-  beside the `go` lines.
+- **A `ref`, `view` or `slice` parameter** of a parallel root must be rooted
+  in static data or a frozen global at every `thread_spawn` that starts it.
+- **`lang check`** prints `thread_spawn fn digest need 1` in the stack
+  report beside the `go` lines.
 
 ### 4.3 What needs the home worker at run time
 
@@ -259,7 +357,7 @@ Three things cannot be decided statically, because a handle does not
 say where its object lives.
 
 - **A channel that crossed to another cell.** Its sends and receives are
-  ring ops (lang/crtsv.c). A `par` coroutine that operates on one moves
+  ring ops (lang/crtsv.c). A parallel coroutine that operates on one moves
   to the home worker: the operation queues the coroutine on the home
   inbox and reports "try again", and the emitted code retries there.
   `select` already retries after a wake that completed nothing.
@@ -281,13 +379,13 @@ say where its object lives.
 | Globals are read-only after initialization in a program that asks for workers | No. `src/` has 502 globals. G has no heap and no closures, so an app's state lives in globals. Almost no real program could opt in. |
 | Lock types or `atomic T` globals | Not now. Locks need scopes the borrow rules do not have, and they bring deadlock. Memory views with atomics cover the need (4.5). |
 | Plain `go` runs in parallel wherever the checker proves it safe | No, see below. |
-| `par` must be proved safe | **Recommended.** |
+| `thread_spawn` must be proved safe | **Decided.** |
 
-The last two rows are the open question, **Q1**: `go` alone, with the
-compiler choosing which coroutines helpers may take, or a start form of
-its own. Both share every mechanism in this document. They differ in one
-policy bit: which roots a helper may take. So the choice can be made
-late, and changed.
+The last two rows were **Q1**: `go` alone, with the compiler choosing
+which coroutines helpers may take, or a start form of its own. It was
+decided for the form on 2026-12-04, to be checked by measurement. Both
+share every mechanism in this document. They differ in one policy bit:
+which roots a helper may take. So the measurement can still overturn it.
 
 For `go` alone: no new surface, nothing to add to the primer, and a
 program cannot misuse a word that does not exist. Three things speak
@@ -304,7 +402,8 @@ against it.
    slot. G has no preemption, so the home worker cannot safely pick up a
    free coroutine either.
 3. **Silent cliffs.** A `print` added for debugging would silently make
-   a coroutine serial. With `par` it is an error that names the reason.
+   a coroutine serial. With `thread_spawn` it is an error that names
+   the reason.
 
 **G is written and read by agents, and that weighs toward the form.**
 
@@ -312,23 +411,49 @@ against it.
   makes "this runs on another core" a claim the checker refuses with a
   reason. Under inference the same mistake compiles and runs on one
   core, and an agent does not notice slow.
-- An agent edits far from the start site. The error at the `par` names
-  the path to the edit that broke it.
+- An agent edits far from the start site. The error at the
+  `thread_spawn` names the path to the edit that broke it.
 - An agent reads one definition at a time (`lang show`). Under
   inference nobody can tell from `go f` whether it runs in parallel
   without the whole program.
 
-**Proposed: measure it.** [tools/primer-bench](../tools/primer-bench/README.md)
-grades agents writing whole programs, a coroutine pipeline and a
-worker-cell task among them ([g-primer](measurements/g-primer.md)). Add
-one task that needs parallel work and run it under both surfaces: which
-do agents get right, and at what cost in primer tokens.
+**Measure it** (agreed). [tools/primer-bench](../tools/primer-bench/README.md)
+grades agents writing whole programs from the primer, a coroutine
+pipeline and a worker-cell task among them. All 130 runs of its 13 tasks
+pass today ([g-primer](measurements/g-primer.md)). Add one task that
+needs parallel work and run it under each surface:
+
+| Variant | Starts a coroutine | Starts a parallel coroutine |
+|---|---|---|
+| a | `go f` | `thread_spawn f` |
+| b | `coro_spawn f` | `thread_spawn f` |
+| c, the control | `go f` | `go f`, the compiler choosing |
+| d, for 2.2 | `go f` | none: worker cells and a shared ring |
+
+Graded: the pass rate, the tokens an agent spends, the primer's size,
+and under b whether the 13 existing tasks still all pass. Step T3 is
+enough to run a to c, since it checks `thread_spawn` and emits it as
+`go`. The benchmark then shows whether agents write roots the checker
+accepts, not how fast they run.
+
+**Renaming `go` to `coro_spawn` (Q2).**
+
+- For: `coro_spawn`, `thread_spawn` and `spawn` would each say what they
+  start. And `go` brings Go's promise that the coroutine may run on
+  another core, which is false in G.
+- Against: `go` with `await` and channels is a surface agents already
+  write correctly. `src/` has 115 uses, and the primer, lang.md and the
+  fixtures change with them. No form or builtin of G has an underscore
+  today (`memcreate`, `sendraw`, `atomicload`), so both names would be
+  the first.
+- Proposed: take the rename if variant b does no worse than a, as a
+  change of its own that renames every use at once with no alias.
 
 ### 4.5 Sharing bytes, and atomics
 
 Two coroutines on two workers share mutable state the way two cells do:
 a Memory object and atomic operations on it. A Memory handle, or a
-record with a view `in` it, moves into a `par` coroutine as it moves
+record with a view `in` it, moves into a parallel coroutine as it moves
 into `go` today (lang/test/err_go_borrows.g, cases `k` and `m1`).
 **Guess:** the mapped-record form needs no checker change.
 
@@ -348,9 +473,10 @@ is the single-writer rule of m2.md 1 and it predates this work. **Q5.**
 
 ## 5) The generated runtime (lang/crt.c)
 
-A program with no `par` gets today's runtime, byte for byte. The build
-already requires identical C for identical input (lang_plan.md 2), so a
-test can hold this. What follows is emitted only for a program with `par`.
+A program with no `thread_spawn` gets today's runtime, byte for byte.
+The build already requires identical C for identical input
+(lang_plan.md 2), so a test can hold this. What follows is emitted only
+for a program with `thread_spawn`.
 
 ### 5.1 Queues
 
@@ -358,7 +484,7 @@ test can hold this. What follows is emitted only for a program with `par`.
 - **Home inbox.** A locked FIFO of small records: a coroutine now ready
   for the home worker, or a deferred drop (4.3). Any worker appends. The
   home worker drains it between turns.
-- **Injection queue.** A locked FIFO of `par` coroutines made ready by
+- **Injection queue.** A locked FIFO of parallel coroutines made ready by
   the home worker. Helpers take from it.
 - **Helper ring.** One per helper: a fixed ring of 128 frame indices,
   the frame limit, so it cannot overflow. The owner pushes at the tail.
@@ -386,7 +512,7 @@ All are spin locks on one word, taken for tens of instructions.
 |---|---|
 | One per channel record | Its buffer, counts and wait queues. `select` takes its channels' locks in ascending channel index. |
 | One per frame | The task's status, awaiter, `dropped` and `canceled`. |
-| Table lock | Frame slots and generations, the data-stack bitmap, channel slots and the arena. Taken at `go`, `par`, `channel` and release, not per message. |
+| Table lock | Frame slots and generations, the data-stack bitmap, channel slots and the arena. Taken at `go`, `thread_spawn`, `channel` and release, not per message. |
 | Home inbox, injection queue | Themselves. |
 
 The scheduler state of the home worker and the cross-cell state in
@@ -410,7 +536,7 @@ returns. Neither survives a second worker. Four rules replace them.
    `g_unlink` is called today.
 4. **Ready goes where it belongs.** A `go` coroutine goes to the home
    inbox, or straight on the home queue when the home worker woke it. A
-   `par` coroutine goes on the waker's ring, or the injection queue when
+   parallel coroutine goes on the waker's ring, or the injection queue when
    the home worker woke it.
 
 ### 5.4 Parking and waking a worker
@@ -418,7 +544,7 @@ returns. Neither survives a second worker. Four rules replace them.
 Two pipes carry wakes, one byte each (section 7).
 
 - **A helper** with nothing to take adds itself to the parked count,
-  looks once more, then reads the helper pipe. Whoever queues a `par`
+  looks once more, then reads the helper pipe. Whoever queues a `thread_spawn`
   coroutine writes one byte if the parked count is not zero. The pipe is
   a counting semaphore: any parked helper may take the byte.
 - **The home worker** with nothing to run does one of two things. If
@@ -442,7 +568,7 @@ cell. **Guess:** the freestanding shim in `lang/cell/` makes that cheap.
 ### 5.5 Limits
 
 Unchanged: 128 frames, 64 channels, 64 KiB of channel buffers, 64 data
-stacks, per cell. A `par` coroutine takes its data stacks from the same
+stacks, per cell. A parallel coroutine takes its data stacks from the same
 64. A stack belongs to one coroutine and a coroutine runs on one worker
 at a time, so growth and `trim` need nothing beyond the lock in 6.
 
@@ -578,7 +704,7 @@ the launcher never calls `clone`.
 
 | Name | Value | Reason for the value |
 |---|---|---|
-| `SYS_BINARY_WORKERS` | a 32-bit word in the binary header after the ISA word | The most workers the program can use: 1, or `SYS_WORKERS_MAX` when it has a `par`. `sv` reads the header words at every start already. Not a bit of the flags word: that word can be a 4-aligned address, so only bits 0 and 1 are free in it (lang/croot.c). |
+| `SYS_BINARY_WORKERS` | a 32-bit word in the binary header after the ISA word | The most workers the program can use: 1, or `SYS_WORKERS_MAX` when it has a `thread_spawn`. `sv` reads the header words at every start already. Not a bit of the flags word: that word can be a 4-aligned address, so only bits 0 and 1 are free in it (lang/croot.c). |
 | `SYS_BINARY_WORKER` | a branch in the binary header after that word | Where the launcher enters a helper, as `SYS_BINARY_FAULT` is where it enters a fault. |
 | `SYS_WORKERS_MAX` | 4 | `CONFIG_NR_CPUS`, the Pi 5's cores and the CPUs vzrun gives. |
 | `SYS_WORKER_BLOCK_IPA` | the block below `SYS_BOOT_BLOCK_IPA` | Three native stacks of 512 KiB, each above 128 KiB that `sv` never maps. Committed at the start, only for a binary with the flag. **Guess:** 512 KiB is enough. The home stack is 1 MiB. |
@@ -612,8 +738,8 @@ no code lands before a person has accepted it.
 > ring and never blocks on another cell.
 >
 > A program can ask for **helper threads** in its cell (docs/lang.md 4,
-> `par`). The launcher creates and seals them before the program is
-> mapped. A helper runs only coroutines that the compiler proved reach
+> `thread_spawn`). The launcher creates and seals them before the
+> program is mapped. A helper runs only coroutines that the compiler proved reach
 > no global, no persistent root and no supervisor operation. It shares
 > the cell's address space and capability table, never touches the ring,
 > and reaches the supervisor only through the fault slot. A cell without
@@ -636,10 +762,11 @@ atomic operations."
 >
 > A cell with helpers is not: which helper runs a coroutine, and the
 > order in which their channel operations meet, are not on the ring. A
-> recorder therefore starts the cell with one worker, where `par` is
-> `go`. The run it records is one the cell with helpers could have
-> taken, because a `par` coroutine shares only channels, tasks and
-> Memory views with the rest of the program.
+> recorder therefore starts the cell with one worker, where
+> `thread_spawn` is `go`. The run it records is one the cell with
+> helpers could have taken, because a coroutine started with
+> `thread_spawn` shares only channels, tasks and Memory views with the
+> rest of the program.
 >
 > **Invariant: all nondeterminism enters a cell through the ring, or is
 > the schedule of its helpers, which a recorder does not give it.**
@@ -659,8 +786,8 @@ The stack-eviction paragraph stays. A stop stops every thread.
 | project.md 2, Supervisor | "starts and controls single-threaded children" | "starts and controls sealed children" |
 | project.md 3, decision 4 | "keeps just its two pipe ends" | adds the helpers and the two wake pipes |
 | m3.md, opening | "Each cell executes in a single-threaded Linux EL0 process" | "Each cell executes in one Linux EL0 process" |
-| lang.md 4 | title, "Coroutines", "Scheduler" | a `par` subsection, the E039 row, the scheduler paragraph of section 5 |
-| lang-primer.md | no `par` | one line, if its token budget allows. It is measured. |
+| lang.md 4 | title, "Coroutines", "Scheduler" | a `thread_spawn` subsection, the E039 row, the scheduler paragraph of section 5 |
+| lang-primer.md | no `thread_spawn` | one line, if its token budget allows. It is measured. |
 
 ## 11) Steps
 
@@ -671,14 +798,16 @@ Milestone name: **T**. Each step builds, boots and runs `tests/hello`.
 | T0 | The concurrency.md amendment of section 10, alone. | A person accepts it. |
 | T1 | Atomics on views. Under way as its own change. | Its own. |
 | T2 | Scheduler state of lang/crt.c in a per-worker struct, one worker. Under way as its own change. | Emitted programs behave as before. The 17 ns round trip holds. |
-| T3 | `par` in the parser and checker: the `home` summary, frozen globals, E039, the stack-report line. `par` emits as `go`. | `build_` and `err_` fixtures. Every program in `src/` emits identical C. |
-| T4 | The runtime of section 5 for programs with `par`, still on one thread in a cell. The host stress test under ThreadSanitizer with real threads. | The stress test runs clean. `src/tests/pingpong.g` with one `par` coroutine: the lock cost per round trip, recorded. A program without `par`: identical C. |
+| T3 | `thread_spawn` in the parser and checker: the `home` summary, frozen globals, E039, the stack-report line. `thread_spawn` emits as `go`. | `build_` and `err_` fixtures. Every program in `src/` emits identical C. |
+| T4 | The runtime of section 5 for programs with `thread_spawn`, still on one thread in a cell. The host stress test under ThreadSanitizer with real threads. | The stress test runs clean. `src/tests/pingpong.g` with one parallel coroutine: the lock cost per round trip, recorded. A program without `thread_spawn`: identical C. |
 | T5 | Workers below G: the launcher, the kernel check, the pipes, the worker block, `sv`'s write, the cell runtime's locks. A C test, `tests/workers.c`, runs a function on each helper and faults a stack on each. | The test passes on the Mac, and on the Pi when there is one. `tests/hello` in a cell with three parked helpers, before and after, as a measurement entry. The handoff, race and stack tests pass. |
 | T6 | The compiler writes `SYS_BINARY_WORKERS`. G programs get helpers. | A parallel digest over 1, 2 and 4 workers. A latency test: input-to-frame time on the home worker while three helpers compute. |
 | Later | Per-entry worker counts for spawned cells. The copy-once drain. Split views for parallel writes. | By measurement. |
 
 T3 and T4 need no ABI change and can land before T0 is argued out,
-since `par` is `go` until T6. T5 is the step that changes what a cell is.
+since `thread_spawn` is `go` until T6. T5 is the step that changes what
+a cell is, and the gate of section 2.2 stands before it: the ring
+between cells needs T1, and the agent benchmark needs T3.
 
 The per-worker struct of T2 should hold the home worker's run queue and
 `g_current`. Under this design a helper's state is its ring and a
@@ -692,9 +821,11 @@ current frame, so the struct stays small.
 |---|---|---|
 | `tests/hello` synchronous NOP with three parked helpers | 22 to 25 µs | T5 |
 | `src/tests/pingpong.g` round trip with locks, one worker | 17 ns | T4 |
-| The same between the home worker and a `par` coroutine on a helper | none | T6 |
+| The same between the home worker and a parallel coroutine on a helper | none | T6 |
 | Injection queue alone against rings with stealing, three helpers | none | T4 |
 | Parallel SHA-256 of 64 MiB on 1, 2 and 4 workers | none | T6 |
+| A shared-memory ring between two worker cells, peer running and peer asleep (2.2) | 50 µs over `sv` | after T1, before T5 |
+| primer-bench, one parallel task under variants a to d (4.4) | 130 of 130 runs pass | after T3, before T5 |
 | Frame time on the home worker while helpers compute | 0.948 ms per compositor turn | T6 |
 
 ### Guesses to check before building on them
@@ -708,21 +839,28 @@ current frame, so the struct stays small.
 4. `sv` publishes `cq_head` for a running cell in one place. (8)
 5. clang inlines LSE atomics under the cell flags. (6)
 6. 512 KiB of native stack is enough for a helper. (9)
-7. A record with a view `in` a Memory handle moves into `par` with no
-   checker change. (4.5)
+7. A record with a view `in` a Memory handle moves into a parallel
+   coroutine with no checker change. (4.5)
 8. The retry that lets a coroutine move to the home worker is a small
    change in lang/cco.c. (4.3)
 9. Nothing in cell/stack.c touches a data stack while it holds its
    state. (6)
-10. A few microseconds is the smallest task worth a `par`. (2)
+10. A few microseconds is the smallest task worth a `thread_spawn`. (2)
+11. A parallel coroutine starts in under a microsecond and hands off in
+    tens of nanoseconds. (2.2)
+12. A ring in shared Memory between two cells hands off in tens of
+    nanoseconds, and works as one object a direction. (2.2)
+13. Few programs in `src/` have a task of microseconds to split. (2.2)
 
 ### Questions
 
-- **Q1.** A start form of its own, or `go` alone with the compiler
-  choosing (4.4). Recommended: the form, checked by a primer-bench task
-  under both.
-- **Q2.** The name of the form (4.1). `par` is a placeholder.
-- **Q3.** Worker count. Proposed: a binary with `par` gets every host
+- **Q0.** Build the workers at all (2.2)? Proposed: measure the ring
+  between cells and the agent benchmark before T5, and decide then.
+  Which of the two comes first is also open.
+- **Q1.** Decided: a start form of its own, `thread_spawn` (4.4).
+- **Q2.** Rename `go` to `coro_spawn` (4.4)? Proposed: if the benchmark
+  shows no loss.
+- **Q3.** Worker count. Proposed: a binary with `thread_spawn` gets every host
   core up to four, in every cell of that binary, and `workers=` caps it
   for tests and recording. A program that spawns many cells from such a
   binary gets many threads. Is a per-entry flag wanted from the start?
@@ -730,6 +868,6 @@ current frame, so the struct stays small.
   for now, or watch each thread with a `PIDFD_THREAD` descriptor, which
   the 7.3 kernel has?
 - **Q5.** Parallel writes to one Memory object (4.5). Out of scope here?
-- **Q6.** `print` in a `par` coroutine is E039. The workaround while
+- **Q6.** `print` in a parallel coroutine is E039. The workaround while
   debugging is to write `go`. Good enough, or should a helper's `print`
   be queued to the home worker?
