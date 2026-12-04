@@ -48,8 +48,9 @@ close. An online founder can retain the encrypted file bodies with the
 blob provider. The joined reader fetches the note on first open and can
 reopen it offline. Removing an account closes the epoch for all its devices.
 Each continuing device receives its own hybrid wrap for the successor, keeps
-its role and subtree, and can open new files. The operator invitation currently
-adds the first reader. Person-facing create, join and removal are still open.
+its role and subtree, and can open new files. The operator can invite the first reader and
+replace an enrolled device after a fresh acceptance. The replacement keeps
+the same role and subtree and receives its own wraps for retained history. Person-facing create, join and removal are still open.
 [Invitation exchange](running.md#verify-an-invited-device)
 
 Use the existing account admission work to establish principals. Specify

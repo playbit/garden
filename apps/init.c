@@ -938,7 +938,8 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
                 || (memcmp(m->path, "offer.", 6) && memcmp(m->path, "share.", 6)
                     && memcmp(m->path, "join.", 5) && memcmp(m->path, "deliver.", 8)
                     && memcmp(m->path, "install.", 8) && memcmp(m->path, "remove.", 7)
-                    && memcmp(m->path, "advance.", 8)))
+                    && memcmp(m->path, "advance.", 8) && memcmp(m->path, "replace.", 8)
+                    && memcmp(m->path, "notify.", 7)))
                 fail("invalid filesystem invitation action");
             memcpy(fs_consent, m->path, n);
             return;

@@ -311,7 +311,7 @@ fn boxes = {
 
 -- Remove both devices of an account while preserving another writer's subtree.
 fn rotation = {
-  use sys.fs sys.fs.membership sys.fs.membership.journal sys.fs.invite.removal
+  use sys.fs sys.fs.membership sys.fs.membership.journal sys.fs.invite.change
   journal.current = membership.State { count = 1 }
   var origin = arr 16 byte
   origin[0] = 7
@@ -334,7 +334,7 @@ fn rotation = {
   journal.current.history[0] = membership.Policy { complete = true, devices = prior }
   let founder = prior[4].id
   var wire = buffer byte
-  assert removal.roster founder 0 target 20 22 wire
+  assert change.roster founder 0 target None 20 22 wire
   assert load u32 wire 8 == 3 && wire.len == 16 + 3 * membership.ENTRY
   for i in 0..3 {
     let start = 16 + i * membership.ENTRY
@@ -351,10 +351,34 @@ fn rotation = {
     assert fs.blobs.same (encode e) (encode expected)
   }
   var refused = buffer byte
-  assert !removal.roster founder 0 target 3 5 refused
-  assert !removal.roster founder 0 target 9223372036854775805 9223372036854775806 refused
-  assert !removal.roster founder 0 origin 20 22 refused
-  assert !removal.roster founder 0 (arr 16 byte) 20 22 refused
+  assert !change.roster founder 0 target None 3 5 refused
+  assert !change.roster founder 0 target None 9223372036854775805 9223372036854775806 refused
+  assert !change.roster founder 0 origin None 20 22 refused
+  assert !change.roster founder 0 (arr 16 byte) None 20 22 refused
+  var fresh = membership.Enrollment { account = target, role = membership.Reader, scope = 91 }
+  fresh.writer[0] = 7
+  fresh.recipient[0] = 8
+  var replaced = buffer byte
+  let lost = prior[0].id
+  assert change.roster founder 0 target (Some change.Replacement { lost, fresh }) 30 32 replaced
+  assert load u32 replaced 8 == 5
+  var otherreader = false
+  var newwriter = false
+  for i in 0..5 {
+    let start = 16 + i * membership.ENTRY
+    let e = try decode membership.Enrollment replaced[start..start + membership.ENTRY]
+    if !fs.blobs.same e.account target then continue
+    if e.writer[0] == 7 then {
+      assert e.role == membership.Writer && e.scope == prior[0].entry.scope && e.first >= 33 && e.last == e.first + 2
+      newwriter = true
+    } else {
+      assert fs.blobs.same (encode e) (encode prior[1].entry)
+      otherreader = true
+    }
+  }
+  assert otherreader && newwriter
+  fresh.recipient = prior[0].entry.recipient
+  assert !change.roster founder 0 target (Some change.Replacement { lost, fresh }) 30 32 refused
 }
 
 fn main = {
@@ -395,6 +419,26 @@ fn consentfixture invite str = {
   membership.append receipt verified
   let pair = try consent.accounts issuer a.id id packet receipt
   assert fs.blobs.same pair.recipient.verifier recipient && fs.blobs.same pair.owner.verifier a.verifier
+  -- A later reader knows Anne and its own verifier. It needs the original
+  -- Playbit receipt to admit Bob's historical device certificate.
+  let before = membership.journal.current
+  membership.journal.current.origin = a.id
+  membership.journal.current.fs = try decode arr 16 byte packet[8..24]
+  membership.journal.current.owner = try decode arr 1952 byte packet[40..1992]
+  var later = pair
+  later.recipient.id[0] = later.recipient.id[0] ^ 4
+  later.recipient.verifier = seed "later verifier"
+  var directory = buffer byte
+  membership.append directory (encode pair.recipient)
+  membership.append directory packet
+  membership.append directory receipt
+  var keys = buffer std.vault.FsAccount
+  assert fs.invite.evidence.verified issuer directory later keys && keys.len == 1
+  var rejected = buffer std.vault.FsAccount
+  assert !fs.invite.evidence.verified (consent.issuer ()) directory later rejected
+  directory[16] = directory[16] ^ 1
+  assert !fs.invite.evidence.verified issuer directory later rejected && rejected.len == 0
+  membership.journal.current = before
   if let _ = consent.accounts (consent.issuer ()) a.id id packet receipt then panic "foreign issuer"
   if let _ = consent.accounts issuer id a.id packet receipt then panic "wrong target"
   packet[1992] = packet[1992] ^ 1

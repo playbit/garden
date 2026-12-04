@@ -130,6 +130,27 @@ sequenceDiagram
     R->>R: Check owner chain and both epoch commitments against accepted invitation
 ```
 
+To replace a device, the owner selects its previously enrolled ID and
+offers the current head to the same account. After Playbit attests the new
+acceptance and the fresh device proves possession, one policy retires the
+old ID and preserves the role and subtree on the new ID. The owner can
+regenerate the signed history and wraps after restarting.
+
+```mermaid
+sequenceDiagram
+    participant O as Founder
+    participant P as Playbit
+    participant N as Replacement Garden
+    participant D as Previously enrolled devices
+    O->>N: Offer at current head for the selected account
+    N->>P: Accept the exact offer
+    P-->>O: Attest registered signing keys and offer
+    N->>O: Prove possession of fresh device keys
+    O->>O: Retire lost ID and commit successor
+    O->>N: Authenticated chain and one hybrid wrap per epoch
+    O->>D: Signed close and wraps for continuing devices
+```
+
 The owner signs a chain from that founding record. Each successor binds
 the filesystem ID, next epoch number, predecessor digest, previous epoch's
 close, new roster commitment and fresh epoch key commitment. Verify the

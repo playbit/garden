@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deliver a signed namespace and its encrypted note between two independent Gardens."""
+"""Share, replace a lost reader and remove its account across three independent Gardens."""
 import argparse
 from contextlib import ExitStack
 import importlib.util
@@ -42,7 +42,9 @@ def build_guests(private, output):
     programs = {}
     for name, entry in (("invite", "sys.fs.invite.main"), ("delivery", "sys.fs.invite.delivery.main"),
                         ("remove", "sys.fs.invite.removal.main"), ("read", "tests.reader.main"),
-                        ("write", "tests.afterremoval.main"), ("exclusion", "tests.exclusion.main")):
+                        ("write", "tests.afterremoval.main"), ("shared", "tests.afterremoval.shared"),
+                        ("replaced", "tests.afterremoval.replaced"), ("recovered", "tests.reader.recovered"),
+                        ("exclusion", "tests.exclusion.main")):
         out = output / name
         out.mkdir()
         source = out / "program.c"
@@ -57,7 +59,7 @@ def build_guests(private, output):
 def run(host, private, programs, accept):
     ids = {actor: blob.blob_key(bytes.fromhex((private / (actor + ".id")).read_text()))
            for actor in ("alice", "bob")}
-    guests = {actor: "fr" + secrets.token_hex(4) for actor in ids}
+    guests = {actor: "fr" + secrets.token_hex(4) for actor in ("alice", "bob", "fresh")}
     live = []
     with ExitStack() as services:
         publication = services.enter_context(blob.origin(private, host, argparse.Namespace(s3_bucket=None)))
@@ -66,6 +68,7 @@ def run(host, private, programs, accept):
 
         def boot(actor, fs=None, options=(), client=None, online=False, enroll=False):
             name = guests[actor]
+            account = "bob" if actor == "fresh" else actor
             roles = ["offscreen=1", "service=0", "gateway=0", "source=1"]
             cells = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
             if fs:
@@ -85,10 +88,10 @@ def run(host, private, programs, accept):
             profile = ["node", pong.REPO / "host/macos/profile.mjs", path]
             if online:
                 profile.extend([host, blob_port, "garden.test", private / "tls.crt"])
-            profile.append(private / "reader.unlock")
+            profile.append(private / ("fresh.unlock" if actor == "fresh" else "reader.unlock"))
             if enroll:
-                profile.extend([(private / (actor + ".id")).read_text(), private / (actor + ".seed"),
-                                actor + "@example.invalid"])
+                profile.extend([(private / (account + ".id")).read_text(), private / (account + ".seed"),
+                                account + "@example.invalid"])
             subprocess.run(profile, check=True, timeout=35, env={**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
             if online:
                 marker = b"Garden AP enrolled" if enroll else b"Garden AP profile unlocked"
@@ -113,8 +116,18 @@ def run(host, private, programs, accept):
             return subprocess.check_output(["python3", driver, "join-option", ids["alice"],
                                             packet, *args], text=True).strip()
 
+        def exclude(actor, parent):
+            carrier = module(driver)
+            boot("alice", programs["exclusion"], ["fsconsent=offer." + ids["bob"]])
+            sealed = carrier.exchange(str(pong.BUILD / (guests["alice"] + ".peer.sock")), carrier.account(ids["bob"]), None)
+            halt("alice")
+            boot(actor, programs["exclusion"], ["fsconsent=advance." + ids["alice"] + "." + parent])
+            reply = carrier.exchange(str(pong.BUILD / (guests[actor] + ".peer.sock")), carrier.account(ids["alice"]) + sealed, 8)
+            assert reply == b"EXCLUDED"
+            halt(actor)
+
         try:
-            for actor in ids:
+            for actor in guests:
                 boot(actor, online=True, enroll=True)
                 halt(actor)
             boot("alice", "_build/apps/fscreate.g.bin", ["fsids=1000-1999"])
@@ -155,6 +168,50 @@ def run(host, private, programs, accept):
                 ap.wait_log(guests["bob"], marker, seconds=60)
                 halt("bob")
             print("First reader fetched the encrypted note and reopened it offline after restart.", flush=True)
+            boot("alice", "_build/apps/fs.g.bin", ["fsids=2000-2015"], programs["shared"])
+            ap.wait_log(guests["alice"], b"founder: new epoch note ready")
+            halt("alice")
+            lost = subprocess.check_output(["python3", driver, "device-id", packet, device], text=True).strip()
+            for path in (packet, receipt, device, challenge, answer, package):
+                path.rename(private / ("original-" + path.name))
+            old_head = previous
+            boot("alice", programs["invite"], ["fsids=4000-4999", "fsconsent=replace." + ids["bob"] + "." + lost])
+            assert phase("alice", "replace-offer", ids["bob"], lost, packet).split()[-1] == old_head
+            accept(private)
+            boot("fresh", programs["invite"], [instruction()])
+            phase("fresh", "join", ids["alice"], packet, receipt, device)
+            new_id = subprocess.check_output(["python3", driver, "device-id", packet, device], text=True).strip()
+            assert new_id != lost
+            phase("alice", "challenge", receipt, device, challenge)
+            phase("fresh", "answer", challenge, answer)
+            previous = phase("alice", "publish", answer).split()[-1]
+            assert previous != old_head
+            halt("alice")
+            halt("fresh")
+            boot("alice", programs["delivery"], ["fsconsent=deliver." + ids["bob"]], online=True)
+            phase("alice", "deliver", ids["bob"], package)
+            halt("alice")
+            for path, success in ((private / "original-delivery", False), (package, True)):
+                boot("fresh", programs["delivery"], [instruction("--install")])
+                phase("fresh", "install", ids["alice"], packet, receipt, path, expected=success)
+                halt("fresh")
+            for online in (True, False):
+                boot("fresh", "_build/apps/fs.g.bin", client=programs["recovered"], online=online)
+                ap.wait_log(guests["fresh"], b"replacement: verified files from both earlier epochs", seconds=60)
+                halt("fresh")
+            replaced = private / "replacement.notice"
+            boot("alice", programs["remove"], ["fsconsent=notify." + ids["bob"] + "." + old_head])
+            phase("alice", "notify", ids["bob"], old_head, replaced)
+            halt("alice")
+            for _ in range(2):
+                boot("bob", programs["remove"], ["fsconsent=advance." + ids["alice"] + "." + old_head])
+                phase("bob", "advance", ids["alice"], old_head, replaced)
+                halt("bob")
+            boot("alice", "_build/apps/fs.g.bin", ["fsids=4000-4015"], programs["replaced"])
+            ap.wait_log(guests["alice"], b"founder: new epoch note ready")
+            halt("alice")
+            exclude("bob", old_head)
+            print("Fresh device reopened two epochs offline. The retired device verified the close and could not open the successor file.", flush=True)
             notice = private / "removal"
             retry = private / "removal-retry"
             removing = "fsconsent=remove." + ids["bob"] + "." + previous
@@ -170,26 +227,20 @@ def run(host, private, programs, accept):
                 boot("alice", "_build/apps/fs.g.bin", ["fsids=3000-3999"], programs["write"])
                 ap.wait_log(guests["alice"], b"founder: new epoch note ready")
                 halt("alice")
-            carrier = module(driver)
-            boot("alice", programs["exclusion"], ["fsconsent=offer." + ids["bob"]])
-            sealed = carrier.exchange(str(pong.BUILD / (guests["alice"] + ".peer.sock")), carrier.account(ids["bob"]), None)
-            halt("alice")
             advancing = "fsconsent=advance." + ids["alice"] + "." + previous
             tampered = private / "altered-removal"
             contents = bytearray(notice.read_bytes())
             contents[-1] ^= 1
             tampered.write_bytes(contents)
             for path in (tampered, notice, retry):
-                boot("bob", programs["remove"], [advancing])
-                phase("bob", "advance", ids["alice"], previous, path, expected=(path != tampered))
-                halt("bob")
-            boot("bob", programs["exclusion"], [advancing])
-            assert carrier.exchange(str(pong.BUILD / (guests["bob"] + ".peer.sock")), carrier.account(ids["alice"]) + sealed, 8) == b"EXCLUDED"
-            halt("bob")
-            boot("bob", "_build/apps/fs.g.bin", client="_build/tests/fsfounder.g.bin")
-            ap.wait_log(guests["bob"], b"founder: session denied")
-            halt("bob")
-            print("Founder reopened the new file. Both old epoch keys refused its encrypted descriptor and payload on the removed reader.", flush=True)
+                boot("fresh", programs["remove"], [advancing])
+                phase("fresh", "advance", ids["alice"], previous, path, expected=(path != tampered))
+                halt("fresh")
+            exclude("fresh", previous)
+            boot("fresh", "_build/apps/fs.g.bin", client="_build/tests/fsfounder.g.bin")
+            ap.wait_log(guests["fresh"], b"founder: session denied")
+            halt("fresh")
+            print("Founder reopened the new file. All retained epoch keys refused its encrypted descriptor and payload on the removed reader.", flush=True)
         finally:
             ap.halt_guests(live)
             live.clear()
@@ -211,6 +262,7 @@ def main():
             subprocess.run(["node", fixture / "authority.mjs", action, private], check=True)
 
         authority("create")
+        (private / "fresh.unlock").write_bytes(secrets.token_bytes(32))
         run(args.host, private, build_guests(private, Path(binaries)), lambda _: authority("accept"))
 
 

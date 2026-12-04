@@ -9,10 +9,13 @@ import socket
 import time
 
 
-# Two wrapped policies plus up to 64 length-prefixed encrypted groups.
-KEY_PACKAGE_LIMIT = 32768 + 64 * (4 + 71073)
+# Per-epoch encrypted policy, addressed key and roster, plus the signed groups.
+ROSTER_LIMIT = 16 + 16 * 3280 + 44 + 32
+EPOCH_FRAME_LIMIT = 44 + 32 + 8 + 7053 + 1169 + ROSTER_LIMIT
+DIRECTORY_FRAME_LIMIT = 44 + 32 + 16 * (48 + 2256 + 168)
+KEY_PACKAGE_LIMIT = 1181 + 17 * (8 + DIRECTORY_FRAME_LIMIT + EPOCH_FRAME_LIMIT) + 64 * (4 + 71073)
 # GRDNROT1 header, prior-key box with the close and addressed wraps, successor roster box.
-ROTATION_LIMIT = 12 + (60 + 100 + 7053 + 15 * (32 + 1169)) + (16 + 16 * 3280 + 44 + 32)
+ROTATION_LIMIT = 12 + (60 + 100 + 32 + 3280 + 48 + 2256 + 168 + 7053 + 15 * (32 + 1169)) + (16 + 16 * 3280 + 44 + 32)
 
 
 ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -133,11 +136,11 @@ def exchange(path, body, size, timeout=60, limit=KEY_PACKAGE_LIMIT):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     steps = parser.add_subparsers(dest="step", required=True)
-    for name, inputs in [('offer', ['recipient']), ('join', ['owner', 'packet', 'receipt']),
+    for name, inputs in [('offer', ['recipient']), ('replace-offer', ['recipient', 'lost']), ('join', ['owner', 'packet', 'receipt']),
                          ('challenge', ['receipt', 'device']), ('answer', ['challenge']),
                          ('finish', ['answer']), ('publish', ['answer']), ('deliver', ['recipient']),
                          ('install', ['owner', 'packet', 'receipt', 'package']),
-                         ('remove', ['recipient', 'previous']), ('advance', ['owner', 'previous', 'notice'])]:
+                         ('remove', ['recipient', 'previous']), ('notify', ['recipient', 'previous']), ('advance', ['owner', 'previous', 'notice'])]:
         command = steps.add_parser(name)
         command.add_argument('socket')
         if name == 'deliver':
@@ -147,11 +150,24 @@ def main():
             command.add_argument(arg)
         if name not in ('finish', 'publish', 'install', 'advance'):
             command.add_argument('output', type=Path)
+    device = steps.add_parser('device-id', help='identify the device in a saved enrollment')
+    device.add_argument('packet')
+    device.add_argument('enrollment')
     join = steps.add_parser('join-option')
     join.add_argument('owner')
     join.add_argument('packet')
     join.add_argument('--install', action='store_true', help='install addressed keys on the joined device')
     a = parser.parse_args()
+    if a.step == 'device-id':
+        packet = file(a.packet, 2256)
+        entry = file(a.enrollment, 3280)
+        if packet[:8] != b'GRDNINV1' or entry[:16] != packet[2112:2128]:
+            raise ValueError("enrollment and invitation have different recipients")
+        writer = hashlib.sha256(entry[16:1968]).digest()
+        recipient = hashlib.sha256(entry[1968:3184]).digest()
+        device = b'garden.fs.device.v1' + packet[8:24] + entry[:16] + writer + recipient
+        print(base58(hashlib.sha256(device).digest()))
+        return
     if a.step == 'join-option':
         packet = file(a.packet, 2256)
         if packet[24:40] != account(a.owner):
@@ -161,6 +177,8 @@ def main():
         return
     if a.step == 'offer':
         body, size = account(a.recipient), 2256
+    elif a.step == 'replace-offer':
+        body, size = account(a.recipient) + identifier(a.lost, 32), 2256
     elif a.step == 'join':
         body, size = account(a.owner) + file(a.packet, 2256) + file(a.receipt, 168), 3280
     elif a.step == 'challenge':
@@ -169,13 +187,14 @@ def main():
         body, size = file(a.challenge, 1169), 3373
     elif a.step == 'deliver':
         body, size = account(a.recipient), None
-    elif a.step == 'remove':
-        body = account(a.recipient) + b'GRDNREM1' + identifier(a.previous, 32)
+    elif a.step in ('remove', 'notify'):
+        action = b'GRDNREM1' if a.step == 'remove' else b'GRDNNOT1'
+        body = account(a.recipient) + action + identifier(a.previous, 32)
         size = None
     elif a.step == 'advance':
         with Path(a.notice).open('rb') as source:
             notice = source.read(ROTATION_LIMIT + 1)
-        if not 12 <= len(notice) <= ROTATION_LIMIT or notice[:8] != b'GRDNROT1':
+        if not 12 <= len(notice) <= ROTATION_LIMIT or notice[:8] not in (b'GRDNROT1', b'GRDNREP1'):
             raise ValueError("invalid encrypted removal notice size")
         body = account(a.owner) + b'GRDNADV1' + identifier(a.previous, 32)
         head = exchange(a.socket, body + len(notice).to_bytes(4, 'little') + notice, 32)
@@ -204,13 +223,13 @@ def main():
     fd = os.open(a.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         with os.fdopen(fd, 'wb') as out:
-            limit = ROTATION_LIMIT if a.step == 'remove' else KEY_PACKAGE_LIMIT
+            limit = ROTATION_LIMIT if a.step in ('remove', 'notify') else KEY_PACKAGE_LIMIT
             packet = exchange(a.socket, body, size, a.timeout if a.step == 'deliver' else 60, limit)
             out.write(packet)
     except BaseException:
         a.output.unlink(missing_ok=True)
         raise
-    if a.step == 'offer':
+    if a.step in ('offer', 'replace-offer'):
         print(f"Current owner policy {base58(packet[1992:2024])}")
 
 
