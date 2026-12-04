@@ -101,14 +101,11 @@ or for USB.
   and from a press's own flags where they differ, then as the left key.
   In a Garden window, Command-V follows the active Mac layout and sends
   the guest `KEY_V` with or without Caps Lock. Its key-up uses the code
-  sent at key-down, even after a layout or modifier change. A named window
-  offers the account port (6), the vault port (9) and the peer port (2).
-  The supervisor opens the account port for the AP role and the vault
-  port for the vault role, in an explicit boot or a stored root. The
-  development profile socket (`<name>.account`) connects only to port 6
-  and the vault's (`<name>.vault`) only to port 9. Garden.app by itself
-  writes its profile's [device secret](vault.md#unlocking) to port 9.
-  The raw peer socket (`<name>.peer.sock`) connects only to port 2.
+  sent at key-down, even after a layout or modifier change. A named instance connects
+  the vault socket (`<name>.vault`) to port 9 and the raw peer socket
+  (`<name>.peer.sock`) to port 2. Garden.app by itself writes its
+  [device secret](vault.md#unlocking) to port 9. Garden owns the public
+  [AP profile](../ap/guest.md) and resolves its address.
   The window exposes its [clipboard](clipboard.md) on port 7. A native Paste carries
   a one-use ticket to the focused Garden client.
   A key the table lacks is otherwise dropped and counted. The Mac's repeat of a

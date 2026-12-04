@@ -22,8 +22,8 @@ private func privateDir(_ parent: URL) throws -> URL {
 // remain available to test images without the device.
 private func buildLine(_ line: String) -> Bool {
     let words = line.components(separatedBy: " ")
-    let fixed = ["console=hvc0", "share=garden", "driver_async_probe=virtio-pci"]
-    let numeric = ["first","gateway","source","compositor","gpu","home","peer","replicator","quic","quic_client","clipboard","fs","fsclient","vault","storeowner","cells"]
+    let fixed = ["console=hvc0", "share=garden", "driver_async_probe=virtio-pci", "apsetup=1"]
+    let numeric = ["first","gateway","source","compositor","gpu","home","peer","replicator","quic","quic_client","gardenap","clipboard","fs","fsclient","vault","storeowner","cells"]
     var paths = false
     var seen = Set<String>()
     for word in words {

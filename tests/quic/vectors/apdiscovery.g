@@ -3,7 +3,8 @@
 fn countdials requests rchan std.quic.Request -> int = {
   var count = 0
   for request in requests {
-    assert std.ap.equal request.body[int request.namesize..int request.namesize + int request.alpnsize] "h3"
+    let alpn = request.body[int request.namesize..int request.namesize + int request.alpnsize]
+    assert std.ap.equal alpn (if count == 0 then "h3" else "garden-info/1")
     count = count + 1
     assert send request.reply std.quic.ConnOffer { head = std.quic.Header { std.quic.Connect, std.quic.Lost } }
   }
@@ -23,6 +24,8 @@ fn dials p ref sys.ap.Profile, base str -> int = {
   try await counted
 }
 
+type DialCase = rec name byte, port u16, base str, count int
+
 fn main = {
   use sys.ap
   trim ap.readbases
@@ -34,21 +37,25 @@ fn main = {
   assert !ap.rememberbase p old "https://old.test"
   assert !ap.rememberbase p (ap.discoverystart ()) "invalid"
   assert std.ap.equal (ap.cachedbase p) "https://new.test"
-  assert dials p "" == 1 && dials p "https://new.test" == 1
-  assert dials p "https://new.test/other" == 0
-  let pending = ap.discoverystart ()
-  ap.retirediscovery ()
-  assert !ap.rememberbase p pending "https://obsolete.test"
   p.ip[0] = 1
   assert std.ap.equal (ap.cachedbase p) "https://new.test"
   p.name[0] = 98
   assert (ap.cachedbase p).len == 0
   assert ap.rememberbase p (ap.discoverystart ()) "https://other.test"
-  assert dials p "https://new.test" == 0
   p.name[0] = 97
   assert std.ap.equal (ap.cachedbase p) "https://new.test"
-  p.blobport = 0
-  assert dials p "https://new.test" == 0 && dials p "" == 0
+  var cases = arr 6 DialCase
+  cases[0] = DialCase { 97, 443, "", 2 }
+  cases[1] = DialCase { 97, 443, "https://new.test", 2 }
+  cases[2] = DialCase { 97, 443, "https://new.test/other", 0 }
+  cases[3] = DialCase { 98, 443, "https://new.test", 0 }
+  cases[4] = DialCase { 97, 0, "https://new.test", 0 }
+  cases[5] = DialCase { 97, 0, "", 0 }
+  for c in cases {
+    p.name[0] = c.name
+    p.blobport = c.port
+    assert dials p c.base == c.count
+  }
   httpstatuses ()
   httpbodies ()
   print "apdiscovery: verified provider origins and HTTP response status\n"

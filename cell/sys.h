@@ -1151,6 +1151,7 @@
  * other (docs/vault.md). Its bytes are the device secret's records. */
 #define SYS_BOOT_VAULT      26
 #define SYS_BOOT_BLOB_READ  27 /* anonymous browser object reader, duplex Channel for fs */
+#define SYS_BOOT_AP_SETUP   28 /* init to gateway: SEND-only development provisioning Channel */
 #define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
 #define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
 #define SYS_BOOT_GPU_CELL   17
@@ -1170,9 +1171,10 @@
 #define SYS_BOOT_CLIENT_CLIPBOARD \
     (1u << 31) /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_COMPARTMENT (1u << 29) /* CLIENT to a program: its private vault port */
-#define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
-#define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
-#define SYS_BOOT_WORDS_ROOT   1          /* WORDS: a boot from the boot space; cell is the slot */
+#define SYS_BOOT_CLIENT_VAULT   (1u << 30) /* CLIENT to Home: its control Channel to the vault */
+#define SYS_BOOT_INPUT_WRITE    1          /* INPUT: the capability has WRITE, not READ */
+#define SYS_BOOT_WORDS_AP_SETUP 2          /* explicitly enable AP provisioning through the agent */
+#define SYS_BOOT_WORDS_ROOT     1          /* WORDS: a boot from the boot space; cell is the slot */
 
 /* ---- The boot space (docs/store.md, "The boot space") -------------------
  *

@@ -156,7 +156,7 @@ fn proof v ref std.vault.Link, slot byte, name str, identity str, login std.ap.L
 -- One sign-in with the key deposited under the attempt's slot. The vault
 -- expands that key into the signing seed and signs the challenge.
 fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, email str, serial u64 -> Candidate = {
-  use std.ap std.account std.vault
+  use std.account std.vault
   var answer = Candidate { serial = serial, status = account.OFFLINE }
   let signer = account.signername slot
   let cleaned = forgetunused v signer
@@ -164,11 +164,12 @@ fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, e
   let expanded = vault.expand v (account.keyname slot) "app.playbit.account-key.v1" "app.playbit.account.signing.v1" signer vault.Signs
   if expanded == vault.Absent then answer.status = account.REFUSED
   if expanded != vault.Ok then return answer
-  if p.casize != 0 && !ap.equal p.ip (arr 4 byte) then {
-    let _, conn = std.quic.connect q p.ip p.port p.name[0..p.namesize] ap.ALPN p.ca[0..p.casize]
+  if p.casize != 0 then {
+    use std.ap std.quic
+    let _, conn = quic.connect q p.ip p.port p.name[0..p.namesize] ap.ALPN p.ca[0..p.casize]
     if let accepted = conn then {
       var connection = accepted
-      let _, stream = std.quic.firststream connection
+      let _, stream = quic.firststream connection
       if let ready = stream then {
         var s = ready
         var reader = ap.Reader { deadline = monotime () + 10sec }
@@ -197,7 +198,7 @@ fn attempt q ref std.quic.Service, v ref std.vault.Link, p Profile, slot byte, e
             }
           }
         }
-        if reader.malformed then std.quic.closewitherror connection 1
+        if reader.malformed then quic.closewitherror connection 1
       }
     }
   }

@@ -70,7 +70,7 @@ def stop_peer(instance):
     try:
         stopped(BUILD / (instance + ".store.img"))
     finally:
-        for suffix in (".pid", ".console", ".sock", ".peer.sock", ".account", ".store.img"):
+        for suffix in (".pid", ".console", ".sock", ".peer.sock", ".store.img"):
             (BUILD / (instance + suffix)).unlink(missing_ok=True)
 
 
