@@ -1,10 +1,10 @@
 -- Four cold boots, one disposable store: python3 tests/vault-membership.py.
 -- Init uses label "fs" for the dedicated filesystem grant. Give an ordinary
 -- program the same label, using the real grant dispatcher.
-fn compartment kind int -> std.vault.Link = {
+fn compartment kind int, notices opt wchan std.vault.FsNotice -> std.vault.Link = {
   let tx, requests = channel arr byte
   let replies, rx = channel arr byte
-  var g = sys.vault.Grant { kind = kind, slot = 1, tx = Some replies, rx = Some requests }
+  var g = sys.vault.Grant { kind = kind, slot = 1, tx = Some replies, rx = Some requests, fsnotice = notices }
   let label = if kind == sys.vault.GRANT_ACCOUNT then "gardenap" else "fs"
   for i in 0..label.len { g.label[i] = label[i] }
   let gate, opened = channel bool
@@ -140,15 +140,24 @@ fn persisted owner ref std.vault.Link, reader ref std.vault.Link = {
 fn accountfixture ap ref std.vault.Link, owner ref std.vault.Link = {
   let missing, _ = std.vault.fsaccount owner
   assert missing == std.vault.Absent
-  assert sys.vault.deposit "account-key.1" (vault.accountkey ()) == std.vault.Ok
-  assert std.vault.expand ap "account-key.1" "app.playbit.account-key.v1" "app.playbit.account.signing.v1" "signing-key.1" std.vault.Signs == std.vault.Ok
+  putaccount ap
   let unconfirmed, _ = std.vault.fsaccount owner
   assert unconfirmed == std.vault.Absent
+  confirmaccount ap
+}
+
+fn putaccount ap ref std.vault.Link = {
+  assert sys.vault.deposit "account-key.1" (vault.accountkey ()) == std.vault.Ok
+  assert std.vault.expand ap "account-key.1" "app.playbit.account-key.v1" "app.playbit.account.signing.v1" "signing-key.1" std.vault.Signs == std.vault.Ok
+}
+
+fn confirmaccount ap ref std.vault.Link = {
+  use std.vault
   var identity = arr 20 byte
   identity[0] = 1
   identity[1] = 1
   for i in 0..16 { identity[2 + i] = byte (16 + i) }
-  assert std.vault.outcome ap (std.vault.submit ap std.vault.Confirm std.vault.Plain "account-key.1" "" identity "") == std.vault.Ok
+  assert vault.outcome ap (vault.submit ap vault.Confirm vault.Plain "account-key.1" "" identity "") == vault.Ok
 }
 
 fn proofs owner ref std.vault.Link, ordinary ref std.vault.Link = {
@@ -225,6 +234,41 @@ fn capacity owner ref std.vault.Link = {
   for row in vault.kept.filesystem { assert row.used }
 }
 
+-- No service request wakes the old sessions after sign-out. Wait for their
+-- channels to close, then reacquire every file handle from the new selection.
+fn lifecycle root ref std.fs.Root, ap ref std.vault.Link = {
+  use std.fs
+  var sessions = arr sys.fs.SESSIONS opt fs.Session
+  for i in 0..sys.fs.SESSIONS {
+    let status, fresh = fs.session root
+    assert status == fs.Ok
+    var session = try fresh
+    let file = fs.lookup session 1
+    assert file.status == fs.Ok && (fs.info session file.file).info.file == 1
+    sessions[i] = Some session
+  }
+  let full, _ = fs.session root
+  assert full == fs.Full
+  assert std.vault.forget ap "identity" == std.vault.Ok
+  for i in 0..sys.fs.SESSIONS {
+    if let existing = sessions[i] then {
+      var old = existing
+      if let rx = old.rx then {
+        if let _ = recv rx then panic "idle session returned an unsolicited reply"
+      } else panic "missing reply channel"
+    } else panic "missing old session"
+  }
+  putaccount ap
+  confirmaccount ap
+  let status, fresh = fs.session root
+  assert status == fs.Ok
+  var session = try fresh
+  for _ in 0..sys.fs.HANDLES {
+    let file = fs.lookup session 1
+    assert file.status == fs.Ok && (fs.info session file.file).info.file == 1
+  }
+}
+
 -- Run the client on its own coroutine data stacks while the in-cell vault
 -- serves its channels. Production runs those two endpoints in separate cells.
 -- Retain every supported epoch with the device and owner slots already
@@ -234,8 +278,8 @@ fn exercise -> int = {
   let existing = sys.vault.kept.version
   sys.vault.unlock (vault.devicesecret 29)
   assert sys.vault.state == sys.vault.Open
-  var owner = compartment sys.vault.GRANT_FILESYSTEM
-  var reader = compartment sys.vault.GRANT_PROGRAM
+  var owner = compartment sys.vault.GRANT_FILESYSTEM None
+  var reader = compartment sys.vault.GRANT_PROGRAM None
   assert sys.vault.compartments[sys.vault.PROGRAM_SLOTS].filesystem
   assert !sys.vault.compartments[1].filesystem
   if existing == 0 then {
@@ -243,7 +287,7 @@ fn exercise -> int = {
     first owner reader
   } else assert existing == sys.vault.MEMBERSHIP_VERSION
   persisted owner reader
-  var ap = compartment sys.vault.GRANT_ACCOUNT
+  var ap = compartment sys.vault.GRANT_ACCOUNT None
   if existing == 0 then {
     assert std.vault.fsgenerate owner "personal recipient" std.vault.RecipientKey == std.vault.Ok
     accountfixture ap owner
@@ -261,24 +305,32 @@ fn exercise -> int = {
   assert replacement == std.vault.Ok || replacement == std.vault.Absent
   let phase = if replacement == std.vault.Ok then 3 else if marker == std.vault.Ok then 2 else if existing != 0 then 1 else 0
   let setup, inbox = channel fsmountmember.Setup
-  let program = if phase == 2 then prog fsmemberreplace.main else prog fsmountmember.main
+  let program = if phase == 3 then prog fsmembersessions.main else if phase == 2 then prog fsmemberreplace.main else prog fsmountmember.main
   let child = try spawn program "filesystem" inbox
   let ready, waiting = channel bool
   let advance, resume = channel bool
-  try send setup fsmountmember.Setup { phase, std.vault.share owner, ready, resume }
-  assert try recv waiting
-  if phase == 1 then assert std.vault.put owner "mounted reader" "1" == std.vault.Ok
-  if phase == 2 then assert std.vault.put owner "replacement mounted" "1" == std.vault.Ok
+  let notify, notices = channel std.vault.FsNotice 2
   if phase == 3 then {
-    assert std.vault.forget ap "identity" == std.vault.Ok
-    let gone, _ = std.vault.fsaccount owner
-    assert gone == std.vault.Absent
-    accountfixture ap owner
+    var service = compartment sys.vault.GRANT_FILESYSTEM (Some (clone notify))
+    try send notify std.vault.FsNotice { Some (clone service.out), Some (clone service.inbox) }
   }
-  try send advance true
-  assert try recv waiting
+  let attach, requests = channel std.fs.Attach 1
+  try send setup fsmountmember.Setup { phase, std.vault.share owner, ready, resume, Some notices, Some requests }
+  if phase == 3 then {
+    var root = std.fs.Root { attach }
+    lifecycle root ap
+  } else {
+    assert try recv waiting
+    if phase == 1 then assert std.vault.put owner "mounted reader" "1" == std.vault.Ok
+    if phase == 2 then assert std.vault.put owner "replacement mounted" "1" == std.vault.Ok
+    try send advance true
+    assert try recv waiting
+  }
   drop child
-  if phase == 3 then capacity owner
+  if phase == 3 then {
+    var renewed = compartment sys.vault.GRANT_FILESYSTEM None
+    capacity renewed
+  }
   if phase == 0 then print "vaultmember: writer admitted and signed rotation staged\n" else if phase == 1 then print "vaultmember: recovered rotation and retained the reader roster\n" else if phase == 2 then print "vaultmember: replaced both device keys and received fresh historical wraps\n" else print "vaultmember: reopened encrypted rosters offline and required a fresh session after signing back in\n"
   0
 }

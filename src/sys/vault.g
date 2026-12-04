@@ -725,7 +725,8 @@ type Grant = rec
   slot int,
   tx opt wchan arr byte,
   rx opt rchan arr byte,
-  label arr 232 byte
+  label arr 232 byte,
+  fsnotice opt wchan std.vault.FsNotice
 
 fn admit g ref Grant, opening rchan bool = {
   let account = g.kind == GRANT_ACCOUNT
@@ -743,6 +744,7 @@ fn admit g ref Grant, opening rchan bool = {
       enter compartments[slot]
       tier.budgets ()
     }
+    if filesystem then tier.ports.fsnotice = g.fsnotice
     compartments[slot].reader = Some (go client slot generation rx tx opening)
   }
 }

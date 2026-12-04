@@ -233,6 +233,11 @@ type FsRequest = rec
 
 type FsReply = rec serial u32, status Status, data buffer 3309 byte
 type FsAccount = rec id arr 16 byte, verifier arr 32 byte
+
+-- Init sends the compartment ends first. Later empty notices wake the
+-- filesystem when the vault retires an account selection.
+type FsNotice = rec out opt wchan arr byte, inbox opt rchan arr byte
+
 type FsStamp = rec selection arr 32 byte, revision arr 32 byte
 type FsProof = enum#byte Invitation#1 | Device#2 | Possession#3
 

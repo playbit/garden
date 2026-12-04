@@ -22,8 +22,7 @@ type Mount = rec
   source opt rchan std.fs.Attach,
   websend opt wchan arr byte,
   webrecv opt rchan arr byte,
-  vaultsend opt wchan arr byte,
-  vaultrecv opt rchan arr byte
+  notices opt rchan std.vault.FsNotice
 
 type Handle = rec
   owner int,
@@ -812,7 +811,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       ready = fs.Denied
     }
     trim prefix
-    if !send port.tx reply then break
+    if !send port.tx reply || keeper.retired && !source then break
   }
   releasehandles owner
   try send done slot
@@ -831,7 +830,15 @@ fn initialize m ref Mount = {
   push publication.rows resolver.Row { file = publication.file 1 }
 }
 
+type Lease = rec
+  owner int,
+  bound bool,
+  source bool,
+  selection std.fs.Digest
+
 type Sessions = rec
+  leases arr SESSIONS Lease,
+  watcher opt task int,
   count int,
   workers arr SESSIONS opt task int,
   provider shared.Client,
@@ -839,14 +846,49 @@ type Sessions = rec
   transferworker opt task int,
   webworker opt task int
 
-fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int = {
+-- Worker completion names its unique owner. A canceled worker may finish
+-- after a fresh attach has already reused its slot.
+fn finish table ref Sessions, owner int = {
+  for i in 0..SESSIONS {
+    if table.leases[i].owner == owner then {
+      table.leases[i] = Lease { }
+      table.workers[i] = None
+      return
+    }
+  }
+}
+
+fn sweep table ref Sessions, custody ref membership.journal.Custody = {
+  if !membership.journal.current.pinned then return
+  var live = false
+  if let held = custody.link then {
+    var vault = held
+    live = membership.journal.identify vault (ref custody.subject)
+    custody.link = Some vault
+  }
+  for i in 0..SESSIONS {
+    let lease = table.leases[i]
+    if !lease.bound || live && blobs.same lease.selection custody.subject.stamp.selection then continue
+    releasehandles lease.owner
+    if !lease.source then finish table lease.owner
+  }
+}
+
+fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int = {
   var slot = -1
   for i in 0..SESSIONS {
-    if let task = table.workers[i] then {
-      table.workers[i] = Some task
-    } else {
+    if table.leases[i].owner == 0 then {
       slot = i
       break
+    }
+  }
+  if slot < 0 then {
+    sweep table custody
+    for i in 0..SESSIONS {
+      if table.leases[i].owner == 0 then {
+        slot = i
+        break
+      }
     }
   }
   if slot >= 0 && table.count < 9223372036854775807 then {
@@ -856,12 +898,13 @@ fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool
       dest.out = Some (clone port)
       table.provider.out = Some port
     }
-    var keeper = membership.journal.Gate { }
+    var keeper = membership.journal.Gate { owner = table.count }
     if let gate = table.gate.out then {
       keeper.out = Some (clone gate)
       table.gate.out = Some gate
     }
-    table.workers[slot] = Some (go serve slot table.count a mounted dest keeper source notify)
+    table.leases[slot] = Lease { owner = table.count, source = source }
+    table.workers[slot] = Some (go serve table.count table.count a mounted dest keeper source notify)
   } else if a.acknowledge then {
     select {
       send a.tx std.fs.Reply { status = std.fs.Full } => { }
@@ -870,12 +913,26 @@ fn admit table ref Sessions, a std.fs.Attach, mounted std.fs.Status, source bool
   }
 }
 
+-- Forward closure as a final wake so a vault exit also closes idle private sessions.
+fn watch notices rchan std.vault.FsNotice, wake wchan bool -> int = {
+  for _ in notices { if !send wake true then return 0 }
+  let _ = send wake true
+  0
+}
+
 fn sessions m ref Mount, mounted std.fs.Status = {
   use membership.journal std.fs
   if mounted != fs.Ok then print "fs: archive unavailable\n"
   var table = Sessions { }
   var custody = journal.Custody { }
-  if let tx = m.vaultsend then if let rx = m.vaultrecv then custody.link = Some (std.vault.link tx rx)
+  let wake, changes = channel bool 1
+  if let notices = m.notices then if let first = recv notices then {
+    var grant = first
+    if let tx = grant.out then if let rx = grant.inbox then {
+      custody.link = Some (std.vault.link tx rx)
+      table.watcher = Some (go watch notices wake)
+    }
+  }
   let ask, checks = channel journal.Check
   table.gate.out = Some ask
   let notify, retired = channel int 8
@@ -894,10 +951,22 @@ fn sessions m ref Mount, mounted std.fs.Status = {
   }
   loop {
     select {
-      recv m.root a => admit table a mounted false (clone notify)
-      recv source a => admit table a mounted true (clone notify)
-      recv retired i => { table.workers[i] = None }
-      recv checks request => journal.decide custody request
+      recv changes _ => sweep table custody
+      recv retired owner => finish table owner
+      recv m.root a => admit table custody a mounted false (clone notify)
+      recv source a => admit table custody a mounted true (clone notify)
+      recv checks request => {
+        let owner = request.owner
+        if journal.decide custody request == fs.Ok && custody.subject.valid then {
+          for i in 0..SESSIONS {
+            let lease = ref table.leases[i]
+            if lease.owner == owner && !lease.bound then {
+              lease.bound = true
+              lease.selection = custody.subject.stamp.selection
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -273,6 +273,12 @@ same challenge digest. Acceptance consumes the challenge. A reboot
 discards outstanding challenges. Epoch import and challenge opening each
 enforce their own use. [Membership records](store.md#private-membership-records)
 
+Init grants the filesystem a receive channel. Its first message carries the
+vault RPC ends. When an account selection retires, the vault wakes this
+channel. The filesystem rereads the live stamp, closes idle private sessions
+bound to the retired selection and releases their handles. A source session
+keeps its public receipt operations.
+
 ## Requests on the wire
 
 A request and its reply cross as the bytes of their records, in C layout,

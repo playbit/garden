@@ -358,18 +358,21 @@ type Check = rec
   scope int,
   payload bool,
   writing bool,
+  owner int,
   answer wchan Verdict
 
 type Gate = rec
   out opt wchan Check,
+  owner int,
   bound bool,
   retired bool,
   selection std.fs.Digest
 
-fn decide c ref Custody, request Check = {
+fn decide c ref Custody, request Check -> std.fs.Status = {
   let status = permits c request.scope request.payload request.writing
   let selection = if c.subject.valid then c.subject.stamp.selection else arr 32 byte
   let _ = send request.answer Verdict { status, epocharchive.selected.head, selection }
+  status
 }
 
 fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status = {
@@ -382,7 +385,7 @@ fn check gate ref Gate, scope int, payload bool, writing bool -> std.fs.Status =
   if let port = gate.out then {
     gate.out = Some (clone port)
     let answer, result = channel Verdict 1
-    if send port Check { scope, payload, writing, answer } then if let v = recv result then {
+    if send port Check { scope, payload, writing, gate.owner, answer } then if let v = recv result then {
       if current.forked || pending || epocharchive.fence != fs.Ok || !blobs.same v.head epocharchive.selected.head then return fs.Denied
       if gate.bound && !blobs.same gate.selection v.selection then {
         gate.retired = true

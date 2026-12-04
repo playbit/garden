@@ -41,12 +41,15 @@ fn clear = {
 
 -- A busy snapshot leaves the intent durable. A retry or reboot finishes
 -- the same deletion before another account can select this tree.
+-- A queued notice covers every intervening change. At receipt, the
+-- filesystem reads the live vault stamp before retiring any session.
 fn retire -> bool = {
   clear ()
   if locator.phase == 0 then return true
   if locator.phase != RETIRING then {
     locator.phase = RETIRING
     commit locator
+    wakefilesystem ports
   }
   if std.replica.retire locator.physical < 0 then return false
   locator = Locator { }
@@ -215,10 +218,20 @@ fn remove local ref Compartment, name str -> std.vault.Status = {
   std.vault.Ok
 }
 
-type Ports = rec selection opt wchan arr byte, notify opt wchan arr byte
+type Ports = rec selection opt wchan arr byte, notify opt wchan arr byte, fsnotice opt wchan std.vault.FsNotice
 
 global ports Ports
 global published u64
+
+fn wakefilesystem h ref Ports = {
+  if let tx = h.fsnotice then {
+    select {
+      send tx std.vault.FsNotice { } => { }
+      default => { }
+    }
+    h.fsnotice = Some tx
+  }
+}
 
 -- Every message on this port names the currently published selection.
 fn announce h ref Ports -> std.vault.Status = {

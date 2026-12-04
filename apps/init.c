@@ -134,6 +134,7 @@ static int64_t       ap_control, ap_selection;  /* AP's SEND to KVR and RECV fro
  * init's end of its boot Channel, on which every later grant goes, and the
  * ends of the Channels it serves, each until it is sent to its holder. */
 static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault, fs_vault_pending;
+static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem grant */
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Its incarnation, including a start still waiting to be wired, owns it. */
 #define VAULT_CLIENTS 4 /* sys.vault.PROGRAM_SLOTS */
@@ -1770,6 +1771,7 @@ struct vault_grant {
     int64_t             kind, slot;
     struct sys_cap_slot tx, rx;
     char                label[SYS_BOOT_PATH_MAX];
+    struct sys_cap_slot fs_notice;
 };
 #define VAULT_GRANT_PORT       1
 #define VAULT_GRANT_ACCOUNT    2
@@ -1786,7 +1788,7 @@ struct vault_grant {
  * none. 0, or the error with end dropped all the same. */
 static int64_t vault_grant(int64_t kind, int64_t end, const char* label, int slot) {
     struct vault_grant g = { .kind = kind, .slot = slot };
-    int64_t            caps[2] = { 0, 0 };
+    int64_t            caps[3] = { 0 };
     int64_t            r = 0;
     if (label != NULL)
         memcpy(g.label, label, length(label, sizeof g.label - 1));
@@ -1796,13 +1798,22 @@ static int64_t vault_grant(int64_t kind, int64_t end, const char* label, int slo
         caps[1] = cell_cap_clone(end, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         r = caps[0] < 0 ? caps[0] : caps[1] < 0 ? caps[1] : 0;
     }
+    uint32_t n = end != 0 ? 2 : 0;
+    if (kind == VAULT_GRANT_FILESYSTEM) {
+        cell_assert(end && fs_notice_pending);
+        g.fs_notice.tag = 1;
+        caps[n++] = fs_notice_pending;
+        fs_notice_pending = 0;
+    }
     if (r == 0)
-        r = cell_msg_send(to_vault, &g, sizeof g, end != 0 ? caps : NULL, end != 0 ? 2 : 0, 0);
+        r = cell_msg_send(to_vault, &g, sizeof g, caps, n, 0);
     if (r < 0) {
         if (caps[0] > 0)
             drop(caps[0]);
         if (caps[1] > 0)
             drop(caps[1]);
+        if (caps[2] > 0)
+            drop(caps[2]);
     }
     drop(end);
     return r < 0 ? r : 0;
@@ -2531,7 +2542,7 @@ struct fs_mount {
     uint64_t            root, id[2], epoch[2];
     int64_t             first, last, error;
     uint8_t             copy_domain[SHA256_SIZE];
-    struct sys_cap_slot provider, source, web_send, web_recv, vault_send, vault_recv;
+    struct sys_cap_slot provider, source, web_send, web_recv, vault_notices;
 };
 
 static int64_t send_fs_mount(
@@ -2646,27 +2657,54 @@ static int64_t fs_boot(void) {
     /* A paired mount consumes the two remaining capability slots for its
      * externally configured peer. The regular filesystem gets a compartment
      * keyed by its role, including on each service restart. */
-    int64_t server = 0, client = 0;
+    int64_t server = 0, client = 0, notice = 0;
     if (r >= 0 && vault != NONE && !fs_pair[0].scope) {
-        cell_assert(n <= SYS_MSG_CAPS - 2);
+        /* One notice channel carries the initial RPC grant, then selection
+         * invalidations. Even a mount with web and source fits SYS_MSG_CAPS. */
+        cell_assert(n < SYS_MSG_CAPS);
+        int64_t reader = 0;
         r = pair(&client, &server);
-        if (r >= 0)
-            r = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         if (r >= 0) {
-            caps[n++] = r;
-            m.vault_send.tag = 1;
-            r = cell_cap_clone(client, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+            r = cell_channel_create(
+                SYS_CHANNEL_DEPTH,
+                SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+                SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+                &reader);
+            if (r >= 0) {
+                notice = r;
+                r = uncounted(reader);
+            }
         }
         if (r >= 0) {
-            caps[n++] = r;
-            m.vault_recv.tag = 1;
+            struct sys_cap_slot grant[2] = { { .tag = 1 }, { .tag = 1 } };
+            int64_t             ends[2] = {
+                cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+                cell_cap_clone(client, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
+            };
+            r = ends[0] < 0 ? ends[0] : ends[1];
+            if (r >= 0)
+                r = cell_msg_send(notice, grant, sizeof grant, ends, 2, 0);
+            if (r < 0) {
+                if (ends[0] > 0)
+                    drop(ends[0]);
+                if (ends[1] > 0)
+                    drop(ends[1]);
+            }
         }
         drop(client);
+        if (r >= 0) {
+            caps[n++] = reader;
+            m.vault_notices.tag = 1;
+        } else {
+            drop(reader);
+        }
     }
     if (r >= 0)
         r = send_fs_mount(admin, &m, caps, n);
     drop(admin);
     if (r >= 0 && server) {
+        cell_assert(!fs_notice_pending);
+        fs_notice_pending = notice;
         if (to_vault) {
             r = vault_grant(VAULT_GRANT_FILESYSTEM, server, "fs", 0);
             /* The vault may exit before init consumes its exit event. A closed
@@ -2683,6 +2721,7 @@ static int64_t fs_boot(void) {
         }
     } else if (server) {
         drop(server);
+        drop(notice);
     }
     if (r < 0) {
         for (uint32_t i = 0; i < n; i++)
