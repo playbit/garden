@@ -2243,6 +2243,37 @@ static uint32_t walk_args(
     return count;
 }
 
+/* Whether a value of type t only reads through the references it holds:
+ * a slice, an opt of one, or a tuple of those and of values that hold no
+ * reference. Static data such a value may point into beside another root
+ * neither ends nor shrinks, and nothing is written into it through the
+ * value, so the other root alone bounds the value: it is no second root
+ * that makes it wide (join_into, call_root). Decision: a slice alone, since
+ * static data is also raw memory (N_AT), which a view or a ref writes. */
+static int read_only(struct stacks* st, uint32_t t) {
+    const struct type* x = ty(st, type_through(st->ck, t));
+    if (x->kind == TY_OPT) {
+        x = ty(st, x->a);
+    }
+    if (x->kind == TY_SLICE) {
+        return 1;
+    }
+    if (x->kind != TY_TUPLE) {
+        return 0;
+    }
+    for (uint32_t l = x->a; l != 0; l = ty(st, l)->b) {
+        uint32_t           p = type_through(st->ck, ty(st, l)->a);
+        const struct type* y = ty(st, p);
+        if (y->kind == TY_OPT) {
+            y = ty(st, y->a);
+        }
+        if (y->kind != TY_SLICE && (is_ref_type(st, p) || has_root(st, p))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* The root of a call's result from the callee's summary: the shortest-lived
  * of the arguments the result may be rooted in, with out's wide set when it
  * may be rooted in more than one (join_into), and its far when it may be
@@ -2252,7 +2283,10 @@ static struct root call_root(
     struct stacks* st, uint32_t g, const struct xr* args, uint32_t nargs, struct xr* out) {
     const struct ginfo* gi = &st->ginfo[g];
     struct root         r = root_of(R_NONE, 0);
-    uint32_t            sources = (gi->res_def != 0) + gi->res_static + gi->res_wide;
+    uint32_t            sources = (gi->res_def != 0) + gi->res_wide;
+    /* static data beside an argument in a value that only reads is no
+     * second source (read_only) */
+    sources += gi->res_static && !read_only(st, out->type);
     out->far = gi->res_far;
     for (uint32_t k = 0; k < nargs && k < 32; k++) {
         if ((gi->res_mask >> k) & 1) {
@@ -3258,8 +3292,11 @@ static void join_into(struct stacks* st, struct xr* out, const struct xr* branch
     out->stacks |= w.stacks;
     as_borrow(st, out->type, &w); /* a branch borrowed as the form's reference */
     const struct xr* v = &w;
+    int              static_beside =
+        (out->root.kind == R_STATIC || v->root.kind == R_STATIC) && read_only(st, out->type);
     if (v->wide
-        || (out->root.kind != R_NONE && v->root.kind != R_NONE && !root_eq(out->root, v->root)))
+        || (out->root.kind != R_NONE && v->root.kind != R_NONE && !root_eq(out->root, v->root)
+            && !static_beside))
     {
         out->wide = 1; /* a reference of either branch: shrunk_check and stores refuse it */
     }
