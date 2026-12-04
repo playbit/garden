@@ -267,6 +267,10 @@ fn main = {
   assert http3.qpack.response (decode "0000d954023634") 63 false < 0
   assert http3.qpack.response (decode "0000d9ea") 64 false < 0
   assert http3.qpack.response (decode "0100d9") 64 false < 0
+  assert http3.qpack.response (decode "0001d9") 64 false == 200
+  assert http3.qpack.response (decode "007f80ffffffffffffff3fd9") 64 false == 200
+  assert http3.qpack.response (decode "007f81ffffffffffffff3fd9") 64 false < 0
+  assert http3.qpack.response (decode "0080d9") 64 false < 0
   assert http3.qpack.response (decode "0000d8") 64 false == 103
   assert !http3.qpack.fieldname "bad/name"
   assert http3.peer.settings (decode "01000700")

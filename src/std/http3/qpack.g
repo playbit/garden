@@ -1,18 +1,22 @@
 -- RFC 9204 sections 4.5 and 4.6. A decoder with no dynamic table needs
 -- indexed static fields and the two literal representations with static or
 -- literal names. Input and decoded output are bounded by the field section.
+-- Nine base-128 digits suffice for the 62-bit QPACK range.
 fn prefixed data str, pos ref int, mask int -> int = {
   if copy pos >= data.len then return -1
   var value = int (data[copy pos] & byte mask)
   pos = copy pos + 1
   if value != mask then return value
   var scale = 1
-  while copy pos < data.len && scale <= 16384 {
+  for i in 0..9 {
+    if copy pos >= data.len then return -1
     let b = int data[copy pos]
     pos = copy pos + 1
-    value = value + b % 128 * scale
+    let digit = b % 128
+    if digit > (0x3fffffffffffffff - value) / scale then return -1
+    value = value + digit * scale
     if b < 128 then return value
-    scale = scale * 128
+    if i < 8 then scale = scale * 128
   }
   -1
 }
@@ -95,9 +99,12 @@ fn status index int -> int = {
   decimal values[i * 4..i * 4 + 3]
 }
 
+-- With zero inserts a static field section may use any nonnegative
+-- Base (RFC 9204 section 4.5.1.2). Consume the full Delta Base.
 fn response data str, expected int, trailer bool -> int = {
-  if data.len < 2 || data[0] != 0 || data[1] != 0 then return -1
-  var pos = 2
+  if data.len < 2 || data[0] != 0 || data[1] & 128 != 0 then return -1
+  var pos = 1
+  if prefixed data pos 127 < 0 then return -1
   var code = 0
   var regular = trailer
   var lengthseen = false
