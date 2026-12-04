@@ -139,6 +139,12 @@ corresponding conversation. The precise offsets and limits live in
 | Stream | FIN | Ends local writes after the accepted bytes. Reads continue. |
 | Stream | RESET | Abandons both directions. A peer's reset of one direction is reported on that direction. |
 
+When all twelve stream endpoints are issued and a matching peer stream is
+queued, ACCEPT_UNI returns INVALID during DRAIN. After peer closure, both
+ACCEPT and ACCEPT_UNI return INVALID under the same conditions, or LOST
+when no stream of the requested type is queued. The caller can release an
+issued endpoint and retry the accept to receive the queued stream.
+
 A stream's local send buffer remains valid until the peer acknowledges its
 bytes. Reading consumes bytes and advances both stream and connection flow
 control. Dropping a live stream abandons it. Dropping a live connection ends
@@ -249,7 +255,8 @@ TLS HelloRetryRequest remains unsupported. [QUIC and TLS](https://www.rfc-editor
 The native provider holds four connection slots, four locally initiated and
 four peer-initiated stream slots per connection, and twelve
 simultaneously issued stream endpoints across its dispatcher. The stream
-service reports AGAIN at the admission limit. Each stream buffers 8 KiB of
+service normally reports AGAIN at the admission limit. The [caller contract](#caller-contract)
+describes accept results during teardown. Each stream buffers 8 KiB of
 incoming data and 8 KiB waiting to send. Once the packet engine accepts a
 STREAM frame it retains the bytes for retransmission. Each stream can track
 128 frame acknowledgments, covering 115.5 KiB with 924-byte payloads.
