@@ -97,6 +97,17 @@ static int dns_in_zone(const uint8_t* name, size_t len, const uint8_t* zone, siz
     return len - p == zlen && !memcmp(name + p, zone, zlen);
 }
 
+/* RFC 6891 section 6.1.2: skip each option's code, length and opaque data. */
+static int dns_options(const uint8_t* data, size_t len) {
+    size_t p = 0;
+    while (p < len) {
+        if (len - p < 4)
+            return 0;
+        p += 4 + dns_word(data + p + 2);
+    }
+    return p == len;
+}
+
 /* RFC 2308 section 2.2 and RFC 6891 section 7: distinguish an empty A
  * answer backed by its zone's SOA, a referral, and FORMERR without OPT. */
 static enum dns_result dns_negative(
@@ -105,10 +116,12 @@ static enum dns_result dns_negative(
     enum dns_result result = DNS_IGNORE;
     if (rcode)
         result = rcode == 1 && lookup.query[11] ? DNS_RETRY_PLAIN : DNS_FAILED;
+    int     allow_opt = lookup.query[11] != 0;
     size_t  additional = dns_word(msg + 6) + dns_word(msg + 8);
     size_t  records = additional + dns_word(msg + 10);
     uint8_t owner[255];
     for (size_t i = 0; i < records; i++) {
+        size_t start = p;
         size_t olen = dns_name(msg, n, &p, owner);
         if (!olen || n - p < 10)
             return DNS_IGNORE;
@@ -116,11 +129,16 @@ static enum dns_result dns_negative(
         size_t end = p + 10 + dns_word(msg + p + 8);
         if (end > n)
             return DNS_IGNORE;
-        if (i >= additional && kind == 41) {
-            if (!rcode && msg[p + 4]) /* extended RCODE */
-                return DNS_IGNORE;
-            if (result == DNS_RETRY_PLAIN)
+        if (kind == 41) {
+            if (!rcode) {
+                /* One solicited root OPT in Additional, EDNS(0) NOERROR. */
+                if (!allow_opt || i < additional || msg[start] != 0 || dns_word(msg + p + 4) != 0
+                    || !dns_options(msg + p + 10, end - p - 10))
+                    return DNS_IGNORE;
+                allow_opt = 0;
+            } else if (i >= additional && result == DNS_RETRY_PLAIN) {
                 result = DNS_FAILED;
+            }
         } else if (!rcode && i < additional && kind == 6 && class == 1) {
             int covers = dns_in_zone(name, len, owner, olen);
             p += 10;

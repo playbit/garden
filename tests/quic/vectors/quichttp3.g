@@ -104,6 +104,15 @@ fn dnsfallback = {
   assert dns.answer good plain ip == dns.Resolved && std.ap.equal ip (decode "c0000207")
 }
 
+-- Append the declared additional records to a response with one authority SOA.
+fn dnsadditional base str, extra str, count byte -> buffer 128 byte = {
+  var reply = buffer 128 byte
+  for b in base { push reply b }
+  reply[11] = count
+  for b in extra { push reply b }
+  reply
+}
+
 fn dnsnodata = {
   use std.quic.dns
   let q = dns.question "origin.test" (arr 2 byte) true
@@ -137,11 +146,33 @@ fn dnsnodata = {
   assert dns.answer reply q ip == dns.Ignore
   reply[9] = 1
   assert dns.answer reply q ip == dns.Ignore -- missing additional record
-  let opt = reply.len
-  for b in q[q.len - dns.OPT_SIZE..q.len] { push reply b }
-  assert dns.answer reply q ip == dns.Failed
-  reply[opt + 5] = 1 -- extended RCODE, e.g. BADVERS
-  assert dns.answer reply q ip == dns.Ignore
+  let opt = q[q.len - dns.OPT_SIZE..q.len]
+  let opted = dnsadditional reply opt 1
+  assert dns.answer opted q ip == dns.Failed
+  let plain = dns.question "origin.test" (arr 2 byte) false
+  assert dns.answer opted plain ip == dns.Ignore
+  assert dns.answer (dnsadditional opted opt 2) q ip == dns.Ignore
+  let named = decode "c00c002904d0000000000000"
+  assert dns.answer (dnsadditional reply named 1) q ip == dns.Ignore
+  var misplaced = opted
+  misplaced[9] = 2
+  misplaced[11] = 0
+  assert dns.answer misplaced q ip == dns.Ignore
+
+  -- Two length-delimited options, one with data and one empty.
+  var options = decode "00002904d000000000000bfdfd0003616263fdfe0000"
+  assert dns.answer (dnsadditional reply options 1) q ip == dns.Failed
+  options[5] = 1 -- extended RCODE, e.g. BADVERS
+  assert dns.answer (dnsadditional reply options 1) q ip == dns.Ignore
+  options[5] = 0
+  options[6] = 1 -- Garden handles EDNS(0)
+  assert dns.answer (dnsadditional reply options 1) q ip == dns.Ignore
+  options[6] = 0
+  options[14] = 8 -- option data exceeds the remaining RDATA
+  assert dns.answer (dnsadditional reply options 1) q ip == dns.Ignore
+  options[14] = 3
+  options[10] = 10 -- last option has only three header bytes
+  assert dns.answer (dnsadditional reply options[0..options.len - 1] 1) q ip == dns.Ignore
 }
 
 -- A and a share their negative reply. The blob origin z can proceed immediately.

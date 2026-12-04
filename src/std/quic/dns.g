@@ -78,24 +78,38 @@ fn inzone host str, zone str -> bool = {
   x509.equal host[p..host.len] zone
 }
 
+-- RFC 6891 section 6.1.2. Skip each option's code, length and opaque data.
+fn options data str -> bool = {
+  var p = 0
+  while p < data.len {
+    if data.len - p < 4 then return false
+    p = p + 4 + word data (p + 2)
+  }
+  p == data.len
+}
+
 -- RFC 2308 section 2.2 and RFC 6891 section 7. An SOA from the question's
 -- zone distinguishes an empty A answer from a referral. OPT rules out an
--- ordinary-DNS retry on FORMERR.
--- MNAME, RNAME, then five 32-bit integers.
+-- ordinary-DNS retry on FORMERR. Accept one solicited root OPT in
+-- Additional with EDNS(0) NOERROR.
 fn negative msg str, start int, host str, edns bool -> Answer = {
   let rcode = msg[3] & 15
   var result = if rcode == 0 then Ignore else if rcode == 1 && edns then RetryPlain else Failed
+  var allowopt = edns
   let additional = word msg 6 + word msg 8
   var p = start
   for i in 0..additional + word msg 10 {
+    let record = p
     if let owner = name msg p then {
       if p + 10 > msg.len then return Ignore
       let kind = word msg p
       let end = p + 10 + word msg (p + 8)
       if end > msg.len then return Ignore
-      if i >= additional && kind == 41 then {
-        if rcode == 0 && msg[p + 4] != 0 then return Ignore
-        if result == RetryPlain then result = Failed
+      if kind == 41 then {
+        if rcode == 0 then {
+          if !allowopt || i < additional || msg[record] != 0 || word msg (p + 4) != 0 || !options msg[p + 10..end] then return Ignore
+          allowopt = false
+        } else if i >= additional && result == RetryPlain then result = Failed
       } else if rcode == 0 && i < additional && kind == 6 && word msg (p + 2) == 1 then {
         p = p + 10
         for _ in 0..2 { if let _ = name msg[0..end] p then { } else return Ignore }
