@@ -8,11 +8,14 @@ import { join } from "node:path";
 const sequence = (length, first) => Buffer.from(Array.from({ length }, (_, i) => first + i));
 const hash = bytes => createHash("sha256").update(bytes).digest();
 const domain = "garden.ap.account-proof.v1";
-const [directoryArg, actor] = process.argv.slice(2);
-if (process.argv.length !== 2 && (process.argv.length !== 4 || !["alice", "bob"].includes(actor))) {
-    throw Error("expected no arguments or DIRECTORY alice|bob");
+const args = process.argv.slice(2);
+const [directoryArg, actor, accountId] = args;
+if (args.length && (args.length < 2 || args.length > 3 || !["alice", "bob"].includes(actor)
+    || (args.length === 3 && !/^[0-9a-f]{32}$/.test(accountId)))) {
+    throw Error("expected no arguments or DIRECTORY alice|bob [ACCOUNT_ID_HEX]");
 }
-const account = actor ? randomBytes(16) : sequence(16, 16);
+let account = sequence(16, 16);
+if (actor) account = accountId ? Buffer.from(accountId, "hex") : randomBytes(16);
 const seed = actor ? randomBytes(16) : sequence(16, 0);
 const pqSeed = actor ? randomBytes(32) : sequence(32, 128);
 const nonce = sequence(32, 96);
