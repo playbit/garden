@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import socket
+import struct
 import sys
 import subprocess
 import tempfile
@@ -113,9 +114,18 @@ def run(host, native, network, public_account, dual):
         if dual and not builtin and not checked_first_profile:
             endpoint = pong.BUILD / (name + ".sock")
             command = ["node", "host/macos/profile.mjs", "--record", endpoint]
-            bad = subprocess.run(command, input=bytes([0, 3]) + bytes(16) + b"a@b",
-                                 capture_output=True, timeout=10)
-            assert bad.returncode != 0 and b"AP setup refused" in bad.stderr, bad.stderr
+            def route(name, origin):
+                ca = (private / "tls.crt").read_bytes()
+                header = struct.pack("!B4sHBH", 6, socket.inet_aton(host), int(port), len(name), len(ca))
+                return header + name + ca + bytes(2) + origin + struct.pack("!HH", len(origin), int(port))
+
+            for record in (bytes([0, 3]) + bytes(16) + b"a@b", route(b"bad..test", b""),
+                           route(b"garden.test", b"http://garden.test"), route(b"garden.test", b"https://garden.test/../objects")):
+                bad = subprocess.run(command, input=record, capture_output=True, timeout=10)
+                assert bad.returncode != 0 and b"AP setup refused" in bad.stderr, bad.stderr
+            bad = subprocess.run(["node", "host/macos/profile.mjs", endpoint, host, port, "bad..test",
+                                  private / "tls.crt", unlock], capture_output=True, timeout=10)
+            assert bad.returncode != 0 and b"usage:" in bad.stderr, bad.stderr
             # Even a complete public profile is opaque inside a test command.
             subprocess.run(command, input=bytes([255, 0]), check=True, timeout=10)
             checked_first_profile = True

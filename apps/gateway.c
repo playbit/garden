@@ -1131,6 +1131,76 @@ static int valid_ap_enrollment(const uint8_t* p, uint32_t n) {
     return addressed;
 }
 
+/* The gateway reserves the endpoint before the host deposits an account key.
+ * Match the DNS and read-origin grammars in std.quic.x509 and std.http3.base. */
+static int ap_dns_name(const uint8_t* s, uint32_t n) {
+    if (!n || n > 253)
+        return 0;
+    uint32_t label = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t c = s[i];
+        if (c == '.') {
+            if (!label || s[i - 1] == '-')
+                return 0;
+            label = 0;
+            continue;
+        }
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+              || (c == '-' && label)))
+            return 0;
+        if (++label > 63)
+            return 0;
+    }
+    return label && s[n - 1] != '-';
+}
+
+static int ap_numeric_label(const uint8_t* s, uint32_t n) {
+    int hex = n >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+    for (uint32_t i = hex ? 2 : 0; i < n; i++) {
+        uint8_t c = s[i];
+        if (!(c >= '0' && c <= '9') && !(hex && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))))
+            return 0;
+    }
+    return 1;
+}
+
+static int ap_read_base(const uint8_t* s, uint32_t n) {
+    if (n < 9 || n > 1024 || memcmp(s, "https://", 8))
+        return 0;
+    uint32_t p = 8, last_label = p;
+    while (p < n && s[p] != ':' && s[p] != '/') {
+        if (s[p] == '.')
+            last_label = p + 1;
+        p++;
+    }
+    if (!ap_dns_name(s + 8, p - 8) || ap_numeric_label(s + last_label, p - last_label))
+        return 0;
+    if (p < n && s[p] == ':') {
+        uint32_t port = 0;
+        for (p++; p < n && s[p] != '/'; p++) {
+            if (s[p] < '0' || s[p] > '9' || port > 6553)
+                return 0;
+            port = port * 10 + s[p] - '0';
+        }
+        if (!port || port > 65535)
+            return 0;
+    }
+    if (p - 8 > 260)
+        return 0;
+    while (p < n) {
+        uint32_t start = ++p; /* skip the slash */
+        while (p < n && s[p] != '/') {
+            uint8_t c = s[p++];
+            if (c <= 32 || c >= 127 || c == '#' || c == '%' || c == '?' || c == '\\')
+                return 0;
+        }
+        uint32_t len = p - start;
+        if ((len == 1 || len == 2) && s[start] == '.' && s[p - 1] == '.')
+            return 0;
+    }
+    return 1;
+}
+
 static int64_t provision_ap(const struct agent_header* h, const uint8_t* p) {
     const uint32_t n = h->size;
     const int      select = h->type == AGENT_AP_SELECT;
@@ -1153,7 +1223,8 @@ static int64_t provision_ap(const struct agent_header* h, const uint8_t* p) {
             return SYS_E_INVALID;
         uint32_t end = n - 4 - base;
         uint32_t read_ca = (uint32_t)p[end - 2] * 256 + p[end - 1];
-        if (read_ca > n - prefix - 6 - base || (read_ca && !base))
+        if (read_ca > n - prefix - 6 - base || (read_ca && !base) || !ap_dns_name(p + 10, p[7])
+            || (base && !ap_read_base(p + end, base)))
             return SYS_E_INVALID;
         suffix = 6 + base + read_ca;
     }

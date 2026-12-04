@@ -5,7 +5,7 @@ import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection, isIPv4 } from 'node:net';
 import { dirname } from 'node:path';
-import { readBase } from '../web/blob.js';
+import { dnsName, readBase } from '../web/blob.js';
 
 // AGENT_AP_SETUP is one message to the development AP. The gateway
 // acknowledges the send with DONE. EXITED records may arrive first.
@@ -53,7 +53,7 @@ const [host, portText, name, cert, secretPath, account, seedFile, email] =
   custom ? profile : [null, null, null, null, ...profile];
 const portNumber = s => /^[0-9]+$/.test(s) && +s > 0 && +s <= 65535;
 if (![2, 5, 6, 9].includes(args.length) ||
-    (custom && (!/^[a-z0-9.-]{1,253}$/.test(name) || !portNumber(portText) || (!isIPv4(host) && host !== name)))) {
+    (custom && (!dnsName(name) || name !== name.toLowerCase() || !portNumber(portText) || (!isIPv4(host) && host !== name)))) {
   throw Error('usage: node profile.mjs VAULT.vault DEVICE-SECRET-FILE or profile.mjs AGENT.sock [IPv4-OR-TLS-NAME PORT TLS-NAME CA-FILE] DEVICE-SECRET-FILE [ACCOUNT-HEX SEED-FILE EMAIL]');
 }
 const vaultOnly = args.length === 2 && socket.endsWith('.vault');

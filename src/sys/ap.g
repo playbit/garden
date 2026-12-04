@@ -82,7 +82,7 @@ fn profile record str, enrolling ref Enrollment -> opt Profile = {
     p.port = u16 record[5] << 8 | u16 record[6]
     let n = int record[7]
     end = 10 + n + int record[8] * 256 + int record[9]
-    if n == 0 || n > 253 || end <= 10 + n || end > record.len || p.port == 0 then return None
+    if end <= 10 + n || end > record.len || p.port == 0 || !std.quic.x509.dnsname record[10..10 + n] then return None
     p.namesize = n
     p.casize = end - 10 - n
     for i in 0..n { p.name[i] = record[10 + i] }
