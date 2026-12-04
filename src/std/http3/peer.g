@@ -2,7 +2,7 @@
 -- and stays open for the connection's lifetime. QPACK capacity is zero.
 type Event = rec slot int, kind int, error u64
 
-type Worker = rec job opt task int
+type Worker = rec busy bool, out opt wchan quic.Stream, job opt task int
 
 fn settings data str -> bool = {
   var seen = buffer 128 int
@@ -83,11 +83,17 @@ fn serve incoming quic.Stream, slot int, events wchan Event -> int = {
   0
 }
 
+-- Keep the slot's stacks until the connection closes. An extension stream
+-- can end while the critical streams continue and the next stream reuses it.
+fn reader requests rchan quic.Stream, slot int, events wchan Event -> int = {
+  for stream in requests { let _ = serve stream slot (clone events) }
+  0
+}
+
 fn run connection quic.Connection -> int = {
   var c = connection
   var seen = arr 4 bool
   var workers = arr 4 Worker
-  var occupied = arr 4 bool
   let events, inbox = channel Event 8
   loop {
     loop {
@@ -101,8 +107,7 @@ fn run connection quic.Connection -> int = {
           if seen[e.kind] then failure = 0x103
           seen[e.kind] = true
         } else {
-          workers[e.slot].job = None
-          occupied[e.slot] = false
+          workers[e.slot].busy = false
         }
         if failure != 0 then {
           quic.closewitherror c failure
@@ -113,13 +118,19 @@ fn run connection quic.Connection -> int = {
     let status, opened = quic.stream c quic.AcceptUni
     if let stream = opened then {
       var i = 0
-      while i < 4 && occupied[i] { i = i + 1 }
+      while i < 4 && workers[i].busy { i = i + 1 }
       if i == 4 then {
         quic.closewitherror c 0x107
         return 0
       }
-      occupied[i] = true
-      workers[i].job = Some (go serve stream i (clone events))
+      let dest = if let existing = workers[i].out then existing else {
+        let tx, rx = channel quic.Stream 1
+        workers[i].job = Some (go reader rx i (clone events))
+        tx
+      }
+      workers[i].busy = true
+      if !send dest stream then return 0
+      workers[i].out = Some dest
     } else if status != quic.Again then return 0
   }
   0
