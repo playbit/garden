@@ -352,8 +352,9 @@ shader marker, path, byte digest and blob locator.
 The owner runs `garden src publish HASH --export-public`. The recipient
 installs the program and verifies the shader bytes from the HTTP/3 origin.
 A second program uses the same shader, an empty file and a 1,048,536-byte
-file. The test checks missing, corrupt and truncated bodies and retries
-after a reboot.
+file. For an interrupted download, the test origin advertises the full length,
+sends 16 KiB and closes the response. The test checks missing and corrupt
+bodies too, then retries the installation after a reboot.
 
 With the owner, relay and origin stopped, the recipient builds and runs
 from its own disk. It drops a shared program pin and collects cached objects

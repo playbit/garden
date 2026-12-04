@@ -65,13 +65,18 @@ for w in windows where w[kCGWindowOwnerPID as String] as? Int == pid && w[kCGWin
 def run(host, private, evidence, offscreen):
     tag = secrets.token_hex(3)
     author, friend = "ra" + tag, "rb" + tag
-    live = set()
+    with adapter.guest_nics(author, friend):
+        run_pair(host, private, evidence, offscreen, author, friend)
+
+
+def run_pair(host, private, evidence, offscreen, author, friend):
+    live = []
     fixture = repo / "tests/fixtures/source-resource"
     tree = private / "src"
     shutil.copytree(repo / "src", tree, ignore=shutil.ignore_patterns(".base"))
     shutil.copytree(fixture, tree, dirs_exist_ok=True)
     original = tree / "shaders/day.wgsl"
-    shader_path = f"shaders/private-{tag}.wgsl"
+    shader_path = f"shaders/private-{author}.wgsl"
     marker = ("private WGSL " + secrets.token_hex(16)).encode()
     shader = original.read_bytes() + b"\n// " + marker + b"\n"
     (tree / shader_path).write_bytes(shader)
@@ -109,9 +114,8 @@ def run(host, private, evidence, offscreen):
             roles += ["fs=2"]
             cells += [fs]
         if online:
-            raw = bytearray(hashlib.sha256(f"offline assets {repo} {name}".encode()).digest()[:6])
-            raw[0] = (raw[0] & 0xfc) | 2
-            roles += [f"quic={len(cells)}", f"gardenap={len(cells) + 1}", "apsetup=1", "mac=" + raw.hex(":")]
+            mac = adapter.guest_mac("author" if name == author else "recipient")
+            roles += [f"quic={len(cells)}", f"gardenap={len(cells) + 1}", "apsetup=1", "mac=" + mac]
             cells += ["quicprovider.g.bin", "gardenap.g.bin"]
         if online or fs == "fscreate.g.bin":
             roles += [f"vault={len(cells)}"]
@@ -130,10 +134,9 @@ def run(host, private, evidence, offscreen):
         if program and not display:
             roles += [f"compositor={len(cells)}"]
         binaries = ["_build/apps/" + cell for cell in cells]
-        live.add(name)
         if program:
             binaries.append(program.relative_to(repo))
-        pong.garden("boot", name, *roles, *binaries)
+        adapter.boot_guest(live, name, *roles, *binaries)
 
     def profile(name, actor, enroll):
         args = ["node", repo / "host/macos/profile.mjs", build / (name + ".sock"),
@@ -163,13 +166,16 @@ def run(host, private, evidence, offscreen):
     def publish(root):
         pong.src(author, "publish", root, "--export-public")
 
+    origin = private / "resource-origin"
+    subprocess.run(["go", "test", "-c", "-o", origin, "."], cwd=repo / "tests/quic/peer", check=True)
     try:
         blob.profiles(private)
         with ExitStack() as services:
             relay, rport = adapter.start_relay(private, host, "0")
             services.callback(relay.wait, 5)
             services.callback(relay.terminate)
-            publication = services.enter_context(blob.origin(private, host, argparse.Namespace(s3_bucket=None)))
+            publication = services.enter_context(blob.origin(private, host, argparse.Namespace(s3_bucket=None),
+                                                              [origin, "-test.run=^TestResourceOrigin$"]))
             public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
             with blob.provider(private, host, "0", publication, []) as (port, _):
                 for name, actor in [(author, "alice"), (friend, "bob")]:
@@ -190,22 +196,32 @@ def run(host, private, evidence, offscreen):
                 refused = pong.garden("src", author, "publish", first, check=False)
                 assert refused.returncode and refused.stderr.endswith("--export-public\n"), refused
                 state(friend, first, "absent")
+                joins = adapter.count_log(friend, b"Garden AP joined")
                 pong.src(friend, "add", first)
                 topic = hashlib.sha256(b"garden.ap.source.topic.v1\0" + bytes.fromhex(first)).digest()
-                join = (b"\x10" + topic).hex()
+
+                def room_sends():
+                    frames = (bytes.fromhex(line) for line in (private / "capture").read_text().splitlines())
+                    return [f for f in frames if f[:33] == bytes([32]) + topic]
+
+                # Joining precedes discovery. Wait for the relay to receive the
+                # recipient's actual broadcast before inspecting its outcome.
                 deadline = time.monotonic() + 30
-                while join not in (private / "capture").read_text().splitlines():
-                    assert time.monotonic() < deadline, "the nonmember did not join the program's room"
+                while not room_sends():
+                    assert time.monotonic() < deadline, "the relay never saw the nonmember ask for this program"
                     time.sleep(.05)
-                adapter.wait_log(friend, b"Garden AP joined")
+                adapter.wait_log(friend, b"Garden AP joined", count=joins + 1)
                 pong.status(friend, first, "fetching", 0, 0)
                 assert pong.garden("build", friend, first, check=False).returncode
                 halt(friend)
+                sends = room_sends()
+                assert sends and all(len(f) == 75 and f[33:49] == bytes(16) for f in sends), "unexpected offer"
                 hidden = [marker, shader_path.encode()]
                 for digest in (shader_hash, locator(shader)):
                     raw = bytes.fromhex(digest)
                     hidden.extend((raw, digest.encode(), blob.blob_key(raw).encode()))
                 frames = [bytes.fromhex(line) for line in (private / "capture").read_text().splitlines()]
+                assert frames.count(b"\x10" + topic) == 1, "another participant joined the unpublished program"
                 assert all(item not in frame for item in hidden for frame in frames)
                 assert not any(public.iterdir())
                 assert not any((private / "objects").iterdir())
@@ -237,15 +253,18 @@ def run(host, private, evidence, offscreen):
                 add(extra, "failed")
                 record.write_bytes(old[:-1] + bytes([old[-1] ^ 1]))
                 add(extra, "failed")
-                record.write_bytes(old[:16384])
+                record.write_bytes(old)
+                cut = private / "cut-body"
+                cut.write_text(record.name)
                 add(extra, "failed")
+                assert (private / "cut-served").read_text() == record.name
                 state(friend, first, "installed")
                 halt(friend)
                 boot(friend)
                 profile(friend, "bob", False)
                 state(friend, first, "installed")
                 assert pong.garden("build", friend, extra, check=False).returncode
-                record.write_bytes(old)
+                cut.unlink()
                 add(extra, "installed")
                 publish(held)
                 add(held, "installed")
@@ -305,8 +324,7 @@ def run(host, private, evidence, offscreen):
         adapter.wait_log(friend, b"sv: cell 3: exit 0:")
         print("Running cell verified both digests offline after its last source pin was collected", flush=True)
     finally:
-        for name in live:
-            pong.garden("halt", name, check=False)
+        adapter.halt_guests(live)
         for name in (author, friend):
             (build / (name + ".store.img")).unlink(missing_ok=True)
 
