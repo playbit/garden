@@ -935,8 +935,10 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
         case SYS_BOOT_FS_CONSENT: {
             size_t n = length(m->path, sizeof m->path);
             if (cap || fs_consent[0] || n < 21 || n >= sizeof fs_consent
-                || (memcmp(m->path, "offer.", 6) && memcmp(m->path, "join.", 5)))
-                fail("fsconsent= needs offer.ACCOUNT or join.OWNER.PACKET");
+                || (memcmp(m->path, "offer.", 6) && memcmp(m->path, "share.", 6)
+                    && memcmp(m->path, "join.", 5) && memcmp(m->path, "deliver.", 8)
+                    && memcmp(m->path, "install.", 8)))
+                fail("invalid filesystem invitation action");
             memcpy(fs_consent, m->path, n);
             return;
         }

@@ -422,7 +422,14 @@ fn replay -> std.fs.Status = {
   var packet = arr POLICY_MAX byte
   for i in 1..epochwire.CLOSES + 2 {
     let key = policykey (u64 i) false
-    let n = recordread key 0 packet[0..0]
+    var n = recordread key 0 packet[0..0]
+    if n == -66 && i == 2 then {
+      let grant = reader.restore ()
+      if grant == fs.Missing then return fs.Ok
+      if grant != fs.Ok then return grant
+      n = recordread key 0 packet[0..0]
+      if n == -66 then return fs.Damaged
+    }
     if n == -66 then return fs.Ok
     if n < 0 then return status (blobs.failure n)
     if n < SIGNED || n > POLICY_MAX then return fs.Damaged

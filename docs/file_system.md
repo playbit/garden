@@ -113,6 +113,23 @@ he accepted. Anne checks the receipt against her outstanding offer and policy
 head. Her encrypted one-use challenge requires Ben to unwrap with his device
 recipient key and sign with his account and ML-DSA writer keys. Only Anne's
 subsequent signed policy grants access.
+The first-reader operation closes the founding epoch only when every local
+publication can be admitted without settling a conflict. Anne assigns
+herself a fresh, disjoint writer interval and grants Ben read access at
+the root, including retained history. After a restart she can regenerate
+the policy and key package for the same enrolled device.
+
+```mermaid
+sequenceDiagram
+    participant O as Owner Garden
+    participant A as Owner archive
+    participant R as Reader Garden
+    O->>A: Commit signed successor and owner roster cache together
+    A-->>O: Recover committed policy after restart
+    O->>R: Sealed policies, encrypted rosters and two addressed epoch wraps
+    R->>R: Check owner chain and both epoch commitments against accepted invitation
+```
+
 The owner signs a chain from that founding record. Each successor binds
 the filesystem ID, next epoch number, predecessor digest, previous epoch's
 close, new roster commitment and fresh epoch key commitment. Verify the

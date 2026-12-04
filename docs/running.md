@@ -972,9 +972,39 @@ python3 "$tool" answer _build/recipient.peer.sock challenge answer
 python3 "$tool" finish _build/owner.peer.sock answer
 ```
 
-A successful finish confirms the invited device holds all three keys. File
-access additionally requires owner-signed policy, encrypted roster and
-addressed epoch wraps. The development exchange ends after device proof.
+A successful finish confirms the invited device holds all three keys. To
+grant the first reader access to a founded, owner-only filesystem, boot
+the owner with `fsconsent=share.RECIPIENT_ID`. This grants read access at the
+root, including previously retained revisions. Supply a fresh, disjoint
+`fsids=FIRST-LAST` allocation for the owner's next writer epoch. The issuer
+attests identity. The owner's filesystem signs the read grant.
+
+Use the offer, join, challenge and answer commands above. Finish the owner
+operation with `publish`. It prints the new signed policy head. The share
+preserves all admitted publications. A conflicting or unadmitted publication,
+a reused writer allocation or additional existing devices prevents this
+first-reader operation.
+
+```sh
+python3 "$tool" publish _build/owner.peer.sock answer
+```
+
+To deliver keys after either machine restarts, boot the owner with
+`fsconsent=deliver.RECIPIENT_ID` and the recipient with the option from
+`join-option --install`. Unlock the respective vaults. Keep the original
+packet and Playbit receipt. The package contains both signed policies,
+encrypted rosters and wraps addressed to this device. Transfer it using
+the same operator channel.
+
+```sh
+python3 "$tool" deliver _build/owner.peer.sock RECIPIENT_ID reader.keys
+python3 "$tool" join-option OWNER_ID packet --install
+python3 "$tool" install _build/recipient.peer.sock OWNER_ID packet receipt reader.keys
+```
+
+Installing the same package again verifies the retained state. Reopening a
+nonempty filesystem also requires the signed groups selected by its closing
+policy, plus the encrypted bodies for the desired files.
 
 ### Open a private file from its signed metadata
 

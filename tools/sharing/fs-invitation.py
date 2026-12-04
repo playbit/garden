@@ -5,6 +5,10 @@ import hashlib
 import os
 from pathlib import Path
 import socket
+import time
+
+
+KEY_PACKAGE_LIMIT = 32768
 
 
 ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -44,19 +48,50 @@ def exchange(path, body, size):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as port:
         port.settimeout(60)
         port.connect(path)
-        port.sendall(body)
-        status = port.recv(1)
-        if status == bytes([1]):
-            raise RuntimeError("filesystem refused the invitation exchange")
-        if status != bytes([0]):
-            raise RuntimeError("invalid or missing filesystem response")
-        reply = bytearray()
-        while len(reply) < size:
-            chunk = port.recv(size - len(reply))
+        tag = os.urandom(16)
+        port.sendall(b'GRDNCMD1' + tag + body)
+        # The bridge can retain an unread reply, including a partial one.
+        # Match this call's tag across fragments before interpreting any bytes.
+        deadline = time.monotonic() + 60
+        pending = bytearray()
+        skipped = 0
+        while tag not in pending:
+            drop = max(0, len(pending) - len(tag) + 1)
+            skipped += drop
+            if skipped > 65536 or time.monotonic() >= deadline:
+                raise RuntimeError("filesystem reply tag missing")
+            del pending[:drop]
+            port.settimeout(deadline - time.monotonic())
+            chunk = port.recv(4096)
             if not chunk:
                 raise RuntimeError("filesystem closed the invitation exchange")
-            reply.extend(chunk)
-        return reply
+            pending.extend(chunk)
+        del pending[:pending.index(tag) + len(tag)]
+        variable = size is None
+        wanted = 5 if variable else size + 1
+        while True:
+            if variable and len(pending) >= 5 and pending[0] == 0:
+                size = int.from_bytes(pending[1:5], 'little')
+                if not 1 <= size <= KEY_PACKAGE_LIMIT:
+                    raise RuntimeError("invalid key package length")
+                wanted = size + 5
+            if len(pending) >= wanted:
+                break
+            if pending and pending[0] != 0:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("filesystem invitation reply timed out")
+            port.settimeout(remaining)
+            chunk = port.recv(wanted - len(pending))
+            if not chunk:
+                raise RuntimeError("filesystem closed the invitation exchange")
+            pending.extend(chunk)
+        if pending[0] == 1:
+            raise RuntimeError("filesystem refused the invitation exchange")
+        if pending[0] != 0 or len(pending) != wanted:
+            raise RuntimeError("invalid filesystem response")
+        return pending[5:] if variable else pending[1:]
 
 
 def main():
@@ -64,22 +99,25 @@ def main():
     steps = parser.add_subparsers(dest="step", required=True)
     for name, inputs in [('offer', ['recipient']), ('join', ['owner', 'packet', 'receipt']),
                          ('challenge', ['receipt', 'device']), ('answer', ['challenge']),
-                         ('finish', ['answer'])]:
+                         ('finish', ['answer']), ('publish', ['answer']), ('deliver', ['recipient']),
+                         ('install', ['owner', 'packet', 'receipt', 'package'])]:
         command = steps.add_parser(name)
         command.add_argument('socket')
         for arg in inputs:
             command.add_argument(arg)
-        if name != 'finish':
+        if name not in ('finish', 'publish', 'install'):
             command.add_argument('output', type=Path)
     join = steps.add_parser('join-option')
     join.add_argument('owner')
     join.add_argument('packet')
+    join.add_argument('--install', action='store_true', help='install addressed keys on the joined device')
     a = parser.parse_args()
     if a.step == 'join-option':
         packet = file(a.packet, 2256)
         if packet[24:40] != account(a.owner):
             raise ValueError("invitation belongs to a different owner")
-        print(f"fsconsent=join.{a.owner}.{base58(hashlib.sha256(packet).digest())}")
+        action = "install" if a.install else "join"
+        print(f"fsconsent={action}.{a.owner}.{base58(hashlib.sha256(packet).digest())}")
         return
     if a.step == 'offer':
         body, size = account(a.recipient), 2256
@@ -89,6 +127,23 @@ def main():
         body, size = file(a.receipt, 168) + file(a.device, 3280), 1169
     elif a.step == 'answer':
         body, size = file(a.challenge, 1169), 3373
+    elif a.step == 'deliver':
+        body, size = account(a.recipient), None
+    elif a.step == 'install':
+        with Path(a.package).open('rb') as source:
+            package = source.read(KEY_PACKAGE_LIMIT + 1)
+        if not 1 <= len(package) <= KEY_PACKAGE_LIMIT:
+            raise ValueError("invalid key package size")
+        body = (account(a.owner) + file(a.packet, 2256) + file(a.receipt, 168)
+                + len(package).to_bytes(4, 'little') + package)
+        if exchange(a.socket, body, 8) != b'GRDNKEYS':
+            raise RuntimeError("reader key installation failed")
+        print("Installed both addressed epoch wraps")
+        return
+    elif a.step == 'publish':
+        head = exchange(a.socket, file(a.answer, 3373), 32)
+        print(f"Published reader policy {base58(head)}")
+        return
     else:
         if exchange(a.socket, file(a.answer, 3373), 8) != b'GRDNPRF1':
             raise RuntimeError("owner refused the device proof")
