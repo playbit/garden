@@ -896,7 +896,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             fmt_block(f, e->b, wrap, indent);
             break;
         case N_FOR:
-            put_s(f, "for ");
+            put_s(f, e->flags & NF_FOR_VAR ? "for var " : "for ");
             put_tok(f, e->tok);
             put_s(f, " in ");
             fmt_header(f, e->a, wrap, indent);

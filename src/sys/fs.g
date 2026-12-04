@@ -299,7 +299,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
       let end = if f.size - pos > blobs.CHUNK then pos + blobs.CHUNK else f.size
       let wrote = blobs.append stages[i][pos..end]
       if wrote != blobs.Ok then {
-        blobs.discard ()
+        blobs.discardstage sync
         return status wrote
       }
       pos = end
@@ -310,7 +310,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
     if epocharchive.active () then blobs.finishchecked created now sync info.blob else blobs.finish created now sync
   }
   if sealed.status != blobs.Ok then {
-    blobs.discard ()
+    blobs.discardstage sync
     return status sealed.status
   }
   info.blob = sealed.pin.id
@@ -813,8 +813,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   }
   var prefix = buffer fs.PART byte
   let admission = if source then mounted else ready
-  if !port.acknowledge || send port.tx fs.Reply { status = admission } && admission == fs.Ok then for message in port.rx {
-    var request = message
+  if !port.acknowledge || send port.tx fs.Reply { status = admission } && admission == fs.Ok then for var request in port.rx {
     var reply = fs.Reply { status = ready }
     if prefix.len != 0 then {
       if request.op != fs.OPEN && request.op != fs.MOVE && request.op != fs.COPY && request.op != fs.COPY_PREPARE then break

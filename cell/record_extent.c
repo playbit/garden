@@ -82,25 +82,25 @@ static int64_t set_slot(int slot, const uint64_t id[2]) {
     return r;
 }
 
-static int64_t retire_slot(int slot, int64_t parent) {
+static int64_t retire_slot(int slot, int64_t parent, uint32_t flags) {
     uint64_t id[2];
     memcpy(id, journal->slots[slot], sizeof id);
     int64_t r = set_slot(slot, empty);
     if (r >= 0) {
-        r = cell_commit_delete(&journal_handle, 1, &parent, 1, SYS_COMMIT_SYNC);
+        r = cell_commit_delete(&journal_handle, 1, &parent, 1, flags);
         if (r < 0)
             memcpy(journal->slots[slot], id, sizeof id);
     }
     /* A full device may have room for a deletion but no new data page.
      * A later claimant can overwrite the stale ID once the owner is gone. */
     if (r == SYS_E_FULL)
-        r = cell_commit_delete(NULL, 0, &parent, 1, SYS_COMMIT_SYNC);
+        r = cell_commit_delete(NULL, 0, &parent, 1, flags);
     if (r < 0)
         cell_assert(cell_space_close(parent) == 0);
     return r;
 }
 
-static int64_t recover_slot(int slot) {
+static int64_t recover_slot(int slot, uint32_t flags) {
     const uint64_t* id = journal->slots[slot];
     if (!id[0] && !id[1])
         return 0;
@@ -109,7 +109,7 @@ static int64_t recover_slot(int slot) {
         return 0;
     /* The verified directory identifies this private edit. Retirement walks
      * the store's ownership metadata even when draft payload bytes are bad. */
-    return h < 0 ? h : retire_slot(slot, h);
+    return h < 0 ? h : retire_slot(slot, h, flags);
 }
 
 void record_recover(void) {
@@ -124,7 +124,7 @@ void record_recover(void) {
      * have started in another slot between attempts. Its owner stays live. */
     recovered = 1;
     for (int slot = 0; slot < RECORD_DRAFTS; slot++) {
-        if (!drafts[slot].parent && recover_slot(slot) < 0)
+        if (!drafts[slot].parent && recover_slot(slot, 0) < 0)
             recovered = 0;
     }
 }
@@ -133,7 +133,7 @@ static int64_t open_draft(struct draft* d, int slot) {
     record_recover();
     int64_t r = open_journal(1);
     if (r >= 0)
-        r = recover_slot(slot);
+        r = recover_slot(slot, 0);
     if (r < 0)
         return r;
     int64_t h = cell_space_create(record_owner(), 1, SYS_SPACE_PRIVATE, d->entry.id);
@@ -146,7 +146,7 @@ static int64_t open_draft(struct draft* d, int slot) {
         r = set_slot(slot, d->entry.id);
         if (r >= 0) {
             int64_t handles[] = { journal_handle, h };
-            r = cell_commit(handles, 2, SYS_COMMIT_SYNC);
+            r = cell_commit(handles, 2, 0);
             if (r < 0)
                 memcpy(journal->slots[slot], empty, sizeof empty);
         }
@@ -161,13 +161,14 @@ static int64_t open_draft(struct draft* d, int slot) {
     return 0;
 }
 
-/* A child is born in the same commit as its manifest slot. Release the
+/* The terminal publication fences its ordered predecessors when requested.
+ * A child is born in the same commit as its manifest slot. Release the
  * dirty mapping before opening the next extent, including on refusal. */
 static int64_t checkpoint(struct draft* d) {
     if (!d->extent)
         return d->error;
     int64_t both[] = { d->parent, d->extent };
-    int64_t r = d->error ? d->error : cell_commit(both, 2, SYS_COMMIT_SYNC);
+    int64_t r = d->error ? d->error : cell_commit(both, 2, 0);
     cell_assert(cell_space_close(d->extent) == 0);
     d->extent = 0;
     d->bytes = NULL;
@@ -398,7 +399,7 @@ int64_t record_draft_read(int slot, int64_t off, int64_t size, uint8_t* dst, str
     return r;
 }
 
-int64_t record_draft_drop(int slot) {
+int64_t record_draft_drop(int slot, uint32_t flags) {
     struct draft* d = &drafts[slot];
     int64_t       r;
     if (!d->parent) {
@@ -408,12 +409,12 @@ int64_t record_draft_drop(int slot) {
         if (r == KV_E_NOTFOUND)
             return 0;
         if (r >= 0)
-            r = recover_slot(slot);
+            r = recover_slot(slot, flags);
     } else {
         if (d->extent)
             cell_assert(cell_space_close(d->extent) == 0);
         record_close(&d->ids);
-        r = retire_slot(slot, d->parent);
+        r = retire_slot(slot, d->parent, flags);
         memset(d, 0, sizeof *d);
     }
     if (r < 0)
@@ -441,7 +442,7 @@ int64_t record_draft_finish(int slot, const uint8_t* key, int64_t size, uint32_t
         }
     }
     if (r < 0) {
-        record_draft_drop(slot);
+        record_draft_drop(slot, flags);
         return r;
     }
     record_close(&d->ids);

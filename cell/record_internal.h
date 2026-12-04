@@ -75,5 +75,5 @@ int64_t record_draft_write(int slot, int64_t offset, const uint8_t* bytes, int64
 int64_t record_draft_read(
     int slot, int64_t offset, int64_t size, uint8_t* dst, struct sha256* hash);
 int64_t record_draft_finish(int slot, const uint8_t* key, int64_t size, uint32_t flags);
-int64_t record_draft_drop(int slot);
+int64_t record_draft_drop(int slot, uint32_t flags);
 #endif

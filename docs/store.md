@@ -738,8 +738,9 @@ for sixteen filesystem writers, the sequential stage and the receiving stream. A
 manifest together with its slot. A checkpoint commits a written extent and
 its manifest entry together. Rewrites go through the same owner. Publication
 sets the manifest length, installs the immutable index entry and clears the
-directory slot in one commit. `recordpublish` queues that commit in order.
-`recordfinish` waits for durability.
+directory slot in one commit. Directory creation, extent checkpoints and
+ordinary retirement queue in commit order. `recordpublish` returns after
+local publication. `recordfinish` waits for that generation and its predecessors.
 
 Discard, duplicate seal and boot recovery clear the slot and retire the
 manifest. The store's ownership walk reclaims its descendants even when the

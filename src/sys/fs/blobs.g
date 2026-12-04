@@ -121,9 +121,11 @@ fn append bytes str -> Status = {
 
 -- Report the retirement of the selected stage. A failed retirement stays
 -- in its directory slot for another discard by slot, reuse, or recovery.
-fn discard -> Status = {
+fn discard -> Status = discardstage true
+
+fn discardstage sync bool -> Status = {
   if !stage.active then return Bounds
-  let code = recordfinish ""
+  let code = if sync then recordfinish "" else recordpublish ""
   stage = Stage { }
   if code < 0 then failure code else Ok
 }
@@ -138,18 +140,18 @@ fn finishchecked created int, modified int, sync bool, expected str -> Result = 
   if !stage.active || stage.written != stage.length then return Result { status = Bounds }
   let code, payload = recordhash "" HEADER stage.length
   if code < 0 then {
-    discard ()
+    discardstage sync
     return Result { status = failure code }
   }
   let d = std.fs.blobinfo stage.length created modified payload
   let id = sha256 d
   if expected.len != 0 && !same expected id then {
-    discard ()
+    discardstage sync
     return Result { status = Integrity }
   }
   let old = pin id
   if old.status != Unavailable then {
-    let dropped = discard ()
+    let dropped = discardstage sync
     if dropped != Ok then return Result { status = dropped }
     return old
   }
@@ -159,13 +161,13 @@ fn finishchecked created int, modified int, sync bool, expected str -> Result = 
 fn install p Pin, sync bool -> Result = {
   let write = recordwrite 0 p.descriptor
   if write < 0 then {
-    discard ()
+    discardstage sync
     return Result { status = failure write }
   }
   var stored = arr 64 byte
   let extent = recordread "" 0 stored
   if extent != HEADER + stage.length || !same stored p.descriptor then {
-    discard ()
+    discardstage sync
     return Result { status = (if extent < 0 then failure extent else Integrity) }
   }
   let committed = if sync then recordfinish p.id else recordpublish p.id
