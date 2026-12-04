@@ -2313,10 +2313,14 @@ static void wire(void) {
     build_port = 0;
     drop(input_write);
     drop(agent);
-    drop(peer);
+    /* A replacement invitation cell receives fresh ends of the same operator port. */
+    if (!fs_consent[0]) {
+        drop(peer);
+        peer = 0;
+    }
     drop(gpu);
     drop(gpu_ring);
-    input_write = agent = peer = gpu = gpu_ring = 0;
+    input_write = agent = gpu = gpu_ring = 0;
 }
 
 /* ---- The binary cache (docs/source.md 9) -------------------------------- */

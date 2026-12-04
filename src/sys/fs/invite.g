@@ -53,7 +53,8 @@ fn join p ref webread.Port, keeper ref std.vault.Link, owner arr 16 byte, expect
   use membership.journal std.vault
   var packet = arr 2256 byte
   var receipt = arr 168 byte
-  if !read p packet || !read p receipt || membership.consent.join keeper owner packet receipt != std.fs.Ok then return false
+  if !read p packet || !blobs.same expected (std.base58.encode (sha256 packet)) then return false
+  if !read p receipt || membership.consent.join keeper owner packet receipt != std.fs.Ok then return false
   let ready, account = vault.fsaccount keeper
   if ready != vault.Ok || !blobs.same account.id packet[2112..2128] || !blobs.same account.verifier receipt[72..104] then return false
   let writer = journal.keyname journal.current.fs account.id vault.WriterKey
@@ -105,7 +106,19 @@ fn main = {
   var b = try recv boot
   let ok = run b
   if ok then print "fs: invitation device proof complete\n" else print "fs: invitation refused\n"
-  let hold, idle = channel bool
-  let _ = recv idle
-  drop hold
+  let _, idle = channel std.fs.Attach
+  var source = idle
+  if let root = b.mount.source then source = root
+  loop {
+    let request = select {
+      recv b.mount.root incoming => incoming
+      recv source incoming => incoming
+    }
+    if request.acknowledge then {
+      select {
+        send request.tx std.fs.Reply { status = std.fs.Denied } => { }
+        default => { }
+      }
+    }
+  }
 }

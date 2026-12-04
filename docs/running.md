@@ -943,7 +943,8 @@ and cold boots the filesystem offline.
 Start with a founded owner filesystem and an empty recipient filesystem.
 Both vaults must already contain their confirmed Playbit accounts. The
 operator names the expected remote account at boot. Keep the two boots
-running through the exchange. Rebooting the owner abandons its offer.
+running through the exchange. Restarting the owner filesystem cell or rebooting
+the owner abandons its outstanding offer. Request a fresh offer to retry.
 
 On the owner, boot the same roles as private creation with
 `_build/apps/fsinvite.g.bin` as the filesystem and

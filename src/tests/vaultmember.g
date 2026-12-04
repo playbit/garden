@@ -170,6 +170,13 @@ fn proofs owner ref std.vault.Link, ordinary ref std.vault.Link = {
   var fsid = arr 16 byte
   fsid[0] = 7
   let floor = sha256 "floor"
+  var wire = arr 81 byte
+  store wire 0 account
+  wire[48] = 5
+  store wire 49 floor
+  var context = std.fswrap.Context { }
+  let refused, result = std.vault.fscall owner std.vault.AttestFs std.vault.OwnerKey "" "" context wire ""
+  assert refused == std.vault.Invalid && result.len == 0
   var other = account
   other.id[0] = other.id[0] ^ 1
   let stale, _ = std.vault.fsattest owner other std.vault.Device floor
