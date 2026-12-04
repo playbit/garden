@@ -30,6 +30,8 @@ the closure after the filesystem retains every exported asset.
 
 The mounted storage slice accepts verified membership evidence, persists
 pending closes, and replays the selected history through the file service.
+A confirmed account can found a private mount on an empty local archive.
+[Create the first mount](running.md#create-a-private-filesystem) ·
 [Durable format](store.md#verified-membership-journal-grdnepc1) ·
 [Power-cut acceptance](running.md#mounted-membership-recovery)
 

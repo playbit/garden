@@ -56,6 +56,7 @@ program_paths() {
     BEGIN {
       boot["sys.home"] = "home"
       boot["sys.fs"] = "fs"
+      boot["sys.fs.create"] = "fscreate"
       boot["sys.fs.peer"] = "fspeer"
       boot["sys.clipboard"] = "clipboard"
       boot["sys.compositor"] = "compositor"

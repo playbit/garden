@@ -900,6 +900,35 @@ fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
 
+### Create a private filesystem
+
+On a development instance, sign in to the account that will own the
+filesystem, then halt the instance. Start its creation boot on the same
+disk and unlock its vault with the same development device secret. The
+example gives the first writer File IDs 1000 through 1999. Keep the
+allocation ledger outside guest disks and backups.
+
+```sh
+python3 tools/fs-ids.py init studio-writer.sqlite 1000 1999
+_build/garden boot -n studio offscreen=1 service=0 gateway=0 source=1 fs=2 vault=3 fsids=1000-1999 \
+    _build/apps/gateway.bin _build/apps/source.bin _build/apps/fscreate.g.bin _build/apps/vault.g.bin
+node host/macos/profile.mjs _build/studio.vault /path/to/studio.device-secret
+```
+
+Wait for `fs: private filesystem ready` in `_build/studio.console`, then
+run `_build/garden halt -n studio`. This boot signs the first writer's
+whole interval and issues zero File IDs. On each ordinary boot, select
+`_build/apps/fs.g.bin` for the filesystem, unlock the same vault and
+pass a fresh subrange from `python3 tools/fs-ids.py take studio-writer.sqlite 32`.
+Reads and replacements of existing files also work on a boot without a range.
+
+Creation requires an empty filesystem namespace and a confirmed local
+account. Retry an interrupted creation boot with the same account and
+interval. The existing owner pin prevents another account or allocation from
+taking over. The end-to-end check uses a disposable AP for initial sign-in
+and cold boots the filesystem offline.
+[AP test peer](../ap/guest.md#run-two-gardens) · [Owner creation check](../tools/sharing/test-fs-create.py)
+
 ### Mounted membership recovery
 
 ```sh

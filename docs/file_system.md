@@ -166,6 +166,38 @@ fork. Stop advancing the shared view,
 surface both records and require owner reconciliation. A disconnected
 replica can establish only the latest head it has learned.
 
+#### Creating the first private mount
+
+The operator selects the creation service for one boot of an empty archive.
+The vault supplies the confirmed owner's account verifier. The filesystem
+derives its logical ID from the physical archive ID, account credential and
+founding writer interval. An interrupted attempt with the same inputs reuses
+the same vault keys. The first roster grants that device write access at the
+root, restricted to the chosen interval for births.
+
+```mermaid
+sequenceDiagram
+    participant C as Creation service
+    participant V as Owner's vault
+    participant A as Local archive
+    C->>V: Enroll writer and recipient keys for the confirmed account
+    C->>V: Sign first policy and invitation, wrap epoch key to this device
+    C->>A: Save verified encrypted roster and signed policy
+    C->>V: Recheck account selection and device keys
+    C->>A: Commit immutable owner pin
+    C->>A: Replay policy and verify root write grant
+```
+
+The pin makes the prepared records visible to ordinary filesystem mounts.
+Before it commits, a power cut leaves the namespace as it was. After it
+commits, the normal service can reopen the signed policy and addressed
+wrap offline. The creation boot admits no file sessions. Boot a regular
+filesystem with a subrange of the signed allocation to create files.
+The relay receives encrypted records and file bytes. Each enrolled endpoint
+retains decoded revisions in its private record store. Anyone who can read
+the underlying disk image can read those local bytes.
+[Development boot procedure](running.md#create-a-private-filesystem)
+
 #### What a recipient admits
 
 1. **Close the old epoch.** The owner commits to the exact set of complete
