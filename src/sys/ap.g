@@ -39,9 +39,8 @@ type Profile = rec
 global active Profile = Profile { }
 global epoch int = 0
 
--- True once main has the profile. Until then no session runs and no
--- upload signs in: the account read from the vault may yet be replaced by
--- a record's enrollment, and that change advances no epoch.
+-- Sharing and retained uploads wait for the profile. Before then, enrollment
+-- can replace the account read from the vault without advancing the epoch.
 global serving bool = false
 
 fn accountchanged live bool = {

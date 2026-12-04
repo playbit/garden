@@ -475,12 +475,12 @@ A headless enrollment takes the same path. `profile.mjs` deposits the
 account key on the vault's socket and sends the slot, the account ID and
 the email through the development agent. The AP client signs in through the relay
 and confirms the identity when the relay admits the account the host named.
-It keeps no token from that connection. An enrollment may replace a
+The AP client keeps the resume token in memory. An enrollment may replace a
 credential in use, or an identity that no longer reads, as a confirmation
 from Home does. Sharing and retained uploads wait for the AP client's
-profile and use the account admitted on its connection. A tool that ends between its deposit and its profile
-record leaves a key the AP client forgets at the first profile record
-after its next start.
+profile and use the account admitted on its connection. A tool that ends
+between its deposit and its profile record leaves a key the AP client
+forgets at the first profile record after its next start.
 [Running two Gardens](../ap/guest.md#run-two-gardens)
 
 When Home restarts, the AP client tells the old Home's worker to stop
