@@ -1,4 +1,4 @@
--- Four cold boots, one disposable store: python3 tests/vault-membership.py.
+-- tests/vault-membership.py boots one disposable store five times.
 -- Init uses label "fs" for the dedicated filesystem grant. Give an ordinary
 -- program the same label, using the real grant dispatcher.
 fn compartment kind int, notices opt wchan std.vault.FsNotice -> std.vault.Link = {
