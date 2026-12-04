@@ -40,13 +40,11 @@ _Static_assert(
 /* The compaction rule's floor, as lang/cmdgraph.c's: a compaction for
  * every 2 MiB written past four blocks. */
 #define COMPACT_AT 4u
-/* The graph's work memory (lang/graph.c, graph_work_bytes), in .bss: the
- * host backs it where it is touched, but sv promises the start every block
- * of .bss whole and charges it to the slot's share of RAM, an eighth of
- * the machine (cell/sys.h, SYS_CELL_RAM_SIZE), so its size is what this
- * cell costs. The compiler tables and stored graph need 169,000,552 bytes.
- * The start reports both sizes and ends when the work exceeds the budget. */
-#define WORK_BYTES (162u << 20)
+/* sv reserves the whole .bss at startup. Blocks past the cell's first
+ * 4 MiB count against its slot's share of available RAM. The compiler
+ * and graph need 186,527,336 bytes (graph_work_bytes), rounded up to a MiB.
+ * Startup reports both sizes and stops if the layout outgrows this area. */
+#define WORK_BYTES (178u << 20)
 
 static char         work[WORK_BYTES] __attribute__((aligned(16)));
 static struct graph graph;

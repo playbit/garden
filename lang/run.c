@@ -420,7 +420,7 @@ int run_find_program(
  * Step 1 holds the whole tree in the tables of one program (TYPES_MAX,
  * GNODES_MAX, EDGES_MAX), and says E004 when it does not fit: a tree of
  * some 65,536 instances and blocks, where the unit holds 65,535
- * definitions and a megabyte of text.
+ * definitions and SRC_MAX of text.
  * Step 3 costs a check_begin for each root, which is the tree's size
  * again: 180 microseconds a root with 4,000 definitions no program
  * reaches, 0.7 s for that tree, under the sanitizers. One run for all of

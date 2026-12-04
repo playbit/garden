@@ -310,7 +310,7 @@ graph a.store import uses "$OUT/short" >/dev/null
 
 # At the stored text limit, editable backticks must neither exhaust the byte
 # budget nor wrap a 99-column line and insert another semicolon token.
-source_bytes=$((2496 * 1024))
+source_bytes=$((3072 * 1024))
 limit=$OUT/legacy-limit
 mkdir -p "$limit/use"
 for ns in a b use/yy d; do
@@ -345,7 +345,7 @@ echo 'fn n -> int = 1' >"$dense/longnamespace/fs.g"
 for ns in b c; do
   awk -v ns="$ns" 'BEGIN {
     print "fn f -> int = {"
-    n = ns == "b" ? 155616 : 155653
+    n = ns == "b" ? 196576 : 196613
     for (i = 0; i < n; i++) print "  0"
     print "}"
   }' >"$dense/$ns.g"
