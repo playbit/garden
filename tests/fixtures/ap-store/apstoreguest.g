@@ -15,6 +15,14 @@ fn main = {
   let _ = try spawn owner selectstore idle
   compartment.out = Some tx
   compartment.inbox = Some selections
+  let incoming = boot.profile
+  let profiles, records = channel arr byte
+  let steps, commands = channel bool
+  let uploader, requests = channel sys.fs.transfer.Open
+  let _ = go fixtureprofile (try incoming) profiles steps
+  let _ = go stalledput uploader commands
+  boot.profile = Some records
+  boot.blobs = Some requests
   sys.ap.run boot compartment input
   let _ = send hold true
 }
@@ -71,4 +79,42 @@ fn owner selectstore wchan arr byte, idle rchan bool = {
   let choice = std.account.Selection { 1, std.account.storeid id }
   assert send selectstore (encode choice)
   let _ = recv idle
+}
+
+-- The harness starts a PUT and later resets it while both memberships are live.
+-- Forward the development agent's other setup records to the AP client.
+fn fixtureprofile input rchan arr byte, profiles wchan arr byte, steps wchan bool = {
+  loop {
+    let record = try recv input
+    if record.len == 1 && record[0] == 254 then {
+      if !send steps true then return
+    } else if !send profiles record then return
+  }
+}
+
+fn stalledput dest wchan sys.fs.transfer.Open, commands rchan bool = {
+  use sys.fs std.quic
+  let _ = try recv commands
+  let reply, result = channel fs.transfer.Offer
+  let release, done = channel bool
+  try send dest fs.transfer.Open { upload = true, reply = reply, done = done }
+  var offer = try recv result
+  assert offer.status == fs.blobs.Ok
+  let tx = offer.tx
+  let rx = offer.rx
+  var s = quic.Stream { try tx, try rx }
+  let descriptor = std.fs.blobinfo 1 0 0 (sha256 "x")
+  -- The first bytes the granted writer supplies are the ID and descriptor.
+  -- Receiving OFFSET proves the AP already wrote the PUT header.
+  var body = arr 96 byte
+  store body 0 (sha256 descriptor)
+  store body 32 descriptor
+  assert std.ap.writebytes s body
+  var r = std.ap.Reader { idle = fs.transfer.TIMEOUT }
+  assert fs.transfer.offset (std.ap.readframe r s) 1 == 0
+  print "fixture PUT waiting at offset zero\n"
+  let _ = try recv commands
+  assert quic.reset s == quic.Ok
+  try send release true
+  print "fixture PUT reset\n"
 }

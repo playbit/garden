@@ -108,7 +108,7 @@ void cell_main(const struct sys_boot_info* boot) {
         e->kind == SYS_EVENT_MESSAGE && e->endpoint == boot->boot_cap && !e->size && e->ncaps == 2);
     int64_t select = (int64_t)e->caps[0], admit = (int64_t)e->caps[1];
     cell_event_done();
-    /* Logical ID from the Alice account vector in ap/testdata/v2.json. */
+    /* Logical ID from the Alice account vector in ap/testdata/v3.json. */
     const uint8_t id[] = {
         0x9e, 0xb9, 0xcc, 0xb2, 0xdd, 0xcf, 0xee, 0xe2,
         0x37, 0x53, 0x84, 0x95, 0x6f, 0x89, 0xd5, 0x55

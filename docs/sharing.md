@@ -170,12 +170,11 @@ Only the AP client needs the transport secret. The vault's row key uses
 its own reserved derivation. Record byte vectors with the first adapter.
 [AP envelope](../ap/protocol.md#source-hash-envelope-and-quic-packet-protection)
 
-Use a dedicated `garden-ap/2` connection, since one connection can join
-one topic. Join only when the local selection matches the admitted account
+Use a dedicated topic stream on the authenticated AP connection. Join only when the local selection matches the admitted account
 and current sign-in generation. Process the ordered `Joined` snapshot
 and `Presence` updates. Choose another present peer whose AP-supplied
 account ID equals the locally confirmed canonical ID.
-Peer IDs identify connections and change on reconnect. Send store frames
+Peer IDs identify memberships and change on each rejoin. Send store frames
 only by unicast. On receive require the current account generation, selected
 topic, selected sender, its same-account membership, self as destination
 and a verified envelope. An email, a claimed account ID or knowledge of
@@ -395,15 +394,11 @@ The public [stream ABI and G bindings](quic.md) carry requests, data and
 endpoint capabilities in Garden Channel messages. The AP client owns the
 account, subscriptions and peer envelopes.
 
-The G provider runs the same host interoperability suite as the temporary
-ngtcp2 and wolfSSL provider. Its transport consumes datagrams, monotonic
-time and certificate-verification time independently of the cell dispatcher.
-RFC vectors exercise the handshake, packet keys, acknowledgements, loss and
-stream flow control. The final cutover uses the unchanged AP client for a
-two-account Pong transfer, including resumption and offline launch. At that
-point the C provider, guest dependencies and temporary build and policy
-exceptions can be removed together.
-[ngtcp2 embedding guide](https://nghttp2.org/ngtcp2/programmers-guide.html) ·
+The G transport consumes datagrams, monotonic time and certificate-verification
+time independently of the cell dispatcher. RFC vectors exercise the handshake,
+packet keys, acknowledgements, loss and stream flow control. An independent
+quic-go peer exercises the caller contract. The two-account AP test covers
+interrupted fetch, resumption and offline launch.
 [QUIC transport](https://www.rfc-editor.org/rfc/rfc9000.html) ·
 [TLS for QUIC](https://www.rfc-editor.org/rfc/rfc9001.html) ·
 [Loss recovery](https://www.rfc-editor.org/rfc/rfc9002.html)

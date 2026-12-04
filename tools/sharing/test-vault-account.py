@@ -99,7 +99,7 @@ def run(host):
             pong.garden("boot", name, *desktop, "offscreen=1", "service=0", "gateway=0", "source=1",
                         "quic=2", "gardenap=3", "apsetup=1", "vault=4", "replicator=5",
                         "mac=" + mac.hex(":"), "_build/apps/gateway.bin", "_build/apps/source.bin",
-                        "_build/apps/quic.bin", "_build/apps/gardenap.g.bin", vault,
+                        "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin", vault,
                         "_build/apps/replicator.bin", *gui)
             live.append(name)
 

@@ -5,6 +5,7 @@ import { randomBytes, X509Certificate } from 'node:crypto';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection, isIPv4 } from 'node:net';
 import { dirname } from 'node:path';
+import { readBase } from '../web/blob.js';
 
 // AGENT_AP_SETUP is one message to the development AP. The gateway
 // acknowledges the send with DONE. EXITED records may arrive first.
@@ -47,14 +48,12 @@ if (args.length === 2 && args[0] === '--record') {
 }
 const [socket, ...profile] = args;
 const custom = args.length === 6 || args.length === 9;
-const [host, portPair, name, cert, secretPath, account, seedFile, email] =
+const [host, portText, name, cert, secretPath, account, seedFile, email] =
   custom ? profile : [null, null, null, null, ...profile];
-const [portText, blobPort] = (portPair ?? '').split(',');
 const portNumber = s => /^[0-9]+$/.test(s) && +s > 0 && +s <= 65535;
 if (![2, 5, 6, 9].includes(args.length) ||
-    (custom && (portPair.split(',').length > 2 || (blobPort !== undefined && !portNumber(blobPort)) ||
-     !/^[a-z0-9.-]{1,253}$/.test(name) || !portNumber(portText) || (!isIPv4(host) && host !== name)))) {
-  throw Error('usage: node profile.mjs VAULT.vault DEVICE-SECRET-FILE or profile.mjs AGENT.sock [IPv4-OR-TLS-NAME RELAY-PORT[,BLOB-PORT] TLS-NAME CA-FILE] DEVICE-SECRET-FILE [ACCOUNT-HEX SEED-FILE EMAIL]');
+    (custom && (!/^[a-z0-9.-]{1,253}$/.test(name) || !portNumber(portText) || (!isIPv4(host) && host !== name)))) {
+  throw Error('usage: node profile.mjs VAULT.vault DEVICE-SECRET-FILE or profile.mjs AGENT.sock [IPv4-OR-TLS-NAME PORT TLS-NAME CA-FILE] DEVICE-SECRET-FILE [ACCOUNT-HEX SEED-FILE EMAIL]');
 }
 const vaultOnly = args.length === 2 && socket.endsWith('.vault');
 if (!vaultOnly && !socket.endsWith('.sock')) throw Error('expected the named Garden agent socket (<name>.sock)');
@@ -83,15 +82,23 @@ function readPrivate(path) {
 }
 
 const ca = custom ? new X509Certificate(readFileSync(cert)).raw : Buffer.alloc(0);
-const readCAFile = process.env.GARDEN_BLOB_CA;
-if (readCAFile && !blobPort) throw Error('GARDEN_BLOB_CA requires a public blob port');
-const readCA = readCAFile ? new X509Certificate(readFileSync(readCAFile)).raw : undefined;
-const provider = Buffer.alloc(readCA ? readCA.length + 4 : blobPort ? 2 : 0);
-if (readCA) {
-    readCA.copy(provider);
-    provider.writeUInt16BE(readCA.length, readCA.length);
+let provider = Buffer.alloc(0);
+if (custom) {
+  const uploadIdPort = process.env.GARDEN_UPLOAD_ID_PORT ??
+    (name === 'ap.playbit.garden' && +portText === 443 ? '4434' : portText);
+  if (!portNumber(uploadIdPort)) throw Error('expected GARDEN_UPLOAD_ID_PORT in 1..65535');
+  const base = process.env.GARDEN_BLOB_READ_BASE;
+  const readCAFile = process.env.GARDEN_BLOB_CA;
+  if (readCAFile && !base) throw Error('GARDEN_BLOB_CA requires GARDEN_BLOB_READ_BASE');
+  const origin = base ? readBase(base) : '';
+  const readCA = readCAFile ? new X509Certificate(readFileSync(readCAFile)).raw : Buffer.alloc(0);
+  provider = Buffer.alloc(readCA.length + origin.length + 6);
+  readCA.copy(provider);
+  provider.writeUInt16BE(readCA.length, readCA.length);
+  provider.write(origin, readCA.length + 2, 'ascii');
+  provider.writeUInt16BE(origin.length, provider.length - 4);
+  provider.writeUInt16BE(+uploadIdPort, provider.length - 2);
 }
-if (blobPort) provider.writeUInt16BE(+blobPort, provider.length - 2);
 let enrollment = Buffer.alloc(0);
 let accountKey;
 if (account) {
@@ -166,7 +173,7 @@ if (opened === LOCKED) {
 
 if (custom) {
   const header = Buffer.alloc(10);
-  header[0] = readCA ? 4 : blobPort ? 3 : 1;
+  header[0] = 6;
   if (isIPv4(host)) Buffer.from(host.split('.').map(Number)).copy(header, 1);
   header.writeUInt16BE(+portText, 5);
   header[7] = name.length;

@@ -17,7 +17,7 @@ spec.loader.exec_module(adapter)
 pong = adapter.pong
 
 
-def run(host, provider):
+def run(host):
     os.umask(0o077)
     tag = secrets.token_hex(3)
     a, b, c = ["aps" + tag + role for role in "abc"]
@@ -32,7 +32,13 @@ def run(host, provider):
                         "-nodes", "-days", "1", "-subj", "/CN=garden.test",
                         "-addext", "subjectAltName=DNS:garden.test", "-keyout", private / "tls.key",
                         "-out", private / "tls.crt"], check=True)
-        relay, port = adapter.start_relay(private, host, "0", cut_size=73 + 24)
+        blob_dir = private / "objects"
+        blob_dir.mkdir()
+        relay, port = adapter.start_relay(private, host, "0", cut_size=73 + 24, blob_dir=blob_dir)
+
+        def upload_signal():
+            subprocess.run(["node", "host/macos/profile.mjs", "--record", pong.BUILD / (a + ".sock")],
+                           input=bytes([254]), check=True, timeout=15)
 
         def boot(instance, actor, enroll):
             raw = bytearray(hashlib.sha256(f"Garden store AP {instance[-1]} {pong.REPO}".encode()).digest()[:6])
@@ -41,10 +47,11 @@ def run(host, provider):
             pong.garden("boot", instance, "offscreen=1", "service=0", "gateway=0", "source=1",
                         "prog0=/garden/_build/tests/apstorekvr.bin", "quic=2", "gardenap=3", "apsetup=1", "vault=4", "mac=" + mac,
                         "_build/apps/gateway.bin", "_build/apps/source.bin",
-                        "_build/apps/quic.bin" if provider == "c" else "_build/apps/quicprovider.g.bin",
+                        "_build/apps/quicprovider.g.bin",
                         "_build/tests/apstoreoutsider.g.bin" if instance == c else "_build/tests/apstoreguest.g.bin",
                         "_build/apps/vault.g.bin")
             live.append(instance)
+            adapter.wait_log(instance, b"DHCP: eth0 address and route ready", seconds=60)
             profile(instance, actor, enroll)
 
         def profile(instance, actor, enroll):
@@ -74,10 +81,28 @@ def run(host, provider):
                 adapter.wait_log(guest, b"fixture storage retry on pair 1")
             _, aid, bid = pairs(a)[0]
             assert pairs(b) == [("1", bid, aid)]
+            upload_signal()
+            adapter.wait_log(a, b"fixture PUT waiting at offset zero")
             pong.author(a)
             root = pong.ROOTS[-1]
             pong.src(b, "add", root)
             print("Concurrent source sharing:", pong.status(b, root, "installed", 10, 776, timeout=60), flush=True)
+            upload_signal()
+            adapter.wait_log(a, b"fixture PUT reset")
+            # Exchange the earlier revision after the PUT reset. Its three
+            # changed objects require fresh network traffic on both sessions.
+            other = pong.ROOTS[0]
+            pong.src(a, "publish", other)
+            pong.src(b, "add", other)
+            print("Source after upload reset:", pong.status(b, other, "installed", 3, 355, timeout=60), flush=True)
+            assert pairs(a) == [("1", aid, bid)] and pairs(b) == [("1", bid, aid)]
+            routes = [line.split() for line in (private / "routes").read_text().splitlines()]
+            sessions = {}
+            for row in routes:
+                if row[0] == "alice":
+                    sessions.setdefault(row[5], set()).add(row[2])
+            if len(sessions) != 2 or any(len(members) < 2 for members in sessions.values()):
+                raise RuntimeError(f"expected each of two Gardens to share one session for both topics: {sessions}")
             # B's fixture owner was spawned after its KVR endpoint. Withdrawing
             # the selection closes just that store subscription before reboot.
             console = (pong.BUILD / (b + ".console")).read_text(errors="replace")
@@ -100,8 +125,7 @@ def run(host, provider):
             profile(a, "bob", True)
             adapter.wait_log(a, b"fixture End 2")
             adapter.wait_log(a, b"Garden AP enrolled", count=2)
-            # This fixture holds its intercepted Send until relay teardown,
-            # even after QUIC CLOSE. The marker records that transport close.
+            # The fixture records the old membership's stream closing.
             deadline = time.monotonic() + 10
             while not (private / "cut-disconnected").exists():
                 if time.monotonic() > deadline:
@@ -126,6 +150,5 @@ def run(host, provider):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
-    parser.add_argument("--provider", choices=("c", "g"), default="g")
     args = parser.parse_args()
-    run(args.host, args.provider)
+    run(args.host)

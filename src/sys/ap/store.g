@@ -32,7 +32,7 @@ fn peer state ref std.ap.Session -> arr 16 byte = {
 type Binding = rec
   control opt wchan arr byte,
   data opt cap Mailbox,
-  transport opt std.quic.Connection,
+  worker opt task int,
   generation u64,
   paired bool,
   closed bool,
@@ -64,10 +64,10 @@ fn end h ref Binding = {
   }
 }
 
--- Closing the parent wakes a stream read even in a fragmented broadcast.
+-- Cancel only the selected membership, including a fragmented stream read.
 fn invalidate = {
   revision = revision + 1
-  binding.transport = None
+  binding.worker = None
   end binding
 }
 
@@ -141,8 +141,7 @@ fn bind h ref Binding, accountgeneration u64, local arr 16 byte, remote arr 16 b
 -- Headless and Home both number the first confirmed identity one.
 fn matches selection ref std.account.Selection, version int, p ref Profile -> bool = p.enrolled && upcoming.generation == 0 && current version && selection.generation != 0 && selection.generation == p.generation && std.ap.equal selection.logical (std.account.storeid p.account)
 
--- Always prove the confirmed account on this connection. Source's independently
--- renewable resume token and its early Join belong to the source connection.
+-- Recheck the local selection between writes on this membership.
 fn writepart s ref std.quic.Stream, bytes str, version int, deadline MonoTime -> bool = {
   while current version && monotime () < deadline {
     let status = std.quic.write s bytes
@@ -155,12 +154,7 @@ fn writepart s ref std.quic.Stream, bytes str, version int, deadline MonoTime ->
 fn join p ref Profile, selection ref std.account.Selection, v ref std.vault.Link, s ref std.quic.Stream, r ref std.ap.Reader, state ref std.ap.Session, version int -> bool = {
   use std.ap
   if !matches selection version p then return false
-  let nonce = ap.emailchallenge r s p.email
-  if nonce.len != 32 || !matches selection version p then return false
-  let signed, signature = account.proof v p.slot p.name[0..p.namesize] p.email ap.EmailLogin nonce
-  if !signed || !matches selection version p then return false
-  if !writepart s (ap.proofframe signature) version r.deadline || ap.signedin r s state != ap.Admitted then return false
-  if !matches selection version p || !ap.equal state.account p.account then return false
+  state.account = p.account
   let derived, secret = std.vault.derive v (std.account.keyname p.slot) (context selection.logical)
   if !derived || !matches selection version p then return false
   state.root = secret
@@ -347,7 +341,7 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
             if op == ap.UNAVAILABLE then return
             pair.pending = 0
           }
-        } else if op != ap.TOKEN then {
+        } else {
           r.malformed = true
           return
         }
@@ -366,34 +360,22 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
   }
 }
 
-fn closeconnection h ref Binding, code u64 = {
-  if let remaining = h.transport then {
-    var closing = remaining
-    std.quic.closewitherror closing code
-  }
-}
-
-fn connection q ref std.quic.Service, v ref std.vault.Link, selection ref std.account.Selection, p ref Profile, version int -> bool = {
-  if !matches selection version p then return false
-  let _, opened = std.quic.connect q p.ip p.port p.name[0..p.namesize] std.ap.ALPN p.ca[0..p.casize]
-  if let conn = opened then {
-    var c = conn
-    if !current version then return false
-    let _, ready = std.quic.firststream c
-    if let openedstream = ready then {
-      if !current version then return false
-      binding.transport = Some c
-      var s = openedstream
+fn connection keeper std.vault.Link, selection std.account.Selection, profile Profile, version int, done wchan bool -> int = {
+  var v = keeper
+  var selected = selection
+  var p = profile
+  var joined = false
+  if matches selected version p then if let ready = link.openstream () then {
+    if current version then {
+      var s = ready
       var state = std.ap.Session { }
       var r = std.ap.Reader { deadline = monotime () + 10sec }
-      let joined = join p selection v s r state version
-      if joined then events state s r version selection.generation
-      end binding
-      closeconnection binding (if r.malformed then 1 else 0)
-      return joined
+      joined = join p selected v s r state version
+      if joined then events state s r version selected.generation
     }
   }
-  false
+  let _ = send done joined
+  0
 }
 
 -- Listen independently of the stream. A new local selection or its owner's
@@ -458,8 +440,7 @@ fn waitretry pending ref bool, clock ref std.quic.RetryClock, ms u32, changes rc
   false
 }
 
-fn serve service std.quic.Service, timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte, control wchan arr byte -> int = {
-  var q = service
+fn serve timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte, control wchan arr byte -> int = {
   var clock = timer
   var v = keeper
   binding.control = Some control
@@ -477,11 +458,16 @@ fn serve service std.quic.Service, timer std.quic.RetryClock, keeper std.vault.L
     let version = epoch
     if p.enrolled && retrygeneration == p.generation && current version then {
       account.selectaccount v
-    } else if !matches selection version p then {
+    } else if link.incompatible || !matches selection version p then {
       if let change = recv changes then { if !change then break } else break
       backoff = u32 100
       continue
-    } else if connection q v selection p version then backoff = u32 100
+    } else {
+      let done, result = channel bool 1
+      binding.worker = Some (go connection (std.vault.share v) selection p version done)
+      if let joined = recv result then { if joined then backoff = u32 100 }
+      binding.worker = None
+    }
     end binding
     if binding.closed then break
     if !waitretry pending clock backoff (clone changes) (clone expired) version then break

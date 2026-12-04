@@ -193,7 +193,7 @@ head of an ordinary call a local hides a builtin.
 | `slice T`, `str` | Read-only sequence, 16-byte header. `str` means `slice byte`. |
 | `ref T` | Read/write reference with a static root. |
 | `link T` | Signed 32-bit offset from its field to a `T` in the same pool or array. |
-| `opt T` | `Some v` or `None`. A value option has a tag and payload. `opt ref T` uses null and `opt link T` uses offset zero. |
+| `opt T` | `Some v` or `None`. A value option has a tag and payload. `opt ref T` uses null and `opt link T` uses offset zero. A slice has no option: `opt str` is `E026`, so hold the slice in a record and take an `opt` of that. |
 | `packed E` | Enum `E` sized to the end of its active variant. |
 | `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Mailbox`, `Display`, `Input`, `Clipboard`, `Space`, `Any`. |
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
@@ -366,14 +366,14 @@ declaration order. An omitted field without a zero is `E009`.
 | Form | Rule |
 |---|---|
 | `f x y`, `f (g x) y`, `f ()` | Application by juxtaposition. Parenthesize a nested call. A bare function name is neither a call nor a value. A comma ends a call. |
-| `{ stmt; expr }` | Block. Statements run in order. The final expression supplies the block’s value. |
+| `{ stmt; expr }` | Block. Statements run in order. The final expression supplies the block’s value. A block also stands alone as a statement. |
 | `let x = e`, `var x = e` | Bind an inferred type. `var` permits reassignment. `let a, b = f ()` destructures two results. |
 | `place = e` | Assign to a writable binding, field, element or reference target. |
 | `p.x`, `xs[i]`, `xs.len`, `xs[a..b]` | Field, checked index, length (`int`), checked half-open range. Require `0 <= i < xs.len` and `0 <= a <= b <= xs.len`. A range yields a view, or a slice when taken from a slice. |
 | `R { x, y }`, `R { f = x }`, `A { x }`, `Dot` | Positional and named construction, variant with fields, fieldless variant. A multiline field list may end in a comma. |
-| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position. |
-| `match e { A x y => expr; B => expr }` | One arm per variant, binding payload fields in order. For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. |
-| `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive. A channel loop receives until closure. |
+| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position. `then` comes before a block too: `if c then { … }`. |
+| `match e { A x y => expr; B => expr }` | One arm per variant, binding payload fields in order. For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
+| `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive, none when `hi <= lo`. A channel loop receives until closure. |
 | `while c { … }`, `loop { … }` | Conditional and unconditional repetition. `break` and `continue` target a loop within the same function or trailing block. |
 | `return`, `return x`, `return x, y` | Return the declared results. Inside a trailing block, plain `return` exits the block. `return x from f` exits its lexically enclosing function `f`. |
 | `try e` | Unwrap `Some`, or succeed without a value on `true`. `None` and `false` end the cell. |
@@ -418,7 +418,8 @@ Logical operators take booleans. `&&` and `||` short-circuit. Comparisons
 take numbers of the same type. Booleans and two values of the same fieldless
 `enum#T` also support `==` and `!=`.
 Integer arithmetic checks overflow and
-division by zero. Numeric type names convert explicitly (`u32 n`, `float x`).
+division by zero. Integer `/` truncates toward zero and `%` takes the sign
+of its left operand: `-7 / 2` is -3 and `-7 % 2` is -1. Numeric type names convert explicitly (`u32 n`, `float x`).
 An integer-to-integer conversion ends the cell if the value is outside the
 target type’s range.
 `byte`, `i8`, `i16`, `i32`, `int`, `u16`, `u32`, and `u64` each truncate
@@ -574,8 +575,12 @@ operand can retain a place that a later operand changes. These forms have specif
 A construction evaluates its ordinary fixed-size field operands before
 any store, even when assigning over its own inputs. Zero omitted fields
 individually. Build variable-size fields and fields holding slices in their
-destination after the other operands. `Some` of a variable-size value and
-conversion to `packed` require a destination (binding, field, pushed element
+destination after the other operands. A variable-size `T`, including a
+record that holds a slice, becomes `opt T` implicitly only as a field, a
+pushed element or an assigned value. As a function's result, a branch's
+value or an argument, write `Some v`, a new value that needs no destination
+(`E026`).
+Conversion to `packed` requires a destination (binding, field, pushed element
 or assignment). Bind the result before passing it as an argument (`E026`).
 
 For an in-place assignment that drops handles, a construction of the

@@ -4,7 +4,7 @@ import { createDecipheriv, hkdfSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const [path, outsider, a, b, fresh] = process.argv.slice(2);
-const vector = JSON.parse(readFileSync(new URL("../../ap/testdata/v2.json", import.meta.url)));
+const vector = JSON.parse(readFileSync(new URL("../../ap/testdata/v3.json", import.meta.url)));
 const secret = Buffer.from(vector.store.transportSecret, "hex");
 const room = Buffer.from(vector.store.topic, "hex");
 const frames = readFileSync(path, "utf8").trim().split("\n").map(line => Buffer.from(line, "hex"))

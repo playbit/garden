@@ -37,7 +37,7 @@ fn accountkey -> arr 16 byte = {
   key
 }
 
--- The transcript and proof of ap/testdata/v2.json, which Node generated
+-- The transcript and proof of ap/testdata/v3.json, which Node generated
 -- from the account key 00 01 .. 0f (tests/fixtures/ap-store/apvector.g).
 fn transcript -> buffer 128 byte = {
   var message = buffer 128 byte

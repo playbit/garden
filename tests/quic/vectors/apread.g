@@ -1,10 +1,8 @@
--- Discovery uses the AP profile store, independently of blob record tests.
--- A local QUIC service records whether the read reached the dial step.
+-- A cold signed-out read uses only the configured HTTP/3 origin.
 fn countdials requests rchan std.quic.Request -> int = {
   var count = 0
   for request in requests {
-    let alpn = request.body[int request.namesize..int request.namesize + int request.alpnsize]
-    assert std.ap.equal alpn (if count == 0 then "h3" else "garden-info/1")
+    assert std.ap.equal request.body[int request.namesize..int request.namesize + int request.alpnsize] "h3"
     count = count + 1
     assert send request.reply std.quic.ConnOffer { head = std.quic.Header { std.quic.Connect, std.quic.Lost } }
   }
@@ -24,41 +22,45 @@ fn dials p ref sys.ap.Profile, base str -> int = {
   try await counted
 }
 
-type DialCase = rec name byte, port u16, base str, count int
-
 fn main = {
   use sys.ap
-  trim ap.readbases
-  var p = ap.Profile { blobport = 443, namesize = 1, casize = 1 }
+  var p = ap.Profile { port = 443, namesize = 1, casize = 1 }
   p.name[0] = 97
-  let old = ap.discoverystart ()
-  let new = ap.discoverystart ()
-  assert ap.rememberbase p new "https://new.test"
-  assert !ap.rememberbase p old "https://old.test"
-  assert !ap.rememberbase p (ap.discoverystart ()) "invalid"
-  assert std.ap.equal (ap.cachedbase p) "https://new.test"
-  p.ip[0] = 1
-  assert std.ap.equal (ap.cachedbase p) "https://new.test"
-  p.name[0] = 98
-  assert (ap.cachedbase p).len == 0
-  assert ap.rememberbase p (ap.discoverystart ()) "https://other.test"
-  p.name[0] = 97
-  assert std.ap.equal (ap.cachedbase p) "https://new.test"
-  var cases = arr 6 DialCase
-  cases[0] = DialCase { 97, 443, "", 2 }
-  cases[1] = DialCase { 97, 443, "https://new.test", 2 }
-  cases[2] = DialCase { 97, 443, "https://new.test/other", 0 }
-  cases[3] = DialCase { 98, 443, "https://new.test", 0 }
-  cases[4] = DialCase { 97, 0, "https://new.test", 0 }
-  cases[5] = DialCase { 97, 0, "", 0 }
-  for c in cases {
-    p.name[0] = c.name
-    p.blobport = c.port
-    assert dials p c.base == c.count
-  }
+  assert dials p "" == 0
+  for b in "https://cdn.test/objects" { push p.readbase b }
+  assert dials p "" == 1 && dials p "https://cdn.test/objects" == 1
+  assert dials p "https://cdn.test/other" == 0
   httpstatuses ()
   httpbodies ()
-  print "apdiscovery: verified provider origins and HTTP response status\n"
+  stoppedget ()
+  print "apread: verified configured origin and HTTP response status\n"
+}
+
+-- A peer can finish a GET and stop reading the request before our send
+-- completes. The receive side must still check the response and its FIN.
+fn stoppedget = {
+  use std.quic std.http3
+  var origin = try http3.base "https://cdn.test/objects"
+  for stop in 0..3 {
+    let requests, _ = channel arr byte 5
+    let replies, inbox = channel arr byte 5
+    var s = quic.Stream { requests, inbox }
+    for i in 0..stop + 1 {
+      let op = if i < 2 then quic.Write else quic.Fin
+      let status = if i == stop then quic.StreamReset else quic.Ok
+      assert send replies (encode quic.Header { op, status })
+    }
+    var response = arr 13 byte
+    store response 0 quic.Header { op = quic.WaitRead }
+    let headers = quichttp3.decode "01030000d9" -- HEADERS, :status 200
+    for i in 0..headers.len { response[8 + i] = headers[i] }
+    assert send replies (copy response[0..response.len])
+    assert send replies (encode quic.Header { quic.WaitRead, quic.Eof })
+    assert http3.get s origin (arr 32 byte)
+    var body = http3.Body { }
+    var scratch = arr 1 byte
+    assert http3.read body s scratch == 0
+  }
 }
 
 -- Preload one HTTP/3 HEADERS frame and check the native object's status

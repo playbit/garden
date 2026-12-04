@@ -1,5 +1,5 @@
-// Independent Node implementation of the public AP v2 examples.
-// Run from ap: node testdata/vectors.mjs > testdata/v2.json
+// Independent Node implementation of the public AP v3 examples.
+// Run from ap: node testdata/vectors.mjs > testdata/v3.json
 import { createHash, createHmac, createPrivateKey, createPublicKey, hkdfSync, sign, createCipheriv } from "node:crypto";
 const hex = bytes => Buffer.from(bytes).toString("hex");
 const buf = (...parts) => Buffer.concat(parts.map(p => Buffer.from(p)));
@@ -17,6 +17,7 @@ function accountKey(seed) {
   return createPrivateKey({key:buf(Buffer.from("302e020100300506032b657004220420","hex"),raw),type:"pkcs8",format:"der"});
 }
 const publicKey = seed => hex(createPublicKey(accountKey(seed)).export({type:"spki",format:"der"}).subarray(-32));
+const features=Buffer.alloc(4);
 const email="alice@example.invalid", token=bytes(32,160);
 const login=buf("garden.ap.email.v2\0localhost\0",email,[0],nonce);
 const topic=createHash("sha256").update(buf("garden.ap.source.topic.v1\0",root)).digest();
@@ -45,11 +46,11 @@ const bye=Buffer.from("0800000006000000","hex");
 console.log(JSON.stringify({account:hex(a),other_account:hex(b),seed:hex(seed),other_seed:hex(bytes(16,32)),public_key:publicKey(seed),
   other_public_key:publicKey(bytes(16,32)),root:hex(root),topic:hex(topic),message_key:hex(msgKey),
   sender:hex(alice),recipient:hex(bob),login:hex(login),
-  signIn:frame(1,email),challenge:frame(2,nonce),proof:frame(3,sign(null,login,accountKey(seed))),
-  signedIn:frame(4,a,alice,token,email),resume:frame(5,token),resumed:frame(6,bob),denied:frame(7),token:frame(8,token),join:frame(0x10,topic),joined:frame(0x11,topic,bob,b,[1]),
+  signIn:frame(1,features,email),challenge:frame(2,nonce),proof:frame(3,sign(null,login,accountKey(seed))),
+  signedIn:frame(4,features,a,token,email),resume:frame(5,features,token),resumed:frame(6,features),incompatible:frame(9,[0,0,0,1]),denied:frame(7),token:frame(8,token),join:frame(0x10,topic),joined:frame(0x11,topic,alice,bob,b,[1]),
   present:frame(0x12,topic,alice,a,[1]),absent:frame(0x12,topic,alice,a,[0]),leave:frame(0x14,topic),left:frame(0x15,topic),
   store:{logicalID:hex(logicalID),transportSecret:hex(transport),topic:hex(storeTopic),
     messageKey:hex(storeKey),direct:message(bob,2,bye,storeTopic,storeKey)},
   large:{size,send_sha256:digest(largeSend),plaintext_sha256:digest(largePlain)},
-  emptyJoined:frame(0x11,topic),unavailable:frame(0x23,[0,0,0,0,0,0,0,3]),
+  emptyJoined:frame(0x11,topic,alice),unavailable:frame(0x23,[0,0,0,0,0,0,0,3]),
   broadcast:message(Buffer.alloc(16),1,"any holder?"),direct:message(bob,2,"sample pack")},null,2));

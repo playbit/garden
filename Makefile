@@ -348,10 +348,11 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 include tests/quic/native.mk
 # Native storage fixtures run against the production modules in their own source tree.
 STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g tests/fixtures/fs-store/*.g)
-STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fsclient.g fswrap.g vault.g)
+STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fsclient.g fsclosedgroups fsmemberreplace.g fsmembersessions.g fsmembership.g fsmountmember.g fswrap.g vault.g)
+STORE_FIXTURE_INPUTS := $(STORE_FIXTURE_HELPERS) $(wildcard src/tests/fsclosedgroups/*.g)
 STORE_FIXTURE_APPS := $(addprefix tests/,$(notdir $(STORE_FIXTURES)))
 STORE_FIXTURE_TREE := $(B)/store-fixture-src
-$(STORE_FIXTURE_TREE)/.ready: Makefile tests/fixtures/ap-store tests/fixtures/fs-store $(STORE_FIXTURES) $(STORE_FIXTURE_HELPERS)
+$(STORE_FIXTURE_TREE)/.ready: Makefile tests/fixtures/ap-store tests/fixtures/fs-store $(STORE_FIXTURES) $(STORE_FIXTURE_INPUTS)
 	@mkdir -p $(@D)/tests
 	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
 	@for path in $(STORE_FIXTURES) $(STORE_FIXTURE_HELPERS); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
@@ -496,8 +497,6 @@ $(B)/obj/cell-lang/libc.o: lang/cell/libc.c Makefile
 $(B)/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
 $(B)/elf_app/apps/source.elf: $(SOURCE_OBJS)
 $(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS)
-
-include deps/quic/build.mk
 
 $(APP_BINS): $(B)/%.bin: $(B)/elf_app/%.elf
 	@echo "objcopy $@"
@@ -712,7 +711,7 @@ ifeq ($(TARGET),web)
 build: $(B)/garden.cpio $(B)/resource-programs
 $(B)/resource-programs: $(B)/garden.cpio
 	@test -f $@ || host/web/mkcpio.sh > /dev/null
-$(B)/garden.cpio: $(B)/system-assets $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
+$(B)/garden.cpio: $(B)/c-entries.ok $(B)/system-assets $(B)/sv $(B)/cell-launcher $(APP_BINS) host/web/mkcpio.sh
 	@echo "build $@"
 	@host/web/mkcpio.sh > /dev/null
 else ifeq ($(MACOS),)
@@ -723,7 +722,7 @@ build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/g
 test-host: $(B)/paste-shortcut.ok
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
-test: quic-vectors $(B)/quic-handshake-clock.bin $(B)/tests/hello.bin $(B)/app.env
+test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
 	@python3 tests/float-integer.py
 	@set -eu; log=$(B)/hello.log; \
 	if ! ./run.sh incognito=1 $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
@@ -732,9 +731,6 @@ test: quic-vectors $(B)/quic-handshake-clock.bin $(B)/tests/hello.bin $(B)/app.e
 	   ! grep -q '^batched: ' "$$log" || ! grep -q '^sv: cell 0: exit 0:' "$$log"; then \
 	  echo "make test: hello did not report its greeting, timings and successful exit" >&2; exit 1; \
 	fi
-	@set -eu; log=$(B)/quic-handshake-clock.log; \
-	./run.sh incognito=1 $(B)/quic-handshake-clock.bin > "$$log" 2>&1 && \
-	  grep -q '^sv: cell 0: exit 0:' "$$log" || { cat "$$log"; exit 1; }
 
 # Isolated AppKit pasteboard acceptance. The helper supplies and reads data
 # in separate processes while the production adapter serves port frames.
