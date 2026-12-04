@@ -249,7 +249,8 @@ fn upload domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> b
 
 -- The public ID addresses the descriptor ciphertext directly at GET. Carry
 -- the server-selected read base forward to its payload carrier on a miss.
-fn open domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> blobs.Result = {
+-- The writer statement binds this body assignment, including its timestamps.
+fn open domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, provider ref shared.Provider -> blobs.Result = {
   var desc = carrier id DESCRIPTOR
   let found = local desc
   var bytes = arr DESCRIPTOR byte
@@ -276,6 +277,7 @@ fn open domain ref Domain, id std.fs.Digest, provider ref shared.Provider -> blo
   if !blobs.same (sha256 bytes) id then return blobs.Result { status = blobs.Integrity }
   let status, revision = parse domain bytes
   if status != blobs.Ok then return blobs.Result { status = status }
+  if !blobs.same revision.inner expected then return blobs.Result { status = blobs.Integrity }
   var payload = carrier revision.payload (storedsize (load int revision.inner 8))
   let got = local payload
   if got.status == blobs.Unavailable then {

@@ -167,17 +167,12 @@ fn retainedgroup owner ref std.vault.Link, head std.fs.Digest = {
 }
 
 fn retainedbody owner ref std.vault.Link, head std.fs.Digest, id std.fs.Digest, info std.fs.FileInfo = {
-  use sys.fs sys.fs.blobs sys.fs.privateblob
-  let keycode, keys = privateblob.keys owner head fs.filesystem head
+  use sys.fs sys.fs.blobs
+  let keycode, keys = fs.privateblob.keys owner head fs.filesystem head
   assert keycode == std.vault.Ok
   var domain = keys
-  var desc = privateblob.carrier id privateblob.DESCRIPTOR
-  var bytes = arr privateblob.DESCRIPTOR byte
-  assert blobs.read desc 0 bytes == blobs.Ok && blobs.same (sha256 bytes) id
-  let opened, revision = privateblob.parse domain bytes
-  assert opened == blobs.Ok && blobs.same revision.inner info.descriptor
-  var payload = privateblob.carrier revision.payload (privateblob.storedsize 5)
-  var plain = privateblob.convert domain bytes[8..40] revision.inner payload false
+  var offline = fs.shared.Provider { }
+  var plain = fs.privateblob.open domain id info.descriptor offline
   assert plain.status == blobs.Ok && blobs.same plain.pin.id info.blob
   var text = arr 5 byte
   assert blobs.read (ref plain.pin) 0 text == blobs.Ok && blobs.same text "draft"
