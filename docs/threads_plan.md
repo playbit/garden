@@ -550,7 +550,7 @@ hand-off, pause, stack eviction, the deadlock rule, the event format.
 | sv/cell.c, RAM | The start's commit and the share's charge step over the worker block as they step over the boot block. |
 | sv/vm.h, sv/task.c comments | "single-threaded" becomes "one home thread". |
 
-**Why keep the stop.** The earlier draft of this note proposed that `sv`
+**Why keep the stop.** The alternative is that `sv`
 copy every slot and buffer once and stop nothing. That removes the cost
 below, and it may speed every cell. It is also a rewrite of the rule
 `sv` is built on, across dozens of reads of cell memory. Helpers do not
