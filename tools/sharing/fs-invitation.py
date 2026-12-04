@@ -203,10 +203,13 @@ def main():
     fd = os.open(a.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         with os.fdopen(fd, 'wb') as out:
-            out.write(exchange(a.socket, body, size, a.timeout if a.step == 'deliver' else 60))
+            packet = exchange(a.socket, body, size, a.timeout if a.step == 'deliver' else 60)
+            out.write(packet)
     except BaseException:
         a.output.unlink(missing_ok=True)
         raise
+    if a.step == 'offer':
+        print(f"Current owner policy {base58(packet[1992:2024])}")
 
 
 if __name__ == '__main__':

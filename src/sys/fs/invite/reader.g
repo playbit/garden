@@ -29,7 +29,7 @@ fn roster self membership.journal.Subject, entry ref membership.Enrollment, firs
   true
 }
 
--- Adding a reader never decides between conflicting writes or omits an
+-- A membership change never decides between conflicting writes or omits an
 -- unresolved publication. Preserve every group in the open epoch.
 fn closebytes head std.fs.Digest, out ref buffer byte -> bool = {
   if epocharchive.fence != std.fs.Ok || !blobs.same epocharchive.selected.head head then return false

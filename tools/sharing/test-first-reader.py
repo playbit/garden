@@ -29,7 +29,7 @@ def build_guests(private, output):
     tree = private / "src"
     shutil.copytree(pong.REPO / "src", tree, ignore=shutil.ignore_patterns("tests", ".base"))
     (tree / "tests").mkdir()
-    for name in ("reader", "afterremoval"):
+    for name in ("reader", "afterremoval", "exclusion"):
         shutil.copy2(fixture / (name + ".g"), tree / "tests" / (name + ".g"))
     shutil.copy2(pong.REPO / "src/tests/fsclient.g", tree / "tests/fsclient.g")
     consent = tree / "sys/fs/membership/consent.g"
@@ -42,7 +42,7 @@ def build_guests(private, output):
     programs = {}
     for name, entry in (("invite", "sys.fs.invite.main"), ("delivery", "sys.fs.invite.delivery.main"),
                         ("remove", "sys.fs.invite.removal.main"), ("read", "tests.reader.main"),
-                        ("write", "tests.afterremoval.main")):
+                        ("write", "tests.afterremoval.main"), ("exclusion", "tests.exclusion.main")):
         out = output / name
         out.mkdir()
         source = out / "program.c"
@@ -161,6 +161,10 @@ def run(host, private, programs, accept):
             notice = private / "removal"
             retry = private / "removal-retry"
             removing = "fsconsent=remove." + ids["bob"] + "." + previous
+            boot("alice", programs["invite"], ["fsconsent=offer." + ids["bob"]])
+            recovered = phase("alice", "offer", ids["bob"], private / "current.packet").split()[-1]
+            assert recovered == previous
+            halt("alice")
             for output in (notice, retry):
                 boot("alice", programs["remove"], ["fsids=3000-3999", removing])
                 phase("alice", "remove", ids["bob"], previous, output)
@@ -169,6 +173,10 @@ def run(host, private, programs, accept):
                 boot("alice", "_build/apps/fs.g.bin", ["fsids=3000-3999"], programs["write"])
                 ap.wait_log(guests["alice"], b"founder: new epoch note ready")
                 halt("alice")
+            carrier = module(driver)
+            boot("alice", programs["exclusion"], ["fsconsent=offer." + ids["bob"]])
+            sealed = carrier.exchange(str(pong.BUILD / (guests["alice"] + ".peer.sock")), carrier.account(ids["bob"]), None)
+            halt("alice")
             advancing = "fsconsent=advance." + ids["alice"] + "." + previous
             tampered = private / "altered-removal"
             contents = bytearray(notice.read_bytes())
@@ -178,10 +186,13 @@ def run(host, private, programs, accept):
                 boot("bob", programs["remove"], [advancing])
                 phase("bob", "advance", ids["alice"], previous, path, expected=(path != tampered))
                 halt("bob")
+            boot("bob", programs["exclusion"], [advancing])
+            assert carrier.exchange(str(pong.BUILD / (guests["bob"] + ".peer.sock")), carrier.account(ids["alice"]) + sealed, 8) == b"EXCLUDED"
+            halt("bob")
             boot("bob", "_build/apps/fs.g.bin", client="_build/tests/fsfounder.g.bin")
             ap.wait_log(guests["bob"], b"founder: session denied")
             halt("bob")
-            print("Founder reopened the new epoch note. The removed reader accepted the close and lost its mount.", flush=True)
+            print("Founder reopened the new file. Both old epoch keys refused its encrypted descriptor and payload on the removed reader.", flush=True)
         finally:
             ap.halt_guests(live)
             live.clear()

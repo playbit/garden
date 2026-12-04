@@ -1030,7 +1030,10 @@ the granted tree offline. On its first online open of a missing file it
 fetches the encrypted descriptor and payload and verifies the original
 bytes. A later offline open uses the retained local copy.
 
-To remove the first reader, keep the policy head printed by `publish`.
+To remove the first reader, use the policy head printed by `publish`.
+If that reply was lost, boot the owner with `fsconsent=offer.RECIPIENT_ID`
+and run `offer` again with a new packet filename. It prints the owner’s
+current policy head. You can discard that packet.
 Boot the owner with `_build/apps/fsremoval.g.bin`,
 `fsconsent=remove.RECIPIENT_ID.PREVIOUS_HEAD`, and a fresh, disjoint
 `fsids=FIRST-LAST` allocation for its next writer epoch. Unlock the owner’s
