@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import select
 import socket
 import time
 
@@ -52,23 +53,36 @@ def exchange(path, body, size, timeout=60):
         port.settimeout(timeout)
         port.connect(path)
         tag = os.urandom(16)
-        port.sendall(b'GRDNCMD1' + tag + body)
-        # The bridge can retain an unread reply, including a partial one.
-        # Match this call's tag across fragments before interpreting any bytes.
+        # An install can exceed the bridge buffers. The guest can refuse as
+        # soon as it sees the account or packet and then stops reading.
+        request = memoryview(b'GRDNCMD1' + tag + body)
+        port.setblocking(False)
         deadline = time.monotonic() + timeout
         pending = bytearray()
         skipped = 0
         while tag not in pending:
+            # A replacement bridge can still hold an earlier, partial reply.
             drop = max(0, len(pending) - len(tag) + 1)
             skipped += drop
-            if skipped > KEY_PACKAGE_LIMIT + 65536 or time.monotonic() >= deadline:
+            if skipped > KEY_PACKAGE_LIMIT + 65536:
                 raise RuntimeError("filesystem reply tag missing")
             del pending[:drop]
-            port.settimeout(deadline - time.monotonic())
-            chunk = port.recv(4096)
-            if not chunk:
-                raise RuntimeError("filesystem closed the invitation exchange")
-            pending.extend(chunk)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("filesystem invitation reply timed out")
+            reading, writing, _ = select.select([port], [port] if request else [], [], remaining)
+            if reading:
+                chunk = port.recv(4096)
+                if not chunk:
+                    raise RuntimeError("filesystem closed the invitation exchange")
+                pending.extend(chunk)
+            if writing and tag not in pending:
+                try:
+                    sent = port.send(request[:65536])
+                    request = request[sent:]
+                except BrokenPipeError:
+                    # A peer can close its read side after sending its refusal.
+                    request = request[:0]
         del pending[:pending.index(tag) + len(tag)]
 
         def take(n):

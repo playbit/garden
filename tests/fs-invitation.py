@@ -15,7 +15,8 @@ SPEC.loader.exec_module(invitation)
 
 
 class OperatorReply(unittest.TestCase):
-    def exchange(self, response, size):
+    def exchange(self, response, size, body=b'offer'):
+        client_done = threading.Event()
         with tempfile.TemporaryDirectory() as root, socket.socket(socket.AF_UNIX) as listener:
             path = str(Path(root) / 'peer')
             listener.bind(path)
@@ -31,14 +32,16 @@ class OperatorReply(unittest.TestCase):
                         self.assertEqual(stream.read(5), b'offer')
                         for fragment in response(tag):
                             conn.sendall(fragment)
+                        client_done.wait(3)
                 except Exception as error:
                     errors.append(error)
 
             worker = threading.Thread(target=peer)
             worker.start()
             try:
-                return invitation.exchange(path, b'offer', size)
+                return invitation.exchange(path, body, size, timeout=2)
             finally:
+                client_done.set()
                 worker.join(3)
                 self.assertFalse(worker.is_alive())
                 if errors:
@@ -55,6 +58,11 @@ class OperatorReply(unittest.TestCase):
     def test_new_refusal_after_retired_success(self):
         with self.assertRaisesRegex(RuntimeError, 'filesystem refused'):
             self.exchange(lambda tag: [bytes(16) + b'\0old', tag + b'\1'], 3)
+
+    def test_early_refusal_during_large_install(self):
+        body = b'offer' + bytes(invitation.KEY_PACKAGE_LIMIT)
+        with self.assertRaisesRegex(RuntimeError, 'filesystem refused'):
+            self.exchange(lambda tag: [tag + bytes([1])], 8, body)
 
     def test_sealed_package_size(self):
         body = b'encrypted package'
