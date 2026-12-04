@@ -73,7 +73,7 @@ class Garden:
         self.client = "_build/apps/gardenap.g.bin"
 
     def boot(self):
-        cells = ["offscreen=1", "service=0", "gateway=0", "source=1", "quic=2", "quic_client=3", "peer=3", "vault=4"]
+        cells = ["offscreen=1", "service=0", "gateway=0", "source=1", "quic=2", "gardenap=3", "apsetup=1", "vault=4"]
         binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin", "_build/apps/quicprovider.g.bin",
                     self.client, self.vault]
         # VZ releases a killed VM's disk attachment asynchronously.
@@ -104,7 +104,7 @@ class Garden:
         self.live = False
 
     def tool(self):
-        return ["node", "host/macos/profile.mjs", BUILD / (self.name + ".account"), self.host, self.port,
+        return ["node", "host/macos/profile.mjs", BUILD / (self.name + ".sock"), self.host, self.port,
                 "garden.test", self.private / "tls.crt", self.private / "device.secret"]
 
     def profile(self, actor=None, key=None, outcome=b"Garden AP enrolled", wait=True):
@@ -147,10 +147,9 @@ class Garden:
         record = (bytes([5]) + socket.inet_aton(self.host) + int(self.port).to_bytes(2, "big") + bytes([len(tls)])
                   + len(ca).to_bytes(2, "big") + tls + ca + bytes([slot])
                   + bytes.fromhex((self.private / (actor + ".id")).read_text()) + (actor + "@example.invalid").encode() + bytes(4))
-        with socket.socket(socket.AF_UNIX) as account:
-            account.connect(str(BUILD / (self.name + ".account")))
-            account.sendall(len(record).to_bytes(2, "big") + record)
-            return time.monotonic()
+        subprocess.run(["node", "host/macos/profile.mjs", "--record", BUILD / (self.name + ".sock")],
+                       input=record, check=True, timeout=10)
+        return time.monotonic()
 
     def author(self):
         pong.src(self.name, "open", "main", "edit")

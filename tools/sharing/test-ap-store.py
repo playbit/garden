@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import socket
 import subprocess
 import tempfile
 import time
@@ -38,16 +37,15 @@ def run(host):
         relay, port = adapter.start_relay(private, host, "0", cut_size=73 + 24, blob_dir=blob_dir)
 
         def upload_signal():
-            with socket.socket(socket.AF_UNIX) as sock:
-                sock.connect(str(pong.BUILD / (a + ".account")))
-                sock.sendall(bytes([0, 1, 254]))
+            subprocess.run(["node", "host/macos/profile.mjs", "--record", pong.BUILD / (a + ".sock")],
+                           input=bytes([254]), check=True, timeout=15)
 
         def boot(instance, actor, enroll):
             raw = bytearray(hashlib.sha256(f"Garden store AP {instance[-1]} {pong.REPO}".encode()).digest()[:6])
             raw[0] = (raw[0] & 0xfc) | 2
             mac = raw.hex(":")
             pong.garden("boot", instance, "offscreen=1", "service=0", "gateway=0", "source=1",
-                        "prog0=/garden/_build/tests/apstorekvr.bin", "quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + mac,
+                        "prog0=/garden/_build/tests/apstorekvr.bin", "quic=2", "gardenap=3", "apsetup=1", "vault=4", "mac=" + mac,
                         "_build/apps/gateway.bin", "_build/apps/source.bin",
                         "_build/apps/quicprovider.g.bin",
                         "_build/tests/apstoreoutsider.g.bin" if instance == c else "_build/tests/apstoreguest.g.bin",
@@ -56,7 +54,7 @@ def run(host):
             profile(instance, actor, enroll)
 
         def profile(instance, actor, enroll):
-            args = ["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".account"),
+            args = ["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".sock"),
                     host, port, "garden.test", private / "tls.crt", private / (instance + ".unlock")]
             if enroll:
                 args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]

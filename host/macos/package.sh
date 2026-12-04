@@ -50,7 +50,6 @@ res=$part/Garden.app/Contents/Resources
 mkdir -p "$part"
 trap 'rm -rf "$part"' EXIT
 ditto $bundle "$part/Garden.app"
-cp host/macos/amazon-root-ca-3.pem "$res/garden-ap.pem"
 cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
 shasum -a 256 "$res/Image" "$res/initramfs.cpio" | cut -d' ' -f1 | xxd -r -p > "$res/build-images"

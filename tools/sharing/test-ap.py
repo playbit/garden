@@ -181,7 +181,7 @@ def run_pair(host, author, recipient):
         binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
         if network:
             role = "author" if instance == author else "recipient"
-            cells += ["quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + guest_mac(role)]
+            cells += ["quic=2", "gardenap=3", "apsetup=1", "vault=4", "mac=" + guest_mac(role)]
             binaries += ["_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin", "_build/apps/vault.g.bin"]
         boot_guest(live, instance, *cells, *binaries)
         if network:
@@ -216,7 +216,7 @@ def run_pair(host, author, recipient):
         An enrollment deposits the account key with the vault and signs in
         through the relay. The tool exits 2 when the secret does not open
         the vault."""
-        command = ["node", "host/macos/profile.mjs", BUILD / (instance + ".account"),
+        command = ["node", "host/macos/profile.mjs", BUILD / (instance + ".sock"),
                    host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
             command += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), email or actor + "@example.invalid"]
@@ -252,7 +252,7 @@ def run_pair(host, author, recipient):
         other = private / "other.unlock"
         other.write_bytes(secrets.token_bytes(32))
         other.chmod(0o600)
-        status = subprocess.run(["node", "host/macos/profile.mjs", BUILD / (author + ".account"), host, port,
+        status = subprocess.run(["node", "host/macos/profile.mjs", BUILD / (author + ".sock"), host, port,
                                  "garden.test", private / "tls.crt", other], timeout=25).returncode
         if status != 2:
             raise RuntimeError(f"profile.mjs exited {status} for a secret that did not open {author}'s vault")

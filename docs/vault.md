@@ -386,9 +386,14 @@ leaves it locked. An ad hoc standalone build lacks the provisioned app ID
 and starts with its vault locked.
 [Mac Keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 
+With the built-in AP profile, init gives the vault a writer and the AP
+cell its reader. The vault releases the writer when it opens. An AP that
+first read a locked identity can then retry when the correct device secret
+arrives, including on a headless boot.
+
 For a named development instance, `profile.mjs` sends the device secret
-to `<name>.vault`, waits for the answer and then tells the AP client where
-the relay is on `<name>.account`. It exits 2 when its secret does not open
+to `<name>.vault`, waits for the answer and can supply a development profile
+through the named agent on an `apsetup=1` boot. It exits 2 when its secret does not open
 the vault.
 [Runner](../host/macos/account.swift) · [Profile tool](../host/macos/profile.mjs) ·
 [Port](../sv/port.h)
@@ -467,7 +472,7 @@ Enter never starts a reset.
 
 A headless enrollment takes the same path. `profile.mjs` deposits the
 account key on the vault's socket and sends the slot, the account ID and
-the email on the profile socket. The AP client signs in through the relay
+the email through the development agent. The AP client signs in through the relay
 and confirms the identity when the relay admits the account the host named.
 It keeps no token from that connection. An enrollment may replace a
 credential in use, or an identity that no longer reads, as a confirmation

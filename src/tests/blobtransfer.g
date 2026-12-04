@@ -44,7 +44,7 @@ fn retry dest wchan sys.fs.transfer.Open, p ref sys.ap.Profile, worker wchan blo
 }
 
 fn main = {
-  use sys.fs sys.ap sys.fs.uploads std.vault
+  use sys.fs sys.fs.uploads sys.ap std.vault
   let _, input = endpoint ap.Boot
   var boot = try recv input
   var compartment = try recv input
@@ -57,9 +57,8 @@ fn main = {
   let port = try setup
   let worker, requests = channel blobworker.Request
   let _ = try spawn (prog blobworker.main) "archive" requests
-  var closed = false
-  var carry = buffer 8000 byte
-  let profile = try ap.portrecord (clone port) closed carry
+  var profile = try recv port
+  while profile.len == 0 { profile = try recv port }
   var enrolling = ap.Enrollment { }
   var p = try ap.profile profile enrolling
   ap.active = p
@@ -79,56 +78,55 @@ fn main = {
   let dest, requests2 = channel fs.transfer.Open
   let _ = go ap.blobstreams std.quic.Service { clone q.out } requests2
   retry (clone dest) p (clone worker) blobworker.UPLOAD
-  while !closed {
-    if let record = ap.portrecord (clone port) closed carry then {
-      use sys.fs.blobs
-      if record.len == 267 && record[2] == 7 then {
-        assert p.enrolled
-        let done, reply = channel blobs.Status
-        var model = blobworker.Request { op = blobworker.MODEL, length = load int record 3, reply = done }
-        for i in 0..256 { model.header[i] = record[11 + i] }
-        try send worker model
-        assert try recv reply == blobs.Ok
-        continue
-      }
-      assert record.len == 35
-      let op = record[2]
-      var id = arr 32 byte
-      for i in 0..32 { id[i] = record[i + 3] }
-      if op == 1 || op == 8 then {
-        assert p.enrolled
-        if op == 1 then assert call (clone worker) blobworker.SEED id None == blobs.Ok
-        assert uploads.queue id p.account (ap.providerid p)
-        retry (clone dest) p (clone worker) blobworker.CUT
-      } else if op == 2 then {
-        assert p.enrolled && call (clone worker) blobworker.PIN id None == blobs.Ok
-        assert uploads.queue id p.account (ap.providerid p)
-        retry (clone dest) p (clone worker) blobworker.UPLOAD
-      } else if op == 3 || op == 5 || op == 6 then {
-        assert !p.enrolled && call (clone worker) blobworker.PIN id None == blobs.Unavailable
-        let out, answer = channel blobs.Status
-        try send worker blobworker.Request { op = blobworker.FETCH, id = id, objects = Some (clone dest), reply = out }
-        let result = try recv answer
-        if op == 3 then {
-          assert result == blobs.Ok
-          assert call (clone worker) blobworker.CHECK id None == blobs.Ok
-          print "signed-out reader verified original bytes\n"
-        } else {
-          assert call (clone worker) blobworker.PIN id None == blobs.Unavailable
-          if op == 5 then {
-            assert result == blobs.Integrity
-            print "damaged transfer refused, blob absent\n"
-          } else {
-            assert result == blobs.Unavailable
-            print "interrupted fetch unavailable, blob absent\n"
-          }
-        }
-      } else if op == 4 then {
-        assert !p.enrolled
-        assert exchange (clone dest) (clone worker) blobworker.UPLOAD id == blobs.Unavailable
-        print "signed-out put denied\n"
-      } else panic "unknown blob fixture request"
+  for record in port {
+    use sys.fs.blobs
+    if record.len == 0 then continue
+    if record.len == 265 && record[0] == 7 then {
+      assert p.enrolled
+      let done, reply = channel blobs.Status
+      var model = blobworker.Request { op = blobworker.MODEL, length = load int record 1, reply = done }
+      for i in 0..256 { model.header[i] = record[9 + i] }
+      try send worker model
+      assert try recv reply == blobs.Ok
+      continue
     }
+    assert record.len == 33
+    let op = record[0]
+    var id = arr 32 byte
+    for i in 0..32 { id[i] = record[i + 1] }
+    if op == 1 || op == 8 then {
+      assert p.enrolled
+      if op == 1 then assert call (clone worker) blobworker.SEED id None == blobs.Ok
+      assert uploads.queue id p.account (ap.providerid p)
+      retry (clone dest) p (clone worker) blobworker.CUT
+    } else if op == 2 then {
+      assert p.enrolled && call (clone worker) blobworker.PIN id None == blobs.Ok
+      assert uploads.queue id p.account (ap.providerid p)
+      retry (clone dest) p (clone worker) blobworker.UPLOAD
+    } else if op == 3 || op == 5 || op == 6 then {
+      assert !p.enrolled && call (clone worker) blobworker.PIN id None == blobs.Unavailable
+      let out, answer = channel blobs.Status
+      try send worker blobworker.Request { op = blobworker.FETCH, id = id, objects = Some (clone dest), reply = out }
+      let result = try recv answer
+      if op == 3 then {
+        assert result == blobs.Ok
+        assert call (clone worker) blobworker.CHECK id None == blobs.Ok
+        print "signed-out reader verified original bytes\n"
+      } else {
+        assert call (clone worker) blobworker.PIN id None == blobs.Unavailable
+        if op == 5 then {
+          assert result == blobs.Integrity
+          print "damaged transfer refused, blob absent\n"
+        } else {
+          assert result == blobs.Unavailable
+          print "interrupted fetch unavailable, blob absent\n"
+        }
+      }
+    } else if op == 4 then {
+      assert !p.enrolled
+      assert exchange (clone dest) (clone worker) blobworker.UPLOAD id == blobs.Unavailable
+      print "signed-out put denied\n"
+    } else panic "unknown blob fixture request"
   }
   drop owner
 }

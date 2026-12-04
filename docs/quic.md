@@ -142,6 +142,14 @@ is five seconds and the advertised idle timeout is thirty seconds.
 Certificate dates use the guest’s host-synchronized wall clock.
 
 An all-zero peer address requests an IPv4 lookup from the DHCP resolver.
+Up to four dials can wait for DNS. The provider queries distinct hostnames
+in arrival order and shares each answer among callers for that name,
+ignoring ASCII case. A matching NXDOMAIN completes those calls with LOST.
+For NOERROR the provider follows the CNAME chain. If it finds no IPv4
+address and the authority section has an SOA covering the final name,
+it reports LOST and lets the next name proceed. A referral leaves the lookup
+pending. Each successful dial verifies its own TLS connection. The AP and
+CDN can resolve independently once Garden has its lease.
 The provider sends a recursive A query with a 1,232-byte EDNS(0) UDP
 payload limit. If the resolver reports FORMERR without OPT, it retries the
 same question once without EDNS, with a fresh transaction ID and the
@@ -150,6 +158,7 @@ immediately with LOST. Anonymous HTTP/3 read origins require an ASCII DNS
 hostname that the certificate can authenticate with a DNS subjectAltName.
 Base validation rejects IPv6 literals and hosts whose final label is a
 decimal or hexadecimal IPv4 number, including shortened IPv4 spellings.
+[DNS negative answers](https://www.rfc-editor.org/rfc/rfc2308.html#section-2.2) ·
 [EDNS(0) OPT](https://www.rfc-editor.org/rfc/rfc6891.html#section-6.1) ·
 [URL host parsing](https://url.spec.whatwg.org/#ends-in-a-number-checker)
 

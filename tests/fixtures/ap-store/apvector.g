@@ -365,35 +365,36 @@ fn retirewrite commands rchan arr byte, replies wchan arr byte, status std.quic.
 fn profiles = {
   use sys.ap
   var record = arr 80 byte
-  record[2] = 5
-  record[8] = 1
+  record[0] = 5
+  record[6] = 1
+  record[7] = 1
   record[9] = 1
-  record[11] = 1
-  record[12] = 97
-  record[13] = 77
+  record[10] = 97
+  record[11] = 77
   var e = ap.Enrollment { }
-  record[1] = 16
-  let relay = try ap.profile record[0..18] e
+  let builtin = try ap.profile "\0" e
+  assert builtin.port == 443 && std.ap.equal builtin.name[0..builtin.namesize] "ap.playbit.garden"
+  assert builtin.casize == 442 && builtin.readcasize == 0 && std.ap.equal builtin.readbase "https://blob.garden"
+  let relay = try ap.profile record[0..16] e
   assert relay.casize == 1 && relay.ca[0] == 77 && relay.readbase.len == 0 && relay.readcasize == 0 && e.slot == 0
   let url = "https://cdn.test"
-  record[14] = 2
-  for i in 0..16 { record[15 + i] = byte i }
-  for i in 0..3 { record[31 + i] = "a@b"[i] }
-  record[34] = 88
-  record[35] = 99
-  record[37] = 2
-  for i in 0..url.len { record[38 + i] = url[i] }
-  let end = 40 + url.len
+  record[12] = 2
+  for i in 0..16 { record[13 + i] = byte i }
+  for i in 0..3 { record[29 + i] = "a@b"[i] }
+  record[32] = 88
+  record[33] = 99
+  record[35] = 2
+  for i in 0..url.len { record[36 + i] = url[i] }
+  let end = 38 + url.len
   record[end - 1] = byte url.len
-  record[1] = byte (end - 2)
   let enrolled = try ap.profile record[0..end] e
   assert enrolled.readcasize == 2 && enrolled.ca[1] == 88 && enrolled.ca[2] == 99
   assert std.ap.equal enrolled.readbase url
   assert e.slot == 2 && e.account[15] == 15 && std.ap.equal e.email "a@b"
-  record[37] = 255
+  record[35] = 255
   if let _ = ap.profile record[0..end] e then panic "oversized read CA"
-  record[37] = 2
-  record[38] = 0
+  record[35] = 2
+  record[36] = 0
   if let _ = ap.profile record[0..end] e then panic "invalid read origin"
   record[end - 1] = 255
   if let _ = ap.profile record[0..end] e then panic "oversized read origin"

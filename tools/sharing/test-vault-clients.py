@@ -26,14 +26,14 @@ def run(secret, alternate):
 
     def boot(unlock=True, vault="_build/apps/vault.g.bin"):
         garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1", "quic=2",
-               "quic_client=3", "peer=3", "vault=4", "clipboard=5",
+               "gardenap=3", "vault=4", "clipboard=5",
                "prog0=/garden/_build/tests/vaultclient/reader.g.bin", "_build/apps/gateway.bin",
                "_build/apps/source.bin", "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin",
                vault, "_build/apps/clipboard.g.bin")
         if not unlock:
             return
-        subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".account"),
-                        "127.0.0.1", "4433", "garden.test", "host/macos/amazon-root-ca-3.pem", secret],
+        subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".vault"),
+                        secret],
                        cwd=pong.REPO, check=True, timeout=20)
 
     def roots(label):

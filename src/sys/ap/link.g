@@ -64,8 +64,8 @@ fn openstream -> opt std.quic.Stream = {
   None
 }
 
--- Connecting a restored account must leave the profile port free for DNS
--- updates and Home's local identity available when the AP is offline.
+-- Home can show the restored identity while the owner connects to the AP.
+-- A queued request belongs to the same account generation as that restore.
 fn ensure slot byte, version int = {
   if let out = sender queue then {
     let _ = send out Request { op = Ensure, slot = slot, version = version }

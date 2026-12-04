@@ -82,16 +82,13 @@ fn owner selectstore wchan arr byte, idle rchan bool = {
 }
 
 -- The harness starts a PUT and later resets it while both memberships are live.
--- Forward ordinary profile records to the same port that Garden.app provisions.
+-- Forward the development agent's other setup records to the AP client.
 fn fixtureprofile input rchan arr byte, profiles wchan arr byte, steps wchan bool = {
-  var carry = buffer 8000 byte
-  var closed = false
-  while !closed {
-    if let record = sys.ap.portrecord (clone input) closed carry then {
-      if record.len == 3 && record[2] == 254 then {
-        if !send steps true then return
-      } else if !send profiles (copy record[0..record.len]) then return
-    }
+  loop {
+    let record = try recv input
+    if record.len == 1 && record[0] == 254 then {
+      if !send steps true then return
+    } else if !send profiles record then return
   }
 }
 

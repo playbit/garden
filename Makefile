@@ -337,7 +337,7 @@ $(B)/c-entries.ok: $(C_APPS:%=$(B)/%.bin) tools/c-entries.py check-c-entries
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
-ifneq ($(filter build test quic-vectors release-sdk $(B)/initramfs.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build test quic-vectors release-sdk $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -643,6 +643,13 @@ $(SV_C_OBJS) $(B)/obj/lib/sha256.o $(B)/obj/lib/ostore.o: $(B)/obj/%.o: %.c Make
 $(SV_S_OBJS): $(B)/obj/%.o: %.S Makefile
 	$(call compile,$(SV_FLAGS))
 
+# The offline sign-in test releases the normal DHCP client after Home opens.
+$(B)/offline-network.cpio: tests/network/hold-link.c $(SV_OBJS) $(B)/initramfs.cpio
+	@$(CC) $(SV_FLAGS) -nostdlib -static -fuse-ld=lld -Wl,--no-pie,--wrap=dhcp_request \
+	  $< $(SV_OBJS) -o $(B)/sv-offline-network
+	@sed 's|^file /init $(B)/sv |file /init $(B)/sv-offline-network |' $(B)/initramfs.list > $(B)/offline-network.list
+	@$(B)/linux/gen_init_cpio $(B)/offline-network.list > $@
+
 # Static, non-PIE, no interpreter. --no-pie is lld's default, spelled out
 # because clang's own -no-pie trips -Wunused-command-line-argument.
 # Acceptance 4: static, no undefined symbols, no interpreter.
@@ -671,7 +678,7 @@ sv-reachable:
 
 # Immutable, public assets distributed with the system. Private working-tree
 # resources are served by the source cell under its filesystem grant.
-SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf
+SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon-root-ca-3.der
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif

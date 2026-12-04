@@ -28,7 +28,7 @@ a tool's profile record or a new Home's start, forgets that key. The
 attempt then finds none, and a right key is refused once. Nothing is
 stored and the next attempt works. This is debt. The cure is one more
 word to the AP client before the deposit, naming the slot, from Home on
-its account Channel and from a tool on the profile socket, so that the
+its account Channel and from a tool through the development agent, so that the
 claim comes first.
 [Claims](vault.md#the-account-key-and-the-garden-ap-client)
 

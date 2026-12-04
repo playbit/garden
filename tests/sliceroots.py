@@ -62,7 +62,7 @@ def stop_peer(instance):
     except (RuntimeError, subprocess.TimeoutExpired) as error:
         raise RuntimeError(f"Could not confirm {instance} halted. Its store, console and "
                            f"control files are in {build} for recovery.") from error
-    for suffix in (".pid", ".console", ".sock", ".peer.sock", ".account", ".store.img"):
+    for suffix in (".pid", ".console", ".sock", ".peer.sock", ".store.img"):
         (build / (instance + suffix)).unlink(missing_ok=True)
 
 

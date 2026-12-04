@@ -4,7 +4,8 @@
 -- The vault owns the account key: this cell asks it for proofs.
 
 -- Init grants up to seven handles first, then the two vault handles and
--- optionally the two selected-store handles. A later message rebinds Home.
+-- optionally the two selected-store handles and a vault-open notification.
+-- A later message rebinds Home.
 type Boot = rec
   service opt wchan std.quic.Request,
   out opt wchan arr byte,
@@ -51,35 +52,17 @@ fn accountchanged live bool = {
   store.identitychanged ()
 }
 
-fn portrecord input rchan arr byte, closed ref bool, carry ref buffer 8000 byte -> opt buffer 3980 byte = {
-  var record = buffer 3980 byte
-  var length = 0
-  loop {
-    if carry.len >= 2 then {
-      length = int carry[0] * 256 + int carry[1]
-      if length < 1 || length > 3978 then {
-        trim carry
-        return None
-      }
-      if carry.len >= length + 2 then break
-    }
-    if let chunk = recv input then {
-      if chunk.len == 0 || chunk.len > 4000 then {
-        trim carry
-        return None
-      }
-      for b in chunk { push carry b }
-    } else {
-      closed = true
-      return None
-    }
-  }
-  for i in 0..length + 2 { push record carry[i] }
-  var rest = buffer 4000 byte
-  for i in length + 2..carry.len { push rest carry[i] }
-  trim carry
-  for b in rest { push carry b }
-  Some record
+-- The bootstrap endpoint and its public TLS root ship with the AP client.
+-- Init grants the bound DER bytes from the initramfs system asset catalog.
+resource AMAZON_ROOT_CA_3 "sys/ap/amazon-root-ca-3.der" = v1 "18ce6cfe7bf14e60b2e347b8dfe868cb31d02ebb3ada271569f50343b46db3a4" 442
+
+fn publicprofile -> Profile = {
+  let name = "ap.playbit.garden"
+  var p = Profile { port = 443, namesize = name.len, casize = AMAZON_ROOT_CA_3.len }
+  for b in "https://blob.garden" { push p.readbase b }
+  for i in 0..name.len { p.name[i] = name[i] }
+  for i in 0..p.casize { p.ca[i] = AMAZON_ROOT_CA_3[i] }
+  p
 }
 
 -- A headless enrollment: the key slot the host deposited the account key
@@ -88,34 +71,39 @@ type Enrollment = rec slot byte, account arr 16 byte, email buffer 254 byte
 
 -- The AP endpoint and anonymous read origin come from the same boot profile.
 fn profile record str, enrolling ref Enrollment -> opt Profile = {
-  if record.len < 12 || record.len > 3980 || record[2] != 5 then return None
+  if record.len == 0 then return None
   var p = Profile { }
-  for i in 0..4 { p.ip[i] = record[3 + i] }
-  p.port = u16 record[7] << 8 | u16 record[8]
-  let n = int record[9]
-  let end = 12 + n + int record[10] * 256 + int record[11]
-  if n == 0 || n > 253 || end <= 12 + n || end > record.len || p.port == 0 then return None
-  p.namesize = n
-  p.casize = end - 12 - n
-  for i in 0..n { p.name[i] = record[12 + i] }
-  for i in 0..p.casize { p.ca[i] = record[12 + n + i] }
-  if record.len - end < 4 then return None
-  let baseend = record.len - 2
-  let baselen = int record[baseend] * 256 + int record[baseend + 1]
-  if baselen > 1024 || baselen > baseend - end - 2 then return None
-  let basepos = baseend - baselen
-  if baselen != 0 then {
-    if let _ = std.http3.base record[basepos..baseend] then {
-      for b in record[basepos..baseend] { push p.readbase b }
-    } else return None
+  var end = 1
+  var tail = record.len - 1
+  if record[0] == 0 then p = publicprofile () else {
+    if record.len < 10 || record.len > 3978 || record[0] != 5 then return None
+    for i in 0..4 { p.ip[i] = record[1 + i] }
+    p.port = u16 record[5] << 8 | u16 record[6]
+    let n = int record[7]
+    end = 10 + n + int record[8] * 256 + int record[9]
+    if n == 0 || n > 253 || end <= 10 + n || end > record.len || p.port == 0 then return None
+    p.namesize = n
+    p.casize = end - 10 - n
+    for i in 0..n { p.name[i] = record[10 + i] }
+    for i in 0..p.casize { p.ca[i] = record[10 + n + i] }
+    if record.len - end < 4 then return None
+    let baseend = record.len - 2
+    let baselen = int record[baseend] * 256 + int record[baseend + 1]
+    if baselen > 1024 || baselen > baseend - end - 2 then return None
+    let basepos = baseend - baselen
+    if baselen != 0 then {
+      if let _ = std.http3.base record[basepos..baseend] then {
+        for b in record[basepos..baseend] { push p.readbase b }
+      } else return None
+    }
+    let caend = basepos - 2
+    let calen = int record[caend] * 256 + int record[caend + 1]
+    if calen > caend - end || calen > p.ca.len - p.casize || calen > 0 && baselen == 0 then return None
+    p.readcasize = calen
+    let capos = caend - calen
+    for i in 0..calen { p.ca[p.casize + i] = record[capos + i] }
+    tail = capos - end
   }
-  let caend = basepos - 2
-  let calen = int record[caend] * 256 + int record[caend + 1]
-  if calen > caend - end || calen > p.ca.len - p.casize || calen > 0 && baselen == 0 then return None
-  p.readcasize = calen
-  let capos = caend - calen
-  for i in 0..calen { p.ca[p.casize + i] = record[capos + i] }
-  let tail = capos - end
   enrolling = Enrollment { }
   if tail == 0 then return Some p
   if tail < 18 || tail > 271 || record[end] != 1 && record[end] != 2 then return None
@@ -482,7 +470,7 @@ fn enroll v ref std.vault.Link, e ref Enrollment, live bool -> bool = {
 -- change before that advances no epoch, since no wake would follow it and
 -- nothing holds the account yet. A coroutine of its own, so that the
 -- stacks of a sign-in are held only while one runs: a cell has 64, and
--- the one that reads the port stays for good.
+-- the development provisioning worker can live for the whole boot.
 type Provision = rec status std.vault.Status, changed bool
 
 fn provision keeper std.vault.Link, enrolling Enrollment, live bool -> Provision = {
@@ -504,7 +492,22 @@ fn provision keeper std.vault.Link, enrolling Enrollment, live bool -> Provision
   done
 }
 
--- The profile port names the relay. The identity comes from the vault,
+-- Queue admission for an identity restored from the vault. The owner handles
+-- the handshake after accepting the request, independently of Home.
+fn connectrestored slot byte, version int -> int = {
+  link.ensure slot version
+  0
+}
+
+-- A locked vault closes the writer when a later device secret opens it.
+fn retryunlock opened rchan arr byte, records wchan arr byte -> int = {
+  let _ = recv opened
+  let _ = send records (copy "\0")
+  0
+}
+
+-- An explicit development boot can supply a profile through the agent.
+-- Both boot paths read the identity from the vault,
 -- which a headless Garden cannot do without. With Home, a locked vault
 -- leaves this cell signed out, and Home asks the person about a reset.
 -- The first identity read is no account change to a session: none ran
@@ -514,40 +517,51 @@ fn provision keeper std.vault.Link, enrolling Enrollment, live bool -> Provision
 -- from main. Main sends to no coroutine of this cell and awaits none: it
 -- only receives. So none that waits on main to read its inbox, as a Home's
 -- worker does with its wake, can close a ring of waits through it.
-fn unlock records rchan arr byte, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
+fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
   var v = keeper
-  var closed = false
-  var carry = buffer 8000 byte
+  var builtin = false
+  var retry = HomeWork { }
+  let records = if let supplied = setup then supplied else {
+    builtin = true
+    let tx, rx = channel arr byte 1
+    try send tx (copy "\0")
+    if let input = opened then retry.worker = Some (go retryunlock input tx)
+    rx
+  }
+  var restore = HomeWork { }
   var ready = false
   var unlocked = false
-  while !closed {
-    if let record = portrecord (clone records) closed carry then {
-      var enrolling = Enrollment { }
-      if record[2] == 2 && record.len == 7 then {
-        if ready then { for i in 0..4 { active.ip[i] = record[3 + i] } }
-      } else if let named = profile record enrolling then {
-        if !ready then { active = named }
-        let work = go provision (std.vault.share v) enrolling ready
-        var done = Provision { status = std.vault.Closed }
-        if let ended = await work then done = ended
-        let open = done.status == std.vault.Ok || done.status == std.vault.Absent
-        if ready && done.changed then {
-          let _ = send wake (copy "\0")
-          if home then { let _ = send notify (copy "") }
-        }
-        if !open then print "Garden AP profile locked\n" else if !unlocked then {
-          unlocked = true
-          print "Garden AP profile unlocked\n"
-        }
-        if !ready && (open || home) then {
-          ready = send out (Some active)
-          serving = ready
-          if ready && home then { let _ = send notify (copy "") }
-          if ready && active.enrolled then { let _ = go link.ensure active.slot epoch }
-        }
-      } else print "Garden AP profile refused\n"
+  for record in records {
+    if record.len == 0 then continue
+    var enrolling = Enrollment { }
+    if let named = profile record enrolling then {
+      if !ready then active = named
+    } else {
+      print "Garden AP profile refused\n"
+      continue
     }
+    let work = go provision (std.vault.share v) enrolling ready
+    var done = Provision { status = std.vault.Closed }
+    if let ended = await work then done = ended
+    let open = done.status == std.vault.Ok || done.status == std.vault.Absent
+    if ready && done.changed then {
+      let _ = send wake (copy "\0")
+      if home then { let _ = send notify (copy "") }
+    }
+    if !open then print "Garden AP profile locked\n" else if !unlocked then {
+      unlocked = true
+      print "Garden AP profile unlocked\n"
+    }
+    let first = !ready
+    if first && (open || home) then {
+      ready = send out (Some active)
+      serving = ready
+      if ready && home then { let _ = send notify (copy "") }
+    }
+    if ready && active.enrolled && (first || done.changed) then restore.worker = Some (go connectrestored active.slot epoch)
+    if builtin && open then break
   }
+  if let pending = restore.worker then { let _ = await pending }
   if !ready then { let _ = send out None }
 }
 
@@ -591,15 +605,20 @@ fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -
 
 -- One channel message fits the cross-cell inline limit. A dropped reader
 -- terminates the request and releases its QUIC connection on scope exit.
+-- Check the response before handing this origin to the filesystem. A
+-- retired HTTP endpoint may still serve a non-success status.
 fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte -> bool = {
   var body = std.http3.Body { reader = std.ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT, idle = fs.transfer.TIMEOUT }, expected = open.size }
   var bytes = arr 3844 byte
   let out, input = channel arr byte
-  if send open.reply fs.transfer.Offer { base = url, body = Some input } then {
-    loop {
-      let n = std.http3.read body s bytes[4..bytes.len]
-      if !send out (fs.transfer.chunk n bytes) || n <= 0 then break
+  var pending = fs.transfer.Offer { body = Some input }
+  loop {
+    let n = std.http3.read body s bytes[4..bytes.len]
+    if let reader = pending.body then {
+      if n < 0 && n != -2 then return false
+      if !send open.reply fs.transfer.Offer { base = url, body = Some reader } then break
     }
+    if !send out (fs.transfer.chunk n bytes) || n <= 0 then break
   }
   true
 }
@@ -667,7 +686,10 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   let service = boot.service
   let tx = boot.out
   let rx = boot.inbox
-  let setup = boot.profile
+  let setup = if let provided = boot.profile then Some provided else {
+    active = publicprofile ()
+    None
+  }
   var q = std.quic.Service { try service }
   let tovault = compartment.tovault
   let fromvault = compartment.vault
@@ -692,7 +714,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     recover = true
     h.worker = Some (go homes channelin records (std.vault.share v) commands out (clone queue))
   }
-  let _ = go unlock (try setup) (std.vault.share v) offer (clone queue) notifyhome recover
+  let _ = go unlock setup compartment.profile (std.vault.share v) offer (clone queue) notifyhome recover
   var t = Transfer { }
   var ready = false
   while !ready {
@@ -783,7 +805,7 @@ fn refresh keeper std.vault.Link -> bool = {
   changed
 }
 
--- The profile port and sharing session outlive the desktop. The old
+-- The AP profile and sharing session outlive the desktop. The old
 -- Home's worker is told to stop and has ended before a new Home is
 -- accepted, so what it was writing to the vault is whole. The vault is
 -- then read again: a Home that ended between its deposit and its BEGIN
