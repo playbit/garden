@@ -12,7 +12,7 @@ type Enrollment = rec
   first int,
   last int
 
-type Device = rec id std.fs.Digest, entry Enrollment
+type Device = rec id std.fs.Digest, entry Enrollment, verifier arr 32 byte
 
 type Record = rec
   magic u64,
@@ -307,8 +307,13 @@ fn verifyroster state ref State, head std.fs.Digest, bytes str, accounts slice s
       if e.reserved != 0 || blobs.same e.writer state.owner || e.scope < 1 || e.role == Reader && (e.first != 0 || e.last != 0) || e.role == Writer && (e.first < 2 || e.last < e.first) then return fs.Denied
       let id = credential state.fs e.account e.writer e.recipient
       var attested = false
+      var verifier = arr 32 byte
       for a in accounts {
-        if blobs.same a.id e.account && std.quic.ed25519.verify a.verifier (std.vault.fsproof std.vault.Device a.id id) e.certificate then attested = true
+        if blobs.same a.id e.account && std.quic.ed25519.verify a.verifier (std.vault.fsproof std.vault.Device a.id id) e.certificate then {
+          verifier = a.verifier
+          attested = true
+          break
+        }
       }
       if !attested then return fs.Denied
       if j > 0 && resolver.names.compare members[j - 1].id id >= 0 then return fs.Damaged
@@ -320,7 +325,7 @@ fn verifyroster state ref State, head std.fs.Digest, bytes str, accounts slice s
           if overlap prior.entry e || !blobs.same prior.id id && (blobs.same prior.entry.writer e.writer || blobs.same prior.entry.recipient e.recipient) then return fs.Denied
         }
       }
-      push members Device { id, e }
+      push members Device { id, e, verifier }
     } else return fs.Damaged
   }
   verified.devices = members

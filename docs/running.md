@@ -1037,20 +1037,24 @@ current policy head. You can discard that packet.
 Boot the owner with `_build/apps/fsremoval.g.bin`,
 `fsconsent=remove.RECIPIENT_ID.PREVIOUS_HEAD`, and a fresh, disjoint
 `fsids=FIRST-LAST` allocation for its next writer epoch. Unlock the owner’s
-vault. This operation supports a filesystem whose only continuing device
-is the founder. It closes the shared epoch and wraps the new epoch key for
-the founder. A reader who kept the old key can still read old ciphertext.
+vault. Garden removes every device of the named account. The founder gets
+the requested interval. Each other continuing writer gets the next interval
+of the same width in device ID order. Choose intervals outside every previous
+writer allocation. Each continuing device keeps its role and subtree.
 
 ```sh
 python3 "$tool" remove _build/owner.peer.sock RECIPIENT_ID PREVIOUS_HEAD removal.notice
 ```
 
-Return the encrypted notice to the removed reader. Boot its Garden with the
-same removal binary and `fsconsent=advance.OWNER_ID.PREVIOUS_HEAD`, unlock
-its vault and run the command below. Garden verifies the founder’s signed
-successor. The next ordinary mount refuses the removed device. New writes
-use the founder’s new key even if the reader stays offline. To retry after
-an interrupted exchange, use the same predecessor, account and writer range.
+Send the same encrypted notice to each other device from the old roster.
+Boot each Garden with the removal binary and
+`fsconsent=advance.OWNER_ID.PREVIOUS_HEAD`, unlock its vault and run the
+command below. Every device verifies the founder’s signed close. A continuing
+device imports its addressed wrap and can open new files after restarting.
+A removed device can still read ciphertext for which it retained an old key.
+New writes use the successor key as soon as the founder commits the removal,
+even if other devices are offline. To retry an interrupted exchange, use the
+same predecessor, account and writer range.
 
 ```sh
 python3 "$tool" advance _build/recipient.peer.sock OWNER_ID PREVIOUS_HEAD removal.notice

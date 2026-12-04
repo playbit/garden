@@ -46,9 +46,10 @@ founding epoch, preserves the owner as writer with a fresh interval, and
 delivers both addressed epoch wraps and the signed groups in the founding
 close. An online founder can retain the encrypted file bodies with the
 blob provider. The joined reader fetches the note on first open and can
-reopen it offline. The founder can remove that reader, write a new file
-under a fresh epoch key and return a signed close to the reader. Other
-continuing devices and person-facing create, join and removal are still open.
+reopen it offline. Removing an account closes the epoch for all its devices.
+Each continuing device receives its own hybrid wrap for the successor, keeps
+its role and subtree, and can open new files. The operator invitation currently
+adds the first reader. Person-facing create, join and removal are still open.
 [Invitation exchange](running.md#verify-an-invited-device)
 
 Use the existing account admission work to establish principals. Specify
