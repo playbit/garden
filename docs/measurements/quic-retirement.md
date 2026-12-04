@@ -122,3 +122,27 @@ four-connection run verified a separate reply on every connection.
 VmHWM was read before termination and wait4 recorded the lifetime peak.
 The stock bulk floor is 128 KiB/s and the per-provider ceiling is 65,536 KiB.
 [Cutover budgets](quic-native.md) · [Final candidate rerun](https://github.com/playbit/garden/pull/44)
+
+## 2026-12-04, HTTP/3 completion and QUIC teardown
+
+Garden `9024b29cd100494201adec7a003ed0c39997267d` includes the cutover
+parent and the HTTP/3 completion fixes. It ran on the M5 Max with the
+macOS, VZ NAT, guest configuration and quic-go peer described above. The
+guest console identified `quicprovider.g.bin`. The development image and
+packaged SDK contained the same 271,892-byte provider, SHA-256
+`a81b8965f81ee069852e0ecbce5322800df46bf2e92ec31dd6c19e1c0297444e`.
+
+| Peer group | Supervisor | Workload | Elapsed (ns) | KiB/s | VmHWM (KiB) | wait4 peak (KiB) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| X25519 | Stock | Bulk | 602,716,791 | 424.7 | — | — |
+| X25519MLKEM768 | Stock | Bulk | 591,262,458 | 433.0 | — | — |
+| X25519 | Measurement | Bulk | 711,827,709 | 359.6 | 2,060 | 17,156 |
+| X25519 | Measurement | Four connections | — | — | 3,568 | 17,028 |
+| X25519MLKEM768 | Measurement | Bulk | 692,503,042 | 369.7 | 2,064 | 17,156 |
+| X25519MLKEM768 | Measurement | Four connections | — | — | 3,576 | 17,156 |
+
+The stock bulk runs verified 262,144 echoed bytes through FIN. Each
+four-connection run verified a separate reply on every connection.
+VmHWM was read before termination and wait4 recorded the lifetime peak.
+The stock bulk floor is 128 KiB/s and the per-provider ceiling is 65,536 KiB.
+[Cutover budgets](quic-native.md) · [Final candidate rerun](https://github.com/playbit/garden/pull/44)
