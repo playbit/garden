@@ -342,18 +342,16 @@ def run(host, native, network, public_account):
                 raise RuntimeError("warm handshake did not reach the fixture")
             time.sleep(.03)
         click("Sign out")
-        # Let the handshake finish after Home submits sign-out. An old
-        # account must not join even when the peer can still admit it.
-        label("Signing out", starts=True)
+        # The local commit must finish while the peer still holds TLS.
+        label("Sign in", timeout=2)
         gate.unlink()
-        label("Sign in")
         deadline = time.monotonic() + 10
         while not (private / "hold-handshake.closed").exists():
             if time.monotonic() >= deadline:
                 raise RuntimeError("old-account handshake did not retire")
             time.sleep(.03)
         assert routes.read_bytes() == previous, "old account joined after sign-out"
-        print("Sign-out retired a pending warm reconnect without publishing presence", flush=True)
+        print("Local sign-out completed with TLS held. The old account did not rejoin", flush=True)
         form("bob")
         key(28)
         label("bob")

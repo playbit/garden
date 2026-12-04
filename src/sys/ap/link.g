@@ -26,7 +26,7 @@ type State = rec
   slot byte,
   account arr 16 byte
 
-type Route = rec out opt wchan Request, home opt wchan bool
+type Route = rec out opt wchan Request, home opt wchan bool, interrupt opt wchan bool
 
 global queue Route
 global generation int
@@ -88,7 +88,18 @@ fn ensure slot byte, version int = {
   }
 }
 
+-- The owner drops the old admission before handling the account fence.
+fn interruptproof route ref Route = {
+  if let wake = route.interrupt then {
+    select {
+      send wake false => { }
+      default => { }
+    }
+  }
+}
+
 fn keep slot byte, account arr 16 byte = {
+  interruptproof queue
   let _ = ask Request { op = Keep, slot = slot, account = account }
 }
 
@@ -185,8 +196,20 @@ fn verify service std.quic.Service, keeper std.vault.Link, profile Profile, vers
   Verified { }
 }
 
+fn verifying service std.quic.Service, keeper std.vault.Link, profile Profile, version int, candidate bool, ready wchan bool -> Verified = {
+  let result = verify service keeper profile version candidate
+  let _ = send ready true
+  result
+}
+
 fn dial state ref State, q ref std.quic.Service, v ref std.vault.Link, p ref Profile, version int, candidate bool -> Grant = {
-  let proof = go verify std.quic.Service { clone q.out } (std.vault.share v) (copy p) version candidate
+  if epoch != version then return Grant { }
+  let notify, done = channel bool 1
+  queue.interrupt = Some (clone notify)
+  let proof = go verifying std.quic.Service { clone q.out } (std.vault.share v) (copy p) version candidate notify
+  let finished = if let ready = recv done then ready else false
+  queue.interrupt = None
+  if !finished || epoch != version then return Grant { }
   if let result = await proof then {
     var checked = result
     if epoch != version then return Grant { }
