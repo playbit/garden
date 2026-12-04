@@ -34,7 +34,7 @@ func TestEchoPeer(t *testing.T) {
 	}
 	defer raw.Close()
 	sock := &lossSocket{PacketConn: raw}
-	l, err := listen(sock, cert, "test", "", nil)
+	l, err := listen(sock, cert, "test", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

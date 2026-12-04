@@ -85,7 +85,8 @@ func run(test, alpn, provider, address, mac string) error {
 		alpn = fmt.Sprintf("garden-echo-%x", nonce)
 	}
 	offered := make(chan bool, 1)
-	l, err := listen(sock, cert, alpn, test, offered)
+	var keys bulkKeys
+	l, err := listen(sock, cert, alpn, test, offered, &keys)
 	if err != nil {
 		return err
 	}
@@ -169,6 +170,9 @@ func run(test, alpn, provider, address, mac string) error {
 	}
 	if test == "loss" && !(loss.initial.Load() && loss.data.Load()) {
 		return fmt.Errorf("loss case did not drop both datagrams")
+	}
+	if test == "bulk" {
+		return keys.check()
 	}
 	return nil
 }

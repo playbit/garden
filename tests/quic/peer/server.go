@@ -113,7 +113,7 @@ func (s *restartSocket) reset(addr net.Addr, long bool) error {
 	return err
 }
 
-func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode string, offered chan<- bool) (*quic.Listener, error) {
+func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode string, offered chan<- bool, keys *bulkKeys) (*quic.Listener, error) {
 	conf := &tls.Config{
 		Certificates: cert, NextProtos: []string{alpn},
 		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},
@@ -163,6 +163,9 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 		MaxIdleTimeout: 15 * time.Second, MaxIncomingStreams: 4, MaxIncomingUniStreams: -1,
 		InitialStreamReceiveWindow: 4096, MaxStreamReceiveWindow: 4096,
 		InitialConnectionReceiveWindow: 32768, MaxConnectionReceiveWindow: 32768,
+	}
+	if mode == "bulk" {
+		qconf.Tracer = keys.trace
 	}
 	if s, ok := sock.(*restartSocket); ok {
 		t := &quic.Transport{Conn: sock, ConnectionIDLength: 8, StatelessResetKey: &s.key}
