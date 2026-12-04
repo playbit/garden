@@ -169,7 +169,8 @@ static int tree_entry(struct unit* u, uint32_t ns, const char* dir_path, const c
     return file_read(u, in, path) != NULL;
 }
 
-/* Standalone texts load the root prelude and the standard device bindings. */
+/* Standalone texts load the root prelude, the standard device bindings and
+ * std.atomic. */
 static int standalone_entry(const char* sub, const char* entry) {
     if (sub[0] == 0)
         return strcmp(entry, "prelude.g") == 0 || strcmp(entry, "std") == 0;

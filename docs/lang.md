@@ -1678,7 +1678,8 @@ references in source order. This determines function, global and stack order. A 
    The last two passes stop at the first failing root.
 
 A standalone `.g` text supplies root-namespace definitions alongside the
-prelude and the standard device bindings. `lang fmt file.g` renders its text.
+prelude, the standard device bindings and `std.atomic`. `lang fmt file.g`
+renders its text.
 `lang check file.g [name]` checks every definition or the specified one and
 its reach. `lang build file.g` uses `main` as entry and includes all text
 definitions, even an unreferenced global’s initializer. `lang hash file.g main`
