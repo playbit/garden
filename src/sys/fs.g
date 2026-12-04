@@ -793,11 +793,8 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   var ready = mounted
   var info = fs.FileInfo { }
   var scope = -1
-  if ready == fs.Ok && (!source || port.scope > 0) then ready = journal.check keeper port.scope port.payload false
-  if ready == fs.Ok && !port.payload && (!source || port.scope > 0) then {
-    let access = resolvescope port.scope scope
-    if !source then ready = access
-  }
+  if ready == fs.Ok && !source then ready = journal.check keeper port.scope port.payload false
+  if ready == fs.Ok && !port.payload && !source then ready = resolvescope port.scope scope
   if ready == fs.Ok && port.payload then {
     let verified = blobs.pin port.blob
     ready = status verified.status
@@ -832,7 +829,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       ready = fs.Denied
     }
     trim prefix
-    if !send port.tx reply || keeper.retired && !source then break
+    if !send port.tx reply || keeper.retired then break
   }
   releasehandles owner
   try send done slot
