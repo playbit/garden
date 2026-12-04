@@ -141,11 +141,14 @@ Migrate the AP's TLS authentication with the operator of its trust anchor.
 
 ## 4. Published symbols
 
-When Garden implements following a publisher, establish which verification
-key the follower trusts for that name. Use ML-DSA to sign the publisher's
-binding of an owned symbol to an available source hash. Include the version
+Defer this milestone until Garden defines who owns a published name,
+who may update it and how a new follower authenticates its publisher key.
+People can already install source by hash and run the pinned revision offline.
+[Published-name design questions](project.md#7-open-questions)
+
+Once that design is in place, use ML-DSA to sign the publisher's binding
+of an owned symbol to an available source hash. Include the version
 and signed update order so a follower can detect replay after restart.
-A person can install a source hash directly and run the pin offline.
 [Published symbols and boot by hash](source_plan.md#sharing-and-boot-from-a-source-root)
 
 **Accept** Publish two revisions, follow the second and reboot. Replaying
