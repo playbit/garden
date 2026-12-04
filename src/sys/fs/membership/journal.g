@@ -210,16 +210,24 @@ fn identify keeper ref std.vault.Link, s ref Subject -> bool = {
   false
 }
 
+-- A cached subject can exercise its grant only on the fully installed head.
+fn mountedgrant s Subject, scope int, writing bool -> std.fs.Status = {
+  use std.fs
+  if !s.valid || !current.pinned || !blobs.same s.fsid current.fs || pending || epocharchive.fence != fs.Ok then return fs.Denied
+  if let e = access current s.id then {
+    let p = ref current.history[current.count - 1]
+    if !blobs.same p.openedfor s.id || !blobs.same p.head epocharchive.selected.head || !blobs.same e.account s.account.id || writing && e.role != Writer then return fs.Denied
+    return tree.access (tree.byid e.scope) (tree.byid scope)
+  }
+  fs.Denied
+}
+
 -- Capture the proposed edit before the vault call. A change of account,
 -- enrolled keys or membership head while signing invalidates the result.
 fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, source int, event str, keeper ref std.vault.Link, out ref buffer byte -> std.fs.Status = {
   use std.fs std.vault
-  let i = slot current head
-  if i < 0 || i + 1 != current.count || current.forked || !current.history[i].complete then return fs.Denied
   if event.len < 152 || event.len > epochwire.BYTES || scope < 1 || source < 0 then return fs.Invalid
-  if !s.valid || !blobs.same s.fsid current.fs || !blobs.same current.history[i].openedfor s.id then return fs.Denied
-  let j = device (ref current.history[i]) s.id
-  if j < 0 || current.history[i].devices[j].entry.role != Writer then return fs.Denied
+  if !blobs.same head epocharchive.selected.head || mountedgrant s scope true != fs.Ok then return fs.Denied
   let h = try decode epochwire.Header event[0..96]
   let e = try decode epochwire.Edit event[96..152]
   let prefix = author current.fs s.id mount
@@ -234,7 +242,7 @@ fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, sou
   if status != vault.Ok then return if status == vault.Full then fs.Full else fs.Denied
   let checked, now = vault.fsstamp keeper s.account.id s.writer s.recipient
   if checked != vault.Ok || !blobs.same now.revision s.stamp.revision || !blobs.same now.selection s.stamp.selection then return fs.Denied
-  if current.forked || current.count != i + 1 || !blobs.same current.history[i].head head then return fs.Conflict
+  if !blobs.same head epocharchive.selected.head || mountedgrant s scope true != fs.Ok then return fs.Conflict
   var bytes = buffer byte
   append bytes header
   append bytes sig
@@ -256,11 +264,7 @@ fn grant keeper ref std.vault.Link, s ref Subject, scope int, writing bool -> st
     opened = true
   }
   if opened && (!identify keeper s || !blobs.same first.id s.id || !blobs.same first.account.verifier s.account.verifier || !blobs.same first.stamp.selection s.stamp.selection) then return fs.Denied
-  if let e = access current s.id then {
-    if pending || writing && e.role != Writer || !blobs.same e.account s.account.id || !blobs.same current.history[current.count - 1].head epocharchive.selected.head || epocharchive.fence != fs.Ok then return fs.Denied
-    return tree.access (tree.byid e.scope) (tree.byid scope)
-  }
-  fs.Denied
+  mountedgrant (copy s) scope writing
 }
 
 fn permits c ref Custody, scope int, payload bool, writing bool -> std.fs.Status = {

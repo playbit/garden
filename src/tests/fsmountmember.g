@@ -67,7 +67,13 @@ fn savereceipt head std.fs.Digest, subject sys.fs.membership.journal.Subject, ow
   mount[0] = 37
   var signed = buffer byte
   let proposed = birth head subject mount
-  assert journal.signedgroup subject head mount 1 0 proposed owner signed == std.fs.Ok
+  for attempt in 0..2 {
+    journal.pending = attempt == 0
+    let result = journal.signedgroup subject head mount 1 0 proposed owner signed
+    if attempt == 0 then {
+      assert result == std.fs.Denied && signed.len == 0
+    } else assert result == std.fs.Ok
+  }
   var verified = buffer byte
   assert fs.membership.statement journal.current signed verified == std.fs.Ok
   var local = fs.Saved { grant = 1, request = std.fs.RequestId { 7, 1 }, info = std.fs.FileInfo { file = 2 }, savepin = true }
