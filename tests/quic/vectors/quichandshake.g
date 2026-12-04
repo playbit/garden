@@ -478,7 +478,20 @@ fn versionnegotiation = {
   assert conn.result == quic.Lost && !conn.closing
 }
 
+-- RFC 9000 section 7.5. Receive the far end before the missing
+-- first byte, independently of the size of the usual ServerHello.
+fn initialwindow = {
+  use std.quic.handshake std.quic.packet
+  var s = handshake.State { }
+  let data = arr 4095 byte
+  assert handshake.feed s packet.Initial 1 data "" 0 0
+  assert s.iready == 0
+  assert !handshake.feed s packet.Initial 4096 "x" "" 0 0
+  assert s.error == std.quic.errors.CRYPTO_BUFFER_EXCEEDED
+}
+
 fn main = {
+  initialwindow ()
   versionnegotiation ()
   hybrid ()
   hybridretry ()
