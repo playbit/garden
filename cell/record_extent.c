@@ -8,6 +8,7 @@ struct draft {
     int64_t                 parent;
     uint64_t                blocks;
     struct record_window    ids;
+    struct extent_reader    reader;
     struct record_manifest* manifest;
     int64_t                 extent;
     int64_t                 index;
@@ -21,8 +22,12 @@ static int          recovered;
 
 struct journal {
     uint8_t  magic[8];
-    uint64_t slots[RECORD_DRAFTS][2];
+    uint64_t slots[RECORD_BASE_DRAFTS][2];
+    uint8_t  seal_magic[8];
+    uint64_t seals[RECORD_SEAL_DRAFTS][2];
 };
+_Static_assert(__builtin_offsetof(struct journal, seal_magic) == 296, "private seal extension");
+_Static_assert(sizeof(struct journal) <= SYS_BLOCK_SIZE, "directory fits one block");
 static int64_t         journal_handle;
 static struct journal* journal;
 static const uint64_t  empty[2];
@@ -46,8 +51,12 @@ static int64_t open_journal(int create) {
     if (!fresh) {
         struct record_window w = { .handle = h };
         r = record_block(&w, 0, 1);
-        if (r >= 0 && memcmp(w.data, "GRDNJNL1", 8))
-            r = KV_E_FORMAT;
+        if (r >= 0) {
+            const struct journal* j = (const struct journal*)w.data;
+            if (memcmp(j->magic, "GRDNJNL1", 8)
+                || (memcmp(j->seal_magic, empty, 8) && memcmp(j->seal_magic, "GRDNSEL1", 8)))
+                r = KV_E_FORMAT;
+        }
         if (r < 0) {
             record_close(&w);
             return r;
@@ -75,21 +84,30 @@ static int64_t open_journal(int create) {
 /* The fixed directory, rather than the append-only KV frontier, absorbs
  * the lifetime of an unpublished edit. A refused commit must restore the
  * previous slot before a different writer can commit the directory. */
+static uint64_t* slot_id(int slot) {
+    return slot < RECORD_BASE_DRAFTS
+             ? journal->slots[slot]
+             : journal->seals[slot - RECORD_BASE_DRAFTS];
+}
+
 static int64_t set_slot(int slot, const uint64_t id[2]) {
     int64_t r = cell_space_prepare(journal);
-    if (r >= 0)
-        memcpy(journal->slots[slot], id, sizeof journal->slots[slot]);
+    if (r >= 0) {
+        if (slot >= RECORD_BASE_DRAFTS)
+            memcpy(journal->seal_magic, "GRDNSEL1", 8);
+        memcpy(slot_id(slot), id, sizeof empty);
+    }
     return r;
 }
 
 static int64_t retire_slot(int slot, int64_t parent, uint32_t flags) {
     uint64_t id[2];
-    memcpy(id, journal->slots[slot], sizeof id);
+    memcpy(id, slot_id(slot), sizeof id);
     int64_t r = set_slot(slot, empty);
     if (r >= 0) {
         r = cell_commit_delete(&journal_handle, 1, &parent, 1, flags);
         if (r < 0)
-            memcpy(journal->slots[slot], id, sizeof id);
+            memcpy(slot_id(slot), id, sizeof id);
     }
     /* A full device may have room for a deletion but no new data page.
      * A later claimant can overwrite the stale ID once the owner is gone. */
@@ -101,7 +119,9 @@ static int64_t retire_slot(int slot, int64_t parent, uint32_t flags) {
 }
 
 static int64_t recover_slot(int slot, uint32_t flags) {
-    const uint64_t* id = journal->slots[slot];
+    if (slot >= RECORD_BASE_DRAFTS && !memcmp(journal->seal_magic, empty, 8))
+        return 0;
+    const uint64_t* id = slot_id(slot);
     if (!id[0] && !id[1])
         return 0;
     int64_t h = cell_space_open(record_owner(), id);
@@ -148,7 +168,7 @@ static int64_t open_draft(struct draft* d, int slot) {
             int64_t handles[] = { journal_handle, h };
             r = cell_commit(handles, 2, 0);
             if (r < 0)
-                memcpy(journal->slots[slot], empty, sizeof empty);
+                memcpy(slot_id(slot), empty, sizeof empty);
         }
     }
     if (r < 0) {
@@ -245,8 +265,16 @@ static int64_t select_extent(struct draft* d, int64_t i) {
     return d->bytes ? 0 : SYS_E_FULL;
 }
 
+/* Keep the source block mapped between adjacent small reads. Any write or
+ * handoff closes this cursor before changing the draft's contents. */
+static void close_draft_reader(struct draft* d) {
+    record_close(&d->reader.window);
+    record_close(&d->reader.ids);
+}
+
 int64_t record_draft_adopt(int slot, int64_t size) {
     struct draft* d = &drafts[slot];
+    close_draft_reader(d);
     if (d->error)
         return d->error;
     if (size < d->entry.size)
@@ -257,6 +285,7 @@ int64_t record_draft_adopt(int slot, int64_t size) {
 
 int64_t record_draft_write(int slot, int64_t offset, const uint8_t* bytes, int64_t size) {
     struct draft* d = &drafts[slot];
+    close_draft_reader(d);
     if (!d->parent) {
         int64_t r = open_draft(d, slot);
         if (r < 0)
@@ -391,17 +420,17 @@ int64_t record_draft_read(int slot, int64_t off, int64_t size, uint8_t* dst, str
     int64_t       r = checkpoint(d);
     if (r < 0)
         return r;
-    struct extent_reader cursor = { 0 };
     r = record_extent_read(
-        d->parent, d->entry.id, d->blocks, d->manifest, &cursor, off, size, dst, hash);
-    record_close(&cursor.window);
-    record_close(&cursor.ids);
+        d->parent, d->entry.id, d->blocks, d->manifest, &d->reader, off, size, dst, hash);
+    if (r < 0 || off + size == d->entry.size)
+        close_draft_reader(d);
     return r;
 }
 
 int64_t record_draft_drop(int slot, uint32_t flags) {
     struct draft* d = &drafts[slot];
-    int64_t       r;
+    close_draft_reader(d);
+    int64_t r;
     if (!d->parent) {
         /* A refused retirement released the live handle. Retry from the
          * durable slot before reporting that the caller's edit is gone. */
@@ -424,7 +453,8 @@ int64_t record_draft_drop(int slot, uint32_t flags) {
 
 int64_t record_draft_finish(int slot, const uint8_t* key, int64_t size, uint32_t flags) {
     struct draft* d = &drafts[slot];
-    int64_t       r = checkpoint(d);
+    close_draft_reader(d);
+    int64_t r = checkpoint(d);
     if (r >= 0)
         r = cell_space_prepare(d->manifest);
     if (r >= 0) {
@@ -438,7 +468,7 @@ int64_t record_draft_finish(int slot, const uint8_t* key, int64_t size, uint32_t
         if (r >= 0) {
             r = record_index(key, &entry, d->parent, journal_handle, flags);
             if (r < 0)
-                memcpy(journal->slots[slot], d->entry.id, sizeof d->entry.id);
+                memcpy(slot_id(slot), d->entry.id, sizeof d->entry.id);
         }
     }
     if (r < 0) {

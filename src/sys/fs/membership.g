@@ -346,11 +346,11 @@ fn importkey state ref State, head std.fs.Digest, id std.fs.Digest, vault ref st
   std.vault.fsimport vault recipient epochname ctx wrapped p.record.commitment
 }
 
--- Statement v1 is this fixed header, its 3,309-byte ML-DSA-65 signature
--- and the epochwire edit/dependencies/facts (the bytes after its local
--- 96-byte header). The header's SHA-256 names a statement independently
--- of signature hedging. A publication sequence is in the signed header
--- and in the edit; both must match.
+-- A statement contains the fixed header, ML-DSA-65 signature and group
+-- body. The body carries an optional copy source, the descriptor count
+-- and IDs, then the edit, dependencies and facts. SHA-256 of the header
+-- names the statement across signature hedges. Header and edit must
+-- carry the same publication sequence.
 type Statement = rec
   magic u64,
   fs arr 16 byte,

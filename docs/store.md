@@ -734,7 +734,13 @@ an immutable record and a directory can coexist at this key.
 
 The directory occupies one 2 MiB block. Offset 0 holds the eight ASCII
 bytes `GRDNJNL1`. At offset 8 are 18 consecutive 16-byte manifest IDs,
-for sixteen filesystem writers, the sequential stage and the receiving stream. A zero slot is empty. Creation commits a new
+for sixteen filesystem writers, the sequential stage and the receiving stream.
+Offset 296 holds either eight zero bytes or ASCII `GRDNSEL1`. The latter
+introduces sixteen more 16-byte slots starting at offset 304. Each file
+handle owns its matching ciphertext slot during a private save. Creating
+the first such draft commits the extension tag with its slot. Earlier
+directories have a zero-filled tail. An earlier reader can use its original
+slots and leaves the extension for a later sweep. A zero slot is empty. Creation commits a new
 manifest together with its slot. A checkpoint commits a written extent and
 its manifest entry together. Rewrites go through the same owner. Publication
 sets the manifest length, installs the immutable index entry and clears the

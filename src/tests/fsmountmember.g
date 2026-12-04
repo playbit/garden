@@ -49,13 +49,17 @@ fn restore = {
 -- The simulated power cut happens after the signed rotation reaches storage.
 global rotation arr sys.fs.membership.journal.SIGNED byte
 
+-- A public download can keep its private edit across network waits.
+-- Closing a local file must leave both its bytes and lease intact.
 fn savereceipt session ref std.fs.Session = {
-  use std.fs
+  use std.fs sys.fs.transfer sys.fs.blobs
   let id = fs.RequestId { 7, 1 }
   let opened = fs.open session "draft" fs.WRITE (fs.any ())
   assert opened.status == fs.Ok
   let wrote, count = fs.write session opened.file 0 "draft"
   assert wrote == fs.Ok && count == 5
+  assert transfer.acquire ()
+  assert recordedit transfer.FETCH_SLOT 0 "fetch" == 0
   var revision = fs.Token { }
   for attempt in 0..3 {
     sys.fs.membership.journal.pending = attempt == 0
@@ -65,10 +69,14 @@ fn savereceipt session ref std.fs.Session = {
       if attempt == 1 then revision = saved.info.revision else assert fs.same saved.info.revision revision
     }
   }
+  var ingress = arr 5 byte
+  assert recordeditread transfer.FETCH_SLOT 0 ingress == 0 && blobs.same ingress "fetch"
+  assert recordadopt transfer.FETCH_SLOT 0 == 0
+  transfer.release ()
   let openedagain = fs.open session "draft" fs.READ (fs.any ())
   assert openedagain.status == fs.Ok
   let bytes = fs.call session fs.Request { op = fs.GET, file = openedagain.file, count = 5 }
-  assert bytes.status == fs.Ok && bytes.count == 5 && sys.fs.blobs.same bytes.data[0..5] "draft"
+  assert bytes.status == fs.Ok && bytes.count == 5 && blobs.same bytes.data[0..5] "draft"
   assert (fs.close session openedagain.file 0 fs.RequestId { }).status == fs.Ok
 }
 

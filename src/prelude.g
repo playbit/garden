@@ -248,7 +248,7 @@ fn recordmount space cap Space -> int
 -- bytes, up to 512 MiB. 0 or a negative error.
 fn recordstage size int -> int
 
--- Write a range to private growable edit slot 0..17. A refused write can
+-- Write a range to private growable edit slot 0..33. A refused write can
 -- poison that edit. Discard it with recordadopt slot 0.
 fn recordedit slot int, off int, bytes str -> int
 
