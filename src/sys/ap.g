@@ -20,6 +20,7 @@ type Boot = rec
 type Profile = rec
   ip arr 4 byte,
   port u16,
+  uploadidport u16,
   readbase buffer 1024 byte,
   name arr 253 byte,
   ca arr 3972 byte,
@@ -38,12 +39,12 @@ type Profile = rec
 global active Profile = Profile { }
 global epoch int = 0
 
--- True once main has the profile. Until then no session runs and no
--- upload signs in: the account read from the vault may yet be replaced by
--- a record's enrollment, and that change advances no epoch.
+-- Sharing and retained uploads wait for the profile. Before then, enrollment
+-- can replace the account read from the vault without advancing the epoch.
 global serving bool = false
 
 fn accountchanged live bool = {
+  link.incompatible = false
   active.generation = active.generation + 1
   if live then {
     epoch = epoch + 1
@@ -58,7 +59,7 @@ resource AMAZON_ROOT_CA_3 "sys/ap/amazon-root-ca-3.der" = v1 "18ce6cfe7bf14e60b2
 
 fn publicprofile -> Profile = {
   let name = "ap.playbit.garden"
-  var p = Profile { port = 443, namesize = name.len, casize = AMAZON_ROOT_CA_3.len }
+  var p = Profile { port = 443, uploadidport = 4434, namesize = name.len, casize = AMAZON_ROOT_CA_3.len }
   for b in "https://blob.garden" { push p.readbase b }
   for i in 0..name.len { p.name[i] = name[i] }
   for i in 0..p.casize { p.ca[i] = AMAZON_ROOT_CA_3[i] }
@@ -76,7 +77,7 @@ fn profile record str, enrolling ref Enrollment -> opt Profile = {
   var end = 1
   var tail = record.len - 1
   if record[0] == 0 then p = publicprofile () else {
-    if record.len < 10 || record.len > 3978 || record[0] != 5 then return None
+    if record.len < 10 || record.len > 3978 || record[0] != 6 then return None
     for i in 0..4 { p.ip[i] = record[1 + i] }
     p.port = u16 record[5] << 8 | u16 record[6]
     let n = int record[7]
@@ -86,8 +87,10 @@ fn profile record str, enrolling ref Enrollment -> opt Profile = {
     p.casize = end - 10 - n
     for i in 0..n { p.name[i] = record[10 + i] }
     for i in 0..p.casize { p.ca[i] = record[10 + n + i] }
-    if record.len - end < 4 then return None
-    let baseend = record.len - 2
+    if record.len - end < 6 then return None
+    p.uploadidport = u16 record[record.len - 2] << 8 | u16 record[record.len - 1]
+    if p.uploadidport == 0 then return None
+    let baseend = record.len - 4
     let baselen = int record[baseend] * 256 + int record[baseend + 1]
     if baselen > 1024 || baselen > baseend - end - 2 then return None
     let basepos = baseend - baselen
@@ -512,12 +515,11 @@ fn retryunlock opened rchan arr byte, records wchan arr byte -> int = {
 -- leaves this cell signed out, and Home asks the person about a reset.
 -- The first identity read is no account change to a session: none ran
 -- before it.
--- Only a Home reads notify: without one, a send there would never end.
 -- The word that the profile is ready goes to Home's side from here and not
 -- from main. Main sends to no coroutine of this cell and awaits none: it
 -- only receives. So none that waits on main to read its inbox, as a Home's
 -- worker does with its wake, can close a ring of waits through it.
-fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, notify wchan arr byte, home bool = {
+fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.Link, out wchan opt Profile, wake wchan arr byte, home bool = {
   var v = keeper
   var builtin = false
   var retry = HomeWork { }
@@ -546,7 +548,7 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
     let open = done.status == std.vault.Ok || done.status == std.vault.Absent
     if ready && done.changed then {
       let _ = send wake (copy "\0")
-      if home then { let _ = send notify (copy "") }
+      link.notifyhome link.queue
     }
     if !open then print "Garden AP profile locked\n" else if !unlocked then {
       unlocked = true
@@ -556,7 +558,7 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
     if first && (open || home) then {
       ready = send out (Some active)
       serving = ready
-      if ready && home then { let _ = send notify (copy "") }
+      if ready then { link.notifyhome link.queue }
     }
     if ready && active.enrolled && (first || done.changed) then restore.worker = Some (go connectrestored active.slot epoch)
     if builtin && open then break
@@ -565,14 +567,12 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
   if !ready then { let _ = send out None }
 }
 
--- Public pending jobs and receipts already use this namespace. Its
--- original port is part of the stored identifier, independent of dialing.
+-- The original upload authority identifies stored jobs even after its AP moves.
 fn providerid p ref Profile -> std.fs.Digest = {
   var identity = buffer 288 byte
   for b in sha256 p.ca[0..p.casize] { push identity b }
-  let port = if p.port == 443 && std.ap.equal p.name[0..p.namesize] "ap.playbit.garden" then u16 4434 else p.port
-  push identity (byte (port >> 8))
-  push identity (byte (port & 255))
+  push identity (byte (p.uploadidport >> 8))
+  push identity (byte (p.uploadidport & 255))
   for b in p.name[0..p.namesize] { push identity b }
   sha256 identity
 }
@@ -740,12 +740,13 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   let offer, result = channel opt Profile
   var h = HomeWork { }
   var recover = false
-  let notifyhome, records = channel arr byte
   if let out = boot.tohome then if let commands = boot.home then {
     recover = true
+    let notifyhome, records = channel bool 1
+    link.queue.home = Some notifyhome
     h.worker = Some (go homes channelin records (std.vault.share v) commands out (clone queue))
   }
-  let _ = go unlock setup compartment.profile (std.vault.share v) offer (clone queue) notifyhome recover
+  let _ = go unlock setup compartment.profile (std.vault.share v) offer (clone queue) recover
   var t = Transfer { }
   var ready = false
   while !ready {
@@ -786,6 +787,8 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     if epoch != version || joined then {
       failures = 0
       missedjoins = 0
+    } else if link.incompatible then {
+      failures = 3
     } else if admitted then {
       failures = 0
       if connection == link.generation then missedjoins = missedjoins + 1 else missedjoins = 0
@@ -795,7 +798,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
       if connection == link.generation then failures = failures + 1
     }
     if failures == 3 then {
-      print "Garden AP sign-in unavailable. Publish or Add to retry.\n"
+      if !link.incompatible then print "Garden AP sign-in unavailable. Publish or Add to retry.\n"
       if t.mode != 0 && !notify source FAILED t.attempt then return
     }
     t.peer = arr 16 byte
@@ -825,7 +828,7 @@ fn status -> arr byte = {
       push label digits[int b % 16]
     }
   }
-  std.account.packet std.account.STATUS 0 label
+  std.account.packet (if link.incompatible then std.account.INCOMPATIBLE else std.account.STATUS) 0 label
 }
 
 -- The vault read again, in a coroutine of its own as provision is.
@@ -841,7 +844,7 @@ fn refresh keeper std.vault.Link -> bool = {
 -- accepted, so what it was writing to the vault is whole. The vault is
 -- then read again: a Home that ended between its deposit and its BEGIN
 -- left a key this cell never heard of.
-fn homes bindings rchan Boot, updates rchan arr byte, keeper std.vault.Link, input rchan arr byte, output wchan arr byte, wake wchan arr byte -> int = {
+fn homes bindings rchan Boot, updates rchan bool, keeper std.vault.Link, input rchan arr byte, output wchan arr byte, wake wchan arr byte -> int = {
   var v = keeper
   var dest = output
   var ready = false
@@ -866,13 +869,9 @@ fn homes bindings rchan Boot, updates rchan arr byte, keeper std.vault.Link, inp
           if ready then { let _ = send dest (status ()) }
         }
       }
-      recv updates message => {
-        if message.len == 0 then {
-          ready = true
-          let _ = send dest (status ())
-        } else {
-          let _ = send dest message
-        }
+      recv updates _ => {
+        ready = true
+        let _ = send dest (status ())
       }
     }
   }

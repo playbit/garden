@@ -403,8 +403,9 @@ the vault.
 The account key never reaches `sys.ap`. Home deposits the key the person
 typed with the vault and tells the AP client the email and the key slot.
 The AP client has the vault expand the deposited key into the Ed25519
-seed, and the vault signs the email and blob login proofs and derives the
-QUIC ticket scope.
+seed. The vault signs the email challenge for AP admission and derives the
+QUIC ticket scope. Each retained upload opens a PUT stream on the admitted
+connection.
 
 | Item in the account's compartment | Kind | Holds |
 | --- | --- | --- |
@@ -474,13 +475,12 @@ A headless enrollment takes the same path. `profile.mjs` deposits the
 account key on the vault's socket and sends the slot, the account ID and
 the email through the development agent. The AP client signs in through the relay
 and confirms the identity when the relay admits the account the host named.
-It keeps no token from that connection. An enrollment may replace a
+The AP client keeps the resume token in memory. An enrollment may replace a
 credential in use, or an identity that no longer reads, as a confirmation
-from Home does. Until the AP client's profile is ready, no sharing
-session runs and no blob upload signs in, so neither can hold an account
-that an enrollment in that time replaces. A tool that ends between its deposit and its profile
-record leaves a key the AP client forgets at the first profile record
-after its next start.
+from Home does. Sharing and retained uploads wait for the AP client's
+profile and use the account admitted on its connection. A tool that ends
+between its deposit and its profile record leaves a key the AP client
+forgets at the first profile record after its next start.
 [Running two Gardens](../ap/guest.md#run-two-gardens)
 
 When Home restarts, the AP client tells the old Home's worker to stop
@@ -522,7 +522,7 @@ finds every item.
 | Sign-in, cancel, refusal, offline reboot, a wrong device secret, the earlier credential under the right one, and reset | [Home harness](../tools/sharing/test-home-signin.py) |
 | A Home that faults and restarts nine times beside the AP client and the filesystem, then signs in with a typed key, and the disk image scanned after it | [Home restart harness](../tools/sharing/test-home-restart.py) |
 | Two accounts on the native QUIC provider, with a wrong device secret before the right one | [AP harness](../tools/sharing/test-ap.py) |
-| A blob upload whose login proof the vault signs | [Blob harness](../tests/blob-transfer.py) |
+| A retained upload on the admitted AP connection | [Blob harness](../tests/blob-transfer.py) |
 | What a signature costs through the vault | [Measurement](measurements/vault-signing.md) |
 
 No inspector reads a cell's memory, so no test looks into the AP client's

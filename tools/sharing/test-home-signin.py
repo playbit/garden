@@ -162,6 +162,18 @@ def run(host, native, network, public_account):
         paste(keys[key_owner or actor])
         label("*" * 23)
 
+    def submit_held(deadline=None):
+        seen = private / "hold-email.seen"
+        seen.unlink(missing_ok=True)
+        if deadline is None:
+            deadline = time.monotonic() + 15
+        key(28)
+        while time.monotonic() < deadline:
+            if seen.exists():
+                return
+            time.sleep(.05)
+        raise RuntimeError("AP did not receive the sign-in request before the deadline")
+
     def local():
         assert root == pong.src(name, "hash", "main", "local.main").split()[0]
         assert pong.src(name, "status", root).startswith("installed")
@@ -236,11 +248,7 @@ def run(host, native, network, public_account):
         local()
         form("alice")
         (private / "hold-email").touch()
-        key(28)
-        deadline = time.monotonic() + 15
-        while not (private / "hold-email.seen").exists():
-            if time.monotonic() > deadline: raise RuntimeError("fixture did not receive the proof")
-            time.sleep(.05)
+        submit_held()
         key(1)
         (private / "hold-email").unlink()
         time.sleep(.4)
@@ -268,13 +276,8 @@ def run(host, native, network, public_account):
         label("*" * 23)
         # A profile record while the relay holds the proof has the AP client
         # read the vault again. The attempt's key must still be there after.
-        (private / "hold-email.seen").unlink(missing_ok=True)
         (private / "hold-email").touch()
-        key(28)
-        deadline = time.monotonic() + 15
-        while not (private / "hold-email.seen").exists():
-            if time.monotonic() > deadline: raise RuntimeError("fixture did not receive the proof")
-            time.sleep(.05)
+        submit_held()
         subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
                         host, port, "garden.test", private / "tls.crt", unlock], check=True, timeout=25)
         time.sleep(.5)
@@ -333,14 +336,17 @@ def run(host, native, network, public_account):
         click("bob")
         gate = private / "hold-handshake"
         gate.touch()
-        pong.src(name, "publish", root)
+        # Publishing again reuses the admitted connection. Drop it while
+        # Bob is serving so its replacement reaches the TLS gate.
+        (private / "disconnect").touch()
         deadline = time.monotonic() + 12
         while not (private / "hold-handshake.seen").exists():
             if time.monotonic() >= deadline:
                 raise RuntimeError("warm handshake did not reach the fixture")
             time.sleep(.03)
         click("Sign out")
-        label("Sign in")
+        # The local commit must finish while the peer still holds TLS.
+        label("Sign in", timeout=2)
         gate.unlink()
         deadline = time.monotonic() + 10
         while not (private / "hold-handshake.closed").exists():
@@ -348,10 +354,17 @@ def run(host, native, network, public_account):
                 raise RuntimeError("old-account handshake did not retire")
             time.sleep(.03)
         assert routes.read_bytes() == previous, "old account joined after sign-out"
-        print("Sign-out retired a pending warm reconnect without publishing presence", flush=True)
+        print("Local sign-out completed with TLS held. The old account did not rejoin", flush=True)
+        form("alice")
+        (private / "hold-email").touch()
+        submit_held()
+        deadline = time.monotonic() + 5  # Alice's admission times out after ten seconds.
+        click("Cancel")
         form("bob")
-        key(28)
+        submit_held(deadline)
+        (private / "hold-email").unlink()
         label("bob")
+        print("Bob reached the AP while Alice’s canceled response was held and completed sign-in", flush=True)
         # Another device secret does not open the vault. Home opens signed
         # out and asks before a reset. Until one, the first secret still
         # opens what the vault kept.
@@ -457,7 +470,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", help="fixture address reachable from the VM")
     parser.add_argument("--public-account-stdin", action="store_true", help="use a dedicated test account from JSON on stdin (printable ASCII email and account_key)")
-    parser.add_argument("--provider", choices=["g"], default="g", help="native Garden QUIC provider")
     parser.add_argument("--network", choices=["fixture", "public"], help="boot without a link and reconnect the running VM")
     parser.add_argument("--native-clipboard", action="store_true", help="use an unlocked Mac window and a named AppKit pasteboard")
     args = parser.parse_args()

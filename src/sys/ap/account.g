@@ -53,7 +53,9 @@ fn retire v ref std.vault.Link, slot byte = if slot != 0 && slot != active.slot 
 -- this cell hears of the attempt, which is after the key's deposit. A
 -- read of the vault between the two still forgets that key. The attempt
 -- then finds none and is refused, and the next one works.
-global claimed arr std.account.KEYSLOTS bool = arr std.account.KEYSLOTS bool
+type Claim = enum#byte Free#0 | Held#1 | Releasing#2
+
+global claims arr std.account.KEYSLOTS Claim
 
 -- A proof for a new slot occupies the instance's single connection. Other
 -- operations can resume on the confirmed account when the dialog settles.
@@ -67,18 +69,18 @@ fn settled a ref Attempts -> bool = {
     a.wait = Some held
     let _ = recv wait
   }
-  !claimed[0] && !claimed[1]
+  claims[0] == Free && claims[1] == Free
 }
 
 -- Claims a slot for an attempt. Not one that an attempt holds or the
 -- identity names.
 fn claim slot byte -> bool = {
-  if slot < 1 || int slot > std.account.KEYSLOTS || slot == active.slot || claimed[int slot - 1] then return false
-  if !claimed[0] && !claimed[1] then {
+  if slot < 1 || int slot > std.account.KEYSLOTS || slot == active.slot || claims[int slot - 1] != Free then return false
+  if claims[0] == Free && claims[1] == Free then {
     let done, wait = channel bool
     attempts = Attempts { Some done, Some wait }
   }
-  claimed[int slot - 1] = true
+  claims[int slot - 1] = Held
   true
 }
 
@@ -86,10 +88,11 @@ fn claim slot byte -> bool = {
 -- identity names it by now, and the slot is free.
 fn release v ref std.vault.Link, slot byte = {
   if slot < 1 || int slot > std.account.KEYSLOTS then return
+  claims[int slot - 1] = Releasing
   if slot != active.slot then link.discard slot
   retire v slot
-  claimed[int slot - 1] = false
-  if !claimed[0] && !claimed[1] then attempts = Attempts { }
+  claims[int slot - 1] = Free
+  if claims[0] == Free && claims[1] == Free then attempts = Attempts { }
 }
 
 -- A failed confirmation can leave the earlier credential current after AP
@@ -152,7 +155,7 @@ fn loadidentity v ref std.vault.Link, live bool, changed ref bool -> std.vault.S
     if uncertain then changed = true
     uncertain = false
   }
-  for slot in 1..std.account.KEYSLOTS + 1 { if !claimed[slot - 1] then retire v (byte slot) }
+  for slot in 1..std.account.KEYSLOTS + 1 { if claims[slot - 1] == Free then retire v (byte slot) }
   result
 }
 

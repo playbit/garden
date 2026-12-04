@@ -365,7 +365,7 @@ fn retirewrite commands rchan arr byte, replies wchan arr byte, status std.quic.
 fn profiles = {
   use sys.ap
   var record = arr 80 byte
-  record[0] = 5
+  record[0] = 6
   record[6] = 1
   record[7] = 1
   record[9] = 1
@@ -377,8 +377,12 @@ fn profiles = {
   assert builtin.casize == 442 && builtin.readcasize == 0 && std.ap.equal builtin.readbase "https://blob.garden"
   -- Existing public upload jobs bind this digest into their durable receipt.
   assert hexhash (ap.providerid builtin) "026daa20714d103c406565380c24631f7884c8e40836a312a189a42318829caa"
-  let relay = try ap.profile record[0..16] e
+  record[16] = 17
+  record[17] = 82
+  var relay = try ap.profile record[0..18] e
   assert relay.casize == 1 && relay.ca[0] == 77 && relay.readbase.len == 0 && relay.readcasize == 0 && e.slot == 0
+  assert relay.port == 1 && relay.uploadidport == 4434
+  assert hexhash (ap.providerid relay) "3ce5dc8f9d58178ea34f854b2124887a96d847ef8079ed352a66caa193dd0d65"
   let url = "https://cdn.test"
   record[12] = 2
   for i in 0..16 { record[13 + i] = byte i }
@@ -387,8 +391,10 @@ fn profiles = {
   record[33] = 99
   record[35] = 2
   for i in 0..url.len { record[36 + i] = url[i] }
-  let end = 38 + url.len
-  record[end - 1] = byte url.len
+  let end = 40 + url.len
+  record[end - 3] = byte url.len
+  if let _ = ap.profile record[0..end] e then panic "zero upload identity port"
+  record[end - 1] = 1
   let enrolled = try ap.profile record[0..end] e
   assert enrolled.readcasize == 2 && enrolled.ca[1] == 88 && enrolled.ca[2] == 99
   assert std.ap.equal enrolled.readbase url
@@ -398,6 +404,6 @@ fn profiles = {
   record[35] = 2
   record[36] = 0
   if let _ = ap.profile record[0..end] e then panic "invalid read origin"
-  record[end - 1] = 255
+  record[end - 3] = 255
   if let _ = ap.profile record[0..end] e then panic "oversized read origin"
 }

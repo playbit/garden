@@ -32,7 +32,35 @@ fn main = {
   assert dials p "https://cdn.test/other" == 0
   httpstatuses ()
   httpbodies ()
+  stoppedget ()
   print "apread: verified configured origin and HTTP response status\n"
+}
+
+-- A peer can finish a GET and stop reading the request before our send
+-- completes. The receive side must still check the response and its FIN.
+fn stoppedget = {
+  use std.quic std.http3
+  var origin = try http3.base "https://cdn.test/objects"
+  for stop in 0..3 {
+    let requests, _ = channel arr byte 5
+    let replies, inbox = channel arr byte 5
+    var s = quic.Stream { requests, inbox }
+    for i in 0..stop + 1 {
+      let op = if i < 2 then quic.Write else quic.Fin
+      let status = if i == stop then quic.StreamReset else quic.Ok
+      assert send replies (encode quic.Header { op, status })
+    }
+    var response = arr 13 byte
+    store response 0 quic.Header { op = quic.WaitRead }
+    let headers = quichttp3.decode "01030000d9" -- HEADERS, :status 200
+    for i in 0..headers.len { response[8 + i] = headers[i] }
+    assert send replies (copy response[0..response.len])
+    assert send replies (encode quic.Header { quic.WaitRead, quic.Eof })
+    assert http3.get s origin (arr 32 byte)
+    var body = http3.Body { }
+    var scratch = arr 1 byte
+    assert http3.read body s scratch == 0
+  }
 }
 
 -- Preload one HTTP/3 HEADERS frame and check the native object's status

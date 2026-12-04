@@ -26,10 +26,30 @@ type State = rec
   slot byte,
   account arr 16 byte
 
-type Route = rec out opt wchan Request
+type Route = rec
+  out opt wchan Request,
+  home opt wchan bool,
+  interrupt opt wchan bool,
+  candidate byte
 
 global queue Route
 global generation int
+
+-- A required feature cannot change on retry with this client. Keep the
+-- saved identity for offline use and retry on account change or reboot.
+global incompatible bool
+
+-- Home reads the current account status on wake or rebind. Its worker
+-- may itself be waiting for the connection owner, so never wait here.
+fn notifyhome route ref Route = {
+  if let tx = route.home then {
+    select {
+      send tx true => { }
+      default => { }
+    }
+    route.home = Some tx
+  }
+}
 
 fn sender route ref Route -> opt wchan Request = {
   if let out = route.out then {
@@ -72,11 +92,25 @@ fn ensure slot byte, version int = {
   }
 }
 
+-- The owner drops the old admission before handling the account fence.
+fn interruptproof route ref Route = {
+  if let wake = route.interrupt then {
+    select {
+      send wake false => { }
+      default => { }
+    }
+  }
+}
+
 fn keep slot byte, account arr 16 byte = {
+  interruptproof queue
   let _ = ask Request { op = Keep, slot = slot, account = account }
 }
 
-fn discard slot byte = { let _ = request Discard slot "" }
+fn discard slot byte = {
+  if queue.candidate == slot then interruptproof queue
+  let _ = request Discard slot ""
+}
 
 fn stop state ref State = {
   generation = generation + 1
@@ -169,8 +203,23 @@ fn verify service std.quic.Service, keeper std.vault.Link, profile Profile, vers
   Verified { }
 }
 
+fn verifying service std.quic.Service, keeper std.vault.Link, profile Profile, version int, candidate bool, ready wchan bool -> Verified = {
+  let result = verify service keeper profile version candidate
+  let _ = send ready true
+  result
+}
+
+-- Discard may have started while the owner was closing the old connection.
 fn dial state ref State, q ref std.quic.Service, v ref std.vault.Link, p ref Profile, version int, candidate bool -> Grant = {
-  let proof = go verify std.quic.Service { clone q.out } (std.vault.share v) (copy p) version candidate
+  if epoch != version || candidate && account.claims[int p.slot - 1] != account.Held then return Grant { }
+  let notify, done = channel bool 1
+  queue.candidate = if candidate then p.slot else byte 0
+  queue.interrupt = Some (clone notify)
+  let proof = go verifying std.quic.Service { clone q.out } (std.vault.share v) (copy p) version candidate notify
+  let finished = if let ready = recv done then ready else false
+  queue.interrupt = None
+  queue.candidate = 0
+  if !finished || epoch != version then return Grant { }
   if let result = await proof then {
     var checked = result
     if epoch != version then return Grant { }
@@ -205,7 +254,7 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
   if epoch != req.version || store.changing != 0 then return Reply { }
   var p = active
   if req.op == Prove then {
-    if p.casize == 0 || req.slot < 1 || req.slot > 2 || !account.claimed[int req.slot - 1] then return Reply { }
+    if p.casize == 0 || req.slot < 1 || req.slot > 2 || account.claims[int req.slot - 1] != account.Held then return Reply { }
     stop state
     p.slot = req.slot
     p.email = req.email
@@ -213,7 +262,7 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
     p.scope = arr 32 byte
     return Reply { grant = dial state q v p req.version true }
   }
-  if !serving || !p.enrolled || p.slot != req.slot then return Reply { }
+  if !serving || !p.enrolled || p.slot != req.slot || incompatible then return Reply { }
   if state.slot != 0 && (state.slot != p.slot || !ap.equal state.account p.account) then return Reply { }
   if state.slot == 0 then {
     var answer = dial state q v p req.version false
@@ -223,7 +272,13 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
       active.token = arr 32 byte
       answer = dial state q v p req.version false
     }
-    if answer.admission != ap.Admitted || epoch != req.version then return Reply { }
+    if epoch != req.version then return Reply { }
+    if answer.admission == ap.Incompatible then {
+      incompatible = true
+      print "Garden AP requires an updated Garden.\n"
+      notifyhome queue
+    }
+    if answer.admission != ap.Admitted then return Reply { }
     active.token = answer.token
     active.scope = answer.scope
   }

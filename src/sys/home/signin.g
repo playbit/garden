@@ -12,6 +12,9 @@ global key std.ui.Field = std.ui.Field { }
 global second bool = false
 global pasting bool = false
 global name buffer 254 byte = buffer 254 byte
+global needsupdate bool
+
+const UPDATENOTICE str = "Update Garden to sign in to this access point."
 
 -- Locked asks the person whether to reset the vault. Unkept says that no
 -- reset can help: this Garden has no key to make a vault with.
@@ -178,8 +181,9 @@ fn reply packet str = {
     unavailable ()
     error = Unconfirmed
     available = false
-  } else if packet[0] == account.STATUS && packet.len <= 263 then {
+  } else if (packet[0] == account.STATUS || serial == 0 && packet[0] == account.INCOMPATIBLE) && packet.len <= 263 then {
     if error == Unconfirmed then error = Clear
+    needsupdate = packet[0] == account.INCOMPATIBLE
     available = true
     trim name
     for b in packet[9..packet.len] { push name b }
@@ -265,14 +269,15 @@ fn submit = {
   ui.again ()
 }
 
-fn width -> int = if name.len == 0 then 16 + 7 * std.text.departure.CELLW else look.min 96 (std.ui.textcells name * std.text.departure.CELLW)
+fn title -> str = if needsupdate then "Update Garden" else name[0..name.len]
+fn width -> int = if name.len == 0 then 16 + 7 * std.text.departure.CELLW else look.min 96 (std.ui.textcells (title ()) * std.text.departure.CELLW)
 
 fn control = {
   use std.ui
   var pressed = false
   if name.len == 0 then pressed = look.darkbutton 740 (if error == Unconfirmed then "Account" else "Sign in") false else {
     let p = ui.press 740 ui.Box { w = width (), h = look.ROW, along = ui.Center }
-    ui.cut name look.WHITE ui.Start
+    ui.cut (title ()) look.WHITE ui.Start
     ui.close ()
     pressed = p.clicked
   }
@@ -314,7 +319,9 @@ fn view = {
       cancel ()
       return
     }
-    if code == ui.KEY_ENTER then submit () else if !pending && editing () then {
+    if code == ui.KEY_ENTER then {
+      if !needsupdate then submit ()
+    } else if !pending && editing () then {
       if available && code == 47 && ui.keymods[i] == std.scene.MOD_META then {
         clip.requestpaste ui.keygestures[i]
       } else if code == 15 then {
@@ -338,11 +345,12 @@ fn view = {
     entry 1 (ref email) "Email" false
     entry 2 (ref key) "Account key" true
   }
+  if needsupdate then ui.para UPDATENOTICE look.BLACK
   match error {
     Clear => { }
     Missing => ui.para "Enter your email and account key." look.BLACK
     Refused => ui.para "Email or account key was refused." look.BLACK
-    Incompatible => ui.para "Update Garden to sign in to this access point." look.BLACK
+    Incompatible => ui.para UPDATENOTICE look.BLACK
     Offline => ui.para "Sign-in service is unreachable." look.BLACK
     Unconfirmed => ui.para "Reopen Garden to check your sign-in." look.BLACK
     Locked => ui.para "This Garden cannot open its vault. Reset the vault to sign in. A reset forgets every secret the vault keeps." look.BLACK

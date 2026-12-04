@@ -253,7 +253,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
                     private / "tls.crt", private / (actor + ".unlock")]
             if enroll:
-                # The vault takes the account key. The upload's proof is the vault's signature.
+                # The vault signs the AP sign-in challenge. PUT uses that admitted connection.
                 provision += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
             env = {**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]}
             if args.read_ca:
@@ -391,7 +391,6 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="AP IPv4 address reachable by the Garden VMs")
-    parser.add_argument("--provider", choices=["g"], default="g", help="native Garden QUIC provider")
     parser.add_argument("--ap-ssh", help="isolated Linux AP SSH destination (verified host key)")
     parser.add_argument("--ap-ssh-config", type=Path, help="optional OpenSSH config for the AP host")
     parser.add_argument("--ap-volume", type=Path, help="absolute remote AP staging mount")
