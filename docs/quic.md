@@ -212,8 +212,9 @@ While offering early data, the client applies the remembered peer idle
 timeout, with a floor of three probe timeouts and a five-second handshake
 deadline. The authenticated handshake supplies the new idle timeout.
 The provider returns connection and stream capabilities after verifying
-the server Finished.
-On a cold connection or declined early data it sends the prefix in 1-RTT.
+the server Finished. The AP caller supplies only its 41-byte Resume
+frame as the prefix. Join and PUT open their own streams after admission.
+On a cold connection or declined early data the provider sends the prefix in 1-RTT.
 TLS HelloRetryRequest remains unsupported. [QUIC and TLS](https://www.rfc-editor.org/rfc/rfc9001.html#section-4.6)
 
 The native provider holds four connection slots, four locally initiated and
@@ -231,8 +232,8 @@ Use a built checkout for the RFC vectors and the independent peer.
 
 ```sh
 gmake quic-vectors
-gmake quic-echo
-gmake quic-echo QUIC_CASE=pqc
+gmake quic-echo QUIC_PROVIDER=_build/apps/quicprovider.g.bin
+gmake quic-echo QUIC_PROVIDER=_build/apps/quicprovider.g.bin QUIC_CASE=pqc
 ```
 
 For cutover, the 256 KiB verified echo must deliver at least 128 KiB/s.

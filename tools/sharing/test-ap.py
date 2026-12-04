@@ -35,9 +35,11 @@ def wait_log(instance, text, seconds=15, count=1):
     raise RuntimeError(f"{instance} did not report {text!r} {count} times, see {path}")
 
 
-def start_relay(private, host, port, cut_size=0):
+def start_relay(private, host, port, cut_size=0, blob_dir=None):
     env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
            "GARDEN_TEST_LISTEN": f"{host}:{port}", "GARDEN_TEST_CUT_BYTES": str(cut_size)}
+    if blob_dir:
+        env["GARDEN_TEST_BLOBS"] = str(blob_dir)
     fixture = os.environ.get("GARDEN_AP_FIXTURE")
     if not fixture:
         raise SystemExit("Set GARDEN_AP_FIXTURE to the AP test peer (see ap/guest.md).")
@@ -65,7 +67,7 @@ def check_capture(path):
 
 def check_routes(path, *wanted):
     rows = [line.split() for line in path.read_text().splitlines()]
-    if any(len(row) != 5 or row[4] != "0x11ec" for row in rows):
+    if any(len(row) != 6 or row[4] != "0x11ec" for row in rows):
         raise RuntimeError("Go AP did not report X25519MLKEM768 on every authenticated Join")
     routes = {" ".join(row[:2]) for row in rows}
     expected = {f"{actor} {route}" for actor in ("alice", "bob") for route in wanted}
@@ -159,6 +161,7 @@ def halt_guests(names):
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
+    parser.add_argument("--provider", choices=["g"], default="g", help="native Garden QUIC provider")
     args = parser.parse_args()
     os.umask(0o077)
     tag = secrets.token_hex(4)
@@ -181,6 +184,27 @@ def run_pair(host, author, recipient):
             cells += ["quic=2", "quic_client=3", "peer=3", "vault=4", "mac=" + guest_mac(role)]
             binaries += ["_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin", "_build/apps/vault.g.bin"]
         boot_guest(live, instance, *cells, *binaries)
+        if network:
+            wait_log(instance, b"quicprovider.g.bin")
+
+    def disconnect():
+        ended = private / "disconnected"
+        ended.unlink(missing_ok=True)
+        (private / "disconnect").touch()
+        deadline = time.monotonic() + 10
+        while not ended.exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("fixture did not close its live QUIC connections")
+            time.sleep(.03)
+
+    def wait_routes(start, route=None):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            rows = [line.split() for line in (private / "routes").read_text().splitlines()[start:]]
+            if {row[0] for row in rows if route is None or row[1] == route} == {"alice", "bob"}:
+                return
+            time.sleep(.03)
+        raise RuntimeError(f"missing {route} memberships in {rows}")
 
     def halt(instance):
         pong.garden("halt", instance)
@@ -238,6 +262,11 @@ def run_pair(host, author, recipient):
         pong.src(author, "publish", old)
         retired = private / ((private / "bob.id").read_text() + ".retired")
         retired.touch()
+        # Drop Bob's existing admission and any resume tokens before the
+        # authority starts denying fresh lookups.
+        relay.terminate()
+        relay.wait(timeout=5)
+        relay, port = start_relay(private, host, port, 73 + len(packs[1]))
         pong.src(recipient, "add", old)
         failure = pong.status(recipient, old, "failed", 0, 0, timeout=75)
         if retired.read_text().splitlines() != ["denied"] * 3:
@@ -266,28 +295,31 @@ def run_pair(host, author, recipient):
             raise RuntimeError("unable to set up cold fetch")
         pong.src(recipient, "add", old)
         print("cold", pong.status(recipient, old, "installed", 10, 776), flush=True)
+        # A topic change keeps the AP session. Lose the transport explicitly
+        # to exercise a resumed handshake and the replay-safe prefix.
+        for route in (None, "accept"):
+            # The first CONNECT_OPEN after cold SignIn obtains a scoped TLS
+            # ticket. The next one can use it for accepted 0-RTT.
+            start = len((private / "routes").read_text().splitlines())
+            disconnect()
+            pong.src(author, "publish", old)
+            pong.src(recipient, "publish", old)
+            wait_routes(start, route)
         early = (private / "early").read_text().splitlines()
-        if not early or set(early) != {"0 0 74 false"}:
-            raise RuntimeError(f"expected only the 74-byte Resume and Join on early stream 0, saw {early}")
-        print("Verified native 0-RTT Resume and Join on stream 0", flush=True)
-        routes = private / "routes"
-        # Rejoin the same topic to force a new warm connection for the
-        # author even if initial publish commands were coalesced.
-        authors = sum(line.startswith("alice accept ") for line in routes.read_text().splitlines())
-        pong.src(author, "publish", old)
-        deadline = time.monotonic() + 15
-        while sum(line.startswith("alice accept ") for line in routes.read_text().splitlines()) == authors:
-            if time.monotonic() >= deadline:
-                raise RuntimeError("author did not authenticate with accepted early data")
-            time.sleep(.03)
-        check_routes(routes, "cold", "accept")
+        if not early or set(early) != {"0 0 41 false"}:
+            raise RuntimeError(f"expected only the 41-byte Resume on early stream 0, saw {early}")
+        print("Verified native 0-RTT Resume on stream 0", flush=True)
+        check_routes(private / "routes", "cold", "accept")
         for instance in (author, recipient):
             for mode in (b"full", b"resumed"):
-                wait_log(instance, b"quic: garden-ap/2 X25519MLKEM768 (0x11ec) " + mode)
+                wait_log(instance, b"quic: garden-ap/3 X25519MLKEM768 (0x11ec) " + mode)
         (private / "reject-early").touch()
+        start = len((private / "routes").read_text().splitlines())
+        disconnect()
         pong.src(author, "publish", new)
         pong.src(recipient, "add", new)
         print("edit", pong.status(recipient, new, "installed", 3, 355), flush=True)
+        wait_routes(start, "decline")
         check_routes(private / "routes", "decline")
         joins = [line.split() for line in (private / "routes").read_text().splitlines()]
         for actor in ("alice", "bob"):
@@ -295,7 +327,7 @@ def run_pair(host, author, recipient):
             if {j[3] for j in admissions} != {"0", "1"}:
                 raise RuntimeError(f"{actor} needs a cold lookup and a locally resumed Join")
             if len({j[2] for j in admissions}) != len(admissions):
-                raise RuntimeError(f"{actor} reused a peer ID across connections")
+                raise RuntimeError(f"{actor} reused a peer ID across memberships")
         print("Verified fresh peer IDs and zero authority reads on reconnect", flush=True)
         check_capture(private / "capture")
         (private / "unexpected-left").touch()
@@ -303,9 +335,9 @@ def run_pair(host, author, recipient):
         deadline = time.monotonic() + 15
         while not (private / "unexpected-left.closed").exists():
             if time.monotonic() >= deadline:
-                raise RuntimeError("guest did not report application close 1 for an unexpected Left")
+                raise RuntimeError("guest left the malformed topic stream open")
             time.sleep(.03)
-        print("Verified guest protocol close 1", flush=True)
+        print("Verified malformed reply ended the topic stream", flush=True)
         relay.terminate()
         relay.wait(timeout=5)
         missing = secrets.token_hex(32)

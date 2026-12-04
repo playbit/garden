@@ -1,5 +1,4 @@
--- Discovery uses the AP profile store, independently of blob record tests.
--- A local QUIC service records whether the read reached the dial step.
+-- A cold signed-out read uses only the configured HTTP/3 origin.
 fn countdials requests rchan std.quic.Request -> int = {
   var count = 0
   for request in requests {
@@ -25,33 +24,15 @@ fn dials p ref sys.ap.Profile, base str -> int = {
 
 fn main = {
   use sys.ap
-  trim ap.readbases
-  var p = ap.Profile { blobport = 443, namesize = 1, casize = 1 }
+  var p = ap.Profile { port = 443, namesize = 1, casize = 1 }
   p.name[0] = 97
-  let old = ap.discoverystart ()
-  let new = ap.discoverystart ()
-  assert ap.rememberbase p new "https://new.test"
-  assert !ap.rememberbase p old "https://old.test"
-  assert !ap.rememberbase p (ap.discoverystart ()) "invalid"
-  assert std.ap.equal (ap.cachedbase p) "https://new.test"
-  assert dials p "" == 1 && dials p "https://new.test" == 1
-  assert dials p "https://new.test/other" == 0
-  let pending = ap.discoverystart ()
-  ap.retirediscovery ()
-  assert !ap.rememberbase p pending "https://obsolete.test"
-  p.ip[0] = 1
-  assert std.ap.equal (ap.cachedbase p) "https://new.test"
-  p.name[0] = 98
-  assert (ap.cachedbase p).len == 0
-  assert ap.rememberbase p (ap.discoverystart ()) "https://other.test"
-  assert dials p "https://new.test" == 0
-  p.name[0] = 97
-  assert std.ap.equal (ap.cachedbase p) "https://new.test"
-  p.blobport = 0
-  assert dials p "https://new.test" == 0 && dials p "" == 0
+  assert dials p "" == 0
+  for b in "https://cdn.test/objects" { push p.readbase b }
+  assert dials p "" == 1 && dials p "https://cdn.test/objects" == 1
+  assert dials p "https://cdn.test/other" == 0
   httpstatuses ()
   httpbodies ()
-  print "apdiscovery: verified provider origins and HTTP response status\n"
+  print "apread: verified configured origin and HTTP response status\n"
 }
 
 -- Preload one HTTP/3 HEADERS frame and check the native object's status

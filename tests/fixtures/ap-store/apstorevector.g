@@ -1,4 +1,4 @@
--- Independent bytes in ap/testdata/v2.json. Account and peer IDs are
+-- Independent bytes in ap/testdata/v3.json. Account and peer IDs are
 -- deliberately different; membership uses the account returned by SignedIn.
 fn main = {
   use sys.ap.store std.ap
@@ -46,7 +46,7 @@ fn deferred cut int = {
   let out, requests = channel quic.Request
   var q = quic.Service { out }
   let job = go deferredpeer requests cut
-  let c, s = ap.openrelay p q (arr 32 byte) true
+  let c, s = ap.openrelay p q
   if let _ = c then assert cut == 0 else assert cut != 0
   if let _ = s then assert cut == 0 else assert cut != 0
   assert try await job
@@ -59,7 +59,7 @@ fn deferredpeer requests rchan std.quic.Request, cut int -> bool = {
   let commands, opens = channel arr byte
   let replies, offers = channel quic.StreamOffer
   if cut == 1 then {
-    sys.ap.account.fence ()
+    sys.ap.account.fence 0 (arr 16 byte)
     sys.ap.store.settled ()
   }
   assert send q.reply (quic.ConnOffer { head = quic.Header { op = quic.Connect }, out = Some commands, inbox = Some offers })
@@ -72,7 +72,7 @@ fn deferredpeer requests rchan std.quic.Request, cut int -> bool = {
   let writer, writes = channel arr byte
   let ack, results = channel arr byte
   if cut == 2 then {
-    sys.ap.account.fence ()
+    sys.ap.account.fence 0 (arr 16 byte)
     sys.ap.store.settled ()
   }
   assert send replies (quic.StreamOffer { head = quic.Header { op = quic.Open }, out = Some writer, inbox = Some results })
@@ -81,7 +81,7 @@ fn deferredpeer requests rchan std.quic.Request, cut int -> bool = {
     return true
   }
   let frame = try recv writes
-  assert frame.len == 82 && frame[12] == std.ap.RESUME && frame[13] == 91 && frame[49] == std.ap.JOIN
+  assert frame.len == 49 && frame[12] == std.ap.RESUME && frame[17] == 91
   send ack (encode quic.Header { op = quic.Write })
 }
 
@@ -214,10 +214,9 @@ fn retryselection = {
   assert store.retrygeneration == sys.ap.active.generation
   let timer, arms = channel arr byte 1
   let ticks, expired = channel quic.StreamOffer 1
-  let service, calls = channel quic.Request
   let owner, input = channel arr byte
   let control, frames = channel arr byte
-  let worker = go store.serve quic.Service { service } quic.RetryClock { timer, expired } link input control
+  let worker = go store.serve quic.RetryClock { timer, expired } link input control
   let delay = try recv arms
   assert load u32 delay 0 == 100
   assert send ticks quic.StreamOffer { head = quic.Header { quic.WaitRetry, quic.Ok } }
@@ -225,7 +224,6 @@ fn retryselection = {
   drop owner
   let _ = try await worker
   assert store.retrygeneration == 0
-  drop calls
   drop frames
 }
 

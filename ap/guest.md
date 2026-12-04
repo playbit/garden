@@ -4,17 +4,21 @@ The milestone 13 source owner and the `sys.ap` client share one conversation at 
 The source owner keeps the graph, verified cache and pins. The AP cell
 selects peers, and authenticates and encrypts messages. The
 [vault](../docs/vault.md) keeps the Playbit account key and signs the AP
-cell's proofs. The AP cell speaks [garden-ap/2](protocol.md) over the
+cell's proofs. The AP cell speaks [garden-ap/3](protocol.md) over the
 [QUIC cell's public stream interface](../docs/quic.md).
 
 ```mermaid
 flowchart LR
   M[Mac runner] -->|Device secret| V[Vault cell]
-  M -->|Relay address and trust anchor| A[Garden AP cell]
+  M -->|AP and CDN profiles| A[Garden AP cell]
   V <-->|Proofs and identity| A
   S[Source owner and Pong codec] <-->|Local Channel| A
-  A <-->|Authenticated stream| Q[QUIC cell]
-  Q <-->|UDP| R[Garden AP server]
+  F[Filesystem] <-->|Retained PUT or read| A
+  A <-->|Connections and streams| Q[QUIC cell]
+  Q <-->|One authenticated connection over UDP 443| R[Garden AP server]
+  Q <-->|Signed-out HTTP/3 reads| CDN[blob.garden]
+  R -->|Payload then descriptor| B[Private bucket]
+  CDN -->|Read on cache miss| B
   R <-->|Directed envelopes| P[Other Garden]
 ```
 
@@ -23,9 +27,8 @@ flowchart LR
 Build Garden with `gmake`. The AP integration tests take a standalone test
 peer in `GARDEN_AP_FIXTURE`. It supplies disposable accounts and lets the
 harness interrupt and resume the connection. The PQC acceptance reads
-the negotiated TLS group from the Go peer for each relay join, blob
-upload connection and discovery connection. Build a garden-ap checkout
-that includes the [group observations](https://github.com/playbit/garden-ap/pull/6).
+the negotiated TLS group and which connection owns each topic stream.
+Build the fixture from the garden-ap revision paired with this Garden build.
 
 ```sh
 mkdir -p _build
@@ -39,7 +42,7 @@ with fresh identities and an ephemeral port, and creates two named stores.
 
 ```sh
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
-  python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)"
+  python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)" --provider g
 ```
 
 For a named profile, boot the gateway, source owner, transport, AP cell
@@ -94,37 +97,24 @@ mark an outstanding Publish or Add as failed and return the adapter to waiting f
 the next Publish or Add. A locked profile accepts another unlock attempt.
 The source store remains usable when the adapter closes.
 
-Garden.app and the short-form profile use UDP 443 for the public relay and
-4434 for its blob listener. An explicit profile can name the two ports as
-`RELAY-PORT,PUBLIC-BLOB-PORT`. A profile with a public blob port uses opcode 3
-and appends the port as a big-endian u16. A relay-only profile uses opcode 1.
-Set `GARDEN_BLOB_CA` to a PEM certificate when the read origin has its own
-trust anchor. The profile writer then emits opcode 4, with the read CA in DER,
-its big-endian u16 length, and the blob port appended in that order. Both
-anchors must fit in the same 3,980-byte profile record. With a blob port,
-the vault signs the upload proof for `garden-blob/2`. The AP cell closes the upload
-connection on account replacement or sign-out. It discovers the read base
-separately over `garden-info/1` at profile unlock and relay reconnect. Its
-profile space remembers up to eight providers, keyed by the verified TLS
-name, blob port and CA. A signed-out reader can use that base after reboot
-or while the AP is offline.
+Garden.app and the short-form profile use UDP 443 on `ap.playbit.garden`.
+The profile also supplies the read origin, `https://blob.garden` in the
+public build. For a custom profile set `GARDEN_BLOB_READ_BASE` to the
+absolute HTTPS base and `GARDEN_BLOB_CA` when the read origin has a
+separate trust anchor. In profile opcode 5, append the read CA in DER and
+its big-endian u16 length, followed by the ASCII read base and its
+big-endian u16 length. Both follow the optional enrollment. The complete
+record fits in 3,980 bytes.
 
-A profile upgraded to `ap.playbit.garden` needs to discover the HTTPS blob
-origin once under the new TLS name. With the blob service enabled, open
-Garden on a network allowed to reach UDP 4434 so it can cache the origin.
-Until then, sign-in can succeed on UDP 443 while Add fails for a program
-that needs an uncached asset. After discovery, the guest can read missing
-assets from any network that can reach the cached HTTPS origin.
-
-For a cold read the native guest negotiates `h3` with the advertised HTTPS
-origin and requests the descriptor and payload without credentials. An
+For a cold read the native guest negotiates `h3` with that origin and
+requests the descriptor and payload without credentials. An
 origin at the profile's TLS name can use the configured IP. Other names
 resolve in the guest. The guest checks the TLS certificate
 against the read hostname and the independently configured read CA. Profiles that omit a separate
 read CA use the AP profile's CA for both hostnames. The browser host supplies anonymous read bodies
 over its dedicated port. Both paths use the filesystem's descriptor, length
 and SHA-256 checks before publishing the local record.
-[Discovery and object format](protocol.md#retained-blobs-over-garden-blob2)
+[Read origin and object format](protocol.md#retained-blobs)
 
 ## One selected store
 
@@ -140,9 +130,9 @@ The owner gives the snapshot grant and APPLY endpoint directly to KVR.
 
 In the second AP boot message the optional byte writer at slot 1 carries
 Pair and End to KVR. The optional byte reader at slot 2 receives selections.
-When both are present, AP proves its current identity on a separate
-`garden-ap/2` connection. The source connection can publish and fetch
-while the selected store is active.
+When both are present, AP joins the selected store on its own stream on the
+authenticated connection. The source topic and a retained upload can each
+use another stream at the same time.
 
 ```mermaid
 sequenceDiagram
@@ -151,7 +141,7 @@ sequenceDiagram
     participant Relay
     participant KVR
     Owner->>AP: Account generation and logical ID
-    AP->>Relay: Sign in and join derived store topic
+    AP->>Relay: Join derived store topic on a new stream
     Relay-->>AP: Joined and ordered Presence
     AP->>KVR: Pair with account and pair generations, peer IDs and fresh endpoint
     KVR->>AP: One frame on the endpoint
@@ -168,7 +158,7 @@ private Memory until the final tag verifies. Frames through 4,000 bytes
 cross the local endpoint inline. Larger frames cross as a little-endian
 length and one read-only Memory gift, up to 1,050,118 bytes.
 [Derivations and membership](../docs/sharing.md#select-the-replica-and-find-the-peer)
-· [Byte vectors](testdata/v2.json)
+· [Byte vectors](testdata/v3.json)
 
 Use the test relay from the two-Garden recipe above. The first command
 runs the byte vectors, including a maximum-size frame and a bad final tag.
@@ -211,12 +201,10 @@ retires that offer and its keys. Sign out forgets the identity and its
 keys and retires the sharing conversation. Local source, installed
 versions and pins belong to the source owner.
 
-Headless Gardens can include Join with Resume in the early prefix. When Home
-manages the account, the guest sends Resume alone and checks the account
-epoch on the authenticated stream before submitting Join.
-
-The AP cell keeps its resume token in memory. A disconnect starts a new
-connection, peer ID, sequence and membership view. A denied token triggers
+Stream 0 admits the account and receives renewal tokens. The only early
+request is Resume. After admission the AP cell opens each topic or upload
+stream on the same connection. It keeps the resume token in memory. Each
+rejoin gets a fresh sender ID, sequence and membership view. A denied token triggers
 email sign-in on a fresh connection. Sign-out clears the account and retires
 the private scope used for QUIC tickets.
 
@@ -274,10 +262,10 @@ With the same test peer, run the two-store acceptance from Garden:
 
 ```sh
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
-  python3 tests/blob-transfer.py --host "$(ipconfig getifaddr en0)"
+  python3 tests/blob-transfer.py --host "$(ipconfig getifaddr en0)" --provider g --size-mib 1
 ```
 
 It interrupts a PUT, restarts the provider, and reopens the receipt. A
-signed-out Garden discovers the independent read origin, reboots with the
-AP stopped, and fetches both immutable objects from its cached base. The
+fresh signed-out Garden fetches both immutable objects over HTTP/3 from the
+configured base with the AP stopped. The
 fixture also exercises empty and shared payloads and failed verification.

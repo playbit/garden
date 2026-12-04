@@ -368,17 +368,17 @@ fn agreement = {
 -- and HKDF-SHA256 over Go's encapsulated secret followed by the DH result.
 fn hybridclient s ref std.quic.handshake.State, cached ref std.quic.handshake.Ticket -> arr byte = {
   let scalar = decode "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
-  std.quic.handshake.begin s (arr 32 byte) scalar (decode "662f991d44c84d2580dd89393968ec2ddd33b905195c3596ec5293cd714f78cbc843f5583d31b7593c28859da3a127764d124352b6a7cc5b87d74ffc22894e05") "localhost" "garden-ap/2" "anchor" (decode "0f086162636465666768") "12345678" cached 10 0 true
+  std.quic.handshake.begin s (arr 32 byte) scalar (decode "662f991d44c84d2580dd89393968ec2ddd33b905195c3596ec5293cd714f78cbc843f5583d31b7593c28859da3a127764d124352b6a7cc5b87d74ffc22894e05") "localhost" "garden-ap/3" "anchor" (decode "0f086162636465666768") "12345678" cached 10 0 true
 }
 
 fn hybrid = {
   use std.quic.tls std.quic.handshake std.quic.packet std.quic.errors
   let s = ref conn.hs
-  assert tls.requireshybrid "garden-ap/2" && tls.requireshybrid "garden-blob/2" && tls.requireshybrid "garden-info/1"
-  assert !tls.requireshybrid "h3" && !tls.requireshybrid "garden-ap/20"
+  assert tls.requireshybrid "garden-ap/3"
+  assert !tls.requireshybrid "h3" && !tls.requireshybrid "garden-ap/30"
   var cached = handshake.Ticket { }
   let client = hybridclient s cached
-  assert client.len == 1354 && quiccrypto.same (sha256 client) (decode "ee9c7bedbb7570d9cc79b9d96dd53b6e30da040bf5a908c421d183d6ff56606a")
+  assert client.len == 1354 && quiccrypto.same (sha256 client) (decode "5eef8992f42161ed8097808a69c2c9a4a2729e2b6ac7d691f78174ce9ced0d96")
 
   var server = arr 1178 byte
   var p = 0
@@ -390,7 +390,7 @@ fn hybrid = {
   assert handshake.feed s packet.Initial 1020 server[1020..p] "ABCDEFGH" 10 0 && !s.hsready
   assert handshake.feed s packet.Initial 0 server[0..1024] "ABCDEFGH" 10 0
   assert s.hsready && s.group == tls.X25519MLKEM768
-  assert quiccrypto.same s.secrets.server (decode "2c635e76ff6d737fc9d4129eaa3bdd25935ac1e89ab12fe4fd954be815a2f521")
+  assert quiccrypto.same s.secrets.server (decode "43a34584c53129ecf073cffd1c818ec7bcb2d39c562f6a8d6385494a1cfb84f1")
 
   -- Same endpoint, ALPN, trust anchor and valid lifetime. Only a ticket
   -- issued under the required exchange may carry a PSK or early data.
@@ -412,7 +412,7 @@ fn hybridretry = {
   var entropy = arr 152 byte
   for i in 0..entropy.len { entropy[i] = byte i }
   var ticket = std.quic.handshake.Ticket { }
-  assert transport.start conn "localhost" "garden-ap/2" "anchor" entropy 0 10 ticket "" == quic.Ok
+  assert transport.start conn "localhost" "garden-ap/3" "anchor" entropy 0 10 ticket "" == quic.Ok
   let hello = copy conn.hs.transcript[0..conn.hs.used]
   assert hello.len > 1200
   assert (transport.drive conn 0).len == 1200 && (transport.drive conn 0).len == 1200

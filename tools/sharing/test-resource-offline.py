@@ -106,10 +106,10 @@ def run(host, private, evidence):
 
     def profile(name, actor, enroll):
         args = ["node", repo / "host/macos/profile.mjs", build / (name + ".account"),
-                host, rport + "," + port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
+                host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
         if enroll:
             args += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), actor + "@example.invalid"]
-        subprocess.run(args, check=True, timeout=15)
+        subprocess.run(args, check=True, timeout=15, env={**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]})
         adapter.wait_log(name, b"Garden AP profile unlocked")
 
     def halt(name):
@@ -133,9 +133,6 @@ def run(host, private, evidence):
     try:
         blob.profiles(private)
         with ExitStack() as services:
-            relay, rport = adapter.start_relay(private, host, "0")
-            services.callback(relay.wait, 5)
-            services.callback(relay.terminate)
             publication = services.enter_context(blob.origin(private, host))
             port, _ = services.enter_context(blob.provider(private, host, "0", publication, None))
             for name, actor in [(author, "alice"), (friend, "bob")]:
@@ -226,6 +223,5 @@ if __name__ == "__main__":
     parser.add_argument("--capture", type=Path, help="PNG of the offline recipient's GPU window")
     args = parser.parse_args()
     os.umask(0o077)
-    # Both listeners run TestGardenProfiles with their own ALPN and port.
     with tempfile.TemporaryDirectory(prefix="garden-resource-", dir="/tmp") as tmp:
         run(args.host, Path(tmp), args.capture)

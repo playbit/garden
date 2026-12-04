@@ -144,9 +144,9 @@ class Garden:
         assert slot, "both account key slots are in use"
         ca = ssl.PEM_cert_to_DER_cert((self.private / "tls.crt").read_text())
         tls = b"garden.test"
-        record = (bytes([1]) + socket.inet_aton(self.host) + int(self.port).to_bytes(2, "big") + bytes([len(tls)])
+        record = (bytes([5]) + socket.inet_aton(self.host) + int(self.port).to_bytes(2, "big") + bytes([len(tls)])
                   + len(ca).to_bytes(2, "big") + tls + ca + bytes([slot])
-                  + bytes.fromhex((self.private / (actor + ".id")).read_text()) + (actor + "@example.invalid").encode())
+                  + bytes.fromhex((self.private / (actor + ".id")).read_text()) + (actor + "@example.invalid").encode() + bytes(4))
         with socket.socket(socket.AF_UNIX) as account:
             account.connect(str(BUILD / (self.name + ".account")))
             account.sendall(len(record).to_bytes(2, "big") + record)

@@ -121,7 +121,7 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 	if mode == "p256" {
 		conf.CurvePreferences = []tls.CurveID{tls.CurveP256}
 	}
-	if alpn == "garden-ap/2" || alpn == "garden-blob/2" || alpn == "garden-info/1" {
+	if alpn == "garden-ap/3" {
 		if mode == "classical" {
 			conf.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 				select {

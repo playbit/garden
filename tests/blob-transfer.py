@@ -181,7 +181,7 @@ def provider(stage, bind, port, publication, ssh):
         line = proc.stdout.readline().strip()
         if not line.startswith(bind + ":"):
             raise RuntimeError(f"provider failed to start: {line}")
-        print(f"Blob provider listening on {line}, private state in {stage / 'objects'}", flush=True)
+        print(f"Garden AP listening on {line}, private state in {stage / 'objects'}", flush=True)
 
         def control(command):
             proc.stdin.write(command + "\n")
@@ -251,13 +251,16 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                         raise
                     stack.close()
                     time.sleep(0.5)
-            provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, f"{port},{port}", "garden.test",
+            provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
                     private / "tls.crt", private / (actor + ".unlock")]
             if enroll:
                 # The vault takes the account key. The upload's proof is the vault's signature.
                 provision += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
-            env = {**os.environ, "GARDEN_BLOB_CA": str(args.read_ca)} if args.read_ca else os.environ
+            env = {**os.environ, "GARDEN_BLOB_READ_BASE": publication["GARDEN_TEST_READ_BASE"]}
+            if args.read_ca:
+                env["GARDEN_BLOB_CA"] = str(args.read_ca)
             subprocess.run(provision, check=True, timeout=25, env=env)
+            wait_for("quicprovider.g.bin", log, vm)
             wait_for("blob profile enrolled=" + ("1" if actor == "alice" else "0"), log, vm)
 
             def command(op, identifier=None):
@@ -314,7 +317,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             wait("pending upload pinned")
             wait(f"upload starts at {resume}")
             wait("retained acknowledgment committed, upload pin released")
-            wait("quic: garden-blob/2 X25519MLKEM768 (0x11ec) full")
+            wait("quic: garden-ap/3 X25519MLKEM768 (0x11ec) full")
             assert control("state")[:3] == ["state", "-1", "0"], "a published partial remains in private staging"
             if "GARDEN_TEST_PUBLIC_DIR" in publication and size:
                 public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
@@ -327,19 +330,13 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             wait("existing retained copy verified")
             wait("retained acknowledgment committed, upload pin released")
             assert control("state")[:3] == ["state", "-1", "0"]
-        with garden("reader", port) as (command, wait):
-            command(9)
-            wait("discovered read base " + publication["GARDEN_TEST_READ_BASE"])
-            wait("quic: garden-info/1 X25519MLKEM768 (0x11ec) full")
-            state = control("state")
-            if len(state) != 8 or int(state[5]) < 1 or int(state[6]) < 1 or int(state[7]) != 0:
-                raise RuntimeError(f"Go AP did not observe hybrid upload and discovery: {state}")
-            command(4)
-            wait("signed-out put denied")
-    # A new guest process reopens the signed-out profile while the AP is offline.
+        state = control("state")
+        if len(state) != 7 or int(state[5]) < 1 or int(state[6]) != 0:
+            raise RuntimeError(f"Go AP did not observe authenticated hybrid connections: {state}")
+    # A first-launch reader has the read origin in its profile while the AP is offline.
     with garden("reader", port) as (command, wait):
-        command(10)
-        wait("cached read base " + publication["GARDEN_TEST_READ_BASE"])
+        command(4)
+        wait("signed-out put denied")
         command(3)
         wait("signed-out reader verified original bytes")
         if size:
@@ -358,15 +355,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         meta = public / blob_key(identifier)
         data = public / blob_key(descriptor[32:])
         vectors = json.loads((ROOT / "tests/blob-v1.json").read_text())
-        with origin(private, host) as second:
-            with provider(stage, bind, "0", second, ssh) as (second_port, _):
-                assert second_port != port and second["GARDEN_TEST_READ_BASE"] != publication["GARDEN_TEST_READ_BASE"]
-                with garden("reader", second_port) as (command, wait):
-                    command(9)
-                    wait("discovered read base " + second["GARDEN_TEST_READ_BASE"])
         with garden("reader", port) as (command, wait):
-            command(10)
-            wait("cached read base " + publication["GARDEN_TEST_READ_BASE"])
             for count, (raw, body) in enumerate(((bytes(64), b"abc"), (descriptor, b"ab"), (descriptor, b"bad")), 1):
                 meta.write_bytes(raw)
                 data.write_bytes(body)
@@ -390,12 +379,14 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="AP IPv4 address reachable by the Garden VMs")
+    parser.add_argument("--provider", choices=["g"], default="g", help="native Garden QUIC provider")
     parser.add_argument("--ap-ssh", help="isolated Linux AP SSH destination (verified host key)")
     parser.add_argument("--ap-ssh-config", type=Path, help="optional OpenSSH config for the AP host")
     parser.add_argument("--ap-volume", type=Path, help="absolute remote AP staging mount")
     parser.add_argument("--ap-listen", help="remote AP private bind IPv4:UDP-port")
     model = parser.add_mutually_exclusive_group()
     model.add_argument("--size-mib", type=int, default=0, help="ordinary safetensors file size in MiB")
+    model.add_argument("--size-bytes", type=int, help="exact ordinary safetensors file size in bytes")
     model.add_argument("--large-offset", action="store_true",
                        help="smallest model that tests a torn part and a durable restart offset above 4 GiB")
     parser.add_argument("--volume", type=Path, default=Path("/tmp"),
@@ -422,7 +413,9 @@ def main():
                 raise ValueError()
         except (OSError, ValueError):
             parser.error("invalid AP bind IPv4:port")
-    size = LARGE_OFFSET_MODEL if args.large_offset else args.size_mib << 20
+    size = args.size_bytes if args.size_bytes is not None else args.size_mib << 20
+    if args.large_offset:
+        size = LARGE_OFFSET_MODEL
     copies = 2 if args.read_base else 3
     if size and (size < 1 << 20 or shutil.disk_usage(args.volume).free < size * copies + (2 << 30)):
         parser.error("the Mac requires space for both Garden disks, metadata, and any local provider")

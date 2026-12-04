@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import subprocess
 import tempfile
 import time
@@ -32,7 +33,14 @@ def run(host):
                         "-nodes", "-days", "1", "-subj", "/CN=garden.test",
                         "-addext", "subjectAltName=DNS:garden.test", "-keyout", private / "tls.key",
                         "-out", private / "tls.crt"], check=True)
-        relay, port = adapter.start_relay(private, host, "0", cut_size=73 + 24)
+        blob_dir = private / "objects"
+        blob_dir.mkdir()
+        relay, port = adapter.start_relay(private, host, "0", cut_size=73 + 24, blob_dir=blob_dir)
+
+        def upload_signal():
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.connect(str(pong.BUILD / (a + ".account")))
+                sock.sendall(bytes([0, 1, 254]))
 
         def boot(instance, actor, enroll):
             raw = bytearray(hashlib.sha256(f"Garden store AP {instance[-1]} {pong.REPO}".encode()).digest()[:6])
@@ -74,10 +82,28 @@ def run(host):
                 adapter.wait_log(guest, b"fixture storage retry on pair 1")
             _, aid, bid = pairs(a)[0]
             assert pairs(b) == [("1", bid, aid)]
+            upload_signal()
+            adapter.wait_log(a, b"fixture PUT waiting at offset zero")
             pong.author(a)
             root = pong.ROOTS[-1]
             pong.src(b, "add", root)
             print("Concurrent source sharing:", pong.status(b, root, "installed", 10, 776, timeout=60), flush=True)
+            upload_signal()
+            adapter.wait_log(a, b"fixture PUT reset")
+            # Exchange the earlier revision after the PUT reset. Its three
+            # changed objects require fresh network traffic on both sessions.
+            other = pong.ROOTS[0]
+            pong.src(a, "publish", other)
+            pong.src(b, "add", other)
+            print("Source after upload reset:", pong.status(b, other, "installed", 3, 355, timeout=60), flush=True)
+            assert pairs(a) == [("1", aid, bid)] and pairs(b) == [("1", bid, aid)]
+            routes = [line.split() for line in (private / "routes").read_text().splitlines()]
+            sessions = {}
+            for row in routes:
+                if row[0] == "alice":
+                    sessions.setdefault(row[5], set()).add(row[2])
+            if len(sessions) != 2 or any(len(members) < 2 for members in sessions.values()):
+                raise RuntimeError(f"expected each of two Gardens to share one session for both topics: {sessions}")
             # B's fixture owner was spawned after its KVR endpoint. Withdrawing
             # the selection closes just that store subscription before reboot.
             console = (pong.BUILD / (b + ".console")).read_text(errors="replace")
@@ -100,8 +126,7 @@ def run(host):
             profile(a, "bob", True)
             adapter.wait_log(a, b"fixture End 2")
             adapter.wait_log(a, b"Garden AP enrolled", count=2)
-            # This fixture holds its intercepted Send until relay teardown,
-            # even after QUIC CLOSE. The marker records that transport close.
+            # The fixture records the old membership's stream closing.
             deadline = time.monotonic() + 10
             while not (private / "cut-disconnected").exists():
                 if time.monotonic() > deadline:

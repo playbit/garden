@@ -18,11 +18,11 @@ research as posing no practical threat to ML-KEM or ML-DSA.
 ## 1. Garden-to-AP QUIC
 
 Require the TLS 1.3 group **X25519MLKEM768** for the packaged G guest's
-`garden-ap/2`, `garden-blob/2` and `garden-info/1` connections. This
+`garden-ap/3` connection. This
 combines X25519 and ML-KEM-768 so the exchange remains confidential while
 either component holds. Enable the group on the Go AP first, then ship
 the guest requirement. Each provider must enforce it or refuse those
-connections. HTTP/3 reads from the advertised public origin have their
+connections. HTTP/3 reads from the configured public origin have their
 own TLS policy. The AP certificate and account proof still authenticate
 peers with classical signatures at this stage. [Current guest profile](quic.md#native-g-provider) ·
 [AP protocols](../ap/protocol.md) · [TLS group and wire encoding](https://datatracker.ietf.org/doc/html/rfc10024#section-4.1)
@@ -30,8 +30,8 @@ peers with classical signatures at this stage. [Current guest profile](quic.md#n
 **Accept**
 
 - Run two real G guests against the independent Go AP. Sign in, transfer
-  a source root, upload a blob and discover its read origin. Observe group
-  `0x11ec` on both endpoints for each AP protocol and on a resumed relay
+  a source root and upload a blob on the same connection. Observe group
+  `0x11ec` on both endpoints and on a resumed AP
   connection with a fresh hybrid exchange. Pass the ML-KEM known-answer
   vectors and compare the TLS encoding with the Go peer. [ML-KEM standard](https://csrc.nist.gov/pubs/fips/203/final)
 - Exercise a fragmented ClientHello (the client share alone is 1,216 bytes),
@@ -46,8 +46,8 @@ peers with classical signatures at this stage. [Current guest profile](quic.md#n
   the client's Finished. [Two-Garden fixture](../ap/guest.md#run-two-gardens) ·
   [Resumption contract](../ap/protocol.md#token-lifetime-and-reconnect)
 - Before requiring the group in a guest release, confirm that the deployed
-  relay, blob and discovery listeners each negotiate it with Garden's trust
-  anchor. A successful relay handshake qualifies only that listener.
+  AP negotiates it with Garden's trust anchor and authenticated sharing
+  and PUT both work on that connection. Qualify the separate CDN using HTTP/3.
 
 ## 2. Private filesystem membership
 
@@ -92,14 +92,14 @@ flowchart LR
 
 ## 3. AP and account authentication
 
-Coordinate the vault, Playbit account authority and both AP proof verifiers.
-The current relay login and blob upload sign distinct challenges with a
-64-byte Ed25519 proof. Version the proof on the wire and the verifier at
+Coordinate the vault, Playbit account authority and the AP verifier.
+The current AP login signs the account challenge with a 64-byte Ed25519
+proof. Uploads use the admitted session. Version the proof on the wire and the verifier at
 the authority. Enroll an ML-DSA credential through an authenticated account
 operation. If a transition uses dual signatures, bind both keys to the
 account and require both signatures over the same versioned challenge.
 Migrate the AP's TLS authentication with the operator of its trust anchor.
-[Login and upload proofs](../ap/protocol.md#email-sign-in) ·
+[AP login proof](../ap/protocol.md#email-sign-in) ·
 [Account key custody](sharing.md#sign-out-and-the-authority-gate)
 
 **Accept**

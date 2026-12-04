@@ -15,7 +15,6 @@ const UPLOAD byte = 3
 const CUT byte = 4
 const FETCH byte = 5
 const CHECK byte = 6
-const CHECKDENIAL byte = 7
 const MODEL byte = 8
 
 global verified sys.fs.blobs.Result
@@ -116,13 +115,6 @@ fn upload request ref Request, stream ref std.quic.Stream -> sys.fs.blobs.Status
   use sys.fs.transfer sys.fs sys.fs.blobs std.ap
   var r = ap.Reader { idle = transfer.TIMEOUT }
   var opened = verified
-  if request.op == CHECKDENIAL then {
-    let descriptor = std.fs.blobinfo 0 0 0 (sha256 "")
-    var empty = blobs.Pin { sha256 descriptor, descriptor }
-    let denied = transfer.beginput r stream empty
-    assert denied.len == 1 && denied[0] == ap.DENIED
-    return blobs.Ok
-  }
   if opened.status != blobs.Ok || !blobs.same opened.pin.id request.id then return blobs.Unavailable
   let size = load int opened.pin.descriptor 8
   let answer = transfer.beginput r stream opened.pin

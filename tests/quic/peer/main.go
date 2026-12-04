@@ -206,13 +206,9 @@ func main() {
 		os.Exit(1)
 	}
 	if *test == "pqc" {
-		for _, tc := range []struct{ test, alpn string }{
-			{"bulk", "garden-ap/2"}, {"connections", "garden-ap/2"},
-			{"retry", "garden-info/1"}, {"loss", "garden-blob/2"}, {"verify", "garden-ap/2"},
-			{"classical", "garden-ap/2"}, {"classical", "garden-blob/2"}, {"classical", "garden-info/1"},
-		} {
-			if err := run(tc.test, tc.alpn, *provider, *address, mac.String()); err != nil {
-				fmt.Fprintf(os.Stderr, "quic %s %s: %v\n", tc.test, tc.alpn, err)
+		for _, mode := range []string{"bulk", "connections", "retry", "loss", "verify", "classical"} {
+			if err := run(mode, "garden-ap/3", *provider, *address, mac.String()); err != nil {
+				fmt.Fprintf(os.Stderr, "quic %s garden-ap/3: %v\n", mode, err)
 				os.Exit(1)
 			}
 		}

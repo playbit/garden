@@ -170,12 +170,11 @@ Only the AP client needs the transport secret. The vault's row key uses
 its own reserved derivation. Record byte vectors with the first adapter.
 [AP envelope](../ap/protocol.md#source-hash-envelope-and-quic-packet-protection)
 
-Use a dedicated `garden-ap/2` connection, since one connection can join
-one topic. Join only when the local selection matches the admitted account
+Use a dedicated topic stream on the authenticated AP connection. Join only when the local selection matches the admitted account
 and current sign-in generation. Process the ordered `Joined` snapshot
 and `Presence` updates. Choose another present peer whose AP-supplied
 account ID equals the locally confirmed canonical ID.
-Peer IDs identify connections and change on reconnect. Send store frames
+Peer IDs identify memberships and change on each rejoin. Send store frames
 only by unicast. On receive require the current account generation, selected
 topic, selected sender, its same-account membership, self as destination
 and a verified envelope. An email, a claimed account ID or knowledge of

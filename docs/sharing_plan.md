@@ -8,9 +8,10 @@ Home takes the friend from that hash to a running compositor client.
 
 ## First acceptance test
 
-**Open on a clean physical Mac.** The public AP now negotiates
-`garden-ap/2`. Two ordinary accounts completed the Clicker run through
-offline replay on a physical recipient with developer tools. The clean
+**Open on a clean physical Mac.** On December 2, two ordinary accounts
+completed the Clicker run through offline replay on a physical recipient
+with developer tools using the public `garden-ap/2` service. Repeat the
+journey on the paired `garden-ap/3` release. The clean
 macOS guest passed Gatekeeper and lacked hardware virtualization. The
 remaining run needs a supported physical recipient with stock tools.
 [December 2 qualification](measurements/m13-clicker-release.md#2026-12-02-post-vault-release-on-the-public-ap) · [Post-cutover rerun recipe](measurements/m13-clicker-release.md#rerun-the-open-acceptance)

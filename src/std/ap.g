@@ -1,8 +1,6 @@
--- Control framing for garden-ap/2 and garden-blob/2.
-const ALPN str = "garden-ap/2"
+-- Control and topic framing on the Garden AP connection.
+const ALPN str = "garden-ap/3"
 
-const IDENTIFY byte = 1
-const WELCOME byte = 4
 const SIGNIN byte = 1
 const CHALLENGE byte = 2
 const PROOF byte = 3
@@ -11,6 +9,7 @@ const RESUME byte = 5
 const RESUMED byte = 6
 const DENIED byte = 7
 const TOKEN byte = 8
+const INCOMPATIBLE byte = 9
 const JOIN byte = 16
 const JOINED byte = 17
 const PRESENCE byte = 18
@@ -35,13 +34,6 @@ fn header op byte, size int -> arr 5 byte = {
   for i in 0..4 { bytes[i] = byte (u32 (size + 1) >> u32 (8 * (3 - i)) & 255) }
   bytes[4] = op
   bytes
-}
-
-fn identify account arr 16 byte -> buffer 21 byte = {
-  var data = buffer 21 byte
-  for b in header IDENTIFY 16 { push data b }
-  for b in account { push data b }
-  data
 }
 
 fn writebytes s ref quic.Stream, data str -> bool = writebytesuntil s data (monotime () + 10sec)
@@ -172,33 +164,20 @@ type Session = rec
   ack u64,
   peers arr 31 Member
 
--- Admission ends at WELCOME. Only an explicit share joins a source topic.
-type Admission = enum#u32 Unreachable#0 | Refused#1 | Admitted#2
-
-fn challenge r ref Reader, s ref quic.Stream -> arr byte = {
-  r.deadline = monotime () + 10sec
-  let frame = readframe r s
-  if frame.len != 33 || frame[0] != CHALLENGE then return copy ""
-  copy frame[1..33]
-}
-
-type Login = enum#u32 EmailLogin#1 | BlobLogin#2
+-- The baseline client offers zero optional features.
+type Admission = enum#u32 Unreachable#0 | Refused#1 | Admitted#2 | Incompatible#3
 
 -- What an account proves it owns its key by signing. The vault signs it
 -- (std.vault.sign), so the caller can check that it still owns the account
 -- between the challenge and the signed request.
-fn transcript name str, identity str, login Login, nonce str -> arr byte = {
+fn transcript name str, email str, nonce str -> arr byte = {
   assert nonce.len == 32
   var message = buffer 576 byte
-  let domain = match login {
-    EmailLogin => "garden.ap.email.v2\0"
-    BlobLogin => "garden.blob.login.v2\0"
-  }
-  for b in domain { push message b }
+  for b in "garden.ap.email.v2\0" { push message b }
   for b in name { push message b }
   push message 0
-  for b in identity { push message b }
-  if login == EmailLogin then push message 0
+  for b in email { push message b }
+  push message 0
   for b in nonce { push message b }
   copy message[0..message.len]
 }
@@ -209,15 +188,6 @@ fn proofframe signature str -> buffer 69 byte = {
   for b in header PROOF 64 { push request b }
   for b in signature { push request b }
   request
-}
-
-fn welcome r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
-  let welcome = readframe r s
-  let zero = arr 16 byte
-  if welcome.len == 1 && welcome[0] == DENIED then return Refused
-  if welcome.len != 17 || welcome[0] != WELCOME || equal welcome[1..17] zero then return Unreachable
-  for i in 0..16 { state.id[i] = welcome[i + 1] }
-  Admitted
 }
 
 -- A relay control body is bounded by its opcode before reading any bytes.
@@ -235,12 +205,12 @@ fn prefix r ref Reader, s ref quic.Stream -> int, byte = {
 }
 
 fn control r ref Reader, s ref quic.Stream, size int, op byte -> arr byte = {
-  let ok = (op == CHALLENGE || op == TOKEN || op == LEFT) && size == 33 || op == RESUMED && size == 17 || op == SIGNEDIN && size >= 66 && size <= 319 || op == DENIED && size == 1 || op == JOINED && size >= 33 && size <= 1056 && size % 33 == 0 || op == PRESENCE && size == 66 || (op == ACCEPTED || op == UNAVAILABLE) && size == 9
+  let ok = (op == CHALLENGE || op == TOKEN || op == LEFT) && size == 33 || (op == RESUMED || op == INCOMPATIBLE) && size == 5 || op == SIGNEDIN && size >= 54 && size <= 307 || op == DENIED && size == 1 || op == JOINED && size >= 49 && size <= 1072 && (size - 49) % 33 == 0 || op == PRESENCE && size == 66 || (op == ACCEPTED || op == UNAVAILABLE) && size == 9
   if !ok then {
     r.malformed = true
     return copy ""
   }
-  var f = arr 1056 byte
+  var f = arr 1072 byte
   f[0] = op
   if !take r s f[1..size] then return copy ""
   copy f[0..size]
@@ -255,11 +225,11 @@ fn signedin r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
   }
   let f = control r s n op
   if f.len == 0 then return Unreachable
-  if equal f[17..33] (arr 16 byte) then {
+  if !equal f[1..5] (arr 4 byte) then {
     r.malformed = true
     return Unreachable
   }
-  var pos = 65
+  var pos = 53
   while pos < n {
     let cp, width = text.codepoint f pos
     if cp < 32 || cp >= 127 && cp <= 159 || cp == 0xffffffff then {
@@ -268,53 +238,52 @@ fn signedin r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
     }
     pos = pos + width
   }
-  for i in 0..16 {
-    state.account[i] = f[1 + i]
-    state.id[i] = f[17 + i]
-  }
-  for i in 0..32 { state.token[i] = f[33 + i] }
-  for b in f[65..n] { push state.display b }
+  for i in 0..16 { state.account[i] = f[5 + i] }
+  for i in 0..32 { state.token[i] = f[21 + i] }
+  for b in f[53..n] { push state.display b }
   Admitted
 }
 
-fn emailchallenge r ref Reader, s ref quic.Stream, email str -> arr byte = {
-  if !writeframe s SIGNIN email then return copy ""
+fn emailchallenge r ref Reader, s ref quic.Stream, email str -> Admission, arr byte = {
+  var body = buffer 258 byte
+  for b in arr 4 byte { push body b }
+  for b in email { push body b }
+  if !writeframe s SIGNIN body then return Unreachable, copy ""
   let n, op = prefix r s
+  if op == INCOMPATIBLE && n == 5 then {
+    let f = control r s n op
+    if f.len == 5 && !equal f[1..5] (arr 4 byte) then return Incompatible, copy ""
+  }
+  if op == DENIED && n == 1 then return Refused, copy ""
   if n != 33 || op != CHALLENGE then {
     if n > 0 then r.malformed = true
-    return copy ""
+    return Unreachable, copy ""
   }
   var nonce = arr 32 byte
-  if !take r s nonce then return copy ""
-  copy nonce[0..32]
+  if !take r s nonce then return Unreachable, copy ""
+  Admitted, copy nonce[0..32]
 }
 
 fn snapshot r ref Reader, s ref quic.Stream, state ref Session -> bool = {
   r.deadline = monotime () + 10sec
-  loop {
-    let n, op = prefix r s
-    if n == 0 then return false
-    let f = control r s n op
-    if f.len == 0 then return false
-    if op == TOKEN then {
-      for i in 0..32 { state.token[i] = f[i + 1] }
-      continue
-    }
-    if op != JOINED || !equal state.room f[1..33] then {
+  let n, op = prefix r s
+  if n == 0 then return false
+  let f = control r s n op
+  if f.len == 0 then return false
+  if op != JOINED || !equal state.room f[1..33] || equal f[33..49] (arr 16 byte) then {
+    r.malformed = true
+    return false
+  }
+  for i in 0..16 { state.id[i] = f[33 + i] }
+  for i in 0..(n - 49) / 33 {
+    let off = 49 + 33 * i
+    if f[off + 32] != 1 || !present state f[off..off + 32] then {
       r.malformed = true
       return false
     }
-    for i in 0..(n - 33) / 33 {
-      let off = 33 + 33 * i
-      if f[off + 32] != 1 || !present state f[off..off + 32] then {
-        r.malformed = true
-        return false
-      }
-    }
-    r.deadline = 0
-    return true
   }
-  false
+  r.deadline = 0
+  true
 }
 
 fn locate state ref Session, id str -> int = {

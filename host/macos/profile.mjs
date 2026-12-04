@@ -7,23 +7,23 @@ import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, wri
 import { resolve4 } from 'node:dns/promises';
 import { createConnection, isIPv4 } from 'node:net';
 import { dirname } from 'node:path';
+import { readBase } from '../web/blob.js';
 
 const args = process.argv.slice(2);
 const [socket, ...profile] = args;
 const publicName = 'ap.playbit.garden';
 // The short form uses public DNS and a CA root that survives leaf renewal.
 // The explicit form also serves local relays with an independent TLS name.
-const [host, portPair, name, cert, secretPath, account, seedFile, email] =
-  [2, 5].includes(args.length)
-    ? [publicName, '443,4434', publicName, new URL('./amazon-root-ca-3.pem', import.meta.url), ...profile]
+const publicProfile = [2, 5].includes(args.length);
+const [host, portText, name, cert, secretPath, account, seedFile, email] =
+  publicProfile
+    ? [publicName, '443', publicName, new URL('./amazon-root-ca-3.pem', import.meta.url), ...profile]
     : profile;
-const [portText, blobPort] = (portPair ?? '').split(',');
 const portNumber = s => /^[0-9]+$/.test(s) && +s > 0 && +s <= 65535;
-if ((portPair ?? '').split(',').length > 2 || (blobPort !== undefined && !portNumber(blobPort)) ||
-    ![2, 5, 6, 9].includes(args.length) ||
+if (![2, 5, 6, 9].includes(args.length) ||
     !/^[a-z0-9.-]{1,253}$/.test(name ?? '') ||
     !portNumber(portText)) {
-  throw Error('usage: node profile.mjs SOCKET [HOST RELAY-PORT[,PUBLIC-BLOB-PORT] TLS-NAME CA-PEM] DEVICE-SECRET-FILE [ACCOUNT-HEX SEED-FILE EMAIL]');
+  throw Error('usage: node profile.mjs SOCKET [HOST PORT TLS-NAME CA-PEM] DEVICE-SECRET-FILE [ACCOUNT-HEX SEED-FILE EMAIL]');
 }
 if (!socket.endsWith('.account')) {
   throw Error('expected the named Garden account socket (<name>.account)');
@@ -52,18 +52,21 @@ function readPrivate(path) {
   }
 }
 
-const ip = isIPv4(host) ? host : (await resolve4(host))[0];
+// With a matching TLS name the guest can resolve the AP when needed.
+// A signed-out profile can then open even if only the CDN is reachable.
+const ip = isIPv4(host) ? host : host === name ? '0.0.0.0' : (await resolve4(host))[0];
 if (!isIPv4(ip)) throw Error('profile endpoint has no IPv4 address');
 const ca = new X509Certificate(readFileSync(cert)).raw;
+const base = process.env.GARDEN_BLOB_READ_BASE ?? (publicProfile ? 'https://blob.garden' : '');
+const origin = base ? readBase(base) : '';
 const readCAFile = process.env.GARDEN_BLOB_CA;
-if (readCAFile && !blobPort) throw Error('GARDEN_BLOB_CA requires a public blob port');
-const readCA = readCAFile ? new X509Certificate(readFileSync(readCAFile)).raw : undefined;
-const provider = Buffer.alloc(readCA ? readCA.length + 4 : blobPort ? 2 : 0);
-if (readCA) {
-    readCA.copy(provider);
-    provider.writeUInt16BE(readCA.length, readCA.length);
-}
-if (blobPort) provider.writeUInt16BE(+blobPort, provider.length - 2);
+if (readCAFile && !origin) throw Error('GARDEN_BLOB_CA requires GARDEN_BLOB_READ_BASE');
+const readCA = readCAFile ? new X509Certificate(readFileSync(readCAFile)).raw : Buffer.alloc(0);
+const provider = Buffer.alloc(readCA.length + origin.length + 4);
+readCA.copy(provider);
+provider.writeUInt16BE(readCA.length, readCA.length);
+provider.write(origin, readCA.length + 2, 'ascii');
+provider.writeUInt16BE(origin.length, provider.length - 2);
 let enrollment = Buffer.alloc(0);
 let accountKey;
 if (account) {
@@ -138,7 +141,7 @@ if (opened === LOCKED) {
 
 const header = Buffer.alloc(12);
 header.writeUInt16BE(provider.length + 10 + name.length + ca.length + enrollment.length);
-header[2] = readCA ? 4 : blobPort ? 3 : 1;
+header[2] = 5;
 Buffer.from(ip.split('.').map(Number)).copy(header, 3);
 header.writeUInt16BE(+portText, 7);
 header[9] = name.length;

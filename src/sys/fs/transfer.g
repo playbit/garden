@@ -1,4 +1,4 @@
--- Uploads borrow an authenticated garden-blob/2 stream until done. Reads
+-- Uploads borrow a stream on the authenticated AP session until done. Reads
 -- receive chunks with a u32 blobs.Status followed by body bytes. A status
 -- alone ends the body, including a successfully verified end of stream.
 type Offer = rec
