@@ -2844,6 +2844,7 @@ static void resource_path_case(void) {
     expect(graph_open(&ga, "main", "mirror"), 0, "open the asset grant's session");
     const char valid[] = "resource LOGO \"a/b/c/d/e/f/g/h/\xc3\xa9.G\"";
     expect(graph_put(&ga, "mirror", "", valid, sizeof valid - 1, NULL), 0, "bind a mirror asset");
+    need(ns_child(&ga.u, NS_ROOT, "a", 1) == 0, "the asset's directories counted, then forgotten");
     memcpy(root, ga.last, 32);
     const char* const paths[] = {
         ".logo.png",
