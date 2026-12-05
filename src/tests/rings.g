@@ -1,0 +1,177 @@
+-- tests.rings: values across cells through the ring under a channel (lang.md
+-- 4, "The ring"), case by case, each checked by the order and sum its
+-- receiver reports. 100 values on a channel of depth 4. 10 values left in
+-- the ring by a sender whose cell ended. A sender's end moved to a third
+-- cell halfway. A sender's end cloned to another cell, which retires the
+-- ring while the first sender's values keep their order. A receiver's end
+-- cloned to another cell, the two sharing 100 values. A rendezvous: a send
+-- on an unbuffered channel waits until the receiver, busy for 2 ms, takes
+-- it. A select that receives from a ring with and without default. Exit 0.
+-- run: rings: 100 values in order
+-- run: rings: 10 values after their sender ended
+-- run: rings: a sender moved to a third cell
+-- run: rings: a sender's clone retired the ring, order kept
+-- run: rings: two receivers shared 100 values
+-- run: rings: a rendezvous waited for its receiver
+-- run: rings: select took 20 values
+-- run: rings: ok
+
+fn main = {
+  inorder ()
+  leftover ()
+  moved ()
+  retired ()
+  shared ()
+  rendezvous ()
+  selecting ()
+  print "rings: ok\n"
+}
+
+fn inorder = {
+  let tx, rx = channel int 4
+  let sumtx, sumrx = channel int
+  let _ = try spawn ordered rx sumtx 0
+  for i in 0..100 { try send tx i }
+  drop tx
+  assert try recv sumrx == 4950
+  print "rings: 100 values in order\n"
+}
+
+-- Receives until None, values below 1000 in order from first, and sends
+-- the sum of all.
+fn ordered rx rchan int, out wchan int, first int = {
+  var want = first
+  var sum = 0
+  for v in rx {
+    if v < 1000 then {
+      assert v == want
+      want = want + 1
+    }
+    sum = sum + v
+  }
+  try send out sum
+}
+
+fn leftover = {
+  let tx, rx = channel int 16
+  let donetx, donerx = channel int
+  let _ = try spawn tenthenend tx donetx
+  assert try recv donerx == 10
+  var n = 0
+  for v in rx {
+    assert v == n
+    n = n + 1
+  }
+  assert n == 10
+  print "rings: 10 values after their sender ended\n"
+}
+
+fn tenthenend tx wchan int, done wchan int = {
+  for i in 0..10 { try send tx i }
+  try send done 10
+}
+
+fn moved = {
+  let tx, rx = channel int 8
+  let sumtx, sumrx = channel int
+  let _ = try spawn ordered rx sumtx 0
+  for i in 0..30 { try send tx i }
+  let _ = try spawn sendfrom tx 30
+  assert try recv sumrx == 4950
+  print "rings: a sender moved to a third cell\n"
+}
+
+-- Sends first up to 100 and ends.
+fn sendfrom tx wchan int, first int = { for i in first..100 { try send tx i } }
+
+fn retired = {
+  let tx, rx = channel int 8
+  let sumtx, sumrx = channel int
+  let _ = try spawn ordered rx sumtx 0
+  for i in 0..10 { try send tx i }
+  let _ = try spawn thousands (clone tx)
+  for i in 10..20 { try send tx i }
+  drop tx
+  assert try recv sumrx == 190 + 10045
+  print "rings: a sender's clone retired the ring, order kept\n"
+}
+
+fn thousands tx wchan int = { for i in 1000..1010 { try send tx i } }
+
+fn shared = {
+  let tx, rx = channel int 4
+  let reptx, reprx = channel int 2
+  let _ = try spawn splitter rx reptx
+  for i in 0..100 { try send tx i }
+  drop tx
+  let a = try recv reprx
+  let b = try recv reprx
+  assert a + b == 4950
+  print "rings: two receivers shared 100 values\n"
+}
+
+fn splitter rx rchan int, rep wchan int = {
+  let _ = try spawn counter (clone rx) (clone rep)
+  counter rx rep
+}
+
+-- Receives until None, each value greater than the last, and sends the sum.
+fn counter rx rchan int, rep wchan int = {
+  var last = -1
+  var sum = 0
+  for v in rx {
+    assert v > last
+    last = v
+    sum = sum + v
+  }
+  try send rep sum
+}
+
+fn rendezvous = {
+  let tx, rx = channel int
+  let _ = try spawn late rx
+  let freq = cpuHz ()
+  try send tx 0
+  let t0 = cpuTicks ()
+  try send tx 1
+  let waited = cpuTicks () - t0
+  assert waited * 1000 >= freq
+  drop tx
+  print "rings: a rendezvous waited for its receiver\n"
+}
+
+-- Takes 0, keeps busy for 2 ms, takes 1.
+fn late rx rchan int = {
+  assert try recv rx == 0
+  let freq = cpuHz ()
+  let t0 = cpuTicks ()
+  var spins = 0
+  while cpuTicks () - t0 < freq / 500 { spins = spins + 1 }
+  assert try recv rx == 1
+}
+
+fn selecting = {
+  let tx, rx = channel int 4
+  let _ = try spawn sendfrom tx 80
+  var n = 0
+  var polls = 0
+  while n < 10 {
+    select {
+      recv rx v => {
+        assert v == 80 + n
+        n = n + 1
+      }
+      default => polls = polls + 1
+    }
+  }
+  while n < 20 {
+    select {
+      recv rx v => {
+        assert v == 80 + n
+        n = n + 1
+      }
+    }
+  }
+  for _ in rx { panic "rings: a value sendfrom did not send\n" }
+  print "rings: select took " n " values\n"
+}

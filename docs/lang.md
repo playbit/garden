@@ -1368,10 +1368,26 @@ For an imported end with TRANSFER but no DUPLICATE, a successful send
 transfers the original. Every local direction backed by that capability
 then closes, including both directions of a duplex boot endpoint.
 Dropping the last local handle drops that side’s capability. A promoted
-channel uses two of the program group’s 128 supervisor objects. The boot
+channel uses two of the program group’s 128 supervisor objects, four with
+a ring and six once its sender has waited for room (below). The boot
 endpoint keeps one local channel record for the cell’s lifetime. A pending
 send still receives its completion after the capability moves.
 
+- **The ring.** A channel whose values have a fixed size of at most 240
+  bytes and hold no handle moves them through two one-page Memory objects
+  while one cell holds each end: the sender's, with the values and the
+  count put, and the receiver's, with the count taken, each read by the
+  other through a READ clone. The supervisor channel then carries only
+  wakes, an empty message to a receiver that sleeps and one on a reverse
+  channel to a sender that waits for room, made at its first wait. A cell
+  with nothing to run polls its rings for 20 µs before it sleeps. Depth,
+  the 16 slots and completion are as below. The ring travels with an end
+  that leaves whole, as two more capabilities of the message. An end that
+  leaves as a clone, or with no room for those capabilities, retires the
+  ring: values follow through the supervisor, after what the ring holds,
+  in order. The other cell is untrusted: a ring that breaks its counts
+  reads as closed. A receiver that ends without dropping its end is
+  noticed at the sender's next full ring or wait.
 - **Delivery.** A cross-cell send completes when buffered or when the
   receiving **cell** takes the value. A sender waiting for the `TAKEN`
   event can be canceled while its message remains deliverable. A receiver

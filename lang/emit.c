@@ -1679,6 +1679,7 @@ static void emit_prologue(struct emitter* em) {
         "    int64_t* field[SYS_MSG_CAPS];\n"
         "    uint8_t  kind[SYS_MSG_CAPS];\n"
         "    uint8_t  made[SYS_MSG_CAPS];\n"
+        "    uint8_t  ring[SYS_MSG_CAPS]; /* a channel's ring goes along, or retires (crtsv.c) */\n"
         "    uint32_t n;\n"
         "    uint32_t i;\n"
         "    uint32_t recs;\n"

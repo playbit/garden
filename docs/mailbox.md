@@ -777,7 +777,10 @@ flowchart TB
   pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
   `for v in rx` ends on CLOSED; `spawn f args` is `SPAWN` with the
   arguments as the first message and the root's tag as the entry;
-  `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`
+  `drop c` of a `cell` is `CAP_DROP`. A channel of small values with no
+  handles puts them into a ring of two Memory objects instead while one
+  cell holds each end, and its Channel carries empty messages that wake
+  a cell that sleeps (lang.md 4, "The ring"). `sendraw`'s gift is a `CAP_CLONE`
   of a Memory capability with READ, sent in a `handles[1]`, the gift's
   own handle kept. What the runtime works around is in lang.md 8:
   standing from arrival, no event for room, no op that says a
