@@ -433,15 +433,15 @@ void cell_started(void) {
  * Only translation, access flag and permission faults at levels 0..3 in
  * Garden's 48-bit address space can be resolved by granting a mapping. An
  * alignment fault in already committed RAM must take the record path.
- * Linux sets a clear access flag itself where the mapping allows the
- * access, and signals the fault where it does not (arch/arm64/mm/fault.c,
- * do_page_fault). A walk reports the clear flag before the page's
- * permissions, so a store into a clean block's read-only grant
- * (sv/space.c, window_update) arrives as an access flag fault when its
- * page's entry is old. Garden's kernel leaves the flag to software (no
- * ARM64_HW_AFDBM) and makes old every page that compaction moves (no
- * SWAP, so a migration entry keeps no young bit), as it moves most of
- * them during a large read of the store. */
+ * An access flag fault reaches the cell only for an access its grant does
+ * not allow, as a permission fault does: Linux sets a clear flag itself
+ * where the mapping allows the access, and signals the fault where it
+ * does not (arch/arm64/mm/fault.c, do_page_fault). A store into a clean
+ * block's read-only grant (sv/space.c, window_update) reports one when
+ * its page's entry is old, esr 0x9200004b. Garden's kernel leaves the
+ * flag to software (no ARM64_HW_AFDBM) and makes old every page that
+ * compaction moves (no SWAP, so a migration entry keeps no young bit),
+ * as it moves most of them during a large read of the store. */
 static int resolve_fault(const struct sys_fault* fault) {
     uint64_t at = fault->far;
     uint32_t ec = (uint32_t)(fault->esr >> 26) & 0x3f;
