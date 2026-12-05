@@ -337,7 +337,7 @@ fn exercise initial prog fsmountmember.Setup -> int = {
   let setup, inbox = channel fsmountmember.Setup
   let sessions = phase >= 4
   let program = if sessions then prog fsmembersessions.main else if phase == 3 then prog fsreaderrotation.main else if phase == 2 then prog fsmemberreplace.main else initial
-  let child = try spawn cell program "filesystem" inbox
+  let child = try spawn prog program "filesystem" inbox
   let ready, waiting = channel bool
   let advance, resume = channel bool
   let notify, notices = channel std.vault.FsNotice 2

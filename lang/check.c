@@ -750,8 +750,8 @@ static void drain(struct checker* ck) {
  * (lang.md 3). Depth-first over the graph nodes in creation order, with an
  * explicit stack; a back edge is a cycle, reported at the first function
  * of the cycle and the statement where it calls the next. Decision: a
- * function started with "go" is on the graph, since its frames would grow
- * without bound; one started with "spawn" is not, since it runs in another
+ * function started with "spawn coro" is on the graph, since its frames would grow
+ * without bound; one started with "spawn cell" is not, since it runs in another
  * cell. */
 static void report_cycle(
     struct checker* ck, const uint32_t* stack, const uint32_t* via, uint32_t from, uint32_t to) {

@@ -7,7 +7,7 @@ fn main = {
   let writer, inbox = channel arr byte 4
   var tx = writer
   let fixture = try decode prog arr byte (sha256 "garden.fixture.apstorekvr.v1")
-  let _ = try spawn cell fixture inbox
+  let _ = try spawn prog fixture inbox
   pollclosed tx
   closedcontrol ()
   let selectstore, selections = channel arr byte 1

@@ -163,7 +163,7 @@ struct ginfo {
     uint32_t res_def;  /* the global or persistent root one may be rooted in */
     uint32_t base;     /* the first stack of the instance */
     uint32_t need;     /* how many it uses at once */
-    uint8_t  go_only;  /* every call of it is a go: it runs only as a coroutine root */
+    uint8_t  go_only;  /* every call of it is a spawn coro: it runs only as a coroutine root */
     uint32_t items;    /* head and tail of its item list */
     uint32_t items_tail;
     uint32_t bdef; /* G_BLOCK: the definition and statement the block is written in */

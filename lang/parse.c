@@ -1539,7 +1539,7 @@ static uint32_t prog_target(struct parser* p, uint32_t a, uint32_t word) {
 static uint32_t parse_prefix(struct parser* p) {
     switch (kind(p)) {
         case T_GO:
-            /* Decision (C0, docs/cells_plan.md 2.1): go stays a keyword, so
+            /* Decision (lang.md 4, "Coroutines"): go stays a keyword, so
              * that a program written for it is told the new form. */
             report(p, 1, "Unexpected", "go f args is written spawn coro f args");
             return 0;
