@@ -1881,8 +1881,8 @@ static int readers_begin(struct graph* g) {
     return 1;
 }
 
-/* Every operation but show, find and list begins here, which drops the
- * tree they keep in the work memory; they open their readers with
+/* Every operation but show, find, list and hash begins here, which drops
+ * the tree they keep in the work memory; they open their readers with
  * readers_begin. */
 int graph_begin(struct graph* g) {
     g->read_kept = false;
@@ -2795,25 +2795,40 @@ static int where_tree(struct graph* g, const char* where, int resolve, struct wh
     return graph_tree_read(g, w->root, resolve);
 }
 
-/* The readers of show, find and list, and the tree at where read and
- * resolved: the one kept from the operation before when that read the
- * same root, else read and kept. A where that has moved to another root
- * is read again. A tree read with diagnostics is not kept, so that each
- * read says them. 0, or the status said. */
-static int read_begin(struct graph* g, const char* where) {
+/* The readers of show, find, list and hash, and the tree at where read:
+ * resolved for show, find and list, and unresolved for hash, whose check
+ * starts with its own reachable definitions. The tree the operation before
+ * read is kept when it read the same root: show, find and list take the
+ * unit and the checker it left resolved; else the unit and the checker are
+ * made again from the model it left, and resolved as graph_read_loaded
+ * resolves them, without the source references its checks record. The
+ * stored tree's checks passed in that read and are not run again. A where
+ * that has moved to another root is read again. A tree read with
+ * diagnostics is not kept, so that each read says them. 0, or the status
+ * said. */
+static int read_begin(struct graph* g, const char* where, int resolve) {
     struct where w;
     if (!readers_begin(g) || !graph_where_get(g, where, &w)) {
         return 2;
     }
-    if (g->read_kept && memcmp(g->read_root, w.root, 32) == 0) {
+    bool kept = g->read_kept && memcmp(g->read_root, w.root, 32) == 0;
+    if (kept && resolve && g->read_resolved) {
         g->u.err = g->err; /* the unit keeps the sink it was read with */
         return 0;
     }
     g->read_kept = false;
-    int status = graph_tree_read(g, w.root, 1);
+    int status = 0;
+    if (!kept) {
+        status = graph_tree_read(g, w.root, resolve);
+    } else if (!stored_unit(g)) {
+        status = 2;
+    } else if (resolve) {
+        resolve_all(g->ck, NULL, NULL);
+    }
     if (status == 0 && g->ck->errors == 0) {
         memcpy(g->read_root, w.root, 32);
         g->read_kept = true;
+        g->read_resolved = resolve;
     }
     return status;
 }
@@ -2828,7 +2843,7 @@ static int write_out(struct graph* g) {
 }
 
 int graph_show(struct graph* g, const char* where, const char* name, uint32_t columns) {
-    int status = read_begin(g, where);
+    int status = read_begin(g, where, 1);
     if (status == 0) {
         status = read_show(g->ck, name, columns);
     }
@@ -2836,7 +2851,7 @@ int graph_show(struct graph* g, const char* where, const char* name, uint32_t co
 }
 
 int graph_find(struct graph* g, const char* where, const char* name) {
-    int status = read_begin(g, where);
+    int status = read_begin(g, where, 1);
     if (status == 0) {
         status = read_find(g->ck, name);
     }
@@ -2845,7 +2860,7 @@ int graph_find(struct graph* g, const char* where, const char* name) {
 
 int graph_list(struct graph* g, const char* where, const char* path) {
     static uint8_t hashes[NS_ENTRIES_MAX][32];
-    int            status = read_begin(g, where);
+    int            status = read_begin(g, where, 1);
     if (status != 0) {
         return graph_end(g, status);
     }
@@ -2886,8 +2901,7 @@ int graph_check(struct graph* g, const char* where) {
 }
 
 int graph_hash(struct graph* g, const char* where, const char* name) {
-    struct where w;
-    int          status = graph_begin(g) ? where_tree(g, where, 0, &w) : 2;
+    int status = read_begin(g, where, 0);
     if (status == 0) {
         uint32_t leaf = ns_at(g->m, name);
         if (leaf && g->m->ns[leaf].is_binary) {
