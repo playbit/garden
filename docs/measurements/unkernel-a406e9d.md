@@ -11,12 +11,12 @@ follows the release is emulator and SDK work.
 What moved under `sv` and the cells:
 
 - **The emulator.** Nine commits to kwemu and its aarch64 JIT, one of
-  them a fuzz test: a rework
-  that chains compiled modules, marks code exactly and fuses
-  multiply-add (#135); data TLBs grown to 16,384 entries; LD2-4 and ST2-4,
-  UMULH and SMULH, the scalar SIMD conversions, and floating-point
-  reductions and vector arithmetic translated inline; same-page regions
-  kept when chaining (#193); chaining turned on in desktop Safari.
+  them a fuzz test: a rework that chains compiled modules, marks code
+  exactly and fuses multiply-add (unkernel #135); data TLBs grown to
+  16,384 entries; LD2-4 and ST2-4, UMULH and SMULH, the scalar SIMD
+  conversions, and floating-point reductions and vector arithmetic
+  translated inline; same-page regions kept when chaining (unkernel
+  #193); chaining turned on in desktop Safari.
 - **The kernel.** Drivers for the browser's Bluetooth, camera, serial
   ports, sound and USB, the options a Kubernetes node needs, and FUSE and
   BPF fixes. `vmlinux32.wasm` is 8,772,670 bytes at df6d726 and 9,028,626
@@ -117,5 +117,5 @@ and their figures in the tab are by the instruction counter. The source
 cell's whole read of a tree in the tab, which needs a seeded store
 (source-kept-tree.md, "Browser tab"). v0.3.0-261202-b033dc7 alone, to
 tell the release's emulator from the emulator commits after it (the
-data TLBs, LD2-4 and ST2-4, UMULH and SMULH, the conversions, #193). A
-visible browser window, Safari and Firefox.
+data TLBs, LD2-4 and ST2-4, UMULH and SMULH, the conversions, unkernel
+#193). A visible browser window, Safari and Firefox.
