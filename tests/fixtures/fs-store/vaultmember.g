@@ -85,6 +85,9 @@ fn predecessor requests rchan arr byte, replies wchan arr byte -> int = {
   assert put.op == std.vault.Put && put.serial != abandoned.serial
   try send replies (encode std.vault.Reply { status = std.vault.Invalid })
   try send replies (encode std.vault.Reply { serial = put.serial, status = std.vault.Ok })
+  let signing = try decode std.vault.Request (try recv requests)
+  assert signing.op == std.vault.SignAccount
+  try send replies (encode std.vault.Reply { status = std.vault.Invalid })
   0
 }
 
@@ -102,6 +105,8 @@ fn legacy = {
   -- Release the abandoned caller's token before its reply reaches the link.
   try send link.give true
   assert std.vault.put link "note" "saved" == std.vault.Ok
+  var proof = std.ap.AccountProof { }
+  assert !std.vault.accountproof link 1 "garden.test" "reader@example.invalid" (arr 32 byte) proof
   assert try await old == 0
 }
 

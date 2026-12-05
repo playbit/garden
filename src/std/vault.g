@@ -20,7 +20,7 @@ const SEED int = 32
 
 -- Deposit and Reset are Home's, on its control Channel. The rest are a
 -- client's, on its compartment Channel.
-type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9 | PutAccount#10 | KeepAccount#11 | Confirm#12 | SignOut#13 | SelectAccount#14 | ForgetUnused#15
+type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9 | PutAccount#10 | KeepAccount#11 | Confirm#12 | SignOut#13 | SelectAccount#14 | ForgetUnused#15 | SignAccount#16
 
 -- What a key item does, fixed when it is kept. A data item has no use.
 type Use = enum#u32 Plain#0 | Signs#1 | Derives#2
@@ -44,6 +44,34 @@ type Request = rec
 
 -- data is a get's value, a sign's 64-byte signature or a derive's 32 bytes.
 type Reply = rec serial u32, status Status, data buffer VALUE_MAX byte
+
+type AccountReply = rec
+  serial u32,
+  status Status,
+  account arr 16 byte,
+  data buffer 3374 byte
+
+fn proofreply encoded str, out ref ap.AccountProof -> bool = {
+  if let reply = decode AccountReply encoded then {
+    let zero = arr 16 byte
+    if reply.status == Ok && (reply.data.len == 64 && ap.equal reply.account zero || reply.data.len == 3374 && reply.data[0] == 1 && !ap.equal reply.account zero) then {
+      out.account = reply.account
+      ap.proofframe reply.data out.frame
+      return true
+    }
+  }
+  false
+}
+
+fn submitproof v ref Link, slot byte, name str, email str, nonce str -> u32 = {
+  if slot < 1 || slot > 2 || name.len > 253 || email.len < 1 || email.len > 254 || nonce.len != 32 then return 0
+  var body = arr 286 byte
+  for i in 0..email.len { body[i] = email[i] }
+  for i in 0..32 { body[email.len + i] = nonce[i] }
+  submit v SignAccount Plain (account.keyname slot) "" body[0..32 + email.len] name
+}
+
+fn accountproof v ref Link, slot byte, name str, email str, nonce str, out ref ap.AccountProof -> bool = proofreply (correlated v (submitproof v slot name email nonce) true) out
 
 -- A request's record, for a caller that serves or encodes it itself.
 fn request op Op, name str, data str -> opt Request = {
@@ -164,8 +192,8 @@ fn submit v ref Link, op Op, purpose Use, name str, to str, data str, info str -
 -- The reply to the request of that serial, or none, and the token given
 -- back. A canceled caller gives the token back before its reply arrives.
 -- The next caller meets that reply first and passes it by its serial.
--- A predecessor vault uses serial zero for an unknown filesystem request.
-fn correlated v ref Link, id u32, membership bool -> arr byte = {
+-- A predecessor vault uses serial zero for an unknown extended request.
+fn correlated v ref Link, id u32, extended bool -> arr byte = {
   if id == 0 then return copy ""
   for reply in v.inbox {
     if reply.len >= 4 then {
@@ -174,7 +202,7 @@ fn correlated v ref Link, id u32, membership bool -> arr byte = {
         let _ = send v.give true
         return reply
       }
-      if membership && got == 0 then if let legacy = decode Reply reply then {
+      if extended && got == 0 then if let legacy = decode Reply reply then {
         if legacy.status == Invalid then {
           let _ = send v.give true
           return reply

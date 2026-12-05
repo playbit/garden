@@ -187,6 +187,7 @@ each key item has one use, fixed when it is kept.
 | `get name` | Data item | The value |
 | `keep name secret use` | Key item | Stored to sign or to derive |
 | `sign name message` | Key item kept to sign | A 64-byte Ed25519 signature |
+| `signaccount` | AP compartment and named account slot | A control-stream sign-in proof over the server name, normalized email and fresh nonce. The sealed credential selects the suite. |
 | `derive name context` | Key item kept to derive | HMAC-SHA256 of the context, 32 bytes |
 | `expand source salt info to use` | Key item kept to derive | A new key item `to` holding 32 bytes of HKDF-SHA256 of `source` |
 | `forget name` | Either | Removed |
@@ -220,7 +221,8 @@ new names and then puts the one data item that names them.
 | Name | 64 bytes | |
 | Data value, message to sign, derive context, expand salt | 1,024 bytes | The AP client's identity is at most 528 bytes and a login transcript 562 |
 | Expand info | 256 bytes | |
-| Key item's secret | 16 to 64 bytes, 32 to sign | An account key is 16 bytes and an Ed25519 seed 32 |
+| Ordinary key item's secret | 16 to 64 bytes, 32 to sign | A classical account key is 16 bytes and an Ed25519 seed is 32 bytes |
+| Dual account credential | 68 bytes | The two deposit slots accept the account ID, classical secret and ML-DSA seed in one sealed `GAC1` row |
 | Ordinary or AP compartment items / value bytes | 16 / 4,096 | The AP client keeps an identity and two key pairs |
 | Filesystem compartment items / value bytes | 37 / 4,096 | Owner, writer and recipient keys, plus generated and imported secrets for 17 policies |
 | Rows in the root | 64 ordinary or AP, 37 reserved for the filesystem | Four ordinary or AP compartments and one filesystem compartment may be open at once |
@@ -291,7 +293,7 @@ Invalid with serial 0.
 | Request, 1,456 bytes | Offset | Size |
 | --- | --- | --- |
 | Serial | 0 | 4 |
-| Operation: put 1, get 2, keep 3, sign 4, derive 5, expand 6, forget 7, deposit 8, reset 9, putaccount 10, keepaccount 11, confirm 12, signout 13, selectaccount 14, forgetunused 15 | 4 | 4 |
+| Operation: put 1, get 2, keep 3, sign 4, derive 5, expand 6, forget 7, deposit 8, reset 9, putaccount 10, keepaccount 11, confirm 12, signout 13, selectaccount 14, forgetunused 15, signaccount 16 | 4 | 4 |
 | Use: none 0, sign 1, derive 2 | 8 | 4 |
 | Name | 16 | 8 + 64 |
 | Expand's new name | 88 | 8 + 64 |
@@ -303,6 +305,11 @@ Invalid with serial 0.
 | Serial | 0 | 4 |
 | Status | 4 | 4 |
 | Value, signature or derived bytes | 8 | 8 + 1,024 |
+
+For signaccount, the reply carries the serial, status, 16-byte canonical account ID
+and a counted proof of up to 3,374 bytes. Classical credentials return a zero
+account field and a 64-byte signature. For dual credentials both signatures
+cover the account ID and its complete verifier. [AP proof format](../ap/protocol.md#email-sign-in)
 
 Membership calls use a separate fixed-size request and reply on the same
 compartment Channel. The request holds the serial, operation, role, source
@@ -320,8 +327,9 @@ the two records would be part of every coroutine frame of the cell. One
 function sends a request and another takes its reply, so the two byte
 arrays share a data stack, and a signature or a derived key comes back
 as a fixed array. A cell has 64 data stacks and a coroutine keeps its
-deepest chain's for life. A coroutine that stays does its vault work in
-a worker that ends.
+deepest chain's for life. The AP's account worker keeps its reservation
+across Home restarts. Each pending account proof has a separate worker
+that ends when the proof completes or its Home binding closes.
 [Frame and stack cost](measurements/vault-signing.md#static-data)
 
 ## The stored root
@@ -334,7 +342,7 @@ boot. See the
 
 | `kept` | Offset | Size |
 | --- | --- | --- |
-| Version, 1 or 2 when ready or 0x80000001 during reset | 0 | 4 |
+| Version, 1, 2 or 3 when ready or 0x80000001 during reset | 0 | 4 |
 | Four slots | 4 | 4 × 81 |
 | 64 ordinary or AP rows | 328 | 64 × 1,128 |
 | 37 filesystem rows | 72,520 | 37 × 1,128 |
@@ -348,7 +356,7 @@ boot. See the
 | Row | Offset | Size |
 | --- | --- | --- |
 | In use | 0 | 1 |
-| Kind: data 1, key 2, deposited key 3, filesystem membership key 4 (v2) | 1 | 1 |
+| Kind: data 1, key 2, deposited key 3, filesystem membership key 4 (v2), dual account credential 5 (v3) | 1 | 1 |
 | Use for data or key rows: none 0, sign 1, derive 2. For membership rows: owner 0, writer 1, recipient 2, epoch 3 | 2 | 1 |
 | Value's length | 4 | 4 |
 | Owner | 8 | 16 |
@@ -477,14 +485,14 @@ the vault.
 
 The account key never reaches `sys.ap`. Home deposits the key the person
 typed with the vault and tells the AP client the email and the key slot.
-The AP client has the vault expand the deposited key into the Ed25519
-seed. The vault signs the email challenge for AP admission and derives the
-QUIC ticket scope. Each retained upload opens a PUT stream on the admitted
-connection.
+The AP client requests an account proof on the shared connection’s control stream.
+The vault authenticates the deposited row, derives its Ed25519 seed and,
+for a dual credential, uses the independent ML-DSA seed in that same row.
+The classical secret also supplies the QUIC ticket scope. Sharing and retained uploads use the admitted connection.
 
 | Item in the account's compartment | Kind | Holds |
 | --- | --- | --- |
-| `account-key.1`, `account-key.2` | Key, to derive | The 16-byte account key of a slot |
+| `account-key.1`, `account-key.2` | Key, to derive | A 16-byte account key or a 68-byte recovered dual account package |
 | `signing-key.1`, `signing-key.2` | Key, to sign | The seed: HKDF with salt `app.playbit.account-key.v1` and info `app.playbit.account.signing.v1` |
 | `identity` | Data | `01`, the slot in use, the 16-byte account ID, then the display label and the email, each after its length as one byte |
 
@@ -524,8 +532,8 @@ sequenceDiagram
     AP->>Vault: expand account-key.N into signing-key.N
     AP->>Relay: SignIn
     Relay-->>AP: Fresh challenge
-    AP->>Vault: sign signing-key.N, transcript
-    Vault-->>AP: Signature
+    AP->>Vault: SignAccount, slot, audience, selector and nonce
+    Vault-->>AP: Account ID and suite-selected proof
     AP->>Relay: Signed proof
     Relay-->>AP: SignedIn
     AP->>Vault: derive account-key.N, token
@@ -558,11 +566,10 @@ between its deposit and its profile record leaves a key the AP client
 forgets at the first profile record after its next start.
 [Running two Gardens](../ap/guest.md#run-two-gardens)
 
-When Home restarts, the AP client tells the old Home's worker to stop
-and waits for its end before it serves the new Home. The worker forgets
-the key of an attempt its Home left unconfirmed. The AP client then reads
-the vault again, which forgets a key from a Home that ended between its
-deposit and its BEGIN.
+When Home restarts, the AP account worker releases any pending proof and
+its unconfirmed key. It reloads the vault to clear a key deposited just
+before the old Home ended. The new Home receives the resulting account
+status and starts its own sequence of sign-in attempts on fresh channels.
 
 When the vault's cell ends, init says so and the run goes on. The AP
 client's requests then get Closed, and what it holds in memory still

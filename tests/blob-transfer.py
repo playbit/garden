@@ -85,18 +85,27 @@ def tensor_digest(size, header):
     return h.digest()
 
 
-def profiles(private):
+def profiles(private, dual=False, pq_server=False):
     objects = private / "objects"
     objects.mkdir()
     for actor in ("alice", "bob"):
-        for suffix in ("id", "seed"):
-            (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
+        if dual:
+            subprocess.run(["node", ROOT / "ap/testdata/account-proof-v1.mjs", private, actor], check=True)
+        else:
+            for suffix in ("id", "seed"):
+                (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
     for guest in ("reader", "signed-out"):
         (private / (guest + ".unlock")).write_bytes(secrets.token_bytes(32))
-    subprocess.run([os.environ.get("OPENSSL", "openssl"), "req", "-x509", "-newkey", "ed25519",
+    openssl = os.environ.get("OPENSSL", "openssl")
+    key_args = (["-newkey", "ML-DSA-65", "-provparam", "ml-dsa.output_formats=seed-only"]
+                if pq_server else ["-newkey", "ed25519"])
+    subprocess.run([openssl, "req", "-x509", *key_args,
                     "-nodes", "-days", "30", "-subj", "/CN=garden.test",
                     "-addext", "subjectAltName=DNS:garden.test", "-out", private / "tls.crt",
                     "-keyout", private / "tls.key"], check=True)
+    if pq_server:
+        subprocess.run([openssl, "x509", "-in", private / "tls.crt", "-noout", "-pubkey",
+                        "-out", private / "tls.pub"], check=True)
 
 
 def blob_key(digest):
@@ -156,7 +165,11 @@ def ap_stage(private, args, size):
         # The remote AP accesses S3 through its instance role.
         archive = private / "ap-fixture.tar"
         with tarfile.open(archive, "w") as tar:
-            for name in ("alice.id", "alice.seed", "bob.id", "bob.seed", "tls.crt", "tls.key"):
+            for name in ("alice.id", "alice.seed", "bob.id", "bob.seed", "alice.verifier", "bob.verifier", "tls.crt", "tls.key"):
+                if name.endswith(".verifier") and not (private / name).exists():
+                    continue
+                if name.endswith(".seed") and (private / name).with_suffix(".verifier").exists():
+                    continue
                 tar.add(private / name, arcname=name)
         with archive.open("rb") as data:
             run("tar", "-xf", "-", "-C", remote, stdin=data)
@@ -218,6 +231,8 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         resume = cut // part_size * part_size
     bind, port = args.ap_listen.rsplit(":", 1) if ssh else (host, "0")
 
+    anchor = private / ("tls.pub" if args.pq_server else "tls.crt")
+
     @contextmanager
     def garden(actor, port, enroll=False):
         disk = private / (actor + ".img")
@@ -253,7 +268,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                     stack.close()
                     time.sleep(0.5)
             provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
-                    private / "tls.crt", private / (actor + ".unlock")]
+                    anchor, private / (actor + ".unlock")]
             if enroll:
                 # The vault signs the AP sign-in challenge. PUT uses that admitted connection.
                 provision += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
@@ -265,7 +280,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             wait_for("blob profile enrolled=" + ("1" if actor == "alice" else "0"), log, vm)
 
             def command(op, identifier=None):
-                body = bytes([op]) + (blob_id if identifier is None else identifier)
+                body = bytes([0xff, op]) + (blob_id if identifier is None else identifier)
                 subprocess.run(["node", ROOT / "host/macos/profile.mjs", "--record", endpoint],
                                input=body, check=True, timeout=10)
             yield command, lambda marker, count=1: wait_for(marker, log, vm, count, timeout)
@@ -444,6 +459,9 @@ def main():
     parser.add_argument("--read-ca", type=Path, help="PEM trust root for the Garden read origin")
     parser.add_argument("--s3-bucket", help="private S3 bucket writable by the test host's instance role")
     parser.add_argument("--s3-region")
+    parser.add_argument("--dual", action="store_true", help="use recovered dual account credentials")
+    parser.add_argument("--pq-server", action="store_true",
+                        help="authenticate the Go AP with a pinned ML-DSA-65 key")
     args = parser.parse_args()
     s3 = (args.s3_bucket, args.s3_region, args.read_base)
     if any(s3) and not (all(s3) and args.ap_ssh):
@@ -475,7 +493,7 @@ def main():
         if size:
             subprocess.run(["xcrun", "clang", "-Wall", "-Wextra", "-Werror",
                             ROOT / "tests/blob/footprint.c", "-o", private / "vm-footprint"], check=True)
-        profiles(private)
+        profiles(private, args.dual, args.pq_server)
         with origin(private, args.host, args) as publication, ap_stage(private, args, size) as (stage, ssh):
             acceptance(private, args.host, publication, args, stage, ssh, size)
     except BaseException:

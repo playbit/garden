@@ -55,9 +55,11 @@ fn retryclock q ref Service -> opt RetryClock = {
 
 fn retryafter clock ref RetryClock, ms u32 -> bool = ms != 0 && ms <= 3200 && send clock.out (encode ms)
 
--- Authenticate name against the supplied DER trust anchor and negotiate
--- the exact ALPN. A zero IPv4 address resolves the name with the guest's
--- DHCP resolver. An explicit address uses those four network-order octets.
+-- Authenticate name against a DER certificate or an ML-DSA-65 pin and
+-- negotiate the exact ALPN. The pin is "GRDNPIN1" followed by the 64-byte
+-- SHA-512 digest of the leaf key's DER SubjectPublicKeyInfo.
+-- A zero IPv4 address uses the guest's DHCP resolver. An explicit
+-- address uses those four network-order octets.
 fn connect q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str -> Status, opt Connection = dial q ip port name alpn ca Connect "" ""
 
 fn dial q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str, op Op, scope str, prefix str -> Status, opt Connection = {
@@ -151,50 +153,62 @@ fn firststream c ref Connection -> Status, opt Stream = {
 
 type Result = rec status Status, bytes arr byte
 
--- A stream operation returns at most 2048 payload bytes. A buffered reader
--- can receive them in place without reserving a variable-size result stack.
-fn exchange s ref Stream, op Op, bytes str, dest ref arr 2048 byte -> Status, int = {
-  if bytes.len > 2048 then return Invalid, 0
+-- Ok accepts the whole nonempty write, Again accepts zero bytes.
+fn write s ref Stream, bytes str -> Status = {
+  if bytes.len == 0 || bytes.len > 2048 then return Invalid
   var packet = arr 2056 byte
-  store packet 0 Header { op = op }
+  store packet 0 Header { op = Write }
   for i in 0..bytes.len { packet[8 + i] = bytes[i] }
-  if !send s.out (copy packet[0..8 + bytes.len]) then return Lost, 0
+  if !send s.out (copy packet[0..8 + bytes.len]) then return Lost
+  writestatus s Write
+}
+
+fn writestatus s ref Stream, op Op -> Status = {
+  if let r = recv s.inbox then {
+    if let h = decode Header r then if h.op == op then return h.status
+    return Invalid
+  }
+  Lost
+}
+
+-- Fill the caller's buffer directly. Concurrent HTTP/3 control and QPACK
+-- streams each keep one Reader and need no independently owned payload.
+fn readinto s ref Stream, wait bool, dest ref arr 2048 byte -> Status, int = {
+  let op = if wait then WaitRead else Read
+  if !send s.out (encode Header { op = op }) then return Lost, 0
   if let r = recv s.inbox then {
     if r.len >= 8 && r.len <= 2056 then if let h = decode Header r[0..8] then {
-      if h.op != op then return Invalid, 0
-      if (op == Read || op == WaitRead) && h.status == Ok then {
-        let n = r.len - 8
-        if n == 0 then return Invalid, 0
-        for i in 0..n { dest[i] = r[8 + i] }
-        return Ok, n
-      } else if r.len == 8 then return h.status, 0
+      if h.op == op then {
+        if h.status == Ok && r.len > 8 then {
+          for i in 8..r.len { dest[i - 8] = r[i] }
+          return Ok, r.len - 8
+        }
+        if h.status != Ok && r.len == 8 then return h.status, 0
+      }
     }
     return Invalid, 0
   }
   Lost, 0
 }
 
-fn command s ref Stream, op Op, bytes str -> Result = {
+fn readresult s ref Stream, wait bool -> Result = {
   var data = arr 2048 byte
-  let status, n = exchange s op bytes data
-  if n == 0 then return Result { status = status }
-  Result { status = status, bytes = copy data[0..n] }
+  let status, size = readinto s wait data
+  if status == Ok then return Result { status = Ok, bytes = copy data[0..size] }
+  Result { status = status }
 }
 
--- Ok accepts the whole nonempty write, Again accepts zero bytes.
-fn write s ref Stream, bytes str -> Status = if bytes.len == 0 then Invalid else (command s Write bytes).status
-
 -- Eof follows the peer's final ordered bytes. Again has an empty payload.
-fn read s ref Stream -> Result = command s Read ""
+fn read s ref Stream -> Result = readresult s false
 
 -- Wait up to 200 ms for bytes, EOF or reset. Again gives the caller
 -- a turn to service other local channels without hot-polling the provider.
-fn waitread s ref Stream -> Result = command s WaitRead ""
+fn waitread s ref Stream -> Result = readresult s true
 
 -- The send direction remains observable after its last application write.
-fn sendstatus s ref Stream -> Status = (command s SendStatus "").status
+fn sendstatus s ref Stream -> Status = if send s.out (encode Header { op = SendStatus }) then writestatus s SendStatus else Lost
 
 -- Finish the sending direction. Reads can continue to Eof.
-fn finish s ref Stream -> Status = (command s Fin "").status
+fn finish s ref Stream -> Status = if send s.out (encode Header { op = Fin }) then writestatus s Fin else Lost
 
-fn reset s ref Stream -> Status = (command s Reset "").status
+fn reset s ref Stream -> Status = if send s.out (encode Header { op = Reset }) then writestatus s Reset else Lost

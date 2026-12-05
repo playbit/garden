@@ -40,7 +40,7 @@ def fixture(private, binaries):
                        cwd=pong.REPO, check=True)
 
 
-def run(host, private, binaries):
+def run(host, private, binaries, dual):
     fixture(private, binaries)
     name = "ff" + secrets.token_hex(4)
     live = []
@@ -93,7 +93,7 @@ def run(host, private, binaries):
             time.sleep(.05)
         return path.read_text()
 
-    blob.profiles(private)
+    blob.profiles(private, dual=dual)
     with ap.guest_nics(name):
         try:
             with ExitStack() as services:
@@ -154,8 +154,9 @@ def run(host, private, binaries):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
+    parser.add_argument("--dual", action="store_true", help="sign in both accounts with dual credentials")
     args = parser.parse_args()
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="garden-fs-fetch-") as work:
         with tempfile.TemporaryDirectory(prefix="fs-fetch-", dir=pong.BUILD) as binaries:
-            run(args.host, Path(work), Path(binaries))
+            run(args.host, Path(work), Path(binaries), args.dual)

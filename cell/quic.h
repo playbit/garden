@@ -72,8 +72,10 @@ struct quic_offer {
 
 /* Numeric fields are little endian. address is four IPv4 octets, port
  * is host order. An all-zero address asks for a guest DNS lookup.
- * The fixed-size data field starts with the DNS name
- * (without NUL), ALPN token, and DER trust anchor, in order. CONNECT_OPEN
+ * The data field starts with the DNS name (without NUL), ALPN token, and
+ * trust anchor. A certificate anchor is DER. The G provider also accepts
+ * "GRDNPIN1" followed by the 64-byte SHA-512 digest of the leaf's DER
+ * ML-DSA-65 SubjectPublicKeyInfo. CONNECT_OPEN
  * appends a two-byte prefix length, 32 private cache-scope bytes, and the
  * replay-safe prefix. The first OPEN claims the stream bearing that prefix. */
 struct quic_connect {

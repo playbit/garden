@@ -1109,18 +1109,154 @@ static void run_pass(const uint8_t* payload) {
     done(AGENT_RUN, r.id);
 }
 
+/* One endpoint and trust policy per development boot. Only retain the public
+ * prefix and provider suffix. Account enrollment occupies the gap between them.
+ * A test cell unwraps its own opaque commands after they cross the gateway. */
+static uint8_t  ap_profile[SYS_MSG_MAX];
+static uint32_t ap_prefix, ap_suffix;
+
+/* The record's optional private tail is a vault slot, an account ID and a
+ * selector. Match sys.ap.profile before a raw record can reserve this boot. */
+static int valid_ap_enrollment(const uint8_t* p, uint32_t n) {
+    if (n == 0)
+        return 1;
+    if (n < 18 || n > 271 || (p[0] != 1 && p[0] != 2))
+        return 0;
+    int addressed = 0;
+    for (uint32_t i = 17; i < n; i++) {
+        if (p[i] <= 32 || p[i] == 127)
+            return 0;
+        addressed |= p[i] == '@';
+    }
+    return addressed;
+}
+
+/* The gateway reserves the endpoint before the host deposits an account key.
+ * Match the DNS and read-origin grammars in std.quic.x509 and std.http3.base. */
+static int ap_dns_name(const uint8_t* s, uint32_t n) {
+    if (!n || n > 253)
+        return 0;
+    uint32_t label = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t c = s[i];
+        if (c == '.') {
+            if (!label || s[i - 1] == '-')
+                return 0;
+            label = 0;
+            continue;
+        }
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+              || (c == '-' && label)))
+            return 0;
+        if (++label > 63)
+            return 0;
+    }
+    return label && s[n - 1] != '-';
+}
+
+static int ap_numeric_label(const uint8_t* s, uint32_t n) {
+    int hex = n >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+    for (uint32_t i = hex ? 2 : 0; i < n; i++) {
+        uint8_t c = s[i];
+        if (!(c >= '0' && c <= '9') && !(hex && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))))
+            return 0;
+    }
+    return 1;
+}
+
+static int ap_read_base(const uint8_t* s, uint32_t n) {
+    if (n < 9 || n > 1024 || memcmp(s, "https://", 8))
+        return 0;
+    uint32_t p = 8, last_label = p;
+    while (p < n && s[p] != ':' && s[p] != '/') {
+        if (s[p] == '.')
+            last_label = p + 1;
+        p++;
+    }
+    if (!ap_dns_name(s + 8, p - 8) || ap_numeric_label(s + last_label, p - last_label))
+        return 0;
+    if (p < n && s[p] == ':') {
+        uint32_t port = 0;
+        for (p++; p < n && s[p] != '/'; p++) {
+            if (s[p] < '0' || s[p] > '9' || port > 6553)
+                return 0;
+            port = port * 10 + s[p] - '0';
+        }
+        if (!port || port > 65535)
+            return 0;
+    }
+    if (p - 8 > 260)
+        return 0;
+    while (p < n) {
+        uint32_t start = ++p; /* skip the slash */
+        while (p < n && s[p] != '/') {
+            uint8_t c = s[p++];
+            if (c <= 32 || c >= 127 || c == '#' || c == '%' || c == '?' || c == '\\')
+                return 0;
+        }
+        uint32_t len = p - start;
+        if ((len == 1 || len == 2) && s[start] == '.' && s[p - 1] == '.')
+            return 0;
+    }
+    return 1;
+}
+
+static int64_t provision_ap(const struct agent_header* h, const uint8_t* p) {
+    const uint32_t n = h->size;
+    const int      select = h->type == AGENT_AP_SELECT;
+    if (!ap_setup)
+        return SYS_E_RIGHTS;
+    if (!n || p[0] == AGENT_AP_OPAQUE) {
+        if (select)
+            return SYS_E_INVALID;
+        return cell_msg_send(ap_setup, n ? p : NULL, n, NULL, 0, 0);
+    }
+    uint32_t prefix = 0, suffix = 0;
+    if (p[0] == 0) {
+        prefix = 1;
+    } else if (n >= 16 && n <= 3978 && p[0] == 6) {
+        uint32_t ca = (uint32_t)p[8] * 256 + p[9];
+        prefix = 10 + p[7] + ca;
+        uint32_t base = (uint32_t)p[n - 4] * 256 + p[n - 3];
+        if (!ca || !p[7] || p[7] > 253 || !(p[5] || p[6]) || !(p[n - 2] || p[n - 1])
+            || prefix > n - 6 || base > 1024 || base > n - 6 - prefix)
+            return SYS_E_INVALID;
+        uint32_t end = n - 4 - base;
+        uint32_t read_ca = (uint32_t)p[end - 2] * 256 + p[end - 1];
+        if (read_ca > n - prefix - 6 - base || (read_ca && !base) || !ap_dns_name(p + 10, p[7])
+            || (base && !ap_read_base(p + end, base)))
+            return SYS_E_INVALID;
+        suffix = 6 + base + read_ca;
+    }
+    if (!prefix || suffix > n - prefix)
+        return SYS_E_INVALID;
+    uint32_t enrollment = n - prefix - suffix;
+    if ((select && enrollment) || !valid_ap_enrollment(p + prefix, enrollment))
+        return SYS_E_INVALID;
+    if (ap_prefix
+        && (prefix != ap_prefix || suffix != ap_suffix || memcmp(ap_profile, p, prefix)
+            || memcmp(ap_profile + prefix, p + n - suffix, suffix)))
+        return AGENT_AP_RESTART;
+    int64_t result = cell_msg_send(ap_setup, select ? NULL : p, select ? 0 : n, NULL, 0, 0);
+    if (result >= 0 && !ap_prefix) {
+        memcpy(ap_profile, p, prefix);
+        memcpy(ap_profile + prefix, p + n - suffix, suffix);
+        ap_prefix = prefix;
+        ap_suffix = suffix;
+    }
+    return result;
+}
+
 static void record(const struct agent_header* h, const uint8_t* payload) {
     switch (h->type) {
+        case AGENT_AP_SELECT:
         case AGENT_AP_SETUP:
             if (h->size > SYS_MSG_MAX) {
                 error(h, AGENT_E_SIZE);
                 return;
             }
             records_taken++;
-            done(
-                h->type,
-                ap_setup ? cell_msg_send(ap_setup, h->size ? payload : NULL, h->size, NULL, 0, 0)
-                         : SYS_E_RIGHTS);
+            done(h->type, provision_ap(h, payload));
             return;
         case AGENT_PING:
             if (h->size != 8) {
