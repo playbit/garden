@@ -128,8 +128,13 @@ static const struct builtin builtins[] = {
 #define BUILTIN_COUNT (sizeof builtins / sizeof builtins[0])
 
 uint32_t sys_lookup(const char* s, uint32_t len) {
+    if (len == 0) {
+        return 0; /* no builtin's name is empty */
+    }
     for (uint32_t i = 0; i < BUILTIN_COUNT; i++) {
-        if (strlen(builtins[i].name) == len && memcmp(builtins[i].name, s, len) == 0) {
+        const char* name = builtins[i].name;
+        /* the first byte rules out most names before strlen counts them */
+        if (name[0] == s[0] && strlen(name) == len && memcmp(name, s, len) == 0) {
             return i + 1;
         }
     }

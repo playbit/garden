@@ -133,13 +133,15 @@ struct node {
 /* The tree's limits (docs/source.md 4): a name of 64 bytes, a namespace
  * depth of 8 and 4,096 entries a namespace, the definitions and the free
  * comments of its file.
- * NS_MAX keeps a namespace's index in a few bits and a lookup by scanning
- * cheap; a namespace has one file and the text is one more; PATHS_MAX
- * holds every file's path and every namespace's name. */
+ * NS_MAX keeps a namespace's index in a few bits; NS_SLOTS, twice it,
+ * keeps the table that finds a namespace by name at most half full; a
+ * namespace has one file and the text is one more; PATHS_MAX holds every
+ * file's path and every namespace's name. */
 #define NAME_MAX_BYTES 64u
 #define NS_DEPTH_MAX   8u
 #define NS_ENTRIES_MAX 4096u
 #define NS_MAX         1024u
+#define NS_SLOTS       (2u * NS_MAX)
 #define FILES_MAX      (NS_MAX + 1u)
 #define PATHS_MAX      (1u << 21)
 #define NS_ROOT        1u    /* index 0 is "none" */
@@ -216,6 +218,11 @@ struct unit {
     uint32_t   ns_count;
     char*      paths;
     uint32_t   paths_len;
+    /* The namespaces by parent and name, for ns_child (lang/tree.c): open
+     * addressing, each slot a namespace's index or 0. Only lang/tree.c
+     * changes nss[].parent, nss[].name and ns_count, and keeps this with
+     * them. */
+    uint16_t ns_slots[NS_SLOTS];
     /* Logical declarations in this unit. Stored drafts carry their raw identities. */
     uint32_t             asset_count;
     struct asset_binding assets[RESOURCES_MAX];
@@ -369,6 +376,9 @@ int tree_binary(
     uint32_t     size,
     const char*  path);
 uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path);
+/* Forgets the namespaces from ns_count on and the names from paths_len on,
+ * which tree_ns made after the unit had those counts. */
+void tree_trim(struct unit* u, uint32_t ns_count, uint32_t paths_len);
 /* Where the next file's bytes go, and in room how many fit; one byte more
  * may be written there, which is how a reader sees that a file is too
  * large. NULL, said, when the unit has all the files it can. */

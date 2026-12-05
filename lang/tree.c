@@ -53,14 +53,57 @@ static uint32_t path_keep(struct unit* u, const char* s, uint32_t len) {
     return off;
 }
 
-uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len) {
-    for (uint32_t i = NS_ROOT + 1; i < u->ns_count; i++) {
-        const char* name = u->paths + u->nss[i].name;
-        if (u->nss[i].parent == ns && strlen(name) == len && memcmp(name, s, len) == 0) {
-            return i;
+/* The hash of the name s under namespace ns, as lang/names.c hashes a
+ * definition's. */
+static uint32_t ns_hash(uint32_t ns, const char* s, uint32_t len) {
+    uint32_t h = 2166136261u ^ ns * 2654435761u;
+    for (uint32_t i = 0; i < len; i++) {
+        h = (h ^ (uint8_t)s[i]) * 16777619u;
+    }
+    return h;
+}
+
+/* The slot of u->ns_slots that holds the child of ns named s, or the empty
+ * slot it would take. The table holds at most NS_MAX of its NS_SLOTS, so
+ * the probe ends at one or the other. */
+static uint32_t ns_slot(const struct unit* u, uint32_t ns, const char* s, uint32_t len) {
+    _Static_assert(NS_MAX <= UINT16_MAX && NS_MAX < NS_SLOTS, "ns_slots");
+    _Static_assert((NS_SLOTS & (NS_SLOTS - 1)) == 0, "ns_slots: a power of two");
+    uint32_t h = ns_hash(ns, s, len);
+    uint32_t slot = h & (NS_SLOTS - 1);
+    /* Bound: one turn a slot. */
+    for (uint32_t i = 0; i < NS_SLOTS; i++) {
+        slot = (h + i) & (NS_SLOTS - 1);
+        uint32_t n = u->ns_slots[slot];
+        if (n == 0) {
+            break;
+        }
+        const char* name = u->paths + u->nss[n].name;
+        if (u->nss[n].parent == ns && strlen(name) == len && memcmp(name, s, len) == 0) {
+            break;
         }
     }
-    return 0;
+    return slot;
+}
+
+/* Puts namespace n, of u->nss, in u->ns_slots, where no namespace of its
+ * parent has its name. */
+static void ns_index(struct unit* u, uint32_t n) {
+    const char* name = u->paths + u->nss[n].name;
+    uint32_t    slot = ns_slot(u, u->nss[n].parent, name, (uint32_t)strlen(name));
+    u->ns_slots[slot] = (uint16_t)n;
+}
+
+/* u->ns_slots made again for u->nss[NS_ROOT + 1 .. ns_count). */
+static void ns_reindex(struct unit* u) {
+    memset(u->ns_slots, 0, sizeof u->ns_slots);
+    for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
+        ns_index(u, n);
+    }
+}
+
+uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len) {
+    return u->ns_slots[ns_slot(u, ns, s, len)];
 }
 
 /* The namespace with the full name s, the root for no name; 0 for none
@@ -108,6 +151,7 @@ void tree_begin(struct unit* u) {
         u->paths[0] = 0; /* the root's name, and offset 0 */
         u->paths_len = 1;
         u->ns_count = NS_ROOT + 1;
+        memset(u->ns_slots, 0, sizeof u->ns_slots);
     }
 }
 
@@ -138,6 +182,7 @@ void tree_finish(struct unit* u) {
         u->files[f].ns = kept[u->files[f].ns];
     }
     u->ns_count = count;
+    ns_reindex(u);
 }
 
 uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path) {
@@ -182,7 +227,14 @@ uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const
         return 0;
     }
     u->ns_count++;
+    ns_index(u, child);
     return child;
+}
+
+void tree_trim(struct unit* u, uint32_t ns_count, uint32_t paths_len) {
+    u->ns_count = ns_count;
+    u->paths_len = paths_len;
+    ns_reindex(u);
 }
 
 int tree_binary(
