@@ -879,7 +879,7 @@ static void rt_ring(struct emitter* em) {
         " * time, not a count of polls, so that a busy host, which slows each poll,\n"
         " * does not shorten the spin (docs/measurements/lang-cell-ring.md). */\n"
         "G_COLD int g_ring_spin_poll(void) {\n"
-        "    if (g_ring_mask == 0 || !g_ring_waits()) {\n"
+        "    if (!g_ring_waits()) {\n"
         "        return 0;\n"
         "    }\n"
         "    if (g_ring_spin == 0) {\n"

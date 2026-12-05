@@ -1149,7 +1149,7 @@ static void rt_sched(struct emitter* em) {
         "        }\n"
         "        if (g_sv_waiting()) {\n"
         "            int head = g_sv_dispatch(); /* an empty queue settles the new records */\n"
-        "            if (g_runq != 0 || g_ring_spin_poll()) {\n"
+        "            if (g_runq != 0 || (g_ring_mask != 0 && g_ring_spin_poll())) {\n"
         "                continue;\n"
         "            }\n"
         "            int room = head == 1 && g_spawns != 0 && g_sv_starts();\n"
