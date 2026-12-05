@@ -1464,7 +1464,7 @@ object-share exhaustion ends the spawner. A child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an
 already-ended handle. After `STARTED`, a parent can observe channel closure
 when the child was its last holder. Spawned cells charge resources to the
-original program’s share, including RAM beyond each cell’s first 4 MiB,
+original program’s share, including RAM beyond each cell’s first 2 MiB,
 Memory objects, stack aliases and capability-table growth. Resources become
 available when the cell actually ends.
 

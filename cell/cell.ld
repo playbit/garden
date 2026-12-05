@@ -3,7 +3,7 @@
  * The numbers below mirror cell/sys.h: 0x40000000 is SYS_CELL_RAM_IPA
  * (cell_init checks at boot that the link address and the boot info agree),
  * 0x7FE00000 is SYS_BOOT_BLOCK_IPA, the boot state's block, which the page
- * pool steps over, 0x100000 is SYS_POOL_MIN, the least the page pool
+ * pool steps over, 0x80000 is SYS_POOL_MIN, the least the page pool
  * between the end of .bss and there may hold (docs/stacks.md 3), 0x200000
  * is SYS_BLOCK_SIZE and 511 is SYS_RAM_BLOCKS_MAX.
  *
@@ -42,7 +42,7 @@ SECTIONS {
   /DISCARD/ : { *(.eh_frame) *(.note.*) *(.comment) }
   ASSERT(SIZEOF(.got) == 0, "the binary must not need a GOT (-fno-pic)")
   /* The pool: at least SYS_POOL_MIN between the end of .bss and the boot state's block. */
-  ASSERT(__bss_end <= 0x7FE00000 - 0x100000, "binary + .bss leave less than 1 MiB of page pool")
-  __ram_blocks = (ALIGN(__bss_end + 0x100000, 0x200000) - 0x40000000) / 0x200000;
+  ASSERT(__bss_end <= 0x7FE00000 - 0x80000, "binary + .bss leave less than 512 KiB of page pool")
+  __ram_blocks = (ALIGN(__bss_end + 0x80000, 0x200000) - 0x40000000) / 0x200000;
   ASSERT(__ram_blocks >= 1 && __ram_blocks <= 511, "the binary's word is not a count of RAM's blocks")
 }

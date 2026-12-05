@@ -40,7 +40,7 @@ runtime's directory has no effect on what the task can access.
 `cell/stack.c` takes pages in increasing address order from the end
 of the binary's `.bss`. It skips the 2 MiB block holding the native
 stack's guard, stack, completion queue, boot info and ring. The linker
-reserves at least 1 MiB between `.bss` and that block.
+reserves at least 512 KiB between `.bss` and that block.
 
 The runtime takes returned pages first, in reverse order of their
 release. The free list lives in the returned pages themselves. Data
