@@ -218,7 +218,10 @@ Both can span QUIC Initial packets. For other ALPNs, including public
 HTTP/3 reads, the G client offers X25519 and P-256 with independent scalars.
 It uses rejection sampling for P-256. [TLS group encoding](https://datatracker.ietf.org/doc/html/rfc10024#section-4.1)
 
-With a certificate trust anchor the G client verifies P-256 ECDSA or Ed25519 credentials. It accepts a
+With a certificate trust anchor the G client verifies P-256 ECDSA or Ed25519 credentials.
+Certificates in the path may also carry P-384 keys and ecdsa-with-SHA384
+signatures. Each ECDSA signature pairs P-256 with SHA-256 or P-384 with
+SHA-384. [CA/Browser Forum Baseline Requirements 7.1.3.2.2](https://cabforum.org/working-groups/server/baseline-requirements/requirements/) It accepts a
 directly pinned leaf or a chain to a supplied DER anchor, with at most four
 intermediates. It checks DNS SAN, certificate validity, issuer constraints
 and the server's CertificateVerify and Finished before offering a connection.
