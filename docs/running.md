@@ -1105,10 +1105,12 @@ same predecessor, account and writer range.
 python3 "$tool" advance _build/recipient.peer.sock OWNER_ID PREVIOUS_HEAD removal.notice
 ```
 
-With the [Go AP test peer](../ap/guest.md#run-two-gardens) selected by
-`GARDEN_AP_FIXTURE`, run the three-device recovery check using the Mac's
-guest-reachable IPv4 address. The fixture generates disposable accounts
-and a separate test issuer.
+Build the Go AP test peer with
+[dual account verification](https://github.com/playbit/garden-ap/pull/7).
+Use the [fixture build commands](../ap/guest.md#run-two-gardens) to set
+`GARDEN_AP_FIXTURE`. Run the three-device recovery check with the Mac's guest-reachable
+IPv4 address and an OpenSSL with ML-DSA-65 support. The fixture creates two
+disposable dual-credential accounts and a separate invitation issuer.
 
 ```sh
 OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 -B tools/sharing/test-first-reader.py --host "$GARDEN_TEST_HOST"
@@ -1123,6 +1125,10 @@ guest-reachable IPv4 address. Use OpenSSL 3 for the test certificate.
 ```sh
 OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 -B tools/sharing/test-fs-fetch.py --host "$GARDEN_TEST_HOST"
 ```
+
+Pass `--dual` to exercise the same setup with dual account credentials.
+The AP fixture checks the relay and upload proofs with public verifiers.
+The vault must recognize the enrolled filesystem owner after a cold boot.
 
 The publisher uploads an encrypted file from a separate record store. The
 fixture places three owner-signed writer statements on the receiving

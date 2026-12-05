@@ -49,6 +49,10 @@ fn copied ok bool = {
 }
 
 fn pump out ref std.clipboard.Link = {
+  if !signin.pasting || wantpaste then {
+    erasebytes received[0..received.len]
+    trim received
+  }
   if offer != 0 && (!signin.pasting || wantpaste) then {
     let _ = std.clipboard.emit out std.clipboard.Head { op = std.clipboard.RELEASE, offer = offer } ""
     offer = 0
@@ -63,7 +67,6 @@ fn pump out ref std.clipboard.Link = {
     pasteid = next ()
     chosen = false
     offer = 0
-    trim received
     if !available || !std.clipboard.paste out pasteid gesture then {
       signin.pasting = false
       if sharing.phase == sharing.Entry then sharing.note "Clipboard unavailable. Type the source hash."
@@ -108,6 +111,7 @@ fn reply out ref std.clipboard.Link, packet str = {
       signin.error = signin.Clear
     } else sharing.paste received
     signin.pasting = false
+    erasebytes received[0..received.len]
     trim received
     std.ui.again ()
   }

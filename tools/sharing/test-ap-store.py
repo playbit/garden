@@ -38,7 +38,7 @@ def run(host):
 
         def upload_signal():
             subprocess.run(["node", "host/macos/profile.mjs", "--record", pong.BUILD / (a + ".sock")],
-                           input=bytes([254]), check=True, timeout=15)
+                           input=bytes([255, 254]), check=True, timeout=15)
 
         def boot(instance, actor, enroll):
             raw = bytearray(hashlib.sha256(f"Garden store AP {instance[-1]} {pong.REPO}".encode()).digest()[:6])

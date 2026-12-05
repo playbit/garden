@@ -161,19 +161,24 @@ def halt_guests(names):
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
+    parser.add_argument("--dual", action="store_true", help="use recovered dual account credentials")
+    parser.add_argument("--pq-server", action="store_true",
+                        help="authenticate the Go AP with a pinned ML-DSA-65 key")
     args = parser.parse_args()
     os.umask(0o077)
     tag = secrets.token_hex(4)
     author, recipient = "apa" + tag, "apb" + tag
     with guest_nics(author, recipient):
-        run_pair(args.host, author, recipient)
+        run_pair(args.host, author, recipient, args.dual, args.pq_server)
 
 
-def run_pair(host, author, recipient):
+def run_pair(host, author, recipient, dual, pq_server):
     live = []
     relay = None
     private = Path(tempfile.mkdtemp(prefix="garden-ap-vms-"))
     print("Test identities and device secrets at", private, flush=True)
+
+    anchor = private / ("tls.pub" if pq_server else "tls.crt")
 
     def boot(instance, network=True):
         cells = ["offscreen=1", "service=0", "gateway=0", "source=1"]
@@ -216,7 +221,7 @@ def run_pair(host, author, recipient):
         through the relay. The tool exits 2 when the secret does not open
         the vault."""
         command = ["node", "host/macos/profile.mjs", BUILD / (instance + ".sock"),
-                   host, port, "garden.test", private / "tls.crt", private / (actor + ".unlock")]
+                   host, port, "garden.test", anchor, private / (actor + ".unlock")]
         if enroll:
             command += [(private / (actor + ".id")).read_text(), private / (actor + ".seed"), email or actor + "@example.invalid"]
         outcome = b"Garden AP enrollment refused" if refused else b"Garden AP enrolled"
@@ -230,12 +235,21 @@ def run_pair(host, author, recipient):
 
     try:
         for actor in ("alice", "bob"):
-            for suffix in (".id", ".seed"):
-                (private / (actor + suffix)).write_text(secrets.token_hex(16))
-        subprocess.run([os.environ.get("OPENSSL", "openssl"), "req", "-x509", "-newkey", "ed25519",
+            if dual:
+                subprocess.run(["node", pong.REPO / "ap/testdata/account-proof-v1.mjs", private, actor], check=True)
+            else:
+                for suffix in (".id", ".seed"):
+                    (private / (actor + suffix)).write_text(secrets.token_hex(16))
+        openssl = os.environ.get("OPENSSL", "openssl")
+        key_args = (["-newkey", "ML-DSA-65", "-provparam", "ml-dsa.output_formats=seed-only"]
+                    if pq_server else ["-newkey", "ed25519"])
+        subprocess.run([openssl, "req", "-x509", *key_args,
                         "-nodes", "-days", "1", "-subj", "/CN=garden.test",
                         "-addext", "subjectAltName=DNS:garden.test",
                         "-keyout", private / "tls.key", "-out", private / "tls.crt"], check=True)
+        if pq_server:
+            subprocess.run([openssl, "x509", "-in", private / "tls.crt", "-noout", "-pubkey",
+                            "-out", anchor], check=True)
         fixture = pong.REPO / "lang/test/source-pack-v2.hex"
         packs = [bytes.fromhex(line[2:]) for line in fixture.read_text().splitlines()
                  if line.startswith("< 0204")]
@@ -252,7 +266,7 @@ def run_pair(host, author, recipient):
         other.write_bytes(secrets.token_bytes(32))
         other.chmod(0o600)
         status = subprocess.run(["node", "host/macos/profile.mjs", BUILD / (author + ".sock"), host, port,
-                                 "garden.test", private / "tls.crt", other], timeout=25).returncode
+                                 "garden.test", anchor, other], timeout=25).returncode
         if status != 2:
             raise RuntimeError(f"profile.mjs exited {status} for a secret that did not open {author}'s vault")
         profile(recipient, "bob", True)

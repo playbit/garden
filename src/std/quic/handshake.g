@@ -43,8 +43,8 @@ type Ticket = rec
   early bool,
   params Params
 
--- The hybrid ServerHello carries a 1,120-byte key share.
--- ClientHello (3 KiB), Initial (8 KiB), Handshake (64 KiB), and Finished.
+-- Initial and Handshake CRYPTO reassembly are bounded at 8 and 64 KiB.
+-- Each flight sends only its encoded messages. The hybrid server share is 1,120 bytes.
 type State = rec
   hsready bool,
   verified bool,
@@ -78,6 +78,7 @@ type State = rec
   group int,
   ca arr 3972 byte,
   casize int,
+  pqpin bool,
   host arr 253 byte,
   hostsize int,
   alpn arr 63 byte,
@@ -138,6 +139,7 @@ fn begin s ref State, random str, scalar str, otherseed str, name str, alpn str,
   for i in 0..32 { s.ephemeral.xscalar[i] = scalar[i] }
   for i in 0..ca.len { s.ca[i] = ca[i] }
   s.casize = ca.len
+  s.pqpin = x509.mldsapin ca
   for i in 0..name.len { s.host[i] = name[i] }
   s.hostsize = name.len
   for i in 0..alpn.len { s.alpn[i] = alpn[i] }
@@ -166,7 +168,7 @@ fn begin s ref State, random str, scalar str, otherseed str, name str, alpn str,
     s.authuntil = cached.authuntil
     s.authdeadline = cached.authdeadline
   }
-  let client = tls.hello random share other[0..othersize] name alpn transport cached.bytes[0..size] age s.psk s.earlyoffered
+  let client = tls.hello random share other[0..othersize] name alpn transport cached.bytes[0..size] age s.psk s.earlyoffered s.pqpin
   if s.earlyoffered then {
     let secret = crypto.hmac (arr 32 byte) s.psk
     s.earlywrite = crypto.traffic (crypto.expand secret "c e traffic" (sha256 client) 32)
@@ -359,6 +361,8 @@ fn certrequest s ref State, body str -> bool = {
   true
 }
 
+-- message records the four-byte handshake header and this body before
+-- dispatching CertificateVerify. The transcript prefix stays immutable.
 fn certificate s ref State, body str, wall int, now int -> bool = {
   var p = 0
   if tls.take body p 1 != 0 then return refused s (errors.alert 50)
@@ -366,6 +370,7 @@ fn certificate s ref State, body str, wall int, now int -> bool = {
   if p < 0 || length != body.len - p then return refused s (errors.alert 50)
   let n = tls.take body p 3
   if p < 0 || n < 1 || n > body.len - p - 2 then return refused s (errors.alert 50)
+  let start = p
   let leaf = body[p..p + n]
   p = p + n
   if tls.take body p 2 != 0 then return refused s (errors.alert 50)
@@ -373,6 +378,7 @@ fn certificate s ref State, body str, wall int, now int -> bool = {
   var expiry = 0
   if let key = x509.chain leaf body[p..body.len] s.ca[0..s.casize] s.host[0..s.hostsize] wall alert expiry then {
     s.key = key
+    if s.pqpin then s.key.offset = s.used + 4 + start + key.offset
     s.authfrom = wall
     s.authuntil = if expiry < wall + MAX_RESUMPTION_LIFETIME then expiry else wall + MAX_RESUMPTION_LIFETIME
     let span = (s.authuntil - wall) * 1000000000
@@ -394,7 +400,14 @@ fn signature s ref State, body str -> bool = {
   tls.append signed end context
   end = end + 1
   tls.append signed end (sha256 s.transcript[0..s.used])
-  if scheme != 0x0403 && scheme != 0x0807 then return refused s (errors.alert 47)
+  if s.pqpin then {
+    if scheme != int x509.MLDSA65 || s.key.scheme != x509.MLDSA65 then return refused s (errors.alert 47)
+    let start = s.key.offset
+    if start < 0 || start > s.used - mldsa.PublicBytes then return refused s (errors.alert 51)
+    if !mldsa.verify s.transcript[start..start + mldsa.PublicBytes] "" signed[0..end] body[p..body.len] then return refused s (errors.alert 51)
+    return true
+  }
+  if scheme != int x509.ECDSA && scheme != int x509.ED25519 then return refused s (errors.alert 47)
   if !x509.verify s.key (u16 scheme) signed[0..end] body[p..body.len] then return refused s (errors.alert 51)
   true
 }

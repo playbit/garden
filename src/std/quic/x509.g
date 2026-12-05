@@ -8,7 +8,14 @@ type Item = rec
   tag int
 
 type Cursor = rec pos int, end int, bad bool
-type Key = rec scheme u16, size int, bytes arr 65 byte
+
+-- Classical EC keys fit inline. For ML-DSA the validated offset addresses
+-- the raw key in the leaf DER, which TLS retains in its transcript.
+type Key = rec
+  scheme u16,
+  size int,
+  bytes arr 65 byte,
+  offset int
 
 type Cert = rec
   valid bool,
@@ -18,6 +25,7 @@ type Cert = rec
   sig Item,
   issuer Item,
   subject Item,
+  spki Item,
   dns bool,
   criticalsan bool,
   ca bool,
@@ -32,6 +40,7 @@ type Cert = rec
 
 const ECDSA u16 = 0x0403
 const ED25519 u16 = 0x0807
+const MLDSA65 u16 = 0x0905
 const BAD_DATE int = -70000000000
 
 fn content v Item -> Cursor = Cursor { pos = v.data, end = v.end }
@@ -88,6 +97,7 @@ fn signaturealgorithm der str, seq Item -> u16 = {
   if !done c then return 0
   if oid der id "2a8648ce3d040302" then return ECDSA
   if oid der id "2b6570" then return ED25519
+  if oid der id "608648016503040312" then return MLDSA65
   0
 }
 
@@ -103,12 +113,28 @@ fn publickey der str, spki Item -> Key = {
   } else if oid der id "2b6570" then {
     k.scheme = ED25519
     k.size = 32
+  } else if oid der id "608648016503040312" then {
+    k.scheme = MLDSA65
+    k.size = mldsa.PublicBytes
   } else return k
   let bits = take der c 3
   if !done c || !done alg || bits.end - bits.data != 1 + k.size || der[bits.data] != 0 then return Key { }
   if k.scheme == ECDSA && der[bits.data + 1] != 4 then return Key { }
-  for i in 0..k.size { k.bytes[i] = der[bits.data + i + 1] }
+  if k.scheme == MLDSA65 then k.offset = bits.data + 1 else {
+    for i in 0..k.size { k.bytes[i] = der[bits.data + i + 1] }
+  }
   k
+}
+
+-- The profile stores a suite tag and SHA-512 of the complete RFC 9881 SPKI.
+const PIN_TAG str = "GRDNPIN1"
+
+fn mldsapin anchor str -> bool = anchor.len == PIN_TAG.len + 64 && equal anchor[0..PIN_TAG.len] PIN_TAG
+
+fn fingerprint spki str -> arr 64 byte = {
+  var hash = sha512.start ()
+  sha512.update hash spki
+  sha512.finish hash
 }
 
 fn decimal der str, pos int, n int -> int = {
@@ -294,7 +320,8 @@ fn parse der str, host str -> Cert = {
   cert.todate = date der (take der lifetime (-1))
   if !done lifetime || cert.fromdate == BAD_DATE || cert.todate == BAD_DATE then return cert
   cert.subject = take der c 48
-  cert.key = publickey der (take der c 48)
+  cert.spki = take der c 48
+  cert.key = publickey der cert.spki
   if cert.key.size == 0 then return cert
   if c.pos < c.end then {
     let ext = take der c 163
@@ -340,6 +367,11 @@ fn chain leaf str, entries str, anchor str, host str, now int, alert ref int, ex
     return None
   }
   var pin = equal leaf anchor
+  if mldsapin anchor then {
+    if !current.valid || current.key.scheme != MLDSA65 then return None
+    if !equal (fingerprint leaf[current.spki.start..current.spki.end]) anchor[PIN_TAG.len..anchor.len] then return None
+    pin = true
+  } else if current.key.scheme == MLDSA65 then return None
   if !live current now || current.ca && !pin || !current.dns || current.ku && !current.signing then return None
   let key = current.key
   expiry = current.todate

@@ -111,16 +111,20 @@ def run(host, private, programs, accept):
             alternate = private / directory
             alternate.mkdir()
             (alternate / "objects").mkdir()
-            for name in ("alice.id", "bob.id", "tls.crt", "tls.key"):
-                shutil.copyfile(private / name, alternate / name)
             other = "bob" if account == "alice" else "alice"
-            for suffix in (".seed", ".verifier"):
-                if (private / (other + suffix)).exists():
-                    shutil.copyfile(private / (other + suffix), alternate / (other + suffix))
-            (alternate / (account + ".seed")).write_text(secrets.token_hex(16))
+            for name in ("tls.crt", "tls.key", other + ".id", other + ".seed"):
+                shutil.copyfile(private / name, alternate / name)
+            if (private / (other + ".verifier")).exists():
+                shutil.copyfile(private / (other + ".verifier"), alternate / (other + ".verifier"))
+            # The account keeps its identity across rotation. The isolated AP
+            # admits only a proof from both freshly generated signing keys.
+            account_id = (private / (account + ".id")).read_text().strip()
+            subprocess.run(["node", pong.REPO / "ap/testdata/account-proof-v1.mjs",
+                            alternate, account, account_id], check=True)
             selected_ports[actor], _ = services.enter_context(blob.provider(alternate, host, "0", publication, []))
             boot(actor, online=True, enroll=True, profile_dir=alternate)
             halt(actor)
+            print(f"{directory}: Garden enrolled with a fresh dual credential", flush=True)
 
         def phase(actor, op, *args, expected=True):
             port = pong.BUILD / (guests[actor] + ".peer.sock")
@@ -344,7 +348,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="garden-reader-") as directory, \
          tempfile.TemporaryDirectory(prefix="first-reader-", dir=pong.BUILD) as binaries:
         private = Path(directory)
-        blob.profiles(private)
+        blob.profiles(private, dual=True)
 
         def authority(action):
             subprocess.run(["node", fixture / "authority.mjs", action, private], check=True)

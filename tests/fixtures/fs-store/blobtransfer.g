@@ -78,9 +78,11 @@ fn main = {
   let dest, requests2 = channel fs.transfer.Open
   let _ = go ap.blobstreams std.quic.Service { clone q.out } requests2
   retry (clone dest) p (clone worker) blobworker.UPLOAD
-  for record in port {
+  for envelope in port {
     use sys.fs.blobs
-    if record.len == 0 then continue
+    if envelope.len == 0 then continue
+    assert envelope.len > 1 && envelope[0] == 255
+    let record = envelope[1..envelope.len]
     if record.len == 265 && record[0] == 7 then {
       assert p.enrolled
       let done, reply = channel blobs.Status
