@@ -310,7 +310,7 @@ graph a.store import uses "$OUT/short" >/dev/null
 
 # At the stored text limit, editable backticks must neither exhaust the byte
 # budget nor wrap a 99-column line and insert another semicolon token.
-source_bytes=$((3072 * 1024))
+source_bytes=$((3840 * 1024))
 limit=$OUT/legacy-limit
 mkdir -p "$limit/use"
 for ns in a b use/yy d; do
@@ -345,7 +345,7 @@ echo 'fn n -> int = 1' >"$dense/longnamespace/fs.g"
 for ns in b c; do
   awk -v ns="$ns" 'BEGIN {
     print "fn f -> int = {"
-    n = ns == "b" ? 196576 : 196613
+    n = ns == "b" ? 245728 : 245765
     for (i = 0; i < n; i++) print "  0"
     print "}"
   }' >"$dense/$ns.g"
@@ -353,3 +353,8 @@ done
 root=$(graph a.store import limit "$dense")
 graph a.store export limit "$OUT/dense-export"
 [ "$(graph a.store import limit "$OUT/dense-export")" = "$root" ] || fail "projection exceeded the token limit"
+printf -- '--\n' >>"$dense/c.g" # one token more, a comment
+if "$lang" graph "$OUT/a.store" import limit "$dense" >"$OUT/over" 2>&1; then
+  fail "accepted a token beyond the token limit"
+fi
+grep -q "more than $((960 * 1024)) tokens" "$OUT/over" || fail "expected the token limit"
