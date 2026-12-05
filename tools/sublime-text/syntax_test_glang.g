@@ -229,12 +229,13 @@ fn main = {
   let back = decode buffer 4 Node buffer;
 --                  ^^^^^^ storage.type.glang
 --                                ^^^^^^ variable.other.glang
-  let p = decode prog int b; spawn (prog main) "a" (prog lib.main) (decode prog lib.T b);
+  let p = decode prog int b; spawn prog main "a" (prog lib.main) (decode prog lib.T b);
 --               ^^^^ storage.type.glang
---                                  ^^^^ support.function.builtin.glang
---                                                  ^^^^ support.function.builtin.glang
---                                                       ^^^ variable.other.glang
---                                                                         ^^^^ storage.type.glang
+--                           ^^^^^ keyword.control.flow.glang
+--                                 ^^^^ keyword.control.flow.glang
+--                                                ^^^^ support.function.builtin.glang
+--                                                     ^^^ variable.other.glang
+--                                                                       ^^^^ storage.type.glang
   let o = opened (ref s) "a"; draw view m.w; decode opt @lib.T b; decode arr lib.N T b;
 --        ^^^^^^ variable.other.glang
 --                                 ^^^^ variable.other.glang
@@ -269,10 +270,11 @@ fn main = {
 --                                                         ^^^^^ variable.other.glang
 --                                                                     ^^^^ support.function.builtin.glang
 --                                                                                   ^^^^^ support.function.builtin.glang
-  spawn (prog cell.main) "a"; std.display.frames Shown; decode buffer a.b.T c;
---       ^^^^ support.function.builtin.glang
---                                        ^^^^^^ variable.other.member.glang
---                                                             ^^^^^^ storage.type.glang
+  spawn prog cell.main "a"; std.display.frames Shown; decode buffer a.b.T c;
+--^^^^^ keyword.control.flow.glang
+--      ^^^^ keyword.control.flow.glang
+--                                      ^^^^^^ variable.other.member.glang
+--                                                           ^^^^^^ storage.type.glang
   resource = resource c + resource DAY;
 --^^^^^^^^ variable.other.glang
 --           ^^^^^^^^ variable.other.glang

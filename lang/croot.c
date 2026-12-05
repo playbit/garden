@@ -173,7 +173,7 @@ int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
             em,
             E_PERSISTENT,
             "Persistent",
-            "spawn %s %.*s names a cell that keeps no persistent root",
+            "spawn cell %s %.*s names a cell that keeps no persistent root",
             f,
             (int)ck->u->toks[at(em, given)->tok].len,
             tok_text(ck, at(em, given)->tok));
@@ -192,8 +192,8 @@ int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
             em,
             E_PERSISTENT,
             "Persistent",
-            "spawn %s names its cell, and the root namespace has no word for it: write "
-            "spawn %s \"name\"",
+            "spawn cell %s names its cell, and the root namespace has no word for it: write "
+            "spawn cell %s \"name\"",
             f,
             f);
         return -1;
@@ -206,7 +206,7 @@ int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
             em,
             E_PERSISTENT,
             "Persistent",
-            "spawn %s names its cell by %s, longer than a spawn's name of %u bytes",
+            "spawn cell %s names its cell by %s, longer than a spawn's name of %u bytes",
             def_str(ck, ck->gnodes[g].def, full),
             ns,
             SPAWN_WORD_MAX);

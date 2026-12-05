@@ -280,12 +280,12 @@ fn channels secret str = {
   let replies, fromvault = channel arr byte 2
   let tocontrol, commands = channel arr byte 2
   let answers, fromcontrol = channel arr byte 2
-  let _ = go sys.vault.client 0 sys.vault.compartments[0].generation requests replies (clone waiting)
-  let _ = go sys.vault.control commands answers waiting
-  let _ = go sys.vault.host portin portout
+  let _ = spawn coro sys.vault.client 0 sys.vault.compartments[0].generation requests replies (clone waiting)
+  let _ = spawn coro sys.vault.control commands answers waiting
+  let _ = spawn coro sys.vault.host portin portout
   var link = vault.link (clone tovault) (clone fromvault)
   var admin = vault.link tocontrol fromcontrol
-  let early = go waits (vault.share link)
+  let early = spawn coro waits (vault.share link)
   var record = buffer 64 byte
   push record 0
   push record 37
@@ -360,10 +360,10 @@ fn nosecret = {
   vault.gate = Some opening
   let tovault, requests = channel arr byte 2
   let replies, fromvault = channel arr byte 2
-  let _ = go vault.client 0 vault.compartments[0].generation requests replies waiting
-  let _ = go vault.host portin portout
+  let _ = spawn coro vault.client 0 vault.compartments[0].generation requests replies waiting
+  let _ = spawn coro vault.host portin portout
   var link = std.vault.link tovault fromvault
-  let held = go waits (std.vault.share link)
+  let held = spawn coro waits (std.vault.share link)
   var record = buffer 8 byte
   push record 0
   push record 5
@@ -398,10 +398,10 @@ fn portends = {
   vault.gate = Some opening
   let tovault, requests = channel arr byte 2
   let replies, fromvault = channel arr byte 2
-  let _ = go vault.client 0 vault.compartments[0].generation requests replies waiting
-  let _ = go vault.host portin portout
+  let _ = spawn coro vault.client 0 vault.compartments[0].generation requests replies waiting
+  let _ = spawn coro vault.host portin portout
   var link = std.vault.link tovault fromvault
-  let held = go waits (std.vault.share link)
+  let held = spawn coro waits (std.vault.share link)
   yield ()
   assert vault.state == vault.Waiting
   drop toport

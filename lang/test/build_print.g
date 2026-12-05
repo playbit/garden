@@ -30,7 +30,7 @@ fn ints a int, b i8, c i16, d i32, r ref int = {
 }
 fn main = {
   let tx, rx = channel int
-  let p = go producer tx
+  let p = spawn coro producer tx
   print "main: got " (try recv rx) " from the producer\n"
   try await p
   var x = 7

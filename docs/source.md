@@ -1180,7 +1180,7 @@ flowchart LR
 ```
 
 - **Which functions can be a cell is a fact of their types**, and no
-  keyword says it. `spawn f` takes a function with no result whose
+  keyword says it. `spawn cell f` takes a function with no result whose
   parameters cross cells (docs/lang.md 4). A program, what `start`
   takes, is narrower: a function with no parameters, since whoever
   starts it has a boot endpoint to give and nothing else. What a

@@ -6,6 +6,6 @@ fn through f (fn -> int) -> int = run { f () }
 fn a = { print (through { left }) }
 fn b = { print (through { right }) }
 fn main = {
-  let _ = try spawn a "chess" in first
-  let _ = try spawn b "chess2" in second
+  let _ = try spawn cell a "chess" in first
+  let _ = try spawn cell b "chess2" in second
 }

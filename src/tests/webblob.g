@@ -42,6 +42,6 @@ fn main = {
   var mount = try recv boot
   let tx, rx = channel std.fs.Attach 1
   mount.source = Some rx
-  let _ = go exercise tx
+  let _ = spawn coro exercise tx
   sys.fs.run mount std.fs.Ok
 }

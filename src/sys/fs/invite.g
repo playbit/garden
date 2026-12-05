@@ -177,7 +177,7 @@ fn bootservice -> opt Service = {
     source = clone root
     b.mount.source = Some root
   }
-  let sessions = go refuse (clone b.mount.root) source
+  let sessions = spawn coro refuse (clone b.mount.root) source
   let tx = b.tx
   let rx = b.rx
   let out = try tx

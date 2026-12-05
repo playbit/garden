@@ -28,12 +28,12 @@ fn main = {
   let hold, wait = channel int
   let tx, rx = channel int
   var began = monotime ()
-  let _ = try spawn counter "fred" tx wait
+  let _ = try spawn cell counter "fred" tx wait
   var t = monotime () - began
   print "spawncount: fred " (try recv rx) ", spawned in " (t / 1us) " us\n"
   let _, wait2 = channel int
   let tx2, _ = channel int
-  if let _ = spawn counter "fred" tx2 wait2 then {
+  if let _ = spawn cell counter "fred" tx2 wait2 then {
     panic "spawncount: a second fred while the first lives\n"
   } else print "spawncount: a second fred refused while the first lives\n"
   drop hold
@@ -41,22 +41,22 @@ fn main = {
   let hold3, wait3 = channel int
   let tx3, rx3 = channel int
   began = monotime ()
-  let _ = try spawn counter "fred" tx3 wait3
+  let _ = try spawn cell counter "fred" tx3 wait3
   t = monotime () - began
   print "spawncount: fred " (try recv rx3) " after the first ended, spawned in " (t / 1us) " us\n"
   drop hold3
   let ktx, krx = channel int
   began = monotime ()
-  let _ = try spawn keeper ktx
+  let _ = try spawn cell keeper ktx
   t = monotime () - began
   let n = try recv krx
   print "spawncount: keeper's log holds " n ", spawned in " (t / 1us) " us\n"
   let done, results = channel int 8
   began = monotime ()
-  let _ = try spawn worker 1 (clone done)
-  let _ = try spawn worker 2 (clone done)
-  let _ = try spawn worker 3 (clone done)
-  let _ = try spawn worker 4 done
+  let _ = try spawn cell worker 1 (clone done)
+  let _ = try spawn cell worker 2 (clone done)
+  let _ = try spawn cell worker 3 (clone done)
+  let _ = try spawn cell worker 4 done
   t = monotime () - began
   var sum = 0
   for v in results { sum = sum + v }

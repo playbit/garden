@@ -3099,7 +3099,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
     hold_end(st, &hs);
 }
 
-/* spawn f args: the arguments are the new cell's first message (lang.md 4,
+/* spawn cell f args: the arguments are the new cell's first message (lang.md 4,
  * "Actors"), so each parameter's type is a message type, flat and
  * described. Decision: each is fixed-size, since the first message is one
  * record of them at constant offsets; a variable-size argument comes with
@@ -3124,7 +3124,8 @@ static void spawn_params(struct stacks* st, uint32_t n, uint32_t sig) {
                 ck,
                 E_STACKS,
                 "Stacks",
-                "argument %u of spawn is variable-size, %s; a cell's first message is fixed-size",
+                "argument %u of spawn cell is variable-size, %s; a cell's first message is "
+                "fixed-size",
                 k,
                 type_str(ck, pt, buf));
         }
@@ -3195,11 +3196,11 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                 check_error(st->ck, E_MOVED, "Moved", "copy %s holds a handle", buf);
             }
             return;
-        default: { /* go, spawn: the function's arguments as a call's */
+        default: { /* spawn: the function's arguments as a call's */
             uint32_t call = e->a;
             uint32_t head = at(st, call)->kind == N_CALL ? at(st, call)->a : call;
             uint32_t args = at(st, call)->kind == N_CALL ? at(st, call)->b : 0;
-            int      spawn = st->ck->u->toks[e->tok].kind == T_SPAWN;
+            int      spawn = (e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO;
             uint32_t word = spawn ? spawn_name_node(st->ck, n) : 0;
             if (word != 0) {
                 args =
@@ -3217,7 +3218,7 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             struct xr xa[FN_PARAMS_MAX];
             uint32_t  held[FN_PARAMS_MAX];
             uint32_t  list = sig != TY_ERR ? ty(st, sig)->a : 0;
-            int       go = st->ck->u->toks[e->tok].kind == T_GO;
+            int       go = !spawn;
             uint32_t  g = st->ck->ninst[n];
             if (go && g) {
                 tuple_operands(st, args, list, st->ck->gnodes[g].bindings, 0);
@@ -3281,7 +3282,7 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             if (!go) {
                 wait_check(st, 0, NULL, 0); /* spawn waits for the cell's start */
             }
-            if (st->ck->u->toks[e->tok].kind == T_SPAWN && sig != TY_ERR) {
+            if (spawn && sig != TY_ERR) {
                 spawn_params(st, n, sig);
             }
             return;

@@ -56,7 +56,7 @@ fn main = {
   var v = vault.link (try tovault) (try fromvault)
   let port = try setup
   let worker, requests = channel blobworker.Request
-  let _ = try spawn (prog blobworker.main) "archive" requests
+  let _ = try spawn prog blobworker.main "archive" requests
   var profile = try recv port
   while profile.len == 0 { profile = try recv port }
   var enrolling = ap.Enrollment { }
@@ -76,7 +76,7 @@ fn main = {
     print "\n"
   }
   let dest, requests2 = channel fs.transfer.Open
-  let _ = go ap.blobstreams std.quic.Service { clone q.out } requests2
+  let _ = spawn coro ap.blobstreams std.quic.Service { clone q.out } requests2
   retry (clone dest) p (clone worker) blobworker.UPLOAD
   for envelope in port {
     use sys.fs.blobs

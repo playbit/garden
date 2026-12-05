@@ -1493,21 +1493,84 @@ static uint32_t parse_for(struct parser* p) {
     return n;
 }
 
+/* The kind word after spawn (lang.md 4): coro, cell or prog, as NF_SPAWN_*,
+ * or 0. The words are kind words in this position only, so cell stays a
+ * type and prog a builtin everywhere else. */
+static uint8_t spawn_kind(const struct parser* p) {
+    if (kind(p) != T_LOWER || p->u->toks[p->pos].full) {
+        return 0;
+    }
+    if (tok_is_word(p, p->pos, "coro")) {
+        return NF_SPAWN_CORO;
+    }
+    if (tok_is_word(p, p->pos, "cell")) {
+        return NF_SPAWN_CELL;
+    }
+    return tok_is_word(p, p->pos, "prog") ? NF_SPAWN_PROG : 0;
+}
+
+/* spawn prog f "name" end: the target f becomes "prog f" made of the kind
+ * word at word, the tree spawn (prog f) "name" end had, so that every pass
+ * after this one reads a program spawn as it did. Whether f names a
+ * function or a value of type prog T is known only to the resolver, which
+ * takes the prog away again for a value (lang/resolve.c spawn_target). a
+ * is what followed the kind word: the target alone or its application to
+ * the name and the end. */
+static uint32_t prog_target(struct parser* p, uint32_t a, uint32_t word) {
+    int      applied = p->u->nodes[a].kind == N_CALL;
+    uint32_t target = applied ? p->u->nodes[a].a : a;
+    uint32_t call = node(p, N_CALL, word);
+    uint32_t name = node(p, N_NAME, word);
+    if (call == 0 || name == 0) {
+        return 0;
+    }
+    p->u->nodes[call].flags = NF_PROG_TARGET;
+    p->u->nodes[call].a = name;
+    p->u->nodes[call].b = target;
+    if (!applied) {
+        return call;
+    }
+    p->u->nodes[a].a = call;
+    return a;
+}
+
 /* The keyword forms and the prefix words, which bind tighter than the
  * operators and looser than application: try f x is try (f x). */
 static uint32_t parse_prefix(struct parser* p) {
     switch (kind(p)) {
+        case T_GO:
+            /* Decision (C0, docs/cells_plan.md 2.1): go stays a keyword, so
+             * that a program written for it is told the new form. */
+            report(p, 1, "Unexpected", "go f args is written spawn coro f args");
+            return 0;
         case T_TRY:
         case T_REF:
         case T_COPY:
-        case T_GO:
         case T_SPAWN: {
             uint32_t n = leaf(p, N_PREFIX);
+            uint8_t  k = 0;
+            uint32_t word = 0;
+            if (p->u->toks[p->u->nodes[n].tok].kind == T_SPAWN) {
+                k = spawn_kind(p);
+                if (k == 0) {
+                    unexpected(p, "coro, cell or prog after spawn");
+                    return 0;
+                }
+                word = p->pos;
+                advance(p);
+                p->u->nodes[n].flags = k;
+            }
             uint32_t a = parse_prefix(p);
             if (a == 0) {
                 return 0;
             }
-            if (p->u->toks[p->u->nodes[n].tok].kind == T_SPAWN && accept(p, T_IN)) {
+            if (k == NF_SPAWN_PROG) {
+                a = prog_target(p, a, word);
+                if (a == 0) {
+                    return 0;
+                }
+            }
+            if (k != NF_SPAWN_CORO && accept(p, T_IN)) {
                 uint32_t tail = 0;
                 do {
                     if (kind(p) != T_LOWER) {

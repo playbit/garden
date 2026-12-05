@@ -30,8 +30,8 @@ fn main = {
   var m = try recv rx
   let left, a = channel std.fs.Attach 1
   let right, b = channel std.fs.Attach 1
-  let _ = try spawn peer b m.copydomain m.filesystem m.epoch m.first m.last
-  let _ = go route (clone m.root) left right
+  let _ = try spawn cell peer b m.copydomain m.filesystem m.epoch m.first m.last
+  let _ = spawn coro route (clone m.root) left right
   m.root = a
   let ready = sys.fs.mount m
   sys.fs.sessions m ready

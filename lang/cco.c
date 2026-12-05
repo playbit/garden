@@ -249,7 +249,7 @@ static void park_glue(struct emitter* em, const char* r, const char* resume) {
 
 /* ---- go and await ---------------------------------------------------------- */
 
-/* go f a b: the arguments into temporaries, a frame from the table with
+/* spawn coro f a b: the arguments into temporaries, a frame from the table with
  * its parameters filled and its stacks taken, the task handle. Decision:
  * the frame is ready at once, behind everything already in the run queue;
  * nothing runs before this coroutine suspends. Decision: go of a function
@@ -482,7 +482,7 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
     spawn_result(em, n, r, 0, NULL, NULL, 0, out);
 }
 
-/* spawn f a b -> opt cell: the arguments into the record that is the new
+/* spawn cell f a b -> opt cell: the arguments into the record that is the new
  * cell's first message, their handles prepared as its capabilities
  * (g_msg_out by each parameter's message type), then SPAWN of the entry,
  * which is the root's tag in the frames enum: the child is this binary, so
@@ -1012,14 +1012,16 @@ void try_fail(struct emitter* em, uint32_t v) {
         emit_fail(em, "memcreate failed");
         return;
     }
-    if (at(em, v)->kind == N_PREFIX && tok_kind(em, at(em, v)->tok) == T_SPAWN) {
+    if (at(em, v)->kind == N_PREFIX && tok_kind(em, at(em, v)->tok) == T_SPAWN
+        && (at(em, v)->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO)
+    {
         char     f[DEF_STR_MAX];
         char     what[DEF_STR_MAX + 96];
         uint32_t g = em->ck->ninst[v];
         if (!g) {
             emit_fail(
                 em,
-                "spawn failed: sv refused the program, its boot type or grant, the name, "
+                "spawn prog failed: sv refused the program, its boot type or grant, the name, "
                 "bindings or data spaces");
             return;
         }
@@ -1027,8 +1029,8 @@ void try_fail(struct emitter* em, uint32_t v) {
             what,
             sizeof what,
             g != 0 && em->named[g]
-                ? "spawn %s failed: its name, heap or store is busy"
-                : "spawn %s failed: the replicator writes the binary's heap or store",
+                ? "spawn cell %s failed: its name, heap or store is busy"
+                : "spawn cell %s failed: the replicator writes the binary's heap or store",
             g != 0 ? def_str(em->ck, em->ck->gnodes[g].def, f) : "");
         emit_fail(em, what);
         return;

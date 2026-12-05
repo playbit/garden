@@ -775,7 +775,7 @@ flowchart TB
   on every endpoint it receives from, from a `MSG_RECV` with
   `SYS_RECV_CANCEL` when its runtime first sees the capability, and
   pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
-  `for v in rx` ends on CLOSED; `spawn f args` is `SPAWN` with the
+  `for v in rx` ends on CLOSED; `spawn cell f args` is `SPAWN` with the
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`
   of a Memory capability with READ, sent in a `handles[1]`, the gift's

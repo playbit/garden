@@ -423,7 +423,7 @@ fn attach c ref PeerCaps, m ref Boot = {
     if m.flags & BOOT_CLIENT_HOME != 0 then home = k
     let stx, srx = channel bool 1
     c.stops[k] = Some stx
-    if let r = m.recv then c.fw[k] = Some (go forward k clients[k].gen r srx (clone c.fwdtx)) else fail "a client without its Channel's end, as a SEND and a RECV handle"
+    if let r = m.recv then c.fw[k] = Some (spawn coro forward k clients[k].gen r srx (clone c.fwdtx)) else fail "a client without its Channel's end, as a SEND and a RECV handle"
     var n = 0
     while n < 232 && m.path[n] != 0 { n = n + 1 }
     print "compositor: client cell " m.cell ", " m.path[0..n] "\n"

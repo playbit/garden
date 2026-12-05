@@ -16,7 +16,7 @@ fn main = {
   let timer = try quic.retryclock q
   if let _ = quic.retryclock q then panic "clock already reserved"
   drop q
-  let sink = go consume requests responses quic.RetryClock { clone timer.out, clone timer.inbox }
+  let sink = spawn coro consume requests responses quic.RetryClock { clone timer.out, clone timer.inbox }
   let size = store.FRAME_MAX
   let memory = try memcreate ((size + 4095) / 4096 * 4096)
   assert memwrite memory 0 (encode (u32 size))
@@ -73,11 +73,11 @@ fn discard state ref std.ap.Session, timer std.quic.RetryClock = {
   for b in wire[37..wire.len] { push message b }
   let control, reader = channel arr byte 1
   let done, stop = channel bool
-  let _ = try spawn holdcontrol reader stop
+  let _ = try spawn cell holdcontrol reader stop
   store.binding.control = Some control
   let get, reads = channel arr byte
   let put, inbox = channel arr byte
-  store.binding.worker = Some (go membership (copy state) (std.quic.Stream { get, inbox }))
+  store.binding.worker = Some (spawn coro membership (copy state) (std.quic.Stream { get, inbox }))
   assert slowbody reads put (copy message[0..message.len]) timer
   assert !store.binding.paired
   assert send done true

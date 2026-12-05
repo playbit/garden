@@ -10,7 +10,7 @@
 fn producer out wchan int = { for i in 1..4 { try send out i } }
 fn main = {
   let tx, rx = channel int
-  let p = go producer tx
+  let p = spawn coro producer tx
   print "chan:"
   for v in rx { print " " v }
   print "\n"

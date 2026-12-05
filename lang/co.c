@@ -66,10 +66,11 @@ static void walk_args(struct co* co, uint32_t a) {
     }
 }
 
-/* go f args and spawn f args: f's instance is a root. A root spawn starts
- * is the first coroutine of another cell of this binary, with stacks from
- * that cell's free list, as a root go starts has here. spawn suspends: the
- * spawner waits for the cell's start (lang/crtsv.c g_spawn). */
+/* spawn coro f args and spawn cell f args: f's instance is a root. A root
+ * spawn cell starts is the first coroutine of another cell of this binary,
+ * with stacks from that cell's free list, as a root spawn coro starts has
+ * here. spawn cell and spawn prog suspend: the spawner waits for the
+ * cell's start (lang/crtsv.c g_spawn). */
 static void walk_go(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
     uint32_t           call = e->a;
@@ -80,7 +81,7 @@ static void walk_go(struct co* co, uint32_t n) {
     else
         xwalk(co, at(co, call)->a); /* the program value */
     co->conc = 1;
-    if (tok_kind(co, e->tok) == T_SPAWN) {
+    if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO) {
         co->direct[co->gnode] = 1;
     }
 }
@@ -182,7 +183,7 @@ static void xwalk(struct co* co, uint32_t n) {
     switch (e->kind) {
         case N_CALL: walk_call(co, n); break;
         case N_PREFIX:
-            if (tok_kind(co, e->tok) == T_GO || tok_kind(co, e->tok) == T_SPAWN) {
+            if (tok_kind(co, e->tok) == T_SPAWN) {
                 walk_go(co, n);
             } else {
                 xwalk(co, e->a);

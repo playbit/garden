@@ -999,7 +999,7 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.At
       table.gate.out = Some gate
     }
     leases[slot] = Lease { owner = table.count, source = source }
-    table.workers[slot] = Some (go serve slot table.count a mounted dest keeper source notify)
+    table.workers[slot] = Some (spawn coro serve slot table.count a mounted dest keeper source notify)
   } else if a.acknowledge then {
     select {
       send a.tx std.fs.Reply { status = std.fs.Full } => { }
@@ -1027,7 +1027,7 @@ fn sessions m ref Mount, mounted std.fs.Status = {
     var grant = first
     if let tx = grant.out then if let rx = grant.inbox then {
       custody.link = Some (std.vault.link tx rx)
-      table.watcher = Some (go watch notices wake)
+      table.watcher = Some (spawn coro watch notices wake)
     }
   }
   let ask, checks = channel journal.Check
@@ -1045,10 +1045,10 @@ fn sessions m ref Mount, mounted std.fs.Status = {
     table.provider.out = Some port
     if let tx = m.websend then if let rx = m.webrecv then {
       let opens, requests = channel transfer.Open 1
-      table.webworker = Some (go webread.serve requests tx rx)
+      table.webworker = Some (spawn coro webread.serve requests tx rx)
       m.provider = Some opens
     }
-    table.transferworker = Some (go shared.worker work shared.Provider { m.provider })
+    table.transferworker = Some (spawn coro shared.worker work shared.Provider { m.provider })
   }
   loop {
     var opening = Opening { }

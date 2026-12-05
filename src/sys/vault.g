@@ -789,7 +789,7 @@ fn admit g ref Grant, opening rchan bool = {
       tier.budgets ()
     }
     if filesystem then tier.ports.fsnotice = g.fsnotice
-    compartments[slot].reader = Some (go client slot generation rx tx opening)
+    compartments[slot].reader = Some (spawn coro client slot generation rx tx opening)
   }
 }
 
@@ -837,7 +837,7 @@ fn grants boot rchan Grant, waiting rchan bool = {
     } else if g.kind == GRANT_SELECTION then tier.ports.selection = g.tx else if g.kind == GRANT_NOTIFY then tier.ports.notify = g.tx else if g.kind == GRANT_ERASE then {
       if let tx = g.tx then { let _ = send tx (encode (erase g)) }
     } else if g.kind == GRANT_CONTROL then {
-      if let tx = g.tx then if let rx = g.rx then controller = Some (go control rx tx (clone waiting))
+      if let tx = g.tx then if let rx = g.rx then controller = Some (spawn coro control rx tx (clone waiting))
     }
   }
 }
@@ -849,7 +849,7 @@ fn main = {
   var sourced = false
   gate = Some opening
   if source.kind == GRANT_PORT then if let tx = source.tx then if let rx = source.rx then {
-    hostreader = Some (go host rx tx)
+    hostreader = Some (spawn coro host rx tx)
     sourced = true
   }
   if !sourced then {

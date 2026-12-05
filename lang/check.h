@@ -271,8 +271,7 @@ struct checker {
     uint32_t     work_head;
     uint32_t     work_tail;
     uint32_t ntype[AST_NODES_MAX]; /* the type of each expression and type node, as last checked */
-    uint32_t
-        ninst[AST_NODES_MAX]; /* the instance a call, go or spawn node calls, as last checked */
+    uint32_t ninst[AST_NODES_MAX]; /* the instance a call or spawn node calls, as last checked */
     /* the context */
     uint32_t def;   /* the definition being checked, for messages */
     uint32_t stmt;  /* its statement index, for messages */
@@ -406,7 +405,7 @@ void field_write(struct checker* ck, const struct place* pl);
 /* ---- lang/call.c ------------------------------------------------------ */
 
 uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
-uint32_t check_start(struct checker* ck, uint32_t n, int spawn);
+uint32_t check_start(struct checker* ck, uint32_t n, int kind); /* kind: NF_SPAWN_* */
 uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags);
 /* The builtin a call names by its head, index plus one, from what the
  * resolver found: a lower word, no local's and no definition's; 0 for any
