@@ -479,9 +479,10 @@ flowchart LR
   it names, so it parses the kept tree again, unresolved, and the
   `show`, `find` or `list` after it resolves it again; neither loads
   the tree's objects from the store or checks the stored tree again,
-  which passed when the tree was read. A function's selection in Home, `find`, `hash` and `show`,
-  reads no tree whole after the listing it was selected from
-  (docs/measurements/source-function-click.md). Every other operation
+  which passed when the tree was read. A function's selection in Home,
+  `find`, `hash` and `show`, reads no tree whole after the listing it
+  was selected from (docs/measurements/source-function-click.md).
+  Every other operation
   that reads or edits a tree begins with `graph_begin`, `diff` and
   `check` among them, and so do most others, `sessions` and `log`
   among them: one of those between two lists costs the second a read.

@@ -986,10 +986,10 @@ static void unkept(const char* where) {
 
 /* Home's selection of a function: find, hash, show (src/sys/home/data.g,
  * wantnode). Find kept the session's tree, whose root is root, resolved; a
- * hash of name takes its model and reads no tree whole, and neither does
- * the find, nor the show, after a second hash, which resolve the model
- * again: the find of name needs every definition resolved. Each says what
- * it says after a check, which drops the tree. */
+ * hash of name takes its model and reads no tree whole, and so do the two
+ * hashes after it and the find and the show that each follow one of them,
+ * which resolve the model again: the find of name needs every definition
+ * resolved. Each says what it says after a check, which drops the tree. */
 static void kept_hash(
     const char*   name,
     const uint8_t root[32],
