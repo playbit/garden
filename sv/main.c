@@ -1166,7 +1166,7 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
  * a binary in it. What a larger binary has past
  * that in its first block is asked for with it, by the block, since
  * sv writes the whole binary into the cell's RAM right after (sv/cell.c,
- * cell_prepare). The blocks past those two that the binary's word names,
+ * cell_prepare). The blocks past that one that the binary's word names,
  * its .bss and the rest of the binary, as the caller read it once
  * (sv/cell.h, cell_binary_blocks), promised whole (sv/cell.c,
  * cell_ram_start_room). And the heap's block 0, which the runtime reads
