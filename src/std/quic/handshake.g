@@ -407,7 +407,7 @@ fn signature s ref State, body str -> bool = {
     if !mldsa.verify s.transcript[start..start + mldsa.PublicBytes] "" signed[0..end] body[p..body.len] then return refused s (errors.alert 51)
     return true
   }
-  if scheme != int x509.ECDSA256 && scheme != int x509.ED25519 then return refused s (errors.alert 47)
+  if scheme != int x509.ECDSA256 && scheme != int x509.ECDSA384 && scheme != int x509.ED25519 then return refused s (errors.alert 47)
   if !x509.verify s.key (u16 scheme) signed[0..end] body[p..body.len] then return refused s (errors.alert 51)
   true
 }

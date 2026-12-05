@@ -110,9 +110,10 @@ fn hello random str, xshare str, other str, name str, alpn str, transport str, t
     put b p 2 2
     put b p 2 (int x509.MLDSA65)
   } else {
-    extension b p 13 6
-    put b p 2 4
+    extension b p 13 8
+    put b p 2 6
     put b p 2 (int x509.ECDSA256)
+    put b p 2 (int x509.ECDSA384)
     put b p 2 (int x509.ED25519)
   }
   extension b p 16 (alpn.len + 3)
