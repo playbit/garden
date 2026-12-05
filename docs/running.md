@@ -333,33 +333,39 @@ from the SDK, in-instance compiler and binary cache with the full Noto font.
 
 ### Install a resource-bearing program offline
 
-Build the native image, then run the two-instance test on a Mac with a visible
-GPU window. Build the disposable AP and set `GARDEN_AP_FIXTURE` using the
-[AP fixture instructions](../ap/guest.md#run-two-gardens). Supply a local IPv4
-address reachable from the guests. Capturing the window requires Screen Recording permission.
+Build the native image and set `GARDEN_AP_FIXTURE` to the Go test peer.
+Supply a local IPv4 address reachable from both Garden guests.
+[Build the AP test peer](../ap/guest.md#run-two-gardens)
 
 ```sh
 gmake
 OPENSSL="$(brew --prefix openssl@3)/bin/openssl" \
-    python3 tools/sharing/test-resource-offline.py --host "$(ipconfig getifaddr en0)" \
-    --capture _build/offline-gradient.png
+    python3 tools/sharing/test-resource-offline.py --host "$(ipconfig getifaddr en0)" --offscreen
 ```
 
-The sender imports the gradient fixture under its working-tree grant and runs
-`garden src publish HASH --export-public` to authorize export to anyone who
-knows the blob locator. The test assigns one UDP port to the AP for sharing
-and uploads, and another to the HTTP/3 read origin on the same host.
-The recipient receives only the main source hash and runs
-`garden src add HASH`. Its native catalog omits the shader. The console
-reports the initial miss and the verified 530-byte SHA-256. The test also
-checks missing, corrupt and short HTTP/3 payloads, a reboot before retry,
-empty bytes, an unreachable declaration and a 1,048,536-byte payload.
+The two guests sign in to separate disposable accounts. Sharing and uploads use one AP connection per guest. The owner creates a
+private filesystem and imports a shader with a unique path and contents. The
+other guest receives only the program hash and joins its relay room. The
+test checks that Add received zero objects and bytes, the HTTP/3 origin is
+empty, and the relay capture and the recipient's stopped disk omit the
+shader marker, path, byte digest and blob locator.
 
-After stopping the sender, AP and HTTP/3 origin, the test reboots the recipient
-on its own disk with no peer, network service or author grant. It drops and
-re-adds the large-payload verifier from local receipts and runs it by source
-hash. It builds `gradient.main` by installed hash and boots the resulting
-executable with the direct GPU role. Success includes 1,200 measured frames, `gpugradient: ok` and exit 0.
+The owner runs `garden src publish HASH --export-public`. The recipient
+installs the program and verifies the shader bytes from the HTTP/3 origin.
+A second program uses the same shader, an empty file and a 1,048,536-byte
+file. For an interrupted download, the test origin advertises the full length,
+sends 16 KiB and closes the response. The test checks missing and corrupt
+bodies too, then retries the installation after a reboot.
+
+With the owner, relay and origin stopped, the recipient builds and runs
+from its own disk. It drops a shared program pin and collects cached objects
+while another program still holds the shader. A running cell waits for
+input while the test drops the remaining pins and collects again. On input
+the cell reads and hashes both the shader and the large file.
+
+For the GPU check, omit `--offscreen` on a Mac with a visible display.
+The guest renders 1,200 frames from the installed shader. To save a picture,
+pass `--capture _build/offline-gradient.png` and allow Screen Recording.
 
 ### Share a program between two Gardens
 
@@ -903,13 +909,281 @@ fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
 
+### Create a private filesystem
+
+On a development instance, sign in to the account that will own the
+filesystem, then halt the instance. Start its creation boot on the same
+disk and unlock its vault with the same development device secret. The
+example gives the first writer File IDs 1000 through 1999. Keep the
+allocation ledger outside guest disks and backups.
+
+```sh
+python3 tools/fs-ids.py init studio-writer.sqlite 1000 1999
+_build/garden boot -n studio offscreen=1 service=0 gateway=0 source=1 fs=2 vault=3 fsids=1000-1999 \
+    _build/apps/gateway.bin _build/apps/source.bin _build/apps/fscreate.g.bin _build/apps/vault.g.bin
+node host/macos/profile.mjs _build/studio.vault /path/to/studio.device-secret
+```
+
+Wait for `fs: private filesystem ready` in `_build/studio.console`, then
+run `_build/garden halt -n studio`. This boot signs the first writer's
+whole interval and issues zero File IDs. On each ordinary boot, select
+`_build/apps/fs.g.bin` for the filesystem, unlock the same vault and
+pass a fresh subrange from `python3 tools/fs-ids.py take studio-writer.sqlite 32`.
+Reads and replacements of existing files also work on a boot without a range.
+
+Creation requires an empty filesystem namespace and a confirmed local
+account. Retry an interrupted creation boot with the same account and
+interval. Garden reserves the archive for that request before generating
+vault keys. Ordinary file sessions stay closed across restarts until the
+owner pin commits. The end-to-end check uses a disposable AP for initial sign-in
+and cold boots the filesystem offline.
+[AP test peer](../ap/guest.md#run-two-gardens) · [Owner creation check](../tools/sharing/test-fs-create.py)
+
+### Verify an invited device
+
+Start with a founded owner filesystem and an empty recipient filesystem.
+Both vaults must already contain their confirmed Playbit accounts. The
+operator names the expected remote account at boot. Keep the two boots
+running through the exchange. Restarting the owner filesystem cell or rebooting
+the owner abandons its outstanding offer. Request a fresh offer to retry.
+
+On the owner, boot the same roles as private creation with
+`_build/apps/fsinvite.g.bin` as the filesystem and
+`fsconsent=offer.RECIPIENT_ID`. Unlock the owner's vault and run the offer
+command. Send the packet to the recipient through a private channel. The
+recipient explicitly accepts with Playbit and saves the issuer's receipt.
+The standard image pins the public Playbit Ed25519 issuer. A test image
+must pin its own authority independently at build time.
+
+```sh
+tool=tools/sharing/fs-invitation.py
+python3 "$tool" offer _build/owner.peer.sock RECIPIENT_ID packet
+python3 "$tool" join-option OWNER_ID packet
+```
+
+From the root of the Playbit client source release that includes the invitation
+command, the named recipient uses Node 25 or later and a file readable only
+by them containing their Playbit account key.
+Select the environment whose issuer the Garden image pins. The public
+image uses `public`. The command writes the signed receipt to a new file.
+
+```sh
+node scripts/garden-invitation.mjs accept public EMAIL ACCOUNT_KEY_FILE OWNER_ID packet receipt
+```
+
+Boot the recipient with the same filesystem binary and the complete
+`fsconsent=join` option printed above. Unlock its vault. Each command below
+runs on the named device. Transfer the receipt, device credential, encrypted
+challenge and answer as needed. Files are created exclusively.
+
+```sh
+python3 "$tool" join _build/recipient.peer.sock OWNER_ID packet receipt device
+python3 "$tool" challenge _build/owner.peer.sock receipt device challenge
+python3 "$tool" answer _build/recipient.peer.sock challenge answer
+python3 "$tool" finish _build/owner.peer.sock answer
+```
+
+A successful finish confirms the invited device holds all three keys. The owner checks that the final command matches its boot mode before it can commit a grant. To
+grant the first reader access to a founded, owner-only filesystem, boot
+the owner with `fsconsent=share.RECIPIENT_ID`. This grants read access at the
+root, including previously retained revisions. Supply a fresh, disjoint
+`fsids=FIRST-LAST` allocation for the owner's next writer epoch. The issuer
+attests identity. The owner's filesystem signs the read grant. If the
+founder changed account signing keys after creating the filesystem, the
+Playbit-attested key recertifies the original founding device at this
+first share. Its writer key, wrapping key and filesystem ID stay the same.
+
+Use the offer, join, challenge and answer commands above. Finish the owner
+operation with `publish`. It prints the new signed policy head. The share
+preserves all admitted publications. A conflicting or unadmitted publication,
+a reused writer allocation or additional existing devices prevents this
+first-reader operation.
+
+```sh
+python3 "$tool" publish _build/owner.peer.sock answer
+```
+
+After either machine restarts, boot the owner and reader with
+`_build/apps/fsdelivery.g.bin` as their filesystem. The owner selects
+`fsconsent=deliver.RECIPIENT_ID`. The reader uses the option printed by
+`join-option --install`. Unlock both vaults. Keep the accepted packet and
+Playbit receipt.
+
+For file contents, start the owner's delivery boot with its regular QUIC
+and Garden AP roles, signed into the founder account and configured with
+its blob provider. Garden retains the encrypted payload and descriptor
+for each body assigned by an included writer group before returning the package.
+The provider authenticates the founder. An offline delivery boot exports
+the same signed namespace and both device-addressed epoch wraps. Files
+whose bytes are already retained at the provider remain available.
+
+```sh
+python3 "$tool" deliver _build/owner.peer.sock RECIPIENT_ID reader.keys
+python3 "$tool" join-option OWNER_ID packet --install
+python3 "$tool" install _build/recipient.peer.sock OWNER_ID packet receipt reader.keys
+```
+
+The owner command allows ten minutes for uploads and delivery. Set
+`deliver --timeout SECONDS` for a longer transfer. After a refused or
+interrupted transfer, restart the delivery cell and retry. The provider
+can resume a partial upload. Installing the same package again verifies
+the reader's retained state. To sync a later save while membership stays the
+same, repeat `deliver` on the owner and `install` on the enrolled reader.
+Garden verifies the current writer's signature on each new group and
+fetches missing file bodies on demand.
+
+After installation, boot the reader's ordinary filesystem. It can list
+the granted tree offline. On its first online open of a missing file it
+fetches the encrypted descriptor and payload and verifies the original
+bytes. A recursive cross-filesystem copy also fetches missing physical
+children through that grant. If a required body is unavailable, the
+destination keeps its previous binding. A later offline open uses the retained local copy.
+
+To replace a lost device, use its saved enrollment and the invitation that
+produced it. The founder selects the exact device and a fresh writer
+allocation. The account holder signs in on a fresh Garden disk and accepts
+the new invitation through Playbit.
+
+```sh
+lost=$(python3 "$tool" device-id original.packet original.device)
+# Boot the owner with fsconsent=replace.RECIPIENT_ID.LOST_DEVICE_ID
+# and fsids=FIRST-LAST, substituting the value of $lost for LOST_DEVICE_ID.
+python3 "$tool" replace-offer _build/owner.peer.sock RECIPIENT_ID "$lost" replacement.packet
+```
+
+Keep the predecessor head printed by `replace-offer`. Run the same
+`join`, `challenge`, `answer` and `publish` steps with the fresh device,
+replacement packet and its Playbit receipt. The signed policy retires the
+lost keys and grants the replacement the same role and subtree. Writers get
+new, disjoint file IDs. Run `deliver` and `install` with the new packet and
+receipt. The owner exports a separate hybrid wrap for every historical
+epoch through the successor. After fetching file bodies once, the replacement
+can reopen them offline.
+
+Boot the owner with the removal service and
+`fsconsent=notify.RECIPIENT_ID.PREVIOUS_HEAD` to regenerate the notice for
+the other devices. Keep the notice with the predecessor head. The owner
+can regenerate it after later membership changes. Apply notices in order
+using `advance` below. A continuing device needs the publications in each
+signed close to reopen the filesystem. The notice carries the close and
+successor wraps. Catch-up for publications missing from an offline
+continuing device remains open.
+A recovered old disk can verify the close. New writes use the fresh key
+immediately after publication.
+
+```sh
+python3 "$tool" notify _build/owner.peer.sock RECIPIENT_ID PREVIOUS_HEAD replacement.notice
+```
+
+To remove an account, use the current policy head printed by `publish`.
+If that reply was lost, boot the owner with `fsconsent=offer.RECIPIENT_ID`
+and run `offer` again with a new packet filename. It prints the owner’s
+current policy head. You can discard that packet.
+Boot the owner with `_build/apps/fsremoval.g.bin`,
+`fsconsent=remove.RECIPIENT_ID.PREVIOUS_HEAD`, and a fresh, disjoint
+`fsids=FIRST-LAST` allocation for its next writer epoch. Unlock the owner’s
+vault. Garden removes every device of the named account. The founder gets
+the requested interval. Each other continuing writer gets the next interval
+of the same width in device ID order. Choose intervals outside every previous
+writer allocation. Each continuing device keeps its role and subtree.
+
+```sh
+python3 "$tool" remove _build/owner.peer.sock RECIPIENT_ID PREVIOUS_HEAD removal.notice
+```
+
+Send the same encrypted notice to each other device from the old roster.
+Boot each Garden with the removal binary and
+`fsconsent=advance.OWNER_ID.PREVIOUS_HEAD`, unlock its vault and run the
+command below. Every device verifies the founder’s signed close. A continuing
+device imports its addressed wrap and can open new files after restarting.
+A removed device can still read ciphertext for which it retained an old key.
+New writes use the successor key as soon as the founder commits the removal,
+even if other devices are offline. To retry an interrupted exchange, use the
+same predecessor, account and writer range.
+
+```sh
+python3 "$tool" advance _build/recipient.peer.sock OWNER_ID PREVIOUS_HEAD removal.notice
+```
+
+Build the Go AP test peer with
+[dual account verification](https://github.com/playbit/garden-ap/pull/7).
+Use the [fixture build commands](../ap/guest.md#run-two-gardens) to set
+`GARDEN_AP_FIXTURE`. Run the three-device recovery check with the Mac's guest-reachable
+IPv4 address and an OpenSSL with ML-DSA-65 support. The fixture creates two
+disposable dual-credential accounts and a separate invitation issuer.
+
+```sh
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 -B tools/sharing/test-first-reader.py --host "$GARDEN_TEST_HOST"
+```
+
+### Open a private file from its signed metadata
+
+Build Garden and the [Go AP test peer](../ap/guest.md#run-two-gardens).
+Set `GARDEN_AP_FIXTURE` to that peer and `GARDEN_TEST_HOST` to the Mac’s
+guest-reachable IPv4 address. Use OpenSSL 3 for the test certificate.
+
+```sh
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl" python3 -B tools/sharing/test-fs-fetch.py --host "$GARDEN_TEST_HOST"
+```
+
+Pass `--dual` to exercise the same setup with dual account credentials.
+The AP fixture checks the relay and upload proofs with public verifiers.
+The vault must recognize the enrolled filesystem owner after a cold boot.
+
+The publisher uploads an encrypted file from a separate record store. The
+fixture places three owner-signed writer statements on the receiving
+mount and pins one file through directory iteration. A signed epoch
+change withdraws that statement and retains the other two. The device
+continues as a reader. Its pinned handle still resolves the original
+assignment using the historical epoch key.
+
+An ordinary filesystem boot starts with the retained metadata alone. A
+cold offline open reports the file unavailable. The origin then holds the
+encrypted payload while the active account changes. The outstanding open
+reports session retirement, and the old session refuses another open.
+The running filesystem explicitly denies a fresh attachment under the
+new account on that same boot and again after restart. After signing in again, the
+authorized account can fetch the exact bytes and detects the substituted
+timestamp in the second assignment. It reopens the verified file after
+both the AP and origin stop.
+
+To exercise cancellation during a multi-block hash, run
+`./run.sh incognito=1 mem=4096 _build/tests/fsretirehash.g.bin`.
+The guest retires a 32 MiB transfer while verification yields, then
+checks that a live retry can finish the same draft.
+
 ### Mounted membership recovery
 
 ```sh
 gmake
 gmake _build/storeverify
 python3 -B tests/fs-epochs.py
+python3 -B tests/vault-membership.py
 ```
+
+The vault membership fixture boots one disposable disk six times with
+2,112 MiB for the vault and its mounted test child.
+The first boot opens a file, writes and closes it through a writer session,
+retries the close and reads the result before persisting a signed rotation.
+The second recovers the rotation to reader and opens the original encrypted
+writer group with the previous epoch key. The reader recovers its withdrawn
+save and verifies its pinned descriptor. Releasing the pin still requires
+write access. The third boot replaces both device keys and receives fresh
+wraps for the earlier epochs. The fourth applies a removal notice as a
+continuing reader, replays it and opens a new encrypted file. On the fifth
+boot the reader recovers all four rosters and reopens that file offline.
+A separate cell fills all
+eight private session slots and leaves one root handle open in each. Sign-out
+closes every idle reply channel. After sign-in to the same account, a fresh
+session opens and reads all sixteen available file handles. On the sixth boot,
+Source attaches before sign-in and acquires its configured subtree on the same
+channel after sign-in. It stays idle across sign-out and sign-in to the same
+account. The old session reports `Stale`, and a fresh session recovers the grant.
+
+Two more boots use a fresh disk and a signed close that lists a child before
+its parent. With only the child available, the archive makes no progress.
+After the parent envelope arrives, the filesystem recovers both edits
+offline. Repeating recovery adds no journal entries.
 
 The harness builds the filesystem owner from the production sources and
 `tests/fixtures/fsepochmount.g` in a temporary tree. That fixture supplies

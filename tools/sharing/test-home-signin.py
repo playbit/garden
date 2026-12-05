@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the Home dialog over a private guest Channel and a local QUIC relay."""
 import argparse
+import hashlib
 from home_clipboard import Clipboard
 import importlib.util
 import json
@@ -10,6 +11,7 @@ import re
 import secrets
 import shutil
 import socket
+import struct
 import sys
 import subprocess
 import tempfile
@@ -20,7 +22,21 @@ adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 pong = adapter.pong
 
-def run(host, native, network, public_account):
+BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def valid_account_key(text):
+    if len(text) != 23:
+        return bool(re.fullmatch(r"47414331(?!0{32})[0-9a-f]{128}", text))
+    if text[0] != "a" or any(digit not in BASE58 for digit in text[1:]):
+        return False
+    value = 0
+    for digit in text[1:]:
+        value = value * 58 + BASE58.index(digit)
+    return value.bit_length() <= 128
+
+
+def run(host, native, network, public_account, dual):
     os.umask(0o077)
     # Short: the instance's sockets are paths, and a worktree's _build is deep.
     name = "hs" + secrets.token_hex(4)
@@ -29,15 +45,18 @@ def run(host, native, network, public_account):
     pong.CLI = clipboard.cli
     relay = None
     live = False
-    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     keys = {}
     for actor in ("alice", "bob"):
+        if dual and actor == ("alice" if network else "bob"):
+            subprocess.run(["node", pong.REPO / "ap/testdata/account-proof-v1.mjs", private, actor], check=True)
+            keys[actor] = (private / (actor + ".seed")).read_text().strip()
+            continue
         seed = secrets.token_bytes(16)
         value = int.from_bytes(seed, "big")
         digits = ""
         for _ in range(22):
             value, digit = divmod(value, 58)
-            digits = alphabet[digit] + digits
+            digits = BASE58[digit] + digits
         keys[actor] = "a" + digits
         (private / (actor + ".seed")).write_text(seed.hex())
         (private / (actor + ".id")).write_text(secrets.token_hex(16))
@@ -57,12 +76,15 @@ def run(host, native, network, public_account):
     staged = None
     vm = None
 
+    checked_first_profile = False
+
     def boot(opens=True, vault_exit=False, builtin=False, headless=False):
         """Boot, give the vault the device secret and the AP cell the relay.
 
         A secret that does not open the vault leaves it locked: the tool
         exits 2, the AP cell says so, and Home opens signed out."""
         nonlocal live, vm
+        nonlocal checked_first_profile
         roles = ["home=0", "gateway=1", "source=2", "gpu=3", "quic=4", "gardenap=5", "clipboard=6", "vault=7"]
         builtin = builtin or network == "public"
         setup = [] if builtin else ["apsetup=1"]
@@ -93,12 +115,33 @@ def run(host, native, network, public_account):
         else:
             if vault_exit:
                 apps[-1] = "_build/tests/vaultend.g.bin"
+            if dual and not vault_exit:
+                roles += ["fs=8", "replicator=9"]
+                apps += ["_build/apps/fs.g.bin", "_build/apps/replicator.bin"]
             cli("boot", *clipboard.options, "service=0", "mac=" + adapter.guest_mac("home"), *roles, *apps)
         live = True
         if builtin:
             profile = [pong.BUILD / (name + ".vault"), unlock]
         else:
             profile = [pong.BUILD / (name + ".sock"), host, port, "garden.test", private / "tls.crt", unlock]
+        if dual and not builtin and not checked_first_profile:
+            endpoint = pong.BUILD / (name + ".sock")
+            command = ["node", "host/macos/profile.mjs", "--record", endpoint]
+            def route(name, origin):
+                ca = (private / "tls.crt").read_bytes()
+                header = struct.pack("!B4sHBH", 6, socket.inet_aton(host), int(port), len(name), len(ca))
+                return header + name + ca + bytes(2) + origin + struct.pack("!HH", len(origin), int(port))
+
+            for record in (bytes([0, 3]) + bytes(16) + b"a@b", route(b"bad..test", b""),
+                           route(b"garden.test", b"http://garden.test"), route(b"garden.test", b"https://garden.test/../objects")):
+                bad = subprocess.run(command, input=record, capture_output=True, timeout=10)
+                assert bad.returncode != 0 and b"AP setup refused" in bad.stderr, bad.stderr
+            bad = subprocess.run(["node", "host/macos/profile.mjs", endpoint, host, port, "bad..test",
+                                  private / "tls.crt", unlock], capture_output=True, timeout=10)
+            assert bad.returncode != 0 and b"usage:" in bad.stderr, bad.stderr
+            # Even a complete public profile is opaque inside a test command.
+            subprocess.run(command, input=bytes([255, 0]), check=True, timeout=10)
+            checked_first_profile = True
         status = subprocess.run(["node", "host/macos/profile.mjs", *profile], timeout=25).returncode
         if status != (0 if opens else 2):
             raise RuntimeError(f"profile.mjs exited {status}")
@@ -119,7 +162,7 @@ def run(host, native, network, public_account):
         """Where Home drew this text, or a line that starts with it."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            matches = re.findall(r'text at (\d+),(\d+).* visible .* "' + re.escape(text) + ('' if starts else '"'), tree())
+            matches = re.findall(r'text at -?\d+,-?\d+.* visible (\d+),(\d+) .* "' + re.escape(text) + ('' if starts else '"'), tree())
             if matches:
                 return tuple(map(int, matches[-1 if last else 0]))
             time.sleep(.08)
@@ -159,8 +202,14 @@ def run(host, native, network, public_account):
         paste(email)
         label(email)
         key(15)
-        paste(keys[key_owner or actor])
-        label("*" * 23)
+        entered = keys[key_owner or actor]
+        # Account recovery writes a complete line. The network harness types
+        # individual key presses, while the local harness uses the clipboard.
+        if network:
+            paste(entered)
+        else:
+            paste(entered + ("\n" if len(entered) == 136 else "\r\n"))
+        label("*" * len(entered))
 
     def submit_held(deadline=None):
         seen = private / "hold-email.seen"
@@ -204,7 +253,7 @@ def run(host, native, network, public_account):
             adapter.wait_log(name, route, seconds=60)
             click("Account key")
             paste(keys["alice"])
-            label("*" * 23)
+            label("*" * len(keys["alice"]))
             key(28)
             if public_account:
                 # SignedIn closes the form. Opening the same header button then offers Sign out.
@@ -239,7 +288,8 @@ def run(host, native, network, public_account):
             "init=_build/apps/init.bin", "gateway=_build/apps/gateway.bin",
             "source=_build/apps/source.bin", "gpu=_build/apps/gpu.bin", "home=_build/apps/home.g.bin",
             "quic=_build/apps/quicprovider.g.bin", "gardenap=_build/apps/gardenap.g.bin", "clipboard=_build/apps/clipboard.g.bin",
-            "vault=_build/apps/vault.g.bin")).group(1)
+            "vault=_build/apps/vault.g.bin", *(["fs=_build/apps/fs.g.bin",
+            "replicator=_build/apps/replicator.bin"] if dual else []))).group(1)
         cli("shot", "-f", str(private / "signed-out.png"))
         click("Sign in")
         label("Email")
@@ -272,20 +322,45 @@ def run(host, native, network, public_account):
         form("alice", "bob")
         key(28)
         label("Email or account key was refused.")
-        paste(keys["alice"])
-        label("*" * 23)
+        if dual:
+            halt()
+            boot()
+            form("alice")
+        else:
+            paste(keys["alice"])
+            label("*" * len(keys["alice"]))
         # A profile record while the relay holds the proof has the AP client
         # read the vault again. The attempt's key must still be there after.
         (private / "hold-email").touch()
         submit_held()
         subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
                         host, port, "garden.test", private / "tls.crt", unlock], check=True, timeout=25)
+        if dual:
+            # A different TLS pin must be refused before attempting to unlock
+            # or enroll on the already configured connection.
+            openssl = os.environ.get("OPENSSL", "/opt/homebrew/opt/openssl@3/bin/openssl")
+            pins = [private / "relay.pub", private / "read.pub"]
+            for pin in pins:
+                subprocess.run([openssl, "genpkey", "-algorithm", "ML-DSA-65", "-out", os.devnull,
+                                "-outpubkey", pin], check=True)
+            # Both independent pins and the enrollment must reach the boot's
+            # route check within the existing provisioning message limit.
+            refused = subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
+                                     host, port, "garden.test", pins[0], unlock, (private / "alice.id").read_text(),
+                                     private / "alice.seed", "alice@example.invalid"], capture_output=True, timeout=25,
+                                     env={**os.environ, "GARDEN_BLOB_CA": str(pins[1]),
+                                          "GARDEN_BLOB_READ_BASE": "https://garden.test/objects"})
+            assert refused.returncode != 0 and b"restart this Garden instance" in refused.stderr, refused.stderr
         time.sleep(.5)
         (private / "hold-email").unlink()
         label("alice")
-        assert (private / "capture").stat().st_size == 0
+        capture = private / "capture"
+        source_join = "10" + hashlib.sha256(b"garden.ap.source.topic.v1\0" + bytes.fromhex(root)).hexdigest()
+        assert source_join not in capture.read_text().splitlines()
+        if not dual:
+            assert capture.stat().st_size == 0
         cli("shot", "-f", str(private / "signed-in.png"))
-        print("Wrong key refused. Corrected key admitted with no topic join, a profile record during its verification notwithstanding", flush=True)
+        print("Wrong key refused. Corrected key admitted with no source topic join, a profile record during its verification notwithstanding", flush=True)
         halt()
         boot()
         label("alice")
@@ -325,10 +400,11 @@ def run(host, native, network, public_account):
         local()
         print("Second account admitted after reconnect in the same Home", flush=True)
         # Warm this profile, then sign out while its next connection waits for TLS.
-        pong.src(name, "publish", root)
         routes = private / "routes"
+        before = capture.read_text().splitlines().count(source_join)
+        pong.src(name, "publish", root)
         deadline = time.monotonic() + 12
-        while not any(line.startswith("bob ") for line in routes.read_text().splitlines()):
+        while capture.read_text().splitlines().count(source_join) == before:
             if time.monotonic() >= deadline:
                 raise RuntimeError("Bob did not join before the sign-out test")
             time.sleep(.03)
@@ -472,6 +548,7 @@ if __name__ == "__main__":
     parser.add_argument("--public-account-stdin", action="store_true", help="use a dedicated test account from JSON on stdin (printable ASCII email and account_key)")
     parser.add_argument("--network", choices=["fixture", "public"], help="boot without a link and reconnect the running VM")
     parser.add_argument("--native-clipboard", action="store_true", help="use an unlocked Mac window and a named AppKit pasteboard")
+    parser.add_argument("--dual", action="store_true", help="use a recovered dual credential for Bob in the dialog test or Alice in the network test")
     args = parser.parse_args()
     if args.network != "public" and not args.host:
         parser.error("--host is required for the fixture")
@@ -480,9 +557,12 @@ if __name__ == "__main__":
     if args.public_account_stdin and args.network != "public":
         parser.error("--public-account-stdin requires --network public")
     account = json.load(sys.stdin) if args.public_account_stdin else None
-    if args.public_account_stdin and (not isinstance(account, dict) or not isinstance(account.get("email"), str)
-            or not isinstance(account.get("account_key"), str) or not re.fullmatch(r"a[1-9A-HJ-NP-Za-km-z]{22}", account["account_key"])):
-        parser.error("expected email and a Playbit account key")
+    if args.public_account_stdin:
+        if not isinstance(account, dict) or not isinstance(account.get("email"), str) or not isinstance(account.get("account_key"), str):
+            parser.error("expected email and a Playbit account key")
+        account["account_key"] = re.sub(r"\r?\n\Z", "", account["account_key"])
+        if not valid_account_key(account["account_key"]):
+            parser.error("expected a classical or recovered GAC1 account key")
     if account and (not re.fullmatch(r"[!-~]{1,254}", account["email"]) or "@" not in account["email"]):
         parser.error("the image-only input test needs a printable ASCII email address (US keyboard)")
-    run(args.host, args.native_clipboard, args.network, account)
+    run(args.host, args.native_clipboard, args.network, account, args.dual)

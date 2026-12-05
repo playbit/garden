@@ -100,6 +100,7 @@ enum node_kind {
     N_KIND_COUNT
 };
 
+#define NF_FOR_VAR    1u /* N_FOR: receive into a mutable binding */
 #define NF_BLOCK_IT   4u /* N_BLOCK: a unary callback binds the implicit parameter */
 #define NF_RAW        1u /* N_FN: a raw fn */
 #define NF_SCRUB      2u /* N_FN: erase its native call stack on return */

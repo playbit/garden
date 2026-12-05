@@ -362,21 +362,21 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 	@mv $@.tmp $@
 
 include tests/quic/native.mk
-# The AP and retained-blob fixtures use disposable accounts and guest stores.
-# Build them against the live AP and filesystem sources in the developer image.
-AP_STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g)
-AP_STORE_SOURCES := $(AP_STORE_FIXTURES) src/tests/blobs.g src/tests/fsclient.g
-AP_STORE_APPS := $(addprefix tests/,$(notdir $(AP_STORE_FIXTURES)))
-AP_STORE_TREE := $(B)/ap-store-src
-$(AP_STORE_TREE)/.ready: Makefile $(AP_STORE_SOURCES)
+# Native storage fixtures run against the production modules in their own source tree.
+STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g tests/fixtures/fs-store/*.g)
+STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fsclient.g fswrap.g mldsa.g vault.g) tests/fixtures/fs-store/fsclosedgroups
+STORE_FIXTURE_INPUTS := $(STORE_FIXTURE_HELPERS) tests/fixtures/fs-store/fsclosedgroups/receipt.g
+STORE_FIXTURE_APPS := $(addprefix tests/,$(notdir $(STORE_FIXTURES))) tests/fsclosedgroups/receipt.g
+STORE_FIXTURE_TREE := $(B)/store-fixture-src
+$(STORE_FIXTURE_TREE)/.ready: Makefile tests/fixtures/ap-store tests/fixtures/fs-store $(STORE_FIXTURES) $(STORE_FIXTURE_INPUTS)
 	@mkdir -p $(@D)/tests
 	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
-	@for path in $(AP_STORE_SOURCES); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
+	@for path in $(STORE_FIXTURES) $(STORE_FIXTURE_HELPERS); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
 	@touch $@
-$(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): private APP_SRC := $(AP_STORE_TREE)
-$(AP_STORE_APPS:%=$(B)/obj/%.c.stamp): $(AP_STORE_TREE)/.ready $(SRC_TREE)
+$(STORE_FIXTURE_APPS:%=$(B)/obj/%.c.stamp): private APP_SRC := $(STORE_FIXTURE_TREE)
+$(STORE_FIXTURE_APPS:%=$(B)/obj/%.c.stamp): $(STORE_FIXTURE_TREE)/.ready $(SRC_TREE)
 
-G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS) $(AP_STORE_APPS)
+G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS) $(STORE_FIXTURE_APPS)
 ifeq ($(TARGET),web)
 GRADIENT_FIXTURE := tests/fixtures/source-resource
 G_APPS += tests/gpugradient.g

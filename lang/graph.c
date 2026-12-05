@@ -1497,6 +1497,7 @@ int graph_read_loaded(struct graph* g, int resolve) {
 }
 
 int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve) {
+    g->trees_read++;
     return model_load(g, root) ? graph_read_loaded(g, resolve) : 2;
 }
 
@@ -1770,7 +1771,7 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed) {
  * merge, and then only with no conflict to keep, so that nothing reads
  * its tables after it. */
 struct work_layout {
-    size_t ck, m, def, obj, apps, source, end;
+    size_t ck, source, m, def, obj, apps, cache, end;
 };
 
 static struct work_layout work_layout(void) {
@@ -1778,21 +1779,24 @@ static struct work_layout work_layout(void) {
     if (run_pass_bytes(RUN_HASH) > passes) {
         passes = run_pass_bytes(RUN_HASH);
     }
-    if (graph_merge_bytes() > passes) {
-        passes = graph_merge_bytes();
-    }
-    if (sizeof(struct graph_model) > passes) {
-        passes = sizeof(struct graph_model);
-    }
-    size_t             object = (GRAPH_OBJECT_MAX + 1 + 15) & ~(size_t)15;
+    /* A source walk may run beside an edit or merge. Compiler passes run
+     * after that walk, and a merge resolves the tree again before storing it.
+     * The recursive-member read cache lives for the full transaction. */
+    size_t editing = graph_merge_bytes();
+    if (sizeof(struct graph_model) > editing)
+        editing = sizeof(struct graph_model);
     struct work_layout l;
     l.ck = run_unit_bytes();
-    l.m = l.ck + ((sizeof(struct checker) + passes + 15) & ~(size_t)15);
+    size_t after = l.ck + sizeof(struct checker);
+    l.source = (after + editing + 15) & ~(size_t)15;
+    size_t source_end = l.source + graph_source_bytes();
+    l.m = ((after + passes > source_end ? after + passes : source_end) + 15) & ~(size_t)15;
+    size_t object = (GRAPH_OBJECT_MAX + 1 + 15) & ~(size_t)15;
     l.def = l.m + ((sizeof(struct graph_model) + 15) & ~(size_t)15);
     l.obj = l.def + object;
     l.apps = l.obj + object;
-    l.source = l.apps + ((sizeof(struct apps) + 15) & ~(size_t)15);
-    l.end = l.source + graph_source_bytes();
+    l.cache = l.apps + ((sizeof(struct apps) + 15) & ~(size_t)15);
+    l.end = l.cache + graph_source_cache_bytes();
     return l;
 }
 
@@ -1822,6 +1826,7 @@ void graph_attach(
     g->m = (struct graph_model*)(void*)(work + l.m);
     g->text = (struct graph_model*)(void*)g->passes;
     g->source = (struct source_work*)(void*)(work + l.source);
+    g->source_cache = (struct source_cache*)(void*)(work + l.cache);
     g->def = (uint8_t*)work + l.def;
     g->obj = (uint8_t*)work + l.obj;
     g->apps = (struct apps*)(void*)(work + l.apps); /* after the rest, outside the passes */
@@ -1865,7 +1870,7 @@ int graph_valid(struct graph* g) {
 }
 
 /* The readers of an operation, opened and closed around it. */
-int graph_begin(struct graph* g) {
+static int readers_begin(struct graph* g) {
     graph_source_begin(g);
     g->r0 = kv_begin_read(g->s, 0);
     g->r1 = kv_begin_read(g->s, 1);
@@ -1874,6 +1879,14 @@ int graph_begin(struct graph* g) {
         return 0;
     }
     return 1;
+}
+
+/* Every operation but show, find and list begins here, which drops the
+ * tree they keep in the work memory; they open their readers with
+ * readers_begin. */
+int graph_begin(struct graph* g) {
+    g->read_kept = false;
+    return readers_begin(g);
 }
 
 int graph_end(struct graph* g, int status) {
@@ -2782,6 +2795,29 @@ static int where_tree(struct graph* g, const char* where, int resolve, struct wh
     return graph_tree_read(g, w->root, resolve);
 }
 
+/* The readers of show, find and list, and the tree at where read and
+ * resolved: the one kept from the operation before when that read the
+ * same root, else read and kept. A where that has moved to another root
+ * is read again. A tree read with diagnostics is not kept, so that each
+ * read says them. 0, or the status said. */
+static int read_begin(struct graph* g, const char* where) {
+    struct where w;
+    if (!readers_begin(g) || !graph_where_get(g, where, &w)) {
+        return 2;
+    }
+    if (g->read_kept && memcmp(g->read_root, w.root, 32) == 0) {
+        g->u.err = g->err; /* the unit keeps the sink it was read with */
+        return 0;
+    }
+    g->read_kept = false;
+    int status = graph_tree_read(g, w.root, 1);
+    if (status == 0 && g->ck->errors == 0) {
+        memcpy(g->read_root, w.root, 32);
+        g->read_kept = true;
+    }
+    return status;
+}
+
 static int write_out(struct graph* g) {
     if (g->u.out_overflow) {
         out_printf(g->err, "lang: the rendering does not fit %u bytes\n", OUT_MAX);
@@ -2792,8 +2828,7 @@ static int write_out(struct graph* g) {
 }
 
 int graph_show(struct graph* g, const char* where, const char* name, uint32_t columns) {
-    struct where w;
-    int          status = graph_begin(g) ? where_tree(g, where, 1, &w) : 2;
+    int status = read_begin(g, where);
     if (status == 0) {
         status = read_show(g->ck, name, columns);
     }
@@ -2801,8 +2836,7 @@ int graph_show(struct graph* g, const char* where, const char* name, uint32_t co
 }
 
 int graph_find(struct graph* g, const char* where, const char* name) {
-    struct where w;
-    int          status = graph_begin(g) ? where_tree(g, where, 1, &w) : 2;
+    int status = read_begin(g, where);
     if (status == 0) {
         status = read_find(g->ck, name);
     }
@@ -2811,8 +2845,7 @@ int graph_find(struct graph* g, const char* where, const char* name) {
 
 int graph_list(struct graph* g, const char* where, const char* path) {
     static uint8_t hashes[NS_ENTRIES_MAX][32];
-    struct where   w;
-    int            status = graph_begin(g) ? where_tree(g, where, 1, &w) : 2;
+    int            status = read_begin(g, where);
     if (status != 0) {
         return graph_end(g, status);
     }

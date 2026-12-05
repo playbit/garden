@@ -137,8 +137,9 @@ fn restore limit int -> std.fs.Status = {
     if n < 24 then return fs.Damaged
     let probe = readexact k 0 wire[0..8] n
     if probe != fs.Ok then return probe
-    if blobs.same wire[0..8] "GRDNEPC1" then {
-      let result = epocharchive.replay k n
+    let op = if blobs.same wire[0..8] "GRDNDEL1" then fs.DELETE else if blobs.same wire[0..8] "GRDNCPR1" then fs.COPY else 0
+    if op != 0 || blobs.same wire[0..8] "GRDNEPC1" then {
+      let result = epocharchive.replay k n op
       if result != fs.Ok then return result
       continue
     }

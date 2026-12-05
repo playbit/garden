@@ -4,11 +4,15 @@ const HELLO = 0, GET = 1, NEXT = 2;
 const UNAVAILABLE = 65535, INVALID = 65534;
 const decoder = new TextDecoder();
 
+export function dnsName(value) {
+    return value.length <= 253 && value.split(".").every(label =>
+        /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
+
 export function readBase(value) {
     const url = new URL(value);
     if (!value.startsWith("https://") || url.username || url.password || url.port === "0" ||
-        url.hostname.length > 253 || /(?:^|\.)\d+$/.test(url.hostname) ||
-        url.hostname.split(".").some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
+        !dnsName(url.hostname) || /(?:^|\.)\d+$/.test(url.hostname) ||
         !/^[\x21-\x7e]+$/.test(value) || /[%?#\\]/.test(value) || url.pathname.includes("%") ||
         /(?:^|\/)\.{1,2}(?:\/|$)/.test(value)) throw new Error("Invalid blob read base");
     const base = url.href.replace(/\/+$/, "");

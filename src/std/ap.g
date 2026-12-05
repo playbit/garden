@@ -39,10 +39,14 @@ fn header op byte, size int -> arr 5 byte = {
 fn writebytes s ref quic.Stream, data str -> bool = writebytesuntil s data (monotime () + 10sec)
 fn writebytesuntil s ref quic.Stream, data str, deadline MonoTime -> bool = writestatus s data deadline == quic.Ok
 
-fn writestatus s ref quic.Stream, data str, deadline MonoTime -> quic.Status = {
+fn writestatus s ref quic.Stream, data str, deadline MonoTime -> quic.Status = writeguarded s data deadline {
+  true
+}
+
+fn writeguarded s ref quic.Stream, data str, deadline MonoTime, current (fn -> bool) -> quic.Status = {
   var pos = 0
   while pos < data.len {
-    if monotime () >= deadline then return quic.Again
+    if !current () || monotime () >= deadline then return quic.Again
     let end = if data.len < pos + 2048 then data.len else pos + 2048
     let status = quic.write s data[pos..end]
     if status == quic.Ok then pos = end else if status != quic.Again then return status
@@ -70,7 +74,7 @@ fn takestatus r ref Reader, s ref quic.Stream, dest view byte -> quic.Status = {
     let now = monotime ()
     if r.deadline != 0 && now >= r.deadline || r.limit != 0 && now >= r.limit then return quic.Again
     if r.begin == r.end then {
-      let status, n = quic.exchange s quic.WaitRead "" r.pending
+      let status, n = quic.readinto s true r.pending
       if status == quic.Again then continue
       if status != quic.Ok then return status
       if r.idle != 0 then {
@@ -182,12 +186,15 @@ fn transcript name str, email str, nonce str -> arr byte = {
   copy message[0..message.len]
 }
 
-fn proofframe signature str -> buffer 69 byte = {
-  assert signature.len == 64
-  var request = buffer 69 byte
-  for b in header PROOF 64 { push request b }
-  for b in signature { push request b }
-  request
+const ACCOUNT_DOMAIN str = "garden.ap.account-proof.v1"
+
+type AccountProof = rec account arr 16 byte, frame buffer 3379 byte
+
+fn proofframe signature str, out ref buffer 3379 byte = {
+  assert signature.len == 64 || signature.len == 3374 && signature[0] == 1
+  trim out
+  for b in header PROOF signature.len { push out b }
+  for b in signature { push out b }
 }
 
 -- A relay control body is bounded by its opcode before reading any bytes.

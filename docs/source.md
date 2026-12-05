@@ -423,8 +423,8 @@ store from boot to boot and the same tree in every Garden.
   take it from a Garden that still names it. The objects of abandoned
   sessions stay. A definition is hundreds of bytes; this is revisited
   when the store measures otherwise.
-- **Limits.** Every operation reads its tree whole into the compiler
-  (below), so the compiler's limits for a source tree are the graph's:
+- **Limits.** A tree is read whole into the compiler (below), so the
+  compiler's limits for a source tree are the graph's:
 
   | limit | value | why |
   |---|---|---|
@@ -432,7 +432,7 @@ store from boot to boot and the same tree in every Garden.
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
   | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 3 MiB | `SRC_MAX`: the unit's text, which sizes the compiler's tables, 179 MiB of the source cell's static data. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
+  | a tree's text, as full forms | 3 MiB | `SRC_MAX`: the unit's text, which sizes the compiler's tables, 169 MiB of the source cell's static data. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -462,13 +462,23 @@ flowchart LR
   R --> O["the objects that are new written#59;<br/>the namespaces above them#59; the session's entry"]
 ```
 
-- **Every operation reads its tree whole.** The working root's
+- **A tree is read whole.** The working root's
   namespaces and definitions become the files of a tree in memory, a
   stored definition as its full form, and the compiler reads them as it
-  reads `src/`: one unit. That is milliseconds for the trees there
-  are, 2 ms to read and write `src/` and 18 ms the largest tree written
-  so far (docs/measurements/l3c-source-graph.md), and nothing in the
-  compiler is incremental to keep in step.
+  reads `src/`: one unit. Nothing in the compiler is incremental to
+  keep in step. That was 2 ms for `src/` when the graph was made
+  (docs/measurements/l3c-source-graph.md). `src/` is now some 4,300
+  definitions, and reading it for a listing takes 114 ms in the source
+  cell on the Mac and about 2 s in a browser tab
+  (docs/measurements/source-kept-tree.md). So `show`, `find` and `list`
+  keep the tree they read, resolved, in the source cell's memory, and
+  a later one takes it when its where names the same root, which names
+  the same contents, and no operation began with `graph_begin` between
+  (lang/graph.c). Every operation that reads or edits a tree begins
+  with it, `diff` and `hash` among them, and so do most others,
+  `sessions` and `log` among them: one of those between two lists
+  costs the second a read. A `drop` of a pin does not begin with it,
+  touches no tree and leaves the kept one.
 - **Every write is that tree edited and read again.** A put splices its
   text, in the short form as a person wrote it, into the namespace's
   file among the stored full forms; a delete drops an entry; an import
@@ -1620,8 +1630,9 @@ Each of these is open to being overruled:
     that each edit the stored objects in their own way. One path
     writes definitions, the one `make` tests on every build, and what
     a put means is what the same edit of a file means. It costs a read
-    of the whole tree for every operation, milliseconds, and the limit
-    of one unit on a tree.
+    of the whole tree for every write, and for every other operation
+    that reads a tree but a `show`, `find` or `list` of a root still
+    kept, and the limit of one unit on a tree.
 37. **A bare name has no stored meaning.** A stored text that meant
     the builtin `push` means the function `push` once one is defined
     where it sees it, and the write that defines it stores that text

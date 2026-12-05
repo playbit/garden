@@ -82,7 +82,7 @@ fn profile record str, enrolling ref Enrollment -> opt Profile = {
     p.port = u16 record[5] << 8 | u16 record[6]
     let n = int record[7]
     end = 10 + n + int record[8] * 256 + int record[9]
-    if n == 0 || n > 253 || end <= 10 + n || end > record.len || p.port == 0 then return None
+    if end <= 10 + n || end > record.len || p.port == 0 || !std.quic.x509.dnsname record[10..10 + n] then return None
     p.namesize = n
     p.casize = end - 10 - n
     for i in 0..n { p.name[i] = record[10 + i] }
@@ -343,14 +343,9 @@ fn network t ref Transfer, state ref std.ap.Session, s ref std.quic.Stream, vers
 
 -- Home advances the account epoch on sign-out and account change. Recheck
 -- it before every submitted write, including retries under backpressure.
-fn writecurrent s ref std.quic.Stream, bytes str, version int, deadline MonoTime -> bool = {
-  while epoch == version && monotime () < deadline {
-    let written = std.quic.write s bytes
-    if written == std.quic.Ok then return true
-    if written != std.quic.Again then return false
-  }
-  false
-}
+fn writecurrent s ref std.quic.Stream, bytes str, version int, deadline MonoTime -> bool = std.ap.writeguarded s bytes deadline {
+  epoch == version
+} == std.quic.Ok
 
 fn transmit state ref std.ap.Session, s ref std.quic.Stream, version int, dest str, data str -> bool = std.ap.sendstream state dest data.len { bytes =>
   writecurrent s bytes version (monotime () + 10sec)
@@ -495,6 +490,16 @@ fn provision keeper std.vault.Link, enrolling Enrollment, live bool -> Provision
   done
 }
 
+-- Account fields can change during a boot. The endpoint and its two TLS
+-- anchors belong to the original profile.
+fn sameendpoint b Profile -> bool = {
+  use std.ap
+  let a = ref active
+  if a.port != b.port || a.uploadidport != b.uploadidport || !ap.equal a.readbase b.readbase || a.casize != b.casize || a.readcasize != b.readcasize then return false
+  if !ap.equal a.ip b.ip || !ap.equal a.name[0..a.namesize] b.name[0..b.namesize] then return false
+  ap.equal a.ca[0..a.casize + a.readcasize] b.ca[0..b.casize + b.readcasize]
+}
+
 -- Queue admission for an identity restored from the vault. The owner handles
 -- the handshake after accepting the request, independently of Home.
 fn connectrestored slot byte, version int -> int = {
@@ -537,7 +542,10 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
     if record.len == 0 then continue
     var enrolling = Enrollment { }
     if let named = profile record enrolling then {
-      if !ready then active = named
+      if !ready then active = named else if !sameendpoint named then {
+        print "Garden AP profile refused: restart to change endpoint or TLS trust anchor\n"
+        continue
+      }
     } else {
       print "Garden AP profile refused\n"
       continue
@@ -658,6 +666,7 @@ fn openput version int -> opt std.quic.Stream = {
 fn uploadstream p ref Profile, open ref fs.transfer.Open -> bool = {
   let version = epoch
   if !p.enrolled || !serving || store.changing != 0 then return false
+  if !std.ap.equal open.account (arr 16 byte) && !std.ap.equal open.account p.account then return false
   let opening = go openput version
   if let result = await opening then if let opened = result then {
     if epoch != version then return false
@@ -813,8 +822,22 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   }
 }
 
-fn homeaccount keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, stop rchan bool -> int = {
-  account.serve keeper rx tx wake stop
+type HomeBinding = rec input rchan arr byte, output wchan arr byte, refresh bool
+
+-- This worker keeps its stack reservation across Home restarts. Each binding
+-- gets a new proof inbox after the previous candidate and slot are released.
+fn homeaccount keeper std.vault.Link, first HomeBinding, wake wchan arr byte, changes rchan HomeBinding, bound wchan bool -> int = {
+  var v = keeper
+  var home = first
+  loop {
+    let next = account.serve (std.vault.share v) (clone home.input) (clone home.output) (clone wake) (clone changes)
+    if let binding = next then {
+      home = binding
+      var changed = false
+      if home.refresh then { let _ = account.reload v true changed }
+      if !send bound changed then return 0
+    } else return 0
+  }
   0
 }
 
@@ -831,41 +854,25 @@ fn status -> arr byte = {
   std.account.packet (if link.incompatible then std.account.INCOMPATIBLE else std.account.STATUS) 0 label
 }
 
--- The vault read again, in a coroutine of its own as provision is.
-fn refresh keeper std.vault.Link -> bool = {
-  var v = keeper
-  var changed = false
-  let _ = account.reload v true changed
-  changed
-}
-
--- The AP profile and sharing session outlive the desktop. The old
--- Home's worker is told to stop and has ended before a new Home is
--- accepted, so what it was writing to the vault is whole. The vault is
--- then read again: a Home that ended between its deposit and its BEGIN
--- left a key this cell never heard of.
+-- Home may close between depositing a key and sending BEGIN. After the
+-- worker has released the old candidate, reload the vault before sending
+-- the replacement Home its first account status.
 fn homes bindings rchan Boot, updates rchan bool, keeper std.vault.Link, input rchan arr byte, output wchan arr byte, wake wchan arr byte -> int = {
-  var v = keeper
   var dest = output
   var ready = false
-  let first, stopped = channel bool
-  var halt = first
-  var worker = go homeaccount (std.vault.share v) input (clone dest) (clone wake) stopped
+  let replace, changes = channel HomeBinding
+  let bound, readybinding = channel bool
+  let _ = go homeaccount keeper HomeBinding { input, clone dest, false } (clone wake) changes bound
   loop {
     select {
       recv bindings grant => {
         var next = grant
         if let tx = next.tohome then if let rx = next.home then {
-          let _ = send halt true
-          let _ = await worker
           dest = tx
-          if ready then {
-            let work = go refresh (std.vault.share v)
-            if let changed = await work then if changed then { let _ = send wake (copy "\0") }
-          }
-          let again, ended = channel bool
-          halt = again
-          worker = go homeaccount (std.vault.share v) rx (clone dest) (clone wake) ended
+          if !send replace HomeBinding { rx, clone dest, ready } then return 0
+          if let changed = recv readybinding then {
+            if changed then { let _ = send wake (copy "\0") }
+          } else return 0
           if ready then { let _ = send dest (status ()) }
         }
       }

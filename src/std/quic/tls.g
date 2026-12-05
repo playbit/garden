@@ -75,7 +75,7 @@ fn extension out view byte, p ref int, kind int, length int = {
 -- through identities with the final lengths, excluding the binders list.
 -- Includes the largest hybrid share, name, transport parameters and ticket.
 -- RFC 10024 section 4.1: ML-KEM encapsulation key followed by X25519.
-fn hello random str, xshare str, other str, name str, alpn str, transport str, ticket str, age int, psk str, early bool -> arr byte = {
+fn hello random str, xshare str, other str, name str, alpn str, transport str, ticket str, age int, psk str, early bool, pqpin bool -> arr byte = {
   let hybrid = requireshybrid alpn
   assert random.len == 32 && xshare.len == 32 && other.len == (if hybrid then 1184 else 65)
   assert name.len > 0 && name.len <= 253 && alpn.len > 0 && alpn.len <= 63 && transport.len <= 512
@@ -105,10 +105,16 @@ fn hello random str, xshare str, other str, name str, alpn str, transport str, t
     put b p 2 29
     put b p 2 23
   }
-  extension b p 13 6
-  put b p 2 4
-  put b p 2 0x0403
-  put b p 2 0x0807
+  if pqpin then {
+    extension b p 13 4
+    put b p 2 2
+    put b p 2 (int x509.MLDSA65)
+  } else {
+    extension b p 13 6
+    put b p 2 4
+    put b p 2 (int x509.ECDSA)
+    put b p 2 (int x509.ED25519)
+  }
   extension b p 16 (alpn.len + 3)
   put b p 2 (alpn.len + 1)
   put b p 1 alpn.len

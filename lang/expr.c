@@ -925,7 +925,11 @@ static uint32_t check_loop(struct checker* ck, uint32_t n) {
             char buf[TYPE_STR_MAX];
             check_error(ck, 8, "Type", "for over %s", type_str(ck, it, buf));
         }
-        scope_bind(ck, B_LET, e->tok, x, 0);
+        int writable = (e->flags & NF_FOR_VAR) != 0;
+        if (writable && ck->types[it].kind != TY_RCHAN && it != TY_ERR) {
+            check_error(ck, 8, "Type", "for var needs a receive channel");
+        }
+        scope_bind(ck, writable ? B_VAR : B_LET, e->tok, x, 0);
     }
     check_expr(ck, e->kind == N_LOOP ? e->a : e->b, 0, X_STMT, NULL);
     scope_pop(ck, mark);

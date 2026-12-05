@@ -46,6 +46,24 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap.py --host "$(ipconfig getifaddr en0)"
 ```
 
+For the milestone 3 dual-account and server-identity checks, build the Go 1.27.4 fixture from
+[garden-ap PR 7](https://github.com/playbit/garden-ap/pull/7). Run both guest
+workloads with an OpenSSL that supports ML-DSA and seed-only key output
+(tested with 3.6.4).
+
+```sh
+export OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl
+host=$(ipconfig getifaddr en0)
+python3 tools/sharing/test-ap.py --host "$host" --pq-server --dual
+python3 tests/blob-transfer.py --host "$host" --pq-server --dual
+```
+
+`--pq-server` gives the Go AP an ephemeral ML-DSA-65 TLS certificate and
+provisions its public key as the native guest’s trust anchor. The fixture
+requests seed-only PKCS#8 output because Go’s loader rejects an ML-DSA
+private key containing both its seed and its expanded form. `--dual`
+independently selects the account proof used for sign-in and blob upload.
+
 Garden’s AP client defaults to `ap.playbit.garden:443`. It requests Amazon
 Root CA 3 from the initramfs asset catalog. The QUIC provider resolves the
 hostname with the DNS server from the guest's DHCP lease and checks the
@@ -72,7 +90,11 @@ address requests guest DNS. A named instance using the built-in profile
 can unlock its vault with `node host/macos/profile.mjs _build/alice.vault "$PRIVATE_DIR/alice.secret"`.
 
 Use an owner-only directory for the device secret's file and a mode-0600
-seed file containing the 16-byte Playbit account secret in hex. The tool
+credential file containing the 16-byte Playbit account secret in hex, or
+a recovered dual account package encoded in hex. A dual package is the four
+ASCII bytes `GAC1`, the canonical 16-byte account ID, the 16-byte classical
+secret and the independent 32-byte ML-DSA seed, in that order. The fixture
+operator provisions the matching public verifier at the AP. The tool
 writes the device secret to the vault's socket, `<name>.vault`, and waits
 for the vault's answer. Enrollment creates the 32-byte device secret
 exclusively when the file is missing, deposits the account key with the
@@ -113,6 +135,12 @@ retries admission after an account change or reboot. A locked profile accepts
 another unlock attempt.
 The source store remains usable when the adapter closes.
 
+An explicit development profile can pin the AP's ML-DSA-65 public key.
+Pass its authenticated PEM public key or DER SubjectPublicKeyInfo as the
+certificate argument. Each pin occupies 72 bytes in the profile. The
+profile tool checks the selected endpoint and trust anchors before unlocking
+or depositing an account key. Changing the selection requires a fresh boot.
+
 The built-in profile supplies the read origin, `https://blob.garden`,
 so a signed-out Garden can fetch a blob on its first launch with the AP offline.
 Existing public upload jobs and receipts keep their original provider ID across
@@ -129,9 +157,13 @@ only upload destination. The identity port defaults to the AP port for custom
 hosts and to 4434 for the public AP on 443.
 
 In a custom agent setup record (opcode 6), the optional enrollment is followed
-by the read CA in DER and its big-endian u16 length, the ASCII read base and
-its big-endian u16 length, then the nonzero big-endian u16 identity port.
-The complete record fits in 3,978 bytes.
+by the read trust anchor and its big-endian u16 length, the ASCII read base
+and its big-endian u16 length, then the nonzero big-endian u16 identity
+port. Both the AP and read anchor accept a DER certificate or the 72-byte
+pin `GRDNPIN1 || SHA-512(DER SubjectPublicKeyInfo)` for an ML-DSA-65
+leaf key. For either field, the profile tool accepts a certificate or an
+ML-DSA-65 public key in PEM or DER and encodes the appropriate wire form. A zero-length read anchor reuses
+the AP anchor. The complete record fits in 3,978 bytes.
 
 For a cold read the native guest negotiates `h3` with that origin and
 requests the descriptor and payload without credentials. An
@@ -219,6 +251,11 @@ device secret, the vault stays locked and Home opens signed out. The
 original device secret opens the earlier credential until a reset commits.
 Home asks before resetting. If replica cleanup is pending, Home offers
 to retry sign-in with the key already entered.
+To sign in from Home, enter the email and paste the key into **Account key**.
+The field accepts the 23-character Playbit account key or the 136 lowercase
+hex digits of a recovered `GAC1` package. Home masks both forms and sends
+the credential directly to the vault. The AP receives the email and slot.
+
 Only Home and the AP cell receive the account Channel. Home deposits the
 account key with the vault and submits a generation and a key slot with
 each attempt. The AP cell offers a confirmed identity after SignedIn and
@@ -245,8 +282,8 @@ sequenceDiagram
     Home->>Account: Email, slot, attempt
     Account->>Relay: SignIn
     Relay-->>Account: Fresh challenge
-    Account->>Vault: Transcript
-    Vault-->>Account: Signature
+    Account->>Vault: SignAccount with slot, server name, email and nonce
+    Vault-->>Account: Proof and canonical account ID for a dual credential
     Account->>Relay: Signed proof
     Relay->>Directory: Resolve email and read verifier and status
     Directory-->>Relay: Account ID, current public key and status

@@ -166,10 +166,12 @@ fn authenticate p ref Profile, v ref std.vault.Link, r ref std.ap.Reader, s ref 
   let admission, nonce = ap.emailchallenge r s p.email
   if admission != ap.Admitted then return Grant { admission = admission }
   if version != epoch then return Grant { }
-  let signed, signature = std.vault.sign v (std.account.signername p.slot) (ap.transcript p.name[0..p.namesize] p.email nonce)
-  if !signed || version != epoch || !writecurrent s (ap.proofframe signature) version r.deadline then return Grant { }
+  var proof = ap.AccountProof { }
+  if !std.vault.accountproof v p.slot p.name[0..p.namesize] p.email nonce proof || version != epoch then return Grant { }
+  if !writecurrent s proof.frame version r.deadline then return Grant { }
   let verified = ap.signedin r s state
   if verified != ap.Admitted then return Grant { admission = verified }
+  if !ap.equal proof.account (arr 16 byte) && !ap.equal proof.account state.account then return Grant { admission = ap.Refused }
   if version != epoch then return Grant { }
   let scoped, scope = std.vault.derive v (std.account.keyname p.slot) state.token
   if !scoped then return Grant { }

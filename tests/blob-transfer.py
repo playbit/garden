@@ -85,18 +85,27 @@ def tensor_digest(size, header):
     return h.digest()
 
 
-def profiles(private):
+def profiles(private, dual=False, pq_server=False):
     objects = private / "objects"
     objects.mkdir()
     for actor in ("alice", "bob"):
-        for suffix in ("id", "seed"):
-            (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
+        if dual:
+            subprocess.run(["node", ROOT / "ap/testdata/account-proof-v1.mjs", private, actor], check=True)
+        else:
+            for suffix in ("id", "seed"):
+                (private / f"{actor}.{suffix}").write_text(secrets.token_hex(16))
     for guest in ("reader", "signed-out"):
         (private / (guest + ".unlock")).write_bytes(secrets.token_bytes(32))
-    subprocess.run([os.environ.get("OPENSSL", "openssl"), "req", "-x509", "-newkey", "ed25519",
+    openssl = os.environ.get("OPENSSL", "openssl")
+    key_args = (["-newkey", "ML-DSA-65", "-provparam", "ml-dsa.output_formats=seed-only"]
+                if pq_server else ["-newkey", "ed25519"])
+    subprocess.run([openssl, "req", "-x509", *key_args,
                     "-nodes", "-days", "30", "-subj", "/CN=garden.test",
                     "-addext", "subjectAltName=DNS:garden.test", "-out", private / "tls.crt",
                     "-keyout", private / "tls.key"], check=True)
+    if pq_server:
+        subprocess.run([openssl, "x509", "-in", private / "tls.crt", "-noout", "-pubkey",
+                        "-out", private / "tls.pub"], check=True)
 
 
 def blob_key(digest):
@@ -110,7 +119,7 @@ def blob_key(digest):
 
 
 @contextmanager
-def origin(private, host, args=None):
+def origin(private, host, args=None, peer=None):
     if args and args.s3_bucket:
         yield {"GARDEN_TEST_READ_BASE": args.read_base,
                "GARDEN_TEST_S3_REGION": args.s3_region, "GARDEN_TEST_S3_BUCKET": args.s3_bucket}
@@ -118,7 +127,9 @@ def origin(private, host, args=None):
     public = Path(tempfile.mkdtemp(prefix="public-", dir=private))
     env = {**os.environ, "GARDEN_TEST_PROFILES": str(private),
            "GARDEN_TEST_LISTEN": f"{host}:0", "GARDEN_TEST_PUBLIC_DIR": str(public)}
-    with process([os.environ["GARDEN_AP_FIXTURE"], "-test.run=^TestGardenBlobOrigin$"],
+    if peer is None:
+        peer = [os.environ["GARDEN_AP_FIXTURE"], "-test.run=^TestGardenBlobOrigin$"]
+    with process(peer,
                  env=env, stdout=subprocess.PIPE, text=True) as proc:
         line = proc.stdout.readline().strip()
         if not line.startswith(host + ":"):
@@ -154,7 +165,11 @@ def ap_stage(private, args, size):
         # The remote AP accesses S3 through its instance role.
         archive = private / "ap-fixture.tar"
         with tarfile.open(archive, "w") as tar:
-            for name in ("alice.id", "alice.seed", "bob.id", "bob.seed", "tls.crt", "tls.key"):
+            for name in ("alice.id", "alice.seed", "bob.id", "bob.seed", "alice.verifier", "bob.verifier", "tls.crt", "tls.key"):
+                if name.endswith(".verifier") and not (private / name).exists():
+                    continue
+                if name.endswith(".seed") and (private / name).with_suffix(".verifier").exists():
+                    continue
                 tar.add(private / name, arcname=name)
         with archive.open("rb") as data:
             run("tar", "-xf", "-", "-C", remote, stdin=data)
@@ -216,6 +231,8 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         resume = cut // part_size * part_size
     bind, port = args.ap_listen.rsplit(":", 1) if ssh else (host, "0")
 
+    anchor = private / ("tls.pub" if args.pq_server else "tls.crt")
+
     @contextmanager
     def garden(actor, port, enroll=False):
         disk = private / (actor + ".img")
@@ -251,7 +268,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                     stack.close()
                     time.sleep(0.5)
             provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
-                    private / "tls.crt", private / (actor + ".unlock")]
+                    anchor, private / (actor + ".unlock")]
             if enroll:
                 # The vault signs the AP sign-in challenge. PUT uses that admitted connection.
                 provision += [(private / "alice.id").read_text(), private / "alice.seed", "alice@example.invalid"]
@@ -263,7 +280,7 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             wait_for("blob profile enrolled=" + ("1" if actor == "alice" else "0"), log, vm)
 
             def command(op, identifier=None):
-                body = bytes([op]) + (blob_id if identifier is None else identifier)
+                body = bytes([0xff, op]) + (blob_id if identifier is None else identifier)
                 subprocess.run(["node", ROOT / "host/macos/profile.mjs", "--record", endpoint],
                                input=body, check=True, timeout=10)
             yield command, lambda marker, count=1: wait_for(marker, log, vm, count, timeout)
@@ -275,8 +292,12 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 peak = subprocess.check_output([private / "vm-footprint", pid], text=True).strip()
                 print(f"{actor} VM peak physical footprint {peak} bytes", flush=True)
 
+    private_id = None
     with provider(stage, bind, port, publication, ssh) as (port, control):
         with garden("alice", port, enroll=True) as (command, wait):
+            other_account = bytes.fromhex((private / "bob.id").read_text())
+            command(4, other_account + bytes(16))
+            wait("other account put denied")
             if size:
                 header = tensor_header(size)
                 command(7, struct.pack("<Q", size) + header)
@@ -297,6 +318,31 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
                 print(f"sealed {size} bytes, SHA-256 {digest.hex()}, Blob ID {blob_id.hex()}", flush=True)
                 command(8)
             else:
+                command(11)
+                wait("private blob upload complete")
+                match = re.search(rb"private blob retained ([0-9a-f]{64}) ([0-9a-f]{64})",
+                                  (private / "alice.console").read_bytes())
+                assert match
+                private_id, payload_id = (bytes.fromhex(value.decode()) for value in match.groups())
+                if "GARDEN_TEST_PUBLIC_DIR" in publication:
+                    public = Path(publication["GARDEN_TEST_PUBLIC_DIR"])
+                    desc = (public / blob_key(private_id)).read_bytes()
+                    payload = (public / blob_key(payload_id)).read_bytes()
+                    assert len(desc) == 152 and desc[:8] == b"GRDNEBL1"
+                    assert len(payload) == 16503 + 2 * 16
+                    assert hashlib.sha256(desc).digest() == private_id
+                    assert hashlib.sha256(payload).digest() == payload_id
+                    subprocess.run(["go", "run", ROOT / "tests/blob/private.go",
+                                    public / blob_key(private_id), public / blob_key(payload_id)], check=True)
+                    plain = bytes((7 + i * 13) % 251 for i in range(16503))
+                    raw_id = hashlib.sha256(plain).digest()
+                    inner = b"GRDNBLB1" + struct.pack("<Qqq", len(plain), 123456789, 987654321) + raw_id
+                    assert raw_id not in desc and inner not in desc and plain[:64] not in payload
+                    assert not (public / blob_key(raw_id)).exists()
+                    assert not (public / blob_key(hashlib.sha256(inner).digest())).exists()
+                    for wire, digest in ((desc, private_id), (payload, payload_id)):
+                        outer = b"GRDNBLB1" + struct.pack("<Qqq", len(wire), 0, 0) + digest
+                        assert (public / blob_key(hashlib.sha256(outer).digest())).read_bytes() == outer
                 command(1)
             wait(f"upload prefix sent {cut}")
             until = time.monotonic() + 60
@@ -336,17 +382,24 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
             raise RuntimeError(f"Go AP did not observe authenticated hybrid connections: {state}")
         # Denial comes from the guest grant boundary while the AP is available.
         with garden("signed-out", port) as (command, wait):
-            command(4)
+            command(4, bytes(32))
             wait("signed-out put denied")
         after_denial = control("state")
         if len(after_denial) != 7 or after_denial[5:] != state[5:]:
             raise RuntimeError("signed-out upload opened an AP connection")
     # A first-launch reader has the read origin in its profile while the AP is offline.
     with garden("reader", port) as (command, wait):
+        if private_id is not None:
+            command(12, private_id)
+            wait("private blob fetched and authenticated")
         command(3)
         wait("signed-out reader verified original bytes")
         if size:
             wait("model fetched " + descriptor.hex() + " " + blob_id.hex())
+    if private_id is not None:
+        with garden("reader", port) as (command, wait):
+            command(13, private_id)
+            wait("private blob reopened offline")
     if size:
         for actor in ("alice", "reader"):
             disk = private / (actor + ".img")
@@ -406,6 +459,9 @@ def main():
     parser.add_argument("--read-ca", type=Path, help="PEM trust root for the Garden read origin")
     parser.add_argument("--s3-bucket", help="private S3 bucket writable by the test host's instance role")
     parser.add_argument("--s3-region")
+    parser.add_argument("--dual", action="store_true", help="use recovered dual account credentials")
+    parser.add_argument("--pq-server", action="store_true",
+                        help="authenticate the Go AP with a pinned ML-DSA-65 key")
     args = parser.parse_args()
     s3 = (args.s3_bucket, args.s3_region, args.read_base)
     if any(s3) and not (all(s3) and args.ap_ssh):
@@ -437,7 +493,7 @@ def main():
         if size:
             subprocess.run(["xcrun", "clang", "-Wall", "-Wextra", "-Werror",
                             ROOT / "tests/blob/footprint.c", "-o", private / "vm-footprint"], check=True)
-        profiles(private)
+        profiles(private, args.dual, args.pq_server)
         with origin(private, args.host, args) as publication, ap_stage(private, args, size) as (stage, ssh):
             acceptance(private, args.host, publication, args, stage, ssh, size)
     except BaseException:

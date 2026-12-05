@@ -53,9 +53,10 @@ peers with classical signatures at this stage. [Current guest profile](quic.md#n
 
 Deliver hybrid recipient key wrapping **in filesystem step 7**, before
 personal data uses the format. The owner wraps each fresh epoch secret to
-each enrolled device using one reviewed classical-plus-PQ recipient
-encryption suite. Both private components are required to open a wrap.
-Select the exact suite, parameter set and encoding with the vault owner.
+each enrolled device with HPKE base mode using MLKEM768-X25519 (X-Wing),
+HKDF-SHA256 and AES-256-GCM. Both private components are required to open
+a wrap. Version 1 pins the reviewed draft encodings and has a 1,169-byte
+wire record. [Vault wrapping profile](vault.md#filesystem-membership-keys)
 The TLS combiner depends on the handshake transcript and is specific to
 TLS. Use ML-DSA for the new owner and writer signing roles. Keep epoch
 secrets and device private keys in the filesystem's vault compartment.
@@ -65,7 +66,11 @@ secrets and device private keys in the filesystem's vault compartment.
 
 ```mermaid
 flowchart LR
-    O["Owner vault"] -->|"Wrap epoch key for Ben's enrolled device"| R["Relay or retained store"]
+    O["Owner vault"] -->|"Targeted signed offer"| B["Recipient"]
+    B -->|"Explicit signed acceptance"| P["Playbit"]
+    P -->|"Signed verifiers bound to the exact offer"| B
+    B -->|"Receipt and device possession proof"| O
+    O -->|"Wrap epoch key for Ben's enrolled device"| R["Relay or retained store"]
     R -->|"Authenticated wrap"| V["Ben's vault"]
     V -->|"Working key"| F["Ben's filesystem cell"]
     R -->|"Encrypted records and blobs"| F
@@ -78,6 +83,22 @@ flowchart LR
   opens a retained file offline after restart.
   Substituting the device, filesystem, epoch, key use or suite version,
   or supplying only one private component, yields no usable epoch key.
+- Playbit issues an account-key attestation only after the named recipient
+  explicitly accepts the owner-signed offer. A different authenticated
+  account, bootstrap, issuer, offer nonce or substituted signing key cannot
+  start device enrollment. A fresh challenge requires the recipient's
+  unwrapping, writer and account keys. Enrollment alone leaves file access
+  closed until the owner publishes policy and recipient wraps.
+- Create and write a filesystem offline under founder key A. Rotate to B
+  before the first share. After the named recipient accepts, use the
+  Playbit-attested B to recertify the original founding device. The reader
+  must open the earlier files and reject a different device, account or
+  genesis head. After another founder rotation, regenerate the delivery
+  offline and reopen the same history on a replacement device.
+- Save another file without changing membership and export a fresh delivery.
+  Remove its last complete group or swap two complete groups. The reader
+  must refuse both packages, accept the intact retry and reopen the new
+  file offline. [Signed delivery inventory](store.md#private-membership-records)
 - Anyone with the recipient public key can produce a wrap. Supply a valid
   wrap of a different secret for the right recipient and epoch. The vault
   must reject it against the owner's signed commitment before installing
@@ -89,15 +110,21 @@ flowchart LR
   old keys. A replacement device recovers the authorized history from its
   own wraps. A forged owner transition or writer signature advances no
   durable head. Exercise the step 7 offline-writer and revocation cases.
+- Import a folder from Personal into Team with a link to a target outside
+  the copy. The operation returns `Denied`, leaves the old Team binding
+  intact across reboot and makes no request for that target. Remove the
+  outside link and retry. The Team reader opens the remapped internal link.
 
 ## 3. AP and account authentication
 
-Coordinate the vault, Playbit account authority and the AP verifier.
-The current AP login signs the account challenge with a 64-byte Ed25519
-proof. Uploads use the admitted session. Version the proof on the wire and the verifier at
-the authority. Enroll an ML-DSA credential through an authenticated account
-operation. If a transition uses dual signatures, bind both keys to the
-account and require both signatures over the same versioned challenge.
+Playbit enrolls, rotates and recovers the account credential. The AP verifies
+one sign-in challenge on stream 0 of the v3 connection. An enrolled account
+must supply both Ed25519 and ML-DSA-65 signatures over the same account,
+verifier and challenge. Accounts with an existing Ed25519-only verifier can
+still sign in with their current key. Sharing and uploads use the admitted
+connection. [Playbit account authority](https://github.com/playbit/archipelago/pull/1160) ·
+[Garden AP verifier](https://github.com/playbit/garden-ap/pull/7)
+
 Migrate the AP's TLS authentication with the operator of its trust anchor.
 [AP login proof](../ap/protocol.md#email-sign-in) ·
 [Account key custody](sharing.md#sign-out-and-the-authority-gate)
@@ -105,9 +132,9 @@ Migrate the AP's TLS authentication with the operator of its trust anchor.
 **Accept**
 
 - Enroll, sign in, upload, rotate, recover on a new device and revoke a
-  disposable account. Current proofs work only for their own protocol and
-  challenge. Check that the AP can verify both using only the account's
-  public credentials. After cutover, an old credential or incomplete dual
+  disposable account. Verify that the AP checks both signatures against the
+  account’s public verifier and rejects a proof for another account, server
+  name or challenge. After cutover, an old credential or incomplete dual
   proof fails. Revocation invalidates sessions and resume tokens within the
   [existing admission deadline](../ap/protocol.md#token-lifetime-and-reconnect).
 - On a fresh guest, verify a PQ handshake signature using a chain with PQ
@@ -118,11 +145,14 @@ Migrate the AP's TLS authentication with the operator of its trust anchor.
 
 ## 4. Published symbols
 
-When Garden implements following a publisher, establish which verification
-key the follower trusts for that name. Use ML-DSA to sign the publisher's
-binding of an owned symbol to an available source hash. Include the version
+Defer this milestone until Garden defines who owns a published name,
+who may update it and how a new follower authenticates its publisher key.
+People can already install source by hash and run the pinned revision offline.
+[Published-name design questions](project.md#7-open-questions)
+
+Once that design is in place, use ML-DSA to sign the publisher's binding
+of an owned symbol to an available source hash. Include the version
 and signed update order so a follower can detect replay after restart.
-A person can install a source hash directly and run the pin offline.
 [Published symbols and boot by hash](source_plan.md#sharing-and-boot-from-a-source-root)
 
 **Accept** Publish two revisions, follow the second and reboot. Replaying

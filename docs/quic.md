@@ -2,10 +2,12 @@
 
 Milestone 13 uses a transport cell to connect a Garden application to an
 IPv4 peer using QUIC v1. The local application chooses the peer address,
-expected DNS name, ALPN and DER trust anchor. For the first peer these
-are a host UDP socket, the echo server's name, its per-run ALPN and the
-public certificate of its per-run test CA. The AP client supplies its own
-values. The QUIC cell keeps TLS secrets and packet buffers in volatile
+expected DNS name, ALPN and trust anchor. Callers can supply a DER
+certificate. The native G provider also accepts an ML-DSA-65 pin in the
+CONNECT request. The profile tool reads a PEM or DER public key and sends
+`GRDNPIN1` followed by the 64-byte SHA-512 digest of its DER
+SubjectPublicKeyInfo. The echo test uses the public certificate of its
+per-run CA and its own ALPN. The AP client supplies its configured values. The QUIC cell keeps TLS secrets and packet buffers in volatile
 cell memory. Linux supplies UDP, kernel randomness and a monotonic clock.
 Linux kTLS handles TLS records on an established TCP connection after the
 handshake. QUIC carries TLS handshake messages in CRYPTO frames over UDP
@@ -216,7 +218,7 @@ Both can span QUIC Initial packets. For other ALPNs, including public
 HTTP/3 reads, the G client offers X25519 and P-256 with independent scalars.
 It uses rejection sampling for P-256. [TLS group encoding](https://datatracker.ietf.org/doc/html/rfc10024#section-4.1)
 
-The client verifies P-256 ECDSA or Ed25519 credentials. Its certificate profile accepts a
+With a certificate trust anchor the G client verifies P-256 ECDSA or Ed25519 credentials. It accepts a
 directly pinned leaf or a chain to a supplied DER anchor, with at most four
 intermediates. It checks DNS SAN, certificate validity, issuer constraints
 and the server's CertificateVerify and Finished before offering a connection.
@@ -224,10 +226,27 @@ A DNS wildcard may occupy the entire leftmost label. Garden has no TLS
 client credential. During a full handshake it answers a server certificate
 request with an empty Certificate and Finished. AP account authentication
 uses the application protocol.
-AP servers must present one of the two advertised signature schemes. Peers
+Peers
 requiring RSA signatures or certificate revocation checks fall outside this
 profile. Unknown critical extensions and unsupported policy or name constraints
 cause certificate validation to fail. [TLS 1.3 compliance requirements](https://www.rfc-editor.org/rfc/rfc8446.html#section-9.1)
+
+The operator supplies the AP’s ML-DSA-65 public key. The profile tool
+hashes its 1,974-byte DER SubjectPublicKeyInfo with SHA-512. The QUIC
+trust-anchor field carries the eight ASCII bytes `GRDNPIN1` followed by
+the 64-byte digest. The G client compares the certificate’s full DER
+SubjectPublicKeyInfo to this fingerprint and offers only
+ML-DSA-65 for CertificateVerify. The leaf must match
+the configured DNS name and pass the server usage and validity checks. TLS
+then verifies the server’s signature over the handshake transcript. Replacing
+the anchor with a pin, or changing the pin, invalidates existing resumption
+tickets and early data. A development instance selects its endpoint and trust
+anchor once per boot. Distribute the pin through an authenticated channel,
+restart the instance and provision the pin before signing in. The profile
+tool rejects a changed endpoint or anchor on a running instance before
+depositing an account key.
+[ML-DSA public key encoding](https://www.rfc-editor.org/rfc/rfc9881.html#section-4) ·
+[ML-DSA in TLS](https://datatracker.ietf.org/doc/html/draft-ietf-tls-mldsa-06#section-3)
 
 QUIC Retry tokens are bounded at 1,100 bytes. The packet engine validates
 the Retry tag, repeats the original ClientHello under fresh Initial keys,

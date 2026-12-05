@@ -41,12 +41,15 @@ fn clear = {
 
 -- A busy snapshot leaves the intent durable. A retry or reboot finishes
 -- the same deletion before another account can select this tree.
+-- A queued notice covers every intervening change. At receipt, the
+-- filesystem reads the live vault stamp before retiring any session.
 fn retire -> bool = {
   clear ()
   if locator.phase == 0 then return true
   if locator.phase != RETIRING then {
     locator.phase = RETIRING
     commit locator
+    wakefilesystem ports
   }
   if std.replica.retire locator.physical < 0 then return false
   locator = Locator { }
@@ -157,7 +160,7 @@ fn fetch c ref Compartment, name str, row ref Row -> std.vault.Status = {
 
 fn lookup local ref Compartment, name str, kind byte, purpose byte, out ref buffer std.vault.VALUE_MAX byte -> std.vault.Status = {
   use std.vault
-  if local.account then return vault.Absent
+  if !accountsync local then return vault.Absent
   if !active then return unavailable
   var c = compartment local.label
   var row = Row { }
@@ -172,7 +175,7 @@ fn lookup local ref Compartment, name str, kind byte, purpose byte, out ref buff
 
 fn writeitem local ref Compartment, name str, kind byte, purpose byte, plain str -> std.vault.Status = {
   use std.vault
-  if local.account || name.len == 0 then return vault.Invalid
+  if !accountsync local || name.len == 0 then return vault.Invalid
   if !active then return if unavailable == vault.Absent then vault.Locked else unavailable
   if find local (nametag local name) >= 0 then return vault.Exists
   var c = compartment local.label
@@ -205,7 +208,7 @@ fn writeitem local ref Compartment, name str, kind byte, purpose byte, plain str
 }
 
 fn remove local ref Compartment, name str -> std.vault.Status = {
-  if local.account then return std.vault.Absent
+  if !accountsync local then return std.vault.Absent
   if !active then return unavailable
   var c = compartment local.label
   var row = Row { }
@@ -215,10 +218,20 @@ fn remove local ref Compartment, name str -> std.vault.Status = {
   std.vault.Ok
 }
 
-type Ports = rec selection opt wchan arr byte, notify opt wchan arr byte
+type Ports = rec selection opt wchan arr byte, notify opt wchan arr byte, fsnotice opt wchan std.vault.FsNotice
 
 global ports Ports
 global published u64
+
+fn wakefilesystem h ref Ports = {
+  if let tx = h.fsnotice then {
+    select {
+      send tx std.vault.FsNotice { } => { }
+      default => { }
+    }
+    h.fsnotice = Some tx
+  }
+}
 
 -- Every message on this port names the currently published selection.
 fn announce h ref Ports -> std.vault.Status = {
@@ -264,7 +277,7 @@ fn budgets = {
   var unknownbytes = 0
   for slot in 0..CLIENTS {
     let c = ref compartments[slot]
-    if !c.live || c.account then continue
+    if !c.live || !accountsync c then continue
     var remote = compartment c.label
     let items, bytes = localusage c.owner
     let pos = count * 24

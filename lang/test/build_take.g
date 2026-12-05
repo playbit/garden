@@ -29,10 +29,12 @@ fn main = {
   let ntx, nrx = channel Note 2
   let mtx, mrx = channel Msg 2
   try send ntx Note { tx = Some mtx, n = 10 }
-  var note = try recv nrx
-  if let t = note.tx then { try send t Msg { note.n }; try send t Msg { note.n + 3 } }
+  drop ntx
+  for var note in nrx {
+    if let t = note.tx then { try send t Msg { note.n }; try send t Msg { note.n + 3 } }
+    if let _ = note.tx then panic "received handle was taken twice"
+  }
   print (try recv mrx).n " " (try recv mrx).n "\n"
-  if let _ = note.tx then print "still held\n"
   { let _ = txs }
   if recv rx then print "open\n" else print "closed\n"
   var held = buffer opt rchan Msg

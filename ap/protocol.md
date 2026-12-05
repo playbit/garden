@@ -25,7 +25,7 @@ affected stream. Failure of the control stream closes the session.
 | --- | --- | --- |
 | 0x01 | C → AP | SignIn(offered features 4, email 1–254) |
 | 0x02 | AP → C | Challenge(nonce 32) |
-| 0x03 | C → AP | Proof(Ed25519 signature 64) |
+| 0x03 | C → AP | Proof(account signature, 64 or 3,374 bytes) |
 | 0x04 | AP → C | SignedIn(enabled features 4, account ID 16, token 32, display label 1–254) |
 | 0x05 | C → AP | Resume(offered features 4, token 32) |
 | 0x06 | AP → C | Resumed(enabled features 4) |
@@ -53,7 +53,7 @@ admission. A feature never grants account privileges.
 On a verified handshake, send the Playbit email as UTF-8, folding ASCII A–Z
 to a–z. Every well-formed email gets the same Challenge shape. Generate a
 fresh random nonce, bound to one proof on this connection. The client signs
-the following bytes with its Playbit account signing key. Labels are ASCII,
+the following transcript according to its enrolled credential. Labels are ASCII,
 and `00` is one zero byte.
 
 ```text
@@ -68,6 +68,35 @@ admission attempt within ten seconds of connection arrival. On success,
 SignedIn gives Home the canonical account ID, display label and a resume token. Only a complete success reply confirms
 the identity. Unknown email, bad proof and failed account checks yield the
 same terminal Denied reply. Wait for SignedIn before joining.
+
+#### Account proof suites
+
+The account authority selects the suite by storing one complete public
+credential. A 32-byte public key selects the existing Ed25519 proof over
+the protocol transcript. Its signature is 64 bytes. An enrolled dual
+credential selects the following fixed-width encoding. All fields are raw
+bytes. The ASCII domain is `garden.ap.account-proof.v1`.
+
+```text
+verifier  = 01 || Ed25519 public key (32) || ML-DSA-65 public key (1952)
+digest    = SHA-256(domain || 00 || canonical account ID (16) || verifier || transcript)
+proof     = 01 || Ed25519 signature (64) || ML-DSA-65 signature (3309)
+```
+
+Both signatures cover the same 32-byte digest. ML-DSA-65 uses FIPS 204
+pure mode with the domain as its context, without a terminating zero.
+The shared control stream uses the email transcript above, which includes
+the verified server name and its fresh nonce. In a PROOF frame the size
+prefix is 65 or 3,375 bytes including the opcode.
+
+Generate an independent 32-byte ML-DSA seed at enrollment. Recover the
+canonical account ID and both signing keys from the authenticated account
+credential before issuing a dual proof. Verify both signatures against
+the full stored verifier, including its suite byte. An unknown encoding,
+incomplete proof or suite mismatch denies admission. A change to either
+key invalidates outstanding admission under the existing deadline.
+The sign-in reply must match the enrolled canonical account ID.
+[Deterministic account proof](testdata/account-proof-v1.json)
 
 The AP cell uses authenticated QUIC connections and streams. A server
 Challenge supplies freshness without a TLS exporter.

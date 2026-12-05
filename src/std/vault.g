@@ -20,7 +20,7 @@ const SEED int = 32
 
 -- Deposit and Reset are Home's, on its control Channel. The rest are a
 -- client's, on its compartment Channel.
-type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9 | PutAccount#10 | KeepAccount#11 | Confirm#12 | SignOut#13 | SelectAccount#14 | ForgetUnused#15
+type Op = enum#u32 Put#1 | Get#2 | Keep#3 | Sign#4 | Derive#5 | Expand#6 | Forget#7 | Deposit#8 | Reset#9 | PutAccount#10 | KeepAccount#11 | Confirm#12 | SignOut#13 | SelectAccount#14 | ForgetUnused#15 | SignAccount#16
 
 -- What a key item does, fixed when it is kept. A data item has no use.
 type Use = enum#u32 Plain#0 | Signs#1 | Derives#2
@@ -45,6 +45,34 @@ type Request = rec
 -- data is a get's value, a sign's 64-byte signature or a derive's 32 bytes.
 type Reply = rec serial u32, status Status, data buffer VALUE_MAX byte
 
+type AccountReply = rec
+  serial u32,
+  status Status,
+  account arr 16 byte,
+  data buffer 3374 byte
+
+fn proofreply encoded str, out ref ap.AccountProof -> bool = {
+  if let reply = decode AccountReply encoded then {
+    let zero = arr 16 byte
+    if reply.status == Ok && (reply.data.len == 64 && ap.equal reply.account zero || reply.data.len == 3374 && reply.data[0] == 1 && !ap.equal reply.account zero) then {
+      out.account = reply.account
+      ap.proofframe reply.data out.frame
+      return true
+    }
+  }
+  false
+}
+
+fn submitproof v ref Link, slot byte, name str, email str, nonce str -> u32 = {
+  if slot < 1 || slot > 2 || name.len > 253 || email.len < 1 || email.len > 254 || nonce.len != 32 then return 0
+  var body = arr 286 byte
+  for i in 0..email.len { body[i] = email[i] }
+  for i in 0..32 { body[email.len + i] = nonce[i] }
+  submit v SignAccount Plain (account.keyname slot) "" body[0..32 + email.len] name
+}
+
+fn accountproof v ref Link, slot byte, name str, email str, nonce str, out ref ap.AccountProof -> bool = proofreply (correlated v (submitproof v slot name email nonce) true) out
+
 -- A request's record, for a caller that serves or encodes it itself.
 fn request op Op, name str, data str -> opt Request = {
   if name.len > NAME_MAX || data.len > VALUE_MAX then return None
@@ -62,9 +90,7 @@ fn fits name str, to str, data str, info str -> bool = name.len <= NAME_MAX && t
 -- stay out of a coroutine's frame, which is static data 128 times over.
 fn packet op Op, purpose Use, name str, to str, data str, info str -> arr byte = {
   if !fits name to data info then return copy ""
-  serial = serial + 1
-  if serial == 0 then serial = 1
-  var r = Request { serial = serial, op = op, purpose = purpose }
+  var r = Request { serial = nextserial (), op = op, purpose = purpose }
   for b in name { push r.name b }
   for b in to { push r.to b }
   for b in data { push r.data b }
@@ -126,6 +152,11 @@ type Link = rec
 
 global serial u32 = 0
 
+fn nextserial -> u32 = {
+  serial = if serial == 0xffffffff then 1 else serial + 1
+  serial
+}
+
 fn link out wchan arr byte, inbox rchan arr byte -> Link = {
   let give, take = channel bool 1
   try send give true
@@ -161,18 +192,29 @@ fn submit v ref Link, op Op, purpose Use, name str, to str, data str, info str -
 -- The reply to the request of that serial, or none, and the token given
 -- back. A canceled caller gives the token back before its reply arrives.
 -- The next caller meets that reply first and passes it by its serial.
-fn collect v ref Link, id u32 -> arr byte = {
+-- A predecessor vault uses serial zero for an unknown extended request.
+fn correlated v ref Link, id u32, extended bool -> arr byte = {
   if id == 0 then return copy ""
   for reply in v.inbox {
-    if reply.len >= 4 && load u32 reply 0 == id then {
-      let _ = send v.give true
-      return reply
+    if reply.len >= 4 then {
+      let got = load u32 reply 0
+      if got == id then {
+        let _ = send v.give true
+        return reply
+      }
+      if extended && got == 0 then if let legacy = decode Reply reply then {
+        if legacy.status == Invalid then {
+          let _ = send v.give true
+          return reply
+        }
+      }
     }
   }
   let _ = send v.give true
   copy ""
 }
 
+fn collect v ref Link, id u32 -> arr byte = correlated v id false
 fn outcome v ref Link, id u32 -> Status = status (collect v id)
 
 -- A request with a part too long is Invalid here, before the vault hears of it.
@@ -198,3 +240,161 @@ fn derive v ref Link, name str, context str -> bool, arr 32 byte = derived (coll
 -- HKDF-SHA256 (RFC 5869) of the key item source, kept to derive, as a new
 -- key item to.
 fn expand v ref Link, source str, salt str, info str, to str, purpose Use -> Status = if fits source to salt info then outcome v (submit v Expand purpose source to salt info) else Invalid
+
+-- Device-local filesystem keys. Roles distinguish policy authority, edit
+-- authority, recipient decryption and symmetric epoch secrets at rest.
+type FsRole = enum#u32 OwnerKey#0 | WriterKey#1 | RecipientKey#2 | EpochKey#3
+
+type FsUse = enum#byte PolicyKey#1 | GroupKey#2 | DescriptorKey#3 | PayloadKey#4
+type FsOp = enum#u32 GenerateFs#10 | PublicFs#11 | SignFs#12 | WrapFs#13 | ImportFs#14 | WorkingFs#15 | AccountFs#16 | AttestFs#17 | OpenChallengeFs#18 | StampFs#19
+
+-- A membership call carries at most one 1,216-byte public key or one
+-- 1,169-byte wrap. Its largest reply carries one ML-DSA-65 signature.
+type FsRequest = rec
+  serial u32,
+  op FsOp,
+  role FsRole,
+  name buffer NAME_MAX byte,
+  to buffer NAME_MAX byte,
+  context fswrap.Context,
+  commitment arr 32 byte,
+  data buffer 1216 byte
+
+type FsReply = rec serial u32, status Status, data buffer 3309 byte
+type FsAccount = rec id arr 16 byte, verifier arr 32 byte
+
+-- Init sends the compartment ends first. Later empty notices wake the
+-- filesystem when the vault retires an account selection.
+type FsNotice = rec out opt wchan arr byte, inbox opt rchan arr byte
+
+type FsStamp = rec selection arr 32 byte, revision arr 32 byte
+type FsProof = enum#byte Invitation#1 | Device#2 | Possession#3 | Offer#4
+
+-- The account key attests a filesystem statement under a distinct purpose.
+fn fsproof purpose FsProof, id str, digest str -> arr 32 byte = {
+  assert id.len == 16 && digest.len == 32
+  var message = buffer 80 byte
+  for b in "garden.fs.account.v1\0" { push message b }
+  push message (byte purpose)
+  for b in id { push message b }
+  for b in digest { push message b }
+  sha256 message
+}
+
+-- ML-DSA pure mode signs a 32-byte digest of the canonical statement.
+fn fsdomain role FsRole -> str = {
+  if role == OwnerKey then return "garden.fs.owner.v1"
+  if role == WriterKey then return "garden.fs.writer.v1"
+  ""
+}
+
+fn fspacket id u32, op FsOp, role FsRole, name str, to str, context ref fswrap.Context, data str, commitment str -> arr byte = {
+  var q = FsRequest { serial = id, op = op, role = role, context = copy context }
+  for b in name { push q.name b }
+  for b in to { push q.to b }
+  for b in data { push q.data b }
+  for i in 0..commitment.len { q.commitment[i] = commitment[i] }
+  encode q
+}
+
+fn fssubmit v ref Link, op FsOp, role FsRole, name str, to str, context ref fswrap.Context, data str, commitment str -> u32 = {
+  if let _ = recv v.take then {
+    let id = nextserial ()
+    let bytes = fspacket id op role name to context data commitment
+    if send v.out bytes then return id
+    let _ = send v.give true
+  }
+  0
+}
+
+fn fsreply bytes str -> Status, arr byte = {
+  if let r = decode FsReply bytes then return r.status, copy r.data[0..r.data.len]
+  if let legacy = decode Reply bytes then {
+    if legacy.serial == 0 && legacy.status == Invalid then return Invalid, copy ""
+  }
+  Closed, copy ""
+}
+
+fn fscall v ref Link, op FsOp, role FsRole, name str, to str, context ref fswrap.Context, data str, commitment str -> Status, arr byte = {
+  if name.len == 0 != (op == AccountFs || op == AttestFs) || name.len > NAME_MAX || to.len > NAME_MAX || data.len > 1216 then return Invalid, copy ""
+  if op == ImportFs && commitment.len != 32 || op != ImportFs && commitment.len != 0 then return Invalid, copy ""
+  let id = fssubmit v op role name to context data commitment
+  fsreply (correlated v id true)
+}
+
+-- Only the dedicated filesystem channel may ask about the confirmed account.
+fn fsaccount v ref Link -> Status, FsAccount = {
+  var context = fswrap.Context { }
+  let status, bytes = fscall v AccountFs OwnerKey "" "" context "" ""
+  if status != Ok then return status, FsAccount { }
+  if let account = decode FsAccount bytes then return Ok, account
+  Damaged, FsAccount { }
+}
+
+-- A change to the selected account or either device key changes the stamp.
+-- The filesystem obtains the account and device from the verified keys first.
+fn fsstamp v ref Link, account arr 16 byte, writer str, recipient str -> Status, FsStamp = {
+  var context = fswrap.Context { }
+  let status, bytes = fscall v StampFs WriterKey writer recipient context account ""
+  if status != Ok then return status, FsStamp { }
+  if let stamp = decode FsStamp bytes then return Ok, stamp
+  Damaged, FsStamp { }
+}
+
+fn fsattest v ref Link, expected FsAccount, purpose FsProof, digest arr 32 byte -> Status, arr 64 byte = {
+  var context = fswrap.Context { }
+  var data = arr 81 byte
+  store data 0 expected
+  data[48] = byte purpose
+  store data 49 digest
+  let status, bytes = fscall v AttestFs OwnerKey "" "" context data ""
+  if status != Ok then return status, arr 64 byte
+  if let signature = decode arr 64 byte bytes then return Ok, signature
+  Damaged, arr 64 byte
+}
+
+fn fsgenerate v ref Link, name str, role FsRole -> Status = {
+  var context = fswrap.Context { }
+  let status, _ = fscall v GenerateFs role name "" context "" ""
+  status
+}
+
+-- The encoded public key, or the commitment for an epoch secret.
+fn fspublic v ref Link, name str, role FsRole -> Status, arr byte = {
+  var context = fswrap.Context { }
+  fscall v PublicFs role name "" context "" ""
+}
+
+fn fssign v ref Link, name str, role FsRole, digest str -> Status, arr byte = {
+  var context = fswrap.Context { }
+  fscall v SignFs role name "" context digest ""
+}
+
+fn fsenvelope v ref Link, epochname str, recipientkey str, context ref fswrap.Context -> Status, arr byte = fscall v WrapFs EpochKey epochname "" context recipientkey ""
+
+-- Verify the signed epoch commitment before publishing the recovered secret.
+fn fsimport v ref Link, recipientname str, epochname str, context ref fswrap.Context, wrapped str, commitment str -> Status = {
+  let status, _ = fscall v ImportFs RecipientKey recipientname epochname context wrapped commitment
+  status
+}
+
+fn fsworking v ref Link, epochname str, usage FsUse -> Status, arr 32 byte = {
+  var context = fswrap.Context { }
+  var input = arr 1 byte
+  input[0] = byte usage
+  let status, data = fscall v WorkingFs EpochKey epochname "" context input ""
+  var key = arr 32 byte
+  if status != Ok then return status, key
+  if data.len != 32 then return Invalid, key
+  for i in 0..32 { key[i] = data[i] }
+  Ok, key
+}
+
+-- Only an enrollment nonce can cross this boundary. The HPKE context
+-- distinguishes these messages from envelopes carrying an epoch secret.
+fn fschallenge v ref Link, name str, context ref fswrap.Context, wrapped str -> Status, arr 32 byte = {
+  let status, bytes = fscall v OpenChallengeFs RecipientKey name "" context wrapped ""
+  if status != Ok then return status, arr 32 byte
+  if let nonce = decode arr 32 byte bytes then return Ok, nonce
+  Damaged, arr 32 byte
+}
