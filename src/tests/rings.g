@@ -100,19 +100,25 @@ fn thousands tx wchan int = { for i in 1000..1010 { try send tx i } }
 
 fn shared = {
   let tx, rx = channel int 4
-  let reptx, reprx = channel int 2
+  let reptx, reprx = channel int
   let _ = try spawn splitter rx reptx
   for i in 0..100 { try send tx i }
   drop tx
-  let a = try recv reprx
-  let b = try recv reprx
-  assert a + b == 4950
+  assert try recv reprx == 4950
   print "rings: two receivers shared 100 values\n"
 }
 
+-- Counts half here and half in a cell of its own, and sends the two sums
+-- added. It waits for that cell's sum, since its own end stops that cell.
 fn splitter rx rchan int, rep wchan int = {
-  let _ = try spawn counter (clone rx) (clone rep)
-  counter rx rep
+  let subtx, subrx = channel int
+  let _ = try spawn counter (clone rx) subtx
+  let mytx, myrx = channel int 1
+  counter rx mytx
+  let a = try recv myrx
+  let b = try recv subrx
+  let total = a + b
+  try send rep total
 }
 
 -- Receives until None, each value greater than the last, and sends the sum.
