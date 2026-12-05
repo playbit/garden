@@ -422,6 +422,8 @@ static int cursor_sweep(
     for (uint32_t f = 0; f < t.file_count; f++) {
         const struct file* file = &t.files[f];
         uint32_t           last = f + 1 < t.file_count ? t.files[f + 1].tok_first : t.tok_count;
+        uint32_t           line = 1; /* of the definition at, counted on from the last */
+        uint32_t           at = file->src_off;
         /* Bound: each turn takes one definition of the file's tokens. */
         for (uint32_t k = file->tok_first; k < last; k++) {
             const struct tok* s = &t.toks[k];
@@ -474,7 +476,9 @@ static int cursor_sweep(
                 cuts[count++] = len; /* the whole, past the last token's end */
             }
             char where[256];
-            snprintf(where, sizeof where, "%s:%u", t.paths + file->path, s->line);
+            line += lex_lines(t.src, at, s->off);
+            at = s->off;
+            snprintf(where, sizeof where, "%s:%u", t.paths + file->path, line);
             cursor_cuts(u, arena, text, len, cuts, count, where, &tried, &wrong);
             defs++;
             k = e - 1;

@@ -101,7 +101,6 @@ enum tok_kind {
 struct tok {
     uint32_t off;  /* byte offset of the first character in the source */
     uint32_t len;  /* bytes; 0 for T_EOF and for a line's end read as a T_SEMI */
-    uint32_t line; /* 1-based in its file, for messages */
     uint8_t  kind; /* enum tok_kind */
     uint8_t  qual; /* the last word of a qualified name, "scene.put": never a local
                       (set by the parser and by lang/resolve.c) */
@@ -121,5 +120,10 @@ struct tok {
  * in its own format. */
 uint32_t lex(
     const char* src, uint32_t len, uint32_t base, struct tok* toks, uint32_t max, uint32_t* quotes);
+
+/* The line breaks in src[from, to). No token holds one, so a token's line
+ * is 1 and the breaks from its file's first byte to its offset, and two
+ * tokens are on one line when none lies between their offsets. */
+uint32_t lex_lines(const char* src, uint32_t from, uint32_t to);
 
 #endif
