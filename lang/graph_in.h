@@ -229,7 +229,9 @@ int graph_where_get(struct graph* g, const char* name, struct where* w);
 
 /* The readers of an operation, opened by graph_begin, 1 or 0 said, and
  * closed by graph_end, which returns status. Every operation of
- * lang/graph.h is one graph_begin and one graph_end. */
+ * lang/graph.h is one graph_begin and one graph_end, but show, find and
+ * list, which open their readers without dropping the kept tree
+ * (struct graph, read_kept). */
 int graph_begin(struct graph* g);
 int graph_end(struct graph* g, int status);
 

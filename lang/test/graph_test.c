@@ -133,7 +133,8 @@ static struct graph    ga;
 static struct graph    gb;
 static uint8_t*        buf_a;
 static uint8_t*        buf_b;
-static char*           work;
+static char*           work_a; /* ga's work memory, and gb's: each its own (graph_attach) */
+static char*           work_b;
 static struct model    m;
 static struct model    base; /* the model at the session's base */
 static struct snapshot commits[COMMITS_N];
@@ -159,6 +160,8 @@ static char            apps_a[SERIAL]; /* the lines of apps */
 static char            apps_b[SERIAL];
 static uint32_t        indexes[3]; /* app indexes compared with a scan, their entries, and of them
                                        those given back by apps */
+static uint32_t kept_n;            /* reads from a kept tree compared with a fresh read */
+static uint32_t kept_moved;        /* of them, the session's after it moved under the tree */
 
 int64_t kv_host_grow(struct kv* s) {
     (void)s;
@@ -436,6 +439,12 @@ static int model_checks(const struct model* x) {
 
 /* ---- the graph ---------------------------------------------------------------- */
 
+/* The graph's own work memory, which holds the tree its show, find and
+ * list read between its operations. */
+static char* work_of(const struct graph* g) {
+    return g == &ga ? work_a : work_b;
+}
+
 static void store_new(struct kv* s, uint8_t* buf, struct graph* g, uint64_t replica) {
     uint8_t key[32];
     memset(buf, 0, (size_t)(s->blocks > 0 ? s->blocks : CAPACITY) * KV_BLOCK_SIZE);
@@ -443,7 +452,7 @@ static void store_new(struct kv* s, uint8_t* buf, struct graph* g, uint64_t repl
     for (uint32_t i = 0; i < 32; i++) {
         key[i] = (uint8_t)rnd();
     }
-    graph_attach(g, s, work, now_ms, &log_out, &log_err);
+    graph_attach(g, s, work_of(g), now_ms, &log_out, &log_err);
     need(graph_make(g, key, replica) == 0, "a store is made a graph's");
     need(graph_valid(g) == 0, "a new graph is valid");
 }
@@ -919,6 +928,194 @@ static void refusals(void) {
     need(memcmp(before, after, 32) == 0, "a refused write changes nothing");
 }
 
+/* ---- the kept tree ------------------------------------------------------------ */
+
+/* Two sinks, each taking a read's out and err in one text. Reads in turn
+ * use the other, so that a diagnostic a kept unit says on the sink of the
+ * read before is missing from its own text. */
+static struct into read_buf[2];
+static struct out  read_sink[2] = { { into_write, &read_buf[0] }, { into_write, &read_buf[1] } };
+
+enum read_op { READ_LIST, READ_SHOW, READ_FIND };
+
+/* What ga's list, show or find of name at where says, into text through
+ * sink k; and its status. */
+static int read_lines(enum read_op op, const char* where, const char* name, int k, char* text) {
+    struct out* was_out = ga.out;
+    struct out* was_err = ga.err;
+    read_buf[k] = (struct into){ text, 0 };
+    text[0] = 0;
+    ga.out = &read_sink[k];
+    ga.err = &read_sink[k];
+    int status =
+        op == READ_LIST ? graph_list(&ga, where, name)
+        : op == READ_SHOW
+            ? graph_show(&ga, where, name, 0)
+            : graph_find(&ga, where, name);
+    ga.out = was_out;
+    ga.err = was_err;
+    return status;
+}
+
+/* read_lines, which must have read a tree whole reads times: 0 when it
+ * takes the kept tree, 1 when it reads one (graph_tree_read). */
+static int read_counted(
+    enum read_op op, const char* where, const char* name, int k, char* text, uint32_t reads) {
+    static const char* const ops[] = { "list", "show", "find" };
+    uint32_t                 before = ga.trees_read;
+    int                      status = read_lines(op, where, name, k, text);
+    need(
+        ga.trees_read - before == reads,
+        "%s %s at %s read %u trees whole, not %u",
+        ops[op],
+        name,
+        where,
+        ga.trees_read - before,
+        reads);
+    return status;
+}
+
+/* A check of the tree at where, which reads the same root without
+ * resolving it and checks it in the work memory: the tree kept there is
+ * dropped. */
+static void unkept(const char* where) {
+    need(graph_check(&ga, where) <= 1, "%s checks or says why not", where);
+    need(!ga.read_kept, "a check drops the kept tree");
+}
+
+/* Show, find and list keep the tree they read (lang/graph.c, read_begin).
+ * Every namespace of every commit and of the session is listed one after
+ * another, each where's first list after another where's tree, and then
+ * listed again after a check: the same lines and status, the first read
+ * from the kept tree reading none whole and the second one. Then the session,
+ * moved to a commit's root under the kept tree, lists as the commit does.
+ * Then each of the session's definitions and a name that is none are shown
+ * and found from the kept tree and after a check. */
+static void kept_reads(void) {
+    static char    where[COMMITS_N + 1][65];
+    static uint8_t roots[COMMITS_N + 1][32];
+    static char    warm[NS_N][SERIAL];
+    static char    fresh[SERIAL];
+    int            warm_status[NS_N];
+    uint32_t       count = 0;
+    for (; count < commit_count; count++) {
+        for (uint32_t k = 0; k < 32; k++) {
+            snprintf(where[count] + 2 * k, 3, "%02x", commits[count].hash[k]);
+        }
+    }
+    snprintf(where[count++], sizeof where[0], "%s", sess);
+    for (uint32_t i = 0; i < count; i++) {
+        need(graph_tree(&ga, where[i], roots[i]) == 0, "%s reads", where[i]);
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        for (uint32_t n = 0; n < NS_N; n++) {
+            int same = n > 0 || (i > 0 && memcmp(roots[i - 1], roots[i], 32) == 0);
+            warm_status[n] = read_counted(
+                READ_LIST, where[i], ns_path[n], (int)(n % 2), warm[n], same ? 0 : 1);
+            need(
+                ga.read_kept && memcmp(ga.read_root, roots[i], 32) == 0,
+                "%s: list %s keeps its tree",
+                where[i],
+                ns_path[n]);
+        }
+        for (uint32_t n = 0; n < NS_N; n++) {
+            unkept(where[i]);
+            int status = read_counted(
+                READ_LIST, where[i], ns_path[n], (int)((n + 1) % 2), fresh, 1);
+            need(
+                status == warm_status[n] && strcmp(fresh, warm[n]) == 0,
+                "list %s at %s, status %d from the kept tree:\n%s--- %d read again:\n%s",
+                ns_path[n],
+                where[i],
+                warm_status[n],
+                warm[n],
+                status,
+                fresh);
+            kept_n++;
+        }
+    }
+    /* A where that moves to another root with no operation of ga's
+     * between, as only a write of the store can move it: the session's
+     * entry put on a commit's root is listed as that commit is. */
+    uint32_t other = 0;
+    while (other + 1 < count && memcmp(roots[other], roots[count - 1], 32) == 0) {
+        other++;
+    }
+    if (other + 1 < count) {
+        struct session s;
+        memset(&s, 0, sizeof s);
+        need(graph_begin(&ga) && graph_session_get(&ga, sess, &s) == 1, "%s reads", sess);
+        graph_end(&ga, 0);
+        struct session moved = s;
+        memcpy(moved.root, roots[other], 32);
+        read_counted(READ_LIST, sess, "", 0, fresh, 1); /* graph_begin above dropped it */
+        need(ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0, "%s is kept", sess);
+        need(graph_session_put(&ga, &moved), "%s moves to %s's root", sess, where[other]);
+        for (uint32_t n = 0; n < NS_N; n++) {
+            warm_status[n] = read_counted(
+                READ_LIST, sess, ns_path[n], (int)(n % 2), warm[n], n == 0 ? 1 : 0);
+            need(
+                ga.read_kept && memcmp(ga.read_root, roots[other], 32) == 0,
+                "%s is read at the root it moved to",
+                sess);
+            unkept(where[other]);
+            int status = read_counted(
+                READ_LIST, where[other], ns_path[n], (int)((n + 1) % 2), fresh, 1);
+            need(
+                status == warm_status[n] && strcmp(fresh, warm[n]) == 0,
+                "list %s of %s moved to %s, status %d:\n%s--- %d of %s:\n%s",
+                ns_path[n],
+                sess,
+                where[other],
+                warm_status[n],
+                warm[n],
+                status,
+                where[other],
+                fresh);
+            kept_n++;
+            kept_moved++;
+        }
+        need(graph_session_put(&ga, &s), "%s moves back", sess);
+    }
+    char name[64];
+    for (uint32_t d = 0; d <= m.defs; d++) {
+        if (d < m.defs && !m.d[d].live) {
+            continue;
+        }
+        if (d < m.defs) {
+            full_name(&m.d[d], name, sizeof name);
+        } else {
+            snprintf(name, sizeof name, "nothing.here");
+        }
+        for (enum read_op op = READ_SHOW; op <= READ_FIND; op++) {
+            int hit = ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0;
+            int status = read_counted(op, sess, name, 0, warm[0], hit ? 0 : 1);
+            need(
+                ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0,
+                "%s keeps %s's tree",
+                op == READ_SHOW ? "show" : "find",
+                sess);
+            unkept(sess);
+            int again = read_counted(op, sess, name, 1, fresh, 1);
+            need(
+                ga.read_kept && memcmp(ga.read_root, roots[count - 1], 32) == 0,
+                "%s keeps %s's tree it read",
+                op == READ_SHOW ? "show" : "find",
+                sess);
+            need(
+                status == again && strcmp(warm[0], fresh) == 0,
+                "%s %s, status %d from the kept tree:\n%s--- %d read again:\n%s",
+                op == READ_SHOW ? "show" : "find",
+                name,
+                status,
+                warm[0],
+                again,
+                fresh);
+            kept_n++;
+        }
+    }
+}
+
 static void run(uint64_t seed) {
     seed_now = seed;
     rng = seed * 0x9E3779B97F4A7C15ull + 1;
@@ -963,6 +1160,7 @@ static void run(uint64_t seed) {
     }
     refusals();
     verify_commits();
+    kept_reads();
 }
 
 /* ---- the second phase: merges (docs/source_plan.md L4) ------------------------ */
@@ -1852,7 +2050,7 @@ static void garden_new(
     struct kv* s, uint8_t* buf, struct graph* g, const uint8_t key[32], uint64_t replica) {
     memset(buf, 0, (size_t)CAPACITY * KV_BLOCK_SIZE);
     need(kv_open(s, buf, 1, CAPACITY, 1, 0) == 0, "a Garden's store opens");
-    graph_attach(g, s, work, now_ms, &log_out, &log_err);
+    graph_attach(g, s, work_of(g), now_ms, &log_out, &log_err);
     need(graph_make(g, key, replica) == 0, "a Garden's store is made a graph's");
 }
 
@@ -2756,16 +2954,19 @@ int main(void) {
     log_err = (struct out){ log_write, stderr };
     buf_a = aligned_alloc(KV_PAGE_SIZE, (size_t)CAPACITY * KV_BLOCK_SIZE);
     buf_b = aligned_alloc(KV_PAGE_SIZE, (size_t)CAPACITY * KV_BLOCK_SIZE);
-    work = malloc(graph_work_bytes());
+    work_a = malloc(graph_work_bytes());
+    work_b = malloc(graph_work_bytes());
     image_a = malloc(IMAGE_MAX);
     image_b = malloc(IMAGE_MAX);
     need(
-        buf_a != NULL && buf_b != NULL && work != NULL && image_a != NULL && image_b != NULL,
+        buf_a != NULL && buf_b != NULL && work_a != NULL && work_b != NULL && image_a != NULL
+            && image_b != NULL,
         "memory");
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run(seed);
         phase_two();
     }
+    need(kept_moved > 0, "a session moved under a kept tree in some seed");
     directed();
     meet_case();
     pong_case();
@@ -2782,7 +2983,8 @@ int main(void) {
         "again; %u commits, %u refused as not checking, %u as changing nothing; merges: %u "
         "clean both ways, %u sessions resolved and committed, %u refused as not checking, %u "
         "commits merged into a moved ref; %u app indexes the scan of their ref's head, %u "
-        "entries in them, %u given back by apps without their header; the directed cases\n",
+        "entries in them, %u given back by apps without their header; %u reads from a kept tree "
+        "the same as from a fresh one; the directed cases\n",
         SEEDS,
         OPS,
         writes,
@@ -2795,6 +2997,7 @@ int main(void) {
         merges[3],
         indexes[0],
         indexes[1],
-        indexes[2]);
+        indexes[2],
+        kept_n);
     return 0;
 }
