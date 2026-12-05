@@ -68,8 +68,7 @@ static void source_edge(void* arg, uint32_t from, uint32_t to) {
 static int name_order(const void* left, const void* right) {
     const struct named_def* a = left;
     const struct named_def* b = right;
-    char                    an[DEF_STR_MAX], bn[DEF_STR_MAX];
-    return strcmp(def_str(a->ck, a->id, an), def_str(b->ck, b->id, bn));
+    return def_order(a->ck, a->id, b->id);
 }
 
 int graph_source_resolve(struct graph* g) {

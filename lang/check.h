@@ -494,6 +494,9 @@ uint32_t names_entry(struct checker* ck, uint32_t ns, const char* s, uint32_t le
 uint32_t asset_slots(struct checker* ck, uint32_t slots[RESOURCES_MAX]);
 int asset_binding_hash(struct checker* ck, const uint32_t* defs, uint32_t count, uint8_t out[32]);
 const char* def_str(const struct checker* ck, uint32_t d, char* buf);
+/* strcmp's order of def_str's full names of definitions a and b, without
+ * making them: less than, equal to or greater than 0. */
+int def_order(const struct checker* ck, uint32_t a, uint32_t b);
 /* A persistent root's key in the instance's table (lang.md 3, "Its name"):
  * its name relative to the namespace of the program's root function, or
  * its full name when it lies outside it; DEF_STR_MAX bytes at buf. */
