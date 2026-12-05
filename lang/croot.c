@@ -1738,8 +1738,9 @@ static void root_source(struct emitter* em, uint32_t d, char* buf, size_t max) {
             fi = &u->files[f];
         }
     }
+    uint32_t line = fi != NULL ? 1 + lex_lines(u->src, fi->src_off, t->off) : 0;
     if (fi == NULL || (u->has_text && fi == &u->files[0])) {
-        snprintf(buf, max, "%s:%u", fi != NULL ? u->paths + fi->path : "?", t->line);
+        snprintf(buf, max, "%s:%u", fi != NULL ? u->paths + fi->path : "?", line);
     } else {
         for (uint32_t ns = fi->ns; ns > NS_ROOT && n <= NS_DEPTH_MAX; ns = u->nss[ns].parent) {
             parts[n++] = u->paths + u->nss[ns].name;
@@ -1750,7 +1751,7 @@ static void root_source(struct emitter* em, uint32_t d, char* buf, size_t max) {
             at += (size_t)snprintf(buf + at, max - at, "%s%s", parts[n], n > 0 ? "/" : "");
         }
         if (at < max) {
-            snprintf(buf + at, max - at, "%s.g:%u", fi->ns == NS_ROOT ? "prelude" : "", t->line);
+            snprintf(buf + at, max - at, "%s.g:%u", fi->ns == NS_ROOT ? "prelude" : "", line);
         }
     }
     for (char* c = buf; *c != 0; c++) {

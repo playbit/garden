@@ -21,6 +21,7 @@
 #define NAMES_MAX      (1u << 17)            /* hash slots: at most half full */
 #define TYPES_MAX      (1u << 16)            /* distinct types of one program */
 #define SCOPE_MAX      4096u                 /* bindings visible at one point */
+#define SITES_MAX      4096u                 /* spawns of pinned programs in one program */
 #define GNODES_MAX     (1u << 16)            /* function instances and blocks */
 #define EDGES_MAX      (1u << 18)            /* calls between them */
 #define FRAMES_MAX     (PARSE_DEPTH_MAX + 1) /* a block is a nested expression */
@@ -38,6 +39,11 @@
 #define SPAWN_WORD_MAX 63u
 /* A definition's full name: its namespaces, a "." after each, and its name. */
 #define DEF_STR_MAX (NS_DEPTH_MAX * (NAME_MAX_BYTES + 1) + NAME_MAX_BYTES + 1)
+/* A type, an instance and a local's position fit the 16 bits of their
+ * tables per node and per token (checker.ntype, checker.ninst,
+ * unit.tok_local). */
+_Static_assert(TYPES_MAX - 1u <= UINT16_MAX && GNODES_MAX - 1u <= UINT16_MAX, "16-bit indices");
+_Static_assert(SCOPE_MAX <= UINT16_MAX, "a local's position in 16 bits");
 
 /* ---- types (lang/types.c) --------------------------------------------- */
 
@@ -215,7 +221,7 @@ struct frame {
 /* ---- the checker -------------------------------------------------------- */
 
 struct program_site {
-    uint32_t def, stmt, next; /* direct spawn sites, linked by their pinned target */
+    uint32_t node, def, stmt, next; /* direct spawn sites, linked by their pinned target */
 };
 
 struct checker {
@@ -235,7 +241,8 @@ struct checker {
     uint32_t prog_count;
     uint32_t bare[NAMES_MAX];            /* the last definition of the program by its bare name */
     uint8_t  program_hash[DEFS_MAX][32]; /* folded before the executable closure is checked */
-    struct program_site* sites; /* scratch before stacks, only when checking pinned spawns */
+    struct program_site* sites;      /* scratch before stacks, only when checking pinned spawns */
+    uint32_t             site_count; /* from 1: 0 ends a target's list */
     uint32_t             first_site[DEFS_MAX];
     int                  whole_text; /* all text definitions are roots, including initializers */
     int                  executable; /* prog references have already been checked and hashed */
@@ -270,8 +277,11 @@ struct checker {
     uint32_t     work[GNODES_MAX]; /* instances whose bodies wait to be checked */
     uint32_t     work_head;
     uint32_t     work_tail;
-    uint32_t ntype[AST_NODES_MAX]; /* the type of each expression and type node, as last checked */
-    uint32_t ninst[AST_NODES_MAX]; /* the instance a call or spawn node calls, as last checked */
+    /* Per node, as last checked: the type of each expression and type node,
+     * and the instance a call or spawn node calls. Each is an index
+     * below TYPES_MAX or GNODES_MAX, which 16 bits hold. */
+    uint16_t ntype[AST_NODES_MAX];
+    uint16_t ninst[AST_NODES_MAX];
     /* the context */
     uint32_t def;   /* the definition being checked, for messages */
     uint32_t stmt;  /* its statement index, for messages */

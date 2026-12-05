@@ -57,6 +57,11 @@ static uint8_t kind_at(const struct parser* p, uint32_t i) {
     return tok_at(p, i)->kind;
 }
 
+/* The line breaks from token a to token b, which comes after it. */
+static uint32_t lines_between(const struct parser* p, uint32_t a, uint32_t b) {
+    return lex_lines(p->u->src, tok_at(p, a)->off, tok_at(p, b)->off);
+}
+
 static int tok_is_word(const struct parser* p, uint32_t i, const char* word) {
     const struct tok* t = tok_at(p, i);
     return t->kind == T_LOWER && t->len == strlen(word)
@@ -119,7 +124,8 @@ static void report_end(struct parser* p) {
     const struct node* d = p->def != 0 ? &p->u->nodes[p->def] : NULL;
     struct out*        err = p->u->err;
     if ((d == NULL || d->tok == 0) && !(p->u->has_text && p->file == 0)) {
-        out_printf(err, ", line %u of ", tok_at(p, p->pos)->line);
+        out_printf(
+            err, ", line %u of ", 1 + lex_lines(p->u->src, file->src_off, tok_at(p, p->pos)->off));
         out_put(err, p->u->paths + file->path);
     }
     out_char(err, '\n');
@@ -234,10 +240,10 @@ int tok_u64(const struct unit* u, uint32_t tok, uint64_t* v) {
 /* ---- the cursor ------------------------------------------------------- */
 
 /* Gives the comments at the cursor to the current definition, or to the
- * pending list between definitions, and moves past them. With a line, only
- * the comments on that line. */
-static void collect_comments(struct parser* p, uint32_t line) {
-    while (kind_at(p, p->pos) == T_COMMENT && (line == 0 || tok_at(p, p->pos)->line == line)) {
+ * pending list between definitions, and moves past them. With beside, only
+ * the comments on the line of token a. */
+static void collect_comments(struct parser* p, bool beside, uint32_t a) {
+    while (kind_at(p, p->pos) == T_COMMENT && (!beside || lines_between(p, a, p->pos) == 0)) {
         if (p->u->node_count == AST_NODES_MAX) {
             report(p, 4, "Limit", "more than %u nodes", AST_NODES_MAX);
             p->fatal = 1;
@@ -263,7 +269,7 @@ static void advance(struct parser* p) {
         return;
     }
     p->pos++;
-    collect_comments(p, 0);
+    collect_comments(p, false, 0);
 }
 
 static int accept(struct parser* p, uint8_t k) {
@@ -1931,7 +1937,7 @@ static int starts_def(const struct parser* p, uint32_t pos) {
 static uint32_t run_end(const struct parser* p, uint32_t i) {
     uint32_t end = i + 1;
     /* Bound: the comment tokens of the file. */
-    while (kind_at(p, end) == T_COMMENT && tok_at(p, end)->line == tok_at(p, end - 1)->line + 1) {
+    while (kind_at(p, end) == T_COMMENT && lines_between(p, end - 1, end) == 1) {
         end++;
     }
     return end;
@@ -1940,14 +1946,14 @@ static uint32_t run_end(const struct parser* p, uint32_t i) {
 /* Whether an empty line or the file's end follows the run that ends before
  * end, and no definition on the next line. */
 static int run_ends_free(const struct parser* p, uint32_t end) {
-    return kind_at(p, end) == T_EOF || tok_at(p, end)->line != tok_at(p, end - 1)->line + 1;
+    return kind_at(p, end) == T_EOF || lines_between(p, end - 1, end) != 1;
 }
 
 /* Collects the comments from the cursor to end, a line each. */
 static void take_run(struct parser* p, uint32_t end) {
     /* Bound: the lines of the run. */
     while (p->pos < end && !p->fatal) {
-        collect_comments(p, tok_at(p, p->pos)->line);
+        collect_comments(p, true, p->pos);
     }
 }
 
@@ -2114,16 +2120,16 @@ static uint32_t parse_def(struct parser* p) {
     /* Decision: a comment on the line of the ";", which is the line the
      * definition ends on when its end is the ";", is the definition's; the
      * comments on the lines after it are the caller's to place. */
-    uint32_t line = tok_at(p, p->pos)->line;
+    uint32_t semi = p->pos;
     p->pos++;
     uint32_t beside = p->pos;
-    collect_comments(p, line);
+    collect_comments(p, true, semi);
     /* In a file of the tree a comment beside the ";" goes on over the
      * comment lines directly under it when an empty line or the file's
      * end follows them: one comment written over several lines, not a
      * free comment after the definition. */
     if (p->tree && p->pos != beside && kind_at(p, p->pos) == T_COMMENT
-        && tok_at(p, p->pos)->line == line + 1 && run_ends_free(p, run_end(p, p->pos)))
+        && lines_between(p, semi, p->pos) == 1 && run_ends_free(p, run_end(p, p->pos)))
     {
         take_run(p, run_end(p, p->pos));
     }
@@ -2206,7 +2212,7 @@ uint32_t parse(struct unit* u) {
         uint32_t entries = 0;
         uint32_t tail = 0;
         uint32_t count = p.tree ? free_comments(&p, &entries, &tail) : 0;
-        collect_comments(&p, 0);
+        collect_comments(&p, false, 0);
         while (kind(&p) != T_EOF && !p.fatal && count <= NS_ENTRIES_MAX) {
             if (!starts_def(&p, p.pos)) {
                 unexpected(&p, "a definition");
@@ -2220,7 +2226,7 @@ uint32_t parse(struct unit* u) {
             }
             append(&p, &entries, &tail, d);
             count += 1 + (p.tree ? free_comments(&p, &entries, &tail) : 0);
-            collect_comments(&p, 0);
+            collect_comments(&p, false, 0);
         }
         if (count > NS_ENTRIES_MAX && !p.fatal) {
             /* a namespace's limit (docs/source.md 4) */
@@ -2290,7 +2296,7 @@ static uint32_t cursor_edge_of(const struct unit* u, const struct file* f) {
         return eof;
     }
     if (t->kind == T_SEMI && t->len == 0) {
-        if (t->line != u->toks[eof].line) {
+        if (lex_lines(u->src, t->off, u->toks[eof].off) != 0) {
             return eof; /* a newline's */
         }
         if (e == first) {

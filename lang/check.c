@@ -106,7 +106,7 @@ uint32_t field_type(struct checker* ck, uint32_t param) {
         uint32_t sigfn = ck->sigfn;
         ck->inst = 0;
         ck->sigfn = 0;
-        ck->ntype[tn] = resolve_type(ck, tn);
+        ck->ntype[tn] = (uint16_t)resolve_type(ck, tn);
         ck->inst = inst;
         ck->sigfn = sigfn;
     }
@@ -325,7 +325,7 @@ uint32_t fn_sig(struct checker* ck, uint32_t d) {
         } else {
             t = resolve_type(ck, param->a);
         }
-        ck->ntype[p] = t;
+        ck->ntype[p] = (uint16_t)t;
         items[count++] = t;
         if (t == TY_ERR) {
             failed = 1;
@@ -864,13 +864,13 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     ck->var_def = 0;
     ck->conflict = 0;
     ck->cfield_count = 0;
-    memset(ck->ntype, 0, sizeof(uint32_t) * u->node_count);
-    memset(ck->ninst, 0, sizeof(uint32_t) * u->node_count);
+    memset(ck->ntype, 0, sizeof ck->ntype[0] * u->node_count);
+    memset(ck->ninst, 0, sizeof ck->ninst[0] * u->node_count);
     if (!executable) {
         memset(u->tok_def, 0xFF, sizeof(uint32_t) * u->tok_count);
-        memset(u->ref_ns, 0, sizeof(uint32_t) * u->node_count);
+        memset(u->ref_ns, 0, sizeof u->ref_ns[0] * u->node_count);
         memset(u->ref_keep, 0, u->node_count);
-        memset(u->tok_local, 0, sizeof(uint32_t) * u->tok_count);
+        memset(u->tok_local, 0, sizeof u->tok_local[0] * u->tok_count);
     }
     types_init(ck);
     names_build(ck);
@@ -941,7 +941,7 @@ uint32_t check(struct checker* ck) {
 void check_structural(struct checker* ck) {
     for (uint32_t n = 0; n < ck->u->node_count; n++) {
         if (ck->ntype[n] != 0) {
-            ck->ntype[n] = type_plain(ck, ck->ntype[n]);
+            ck->ntype[n] = (uint16_t)type_plain(ck, ck->ntype[n]);
         }
     }
     for (uint32_t d = 1; d < ck->def_count; d++) {

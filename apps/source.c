@@ -44,7 +44,7 @@ _Static_assert(
  * 4 MiB count against its slot's share of available RAM. Round the
  * compiler and graph workspace from graph_work_bytes() up to a whole MiB.
  * Startup reports both sizes and stops if the layout outgrows this area. */
-#define WORK_BYTES (178u << 20)
+#define WORK_BYTES (188u << 20)
 
 static char         work[WORK_BYTES] __attribute__((aligned(16)));
 static struct graph graph;
