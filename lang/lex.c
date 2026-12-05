@@ -6,7 +6,10 @@
 #include <string.h>
 #include "lang/lex.h"
 
-static const char* const keywords[T_KW_END - T_KW_FIRST] = {
+/* The keywords in rows of nine bytes, zeros after each: the longest,
+ * "continue", has eight, and a longer one would not compile. A word's
+ * first byte and its length rule most rows out at a look. */
+static const char keywords[T_KW_END - T_KW_FIRST][9] = {
     "fn",    "type",  "rec",   "enum",     "global", "persist", "const",   "let",
     "var",   "ref",   "copy",  "if",       "then",   "else",    "for",     "in",
     "loop",  "while", "break", "continue", "return", "from",    "match",   "assert",
@@ -39,15 +42,22 @@ static int is_word(char c) {
     return is_alnum(c) || c == '_';
 }
 
-/* The keyword kind of the word at src[off..off+len), or T_LOWER. */
+/* The keyword kind of the word at src[off..off+len), letters, digits and
+ * underscores, or T_LOWER. */
 static uint8_t word_kind(const char* src, uint32_t off, uint32_t len) {
+    if (len == 0 || len >= sizeof keywords[0]) {
+        return T_LOWER;
+    }
     for (uint32_t k = 0; k < T_KW_END - T_KW_FIRST; k++) {
         const char* kw = keywords[k];
-        uint32_t    i = 0;
-        while (i < len && kw[i] != 0 && kw[i] == src[off + i]) {
+        if (kw[0] != src[off] || kw[len] != 0) {
+            continue;
+        }
+        uint32_t i = 1;
+        while (i < len && kw[i] == src[off + i]) {
             i++;
         }
-        if (i == len && kw[i] == 0) {
+        if (i == len) {
             return (uint8_t)(T_KW_FIRST + k);
         }
     }
