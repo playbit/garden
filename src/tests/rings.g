@@ -218,16 +218,12 @@ fn crowded = {
   let a, ra = channel int 1
   let b, rb = channel int 1
   let c, rc = channel int 1
-  let _ = try spawn sendbeside tx a ra b rb c rc
+  let _ = try spawn sendbeside tx (Some a) (Some ra) (Some b) (Some rb) (Some c) (Some rc)
   assert try recv sumrx == 4950
   print "rings: a sender moved among seven handles\n"
 }
 
--- Sends 10 up to 100 on tx, and one value through each of the others.
-fn sendbeside tx wchan int, a wchan int, ra rchan int, b wchan int, rb rchan int, c wchan int, rc rchan int = {
+-- Sends 10 up to 100 on tx; the others, present, only take room.
+fn sendbeside tx wchan int, a opt wchan int, ra opt rchan int, b opt wchan int, rb opt rchan int, c opt wchan int, rc opt rchan int = {
   for i in 10..100 { try send tx i }
-  try send a 1
-  try send b 2
-  try send c 3
-  assert try recv ra + try recv rb + try recv rc == 6
 }

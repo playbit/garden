@@ -1395,10 +1395,12 @@ send still receives its completion after the capability moves.
   values in the ring can both have completed, up to twice the depth for that
   moment. A receiving end that leaves its cell without the ring gets what
   the ring held again through the supervisor, once the sender's cell next
-  runs. A receiver that drops its end before it takes its ring is noticed as
-  one that faulted. A ring costs four supervisor objects (six once its
-  sender waited) where the channel alone costs two, and four entries of the
-  two cells' map windows. A select send with `default` on an unbuffered
+  runs; if the sender's end had retired the ring first, those values are
+  lost and its pending send is `false`. A receiver that drops its end before
+  it takes its ring is noticed as one that faulted. A ring and its channel
+  cost four supervisor objects (six once its sender waited) where the
+  channel alone costs two, and each cell an end comes to maps two more
+  entries of its window. A select send with `default` on an unbuffered
   channel hands the channel back to the supervisor, which alone knows
   whether a receiver waits.
 - **Delivery.** A cross-cell send completes when buffered or when the

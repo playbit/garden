@@ -557,12 +557,14 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     snprintf(ct, sizeof ct, "struct g_args_%s", rn);
     temp_c(em, ct, NULL, rec);
     eline(em, "memset(&%s, 0, sizeof %s);", rec, rec);
-    uint32_t i = 0;
-    for (uint32_t a = args; a != 0 && i < k; a = at(em, a)->next, i++) {
+    for (uint32_t i = 0; i < k; i++) { /* every argument in place, then their handles */
         eline(em, "%s.p%u = %s;", rec, i, vals[i]);
         char addr[CX_MAX + 16];
         snprintf(addr, sizeof addr, "&%s.p%u", rec, i);
         out_check(em, pts[i], addr, "spawn: a link in an argument lands on no value of its type");
+    }
+    uint32_t i = 0;
+    for (uint32_t a = args; a != 0 && i < k; a = at(em, a)->next, i++) {
         if (has_handle(em->st, pts[i])) {
             /* the later arguments' handles, for the room a ring takes */
             eline(em, "g_ring_more = 0;");
