@@ -1000,7 +1000,8 @@ void xcall(struct emitter* em, uint32_t n, char* out) {
         coerce(em, v, ntype(em, e->b), ntype(em, n), out);
         return;
     }
-    uint32_t b = bind_find(em, tok);
+    /* spawn prog's kind word is the builtin prog, never a local (lang/call.c) */
+    uint32_t b = (e->flags & NF_PROG_TARGET) ? 0 : bind_find(em, tok);
     if (b != 0) {
         if (em->binds[b].kind == EB_BLOCK) {
             xblock_call(em, b, e->b, out);

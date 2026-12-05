@@ -1334,7 +1334,7 @@ static void rt_spawn(struct emitter* em) {
         "        G_FAIL(\"spawn: resumed before the cell's start\\n\");\n"
         "    }\n"
         "    int64_t code = co->task;\n"
-        "    g_put_s(\"spawn \");\n"
+        "    g_put_s(\"spawn cell \");\n"
         "    g_put_s(g_roots[entry].name);\n"
         "    g_put_s(\": the cell ended in its start (\");\n"
         "    if (code == SYS_EXIT_FAULTED) {\n"
@@ -1365,7 +1365,7 @@ void emit_runtime_cells(struct emitter* em) {
  * capabilities made their handles. Decision: the parent is this binary, so a
  * first message that is not the entry's arguments is a bug and ends the
  * cell with a message. The root runs as the cell's first coroutine on
- * stacks from the free list, as a root go starts does, once STARTED has
+ * stacks from the free list, as a root spawn coro starts does, once STARTED has
  * told the spawner that the start is done, and its return ends the cell
  * with 0. */
 void emit_runtime_enter(struct emitter* em) {

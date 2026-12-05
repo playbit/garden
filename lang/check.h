@@ -196,7 +196,7 @@ struct edge {
     uint32_t to;
     uint32_t stmt; /* the statement index of the call, for the Recursion message */
     uint32_t next;
-    uint8_t  go;    /* a go start: the callee runs as a coroutine root, on stacks of its own */
+    uint8_t  go;    /* spawn coro: the callee runs as a coroutine root, on stacks of its own */
     uint8_t  spawn; /* a spawn's record, on its node's spawns list: no call (check.c) */
 };
 

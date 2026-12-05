@@ -824,7 +824,7 @@ static uint64_t tuple_take(struct stacks* st, uint32_t type, int temp) {
 }
 
 /* A later expression may change an earlier by-value tuple argument
- * before go copies it into the child. Literal and name reads cannot. */
+ * before spawn coro copies it into the child. Literal and name reads cannot. */
 int tuple_arg_snapshot(struct stacks* st, uint32_t type, uint32_t next) {
     if (!tinfo_get(st, type, 0)->tuple_parts) {
         return 0;
@@ -844,7 +844,7 @@ int tuple_arg_snapshot(struct stacks* st, uint32_t type, uint32_t next) {
 
 /* A synchronous call reads its parameters from the caller's temporaries.
  * Its body, or a later argument, may write through another reference. A
- * go copies arguments to its own frame once all of them are evaluated. */
+ * spawn coro copies arguments to its own frame once all of them are evaluated. */
 static void tuple_operands(
     struct stacks* st, uint32_t args, uint32_t list, const uint32_t* bindings, int call) {
     for (uint32_t a = args, l = list; a && l; a = at(st, a)->next, l = ty(st, l)->b) {
@@ -3204,7 +3204,7 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             uint32_t word = spawn ? spawn_name_node(st->ck, n) : 0;
             if (word != 0) {
                 args =
-                    at(st, word)->next; /* a spawn's name is no argument; a go's literal is one */
+                    at(st, word)->next; /* a spawn's name is no argument; a coro's literal is one */
             }
             if (spawn && st->ck->ninst[n] == 0) {
                 xwalk(st, head, P_VALUE, &v);
@@ -3241,7 +3241,7 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
              * it returns, which nothing where it was started bounds:
              * dropping its task cancels it, and a canceled coroutine still
              * runs to its return (lang.md 4, "Structured"). So no argument
-             * of go holds a reference rooted in a binding, a parameter, a
+             * of spawn coro holds a reference rooted in a binding, a parameter, a
              * temporary or a global that can shrink (wait_check), nor is a
              * block, which reads the starter's frame,
              * and a function's result keeps what it mapped (P_KEPT); a

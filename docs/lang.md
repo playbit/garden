@@ -1637,7 +1637,7 @@ fn tests.hello.ns none
 Suspending functions and blocks have additional `suspends fn …` or
 `suspends block …` lines in the same order. A `spawn coro` or `spawn cell`
 root lists `need n` for its data stacks. A nonsuspending root gets a
-`go fn … need n` line. Persistent roots occupy no volatile stack numbers.
+`coro fn … need n` line. Persistent roots occupy no volatile stack numbers.
 
 ## 6) Source tools
 

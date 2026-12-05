@@ -6,7 +6,7 @@
 -- cell with the root's name and need, then the fault record. The count
 -- printed before the loop is how many a cell has to give.
 -- run: stacksout: 64 stacks, 1 static
--- run: stacks: go hold needs 1, none left
+-- run: stacks: spawn coro hold needs 1, none left
 
 fn hold src rchan int -> int = {
   var xs = buffer int

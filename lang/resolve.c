@@ -1079,7 +1079,14 @@ static void walk(struct resolver* rs, uint32_t n) {
             }
             break;
         case N_CALL: {
-            walk(rs, e->a);
+            if (e->flags & NF_PROG_TARGET) {
+                /* spawn prog's kind word: the builtin prog whatever has its
+                 * name here, a local, a parameter or a definition */
+                rs->u->tok_def[at(rs, e->a)->tok] = 0;
+                rs->u->tok_local[at(rs, e->a)->tok] = 0;
+            } else {
+                walk(rs, e->a);
+            }
             uint32_t s = builtin_of(rs->ck, n);
             int      types = types_follow(s);
             uint32_t a = e->b;

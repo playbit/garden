@@ -318,10 +318,10 @@ static uint32_t call_result(
 }
 
 /* A call of a function of the program: its instance for these bindings and
- * blocks, and an edge to it, marked when go starts it (the callee runs as a
+ * blocks, and an edge to it, marked when spawn coro starts it (the callee runs as a
  * coroutine root, lang/stacks.c). spawn adds no edge, since the function
  * runs in another cell. The instance is kept on the call node for the
- * stacks pass. start is 0 for a call, 1 for go, 2 for spawn. */
+ * stacks pass. start is 0 for a call, 1 for spawn coro, 2 for spawn cell. */
 static uint32_t call_fn(
     struct checker* ck, uint32_t n, uint32_t d, uint32_t args, uint32_t expected, int start) {
     uint32_t sig = fn_sig(ck, d);
@@ -782,7 +782,7 @@ static void boot_def(struct checker* ck, struct boot* b, uint32_t d) {
 }
 
 /* The boot type of the program rooted at f, names intact: the T of every
- * endpoint T in what f reaches by reference (lang/resolve.c: calls, go,
+ * endpoint T in what f reaches by reference (lang/resolve.c: calls, spawn coro,
  * spawn, globals and their initializers, constants, types), and not
  * through a prog, whose program is another's (docs/source.md 11). None is
  * arr byte, what a C binary is to the checker; two different types are
@@ -1310,7 +1310,8 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
         }
         return TY_ERR;
     }
-    uint32_t b = scope_find(ck, tok);
+    /* spawn prog's kind word is the builtin prog, never a local of its name */
+    uint32_t b = (e->flags & NF_PROG_TARGET) ? 0 : scope_find(ck, tok);
     if (b != 0) {
         ck->scope[b].unused_stmt = 0;
         if (ck->types[ck->scope[b].type].kind == TY_FN) {

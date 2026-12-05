@@ -1,6 +1,6 @@
 /* lang/co.h: the coroutines of the Garden app language (docs/lang.md section
  * 4, docs/lang_plan.md A6 and A6b): which instances suspend, which are
- * started by go, and how many data stacks each root takes for itself.
+ * started by spawn coro, and how many data stacks each root takes for itself.
  * lang/co.c runs on a clean unit in two steps: its marks before the stacks
  * pass, which reads which instances suspend (lang/roots.c, at a
  * suspension point), from what check left, the instances, the call graph
@@ -8,7 +8,7 @@
  * instance's stack need. Everything lives in one struct co that
  * its caller places after the struct stacks (lang/run.c); the emitter
  * (lang/cco.c) reads it to decide what becomes a state machine and how
- * many stacks a go takes. */
+ * many stacks a spawn coro takes. */
 #ifndef LANG_CO_H
 #define LANG_CO_H
 
@@ -43,7 +43,7 @@ struct co {
     struct stacks*  st;
     uint8_t         direct[GNODES_MAX];   /* the body holds a suspension point itself */
     uint8_t         suspends[GNODES_MAX]; /* directly, or through a call */
-    uint8_t         root[GNODES_MAX];     /* an instance started by go: a coroutine root */
+    uint8_t         root[GNODES_MAX];     /* an instance started by spawn coro: a coroutine root */
     uint32_t        rneed[GNODES_MAX];    /* a root's stacks: its own and its inlined callees' */
     uint32_t        rel[GNODES_MAX];      /* the walk of one root: each node's base in it */
     uint32_t        called[GNODES_MAX];   /* the global whose initializer calls it, the first */
@@ -55,7 +55,7 @@ struct co {
 };
 
 /* Marks, on a checked, clean unit, the instances that suspend, directly or
- * through a call, and the roots go and spawn start, and refuses a global's
+ * through a call, and the roots spawn coro and spawn cell start, and refuses a global's
  * initializer that suspends. Returns the error count. */
 uint32_t co_mark(struct co* co, struct checker* ck);
 
@@ -63,7 +63,7 @@ uint32_t co_mark(struct co* co, struct checker* ck);
  * each root's stack need and, when out is not NULL, prints one line per
  * suspending instance or block on out in the stack report's style,
  * "suspends fn fetch", with a root's need after it, "suspends fn fetch
- * need 2", and one per root that never suspends, "go fn square need 0".
+ * need 2", and one per root that never suspends, "coro fn square need 0".
  * Returns the error count. */
 uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct out* out);
 

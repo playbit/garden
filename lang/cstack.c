@@ -337,7 +337,7 @@ void declare_stack_local(
     if (use == STACK_BUFFER && fr->dyn) {
         uint32_t item = stack_item(em->st, fr->gnode, node);
         uint32_t relative = fr->rel_base + em->st->items[item].stack;
-        /* A go root that needs more stacks can compile. Starting it fails
+        /* A spawn coro root that needs more stacks can compile. Starting it fails
          * before any of its locals run. Only real stack numbers fit an offer. */
         if (item && relative < STACKS_MAX) {
             b->buffer_item = item;
