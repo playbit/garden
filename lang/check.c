@@ -38,7 +38,12 @@ const char* tok_text(const struct checker* ck, uint32_t tok) {
 
 int tok_is(const struct checker* ck, uint32_t tok, const char* word) {
     const struct tok* t = &ck->u->toks[tok];
-    return t->len == strlen(word) && memcmp(ck->u->src + t->off, word, t->len) == 0;
+    const char*       s = ck->u->src + t->off;
+    /* the first byte rules out most words before strlen counts them */
+    if (t->len != 0 && s[0] != word[0]) {
+        return 0;
+    }
+    return t->len == strlen(word) && memcmp(s, word, t->len) == 0;
 }
 
 int tok_eq(const struct checker* ck, uint32_t a, uint32_t b) {
