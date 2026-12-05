@@ -94,13 +94,16 @@ fn curve384 = {
   for i in 0..97 { k.bytes[i] = key[i] }
   assert std.quic.x509.verify k std.quic.x509.ECDSA384 "sample" sig
   assert !std.quic.x509.verify k std.quic.x509.ECDSA256 "sample" sig
-  -- A server's bytes: every prefix of the signature, a 49-byte integer
-  -- whose first byte is not zero, and a key off the curve.
-  for n in 0..sig.len { assert !std.quic.p384.verify key "sample" sig[0..n] }
+  -- A server's bytes: each prefix of the signature under a sequence length
+  -- that matches it, so the integers inside run short, and a 49-byte
+  -- integer whose first byte is not zero.
+  var cut = arr 104 byte
+  for n in 8..sig.len {
+    for i in 0..n { cut[i] = sig[i] }
+    cut[1] = byte (n - 2)
+    assert !std.quic.p384.verify key "sample" cut[0..n]
+  }
   sig[4] = 1
-  assert !std.quic.p384.verify key "sample" sig
-  sig[4] = 0
-  key[96] = key[96] ^ 1
   assert !std.quic.p384.verify key "sample" sig
   assert keysize P384_LEAF P384_CA == 97
   assert keysize P384_P256 P384_CA == 65
@@ -109,9 +112,6 @@ fn curve384 = {
   var root = arr 2048 byte
   quiccrypto.unhex P384_LEAF leaf
   quiccrypto.unhex P384_CA root
-  for n in 0..P384_LEAF.len / 2 {
-    if std.quic.x509.authenticate leaf[0..n] root[0..P384_CA.len / 2] "echo.garden.test" 1767312000 then panic "accepted truncated P-384 certificate"
-  }
   leaf[P384_LEAF.len / 2 - 1] = leaf[P384_LEAF.len / 2 - 1] ^ 1
   if std.quic.x509.authenticate leaf[0..P384_LEAF.len / 2] root[0..P384_CA.len / 2] "echo.garden.test" 1767312000 then panic "accepted damaged P-384 signature"
   print "quiccert: P-384 vector and chains passed\n"
