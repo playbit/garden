@@ -98,9 +98,9 @@ fn curve384 = {
   -- that matches it, so the integers inside run short, and a 49-byte
   -- integer whose first byte is not zero.
   var cut = arr 104 byte
-  for n in 8..sig.len {
+  for n in 0..sig.len {
     for i in 0..n { cut[i] = sig[i] }
-    cut[1] = byte (n - 2)
+    if n > 1 then cut[1] = byte (n - 2)
     assert !std.quic.p384.verify key "sample" cut[0..n]
   }
   sig[4] = 1
