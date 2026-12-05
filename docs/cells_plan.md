@@ -9,7 +9,7 @@ would end the whole cell.
 
 Lines marked **Guess** are not checked against code or a measurement.
 Questions for Rasmus are numbered Q1 to Q7 and collected in section 6.
-Q2 is answered and recorded in 2.2.
+Q1 and Q2 are answered and recorded in 2.1 and 2.2.
 
 [G specification, section 4](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
 [Mailbox protocol](mailbox.md) · [Concurrency in a cell](concurrency.md)
@@ -103,10 +103,9 @@ means, and that dropping a `cell` stops it.
 - `spawn f args` without a kind word is an error that names the three
   forms. `go` stays reserved, and `go f args` is an error that says
   `spawn coro`. No old form keeps working (decided 2026-12-04).
-- **Q1.** Your note gives `spawn prog f name in shared`. I read it as
-  today's argument order with the kind word added, so the channel end
-  stays between the name and the bindings: `spawn prog f "name" end in
-  shared`. The end cannot go, because it is the child's `endpoint T`.
+- **Decided 2026-12-04 (was Q1):** the channel end stays, between the
+  name and the bindings: `spawn prog f "name" end in shared`. It is the
+  child's `endpoint T`.
 
 ### 2.2 What `spawn cell` promises
 
@@ -331,7 +330,6 @@ building and `tests/hello` running.
 
 | | Question | My answer unless you say otherwise |
 |---|---|---|
-| Q1 | Does the channel end stay in `spawn prog f "name" end in shared`? | Yes |
 | Q3 | May C0 and C1 proceed side by side? | Yes |
 | Q4 | `map T m` for typed views? | Yes |
 | Q5 | `lend m` and `await m`, or one call form? | The two pieces |
