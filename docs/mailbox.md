@@ -485,7 +485,7 @@ sequenceDiagram
   `sv` copies whole: 1 to 63 ASCII letters, digits, `-` and `_`. Any
   cell may call it: no System handle,
   since a cell starting a cell of its own binary is the language's
-  `spawn`, not the agent's `START`. Result = a handle to a new Cell object
+  `spawn cell`, not the agent's `START`. Result = a handle to a new Cell object
   with WRITE, or `SYS_E_FULL` with no free slot or object, or when the
   host cannot start its task or supply its thread or RAM, the handles then
   still in the caller's table (docs/m6.md 5), `SYS_E_BUSY`
