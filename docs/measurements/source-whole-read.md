@@ -24,7 +24,8 @@ The baseline, **c0**, is main at `b8149484`. `src/` is Garden's own at
 that commit, its 319 tracked files, 316 of them `.g` and 2.1 MB, in 316
 namespaces, imported from a copy. The build's generated binary leaves
 under `src/c/` were left out, as in
-[the kept tree's entry](source-kept-tree.md).
+[a function's selection](source-function-click.md), which seeded 318
+files.
 
 ## The read on the host
 
@@ -63,6 +64,9 @@ without recording the references.
 | `hash digit` | 29.2 | 29.4 | 22.5 | 21.8 | 22.2 |
 | `show digit` | 101.3 | 56.0 | 50.9 | 49.1 | 41.8 |
 | **The selection, the sum of the three** | **144.5** | **99.2** | **87.4** | **84.5** | **75.8** |
+
+The read in this loop follows the round before's `show`, where in the
+first table each read follows another read. On c0 it took 5 ms more.
 
 What is left of a read after c4 is spread out. In `sample`'s profile of
 ten seconds of repeated reads, the lexer had 15% of the samples and no
