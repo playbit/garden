@@ -11,7 +11,8 @@
  * of the frame (cvar, lang/emit.c), so the jump passes no declaration
  * whose value is read after it; the frame struct is written to the types
  * after the body, when every field is known, and all frames form one
- * union, the frames enum of lang.md 4, in the table lang/crt.c declares.
+ * union, the frames enum of lang.md 4, of which a coroutine's record in
+ * lang/crt.c's table points to the variant of its root, at that size.
  * A coroutine called directly is inlined into its caller (lang/ccall.c
  * xinline), so its suspension points are the caller's resume points and
  * its variable-size result is copied in the same run. There are no

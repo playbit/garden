@@ -454,8 +454,9 @@
 
 /* The pool: every page of RAM from the end of .bss (rounded up) to RAM's
  * end, except the boot state's block (SYS_BOOT_BLOCK_IPA), handed out
- * by the stack fault handler and taken back by trim
- * (cell/stack.c); sv commits a unit of it at the cell's first touch
+ * by the stack fault handler and taken back by trim, and in runs that
+ * are never given back for coroutine frames (cell/stack.c,
+ * cell_pool_run); sv commits a unit of it at the cell's first touch
  * (SYS_CELL_RAM_SIZE). The least the binary and .bss must leave for it
  * below that block (cell/cell.ld): 256 pages, twice what 64 stacks need
  * for a directory page and a data page each. */

@@ -350,8 +350,10 @@ uint64_t cell_pool_free(void) {
  * SYS_CELL_RAM_SIZE), and committed before they are returned, every unit
  * up to the run's end asked of sv in order. A run that would reach the
  * boot state's block begins after it, and the pages it steps over below
- * the block are no one's: at most a run's, once a cell. Bound: the units
- * from ram_end to the run's end. */
+ * the block are no one's: at most a run's, once a cell. Unlike a stack's
+ * page, a run takes nothing given back, which lies apart: at its slot's
+ * share it is refused where a stack fault would be served from them.
+ * Bound: the units from ram_end to the run's end. */
 void* cell_pool_run(uint32_t pages) {
     cell_assert(pages > 0 && pages <= pool_end - pool_first);
     uint32_t first = pool_next;
@@ -374,6 +376,8 @@ void* cell_pool_run(uint32_t pages) {
         ram_end = SYS_CELL_RAM_IPA + sys_ram_unit_offset(unit) + sys_ram_unit_size(unit);
     }
     pool_next = first + pages;
+    cell_assert(pool_next <= pool_end && ram_end >= end);
+    cell_assert(first >= POOL_BOOT_END || pool_next <= POOL_BOOT_FIRST);
     return (void*)(uintptr_t)page_ipa(first);
 }
 

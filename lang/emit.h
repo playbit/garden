@@ -599,7 +599,8 @@ int      roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word
 
 /* The generated runtime of a program that uses concurrency, into the
  * declarations after every root is emitted: the frames enum as a union,
- * the frame table, the channels, the run queue and the scheduler. */
+ * the table of coroutine records and their frames' lists, the channels,
+ * the run queue and the scheduler. */
 void emit_runtime(struct emitter* em);
 
 /* ---- lang/crtsv.c --------------------------------------------------------- */
