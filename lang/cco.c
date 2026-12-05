@@ -564,6 +564,14 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
         snprintf(addr, sizeof addr, "&%s.p%u", rec, i);
         out_check(em, pts[i], addr, "spawn: a link in an argument lands on no value of its type");
         if (has_handle(em->st, pts[i])) {
+            /* the later arguments' handles, for the room a ring takes */
+            eline(em, "g_ring_more = 0;");
+            for (uint32_t j = i + 1; j < k; j++) {
+                if (has_handle(em->st, pts[j])) {
+                    uint32_t t = msg_tag(em, pts[j]);
+                    eline(em, "g_ring_more += g_msg_count(%u, &%s.p%u);", t, rec, j);
+                }
+            }
             eline(em, "if (!g_msg_out(%u, &%s.p%u, &%s)) {", msg_tag(em, pts[i]), rec, i, x);
             em->indent++;
             emit_fail(em, "spawn: an argument's channel is closed here and cannot be passed on");

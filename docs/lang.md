@@ -1392,11 +1392,15 @@ send still receives its completion after the capability moves.
   untrusted: a ring that breaks its counts reads as closed. A receiver
   that ends without dropping its end is noticed at the sender's next full
   ring or wait. While the ring is made, values the supervisor holds and
-  values in the ring can both have completed, up to twice the depth for
-  that moment. A receiver that leaves whole without its ring gets what the
-  ring held again through the supervisor. A select send with `default` on
-  an unbuffered channel hands the channel back to the supervisor, which
-  alone knows whether a receiver waits.
+  values in the ring can both have completed, up to twice the depth for that
+  moment. A receiving end that leaves its cell without the ring gets what
+  the ring held again through the supervisor, once the sender's cell next
+  runs. A receiver that drops its end before it takes its ring is noticed as
+  one that faulted. A ring costs four supervisor objects (six once its
+  sender waited) where the channel alone costs two, and four entries of the
+  two cells' map windows. A select send with `default` on an unbuffered
+  channel hands the channel back to the supervisor, which alone knows
+  whether a receiver waits.
 - **Delivery.** A cross-cell send completes when buffered or when the
   receiving **cell** takes the value. A sender waiting for the `TAKEN`
   event can be canceled while its message remains deliverable. A receiver

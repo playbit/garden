@@ -9,7 +9,9 @@
 -- on an unbuffered channel waits until the receiver, busy for 20 ms, takes
 -- it. A select that receives from a ring with and without default. A
 -- select that sends with default on an unbuffered channel after the ring
--- is made, which hands the channel back to sv. Exit 0.
+-- is made, which hands the channel back to sv. A sender's end with its
+-- ring spawned among seven handles, more than a message holds with the
+-- ring's two. Exit 0.
 -- run: rings: 100 values in order
 -- run: rings: 10 values after their sender ended
 -- run: rings: a sender moved to a third cell
@@ -18,6 +20,7 @@
 -- run: rings: a rendezvous waited for its receiver
 -- run: rings: select took 20 values
 -- run: rings: select sent on an unbuffered ring
+-- run: rings: a sender moved among seven handles
 -- run: rings: ok
 
 fn main = {
@@ -29,6 +32,7 @@ fn main = {
   rendezvous ()
   selecting ()
   selectsend ()
+  crowded ()
   print "rings: ok\n"
 }
 
@@ -204,4 +208,26 @@ fn selectsend = {
   drop tx
   assert try recv sumrx == 190
   print "rings: select sent on an unbuffered ring\n"
+}
+
+fn crowded = {
+  let tx, rx = channel int 4
+  let sumtx, sumrx = channel int
+  let _ = try spawn ordered rx sumtx 0
+  for i in 0..10 { try send tx i }
+  let a, ra = channel int 1
+  let b, rb = channel int 1
+  let c, rc = channel int 1
+  let _ = try spawn sendbeside tx a ra b rb c rc
+  assert try recv sumrx == 4950
+  print "rings: a sender moved among seven handles\n"
+}
+
+-- Sends 10 up to 100 on tx, and one value through each of the others.
+fn sendbeside tx wchan int, a wchan int, ra rchan int, b wchan int, rb rchan int, c wchan int, rc rchan int = {
+  for i in 10..100 { try send tx i }
+  try send a 1
+  try send b 2
+  try send c 3
+  assert try recv ra + try recv rb + try recv rc == 6
 }
