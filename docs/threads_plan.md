@@ -1,10 +1,27 @@
 # Threads in a cell
 
-Status: design spec, draft for review. Nothing here is built.
+Status: **parked on 2026-12-04.** Nothing here is built.
+
+Threads were set aside in favour of faster cells. A thread as designed
+here cannot use the ring, so it does no I/O, and a fault in it ends the
+cell. Against that stood sections 5 to 9: a new runtime, a launcher
+that makes threads, a kernel check and a changed invariant. The ring
+measured in 2.5 gives two running cells a hand-off of 135 ns with none
+of those changes, and every use weighed (a simulation step, media, a
+network service, a build or an index, text shaping, background work) is
+served by long-lived worker cells. So the next work is the ring under
+the cross-cell channels of lang/crtsv.c. After it, by need: typed views
+of a Memory object, and lending memory for the length of a call.
+
+This document stays as the record of what was decided and why, for when
+threads are taken up again. What they alone would give: a start in
+microseconds, less memory than a cell, and a cheaper wake of a sleeping
+peer.
+
 **Guess** marks an inference that no run or measurement has checked.
 **Q** marks a question for a person. Section 12 collects both.
 
-**Decided, 2026-12-04:**
+**Decided on 2026-12-04, before the design was parked:**
 
 - A thread lives inside a cell. A pool of worker cells and one Linux
   thread per coroutine were turned down (section 2).
