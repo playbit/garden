@@ -9,6 +9,7 @@ would end the whole cell.
 
 Lines marked **Guess** are not checked against code or a measurement.
 Questions for Rasmus are numbered Q1 to Q7 and collected in section 6.
+Q2 is answered and recorded in 2.2.
 
 [G specification, section 4](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
 [Mailbox protocol](mailbox.md) · [Concurrency in a cell](concurrency.md)
@@ -138,11 +139,10 @@ Point 8 is the only one that is weaker than today's behaviour, and it is
 the one that leaves room for threads. Today all 46 function spawns are
 under `src/tests`, so nothing relies on the stronger reading yet.
 
-**Q2.** Do you accept point 8? The alternative is to promise the hardware
-boundary for `spawn cell` as well, which rules out a shared address space
-for good. Accepting it changes no code and no other document now.
-AGENTS.md and [the project design](project.md) define a cell as an
-isolated single-threaded process, and that stays true until someone
+**Decided 2026-12-04 (was Q2):** point 8 stands. A `spawn cell` child is
+kept apart by the language only. This changes no code and no other
+document now. AGENTS.md and [the project design](project.md) define a cell
+as an isolated single-threaded process, and that stays true until someone
 builds 2.3, in a change of its own.
 
 Two rules follow, both already true and now stated:
@@ -332,7 +332,6 @@ building and `tests/hello` running.
 | | Question | My answer unless you say otherwise |
 |---|---|---|
 | Q1 | Does the channel end stay in `spawn prog f "name" end in shared`? | Yes |
-| Q2 | Is `spawn cell` kept apart by the language only (2.2, point 8)? | Yes |
 | Q3 | C0 before C1? | Yes |
 | Q4 | `map T m` for typed views? | Yes |
 | Q5 | `lend m` and `await m`, or one call form? | The two pieces |
