@@ -94,7 +94,7 @@ fn predecessor requests rchan arr byte, replies wchan arr byte -> int = {
 fn legacy = {
   let tx, incoming = channel arr byte
   let replies, rx = channel arr byte
-  let old = go predecessor incoming replies
+  let old = spawn coro predecessor incoming replies
   var link = std.vault.link tx rx
   for _ in 0..2 {
     let answer, data = std.vault.fspublic link "key" std.vault.EpochKey
@@ -337,7 +337,7 @@ fn exercise initial prog fsmountmember.Setup -> int = {
   let setup, inbox = channel fsmountmember.Setup
   let sessions = phase >= 4
   let program = if sessions then prog fsmembersessions.main else if phase == 3 then prog fsreaderrotation.main else if phase == 2 then prog fsmemberreplace.main else initial
-  let child = try spawn program "filesystem" inbox
+  let child = try spawn prog program "filesystem" inbox
   let ready, waiting = channel bool
   let advance, resume = channel bool
   let notify, notices = channel std.vault.FsNotice 2
@@ -383,6 +383,6 @@ fn exercise initial prog fsmountmember.Setup -> int = {
 }
 
 fn main = {
-  let fixture = go exercise (prog fsmountmember.main)
+  let fixture = spawn coro exercise (prog fsmountmember.main)
   assert try await fixture == 0
 }

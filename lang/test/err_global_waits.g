@@ -24,7 +24,7 @@
 -- view of a Memory global (f), a slice (g) and a growable persistent
 -- root (q) likewise. An argument of a call that suspends (k) and a
 -- reference held across a block that suspends (m) are E022 too, and an
--- argument of go is E021 (n, p), since the coroutine holds it from its
+-- argument of spawn coro is E021 (n, p), since the coroutine holds it from its
 -- start, and so is an earlier argument of a call whose later argument
 -- suspends (w). A reference held across a call whose block suspends is
 -- said once, at the call (z). Nor is one a coroutine's result, which
@@ -33,7 +33,7 @@
 -- as one alone is (tw). The reference taken again after the
 -- suspension point (s), a
 -- select with default (t), a reference into a global that cannot shrink
--- (u) and a copy given to go (v) are clean.
+-- (u) and a copy given to spawn coro (v) are clean.
 type Item = rec id int, w float
 global gxs buffer Item
 global gfix arr 4 Item
@@ -56,21 +56,21 @@ fn g rx rchan int = { let s = gxs[0..1]; let _ = try recv rx; s[0].w = 2; }
 fn h rx rchan int = { let r = ref gxs[0]; waits rx; r.w = 2; }
 fn k rx rchan int = { holds gxs[0] rx; }
 fn m1 rx rchan int = { each 1 { _ => let _ = try recv rx; true; }; }
-fn n = { let t = go reads (gxs[0]); let _ = await t; }
-fn p = { let t = go readv (try map gm); let _ = await t; }
+fn n = { let t = spawn coro reads (gxs[0]); let _ = await t; }
+fn p = { let t = spawn coro readv (try map gm); let _ = await t; }
 fn q rx rchan int = { let r = ref pxs[0]; let _ = try recv rx; r.w = 2; }
-fn r = { let x = ref gxs[0]; let _ = spawn cell; x.w = 2; }
+fn r = { let x = ref gxs[0]; let _ = spawn cell cell; x.w = 2; }
 fn s rx rchan int = { let _ = try recv rx; let r = ref gxs[0]; r.w = 2; }
 fn t rx rchan int = { let r = ref gxs[0]; select { recv rx _ => r.w = 2; default => r.w = 3; }; }
 fn u rx rchan int = { let r = ref gfix[0]; let _ = try recv rx; r.w = 2; }
-fn v = { let t = go copyi gxs[0]; let _ = await t; }
+fn v = { let t = spawn coro copyi gxs[0]; let _ = await t; }
 fn usew r ref Item, x opt int = { r.w = 2; }
 fn each2 n int, f (fn int -> bool) = { for i in 0..n { let _ = f i; }; }
 fn w rx rchan int = { usew gxs[0] (recv rx); }
 fn z rx rchan int = { let r = ref gxs[0]; each2 1 { _ => let _ = try recv rx; true; }; r.w = 2; }
 fn firstg -> ref Item = { push gxs Item { 1, 0 }; ref gxs[0]; }
 fn firstf -> ref Item = ref gfix[0]
-fn cr = { let t = go firstg (); let _ = await t; }
-fn cf = { let t = go firstf (); let _ = await t; }
+fn cr = { let t = spawn coro firstg (); let _ = await t; }
+fn cf = { let t = spawn coro firstf (); let _ = await t; }
 fn twor -> ref Item, int = { push gxs Item { 1, 0 }; ref gxs[0], 1; }
 fn tw rx rchan int = { let r, _ = twor (); let _ = try recv rx; r.w = 2; }

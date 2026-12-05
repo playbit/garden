@@ -20,7 +20,7 @@ fn pending owner int, op int, file std.fs.Token -> std.fs.Status = {
 
 fn retire owner int, slot int, op int, file std.fs.Token = {
   use sys.fs
-  let worker = go pending owner op file
+  let worker = spawn coro pending owner op file
   for _ in 0..32 {
     if fs.files[slot].hashstate == fs.Hashing then break
     yield ()
@@ -93,7 +93,7 @@ fn retiretransfer = {
   let size = 2 * fs.blobs.EXTENT + 1
   assert recordedit fs.transfer.FETCH_SLOT (fs.blobs.HEADER + size - 1) "x" == 0
   permitted = true
-  let worker = go preparetransfer size
+  let worker = spawn coro preparetransfer size
   while !preparing { yield () }
   permitted = false
   assert try await worker == fs.blobs.Busy

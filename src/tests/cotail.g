@@ -42,10 +42,10 @@ fn main = {
     } else end = mid
   }
   assert blocks > 16
-  let first = go worker BIG 11 (clone ready) (clone gate) false
+  let first = spawn coro worker BIG 11 (clone ready) (clone gate) false
   assert try await first == BIG
   let sendbuf, recvbuf = channel buffer int
-  let waiting = go receiveafter (clone ready) recvbuf
+  let waiting = spawn coro receiveafter (clone ready) recvbuf
   assert try recv signal == 2
   let room = try memcreate ((blocks - 16) * BLOCK)
   drop room
@@ -53,13 +53,13 @@ fn main = {
   push reply 73
   try send sendbuf reply
   assert try await waiting == 73
-  let warm = go worker BIG 17 (clone ready) (clone gate) false
+  let warm = spawn coro worker BIG 17 (clone ready) (clone gate) false
   assert try await warm == BIG
-  let small = go worker 2048 29 (clone ready) (clone gate) true
+  let small = spawn coro worker 2048 29 (clone ready) (clone gate) true
   assert try recv signal == 1
   let m = try memcreate ((blocks - 16) * BLOCK)
   drop m
-  let second = go worker BIG 43 ready gate false
+  let second = spawn coro worker BIG 43 ready gate false
   assert try await second == BIG
   try send resume 1
   assert try await small == 2048

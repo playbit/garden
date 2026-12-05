@@ -136,7 +136,7 @@ fn run root ref std.fs.Root, s ref std.fs.Session = {
   release s before.file
   let session = delegated root folder.file
   let tx, rx = channel bool 1
-  let _ = try spawn limited session outside.file published.file tx
+  let _ = try spawn cell limited session outside.file published.file tx
   assert try recv rx
   fsclient.reads s parent "folder"
   let art = fs.openat s parent "art" fs.READ (fs.any ())

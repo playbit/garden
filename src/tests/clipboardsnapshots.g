@@ -159,7 +159,7 @@ fn main = {
   use std.clipboard
   let tx, rx = channel Frame 1
   let ack, ready = channel bool 1
-  let _ = go dispatch rx ack
+  let _ = spawn coro dispatch rx ack
   var bus = Bus { tx = tx, ready = ready }
   let a, b = channel arr byte 8
   let c, d = channel arr byte 8
@@ -193,11 +193,11 @@ fn main = {
   let orphan = clipboard.header pending
   for _ in 0..8 { assert clipboard.emit (ref host) clipboard.Head { } "filler" }
   let signal, started = channel bool 1
-  let retiring = go retire (clone signal)
+  let retiring = spawn coro retire (clone signal)
   let _ = try recv started
   assert peers[1].gen == 1 && sys.clipboard.snapshot 1 0 first < 0
   assert try await retiring == 0
-  let arriving = go late signal orphan
+  let arriving = spawn coro late signal orphan
   let _ = try recv started
   for _ in 0..8 {
     let filler = try recv host.inbox

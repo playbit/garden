@@ -94,7 +94,7 @@ fn listen rx rchan std.quic.Request, requests wchan std.quic.Request, events wch
 fn watch port ref Port, c int, s int, rx rchan arr byte, events wchan Event = {
   serial = serial + 1
   port.gen = serial
-  port.reader = Some (go reader c s serial rx events)
+  port.reader = Some (spawn coro reader c s serial rx events)
 }
 
 fn connectreply out wchan std.quic.ConnOffer, op std.quic.Op, status std.quic.Status = {
@@ -715,7 +715,7 @@ fn main = {
   var g = try recv boot
   let events, inbox = channel Event
   let forward, pending = channel std.quic.Request
-  let _ = go listen (clone g.calls) forward (clone events)
+  let _ = spawn coro listen (clone g.calls) forward (clone events)
   try device.route g
   var routed = false
   var connections = arr 4 Connection
