@@ -6,8 +6,10 @@
 -- cell halfway. A sender's end cloned to another cell, which retires the
 -- ring while the first sender's values keep their order. A receiver's end
 -- cloned to another cell, the two sharing 100 values. A rendezvous: a send
--- on an unbuffered channel waits until the receiver, busy for 2 ms, takes
--- it. A select that receives from a ring with and without default. Exit 0.
+-- on an unbuffered channel waits until the receiver, busy for 20 ms, takes
+-- it. A select that receives from a ring with and without default. A
+-- select that sends with default on an unbuffered channel after the ring
+-- is made, which hands the channel back to sv. Exit 0.
 -- run: rings: 100 values in order
 -- run: rings: 10 values after their sender ended
 -- run: rings: a sender moved to a third cell
@@ -15,6 +17,7 @@
 -- run: rings: two receivers shared 100 values
 -- run: rings: a rendezvous waited for its receiver
 -- run: rings: select took 20 values
+-- run: rings: select sent on an unbuffered ring
 -- run: rings: ok
 
 fn main = {
@@ -25,6 +28,7 @@ fn main = {
   shared ()
   rendezvous ()
   selecting ()
+  selectsend ()
   print "rings: ok\n"
 }
 
@@ -142,18 +146,18 @@ fn rendezvous = {
   let t0 = cpuTicks ()
   try send tx 6
   let waited = cpuTicks () - t0
-  assert waited * 1000 >= freq
+  assert waited * 100 >= freq
   drop tx
   print "rings: a rendezvous waited for its receiver\n"
 }
 
--- Takes 0 to 5, keeps busy for 2 ms, takes 6.
+-- Takes 0 to 5, keeps busy for 20 ms, takes 6.
 fn late rx rchan int = {
   for i in 0..6 { assert try recv rx == i }
   let freq = cpuHz ()
   let t0 = cpuTicks ()
   var spins = 0
-  while cpuTicks () - t0 < freq / 500 { spins = spins + 1 }
+  while cpuTicks () - t0 < freq / 50 { spins = spins + 1 }
   assert try recv rx == 6
 }
 
@@ -181,4 +185,23 @@ fn selecting = {
   }
   for _ in rx { panic "rings: a value sendfrom did not send\n" }
   print "rings: select took " n " values\n"
+}
+
+fn selectsend = {
+  let tx, rx = channel int
+  let sumtx, sumrx = channel int
+  let _ = try spawn ordered rx sumtx 0
+  for i in 0..8 { try send tx i }
+  var sent = false
+  var tries = 0
+  while !sent {
+    select {
+      send tx 8 => sent = true
+      default => tries = tries + 1
+    }
+  }
+  for i in 9..20 { try send tx i }
+  drop tx
+  assert try recv sumrx == 190
+  print "rings: select sent on an unbuffered ring\n"
 }
