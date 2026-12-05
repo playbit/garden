@@ -1,6 +1,7 @@
 -- tests.rings: values across cells through the ring under a channel (lang.md
 -- 4, "The ring"), case by case, each checked by the order and sum its
--- receiver reports. 100 values on a channel of depth 4. 10 values left in
+-- receiver reports. Each case sends more values than go through sv before
+-- the sender makes the ring. 100 values on a channel of depth 4. 10 values left in
 -- the ring by a sender whose cell ended. A sender's end moved to a third
 -- cell halfway. A sender's end cloned to another cell, which retires the
 -- ring while the first sender's values keep their order. A receiver's end
@@ -137,23 +138,23 @@ fn rendezvous = {
   let tx, rx = channel int
   let _ = try spawn late rx
   let freq = cpuHz ()
-  try send tx 0
+  for i in 0..6 { try send tx i }
   let t0 = cpuTicks ()
-  try send tx 1
+  try send tx 6
   let waited = cpuTicks () - t0
   assert waited * 1000 >= freq
   drop tx
   print "rings: a rendezvous waited for its receiver\n"
 }
 
--- Takes 0, keeps busy for 2 ms, takes 1.
+-- Takes 0 to 5, keeps busy for 2 ms, takes 6.
 fn late rx rchan int = {
-  assert try recv rx == 0
+  for i in 0..6 { assert try recv rx == i }
   let freq = cpuHz ()
   let t0 = cpuTicks ()
   var spins = 0
   while cpuTicks () - t0 < freq / 500 { spins = spins + 1 }
-  assert try recv rx == 1
+  assert try recv rx == 6
 }
 
 fn selecting = {
