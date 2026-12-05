@@ -477,9 +477,9 @@ flowchart LR
   `graph_begin` between (lang/graph.c). `show`, `find` and `list` keep
   it resolved and take it as it is. A `hash` checks from the definition
   it names, so it parses the kept tree again, unresolved, and the
-  `show`, `find` or `list` after it resolves it again; neither reads
-  the store or checks the stored tree, which passed when the tree was
-  read. A function's selection in Home, `find`, `hash` and `show`,
+  `show`, `find` or `list` after it resolves it again; neither loads
+  the tree's objects from the store or checks the stored tree again,
+  which passed when the tree was read. A function's selection in Home, `find`, `hash` and `show`,
   reads no tree whole after the listing it was selected from
   (docs/measurements/source-function-click.md). Every other operation
   that reads or edits a tree begins with `graph_begin`, `diff` and

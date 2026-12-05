@@ -986,38 +986,52 @@ static void unkept(const char* where) {
 
 /* Home's selection of a function: find, hash, show (src/sys/home/data.g,
  * wantnode). Find kept the session's tree, whose root is root, resolved; a
- * hash of name takes its model and reads no tree whole, and neither does a
- * second hash nor the show after them, which resolves the model again.
- * Each says what it says after a check, which drops the tree. */
+ * hash of name takes its model and reads no tree whole, and neither does
+ * the find, nor the show, after a second hash, which resolve the model
+ * again: the find of name needs every definition resolved. Each says what
+ * it says after a check, which drops the tree. */
 static void kept_hash(
-    const char* name, const uint8_t root[32], char* hashed, char* twice, char* shown, char* fresh) {
+    const char*   name,
+    const uint8_t root[32],
+    char*         hashed,
+    char*         twice,
+    char*         found,
+    char*         shown,
+    char*         fresh) {
+    static const enum read_op after[2] = { READ_FIND, READ_SHOW };
+    static const char* const  ops[2] = { "find", "show" };
+    char*                     text[2] = { found, shown };
+    int                       said[2];
     need(
         ga.read_kept && ga.read_resolved && memcmp(ga.read_root, root, 32) == 0,
         "find keeps %s's tree resolved",
         sess);
     int status = read_counted(READ_HASH, sess, name, 0, hashed, 0);
-    need(
-        ga.read_kept && !ga.read_resolved && memcmp(ga.read_root, root, 32) == 0,
-        "hash %s keeps %s's model",
-        name,
-        sess);
-    int again = read_counted(READ_HASH, sess, name, 1, twice, 0);
-    need(
-        status == again && strcmp(hashed, twice) == 0,
-        "hash %s, status %d and then %d from the kept model:\n%s---\n%s",
-        name,
-        status,
-        again,
-        hashed,
-        twice);
-    int show = read_counted(READ_SHOW, sess, name, 0, shown, 0);
-    need(
-        ga.read_kept && ga.read_resolved && memcmp(ga.read_root, root, 32) == 0,
-        "show %s resolves %s's kept model",
-        name,
-        sess);
+    for (int i = 0; i < 2; i++) {
+        int again = read_counted(READ_HASH, sess, name, 1, twice, 0);
+        need(
+            ga.read_kept && !ga.read_resolved && memcmp(ga.read_root, root, 32) == 0,
+            "hash %s keeps %s's model",
+            name,
+            sess);
+        need(
+            status == again && strcmp(hashed, twice) == 0,
+            "hash %s, status %d and then %d from the kept model:\n%s---\n%s",
+            name,
+            status,
+            again,
+            hashed,
+            twice);
+        said[i] = read_counted(after[i], sess, name, 0, text[i], 0);
+        need(
+            ga.read_kept && ga.read_resolved && memcmp(ga.read_root, root, 32) == 0,
+            "%s %s resolves %s's kept model",
+            ops[i],
+            name,
+            sess);
+    }
     unkept(sess);
-    again = read_counted(READ_HASH, sess, name, 1, fresh, 1);
+    int again = read_counted(READ_HASH, sess, name, 1, fresh, 1);
     need(
         status == again && strcmp(hashed, fresh) == 0,
         "hash %s, status %d from the kept model:\n%s--- %d read again:\n%s",
@@ -1026,16 +1040,19 @@ static void kept_hash(
         hashed,
         again,
         fresh);
-    unkept(sess);
-    again = read_counted(READ_SHOW, sess, name, 0, fresh, 1);
-    need(
-        show == again && strcmp(shown, fresh) == 0,
-        "show %s, status %d after a hash from the kept model:\n%s--- %d read again:\n%s",
-        name,
-        show,
-        shown,
-        again,
-        fresh);
+    for (int i = 0; i < 2; i++) {
+        unkept(sess);
+        again = read_counted(after[i], sess, name, i, fresh, 1);
+        need(
+            said[i] == again && strcmp(text[i], fresh) == 0,
+            "%s %s, status %d after a hash from the kept model:\n%s--- %d read again:\n%s",
+            ops[i],
+            name,
+            said[i],
+            text[i],
+            again,
+            fresh);
+    }
     kept_n += 3;
 }
 
@@ -1170,7 +1187,7 @@ static void kept_reads(void) {
                 fresh);
             kept_n++;
         }
-        kept_hash(name, roots[count - 1], warm[1], warm[2], warm[3], fresh);
+        kept_hash(name, roots[count - 1], warm[1], warm[2], warm[3], warm[4], fresh);
     }
 }
 
