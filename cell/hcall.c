@@ -430,14 +430,23 @@ void cell_started(void) {
 }
 
 /* Arm ARM, ESR_EL1, "ISS encoding for an exception from a Data Abort".
- * Only translation and permission faults at levels 0..3 in Garden's
- * 48-bit address space can be resolved by granting a mapping. An
- * alignment fault in already committed RAM must take the record path. */
+ * Only translation, access flag and permission faults at levels 0..3 in
+ * Garden's 48-bit address space can be resolved by granting a mapping. An
+ * alignment fault in already committed RAM must take the record path.
+ * Linux sets a clear access flag itself where the mapping allows the
+ * access, and signals the fault where it does not (arch/arm64/mm/fault.c,
+ * do_page_fault). A walk reports the clear flag before the page's
+ * permissions, so a store into a clean block's read-only grant
+ * (sv/space.c, window_update) arrives as an access flag fault when its
+ * page's entry is old. Garden's kernel leaves the flag to software (no
+ * ARM64_HW_AFDBM) and makes old every page that compaction moves (no
+ * SWAP, so a migration entry keeps no young bit), as it moves most of
+ * them during a large read of the store. */
 static int resolve_fault(const struct sys_fault* fault) {
     uint64_t at = fault->far;
     uint32_t ec = (uint32_t)(fault->esr >> 26) & 0x3f;
     uint32_t fsc_type = (uint32_t)fault->esr & 0x3c; /* DFSC without the two level bits */
-    if (ec == 0x24 && (fsc_type == 0x04 || fsc_type == 0x0c)) {
+    if (ec == 0x24 && (fsc_type == 0x04 || fsc_type == 0x08 || fsc_type == 0x0c)) {
         uint32_t write = (uint32_t)((fault->esr >> 6) & 1);
         uint64_t off = at - SYS_DATA_STACK_VA;
         if (off / SYS_DATA_STACK_STRIDE < cell_stack_count
