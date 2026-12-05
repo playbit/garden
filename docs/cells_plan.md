@@ -193,8 +193,8 @@ One change, whole tree at once.
    know `go` from Go, so a loss there is the risk to watch.
 
 **Q3.** C0 touches every G file, and the ring (C1) adds tests that spawn.
-I would land C0 first so that C1's tests are written once. Say if you
-would rather have the ring first.
+C1 is ready to start and C0 is not, so neither waits for the other.
+Whichever lands second rewrites the other's spawn lines.
 
 ## 3) Step C1: a ring under cross-cell channels
 
@@ -319,8 +319,8 @@ and returns the reply together?
 
 ```mermaid
 flowchart LR
-    C0["C0 spawn kinds"] --> C1["C1 ring"]
-    C1 --> C2a["C2a typed views"]
+    C0["C0 spawn kinds"]
+    C1["C1 ring"] --> C2a["C2a typed views"]
     C2a --> C3["C3 lending"]
     C3 --> C2b["C2b fast views of lent memory"]
     C1 -.-> M["measure on a quiet machine"]
@@ -332,7 +332,7 @@ building and `tests/hello` running.
 | | Question | My answer unless you say otherwise |
 |---|---|---|
 | Q1 | Does the channel end stay in `spawn prog f "name" end in shared`? | Yes |
-| Q3 | C0 before C1? | Yes |
+| Q3 | May C0 and C1 proceed side by side? | Yes |
 | Q4 | `map T m` for typed views? | Yes |
 | Q5 | `lend m` and `await m`, or one call form? | The two pieces |
 | Q6 | PR 53 (scheduler state per worker) prepared for threads in a cell. Close it? | Close. It adds an indirection nothing uses now, and 2.3 would need a different one |
