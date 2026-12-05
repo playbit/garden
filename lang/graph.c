@@ -1559,8 +1559,7 @@ static int mirror_directories(struct unit* u, char paths[][ASSET_PATH_MAX + 1]) 
             part = slash + 1;
         }
     }
-    u->ns_count = namespaces;
-    u->paths_len = names;
+    tree_trim(u, namespaces, names);
     return ns != 0;
 }
 
