@@ -1352,9 +1352,11 @@ delivery rules below. Endpoints close by holder count.
 A local rendezvous copies from the sender’s stable storage directly to the
 receiver. A buffered variable-size channel uses a length-prefixed FIFO with
 1 KiB of byte capacity per depth slot. A value must fit the available bytes
-as well as the count. A cell has 128 coroutine frames (including entry),
+as well as the count. A cell has 128 coroutines at once (including entry),
 64 channel headers and 64 KiB total channel buffer space. Exhaustion ends
-the cell.
+the cell. A coroutine's frame is the size of its root's, taken from the
+cell's RAM at `go` and kept after the coroutine ends for that root's next
+`go`. RAM refused for a frame ends the cell.
 
 ### Channels across cells
 

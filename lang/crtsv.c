@@ -1504,7 +1504,7 @@ void emit_runtime_enter(struct emitter* em) {
             ebuf_printf(
                 b,
                 "        g_msg_in(%u, &a.p%u, &x, 1);\n"
-                "        g_cos[slot].u.fr_%s.p%u = a.p%u;\n",
+                "        g_cos[slot].u->fr_%s.p%u = a.p%u;\n",
                 tag,
                 i,
                 rn,

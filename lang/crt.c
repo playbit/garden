@@ -2,12 +2,16 @@
  * generates into a program that uses them (docs/lang.md section 4,
  * docs/lang_plan.md A6, A6b and A7): C text written into the declarations after
  * every coroutine root is emitted (lang/cco.c), since it lists them.
- * Nothing here is in cell/: the whole of it is per program, in its .bss.
+ * Nothing here is in cell/: the whole of it is per program, in its .bss,
+ * but the frames, which are in the cell's pool.
  *
  *  - The frames. One table of G_COROUTINES_MAX records, each a header and
- *    the union of every root's frame struct: the frames enum of lang.md 4,
- *    at the size of its largest variant, so that every element is the
- *    same size and a slot can hold any coroutine. A slot is taken by go
+ *    its frame: one variant of the frames enum of lang.md 4, its root's
+ *    frame struct, at that variant's size. go takes it from the cell's
+ *    pool (cell_pool_run, cell/stack.c) and the frame stays the cell's,
+ *    on its root's list of frames for the next go of that root, so that
+ *    a program's static data holds no frame and RAM holds those of the
+ *    coroutines that lived at once. A slot is taken by go
  *    and freed when its task is awaited or, if the task was dropped, when
  *    the coroutine ends; a generation in the task handle tells a stale
  *    handle from a reused slot. The header keeps the root's data stacks:
@@ -123,6 +127,15 @@ static void rt_tables(struct emitter* em) {
         "    uint8_t is_send;\n"
         "};\n"
         "\n"
+        "union g_frames {\n");
+    for (uint32_t k = 1; k <= em->co_count; k++) {
+        root_name(em, em->co_roots[k], rn);
+        dfmt(em, "    struct g_fr_%s fr_%s;\n", rn, rn);
+    }
+    dput(
+        em,
+        "};\n"
+        "\n"
         "struct g_co {\n"
         "    uint32_t fn;       /* the coroutine: the tag of the frames enum, as wide as a\n"
         "                        * program's roots are many; with the four bytes below it\n"
@@ -146,14 +159,7 @@ static void rt_tables(struct emitter* em) {
         "reply handle, then status */\n"
         "    uint32_t nwait;    /* the cases registered */\n"
         "    struct g_wait w[G_WAIT_MAX];\n"
-        "    union {\n");
-    for (uint32_t k = 1; k <= em->co_count; k++) {
-        root_name(em, em->co_roots[k], rn);
-        dfmt(em, "        struct g_fr_%s fr_%s;\n", rn, rn);
-    }
-    dput(
-        em,
-        "    } u;\n"
+        "    union g_frames* u; /* its frame, its root's size of it (g_frame_take) */\n"
         "};\n"
         "\n"
         "struct g_chan {\n"
@@ -233,6 +239,15 @@ static void rt_tables(struct emitter* em) {
     dput(
         em,
         "};\n"
+        "\n"
+        "/* The frames' memory (g_frame_take): each root's list of the frames its\n"
+        " * coroutines left, linked through their first word, and the run of the\n"
+        " * pool that new frames are cut from. */\n"
+        "#define G_FRAME_RUN_PAGES 4\n"
+        "#define G_FRAME_ALIGN (_Alignof(union g_frames) > 16 ? _Alignof(union g_frames) : 16)\n"
+        "static void*     g_frames_free[sizeof g_roots / sizeof g_roots[0]];\n"
+        "static uintptr_t g_frame_next;\n"
+        "static uintptr_t g_frame_end;\n"
         "\n"
         "/* Across cells (lang/crtsv.c): what the channel operations and the\n"
         " * scheduler below call. */\n"
@@ -336,6 +351,43 @@ static void rt_frames(struct emitter* em) {
         "    }\n"
         "}\n"
         "\n"
+        "/* A frame of fn's size: one fn's coroutines left, or one cut from the run\n"
+        " * of the pool, and a new run of at least G_FRAME_RUN_PAGES when the run\n"
+        " * has too little left, whose rest is never used. Decision: a frame is\n"
+        " * the cell's for its life, kept on its root's list when its coroutine\n"
+        " * goes, so that a frame costs the RAM of the most of a root that lived\n"
+        " * at once, never more than the table of every root at its largest did. */\n"
+        "static union g_frames* g_frame_take(uint32_t fn) {\n"
+        "    void* f = g_frames_free[fn];\n"
+        "    if (f != 0) {\n"
+        "        g_frames_free[fn] = *(void**)f;\n"
+        "        return (union g_frames*)f;\n"
+        "    }\n"
+        "    size_t size = g_roots[fn].frame_size < G_FRAME_ALIGN\n"
+        "                      ? G_FRAME_ALIGN\n"
+        "                      : (g_roots[fn].frame_size + G_FRAME_ALIGN - 1) & "
+        "~(size_t)(G_FRAME_ALIGN - 1);\n"
+        "    if (size > g_frame_end - g_frame_next) {\n"
+        "        size_t pages = (size + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE;\n"
+        "        if (pages < G_FRAME_RUN_PAGES) {\n"
+        "            pages = G_FRAME_RUN_PAGES;\n"
+        "        }\n"
+        "        void* run = pages <= UINT32_MAX ? cell_pool_run((uint32_t)pages) : 0;\n"
+        "        if (run == 0) {\n"
+        "            g_put_s(\"coroutines: no RAM for a frame of \");\n"
+        "            g_put_s(g_roots[fn].name);\n"
+        "            g_put_s(\"\\n\");\n"
+        "            __asm__ volatile(\"brk #0\");\n"
+        "            __builtin_unreachable();\n"
+        "        }\n"
+        "        g_frame_next = (uintptr_t)run;\n"
+        "        g_frame_end = g_frame_next + pages * SYS_PAGE_SIZE;\n"
+        "    }\n"
+        "    f = (void*)g_frame_next;\n"
+        "    g_frame_next += size;\n"
+        "    return (union g_frames*)f;\n"
+        "}\n"
+        "\n"
         "/* A frame for a coroutine of fn with need stacks of its own, ready behind\n"
         " * the run queue; the caller fills its parameters before anything else\n"
         " * runs. Decision: a child of a canceled coroutine is born canceled. */\n"
@@ -350,10 +402,13 @@ static void rt_frames(struct emitter* em) {
         "    } else {\n"
         "        G_FAIL(\"coroutines: more than G_COROUTINES_MAX live at once\\n\");\n"
         "    }\n"
-        "    struct g_co* co = &g_cos[i];\n"
-        "    uint32_t     gen = co->gen;\n"
+        "    struct g_co*     co = &g_cos[i];\n"
+        "    uint32_t         gen = co->gen;\n"
+        "    union g_frames* fr = g_frame_take(fn);\n"
         "    /* Clear scheduler state and the frame this root uses. */\n"
-        "    memset(co, 0, offsetof(struct g_co, u) + g_roots[fn].frame_size);\n"
+        "    memset(co, 0, sizeof *co);\n"
+        "    memset(fr, 0, g_roots[fn].frame_size);\n"
+        "    co->u = fr;\n"
         "    co->gen = gen;\n"
         "    co->fn = fn;\n"
         "    co->fired = -1;\n"
@@ -379,9 +434,13 @@ static void rt_frames(struct emitter* em) {
         "    return (int32_t)i;\n"
         "}\n"
         "\n"
-        "/* The slot freed and its stacks given back: after the await copied a\n"
-        " * variable-size result off them (lang/cco.c). */\n"
+        "/* The slot freed, its frame put on its root's list and its stacks given\n"
+        " * back: after the await copied the result out of the frame and a\n"
+        " * variable-size result off the stacks (lang/cco.c). */\n"
         "static void g_co_release(int32_t i) {\n"
+        "    *(void**)g_cos[i].u = g_frames_free[g_cos[i].fn];\n"
+        "    g_frames_free[g_cos[i].fn] = g_cos[i].u;\n"
+        "    g_cos[i].u = 0;\n"
         "    g_cos[i].status = G_FREE;\n"
         "    g_cos[i].gen++;\n"
         "    g_cos[i].next = g_co_free;\n"
@@ -935,7 +994,7 @@ static void rt_tasks(struct emitter* em) {
         em,
         "/* await: 1 Some with size bytes of the result copied to dst, 0 None (a\n"
         " * stale handle, or canceled where it would wait), 2 parked. The result\n"
-        " * is the first field of every frame, at the union's start. When keep is\n"
+        " * is the first field of every frame, at the frame's start. When keep is\n"
         " * set the caller must copy any pointed-to data before g_task_release. */\n"
         "G_RT int g_await(int64_t h, void* dst, size_t size, int keep) {\n"
         "    int32_t i = g_task_slot(h);\n"
@@ -945,7 +1004,7 @@ static void rt_tasks(struct emitter* em) {
         "    struct g_co* t = &g_cos[i];\n"
         "    if (t->status == G_DONE) {\n"
         "        if (size != 0) {\n"
-        "            memcpy(dst, &t->u, size);\n"
+        "            memcpy(dst, t->u, size);\n"
         "        }\n"
         "        if (!keep) {\n"
         "            g_co_release(i);\n"
@@ -966,7 +1025,7 @@ static void rt_tasks(struct emitter* em) {
         "    int32_t i = g_task_slot(co->task);\n"
         "    if (i != 0 && g_cos[i].status == G_DONE) {\n"
         "        if (size != 0) {\n"
-        "            memcpy(dst, &g_cos[i].u, size);\n"
+        "            memcpy(dst, g_cos[i].u, size);\n"
         "        }\n"
         "        if (!keep) {\n"
         "            g_co_release(i);\n"
@@ -990,7 +1049,7 @@ static void rt_tasks(struct emitter* em) {
         " * task is dropped unawaited (lang/emit.c); 0 when there is none. */\n"
         "G_RT void* g_task_result(int64_t h) {\n"
         "    int32_t i = g_task_slot(h);\n"
-        "    return i != 0 && g_cos[i].status == G_DONE ? (void*)&g_cos[i].u : (void*)0;\n"
+        "    return i != 0 && g_cos[i].status == G_DONE ? (void*)g_cos[i].u : (void*)0;\n"
         "}\n"
         "\n"
         "/* A task dropped (lang.md 4, \"Structured\"): a finished coroutine's frame\n"

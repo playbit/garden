@@ -87,7 +87,7 @@ fn fits name str, to str, data str, info str -> bool = name.len <= NAME_MAX && t
 
 -- A request's bytes with a serial of its own, or none when a part does
 -- not fit. This and the readers below do not suspend, so their records
--- stay out of a coroutine's frame, which is static data 128 times over.
+-- stay out of the frame of every coroutine that calls them.
 fn packet op Op, purpose Use, name str, to str, data str, info str -> arr byte = {
   if !fits name to data info then return copy ""
   var r = Request { serial = nextserial (), op = op, purpose = purpose }

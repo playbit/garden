@@ -171,7 +171,7 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     eline(em, "");
     eline(em, "static void co_%s(struct g_co* co) {", rn);
     em->indent++;
-    eline(em, "struct g_fr_%s* fr = &co->u.fr_%s;", rn, rn);
+    eline(em, "struct g_fr_%s* fr = &co->u->fr_%s;", rn, rn);
     eline(em, "(void)fr;");
     eline(em, "switch (co->state) {");
     eline(em, "case 0:;");
@@ -303,7 +303,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
     {
         if (!varsize(em, pts[k])) {
             char dst[CX_MAX], base[CX_MAX];
-            snprintf(dst, sizeof dst, "g_cos[%s].u.fr_%s.p%u", slot, rn, k);
+            snprintf(dst, sizeof dst, "g_cos[%s].u->fr_%s.p%u", slot, rn, k);
             snprintf(base, sizeof base, "g_cos[%s].sbase", slot);
             eline(em, "%s = %s;", dst, vals[k]);
             copy_tuple_parts(em, g, p, 1, pts[k], dst, base);
