@@ -17,9 +17,12 @@ What moved under `sv` and the cells:
   conversions, and floating-point reductions and vector arithmetic
   translated inline; same-page regions kept when chaining (unkernel
   #193); chaining turned on in desktop Safari.
-- **The kernel.** Drivers for the browser's Bluetooth, camera, serial
-  ports, sound and USB, the options a Kubernetes node needs, and FUSE and
-  BPF fixes. `vmlinux32.wasm` is 8,772,670 bytes at df6d726 and 9,028,626
+- **The kernel.** Its one-CPU configuration, the one Garden builds
+  (`KW_SMP=0`), gained drivers for the browser's Bluetooth, camera,
+  serial ports and USB, with USB serial adapters, and squashfs, erofs's
+  LZMA, FAT and exFAT, and ISO 9660 with the code pages they read. The
+  Kubernetes and BPF options went into the SMP configuration only.
+  `vmlinux32.wasm` is 8,772,670 bytes at df6d726 and 9,028,626
   at a406e9d, 256 KB more; 2,904,794 and 3,006,300 through `gzip -9`,
   101 KB more. Garden's hook and `esr.patch` apply to it unchanged.
 - **The SDK** the page loads: `web.js` and the chunks it imports at
@@ -39,11 +42,13 @@ of the tab, one CPU, 2,048 MiB, a new browser for every run. Garden is
 main at 8dda31c9 for both arms: `sv`, the launcher, the cells built for
 the web target, and the page. Only the kernel and the SDK differ, each
 built by `host/web/build.sh` in the same VM with the same compiler; the
-df6d726 kernel built again is byte-identical to the one
+df6d726 kernel built again has the bytes of that VM's build of
+2026-11-29, and the size of the one
 [unkernel-df6d726.md](unkernel-df6d726.md) measured. Two servers gave
 the one page each its kernel and SDK. One sitting, 16 pairs of each
-workload, the order of each pair by a coin. The Mac's load average was
-1.5 to 3.7 throughout.
+workload, the order of each pair by a coin. After each of the 160
+runs, the Mac's one-minute load average read 1.3 to 3.0, its
+five-minute one 2.1 to 3.7.
 
 The guest's counter in a tab counts instructions and not time
 (docs/measurements/web-host.md), so no figure here is one a cell prints
@@ -95,9 +100,10 @@ isolated, nor whether the 12% is the emulator's code around the call
 or the kernel's.
 
 The runtime's `memset` and `memcpy` at sizes from 64 bytes to 4.6 MiB,
-the timed passes, read the same. They are loops of general-register
-loads and stores (cell/mem.c), and none of the emulator's commits is
-about those.
+the timed passes, read the same, though the emulator's data TLBs grew
+from 1,024 entries to 16,384 (8db69bc) and the 4.6 MiB copy touches
+some 2,350 pages, past the old reach and within the new. What bounds
+these loops (cell/mem.c) was not looked for.
 
 The larger kernel and SDK cost the page nothing that its first `sv`
 line shows: the pairs split both ways. Home is on screen 6 ms sooner,
@@ -106,8 +112,9 @@ start-up code runs.
 
 The df6d726 arm reads 9.03 µs and 118 ns where
 [unkernel-df6d726.md](unkernel-df6d726.md) read 9.78 µs and 122.5 ns
-for the same kernel. That sitting's Mac had a load average of 8 to 17;
-this one's 1.5 to 3.7.
+for the same kernel. That sitting's Mac had a load average of 8 to 17,
+this one's under 4, and that sitting's Garden was the legacy
+repository's aa532ad9, this one's 8dda31c9.
 
 ## Not measured
 
