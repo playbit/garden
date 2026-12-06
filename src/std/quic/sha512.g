@@ -182,3 +182,22 @@ fn finish state ref State -> arr 64 byte = {
   for i in 0..8 { crypto.putbe out[i * 8..i * 8 + 8] state.h[i] }
   out
 }
+
+-- SHA-384 is SHA-512 from other initial values, cut to 48 bytes
+-- (FIPS 180-4 sections 5.3.4 and 6.5).
+fn sha384 data str -> arr 48 byte = {
+  var state = State { }
+  state.h[0] = 0xcbbb9d5dc1059ed8
+  state.h[1] = 0x629a292a367cd507
+  state.h[2] = 0x9159015a3070dd17
+  state.h[3] = 0x152fecd8f70e5939
+  state.h[4] = 0x67332667ffc00b31
+  state.h[5] = 0x8eb44a8768581511
+  state.h[6] = 0xdb0c2e0d64f98fa7
+  state.h[7] = 0x47b5481dbefa4fa4
+  update state data
+  let full = finish state
+  var out = arr 48 byte
+  for i in 0..48 { out[i] = full[i] }
+  out
+}

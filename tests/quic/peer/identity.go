@@ -22,21 +22,25 @@ import (
 
 const dnsName = "echo.garden.test"
 
-func signingKey(ed bool) (crypto.Signer, error) {
-	if ed {
+// The p384 case signs with P-384 and SHA-384 throughout, as an ACM
+// EC_secp384r1 certificate under Amazon Root CA 4 does.
+func signingKey(test string) (crypto.Signer, error) {
+	switch test {
+	case "ed25519":
 		_, key, err := ed25519.GenerateKey(rand.Reader)
 		return key, err
+	case "p384":
+		return ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	}
 	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 }
 
 func identity(now time.Time, test string) ([]tls.Certificate, []byte, error) {
-	ed := test == "ed25519"
-	caKey, err := signingKey(ed)
+	caKey, err := signingKey(test)
 	if err != nil {
 		return nil, nil, err
 	}
-	leafKey, err := signingKey(ed)
+	leafKey, err := signingKey(test)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -73,7 +77,7 @@ func identity(now time.Time, test string) ([]tls.Certificate, []byte, error) {
 	}
 	if test == "p256" {
 		// Public CDNs may send an alternate issuer above the configured root.
-		otherKey, err := signingKey(false)
+		otherKey, err := signingKey("")
 		if err != nil {
 			return nil, nil, err
 		}

@@ -14,7 +14,7 @@ type Cursor = rec pos int, end int, bad bool
 type Key = rec
   scheme u16,
   size int,
-  bytes arr 65 byte,
+  bytes arr 97 byte,
   offset int
 
 type Cert = rec
@@ -38,7 +38,12 @@ type Cert = rec
   fromdate int,
   todate int
 
-const ECDSA u16 = 0x0403
+-- TLS 1.3 SignatureScheme values (RFC 8446 4.2.3). Each ECDSA scheme
+-- pairs one curve with one hash, as the CA/Browser Forum Baseline
+-- Requirements 7.1.3.2.2 require of certificate signatures too.
+
+const ECDSA256 u16 = 0x0403
+const ECDSA384 u16 = 0x0503
 const ED25519 u16 = 0x0807
 const MLDSA65 u16 = 0x0905
 const BAD_DATE int = -70000000000
@@ -95,7 +100,8 @@ fn signaturealgorithm der str, seq Item -> u16 = {
   var c = content seq
   let id = take der c 6
   if !done c then return 0
-  if oid der id "2a8648ce3d040302" then return ECDSA
+  if oid der id "2a8648ce3d040302" then return ECDSA256
+  if oid der id "2a8648ce3d040303" then return ECDSA384
   if oid der id "2b6570" then return ED25519
   if oid der id "608648016503040312" then return MLDSA65
   0
@@ -107,9 +113,14 @@ fn publickey der str, spki Item -> Key = {
   var alg = content (take der c 48)
   let id = take der alg 6
   if oid der id "2a8648ce3d0201" then {
-    if !oid der (take der alg 6) "2a8648ce3d030107" then return k
-    k.scheme = ECDSA
-    k.size = 65
+    let curve = take der alg 6
+    if oid der curve "2a8648ce3d030107" then {
+      k.scheme = ECDSA256
+      k.size = 65
+    } else if oid der curve "2b81040022" then {
+      k.scheme = ECDSA384
+      k.size = 97
+    } else return k
   } else if oid der id "2b6570" then {
     k.scheme = ED25519
     k.size = 32
@@ -119,7 +130,7 @@ fn publickey der str, spki Item -> Key = {
   } else return k
   let bits = take der c 3
   if !done c || !done alg || bits.end - bits.data != 1 + k.size || der[bits.data] != 0 then return Key { }
-  if k.scheme == ECDSA && der[bits.data + 1] != 4 then return Key { }
+  if (k.scheme == ECDSA256 || k.scheme == ECDSA384) && der[bits.data + 1] != 4 then return Key { }
   if k.scheme == MLDSA65 then k.offset = bits.data + 1 else {
     for i in 0..k.size { k.bytes[i] = der[bits.data + i + 1] }
   }
@@ -334,7 +345,8 @@ fn parse der str, host str -> Cert = {
 
 fn verify key ref Key, algorithm u16, message str, signature str -> bool = {
   if algorithm != key.scheme then return false
-  if algorithm == ECDSA && key.size == 65 then return p256.verify key.bytes message signature
+  if algorithm == ECDSA256 && key.size == 65 then return p256.verify key.bytes[0..65] message signature
+  if algorithm == ECDSA384 && key.size == 97 then return p384.verify key.bytes[0..97] message signature
   if algorithm == ED25519 && key.size == 32 then return ed25519.verify key.bytes[0..32] message signature
   false
 }
