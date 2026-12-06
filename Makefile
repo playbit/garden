@@ -703,7 +703,7 @@ sv-reachable:
 
 # Immutable, public assets distributed with the system. Private working-tree
 # resources are served by the source cell under its filesystem grant.
-SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon-root-ca-3.der
+SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon-root-ca-4.der
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif

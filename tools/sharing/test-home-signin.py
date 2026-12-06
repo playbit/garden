@@ -234,7 +234,7 @@ def run(host, native, network, public_account, dual):
             boot()
             if network == "public":
                 # Both enrollment forms must be refused before either Home key slot is used.
-                custom = ["ap.playbit.garden", "443", "ap.playbit.garden", "src/sys/ap/amazon-root-ca-3.der"]
+                custom = ["ap.playbit.garden", "443", "ap.playbit.garden", "src/sys/ap/amazon-root-ca-4.der"]
                 for actor, relay_args in (("alice", []), ("bob", custom)):
                     refused = subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (name + ".sock"),
                         *relay_args, unlock, (private / (actor + ".id")).read_text(), private / (actor + ".seed"),

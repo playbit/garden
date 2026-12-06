@@ -399,9 +399,9 @@ fn profiles = {
   var e = ap.Enrollment { }
   var builtin = try ap.profile "\0" e
   assert builtin.port == 443 && std.ap.equal builtin.name[0..builtin.namesize] "ap.playbit.garden"
-  assert builtin.casize == 442 && builtin.readcasize == 0 && std.ap.equal builtin.readbase "https://blob.garden"
+  assert builtin.casize == 502 && builtin.readcasize == 0 && std.ap.equal builtin.readbase "https://blob.garden"
   -- Existing public upload jobs bind this digest into their durable receipt.
-  assert hexhash (ap.providerid builtin) "026daa20714d103c406565380c24631f7884c8e40836a312a189a42318829caa"
+  assert hexhash (ap.providerid builtin) "74d0dde023dcd75cfe513ed6f69c74a4616dab5ee867605bb28c4e7076ea03a1"
   record[16] = 17
   record[17] = 82
   var relay = try ap.profile record[0..18] e

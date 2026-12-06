@@ -55,14 +55,15 @@ fn accountchanged live bool = {
 
 -- The bootstrap endpoint and its public TLS root ship with the AP client.
 -- Init grants the bound DER bytes from the initramfs system asset catalog.
-resource AMAZON_ROOT_CA_3 "sys/ap/amazon-root-ca-3.der" = v1 "18ce6cfe7bf14e60b2e347b8dfe868cb31d02ebb3ada271569f50343b46db3a4" 442
+-- Amazon Root CA 4 (P-384) anchors the AP and the blob.garden read origin.
+resource AMAZON_ROOT_CA_4 "sys/ap/amazon-root-ca-4.der" = v1 "e35d28419ed02025cfa69038cd623962458da5c695fbdea3c22b0bfb25897092" 502
 
 fn publicprofile -> Profile = {
   let name = "ap.playbit.garden"
-  var p = Profile { port = 443, uploadidport = 4434, namesize = name.len, casize = AMAZON_ROOT_CA_3.len }
+  var p = Profile { port = 443, uploadidport = 4434, namesize = name.len, casize = AMAZON_ROOT_CA_4.len }
   for b in "https://blob.garden" { push p.readbase b }
   for i in 0..name.len { p.name[i] = name[i] }
-  for i in 0..p.casize { p.ca[i] = AMAZON_ROOT_CA_3[i] }
+  for i in 0..p.casize { p.ca[i] = AMAZON_ROOT_CA_4[i] }
   p
 }
 
