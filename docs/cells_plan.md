@@ -164,31 +164,29 @@ read-only copy of the binary into every cell of a program would get most
 of it with no change to the promise. Memory per idle worker cell is not
 measured. That measurement comes before any of this work.
 
-## 3) Step C1: a ring under cross-cell channels
+## 3) Step C1: a ring between two cells
 
-In progress in its own design note (project thread "Speed up cross-cell
-channels with a ring"), which waits on three choices of yours. In short:
+Done as a library in G, [`std.ring`](../src/std/ring.g), whose top comment
+is its manual. `std.ring.make` gives the two parts of a ring. Each goes to
+its cell in a spawn's arguments or a message, and `put` and `take` then
+move fixed-size, handle-free values up to 248 bytes through two one-page
+Memory objects, one written by each side. A side with nothing to do sleeps
+on a channel and the other wakes it, so the supervisor is on the path only
+when a cell sleeps. `tests.ringlib` exercises it and times a round trip
+([measurement](measurements/ring-library.md)).
 
-- A cross-cell channel of fixed-size, handle-free values up to 240 bytes
-  moves them through two one-page Memory objects, one written by each
-  side, and uses its supervisor Channel only to wake a peer that sleeps.
-- Version 1 serves one sending cell and one receiving cell. Cloning an end
-  to a third cell retires the ring, and the channel continues through the
-  supervisor in order.
-- Depth, close and failure results match today's, so a program sees no
-  difference but time.
-- No change to `sv`, the kernel hook, the launcher or seccomp. The work is
-  in lang/crtsv.c and the idle path of lang/crt.c.
+The first version sat under cross-cell channels, in C in the runtime the
+compiler emits, so that a program saw no difference but time. Keeping a
+channel's meaning there (an end that moves on to a third cell, sends
+parked when the ring starts, close and failure results) took about four
+times the code of the queue. A program that wants the speed now says so by
+using the library, and channels stay what they were. Nothing changed in
+`sv`, the kernel hook, the launcher, seccomp, the compiler or its runtime.
 
-Acceptance: a round trip between two running cells under 1 µs on a quiet
-machine, `tests/hello` unchanged, and no loss when the peer sleeps.
-
-Left for after version 1, by need: one ring read by a pool of workers,
-values over 240 bytes, and how long an idle cell polls before it sleeps
-(the prototype ran from 355 ns to 4.1 µs a round trip on that choice).
-
-The same ring serves `spawn cell` and `spawn prog` children alike. It
-treats the peer as untrusted in both cases.
+Left for later, by need: one ring read by a pool of workers, values over
+248 bytes, a ring that knows its value type (G has no types with a type
+parameter), and how long an idle cell looks before it sleeps (2,000 looks
+today, not compared with other choices).
 
 ## 4) Step C2: typed views of a Memory object
 
@@ -287,7 +285,7 @@ and returns the reply together?
 
 ```mermaid
 flowchart LR
-    C1["C1 ring"] --> C2a["C2a typed views"]
+    C1["C1 ring (done)"] --> C2a["C2a typed views"]
     C2a --> C3["C3 lending"]
     C3 --> C2b["C2b fast views of lent memory"]
     C1 -.-> M["measure on a quiet machine"]
