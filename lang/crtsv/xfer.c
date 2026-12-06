@@ -1,0 +1,186 @@
+/* lang/crtsv/xfer.c: what crosses with a message, the capabilities' drop,
+ * and the records of what arrives. The first part of the generated
+ * runtime's side toward sv (docs/lang.md 4, docs/mailbox.md 9), whose
+ * design lang/crtsv.c says. Not a translation unit: lang/crtsv.c reads this
+ * file with #embed and writes it into each program's C, behind the tables
+ * and channel operations of lang/crt.c and before lang/crtsv/handles.c. */
+
+/* The counts of the boot channel's record: its endpoint is the cell's for
+ * its life (lang.md 2), so its handles' drops never reach zero and a
+ * handle of it that leaves is always a clone. */
+#define G_HELD_FOR_LIFE ((int32_t)1 << 30)
+
+/* What the channel operations of lang/crt.c call stays out of line, as the
+ * byte queue does: inlined, it grew g_send and the scheduler and cost the
+ * round trip between two coroutines a nanosecond in ten
+ * (docs/measurements/lang-a7-actors.md). */
+#define G_COLD static __attribute__((noinline))
+
+static void g_promote(struct g_chan* ch);
+
+/* Why g_sv_msg did not send, when no close did it: every slot of the queue
+ * is used, or sv will not carry these handles on this channel. A failed
+ * try names it (lang/cco.c try_fail). */
+enum { G_NO_ROOM = 1, G_NO_WAY };
+static uint8_t g_refused;
+
+static void g_sv_drop(uint64_t h) {
+    if (hcall(SYS_OP_CAP_DROP, h, 0, 0, 0, 0, 0) != 0) {
+        G_FAIL("channel: sv refused the drop of a capability\n");
+    }
+}
+
+/* A MSG_RECV of n credits pushed: the next doorbell serves it, the WAIT's
+ * when the cell has nothing else to do. cell/hcall.c keeps the slots of at
+ * most SYS_CQ_ENTRIES pushed pulls between two doorbells, so the ring is
+ * rung before one more. */
+static void g_pull_push(int64_t h, uint32_t n) {
+    if (g_pulls == SYS_CQ_ENTRIES) {
+        hcall_flush();
+        g_pulls = 0;
+        g_rings++;
+    }
+    cell_msg_recv(h, n);
+    g_pulls++;
+}
+
+/* One credit per receiver parked on the record, at most what a completion
+ * queue holds; a settling record pulls once the queue was read out. */
+G_COLD void g_sv_pull(struct g_chan* ch) {
+    if (ch->sv_r == 0 || ch->closed_r || ch->settling) {
+        return;
+    }
+    uint32_t want = 0;
+    for (int32_t n = ch->recvq; n != 0 && want < SYS_CQ_ENTRIES; n = g_node(n)->next) {
+        want++;
+    }
+    if (ch->credits < want) {
+        g_pull_push(ch->sv_r, want - ch->credits);
+        ch->credits = want;
+        ch->asked = g_rings;
+    }
+}
+
+/* Room in the record's stash for a value of size bytes: where its bytes
+ * go, or 0. The stash is SYS_CQ_ENTRIES values, what a queue could hold
+ * unasked, in at most a page of bytes, which is one message of the largest
+ * size; it is taken from the arena at its first value, so a record that
+ * never holds one costs none, and an arena with no room for it is no room
+ * for the value. The input events' record has its own from the start,
+ * SYS_INPUT_QUEUE values (g_events_open). */
+static uint8_t* g_stash_alloc(struct g_chan* ch, int64_t size) {
+    if (ch->room == 0) {
+        int64_t  all = (int64_t)SYS_CQ_ENTRIES * g_entry(ch->elem);
+        uint32_t room =
+            ch->elem != 0 && all < (int64_t)SYS_PAGE_SIZE ? (uint32_t)all : (uint32_t)SYS_PAGE_SIZE;
+        uint32_t at = g_arena_find(room);
+        if (at == UINT32_MAX) {
+            return (uint8_t*)0;
+        }
+        ch->count = 0;
+        ch->head = 0;
+        ch->tail = 0;
+        ch->cap = SYS_CQ_ENTRIES;
+        ch->off = at;
+        ch->room = room;
+    }
+    return g_buf_alloc(ch, size);
+}
+
+/* The records free for a channel that arrives. Bound: the table. */
+static uint32_t g_chan_free(void) {
+    uint32_t n = 0;
+    for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+        n += !g_chans[i].live;
+    }
+    return n;
+}
+
+/* The first stashed value into dst: 1, or 0 when there is none. */
+static int g_sv_stashed(struct g_chan* ch, void* dst) {
+    int64_t  size = 0;
+    uint8_t* p = g_buf_first(ch, &size);
+    if (p == (uint8_t*)0) {
+        return 0;
+    }
+    g_msg_take(ch->tag, dst, p, size);
+    g_buf_pop(ch);
+    return 1;
+}
+
+static void g_settled(struct g_chan* ch) {
+    if (ch->settling) {
+        ch->settling = 0;
+        g_settling--;
+    }
+}
+
+/* A record for a capability that arrived: a wchan's with SEND, or an
+ * rchan's with RECV, counted from here with no credit. A capability the
+ * pull refuses is no endpoint with RECV: its record reads as closed. */
+static int64_t g_chan_import(uint64_t cap, int recv, uint32_t tag) {
+    int64_t        i = g_chan_slot();
+    struct g_chan* ch = &g_chans[i];
+    ch->elem = g_msgs[tag].take ? 0 : g_msgs[tag].size;
+    ch->tag = tag;
+    ch->sv = 1;
+    ch->foreign = 1;
+    ch->live = 1;
+    if (!recv) {
+        ch->writers = 1;
+        ch->sv_w = (int64_t)cap;
+        return i;
+    }
+    ch->readers = 1;
+    ch->sv_r = (int64_t)cap;
+    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, cap, 0, 0, 0, 0, 0) != 0) {
+        ch->closed_r = 1;
+        return i;
+    }
+    ch->settling = 1;
+    g_settling++;
+    return i;
+}
+
+/* The boot channel with the directions granted by the starter, made
+ * before main runs (g_boot_start) when the program has an endpoint T
+ * (lang.md 4), so that what the peer sent before the first use of it is
+ * kept for its first recv, whatever else the cell received on first. */
+G_RT int64_t g_boot_open(uint32_t tag) {
+    int            recv = (g_boot->boot_rights & SYS_RIGHT_RECV) != 0;
+    int            send = (g_boot->boot_rights & SYS_RIGHT_SEND) != 0;
+    int64_t        index = g_chan_import(g_boot->boot_cap, recv, tag);
+    struct g_chan* ch = &g_chans[index];
+    if (send)
+        ch->sv_w = (int64_t)g_boot->boot_cap;
+    ch->closed_r |= !recv;
+    ch->closed_w = !send;
+    ch->writers = G_HELD_FOR_LIFE;
+    ch->readers = G_HELD_FOR_LIFE;
+    return index;
+}
+
+/* The record of the cell's frame or input events (std.display.frames T, std.input.events T,
+ * lang.md 2), made before main runs when the program has one: a record
+ * of sv's with no capability, fed by the FRAME or INPUT events of the
+ * queue as an endpoint's is by its messages, and the cell's for its life,
+ * as the boot channel's. With stash, its stash of that many values is
+ * taken here, before main makes a buffer, else at its first value as
+ * another record's is (g_stash_alloc). */
+G_RT int64_t g_events_open(uint32_t tag, int64_t stash) {
+    int64_t        i = g_chan_slot();
+    struct g_chan* ch = &g_chans[i];
+    ch->elem = g_msgs[tag].size;
+    ch->tag = tag;
+    ch->sv = 1;
+    ch->live = 1;
+    ch->writers = G_HELD_FOR_LIFE;
+    ch->readers = G_HELD_FOR_LIFE;
+    ch->events = 1;
+    if (stash != 0) {
+        ch->cap = stash;
+        ch->room = (uint32_t)(stash * g_entry(ch->elem));
+        ch->off = g_arena_take(ch->room);
+    }
+    return i;
+}

@@ -1,0 +1,215 @@
+/* lang/crtsv/handles.c: the handles of a value on their way out and in, by
+ * the message type's descriptor. Part of the generated runtime's side
+ * toward sv (lang/crtsv.c): written into each program's C behind
+ * lang/crtsv/xfer.c and before lang/crtsv/send.c. */
+
+/* One handle of a message prepared: the capability that goes, which is
+ * the side's own when this is its last handle in the cell, else a clone
+ * of it; a Memory or Cell capability goes as it is. Nothing changes in
+ * the record until sv has the message. 1, or 0 when the handle cannot go:
+ * its record holds no capability any more. Decision: a capability that
+ * arrived and that sv will not clone with the right its field's type
+ * says is not what the sender called it; it goes whole, as it came, and
+ * the record it leaves reads as closed, so that passing a peer's word on
+ * never ends the cell. */
+static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
+    uint64_t cap = (uint64_t)*field;
+    uint8_t  made = 0;
+    if (x->n == SYS_MSG_CAPS) {
+        G_FAIL("send: more than SYS_MSG_CAPS handles in a message\n");
+    }
+    if (kind != G_K_CAP) {
+        struct g_chan* ch = g_chan_at(*field);
+        if (!ch->sv) {
+            g_promote(ch);
+        }
+        int64_t own = kind == G_K_W ? ch->sv_w : ch->sv_r;
+        if (own == 0) {
+            return 0;
+        }
+        cap = (uint64_t)own;
+        if ((kind == G_K_W ? ch->writers : ch->readers) != 1) {
+            int64_t c = hcall(
+                SYS_OP_CAP_CLONE,
+                (uint64_t)own,
+                (kind == G_K_W ? SYS_RIGHT_SEND : SYS_RIGHT_RECV) | SYS_RIGHT_DELEGATE,
+                0,
+                0,
+                0,
+                0);
+            if (c > 0) {
+                cap = (uint64_t)c;
+                made = 1;
+            } else if (!ch->foreign || (c != SYS_E_RIGHTS && c != SYS_E_INVALID)) {
+                G_FAIL("send: sv refused the clone of a channel's capability\n");
+            }
+        }
+    } else if (cap == 0) {
+        G_FAIL("send: a field holds no capability\n");
+    }
+    x->caps[x->n] = (struct sys_attachment){ cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    x->field[x->n] = field;
+    x->kind[x->n] = kind;
+    x->made[x->n] = made;
+    x->n++;
+    return 1;
+}
+
+/* Every handle of the value at p, a message of type tag, prepared into x
+ * in the descriptor's order; a None holds none. 1, or 0 when one of them
+ * cannot go (g_out_one): the caller gives up what was prepared. */
+G_RT int g_msg_out(uint32_t tag, void* p, struct g_xfer* x) {
+    const struct g_msgt* m = &g_msgs[tag];
+    for (uint32_t k = 0; k < m->ncaps; k++) { /* Bound: the descriptor */
+        const struct g_capd* d = &g_caps[m->caps + k];
+        if (d->opt != 0 && ((const uint8_t*)p)[d->opt - 1] == 0) {
+            continue;
+        }
+        if (!g_out_one(x, (int64_t*)(void*)((uint8_t*)p + d->off), d->kind)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* sv has the message: each handle left its holder. The record lets go of
+ * the capability it gave away whole, and its count falls as a drop's
+ * does; the sender's field is no handle from here. */
+static void g_out_sent(struct g_xfer* x) {
+    for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        int64_t* field = x->field[i];
+        if (x->kind[i] != G_K_CAP) {
+            struct g_chan* ch = g_chan_at(*field);
+            if (!x->made[i]) {
+                int64_t moved = (int64_t)x->caps[i].handle;
+                /* Both directions of a duplex boot endpoint can share this handle. */
+                if (ch->sv_w == moved) {
+                    ch->sv_w = 0;
+                    ch->closed_w = 1;
+                }
+                if (ch->sv_r == moved) {
+                    g_settled(ch);
+                    ch->sv_r = 0;
+                    ch->closed_r = 1;
+                    ch->credits = 0;
+                    g_chan_closed(ch, &ch->recvq, &ch->recvq_tail);
+                }
+            }
+            if (x->kind[i] == G_K_W)
+                g_wchan_drop(*field);
+            else
+                g_rchan_drop(*field);
+        }
+        *field = 0;
+    }
+}
+
+/* sv refused the message: nothing moved, and the clones made for it go. */
+static void g_out_refused(struct g_xfer* x) {
+    for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        if (x->made[i]) {
+            g_sv_drop(x->caps[i].handle);
+        }
+    }
+}
+
+/* The capabilities of an event into x. */
+static void g_xfer_event(struct g_xfer* x, const struct sys_event* e) {
+    x->n = e->ncaps <= SYS_MSG_CAPS ? e->ncaps : SYS_MSG_CAPS;
+    x->i = 0;
+    x->recs = 0;
+    for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        x->caps[i].handle = e->caps[i];
+    }
+}
+
+/* The handle fields of the value at p, of type tag, against the
+ * capabilities in x, in order: counted when take is 0 (x->i says how many
+ * the value needs, x->recs how many of them are channels, which take a
+ * record each), each made the field's handle when it is 1. */
+G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take) {
+    const struct g_msgt* m = &g_msgs[tag];
+    for (uint32_t k = 0; k < m->ncaps; k++) { /* Bound: the descriptor */
+        const struct g_capd* d = &g_caps[m->caps + k];
+        if (d->opt != 0 && ((const uint8_t*)p)[d->opt - 1] == 0) {
+            continue;
+        }
+        if (!take) {
+            x->i++;
+            x->recs += d->kind != G_K_CAP;
+            continue;
+        }
+        int64_t* field = (int64_t*)(void*)((uint8_t*)p + d->off);
+        uint64_t cap = x->caps[x->i++].handle;
+        if (d->kind == G_K_CAP) {
+            *field = (int64_t)cap;
+        } else {
+            *field = g_chan_import(cap, d->kind == G_K_R, d->tag);
+        }
+    }
+}
+
+/* The capabilities of a message nobody here takes, retired. */
+static void g_xfer_retire(const struct g_xfer* x) {
+    for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        g_sv_drop(x->caps[i].handle);
+    }
+}
+
+/* Every handle of the value at p dropped: a stashed value nobody will
+ * receive. Bound: a record's drop may drop another record's stash, each
+ * record once. */
+static void g_msg_drop(uint32_t tag, void* p) {
+    const struct g_msgt* m = &g_msgs[tag];
+    for (uint32_t k = 0; k < m->ncaps; k++) { /* Bound: the descriptor */
+        const struct g_capd* d = &g_caps[m->caps + k];
+        if (d->opt != 0 && ((const uint8_t*)p)[d->opt - 1] == 0) {
+            continue;
+        }
+        int64_t* field = (int64_t*)(void*)((uint8_t*)p + d->off);
+        if (d->kind == G_K_W) {
+            g_wchan_drop(*field);
+        } else if (d->kind == G_K_R) {
+            g_rchan_drop(*field);
+        } else if (*field != 0) {
+            g_sv_drop((uint64_t)*field);
+        }
+        *field = 0;
+    }
+}
+
+/* What the cell took and no coroutine received (Decision, see the head). */
+static void g_stash_drop(struct g_chan* ch) {
+    int64_t size = 0;
+    for (uint8_t* p = g_buf_first(ch, &size); p != (uint8_t*)0; p = g_buf_first(ch, &size)) {
+        g_msg_drop(ch->tag, p); /* Bound: the stash's values */
+        g_buf_pop(ch);
+        g_untaken++;
+    }
+}
+
+/* The last handle of a side dropped: the cell's capability goes, and sv
+ * tells whoever waits on the other side. The record is free when both
+ * sides are gone. */
+G_COLD void g_sv_last_w(struct g_chan* ch) {
+    if (ch->sv_w != 0) {
+        g_sv_drop((uint64_t)ch->sv_w);
+        ch->sv_w = 0;
+    }
+    if (ch->readers == 0) {
+        ch->live = 0;
+    }
+}
+
+G_COLD void g_sv_last_r(struct g_chan* ch) {
+    g_stash_drop(ch);
+    g_settled(ch);
+    ch->credits = 0;
+    if (ch->sv_r != 0) {
+        g_sv_drop((uint64_t)ch->sv_r);
+        ch->sv_r = 0;
+    }
+    if (ch->writers == 0) {
+        ch->live = 0;
+    }
+}

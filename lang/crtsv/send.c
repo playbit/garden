@@ -1,0 +1,352 @@
+/* lang/crtsv/send.c: MSG_SEND of a value, the promotion of a record, and
+ * send and recv on a record that crosses. Part of the generated runtime's
+ * side toward sv (lang/crtsv.c): written into each program's C behind
+ * lang/crtsv/handles.c and before lang/crtsv/events.c. */
+
+/* The value at src, size bytes of the record's message type, as one
+ * MSG_SEND: its bytes through RAM when they lie elsewhere or hold handles
+ * (the copy goes with the handle fields zeroed), its handles as the
+ * message's capabilities. 1 sent, *seq 0 when it completed at once, else
+ * the seq its TAKEN or CLOSED names; 0 not sent, g_refused saying why when
+ * no close did it; 3 not now, with SYS_MSG_NOW. Decision: nothing a peer
+ * can bring about ends the cell here. Every slot of the queue used is
+ * false (G_NO_ROOM), since sv has no event for room and the queue's depth
+ * and fill are the other side's choice (docs/mailbox.md 3); a refusal of
+ * the capability closes a record whose capability arrived, which is then
+ * no endpoint with SEND; a refusal of a message with handles, or of an
+ * empty one, is false (G_NO_WAY): sv carries no handle of a channel
+ * through that channel, and a handle that arrived may be one, and a
+ * port's end takes no empty message. Any other refusal is a bug in the
+ * program and ends the cell. */
+G_COLD int g_sv_msg(struct g_chan* ch, void* src, int64_t size, uint32_t flags, int64_t* seq) {
+    const struct g_msgt* m = &g_msgs[ch->tag];
+    const uint8_t*       p = (const uint8_t*)src;
+    int64_t              n = size;
+    struct g_xfer        x;
+    *seq = 0;
+    g_refused = 0;
+    if (ch->closed_w) {
+        return 0;
+    }
+    if (m->elem != 0) { /* an arr: its elements alone (lang/cmsg.c) */
+        p += 8;
+        n -= 8;
+    } else if (m->size == 0) {
+        G_FAIL("send: a value of this type does not cross cells\n");
+    }
+    if (n < 0 || n > (int64_t)SYS_MSG_MAX) {
+        G_FAIL("send: a message larger than SYS_MSG_MAX\n");
+    }
+    x.n = 0;
+    if (!g_msg_out(ch->tag, src, &x)) {
+        g_out_refused(&x);
+        g_refused = G_NO_WAY;
+        return 0;
+    }
+    uint64_t a = (uint64_t)(uintptr_t)p;
+    if (x.n != 0 || (n != 0 && (a < SYS_CELL_RAM_IPA || a + (uint64_t)n > SYS_BOOT_END))) {
+        memcpy(g_bounce, p, (size_t)n);
+        for (uint32_t i = 0; i < x.n; i++) { /* Bound: SYS_MSG_CAPS */
+            memset(g_bounce + ((const uint8_t*)x.field[i] - (const uint8_t*)src), 0, 8);
+        }
+        p = g_bounce;
+    }
+    int64_t r = hcall_flags(
+        SYS_OP_MSG_SEND,
+        flags,
+        (uint64_t)ch->sv_w,
+        n != 0 ? (uint64_t)(uintptr_t)p : 0, /* an empty payload has no address */
+        (uint64_t)n,
+        x.n != 0 ? (uint64_t)(uintptr_t)x.caps : 0,
+        x.n,
+        0);
+    if (r >= 0) {
+        g_out_sent(&x);
+        *seq = r;
+        return 1;
+    }
+    g_out_refused(&x);
+    g_refused = 0; /* a send inside a promotion above may have left its own */
+    if (r == SYS_E_CLOSED) {
+        ch->closed_w = 1;
+        return 0;
+    }
+    if (r == SYS_E_FULL) {
+        g_refused = G_NO_ROOM;
+        return (flags & SYS_MSG_NOW) != 0 ? 3 : 0;
+    }
+    if (r == SYS_E_INVALID || r == SYS_E_RIGHTS) {
+        if (x.n != 0 || n == 0) { /* an empty message: a port's end takes none */
+            g_refused = G_NO_WAY;
+            return 0;
+        }
+        if (ch->foreign) {
+            ch->closed_w = 1;
+            return 0;
+        }
+    }
+    G_FAIL("send: refused by sv\n");
+}
+
+/* A record becomes a Channel of sv, at the first handle of it that leaves
+ * the cell: its depth the buffer's count, SEND on one endpoint and RECV
+ * on the other, the cell counted on it before anything is sent. What the
+ * record buffered enters the Channel's buffer in order, each send
+ * complete at once since the depth is the count; then what its parked
+ * senders hold, each woken or left parked on its seq; a select parked
+ * with a send case is woken to try again. The parked receivers stay and
+ * are pulled for. The record counts as held on both sides until that is
+ * done, so that a value in it that carries the record's own last handle
+ * away does not take the capability the rest is sent with. A buffered
+ * value sv will not carry (it holds a handle of this very channel) is
+ * dropped and counted: its sender was told true when it was buffered, as
+ * the sender of any value nobody comes to receive was. A parked sender
+ * whose value sv refuses, for that or since all 16 slots are the
+ * buffer's, is told false with the reason. Bound: a value's handles may
+ * promote other records, each record once. */
+static void g_promote(struct g_chan* ch) {
+    static uint64_t      other; /* in RAM: sv writes endpoint 1's handle here */
+    const struct g_msgt* m = &g_msgs[ch->tag];
+    if (m->size == 0 && m->elem == 0) {
+        G_FAIL("channel: values of its type do not cross cells\n");
+    }
+    if (ch->cap > (int64_t)SYS_CHANNEL_DEPTH) {
+        G_FAIL(
+            "channel: a buffer of more than SYS_CHANNEL_DEPTH values does not cross "
+            "cells\n");
+    }
+    int64_t w = hcall(
+        SYS_OP_CHANNEL_CREATE,
+        (uint64_t)(uintptr_t)&other,
+        (uint64_t)ch->cap,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        0,
+        0);
+    if (w <= 0) {
+        G_FAIL("channel: sv has no room for a Channel (SYS_OBJECTS_SHARE objects a program)\n");
+    }
+    int64_t r = (int64_t)other;
+    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)r, 0, 0, 0, 0, 0) != 0) {
+        G_FAIL("channel: sv refused the pull on a new Channel\n");
+    }
+    int receivers = ch->readers != 0;
+    ch->sv = 1;
+    ch->sv_w = w;
+    ch->sv_r = r;
+    ch->writers++;
+    ch->readers++;
+    int64_t size = 0;
+    int64_t seq = 0;
+    for (uint8_t* p = g_buf_first(ch, &size); p != (uint8_t*)0; p = g_buf_first(ch, &size)) {
+        if (receivers && (g_sv_msg(ch, p, size, 0, &seq) != 1 || seq != 0)) {
+            g_msg_drop(ch->tag, p);
+            g_untaken++;
+        }
+        g_buf_pop(ch); /* Bound: the buffer's values */
+    }
+    int32_t head = 0;
+    int32_t tail = 0;
+    for (int32_t n = g_q_pop(&ch->sendq, &ch->sendq_tail); n != 0;
+         n = g_q_pop(&ch->sendq, &ch->sendq_tail)) { /* Bound: the parked senders */
+        struct g_wait* wn = g_node(n);
+        if (g_cos[n / (int32_t)G_WAIT_MAX].status == G_WAIT_SELECT) {
+            g_fire(n, -2);
+        } else if (g_sv_msg(ch, wn->data, wn->size, 0, &seq) != 1) {
+            g_cos[n / (int32_t)G_WAIT_MAX].refused = g_refused;
+            g_fire(n, -3); /* false, for the reason kept (g_send_resume) */
+        } else if (seq == 0) {
+            g_fire(n, n % (int32_t)G_WAIT_MAX);
+        } else {
+            wn->seq = seq;
+            g_q_push(&head, &tail, n);
+        }
+    }
+    ch->sendq = head;
+    ch->sendq_tail = tail;
+    ch->room = 0; /* the buffer goes back to the arena; a stash comes with a need */
+    ch->cap = 0;
+    if (--ch->readers != 0) {
+        g_sv_pull(ch);
+    } else {
+        g_sv_last_r(ch);
+    }
+    if (--ch->writers == 0) {
+        g_sv_last_w(ch);
+    }
+}
+
+/* send on a record that crosses: 1 true; 0 false (no receiver is left,
+ * the queue has no slot, sv will not carry the value's handles there, or
+ * canceled where it would wait), the coroutine's refused saying which
+ * when it is not a close; 2 parked on the seq of a pending send. */
+G_COLD int g_sv_send(struct g_chan* ch, int64_t h, void* src, int64_t size) {
+    struct g_co* me = &g_cos[g_current];
+    int64_t      seq = 0;
+    if (g_sv_msg(ch, src, size, me->canceled ? SYS_MSG_NOW : 0, &seq) != 1) {
+        me->refused = g_refused;
+        return 0;
+    }
+    if (seq == 0) {
+        return 1;
+    }
+    me->nwait = 0;
+    g_register(h, src, size, 1);
+    me->w[0].seq = seq;
+    g_park(G_WAIT_CHAN, 1);
+    return 2;
+}
+
+/* recv on a record that crosses: 1 Some, from the stash; 0 None (sv said
+ * no sender is left and the stash is drained, or canceled where it would
+ * wait); 2 parked, with a credit pulled for it. */
+G_COLD int g_sv_recv(struct g_chan* ch, int64_t h, void* dst) {
+    if (g_sv_stashed(ch, dst)) {
+        return 1;
+    }
+    if (ch->closed_r || g_cos[g_current].canceled) {
+        return 0;
+    }
+    g_cos[g_current].nwait = 0;
+    g_register(h, dst, 0, 0);
+    g_park(G_WAIT_CHAN, 1);
+    return 2;
+}
+
+G_RT uint8_t g_randombytes(void* dst, int64_t n) {
+    if (n < 1 || n > SYS_RANDOM_MAX)
+        return 0;
+    if (hcall(SYS_OP_RANDOM, (uintptr_t)g_bounce, (uint64_t)n, 0, 0, 0, 0) != 0)
+        return 0;
+    memcpy(dst, g_bounce, (size_t)n);
+    cell_erase(g_bounce, (size_t)n);
+    return 1;
+}
+
+/* A duplex mailbox has no G channel record. Its only reader pulls exactly
+ * once and cancels the credit before returning to the scheduler. */
+G_RT int64_t g_mail_offer(int64_t control, const void* bytes, int64_t size) {
+    struct g_chan* ch = g_chan_at(control);
+    if (size < 0 || size > SYS_MSG_MAX || !ch->sv)
+        return SYS_E_INVALID;
+    if (!ch->sv_w || ch->closed_w)
+        return SYS_E_CLOSED;
+    int64_t        peer = 0;
+    const uint32_t duplex = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    int64_t        port = cell_channel_create(
+        SYS_CHANNEL_DEPTH, duplex, duplex | SYS_RIGHT_TRANSFER, &peer);
+    if (port < 0)
+        return port;
+    int64_t result = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, port, 0, 0, 0, 0, 0);
+    if (result >= 0) {
+        struct sys_attachment end = { (uint64_t)peer, duplex, SYS_CAP_MOVE };
+        memcpy(g_bounce, bytes, (size_t)size);
+        result = cell_msg_send_attached(ch->sv_w, size ? g_bounce : NULL, size, &end, 1, 0);
+    }
+    if (result >= 0)
+        return port;
+    g_sv_drop(peer);
+    g_sv_drop(port);
+    return result;
+}
+
+G_RT int g_mail_write(int64_t port, const void* bytes, int64_t size, int64_t gift) {
+    int64_t result = SYS_E_BOUNDS;
+    if (size >= 0 && size <= SYS_MSG_MAX) {
+        struct sys_attachment mem = { (uint64_t)gift, SYS_RIGHT_READ, SYS_CAP_MOVE };
+        memcpy(g_bounce, bytes, (size_t)size);
+        result = cell_msg_send_attached(
+            port, size ? g_bounce : NULL, size, &mem, gift != 0, SYS_MSG_NOW);
+    }
+    if (result < 0 && gift)
+        g_sv_drop(gift);
+    return result >= 0;
+}
+
+G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
+    int64_t result = hcall(SYS_OP_MSG_RECV, port, 1, 0, 0, 0, 0);
+    if (result > 0 || result == SYS_E_CLOSED) {
+        int64_t cancel = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, port, 0, 0, 0, 0, 0);
+        if (cancel < 0)
+            return cancel;
+    }
+    for (uint32_t k = 0; k < SYS_CQ_ENTRIES; k++) {
+        const struct sys_event* e = cell_event_peek(k);
+        if (!e)
+            break;
+        if (e->endpoint != (uint64_t)port)
+            continue;
+        if (e->kind == SYS_EVENT_CLOSED) {
+            cell_event_remove(k);
+            return SYS_E_CLOSED;
+        }
+        if (e->kind != SYS_EVENT_MESSAGE)
+            continue;
+        if (e->size > capacity || e->ncaps > 1
+            || (e->ncaps && hcall(SYS_OP_MEM_MAP, e->caps[0], 0, 0, 0, 0, 0) < 0))
+        {
+            for (uint32_t i = 0; i < e->ncaps; i++)
+                g_sv_drop(e->caps[i]);
+            result = SYS_E_INVALID;
+        } else {
+            memcpy(out, e->payload, e->size);
+            *gift = e->ncaps ? (int64_t)e->caps[0] : 0;
+            result = e->size;
+        }
+        cell_event_remove(k);
+        return result;
+    }
+    return result < 0 ? result : SYS_E_BUSY;
+}
+/* sendraw (lang.md 2): n bytes at p as one message on the channel h, with
+ * a READ clone of the Memory capability gift when it is not 0, the
+ * giver's handle and mapping kept. 1 sent, at once or pending (nobody
+ * waits on its TAKEN); 0 when the peer's queue is full, its direction
+ * closed, a device write failed, or an empty message met a port. Other
+ * refusals are errors in the caller. */
+G_RT int g_sendraw(int64_t h, const void* p, int64_t n, int64_t gift, int fresh) {
+    struct g_chan*        ch = g_chan_at(h);
+    struct sys_attachment caps[1] = { 0 };
+    if (ch->sv && ch->closed_w) {
+        if (fresh && gift)
+            g_sv_drop(gift);
+        return 0;
+    }
+    if (!ch->sv || ch->sv_w == 0) {
+        G_FAIL("sendraw: the channel does not cross cells\n");
+    }
+    if (n < 0 || n > (int64_t)SYS_MSG_MAX) {
+        G_FAIL("sendraw: a message larger than SYS_MSG_MAX\n");
+    }
+    if (gift != 0) {
+        uint32_t rights = SYS_RIGHT_READ | SYS_RIGHT_DELEGATE;
+        int64_t  c = fresh ? gift : hcall(SYS_OP_CAP_CLONE, (uint64_t)gift, rights, 0, 0, 0, 0);
+        if (c <= 0) {
+            G_FAIL("sendraw: the gift cannot be cloned\n");
+        }
+        caps[0] = (struct sys_attachment){ (uint64_t)c, rights, SYS_CAP_MOVE };
+    }
+    uint64_t a = (uint64_t)(uintptr_t)p;
+    if (n != 0 && (a < SYS_CELL_RAM_IPA || a + (uint64_t)n > SYS_BOOT_END)) {
+        memcpy(g_bounce, p, (size_t)n);
+        p = g_bounce;
+    }
+    int64_t r = hcall(
+        SYS_OP_MSG_SEND,
+        (uint64_t)ch->sv_w,
+        n != 0 ? (uint64_t)(uintptr_t)p : 0, /* an empty payload has no address */
+        (uint64_t)n,
+        gift != 0 ? (uint64_t)(uintptr_t)caps : 0,
+        gift != 0 ? 1 : 0,
+        0);
+    if (r >= 0) {
+        return 1;
+    }
+    if (gift != 0) {
+        g_sv_drop(caps[0].handle); /* nothing moved */
+    }
+    if (r == SYS_E_FULL || r == SYS_E_CLOSED || r == SYS_E_IO || (n == 0 && r == SYS_E_INVALID)) {
+        return 0; /* the last: a port's end takes no empty message */
+    }
+    G_FAIL("sendraw: refused by sv\n");
+}
