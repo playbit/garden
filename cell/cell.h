@@ -409,6 +409,11 @@ void*    cell_stack_buffer(uint32_t k);
 void     cell_stack_claim(const void* end);
 void     cell_stack_unoffer(const void* address);
 uint64_t cell_pool_free(void);
+/* pages contiguous pages of the pool, zero and committed, which the cell
+ * keeps for its life and never gives back: the coroutine frames lang
+ * emits (lang/crt.c). NULL when the pool has no such run, or sv refused
+ * a unit of RAM for it, after which the cell must end. */
+void* cell_pool_run(uint32_t pages);
 
 /* Every app defines this. Runs once after the runtime is up; if it returns
  * the cell exits with code 0. */

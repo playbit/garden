@@ -11,7 +11,8 @@
  * of the frame (cvar, lang/emit.c), so the jump passes no declaration
  * whose value is read after it; the frame struct is written to the types
  * after the body, when every field is known, and all frames form one
- * union, the frames enum of lang.md 4, in the table lang/crt.c declares.
+ * union, the frames enum of lang.md 4, of which a coroutine's record in
+ * lang/crt.c's table points to the variant of its root, at that size.
  * A coroutine called directly is inlined into its caller (lang/ccall.c
  * xinline), so its suspension points are the caller's resume points and
  * its variable-size result is copied in the same run. There are no
@@ -171,7 +172,7 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     eline(em, "");
     eline(em, "static void co_%s(struct g_co* co) {", rn);
     em->indent++;
-    eline(em, "struct g_fr_%s* fr = &co->u.fr_%s;", rn, rn);
+    eline(em, "struct g_fr_%s* fr = &co->u->fr_%s;", rn, rn);
     eline(em, "(void)fr;");
     eline(em, "switch (co->state) {");
     eline(em, "case 0:;");
@@ -303,7 +304,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
     {
         if (!varsize(em, pts[k])) {
             char dst[CX_MAX], base[CX_MAX];
-            snprintf(dst, sizeof dst, "g_cos[%s].u.fr_%s.p%u", slot, rn, k);
+            snprintf(dst, sizeof dst, "g_cos[%s].u->fr_%s.p%u", slot, rn, k);
             snprintf(base, sizeof base, "g_cos[%s].sbase", slot);
             eline(em, "%s = %s;", dst, vals[k]);
             copy_tuple_parts(em, g, p, 1, pts[k], dst, base);
