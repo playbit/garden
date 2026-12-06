@@ -6,7 +6,8 @@
  * type, global, persist, const or raw) and goes on, so a file reports one
  * error per wrong definition. A ";" is the character or the end of a line
  * the lexer read as one (lang.md 2, "Semicolons"); the parser tells them
- * apart only to name what it got.
+ * apart to name what it got, and to pass over a line's end before an
+ * enum's "|" or an if's else.
  *
  * Decisions where lang.md leaves the grammar open are marked "Decision:".
  */
@@ -1273,6 +1274,15 @@ static uint32_t parse_if(struct parser* p) {
     uint32_t then = parse_stmt(p);
     if (then == 0) {
         return 0;
+    }
+    /* Decision (lang.md 2, "Semicolons"): no statement begins with else, so
+     * a line that does continues this if, the nearest one still open, and
+     * the ";" its line break supplied is passed over. One the text wrote
+     * ends the if. */
+    if (kind(p) == T_SEMI && tok_at(p, p->pos)->len == 0
+        && kind_at(p, code_after(p, p->pos)) == T_ELSE)
+    {
+        advance(p);
     }
     uint32_t els = 0;
     if (accept(p, T_ELSE)) {

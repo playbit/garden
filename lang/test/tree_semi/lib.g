@@ -47,6 +47,30 @@ fn other x int -> int = if x == 0 then {
   2
 }
 
+-- An else at the start of a line continues the if before it, the nearest
+-- one still open, and renders on the line of what comes before it.
+fn below x int -> int = if x == 0 then {
+  let y = x + 1
+  y
+}
+else {
+  let y = x - 1
+  y
+}
+fn nested x int, y int -> int = {
+  if x == 0 then if y == 0 then 1
+  else 2
+  else 3
+}
+fn closed x int, y int -> int = {
+  var n = 0
+  if x == 0 then {
+    if y == 0 then n = 1
+  }
+  else n = 2
+  n
+}
+
 -- One function four ways (docs/lang.md 2, "Semicolons"): each renders as
 -- the first.
 fn one n int = {

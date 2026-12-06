@@ -1,15 +1,18 @@
 -- expect: E001 other:2 Unexpected expected an expression, got the keyword "else"
+-- expect: E001 written:2 Unexpected expected an expression, got the keyword "else"
 -- expect: E001 sum:2 Unexpected expected an expression, got "+"
 -- expect: E001 group:1 Unexpected expected ")", got the end of the line
 -- expect: E001 call:3 Unexpected expected an expression, got ";"
 -- expect: E001 Unit:0 Unexpected expected the end of the line or ";", got the keyword "fn"
 -- expect: E001 two:1 Unexpected expected the end of the line or ";", got the keyword "fn"
 -- Semicolons (lang.md 2): a line's end after a token that can end a
--- statement ends it, whatever the next line begins with.
+-- statement ends it, whatever the next line begins with but else. A ";"
+-- the text writes ends an if before an else too.
 fn other x int -> int = {
-  if x == 0 then { 1 }
+  if x == 0 then { 1 };
   else { 2 }
 }
+fn written x int -> int = { if x == 0 then 1; else 2 }
 fn sum x int -> int = {
   x
     + 1

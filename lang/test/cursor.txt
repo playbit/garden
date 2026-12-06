@@ -18,10 +18,11 @@ viable	fn f = {\n  match x { Some y =
 viable	fn f = {\n  each xs { _
 viable	fn f = {\n  g (x)
 viable	fn f = {\n  let x = 1 -- a note
+viable	fn f = {\n  if c then x = 1\n  else x = 2
 # Final: the first error is before anything a continuation can change.
 final	fn f x int {
 final	fn f = {\n  for i in 0..3 { if i\n
-final	fn f = {\n  if c then x = 1\n  else x = 2
+final	fn f = {\n  if c then x = 1;\n  else x = 2
 final	fn f = {\n  )
 # Complete: definitions that parse as they stand.
 complete	fn f x int -> int = {\n  x * 2\n}

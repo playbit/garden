@@ -64,9 +64,12 @@ A semicolon terminates a definition, statement, `match` arm or `select` case.
 The lexer supplies one at a newline or end of input after a name, literal, `_`,
 `true`, `false`, `break`, `continue`, `return`, `use`, `)`, `]` or `}`. A trailing
 comment preserves this rule. Other tokens continue the line. The final
-terminator before `}` is optional.
+terminator before `}` is optional. No statement begins with `else`, so a line
+that does continues the nearest open `if` before it, past the supplied
+semicolon. A written `;` before `else` ends the `if`. The canonical form puts
+`else` on the line of the branch before it: `} else {`.
 
-Keep `} else {` together. Keep call arguments on the same logical line.
+Keep call arguments on the same logical line.
 Break an expression **after** an operator and a field list after a comma.
 A misplaced newline can produce two valid statements. For example, a line
 `let y = a` followed by `-b` binds `a` and discards the negation.
@@ -371,7 +374,7 @@ declaration order. An omitted field without a zero is `E009`.
 | `place = e` | Assign to a writable binding, field, element or reference target. |
 | `p.x`, `xs[i]`, `xs.len`, `xs[a..b]` | Field, checked index, length (`int`), checked half-open range. Require `0 <= i < xs.len` and `0 <= a <= b <= xs.len`. A range yields a view, or a slice when taken from a slice. |
 | `R { x, y }`, `R { f = x }`, `A { x }`, `Dot` | Positional and named construction, variant with fields, fieldless variant. A multiline field list may end in a comma. |
-| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position. `then` comes before a block too: `if c then { … }`. |
+| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position, and may begin the next line. `then` comes before a block too: `if c then { … }`. |
 | `match e { A x y => expr; B => expr }` | One arm per variant, binding payload fields in order. For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
 | `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive, none when `hi <= lo`. A channel loop receives until closure. |
 | `while c { … }`, `loop { … }` | Conditional and unconditional repetition. `break` and `continue` target a loop within the same function or trailing block. |
