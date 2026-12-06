@@ -167,13 +167,30 @@ measured. That measurement comes before any of this work.
 ## 3) Step C1: a ring between two cells
 
 Done as a library in G, [`std.ring`](../src/std/ring.g), whose top comment
-is its manual. `std.ring.make` gives the two parts of a ring. Each goes to
-its cell in a spawn's arguments or a message, and `put` and `take` then
-move fixed-size, handle-free values up to 248 bytes through two one-page
-Memory objects, one written by each side. A side with nothing to do sleeps
-on a channel and the other wakes it, so the supervisor is on the path only
-when a cell sleeps. `tests.ringlib` exercises it and times a round trip
-([measurement](measurements/ring-library.md)).
+is its manual. `std.ring.make` gives the two parts of a pair of rings, one
+ring each way. A part goes to its cell in a spawn's arguments or a
+message, and `put` and `take` then move fixed-size, handle-free values up
+to 248 bytes through two one-page Memory objects, one written by each
+cell. An end with nothing to do sleeps on a channel and the other wakes
+it, so the supervisor is on the path only when a cell sleeps.
+
+```mermaid
+flowchart LR
+    subgraph A["cell A"]
+        ea["end"]
+    end
+    subgraph B["cell B"]
+        eb["end"]
+    end
+    pa["A's page: counts, nap word,<br/>16 slots of what A put"]
+    pb["B's page: counts, nap word,<br/>16 slots of what B put"]
+    ea -- "writes" --> pa
+    eb -- "writes" --> pb
+    pa -. "read-only clone" .-> eb
+    pb -. "read-only clone" .-> ea
+    ea -- "wake, a channel of depth 1" --> eb
+    eb -- "wake, a channel of depth 1" --> ea
+```
 
 The first version sat under cross-cell channels, in C in the runtime the
 compiler emits, so that a program saw no difference but time. Keeping a
@@ -183,10 +200,15 @@ times the code of the queue. A program that wants the speed now says so by
 using the library, and channels stay what they were. Nothing changed in
 `sv`, the kernel hook, the launcher, seccomp, the compiler or its runtime.
 
+The acceptance was a round trip between two running cells under 1 µs,
+`tests/hello` unchanged, and no loss when the peer sleeps. `tests.ringlib`
+checks every value of 100,032 round trips through naps on both sides, and
+[the measurement](measurements/ring-library.md) has the times.
+
 Left for later, by need: one ring read by a pool of workers, values over
 248 bytes, a ring that knows its value type (G has no types with a type
-parameter), and how long an idle cell looks before it sleeps (2,000 looks
-today, not compared with other choices).
+parameter), and a pool larger than a program's 128 supervisor objects
+allow, at six a worker.
 
 ## 4) Step C2: typed views of a Memory object
 
