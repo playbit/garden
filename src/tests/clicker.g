@@ -5,7 +5,11 @@
 -- message's time. Every pointer and key message it gets is printed, so
 -- that a scripted run's console is a transcript and its frames are the
 -- state; it presents once per frame for four seconds of the display's
--- period, 240 frames at 60 Hz, 480 at 120, then exits.
+-- period, 240 frames at 60 Hz, 480 at 120, then exits. It lays itself out
+-- at every INFO: the first, and each that comes unasked to say its tile
+-- changed, as when a home shows it in a box of another size
+-- (cell/scene.h), which it prints. In a tile of at least 680 by 460 it
+-- draws what the C clicker draws.
 -- ./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250
 -- _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin
 -- The protocol is cell/scene.h's, spoken in the language by scene
@@ -29,9 +33,7 @@ fn main = {
   let info = try decode scene.Info reply
   if info.kind != scene.MsgInfo then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n"
   font = scene.sendfont (clone out)
-  scene.put bytes scene.Node { id = BACKGROUND_ID, kind = scene.Rect, w = info.w, h = info.h, color = BACKGROUND } ""
-  for i in 0..RECTS { rect bytes i }
-  line bytes 0 0
+  layout bytes info
   if info.period == 0 then panic "clicker: FAILED: a period of zero\n"
   let frames = int ((4000000000 + info.period / 2) / info.period)
   for _ in 0..frames {
@@ -43,7 +45,7 @@ fn main = {
           scene.tail = int (try decode scene.Frame m).tail
           break
         }
-        if kind == scene.MsgPointer then pointer bytes (try decode scene.Pointer m) else if kind == scene.MsgKey then key (try decode scene.Key m) else if kind == scene.MsgRefused then panic "clicker: FAILED: the compositor refused something\n"
+        if kind == scene.MsgPointer then pointer bytes (try decode scene.Pointer m) else if kind == scene.MsgKey then key (try decode scene.Key m) else if kind == scene.MsgInfo then resized bytes (try decode scene.Info m) else if kind == scene.MsgRefused then panic "clicker: FAILED: the compositor refused something\n"
       }
     }
   }
@@ -72,6 +74,35 @@ global pointers int
 global keys int
 global first u64
 
+-- The grid as the tile last said fits it: its columns, its rows and the
+-- step from one row to the next.
+global cols int = 4
+
+global rows int = 3
+global step int = 120
+
+-- The tile of an INFO laid out: the ground over all of it; the grid in
+-- as many columns 160 apart as fit beside a margin of 40, at most four,
+-- its rows 120 apart, or closer where the tile is too short for them
+-- and the line; and the line under them.
+fn layout ring view byte, info std.scene.Info = {
+  std.scene.put ring std.scene.Node { id = BACKGROUND_ID, kind = std.scene.Rect, w = info.w, h = info.h, color = BACKGROUND } ""
+  cols = (int info.w - 40) / 160
+  if cols > 4 then cols = 4
+  if cols < 1 then cols = 1
+  rows = (RECTS + cols - 1) / cols
+  step = 120
+  if 60 + rows * step + 40 > int info.h then step = (int info.h - 100) / rows
+  for i in 0..RECTS { rect ring i }
+  line ring
+}
+
+-- An INFO it did not ask for: its tile's new size, printed and laid out.
+fn resized ring view byte, info std.scene.Info = {
+  print CLICKER "tile " info.w "x" info.h "\n"
+  layout ring info
+}
+
 fn pointer ring view byte, p std.scene.Pointer = {
   use std.scene
   if pointers == 0 then first = p.time
@@ -84,7 +115,9 @@ fn pointer ring view byte, p std.scene.Pointer = {
     let i = int (p.node - FIRST_RECT)
     on[i] = !on[i]
     rect ring i
-    line ring p.node ((p.time - first + 5000000) / 10000000 * 10)
+    clicked = p.node
+    when = (p.time - first + 5000000) / 10000000 * 10
+    line ring
   }
 }
 
@@ -94,23 +127,28 @@ fn key k std.scene.Key = {
 }
 
 -- Rect i of the grid, on or off: a node whose unnamed fields are zero.
-fn rect ring view byte, i int = std.scene.put ring std.scene.Node { id = FIRST_RECT + u32 i, kind = std.scene.Rect, x = i32 (40 + i % 4 * 160), y = i32 (60 + i / 4 * 120), w = 120, h = 80, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
+fn rect ring view byte, i int = std.scene.put ring std.scene.Node { id = FIRST_RECT + u32 i, kind = std.scene.Rect, x = i32 (40 + i % cols * 160), y = i32 (60 + i / cols * step), w = 120, h = 80, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
 
--- The line under the grid: which rect was clicked last and when, from the
--- first pointer message, to 10 ms, so that a scripted boot's frames hash
--- the same as the last boot's.
-fn line ring view byte, id u32, when u64 = {
+-- The rect clicked last, 0 for none, and when: from the first pointer
+-- message, to 10 ms, so that a scripted boot's frames hash the same as
+-- the last boot's.
+global clicked u32
+
+global when u64
+
+-- The line under the grid: which rect was clicked last and when.
+fn line ring view byte = {
   var t = buffer 64 byte
   for c in "clicked: " { push t c }
-  if id == 0 then {
+  if clicked == 0 then {
     for c in "none" { push t c }
   } else {
-    digits t (int id)
+    digits t (int clicked)
     for c in " at +" { push t c }
     digits t (int when)
     for c in " ms" { push t c }
   }
-  std.scene.put ring std.scene.Node { id = LINE_ID, kind = std.scene.Text, x = 40, y = 440, color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
+  std.scene.put ring std.scene.Node { id = LINE_ID, kind = std.scene.Text, x = 40, y = i32 (60 + rows * step + 20), color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
 }
 
 fn digits t ref buffer 64 byte, v int = {
