@@ -214,7 +214,10 @@ fi
 if [ -n "$program" ] && [ -z "$pinned" ]; then
   paths=$(program_paths "$APP_LANG" "$tree")
   path=$(printf '%s\n' "$paths" | awk -v prog="$program" '$1 == prog { print $2 }')
-  [ -n "$path" ] || die "$program: no such namespace main"
+  if [ -z "$path" ]; then
+    "$APP_LANG" list "$tree" "$ns" > /dev/null 2>&1 || die "$program: no such namespace $ns"
+    die "$program: $ns has no function main"
+  fi
   binary=$b/$path
 fi
 if [ -n "$sdk" ]; then binary=$work/${binary##*/}; fi
