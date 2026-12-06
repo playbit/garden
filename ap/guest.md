@@ -10,7 +10,7 @@ cell's proofs. The AP cell speaks [garden-ap/3](protocol.md) over the
 ```mermaid
 flowchart LR
   M[Mac runner] -->|Device secret| V[Vault cell]
-  I[Initramfs] -->|Amazon Root CA 3| A[Garden AP cell]
+  I[Initramfs] -->|Amazon Root CA 4| A[Garden AP cell]
   D[DHCP resolver] <-->|DNS| Q[QUIC cell]
   V <-->|Proofs and identity| A
   S[Source owner and Pong codec] <-->|Local Channel| A
@@ -65,7 +65,8 @@ private key containing both its seed and its expanded form. `--dual`
 independently selects the account proof used for sign-in and blob upload.
 
 Garden’s AP client defaults to `ap.playbit.garden:443`. It requests Amazon
-Root CA 3 from the initramfs asset catalog. The QUIC provider resolves the
+Root CA 4 (P-384) from the initramfs asset catalog. It anchors both the AP
+and the blob.garden read origin. The QUIC provider resolves the
 hostname with the DNS server from the guest's DHCP lease and checks the
 server's certificate chain and hostname. The AP client signs that same name
 in the account challenge. Home and the vault start offline. Once the network
