@@ -148,6 +148,35 @@ int64_t vm_view(uint8_t* at, uint64_t size, const uint8_t* source) {
     return mapped < 0 ? mapped : 0;
 }
 
+/* Arm ARM, "Concurrent modification and execution of instructions" and
+ * the cache maintenance instructions: DC CVAU over the data, DSB ISH, IC
+ * IVAU over it, DSB ISH, ISB; the sequence of Linux's
+ * caches_clean_inval_pou. CTR_EL0 gives the smallest line of each cache
+ * (DminLine, bits 19:16; IminLine, bits 3:0, log2 of words) and whether
+ * a step is needed at all: IDC, bit 28, no clean for coherence; DIC, bit
+ * 29, no invalidation. Linux lets EL0 read CTR_EL0 and run both
+ * (SCTLR_EL1.UCT and UCI). Bound: size / the smaller line, each. */
+void vm_code_sync(const uint8_t* at, uint64_t size) {
+    uint64_t ctr;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    uintptr_t start = (uintptr_t)at;
+    uintptr_t end = start + size;
+    if (((ctr >> 28) & 1) == 0) {
+        uint64_t line = UINT64_C(4) << ((ctr >> 16) & 0xf);
+        for (uintptr_t p = start & ~(uintptr_t)(line - 1); p < end; p += line) {
+            __asm__ volatile("dc cvau, %0" : : "r"(p) : "memory");
+        }
+    }
+    __asm__ volatile("dsb ish" : : : "memory");
+    if (((ctr >> 29) & 1) == 0) {
+        uint64_t line = UINT64_C(4) << (ctr & 0xf);
+        for (uintptr_t p = start & ~(uintptr_t)(line - 1); p < end; p += line) {
+            __asm__ volatile("ic ivau, %0" : : "r"(p) : "memory");
+        }
+    }
+    __asm__ volatile("dsb ish\n\tisb" : : : "memory");
+}
+
 int64_t task_discard(uint8_t* at, uint64_t size) {
     return linux_call6(
         47 /* fallocate */, pages_fd, 3 /* PUNCH_HOLE | KEEP_SIZE */, (intptr_t)at, size, 0, 0);
