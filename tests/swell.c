@@ -28,7 +28,8 @@
 #define SWELL (48 * 1024 * 1024)
 #define SAID  (1024 * 1024) /* the root says how far its stack is, each megabyte */
 /* What a leaf takes, and where in the buffer below: past RAM's first 4 MiB
- * wherever the buffer lies. */
+ * wherever the buffer lies, so past the first 2 MiB, which a start is
+ * counted as without asking. */
 #define LEAF      (3 * STEP)
 #define LEAF_FROM (2 * STEP)
 /* The root's Memory objects, untouched. */

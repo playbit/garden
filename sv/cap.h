@@ -95,7 +95,7 @@ struct share {
                           /* slot's own and those spawned under it (sv/main.c, */
                           /* sv_cell_state_set) */
     uint32_t ram;         /* blocks of RAM its cells hold past their first */
-                          /* CELL_RAM_START_LEAST, their starts' and those committed at a */
+                          /* SYS_RAM_START_LEAST, their starts' and those committed at a  */
                           /* first touch, until each cell ends (sv/cell.c, "A cell's RAM") */
     uint32_t ram_named;   /* the most ram may be, in blocks, when the CELL_START that began */
                           /* in the slot named one; 0 for the default (sv/cell.c, */

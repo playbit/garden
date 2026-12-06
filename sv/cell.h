@@ -20,6 +20,11 @@
  * the first GiB, and nine doublings to RAM's end at 511 GiB. */
 #define CELL_RAM_EXTENTS 10
 
+/* What sv's lines call the part of a cell's RAM that a start is counted
+ * as without asking (cell/sys.h, SYS_RAM_START_LEAST). */
+#define CELL_RAM_HEAD "2 MiB"
+_Static_assert(SYS_RAM_START_LEAST* SYS_BLOCK_SIZE == SYS_U64(2) << 20, "CELL_RAM_HEAD");
+
 /* The stack of a slot's thread, 64 KiB: sv keeps its big buffers static,
  * and its deepest path, a commit through the store, uses a few KiB of
  * stack. */
@@ -393,7 +398,7 @@ void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
 extern uint32_t cell_ram_share;
 /* Whether a start of a binary of that many blocks of RAM fits the share,
  * charged with what share already holds (NULL: a slot that holds none),
- * and what it asks the machine's room for past its first two blocks,
+ * and what it asks the machine's room for past its first block,
  * promised whole: 0 and *bytes, or SYS_E_FULL, counted. */
 int64_t cell_ram_start_room(
     uint32_t            blocks,
@@ -408,7 +413,7 @@ uint32_t cell_ram_limit(const struct share* share);
 void cell_ram_check(void);
 /* The RAM's term of what sv owes the machine (sv/room.h), counted from
  * the host: the bytes the host has no page for in every live cell's
- * blocks past its first two that a recount has not found whole, plus
+ * blocks past its first that a recount has not found whole, plus
  * the tables a first touch of each stack alias can take. */
 uint64_t cell_ram_recount(void);
 /* At a spawn, c's charges for RAM, stack aliases and its table's steps moved from its

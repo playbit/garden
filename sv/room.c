@@ -30,7 +30,7 @@
  * 7 MiB, a cell zeroed its .bss and nothing it touched past its count was
  * asked. A start is counted as 1 MiB now and takes
  * half of it (sv/main.c, SV_CELL_RAM), and a cell's .bss and stacks past
- * its first two blocks are promised (sv/room.h), so less is in flight;
+ * its first block are promised (sv/room.h), so less is in flight;
  * what is left unasked is sv/room.h's to say. */
 #define ROOM_KEPT (SYS_U64(32) << 20)
 
@@ -258,7 +258,7 @@ static int holds(uint64_t have, uint64_t owe, uint64_t bytes) {
 }
 
 /* The RAM's part of what sv has promised (sv/room.h): the blocks of
- * cells' RAM past their first CELL_RAM_START_LEAST, promised whole when
+ * cells' RAM past their first SYS_RAM_START_LEAST, promised whole when
  * committed, at a start or a first touch, as a sum that a commit raises
  * and a cell's end lowers by that cell's part of it (sv/cell.h,
  * ram_owed), and that cell_ram_recount sets, with every cell's part, when

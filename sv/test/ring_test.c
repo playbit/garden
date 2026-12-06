@@ -125,8 +125,8 @@ enum {
     STREAM = 16384,   /* and their bytes */
     NO_THREAD = UINT32_MAX,
 };
-/* Where a task keeps what its ops point at: inside a start's first two
- * blocks, past the binary. */
+/* Where a task keeps what its ops point at: inside a start's first
+ * block, past the binary. */
 #define SCRATCH_IPA  (SYS_CELL_RAM_IPA + 0x100000)
 #define SCRATCH_SIZE UINT64_C(0x80000)
 

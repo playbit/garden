@@ -25,7 +25,7 @@
 
 /* What a leaf takes of its RAM before it waits, a byte in each of three
  * blocks: three pages of the host's, and 6 MiB by sv's count, which
- * promises a block past the first 4 MiB of a cell's RAM whole (sv/main.c,
+ * promises a block past the first 2 MiB of a cell's RAM whole (sv/main.c,
  * start_memory; sv/room.h). A
  * cell that only waits is half a megabyte, and three trees of those end
  * at their shares of the object table with the machine far from full. */

@@ -18,8 +18,8 @@
  * 20 GiB of stack alias charges. In separate terminals, run:
  *   ./run.sh incognito=1 agent=1 gateway=0 mem=32768 _build/apps/gateway.bin
  *   _build/garden load -w 180 _build/tests/grown.bin ram=28672
- * sv's last lines then say how far a cell's RAM went: 1,663 units at
- * first touches, where blocks of 2 MiB would be 2,565, in 3 extents. On
+ * sv's last lines then say how far a cell's RAM went: 1,664 units at
+ * first touches, where blocks of 2 MiB would be 2,566, in 3 extents. On
  * the usual 2,048 MiB guest the default share runs out on stack 0,
  * entry 1 prints its fault record and entry 0 exits 1. */
 #include "cell/cell.h"
