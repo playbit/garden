@@ -544,6 +544,12 @@ void vm_refusal_print(const struct vm_refusal* why) {
     (void)why;
 }
 
+/* sv/task_mem.c: nothing to sync in the model, which executes no cell. */
+void vm_code_sync(const uint8_t* at, uint64_t size) {
+    (void)at;
+    (void)size;
+}
+
 /* sv/task_mem.c: the object's bytes, read-only, in place of the slot's
  * own pages, a copy here, the model's RAM being private memory; or the
  * slot's own again, which no one wrote under the view: zero. */

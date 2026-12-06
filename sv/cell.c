@@ -96,7 +96,9 @@ static uint32_t binary_load(const char* path, uint64_t* size) {
 uint32_t cell_binary_load(const char* path, uint64_t* size) {
     uint32_t object = binary_load(path, size);
     if (!cell_binary_blocks(object, *size, NULL))
-        binary_dead(path, "invalid binary size, ISA word or direct-start namespace requirements");
+        binary_dead(
+            path,
+            "invalid binary size, ISA word, shared word or direct-start namespace requirements");
     return object;
 }
 
@@ -130,12 +132,17 @@ static int64_t ram_share(
     if (shared == 0) {
         return 0;
     }
-    int64_t r = vm_view(c->ram, shared, object_at(binary_object)->host);
+    const uint8_t* code = object_at(binary_object)->host;
+    int64_t        r = vm_view(c->ram, shared, code);
     if (r < 0) {
         *why =
             (struct vm_refusal){ .part = VM_PART_RAM, .call = "mmap of a shared binary", .err = r };
         return -1;
     }
+    /* The object's pages may have held another object's code, executed
+     * and then rewritten in place: the task's mapping of them is not
+     * their first, and Linux syncs the instruction cache only at that. */
+    vm_code_sync(code, shared);
     c->ram_shared = shared;
     return 0;
 }
@@ -516,7 +523,7 @@ static bool binary_isa_fits(const uint8_t* binary) {
 static uint32_t binary_blocks(
     uint32_t binary_object, uint64_t binary_size, uint32_t* flags, bool direct) {
     const struct object* binary = object_at(binary_object);
-    if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_ISA + sizeof(uint32_t)
+    if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_SHARED + sizeof(uint64_t)
         || binary_size > binary->size)
     {
         return 0;
@@ -531,9 +538,14 @@ static uint32_t binary_blocks(
     struct sys_namespace_access access;
     /* The pool's floor past the binary, which the runtime checks too
      * (cell/cell.ld): so a start's blocks hold more than the binary, and
-     * more than the pages it shares (slot_vm). */
+     * more than the pages it shares (slot_vm). And a shared word within the
+     * binary (cell/sys.h, SYS_BINARY_SHARED), which a binary built before
+     * it had not: its bytes there are instructions. */
+    uint64_t shared;
+    memcpy(&shared, binary->host + SYS_BINARY_SHARED, sizeof shared);
     if (!namespace_access(binary->host, binary_size, 0, &access, NULL) || word < own
-        || word > SYS_RAM_BLOCKS_MAX || word * SYS_BLOCK_SIZE - binary_size < SYS_POOL_MIN)
+        || word > SYS_RAM_BLOCKS_MAX || word * SYS_BLOCK_SIZE - binary_size < SYS_POOL_MIN
+        || shared > binary_size)
     {
         return 0;
     }

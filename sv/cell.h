@@ -285,7 +285,8 @@ void cell_create(
 /* The blocks of RAM from its base a start of the binary commits: its word
  * at SYS_BINARY_RAM, and at least SYS_RAM_START_LEAST; 0 for a binary that
  * does not fit a cell: not within the Memory object, a word that does not
- * hold the binary and SYS_POOL_MIN past it or is past SYS_RAM_BLOCKS_MAX, a namespace declaration
+ * hold the binary and SYS_POOL_MIN past it or is past SYS_RAM_BLOCKS_MAX,
+ * a shared word past the binary's end (SYS_BINARY_SHARED), a namespace declaration
  * invalid for a direct start, or an ISA word the host does not meet
  * (cell_host_isa). The default WRITE bit into *flags, unless it
  * is NULL. A start reads them once and passes them on to what it asks,
