@@ -1660,7 +1660,7 @@ func pause(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0, resume: Bool)
 let AGENT_SOURCE: UInt32 = 22
 let SOURCE_BIND_INSTALLED: UInt32 = 0x80
 let AGENT_SOURCE_OUT: UInt32 = 115, AGENT_SOURCE_ERR: UInt32 = 116, AGENT_SOURCE_FILE: UInt32 = 117, AGENT_SOURCE_BASE: UInt32 = 118
-let SOURCE_OPEN: UInt32 = 1, SOURCE_SESSIONS: UInt32 = 2, SOURCE_ABORT: UInt32 = 3, SOURCE_PUT: UInt32 = 4, SOURCE_REPLACE: UInt32 = 5
+let SOURCE_OPEN: UInt32 = 1, SOURCE_SESSIONS: UInt32 = 2, SOURCE_ABORT: UInt32 = 3, SOURCE_PUT: UInt32 = 4, SOURCE_REPLACE_ALL: UInt32 = 5
 let SOURCE_DELETE: UInt32 = 6, SOURCE_MOVE: UInt32 = 7, SOURCE_PLACE: UInt32 = 8, SOURCE_IMPORT: UInt32 = 9, SOURCE_COMMIT: UInt32 = 10
 let SOURCE_MERGE: UInt32 = 11, SOURCE_CONFLICTS: UInt32 = 12, SOURCE_SHOW: UInt32 = 13, SOURCE_LIST: UInt32 = 14, SOURCE_FIND: UInt32 = 15
 let SOURCE_CHECK: UInt32 = 16, SOURCE_HASH: UInt32 = 17, SOURCE_LOG: UInt32 = 18, SOURCE_DIFF: UInt32 = 19, SOURCE_EXPORT: UInt32 = 20
@@ -1692,7 +1692,7 @@ struct SourceRequest {
     var at = "" // a session, a ref or a commit; MERGE's and OPEN's ref
     var name = ""
     var other = ""
-    var text: [UInt8] = [] // a put's or a replace's definitions, a commit's message, an import's files
+    var text: [UInt8] = [] // a put's or a replace-all's definitions, a commit's message, an import's files
     var columns: UInt32 = 0 // SHOW: the width its text is laid out at, or 0 for the canonical form
 }
 
@@ -1701,7 +1701,7 @@ func sourceFieldNames(_ kind: UInt32) -> (at: String, name: String, other: Strin
     switch kind {
     case SOURCE_OPEN, SOURCE_APPS: return ("the ref", "", "")
     case SOURCE_MERGE: return ("the ref", "", "the where merged in")
-    case SOURCE_PUT, SOURCE_REPLACE, SOURCE_LIST: return ("where", "the namespace", "the name after")
+    case SOURCE_PUT, SOURCE_REPLACE_ALL, SOURCE_LIST: return ("where", "the namespace", "the name after")
     case SOURCE_MOVE: return ("where", "the name", "the new name")
     case SOURCE_PLACE: return ("where", "the name", "the name after")
     case SOURCE_COMMIT: return ("where", "the name", "the author")

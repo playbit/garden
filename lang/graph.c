@@ -1764,8 +1764,8 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed) {
  * index (struct apps), which a pass may run beside, each part
  * rounded to 16 bytes. The passes are the compiler's, for the tree's
  * check (a commit, a merge, check) and a hash, and they hold too the
- * merge's tables (graph_merge_bytes) and the text a put or a replace
- * brings (g->text), neither live while a pass runs: a put or a replace
+ * merge's tables (graph_merge_bytes) and the text a put or a replace-all
+ * brings (g->text), neither live while a pass runs: a put or a replace-all
  * runs none, and a merge runs one only after its walk and its tree
  * merge, and then only with no conflict to keep, so that nothing reads
  * its tables after it. */
@@ -2058,7 +2058,7 @@ int graph_abort(struct graph* g, const char* session) {
 
 /* ---- the writes ---------------------------------------------------------------- */
 
-/* A text a put or a replace brings, parsed alone as a file of the root
+/* A text a put or a replace-all brings, parsed alone as a file of the root
  * namespace into g->text, each definition as its author wrote it: 0, or
  * 1 having said why it does not parse, 2 for anything else. */
 static int text_read(
@@ -2133,7 +2133,7 @@ static int write_model(struct graph* g, struct session* s) {
     return status != 0 ? status : graph_session_store(g, s, 0);
 }
 
-/* After a put of the text t, or a replace (t NULL), into namespace path:
+/* After a put of the text t, or a replace-all (t NULL), into namespace path:
  * the conflicts it names cleared. 0, or 2 said. */
 static int cleared(
     struct graph*             g,
@@ -2232,7 +2232,35 @@ int graph_put(
     return graph_end(g, put(g, session, ns, text, len, after));
 }
 
-static int replace(
+/* The definitions of the namespace that the text t does not define, which
+ * a replace-all deletes, as the line "deleted: a, b\n" in t's pool, since
+ * the write reads the tree into g->m again: its offset, and its length in
+ * *len, 0 for none; UINT32_MAX said. */
+static uint32_t deleted_line(
+    struct graph* g, const struct graph_ns* ns, struct graph_model* t, uint32_t* len) {
+    const struct graph_model* m = g->m;
+    uint32_t                  start = t->text_len;
+    /* Bound: the namespace's entries, at most NS_ENTRIES_MAX (lang/parse.c). */
+    for (uint32_t x = ns->first; x != 0; x = m->e[x].next) {
+        const struct graph_entry* e = &m->e[x];
+        if (e->kind != GE_DEF || model_find(t, 1, m->text + e->name, e->name_len, NULL) != 0) {
+            continue;
+        }
+        const char* sep = t->text_len == start ? "deleted: " : ", ";
+        if (graph_pool_add(g, t, sep, (uint32_t)strlen(sep)) == UINT32_MAX
+            || graph_pool_add(g, t, m->text + e->name, e->name_len) == UINT32_MAX)
+        {
+            return UINT32_MAX;
+        }
+    }
+    if (t->text_len != start && graph_pool_add(g, t, "\n", 1) == UINT32_MAX) {
+        return UINT32_MAX;
+    }
+    *len = t->text_len - start;
+    return start;
+}
+
+static int replace_all(
     struct graph* g, const char* session, const char* path, const char* text, uint32_t len) {
     struct session s;
     int            status = text_read(g, session, path, text, len);
@@ -2248,6 +2276,11 @@ static int replace(
     }
     struct graph_ns*    ns = &g->m->ns[n];
     struct graph_model* t = g->text;
+    uint32_t            said_len = 0;
+    uint32_t            said = deleted_line(g, ns, t, &said_len);
+    if (said == UINT32_MAX) {
+        return 2;
+    }
     ns->first = ns->last = 0;
     ns->count = 0;
     ns->comment = graph_pool_add(g, g->m, t->text + t->ns[1].comment, t->ns[1].comment_len);
@@ -2262,18 +2295,22 @@ static int replace(
         }
         graph_model_append(g->m, n, e);
     }
-    if ((status = write_model(g, &s)) != 0) {
+    if ((status = write_model(g, &s)) != 0 || (status = cleared(g, &s, path, NULL, CLEAR_NS)) != 0)
+    {
         return status;
     }
-    return cleared(g, &s, path, NULL, CLEAR_NS);
+    if (said_len != 0) {
+        out_bytes(g->out, t->text + said, said_len);
+    }
+    return 0;
 }
 
-int graph_replace(
+int graph_replace_all(
     struct graph* g, const char* session, const char* ns, const char* text, uint32_t len) {
     if (!graph_begin(g)) {
         return graph_end(g, 2);
     }
-    return graph_end(g, replace(g, session, ns, text, len));
+    return graph_end(g, replace_all(g, session, ns, text, len));
 }
 
 static int delete(struct graph* g, const char* session, const char* name) {

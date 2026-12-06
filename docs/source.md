@@ -622,8 +622,8 @@ flowchart LR
   resolves each conflict by a write that names it, a `put` or a `delete`
   of the name (a delete of a definition, or of a namespace whose comment
   conflicted, that the session no longer holds keeps it deleted), a
-  `move` from it or its enclosing namespace, a `replace` of its namespace or an `import`; a delete
-  or a replace of a namespace names its comment and the definitions in
+  `move` from it or its enclosing namespace, a `replace-all` of its namespace or an `import`; a delete
+  or a replace-all of a namespace names its comment and the definitions in
   it, not the namespaces under it. It commits with both parents once
   none is left, and that commit may keep the base's root whole. A merge
   between a C rebuild and a G port records the executable digest from the C side and the definition's
@@ -661,7 +661,7 @@ editor in Garden will speak the same. A request is one `struct
 source_request` of 1,376 bytes (`cell/source.h`), the same bytes in the
 agent port's `AGENT_SOURCE` record and on the Channel: the gateway
 checks its size, its text's length and that its kind is an
-operation's and forwards it, and the source cell checks every field. A text, a put's or a replace's, a commit's
+operation's and forwards it, and the source cell checks every field. A text, a put's or a replace-all's, a commit's
 message or an import's files, travels in the gateway's transfer object,
 which carries a push's binary to init too: at most `SOURCE_TEXT_MAX`,
 1,047,200 bytes per request. A larger mirror sends consecutive pieces,
@@ -687,8 +687,8 @@ to the port.
 | `show name [columns]` | the definition in short form, in a session or at a commit, and the comment and head of each definition it refers to; with a width, 20 to 400 columns, the request's `columns`, laid out to fit it, which is not the stored form but reads back as it ([Reading and checking](lang.md#reading-and-checking)) |
 | `list namespace` | its entries in their order: names, kinds, stored source hashes, and each free comment's text where it stands |
 | `find` | definitions by name, and those that refer to a name |
-| `put namespace text [after name]` | one or more definitions into the session, and the free comments of the text, the one at its top among them, as headings, in the text's order: a definition that exists is replaced where it stands, and what is new goes after the entry named, or at the end, together; a text that does not parse changes nothing |
-| `replace namespace text` | the namespace's comment, entries and order become the text's, a file's: what the text does not define is deleted. This is how a heading or a namespace's comment is changed or removed, and what an import does to every namespace |
+| `put namespace text [after name]` | one or more definitions into the session, and the free comments of the text, the one at its top among them, as headings, in the text's order: a definition that exists is changed where it stands, and what is new goes after the entry named, or at the end, together. A put deletes nothing, and is how one definition is changed; a text that does not parse changes nothing. It answers the session's new root, 64 digits on a line |
+| `replace-all namespace text` | the namespace's comment, entries and order become exactly the text's, a file's: every definition the text does not define is deleted. It answers the session's new root, then a line `deleted: a, b` naming the definitions it deleted, in their old order, and no such line when it deleted none. This is how a heading or a namespace's comment is changed or removed, and what an import does to every namespace |
 | `delete name`, `move name name` | the entry removed or renamed; a move carries a definition or namespace subtree and rewrites its references throughout the session. A single definition moved across namespaces goes at the end. A persistent root's move makes another root, since a root's key is its name (docs/lang.md 3): what was kept under the old name stays there. A delete of a namespace's name removes a namespace that holds nothing |
 | `place name [after name]` | the definition moved within its namespace: after another, or to the top |
 | `check` | the session's namespace checked; the diagnostics of docs/lang.md 5 |
@@ -1463,7 +1463,7 @@ Open:
   line for it in the parent's file, which every namespace with children
   would then need, with a file to hold it. Nothing reads such an order
   yet.
-- Whether `replace` (section 6) is enough for a free comment, which
+- Whether `replace-all` (section 6) is enough for a free comment, which
   has no name: it changes a heading by giving the namespace's whole
   text again. Nothing puts a definition directly after a heading but
   that, or a `put` after the definition before it.

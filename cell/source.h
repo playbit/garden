@@ -8,7 +8,7 @@
  * takes, else SYS_E_INVALID and nothing runs. Both ends are ours; the gateway is the only cell that
  * holds the Channel.
  *
- * A text, a put's or a replace's, a commit's message or an import's files,
+ * A text, a put's or a replace-all's, a commit's message or an import's files,
  * is in the gateway's transfer object (cell/init.h, INIT_TRANSFER_SIZE),
  * which also carries a PUSH's binary to init: its READ clone moves with
  * the gateway's first request, and the source cell reads it only while
@@ -50,36 +50,36 @@ enum source_ap_op {
 
 /* The operations (docs/source.md 6), a request's kind. The fields each
  * uses: session, where, name, other and the text, as below. */
-#define SOURCE_OPEN      1  /* session; where: the ref */
-#define SOURCE_SESSIONS  2  /* nothing */
-#define SOURCE_ABORT     3  /* session */
-#define SOURCE_PUT       4  /* session; name: the namespace; other: the entry after (AFTER); text */
-#define SOURCE_REPLACE   5  /* session; name: the namespace; text */
-#define SOURCE_DELETE    6  /* session; name */
-#define SOURCE_MOVE      7  /* session; name; other: the new name */
-#define SOURCE_PLACE     8  /* session; name; other: the entry after (AFTER) */
-#define SOURCE_IMPORT    9  /* session; base (BASE); text: the files, each a struct source_file */
-#define SOURCE_COMMIT    10 /* session; other: the author, at most 255 bytes; text: the message */
-#define SOURCE_MERGE     11 /* where: the ref; other: where merged in; session (SESSION) */
-#define SOURCE_CONFLICTS 12 /* session */
-#define SOURCE_SHOW      13 /* where; name; columns, or 0 */
-#define SOURCE_LIST      14 /* where; name: the namespace, empty for the root */
-#define SOURCE_FIND      15 /* where; name */
-#define SOURCE_CHECK     16 /* where */
-#define SOURCE_HASH      17 /* where; name */
-#define SOURCE_LOG       18 /* where */
-#define SOURCE_DIFF      19 /* where; other: the second where */
-#define SOURCE_EXPORT    20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
-#define SOURCE_APPS      21 /* where: the ref, whose head's app index is listed */
-#define SOURCE_PUBLISH   22 /* where: source hash, enable serving its verified closure */
-#define SOURCE_ADD       23 /* where: source hash, install locally or start a peer fetch */
-#define SOURCE_STATUS    24 /* where: source hash, installed/published/fetch state */
-#define SOURCE_DROP      25 /* where: source hash, remove pin and cancel pending fetch */
-#define SOURCE_COLLECT   26 /* collect unreachable source cache objects */
-#define SOURCE_PIN_TREE  27 /* where: installed hash; OUT logical name, FILE per namespace */
-#define SOURCE_PREVIEW   28 /* where: verified local function name, empty on a cache miss */
-#define SOURCE_INSTALLED 29 /* local installed pins: source hash and verified name per line */
-#define SOURCE_BUILD     30 /* where, name: checked flat binary bytes on OUT */
+#define SOURCE_OPEN     1 /* session; where: the ref */
+#define SOURCE_SESSIONS 2 /* nothing */
+#define SOURCE_ABORT    3 /* session */
+#define SOURCE_PUT      4 /* session; name: the namespace; other: the entry after (AFTER); text */
+#define SOURCE_REPLACE_ALL 5  /* session; name: the namespace; text */
+#define SOURCE_DELETE      6  /* session; name */
+#define SOURCE_MOVE        7  /* session; name; other: the new name */
+#define SOURCE_PLACE       8  /* session; name; other: the entry after (AFTER) */
+#define SOURCE_IMPORT      9  /* session; base (BASE); text: the files, each a struct source_file */
+#define SOURCE_COMMIT      10 /* session; other: the author, at most 255 bytes; text: the message */
+#define SOURCE_MERGE       11 /* where: the ref; other: where merged in; session (SESSION) */
+#define SOURCE_CONFLICTS   12 /* session */
+#define SOURCE_SHOW        13 /* where; name; columns, or 0 */
+#define SOURCE_LIST        14 /* where; name: the namespace, empty for the root */
+#define SOURCE_FIND        15 /* where; name */
+#define SOURCE_CHECK       16 /* where */
+#define SOURCE_HASH        17 /* where; name */
+#define SOURCE_LOG         18 /* where */
+#define SOURCE_DIFF        19 /* where; other: the second where */
+#define SOURCE_EXPORT      20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
+#define SOURCE_APPS        21 /* where: the ref, whose head's app index is listed */
+#define SOURCE_PUBLISH     22 /* where: source hash, enable serving its verified closure */
+#define SOURCE_ADD         23 /* where: source hash, install locally or start a peer fetch */
+#define SOURCE_STATUS      24 /* where: source hash, installed/published/fetch state */
+#define SOURCE_DROP        25 /* where: source hash, remove pin and cancel pending fetch */
+#define SOURCE_COLLECT     26 /* collect unreachable source cache objects */
+#define SOURCE_PIN_TREE    27 /* where: installed hash; OUT logical name, FILE per namespace */
+#define SOURCE_PREVIEW     28 /* where: verified local function name, empty on a cache miss */
+#define SOURCE_INSTALLED   29 /* local installed pins: source hash and verified name per line */
+#define SOURCE_BUILD       30 /* where, name: checked flat binary bytes on OUT */
 #define SOURCE_BIND_BINARY 31 /* SDK: base = exact binary hash, other = compiled manifest hash */
 #define SOURCE_SAVE_FILE   32 /* session, where: request ID, text: selected names then file bytes */
 #define SOURCE_REBIND      33 /* session, where: request ID */

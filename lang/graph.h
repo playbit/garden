@@ -123,7 +123,7 @@ struct graph {
     struct source_cache* source_cache; /* recursive members decoded during the read transaction */
     struct source_work*  source;       /* direct definition references and the component walk */
     struct graph_model*  m;            /* the tree */
-    struct graph_model*  text; /* a put's or a replace's text, in the passes, which neither runs */
+    struct graph_model*  text; /* a put's or replace-all's text, in the passes; neither runs one */
     uint8_t*             def; /* a definition object being written: its kind byte, then its bytes */
     uint8_t*             obj; /* a namespace or commit object being assembled, the same */
     struct apps*         apps; /* the apps a ref's advance folds, outside the passes, or read */
@@ -161,6 +161,10 @@ int graph_valid(struct graph* g);
 int graph_open(struct graph* g, const char* ref, const char* session);
 int graph_sessions(struct graph* g);
 int graph_abort(struct graph* g, const char* session);
+/* A put changes the definitions of the text that exist where they stand
+ * and adds the rest, deleting nothing. A replace-all makes the namespace
+ * the text and, after the session's root, names the definitions it
+ * deleted on a line "deleted: a, b", none when it deleted none. */
 int graph_put(
     struct graph* g,
     const char*   session,
@@ -168,7 +172,7 @@ int graph_put(
     const char*   text,
     uint32_t      len,
     const char*   after);
-int graph_replace(
+int graph_replace_all(
     struct graph* g, const char* session, const char* ns, const char* text, uint32_t len);
 int graph_delete(struct graph* g, const char* session, const char* name);
 int graph_move(struct graph* g, const char* session, const char* from, const char* to);

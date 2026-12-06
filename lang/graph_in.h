@@ -362,7 +362,7 @@ int graph_conflicts_delete(struct graph* g, int64_t w, const char* session);
 int graph_conflicts_count(struct graph* g, const char* session, uint32_t* count);
 
 /* What a write clears of a merge session's conflicts: the definitions it
- * names, everything in a namespace (a replace, a namespace's delete), or
+ * names, everything in a namespace (a replace-all, a namespace's delete), or
  * everything (an import). */
 enum { CLEAR_NAMES = 1, CLEAR_NS, CLEAR_SUBTREE, CLEAR_ALL };
 

@@ -2,8 +2,9 @@
  * L3c), built with the host clang under ASan and UBSan and run by the
  * Makefile on every build. A model of namespaces, each a comment and a
  * list of entries in their order, definitions with their full forms and
- * free comments, is the truth; random puts, replaces, deletes, moves,
- * places and commits go to the graph and to the model and must agree.
+ * free comments, is the truth; random puts, replace-alls, deletes, moves,
+ * places and commits go to the graph and to the model and must agree; a
+ * replace-all names the definitions it deleted as the model drops them.
  *
  * After every write the session's tree is read back and must be the
  * model, its order included; the tree is exported to a directory and
@@ -696,10 +697,41 @@ static void op_put(void) {
     text[0] = 0;
 }
 
-static void op_replace(void) {
+/* A write of text into namespace path of the session: what it says, the
+ * session's new root on a line, then said_after, the rest. */
+static void write_says(
+    int         all,
+    const char* session,
+    const char* path,
+    const char* t,
+    int         len,
+    const char* said_after,
+    const char* what) {
+    static char said[SERIAL];
+    struct into buf = { said, 0 };
+    struct out  sink = { into_write, &buf };
+    struct out* was = ga.out;
+    said[0] = 0;
+    ga.out = &sink;
+    int status = all ? graph_replace_all(&ga, session, path, t, (uint32_t)len)
+                     : graph_put(&ga, session, path, t, (uint32_t)len, NULL);
+    ga.out = was;
+    out_bytes(was, said, buf.len);
+    expect(status, 0, what);
+    need(
+        buf.len >= 65 && said[64] == '\n' && strcmp(said + 65, said_after) == 0,
+        "%s said \"%s\", expected the root and \"%s\"",
+        what,
+        said,
+        said_after);
+}
+
+static void op_replace_all(void) {
     int         n = (int)below(NS_N);
     struct mns* ns = &m.ns[n];
     struct mns  old = *ns;
+    struct mns  was = *ns; /* in its order, which the deleted line follows */
+    char        deleted[ENTRIES_N * 20];
     int         len = 0;
     ns->count = 0;
     ns->comment[0] = 0;
@@ -736,7 +768,23 @@ static void op_replace(void) {
         len += snprintf(text + len, sizeof text - (size_t)len, "\n");
     }
     make_ns(&m, n);
-    expect(graph_replace(&ga, sess, ns_path[n], text, (uint32_t)len), 0, "a replace");
+    int said = 0;
+    deleted[0] = 0;
+    for (uint32_t i = 0; i < was.count; i++) {
+        int d = was.e[i].def;
+        if (d >= 0 && !m.d[d].live) {
+            said += snprintf(
+                deleted + said,
+                sizeof deleted - (size_t)said,
+                "%s%s",
+                said == 0 ? "deleted: " : ", ",
+                m.d[d].name);
+        }
+    }
+    if (said != 0) {
+        snprintf(deleted + said, sizeof deleted - (size_t)said, "\n");
+    }
+    write_says(1, sess, ns_path[n], text, len, deleted, "a replace-all");
 }
 
 /* A live definition, not the App: its index, -1 for none. */
@@ -1213,7 +1261,7 @@ static void run(uint64_t seed) {
         if (r < 30) {
             op_put();
         } else if (r < 40) {
-            op_replace();
+            op_replace_all();
         } else if (r < 52) {
             op_delete();
         } else if (r < 54) {
@@ -1648,7 +1696,7 @@ static void conflicts_are(const char* session) {
     }
 }
 
-/* A namespace of the merge as the text of a replace, in full. */
+/* A namespace of the merge as the text of a replace-all, in full. */
 static int ns_text(const struct model* x, int i, char* out, size_t max) {
     const struct mns* ns = &x->ns[i];
     int               len = 0;
@@ -1685,7 +1733,7 @@ static int comment_conflict(const char* ns) {
  * definition put again where the session holds it, deleted where it does
  * not, a comment's namespace replaced by what it holds, which clears the
  * conflicts of the definitions in it too, so that a delete of one the
- * replace left out would name nothing. */
+ * replace-all left out would name nothing. */
 static void resolve(const char* session) {
     for (uint32_t i = 0; i < want_n; i++) {
         char*       name = strchr(want[i], ' ') + 1;
@@ -1705,7 +1753,7 @@ static void resolve(const char* session) {
             }
             int len = ns_text(&mm, n, text, sizeof text);
             expect(
-                graph_replace(&ga, session, ns_path[n], text, (uint32_t)len),
+                graph_replace_all(&ga, session, ns_path[n], text, (uint32_t)len),
                 0,
                 "a comment's conflict replaced");
             continue;
@@ -1739,7 +1787,7 @@ static void side_writes(
         if (r < 40) {
             op_put();
         } else if (r < 52) {
-            op_replace();
+            op_replace_all();
         } else if (r < 66) {
             op_delete();
         } else if (r < 68) {
@@ -1953,7 +2001,8 @@ static uint8_t dir_ky[32];
 static void branch(const char* x_text) {
     store_new(&kv_a, buf_a, &ga, 1);
     expect(graph_open(&ga, "main", "w"), 0, "a directed case's session");
-    expect(graph_replace(&ga, "w", "x", x_text, (uint32_t)strlen(x_text)), 0, "the base's text");
+    expect(
+        graph_replace_all(&ga, "w", "x", x_text, (uint32_t)strlen(x_text)), 0, "the base's text");
     expect(graph_commit(&ga, "w", "base", "graphtest"), 0, "the base");
     expect(graph_merge(&ga, "x", "main", NULL), 0, "x branched");
     expect(graph_merge(&ga, "y", "main", NULL), 0, "y branched");
@@ -2078,7 +2127,7 @@ static void directed(void) {
     expect(graph_delete(&ga, "sx", "x"), 0, "the namespace's delete");
     const char* changed = "-- about x, changed\n\nfn a -> int = 1\n";
     expect(
-        graph_replace(&ga, "sy", "x", changed, (uint32_t)strlen(changed)),
+        graph_replace_all(&ga, "sy", "x", changed, (uint32_t)strlen(changed)),
         0,
         "the comment changed");
     commit_both();
@@ -2115,6 +2164,24 @@ static void directed(void) {
     want_n = 0;
     want_add("rebound", 0, "x.grow");
     conflicts_are("mg");
+}
+
+/* A put of a definition that exists changes it where it stands and
+ * deletes nothing; a replace-all of one definition deletes the others and
+ * names them. */
+static void deleted_case(void) {
+    const char* abc = "fn a -> int = 1\n\nfn b -> int = 2\n\nfn c -> int = 3\n";
+    const char* b = "fn b -> int = 20\n";
+    const char* bd = "fn b -> int = 21\n\nfn d -> int = 4\n";
+    store_new(&kv_a, buf_a, &ga, 1);
+    expect(graph_open(&ga, "main", "w"), 0, "the deleted case's session");
+    write_says(0, "w", "x", abc, (int)strlen(abc), "", "a put of three");
+    write_says(0, "w", "x", b, (int)strlen(b), "", "a put of b");
+    order_is("w", "a1 b20 c3", "a put of b changes it in place");
+    write_says(1, "w", "x", b, (int)strlen(b), "deleted: a, c\n", "a replace-all of b alone");
+    order_is("w", "b20", "a replace-all of b alone");
+    write_says(1, "w", "x", bd, (int)strlen(bd), "", "a replace-all that deletes nothing");
+    order_is("w", "b21 d4", "a replace-all that deletes nothing");
 }
 
 /* ---- the refs meeting (docs/source.md 5, acceptance 4) --------------------------------- */
@@ -2206,7 +2273,7 @@ static void meet_case(void) {
     expect(graph_open(&ga, "main", "w"), 0, "a's session");
     {
         const char* t = "fn a -> int = 1\n\nfn b -> int = 2\n";
-        expect(graph_replace(&ga, "w", "x", t, (uint32_t)strlen(t)), 0, "a's text");
+        expect(graph_replace_all(&ga, "w", "x", t, (uint32_t)strlen(t)), 0, "a's text");
     }
     expect(graph_commit(&ga, "w", "base", "graphtest"), 0, "a's first commit");
     pull(&gb, &ga);
@@ -2743,7 +2810,7 @@ static void legacy_merge_case(void) {
     for (unsigned i = 0; i < 2; i++) {
         char body[64];
         int  len = snprintf(body, sizeof body, "fn %s -> int = 1\n", names[i]);
-        expect(graph_replace(&ga, "work", "", body, (uint32_t)len), 0, "prepare one head");
+        expect(graph_replace_all(&ga, "work", "", body, (uint32_t)len), 0, "prepare one head");
         struct where w;
         need(
             graph_begin(&ga) && graph_where_get(&ga, "work", &w)
@@ -2868,8 +2935,8 @@ static void resource_path_case(void) {
         need(n > 0 && (size_t)n < sizeof decl, "fixture path fits");
         need(graph_put(&ga, "mirror", "", decl, (uint32_t)n, NULL) != 0, "put refused path %zu", i);
         need(
-            graph_replace(&ga, "mirror", "", decl, (uint32_t)n) != 0,
-            "replace refused path %zu",
+            graph_replace_all(&ga, "mirror", "", decl, (uint32_t)n) != 0,
+            "replace-all refused path %zu",
             i);
     }
     struct session s;
@@ -2896,7 +2963,7 @@ static void resource_tree_case(void) {
     memcpy(accepted, ga.last, 32);
     expect(graph_put(&ga, "mirror", "", nested, sizeof nested - 1, NULL), 2, "raw under raw");
     expect(graph_put(&ga, "mirror", "album.chapter", fn, sizeof fn - 1, NULL), 2, "G under raw");
-    expect(graph_replace(&ga, "mirror", "album.chapter", fn, sizeof fn - 1), 2, "replace");
+    expect(graph_replace_all(&ga, "mirror", "album.chapter", fn, sizeof fn - 1), 2, "replace-all");
     expect(graph_move(&ga, "mirror", "album.page", "album.chapter.page"), 2, "move into directory");
     need(!graph_tree(&ga, "mirror", files) && !memcmp(files, accepted, 32), "refusals kept root");
     sealed_revision++;
@@ -2906,7 +2973,7 @@ static void resource_tree_case(void) {
         2,
         "one file cannot export both revisions");
     sealed_revision--;
-    expect(graph_replace(&ga, "mirror", "", nested, sizeof nested - 1), 0, "remove old leaves");
+    expect(graph_replace_all(&ga, "mirror", "", nested, sizeof nested - 1), 0, "remove old leaves");
     expect(graph_put(&ga, "mirror", "", leaf, sizeof leaf - 1, NULL), 2, "raw above raw");
 
     /* A previous writer could combine these independently valid root entries.
@@ -3044,6 +3111,7 @@ int main(void) {
     }
     need(kept_moved > 0, "a session moved under a kept tree in some seed");
     directed();
+    deleted_case();
     meet_case();
     pong_case();
     recursive_source_case();
