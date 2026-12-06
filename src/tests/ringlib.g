@@ -3,16 +3,20 @@
 -- what a ring holds before it takes any result, so that an end waits on a
 -- full ring, then timed round trips, one value each way, then slow ones:
 -- each cell is busy for longer than the other looks before it sends, so
--- the other sleeps and a wake ends its nap, and main counts the naps in
--- the two pages. A last Job asks the worker for its count of jobs, and
--- the worker returns. Its end ends main's take, and main's puts then fill
--- the ring and fail. A second cell writes counts no end can have made
--- into its page and returns: main's end reads a closed ring and main
--- lives. Exit 0.
+-- the other sleeps in its take and a wake ends its nap. Then main puts
+-- more jobs than a ring holds past a job that keeps the worker busy, and
+-- sleeps in its put. main counts the naps in the two pages: 50 on each
+-- side and one or two in the put where each cell has a CPU, fewer where
+-- they share one, and one more for a wake left over. A last Job asks the
+-- worker for its count of jobs, and the worker returns. Its end ends
+-- main's take, and main's puts then fill the ring and fail. A second cell
+-- writes counts no end can have made into its page and returns: main's
+-- end reads a closed ring and main lives. Exit 0.
 -- run: ringlib: 32 results, sum 1024
 -- run: ringlib: 100000 round trips, <n> ns each
 -- run: ringlib: 50 slow round trips, <n> naps here and <n> there
--- run: ringlib: worker took 100082 jobs
+-- run: ringlib: 17 jobs put past a busy worker, <n> naps
+-- run: ringlib: worker took 100100 jobs
 -- run: ringlib: 16 jobs put after the worker left
 -- run: ringlib: counts out of range read as closed
 -- run: ringlib: ok
@@ -58,18 +62,23 @@ fn main = {
   }
   let t = ns (cpuTicks () - t0) freq
   print "ringlib: " ROUNDS " round trips, " (t / ROUNDS) " ns each\n"
-  let here = load int link.mine ring.NAP
-  let there = load int link.theirs ring.NAP
+  let here = load int link.mine ring.NAP / ring.NAPS
+  let there = std.atomic.load int link.theirs ring.NAP / ring.NAPS
   for i in 0..SLOW {
     busy ()
     assert ring.put link Job { id = i, x = i, y = BUSY }
     assert ring.take link r
     assert r.sum == i + BUSY
   }
-  let naps = (load int link.mine ring.NAP - here) / ring.NAPS
-  let naps2 = (load int link.theirs ring.NAP - there) / ring.NAPS
-  print "ringlib: " SLOW " slow round trips, " naps " naps here and " naps2 " there\n"
-  assert naps >= SLOW / 2 && naps2 >= SLOW / 2
+  let slow = load int link.mine ring.NAP / ring.NAPS
+  let naps = std.atomic.load int link.theirs ring.NAP / ring.NAPS - there
+  print "ringlib: " SLOW " slow round trips, " (slow - here) " naps here and " naps " there\n"
+  assert ring.put link Job { y = BUSY }
+  for i in 0..ring.SLOTS + 1 { assert ring.put link Job { id = i, x = i, y = 1 } }
+  let full = load int link.mine ring.NAP / ring.NAPS
+  for _ in 0..ring.SLOTS + 2 { assert ring.take link r }
+  assert r.sum == ring.SLOTS + 1
+  print "ringlib: " (ring.SLOTS + 1) " jobs put past a busy worker, " (full - slow) " naps\n"
   assert ring.put link Job { id = LAST }
   assert ring.take link r
   assert r.id == LAST

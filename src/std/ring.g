@@ -11,10 +11,11 @@
 -- The worker opens its part the same way, and takes what the other end
 -- puts. Values arrive in order. `false` from `put` or `take` says the
 -- other cell is gone, as a closed channel does, or wrote what no end
--- writes, and values put and not taken by then are lost. A value is flat,
--- holds no handles and is SLOT bytes at most. Both cells name the same
--- type for a direction: a ring carries bytes and does not know the type.
--- One coroutine at a time waits on an end, and a second ends the cell.
+-- writes, or that the coroutine was canceled while it waited. Values put
+-- and not taken when a cell goes are lost. A value is flat, holds no
+-- handles and is SLOT bytes at most. Both cells name the same type for a
+-- direction: a ring carries bytes and does not know the type. One
+-- coroutine at a time waits on an end, and a second ends the cell.
 --
 -- What it costs: a part is four handles, two pages and two channel ends,
 -- of the eight a message holds. The two parts together are six of the 128
@@ -61,8 +62,8 @@ const PAGE int = 4096
 -- one more, plus the place of the count the nap waits for.
 const NAPS int = 16
 
--- Looks at the other end's count before a sleep: about a third of the
--- time a sleep and its wake take (docs/measurements/ring-library.md).
+-- Looks at the other end's count before a sleep: under half the time a
+-- sleep and its wake take (docs/measurements/ring-library.md).
 const SPIN int = 20000
 
 -- One cell's part of a pair of rings as it crosses to that cell.
@@ -87,7 +88,7 @@ type End = rec
   woke int
 
 -- A new pair of rings. Ends the cell when the supervisor refuses a page
--- or the cell has no channel left.
+-- or its clone, or the cell has no channel left.
 fn make -> Part, Part = {
   let a = try memcreate PAGE
   let b = try memcreate PAGE
