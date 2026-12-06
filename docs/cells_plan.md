@@ -21,7 +21,7 @@ Q1 to Q3 are answered: Q1 and Q3 by C0, which is done, and Q2 in 2.1.
 | Two coroutines in one cell, one round trip | 19 to 21 ns | `tests.pingpong` |
 | Two cells through the supervisor, one round trip | 91 to 104 µs | `tests.ping` |
 | Two running cells through `std.ring`, one round trip | 306 to 329 ns | `tests.ringlib`, [2026-12-05](measurements/ring-library.md) |
-| The same when each cell sleeps once in the round trip | 86 to 87 µs | the same entry |
+| The same in a build that never looks, so that each cell sleeps once in the round trip | 86 to 87 µs | the same entry |
 | `spawn f` to the child's `STARTED`, median of 28 | 753 µs | timers in `sv`, not in the tree |
 
 The two ring rows are from their measurement entry. The other three were
@@ -203,9 +203,9 @@ using the library, and channels stay what they were. Nothing changed in
 
 The acceptance was a round trip between two running cells under 1 µs,
 `tests/hello` unchanged, and no loss when the peer sleeps. `tests.ringlib`
-checks every value of 100,082 round trips, 50 of them slow ones through a
-nap and a wake on each side, and
-[the measurement](measurements/ring-library.md) has the times.
+checks every value of its 100,100 jobs and their results: 50 go through a
+nap and a wake on each side and 17 past a sleep on a full ring.
+[The measurement](measurements/ring-library.md) has the times.
 
 Left for later, by need: one ring read by a pool of workers, values over
 248 bytes, a ring that knows its value type (G has no types with a type

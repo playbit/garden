@@ -45,11 +45,12 @@ with that `SPIN`:
 
 - At 0 every round trip sleeps once on each side and costs what a round
   trip through channels costs: a sleep and its wake are about 43 µs.
-- At 2,000 a pair of busy cells still slept some hundreds of times in
-  100,000 round trips, and the boots differ by a factor of four.
-- At 20,000 none did, and ten times more looking gained nothing. That is
-  the library's value: an end looks for under half of what a sleep and its
-  wake cost before it sleeps.
+- At 2,000 a pair of busy cells still left through the supervisor from
+  some 150 to 2,700 times more in 100,000 round trips, and the boots
+  differ by a factor of four.
+- At 20,000 the round trips added no exits, and ten times more looking
+  gained nothing. That is the library's value: an end looks for under half
+  of what a sleep and its wake cost before it sleeps.
 
 ## When the other cell sleeps
 
@@ -60,6 +61,10 @@ the worker's (49 in the boots at 20,000 looks, where the count then left
 out a nap that had begun before the first read; the test now counts whole
 naps). No value was lost or out of order in any boot: the test checks each
 one.
+
+At `a908fbb`, the same library and the test with a sleep in `put` added,
+ten boots: 306 ns a round trip (303 to 309), 50 naps on each side in every
+boot, and one nap in the `put` on a full ring in every boot.
 
 ## tests/hello
 

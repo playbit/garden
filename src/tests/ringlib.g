@@ -7,7 +7,8 @@
 -- more jobs than a ring holds past a job that keeps the worker busy, and
 -- sleeps in its put. main counts the naps in the two pages: 50 on each
 -- side and one or two in the put where each cell has a CPU, fewer where
--- they share one, and one more for a wake left over. A last Job asks the
+-- they share one, and one more for a wake left over. Half of 50 between
+-- the two sides is the least it accepts. A last Job asks the
 -- worker for its count of jobs, and the worker returns. Its end ends
 -- main's take, and main's puts then fill the ring and fail. A second cell
 -- writes counts no end can have made into its page and returns: main's
@@ -73,11 +74,16 @@ fn main = {
   let slow = load int link.mine ring.NAP / ring.NAPS
   let naps = std.atomic.load int link.theirs ring.NAP / ring.NAPS - there
   print "ringlib: " SLOW " slow round trips, " (slow - here) " naps here and " naps " there\n"
+  assert slow - here + naps >= SLOW / 2
   assert ring.put link Job { y = BUSY }
   for i in 0..ring.SLOTS + 1 { assert ring.put link Job { id = i, x = i, y = 1 } }
   let full = load int link.mine ring.NAP / ring.NAPS
-  for _ in 0..ring.SLOTS + 2 { assert ring.take link r }
-  assert r.sum == ring.SLOTS + 1
+  assert ring.take link r
+  assert r.sum == BUSY
+  for i in 0..ring.SLOTS + 1 {
+    assert ring.take link r
+    assert r.id == i && r.sum == i + 1
+  }
   print "ringlib: " (ring.SLOTS + 1) " jobs put past a busy worker, " (full - slow) " naps\n"
   assert ring.put link Job { id = LAST }
   assert ring.take link r
