@@ -484,7 +484,9 @@ arrive after the first press anywhere in the window, and not before. A field is 
 it is wide moves left to keep the caret in view. An Enter ends the line:
 the field edits up to it and is true, and the keys that came after it
 wait for the field's next description, run again or at the next frame,
-so that a program sees every Enter however fast the keys come.
+so that a program sees every Enter however fast the keys come. Clicks
+wait the same way: a description reads one, so that a press is clicked
+once for each click however many came before it.
 A scroll box's offset is the compositor's, moved by the wheel, and the
 kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its

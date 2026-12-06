@@ -84,8 +84,11 @@
 -- siblings, or the k of std.ui.key, std.ui.press or std.ui.field, mixed with its
 -- parent's. A list keys its rows, so that a row keeps its nodes when
 -- others come and go. A press reads what happened since the last
--- description; a click that changes state calls std.ui.again so that the
--- rows already described show it. The field last pressed has the keys,
+-- description, one click at a time: the clicks after it wait for the
+-- next description, run again or at the next frame, so that a program
+-- counts every click however fast they come. A click that changes state
+-- calls std.ui.again so that the rows already described show it.
+-- The field last pressed has the keys,
 -- or the one std.ui.grab gave them; a press on anything else leaves them
 -- where they are. std.ui.letgo takes them from the field, and so does Escape
 -- typed in it; while no field has them, the keys are the program's to
@@ -1304,7 +1307,8 @@ fn again = {
 
 -- A frame: body describes the window, from the root, a column the
 -- window's size; again in it describes it once more, up to four times,
--- and an again in the fourth makes the next frame due.
+-- and an again in the fourth makes the next frame due, as a click that
+-- waits does.
 -- The keys the description leaves go with it, unless a field stopped at
 -- an Enter before them: they wait for the next frame, which is due.
 -- The description laid out, its nodes compared with what the compositor
@@ -1348,7 +1352,7 @@ fn describe body (fn) = {
     if current != 0 || sunk != 0 then panic "ui: FAILED: a box left open at the end of a description\n"
     if !redo then break
   }
-  changed = waiting || redo
+  changed = waiting || redo || clickn > 0
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   saidlost = lost > 0
   if poolcut && !saidpool then print "ui: more than 262144 bytes of text in a description: the rest is cut\n"
@@ -1402,8 +1406,8 @@ fn changes write (fn bool, u32, scene.Node, str) = {
 
 fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placements[o.off..o.off + o.len] else pool[o.off..o.off + o.len]
 
--- A new description: the root, the window's size, open; the click that
--- came since the last one made current.
+-- A new description: the root, the window's size, open; the oldest
+-- click that waits made current.
 fn begin = {
   latin.begin ()
   redo = false
@@ -1416,8 +1420,12 @@ fn begin = {
   current = 0
   haskey = false
   els[0] = El { kind = BoxElement, parent = -1, key = 1, press = true, b = Box { w = max 1 winw, h = max 1 winh } }
-  click = pending
-  pending = 0
+  click = 0
+  if clickn > 0 then {
+    click = clicks[0]
+    clickn = clickn - 1
+    for i in 0..clickn { clicks[i] = clicks[i + 1] }
+  }
 }
 
 -- The window on the compositor channel, direct or inside init's service grants.
@@ -1473,10 +1481,18 @@ fn flush w ref Window = {
 
 global hover u64 = 0
 global held u64 = 0
-global pending u64 = 0
 global click u64 = 0
 global focus u64 = 0
 global grabbing bool = false
+
+-- The clicks that no description has read yet, oldest first, each the
+-- key of its press: each description reads one. 64, twice the 32 that
+-- one input write of SYS_INPUT_WRITE_MAX records can bring; a click past
+-- them is lost.
+const CLICKS int = 64
+
+global clicks arr CLICKS u64 = arr CLICKS u64
+global clickn int = 0
 
 -- The next field described takes the keys.
 fn grab = { grabbing = true }
@@ -1544,7 +1560,10 @@ fn pointer p scene.Pointer = {
     held = owner
     changed = true
   } else if p.what == scene.PointerUp && p.button == scene.BUTTON_LEFT then {
-    if held == owner && p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h then pending = owner
+    if held == owner && clickn < CLICKS && p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h then {
+      clicks[clickn] = owner
+      clickn = clickn + 1
+    }
     held = 0
     changed = true
   }
