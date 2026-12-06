@@ -8,6 +8,7 @@ fn main = {
   assert !std.quic.p256.verify key "other" sig
   print "quiccert: P-256 vector passed\n"
   curve384 ()
+  guards384 ()
   amazon ()
   certificates ()
   assert !trust CN_ONLY CN_ONLY "echo.garden.test" 1767312000
@@ -79,6 +80,69 @@ fn keysize leafhex str, roothex str -> int = {
   quiccrypto.unhex roothex root
   if let key = std.quic.x509.authenticate leaf[0..leafhex.len / 2] root[0..roothex.len / 2] "echo.garden.test" 1767312000 then return key.size
   0
+}
+
+fn accepts keyhex str, message str, sighex str -> bool = {
+  var key = arr 97 byte
+  var sig = arr 104 byte
+  quiccrypto.unhex keyhex key
+  quiccrypto.unhex sighex sig
+  std.quic.p384.verify key message sig[0..sighex.len / 2]
+}
+
+fn decodes keyhex str -> bool = {
+  var key = arr 97 byte
+  quiccrypto.unhex keyhex key
+  var f = std.quic.p384.field ()
+  if std.quic.p384.decodepoint key f then return true
+  false
+}
+
+const RFC6979_KEY str = "04ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc138015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264720"
+
+const SMALL_KEY str = "04b0bb6aa7928ac1b5ee148823d8d8a7666a512d0cd4f3fa9eef98eef141fcb97ce06461146709f511a92dabca405e440cea3eb8150fa0d25ef5e52953c04e672ac12bc1b60d5933b9ff9e41ad4a1e685f134e3a85e663d806c6e58ee64a7615dc"
+
+-- One case for each guard of std.quic.p384 that a removal would otherwise
+-- leave every vector passing (second review of PR 65). The keys are built
+-- for chosen signatures; each case was checked with an independent verifier.
+fn guards384 = {
+  var key = arr 97 byte
+  quiccrypto.unhex RFC6979_KEY key
+  var sig = arr 104 byte
+  quiccrypto.unhex "306602310094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe4602310099ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8" sig
+  -- The sequence tag and length, and each integer's tag, each changed alone.
+  for which in 0..5 {
+    let i = if which == 0 then 0 else if which == 1 then 1 else if which == 2 then 2 else if which == 3 then 53 else 54
+    let was = sig[i]
+    sig[i] = was + 1
+    assert !std.quic.p384.verify key "sample" sig
+    sig[i] = was
+  }
+  -- (r, n - s) is valid with a 48-byte s. A zero byte before that s is
+  -- padding, and r without its zero byte is negative.
+  assert accepts RFC6979_KEY "sample" "306502310094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe4602306610b514ea0e87315e01bf24d9fcec70ecf18bf5e69dbad9a727ea302393848fb4f04c6cd0423fdc7169525094629eab"
+  assert !accepts RFC6979_KEY "sample" "306602310094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe460231006610b514ea0e87315e01bf24d9fcec70ecf18bf5e69dbad9a727ea302393848fb4f04c6cd0423fdc7169525094629eab"
+  assert !accepts RFC6979_KEY "sample" "3065023094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe4602310099ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8"
+  -- A key made for (r, s) = (2, 1) over the empty message; s + n fits 48
+  -- bytes and only the range check refuses it.
+  assert accepts SMALL_KEY "" "3006020102020101"
+  assert !accepts SMALL_KEY "" "3036020102023100ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52974"
+  -- A key made so that R's x-coordinate is n + r: x is reduced modulo n.
+  var one = arr 1 byte
+  quiccrypto.unhex "f4" one
+  assert accepts "04de97d54834df1df7797f286683711b056319add41e3ab073e1e0503e08dd24e87ee274f2c3afb8457a8072d93b9ada4221d0cbe4b35b32f1c41b1880297b7da1a7c89711cc4f75360a4b36d4c7f47597e9fbe330f35e4e93e1b8562a0bd99828" one "303502010202303ff7eaacc8b9daaa766451b04602200b4b488d3e7bf085cd369d6cb31b49bb13b3b282f30efe83864310951b822994b0"
+  -- The private key 1: the public key is G, and the ladder's sum meets the
+  -- added point, which takes the doubling path of add.
+  var three = arr 3 byte
+  quiccrypto.unhex "2d9004" three
+  assert accepts "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f" three "306402306bfeef0358e6b2f03faf06e1bcc69880cab8ed933a3d1ea7a6d961d4288533447324dc331bd279296a05fc987acc63a102307e940409cd74ec098b7d6bffd7262cd8ed41de4eb59e1e3f608ca16e1153912f71a6efd0fa8ac4ff84da0fea2017a816"
+  -- On the curve: the RFC key and the point with x = 2. Off it: the RFC key
+  -- with y + 1. Out of range: x + p, which satisfies the equation modulo p.
+  assert decodes RFC6979_KEY
+  assert decodes "040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000028cdeadbbd04911a3c1931e26df3fa6439dca9c7eb286fbd46fc319f0e2bb780232baf57825fc0c1912ada2fefe84024c"
+  assert !decodes "04ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc138015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264721"
+  assert !decodes "04fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000001000000018cdeadbbd04911a3c1931e26df3fa6439dca9c7eb286fbd46fc319f0e2bb780232baf57825fc0c1912ada2fefe84024c"
+  print "quiccert: P-384 encoding, range, curve and ladder guards passed\n"
 }
 
 -- RFC 6979 A.2.6, ECDSA P-384, SHA-384, message "sample". Then a P-384
