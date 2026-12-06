@@ -2361,32 +2361,32 @@ _Static_assert(INIT_BINARY_MAX <= INIT_TRANSFER_SIZE, "a binary fits the transfe
 /* Explicit pins and the app/<label> pin written by START share this table.
  * They root cached binaries alongside running cells and boot slots. */
 #define PINS_MAX 64
-/* The binary objects: a pool of Memory objects of INIT_TRANSFER_SIZE, so
- * that the largest binary fits any, made at their first use and reused,
- * so that a reload makes no object (docs/m6.md decision 5). sv
- * copies a binary out of its object when the cell starts and keeps naming
- * the object for the cell's life, because a SPAWN copies from it again, and
- * gives a spawned cell its parent's object, which the spawned cell may
- * outlive. So an object is never refilled while a cell runs from it, and
- * sv says so exactly: it holds the object once for every such cell,
- * started or spawned, from where the cell is made to where it ends, so
- * the object's count of capabilities is more than init's own to it
- * (objects_held). */
+/* The binary objects: a pool of frozen Memory objects keyed by the hash
+ * of the binary each holds. A binary is filled into a new object of its
+ * own size, a READ capability cloned and the WRITE one dropped, so that
+ * the object has no writer and sv maps its code into every cell that
+ * runs it instead of copying it (sv/cell.c, cell_binary_shared). sv
+ * names the object for each cell's life, because a SPAWN starts from it
+ * again, and gives a spawned cell its parent's object, which the spawned
+ * cell may outlive. So an object is dropped only when no cell runs from
+ * it, and sv says so exactly: it holds the object once for every such
+ * cell, started or spawned, from where the cell is made to where it ends,
+ * so the object's count of capabilities is more than init's own to it
+ * (objects_held). A dropped object is freed by sv with its last
+ * capability; a slot whose object is dropped takes the next binary. */
 #define OBJECTS_MAX 16
 /* A bound on any walk of the store: an entry takes 64 bytes of a leaf at
  * least, its node's header, its slot and a key of 33 bytes or a short one. */
 #define ENTRIES_MAX ((uint64_t)KV_PAGES_MAX * (KV_PAGE_SIZE / 64))
 
 struct object {
-    uint8_t  hash[SHA256_SIZE]; /* the binary it holds, when filled */
-    int64_t  mem;               /* READ and WRITE, mapped at bytes */
-    uint8_t* bytes;
-    uint64_t size;     /* the binary's bytes; 0 for an object not filled */
-    uint64_t last_use; /* the start that last took it */
+    uint8_t  hash[SHA256_SIZE]; /* the binary it holds */
+    int64_t  mem;               /* READ only, frozen; 0 for an empty slot */
+    uint64_t size;              /* the binary's bytes; 0 for an empty slot */
+    uint64_t last_use;          /* the start that last took it */
 };
 static struct object objects[OBJECTS_MAX];
-static uint32_t      object_count; /* made so far */
-static uint64_t      starts;       /* the clock of last_use */
+static uint64_t      starts; /* the clock of last_use */
 _Static_assert(OBJECTS_MAX < UINT8_MAX, "1 + an object's index fits a record's from");
 
 struct pin {
@@ -2967,7 +2967,7 @@ static uint32_t object_users(uint32_t o) {
 
 /* How many live or waiting cells init started from the binary hash. */
 static uint32_t cells_running(const uint8_t hash[SHA256_SIZE]) {
-    for (uint32_t o = 0; o < object_count; o++) {
+    for (uint32_t o = 0; o < OBJECTS_MAX; o++) {
         if (objects[o].size != 0 && memcmp(objects[o].hash, hash, SHA256_SIZE) == 0) {
             return object_users(o);
         }
@@ -2992,7 +2992,7 @@ static int64_t slot_hashes_load(void);
  * the boot space names, or the hash the request that runs the collection
  * is about. */
 static int running_binary(const uint8_t hash[SHA256_SIZE]) {
-    for (uint32_t i = 0; i < object_count; i++)
+    for (uint32_t i = 0; i < OBJECTS_MAX; i++)
         if (object_held[i] && objects[i].size && !memcmp(objects[i].hash, hash, 32))
             return 1;
     return cells_running(hash) != 0;
@@ -3067,7 +3067,7 @@ static int64_t collect(void) {
     if (r == 0) {
         r = pins_read(s);
     }
-    if (r == 0 && object_count)
+    if (r == 0)
         r = objects_held();
     int64_t deleted = r < 0 ? r : sweep(s);
     if (deleted < 0) {
@@ -3170,19 +3170,6 @@ static void adopt_transfer(int64_t cap) {
     transfer = p;
 }
 
-/* A new object for the pool: its index, or the error. */
-static int64_t object_make(void) {
-    int64_t  m = cell_mem_create(INIT_TRANSFER_SIZE);
-    uint8_t* bytes = m < 0 ? NULL : cell_mem_map(m, NULL);
-    if (bytes == NULL) {
-        drop(m > 0 ? m : 0);
-        return m < 0 ? m : SYS_E_FULL; /* the map's window spent */
-    }
-    objects[object_count].mem = m;
-    objects[object_count].bytes = bytes;
-    return object_count++;
-}
-
 /* INSPECT's buffer for a page of init's own table; and for each object of
  * the pool what objects_held found: the object its capability names, how
  * many capabilities name that object, how many of those are init's, and
@@ -3215,8 +3202,10 @@ static int64_t own_walk(bool count_own) {
         for (int64_t i = 0; i < n; i++) { /* Bound: the page */
             const struct sys_inspect_cap* r = &inspect_caps[i];
             from = (uint64_t)r->slot + 1;
-            for (uint32_t o = 0; o < object_count; o++) { /* Bound: OBJECTS_MAX */
-                if (count_own) {
+            for (uint32_t o = 0; o < OBJECTS_MAX; o++) { /* Bound: OBJECTS_MAX */
+                if (objects[o].mem == 0) {
+                    continue; /* an empty slot */
+                } else if (count_own) {
                     binary_caps[o].own += r->object == binary_caps[o].object;
                 } else if (r->slot == SYS_HANDLE_INDEX((uint64_t)objects[o].mem)) {
                     if (r->kind != SYS_OBJ_MEMORY) {
@@ -3243,12 +3232,21 @@ static int64_t own_walk(bool count_own) {
  * which runs between the pages, so the second walk counts them as they
  * were then: init hands a binary object's capability to nobody, and were
  * one in another table or inside a message, the object would count as
- * held, which is right: it would not be init's alone to write. */
+ * held, which is right: it would not be init's alone to drop. Nothing to
+ * walk while the pool is empty. */
 static int64_t objects_held(void) {
+    bool filled = false;
+    for (uint32_t o = 0; o < OBJECTS_MAX; o++) {
+        object_held[o] = 0;
+        filled |= objects[o].mem != 0;
+    }
+    if (!filled) {
+        return 0;
+    }
     if (!self_known) {
         fail("bug: init's own table asked for before init knows its index");
     }
-    for (uint32_t o = 0; o < object_count; o++) {
+    for (uint32_t o = 0; o < OBJECTS_MAX; o++) {
         binary_caps[o].object = SYS_INSPECT_NO_OBJECT;
         binary_caps[o].holds = 0;
         binary_caps[o].own = 0;
@@ -3260,7 +3258,10 @@ static int64_t objects_held(void) {
     if (r < 0) {
         return r;
     }
-    for (uint32_t o = 0; o < object_count; o++) {
+    for (uint32_t o = 0; o < OBJECTS_MAX; o++) {
+        if (objects[o].mem == 0) {
+            continue;
+        }
         if (binary_caps[o].object == SYS_INSPECT_NO_OBJECT) {
             fail("bug: a binary object's capability is not in init's table");
         }
@@ -3269,20 +3270,31 @@ static int64_t objects_held(void) {
     return 0;
 }
 
-/* Whether object o may be refilled, after objects_held: no cell runs from
+/* Whether object o holds a binary of the booted root: binaries[] keeps
+ * its capability for init's life (root_binaries), so it is never dropped. */
+static bool root_object(uint32_t o) {
+    for (uint32_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
+        if (binaries[k].present && binaries[k].object == o + 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Whether object o may be dropped, after objects_held: no cell runs from
  * it, and none init started from it is live or waiting in init's own
  * tables (object_users). The second is init's, not sv's: a cell that has
  * ended and whose EXITED init has not handled yet still has its record,
  * which names the object for the binary it ran (cells_running), so the
- * object keeps that binary until the record is gone. */
+ * object keeps that binary until the record is gone. And it is no root's
+ * (root_object). */
 static int object_free(uint32_t o) {
-    return object_users(o) == 0 && !object_held[o];
+    return object_users(o) == 0 && !object_held[o] && !root_object(o);
 }
 
-/* An object for a new binary: a free one (object_free), preferring one
- * never filled, then a new one while the pool has room, then the one whose
- * last use is oldest. Its index, or SYS_E_FULL when a cell runs from every
- * object, or the error. */
+/* A slot for a new binary: a free one (object_free), preferring an empty
+ * one, then the one whose last use is oldest, its object dropped. Its
+ * index, or SYS_E_FULL when a cell runs from every object, or the error. */
 static int64_t object_take(void) {
     int64_t held_error = objects_held();
     if (held_error < 0) {
@@ -3290,22 +3302,15 @@ static int64_t object_take(void) {
     }
     int64_t o = -1;
     int64_t best = -1;
-    for (uint32_t i = 0; o < 0 && i < object_count; i++) {
+    for (uint32_t i = 0; o < 0 && i < OBJECTS_MAX; i++) {
         if (!object_free(i)) {
             continue;
         }
-        if (objects[i].size == 0) {
+        if (objects[i].mem == 0) {
             o = i;
         } else if (best < 0 || objects[i].last_use < objects[best].last_use) {
             best = i;
         }
-    }
-    if (o < 0 && object_count < OBJECTS_MAX) {
-        int64_t m = object_make();
-        if (m < 0) {
-            return m;
-        }
-        o = m;
     }
     if (o < 0) {
         o = best;
@@ -3313,7 +3318,67 @@ static int64_t object_take(void) {
     if (o < 0) {
         return SYS_E_FULL; /* a cell runs from every object */
     }
+    if (objects[o].mem != 0) {
+        drop(objects[o].mem); /* sv frees it with this, its last capability */
+    }
+    memset(&objects[o], 0, sizeof objects[o]);
     return o;
+}
+
+/* size bytes between binary_copy and the Memory object mem, by MEM_COPY in
+ * direction (SYS_RIGHT_WRITE into the object, SYS_RIGHT_READ out of it),
+ * so that init spends no window on it. */
+static void copy_binary(int64_t mem, uint64_t size, uint32_t direction) {
+    if (size > sizeof binary_copy) {
+        fail("bug: a binary past init's copy of one");
+    }
+    for (uint64_t at = 0; at < size; at += SYS_MEM_COPY_MAX) { /* Bound: INIT_TRANSFER_SIZE */
+        uint64_t n = size - at < SYS_MEM_COPY_MAX ? size - at : SYS_MEM_COPY_MAX;
+        if (!cell_mem_copy(mem, (int64_t)at, binary_copy + at, (int64_t)n, direction)) {
+            fail("bug: MEM_COPY of a binary init holds refused");
+        }
+    }
+}
+
+/* A frozen copy of the size bytes in binary_copy: a new Memory object of
+ * that size, written, and a capability with rights, which lack WRITE, kept
+ * while the one that writes is dropped. The capability, or the error. */
+static int64_t frozen_copy(uint64_t size, uint32_t rights) {
+    int64_t writer = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    if (writer < 0) {
+        return writer;
+    }
+    copy_binary(writer, size, SYS_RIGHT_WRITE);
+    int64_t frozen = cell_cap_clone(writer, rights);
+    drop(writer);
+    return frozen;
+}
+
+/* Slot o filled with the binary hash, whose size bytes are in binary_copy
+ * and hash to it, as a frozen copy (frozen_copy). o, or the error, the
+ * slot then empty. */
+static int64_t object_fill(int64_t o, const uint8_t hash[SHA256_SIZE], uint64_t size) {
+    if (o < 0 || objects[o].mem != 0 || size == 0) {
+        fail("bug: a binary object filled that is not empty");
+    }
+    int64_t frozen = frozen_copy(size, SYS_RIGHT_READ);
+    if (frozen < 0) {
+        return frozen;
+    }
+    objects[o].mem = frozen;
+    memcpy(objects[o].hash, hash, SHA256_SIZE);
+    objects[o].size = size;
+    return o;
+}
+
+/* The slot that holds the binary hash already, or -1. */
+static int64_t object_holding(const uint8_t hash[SHA256_SIZE]) {
+    for (uint32_t i = 0; i < OBJECTS_MAX; i++) {
+        if (objects[i].mem != 0 && memcmp(objects[i].hash, hash, SHA256_SIZE) == 0) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 /* The entry under hash deleted, after a start found it is not what its key
@@ -3329,11 +3394,12 @@ static void entry_drop(const uint8_t hash[SHA256_SIZE]) {
 }
 
 /* The object holding the cached binary hash: one that holds it already, or
- * one taken and filled from the entry, whose bytes are hashed: what runs is
- * named by its hash, whoever wrote the store. Its index, or INIT_E_NOBINARY
- * when the cache does not hold the hash, KV_E_CORRUPT for an entry that is
- * not this version's or not the binary its key names (deleted), SYS_E_FULL,
- * or the error. */
+ * one taken and filled from the entry, whose bytes are copied out of the
+ * store and hashed there: what runs is named by its hash, whoever wrote
+ * the store. Its index, or INIT_E_NOBINARY when the cache does not hold
+ * the hash, KV_E_CORRUPT for an entry that is not this version's, larger
+ * than a binary may be or not the binary its key names (deleted),
+ * SYS_E_FULL, or the error. */
 static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
     struct kv*     s = cell_store();
     uint8_t        key[BINARY_KEY];
@@ -3345,38 +3411,38 @@ static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
     }
     int64_t n = kv_get(s, t, key, BINARY_KEY, &value);
     int64_t size = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_size(value, n);
-    int64_t o = -1;
-    for (uint32_t i = 0; size > 0 && o < 0 && i < object_count; i++) {
-        if (objects[i].size != 0 && memcmp(objects[i].hash, hash, SHA256_SIZE) == 0) {
-            o = i; /* filled from bytes that hashed to it */
-        }
+    if (size > (int64_t)sizeof binary_copy) {
+        size = KV_E_CORRUPT;
     }
-    int fill = size > 0 && o < 0;
-    if (fill) {
-        o = object_take();
-    }
-    if (fill && o >= 0) {
-        memcpy(objects[o].bytes, value + sizeof(struct binary_entry), (uint64_t)size);
-        objects[o].size = 0; /* until the bytes are known to be the hash's */
+    int64_t o = size > 0 ? object_holding(hash) : -1; /* filled from bytes that hashed to it */
+    if (size > 0 && o < 0) {
+        memcpy(binary_copy, value + sizeof(struct binary_entry), (uint64_t)size);
     }
     (void)kv_end_read(s, t);
-    if (size < 0 || o < 0) {
+    if (o >= 0) {
+        objects[o].last_use = ++starts;
+        return o;
+    }
+    uint8_t got[SHA256_SIZE];
+    if (size > 0) {
+        sha256(binary_copy, (uint64_t)size, got);
+    }
+    if (size > 0 && memcmp(got, hash, SHA256_SIZE) != 0) {
+        size = KV_E_CORRUPT;
+    }
+    if (size < 0) {
         if (size == KV_E_CORRUPT) {
             entry_drop(hash);
         }
-        return size < 0 ? size : o;
+        return size;
     }
-    if (fill) {
-        uint8_t got[SHA256_SIZE];
-        sha256(objects[o].bytes, (uint64_t)size, got);
-        if (memcmp(got, hash, SHA256_SIZE) != 0) {
-            entry_drop(hash);
-            return KV_E_CORRUPT;
-        }
-        memcpy(objects[o].hash, hash, SHA256_SIZE);
-        objects[o].size = (uint64_t)size;
+    o = object_take();
+    if (o >= 0) {
+        o = object_fill(o, hash, (uint64_t)size);
     }
-    objects[o].last_use = ++starts;
+    if (o >= 0) {
+        objects[o].last_use = ++starts;
+    }
     return o;
 }
 
@@ -3487,28 +3553,30 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
     int64_t                len = kv_get(s, t, key, COMPILED_KEY, &row);
     struct build_metadata* m = &result->meta;
     int64_t                o = INIT_E_NOBINARY;
+    bool                   fill = false;
     if (len < 0)
         o = len == KV_E_NOTFOUND ? INIT_E_NOBINARY : len;
     else if (authenticated(key, row, len, m) && !memcmp(m->supervisor, no_supervisor, 32)) {
         memcpy(result->edges, row + BUILD_TAG_SIZE + sizeof *m, m->count * sizeof *result->edges);
-        for (uint32_t i = 0; i < object_count; i++)
-            if (objects[i].size == m->size && !memcmp(objects[i].hash, m->binary, 32))
-                o = i;
-        if (o < 0 && (o = object_take()) >= 0) {
-            struct object* obj = &objects[o];
-            obj->size = 0;
-            memcpy(obj->bytes, row + len - m->size, m->size);
-            uint8_t digest[32];
-            sha256(obj->bytes, m->size, digest);
-            if (memcmp(digest, m->binary, 32) || !program_matches(obj->bytes, m->size, key + 1))
-                o = KV_E_CORRUPT;
-            else {
-                memcpy(obj->hash, digest, 32);
-                obj->size = m->size;
-            }
+        o = object_holding(m->binary);
+        if (o >= 0 && objects[o].size != m->size)
+            o = KV_E_CORRUPT;
+        else if (o < 0 && (m->size == 0 || m->size > sizeof binary_copy))
+            o = KV_E_CORRUPT;
+        else if (o < 0) {
+            memcpy(binary_copy, row + len - m->size, m->size);
+            fill = true;
         }
     }
     (void)kv_end_read(s, t);
+    if (fill) {
+        uint8_t digest[32];
+        sha256(binary_copy, m->size, digest);
+        if (memcmp(digest, m->binary, 32) || !program_matches(binary_copy, m->size, key + 1))
+            o = KV_E_CORRUPT;
+        else if ((o = object_take()) >= 0)
+            o = object_fill(o, digest, m->size);
+    }
     if (o == KV_E_CORRUPT) {
         int64_t removed = cache_write(key, COMPILED_KEY, NULL, 0);
         garbage |= removed >= 0; /* compaction can reclaim the rejected row */
@@ -5099,20 +5167,14 @@ static int64_t publish_target(const struct sys_program_key* key) {
     struct object* obj = &objects[o];
     if (obj->size < sizeof(struct sys_program))
         return SYS_E_INVALID;
+    /* A copy of its own: sv keeps what is published, and a pool object it
+     * kept could never be dropped (object_free). */
+    copy_binary(obj->mem, obj->size, SYS_RIGHT_READ);
     struct sys_program trailer;
-    memcpy(&trailer, obj->bytes + obj->size - sizeof trailer, sizeof trailer);
+    memcpy(&trailer, binary_copy + obj->size - sizeof trailer, sizeof trailer);
     if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(&trailer.key, key, sizeof *key))
         return SYS_E_INVALID;
-    int64_t writer = cell_mem_create((obj->size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
-    if (writer < 0)
-        return writer;
-    void*   bytes = cell_mem_map(writer, NULL);
-    int64_t frozen = SYS_E_FULL;
-    if (bytes) {
-        memcpy(bytes, obj->bytes, obj->size);
-        frozen = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
-    }
-    drop(writer);
+    int64_t frozen = frozen_copy(obj->size, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (frozen < 0)
         return frozen;
     struct sys_program_identity identity = { .key = *key };
