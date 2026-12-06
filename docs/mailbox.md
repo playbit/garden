@@ -530,9 +530,12 @@ sequenceDiagram
 - **A pristine copy of the binary.** Every cell's binary lives in a Memory
   object of `sv`'s, kept in `struct cell` with its size: `cell_create`
   loads the file into one at boot, and `CELL_START` has one already (its
-  caller's). A function-spawned cell shares its parent's binary object and its RAM
-  is a copy of it, through `sv_cell_spawn` and `cell_prepare`: a
-  free slot, its RAM cleared, and the binary copied in. Descendants get
+  caller's). A function-spawned cell shares its parent's binary object,
+  through `sv_cell_spawn` and `cell_prepare`: a free slot, its RAM
+  cleared, and the binary in it. While the object has no writer, its
+  `.text` and `.rodata` are the object's own pages, mapped read and
+  execute only into every cell that runs it, and only the rest is copied
+  (cell/sys.h, `SYS_BINARY_SHARED`); else the binary is copied whole. Descendants get
   the admitted program heap and, for an unnamed worker, the admitted
   default store, including their rights. These identities survive moving
   a handle and expire when the space is retired. A named child gets its
@@ -889,8 +892,9 @@ Each is a `Decision:` comment at the place in the code.
    Cell capability with WRITE and TRANSFER, whose drop ends the cell. The heap is
    the binary's, shared, as a second cell of the binary gets it; what an
    entry may touch is the language's (section 6).
-10. **A spawned cell's RAM is a copy of its binary's Memory object**, kept
-    per cell; no file is read twice (section 6).
+10. **A spawned cell's RAM holds its binary's Memory object**, kept per
+    cell: its code shared from the object when no one can write it, the
+    rest copied; no file is read twice (section 6).
 11. **The cascade is a loop**: of endpoints to discard, of slots to drop;
     a stop is a flag and a kick, so no cell's end runs inside another's
     (section 8).

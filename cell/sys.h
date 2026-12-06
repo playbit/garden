@@ -119,6 +119,17 @@
  * the word with the others at every start and refuses a binary that names
  * a bit its host's AT_HWCAP has not, before any instruction of it runs. */
 #define SYS_BINARY_ISA 20
+/* The binary's shared word, 64 bits at this byte, after its ISA word: the
+ * bytes from its start to the end of its .rodata (cell/cell.ld), which the
+ * program never writes. When the binary's Memory object has no writer and
+ * so never will again (sv/cap.h, writers), sv maps the whole host pages of
+ * those bytes into every cell that runs it straight from the object, read
+ * and execute only, and copies only the rest: floor(min(word, size) /
+ * host page) * host page bytes. A cell's store into them ends the cell
+ * with its fault record (sv/cell.c, ram_access): a cell cannot write its
+ * own code. A binary whose object has a writer is copied whole, as is one
+ * whose word is less than a host page, and its RAM is all writable. */
+#define SYS_BINARY_SHARED 24
 /* The least a start commits from RAM's base, and what of it a start is
  * counted as without asking (sv/main.c, start_memory): the block that
  * holds the binary's first byte. Every block past it is charged to the
@@ -1866,6 +1877,9 @@ _Static_assert(
     "the binary's flags are aligned, between its branch and its word");
 _Static_assert(
     SYS_BINARY_ISA == SYS_BINARY_FAULT + 4, "the binary's ISA word follows its fault branch");
+_Static_assert(
+    SYS_BINARY_SHARED == SYS_BINARY_ISA + 4 && SYS_BINARY_SHARED % 8 == 0,
+    "the binary's shared word follows its ISA word, aligned");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
 _Static_assert(sizeof(struct sys_zone) == 48, "a zone is 48 bytes");
 _Static_assert(sizeof(struct sys_space_info) == 48, "space info is 48 bytes");
