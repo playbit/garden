@@ -16,6 +16,13 @@
 #include <string.h>
 #include "lang/check.h"
 
+/* Where a "{" ends the expression it follows, as p->nobrace. */
+enum {
+    NB_NONE,  /* nowhere: it begins an atom, a block or a construction */
+    NB_BLOCK, /* where it would begin a block argument: an if's condition */
+    NB_ALL,   /* also after an upper-case name: a for, while or match header */
+};
+
 struct parser {
     struct unit* u;
     uint32_t     file;         /* the file being parsed */
@@ -24,7 +31,7 @@ struct parser {
     uint32_t     def;          /* the definition being parsed, 0 between them */
     uint32_t     stmt;         /* the statement index for messages, 0 in a header */
     int          top;          /* the next block is the definition's outermost one */
-    int          nobrace;      /* a "{" ends the expression: for, while, match headers */
+    int          nobrace;      /* where a "{" ends the expression, NB_* */
     int          failed;       /* the current definition failed; unwinding */
     int          fatal;        /* a limit was hit; the parse stops */
     int          tree;         /* the file is one of the tree: it has free comments */
@@ -976,7 +983,8 @@ static uint32_t parse_stmt(struct parser* p);
 static uint32_t parse_block(struct parser* p);
 
 /* Whether the current token can begin an atom: a literal, a name, "(" or a
- * block; a block does not in a for, while or match header. */
+ * block; a block does not in an if's condition or a for, while or match
+ * header. */
 static int starts_atom(const struct parser* p) {
     switch (kind(p)) {
         case T_LOWER:
@@ -988,7 +996,7 @@ static int starts_atom(const struct parser* p) {
         case T_FALSE:
         case T_FULL:
         case T_LPAREN: return 1;
-        case T_LBRACE: return !p->nobrace;
+        case T_LBRACE: return p->nobrace == NB_NONE;
         default:       return 0;
     }
 }
@@ -1022,7 +1030,7 @@ static uint32_t parse_cons(struct parser* p, uint32_t name) {
     uint32_t c = node(p, N_CONS, name);
     advance(p); /* { */
     int saved = p->nobrace;
-    p->nobrace = 0;
+    p->nobrace = NB_NONE;
     uint32_t head = 0;
     uint32_t tail = 0;
     while (kind(p) != T_RBRACE && kind(p) != T_EOF) {
@@ -1139,7 +1147,7 @@ static uint32_t parse_atom(struct parser* p) {
         case T_LOWER: n = leaf(p, N_NAME); break;
         case T_UPPER:
             n = leaf(p, N_NAME);
-            if (kind(p) == T_LBRACE && !p->nobrace) {
+            if (kind(p) == T_LBRACE && p->nobrace != NB_ALL) {
                 n = parse_cons(p, p->u->nodes[n].tok);
             }
             break;
@@ -1149,7 +1157,7 @@ static uint32_t parse_atom(struct parser* p) {
             }
             advance(p);
             int saved = p->nobrace;
-            p->nobrace = 0;
+            p->nobrace = NB_NONE;
             n = parse_expr(p);
             p->nobrace = saved;
             if (n != 0 && expect(p, T_RPAREN, "\")\"") == 0) {
@@ -1175,7 +1183,7 @@ static uint32_t parse_atom(struct parser* p) {
                 uint32_t name = p->pos;
                 p->u->toks[name].qual = 1;
                 n = leaf(p, N_NAME);
-                if (n != 0 && kind(p) == T_LBRACE && !p->nobrace) {
+                if (n != 0 && kind(p) == T_LBRACE && p->nobrace != NB_ALL) {
                     n = parse_cons(p, name);
                     if (n != 0) {
                         p->u->nodes[n].b = q;
@@ -1199,7 +1207,7 @@ static uint32_t parse_atom(struct parser* p) {
             uint32_t m = node(p, N_INDEX, p->pos);
             advance(p);
             int saved = p->nobrace;
-            p->nobrace = 0;
+            p->nobrace = NB_NONE;
             uint32_t i = parse_expr(p);
             p->nobrace = saved;
             if (i == 0 || expect(p, T_RBRACKET, "\"]\"") == 0) {
@@ -1267,8 +1275,14 @@ static uint32_t parse_if(struct parser* p) {
     } else {
         n = node(p, N_IF, p->pos);
     }
+    /* Decision (lang.md 2): a "{" ends the condition and begins the then
+     * branch, as if then stood before it, but after an upper-case name,
+     * where it begins a construction as anywhere: if x == Ok { is one. */
+    int saved = p->nobrace;
+    p->nobrace = NB_BLOCK;
     uint32_t cond = parse_expr(p);
-    if (cond == 0 || expect(p, T_THEN, "\"then\"") == 0) {
+    p->nobrace = saved;
+    if (cond == 0 || (kind(p) != T_LBRACE && expect(p, T_THEN, "\"then\"") == 0)) {
         return 0;
     }
     uint32_t then = parse_stmt(p);
@@ -1301,7 +1315,7 @@ static uint32_t parse_if(struct parser* p) {
 /* The expression between a keyword and the "{" of its body. */
 static uint32_t parse_header(struct parser* p) {
     int saved = p->nobrace;
-    p->nobrace = 1;
+    p->nobrace = NB_ALL;
     uint32_t e = parse_expr(p);
     p->nobrace = saved;
     return e;
@@ -1355,7 +1369,7 @@ static uint32_t parse_match(struct parser* p) {
         return 0;
     }
     int saved = p->nobrace;
-    p->nobrace = 0;
+    p->nobrace = NB_NONE;
     uint32_t arms = 0;
     uint32_t tail = 0;
     while (kind(p) != T_RBRACE && kind(p) != T_EOF) {
@@ -1427,7 +1441,7 @@ static uint32_t parse_select(struct parser* p) {
         return 0;
     }
     int saved = p->nobrace;
-    p->nobrace = 0;
+    p->nobrace = NB_NONE;
     uint32_t cases = 0;
     uint32_t tail = 0;
     while (kind(p) != T_RBRACE && kind(p) != T_EOF) {
@@ -1897,7 +1911,7 @@ static uint32_t parse_block(struct parser* p) {
     }
     int saved = p->nobrace;
     int top = p->top;
-    p->nobrace = 0;
+    p->nobrace = NB_NONE;
     p->top = 0;
     uint32_t stmts = 0;
     uint32_t tail = 0;
@@ -2212,7 +2226,7 @@ uint32_t parse(struct unit* u) {
         p.def = 0;
         p.stmt = 0;
         p.top = 0;
-        p.nobrace = 0;
+        p.nobrace = NB_NONE;
         p.failed = 0;
         p.pending_head = 0;
         p.pending_tail = 0;

@@ -71,6 +71,31 @@ fn closed x int, y int -> int = {
   n
 }
 
+-- A "{" in place of then begins the then branch, after a name, a literal,
+-- a ")" or a "]", after else if and in an if let, and renders as then {.
+-- After an upper-case name it begins a construction, as anywhere, and a
+-- call with a block argument in a condition is written in parentheses.
+fn braces x int, ok bool, bs arr 2 bool, o opt int, xs arr 3 int -> int = {
+  var n = 0
+  if ok { n = 1 }
+  if x == 0 {
+    n = 2
+  } else if (x == 1) {
+    n = 3
+  } else if bs[1] {
+    n = 4
+  }
+  if let v = o { n = v }
+  if alike Pair { a = x, b = x } { n = 5 }
+  if (has xs { y => y == x }) { n = 6 }
+  n
+}
+fn alike p Pair -> bool = p.a == p.b
+fn has xs view int, p (fn int -> bool) -> bool = {
+  for x in xs { if p x { return true } }
+  false
+}
+
 -- One function four ways (docs/lang.md 2, "Semicolons"): each renders as
 -- the first.
 fn one n int = {

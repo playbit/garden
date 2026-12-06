@@ -19,6 +19,7 @@ viable	fn f = {\n  each xs { _
 viable	fn f = {\n  g (x)
 viable	fn f = {\n  let x = 1 -- a note
 viable	fn f = {\n  if c then x = 1\n  else x = 2
+viable	fn f = {\n  if c {\n    x = 1
 # Final: the first error is before anything a continuation can change.
 final	fn f x int {
 final	fn f = {\n  for i in 0..3 { if i\n
