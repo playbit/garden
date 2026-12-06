@@ -24,7 +24,7 @@
 -- expect: E027 somed:3 Moved tx moved at somed:2
 -- expect: E027 somechoice:4 Moved tx moved at somechoice:3
 -- Handles are single-owner (lang.md 4): a handle bound to another name,
--- passed to a function, sent, stored in a construction or given to go
+-- passed to a function, sent, stored in a construction or given to spawn coro
 -- moves, and the name it came from is dead; so is a dropped one. A handle
 -- inside a value moves with the whole value: a field, a narrowed opt field
 -- among them, a global and a copy are refused, as is for over elements
@@ -57,7 +57,7 @@ fn bind = { let tx, _ = channel int; let _ = tx; try send tx 1; }
 fn pass = { let tx, _ = channel int; take tx; try send tx 1; }
 fn sent = { let tx, _ = channel int; let otx, _ = channel wchan int; try send otx tx; try send tx 1; }
 fn store = { let tx, _ = channel int; let _ = Holder { tx }; try send tx 1; }
-fn started = { let _, rx = channel int; let _ = go sink rx; let _ = recv rx; }
+fn started = { let _, rx = channel int; let _ = spawn coro sink rx; let _ = recv rx; }
 fn dropped = { let tx, _ = channel int; drop tx; try send tx 1; }
 fn part h Holder = { let _ = h.h; }
 fn narrowed h Maybe = if h.o then { let _ = h.o; }

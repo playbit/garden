@@ -43,7 +43,7 @@ fn fetch q ref std.quic.Service, ip arr 4 byte, origin ref std.http3.Origin, ca 
   if mode != Ordinary then {
     let commands, requests = channel arr byte
     let replies, results = channel arr byte
-    let relay = go interrupted (quic.Stream { clone stream.out, clone stream.inbox }) requests replies mode
+    let relay = spawn coro interrupted (quic.Stream { clone stream.out, clone stream.inbox }) requests replies mode
     var gated = quic.Stream { commands, results }
     assert http3.get gated origin key && try await relay
   } else if !http3.get stream origin key then return false

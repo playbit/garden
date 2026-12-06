@@ -25,8 +25,8 @@ fn f = { let _, _ = endpoint Doc }
 fn g = { let _, _ = endpoint Held }
 fn h b str = { let _ = decode Doc b }
 fn k b str = { let _ = decode Gift b }
-fn m1 = { let t = go one; let _ = try spawn held t }
-fn p = { let _, rx = channel Doc; let _ = try spawn far rx }
+fn m1 = { let t = spawn coro one; let _ = try spawn cell held t }
+fn p = { let _, rx = channel Doc; let _ = try spawn cell far rx }
 fn q = { let _, _ = endpoint int }
 fn r = { let _, _ = endpoint bool }
 fn main = { f (); g (); h "x"; k "x"; m1 (); p (); q (); r (); exit 0 }

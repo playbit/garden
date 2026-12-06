@@ -1269,8 +1269,13 @@ static void xprefix(struct emitter* em, uint32_t n, char* out) {
             xemit(em, e->a, v);
             snprintf(out, CX_MAX, "(*%s)", v);
             return;
-        case T_GO: xgo(em, n, out); return;
-        default:   xspawn(em, n, out); return;
+        default:
+            if ((e->flags & NF_SPAWN_KIND) == NF_SPAWN_CORO) {
+                xgo(em, n, out);
+            } else {
+                xspawn(em, n, out);
+            }
+            return;
     }
 }
 

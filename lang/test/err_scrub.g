@@ -15,7 +15,7 @@ scrub fn waits dst view byte -> bool = waiting ()
 scrub fn grows dst view byte -> bool = growing dst
 scrub fn owned bytes arr 32 byte -> bool = bytes[0] != 0
 fn running = { let _ = 0; }
-scrub fn starts bytes str -> bool = { let _ = go running (); true; }
+scrub fn starts bytes str -> bool = { let _ = spawn coro running (); true; }
 scrub fn started bytes str -> bool = bytes.len > 0
 fn main = {
   var bytes = arr 32 byte
@@ -23,5 +23,5 @@ fn main = {
   assert grows bytes
   assert owned bytes
   assert starts bytes
-  let _ = go started "test"
+  let _ = spawn coro started "test"
 }

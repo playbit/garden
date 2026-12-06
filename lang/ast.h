@@ -73,7 +73,8 @@ enum node_kind {
     N_BLOCK,  /* a = parameters (N_NAME), b = statements, c = use declarations */
     N_UNARY,  /* tok = - or !, a = operand */
     N_BINARY, /* tok = operator, a = left, b = right */
-    N_PREFIX, /* tok = try ref copy go spawn, a = operand, b = spawn binding names */
+    N_PREFIX, /* tok = try ref copy spawn, a = operand, b = spawn binding names;
+                 a spawn's kind word in flags & NF_SPAWN_KIND */
     N_AWAIT,  /* a = operands */
     N_AT,     /* a = address, b = type */
     N_ASM,    /* a = N_STR, b = operands (N_NAME) */
@@ -105,6 +106,15 @@ enum node_kind {
 #define NF_RAW        1u /* N_FN: a raw fn */
 #define NF_SCRUB      2u /* N_FN: erase its native call stack on return */
 #define NF_DEPRECATED 2u /* N_PARAM of a rec or variant: a field read and never written */
+/* N_PREFIX of spawn: the kind word after it (lang.md 4), never 0. */
+#define NF_SPAWN_CORO 1u /* spawn coro f args: a coroutine of this cell */
+#define NF_SPAWN_CELL 2u /* spawn cell f args: a cell of this program */
+#define NF_SPAWN_PROG 3u /* spawn prog f end: a cell of another program */
+#define NF_SPAWN_KIND 3u
+/* N_CALL: the "prog f" that "spawn prog f" stands for when f names a
+ * function, which the parser makes of the kind word and the resolver
+ * takes away again when f names no function (lang/resolve.c). */
+#define NF_PROG_TARGET 1u
 
 struct node {
     uint8_t  kind;

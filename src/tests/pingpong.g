@@ -12,7 +12,7 @@
 fn main = {
   let atx, arx = channel int
   let btx, brx = channel int
-  let p = go pong arx btx
+  let p = spawn coro pong arx btx
   let freq = cpuHz ()
   if freq == 0 then panic "pingpong: CNTFRQ_EL0 is zero\n"
   let n = 1000000

@@ -72,7 +72,7 @@ fn reaper hands rchan Hand = { for _ in hands { } }
 fn leaf out wchan int, done wchan int = { try send out 99 }
 fn relay out wchan int = {
   let done, wait = channel int
-  let _ = try spawn leaf out done
+  let _ = try spawn cell leaf out done
   for _ in wait { }
 }
 fn count out wchan int, first int, n int = { for i in 0..n { try send out (first + i) } }
@@ -107,20 +107,20 @@ fn main = {
   let total, sum = channel int 1
   try send tx 1
   try send tx 2
-  let f = go feeder ready (clone tx)
+  let f = spawn coro feeder ready (clone tx)
   try recv started
-  let _ = try spawn summer rx total
+  let _ = try spawn cell summer rx total
   drop tx
   try await f
   print "cells: buffered and parked values crossed in order: " (try recv sum) "\n"
   let ask, reqs = channel Req
-  let _ = try spawn server reqs
+  let _ = try spawn cell server reqs
   let reply, answer = channel int 1
   try send ask Req { 7, reply }
   print "cells: a reply came back on the channel the request carried: " (try recv answer) "\n"
   drop ask
   let give, gifts = channel Gift
-  let _ = try spawn opener gifts
+  let _ = try spawn cell opener gifts
   let mem = try memcreate 4096
   store (try map mem) 0 41
   let back, opened = channel int 1
@@ -129,9 +129,9 @@ fn main = {
   drop give
   let _, hold = channel int
   let gone, left = channel int
-  let sl = try spawn sleeper hold gone
+  let sl = try spawn cell sleeper hold gone
   let pass, hands = channel Hand
-  let _ = try spawn reaper hands
+  let _ = try spawn cell reaper hands
   try send pass Hand { sl }
   for _ in left { }
   print "cells: a cell whose handle another cell dropped is gone\n"
@@ -139,35 +139,35 @@ fn main = {
   let out, far = channel int
   let _, near = channel int
   let first = select { recv far v => v; default => 0 - 1 }
-  let _ = try spawn relay out
+  let _ = try spawn cell relay out
   let second = select { recv near v => v; recv far v => v + 1 }
   print "cells: select: " first " then " second "\n"
   let nums, numsrx = channel int
   let got, results = channel int 4
-  let _ = go taker (clone numsrx) (clone got)
-  let _ = go taker (clone numsrx) (clone got)
-  let _ = try spawn count (clone nums) 1 2
+  let _ = spawn coro taker (clone numsrx) (clone got)
+  let _ = spawn coro taker (clone numsrx) (clone got)
+  let _ = try spawn cell count (clone nums) 1 2
   let a = try recv results
   let b = try recv results
   print "cells: two receivers of one channel: " a " " b "\n"
   let wake, woke = channel int 1
-  let t3 = go taker (clone numsrx) (clone got)
-  let _ = go nudge wake
+  let t3 = spawn coro taker (clone numsrx) (clone got)
+  let _ = spawn coro nudge wake
   try recv woke
   drop t3
   print "cells: a canceled receiver found " (try recv results) "\n"
-  let _ = try spawn count nums 7 1
+  let _ = try spawn cell count nums 7 1
   print "cells: after it the next value still arrives: " (try recv numsrx) "\n"
   let qt, qr = channel int
   let bye, byes = channel int
-  let _ = try spawn quitter qr bye
+  let _ = try spawn cell quitter qr bye
   for _ in byes { }
   let sent = send qt 5
   print "cells: a send to a cell that is gone is " sent "\n"
   let ftx, frx = channel int 16
   let hup, held = channel int
   let kready, kstarted = channel int 1
-  let _ = try spawn keeper frx held kready
+  let _ = try spawn cell keeper frx held kready
   try recv kstarted
   for i in 0..16 { try send ftx i }
   let more = send ftx 16
@@ -175,14 +175,14 @@ fn main = {
   drop hup
   let stx, srx = channel arr byte 4
   let lens, lensrx = channel int 4
-  let _ = try spawn measure srx lens
+  let _ = try spawn cell measure srx lens
   try send stx (copy "")
   try send stx (copy "ab")
   try send stx (copy "")
   drop stx
   print "cells: strings of length " (try recv lensrx) " " (try recv lensrx) " " (try recv lensrx) " crossed\n"
   let ptx, prx = channel int 4
-  let _ = try spawn count ptx 1 3
+  let _ = try spawn cell count ptx 1 3
   var seen = 0
   var polls = 0
   while seen < 6 {
@@ -195,7 +195,7 @@ fn main = {
   for i in 0..16 {
     try send ftx5 Five { i, clone ans, clone ans, clone ans, clone ans, clone ans }
   }
-  let _ = try spawn fives frx5
+  let _ = try spawn cell fives frx5
   drop ftx5
   drop ans
   var fsum = 0
@@ -204,17 +204,17 @@ fn main = {
   let jobs, jobsrx = channel rchan arr byte
   let keep, _ = channel wchan arr byte 32
   let drained, dn = channel int 1
-  let _ = try spawn drain jobsrx drained
+  let _ = try spawn cell drain jobsrx drained
   for _ in 0..20 { let wt, rt = channel arr byte; try send jobs rt; try send keep wt }
   drop jobs
   print "cells: unbuffered channels whose rchans left, held at once: " (try recv dn) "\n"
   let ntx, nrx = channel int
   let hup2, held2 = channel int
   let kready2, kstarted2 = channel int 1
-  let _ = try spawn keeper nrx held2 kready2
+  let _ = try spawn cell keeper nrx held2 kready2
   try recv kstarted2
   let tick, tickrx = channel int
-  let _ = go nudge tick
+  let _ = spawn coro nudge tick
   let which = select { send ntx 5 => 0 - 1; recv tickrx v => v + 100 }
   print "cells: a select beside a send to a busy cell took its other case: " which "\n"
   drop hup2
@@ -222,7 +222,7 @@ fn main = {
   let ctx, crx = channel rchan int 16
   let hup3, held3 = channel int
   let kready3, kstarted3 = channel int 1
-  let _ = try spawn hoard crx held3 kready3
+  let _ = try spawn cell hoard crx held3 kready3
   try recv kstarted3
   for _ in 0..10 { try send ctx (clone vrx) }
   print "cells: ten clones of one rchan sent to a cell that has not read them\n"
@@ -230,7 +230,7 @@ fn main = {
   let sink, _ = channel rchan int 16
   let hup4, held4 = channel int
   let spent, spentrx = channel int 1
-  let _ = try spawn spender (clone wrx) sink spent held4
+  let _ = try spawn cell spender (clone wrx) sink spent held4
   try recv spentrx
   try send ctx (clone wrx)
   print "cells: beside six clones another holder parked, the first's next still went\n"

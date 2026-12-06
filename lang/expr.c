@@ -1183,8 +1183,7 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
             }
             return TY_ERR;
         }
-        case T_GO:    return check_start(ck, n, 0);
-        case T_SPAWN: return check_start(ck, n, 1);
+        case T_SPAWN: return check_start(ck, n, e->flags & NF_SPAWN_KIND);
         default:      return TY_ERR;
     }
 }

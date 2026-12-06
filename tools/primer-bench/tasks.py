@@ -3,8 +3,9 @@
 Each task is a whole Garden program, bench.<name>.main in src/bench/<name>.g.
 Split: DEV tasks may be read in detail to learn what a primer lacks; TEST
 tasks are only counted. A check tests what a program draws, prints and how
-it ends, and that it uses the feature a task is about (go, spawn); it does
-not test every clause of a spec, such as why a pipeline's stages end.
+it ends, and that it uses the feature a task is about (spawn coro, spawn
+cell); it does not test every clause of a spec, such as why a pipeline's
+stages end.
 """
 import re, time
 
@@ -175,7 +176,8 @@ the cell with exit status 0.
 def _(c):
     c.exited0()
     c.line("count 47 sum 2418")
-    c.need(re.search(r"\bgo\b", c.source) is not None, "the source starts coroutines with go")
+    c.need(re.search(r"\bspawn\s+coro\b", c.source) is not None,
+           "the source starts coroutines with spawn coro")
     c.need(re.search(r"\bchannel\b", c.source) is not None, "the source makes a channel")
 
 

@@ -440,7 +440,7 @@ fn acceptbacklog exhausted bool -> bool = {
     let status, poll = channel arr byte 1
     let done, finish = channel u64 1
     assert send done (u64 0x100)
-    let owner = go std.http3.peer.run (quic.Connection { tx, rx }) (quic.Stream { control, poll }) finish
+    let owner = spawn coro std.http3.peer.run (quic.Connection { tx, rx }) (quic.Stream { control, poll }) finish
     let reads, _ = channel arr byte 2
     let answers, input = channel arr byte 1
     for i in 0..(if exhausted then 1 else 4) {

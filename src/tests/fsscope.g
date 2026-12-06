@@ -78,7 +78,7 @@ fn main = {
   let grant = fsnamespace.delegated (ref service) space.file
   let notify, ready = channel bool 1
   let proceed, wait = channel bool 1
-  let _ = try spawn scoped grant space.file notify wait
+  let _ = try spawn cell scoped grant space.file notify wait
   assert try recv ready
   let file = fsmoves.reader (ref s) "scope/inside"
   assert (fs.move s file root "outside" 0 (fsclient.id 26)).status == fs.Ok

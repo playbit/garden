@@ -24,7 +24,7 @@ fn main = {
   for i in 0..20 {
     let tx, rx = channel int
     let t0 = cpuTicks ()
-    let _ = try spawn idle tx
+    let _ = try spawn cell idle tx
     let t = ns (cpuTicks () - t0) freq
     if i == 0 then first = t else if i == 1 then second = t else {
       rest = rest + t
@@ -39,7 +39,7 @@ fn main = {
   for i in 0..20 {
     let tx, rx = channel int
     let t0 = cpuTicks ()
-    let _ = try spawn reader "fred" tx
+    let _ = try spawn cell reader "fred" tx
     let t = ns (cpuTicks () - t0) freq
     if i == 0 then first = t else {
       rest = rest + t
@@ -56,13 +56,13 @@ fn main = {
   for i in 0..21 {
     let a, ra = channel int
     let ta = cpuTicks ()
-    let _ = try spawn reader "fred" a
+    let _ = try spawn cell reader "fred" a
     if i > 0 then plain = plain + ns (cpuTicks () - ta) freq
     assert try recv ra == 1
     for _ in ra { }
     let b, rb = channel int
     let tb = cpuTicks ()
-    let _ = try spawn snapshot.reader "fred" b in shared
+    let _ = try spawn cell snapshot.reader "fred" b in shared
     if i > 0 then bound = bound + ns (cpuTicks () - tb) freq
     assert try recv rb == 1
     for _ in rb { }

@@ -7,6 +7,6 @@ fn counter out wchan int, wait rchan int = { count = count + 1; commit count; tr
 fn main = {
   let tx, _ = channel int
   let _, wait = channel int
-  let _ = try spawn counter "fred" tx wait
+  let _ = try spawn cell counter "fred" tx wait
   for _ in wait { }
 }

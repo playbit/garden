@@ -1,7 +1,7 @@
 -- expect: ok
 -- run: co_tags: 32895
 -- A coroutine's tag past a byte (lang/crt.c, struct g_co): main and 255
--- roots go starts are 256 tags, and the scheduler's switch and g_co_new
+-- roots spawn coro starts are 256 tags, and the scheduler's switch and g_co_new
 -- take the last as they take the first. Each root returns its argument
 -- plus its number, awaited before the next starts, so that one slot of
 -- the table serves them all.
@@ -262,261 +262,261 @@ fn r254 n int -> int = n + 254
 fn r255 n int -> int = n + 255
 fn main = {
   var s = 0
-  { let t = go r1 1; s = s + try await t }
-  { let t = go r2 1; s = s + try await t }
-  { let t = go r3 1; s = s + try await t }
-  { let t = go r4 1; s = s + try await t }
-  { let t = go r5 1; s = s + try await t }
-  { let t = go r6 1; s = s + try await t }
-  { let t = go r7 1; s = s + try await t }
-  { let t = go r8 1; s = s + try await t }
-  { let t = go r9 1; s = s + try await t }
-  { let t = go r10 1; s = s + try await t }
-  { let t = go r11 1; s = s + try await t }
-  { let t = go r12 1; s = s + try await t }
-  { let t = go r13 1; s = s + try await t }
-  { let t = go r14 1; s = s + try await t }
-  { let t = go r15 1; s = s + try await t }
-  { let t = go r16 1; s = s + try await t }
-  { let t = go r17 1; s = s + try await t }
-  { let t = go r18 1; s = s + try await t }
-  { let t = go r19 1; s = s + try await t }
-  { let t = go r20 1; s = s + try await t }
-  { let t = go r21 1; s = s + try await t }
-  { let t = go r22 1; s = s + try await t }
-  { let t = go r23 1; s = s + try await t }
-  { let t = go r24 1; s = s + try await t }
-  { let t = go r25 1; s = s + try await t }
-  { let t = go r26 1; s = s + try await t }
-  { let t = go r27 1; s = s + try await t }
-  { let t = go r28 1; s = s + try await t }
-  { let t = go r29 1; s = s + try await t }
-  { let t = go r30 1; s = s + try await t }
-  { let t = go r31 1; s = s + try await t }
-  { let t = go r32 1; s = s + try await t }
-  { let t = go r33 1; s = s + try await t }
-  { let t = go r34 1; s = s + try await t }
-  { let t = go r35 1; s = s + try await t }
-  { let t = go r36 1; s = s + try await t }
-  { let t = go r37 1; s = s + try await t }
-  { let t = go r38 1; s = s + try await t }
-  { let t = go r39 1; s = s + try await t }
-  { let t = go r40 1; s = s + try await t }
-  { let t = go r41 1; s = s + try await t }
-  { let t = go r42 1; s = s + try await t }
-  { let t = go r43 1; s = s + try await t }
-  { let t = go r44 1; s = s + try await t }
-  { let t = go r45 1; s = s + try await t }
-  { let t = go r46 1; s = s + try await t }
-  { let t = go r47 1; s = s + try await t }
-  { let t = go r48 1; s = s + try await t }
-  { let t = go r49 1; s = s + try await t }
-  { let t = go r50 1; s = s + try await t }
-  { let t = go r51 1; s = s + try await t }
-  { let t = go r52 1; s = s + try await t }
-  { let t = go r53 1; s = s + try await t }
-  { let t = go r54 1; s = s + try await t }
-  { let t = go r55 1; s = s + try await t }
-  { let t = go r56 1; s = s + try await t }
-  { let t = go r57 1; s = s + try await t }
-  { let t = go r58 1; s = s + try await t }
-  { let t = go r59 1; s = s + try await t }
-  { let t = go r60 1; s = s + try await t }
-  { let t = go r61 1; s = s + try await t }
-  { let t = go r62 1; s = s + try await t }
-  { let t = go r63 1; s = s + try await t }
-  { let t = go r64 1; s = s + try await t }
-  { let t = go r65 1; s = s + try await t }
-  { let t = go r66 1; s = s + try await t }
-  { let t = go r67 1; s = s + try await t }
-  { let t = go r68 1; s = s + try await t }
-  { let t = go r69 1; s = s + try await t }
-  { let t = go r70 1; s = s + try await t }
-  { let t = go r71 1; s = s + try await t }
-  { let t = go r72 1; s = s + try await t }
-  { let t = go r73 1; s = s + try await t }
-  { let t = go r74 1; s = s + try await t }
-  { let t = go r75 1; s = s + try await t }
-  { let t = go r76 1; s = s + try await t }
-  { let t = go r77 1; s = s + try await t }
-  { let t = go r78 1; s = s + try await t }
-  { let t = go r79 1; s = s + try await t }
-  { let t = go r80 1; s = s + try await t }
-  { let t = go r81 1; s = s + try await t }
-  { let t = go r82 1; s = s + try await t }
-  { let t = go r83 1; s = s + try await t }
-  { let t = go r84 1; s = s + try await t }
-  { let t = go r85 1; s = s + try await t }
-  { let t = go r86 1; s = s + try await t }
-  { let t = go r87 1; s = s + try await t }
-  { let t = go r88 1; s = s + try await t }
-  { let t = go r89 1; s = s + try await t }
-  { let t = go r90 1; s = s + try await t }
-  { let t = go r91 1; s = s + try await t }
-  { let t = go r92 1; s = s + try await t }
-  { let t = go r93 1; s = s + try await t }
-  { let t = go r94 1; s = s + try await t }
-  { let t = go r95 1; s = s + try await t }
-  { let t = go r96 1; s = s + try await t }
-  { let t = go r97 1; s = s + try await t }
-  { let t = go r98 1; s = s + try await t }
-  { let t = go r99 1; s = s + try await t }
-  { let t = go r100 1; s = s + try await t }
-  { let t = go r101 1; s = s + try await t }
-  { let t = go r102 1; s = s + try await t }
-  { let t = go r103 1; s = s + try await t }
-  { let t = go r104 1; s = s + try await t }
-  { let t = go r105 1; s = s + try await t }
-  { let t = go r106 1; s = s + try await t }
-  { let t = go r107 1; s = s + try await t }
-  { let t = go r108 1; s = s + try await t }
-  { let t = go r109 1; s = s + try await t }
-  { let t = go r110 1; s = s + try await t }
-  { let t = go r111 1; s = s + try await t }
-  { let t = go r112 1; s = s + try await t }
-  { let t = go r113 1; s = s + try await t }
-  { let t = go r114 1; s = s + try await t }
-  { let t = go r115 1; s = s + try await t }
-  { let t = go r116 1; s = s + try await t }
-  { let t = go r117 1; s = s + try await t }
-  { let t = go r118 1; s = s + try await t }
-  { let t = go r119 1; s = s + try await t }
-  { let t = go r120 1; s = s + try await t }
-  { let t = go r121 1; s = s + try await t }
-  { let t = go r122 1; s = s + try await t }
-  { let t = go r123 1; s = s + try await t }
-  { let t = go r124 1; s = s + try await t }
-  { let t = go r125 1; s = s + try await t }
-  { let t = go r126 1; s = s + try await t }
-  { let t = go r127 1; s = s + try await t }
-  { let t = go r128 1; s = s + try await t }
-  { let t = go r129 1; s = s + try await t }
-  { let t = go r130 1; s = s + try await t }
-  { let t = go r131 1; s = s + try await t }
-  { let t = go r132 1; s = s + try await t }
-  { let t = go r133 1; s = s + try await t }
-  { let t = go r134 1; s = s + try await t }
-  { let t = go r135 1; s = s + try await t }
-  { let t = go r136 1; s = s + try await t }
-  { let t = go r137 1; s = s + try await t }
-  { let t = go r138 1; s = s + try await t }
-  { let t = go r139 1; s = s + try await t }
-  { let t = go r140 1; s = s + try await t }
-  { let t = go r141 1; s = s + try await t }
-  { let t = go r142 1; s = s + try await t }
-  { let t = go r143 1; s = s + try await t }
-  { let t = go r144 1; s = s + try await t }
-  { let t = go r145 1; s = s + try await t }
-  { let t = go r146 1; s = s + try await t }
-  { let t = go r147 1; s = s + try await t }
-  { let t = go r148 1; s = s + try await t }
-  { let t = go r149 1; s = s + try await t }
-  { let t = go r150 1; s = s + try await t }
-  { let t = go r151 1; s = s + try await t }
-  { let t = go r152 1; s = s + try await t }
-  { let t = go r153 1; s = s + try await t }
-  { let t = go r154 1; s = s + try await t }
-  { let t = go r155 1; s = s + try await t }
-  { let t = go r156 1; s = s + try await t }
-  { let t = go r157 1; s = s + try await t }
-  { let t = go r158 1; s = s + try await t }
-  { let t = go r159 1; s = s + try await t }
-  { let t = go r160 1; s = s + try await t }
-  { let t = go r161 1; s = s + try await t }
-  { let t = go r162 1; s = s + try await t }
-  { let t = go r163 1; s = s + try await t }
-  { let t = go r164 1; s = s + try await t }
-  { let t = go r165 1; s = s + try await t }
-  { let t = go r166 1; s = s + try await t }
-  { let t = go r167 1; s = s + try await t }
-  { let t = go r168 1; s = s + try await t }
-  { let t = go r169 1; s = s + try await t }
-  { let t = go r170 1; s = s + try await t }
-  { let t = go r171 1; s = s + try await t }
-  { let t = go r172 1; s = s + try await t }
-  { let t = go r173 1; s = s + try await t }
-  { let t = go r174 1; s = s + try await t }
-  { let t = go r175 1; s = s + try await t }
-  { let t = go r176 1; s = s + try await t }
-  { let t = go r177 1; s = s + try await t }
-  { let t = go r178 1; s = s + try await t }
-  { let t = go r179 1; s = s + try await t }
-  { let t = go r180 1; s = s + try await t }
-  { let t = go r181 1; s = s + try await t }
-  { let t = go r182 1; s = s + try await t }
-  { let t = go r183 1; s = s + try await t }
-  { let t = go r184 1; s = s + try await t }
-  { let t = go r185 1; s = s + try await t }
-  { let t = go r186 1; s = s + try await t }
-  { let t = go r187 1; s = s + try await t }
-  { let t = go r188 1; s = s + try await t }
-  { let t = go r189 1; s = s + try await t }
-  { let t = go r190 1; s = s + try await t }
-  { let t = go r191 1; s = s + try await t }
-  { let t = go r192 1; s = s + try await t }
-  { let t = go r193 1; s = s + try await t }
-  { let t = go r194 1; s = s + try await t }
-  { let t = go r195 1; s = s + try await t }
-  { let t = go r196 1; s = s + try await t }
-  { let t = go r197 1; s = s + try await t }
-  { let t = go r198 1; s = s + try await t }
-  { let t = go r199 1; s = s + try await t }
-  { let t = go r200 1; s = s + try await t }
-  { let t = go r201 1; s = s + try await t }
-  { let t = go r202 1; s = s + try await t }
-  { let t = go r203 1; s = s + try await t }
-  { let t = go r204 1; s = s + try await t }
-  { let t = go r205 1; s = s + try await t }
-  { let t = go r206 1; s = s + try await t }
-  { let t = go r207 1; s = s + try await t }
-  { let t = go r208 1; s = s + try await t }
-  { let t = go r209 1; s = s + try await t }
-  { let t = go r210 1; s = s + try await t }
-  { let t = go r211 1; s = s + try await t }
-  { let t = go r212 1; s = s + try await t }
-  { let t = go r213 1; s = s + try await t }
-  { let t = go r214 1; s = s + try await t }
-  { let t = go r215 1; s = s + try await t }
-  { let t = go r216 1; s = s + try await t }
-  { let t = go r217 1; s = s + try await t }
-  { let t = go r218 1; s = s + try await t }
-  { let t = go r219 1; s = s + try await t }
-  { let t = go r220 1; s = s + try await t }
-  { let t = go r221 1; s = s + try await t }
-  { let t = go r222 1; s = s + try await t }
-  { let t = go r223 1; s = s + try await t }
-  { let t = go r224 1; s = s + try await t }
-  { let t = go r225 1; s = s + try await t }
-  { let t = go r226 1; s = s + try await t }
-  { let t = go r227 1; s = s + try await t }
-  { let t = go r228 1; s = s + try await t }
-  { let t = go r229 1; s = s + try await t }
-  { let t = go r230 1; s = s + try await t }
-  { let t = go r231 1; s = s + try await t }
-  { let t = go r232 1; s = s + try await t }
-  { let t = go r233 1; s = s + try await t }
-  { let t = go r234 1; s = s + try await t }
-  { let t = go r235 1; s = s + try await t }
-  { let t = go r236 1; s = s + try await t }
-  { let t = go r237 1; s = s + try await t }
-  { let t = go r238 1; s = s + try await t }
-  { let t = go r239 1; s = s + try await t }
-  { let t = go r240 1; s = s + try await t }
-  { let t = go r241 1; s = s + try await t }
-  { let t = go r242 1; s = s + try await t }
-  { let t = go r243 1; s = s + try await t }
-  { let t = go r244 1; s = s + try await t }
-  { let t = go r245 1; s = s + try await t }
-  { let t = go r246 1; s = s + try await t }
-  { let t = go r247 1; s = s + try await t }
-  { let t = go r248 1; s = s + try await t }
-  { let t = go r249 1; s = s + try await t }
-  { let t = go r250 1; s = s + try await t }
-  { let t = go r251 1; s = s + try await t }
-  { let t = go r252 1; s = s + try await t }
-  { let t = go r253 1; s = s + try await t }
-  { let t = go r254 1; s = s + try await t }
-  { let t = go r255 1; s = s + try await t }
+  { let t = spawn coro r1 1; s = s + try await t }
+  { let t = spawn coro r2 1; s = s + try await t }
+  { let t = spawn coro r3 1; s = s + try await t }
+  { let t = spawn coro r4 1; s = s + try await t }
+  { let t = spawn coro r5 1; s = s + try await t }
+  { let t = spawn coro r6 1; s = s + try await t }
+  { let t = spawn coro r7 1; s = s + try await t }
+  { let t = spawn coro r8 1; s = s + try await t }
+  { let t = spawn coro r9 1; s = s + try await t }
+  { let t = spawn coro r10 1; s = s + try await t }
+  { let t = spawn coro r11 1; s = s + try await t }
+  { let t = spawn coro r12 1; s = s + try await t }
+  { let t = spawn coro r13 1; s = s + try await t }
+  { let t = spawn coro r14 1; s = s + try await t }
+  { let t = spawn coro r15 1; s = s + try await t }
+  { let t = spawn coro r16 1; s = s + try await t }
+  { let t = spawn coro r17 1; s = s + try await t }
+  { let t = spawn coro r18 1; s = s + try await t }
+  { let t = spawn coro r19 1; s = s + try await t }
+  { let t = spawn coro r20 1; s = s + try await t }
+  { let t = spawn coro r21 1; s = s + try await t }
+  { let t = spawn coro r22 1; s = s + try await t }
+  { let t = spawn coro r23 1; s = s + try await t }
+  { let t = spawn coro r24 1; s = s + try await t }
+  { let t = spawn coro r25 1; s = s + try await t }
+  { let t = spawn coro r26 1; s = s + try await t }
+  { let t = spawn coro r27 1; s = s + try await t }
+  { let t = spawn coro r28 1; s = s + try await t }
+  { let t = spawn coro r29 1; s = s + try await t }
+  { let t = spawn coro r30 1; s = s + try await t }
+  { let t = spawn coro r31 1; s = s + try await t }
+  { let t = spawn coro r32 1; s = s + try await t }
+  { let t = spawn coro r33 1; s = s + try await t }
+  { let t = spawn coro r34 1; s = s + try await t }
+  { let t = spawn coro r35 1; s = s + try await t }
+  { let t = spawn coro r36 1; s = s + try await t }
+  { let t = spawn coro r37 1; s = s + try await t }
+  { let t = spawn coro r38 1; s = s + try await t }
+  { let t = spawn coro r39 1; s = s + try await t }
+  { let t = spawn coro r40 1; s = s + try await t }
+  { let t = spawn coro r41 1; s = s + try await t }
+  { let t = spawn coro r42 1; s = s + try await t }
+  { let t = spawn coro r43 1; s = s + try await t }
+  { let t = spawn coro r44 1; s = s + try await t }
+  { let t = spawn coro r45 1; s = s + try await t }
+  { let t = spawn coro r46 1; s = s + try await t }
+  { let t = spawn coro r47 1; s = s + try await t }
+  { let t = spawn coro r48 1; s = s + try await t }
+  { let t = spawn coro r49 1; s = s + try await t }
+  { let t = spawn coro r50 1; s = s + try await t }
+  { let t = spawn coro r51 1; s = s + try await t }
+  { let t = spawn coro r52 1; s = s + try await t }
+  { let t = spawn coro r53 1; s = s + try await t }
+  { let t = spawn coro r54 1; s = s + try await t }
+  { let t = spawn coro r55 1; s = s + try await t }
+  { let t = spawn coro r56 1; s = s + try await t }
+  { let t = spawn coro r57 1; s = s + try await t }
+  { let t = spawn coro r58 1; s = s + try await t }
+  { let t = spawn coro r59 1; s = s + try await t }
+  { let t = spawn coro r60 1; s = s + try await t }
+  { let t = spawn coro r61 1; s = s + try await t }
+  { let t = spawn coro r62 1; s = s + try await t }
+  { let t = spawn coro r63 1; s = s + try await t }
+  { let t = spawn coro r64 1; s = s + try await t }
+  { let t = spawn coro r65 1; s = s + try await t }
+  { let t = spawn coro r66 1; s = s + try await t }
+  { let t = spawn coro r67 1; s = s + try await t }
+  { let t = spawn coro r68 1; s = s + try await t }
+  { let t = spawn coro r69 1; s = s + try await t }
+  { let t = spawn coro r70 1; s = s + try await t }
+  { let t = spawn coro r71 1; s = s + try await t }
+  { let t = spawn coro r72 1; s = s + try await t }
+  { let t = spawn coro r73 1; s = s + try await t }
+  { let t = spawn coro r74 1; s = s + try await t }
+  { let t = spawn coro r75 1; s = s + try await t }
+  { let t = spawn coro r76 1; s = s + try await t }
+  { let t = spawn coro r77 1; s = s + try await t }
+  { let t = spawn coro r78 1; s = s + try await t }
+  { let t = spawn coro r79 1; s = s + try await t }
+  { let t = spawn coro r80 1; s = s + try await t }
+  { let t = spawn coro r81 1; s = s + try await t }
+  { let t = spawn coro r82 1; s = s + try await t }
+  { let t = spawn coro r83 1; s = s + try await t }
+  { let t = spawn coro r84 1; s = s + try await t }
+  { let t = spawn coro r85 1; s = s + try await t }
+  { let t = spawn coro r86 1; s = s + try await t }
+  { let t = spawn coro r87 1; s = s + try await t }
+  { let t = spawn coro r88 1; s = s + try await t }
+  { let t = spawn coro r89 1; s = s + try await t }
+  { let t = spawn coro r90 1; s = s + try await t }
+  { let t = spawn coro r91 1; s = s + try await t }
+  { let t = spawn coro r92 1; s = s + try await t }
+  { let t = spawn coro r93 1; s = s + try await t }
+  { let t = spawn coro r94 1; s = s + try await t }
+  { let t = spawn coro r95 1; s = s + try await t }
+  { let t = spawn coro r96 1; s = s + try await t }
+  { let t = spawn coro r97 1; s = s + try await t }
+  { let t = spawn coro r98 1; s = s + try await t }
+  { let t = spawn coro r99 1; s = s + try await t }
+  { let t = spawn coro r100 1; s = s + try await t }
+  { let t = spawn coro r101 1; s = s + try await t }
+  { let t = spawn coro r102 1; s = s + try await t }
+  { let t = spawn coro r103 1; s = s + try await t }
+  { let t = spawn coro r104 1; s = s + try await t }
+  { let t = spawn coro r105 1; s = s + try await t }
+  { let t = spawn coro r106 1; s = s + try await t }
+  { let t = spawn coro r107 1; s = s + try await t }
+  { let t = spawn coro r108 1; s = s + try await t }
+  { let t = spawn coro r109 1; s = s + try await t }
+  { let t = spawn coro r110 1; s = s + try await t }
+  { let t = spawn coro r111 1; s = s + try await t }
+  { let t = spawn coro r112 1; s = s + try await t }
+  { let t = spawn coro r113 1; s = s + try await t }
+  { let t = spawn coro r114 1; s = s + try await t }
+  { let t = spawn coro r115 1; s = s + try await t }
+  { let t = spawn coro r116 1; s = s + try await t }
+  { let t = spawn coro r117 1; s = s + try await t }
+  { let t = spawn coro r118 1; s = s + try await t }
+  { let t = spawn coro r119 1; s = s + try await t }
+  { let t = spawn coro r120 1; s = s + try await t }
+  { let t = spawn coro r121 1; s = s + try await t }
+  { let t = spawn coro r122 1; s = s + try await t }
+  { let t = spawn coro r123 1; s = s + try await t }
+  { let t = spawn coro r124 1; s = s + try await t }
+  { let t = spawn coro r125 1; s = s + try await t }
+  { let t = spawn coro r126 1; s = s + try await t }
+  { let t = spawn coro r127 1; s = s + try await t }
+  { let t = spawn coro r128 1; s = s + try await t }
+  { let t = spawn coro r129 1; s = s + try await t }
+  { let t = spawn coro r130 1; s = s + try await t }
+  { let t = spawn coro r131 1; s = s + try await t }
+  { let t = spawn coro r132 1; s = s + try await t }
+  { let t = spawn coro r133 1; s = s + try await t }
+  { let t = spawn coro r134 1; s = s + try await t }
+  { let t = spawn coro r135 1; s = s + try await t }
+  { let t = spawn coro r136 1; s = s + try await t }
+  { let t = spawn coro r137 1; s = s + try await t }
+  { let t = spawn coro r138 1; s = s + try await t }
+  { let t = spawn coro r139 1; s = s + try await t }
+  { let t = spawn coro r140 1; s = s + try await t }
+  { let t = spawn coro r141 1; s = s + try await t }
+  { let t = spawn coro r142 1; s = s + try await t }
+  { let t = spawn coro r143 1; s = s + try await t }
+  { let t = spawn coro r144 1; s = s + try await t }
+  { let t = spawn coro r145 1; s = s + try await t }
+  { let t = spawn coro r146 1; s = s + try await t }
+  { let t = spawn coro r147 1; s = s + try await t }
+  { let t = spawn coro r148 1; s = s + try await t }
+  { let t = spawn coro r149 1; s = s + try await t }
+  { let t = spawn coro r150 1; s = s + try await t }
+  { let t = spawn coro r151 1; s = s + try await t }
+  { let t = spawn coro r152 1; s = s + try await t }
+  { let t = spawn coro r153 1; s = s + try await t }
+  { let t = spawn coro r154 1; s = s + try await t }
+  { let t = spawn coro r155 1; s = s + try await t }
+  { let t = spawn coro r156 1; s = s + try await t }
+  { let t = spawn coro r157 1; s = s + try await t }
+  { let t = spawn coro r158 1; s = s + try await t }
+  { let t = spawn coro r159 1; s = s + try await t }
+  { let t = spawn coro r160 1; s = s + try await t }
+  { let t = spawn coro r161 1; s = s + try await t }
+  { let t = spawn coro r162 1; s = s + try await t }
+  { let t = spawn coro r163 1; s = s + try await t }
+  { let t = spawn coro r164 1; s = s + try await t }
+  { let t = spawn coro r165 1; s = s + try await t }
+  { let t = spawn coro r166 1; s = s + try await t }
+  { let t = spawn coro r167 1; s = s + try await t }
+  { let t = spawn coro r168 1; s = s + try await t }
+  { let t = spawn coro r169 1; s = s + try await t }
+  { let t = spawn coro r170 1; s = s + try await t }
+  { let t = spawn coro r171 1; s = s + try await t }
+  { let t = spawn coro r172 1; s = s + try await t }
+  { let t = spawn coro r173 1; s = s + try await t }
+  { let t = spawn coro r174 1; s = s + try await t }
+  { let t = spawn coro r175 1; s = s + try await t }
+  { let t = spawn coro r176 1; s = s + try await t }
+  { let t = spawn coro r177 1; s = s + try await t }
+  { let t = spawn coro r178 1; s = s + try await t }
+  { let t = spawn coro r179 1; s = s + try await t }
+  { let t = spawn coro r180 1; s = s + try await t }
+  { let t = spawn coro r181 1; s = s + try await t }
+  { let t = spawn coro r182 1; s = s + try await t }
+  { let t = spawn coro r183 1; s = s + try await t }
+  { let t = spawn coro r184 1; s = s + try await t }
+  { let t = spawn coro r185 1; s = s + try await t }
+  { let t = spawn coro r186 1; s = s + try await t }
+  { let t = spawn coro r187 1; s = s + try await t }
+  { let t = spawn coro r188 1; s = s + try await t }
+  { let t = spawn coro r189 1; s = s + try await t }
+  { let t = spawn coro r190 1; s = s + try await t }
+  { let t = spawn coro r191 1; s = s + try await t }
+  { let t = spawn coro r192 1; s = s + try await t }
+  { let t = spawn coro r193 1; s = s + try await t }
+  { let t = spawn coro r194 1; s = s + try await t }
+  { let t = spawn coro r195 1; s = s + try await t }
+  { let t = spawn coro r196 1; s = s + try await t }
+  { let t = spawn coro r197 1; s = s + try await t }
+  { let t = spawn coro r198 1; s = s + try await t }
+  { let t = spawn coro r199 1; s = s + try await t }
+  { let t = spawn coro r200 1; s = s + try await t }
+  { let t = spawn coro r201 1; s = s + try await t }
+  { let t = spawn coro r202 1; s = s + try await t }
+  { let t = spawn coro r203 1; s = s + try await t }
+  { let t = spawn coro r204 1; s = s + try await t }
+  { let t = spawn coro r205 1; s = s + try await t }
+  { let t = spawn coro r206 1; s = s + try await t }
+  { let t = spawn coro r207 1; s = s + try await t }
+  { let t = spawn coro r208 1; s = s + try await t }
+  { let t = spawn coro r209 1; s = s + try await t }
+  { let t = spawn coro r210 1; s = s + try await t }
+  { let t = spawn coro r211 1; s = s + try await t }
+  { let t = spawn coro r212 1; s = s + try await t }
+  { let t = spawn coro r213 1; s = s + try await t }
+  { let t = spawn coro r214 1; s = s + try await t }
+  { let t = spawn coro r215 1; s = s + try await t }
+  { let t = spawn coro r216 1; s = s + try await t }
+  { let t = spawn coro r217 1; s = s + try await t }
+  { let t = spawn coro r218 1; s = s + try await t }
+  { let t = spawn coro r219 1; s = s + try await t }
+  { let t = spawn coro r220 1; s = s + try await t }
+  { let t = spawn coro r221 1; s = s + try await t }
+  { let t = spawn coro r222 1; s = s + try await t }
+  { let t = spawn coro r223 1; s = s + try await t }
+  { let t = spawn coro r224 1; s = s + try await t }
+  { let t = spawn coro r225 1; s = s + try await t }
+  { let t = spawn coro r226 1; s = s + try await t }
+  { let t = spawn coro r227 1; s = s + try await t }
+  { let t = spawn coro r228 1; s = s + try await t }
+  { let t = spawn coro r229 1; s = s + try await t }
+  { let t = spawn coro r230 1; s = s + try await t }
+  { let t = spawn coro r231 1; s = s + try await t }
+  { let t = spawn coro r232 1; s = s + try await t }
+  { let t = spawn coro r233 1; s = s + try await t }
+  { let t = spawn coro r234 1; s = s + try await t }
+  { let t = spawn coro r235 1; s = s + try await t }
+  { let t = spawn coro r236 1; s = s + try await t }
+  { let t = spawn coro r237 1; s = s + try await t }
+  { let t = spawn coro r238 1; s = s + try await t }
+  { let t = spawn coro r239 1; s = s + try await t }
+  { let t = spawn coro r240 1; s = s + try await t }
+  { let t = spawn coro r241 1; s = s + try await t }
+  { let t = spawn coro r242 1; s = s + try await t }
+  { let t = spawn coro r243 1; s = s + try await t }
+  { let t = spawn coro r244 1; s = s + try await t }
+  { let t = spawn coro r245 1; s = s + try await t }
+  { let t = spawn coro r246 1; s = s + try await t }
+  { let t = spawn coro r247 1; s = s + try await t }
+  { let t = spawn coro r248 1; s = s + try await t }
+  { let t = spawn coro r249 1; s = s + try await t }
+  { let t = spawn coro r250 1; s = s + try await t }
+  { let t = spawn coro r251 1; s = s + try await t }
+  { let t = spawn coro r252 1; s = s + try await t }
+  { let t = spawn coro r253 1; s = s + try await t }
+  { let t = spawn coro r254 1; s = s + try await t }
+  { let t = spawn coro r255 1; s = s + try await t }
   print "co_tags: " s "\n"
   exit 0
 }

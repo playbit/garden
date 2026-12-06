@@ -119,7 +119,7 @@ fn fragments = {
   let next = ap.incoming source true
   assert next.len == 1 && next[0] == 5
   let sender, queue = channel arr byte
-  let check = go emitted queue
+  let check = spawn coro emitted queue
   var peer = ap.Source { out = sender, inbox = other }
   var data = arr 4096 byte
   for i in 0..4096 { data[i] = byte (i % 251) }
@@ -147,7 +147,7 @@ fn dialogeof = {
     signin.committing = true
     signin.dialog = true
     let out, replies = channel std.scene.Msg
-    let _ = go sys.home.accountreplies (closedreplies ()) out
+    let _ = spawn coro sys.home.accountreplies (closedreplies ()) out
     signin.reply (try recv replies)
     assert !signin.available && !signin.pending && !signin.committing
     assert signin.error == signin.Unconfirmed && signin.name.len == signedin
@@ -232,7 +232,7 @@ fn large root arr 32 byte, sender arr 16 byte, dest arr 16 byte = {
   let tx, requests = channel arr byte
   let replies, rx = channel arr byte
   var s = std.quic.Stream { tx, rx }
-  let reader = go capture requests replies (77 + size)
+  let reader = spawn coro capture requests replies (77 + size)
   assert ap.sendstream state dest size { bytes =>
     ap.writebytes s bytes
   } { pos chunk =>
@@ -246,7 +246,7 @@ fn large root arr 32 byte, sender arr 16 byte, dest arr 16 byte = {
   let get, reads = channel arr byte
   let put, input = channel arr byte
   var stream = std.quic.Stream { get, input }
-  let writer = go supply reads put sender wire
+  let writer = spawn coro supply reads put sender wire
   var r = ap.Reader { }
   let n, op = ap.prefix r stream
   assert n == size + 89 && op == ap.MESSAGE
@@ -310,7 +310,7 @@ fn negotiation = {
   let tx, commands = channel arr byte
   let replies, rx = channel arr byte
   var stream = quic.Stream { tx, rx }
-  let peer = go required commands replies
+  let peer = spawn coro required commands replies
   var r = ap.Reader { deadline = monotime () + 10sec }
   let admission, nonce = ap.emailchallenge r stream "a@b"
   assert admission == ap.Incompatible && nonce.len == 0 && !r.malformed
@@ -362,7 +362,7 @@ fn interruptedwrites root arr 32 byte, sender arr 16 byte, dest arr 16 byte = {
   for i in 0..2 {
     let tx, commands = channel arr byte
     let replies, rx = channel arr byte
-    let reader = go retirewrite commands replies (if i == 0 then std.quic.Ok else std.quic.Again)
+    let reader = spawn coro retirewrite commands replies (if i == 0 then std.quic.Ok else std.quic.Again)
     assert !sendrecord root sender dest std.quic.Stream { tx, rx }
     assert try await reader == 3
   }

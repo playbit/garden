@@ -307,7 +307,7 @@ fn serve keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan
             let named = if command.len > 10 then command[9] else byte 0
             if command.len <= 264 && claim named then {
               slot = named
-              job.worker = Some (go prove (std.vault.share v) active slot (copy command[10..command.len]) serial (clone out))
+              job.worker = Some (spawn coro prove (std.vault.share v) active slot (copy command[10..command.len]) serial (clone out))
             } else {
               let _ = send tx (account.packet account.REFUSED serial "")
             }

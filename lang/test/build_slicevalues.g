@@ -21,7 +21,7 @@ fn main = {
   if let v = value then {
     assert v.text.len == 20 && v.text[0] == 97
   } else panic "missing receive result"
-  let task = go response
+  let task = spawn coro response
   value = try await task
   if let v = value then {
     assert v.text.len == 22 && v.text[21] == 107

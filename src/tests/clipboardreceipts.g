@@ -36,7 +36,7 @@ fn recycle immediate bool = {
   let q = std.clipboard.Head { request = 97, offer = 31 }
   clipboard.receipt ports 4 q std.clipboard.OK
   let signal, barrier = channel bool
-  let _ = go wake (clone signal)
+  let _ = spawn coro wake (clone signal)
   let _ = try recv barrier
   assert clipboard.outboxes[4].busy
   let final = try recv oldin
@@ -46,14 +46,14 @@ fn recycle immediate bool = {
   ports[4].tx = Some fresh
   let next = std.clipboard.Head { request = 98, offer = 41 }
   if immediate then clipboard.receipt ports 4 next std.clipboard.OK
-  let _ = go wake (clone signal)
+  let _ = spawn coro wake (clone signal)
   let _ = try recv barrier
   assert clipboard.outboxes[4].count == (if immediate then 1 else 0) && clipboard.outboxes[4].busy == immediate
   if !immediate then clipboard.receipt ports 4 next std.clipboard.OK
   let actual = try recv freshin
   let h = std.clipboard.header actual
   assert h.op == std.clipboard.DONE && h.request == next.request && h.offer == next.offer
-  let _ = go wake signal
+  let _ = spawn coro wake signal
   let _ = try recv barrier
   assert clipboard.outboxes[4].count == 0 && !clipboard.outboxes[4].busy
   clipboard.disconnect ports 4
@@ -66,7 +66,7 @@ fn main = {
   use std.clipboard
   let tx, rx = channel clipboardsnapshots.Frame 1
   let ack, ready = channel bool 1
-  let _ = go clipboardsnapshots.dispatch rx ack
+  let _ = spawn coro clipboardsnapshots.dispatch rx ack
   var bus = clipboardsnapshots.Bus { tx = tx, ready = ready }
   let a, b = channel arr byte 8
   let c, d = channel arr byte 8

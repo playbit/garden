@@ -136,7 +136,7 @@ enum {
     X_UNARY = 20,  /* the operator, the operand */
     X_BINARY = 21, /* the operator, left, right */
     X_PREFIX = 22, /* the word, the operand */
-    X_START = 23,  /* go or spawn, a reference to the instance, the list of arguments */
+    X_START = 23,  /* spawn coro or cell, a reference to the instance, the list of arguments */
     X_AWAIT = 24,  /* a list */
     X_AT = 25,     /* the address, the type of the place: a ref */
     X_ASM = 26,    /* the string, the list of operands */
@@ -515,7 +515,7 @@ static void put_list(struct hasher* h, uint32_t n) {
     }
 }
 
-/* The instance the checker made for the call, go or spawn at n. */
+/* The instance the checker made for the call or spawn at n. */
 static void put_instance(struct hasher* h, uint32_t n) {
     uint32_t g = h->ck->ninst[n];
     if (g == 0) {
@@ -669,7 +669,7 @@ static void put_case(struct hasher* h, uint32_t n) {
     put_expr(h, e->c);
 }
 
-/* go f a b, spawn f a b: the instance started and its arguments. */
+/* spawn coro f a b, spawn cell f a b: the instance started and its arguments. */
 /* A spawn with no name given names its cell, when it names one, by the
  * last word of its function's namespace (lang/croot.c, roots_spawn_word),
  * which is in no node the hash covers: the word is put, so that a spawned
@@ -701,6 +701,7 @@ static void put_start(struct hasher* h, uint32_t n) {
     int                program = h->ck->ninst[n] == 0;
     put_u8(h, program ? X_PROGRAM_START : e->b ? X_BOUND_START : X_START);
     put_tok(h, e->tok);
+    put_u8(h, e->flags & NF_SPAWN_KIND);
     if (program) {
         h->writing->contextual = 1;
         uint32_t head = at(h, e->a)->a;
@@ -715,7 +716,7 @@ static void put_start(struct hasher* h, uint32_t n) {
             put_tok(h, at(h, p)->tok);
         }
     }
-    if (!program && h->ck->u->toks[e->tok].kind == T_SPAWN && spawn_name_node(h->ck, n) == 0) {
+    if (!program && (e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO && spawn_name_node(h->ck, n) == 0) {
         put_spawn_word(h, n);
     }
 }
@@ -847,7 +848,7 @@ static void put_expr(struct hasher* h, uint32_t n) {
             put_list(h, e->b);
             break;
         case N_PREFIX:
-            if (ck->u->toks[e->tok].kind == T_GO || ck->u->toks[e->tok].kind == T_SPAWN) {
+            if (ck->u->toks[e->tok].kind == T_SPAWN) {
                 put_start(h, n);
                 break;
             }

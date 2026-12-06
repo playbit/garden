@@ -1180,7 +1180,7 @@ flowchart LR
 ```
 
 - **Which functions can be a cell is a fact of their types**, and no
-  keyword says it. `spawn f` takes a function with no result whose
+  keyword says it. `spawn cell f` takes a function with no result whose
   parameters cross cells (docs/lang.md 4). A program, what `start`
   takes, is narrower: a function with no parameters, since whoever
   starts it has a boot endpoint to give and nothing else. What a
@@ -1334,10 +1334,11 @@ flowchart LR
   content hash, so a C program is started by name the same way.
   Whoever starts by hash or by name says whether the cell is a client,
   as `garden start` has it today: no record says it for them.
-- **In the language a program is spawned.** `spawn` takes a `prog T`
-  where it takes a function: its argument is one end of a channel of
-  `T`, the program's boot endpoint, and it takes the name and the
-  namespace bindings a spawn of a function takes (docs/lang.md 4).
+- **In the language a program is spawned.** `spawn prog` takes a
+  program's main or a `prog T` where `spawn cell` takes a function: its
+  argument is one end of a channel of `T`, the program's boot endpoint,
+  and it takes the name and the namespace bindings a `spawn cell` takes
+  (docs/lang.md 4).
   `start` is the name of init's operation and of `garden`'s command,
   and no word of the language.
 - **A program named in source is pinned.** `prog f` folds the

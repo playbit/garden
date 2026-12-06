@@ -51,7 +51,7 @@ Coroutine frames come from the same frontier. `cell_pool_run` hands
 out a run of fresh, zero pages and asks `sv` for each RAM unit it
 reaches before returning. A run never takes returned pages and is
 never given back. The compiled runtime keeps each root's freed frames
-on a list for that root's next `go`.
+on a list for that root's next `spawn coro`.
 
 ## 4) The fault path
 

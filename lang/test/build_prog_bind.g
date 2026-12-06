@@ -4,5 +4,5 @@ persist n int in shared
 fn read = { let w, _ = endpoint int; try send w n }
 fn main = {
   let a, _ = channel int
-  let _ = try spawn (prog read) "chess" a
+  let _ = try spawn prog read "chess" a
 }

@@ -1,8 +1,8 @@
 -- fmt: same
--- Concurrency (lang.md 4): go, await, spawn, channels and their handles, select.
+-- Concurrency (lang.md 4): spawn coro, await, spawn cell, channels and their handles, select.
 fn tasks -> arr byte = {
-  let a = go fetch "info_a"
-  let b = go fetch "info_b"
+  let a = spawn coro fetch "info_a"
+  let b = spawn coro fetch "info_b"
   let x, y = await a, b
   write x
   write y
@@ -15,8 +15,8 @@ fn fetch name view byte -> arr byte = {
 fn actors = {
   let jobs, work = channel int
   let done, results = channel int 16
-  let w = try spawn worker (clone work) (clone done)
-  let w2 = try spawn worker work done
+  let w = try spawn cell worker (clone work) (clone done)
+  let w2 = try spawn cell worker work done
   try send jobs 3
   let r = try recv results
   assert r == 30
