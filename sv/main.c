@@ -961,17 +961,17 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  * (cell/heap.c); the heap's later blocks are loaded at their first
  * access, which evicts a clean block when the machine is short.
  *
- * What a cell's RAM takes past its first two blocks sv is asked for and
+ * What a cell's RAM takes past its first block sv is asked for and
  * promises whole (sv/room.h): at its start, the blocks the binary's word
- * names, .bss and the pool's first megabyte (cell/sys.h, SYS_BINARY_RAM),
+ * names, .bss and the pool's first 512 KiB (cell/sys.h, SYS_BINARY_RAM),
  * and each block of its data stacks' pool after that at its first touch
  * (sv/cell.c, ram_access). Both are charged to its slot's share,
  * cell_ram_share blocks, an eighth of what the machine held at startup.
  * A start that the share or the room does not hold is SYS_E_FULL; a block
  * is refused to the cell, which ends with its stack's line and its fault
- * record, and the run goes on. What a cell touches of its first two
+ * record, and the run goes on. What a cell touches of its first
  * blocks and its boot state past its count is not asked: up to about
- * 4.2 MiB a cell, and what sv keeps free
+ * 2.2 MiB a cell, and what sv keeps free
  * (sv/room.c, ROOM_KEPT) is what there is for it.
  *
  * Beside the memory, a limit of slots, decided once, at startup
@@ -1109,7 +1109,7 @@ static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
  * line that says it, with what the machine's memory holds now, before any
  * cell: "sv: cells: the machine's memory holds about 1765 more at 1 MiB a
  * cell; at most 131072 at once, every index there is; a slot's share of
- * RAM past its cells' first 4 MiB and of Memory objects 220 MiB". About:
+ * RAM past its cells' first 2 MiB and of Memory objects 220 MiB". About:
  * the number
  * is the room there is now over SV_CELL_RAM, what a start asks for, and
  * each start asks again.
@@ -1151,7 +1151,8 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     print_str(SV_STDERR, " at once, ");
     print_str(SV_STDERR, from);
     print_str(
-        SV_STDERR, "; a slot's share of RAM past its cells' first 4 MiB and of Memory objects ");
+        SV_STDERR,
+        "; a slot's share of RAM past its cells' first " CELL_RAM_HEAD " and of Memory objects ");
     print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
     print_str(SV_STDERR, " MiB\n");
 }
@@ -1159,13 +1160,13 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
 /* Does the machine hold one more cell of the binary named, binary_size
  * bytes, now, and does share, the slot's that will be
  * charged for it (NULL: one that holds none yet), hold the binary's blocks
- * of RAM past the first two? 0, or SYS_E_FULL, counted (sv/room.h): asked
+ * of RAM past the first? 0, or SYS_E_FULL, counted (sv/room.h): asked
  * at every start once its slot is chosen, before anything is made for it.
  * What a cell that does little costs, SV_CELL_RAM, with SV_CELL_BINARY of
  * a binary in it. What a larger binary has past
- * that in its first two blocks is asked for with it, by the block, since
+ * that in its first block is asked for with it, by the block, since
  * sv writes the whole binary into the cell's RAM right after (sv/cell.c,
- * cell_prepare). The blocks past those two that the binary's word names,
+ * cell_prepare). The blocks past that one that the binary's word names,
  * its .bss and the rest of the binary, as the caller read it once
  * (sv/cell.h, cell_binary_blocks), promised whole (sv/cell.c,
  * cell_ram_start_room). And the heap's block 0, which the runtime reads
@@ -2505,7 +2506,7 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
 /* A boot's cell is a start as any other to the machine's memory and to a
  * slot's share of RAM, and one that either refuses is the end of the
  * boot, said as which: a boot's cell holds no share yet, so only a binary
- * whose blocks past the first two are more than a share is refused by it
+ * whose blocks past the first are more than a share is refused by it
  * (sv/cell.c, cell_ram_start_room). */
 static void boot_memory(const char* path, uint64_t binary_size, uint32_t blocks) {
     if (start_memory(space_boot_heap_find(path), binary_size, blocks, NULL, cell_ram_share, 0) == 0)
@@ -2518,7 +2519,9 @@ static void boot_memory(const char* path, uint64_t binary_size, uint32_t blocks)
         print_str(SV_STDERR, path);
         print_str(SV_STDERR, ": its binary and .bss are ");
         print_u64(SV_STDERR, (uint64_t)past * (SYS_BLOCK_SIZE >> 20));
-        print_str(SV_STDERR, " MiB of RAM past its first 4 MiB, more than a slot's share of ");
+        print_str(
+            SV_STDERR,
+            " MiB of RAM past its first " CELL_RAM_HEAD ", more than a slot's share of ");
         print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
         print_str(SV_STDERR, " MiB\n");
         sv_die("a slot's share of RAM does not hold a cell of the boot");

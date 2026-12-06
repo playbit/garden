@@ -73,7 +73,7 @@ fn main = {
   try send sendq p
   let reply, results = channel Packet 4
   let route, routes = channel Route 1
-  let _ = try spawn worker inbox reply routes
+  let _ = try spawn cell worker inbox reply routes
   try send sendq Packet { label = "two", text = "another long string" }
   let saved = try recv results
   let next = try recv results

@@ -19,15 +19,15 @@
  * the eviction of a clean block's (sv/space.c, unit_take).
  *
  * Four sums count missing pages for sv's own mappings, Memory objects,
- * cell RAM past the first two blocks, and sparse space units including
+ * cell RAM past the first block, and sparse space units including
  * shadows. A sparse unit retains its charge until it is released. Its
  * zero pages stay holes until accessed. Linux may allocate shmem on a
  * read, including a read through a read-only window. Recount shared
  * memory with mincore, private memory through /proc/self/pagemap.
  *
  * A start is counted as what a cell that does little takes (sv/main.c,
- * SV_CELL_RAM). Its first two blocks and boot state can take up to about
- * 4.2 MiB beyond that estimate. ROOM_KEPT reserves room
+ * SV_CELL_RAM). Its first block and boot state can take up to about
+ * 2.2 MiB beyond that estimate. ROOM_KEPT reserves room
  * for this and starts in flight. */
 #ifndef SV_ROOM_H
 #define SV_ROOM_H

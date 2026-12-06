@@ -76,7 +76,7 @@ fn capacity bus ref clipboardsnapshots.Bus, host ref std.clipboard.Link, old ref
   let begin = clipboard.Head { op = clipboard.BEGIN, request = 21, offer = 22 }
   clipboardsnapshots.input bus 2 (clipboard.packet begin (encode (u16 0)))
   let signal, started = channel bool 1
-  let refused = go commitblocked signal
+  let refused = spawn coro commitblocked signal
   let _ = try recv started
   quiet host
   quiet old
@@ -161,7 +161,7 @@ fn main = {
   use std.clipboard
   let tx, rx = channel clipboardsnapshots.Frame 1
   let ack, ready = channel bool 1
-  let _ = go clipboardsnapshots.dispatch rx ack
+  let _ = spawn coro clipboardsnapshots.dispatch rx ack
   var bus = clipboardsnapshots.Bus { tx = tx, ready = ready }
   let a, b = channel arr byte 8
   let c, d = channel arr byte 8

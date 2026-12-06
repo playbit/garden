@@ -2,7 +2,7 @@
  * as C (docs/lang.md section 4, docs/lang_plan.md A6, A6b and A7), over the
  * runtime lang/crt.c and lang/crtsv.c generate into the same file.
  *
- * A coroutine root, an instance go starts (and main, when the program uses
+ * A coroutine root, an instance spawn coro starts (and main, when the program uses
  * concurrency), becomes a C function over a frame: "static void co_f(struct
  * g_co* co)" whose body is one switch on co->state with the body of f
  * inside it, so that a resume is a jump to the case label after the
@@ -11,16 +11,17 @@
  * of the frame (cvar, lang/emit.c), so the jump passes no declaration
  * whose value is read after it; the frame struct is written to the types
  * after the body, when every field is known, and all frames form one
- * union, the frames enum of lang.md 4, in the table lang/crt.c declares.
+ * union, the frames enum of lang.md 4, of which a coroutine's record in
+ * lang/crt.c's table points to the variant of its root, at that size.
  * A coroutine called directly is inlined into its caller (lang/ccall.c
  * xinline), so its suspension points are the caller's resume points and
  * its variable-size result is copied in the same run. There are no
  * function pointers: the scheduler dispatches on the frame's tag.
  *
- * A root go starts has data stacks of its own (lang.md 3, "Stacks are a
- * coroutine's"): go takes its need from the free list and the frame keeps
+ * A root spawn coro starts has data stacks of its own (lang.md 3, "Stacks are a
+ * coroutine's"): spawn coro takes its need from the free list and the frame keeps
  * the base, every stack address in its body is the base plus a number
- * (stack_expr, lang/emit.c), go copies a variable-size argument onto the
+ * (stack_expr, lang/emit.c), spawn coro copies a variable-size argument onto the
  * root's stacks and await copies a variable-size result off them before
  * the frame is released and the stacks go back. main's stacks are the
  * static ones, so its C is what it was. Any flat value crosses a channel:
@@ -76,10 +77,10 @@ uint32_t root_tag(struct emitter* em, uint32_t g) {
 }
 
 /* The fixed-size parameters of a root are the frame's fields p0, p1, ...,
- * named by position so that go fills them before the frame is emitted; the
+ * named by position so that spawn coro fills them before the frame is emitted; the
  * result, when there is one, is the field result, first in the frame, so
  * that an await copies it from the union's start whatever the root. A
- * variable-size parameter is on the root's own stacks, where go copied it
+ * variable-size parameter is on the root's own stacks, where spawn coro copied it
  * (root_params_init). */
 static void root_params(struct emitter* em, uint32_t g) {
     struct checker*     ck = em->ck;
@@ -155,7 +156,7 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     struct eframe* fr = frame_push(em, EF_FN, 0);
     fr->gnode = g;
     fr->def = d;
-    /* main, tag 1, runs on the static stacks; a root go starts on its own */
+    /* main, tag 1, runs on the static stacks; a root spawn coro starts on its own */
     fr->dyn = em->co_tag[g] != 1;
     fr->rel_base = 0;
     fr->label = label_new(em);
@@ -171,7 +172,7 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     eline(em, "");
     eline(em, "static void co_%s(struct g_co* co) {", rn);
     em->indent++;
-    eline(em, "struct g_fr_%s* fr = &co->u.fr_%s;", rn, rn);
+    eline(em, "struct g_fr_%s* fr = &co->u->fr_%s;", rn, rn);
     eline(em, "(void)fr;");
     eline(em, "switch (co->state) {");
     eline(em, "case 0:;");
@@ -247,12 +248,12 @@ static void park_glue(struct emitter* em, const char* r, const char* resume) {
     eclose(em);
 }
 
-/* ---- go and await ---------------------------------------------------------- */
+/* ---- spawn coro and await ------------------------------------------------ */
 
-/* go f a b: the arguments into temporaries, a frame from the table with
+/* spawn coro f a b: the arguments into temporaries, a frame from the table with
  * its parameters filled and its stacks taken, the task handle. Decision:
  * the frame is ready at once, behind everything already in the run queue;
- * nothing runs before this coroutine suspends. Decision: go of a function
+ * nothing runs before this coroutine suspends. Decision: spawn coro of a function
  * that never suspends is allowed, since lang.md 4 does not forbid it and a
  * caller's validity should not turn on what a callee's body contains; it
  * runs whole when its turn comes, as a root with no resume point. */
@@ -303,7 +304,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
     {
         if (!varsize(em, pts[k])) {
             char dst[CX_MAX], base[CX_MAX];
-            snprintf(dst, sizeof dst, "g_cos[%s].u.fr_%s.p%u", slot, rn, k);
+            snprintf(dst, sizeof dst, "g_cos[%s].u->fr_%s.p%u", slot, rn, k);
             snprintf(base, sizeof base, "g_cos[%s].sbase", slot);
             eline(em, "%s = %s;", dst, vals[k]);
             copy_tuple_parts(em, g, p, 1, pts[k], dst, base);
@@ -482,7 +483,7 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
     spawn_result(em, n, r, 0, NULL, NULL, 0, out);
 }
 
-/* spawn f a b -> opt cell: the arguments into the record that is the new
+/* spawn cell f a b -> opt cell: the arguments into the record that is the new
  * cell's first message, their handles prepared as its capabilities
  * (g_msg_out by each parameter's message type), then SPAWN of the entry,
  * which is the root's tag in the frames enum: the child is this binary, so
@@ -1012,14 +1013,16 @@ void try_fail(struct emitter* em, uint32_t v) {
         emit_fail(em, "memcreate failed");
         return;
     }
-    if (at(em, v)->kind == N_PREFIX && tok_kind(em, at(em, v)->tok) == T_SPAWN) {
+    if (at(em, v)->kind == N_PREFIX && tok_kind(em, at(em, v)->tok) == T_SPAWN
+        && (at(em, v)->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO)
+    {
         char     f[DEF_STR_MAX];
         char     what[DEF_STR_MAX + 96];
         uint32_t g = em->ck->ninst[v];
         if (!g) {
             emit_fail(
                 em,
-                "spawn failed: sv refused the program, its boot type or grant, the name, "
+                "spawn prog failed: sv refused the program, its boot type or grant, the name, "
                 "bindings or data spaces");
             return;
         }
@@ -1027,8 +1030,8 @@ void try_fail(struct emitter* em, uint32_t v) {
             what,
             sizeof what,
             g != 0 && em->named[g]
-                ? "spawn %s failed: its name, heap or store is busy"
-                : "spawn %s failed: the replicator writes the binary's heap or store",
+                ? "spawn cell %s failed: its name, heap or store is busy"
+                : "spawn cell %s failed: the replicator writes the binary's heap or store",
             g != 0 ? def_str(em->ck, em->ck->gnodes[g].def, f) : "");
         emit_fail(em, what);
         return;

@@ -40,12 +40,18 @@ runtime's directory has no effect on what the task can access.
 `cell/stack.c` takes pages in increasing address order from the end
 of the binary's `.bss`. It skips the 2 MiB block holding the native
 stack's guard, stack, completion queue, boot info and ring. The linker
-reserves at least 1 MiB between `.bss` and that block.
+reserves at least 512 KiB between `.bss` and that block.
 
 The runtime takes returned pages first, in reverse order of their
 release. The free list lives in the returned pages themselves. Data
 pages can contain previous values from this cell. The allocator clears
 each directory page before interpreting any of its entries.
+
+Coroutine frames come from the same frontier. `cell_pool_run` hands
+out a run of fresh, zero pages and asks `sv` for each RAM unit it
+reaches before returning. A run never takes returned pages and is
+never given back. The compiled runtime keeps each root's freed frames
+on a list for that root's next `spawn coro`.
 
 ## 4) The fault path
 

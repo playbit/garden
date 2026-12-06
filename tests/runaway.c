@@ -11,7 +11,7 @@
  *   _build/garden console
  *   _build/garden halt
  * Every MiB mapped costs 4 MiB of the share for aliases, plus the RAM
- * it uses past the initial 4 MiB. The second start gets farther before
+ * it uses past the initial 2 MiB. The second start gets farther before
  * its cell ends. */
 #include "cell/cell.h"
 

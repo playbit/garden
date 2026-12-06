@@ -62,7 +62,7 @@ fn mounted inbox rchan std.fs.Attach = {
 fn model request ref Request = {
   use std.fs
   let tx, rx = channel fs.Attach 1
-  let _ = go mounted rx
+  let _ = spawn coro mounted rx
   var root = fs.Root { tx }
   var s = fsclient.connected root
   let file = fsclient.opened s "model.safetensors" (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
@@ -154,10 +154,10 @@ fn run request ref Request -> sys.fs.blobs.Status = {
   use sys.fs
   if request.op == PRIVATE_UPLOAD || request.op == PRIVATE_FETCH || request.op == PRIVATE_OFFLINE then {
     if request.op == PRIVATE_UPLOAD then {
-      let job = go privateblob.uploadjob fs.shared.Provider { request.objects }
+      let job = spawn coro privateblob.uploadjob fs.shared.Provider { request.objects }
       return try await job
     }
-    let job = go privateblob.readjob request.id fs.shared.Provider { request.objects }
+    let job = spawn coro privateblob.readjob request.id fs.shared.Provider { request.objects }
     return try await job
   }
   if request.op == MODEL then {

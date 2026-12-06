@@ -124,7 +124,7 @@ type Completion = rec code wchan u64, connection wchan arr byte
 fn start c quic.Connection, controlstream quic.Stream -> Completion, task bool = {
   let done, finish = channel u64 1
   let result = Completion { done, clone c.out }
-  result, go run c controlstream finish
+  result, spawn coro run c controlstream finish
 }
 
 -- The actor receiving the body can wake a pending ACCEPT_UNI without
@@ -182,7 +182,7 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
       }
       let dest = if let existing = workers[i].out then existing else {
         let tx, rx = channel quic.Stream 1
-        workers[i].job = Some (go reader rx i (clone events))
+        workers[i].job = Some (spawn coro reader rx i (clone events))
         tx
       }
       workers[i].busy = true

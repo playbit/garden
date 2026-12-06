@@ -169,4 +169,4 @@ fn kv = { var rs = buffer RA; push rs RA {}; print (byv rs).a " " (tra rs) "\n";
 fn kc c bool = { var rs = buffer RA; push rs RA {}; push rs RA {}; print (if c then rs[0].a else rs[1].a) " " (tra rs) "\n"; }
 fn kf c bool = { var rs = buffer RA; push rs RA {}; push rs RA {}; for _ in (if c then rs[0].a else rs[1].a) { trim rs; }; }
 fn cell = {}
-fn main = { let t = go cell (); let _ = await t; }
+fn main = { let t = spawn coro cell (); let _ = await t; }

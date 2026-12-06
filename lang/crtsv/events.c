@@ -1,0 +1,341 @@
+/* lang/crtsv/events.c: the events of the completion queue, each to its
+ * record. Part of the generated runtime's side toward sv (lang/crtsv.c):
+ * written into each program's C behind lang/crtsv/send.c and before
+ * lang/crtsv/spawn.c. */
+
+/* The live record whose capability with RECV (recv) or with SEND is h. */
+static struct g_chan* g_sv_record(uint64_t h, int recv) {
+    for (uint32_t i = 1; h != 0 && i <= G_CHANNELS_MAX; i++) { /* Bound: the table */
+        struct g_chan* ch = &g_chans[i];
+        if (ch->live && ch->sv && (uint64_t)(recv ? ch->sv_r : ch->sv_w) == h) {
+            return ch;
+        }
+    }
+    return (struct g_chan*)0;
+}
+
+/* A message, or a frame event, to the record ch, 0 for none: verified as
+ * a value of its record's type and its
+ * capabilities counted against the descriptor, then copied to the first
+ * parked receiver, whose binding has room for any size, or into the
+ * stash, and its capabilities made the copy's handles. 1 consumed:
+ * delivered, stashed, or dropped and counted (malformed, or for no record
+ * of this cell: the last rchan dropped while it was on the queue); 0 it
+ * waits at the head, since nothing receives and the stash, or the table
+ * for the records of its handles, has no room: what came unasked takes
+ * nothing the cell cannot spare. A message a credit asked for consumes
+ * it; one on a settling record came unasked. Decision: a frame or input
+ * event on a full stash drops the stash's oldest, and is dropped when
+ * there is no room at all, never waiting at the head: sv sends them for as
+ * long as the Display or the Input is held, unasked, and one at the head
+ * would stop every message and TAKEN behind it from reaching coroutines
+ * that wait for them. */
+static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {
+    struct g_xfer x;
+    g_xfer_event(&x, e);
+    if (ch == (struct g_chan*)0) {
+        g_xfer_retire(&x);
+        g_events_dropped++;
+        return 1;
+    }
+    const struct g_msgt* m = &g_msgs[ch->tag];
+    int64_t              n = (int64_t)e->size;
+    int                  ok = g_msg_ok(ch->tag, e->payload, n);
+    if (ok) {
+        g_msg_in(ch->tag, (void*)(uintptr_t)e->payload, &x, 0);
+        ok = x.i == x.n;
+    }
+    int32_t  node = ch->recvq;
+    uint8_t* dst = (uint8_t*)0;
+    if (ok && node != 0) {
+        dst = (uint8_t*)g_node(node)->data;
+    } else if (ok) {
+        if (x.recs != 0 && g_chan_free() < x.recs) {
+            return 0;
+        }
+        dst = g_stash_alloc(ch, m->elem != 0 ? n + 8 : n);
+        if (dst == (uint8_t*)0 && ch->events) {
+            int64_t old = 0;
+            if (g_buf_first(ch, &old) != (uint8_t*)0) {
+                g_buf_pop(ch); /* the oldest goes, as sv drops an old input record */
+                g_events_dropped++;
+                dst = g_stash_alloc(ch, m->elem != 0 ? n + 8 : n);
+            }
+            if (dst == (uint8_t*)0) {
+                g_events_dropped++; /* no room at all: this one goes */
+                return 1;
+            }
+        }
+        if (dst == (uint8_t*)0) {
+            return 0;
+        }
+    }
+    if (!ch->settling && ch->credits != 0) {
+        ch->credits--;
+    }
+    if (!ok) {
+        g_xfer_retire(&x);
+        g_malformed++;
+        g_sv_pull(ch);
+        return 1;
+    }
+    if (m->elem != 0) { /* an arr: the length is the message's size */
+        *(int64_t*)(void*)dst = n / m->elem;
+        memcpy(dst + 8, e->payload, (size_t)n);
+    } else {
+        if (node != 0)
+            g_msg_take(ch->tag, dst, e->payload, n);
+        else
+            memcpy(dst, e->payload, (size_t)n); /* relocatable bytes in the stash */
+    }
+    x.i = 0;
+    g_msg_in(ch->tag, dst, &x, 1);
+    if (node != 0) {
+        (void)g_q_pop(&ch->recvq, &ch->recvq_tail);
+        g_fire(node, node % (int32_t)G_WAIT_MAX);
+        g_sv_pull(ch);
+    }
+    return 1;
+}
+
+/* A message to the record of its endpoint. */
+static int g_sv_message(const struct sys_event* e) {
+    return g_sv_deliver(g_sv_record(e->endpoint, 1), e);
+}
+
+/* TAKEN and CLOSED (docs/mailbox.md 2, 3). With a seq: a pending send of
+ * this cell completed, or its message was discarded with the last
+ * receiver; the sender parked on the seq is woken to true or false, and
+ * one that left meanwhile (canceled) is told nothing. Without: the
+ * direction the cell pulls from has no sender left and is drained, so
+ * every receiver parked on the record finds None, and later ones too. */
+static void g_sv_note(const struct sys_event* e) {
+    uint64_t seq = 0;
+    if (e->size >= sizeof seq) {
+        memcpy(&seq, e->payload, sizeof seq);
+    }
+    if (seq != 0) {
+        struct g_chan* ch = g_sv_record(e->endpoint, 0);
+        if (!ch) {
+            /* Moving a writer retires its handle. sv still completes each send by seq. */
+            for (uint32_t i = 1; i <= g_co_count; i++) {
+                struct g_co* co = &g_cos[i];
+                if (co->status == G_WAIT_CHAN && co->w[0].is_send && co->w[0].seq == (int64_t)seq) {
+                    ch = g_chan_at(co->w[0].ch);
+                    break;
+                }
+            }
+            if (!ch)
+                return;
+        }
+        if (e->kind == SYS_EVENT_CLOSED) {
+            ch->closed_w = 1;
+        }
+        for (int32_t n = ch->sendq; n != 0; n = g_node(n)->next) { /* Bound: the senders */
+            if (g_node(n)->seq == (int64_t)seq) {
+                g_q_remove(&ch->sendq, &ch->sendq_tail, n);
+                g_fire(n, e->kind == SYS_EVENT_TAKEN ? n % (int32_t)G_WAIT_MAX : -2);
+                return;
+            }
+        }
+        return;
+    }
+    if (e->kind != SYS_EVENT_CLOSED) {
+        return;
+    }
+    struct g_chan* ch = g_sv_record(e->endpoint, 1);
+    if (ch == (struct g_chan*)0) {
+        return;
+    }
+    ch->closed_r = 1;
+    ch->credits = 0;
+    g_settled(ch);
+    for (int32_t n = g_q_pop(&ch->recvq, &ch->recvq_tail); n != 0;
+         n = g_q_pop(&ch->recvq, &ch->recvq_tail)) { /* Bound: the parked receivers */
+        g_fire(n, -2);
+    }
+}
+
+/* STARTED and ENDED (docs/mailbox.md 6), on a Cell capability this cell
+ * holds: to the coroutine parked in the spawn that made it (g_spawn), as
+ * its outcome, then woken. An end in the start is a failed spawn, but for
+ * a stop, which is somebody's act and no failed start (lang.md 4,
+ * "Actors"). An event no spawn waits for is the start or the end of a
+ * cell whose spawn returned, which nothing in the language reads yet:
+ * released, the handle inert from the end on. */
+static void g_sv_cell(const struct sys_event* e) {
+    for (uint32_t i = 1; i <= g_co_count; i++) { /* Bound: the frames */
+        struct g_co* co = &g_cos[i];
+        if (co->status != G_WAIT_CELL || (uint64_t)co->task != e->endpoint) {
+            continue;
+        }
+        co->fired = 0;
+        g_spawns--;
+        if (e->kind == SYS_EVENT_ENDED) {
+            struct sys_ended end;
+            if (e->size != sizeof end) {
+                G_FAIL("spawn: an ENDED without its record\n");
+            }
+            memcpy(&end, e->payload, sizeof end);
+            if ((end.flags & SYS_ENDED_STARTED) == 0 && end.code != SYS_EXIT_STOPPED) {
+                co->fired = 1;
+                co->task = end.code;
+            }
+        }
+        g_wake((int32_t)i);
+        return;
+    }
+}
+
+/* A private publication response belongs to exactly one suspended spawn.
+ * The reply endpoint stays live until its message or closure is consumed. */
+static int g_sv_program_reply(const struct sys_event* e) {
+    if (!g_spawns || (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED))
+        return 0;
+    for (uint32_t i = 1; i <= g_co_count; i++) {
+        struct g_co* co = &g_cos[i];
+        if (co->status != G_WAIT_PROGRAM || (uint64_t)co->task != e->endpoint)
+            continue;
+        int64_t status = SYS_E_INVALID;
+        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status && !e->ncaps)
+            memcpy(&status, e->payload, sizeof status);
+        g_sv_drop(e->endpoint);
+        co->task = status;
+        g_spawns--;
+        g_wake((int32_t)i);
+        return 1;
+    }
+    return 0;
+}
+
+/* The STARTED and ENDED events where they stand in the queue, each handed
+ * to its spawn (g_sv_cell) and removed (cell_event_remove), the events
+ * around them left in their order. While a spawn waits: from the
+ * scheduler between two coroutines' turns, so that a cell whose others
+ * run on gets its spawn back once the start is done, and when nothing is
+ * ready and a message heads the queue that nothing here can take yet
+ * (g_sv_dispatch returned 1), whose receiver may be the spawner. What is
+ * handed so takes no entry of the queue, which sv needs for what it owes
+ * this cell next. 1 when the queue has room after it, which sv fills with
+ * the cell's own events before any message (sv/mailbox.c deliver_one), at
+ * the next doorbell, a WAIT that returns at once behind the message; 0
+ * when it is full of others, messages that came unasked and have no
+ * room, where no start can come. Bound: the queue's entries, and four
+ * queues' worth of what sv appends meanwhile. */
+G_COLD int g_sv_starts(void) {
+    uint32_t k = 0;
+    for (uint32_t turn = 0; turn < 4 * SYS_CQ_ENTRIES; turn++) {
+        const struct sys_event* e = cell_event_peek(k);
+        if (e == (const struct sys_event*)0) {
+            return k < SYS_CQ_ENTRIES;
+        }
+        if (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+            g_sv_cell(e);
+            cell_event_remove(k);
+        } else if (g_sv_program_reply(e)) {
+            cell_event_remove(k);
+        } else {
+            k++;
+        }
+    }
+    return 1;
+}
+
+/* The queue read out, each event to its record, in order. 0 the queue is
+ * empty: every settling record has seen what came unasked and pulls for
+ * its receivers from here; 1 a message waits at the head (g_sv_message);
+ * 2 the turn's bound was reached with events left, so that a peer feeding
+ * the queue as fast as it is read cannot keep the coroutines it woke
+ * from running. Bound: four queues of events a call. */
+G_COLD int g_sv_dispatch(void) {
+    for (uint32_t turn = 0; turn < 4 * SYS_CQ_ENTRIES; turn++) {
+        const struct sys_event* e = cell_event_next();
+        if (e == (const struct sys_event*)0) {
+            for (uint32_t i = 1; g_settling != 0 && i <= G_CHANNELS_MAX; i++) {
+                struct g_chan* ch = &g_chans[i]; /* Bound: the table */
+                if (ch->live && ch->settling) {
+                    g_settled(ch);
+                    g_sv_pull(ch);
+                }
+            }
+            return 0;
+        }
+        if (g_sv_program_reply(e)) {
+            cell_event_done();
+            continue;
+        }
+        if (e->kind == SYS_EVENT_MESSAGE) {
+            if (!g_sv_message(e)) {
+                return 1;
+            }
+        } else if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {
+            g_sv_note(e);
+        } else if (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+            g_sv_cell(e);
+        } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {
+            if (!g_sv_deliver(&g_chans[g_frames_chan], e)) {
+                return 1;
+            }
+        } else if (e->kind == SYS_EVENT_INPUT && g_inputs_chan != 0) {
+            if (!g_sv_deliver(&g_chans[g_inputs_chan], e)) {
+                return 1;
+            }
+        } else {
+            g_events_dropped++;
+        }
+        cell_event_done();
+    }
+    return 2;
+}
+
+/* A recv case of a select on a record that crosses: 1 with the first
+ * stashed value in dst, else 0. In a select with default, poll, nothing
+ * else would ask sv for a message or read the queue, since the coroutine
+ * does not park: so the queue is read here, and when the record has no
+ * request out one is made, and a request of the record's not yet rung is
+ * rung at once, which sv answers in the doorbell with a message it holds.
+ * A request a coroutine parked on the record left would otherwise wait
+ * for the next WAIT, which a cell that polls makes only when it parks. */
+G_COLD int g_sv_poll(struct g_chan* ch, void* dst, int poll) {
+    if (g_sv_stashed(ch, dst)) {
+        return 1;
+    }
+    if (!poll || ch->closed_r) {
+        return 0;
+    }
+    (void)g_sv_dispatch();
+    if (ch->credits == 0 && ch->count == 0 && ch->sv_r != 0 && !ch->closed_r && !ch->settling) {
+        g_pull_push(ch->sv_r, 1);
+        ch->credits = 1;
+        ch->asked = g_rings;
+    }
+    if (ch->credits != 0 && ch->asked == g_rings) {
+        hcall_flush();
+        g_pulls = 0;
+        g_rings++;
+        (void)g_sv_dispatch();
+    }
+    return g_sv_stashed(ch, dst);
+}
+
+/* Whether a coroutine waits on something only sv can bring: a receive on
+ * a record that crosses and is not closed, a send sv holds pending, or a
+ * spawn's cell's start, which comes whatever this cell does. */
+G_COLD int g_sv_waiting(void) {
+    if (g_spawns != 0) {
+        return 1;
+    }
+    for (uint32_t i = 1; i <= g_co_count; i++) { /* Bound: the frames */
+        const struct g_co* co = &g_cos[i];
+        if (co->status != G_WAIT_CHAN && co->status != G_WAIT_SELECT) {
+            continue;
+        }
+        for (uint32_t k = 0; k < co->nwait; k++) { /* Bound: G_WAIT_MAX */
+            const struct g_chan* ch = &g_chans[co->w[k].ch];
+            if (ch->live && ch->sv && (co->w[k].is_send ? co->w[k].seq != 0 : !ch->closed_r)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}

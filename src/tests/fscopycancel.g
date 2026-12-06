@@ -21,7 +21,7 @@ fn main = {
     let sendreply, delayed = channel fs.Reply 1
     reader.rx = Some delayed
     source = reader
-    let taskcopy = go copying
+    let taskcopy = spawn coro copying
     var pending = try recv replies
     assert pending.status == fs.Ok && pending.count > 0
     assert (fs.lookup destination 1).status == fs.Busy

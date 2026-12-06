@@ -345,6 +345,42 @@ uint64_t cell_pool_free(void) {
     return pool_left();
 }
 
+/* Fresh pages from the pool's frontier, never ones given back, which lie
+ * apart: zero, as RAM no one has handed out is (cell/sys.h,
+ * SYS_CELL_RAM_SIZE), and committed before they are returned, every unit
+ * up to the run's end asked of sv in order. A run that would reach the
+ * boot state's block begins after it, and the pages it steps over below
+ * the block are no one's: at most a run's, once a cell. Unlike a stack's
+ * page, a run takes nothing given back, which lies apart: at its slot's
+ * share it is refused where a stack fault would be served from them.
+ * Bound: the units from ram_end to the run's end. */
+void* cell_pool_run(uint32_t pages) {
+    cell_assert(pages > 0 && pages <= pool_end - pool_first);
+    uint32_t first = pool_next;
+    if (first < POOL_BOOT_END && first + pages > POOL_BOOT_FIRST) {
+        first = POOL_BOOT_END;
+    }
+    if (pages > pool_end - first) {
+        return NULL;
+    }
+    uint64_t end = page_ipa(first + pages);
+    while (ram_end < end) {
+        if (ram_end == SYS_BOOT_BLOCK_IPA) {
+            ram_end = SYS_BOOT_END; /* the boot state's, committed at the start */
+            continue;
+        }
+        uint32_t unit = sys_ram_unit_of(ram_end - SYS_CELL_RAM_IPA);
+        if (!task_page_fault(ram_end, 1)) {
+            return NULL; /* a refused RAM unit ends this cell */
+        }
+        ram_end = SYS_CELL_RAM_IPA + sys_ram_unit_offset(unit) + sys_ram_unit_size(unit);
+    }
+    pool_next = first + pages;
+    cell_assert(pool_next <= pool_end && ram_end >= end);
+    cell_assert(first >= POOL_BOOT_END || pool_next <= POOL_BOOT_FIRST);
+    return (void*)(uintptr_t)page_ipa(first);
+}
+
 static int table_empty(const uint64_t* table) {
     for (uint32_t i = 0; i < PAGES_PER_GROUP; i++) {
         if (table[i] != 0) {

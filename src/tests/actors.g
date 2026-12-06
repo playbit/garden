@@ -17,9 +17,9 @@ fn main = {
   let jobs, work = channel int
   let done, results = channel int 16
   let _, hold = channel int
-  let _ = try spawn worker (clone work) (clone done)
-  let _ = try spawn worker work (clone done)
-  let idle = try spawn waiter hold done
+  let _ = try spawn cell worker (clone work) (clone done)
+  let _ = try spawn cell worker work (clone done)
+  let idle = try spawn cell waiter hold done
   for i in 1..4 { try send jobs i }
   var sum = 0
   for _ in 0..3 { sum = sum + try recv results }

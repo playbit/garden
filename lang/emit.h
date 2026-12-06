@@ -110,7 +110,7 @@ enum eframe_kind { EF_FN, EF_INLINE, EF_BLOCK };
 struct eframe {
     uint8_t kind;
     uint8_t label_used;       /* a return jumped to the end label */
-    uint8_t dyn;              /* inside a coroutine root go starts: its stacks are the root's, at
+    uint8_t dyn;              /* inside a coroutine root (spawn coro): its stacks are the root's, at
                                  co->sbase plus a relative number (lang.md 3) */
     uint32_t       rel_base;  /* dyn: the first stack of this frame's node, relative to the root */
     uint32_t       id;        /* unique in the program: the suffix of its C names */
@@ -331,7 +331,7 @@ void local_tuple_parts(
     int                  binding,
     uint32_t             type,
     const char*          value);
-/* The same for an item of the instance g, relative to g's own base: what go
+/* The same for an item of the instance g, relative to g's own base: what spawn coro
  * copies a variable-size argument onto (lang/cco.c). NO_STACK for none. */
 uint32_t item_stack(struct emitter* em, uint32_t g, uint32_t node);
 /* The C function name of an instance. */
@@ -599,7 +599,8 @@ int      roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word
 
 /* The generated runtime of a program that uses concurrency, into the
  * declarations after every root is emitted: the frames enum as a union,
- * the frame table, the channels, the run queue and the scheduler. */
+ * the table of coroutine records and their frames' lists, the channels,
+ * the run queue and the scheduler. */
 void emit_runtime(struct emitter* em);
 
 /* ---- lang/crtsv.c --------------------------------------------------------- */

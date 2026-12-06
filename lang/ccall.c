@@ -926,13 +926,18 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         char     rx[CX_MAX], tx[CX_MAX], call[CX_MAX];
         xemit(em, args, v);
         temp_c(em, "uint64_t", "0", rx);
+        /* The receive end comes back through the static bounce page: the
+         * temporary may be in a coroutine's frame, which can lie past the
+         * first GiB of RAM, where sv takes no op's buffer (sv/cell.c,
+         * cell_in_ram; lang/crt.c, g_frame_take). */
         snprintf(
             call,
             sizeof call,
-            "hcall(SYS_OP_CLIPBOARD_OPEN, (uint64_t)*%s, (uint64_t)&%s, 0, 0, 0, 0)",
-            v,
-            rx);
+            "hcall(SYS_OP_CLIPBOARD_OPEN, (uint64_t)*%s, (uint64_t)(uintptr_t)g_bounce, 0, 0, 0, "
+            "0)",
+            v);
         temp_init(em, TY_INT, call, tx);
+        eline(em, "memcpy(&%s, g_bounce, sizeof %s);", rx, rx);
         temp_new(em, ntype(em, n), out);
         eline(em, "memset(&%s, 0, sizeof %s);", out, out);
         eline(em, "if (%s > 0) {", tx);
@@ -1000,7 +1005,8 @@ void xcall(struct emitter* em, uint32_t n, char* out) {
         coerce(em, v, ntype(em, e->b), ntype(em, n), out);
         return;
     }
-    uint32_t b = bind_find(em, tok);
+    /* spawn prog's kind word is the builtin prog, never a local (lang/call.c) */
+    uint32_t b = (e->flags & NF_PROG_TARGET) ? 0 : bind_find(em, tok);
     if (b != 0) {
         if (em->binds[b].kind == EB_BLOCK) {
             xblock_call(em, b, e->b, out);

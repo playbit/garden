@@ -3,7 +3,7 @@
  * program, instantiated per distinct use with its type variables bound by
  * the arguments and its block parameters filled by trailing blocks; a call
  * through a fn-typed parameter; the builtins and the sys surface of
- * lang/sys.c; go and spawn; and construction, "Item { 1, 0 }". A type
+ * lang/sys.c; spawn coro and spawn cell; and construction, "Item { 1, 0 }". A type
  * written where an expression is ("channel int", "buffer Item") is read here
  * too. Decisions where lang.md leaves a rule open are marked "Decision:". */
 #include <stdio.h>
@@ -318,10 +318,10 @@ static uint32_t call_result(
 }
 
 /* A call of a function of the program: its instance for these bindings and
- * blocks, and an edge to it, marked when go starts it (the callee runs as a
+ * blocks, and an edge to it, marked when spawn coro starts it (the callee runs as a
  * coroutine root, lang/stacks.c). spawn adds no edge, since the function
  * runs in another cell. The instance is kept on the call node for the
- * stacks pass. start is 0 for a call, 1 for go, 2 for spawn. */
+ * stacks pass. start is 0 for a call, 1 for spawn coro, 2 for spawn cell. */
 static uint32_t call_fn(
     struct checker* ck, uint32_t n, uint32_t d, uint32_t args, uint32_t expected, int start) {
     uint32_t sig = fn_sig(ck, d);
@@ -782,7 +782,7 @@ static void boot_def(struct checker* ck, struct boot* b, uint32_t d) {
 }
 
 /* The boot type of the program rooted at f, names intact: the T of every
- * endpoint T in what f reaches by reference (lang/resolve.c: calls, go,
+ * endpoint T in what f reaches by reference (lang/resolve.c: calls, spawn coro,
  * spawn, globals and their initializers, constants, types), and not
  * through a prog, whose program is another's (docs/source.md 11). None is
  * arr byte, what a C binary is to the checker; two different types are
@@ -1310,7 +1310,8 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
         }
         return TY_ERR;
     }
-    uint32_t b = scope_find(ck, tok);
+    /* spawn prog's kind word is the builtin prog, never a local of its name */
+    uint32_t b = (e->flags & NF_PROG_TARGET) ? 0 : scope_find(ck, tok);
     if (b != 0) {
         ck->scope[b].unused_stmt = 0;
         if (ck->types[ck->scope[b].type].kind == TY_FN) {
@@ -1389,39 +1390,58 @@ static int spawn_word_ok(struct checker* ck, uint32_t s) {
     return ok;
 }
 
-/* go f a b and spawn f a b: f is a function of the program. Decision: a
- * bare f is the call with no arguments, since the word says it is started.
- * Decision: spawn starts a function with no result and no block parameter,
- * since it is the main of a cell, which nobody awaits and no block of this
- * cell can run in (lang.md 4, "Actors"). spawn f "word" a b names the cell
- * by the word, a string literal no argument can be, since a spawn's
- * arguments are fixed-size. Decision: every spawn is an opt cell, None
- * when sv answers that the name is held, since whether a spawn names its
- * cell is known only once the program's call graph is whole (lang/croot.c,
- * roots_named), after this check has typed it. */
-uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
+/* spawn coro f a b and spawn cell f a b: f is a function of the program.
+ * Decision: a bare f is the call with no arguments, since the word says
+ * it is started. Decision: spawn cell starts a function with no result
+ * and no block parameter, since it is the main of a cell, which nobody
+ * awaits and no block of this cell can run in (lang.md 4, "Actors"). spawn
+ * cell f "word" a b names the cell by the word, a string literal no
+ * argument can be, since a spawn's arguments are fixed-size. Decision:
+ * every spawn of a cell is an opt cell, None when sv answers that the name
+ * is held, since whether a spawn names its cell is known only once the
+ * program's call graph is whole (lang/croot.c, roots_named), after this
+ * check has typed it. spawn prog p "word" end: p a prog, the "prog f" the
+ * parser made of a function's name or a value (lang/resolve.c
+ * spawn_target), and one channel end of its boot type. kind is the
+ * spawn's NF_SPAWN_*. */
+uint32_t check_start(struct checker* ck, uint32_t n, int kind) {
     const struct node* e = at(ck, n);
+    int                spawn = kind != NF_SPAWN_CORO;
     uint32_t           head = at(ck, e->a)->kind == N_CALL ? at(ck, e->a)->a : e->a;
     uint32_t           args = at(ck, e->a)->kind == N_CALL ? at(ck, e->a)->b : 0;
     uint32_t           d = at(ck, head)->kind == N_NAME ? names_lookup(ck, at(ck, head)->tok) : 0;
     uint32_t           word = spawn ? spawn_name_node(ck, n) : 0;
+    if (at(ck, e->a)->kind == N_CALL && (at(ck, e->a)->flags & NF_PROG_TARGET)) {
+        head = e->a; /* spawn prog f, with no name and no end */
+        args = 0;
+        d = 0;
+    }
     if (word != 0) {
         if (!spawn_word_ok(ck, word)) {
             return TY_ERR;
         }
         args = at(ck, word)->next;
     }
-    if (d == 0 || ck->defs[d].kind != D_FN || ck->defs[d].builtin
-        || ck->u->tok_local[at(ck, head)->tok])
-    {
-        if (!spawn) {
-            check_error(ck, 8, "Type", "go starts a function of the program");
+    int fn = d != 0 && ck->defs[d].kind == D_FN && !ck->defs[d].builtin
+          && !ck->u->tok_local[at(ck, head)->tok];
+    if (kind == NF_SPAWN_PROG || !fn) {
+        if (kind == NF_SPAWN_CORO) {
+            check_error(ck, 8, "Type", "spawn coro starts a function of the program");
+            return TY_ERR;
+        }
+        if (kind == NF_SPAWN_CELL) {
+            check_error(
+                ck,
+                8,
+                "Type",
+                "spawn cell starts a function of the program; a prog is started by spawn prog");
             return TY_ERR;
         }
         uint32_t p = check_expr(ck, head, 0, 0, NULL);
         if (ck->types[p].kind != TY_PROG) {
             if (p != TY_ERR)
-                check_error(ck, 8, "Type", "spawn takes a function or a prog");
+                check_error(
+                    ck, 8, "Type", "spawn prog takes the main function of a program or a prog");
             return TY_ERR;
         }
         if (!args || at(ck, args)->next) {
@@ -1451,11 +1471,15 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
     if (spawn && r != TY_UNIT) {
         char buf[TYPE_STR_MAX];
         check_error(
-            ck, 8, "Type", "spawn starts a function with no result, got %s", type_str(ck, r, buf));
+            ck,
+            8,
+            "Type",
+            "spawn cell starts a function with no result, got %s",
+            type_str(ck, r, buf));
         return TY_ERR;
     }
     if (spawn && ck->ninst[n] != 0 && ck->gnodes[ck->ninst[n]].nblocks != 0) {
-        check_error(ck, 8, "Type", "spawn starts a function with no block parameter");
+        check_error(ck, 8, "Type", "spawn cell starts a function with no block parameter");
         return TY_ERR;
     }
     return spawn ? type_new(ck, TY_OPT, TY_CELL, 0) : type_new(ck, TY_TASK, r, 0);

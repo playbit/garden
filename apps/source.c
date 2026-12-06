@@ -41,7 +41,7 @@ _Static_assert(
  * every 2 MiB written past four blocks. */
 #define COMPACT_AT 4u
 /* sv reserves the whole .bss at startup. Blocks past the cell's first
- * 4 MiB count against its slot's share of available RAM. Round the
+ * 2 MiB count against its slot's share of available RAM. Round the
  * compiler and graph workspace from graph_work_bytes() up to a whole MiB.
  * Startup reports both sizes and stops if the layout outgrows this area. */
 #define WORK_BYTES (188u << 20)

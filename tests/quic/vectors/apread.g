@@ -11,7 +11,7 @@ fn countdials requests rchan std.quic.Request -> int = {
 
 fn dials p ref sys.ap.Profile, base str -> int = {
   let out, requests = channel std.quic.Request
-  let counted = go countdials requests
+  let counted = spawn coro countdials requests
   var service = std.quic.Service { out }
   let reply, _ = channel sys.fs.transfer.Offer
   let _, done = channel bool
@@ -119,7 +119,7 @@ fn httpbody suffix str, size int, end std.quic.Status, code ref u64, healthy boo
   let reply, offered = channel fs.transfer.Offer
   let _, done = channel bool
   var open = fs.transfer.Open { reply = reply, done = done, size = size }
-  let reader = go readanswer offered size
+  let reader = spawn coro readanswer offered size
   let commands, _ = channel arr byte 2
   let replies, inbox = channel arr byte 2
   var s = quic.Stream { commands, inbox }
@@ -132,7 +132,7 @@ fn httpbody suffix str, size int, end std.quic.Status, code ref u64, healthy boo
   assert send replies (encode quic.Header { quic.WaitRead, end })
   let completed, finish = channel u64 1
   let result, actual = channel u64 1
-  let peer = go complete finish result healthy
+  let peer = spawn coro complete finish result healthy
   let endinput, command = channel arr byte 1
   let outcome = std.http3.peer.Completion { completed, endinput }
   assert sys.ap.sendbody open s (buffer 1024 byte) outcome peer

@@ -63,7 +63,7 @@ fn main = {
   assert keys == std.vault.Ok
   let work, jobs = channel Upload 1
   let reply, ids = channel std.fs.Digest 1
-  let _ = try spawn upload "publisher" jobs
+  let _ = try spawn cell upload "publisher" jobs
   let provider = m.provider
   try send work Upload { domain, try provider, reply }
   let locator = try recv ids

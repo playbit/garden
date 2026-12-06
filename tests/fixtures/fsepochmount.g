@@ -236,7 +236,7 @@ fn finishwitness known bool = {
   let answers, rx = channel fs.Reply 1
   let done, retired = channel int 1
   let port = fs.Attach { rx = requests, tx = answers, scope = 2, acknowledge = true }
-  let worker = go sys.fs.serve 1 9002 port fs.Ok sys.fs.shared.Client { } sys.fs.membership.journal.Gate { } true done
+  let worker = spawn coro sys.fs.serve 1 9002 port fs.Ok sys.fs.shared.Client { } sys.fs.membership.journal.Gate { } true done
   let attach = try recv rx
   assert attach.status == fs.Ok
   var source = fs.Session { Some tx, Some rx, false }
@@ -437,7 +437,7 @@ fn main = {
   let answers, rx = channel std.fs.Reply 1
   let done, retired = channel int 1
   let port = std.fs.Attach { rx = requests, tx = answers, scope = 1 }
-  let worker = go fs.serve 0 9001 port std.fs.Ok fs.shared.Client { } fs.membership.journal.Gate { } false done
+  let worker = spawn coro fs.serve 0 9001 port std.fs.Ok fs.shared.Client { } fs.membership.journal.Gate { } false done
   client = std.fs.Session { Some tx, Some rx, false }
   let phase = m.first
   if phase == 9 then {

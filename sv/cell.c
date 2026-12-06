@@ -2434,7 +2434,7 @@ int64_t cell_ram_start_room(
     return 0;
 }
 
-/* A start's blocks past the first two, charged to the slot's share, its
+/* A start's blocks past the first, charged to the slot's share, its
  * own until a spawn moves them (cell_ram_recharge), and promised: what
  * start_memory asked the room for. And where the units committed at a
  * first touch begin: after the start's. */
@@ -2463,7 +2463,7 @@ void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
     to->cap_bytes += cap_bytes;
 }
 
-/* What the units of c past its first two blocks lack of the host's pages,
+/* What the units of c past its first block lack of the host's pages,
  * a unit found whole marked so and not read again: it loses no page while
  * the cell lives (sv/cell.h, ram_whole). Bound: SYS_RAM_UNITS, and the
  * pagemap read of every unit not yet whole, 1.2 us for each 2 MiB of it.
@@ -2655,7 +2655,7 @@ static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why)
     if (why == ram_past_share) {
         const struct share* share = cell_share(c);
         print_u64(SV_STDERR, (uint64_t)cell_ram_limit(share) * (SYS_BLOCK_SIZE >> 20));
-        print_str(SV_STDERR, " MiB past its first 4 MiB");
+        print_str(SV_STDERR, " MiB past its first " CELL_RAM_HEAD);
         if (share->bytes != 0) { /* the share is theirs too (sv/cap.h, share_held) */
             print_str(SV_STDERR, ", ");
             print_u64(SV_STDERR, share->bytes >> 20);

@@ -485,7 +485,7 @@ sequenceDiagram
   `sv` copies whole: 1 to 63 ASCII letters, digits, `-` and `_`. Any
   cell may call it: no System handle,
   since a cell starting a cell of its own binary is the language's
-  `spawn`, not the agent's `START`. Result = a handle to a new Cell object
+  `spawn cell`, not the agent's `START`. Result = a handle to a new Cell object
   with WRITE, or `SYS_E_FULL` with no free slot or object, or when the
   host cannot start its task or supply its thread or RAM, the handles then
   still in the caller's table (docs/m6.md 5), `SYS_E_BUSY`
@@ -775,7 +775,7 @@ flowchart TB
   on every endpoint it receives from, from a `MSG_RECV` with
   `SYS_RECV_CANCEL` when its runtime first sees the capability, and
   pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
-  `for v in rx` ends on CLOSED; `spawn f args` is `SPAWN` with the
+  `for v in rx` ends on CLOSED; `spawn cell f args` is `SPAWN` with the
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`
   of a Memory capability with READ, sent in a `handles[1]`, the gift's

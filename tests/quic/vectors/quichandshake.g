@@ -408,7 +408,7 @@ fn prefixcredit = {
 -- supplies the prefix and the same verified connection receives both OPENs.
 fn firstopen = {
   let tx, rx = channel std.quic.Request
-  let peer = go latecredit rx
+  let peer = spawn coro latecredit rx
   var service = std.quic.Service { tx }
   var scope = arr 32 byte
   scope[0] = 1

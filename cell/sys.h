@@ -29,7 +29,7 @@
  * by the binary, then the boot state. Everything outside the binary and
  * boot records reads as zero. On a first read or write sv grants only the
  * next RAM unit in order, skipping the boot block. All blocks beyond the
- * first two count against the cell's slot and the machine's room. A
+ * first count against the cell's slot and the machine's room. A
  * refused start returns SYS_E_FULL; a refused first touch ends the cell.
  * The native stack's guard is never granted. */
 #define SYS_CELL_RAM_SIZE SYS_U64(0x7FC0000000)
@@ -105,7 +105,8 @@
  * binary, .bss and SYS_POOL_MIN of the page pool, rounded up to a block
  * (cell/cell.ld computes it). sv reads it from the binary at every start,
  * refuses a binary whose word is below its own blocks or past
- * SYS_RAM_BLOCKS_MAX, and commits at least two blocks before the cell runs. */
+ * SYS_RAM_BLOCKS_MAX, and commits those blocks, at least
+ * SYS_RAM_START_LEAST, before the cell runs. */
 #define SYS_BINARY_RAM 8
 /* Executable branch to the EL0 signal handler, called with the saved sys_fault. */
 #define SYS_BINARY_FAULT 16
@@ -117,8 +118,15 @@
  * binary may meet a host that lacks what it was compiled for: sv reads
  * the word with the others at every start and refuses a binary that names
  * a bit its host's AT_HWCAP has not, before any instruction of it runs. */
-#define SYS_BINARY_ISA      20
-#define SYS_RAM_START_LEAST 2
+#define SYS_BINARY_ISA 20
+/* The least a start commits from RAM's base, and what of it a start is
+ * counted as without asking (sv/main.c, start_memory): the block that
+ * holds the binary's first byte. Every block past it is charged to the
+ * slot's share and promised to the machine's room, the start's and a
+ * first touch's alike. One, since a cell's touch of RAM outside its
+ * mappings is a fault sv hears and grants in order (sv/cell.c,
+ * ram_access): the binary's word is the least the cell needs. */
+#define SYS_RAM_START_LEAST 1
 
 /* The binary's flags, 32 bits at this byte, before its word, which
  * cell/start.S branches over too: what the program says of itself that
@@ -454,12 +462,16 @@
 
 /* The pool: every page of RAM from the end of .bss (rounded up) to RAM's
  * end, except the boot state's block (SYS_BOOT_BLOCK_IPA), handed out
- * by the stack fault handler and taken back by trim
- * (cell/stack.c); sv commits a unit of it at the cell's first touch
+ * by the stack fault handler and taken back by trim, and in runs that
+ * are never given back for coroutine frames (cell/stack.c,
+ * cell_pool_run); sv commits a unit of it at the cell's first touch
  * (SYS_CELL_RAM_SIZE). The least the binary and .bss must leave for it
- * below that block (cell/cell.ld): 256 pages, twice what 64 stacks need
- * for a directory page and a data page each. */
-#define SYS_POOL_MIN SYS_U64(0x100000)
+ * below that block (cell/cell.ld): 128 pages, what 64 stacks need for a
+ * directory page and a data page each. Not more, since the binary's word
+ * counts it: at twice this, the runtime's own .bss took every binary past
+ * one block. A pool that runs past it asks sv for its next unit at the
+ * first touch. */
+#define SYS_POOL_MIN SYS_U64(0x80000)
 
 /* ---- Ring layout ------------------------------------------------------ */
 
