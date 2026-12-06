@@ -7,19 +7,21 @@
  * this cell's table, and must then succeed. Alone the host refuses nothing
  * and every spawn succeeds at once; with refuse=<n> before the binary sv
  * refuses the n-th of those host calls in place of making it (sv/vm.h), so
- * the injecting call fails once. Values 1..9 cover a new slot (thread,
- * RAM, two pipes, clone, pidfd, eventfd and two grants). Values 10..16
- * cover a reused slot, which keeps its supervisor thread and RAM backing.
+ * the injecting call fails once. Values 1..11 cover a new slot (thread,
+ * RAM, sv's view of the shared binary, two pipes, clone, pidfd, eventfd
+ * and three grants: the shared binary, the rest of the start's blocks and
+ * the boot state; cell/sys.h, SYS_BINARY_SHARED). Values 12..20 cover a
+ * reused slot, which keeps its supervisor thread and RAM backing.
  *
  * Then entry 0 fills slots 1..63 with waiting cells and spawns into slot
- * 64. Call 582 creates the next 64-slot chunk of the supervisor table:
- * 16 above, 7 for slot 1 used again, and 9 for each of the slots 2 to 63.
+ * 64. Call 712 creates the next 64-slot chunk of the supervisor table:
+ * 20 above, 9 for slot 1 used again, and 11 for each of the slots 2 to 63.
  * A refused spawn retries with the same capability and must succeed. On
  * machines with room for fewer than 65 cells, the test reports the skipped
  * part.
  *   ./run.sh _build/tests/refuse.bin
  *   ./run.sh refuse=4 _build/tests/refuse.bin
- *   ./run.sh refuse=582 _build/tests/refuse.bin
+ *   ./run.sh refuse=712 _build/tests/refuse.bin
  *   ./run.sh cells=64 _build/tests/refuse.bin */
 #include "cell/cell.h"
 

@@ -529,8 +529,11 @@ static uint32_t binary_blocks(
     memcpy(&word, binary->host + SYS_BINARY_RAM, sizeof word);
     uint64_t                    own = (binary_size + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
     struct sys_namespace_access access;
+    /* The pool's floor past the binary, which the runtime checks too
+     * (cell/cell.ld): so a start's blocks hold more than the binary, and
+     * more than the pages it shares (slot_vm). */
     if (!namespace_access(binary->host, binary_size, 0, &access, NULL) || word < own
-        || word > SYS_RAM_BLOCKS_MAX)
+        || word > SYS_RAM_BLOCKS_MAX || word * SYS_BLOCK_SIZE - binary_size < SYS_POOL_MIN)
     {
         return 0;
     }
@@ -648,7 +651,7 @@ int64_t cell_prepare(
     if (r < 0) {
         uint64_t copied =
             ((binary_size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1)) - shared;
-        if (task_discard(c->ram + shared, copied) < 0)
+        if (copied != 0 && task_discard(c->ram + shared, copied) < 0)
             sv_die("could not discard a refused binary copy");
         ram_unshare(c);
         return r;

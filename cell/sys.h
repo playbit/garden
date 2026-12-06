@@ -188,7 +188,9 @@
  * on the way there is the kernel's count of a process's mappings, 65,530
  * by default (vm.max_map_count): a slot was five of them when that was
  * counted, some 13,000 slots, two of the five the small-page ends its
- * RAM no longer has, and the count has not been taken again; the start
+ * RAM no longer has, and one more while its cell shares its binary
+ * (SYS_BINARY_SHARED: sv's view of those pages is a mapping of its own),
+ * and the count has not been taken again; the start
  * past it is one the host refuses (docs/m6.md 5). A cell that ends
  * leaves its slot to the next start (docs/m6.md 5). */
 #define SYS_CELL_INDEX_LIMIT 131072
