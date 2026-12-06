@@ -181,7 +181,7 @@ func run(test, alpn, provider, address, mac string) error {
 }
 
 func main() {
-	test := flag.String("case", "all", "echo, gecho, p256, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, drain, disconnect, restart, restartlong, retry, cleanup, pqc or all")
+	test := flag.String("case", "all", "echo, gecho, p256, p384, ed25519, pin, pinca, bulk, verify, loss, reorder, connections, streams, implicit, receive, drain, disconnect, restart, restartlong, retry, cleanup, pqc or all")
 	provider := flag.String("provider", "_build/apps/quicprovider.g.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
@@ -222,7 +222,7 @@ func main() {
 		fmt.Println("quic pqc: PASS")
 		return
 	}
-	tests := []string{"echo", "gecho", "p256", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "drain", "disconnect", "restart", "restartlong", "retry", "cleanup"}
+	tests := []string{"echo", "gecho", "p256", "p384", "ed25519", "pin", "pinca", "bulk", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "drain", "disconnect", "restart", "restartlong", "retry", "cleanup"}
 	ran := false
 	for _, name := range tests {
 		if *test != "all" && *test != name {

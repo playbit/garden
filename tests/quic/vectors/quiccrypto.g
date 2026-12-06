@@ -98,6 +98,10 @@ fn hashes = {
   std.quic.sha512.update hash zero
   unhex "2be2e788c8a8adeaa9c89a7f78904cacea6e39297d75e0573a73c756234534d6627ab4156b48a6657b29ab8beb73334040ad39ead81446bb09c70704ec707952" expected
   assert same expected (std.quic.sha512.finish hash)
+  unhex "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7" expected
+  assert same expected[0..48] (std.quic.sha512.sha384 "abc")
+  unhex "3e0cbf3aee0e3aa70415beae1bd12dd7db821efa446440f12132edffce76f635e53526a111491e75ee8e27b9700eec20" expected
+  assert same expected[0..48] (std.quic.sha512.sha384 zero)
 }
 
 -- RFC 8032 section 7.1. A modified message or scalar, a noncanonical
@@ -131,5 +135,5 @@ fn main = {
   agreement ()
   vector false CLIENT_HEADER CLIENT_DATA CLIENT_HASH 1200 4 2
   vector true SERVER_HEADER SERVER_DATA SERVER_HASH 135 2 1
-  print "quiccrypto: SHA-512, RFC 8032 signatures, RFC 7748 agreement and both RFC 9001 Initial packets matched, tag and packet number checked\n"
+  print "quiccrypto: SHA-512, SHA-384, RFC 8032 signatures, RFC 7748 agreement and both RFC 9001 Initial packets matched, tag and packet number checked\n"
 }
