@@ -75,8 +75,8 @@ fn main = {
   print " variants " (show Abcdefghijklmnopqrstuvwxyz012345c { 1, 2 }) " "
   print (show Abcdefghijklmnopqrstuvwxyz012345d { s.x }) "\n"
   let tx, _ = channel int 2
-  let t = go abcdefghijklmnopqrstuvwxyz012345h 1 (clone tx)
-  let u = go abcdefghijklmnopqrstuvwxyz012345i 2 (clone tx)
+  let t = spawn coro abcdefghijklmnopqrstuvwxyz012345h 1 (clone tx)
+  let u = spawn coro abcdefghijklmnopqrstuvwxyz012345i 2 (clone tx)
   let x, y = await t, u
   print "tasks " (try x) " " (try y) "\n"
   abcdefghijklmnopqrstuvwxyz012345c = 5

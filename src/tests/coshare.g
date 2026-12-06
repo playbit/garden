@@ -82,15 +82,15 @@ fn scoped ready wchan int, resume rchan int, seed int -> int = {
 
 fn owner ready wchan int, resume rchan int, done wchan int = {
   assert try recv resume == 0
-  let warm = go live LARGE 11 (clone ready) (clone resume) false
+  let warm = spawn coro live LARGE 11 (clone ready) (clone resume) false
   assert try await warm == LARGE
-  let job = go borrowed LARGE (clone ready) (clone resume)
+  let job = spawn coro borrowed LARGE (clone ready) (clone resume)
   assert try await job == LARGE
-  let small = go live SMALL 29 (clone ready) (clone resume) true
+  let small = spawn coro live SMALL 29 (clone ready) (clone resume) true
   assert try await small == LARGE
   try send ready 0
   assert try recv resume == 0
-  let again = go scoped ready resume 43
+  let again = spawn coro scoped ready resume 43
   assert try await again == 74
   try send done 1
 }
@@ -161,8 +161,8 @@ fn main = {
   let ready, recvready = channel int
   let resume, recvresume = channel int
   let done, result = channel int
-  let _ = try spawn owner ready recvresume done
-  let _ = try spawn borrower recvready resume
+  let _ = try spawn cell owner ready recvresume done
+  let _ = try spawn cell borrower recvready resume
   assert try recv result == 1
   print "coshare: ok\n"
 }

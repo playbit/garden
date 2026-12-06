@@ -117,7 +117,7 @@ def main(measure):
             garden("src", "put", "offline", "g2parent", stdin=(
                 'fn stamp -> MonoTime = monotime ()\n'
                 'fn main = {\n  let w, r = channel int\n  let begin = monotime ()\n'
-                '  let clock = go stamp\n  let _ = try spawn (prog g2child.main) w\n'
+                '  let clock = spawn coro stamp\n  let _ = try spawn prog g2child.main w\n'
                 '  let end = monotime ()\n  let tick = try await clock\n'
                 '  assert tick - begin < (end - begin) / 2\n  assert try recv r == 59\n'
                 '  print "installed child and concurrent sibling ran\\n"\n}\n'))

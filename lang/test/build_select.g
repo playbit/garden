@@ -12,7 +12,7 @@ fn main = {
   let atx, arx = channel int
   let btx, brx = channel int
   select { recv arx _ => panic "select: a value\n"; default => print "select: default\n" }
-  let f = go feeder atx brx
+  let f = spawn coro feeder atx brx
   select { recv arx v => print "select: recv " v "\n"; send btx 10 => panic "select: sent\n" }
   select { recv arx _ => panic "select: a value\n"; send btx 10 => print "select: send\n" }
   try await f

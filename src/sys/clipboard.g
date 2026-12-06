@@ -213,7 +213,7 @@ fn enqueue ports ref arr PEERS Port, slot int, h std.clipboard.Head, value u64 =
     appendcontrol slot Control { h = h, value = value }
     if !outboxes[slot].busy then {
       outboxes[slot].busy = true
-      outboxes[slot].worker = Some (go writecontrols slot ports[slot].gen (clone end))
+      outboxes[slot].worker = Some (spawn coro writecontrols slot ports[slot].gen (clone end))
     }
     ports[slot].tx = Some end
   }
@@ -741,7 +741,7 @@ fn main = {
         if slot >= 0 && slot < PEERS && !ready ports slot then {
           if let out = g.tx then if let inbox = g.rx then {
             ports[slot].tx = Some out
-            ports[slot].reader = Some (go reader slot ports[slot].gen inbox (clone tx))
+            ports[slot].reader = Some (spawn coro reader slot ports[slot].gen inbox (clone tx))
           }
         }
       }

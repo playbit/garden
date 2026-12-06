@@ -39,7 +39,7 @@ fn main = {
   let otx, orx = channel Holder 2
   try send otx Holder { 6, clone tx }
   drop orx
-  let t = go sink (clone tx)
+  let t = spawn coro sink (clone tx)
   drop t
   lends true (clone tx)
   drop r

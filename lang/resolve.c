@@ -913,6 +913,90 @@ static void walk_chain(struct resolver* rs, uint32_t n) {
     rs->u->tok_def[h->tok] = 0;
 }
 
+/* The definition the target of "spawn prog f" names, looked up by the rule
+ * walk_chain follows and without a reference recorded: f, lib.f or @f.
+ * 0 for a local, a field of a value, any other expression or nothing. */
+static uint32_t target_def(struct resolver* rs, uint32_t n) {
+    uint32_t depth = 0;
+    uint32_t head = n;
+    while (at(rs, head)->kind == N_FIELD) {
+        head = at(rs, head)->a;
+        depth++;
+    }
+    const struct node* h = at(rs, head);
+    if (h->kind != N_NAME || rs->u->toks[h->tok].kind != T_LOWER) {
+        return 0;
+    }
+    const char* name = text(rs, h->tok);
+    uint32_t    len = length(rs, h->tok);
+    uint32_t    ns = 0;
+    if (h->a != 0) {
+        /* a chain an earlier walk made a qualified name (walk_chain) */
+        if (depth != 0) {
+            return 0;
+        }
+        ns = qualifier_ns(rs, h->a);
+        return ns != 0 ? names_find(rs->ck, ns, name, len) : 0;
+    }
+    if (rs->u->toks[h->tok].full) {
+        if (depth == 0) {
+            return names_find(rs->ck, NS_ROOT, name, len);
+        }
+        ns = ns_child(rs->u, NS_ROOT, name, len);
+    } else {
+        ns = alias_ns(rs, name, len);
+        if (local_index(rs, name, len, ns != 0)) {
+            return 0;
+        }
+        if (depth == 0) {
+            return plain_lookup(rs, h->tok, 0);
+        }
+        if (!ns && ordinary_head(rs, name, len, &ns) != HEAD_NS) {
+            return 0;
+        }
+    }
+    /* Bound: one turn per field of the chain, innermost first. */
+    for (uint32_t i = 1; i <= depth && ns != 0; i++) {
+        uint32_t f = n;
+        for (uint32_t k = i; k < depth; k++) {
+            f = at(rs, f)->a;
+        }
+        uint32_t tok = at(rs, f)->tok;
+        uint32_t child = ns_child(rs->u, ns, text(rs, tok), length(rs, tok));
+        if (child != 0 && i < depth) {
+            ns = child;
+            continue;
+        }
+        return i == depth ? names_find(rs->ck, ns, text(rs, tok), length(rs, tok)) : 0;
+    }
+    return 0;
+}
+
+/* spawn prog f: the parser made f "prog f" (lang/parse.c prog_target).
+ * Decision (lang.md 4, "Actors"): name lookup tells a program's
+ * function from a value of type prog T, so where f names no function of
+ * the tree, a local, a global or any other expression, the prog goes and
+ * the value is spawned. A function's prog stays, for check_prog to hold
+ * to a program's main. Run before the walk, on every walk of the
+ * definition: once the prog is gone nothing is left to take. */
+static void spawn_target(struct resolver* rs, uint32_t n) {
+    uint32_t call = at(rs, n)->a;
+    uint32_t holder = n; /* the node whose a is the prog: n, or the application */
+    if (!(at(rs, call)->flags & NF_PROG_TARGET) && at(rs, call)->kind == N_CALL) {
+        holder = call;
+        call = at(rs, call)->a;
+    }
+    if (at(rs, call)->kind != N_CALL || !(at(rs, call)->flags & NF_PROG_TARGET)) {
+        return;
+    }
+    uint32_t target = at(rs, call)->b;
+    uint32_t d = target_def(rs, target);
+    if (d != 0 && d != UINT32_MAX && rs->ck->defs[d].kind == D_FN && !rs->ck->defs[d].builtin) {
+        return;
+    }
+    rs->u->nodes[holder].a = target;
+}
+
 /* A block's statements in a scope of their own. A nameless call argument
  * reserves a local slot, with an implicit parameter for a unary callback. */
 static void walk_block(struct resolver* rs, uint32_t n, enum block_parameter implicit, int top) {
@@ -995,7 +1079,14 @@ static void walk(struct resolver* rs, uint32_t n) {
             }
             break;
         case N_CALL: {
-            walk(rs, e->a);
+            if (e->flags & NF_PROG_TARGET) {
+                /* spawn prog's kind word: the builtin prog whatever has its
+                 * name here, a local, a parameter or a definition */
+                rs->u->tok_def[at(rs, e->a)->tok] = 0;
+                rs->u->tok_local[at(rs, e->a)->tok] = 0;
+            } else {
+                walk(rs, e->a);
+            }
             uint32_t s = builtin_of(rs->ck, n);
             int      types = types_follow(s);
             uint32_t a = e->b;
@@ -1118,8 +1209,13 @@ static void walk(struct resolver* rs, uint32_t n) {
                 walk(rs, e->a);
             }
             break;
-        case N_UNARY:
         case N_PREFIX:
+            if ((e->flags & NF_SPAWN_KIND) == NF_SPAWN_PROG) {
+                spawn_target(rs, n);
+            }
+            walk(rs, e->a);
+            break;
+        case N_UNARY:
         case N_ASSERT:
         case N_PANIC:
         case N_PARAM:  walk(rs, e->a); break;

@@ -217,7 +217,7 @@ fn dial state ref State, q ref std.quic.Service, v ref std.vault.Link, p ref Pro
   let notify, done = channel bool 1
   queue.candidate = if candidate then p.slot else byte 0
   queue.interrupt = Some (clone notify)
-  let proof = go verifying std.quic.Service { clone q.out } (std.vault.share v) (copy p) version candidate notify
+  let proof = spawn coro verifying std.quic.Service { clone q.out } (std.vault.share v) (copy p) version candidate notify
   let finished = if let ready = recv done then ready else false
   queue.interrupt = None
   queue.candidate = 0
@@ -229,7 +229,7 @@ fn dial state ref State, q ref std.quic.Service, v ref std.vault.Link, p ref Pro
       state.slot = p.slot
       state.account = checked.grant.account
       state.connection = Some c
-      state.reader = Some (go watch s checked.reader generation p.slot checked.grant.account)
+      state.reader = Some (spawn coro watch s checked.reader generation p.slot checked.grant.account)
     }
     return checked.grant
   }
@@ -312,5 +312,5 @@ fn run service std.quic.Service, keeper std.vault.Link, input rchan Request -> i
 fn start q ref std.quic.Service, v ref std.vault.Link -> task int = {
   let out, input = channel Request
   queue.out = Some out
-  go run std.quic.Service { clone q.out } (std.vault.share v) input
+  spawn coro run std.quic.Service { clone q.out } (std.vault.share v) input
 }

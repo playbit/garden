@@ -51,7 +51,7 @@ fn main = {
       return
     }
     let out, assets = channel std.fs.Attach 1
-    let worker = go sourcesession std.fs.Root { out } (clone setup.ready) (clone setup.resume)
+    let worker = spawn coro sourcesession std.fs.Root { out } (clone setup.ready) (clone setup.resume)
     var m = fs.Mount { root = requests, notices = setup.notices, source = Some assets }
     fs.sessions m std.fs.Ok
     let _ = await worker

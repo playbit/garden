@@ -7,7 +7,7 @@
 -- owner; drop takes a binding by name, and one that holds a handle.
 fn one -> int = 1
 fn idle = { }
-fn f = { let t = go one; let u = clone t; }
-fn g = { let c = try spawn idle; let d = clone c; }
+fn f = { let t = spawn coro one; let u = clone t; }
+fn g = { let c = try spawn cell idle; let d = clone c; }
 fn h = { let tx, _ = channel int; drop (clone tx); }
 fn k = { let n = 1; drop n; }

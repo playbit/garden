@@ -1,20 +1,20 @@
 -- expect: ok
--- The concurrency forms together (lang.md 4): go, await of one and of two,
+-- The concurrency forms together (lang.md 4): spawn coro, await of one and of two,
 -- channels with their two handles, clone, send, recv, drop, for over an rchan,
 -- select, try on a bool and on an opt; endpoint, decode and sendraw; and
--- the actor forms: spawn and the cell handle it gives.
+-- the actor forms: spawn cell and the cell handle it gives.
 type Msg = enum Ping n int | Pong n int
 fn fetch name str -> int = { let tx, rx = channel int 1; try send tx name.len; try recv rx }
 fn worker jobs rchan int, results wchan int = { for v in jobs { try send results (v * 10) } }
 fn main = {
-  let a = go fetch "info_a"
-  let b = go fetch "info_b"
+  let a = spawn coro fetch "info_a"
+  let b = spawn coro fetch "info_b"
   let x, y = await a, b
   print (try x) "\n"
   print (try y) "\n"
   let jobs, work = channel int
   let done, results = channel int 16
-  let _ = try spawn worker (clone work) (clone done)
+  let _ = try spawn cell worker (clone work) (clone done)
   try send jobs 3
   let r = try recv results
   assert r == 30
@@ -24,7 +24,7 @@ fn main = {
   let picked = select { recv work v => v; send done 1 => 0; default => 1 }
   let ok = send done 1
   if ok then print "sent\n"
-  let t = go worker (clone work) (clone done)
+  let t = spawn coro worker (clone work) (clone done)
   try await t
   let mem = try memcreate 4096
   let bytes = try map mem

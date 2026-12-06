@@ -349,6 +349,11 @@ contexts:
       scope: keyword.control.conditional.glang
     - match: '\b(?:break|continue|return|from){{wordend}}'
       scope: keyword.control.flow.glang
+    # spawn's kind word is a keyword in that position only (lang.md 4)
+    - match: '\b(spawn)\s+(coro|cell|prog){{wordend}}'
+      captures:
+        1: keyword.control.flow.glang
+        2: keyword.control.flow.glang
     - match: '\b(?:try|go|await|spawn){{wordend}}'
       scope: keyword.control.flow.glang
     - match: '\b(?:assert|panic){{wordend}}'

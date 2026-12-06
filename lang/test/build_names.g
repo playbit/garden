@@ -19,7 +19,7 @@ fn same_I2 x int -> int = x
 fn relay_one ch rchan int -> opt int = recv ch
 fn main = {
   let tx, rx = channel int 1
-  let t = go relay_one rx
+  let t = spawn coro relay_one rx
   try send tx 6
   let a_2 = 10
   var totalCount = a_2

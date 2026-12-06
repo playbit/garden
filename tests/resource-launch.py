@@ -64,24 +64,24 @@ def main():
             (src / "stock.g").write_text('resource FONT "sys/noto-emoji.ttf"\n'
                     'fn child out wchan int = { try send out FONT.len }\n'
                     'fn main = {\n  assert FONT.len == 5038236\n  let tx, rx = channel int\n'
-                    '  let _ = try spawn child tx\n  assert (try recv rx) == 5038236\n}\n')
+                    '  let _ = try spawn cell child tx\n  assert (try recv rx) == 5038236\n}\n')
             (src / "kid.g").write_text('resource TAG "tag"\npersist calls int\nfn main = {\n'
                                        '  let out, _ = endpoint int\n  calls = calls + 1\n'
                                        '  try send out (int TAG[0])\n}\n')
             (src / "parent.g").write_text('fn main = {\n  let out, inbox = channel int\n'
-                                          '  let _ = try spawn (prog kid.main) "reader" out\n'
+                                          '  let _ = try spawn prog kid.main "reader" out\n'
                                           '  assert (try recv inbox) == 111\n}\n')
             (src / "stockkid.g").write_text('resource FONT "sys/noto-emoji.ttf"\npersist calls int\n'
                     'fn main = {\n  let out, _ = endpoint int\n  calls = calls + 1\n'
                     '  try send out FONT.len\n}\n')
             (src / "stockparent.g").write_text('fn main = {\n  let out, inbox = channel int\n'
-                    '  let _ = try spawn (prog stockkid.main) "stockreader" out\n'
+                    '  let _ = try spawn prog stockkid.main "stockreader" out\n'
                     '  assert (try recv inbox) == 5038236\n}\n')
             # Keep the channel open until EXIT so the parent observes the child's
             # termination before it releases the child handle.
             (src / "churn.g").write_text('fn child out wchan int = { exit 0 }\nfn main = {\n'
                     '  let end = monotime () + 3sec\n  var n = 0\n'
-                    '  while monotime () < end {\n    let tx, rx = channel int\n    let _ = try spawn child tx\n'
+                    '  while monotime () < end {\n    let tx, rx = channel int\n    let _ = try spawn cell child tx\n'
                     '    for _ in rx { panic "unexpected child payload" }\n    n = n + 1\n  }\n'
                     '  assert n >= 16\n  print "churn finished " n "\\n"\n}\n')
             boot("fsids=41000-41400", compiler=True)

@@ -307,7 +307,7 @@ fn main = {
   use sys.fs.membership.journal sys.fs
   let _, incoming = endpoint Setup
   var setup = try recv incoming
-  let mount = go mounted setup.phase (std.vault.share (ref setup.keeper))
+  let mount = spawn coro mounted setup.phase (std.vault.share (ref setup.keeper))
   assert try await mount == 0
   if setup.phase == 1 then retainedgroup (ref setup.keeper) journal.current.history[0].head
   let tx, requests = channel std.fs.Request 1
@@ -317,8 +317,8 @@ fn main = {
   let ask, checks = channel journal.Check
   fs.leases[0] = fs.Lease { owner = 550 }
   let gate = journal.Gate { owner = 550, out = Some ask }
-  let worker = go fs.serve 1 550 port std.fs.Ok fs.shared.Client { } gate false done
-  let client = go fileclient setup.phase tx rx (clone setup.ready) (clone setup.resume)
+  let worker = spawn coro fs.serve 1 550 port std.fs.Ok fs.shared.Client { } gate false done
+  let client = spawn coro fileclient setup.phase tx rx (clone setup.ready) (clone setup.resume)
   var custody = journal.Custody { link = Some (std.vault.share (ref setup.keeper)) }
   for request in checks { let _ = journal.decide custody request }
   assert try await client == 0 && try recv retired == 1 && try await worker == 0

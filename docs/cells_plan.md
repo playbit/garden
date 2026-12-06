@@ -9,7 +9,7 @@ would end the whole cell.
 
 Lines marked **Guess** are not checked against code or a measurement.
 Questions for Rasmus are numbered Q1 to Q7 and collected in section 6.
-Q2 is answered and recorded in 2.2.
+Q1 to Q3 are answered: Q1 and Q3 by C0, which is done, and Q2 in 2.1.
 
 [G specification, section 4](lang.md#4-concurrency-coroutines-in-a-cell-actors-across-cells) ·
 [Mailbox protocol](mailbox.md) · [Concurrency in a cell](concurrency.md)
@@ -51,10 +51,12 @@ Garden, which are sections 3 to 5:
 
 ## 2) One word to start things: `spawn coro`, `spawn cell`, `spawn prog`
 
-G has three ways to start something and spells them two ways: `go f args`,
-`spawn f args` and `spawn p end`. The two `spawn` forms differ only in the
-type of the word that follows. This step (**C0**) gives each its own kind
-word after `spawn` and removes `go`.
+G has three ways to start something. Step **C0** (done) gave each its own
+kind word after `spawn` and removed `go`: the forms, their errors and how
+`spawn prog` tells a program's main from a `prog T` value are in
+[the specification](lang.md#coroutines), section 4. Still to run for it:
+`tools/primer-bench`, which must solve no fewer than its 130 of 130, since
+agents know `go` from Go.
 
 ```mermaid
 flowchart LR
@@ -77,7 +79,6 @@ flowchart LR
 
 | | `spawn coro f args` | `spawn cell f args` | `spawn prog f "name" end in shared` |
 |---|---|---|---|
-| Today | `go f args` | `spawn f args` | `spawn (prog f) "name" end in shared` |
 | Starts | a coroutine in this cell | a cell of this program at `f` | a cell of another program at its main |
 | Gives | `task T` | `opt cell` | `opt cell` |
 | Runs | when this coroutine waits, on this cell's core | on its own, on any core | on its own, on any core |
@@ -92,23 +93,7 @@ Everything else stays as [the specification](lang.md#actors) has it: the
 optional name word, `in shared` bindings, the naming rules, what `None`
 means, and that dropping a `cell` stops it.
 
-### 2.1 Grammar
-
-- `spawn` is always followed by `coro`, `cell` or `prog`. The three are
-  read as kind words only in that position, so `cell` stays a type name
-  and `prog f` stays an expression that makes a `prog T` value.
-- After `spawn prog` comes either the name of a program's main function
-  or a value of type `prog T`. Name lookup tells them apart. Today's
-  parentheses around a literal go away: `spawn prog reader.main rx`.
-- `spawn f args` without a kind word is an error that names the three
-  forms. `go` stays reserved, and `go f args` is an error that says
-  `spawn coro`. No old form keeps working (decided 2026-12-04).
-- **Q1.** Your note gives `spawn prog f name in shared`. I read it as
-  today's argument order with the kind word added, so the channel end
-  stays between the name and the bindings: `spawn prog f "name" end in
-  shared`. The end cannot go, because it is the child's `endpoint T`.
-
-### 2.2 What `spawn cell` promises
+### 2.1 What `spawn cell` promises
 
 The promise below is what a program may rely on. It is written so that
 the supervisor can later run a `spawn cell` child inside its spawner's
@@ -143,7 +128,7 @@ under `src/tests`, so nothing relies on the stronger reading yet.
 kept apart by the language only. This changes no code and no other
 document now. AGENTS.md and [the project design](project.md) define a cell
 as an isolated single-threaded process, and that stays true until someone
-builds 2.3, in a change of its own.
+builds 2.2, in a change of its own.
 
 Two rules follow, both already true and now stated:
 
@@ -152,7 +137,7 @@ Two rules follow, both already true and now stated:
 - `spawn cell` arguments stay under the cross-cell message rules. A borrow
   never crosses, even where an implementation could allow it.
 
-### 2.3 What a thread behind `spawn cell` would take
+### 2.2 What a thread behind `spawn cell` would take
 
 Not planned. Recorded so that the promise above can be checked against it.
 
@@ -178,23 +163,6 @@ binary copy plus page tables, well under 1 MiB a cell, and mapping one
 read-only copy of the binary into every cell of a program would get most
 of it with no change to the promise. Memory per idle worker cell is not
 measured. That measurement comes before any of this work.
-
-### 2.4 Step C0: the rename
-
-One change, whole tree at once.
-
-1. Parser, checker and formatter: the three forms, the two errors. The
-   suspension analysis treats `spawn coro` as `go` is treated now.
-2. Rewrite the sources: 115 `go` and 46 function spawns under `src`, the
-   program spawns, `lang/test`, [lang.md](lang.md), the
-   [primer](lang-primer.md) and `tools/primer-bench`.
-3. Acceptance: `lang/test.sh` and the tree build pass, and
-   `tools/primer-bench` solves no fewer than its 130 of 130 today. Agents
-   know `go` from Go, so a loss there is the risk to watch.
-
-**Q3.** C0 touches every G file, and the ring (C1) adds tests that spawn.
-C1 is ready to start and C0 is not, so neither waits for the other.
-Whichever lands second rewrites the other's spawn lines.
 
 ## 3) Step C1: a ring under cross-cell channels
 
@@ -319,7 +287,6 @@ and returns the reply together?
 
 ```mermaid
 flowchart LR
-    C0["C0 spawn kinds"]
     C1["C1 ring"] --> C2a["C2a typed views"]
     C2a --> C3["C3 lending"]
     C3 --> C2b["C2b fast views of lent memory"]
@@ -331,12 +298,10 @@ building and `tests/hello` running.
 
 | | Question | My answer unless you say otherwise |
 |---|---|---|
-| Q1 | Does the channel end stay in `spawn prog f "name" end in shared`? | Yes |
-| Q3 | May C0 and C1 proceed side by side? | Yes |
 | Q4 | `map T m` for typed views? | Yes |
 | Q5 | `lend m` and `await m`, or one call form? | The two pieces |
-| Q6 | PR 53 (scheduler state per worker) prepared for threads in a cell. Close it? | Close. It adds an indirection nothing uses now, and 2.3 would need a different one |
-| Q7 | The specification says "actors" for cells in section 4. Rename the heading to "Cells" with C0? | Yes |
+| Q6 | PR 53 (scheduler state per worker) prepared for threads in a cell. Close it? | Close. It adds an indirection nothing uses now, and 2.2 would need a different one |
+| Q7 | The specification says "actors" for cells in section 4. Rename the heading to "Cells"? | Yes, in a change of its own |
 
 ## 7) Out of scope
 

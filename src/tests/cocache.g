@@ -1,4 +1,4 @@
--- Repeated go and await on one coroutine slot, with an empty control and
+-- Repeated spawn coro and await on one coroutine slot, with an empty control and
 -- a buffer of 512-byte records. The first invocation warms the slot.
 type Record = rec id int, data arr 63 int
 
@@ -26,11 +26,11 @@ fn bench rows int, calls int, release bool, label str, freq int = {
   for i in 0..calls + 1 {
     if i == 1 then start = cpuTicks ()
     if rows == 0 then {
-      let t = go empty i
+      let t = spawn coro empty i
       let result = try await t
       assert result == i
     } else {
-      let t = go work rows i release
+      let t = spawn coro work rows i release
       let result = try await t
       assert result == i + rows - 1
     }
