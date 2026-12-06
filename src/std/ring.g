@@ -10,30 +10,32 @@
 --
 -- The worker opens its part the same way, and takes what the other end
 -- puts. Values arrive in order. `false` from `put` or `take` says the
--- other cell is gone, as a closed channel does, and values put and not
--- taken by then are lost. A value is flat, holds no handles and is SLOT
--- bytes at most. Both cells name the same type for a direction: a ring
--- carries bytes and does not know the type. One coroutine at a time waits
--- on an end.
+-- other cell is gone, as a closed channel does, or wrote what no end
+-- writes, and values put and not taken by then are lost. A value is flat,
+-- holds no handles and is SLOT bytes at most. Both cells name the same
+-- type for a direction: a ring carries bytes and does not know the type.
+-- One coroutine at a time waits on an end, and a second ends the cell.
 --
 -- What it costs: a part is four handles, two pages and two channel ends,
 -- of the eight a message holds. The two parts together are six of the 128
 -- supervisor objects of a program, two pages and, once a part has crossed,
--- two channels of two.
+-- two channels of two, and each page is charged as 64 KiB of the
+-- program's memory, the least a Memory object takes.
 --
 -- Each cell owns one page and reads the other's through a clone, since a
 -- clone's mapping is read-only. A page holds its owner's counts, of values
--- sent and taken, a nap word that is odd while its owner sleeps, and the
--- slots of what its owner sent. An end with nothing to do looks SPIN
--- times, then makes its nap word odd, looks once more and receives on its
--- wake channel, which is its one trip through the supervisor. Whoever
--- stores a count then reads the other's nap word and sends one wake for
--- each nap it finds. The atomics are sequentially consistent, so of a
--- sleeper's store and look and the other's store and look at least one
--- sees the other's store. A wake channel holds one wake and a wake that
--- finds it full is dropped: the one it holds wakes the sleeper. A wake
--- left over from a nap that ended early ends a later nap early, and the
--- sleeper looks again.
+-- sent and taken, its nap word, and the slots of what its owner sent. The
+-- nap word says whether its owner sleeps and which of the other's counts
+-- it waits for. An end with nothing to do looks SPIN times, then writes
+-- its nap word, looks once more and receives on its wake channel, which is
+-- its one trip through the supervisor. Whoever stores a count then reads
+-- the other's nap word and sends one wake for a nap that waits for that
+-- count. The atomics are sequentially consistent, so of a sleeper's store
+-- and look and the other's store and look at least one sees the other's
+-- store. A wake channel holds one wake and a wake that finds it full is
+-- dropped: the one it holds wakes the sleeper. A wake left over from a
+-- nap that ended early ends a later nap early, and the sleeper looks
+-- again.
 --
 -- The cell that calls `make` need not trust the other. A count that is
 -- not one the other end can have made reads as a closed ring, and a taken
@@ -55,7 +57,12 @@ const NAP int = 16
 const DATA int = 64
 const PAGE int = 4096
 
--- Looks at the other end's count before a sleep.
+-- A nap word counts its owner's naps in steps of NAPS. During a nap it is
+-- one more, plus the place of the count the nap waits for.
+const NAPS int = 16
+
+-- Looks at the other end's count before a sleep: about a third of the
+-- time a sleep and its wake take (docs/measurements/ring-library.md).
 const SPIN int = 20000
 
 -- One cell's part of a pair of rings as it crosses to that cell.
@@ -79,8 +86,8 @@ type End = rec
   taken int,
   woke int
 
--- A new pair of rings. Ends the cell when the supervisor has no room for
--- its two pages.
+-- A new pair of rings. Ends the cell when the supervisor refuses a page
+-- or the cell has no channel left.
 fn make -> Part, Part = {
   let a = try memcreate PAGE
   let b = try memcreate PAGE
@@ -118,7 +125,7 @@ fn put e ref End, v T -> bool = {
   store e.mine (DATA + e.sent % SLOTS * SLOT) v
   e.sent = e.sent + 1
   atomic.store e.mine SENT e.sent
-  nudge e
+  nudge e SENT
   true
 }
 
@@ -140,7 +147,7 @@ fn take e ref End, v ref T -> bool = {
   let got = decode T e.theirs[off..off + size]
   e.taken = e.taken + 1
   atomic.store e.mine TAKEN e.taken
-  nudge e
+  nudge e TAKEN
   if let x = got then {
     v = x
     return true
@@ -156,21 +163,21 @@ fn more e ref End, word int, seen int -> bool = {
   while atomic.load int e.theirs word == seen && looks < SPIN { looks = looks + 1 }
   if looks < SPIN then return true
   let nap = load int e.mine NAP
-  assert nap % 2 == 0
-  atomic.store e.mine NAP (nap + 1)
+  assert nap % NAPS == 0
+  atomic.store e.mine NAP (nap + 1 + word)
   var there = true
   if atomic.load int e.theirs word == seen then {
     if let _ = recv e.wake then { } else { there = false }
   }
-  atomic.store e.mine NAP (nap + 2)
+  atomic.store e.mine NAP (nap + NAPS)
   there
 }
 
--- Wakes the other end if it naps and this end has not yet woken it from
--- that nap.
-fn nudge e ref End = {
+-- After a store of this end's count at `word`: wakes the other end if it
+-- naps for that count and this end has not yet woken it from that nap.
+fn nudge e ref End, word int = {
   let nap = atomic.load int e.theirs NAP
-  if nap % 2 == 0 || nap == e.woke then return
+  if nap % NAPS != 1 + word || nap == e.woke then return
   e.woke = nap
   select {
     send e.towake 0 => { }

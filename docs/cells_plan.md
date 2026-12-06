@@ -202,13 +202,14 @@ using the library, and channels stay what they were. Nothing changed in
 
 The acceptance was a round trip between two running cells under 1 µs,
 `tests/hello` unchanged, and no loss when the peer sleeps. `tests.ringlib`
-checks every value of 100,032 round trips through naps on both sides, and
+checks every value of 100,082 round trips, 50 of them slow ones through a
+nap and a wake on each side, and
 [the measurement](measurements/ring-library.md) has the times.
 
 Left for later, by need: one ring read by a pool of workers, values over
 248 bytes, a ring that knows its value type (G has no types with a type
 parameter), and a pool larger than a program's 128 supervisor objects
-allow, at six a worker.
+allow: a worker and its pair of rings are seven of them.
 
 ## 4) Step C2: typed views of a Memory object
 
