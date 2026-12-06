@@ -23,7 +23,7 @@ fn main = {
   let rx = source.rx
   let inner, forwarded = channel arr byte 4
   vault.gate = Some opening
-  vault.hostreader = Some (go vault.host forwarded (try tx))
-  let _ = go watch (try rx) inner
+  vault.hostreader = Some (spawn coro vault.host forwarded (try tx))
+  let _ = spawn coro watch (try rx) inner
   vault.grants boot waiting
 }

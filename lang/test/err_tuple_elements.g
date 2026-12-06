@@ -9,7 +9,7 @@ fn box value T -> buffer T = {
   values
 }
 fn main = {
-  let task = go pair ()
+  let task = spawn coro pair ()
   let held = await task
   let _ = box held
 }

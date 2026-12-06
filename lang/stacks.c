@@ -990,7 +990,7 @@ static void graph_order(struct stacks* st) {
 }
 
 /* Each callee's base is above everything its callers use at once; the
- * program's count is the highest base plus need. An instance that only go
+ * program's count is the highest base plus need. An instance that only spawn coro
  * starts runs on stacks of its own (lang.md 3, "Stacks are a coroutine's"),
  * so it holds nothing at its static base: its callees begin where it does,
  * above the starter's holdings, and the count leaves its need out

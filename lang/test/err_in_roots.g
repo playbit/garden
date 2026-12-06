@@ -19,8 +19,8 @@
 -- view read out of the record dies with the record's move. A view that
 -- went elsewhere before, an argument of the call (a1), an earlier field
 -- of an enclosing construction (c1) or another field of the record (x1),
--- is not taken along, so the move is E022, and one given to go is E021
--- at the go, since a coroutine borrows nothing (b1); after the move a use
+-- is not taken along, so the move is E022, and one given to spawn coro is E021
+-- at the spawn coro, since a coroutine borrows nothing (b1); after the move a use
 -- is E027 (c2). A whole record written through a ref, a parameter's
 -- or a binding's, drops the handle under a view read out of it (g1, g2).
 -- keep, put,
@@ -46,7 +46,7 @@ fn mk -> Mapped = { let m = try memcreate 4096; let v = try map m; Mapped { m, v
 fn takes x view byte, r Mapped -> u32 = { drop r; load u32 x 0; }
 fn reads x view byte -> int = int (load u32 x 0)
 fn a1 = { let m = try memcreate 4096; let v = try map m; let _ = takes v (Mapped { m, v }); }
-fn b1 = { let m = try memcreate 4096; let v = try map m; let t = go reads v; let r = Mapped { m, v }; drop r; let _ = await t; }
+fn b1 = { let m = try memcreate 4096; let v = try map m; let t = spawn coro reads v; let r = Mapped { m, v }; drop r; let _ = await t; }
 fn c1 = { let m = try memcreate 4096; let v = try map m; var p = Pair { b = v, a = Mapped { m, v } }; p.a = mk (); store p.b 0 (u32 1); }
 fn c2 = { let m = try memcreate 4096; let v = try map m; var _ = Pair2 { a = Mapped { m, v }, b = v }; }
 fn x1 = { let m = try memcreate 4096; let v = try map m; let _ = Mixed { m, v, v }; }

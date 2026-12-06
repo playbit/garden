@@ -61,7 +61,7 @@ fn main = {
   let external = clone m.root
   let sendroot, requests = channel std.fs.Attach 1
   m.root = requests
-  let _ = go mounted m
+  let _ = spawn coro mounted m
   var root = std.fs.Root { sendroot }
   let admission, session = std.fs.session (ref root)
   if variant == 0 then {

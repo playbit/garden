@@ -13,6 +13,8 @@ src <name>`, `src/prelude.g`, and `src/tests`: `uidemo` (window),
   `buffer 64 byte` from `digit (x % 10)`; `print` formats numbers itself.
 - In the kit, call `ui.again ()` after a click changes state, and after
   `ui.frame` to tick.
+- `spawn coro f x` starts a coroutine and gives its task to `await`;
+  `spawn cell f x` starts a cell of this program. There is no `go`.
 - Reserved, among others: `at raw align from rec in type use go select default`.
 
 Check a program with `_build/lang check src a.b.main` and build it with

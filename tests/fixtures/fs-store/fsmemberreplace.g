@@ -111,7 +111,7 @@ fn warm keeper ref std.vault.Link, identity sys.fs.membership.journal.Subject = 
   use sys.fs.membership.journal
   let tx, requests = channel arr byte
   let replies, rx = channel arr byte
-  let proxy = go checkonce requests replies (std.vault.share keeper)
+  let proxy = spawn coro checkonce requests replies (std.vault.share keeper)
   var c = journal.Custody { link = Some (std.vault.link tx rx), subject = identity }
   assert journal.permits c 1 false false == std.fs.Ok
   assert try await proxy == 0

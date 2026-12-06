@@ -7,7 +7,7 @@
 -- spawner's namespace.
 persist count int
 fn counter = { count = count + 1; commit count; }
-fn a = { let c = try spawn counter ""; }
-fn b = { let c = try spawn counter "a.b"; }
-fn d = { let c = try spawn counter "a b"; }
-fn e = { let c = try spawn counter "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"; }
+fn a = { let c = try spawn cell counter ""; }
+fn b = { let c = try spawn cell counter "a.b"; }
+fn d = { let c = try spawn cell counter "a b"; }
+fn e = { let c = try spawn cell counter "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"; }

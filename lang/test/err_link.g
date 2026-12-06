@@ -97,7 +97,7 @@ fn worker n Node = print n.key "\n"
 fn sends pool view Node = {
   let w, _ = channel Node 1
   try send w pool[0]
-  let _ = try spawn worker pool[0]
+  let _ = try spawn cell worker pool[0]
 }
 fn choices pool view Node, c bool, k opt int = {
   if (if c then pool[0] else pool[1]).left then print "x"

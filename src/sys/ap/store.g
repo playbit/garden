@@ -446,9 +446,9 @@ fn serve timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte,
   binding.control = Some control
   let wake, changes = channel bool 1
   binding.wake = Some (clone wake)
-  let _ = go selections input wake
+  let _ = spawn coro selections input wake
   let ticks, expired = channel bool 1
-  let _ = go expiries (clone clock.inbox) ticks
+  let _ = spawn coro expiries (clone clock.inbox) ticks
   var pending = false
   var backoff = u32 100
   loop {
@@ -464,7 +464,7 @@ fn serve timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte,
       continue
     } else {
       let done, result = channel bool 1
-      binding.worker = Some (go connection (std.vault.share v) selection p version done)
+      binding.worker = Some (spawn coro connection (std.vault.share v) selection p version done)
       if let joined = recv result then { if joined then backoff = u32 100 }
       binding.worker = None
     }

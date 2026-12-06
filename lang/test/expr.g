@@ -17,7 +17,7 @@ fn params xs view int -> int = fold xs 0 { a b => a + b }
 fn heads x int -> int = (f x) y + { 1 } 2
 fn nested a bool -> int = if a then (if b then 1) else 2
 fn open a int -> int = 1 + (if a then 2 else 3) + try f x + await t - (ref x).f
-fn prefixes x int -> int = try f x + copy r * (go g x).w
+fn prefixes x int -> int = try f x + copy r * (spawn coro g x).w
 fn await2 a task int, b task int -> int, int = await a, b + 1
 fn strings -> arr byte = "a \"quoted\" \\ string\n"
 fn numbers -> float = 3.14 * 0 + 1000000 + 0x43FF0000

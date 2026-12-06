@@ -7,15 +7,16 @@
  *
  *  - The frames. One table of G_COROUTINES_MAX records, each a header and
  *    its frame: one variant of the frames enum of lang.md 4, its root's
- *    frame struct, at that variant's size. go takes it from the cell's
- *    pool (cell_pool_run, cell/stack.c) and the frame stays the cell's,
- *    on its root's list of frames for the next go of that root, so that
- *    a program's static data holds no frame and RAM holds those of the
- *    coroutines that lived at once. A slot is taken by go
+ *    frame struct, at that variant's size. spawn coro takes it from the
+ *    cell's pool (cell_pool_run, cell/stack.c) and the frame stays the
+ *    cell's, on its root's list of frames for the next spawn coro of that
+ *    root, so that a program's static data holds no frame and RAM holds
+ *    those of the coroutines that lived at once. A slot is taken by
+ *    spawn coro
  *    and freed when its task is awaited or, if the task was dropped, when
  *    the coroutine ends; a generation in the task handle tells a stale
  *    handle from a reused slot. The header keeps the root's data stacks:
- *    go takes its need of consecutive stacks from the free list above the
+ *    spawn coro takes its need of consecutive stacks from the free list above the
  *    static count. At release they become available for reuse or quota
  *    reclamation (lang.md 3, "Stacks are a coroutine's").
  *  - The channels. One table of G_CHANNELS_MAX records and one arena of
@@ -301,7 +302,7 @@ static void rt_frames(struct emitter* em) {
         "            return k;\n"
         "        }\n"
         "    }\n"
-        "    g_put_s(\"stacks: go \");\n"
+        "    g_put_s(\"stacks: spawn coro \");\n"
         "    g_put_s(name);\n"
         "    g_put_s(\" needs \");\n"
         "    g_put_u64(need);\n"
@@ -326,7 +327,7 @@ static void rt_frames(struct emitter* em) {
         "    return (int32_t)(co->sbase + k);\n"
         "}\n"
         "\n"
-        "/* A finished coroutine's stacks can serve the next go or be reclaimed. */\n"
+        "/* A finished coroutine's stacks can serve the next spawn coro or be reclaimed. */\n"
         "static void g_stacks_give(uint32_t base, uint32_t need) {\n"
         "    for (uint32_t k = base; k < base + need; k++) {\n"
         "        cell_stack_idle(k);\n"

@@ -30,7 +30,7 @@ fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
     var h = try std.gateway.remote boot first
     var w = std.ui.windowon (clone h.out) (clone h.inbox)
     let _ = std.ui.sendasset (clone w.out) (std.ui.font.color NOTO_EMOJI)
-    let app = go desktop h w
+    let app = spawn coro desktop h w
     assert await app
   }
 }
@@ -47,11 +47,11 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let icons = ui.icons.asset ()
   let fontname = font.desc.hash
   let iconname = icons.desc.hash
-  let _ = go sys.desktop.drive control ready (Some sys.desktop.Local { replies, font, icons, ui.font.color NOTO_EMOJI }) commands
+  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, font, icons, ui.font.color NOTO_EMOJI }) commands
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) fontname iconname
   var w = ui.Window { out = out, inbox = inbox }
-  let app = go desktop h w
+  let app = spawn coro desktop h w
   assert await app
 }
 
@@ -85,7 +85,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
       accountin = clone owner.inbox
     }
     let tx, rx = channel std.scene.Msg
-    let _ = go accountreplies accountin tx
+    let _ = spawn coro accountreplies accountin tx
     let closed, never = channel std.scene.Msg
     var vaultout = closed
     var vaultin = never
@@ -96,7 +96,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
       vaultin = clone owner.inbox
     }
     let ktx, krx = channel std.scene.Msg
-    let _ = go accountreplies vaultin ktx
+    let _ = spawn coro accountreplies vaultin ktx
     serve w (ref g) accountout rx vaultout krx (ref clipport)
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"

@@ -202,7 +202,7 @@ struct edge {
     uint32_t to;
     uint32_t stmt; /* the statement index of the call, for the Recursion message */
     uint32_t next;
-    uint8_t  go;    /* a go start: the callee runs as a coroutine root, on stacks of its own */
+    uint8_t  go;    /* spawn coro: the callee runs as a coroutine root, on stacks of its own */
     uint8_t  spawn; /* a spawn's record, on its node's spawns list: no call (check.c) */
 };
 
@@ -278,7 +278,7 @@ struct checker {
     uint32_t     work_head;
     uint32_t     work_tail;
     /* Per node, as last checked: the type of each expression and type node,
-     * and the instance a call, go or spawn node calls. Each is an index
+     * and the instance a call or spawn node calls. Each is an index
      * below TYPES_MAX or GNODES_MAX, which 16 bits hold. */
     uint16_t ntype[AST_NODES_MAX];
     uint16_t ninst[AST_NODES_MAX];
@@ -415,7 +415,7 @@ void field_write(struct checker* ck, const struct place* pl);
 /* ---- lang/call.c ------------------------------------------------------ */
 
 uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
-uint32_t check_start(struct checker* ck, uint32_t n, int spawn);
+uint32_t check_start(struct checker* ck, uint32_t n, int kind); /* kind: NF_SPAWN_* */
 uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags);
 /* The builtin a call names by its head, index plus one, from what the
  * resolver found: a lower word, no local's and no definition's; 0 for any

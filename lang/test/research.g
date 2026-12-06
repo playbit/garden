@@ -12,5 +12,5 @@ fn refs items ref buffer Item -> int = { let first = ref items[0]; let x = copy 
 raw fn flush = asm "dsb ishst"
 raw fn ring -> Ring = { let r = at 0x7FFF0000 Ring; r }
 fn failure out wchan int, src rchan int -> int = { try send out 3; if let n = recv src then f n else break; 0 }
-fn start url view byte -> task arr byte = { let a = go fetch url; a }
+fn start url view byte -> task arr byte = { let a = spawn coro fetch url; a }
 fn spaces a int, b int -> int = a - -b

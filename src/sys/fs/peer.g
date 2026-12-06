@@ -143,7 +143,7 @@ fn serve grants arr 2 Grant, rx rchan Frame, tx wchan Frame -> int = {
 fn start b ref Boot, mounted std.fs.Status -> opt task int = {
   let rx = b.rx
   let tx = b.tx
-  if mounted == std.fs.Ok && !membership.journal.current.pinned && !epocharchive.active () then Some (go serve b.grants (try rx) (try tx)) else None
+  if mounted == std.fs.Ok && !membership.journal.current.pinned && !epocharchive.active () then Some (spawn coro serve b.grants (try rx) (try tx)) else None
 }
 
 fn main = {

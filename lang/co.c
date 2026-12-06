@@ -7,12 +7,12 @@
  * without default and for over an rchan are the words that suspend
  * (lang.md 4, "Suspension points are words"); a call suspends when its
  * callee does, which the call graph says, so suspension is propagated over
- * the edges to a fixed point. It also finds the instances go starts, the roots, whose
+ * the edges to a fixed point. It also finds the instances spawn coro starts, the roots, whose
  * frames the emitter generates, and whether the program uses concurrency
  * at all, in which case main runs as the first coroutine.
  *
  * Then each root's stack need (lang.md 3, "Stacks are a coroutine's"): a
- * root's data stacks are its own, numbered from 0 like main's, and go takes
+ * root's data stacks are its own, numbered from 0 like main's, and spawn coro takes
  * that many from the free list. What runs on them is the root's body and
  * everything inlined into it: a callee with block parameters, a callee that
  * suspends, and the blocks those call, each based above its caller's need
@@ -66,10 +66,11 @@ static void walk_args(struct co* co, uint32_t a) {
     }
 }
 
-/* go f args and spawn f args: f's instance is a root. A root spawn starts
- * is the first coroutine of another cell of this binary, with stacks from
- * that cell's free list, as a root go starts has here. spawn suspends: the
- * spawner waits for the cell's start (lang/crtsv.c g_spawn). */
+/* spawn coro f args and spawn cell f args: f's instance is a root. A root
+ * spawn cell starts is the first coroutine of another cell of this binary,
+ * with stacks from that cell's free list, as a root spawn coro starts has
+ * here. spawn cell and spawn prog suspend: the spawner waits for the
+ * cell's start (lang/crtsv.c g_spawn). */
 static void walk_go(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
     uint32_t           call = e->a;
@@ -80,7 +81,7 @@ static void walk_go(struct co* co, uint32_t n) {
     else
         xwalk(co, at(co, call)->a); /* the program value */
     co->conc = 1;
-    if (tok_kind(co, e->tok) == T_SPAWN) {
+    if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO) {
         co->direct[co->gnode] = 1;
     }
 }
@@ -182,7 +183,7 @@ static void xwalk(struct co* co, uint32_t n) {
     switch (e->kind) {
         case N_CALL: walk_call(co, n); break;
         case N_PREFIX:
-            if (tok_kind(co, e->tok) == T_GO || tok_kind(co, e->tok) == T_SPAWN) {
+            if (tok_kind(co, e->tok) == T_SPAWN) {
                 walk_go(co, n);
             } else {
                 xwalk(co, e->a);
@@ -337,7 +338,7 @@ static void globals_calls(struct co* co) {
     ck->stmt = 0;
 }
 
-/* Suspension over the call graph to a fixed point, over its calls: a go
+/* Suspension over the call graph to a fixed point, over its calls: a spawn coro
  * start is no call, its root suspending on stacks of its own while the
  * starter runs on. Bound: each round marks at least one more node or is
  * the last. */
@@ -414,9 +415,9 @@ static void root_needs(struct co* co) {
     }
 }
 
-/* One line per instance and block that suspends, and one per root go
+/* One line per instance and block that suspends, and one per root spawn coro
  * starts, with the root's stack need (lang.md 5): "suspends fn fetch need
- * 2", or "go fn square need 0" for a root that never suspends, whose
+ * 2", or "coro fn square need 0" for a root that never suspends, whose
  * need the free list still pays ("root" names a persistent root in the
  * stack report). */
 static void report(struct co* co, struct out* out) {
@@ -429,7 +430,7 @@ static void report(struct co* co, struct out* out) {
         if (d == 0 || def_is_prelude(ck, d)) { /* the prelude's are left out */
             continue;
         }
-        out_put(out, co->suspends[g] ? "suspends " : "go ");
+        out_put(out, co->suspends[g] ? "suspends " : "coro ");
         report_name(co->st, out, g);
         if (co->root[g]) {
             out_printf(out, " need %u", co->rneed[g]);

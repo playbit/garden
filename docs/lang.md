@@ -340,8 +340,8 @@ depends on generic instantiation can run standalone. Only entries with a
 checked `prog T` interface carry a catalog trailer. `decode prog T bytes`
 accepts exactly 32 bytes. The hash carries no proof of the program’s existence or boot type.
 Programs may receive, store, encode and spawn these values. Compiling
-`prog f` embeds the 32-byte hash. Only a function call or same-binary
-spawn makes the target's implementation part of the caller's executable.
+`prog f` embeds the 32-byte hash. Only a function call, `spawn coro` or
+`spawn cell` makes the target's implementation part of the caller's executable.
 
 ### Zero values
 
@@ -871,7 +871,7 @@ A counted buffer fails with `buffer full` when an append exceeds capacity.
 
 The compiler assigns simultaneous values distinct stack numbers. A callee
 starts above everything its callers hold at once. Sibling calls can reuse
-numbers. Each `go` root has a computed stack need. Starting it takes that
+numbers. Each `spawn coro` root has a computed stack need. Starting it takes that
 many consecutive stacks from the free list. Its frame holds the base used by
 its inlined code. Nonsuspending ordinary calls can use their static stacks.
 A task keeps result storage through the copy by its awaiter or its disposal.
@@ -879,7 +879,7 @@ Finishing or canceling releases the stacks when no longer needed.
 
 | Resource | Limit and failure |
 |---|---|
-| Data stacks | 64 per cell. Excess static need is `E026`. Exhausting consecutive stacks at `go` ends the cell with the root name and need. Programs with coroutines declare all 64 to the runtime. |
+| Data stacks | 64 per cell. Excess static need is `E026`. Exhausting consecutive stacks at `spawn coro` ends the cell with the root name and need. Programs with coroutines declare all 64 to the runtime. |
 | Stack address | Stack `k` starts at 1 TiB + `k` × 4 GiB. Each stack occupies 2 GiB followed by a 2 GiB unmapped guard. |
 | Backing pages | Growth faults on first use. The runtime handles the fault on an alternate stack and requests cell RAM, up to 1 MiB per sequential grant. Invalid access or refusal ends the cell. |
 | Persistent address space | Bit 47 separates volatile storage from persistent mappings. Persistent object addresses can change at each start. |
@@ -1072,7 +1072,7 @@ Here `shared` is a storage namespace and the key is the bare word `name`.
 Keys must be unique within each storage namespace. The same key can occur
 in the cell's own table and in a bound table.
 
-`spawn reader "chess" out in shared` binds the parent's own table to
+`spawn cell reader "chess" out in shared` binds the parent's own table to
 `shared` for that child. Multiple names can follow `in`, separated by
 spaces. Each must occur once and be required by the child. The binary can
 declare up to 31 such names of up to 64 bytes each. The child's entry,
@@ -1243,17 +1243,25 @@ transaction retains the Space handle until commit.
 
 ### Coroutines
 
-`go f args` starts a coroutine and returns its task. `await t` yields `opt T`
+`spawn` is followed by one of three kind words, which say what it starts:
+`spawn coro f args` a coroutine of this cell, `spawn cell f args` a cell of
+this program and `spawn prog f end` a cell of another program (below, and
+[Actors](#actors)). `coro`, `cell` and `prog` are kind words only directly
+after `spawn`, so `cell` stays a type and `prog f` an expression. A
+`spawn` without a kind word is `E001`, and so is `go`, a reserved word.
+
+`spawn coro f args` starts a coroutine and returns its task. `await t` yields `opt T`
 for a task returning `T`, or `bool` for one with no result. `await a, b`
 waits in order. A task has one awaiter. After the first successful await
 frees its frame, another await yields `None` or `false`. A direct call to a
-suspending function runs inside its caller. `go` also accepts a function
-that never suspends.
+suspending function runs inside its caller. `spawn coro` also accepts a
+function that never suspends.
 
 `yield ()` polls incoming events once and places the current coroutine at
 the end of the ready queue.
 
-The suspension points are `yield`, `await`, `recv`, `send`, `spawn`, `select` without
+The suspension points are `yield`, `await`, `recv`, `send`, `spawn cell`,
+`spawn prog`, `select` without
 `default`, `for` over a channel and calls that transitively suspend. A
 function’s signature does not declare suspension. Each coroutine runs on one
 vCPU until it waits or returns. Its frame contains the resume point,
@@ -1278,7 +1286,7 @@ roots can keep multiple buffers through that use. Other layouts keep
 only an immediately needed header page. Explicit `trim`
 releases the tail immediately. [Data-stack mappings](stacks.md#6-the-supervisor-boundary)
 
-`go` cannot take a block or an argument borrowing a local, parameter,
+`spawn coro` cannot take a block or an argument borrowing a local, parameter,
 temporary or shrinkable global (`E021`), including an implicit `ref`
 argument. Give the coroutine a value copy or move a handle to it.
 Cancellation can outlive the scope that started it.
@@ -1287,7 +1295,7 @@ Cancellation can outlive the scope that started it.
 fn twice x int -> int = x * 2
 
 fn main = {
-  let t = go twice 21
+  let t = spawn coro twice 21
   print (try await t) "\n"
 }
 ```
@@ -1355,12 +1363,13 @@ receiver. A buffered variable-size channel uses a length-prefixed FIFO with
 as well as the count. A cell has 128 coroutines at once (including entry),
 64 channel headers and 64 KiB total channel buffer space. Exhaustion ends
 the cell. A coroutine's frame is the size of its root's, taken from the
-cell's RAM at `go` and kept after the coroutine ends for that root's next
-`go`. RAM refused for a frame ends the cell.
+cell's RAM at `spawn coro` and kept after the coroutine ends for that root's
+next `spawn coro`. RAM refused for a frame ends the cell.
 
 ### Channels across cells
 
-A channel stays local until a handle crosses in a message or `spawn`. The
+A channel stays local until a handle crosses in a message, `spawn cell` or
+`spawn prog`. The
 runtime then creates supervisor endpoints at the declared depth, transfers
 buffered values and parked sends in order, and routes all local holders
 through the supervisor. A cell holds one capability per side regardless of
@@ -1405,7 +1414,7 @@ rights and capability transfer.
 
 ### Actors
 
-`spawn f args` starts a cell from this binary at `f`, suspends until startup
+`spawn cell f args` starts a cell from this binary at `f`, suspends until startup
 completes, and returns `opt cell`. `f` has no result or block parameters.
 Its parameters must be fixed-size transferable message types. The first
 message carries the argument record and its moved handles. The child opens
@@ -1414,15 +1423,18 @@ message and signals `STARTED` before executing `f`. Returning from `f` ends the 
 with status 0. Globals and ordinary memory are private to each cell.
 A passed Memory capability grants access to the same object with its rights.
 
-A program spawn takes one end of a channel. Given `p: prog T`, the forms
-are `spawn p writer` and `spawn p reader`, where the end has type
-`wchan T` or `rchan T`. The optional word follows `p` and bindings
-follow the endpoint, as in `spawn p "reader" writer in shared`. The
+`spawn prog` starts a cell of another program and takes one end of a
+channel. Its target is the name of a program's main function or a value
+`p: prog T`; name lookup tells them apart, and a function's name stands for
+`prog f`. The forms are `spawn prog p writer` and `spawn prog p reader`,
+where the end has type `wchan T` or `rchan T`. The optional word follows
+`p` and bindings follow the endpoint, as in
+`spawn prog p "reader" writer in shared`. The
 separately built child enters its main function with that direction of
 `endpoint T`. Its bound namespaces read the spawner’s committed table.
 It signals startup after opening its roots and running its initializers.
 
-For a literal such as `spawn (prog reader.main) writer in shared`, the
+For a function's name such as `spawn prog reader.main writer in shared`, the
 compiler checks the target’s naming and binding requirements while building
 the caller. At every program spawn the supervisor looks up the code hash,
 checks the boot message type by structure, and matches the supplied names
@@ -1442,8 +1454,8 @@ spawn a program needs a name so it can start a named descendant. [Program lookup
 | Naming rule | Consequence |
 |---|---|
 | The entry reaches a persistent root or spawns a named descendant | The spawn must name the child. A global initializer reaching a root makes every spawn in the program named. |
-| `spawn f "word" args` | Append the literal word to the spawner’s name. It must contain 1–63 ASCII letters, digits, hyphens or underscores (`E010`). |
-| `spawn f "word" args in shared` | Read the parent’s committed table as `shared` before global initialization. |
+| `spawn cell f "word" args` | Append the literal word to the spawner’s name. It must contain 1–63 ASCII letters, digits, hyphens or underscores (`E010`). |
+| `spawn cell f "word" args in shared` | Read the parent’s committed table as `shared` before global initialization. |
 | Named spawn with no literal | Use the last component of `f`’s namespace. A root-namespace function needs an explicit word. An overlong implicit word or an explicit name for an unnamed worker is `E030`. |
 | No roots or named descendants reached | Unnamed worker. Multiple instances can run without table contention. Its inherited store is read-only. |
 
@@ -1458,7 +1470,7 @@ store changes.
 Either form returns `None` for `SYS_E_BUSY`. A live named child can hold
 the name, a WRITE grant can hold a named one-writer child's table, or
 the replicator can have a writable window on the heap or store. The
-moved argument handles are dropped. A function spawn refused with
+moved argument handles are dropped. A `spawn cell` refused with
 `SYS_E_INVALID` ends the spawner and reports the refusal. Slot or
 object-share exhaustion ends the spawner. A child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an
@@ -1483,7 +1495,7 @@ fn counter out wchan int = {
 
 fn main = {
   let out, inbox = channel int
-  let _ = try spawn counter "fred" out
+  let _ = try spawn cell counter "fred" out
   print (try recv inbox) "\n"
 }
 ```
@@ -1536,7 +1548,7 @@ failures use the function’s bare name and statement index.
 | E017 | Recursion | Call cycle or cyclic constant definition. |
 | E019 | Place | Operation needs an addressable place, a whole root for `commit` or a named handle for `drop`. |
 | E020 | Flow | Invalid control transfer or a global initializer that suspends. |
-| E021 | RootEscapes | Borrow may outlive its root, retarget to a different root, or escape via a store, result or `go`. |
+| E021 | RootEscapes | Borrow may outlive its root, retarget to a different root, or escape via a store, result or `spawn coro`. |
 | E022 | Shrunk | Shrink, move, replacement, call or suspension may invalidate a live or indirectly held borrow. |
 | E023 | Link | Relative link lacks a unique matching root, or copying/using a part could invalidate its offsets. |
 | E024 | NotFlat | Message or persistent type contains a borrow, or a persistent type contains a handle. |
@@ -1625,9 +1637,9 @@ fn tests.hello.ns none
 ```
 
 Suspending functions and blocks have additional `suspends fn …` or
-`suspends block …` lines in the same order. A `go` or `spawn` root lists
-`need n` for its data stacks. A nonsuspending root gets a `go fn … need n`
-line. Persistent roots occupy no volatile stack numbers.
+`suspends block …` lines in the same order. A `spawn coro` or `spawn cell`
+root lists `need n` for its data stacks. A nonsuspending root gets a
+`coro fn … need n` line. Persistent roots occupy no volatile stack numbers.
 
 ## 6) Source tools
 
@@ -1758,7 +1770,7 @@ In the graph it also preserves the bound source hash and tree root.
 |---|---|
 | Local, parameter, block parameter, `it` | Position of the binding in scope |
 | Field, variant, type variable | Position in its type, enum or signature. An explicit enum’s type hash includes its tag type, tag numbers and ordered field types. |
-| Definition reference | Referenced code hash. Calls, `go` and `spawn` refer to the specialized function instance. `print` refers to the printers it uses. |
+| Definition reference | Referenced code hash. Calls, `spawn coro` and `spawn cell` refer to the specialized function instance. `spawn` hashes its kind word. `print` refers to the printers it uses. |
 | Named type | Underlying structure. Distinct names with identical structure can share a code hash. |
 | `prog T`, `prog f` | Type kind alone for `prog T`. The expression `prog f` includes the referenced program instance. |
 | Constant | Its type and folded value. Record constants use field order and referenced program instances. Counts use their numeric value. |
@@ -1768,7 +1780,7 @@ In the graph it also preserves the bound source hash and tree root.
 | Number with a unit | Its type and folded value, so `5ms` and `5000us` are one code. A non-negative `int` hashes as the integer literal of that value. |
 | Other tokens | Language words and operators by spelling, integer literals by value, decimal and string literals as written. Comments contribute nothing. |
 
-A function move generally preserves its code hash. A spawn without an
+A function move generally preserves its code hash. A `spawn cell` without an
 explicit word hashes the last namespace component of the target when present,
 even if the child ultimately needs no name. Renaming a function, moving a
 global, or changing a persistent schema can change the hash of every caller.

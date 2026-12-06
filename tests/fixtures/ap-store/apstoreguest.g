@@ -7,20 +7,20 @@ fn main = {
   let writer, inbox = channel arr byte 4
   var tx = writer
   let fixture = try decode prog arr byte (sha256 "garden.fixture.apstorekvr.v1")
-  let _ = try spawn fixture inbox
+  let _ = try spawn prog fixture inbox
   pollclosed tx
   closedcontrol ()
   let selectstore, selections = channel arr byte 1
   let hold, idle = channel bool
-  let _ = try spawn owner selectstore idle
+  let _ = try spawn cell owner selectstore idle
   compartment.out = Some tx
   compartment.inbox = Some selections
   let incoming = boot.profile
   let profiles, records = channel arr byte
   let steps, commands = channel bool
   let uploader, requests = channel sys.fs.transfer.Open
-  let _ = go fixtureprofile (try incoming) profiles steps
-  let _ = go stalledput uploader commands
+  let _ = spawn coro fixtureprofile (try incoming) profiles steps
+  let _ = spawn coro stalledput uploader commands
   boot.profile = Some records
   boot.blobs = Some requests
   sys.ap.run boot compartment input
@@ -61,7 +61,7 @@ fn closedcontrol = {
   use sys.ap.store
   let control, reader = channel arr byte
   let signal, ready = channel bool
-  let _ = try spawn closecontrol reader signal
+  let _ = try spawn cell closecontrol reader signal
   assert try recv ready
   var departing = store.Binding { control = Some (clone control), paired = true, generation = 1 }
   var binding = store.Binding { control = Some control }

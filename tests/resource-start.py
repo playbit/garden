@@ -153,7 +153,7 @@ def main():
                 '  calls = calls + 1\n  try send out (int gradient.GRADIENT[1])\n}\n')
             (tree / "parent.g").write_text(
                 'fn main = {\n  let out, inbox = channel int\n'
-                '  let _ = try spawn (prog kid.main) "reader" out\n'
+                '  let _ = try spawn prog kid.main "reader" out\n'
                 '  assert (try recv inbox) == 64\n  print "parent: named child read @\\n"\n}\n')
 
             (tree / "full.g").write_text(

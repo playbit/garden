@@ -45,7 +45,7 @@ fn deferred cut int = {
   p.token[0] = 91
   let out, requests = channel quic.Request
   var q = quic.Service { out }
-  let job = go deferredpeer requests cut
+  let job = spawn coro deferredpeer requests cut
   let c, s = ap.openrelay p q
   if let _ = c then assert cut == 0 else assert cut != 0
   if let _ = s then assert cut == 0 else assert cut != 0
@@ -92,7 +92,7 @@ fn confirmaccount id arr 16 byte = {
   let tx, requests = channel arr byte
   let replies, rx = channel arr byte
   var link = std.vault.link tx rx
-  let service = go vaultputs requests replies
+  let service = spawn coro vaultputs requests replies
   var candidate = ap.account.Candidate { profile = ap.Profile { account = id, slot = 1 } }
   let offered = std.account.Selection { 1, std.account.storeid id }
   var early = offered
@@ -133,7 +133,7 @@ fn recovered = {
   var c = ap.account.Candidate { profile = ap.Profile { slot = 2 } }
   c.profile.account[0] = 53
   assert ap.account.claim 2
-  let work = go journalreply requests replies (ap.account.identity c.profile)
+  let work = spawn coro journalreply requests replies (ap.account.identity c.profile)
   assert ap.account.confirm link c true
   ap.account.release link 2
   assert ap.active.enrolled && ap.active.slot == 2 && ap.active.account[0] == 53
@@ -170,7 +170,7 @@ fn unresolved signout bool = {
   let tx, requests = channel arr byte
   let replies, rx = channel arr byte
   var link = vault.link tx rx
-  let worker = go refuse requests replies signout before
+  let worker = spawn coro refuse requests replies signout before
   var c = ap.account.Candidate { profile = ap.Profile { slot = 2 } }
   let ok = if signout then ap.account.signout link else ap.account.confirm link c true
   assert !ok && !ap.active.enrolled && ap.active.slot == 0 && ap.active.token[0] == 0
@@ -209,14 +209,14 @@ fn retryselection = {
   let tx, requests = channel arr byte
   let replies, rx = channel arr byte
   var link = vault.link tx rx
-  let status = go selections requests replies
+  let status = spawn coro selections requests replies
   sys.ap.account.selectaccount link
   assert store.retrygeneration == sys.ap.active.generation
   let timer, arms = channel arr byte 1
   let ticks, expired = channel quic.StreamOffer 1
   let owner, input = channel arr byte
   let control, frames = channel arr byte
-  let worker = go store.serve quic.RetryClock { timer, expired } link input control
+  let worker = spawn coro store.serve quic.RetryClock { timer, expired } link input control
   let delay = try recv arms
   assert load u32 delay 0 == 100
   assert send ticks quic.StreamOffer { head = quic.Header { quic.WaitRetry, quic.Ok } }
@@ -319,7 +319,7 @@ fn opened state ref std.ap.Session, sender arr 16 byte, bytes arr byte, corrupt 
   let get, reads = channel arr byte
   let put, input = channel arr byte
   var stream = std.quic.Stream { get, input }
-  let writer = go apvector.supply reads put sender wire
+  let writer = spawn coro apvector.supply reads put sender wire
   var r = ap.Reader { }
   let n, op = ap.prefix r stream
   assert op == ap.MESSAGE

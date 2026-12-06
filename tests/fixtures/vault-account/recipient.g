@@ -21,6 +21,6 @@ fn check -> int = {
 }
 
 fn main = {
-  let _ = go check ()
+  let _ = spawn coro check ()
   sys.vault.main ()
 }
