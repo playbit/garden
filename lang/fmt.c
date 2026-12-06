@@ -828,12 +828,21 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             fmt_expr(f, e->b, P_RANGE + 1, flags, indent);
             break;
         case N_CALL: {
+            if (e->flags & NF_PROG_TARGET) {
+                /* spawn prog f: the prog is the kind word, written by the spawn */
+                fmt_expr(f, e->b, P_ATOM, keep, indent);
+                break;
+            }
             uint32_t after = f->tail; /* what follows the call */
-            fmt_expr(f, e->a, P_ATOM, keep, indent);
+            uint32_t head = e->a;
+            if (at(f, head)->kind == N_CALL && (at(f, head)->flags & NF_PROG_TARGET)) {
+                head = at(f, head)->b; /* spawn prog f "name" end */
+            }
+            fmt_expr(f, head, P_ATOM, keep, indent);
             if (e->b == 0) {
                 put_s(f, " ()");
             }
-            for (uint32_t a = e->b, before = e->a; a != 0; before = a, a = at(f, a)->next) {
+            for (uint32_t a = e->b, before = head; a != 0; before = a, a = at(f, a)->next) {
                 put_s(f, " ");
                 /* what follows an argument on its line is the arguments after it */
                 if (fitting(f, flags) && at(f, a)->next != 0) {
@@ -859,8 +868,10 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             fmt_after(f, e->b, prec(f, n) + 1, flags, indent);
             break;
         }
-        case N_PREFIX:
+        case N_PREFIX: {
+            static const char* const kinds[] = { "", " coro", " cell", " prog" };
             put_tok(f, e->tok);
+            put_s(f, kinds[e->flags & NF_SPAWN_KIND]);
             put_s(f, " ");
             fmt_expr(f, e->a, P_PREFIX, flags, indent);
             for (uint32_t p = e->b; p != 0; p = at(f, p)->next) {
@@ -868,6 +879,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
                 put_tok(f, at(f, p)->tok);
             }
             break;
+        }
         case N_AWAIT:
             put_s(f, "await ");
             for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {

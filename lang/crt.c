@@ -7,11 +7,11 @@
  *  - The frames. One table of G_COROUTINES_MAX records, each a header and
  *    the union of every root's frame struct: the frames enum of lang.md 4,
  *    at the size of its largest variant, so that every element is the
- *    same size and a slot can hold any coroutine. A slot is taken by go
+ *    same size and a slot can hold any coroutine. A slot is taken by spawn coro
  *    and freed when its task is awaited or, if the task was dropped, when
  *    the coroutine ends; a generation in the task handle tells a stale
  *    handle from a reused slot. The header keeps the root's data stacks:
- *    go takes its need of consecutive stacks from the free list above the
+ *    spawn coro takes its need of consecutive stacks from the free list above the
  *    static count. At release they become available for reuse or quota
  *    reclamation (lang.md 3, "Stacks are a coroutine's").
  *  - The channels. One table of G_CHANNELS_MAX records and one arena of
@@ -305,7 +305,7 @@ static void rt_frames(struct emitter* em) {
         "            return k;\n"
         "        }\n"
         "    }\n"
-        "    g_put_s(\"stacks: go \");\n"
+        "    g_put_s(\"stacks: spawn coro \");\n"
         "    g_put_s(name);\n"
         "    g_put_s(\" needs \");\n"
         "    g_put_u64(need);\n"
@@ -330,7 +330,7 @@ static void rt_frames(struct emitter* em) {
         "    return (int32_t)(co->sbase + k);\n"
         "}\n"
         "\n"
-        "/* A finished coroutine's stacks can serve the next go or be reclaimed. */\n"
+        "/* A finished coroutine's stacks can serve the next spawn coro or be reclaimed. */\n"
         "static void g_stacks_give(uint32_t base, uint32_t need) {\n"
         "    for (uint32_t k = base; k < base + need; k++) {\n"
         "        cell_stack_idle(k);\n"

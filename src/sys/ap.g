@@ -532,7 +532,7 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
     builtin = true
     let tx, rx = channel arr byte 1
     try send tx (copy "\0")
-    if let input = opened then retry.worker = Some (go retryunlock input tx)
+    if let input = opened then retry.worker = Some (spawn coro retryunlock input tx)
     rx
   }
   var restore = HomeWork { }
@@ -550,7 +550,7 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
       print "Garden AP profile refused\n"
       continue
     }
-    let work = go provision (std.vault.share v) enrolling ready
+    let work = spawn coro provision (std.vault.share v) enrolling ready
     var done = Provision { status = std.vault.Closed }
     if let ended = await work then done = ended
     let open = done.status == std.vault.Ok || done.status == std.vault.Absent
@@ -568,7 +568,7 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
       serving = ready
       if ready then { link.notifyhome link.queue }
     }
-    if ready && active.enrolled && (first || done.changed) then restore.worker = Some (go connectrestored active.slot epoch)
+    if ready && active.enrolled && (first || done.changed) then restore.worker = Some (spawn coro connectrestored active.slot epoch)
     if builtin && open then break
   }
   if let pending = restore.worker then { let _ = await pending }
@@ -667,7 +667,7 @@ fn uploadstream p ref Profile, open ref fs.transfer.Open -> bool = {
   let version = epoch
   if !p.enrolled || !serving || store.changing != 0 then return false
   if !std.ap.equal open.account (arr 16 byte) && !std.ap.equal open.account p.account then return false
-  let opening = go openput version
+  let opening = spawn coro openput version
   if let result = await opening then if let opened = result then {
     if epoch != version then return false
     var stream = opened
@@ -700,7 +700,7 @@ fn blobstreams q std.quic.Service, requests rchan fs.transfer.Open -> int = {
         let _ = send open.reply fs.transfer.Offer { status = fs.blobs.Unavailable }
       }
     } else {
-      let read = go fetchobject std.quic.Service { clone q.out } active open
+      let read = spawn coro fetchobject std.quic.Service { clone q.out } active open
       let _ = await read
     }
   }
@@ -741,10 +741,10 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   let _ = link.start q v
   var blobwork = HomeWork { }
   if let requests = boot.blobs then {
-    blobwork.worker = Some (go blobstreams std.quic.Service { clone q.out } requests)
+    blobwork.worker = Some (spawn coro blobstreams std.quic.Service { clone q.out } requests)
   }
   let queue, inbox = channel arr byte
-  let _ = go forward (try rx) (clone queue)
+  let _ = spawn coro forward (try rx) (clone queue)
   var source = Source { out = try tx, inbox = inbox }
   let offer, result = channel opt Profile
   var h = HomeWork { }
@@ -753,9 +753,9 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     recover = true
     let notifyhome, records = channel bool 1
     link.queue.home = Some notifyhome
-    h.worker = Some (go homes channelin records (std.vault.share v) commands out (clone queue))
+    h.worker = Some (spawn coro homes channelin records (std.vault.share v) commands out (clone queue))
   }
-  let _ = go unlock setup compartment.profile (std.vault.share v) offer (clone queue) recover
+  let _ = spawn coro unlock setup compartment.profile (std.vault.share v) offer (clone queue) recover
   var t = Transfer { }
   var ready = false
   while !ready {
@@ -770,7 +770,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   }
   var storework = HomeWork { }
   if let control = compartment.out then if let selections = compartment.inbox then {
-    if let timer = clock then storework.worker = Some (go store.serve timer (std.vault.share v) selections control) else print "Garden AP store retry clock unavailable.\n"
+    if let timer = clock then storework.worker = Some (spawn coro store.serve timer (std.vault.share v) selections control) else print "Garden AP store retry clock unavailable.\n"
   }
   var failures = 0
   var missedjoins = 0
@@ -862,7 +862,7 @@ fn homes bindings rchan Boot, updates rchan bool, keeper std.vault.Link, input r
   var ready = false
   let replace, changes = channel HomeBinding
   let bound, readybinding = channel bool
-  let _ = go homeaccount keeper HomeBinding { input, clone dest, false } (clone wake) changes bound
+  let _ = spawn coro homeaccount keeper HomeBinding { input, clone dest, false } (clone wake) changes bound
   loop {
     select {
       recv bindings grant => {

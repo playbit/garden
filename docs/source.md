@@ -423,8 +423,8 @@ store from boot to boot and the same tree in every Garden.
   take it from a Garden that still names it. The objects of abandoned
   sessions stay. A definition is hundreds of bytes; this is revisited
   when the store measures otherwise.
-- **Limits.** Every operation reads its tree whole into the compiler
-  (below), so the compiler's limits for a source tree are the graph's:
+- **Limits.** A tree is read whole into the compiler (below), so the
+  compiler's limits for a source tree are the graph's:
 
   | limit | value | why |
   |---|---|---|
@@ -432,7 +432,7 @@ store from boot to boot and the same tree in every Garden.
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
   | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 3 MiB | `SRC_MAX`: the unit's text, which sizes the compiler's tables, 178 MiB of the source cell's static data. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
+  | a tree's text, as full forms | 3.75 MiB | `SRC_MAX`: the unit's text, which sizes the compiler's tables, 188 MiB of the source cell's static data. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -462,13 +462,32 @@ flowchart LR
   R --> O["the objects that are new written#59;<br/>the namespaces above them#59; the session's entry"]
 ```
 
-- **Every operation reads its tree whole.** The working root's
+- **A tree is read whole.** The working root's
   namespaces and definitions become the files of a tree in memory, a
   stored definition as its full form, and the compiler reads them as it
-  reads `src/`: one unit. That is milliseconds for the trees there
-  are, 2 ms to read and write `src/` and 18 ms the largest tree written
-  so far (docs/measurements/l3c-source-graph.md), and nothing in the
-  compiler is incremental to keep in step.
+  reads `src/`: one unit. Nothing in the compiler is incremental to
+  keep in step. That was 2 ms for `src/` when the graph was made
+  (docs/measurements/l3c-source-graph.md). `src/` is now some 4,300
+  definitions, and reading it for a listing takes 114 ms in the source
+  cell on the Mac and about 2 s in a browser tab
+  (docs/measurements/source-kept-tree.md). So `show`, `find`, `list`
+  and `hash` keep the tree they read in the source cell's memory, and
+  a later one of them takes it when its where names the same root,
+  which names the same contents, and no operation began with
+  `graph_begin` between (lang/graph.c). `show`, `find` and `list` keep
+  it resolved and take it as it is. A `hash` checks from the definition
+  it names, so it parses the kept tree again, unresolved, and the
+  `show`, `find` or `list` after it resolves it again; neither loads
+  the tree's objects from the store or checks the stored tree again,
+  which passed when the tree was read. A function's selection in Home,
+  `find`, `hash` and `show`, reads no tree whole after the listing it
+  was selected from (docs/measurements/source-function-click.md).
+  Every other operation
+  that reads or edits a tree begins with `graph_begin`, `diff` and
+  `check` among them, and so do most others, `sessions` and `log`
+  among them: one of those between two lists costs the second a read.
+  A `drop` of a pin does not begin with it, touches no tree and leaves
+  the kept one.
 - **Every write is that tree edited and read again.** A put splices its
   text, in the short form as a person wrote it, into the namespace's
   file among the stored full forms; a delete drops an entry; an import
@@ -1161,7 +1180,7 @@ flowchart LR
 ```
 
 - **Which functions can be a cell is a fact of their types**, and no
-  keyword says it. `spawn f` takes a function with no result whose
+  keyword says it. `spawn cell f` takes a function with no result whose
   parameters cross cells (docs/lang.md 4). A program, what `start`
   takes, is narrower: a function with no parameters, since whoever
   starts it has a boot endpoint to give and nothing else. What a
@@ -1315,10 +1334,11 @@ flowchart LR
   content hash, so a C program is started by name the same way.
   Whoever starts by hash or by name says whether the cell is a client,
   as `garden start` has it today: no record says it for them.
-- **In the language a program is spawned.** `spawn` takes a `prog T`
-  where it takes a function: its argument is one end of a channel of
-  `T`, the program's boot endpoint, and it takes the name and the
-  namespace bindings a spawn of a function takes (docs/lang.md 4).
+- **In the language a program is spawned.** `spawn prog` takes a
+  program's main or a `prog T` where `spawn cell` takes a function: its
+  argument is one end of a channel of `T`, the program's boot endpoint,
+  and it takes the name and the namespace bindings a `spawn cell` takes
+  (docs/lang.md 4).
   `start` is the name of init's operation and of `garden`'s command,
   and no word of the language.
 - **A program named in source is pinned.** `prog f` folds the
@@ -1447,11 +1467,11 @@ Open:
   has no name: it changes a heading by giving the namespace's whole
   text again. Nothing puts a definition directly after a heading but
   that, or a `put` after the definition before it.
-- Where the unit's 3 MiB, counted over full forms (section 4), meets a
-  tree. The full forms of `src/` are 17 per cent longer than its files:
-  2,223,669 bytes for 1,908,245 on 2026-12-04, 71 per cent of the unit,
-  in 546,647 tokens of `LEX_TOKENS_MAX`'s 786,432. At that rate a tree
-  of files past about 2.6 MiB does not fit.
+- Where the unit's 3.75 MiB, counted over full forms (section 4), meets
+  a tree. The full forms of `src/` are 17 per cent longer than its files:
+  2,508,702 bytes for 2,146,460 on 2026-12-04, 64 per cent of the unit,
+  in 623,446 tokens of `LEX_TOKENS_MAX`'s 983,040. At that rate a tree
+  of files past about 3.2 MiB does not fit.
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
   and the coroutine pass, as the ones reached do ([Reading and checking](lang.md#reading-and-checking)).
@@ -1620,8 +1640,9 @@ Each of these is open to being overruled:
     that each edit the stored objects in their own way. One path
     writes definitions, the one `make` tests on every build, and what
     a put means is what the same edit of a file means. It costs a read
-    of the whole tree for every operation, milliseconds, and the limit
-    of one unit on a tree.
+    of the whole tree for every write, and for every other operation
+    that reads a tree but a `show`, `find`, `list` or `hash` of a root
+    still kept, and the limit of one unit on a tree.
 37. **A bare name has no stored meaning.** A stored text that meant
     the builtin `push` means the function `push` once one is defined
     where it sees it, and the write that defines it stores that text

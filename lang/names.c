@@ -32,6 +32,60 @@ const char* def_str(const struct checker* ck, uint32_t d, char* buf) {
     return buf;
 }
 
+/* A word of a full name: a namespace's name or a definition's. */
+struct name_word {
+    const char* s;
+    uint32_t    len;
+};
+
+/* The words of d's full name as def_str writes them, the root's
+ * namespace's first: their count, at most NS_DEPTH_MAX + 1. */
+static uint32_t def_words(const struct checker* ck, uint32_t d, struct name_word* words) {
+    const struct unit* u = ck->u;
+    uint32_t           count = 0;
+    /* Bound: as ns_str, one turn a level, at most NS_DEPTH_MAX. */
+    for (uint32_t n = ck->defs[d].ns; n > NS_ROOT && count < NS_DEPTH_MAX; n = u->nss[n].parent) {
+        count++;
+    }
+    uint32_t i = count;
+    for (uint32_t n = ck->defs[d].ns; i > 0; n = u->nss[n].parent) {
+        const char* name = u->paths + u->nss[n].name;
+        words[--i] = (struct name_word){ name, (uint32_t)strlen(name) };
+    }
+    const struct tok* t = &u->toks[ck->defs[d].tok];
+    words[count] = (struct name_word){ u->src + t->off, t->len };
+    return count + 1;
+}
+
+/* Two words of full names, as strcmp orders them where each ends. */
+static int word_order(const char* a, uint32_t a_len, const char* b, uint32_t b_len) {
+    int c = memcmp(a, b, a_len < b_len ? a_len : b_len);
+    return c != 0 ? c : (int)a_len - (int)b_len;
+}
+
+/* Word by word from the root's namespace: a word's bytes are letters,
+ * digits and underscores, which all sort after the "." def_str writes
+ * between two words and after the end of the name, so the first word
+ * that differs, or the name that ends first, decides as strcmp would. */
+int def_order(const struct checker* ck, uint32_t a, uint32_t b) {
+    const struct unit* u = ck->u;
+    if (ck->defs[a].ns == ck->defs[b].ns) {
+        const struct tok* x = &u->toks[ck->defs[a].tok];
+        const struct tok* y = &u->toks[ck->defs[b].tok];
+        return word_order(u->src + x->off, x->len, u->src + y->off, y->len);
+    }
+    struct name_word wa[NS_DEPTH_MAX + 1], wb[NS_DEPTH_MAX + 1];
+    uint32_t         na = def_words(ck, a, wa);
+    uint32_t         nb = def_words(ck, b, wb);
+    for (uint32_t i = 0; i < na && i < nb; i++) {
+        int c = word_order(wa[i].s, wa[i].len, wb[i].s, wb[i].len);
+        if (c != 0) {
+            return c;
+        }
+    }
+    return (int)na - (int)nb;
+}
+
 const char* root_key(const struct checker* ck, uint32_t d, char* buf) {
     char ns[DEF_STR_MAX];
     if (ck->u->nodes[ck->defs[d].node].b != 0) {

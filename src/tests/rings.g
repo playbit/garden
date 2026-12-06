@@ -39,7 +39,7 @@ fn main = {
 fn inorder = {
   let tx, rx = channel int 4
   let sumtx, sumrx = channel int
-  let _ = try spawn ordered rx sumtx 0
+  let _ = try spawn cell ordered rx sumtx 0
   for i in 0..100 { try send tx i }
   drop tx
   assert try recv sumrx == 4950
@@ -64,7 +64,7 @@ fn ordered rx rchan int, out wchan int, first int = {
 fn leftover = {
   let tx, rx = channel int 16
   let donetx, donerx = channel int
-  let _ = try spawn tenthenend tx donetx
+  let _ = try spawn cell tenthenend tx donetx
   assert try recv donerx == 10
   var n = 0
   for v in rx {
@@ -83,9 +83,9 @@ fn tenthenend tx wchan int, done wchan int = {
 fn moved = {
   let tx, rx = channel int 8
   let sumtx, sumrx = channel int
-  let _ = try spawn ordered rx sumtx 0
+  let _ = try spawn cell ordered rx sumtx 0
   for i in 0..30 { try send tx i }
-  let _ = try spawn sendfrom tx 30
+  let _ = try spawn cell sendfrom tx 30
   assert try recv sumrx == 4950
   print "rings: a sender moved to a third cell\n"
 }
@@ -96,9 +96,9 @@ fn sendfrom tx wchan int, first int = { for i in first..100 { try send tx i } }
 fn retired = {
   let tx, rx = channel int 8
   let sumtx, sumrx = channel int
-  let _ = try spawn ordered rx sumtx 0
+  let _ = try spawn cell ordered rx sumtx 0
   for i in 0..10 { try send tx i }
-  let _ = try spawn thousands (clone tx)
+  let _ = try spawn cell thousands (clone tx)
   for i in 10..20 { try send tx i }
   drop tx
   assert try recv sumrx == 190 + 10045
@@ -110,7 +110,7 @@ fn thousands tx wchan int = { for i in 1000..1010 { try send tx i } }
 fn shared = {
   let tx, rx = channel int 4
   let reptx, reprx = channel int
-  let _ = try spawn splitter rx reptx
+  let _ = try spawn cell splitter rx reptx
   for i in 0..100 { try send tx i }
   drop tx
   assert try recv reprx == 4950
@@ -121,7 +121,7 @@ fn shared = {
 -- added. It waits for that cell's sum, since its own end stops that cell.
 fn splitter rx rchan int, rep wchan int = {
   let subtx, subrx = channel int
-  let _ = try spawn counter (clone rx) subtx
+  let _ = try spawn cell counter (clone rx) subtx
   let mytx, myrx = channel int 1
   counter rx mytx
   let a = try recv myrx
@@ -144,7 +144,7 @@ fn counter rx rchan int, rep wchan int = {
 
 fn rendezvous = {
   let tx, rx = channel int
-  let _ = try spawn late rx
+  let _ = try spawn cell late rx
   let freq = cpuHz ()
   for i in 0..6 { try send tx i }
   let t0 = cpuTicks ()
@@ -167,7 +167,7 @@ fn late rx rchan int = {
 
 fn selecting = {
   let tx, rx = channel int 4
-  let _ = try spawn sendfrom tx 80
+  let _ = try spawn cell sendfrom tx 80
   var n = 0
   var polls = 0
   while n < 10 {
@@ -194,7 +194,7 @@ fn selecting = {
 fn selectsend = {
   let tx, rx = channel int
   let sumtx, sumrx = channel int
-  let _ = try spawn ordered rx sumtx 0
+  let _ = try spawn cell ordered rx sumtx 0
   for i in 0..8 { try send tx i }
   var sent = false
   var tries = 0
@@ -213,12 +213,12 @@ fn selectsend = {
 fn crowded = {
   let tx, rx = channel int 4
   let sumtx, sumrx = channel int
-  let _ = try spawn ordered rx sumtx 0
+  let _ = try spawn cell ordered rx sumtx 0
   for i in 0..10 { try send tx i }
   let a, ra = channel int 1
   let b, rb = channel int 1
   let c, rc = channel int 1
-  let _ = try spawn sendbeside tx (Some a) (Some ra) (Some b) (Some rb) (Some c) (Some rc)
+  let _ = try spawn cell sendbeside tx (Some a) (Some ra) (Some b) (Some rb) (Some c) (Some rc)
   assert try recv sumrx == 4950
   print "rings: a sender moved among seven handles\n"
 }

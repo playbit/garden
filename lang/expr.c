@@ -1183,8 +1183,7 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
             }
             return TY_ERR;
         }
-        case T_GO:    return check_start(ck, n, 0);
-        case T_SPAWN: return check_start(ck, n, 1);
+        case T_SPAWN: return check_start(ck, n, e->flags & NF_SPAWN_KIND);
         default:      return TY_ERR;
     }
 }
@@ -1694,6 +1693,6 @@ uint32_t check_expr(
             check_error(ck, 13, "Discarded", "%s", type_str(ck, dropped, buf));
         }
     }
-    ck->ntype[n] = t;
+    ck->ntype[n] = (uint16_t)t;
     return t;
 }

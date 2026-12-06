@@ -21,7 +21,7 @@
  * program that uses concurrency (lang/co.c) gets the scheduler of
  * lang/crt.c, and each coroutine root is a state machine over a frame
  * (lang/cco.c): inside one, every variable declared here is a field of
- * that frame, and a root go starts reaches its data stacks through the
+ * that frame, and a root spawn coro starts reaches its data stacks through the
  * base its frame holds. A binding that holds a handle (lang/stacks.c
  * has_handle) owns it: its scope's exit drops what it still holds, with a
  * flag per binding that a move sets (lang.md 4, "Handles are
@@ -1282,7 +1282,7 @@ uint32_t item_stack(struct emitter* em, uint32_t g, uint32_t node) {
 }
 
 /* A static frame's stacks are at the node's base from lang/stacks.c; a
- * frame inside a coroutine root that go started has them at the root's
+ * frame inside a coroutine root that spawn coro started has them at the root's
  * base, which its frame holds, plus the frame's relative base (lang.md 3,
  * "Stacks are a coroutine's"): one add in the emitted C. */
 int stack_expr(struct emitter* em, uint32_t node, char* out) {
@@ -1430,7 +1430,7 @@ static void scrub_entry(struct emitter* em, uint32_t g, uint32_t mark, const cha
 /* One instance as a C function: its prototype into the declarations, its
  * body into the code. A generic instance has its types refreshed on the
  * nodes first, as the stacks pass does. An instance that suspends is never
- * one: it is inlined at its call sites and, when go starts it, a coroutine
+ * one: it is inlined at its call sites and, when spawn coro starts it, a coroutine
  * root (lang/cco.c). */
 static void emit_function(struct emitter* em, uint32_t g) {
     struct checker*     ck = em->ck;
@@ -1760,7 +1760,7 @@ static void emit_prologue(struct emitter* em) {
     /* The count lang/stacks.c computed, which the runtime reads at init
      * (cell/stack.c), every stack k below it at its fixed address. A program with
      * coroutines declares every stack: the ones above the static count are
-     * the free list go takes from (lang/crt.c), and the handler refuses a
+     * the free list spawn coro takes from (lang/crt.c), and the handler refuses a
      * touch of an undeclared one (docs/stacks.md 4). Decision: declared,
      * not counted, since cell/ does not change. */
     if (em->co->conc) {

@@ -2,10 +2,14 @@
  * "Lexical". One pass over the bytes, one token per step. A line's end after a token that can end a
  * statement is a ";" (lang.md 2, "Semicolons"), a token of no text. The
  * parser is the only reader. */
+#include <stdbool.h>
 #include <string.h>
 #include "lang/lex.h"
 
-static const char* const keywords[T_KW_END - T_KW_FIRST] = {
+/* The keywords in rows of nine bytes, zeros after each: the longest,
+ * "continue", has eight, and a longer one would not compile. A word's
+ * first byte and its length rule most rows out at a look. */
+static const char keywords[T_KW_END - T_KW_FIRST][9] = {
     "fn",    "type",  "rec",   "enum",     "global", "persist", "const",   "let",
     "var",   "ref",   "copy",  "if",       "then",   "else",    "for",     "in",
     "loop",  "while", "break", "continue", "return", "from",    "match",   "assert",
@@ -38,15 +42,22 @@ static int is_word(char c) {
     return is_alnum(c) || c == '_';
 }
 
-/* The keyword kind of the word at src[off..off+len), or T_LOWER. */
+/* The keyword kind of the word at src[off..off+len), letters, digits and
+ * underscores, or T_LOWER. */
 static uint8_t word_kind(const char* src, uint32_t off, uint32_t len) {
+    if (len == 0 || len >= sizeof keywords[0]) {
+        return T_LOWER;
+    }
     for (uint32_t k = 0; k < T_KW_END - T_KW_FIRST; k++) {
         const char* kw = keywords[k];
-        uint32_t    i = 0;
-        while (i < len && kw[i] != 0 && kw[i] == src[off + i]) {
+        if (kw[0] != src[off] || kw[len] != 0) {
+            continue;
+        }
+        uint32_t i = 1;
+        while (i < len && kw[i] == src[off + i]) {
             i++;
         }
-        if (i == len && kw[i] == 0) {
+        if (i == len) {
             return (uint8_t)(T_KW_FIRST + k);
         }
     }
@@ -247,22 +258,20 @@ uint32_t lex(
     uint32_t*   quotes) {
     uint32_t n = 0;
     uint32_t i = 0;
-    uint32_t line = 1;
     int      ends = 0; /* the token before this one is on this line and ends_line */
     /* Bound: every step consumes at least one byte, clears ends or returns. */
     while (n < max) {
-        uint32_t end = i; /* where the token before this one ended */
-        uint32_t end_line = line;
+        uint32_t end = i;       /* where the token before this one ended */
+        bool     broke = false; /* a line break lies between it and this one */
         while (i < len && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n')) {
             if (src[i] == '\n') {
-                line++;
+                broke = true;
             }
             i++;
         }
         struct tok  counted;
         struct tok* t = toks ? &toks[n] : &counted;
         t->off = i;
-        t->line = line;
         t->len = 0;
         t->kind = T_EOF;
         t->qual = 0;
@@ -271,13 +280,12 @@ uint32_t lex(
         char c = i < len ? src[i] : 0;
         char next = i + 1 < len ? src[i + 1] : 0;
         int  comment = c == '-' && next == '-';
-        if (ends && (line != end_line || i == len || comment)) {
+        if (ends && (broke || i == len || comment)) {
             /* The line ends after that token, at its end, at the file's or
              * at a comment, which runs to the line's end: a ";" of no text
              * directly after the token, before the comment. */
             t->kind = T_SEMI;
             t->off = end + base;
-            t->line = end_line;
             ends = 0;
             n++;
             continue;
@@ -324,4 +332,14 @@ uint32_t lex(
         n++;
     }
     return 0;
+}
+
+uint32_t lex_lines(const char* src, uint32_t from, uint32_t to) {
+    uint32_t n = 0;
+    for (uint32_t i = from; i < to; i++) {
+        if (src[i] == '\n') {
+            n++;
+        }
+    }
+    return n;
 }

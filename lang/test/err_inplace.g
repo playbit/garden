@@ -39,7 +39,7 @@ fn mapped = { let _ = try map (try memcreate 4096); }
 fn cloned = { let _ = clone (try memcreate 4096); }
 fn received = { print (try recv (mkr ())) "\n"; }
 fn sent = { print (send (mkw ()) 1) "\n"; }
-fn awaited = { print (try await go seven ()) "\n"; }
+fn awaited = { print (try await spawn coro seven ()) "\n"; }
 fn looped = { for v in mkr () { print v "\n"; }; }
 fn lent c bool = {
   let x = mk ()

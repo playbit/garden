@@ -117,7 +117,7 @@ static void storage_reach(struct emitter* em, uint32_t g) {
 }
 
 /* A spawn of g names its cell, and the cell has a table (lang.md 4,
- * "Actors"), when g reaches a root through what it calls, starts with go
+ * "Actors"), when g reaches a root through what it calls, starts with spawn coro
  * and the blocks it runs; when it reaches so a spawn that names its cell,
  * so that a named cell's ancestors are all named and its name holds no
  * entry index (sv refuses a word from a cell spawned without one); and in
@@ -163,6 +163,7 @@ int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
     char            f[DEF_STR_MAX];
     char            full[DEF_STR_MAX];
     uint32_t        given = spawn_name_node(ck, n);
+    const char*     kind = (at(em, n)->flags & NF_SPAWN_KIND) == NF_SPAWN_PROG ? "prog" : "cell";
     def_str(ck, ck->gnodes[g].def, f);
     word[0] = 0;
     if (!em->named[g]) {
@@ -173,7 +174,8 @@ int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
             em,
             E_PERSISTENT,
             "Persistent",
-            "spawn %s %.*s names a cell that keeps no persistent root",
+            "spawn %s %s %.*s names a cell that keeps no persistent root",
+            kind,
             f,
             (int)ck->u->toks[at(em, given)->tok].len,
             tok_text(ck, at(em, given)->tok));
@@ -192,9 +194,11 @@ int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
             em,
             E_PERSISTENT,
             "Persistent",
-            "spawn %s names its cell, and the root namespace has no word for it: write "
-            "spawn %s \"name\"",
+            "spawn %s %s names its cell, and the root namespace has no word for it: write "
+            "spawn %s %s \"name\"",
+            kind,
             f,
+            kind,
             f);
         return -1;
     }
@@ -206,7 +210,8 @@ int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
             em,
             E_PERSISTENT,
             "Persistent",
-            "spawn %s names its cell by %s, longer than a spawn's name of %u bytes",
+            "spawn %s %s names its cell by %s, longer than a spawn's name of %u bytes",
+            kind,
             def_str(ck, ck->gnodes[g].def, full),
             ns,
             SPAWN_WORD_MAX);
@@ -1733,8 +1738,9 @@ static void root_source(struct emitter* em, uint32_t d, char* buf, size_t max) {
             fi = &u->files[f];
         }
     }
+    uint32_t line = fi != NULL ? 1 + lex_lines(u->src, fi->src_off, t->off) : 0;
     if (fi == NULL || (u->has_text && fi == &u->files[0])) {
-        snprintf(buf, max, "%s:%u", fi != NULL ? u->paths + fi->path : "?", t->line);
+        snprintf(buf, max, "%s:%u", fi != NULL ? u->paths + fi->path : "?", line);
     } else {
         for (uint32_t ns = fi->ns; ns > NS_ROOT && n <= NS_DEPTH_MAX; ns = u->nss[ns].parent) {
             parts[n++] = u->paths + u->nss[ns].name;
@@ -1745,7 +1751,7 @@ static void root_source(struct emitter* em, uint32_t d, char* buf, size_t max) {
             at += (size_t)snprintf(buf + at, max - at, "%s%s", parts[n], n > 0 ? "/" : "");
         }
         if (at < max) {
-            snprintf(buf + at, max - at, "%s.g:%u", fi->ns == NS_ROOT ? "prelude" : "", t->line);
+            snprintf(buf + at, max - at, "%s.g:%u", fi->ns == NS_ROOT ? "prelude" : "", line);
         }
     }
     for (char* c = buf; *c != 0; c++) {

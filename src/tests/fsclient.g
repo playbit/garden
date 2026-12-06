@@ -30,7 +30,7 @@ fn canceledopen root ref std.fs.Root = {
     let deliver, delayed = channel fs.Reply 1
     s.rx = Some delayed
     shared = s
-    let first = go firstopen
+    let first = spawn coro firstopen
     let pending = try recv replies
     assert pending.status == fs.Ok && pending.info.file != 0
     assert (fs.open (ref shared) "second" fs.READ (fs.any ())).status == fs.Busy
@@ -143,7 +143,7 @@ fn revisions root ref std.fs.Root, s ref std.fs.Session = {
     assert status == fs.Ok
     let grant = try pinned
     let notify, done = channel bool 1
-    let _ = try spawn loader grant notify
+    let _ = try spawn cell loader grant notify
     assert try recv done
     assert (fs.close s reader 0 (noid ())).status == fs.Ok
     assert (fs.close s between 0 (noid ())).status == fs.Ok
@@ -242,7 +242,7 @@ fn main = {
   races (ref s)
   let grant = connected (ref root)
   let notify, closed = channel fs.Token 1
-  let _ = try spawn abandon grant notify
+  let _ = try spawn cell abandon grant notify
   let expired = try recv closed
   for _ in 0..12 {
     var other = connected (ref root)

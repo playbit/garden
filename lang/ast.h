@@ -73,7 +73,8 @@ enum node_kind {
     N_BLOCK,  /* a = parameters (N_NAME), b = statements, c = use declarations */
     N_UNARY,  /* tok = - or !, a = operand */
     N_BINARY, /* tok = operator, a = left, b = right */
-    N_PREFIX, /* tok = try ref copy go spawn, a = operand, b = spawn binding names */
+    N_PREFIX, /* tok = try ref copy spawn, a = operand, b = spawn binding names;
+                 a spawn's kind word in flags & NF_SPAWN_KIND */
     N_AWAIT,  /* a = operands */
     N_AT,     /* a = address, b = type */
     N_ASM,    /* a = N_STR, b = operands (N_NAME) */
@@ -105,6 +106,15 @@ enum node_kind {
 #define NF_RAW        1u /* N_FN: a raw fn */
 #define NF_SCRUB      2u /* N_FN: erase its native call stack on return */
 #define NF_DEPRECATED 2u /* N_PARAM of a rec or variant: a field read and never written */
+/* N_PREFIX of spawn: the kind word after it (lang.md 4), never 0. */
+#define NF_SPAWN_CORO 1u /* spawn coro f args: a coroutine of this cell */
+#define NF_SPAWN_CELL 2u /* spawn cell f args: a cell of this program */
+#define NF_SPAWN_PROG 3u /* spawn prog f end: a cell of another program */
+#define NF_SPAWN_KIND 3u
+/* N_CALL: the "prog f" that "spawn prog f" stands for when f names a
+ * function, which the parser makes of the kind word and the resolver
+ * takes away again when f names no function (lang/resolve.c). */
+#define NF_PROG_TARGET 1u
 
 struct node {
     uint8_t  kind;
@@ -119,12 +129,12 @@ struct node {
     uint32_t next;
 };
 
-/* The size a unit may reach: its text is at most 3 MiB, and its tree has
+/* The size a unit may reach: its text is at most 3.75 MiB, and its tree has
  * fewer nodes than it has tokens. Decision: a source tree is one unit for
  * now, so these bound the tree; they were one file's. The compiler takes
  * what they need before it starts (lang/run.c), and Garden's source cell
  * holds that as static data, promised whole at its start (apps/source.c). */
-#define SRC_MAX         (3u << 20)
+#define SRC_MAX         (3840u << 10)
 #define EDIT_BYTES_MAX  (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
 #define AST_NODES_MAX   LEX_TOKENS_MAX
 #define OUT_MAX         (4u * SRC_MAX) /* the rendering adds spaces, never much */
@@ -133,17 +143,21 @@ struct node {
 /* The tree's limits (docs/source.md 4): a name of 64 bytes, a namespace
  * depth of 8 and 4,096 entries a namespace, the definitions and the free
  * comments of its file.
- * NS_MAX keeps a namespace's index in a few bits and a lookup by scanning
- * cheap; a namespace has one file and the text is one more; PATHS_MAX
- * holds every file's path and every namespace's name. */
+ * NS_MAX keeps a namespace's index in a few bits; NS_SLOTS, twice it,
+ * keeps the table that finds a namespace by name at most half full; a
+ * namespace has one file and the text is one more; PATHS_MAX holds every
+ * file's path and every namespace's name. */
 #define NAME_MAX_BYTES 64u
 #define NS_DEPTH_MAX   8u
 #define NS_ENTRIES_MAX 4096u
 #define NS_MAX         1024u
+#define NS_SLOTS       (2u * NS_MAX)
 #define FILES_MAX      (NS_MAX + 1u)
 #define PATHS_MAX      (1u << 21)
 #define NS_ROOT        1u    /* index 0 is "none" */
 #define REF_KEEP_FULL  0xFFu /* unit.ref_keep: no shorter form reads back as the definition */
+_Static_assert(
+    NS_MAX <= UINT16_MAX, "unit.ref_ns and node.qualifier_ns hold a namespace in 16 bits");
 
 /* A namespace: a file of the tree, a directory of it or both. The root's
  * name is empty. */
@@ -214,6 +228,11 @@ struct unit {
     uint32_t   ns_count;
     char*      paths;
     uint32_t   paths_len;
+    /* The namespaces by parent and name, for ns_child (lang/tree.c): open
+     * addressing, each slot a namespace's index or 0. Only lang/tree.c
+     * changes nss[].parent, nss[].name and ns_count, and keeps this with
+     * them. */
+    uint16_t ns_slots[NS_SLOTS];
     /* Logical declarations in this unit. Stored drafts carry their raw identities. */
     uint32_t             asset_count;
     struct asset_binding assets[RESOURCES_MAX];
@@ -227,11 +246,13 @@ struct unit {
      * writes before the name (docs/lang.md 2), which an alias or the
      * number before a unit can change (lang/fmt.c). tok_local: per name token
      * that is a local's, the position of its binding among the bindings
-     * in scope there, from 1; 0 for a name that is no local's. */
+     * in scope there, from 1; 0 for a name that is no local's. A namespace
+     * is below NS_MAX and a position at most SCOPE_MAX (lang/check.h), so
+     * those two take 16 bits. */
     uint32_t* tok_def;
-    uint32_t* ref_ns;
+    uint16_t* ref_ns;
     uint8_t*  ref_keep; /* a count of words, or REF_KEEP_FULL: the full name and its "@" */
-    uint32_t* tok_local;
+    uint16_t* tok_local;
     char*     out; /* rendering buffer, also scratch for nested scopes during type checking */
     uint32_t  out_len;
     int       out_overflow; /* the rendering did not fit OUT_MAX */
@@ -365,6 +386,9 @@ int tree_binary(
     uint32_t     size,
     const char*  path);
 uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path);
+/* Forgets the namespaces from ns_count on and the names from paths_len on,
+ * which tree_ns made after the unit had those counts. */
+void tree_trim(struct unit* u, uint32_t ns_count, uint32_t paths_len);
 /* Where the next file's bytes go, and in room how many fit; one byte more
  * may be written there, which is how a reader sees that a file is too
  * large. NULL, said, when the unit has all the files it can. */

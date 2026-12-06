@@ -1,5 +1,5 @@
 -- tests.cogrow: tests.grow's fill of a buffer byte to 1 MiB by push, inside
--- a coroutine started by go, on stacks the coroutine took from the free
+-- a coroutine started by spawn coro, on stacks the coroutine took from the free
 -- list at its start (lang.md 3, "Stacks are a coroutine's"; docs/lang_plan.md
 -- A6b, docs/measurements/lang-a6b-handles.md). Every stack address in the
 -- coroutine is its base plus a number, which is what this measures against
@@ -36,7 +36,7 @@ fn main = {
   let freq = cpuHz ()
   if freq == 0 then panic "cogrow: CNTFRQ_EL0 is zero\n"
   let n = 1048576
-  let t = go grow n freq
+  let t = spawn coro grow n freq
   let len = try await t
   assert len == n
   print "cogrow: ok\n"

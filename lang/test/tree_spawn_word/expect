@@ -1,5 +1,5 @@
 $ build n.main
 = 1
-E030 n.main:1 Persistent spawn w.abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl.run names its cell by abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl, longer than a spawn's name of 63 bytes
+E030 n.main:1 Persistent spawn cell w.abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl.run names its cell by abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl, longer than a spawn's name of 63 bytes
 $ cc m.main
 = 0

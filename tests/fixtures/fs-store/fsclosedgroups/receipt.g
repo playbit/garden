@@ -81,14 +81,14 @@ fn main = {
   let _, input = endpoint fsmountmember.Setup
   var boot = try recv input
   if boot.phase == 0 then {
-    let initial = go fsmountmember.mounted 0 (std.vault.share (ref boot.keeper))
+    let initial = spawn coro fsmountmember.mounted 0 (std.vault.share (ref boot.keeper))
     assert try await initial == 0
-    let staged = go stage (std.vault.share (ref boot.keeper))
+    let staged = spawn coro stage (std.vault.share (ref boot.keeper))
     assert try await staged == 0
     print "fsclosedgroups: retained dependent groups and the signed close\n"
   } else {
     assert boot.phase == 1
-    let restored = go cold (std.vault.share (ref boot.keeper))
+    let restored = spawn coro cold (std.vault.share (ref boot.keeper))
     assert try await restored == 0
     print "fsclosedgroups: recovered both signed groups in dependency order\n"
   }

@@ -30,9 +30,9 @@ static struct layout layout(void) {
     l.nss = l.files + (size_t)FILES_MAX * sizeof(struct file);
     l.tok_def = l.nss + (size_t)NS_MAX * sizeof(struct ns);
     l.ref_ns = l.tok_def + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
-    l.ref_keep = l.ref_ns + (size_t)AST_NODES_MAX * sizeof(uint32_t);
-    l.tok_local = (l.ref_keep + AST_NODES_MAX + 3) & ~(size_t)3;
-    l.out = l.tok_local + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
+    l.ref_keep = l.ref_ns + (size_t)AST_NODES_MAX * sizeof(uint16_t);
+    l.tok_local = (l.ref_keep + AST_NODES_MAX + 1) & ~(size_t)1;
+    l.out = l.tok_local + (size_t)LEX_TOKENS_MAX * sizeof(uint16_t);
     l.src = l.out + OUT_MAX;
     l.paths = l.src + EDIT_BYTES_MAX + 1;
     l.end = (l.paths + PATHS_MAX + 15) & ~(size_t)15;
@@ -56,9 +56,9 @@ void run_unit(struct unit* u, char* mem, int names, struct out* err) {
     u->paths = mem + l.paths;
     if (names) {
         u->tok_def = (uint32_t*)(void*)(mem + l.tok_def);
-        u->ref_ns = (uint32_t*)(void*)(mem + l.ref_ns);
+        u->ref_ns = (uint16_t*)(void*)(mem + l.ref_ns);
         u->ref_keep = (uint8_t*)(mem + l.ref_keep);
-        u->tok_local = (uint32_t*)(void*)(mem + l.tok_local);
+        u->tok_local = (uint16_t*)(void*)(mem + l.tok_local);
     }
 }
 
@@ -187,11 +187,11 @@ static uint32_t program_check(
     if (!pins || !root)
         return check_program_types(ck, em && !whole_text);
     struct program_site* sites = (struct program_site*)(void*)st;
-    _Static_assert(AST_NODES_MAX * sizeof *sites <= sizeof *st, "spawn sites fit before stacks");
+    _Static_assert((SITES_MAX + 1) * sizeof *sites <= sizeof *st, "spawn sites fit before stacks");
     if (em) {
-        memset(sites, 0, ck->u->node_count * sizeof *sites);
         memset(ck->first_site, 0, ck->def_count * sizeof ck->first_site[0]);
         ck->sites = sites;
+        ck->site_count = 1;
     }
     ck->root = 0; /* no per-binary namespace limit on the union of hash dependencies */
     if (check(ck))
@@ -222,12 +222,12 @@ static uint32_t program_check(
         for (uint32_t i = 0; i < ck->prog_count; i++)
             if (ck->defs[ck->prog[i]].kind == D_PERSIST)
                 em->named[g] = 1;
-        for (uint32_t n = ck->first_site[d]; n; n = sites[n].next) {
+        for (uint32_t s = ck->first_site[d]; s; s = sites[s].next) {
             char word[SPAWN_WORD_MAX + 1];
-            ck->def = sites[n].def;
-            ck->stmt = sites[n].stmt;
-            if (roots_spawn_word(em, n, g, word) >= 0)
-                roots_bindings(em, n, g, word);
+            ck->def = sites[s].def;
+            ck->stmt = sites[s].stmt;
+            if (roots_spawn_word(em, sites[s].node, g, word) >= 0)
+                roots_bindings(em, sites[s].node, g, word);
         }
         if (ck->errors)
             return ck->errors;

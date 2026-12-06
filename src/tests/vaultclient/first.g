@@ -7,8 +7,8 @@ fn probe done wchan bool -> int = {
 
 fn main = {
   let done, wait = channel bool 2
-  let first = go probe (clone done)
-  let second = go probe done
+  let first = spawn coro probe (clone done)
+  let second = spawn coro probe done
   drop first
   drop second
   let _ = try recv wait

@@ -39,7 +39,7 @@ fn buffers seed int, done wchan int -> buffer int, int, buffer int = {
 }
 
 fn relay done wchan int -> buffer int, int, buffer int = {
-  let child = go buffers 17 (clone done)
+  let child = spawn coro buffers 17 (clone done)
   try await child
 }
 
@@ -57,10 +57,10 @@ fn reply seed int, writer wchan int -> buffer int, wchan int = { return payload 
 -- and the next buffers invocation takes them while job is still held.
 fn forwarded = {
   let done, finished = channel int
-  let job = go relay done
+  let job = spawn coro relay done
   if let _ = recv finished then panic "unexpected message"
   let written, closed = channel int
-  let replacement = go buffers 91 written
+  let replacement = spawn coro buffers 91 written
   if let _ = recv closed then panic "unexpected message"
   var saved = await job
   var scratch = buffer int
@@ -80,9 +80,9 @@ fn forwarded = {
 -- The saved result owns the last writer until it leaves scope.
 fn main = {
   forwarded ()
-  let _ = go serve
-  let a = go fetch 1
-  let b = go fetch 2
+  let _ = spawn coro serve
+  let a = spawn coro fetch 1
+  let b = spawn coro fetch 2
   let x, y = await a, b
   let dx = try x
   let dy = try y
@@ -90,9 +90,9 @@ fn main = {
   print "fetch: " dx[0..4] " " dy[0..4] "\n"
   let writer, reader = channel int
   {
-    let first = go reply 17 (clone writer)
-    let second = go reply 91 (clone writer)
-    let third = go reply 42 writer
+    let first = spawn coro reply 17 (clone writer)
+    let second = spawn coro reply 91 (clone writer)
+    let third = spawn coro reply 42 writer
     drop third
     let ids, _ = try await first
     assert ids.len == 1 && ids[0] == 17
