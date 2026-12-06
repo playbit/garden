@@ -1412,6 +1412,18 @@ send still receives its completion after the capability moves.
 See the [mailbox protocol](mailbox.md) for endpoint credits, queue events,
 rights and capability transfer.
 
+### Rings across cells
+
+A value through a cross-cell channel passes the supervisor on its way.
+[`std.ring`](../src/std/ring.g) is a pair of queues between two cells in
+shared Memory, one each way, a library written in G with `map`, `store`,
+`decode`, the [atomics](#atomics) and two channels that wake an end that
+sleeps. It moves fixed-size, handle-free values of up to 248 bytes, 16
+deep, and while both cells run no value passes the supervisor. Its two
+parts cross like any message with handles, and `put` and `take` give
+`false` when the other cell is gone. The library's top comment is its
+manual. `tests.ringlib` exercises it.
+
 ### Actors
 
 `spawn cell f args` starts a cell from this binary at `f`, suspends until startup
