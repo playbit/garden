@@ -210,12 +210,20 @@ endif
 # lib/civil.c is a day as a date, for the source graph's log.
 LANG_LIB := lib/sha256.c lib/kv.c lib/kv_memory.c lib/kvt.c lib/schema.c lib/civil.c
 LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h lib/schema.h lib/civil.h
-LANG_SOURCES := $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H)
+# lang/crtsv/ is the generated runtime's C toward sv, plain source that
+# lang/crtsv.c reads with #embed and writes into a program's C: read when
+# the compiler is built and compiled with each program, never here. So it
+# is a prerequisite of whatever compiles lang/crtsv.c and no source of it
+# (LANG_C). The cell's objects of lang (SOURCE_OBJS) learn of it from the
+# compiler's dependency file.
+LANG_EMBEDS := $(sort $(wildcard lang/crtsv/*.c))
+LANG_SOURCES := $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H) $(LANG_EMBEDS)
+LANG_C = $(filter-out $(LANG_EMBEDS),$(filter %.c,$^))
 _build/lang: $(LANG_SOURCES) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@
 
 # Standalone compiler tests load the prelude, the device bindings and
 # std.atomic.
@@ -230,11 +238,11 @@ $(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -typ
 # L3c): the graph without lang's command line, under ASan and UBSan like
 # the store's tests below, on two stores in memory.
 GRAPH_TEST := $(filter-out lang/main.c lang/cmdgraph.c,$(sort $(wildcard lang/*.c))) lang/test/graph_test.c $(LANG_LIB)
-$(B)/graphtest: $(GRAPH_TEST) $(wildcard lang/*.h) $(LANG_LIB_H) Makefile
+$(B)/graphtest: $(GRAPH_TEST) $(wildcard lang/*.h) $(LANG_LIB_H) $(LANG_EMBEDS) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(LANG_C) -o $@
 
 $(B)/graphtest.ok: $(B)/graphtest lang/test/source-pack-v2.hex
 	@echo "test $<"
@@ -927,7 +935,7 @@ $(GARDEN_BIN)/lang: $(LANG_SOURCES) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I. -march=armv8.2-a+crypto -mmacosx-version-min=$(MACOS_MIN) $(filter %.c,$^) -o $@
+	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I. -march=armv8.2-a+crypto -mmacosx-version-min=$(MACOS_MIN) $(LANG_C) -o $@
 
 # The app's icon: host/macos/Garden.icon, an Icon Composer document, which
 # actool compiles into Assets.car, the icon macOS 26 and later draw, and
