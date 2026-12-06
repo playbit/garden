@@ -120,7 +120,7 @@ enum {
     GRANTS = 1024,    /* the grants of one task the model records at once */
     SHARED = 16,      /* the capabilities a step's other tasks may write through */
     SHARE_BLOCKS = 8, /* a slot's share of memory */
-    IMAGE = 4096,     /* a binary's bytes */
+    IMAGE = 0x8000,   /* a binary's bytes, two 16 KiB host pages */
     SEEDS = 32,       /* the streams a build runs */
     STREAM = 16384,   /* and their bytes */
     NO_THREAD = UINT32_MAX,
@@ -506,8 +506,8 @@ int64_t vm_make(
     uint64_t                pc,
     uint64_t                x0,
     struct vm_refusal*      why) {
-    CHECK(count == 2 && pc == SYS_CELL_ENTRY_IPA && x0 == SYS_BOOT_INFO_IPA);
     struct cell* c = cell_of(vm);
+    CHECK(count == 2 + (c->ram_shared != 0) && pc == SYS_CELL_ENTRY_IPA && x0 == SYS_BOOT_INFO_IPA);
     if (host_refused()) {
         *why = (struct vm_refusal){ VM_PART_TASK, "clone for a cell", -ENOMEM };
         return -1;
@@ -515,7 +515,17 @@ int64_t vm_make(
     CHECK(mprotect(c->ram, CELL_RAM_OWN, PROT_NONE) == 0);
     m.ngrants[c->index] = 0;
     for (uint32_t i = 0; i < count; i++) {
-        CHECK(mprotect(regions[i].host, regions[i].size, PROT_READ | PROT_WRITE) == 0);
+        /* The binary's shared pages are the object's: sv's view of them
+         * stays read-only (vm_view), so that a write of sv's there ends
+         * the test. */
+        bool shared = i == 0 && c->ram_shared != 0;
+        CHECK(!shared || (regions[i].size == c->ram_shared && regions[i].prot == 5));
+        CHECK(
+            mprotect(
+                shared ? c->ram : regions[i].host,
+                regions[i].size,
+                shared ? PROT_READ : PROT_READ | PROT_WRITE)
+            == 0);
         grant_add(c->index, regions[i].ipa, regions[i].size);
     }
     *vm = (struct vm){
@@ -532,6 +542,20 @@ int64_t vm_make(
 
 void vm_refusal_print(const struct vm_refusal* why) {
     (void)why;
+}
+
+/* sv/task_mem.c: the object's bytes, read-only, in place of the slot's
+ * own pages, a copy here, the model's RAM being private memory; or the
+ * slot's own again, which no one wrote under the view: zero. */
+int64_t vm_view(uint8_t* at, uint64_t size, const uint8_t* source) {
+    if (source != NULL && host_refused())
+        return -ENOMEM;
+    CHECK(host_discard(at, size) == 0);
+    if (source != NULL) {
+        memcpy(at, source, size);
+        CHECK(mprotect(at, size, PROT_READ) == 0);
+    }
+    return 0;
 }
 
 void vm_reap(struct vm* vm) {
@@ -660,6 +684,8 @@ uint32_t host_file_load(const char* path, uint64_t* size, uint64_t max, bool opt
     CHECK(object >= 0);
     uint64_t word = SYS_RAM_START_LEAST; /* flags 0: no namespace, any entry */
     memcpy(object_at((uint32_t)object)->host + SYS_BINARY_RAM, &word, sizeof word);
+    uint64_t shared = IMAGE / 2; /* its first host page, or four, shared (cell/sys.h) */
+    memcpy(object_at((uint32_t)object)->host + SYS_BINARY_SHARED, &shared, sizeof shared);
     *size = IMAGE;
     return (uint32_t)object;
 }
@@ -1119,8 +1145,10 @@ static void image_write(uint8_t* at, uint8_t v) {
         memcpy(at + 64 + sizeof h, rows, sizeof rows);
         memcpy(at + 64 + sizeof h + sizeof rows, "other", 6);
     }
+    uint64_t shared = (v & 16) != 0 ? IMAGE / 2 : 0; /* shared once its object is frozen */
     memcpy(at + SYS_BINARY_FLAGS, &flags, sizeof flags);
     memcpy(at + SYS_BINARY_RAM, &word, sizeof word);
+    memcpy(at + SYS_BINARY_SHARED, &shared, sizeof shared);
 }
 
 static uint64_t attachments(struct cell* c, uint64_t* count) {

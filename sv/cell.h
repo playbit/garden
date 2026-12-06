@@ -142,6 +142,11 @@ struct cell {
      * of one ends it. The boot state's grant is the cell's for its
      * life. */
     uint32_t ram_start;
+    /* The bytes from RAM's base that the task maps from the binary's
+     * object, read and execute only, and sv's view maps read-only, rather
+     * than the slot's own pages (sv/cell.c, ram_share): a multiple of the
+     * host's page, 0 for a binary copied whole and in a free slot. */
+    uint64_t ram_shared;
     uint32_t ram_next;
     bool     ram_refused;
     /* sv's memory for the RAM past its first GiB, an extent a mapping
@@ -280,7 +285,7 @@ void cell_create(
 /* The blocks of RAM from its base a start of the binary commits: its word
  * at SYS_BINARY_RAM, and at least SYS_RAM_START_LEAST; 0 for a binary that
  * does not fit a cell: not within the Memory object, a word that does not
- * hold the binary or is past SYS_RAM_BLOCKS_MAX, a namespace declaration
+ * hold the binary and SYS_POOL_MIN past it or is past SYS_RAM_BLOCKS_MAX, a namespace declaration
  * invalid for a direct start, or an ISA word the host does not meet
  * (cell_host_isa). The default WRITE bit into *flags, unless it
  * is NULL. A start reads them once and passes them on to what it asks,
@@ -288,6 +293,10 @@ void cell_create(
  * that holds the object with WRITE may change the word between two reads;
  * a spawn takes its parent's ram_start, read at the parent's start. */
 uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size, uint32_t* flags);
+/* The bytes from its base a start of the binary maps from its object
+ * rather than copies (cell/sys.h, SYS_BINARY_SHARED): a multiple of the
+ * host's page, 0 while the object has a writer. */
+uint64_t cell_binary_shared(uint32_t binary_object, uint64_t binary_size);
 /* The host's AT_HWCAP, once at sv's start, before any binary is read: a
  * binary whose ISA word names a bit it lacks is no binary for this host
  * (cell/sys.h, SYS_BINARY_ISA), and cell_binary_blocks says so and gives 0. */
@@ -427,6 +436,10 @@ void cell_ram_recharge(struct cell* c, struct share* from, struct share* to);
  * the cell's asking. RAM past the first GiB is the page pool's and no op's buffer: never in.
  * Overflow-safe. */
 int cell_in_ram(const struct cell* c, uint64_t ipa, uint64_t len);
+/* cell_in_ram, for a buffer sv writes into: never the binary's shared
+ * pages, which sv's view maps read-only (cell/sys.h, SYS_BINARY_SHARED),
+ * so that an op naming them is SYS_E_BOUNDS and not a fault of sv's. */
+int cell_ram_writable(const struct cell* c, uint64_t ipa, uint64_t len);
 
 /* The host address of an IPA cell_in_ram accepted: in the first GiB. */
 static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {

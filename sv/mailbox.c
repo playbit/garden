@@ -516,7 +516,7 @@ int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
     {
         return SYS_E_INVALID;
     }
-    if (!cell_in_ram(c, s->a, sizeof(uint64_t))) {
+    if (!cell_ram_writable(c, s->a, sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
     if (objects_room(cell_share(c)) < 2) {

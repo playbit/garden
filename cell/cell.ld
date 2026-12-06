@@ -10,7 +10,8 @@
  * __ram_blocks is the binary's word, at byte SYS_BINARY_RAM (cell/start.S):
  * the blocks from RAM's base that the binary, .bss and SYS_POOL_MIN of the
  * pool take, which sv commits at the start, and which cell_stack_init
- * checks against the same sum made from cell/sys.h.
+ * checks against the same sum made from cell/sys.h. __binary_shared is the
+ * shared word, at byte SYS_BINARY_SHARED: the end of .rodata.
  *
  */
 ENTRY(_start)
@@ -24,6 +25,11 @@ SECTIONS {
   .rodata : {
     *(.rodata .rodata.*)
   }
+  /* The binary's shared word, at byte SYS_BINARY_SHARED (cell/start.S):
+   * the bytes up to here, which sv may map read-execute from the binary's
+   * object into every cell that runs it rather than copy them. Nothing
+   * above writes: .got is empty, and .data starts the writable part. */
+  __binary_shared = . - 0x40000000;
   .got : { *(.got .got.plt) }
   .data : { *(.data .data.*) }
   .assets : { KEEP(*(.garden.assets)) } /* ordered raw byte identities, no payload */

@@ -126,6 +126,28 @@ int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping) {
     return r;
 }
 
+int64_t vm_view(uint8_t* at, uint64_t size, const uint8_t* source) {
+    if (!size || pages_fd < 0) {
+        sv_die("invalid view of a cell's RAM");
+    }
+    if (source != NULL && vm_refuse()) {
+        return -LINUX_ENOMEM;
+    }
+    const uint8_t* pages = source != NULL ? source : at;
+    int64_t        mapped = linux_call6(
+        LINUX_NR_mmap,
+        (intptr_t)at,
+        size,
+        source != NULL ? LINUX_PROT_READ : LINUX_PROT_READ | LINUX_PROT_WRITE,
+        LINUX_MAP_SHARED | 0x10 /* MAP_FIXED, over the slot's own mapping */ | LINUX_MAP_NORESERVE,
+        pages_fd,
+        (intptr_t)pages);
+    if (mapped >= 0 && mapped != (int64_t)(uintptr_t)at) {
+        sv_die("fixed view of a cell's RAM moved");
+    }
+    return mapped < 0 ? mapped : 0;
+}
+
 int64_t task_discard(uint8_t* at, uint64_t size) {
     return linux_call6(
         47 /* fallocate */, pages_fd, 3 /* PUNCH_HOLE | KEEP_SIZE */, (intptr_t)at, size, 0, 0);
