@@ -3,8 +3,8 @@
 docs/lang.md 4, "Channels across cells": a send whose next step is a
 `recv` (lang/cco.c `send_then`) goes to `sv` with that receive's credit
 and a `WAIT` in one doorbell (lang/crtsv/send.c `g_sv_then`,
-`cell_msg_send_pull_wait`, the pull made by `sv` only behind a send that
-completed at once, `SYS_RECV_IF_SENT`), where it was a doorbell of its own and the
+`cell_msg_send_pull_wait`, the pull made by `sv` when the send completes,
+`SYS_RECV_IF_SENT`), where it was a doorbell of its own and the
 park's `WAIT` a second. The doorbell that wakes the peer now ends in a
 `WAIT`, which is what `sv`'s hand-off asks (docs/m3.md 2).
 [EL0 on the M5 Max](README.md#november-2026-mac-setups), `incognito=1`,

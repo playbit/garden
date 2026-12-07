@@ -1416,8 +1416,9 @@ send still receives its completion after the capability moves.
   reach the supervisor first (no coroutine ready, the completion queue
   empty, no spawn waiting, no newly arrived channel settling, the sender
   not canceled), the send, the receive's request and the `WAIT` go to the
-  supervisor together, the request made only when the send completed at
-  once, as the receive would have made it. A request and its reply then
+  supervisor together, the request made when the send completes, at once
+  or when its message is taken or discarded, as the receive would have
+  made it then. A request and its reply then
   cost each cell one exit, and the supervisor can run the woken peer on
   the sender's thread. A refused send returns at once; a send that
   completes leaves the cell asleep where its receive would have slept; a

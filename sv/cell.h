@@ -209,6 +209,11 @@ struct cell {
     uint32_t parked;       /* a WAIT stopped the drain with its slot at the tail: the */
                            /* thread finishes that drain once the cell is runnable */
                            /* again, the one drain no doorbell starts (cell_turn) */
+    /* The message the latest MSG_SEND of this doorbell left pending, and
+     * its seq; NULL when there is none: a MSG_RECV with SYS_RECV_IF_SENT
+     * leaves its pull there, made when the send completes (op_msg_recv). */
+    struct message*  send_waits;
+    uint64_t         send_waits_seq;
     struct cell_note notes[SYS_SENDS_PENDING_MAX];
     uint32_t         note_head;
     uint32_t         note_count;

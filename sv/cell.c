@@ -353,6 +353,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->pull_refused = 0;
     c->send_refused = 0;
     c->send_done = 0;
+    c->send_waits = NULL;
     c->parked = 0;
     c->lent = NULL;
     c->borrower = NULL;
@@ -2270,6 +2271,7 @@ static void serve_slots(struct cell* c) {
     c->pull_refused = 0;
     c->send_refused = 0;
     c->send_done = 0;
+    c->send_waits = NULL;
     uint32_t pos = c->ring_tail;
     uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
     for (uint32_t i = 0; i < n && !c->stopping; i++) {
@@ -2293,6 +2295,9 @@ static void serve_slots(struct cell* c) {
                 slot->result = r;
             }
         } else {
+            if (s.op == SYS_OP_MSG_SEND) {
+                c->send_waits = NULL; /* the op names the message it leaves pending */
+            }
             slot->result = dispatch(c, &s);
             if (s.op == SYS_OP_MSG_RECV && slot->result < 0 && slot->result != SYS_E_CLOSED) {
                 c->pull_refused = 1; /* a WAIT after it in this doorbell does not park (op_wait) */

@@ -134,8 +134,8 @@ int64_t cell_msg_send_wait(
     uint32_t       flags);
 /* The same with the attachments as cell_msg_send_attached takes them,
  * and, when pull is an endpoint, a pull of one credit on it between the
- * send and the WAIT, made only when the send completed at once
- * (SYS_RECV_IF_SENT): a sender that receives next asks for its answer in
+ * send and the WAIT, made when the send completes, not when it was
+ * refused (SYS_RECV_IF_SENT): a sender that receives next asks for its answer in
  * the send's doorbell (docs/mailbox.md 4). */
 int64_t cell_msg_send_pull_wait(
     int64_t                      endpoint,

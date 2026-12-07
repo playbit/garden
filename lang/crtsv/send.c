@@ -7,20 +7,32 @@
  * took: no capability that moves whole (no clone of it made) closes a
  * record another holder or a parked coroutine of this cell still uses, or
  * the receiving side of rc, the record of next, or drops what a record
- * stashed, whose handles would go to sv as drops. rc's own wchan may go
- * whole, the request that carries where to answer: it closes only rc's
- * sending side, unless rc is a duplex boot endpoint, one capability for
- * both sides. A message that would is sent before the WAIT of the recv
- * after it, as without a ride, so that those drops and wakes come before
- * the cell sleeps. */
+ * stashed, whose handles would go to sv as drops; and no side the message
+ * carries as often as it is held, every one of them a clone, lets go of
+ * the side's own capability, a CAP_DROP (g_sv_last_w, g_sv_last_r). rc's
+ * own wchan may go whole, the request that carries where to answer: it
+ * closes only rc's sending side, unless rc is a duplex boot endpoint, one
+ * capability for both sides. A message that would is sent before the
+ * WAIT of the recv after it, as without a ride, so that those drops and
+ * wakes come before the cell sleeps. */
 static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
-        if (x->kind[i] == G_K_CAP || x->made[i]) {
+        if (x->kind[i] == G_K_CAP) {
             continue;
         }
         const struct g_chan* ch = g_chan_at(*x->field[i]);
         int32_t              held = x->kind[i] == G_K_W ? ch->writers : ch->readers;
-        int                  same = ch == rc && (x->kind[i] == G_K_R || rc->sv_w == rc->sv_r);
+        if (x->made[i]) {
+            int32_t carried = 0;
+            for (uint32_t j = 0; j < x->n; j++) { /* Bound: SYS_MSG_CAPS */
+                carried += x->kind[j] == x->kind[i] && g_chan_at(*x->field[j]) == ch;
+            }
+            if (carried >= held) {
+                return 0;
+            }
+            continue;
+        }
+        int same = ch == rc && (x->kind[i] == G_K_R || rc->sv_w == rc->sv_r);
         if (same || held != 1 || ch->recvq != 0 || ch->sendq != 0
             || (x->kind[i] == G_K_R && ch->count != 0))
         {
@@ -64,11 +76,13 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
 
 /* The send of g_sv_msg, n bytes at p with x's handles, ridden with the
  * recv on then (g_sv_then): the send, then's pull of one credit when it
- * has none, and a WAIT as one doorbell. sv makes the pull only when the
- * send completed at once (SYS_RECV_IF_SENT), which is when the coroutine
- * goes on to its recv; behind a refused send, and a pending one, whose
- * coroutine parks on its seq first, nothing is asked, as without the
- * ride. */
+ * has none, and a WAIT as one doorbell. sv makes the pull when the send
+ * completes (SYS_RECV_IF_SENT), which is when the coroutine goes on to
+ * its recv: now, or for a pending send as its TAKEN or CLOSED is owed,
+ * the event the coroutine parks on its seq for, so the credit is counted
+ * asked either way; behind a refused send nothing is asked, as without
+ * the ride. A coroutine canceled while its send is pending leaves the
+ * credit out, as one canceled parked in its recv does. */
 static int64_t g_sv_ride(
     struct g_chan* ch,
     const uint8_t* p,
@@ -79,7 +93,7 @@ static int64_t g_sv_ride(
     int64_t pull = then->credits == 0 ? then->sv_r : 0;
     int64_t r = cell_msg_send_pull_wait(
         ch->sv_w, n != 0 ? p : (const void*)0, (uint64_t)n, x->caps, x->n, flags, pull);
-    if (pull != 0 && r == 0) {
+    if (pull != 0 && r >= 0) {
         then->credits = 1;
         then->asked = g_rings;
     }

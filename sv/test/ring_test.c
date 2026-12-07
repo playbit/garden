@@ -1379,7 +1379,8 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             if (b >= 224) { /* counted and without a credit: what is sent to it waits */
                 s->b = 0;
                 s->flags = SYS_RECV_CANCEL;
-            } else if (b >= 200) { /* made only behind a send of the doorbell taken at once */
+            } else if (b >= 200) { /* made when a send before it in the doorbell completes */
+                s->b = 1;
                 s->flags = SYS_RECV_IF_SENT;
             }
             break;
@@ -2330,13 +2331,13 @@ static void send_mail(uint32_t d, uint32_t from, bool now) {
 static void pull_mail(uint32_t d, uint32_t t, uint32_t credits) {
     struct inbox* b = &mail.inbox[d];
     take_mail(t, DIRECTIONS); /* the doorbell observes any earlier tail release before the pull */
-    if (credits != 0 && credits + b->credits[t] <= SYS_CQ_ENTRIES) {
+    if (credits != 0 && 1 + b->credits[t] <= SYS_CQ_ENTRIES) {
         /* With no send before it in its doorbell, a pull that asks for one
          * is no op: no credit, no delivery, standing or counted as before. */
         int64_t none = mail_op(
             SENDERS + t,
             (struct sys_slot){
-                .op = SYS_OP_MSG_RECV, .a = b->recv[t], .b = credits, .flags = SYS_RECV_IF_SENT });
+                .op = SYS_OP_MSG_RECV, .a = b->recv[t], .b = 1, .flags = SYS_RECV_IF_SENT });
         CHECK(none == 0);
         check_mail();
     }
@@ -2469,9 +2470,6 @@ static void close_with_two_queued(uint32_t d, uint32_t first, bool delayed) {
     }
 }
 
-/* On a bidirectional channel, a pending send's TAKEN and a peer's reply
- * compete for the next free slot on the same CQ (docs/mailbox.md 4).
- * Start with empty CQs and retire one entry per doorbell. */
 /* One doorbell of n slots, as mail_op rings one: each slot's result. */
 static void mail_ops(uint32_t slot, const struct sys_slot* ops, uint32_t n, int64_t* results) {
     struct cell* c = sv_cell(slot);
@@ -2491,20 +2489,24 @@ static void mail_ops(uint32_t slot, const struct sys_slot* ops, uint32_t n, int6
 }
 
 /* A MSG_RECV with SYS_RECV_IF_SENT behind a MSG_SEND of its doorbell
- * (docs/mailbox.md 4): made when the send completed at once, so that the
- * answer B queued arrives; no op behind a pending send and behind a
- * refused one, the answer left in B's queue; and refused with CANCEL. A
- * counted with no credit on each channel, so that only a pull lets in
- * what B sends; B counted too on the unbuffered one, so that A's send
- * there pends. */
+ * (docs/mailbox.md 4). A is counted with no credit on each channel, so
+ * that only a pull lets in the answer B queued first. Taken at once: the
+ * pull is made in the doorbell, and a second such MSG_RECV behind the
+ * same send is no op. Pending (B counted too, on an unbuffered channel):
+ * nothing in the doorbell; B's take makes it, so that A's CQ has the
+ * TAKEN and then the answer. Pending, B's end then dropped: the CLOSED
+ * the send is owed makes it, and the answer, which outlives its sender,
+ * still comes. Refused: no op, the answer left in B's queue. The op is
+ * refused with CANCEL, and with b other than 1. */
 static void pull_if_sent(void) {
     struct cell*    a = sv_cell(0);
     struct cell*    b = sv_cell(1);
     uint32_t        both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
-    struct sys_slot ops[2];
-    int64_t         r[2];
+    struct sys_slot ops[3];
+    int64_t         r[3];
     int64_t         last = 0;
-    for (uint32_t depth = 0; depth < 3; depth++) { /* taken at once, pending, refused */
+    for (uint32_t how = 0; how < 4; how++) { /* at once, pending, pending and closed, refused */
+        int pending = how == 1 || how == 2;
         for (uint32_t k = 0; k < 2; k++) { /* earlier runs' events read, and what they let in */
             a->ring->cq_tail = a->cq_head;
             b->ring->cq_tail = b->cq_head;
@@ -2513,32 +2515,51 @@ static void pull_if_sent(void) {
         a->ring->cq_tail = a->cq_head;
         b->ring->cq_tail = b->cq_head;
         uint32_t left, right;
-        object_create_channel(depth == 1 ? 0 : 1, 0, &a->share, &left, &right);
+        object_create_channel(pending ? 0 : 1, 0, &a->share, &left, &right);
         int64_t ah = give(a, left, both), bh = give(b, right, both);
+        last = ah;
         CHECK(
             mail_op(
                 0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .flags = SYS_RECV_CANCEL })
             == 0);
-        if (depth == 1)
+        if (pending)
             CHECK(
                 mail_op(
                     1,
                     (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .flags = SYS_RECV_CANCEL })
                 == 0);
-        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = bh }) >= 0);
+        int64_t answer = mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = bh });
+        CHECK(answer >= 0);
         uint32_t before = a->cq_head;
-        ops[0] =
-            (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = ah, .flags = depth == 2 ? 0x80 : 0 };
+        ops[0] = (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = ah, .flags = how == 3 ? 0x80 : 0 };
         ops[1] =
             (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = 1, .flags = SYS_RECV_IF_SENT };
-        mail_ops(0, ops, 2, r);
-        CHECK(depth == 0 ? r[0] == 0 : depth == 1 ? r[0] > 0 : r[0] == SYS_E_INVALID);
-        CHECK(r[1] == 0);
-        CHECK(a->cq_head == before + (depth == 0 ? 1 : 0));
-        if (depth == 0) {
+        ops[2] = ops[1];
+        mail_ops(0, ops, 3, r);
+        CHECK(how == 0 ? r[0] == 0 : pending ? r[0] > 0 : r[0] == SYS_E_INVALID);
+        CHECK(r[1] == 0 && r[2] == 0);
+        CHECK(a->cq_head == before + (how == 0 ? 1 : 0));
+        if (how == 0) {
             const struct sys_event* e = mail_event(a, before);
             CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ah);
         }
+        if (!pending)
+            continue;
+        if (how == 1) {
+            CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 1 }) == 0);
+        } else {
+            CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bh }) == 0);
+        }
+        CHECK(a->cq_head == before + 2 && a->pending == 0);
+        const struct sys_event* note = mail_event(a, before);
+        uint64_t                seq;
+        CHECK(note->kind == (how == 1 ? SYS_EVENT_TAKEN : SYS_EVENT_CLOSED));
+        CHECK(note->endpoint == (uint64_t)ah && note->size == sizeof seq);
+        memcpy(&seq, note->payload, sizeof seq);
+        CHECK(seq == (uint64_t)r[0]);
+        const struct sys_event* e = mail_event(a, before + 1);
+        CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ah);
+        CHECK(answer == 0 || e->seq == (uint64_t)answer);
     }
     CHECK(
         mail_op(
@@ -2548,8 +2569,17 @@ static void pull_if_sent(void) {
                 .a = (uint64_t)last,
                 .flags = SYS_RECV_CANCEL | SYS_RECV_IF_SENT })
         == SYS_E_INVALID);
+    CHECK(
+        mail_op(
+            0,
+            (struct sys_slot){
+                .op = SYS_OP_MSG_RECV, .a = (uint64_t)last, .b = 2, .flags = SYS_RECV_IF_SENT })
+        == SYS_E_INVALID);
 }
 
+/* On a bidirectional channel, a pending send's TAKEN and a peer's reply
+ * compete for the next free slot on the same CQ (docs/mailbox.md 4).
+ * Start with empty CQs and retire one entry per doorbell. */
 static void reply_after_completion(void) {
     struct cell* a = sv_cell(0);
     struct cell* b = sv_cell(1);

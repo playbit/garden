@@ -217,7 +217,10 @@ struct message {
     uint32_t       sender; /* the sender's slot; UINT32_MAX for a message of sv's */
     uint64_t       sender_incarnation;
     uint64_t       sender_handle; /* what the sender's TAKEN or CLOSED names */
-    uint8_t        payload[SYS_MSG_MAX];
+    uint64_t       then_pull;     /* a handle of the sender's with RECV that one credit is */
+                                  /* pulled on when the send completes, 0 for none: a */
+                                  /* MSG_RECV with SYS_RECV_IF_SENT behind it (op_msg_recv) */
+    uint8_t payload[SYS_MSG_MAX];
 };
 
 struct queue {

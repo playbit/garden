@@ -199,10 +199,10 @@ sequenceDiagram
   so a send or a pull pushed long before its `WAIT` is still the
   `WAIT`'s. A pull pushed before the two (`cell_msg_recv`, section 4)
   goes out with them. A pull pushed between the two with
-  `SYS_RECV_IF_SENT` is made only when that send completed at once,
-  section 4: a sender that receives next asks for its answer in the same
-  exit, and asks nothing when it sent nothing or still waits for its
-  TAKEN. What it saves is in
+  `SYS_RECV_IF_SENT` is made when that send completes, at once or as
+  its TAKEN or CLOSED is owed, section 4: a sender that receives next
+  asks for its answer in the same exit, and its credit is out from when
+  it would have reached its receive, not before. What it saves is in
   docs/measurements/send-wait-one-doorbell.md and hand-off.md: the exits
   of a round trip halve, and `sv` hands the thread of a cell that ends a
   doorbell so to the one cell the doorbell woke (docs/m3.md 2, the
@@ -281,10 +281,15 @@ sequenceDiagram
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
   to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the slot's flags
   `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint;
-  `SYS_RECV_IF_SENT` makes the pull only when the latest `MSG_SEND` before
-  it in the same doorbell completed at once, result 0, and is otherwise no
-  op, result 0, standing or counted as the cell was (the two flags
-  together are `SYS_E_INVALID`).
+  `SYS_RECV_IF_SENT`, with b = 1, ties the pull to the latest `MSG_SEND` before it in
+  the same doorbell that no such `MSG_RECV` followed yet: the pull is made
+  now when that send completed at once (or has completed since), and is
+  left on its message when it is pending, made as its TAKEN or CLOSED is
+  owed and before that event is on the CQ, unless the handle has left the
+  cell or its credits are at the bound by then; behind a refused send, or
+  none, the op does nothing. Its result is 0 unless the pull is made now,
+  and standing or counted the cell stays as it was until the pull is
+  made (the two flags together are `SYS_E_INVALID`).
   The first `MSG_RECV` a cell makes on an endpoint turns it from standing
   to counted on that endpoint, for good: until it holds no capability on
   the endpoint, after which a capability it gets again starts it standing
