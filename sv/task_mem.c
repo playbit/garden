@@ -182,13 +182,9 @@ void vm_code_sync(const uint8_t* at, uint64_t size) {
  * aliasing (arch/arm64/kernel/cpuinfo.c, ICACHEF_ALIASING) and for which
  * it invalidates the whole cache (IC IALLU), which EL0 cannot. */
 bool vm_code_shareable(void) {
-    static int pipt = -1;
-    if (pipt < 0) {
-        uint64_t ctr;
-        __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
-        pipt = ((ctr >> 14) & 3) == 3;
-    }
-    return pipt == 1;
+    uint64_t ctr;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    return ((ctr >> 14) & 3) == 3;
 }
 
 int64_t task_discard(uint8_t* at, uint64_t size) {

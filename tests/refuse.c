@@ -7,7 +7,9 @@
  * this cell's table, and must then succeed. Alone the host refuses nothing
  * and every spawn succeeds at once; with refuse=<n> before the binary sv
  * refuses the n-th of those host calls in place of making it (sv/vm.h), so
- * the injecting call fails once. Values 1..11 cover a new slot (thread,
+ * the injecting call fails once. The numbers are a host's that shares the
+ * binary (cell/sys.h, SYS_BINARY_SHARED); one that copies it makes no view
+ * and one grant fewer. Values 1..11 cover a new slot (thread,
  * RAM, sv's view of the shared binary, two pipes, clone, pidfd, eventfd
  * and three grants: the shared binary, the rest of the start's blocks and
  * the boot state; cell/sys.h, SYS_BINARY_SHARED). Values 12..20 cover a

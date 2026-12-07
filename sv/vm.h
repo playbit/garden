@@ -72,7 +72,7 @@ int64_t vm_view(uint8_t* at, uint64_t size, const uint8_t* source);
 void vm_code_sync(const uint8_t* at, uint64_t size);
 /* Whether vm_code_sync through sv's address of a page reaches every
  * address of it: an instruction cache indexed and tagged by the physical
- * address. Read from CTR_EL0 once. */
+ * address, as CTR_EL0 says. */
 bool vm_code_shareable(void);
 
 /* A sealed task with regions mapped, 2 or 3: the start's RAM from its
