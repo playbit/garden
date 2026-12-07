@@ -238,14 +238,14 @@ fn flows = {
   put line
   flowtick = flowtick + 1
   store.advance 0 flowtick
-  assert store.nodes[i].moving && color 42 != A && color 42 != B
+  assert store.nodes[i].moving && store.unhalf (color 42 >> 32 & 0xFFFF) > 0.8 && store.unhalf (color 42 & 0xFFFF) > 0 && color 42 >> 16 & 0xFFFF == 0
   rest ()
   assert color 42 == A
   line.parent = 40
   put line
   flowtick = flowtick + 1
   store.advance 0 flowtick
-  assert store.nodes[i].moving && color 42 != A && color 42 != B
+  assert store.nodes[i].moving && store.unhalf (color 42 & 0xFFFF) > 0.8 && store.unhalf (color 42 >> 32 & 0xFFFF) > 0 && color 42 >> 16 & 0xFFFF == 0
   rest ()
   assert color 42 == B
   let _ = store.point 0 0 0

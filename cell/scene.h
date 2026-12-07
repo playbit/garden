@@ -300,10 +300,10 @@ struct scene_ring {
  * such a group is in its states from then, and one moved out no longer.
  * Its own put takes it to the look it has there by the put's curve, as
  * to its place; a look that changes with no put of the node, since one
- * over it moved, changes at once. When the node the pointer is on, or the held one, is
- * deleted or put as another kind, its parent stands for it until the
- * pointer is found again, so what showed a group's states with it keeps
- * them meanwhile.
+ * over it moved, changes at once. When the node the pointer is on, or
+ * the held one, is deleted or put as another kind, its parent stands
+ * for it until the pointer is found again, so what showed a group's
+ * states with it keeps them meanwhile.
  *
  * A color is for a node that has one of its own, and a source for a box
  * an image fills, a rectangle of that image as a node's source is; a
