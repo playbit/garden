@@ -10,7 +10,7 @@
 -- run: scenemotion: three springs and five curves within <n> millionths of a unit of their equations at every tick
 -- run: scenemotion: a put to a moving spring went on from where it was and as fast, within <n> millionths
 -- run: scenemotion: a frame four ticks late showed what its tick's number says
--- run: scenemotion: a spring put again in a scene not advanced for a second went on as fast as it was, and so with the period halved meanwhile, within <n> millionths
+-- run: scenemotion: a spring put again in a scene not advanced for a second went on as fast as it was, whatever the period became meanwhile, within <n> millionths
 -- run: scenemotion: each came to rest at its record's bits, and stayed
 -- run: scenemotion: a node put at a start and then at its target in one frame moved from the start
 -- run: scenemotion: a color moved premultiplied
@@ -18,7 +18,7 @@
 -- run: scenemotion: a node put to exit went when it came to rest, and one put again stayed
 -- run: scenemotion: a moving node put to exit went when its motion ended, and the mount that named a CELL node went with it
 -- run: scenemotion: springs of 67 ms and of 49 days put one after the other 20 times stayed within twice the range
--- run: scenemotion: a period halved under a curve and a spring moved neither, within <n> millionths, and both rested at their records
+-- run: scenemotion: a period halved under a curve and a spring, and doubled and made seven thirds under a spring, moved none, within <n> millionths, and each rested at its record
 -- run: scenemotion: 1000 moving nodes advanced in <n> us a tick
 -- Springs that swing, that do not, and that are slower still; then the curves.
 fn main = {
@@ -176,7 +176,8 @@ fn retargets = {
 -- A scene nobody shows is not advanced while another is, as a client
 -- a home hides. A put to its spring then goes on from where the
 -- scene last showed it and as fast as it was going there, and the same
--- when the display's period halved while the scene sat out.
+-- when the display's period changed while the scene sat out: to half,
+-- to twice, and to seven thirds, which is no whole count of ticks.
 fn late = {
   use std.scene.store std.scene
   store.make 1
@@ -203,8 +204,9 @@ fn late = {
   let was = store.period
   let unit = float was / 1000000000
   var worst = float 0
-  for halved in 0..2 {
-    let id = u32 (31 + halved)
+  for round in 0..4 {
+    let period = if round == 1 then was / 2 else if round == 2 then was * 2 else if round == 3 then was * 7 / 3 else was
+    let id = u32 (31 + round)
     assert store.put 1 (box id 0 40) "" 0 scene.NoReason == scene.NoReason
     tick = tick + 1
     store.advance 0 tick
@@ -225,14 +227,14 @@ fn late = {
       tick = tick + 1
       store.advance 0 tick
     }
-    if halved == 1 then store.setperiod (was / 2)
-    let now = if halved == 1 then unit / 2 else unit
+    store.setperiod period
+    let now = float period / 1000000000
     far.x = 50
     far.duration = 300
     far.bounce = 0
     assert store.put 1 far "" 0 scene.NoReason == scene.NoReason
     body.x = body.x + 200 - 50
-    for _ in 0..80 {
+    for _ in 0..90 {
       tick = tick + 1
       store.advance 1 tick
       let want = 50 + swing (ref body) 0.3 0 now
@@ -243,7 +245,7 @@ fn late = {
     store.setperiod was
   }
   assert worst < 0.0005
-  print "scenemotion: a spring put again in a scene not advanced for a second went on as fast as it was, and so with the period halved meanwhile, within " (int (worst * 1000000)) " millionths\n"
+  print "scenemotion: a spring put again in a scene not advanced for a second went on as fast as it was, whatever the period became meanwhile, within " (int (worst * 1000000)) " millionths\n"
 }
 
 -- A node put at a start and then at its target with a curve, before a
@@ -442,9 +444,11 @@ fn pumped = {
 -- The display's period halves while a curve and a spring are under way,
 -- as a window moved to a faster screen has it: each goes on from where
 -- it was, the spring as its equation of motion has it at the new ticks,
--- and both rest at their records.
+-- and both rest at their records. Then a spring through a period
+-- doubled, as a window moved to a slower screen has it after an odd
+-- count of ticks, and through one made seven thirds.
 fn periods = {
-  use std.scene.store
+  use std.scene.store std.scene
   let was = store.period
   let unit = float was / 1000000000
   var tick = u64 19000
@@ -452,11 +456,11 @@ fn periods = {
   put (box 81 0 20)
   store.advance 0 tick
   var line = box 80 600 0
-  line.curve = std.scene.Linear
+  line.curve = scene.Linear
   line.duration = 1000
   put line
   var spring = box 81 600 20
-  spring.curve = std.scene.Spring
+  spring.curve = scene.Spring
   spring.duration = 1000
   spring.bounce = 0.3
   put spring
@@ -482,7 +486,35 @@ fn periods = {
   }
   assert worst < 0.0005 && rested >= 59 && rested <= 61 && store.nodes[store.node 0 80].cur[0] == 600 && !store.nodes[store.node 0 81].moving
   store.setperiod was
-  print "scenemotion: a period halved under a curve and a spring moved neither, within " (int (worst * 1000000)) " millionths, and both rested at their records\n"
+  for round in 0..2 {
+    let period = if round == 0 then was * 2 else was * 7 / 3
+    let id = u32 (83 + round)
+    put (box id 0 60)
+    tick = tick + 1
+    store.advance 0 tick
+    var swung = box id 200 60
+    swung.curve = scene.Spring
+    swung.duration = 600
+    swung.bounce = 0.3
+    put swung
+    var b = Body { x = -200, v = 0 }
+    for _ in 0..9 {
+      tick = tick + 1
+      store.advance 0 tick
+      let _ = swing (ref b) 0.6 0.3 unit
+    }
+    store.setperiod period
+    for _ in 0..120 {
+      tick = tick + 1
+      store.advance 0 tick
+      let want = 200 + swing (ref b) 0.6 0.3 (float period / 1000000000)
+      let i = store.node 0 id
+      if store.nodes[i].moving then worst = larger worst (float store.nodes[i].cur[0] - want) else assert store.nodes[i].cur[0] == 200 && larger 0 (200 - want) < 0.005
+    }
+    store.setperiod was
+  }
+  assert worst < 0.0005
+  print "scenemotion: a period halved under a curve and a spring, and doubled and made seven thirds under a spring, moved none, within " (int (worst * 1000000)) " millionths, and each rested at its record\n"
 }
 
 -- What a tick costs while 1,000 nodes move by one spring.

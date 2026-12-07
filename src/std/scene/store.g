@@ -68,7 +68,7 @@ global lastlifetime u64 = 0
 -- And the frames composited so far, which whoever draws counts.
 global period u64 = 16666667
 
-global now arr 7 int = arr 7 int
+global now arr 7 float = arr 7 float
 global composited int = 0
 
 -- Whether a node of each scene moves or is to go when it rests, so that
@@ -527,15 +527,17 @@ fn near g int -> float = if g == 4 then 0.000244140625 else 0.00390625
 -- a spring's bounce; the tick it started at, which is the one before
 -- the first frame that showed it, not known while it is pending, put
 -- and not yet met by a frame; and how many ticks after its start it
--- rests. The start is below zero for a motion that a shorter period
--- found further along than ticks had been counted (setperiod).
+-- rests. Both are whole until the display's period changes under the
+-- motion: they are then what they were in ticks of the new period,
+-- which need not be whole, and a start may fall before tick 0
+-- (setperiod).
 type Track = rec
   curve Curve,
   pending bool,
   seconds float,
   bounce float,
-  start int,
-  settle u64
+  start float,
+  settle float
 
 -- A binary16 as a number: an infinity or a NaN, which only an alpha may
 -- be, as 0.
@@ -819,7 +821,7 @@ fn retarget i int, r scene.Node = {
     if going.curve == NoCurve || !going.pending then {
       var c = Coef { }
       let ticks = since now[i / NODES] going.start
-      if going.curve != NoCurve then c = coef going.curve going.seconds going.bounce (float ticks * unit)
+      if going.curve != NoCurve then c = coef going.curve going.seconds going.bounce (ticks * unit)
       for s in a..b {
         nodes[i].vel[s] = f32 (within (c.dp * (float nodes[i].began[s] - float was[s]) + c.dq * float nodes[i].vel[s]) FASTEST)
         nodes[i].began[s] = nodes[i].cur[s]
@@ -837,7 +839,7 @@ fn retarget i int, r scene.Node = {
 -- says EXIT goes, with what is under it, once it is at rest. A scene
 -- none of whose nodes moves or is to go is not looked through.
 fn advance k int, tick u64 = {
-  now[k] = int tick
+  now[k] = float tick
   if !lively[k] then return
   lively[k] = false
   let unit = float period / 1000000000
@@ -860,18 +862,18 @@ fn advance k int, tick u64 = {
           }
           let tr = nodes[i].tracks[g]
           nodes[i].tracks[g].pending = false
-          nodes[i].tracks[g].start = int tick - 1
-          nodes[i].tracks[g].settle = settles tr.curve tr.seconds tr.bounce (far / near g) (fast / near g) unit
+          nodes[i].tracks[g].start = float tick - 1
+          nodes[i].tracks[g].settle = float (settles tr.curve tr.seconds tr.bounce (far / near g) (fast / near g) unit)
         }
         let tr = nodes[i].tracks[g]
-        let ticks = since (int tick) tr.start
+        let ticks = since (float tick) tr.start
         if ticks >= tr.settle then {
           nodes[i].tracks[g] = Track { }
           for s in a..b { nodes[i].cur[s] = to[s] }
           continue
         }
         still = true
-        let c = coef tr.curve tr.seconds tr.bounce (float ticks * unit)
+        let c = coef tr.curve tr.seconds tr.bounce (ticks * unit)
         for s in a..b {
           nodes[i].cur[s] = f32 (within (float to[s] + c.p * (float nodes[i].began[s] - float to[s]) + c.q * float nodes[i].vel[s]) REACH)
         }
@@ -900,38 +902,22 @@ fn setperiod ns u64 = {
   if ns == 0 || ns == period then return
   let ratio = float period / float ns
   period = ns
-  var last = 0
+  var last = float 0
   for k in 0..SCENES { if now[k] > last then last = now[k] }
   for i in 0..nodes.len {
     if !nodes[i].used || !nodes[i].moving then continue
     for g in 0..TRACKS {
       let tr = nodes[i].tracks[g]
       if tr.curve == NoCurve || tr.pending then continue
-      let ran = since last tr.start
-      let left = if tr.settle > ran then tr.settle - ran else 0
-      let ranthen = rescaled ran ratio false
-      nodes[i].tracks[g].start = last - int ranthen
-      nodes[i].tracks[g].settle = ranthen + rescaled left ratio true
+      nodes[i].tracks[g].start = last - (last - tr.start) * ratio
+      nodes[i].tracks[g].settle = tr.settle * ratio
     }
   }
-  for k in 0..SCENES { now[k] = last - int (rescaled (u64 (last - now[k])) ratio false) }
+  for k in 0..SCENES { now[k] = last - (last - now[k]) * ratio }
 }
 
 -- The ticks from a track's start to tick, none before it.
-fn since tick int, start int -> u64 = {
-  let ran = tick - start
-  if ran <= 0 then 0 else u64 ran
-}
-
--- ticks of one period as ticks of another, ratio the first over the
--- second: the nearest, or the next whole one up, and no more than a
--- motion lasts.
-fn rescaled ticks u64, ratio float, up bool -> u64 = {
-  let v = float ticks * ratio
-  if v >= float LASTS then return LASTS
-  let whole = u64 v
-  if up then if float whole < v then whole + 1 else whole else u64 (math.nearest v)
-}
+fn since tick float, start float -> float = if tick > start then tick - start else 0
 
 -- A scroll group's scroll set to v along an axis, as the wheel sets it:
 -- there at once, and whatever motion its scroll was in is over.
