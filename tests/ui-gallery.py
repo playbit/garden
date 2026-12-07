@@ -105,7 +105,7 @@ def rest(name, before, seconds=20.0):
 def point(name, label, click):
     """Move the pointer to the text `label`, where the inspector's tree says it is, and click it or not."""
     tree = garden("tree", "-n", name).stdout
-    at = re.search(r"text at (-?[\d.]+),(-?[\d.]+) [^\n]*\"" + re.escape(label) + "\"$", tree, re.M)
+    at = re.search(r"glyph-run at (-?[\d.]+),(-?[\d.]+) [^\n]*\"" + re.escape(label) + "\"$", tree, re.M)
     if at is None:
         sys.exit(f"ui-gallery: FAILED: no text {label!r} in the tree:\n{tree[-1500:]}")
     garden("input", "-n", name, f"move {round(float(at[1])) + 4} {round(float(at[2])) + 6}", *(["down left", "up left"] if click else []))
@@ -114,7 +114,7 @@ def point(name, label, click):
 def wheel(name, label, dy):
     """Move the pointer onto the first text `label` that is whole in view, and turn the wheel by dy pixels, or not for 0."""
     tree = garden("tree", "-n", name).stdout
-    at = re.search(r"text at \S+ visible (\d+),(\d+) \d+x1[0-9] [^\n]*\"" + re.escape(label) + "\"$", tree, re.M)
+    at = re.search(r"glyph-run at \S+ \S+ visible (\d+),(\d+) \d+x1[0-9] [^\n]*\"" + re.escape(label) + "\"$", tree, re.M)
     if at is None:
         sys.exit(f"ui-gallery: FAILED: no text {label!r} in view in the tree:\n{tree[-1500:]}")
     garden("input", "-n", name, f"move {int(at[1]) + 4} {int(at[2]) + 6}", *([f"wheel 0 {dy}"] if dy else []))
@@ -143,7 +143,7 @@ def scrolled(name):
 def counts(name):
     """The texts of the tree that are whole numbers, in its order."""
     tree = garden("tree", "-n", name).stdout
-    return re.findall(r"text at [^\n]*\"(\d+)\"$", tree, re.M)
+    return re.findall(r"glyph-run at [^\n]*\"(\d+)\"$", tree, re.M)
 
 
 # The library's pages after Motion: what is done, and the name the frame it rests at is hashed under, None for none.
@@ -172,7 +172,7 @@ def looks(name):
     tree = garden("tree", "-n", name).stdout
     found = []
     for label in ("Press", "A row"):
-        text = re.search(r"text at \S+ visible (\d+),(\d+) \S+ color (\w+) \"" + re.escape(label) + "\"$", tree, re.M)
+        text = re.search(r"glyph-run at \S+ \S+ visible (\d+),(\d+) \S+ color (\w+) \"" + re.escape(label) + "\"$", tree, re.M)
         if text is None:
             sys.exit(f"ui-gallery: FAILED: no text {label!r} in the tree:\n{tree[-1500:]}")
         x, y = int(text[1]), int(text[2])

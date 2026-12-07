@@ -1,7 +1,8 @@
 # Scalable text and icons in Garden
 
-Home shapes horizontal Latin text on the CPU, varies Inter weight, and
-shapes and paints mixed text and Noto COLRv1 emoji. Remaining work covers
+The UI kit shapes all of its text on the CPU, horizontal Latin in Inter
+at the weight asked for, and shapes and paints mixed text and Noto COLRv1
+emoji. Remaining work covers
 one test-suite cleanup and a GPU shaping experiment.
 
 ## Implemented rendering and editing

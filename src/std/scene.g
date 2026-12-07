@@ -147,7 +147,10 @@ type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRu
 -- A glyph of a GlyphRun, whose resource is the sfnt hash, em the em's size
 -- and weight the normalized Inter weight plus 16384, or zero for a color
 -- font. x/y place the baseline in signed 26.6 units from the node's top
--- left. The node's rectangle encloses logical advance and ink.
+-- left. The node's rectangle encloses logical advance and ink. After
+-- the placements the payload may say what the glyphs show: the node's
+-- saidsize bytes of UTF-8, which the scene does not draw and the
+-- inspector's tree gives (cell/scene.h, said_size).
 type Placement = rec id u32, x i32, y i32
 
 const PLACEMENT int = 12
@@ -234,7 +237,8 @@ type Node = rec
   cell u32,
   resource arr 32 byte,
   bounce f32,
-  reserved arr 6 u32
+  saidsize u32,
+  reserved arr 5 u32
 
 -- The same radius at each corner of a box.
 fn round r f32 -> arr 4 f32 = {

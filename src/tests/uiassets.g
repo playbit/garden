@@ -1,6 +1,7 @@
--- tests.uiassets: the kit's font and icons on screen (docs/home.md 5).
--- A compositor client that sends std.ui.font and std.ui.icons as resources
--- and draws every glyph, white on the dark background and dark on a light
+-- tests.uiassets: the kit's text and icons on screen (docs/home.md 5).
+-- A compositor client that sends std.ui.icons as a resource and draws
+-- the printable ASCII characters in the kit's text, white on the dark
+-- background and dark on a light
 -- panel, and all of the icons in a grid, black on a light panel and white
 -- on the dark background, each at its size. It presents once and stays
 -- until its instance is halted, redrawing the background when its tile
@@ -12,7 +13,7 @@
 -- run: uiassets: on screen
 
 -- What a list of apps shows of this program, and the program.
-const APP App = App { name = "UI assets", about = "The kit's font and icons on screen", main = prog main }
+const APP App = App { name = "UI assets", about = "The kit's text and icons on screen", main = prog main }
 
 -- Exercise an outline's complete lifetime through the kit and compositor.
 fn main = {

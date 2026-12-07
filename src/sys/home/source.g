@@ -659,11 +659,11 @@ fn nodepage e int, w int = {
       }
       if more > 0 then ui.text (look.num2 more " more, not shown") look.GREY
     } else {
-      let cols = look.max 1 ((w - 2 * PADX) / std.text.departure.CELLW)
-      real.fitto cols
+      let width = look.max 1 (w - 2 * PADX)
+      real.fitto (columnsof width)
       let full = data.fullname e
-      let version = ui.mix (ui.mix (u64 data.nodeserial) (u64 data.nodetext.len)) (ui.mix (ui.mix (u64 data.nrefs) (u64 cols)) (u64 ui.count))
-      ui.memo 1 version ui.Box { w = ui.FILL } { code data.nodetext cols (space full) }
+      let version = ui.mix (ui.mix (u64 data.nodeserial) (u64 data.nodetext.len)) (ui.mix (ui.mix (u64 data.nrefs) (u64 width)) (u64 ui.count))
+      ui.memo 1 version ui.Box { w = ui.FILL } { code data.nodetext width (space full) }
     }
   }
 }
@@ -773,10 +773,20 @@ fn programof e int -> int = {
 -- look.pane's padding at either side.
 const PADX int = 16
 
--- A definition's text, a line at a time in cols columns, each name that
--- one of the node's Refers to names a link to it; at most LINES of them
--- and while the page has room (PAGESTOP), then how many more there are.
-fn code text str, cols int, home str = {
+-- The columns of code width units hold, for lang to lay a definition
+-- out at (real.fitto): as many as of an average letter, whose width is
+-- measured once.
+global letterw int
+
+fn columnsof width int -> int = {
+  if letterw == 0 then letterw = std.ui.wide "abcdefghijklmnopqrstuvwxyz"
+  look.max 1 (width * 26 / letterw)
+}
+
+-- A definition's text, a line at a time width wide, each name that one
+-- of the node's Refers to names a link to it; at most LINES of them and
+-- while the page has room (PAGESTOP), then how many more there are.
+fn code text str, width int, home str = {
   var uses = arr LINES str
   var count = 0
   var s = 0
@@ -789,7 +799,7 @@ fn code text str, cols int, home str = {
       let row = text[s..e]
       let lead = indent row
       count = usescope uses count row lead
-      codeline row (line * 1000) cols lead uses[0..count] home
+      codeline row (line * 1000) width lead uses[0..count] home
       shown = shown + 1
     }
     line = line + 1
@@ -801,41 +811,35 @@ fn code text str, cols int, home str = {
 const LINES int = 200
 
 -- How far a line's rows after its first are indented past the line's
--- own indent, in columns.
-const HANG int = 4
+-- own indent, in units.
+const HANG int = 24
 
--- A line of text in rows of at most cols columns: the line broken at the
--- last space a row holds, or where it ends when it holds none, each row
--- after the first indented HANG columns past the line's own indent, its
--- leading spaces dropped. lang laid the text out at cols already
--- (real.fitto), so a line that fits is one row, and only what lang cannot
--- break, a long string or name, a call's arguments, comes here longer.
-fn codeline s str, base int, cols int, lead int, uses view str, home str = {
-  let hang = look.min (lead + HANG) (cols / 2)
-  var a = 0
+-- A line of text in rows at most width wide, shaped and wrapped as the
+-- kit wraps a paragraph (std.ui.latin.wrap): at the last space a row
+-- holds, or where it ends when it holds none, each row after the first
+-- indented HANG past the line's own indent by a box, its leading spaces
+-- dropped. lang laid the text out for this width already (real.fitto),
+-- so a line that fits is one row, and only what lang cannot break, a
+-- long string or name, a call's arguments, comes here longer.
+fn codeline s str, base int, width int, lead int, uses view str, home str = {
+  use std.ui
+  var run = ui.latin.shaperun s (ui.latin.medium ())
+  let n = run.glyphs.len
+  let hang = look.min (ui.latin.across (std.text.caretx (ref run) lead) + HANG) (width / 2)
+  var g = 0
   loop {
-    use std.ui
-    let room = if a == 0 then cols else cols - hang
-    let b = if s.len - a <= room then s.len else breakat s a room (if a == 0 then lead else 0)
+    let room = if g == 0 then width else width - hang
+    let stop, _ = ui.latin.wrap (ref run) g room
+    let a = if g < n then run.glyphs[g].cluster else s.len
+    let b = if stop < n then run.glyphs[stop].cluster else s.len
     ui.box ui.Box { row = true, h = LINEHEIGHT, across = ui.Center } {
-      if a > 0 then ui.rect ui.Box { w = hang * std.text.departure.CELLW }
+      if g > 0 then ui.rect ui.Box { w = hang }
       codepiece s a b base uses home
     }
-    a = b
-    while a < s.len && s[a] == 32 { a = a + 1 }
-    if a >= s.len then break
+    g = stop
+    while g < n && s[run.glyphs[g].cluster] == 32 { g = g + 1 }
+    if g >= n then break
   }
-}
-
--- Where a row of s that starts at a and holds room columns ends: at the
--- last space in it past skip columns of indent, else at room.
-fn breakat s str, a int, room int, skip int -> int = {
-  var j = a + room
-  while j > a + skip {
-    if s[j] == 32 then return j
-    j = j - 1
-  }
-  a + room
 }
 
 -- The bytes a to b of line s as runs of plain text and links, the links
@@ -1001,9 +1005,7 @@ fn edgelist e int, dir data.Direction, title str = {
           ui.cut (last data.refs[r].name) look.BLACK ui.Start
           if !data.same ns home then {
             let where = look.path ns
-            ui.box ui.Box { w = look.min (where.len * std.text.departure.CELLW) WHEREW } {
-              ui.cut where look.GREY ui.End
-            }
+            ui.box ui.Box { maxw = WHEREW } { ui.cut where look.GREY ui.End }
           }
         }
       }

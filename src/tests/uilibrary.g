@@ -9,9 +9,9 @@
 -- run: uilibrary: a box came in by two puts, moved with what is in it by one, went out by one put with EXIT and no delete, and its id's next node was put and deleted first
 -- run: uilibrary: a box that moves and scrolls keeps its own box out of what scrolls, and with no height sends nothing the scene refuses
 -- run: uilibrary: a cell's picture in a box that went out went at once, and after other nodes took its ids the scene holds the kit's <n> nodes and no other
--- run: ui: more than 262144 bytes of text in a description: the rest is cut
+-- run: ui: more than 65536 bytes of text in a description: the rest is cut
 -- run: uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys
--- run: ui: more than 262144 bytes of text in a description: the rest is cut
+-- run: ui: more than 65536 bytes of text in a description: the rest is cut
 -- run: ui: more than 4096 elements in a description: the last 4 are not shown
 -- run: ui: 71 nodes of the description are not shown: the compositor holds 4096 a client
 -- run: uilibrary: a kept block was described again after a description that cut its text and one that left elements of it out, and its list asked for rows after one whose nodes the scene did not all hold and one that gave it no height
@@ -54,7 +54,7 @@ const INK u64 = 0x3C00000000000000
 
 fn main = {
   var name = arr 32 byte
-  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 800, h = 400 } name name
+  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 800, h = 400 } name
   std.scene.store.make 0
   shares ()
   lists ()
@@ -72,24 +72,24 @@ fn main = {
 fn frame = {
   count = 0
   std.ui.describe { view () }
-  std.ui.changes { remove id n _ =>
+  std.ui.changes { remove id n payload =>
     if count == records.len then push records Sent { remove, id, n } else records[count] = Sent { remove, id, n }
     count = count + 1
-    taken remove id n
+    taken remove id n payload
   }
 }
 
--- A record as the scene takes it: every node but a text's and an
--- icon's, which want a font and an image the test has not sent, goes
--- into scene 0 of std.scene.store,
--- the compositor's own, which must take it. So a record a compositor
--- would refuse, which ends a program, fails here.
-fn taken remove bool, id u32, n std.scene.Node = {
+-- A record as the scene takes it: every node but an icon's, which
+-- wants an image the test has not sent, goes into scene 0 of
+-- std.scene.store, the compositor's own, which must take it, a text's
+-- with its glyphs. So a record a compositor would refuse, which ends a
+-- program, fails here.
+fn taken remove bool, id u32, n std.scene.Node, payload str = {
   use std.scene
-  if n.kind == scene.Text || n.paint == scene.ImagePaint then return
+  if n.paint == scene.ImagePaint then return
   if remove then {
     if !scene.store.delete 0 id then panic "uilibrary: FAILED: the scene has no node to delete\n"
-  } else if scene.store.put 0 n "" 0 scene.NoReason != scene.NoReason then panic "uilibrary: FAILED: the scene refused a record\n"
+  } else if scene.store.put 0 n payload 0 scene.NoReason != scene.NoReason then panic "uilibrary: FAILED: the scene refused a record\n"
 }
 
 -- How many nodes scene 0 holds, and how many of them show cell c.
@@ -106,13 +106,10 @@ fn held c u32 -> int, int = {
   nodes, cells
 }
 
--- How many nodes the kit holds that are not a text's.
+-- How many nodes the kit holds.
 fn kept -> int = {
-  use std.ui
   var n = 0
-  for id in 1..ui.sent.len {
-    if ui.sent[id].live && ui.sent[id].shown && ui.sent[id].n.kind != std.scene.Text then n = n + 1
-  }
+  for id in 1..std.ui.sent.len { if std.ui.sent[id].live && std.ui.sent[id].shown then n = n + 1 }
   n
 }
 
@@ -560,8 +557,9 @@ fn stands = {
 }
 
 -- A block is not kept where the description ran out of room in it,
--- and is described again in the next: one whose text was cut at the
--- pool's end, and one that had no room for its last elements. A list
+-- and is described again in the next: one whose text was cut past
+-- what a description may say, and one that had no room for its last
+-- elements. A list
 -- in a block that was kept while the list had no node, in a
 -- description past the scene's nodes or under a box that left it no
 -- height, is still a list when it gets one: it is described at its

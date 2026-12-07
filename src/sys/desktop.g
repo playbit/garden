@@ -6,11 +6,7 @@ fn run = {
   drive boot out None unused
 }
 
-type Local = rec
-  replies wchan std.scene.Msg,
-  font std.ui.Asset,
-  icons std.ui.Asset,
-  color std.ui.Asset
+type Local = rec replies wchan std.scene.Msg, icons std.ui.Asset, color std.ui.Asset
 
 fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands rchan std.scene.Msg = {
   use std.scene.host std.scene
@@ -29,7 +25,6 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
       scene.store.stamps[0] = scene.store.Stamp { cell = first.cell, gen = 1 }
       scene.store.make 0
       caps.peers.txs[0] = Some (clone ui.replies)
-      install caps.peers ui.font
       install caps.peers ui.icons
       install caps.peers ui.color
     }

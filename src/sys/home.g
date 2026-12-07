@@ -43,13 +43,11 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   var gateway = try recv boot
   if let tx = gateway.send then if let rx = gateway.recv then h.gateway = Some std.gateway.Gateway { tx, rx }
   if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"
-  let font = ui.font.asset ()
   let icons = ui.icons.asset ()
-  let fontname = font.desc.hash
   let iconname = icons.desc.hash
-  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, font, icons, ui.font.color NOTO_EMOJI }) commands
+  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, icons, ui.font.color NOTO_EMOJI }) commands
   try send out (encode scene.Up { kind = scene.MsgInfo })
-  ui.start (try decode scene.Info (try recv inbox)) fontname iconname
+  ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }
   let app = spawn coro desktop h w
   assert await app
@@ -490,10 +488,8 @@ fn crumbs room int = {
       } else crumb (ref t) "Cell" false
       id = look.num "" selcell
     } else if selected == PageData then crumb (ref t) "Data" false else if selected == PageInstances then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
-    let idw = if id.len > 0 then id.len * std.text.departure.CELLW + look.GAP else 0
-    ui.box ui.Box { w = look.max 0 (look.min (t.len * std.text.departure.CELLW) (room - idw)) } {
-      ui.cut t look.ONCHROME ui.Start
-    }
+    let idw = if id.len > 0 then look.wide id + look.GAP else 0
+    ui.box ui.Box { maxw = look.max 1 (room - idw) } { ui.cut t look.ONCHROME ui.Start }
     if id.len > 0 then ui.text id look.DIMCHROME
   }
 }
@@ -558,7 +554,7 @@ fn slot w int = {
 
 -- The slot's width while the panel is collapsed: its icon and the
 -- thread's name, at most SLOTNAME wide.
-fn slotw -> int = 16 + look.ICON + 6 + look.min SLOTNAME (data.threads[current].name.len * std.text.departure.CELLW)
+fn slotw -> int = 16 + look.ICON + 6 + look.min SLOTNAME (look.wide data.threads[current].name)
 
 const SLOTNAME int = 280
 
@@ -588,7 +584,7 @@ global menu bool = false
 
 -- The composer's text, and whether the chip of what is selected was
 -- taken off it.
-global draft std.ui.latin.Field = std.ui.latin.Field { }
+global draft std.ui.Field = std.ui.Field { }
 
 global nochip bool = false
 
