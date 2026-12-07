@@ -11,10 +11,13 @@ curves, and a second brings them back. The frame the Display rests at is
 hashed each time, and the third must be the first: a motion ends at its
 record's bits. Then the library's pages, each hashed at rest: Sizes;
 Presence, where the drawer comes in and goes out again, after which the
-frame must be the one before it came, and a chip leaves; List, scrolled
-a hundred rows down and back, which must be the frame it left; and Kept,
-after the window was described again twice and one block's version
-changed. Then the first page again, and the display's scale is
+frame must be the one before it came, and a chip leaves; List, as it
+first comes, scrolled a hundred rows down, and back, which must be the
+frame it first came as, the pointer on its first row in view each time,
+since a frame has the cursor in it; and Kept, after the window was described again
+twice, where each block must still say it was described once, and after
+one block's version changed, where that one says twice. Then the first
+page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
 once. The last frame the display showed at each is the one that counts:
@@ -95,12 +98,22 @@ def point(name, label, click):
 
 
 def wheel(name, label, dy):
-    """Turn the wheel by dy pixels with the pointer on a text `label` that is in view."""
+    """Move the pointer onto the first text `label` that is whole in view, and turn the wheel by dy pixels, or not for 0."""
     tree = garden("tree", "-n", name).stdout
     at = re.search(r"text at \S+ visible (\d+),(\d+) \d+x1[0-9] [^\n]*\"" + re.escape(label) + "\"$", tree, re.M)
     if at is None:
         sys.exit(f"ui-gallery: FAILED: no text {label!r} in view in the tree:\n{tree[-1500:]}")
-    garden("input", "-n", name, f"move {int(at[1]) + 4} {int(at[2]) + 6}", f"wheel 0 {dy}")
+    garden("input", "-n", name, f"move {int(at[1]) + 4} {int(at[2]) + 6}", *([f"wheel 0 {dy}"] if dy else []))
+
+
+# What each kept block and the window say of how often they were described, at the two frames of the Kept page.
+COUNTS = {"kept": ["1", "1", "1", "2"], "kept changed": ["2", "1", "1", "2"]}
+
+
+def counts(name):
+    """The texts of the tree that are whole numbers, in its order."""
+    tree = garden("tree", "-n", name).stdout
+    return re.findall(r"text at [^\n]*\"(\d+)\"$", tree, re.M)
 
 
 # The library's pages after Motion: what is done, and the name the frame it rests at is hashed under, None for none.
@@ -108,7 +121,7 @@ PAGES = [
     ("click", "Sizes", "sizes"),
     ("click", "Presence", None), ("point", "Open", "drawer in"), ("click", "Open", "drawer out"), ("click", "Close", "drawer back"),
     ("click", "Remove the first", "chips"),
-    ("click", "List", None), ("wheel", -2400, None), ("wheel", 2400, "list"), ("wheel", -2400, "list far"), ("wheel", 2400, "list back"),
+    ("click", "List", None), ("wheel", 0, "list"), ("wheel", -2400, "list far"), ("wheel", 2400, "list back"),
     ("click", "Kept", None), ("click", "Describe the window", None), ("click", "Describe the window", "kept"), ("click", "Change", "kept changed"),
 ]
 
@@ -129,6 +142,8 @@ def boot(out):
             else:
                 point(name, label, what == "click")
             text = rest(name, len(FRAME.findall(text)))
+            if said in COUNTS and counts(name) != COUNTS[said]:
+                sys.exit(f"ui-gallery: FAILED: at {said} the kept blocks and the window say {counts(name)}, not {COUNTS[said]}")
             if said is not None:
                 number, w, h, digest = FRAME.findall(text)[-1]
                 shown.append((said, digest))

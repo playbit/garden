@@ -32,16 +32,19 @@
 --                                    them, whatever n is; a row keeps its nodes by its
 --                                    number, or by the std.ui.key or press its box has
 --     std.ui.rowto i int                 the next list described is scrolled, as little
---                                    as shows it, to have row i in view
+--                                    as shows it, to have row i in view, when it is
+--                                    laid out: also a list not shown before
 --     std.ui.memo k int, version u64, b std.ui.Box { ... }
 --                                    a box whose children are kept: the block is not
 --                                    run again while version is what it was at the
 --                                    description before, and what it described then
---                                    stands, its nodes untouched; it is run all the
+--                                    stands, its nodes untouched, with the colour a
+--                                    std.ui.paint in it gave its box; it is run all the
 --                                    same while the pointer or a press is on something
---                                    in it or a field in it has the keys, when keys
---                                    wait, when a list asked for rows, and when it
---                                    holds rich text (std.ui.latin)
+--                                    in it or a field in it has the keys or is to
+--                                    take them (std.ui.grab), when keys wait, when a
+--                                    list asked for rows, and when it holds rich text
+--                                    (std.ui.latin)
 --     std.ui.rule color u64              a line one unit thick across the box it is in
 --     std.ui.text s str, color u64       a line of text, as wide as it is long
 --     std.ui.para s str, color u64       text wrapped to the width it is given (FILL)
@@ -174,12 +177,17 @@
 -- (std.ui.dropped counts those nodes, and std.ui.count is the elements so far,
 -- for a program that describes lists of any length and leaves room for
 -- what it describes after them); 262,144 bytes of text a description,
--- past which text is cut; something inside 32 clip or scroll boxes, one in the
--- other, which the compositor's scene is not deep enough for and which
--- ends the program; 128 button downs, ups and keys waiting for
--- descriptions, past which what comes is lost, a down kept only with
--- room for its up. A clip or scroll box laid out with no width or no
--- height shows nothing of what is in it.
+-- past which text is cut; a list of 16,777,216 units, 699,050 rows of 24,
+-- past which its last rows are not shown; something inside 32 clip,
+-- scroll or moving boxes, one in the other, a box that moves and scrolls
+-- counting twice, which the compositor's scene is not deep enough for,
+-- and more than 64 lists, either of which ends the program; 128 button
+-- downs, ups and keys waiting for descriptions, past which what comes
+-- is lost, a down kept only with room for its up. Nothing says when
+-- the kept blocks pass 64, or the 4,096 elements and 262,144 bytes of
+-- text they hold between them: a block past them is described at each
+-- description. A clip or scroll box laid out with no width or no
+-- height shows nothing of what is in it, and does not move.
 --
 --     fn main = {
 --       var w = std.ui.window ()
@@ -439,7 +447,11 @@ fn leave = {
 
 -- The box whose block this is filled with color: for a pressable, whose
 -- colour follows what happened to it.
-fn paint color u64 = { if sunk == 0 then els[current].b.color = color }
+fn paint color u64 = {
+  if sunk > 0 then return
+  els[current].b.color = color
+  if current == memoat then memopaint = true
+}
 
 -- A rule across the box whose block this is, one unit thick, in color.
 fn rule color u64 = if els[current].b.row then rect Box { w = 1, h = FILL, color = color } else rect Box { w = FILL, h = 1, color = color }
@@ -455,7 +467,9 @@ const OVERSCAN int = 8
 -- The block describes one row, given its number, as one box, which is
 -- made rowh high and as wide as the list. It is run for the rows in
 -- view and OVERSCAN before and after them, and the room of the others
--- is left empty: a list of a million rows costs what its view does. The
+-- is left empty: a list of any length costs what its view does, up to
+-- the 16,777,216 units a scene's numbers go to, 699,050 rows of 24,
+-- past which the log says the rest are not shown. The
 -- scene scrolls it without the program, which describes the rows the
 -- wheel brings when they are near. A row is keyed by its number, so it
 -- keeps its nodes while it is described; a list has no gap, a row pads
@@ -468,19 +482,29 @@ fn list k int, b Box, n int, rowh int, body (fn int) = {
     body i
     row before rowh
   }
-  rowsend n last rowh
+  rowsend last rowh
 }
 
 -- The lists of this description: the element each is, its rows and
--- their height, the rows described, and where it is to be scrolled to,
--- one more than the offset, 0 for where it is.
+-- their height, the rows described, the row it is to have in view, one
+-- more than its number, 0 for none, and its padding above the rows.
 type Rows = rec
   el int,
   rowh int,
   rows int,
   first int,
   last int,
-  scroll int
+  wish int,
+  pad int
+
+-- The longest a list is, in units: what a scene's numbers go to
+-- (cell/scene.h, SCENE_UNIT_MAX). Whether the log said a list passed it.
+const LONGEST int = 16777216
+
+global saidlong bool = false
+
+-- The rows this description's lists did not show for their length.
+global cutrows int = 0
 
 const LISTS int = 64
 
@@ -510,15 +534,19 @@ fn rowto i int = { wantrow = i }
 -- described: which rows to describe, from where the scene has the list
 -- scrolled to and how tall it last was, the window's height before it
 -- was ever laid out.
-fn rows k int, b Box, n int, rowh int -> int, int = {
+fn rows k int, b Box, asked int, rowh int -> int, int = {
   if rowh < 1 then panic "ui: FAILED: a list's rows are at least a unit high\n"
   var bb = b
   bb.row = false
   bb.scroll = true
+  bb.tail = false
   bb.gap = 0
   key k
   enter bb
   if sunk > 0 then return 0, 0
+  let pad = padh current
+  let n = min asked (max 0 ((LONGEST - 2 * pad) / rowh))
+  if n < asked then cutrows = cutrows + asked - n
   var off = 0
   var view = winh
   let g = int (find (mix els[current].key 2))
@@ -531,27 +559,40 @@ fn rows k int, b Box, n int, rowh int -> int, int = {
     rowwish = wantrow
   }
   wantrow = -1
-  var scroll = 0
+  var wish = 0
   if rowkey == els[current].key && rowwish < n then {
-    let above = rowwish * rowh
-    let below = above + rowh + 2 * padh current
-    if above < off then off = above else if below > off + view then off = below - view
-    off = clamp off 0 (max 0 (n * rowh + 2 * padh current - view))
-    scroll = off + 1
+    wish = rowwish + 1
+    off = toshow rowwish rowh pad off view
   }
-  let top = max 0 (off - padh current)
-  let first = clamp (top / rowh - OVERSCAN) 0 n
-  let last = clamp ((top + view) / rowh + 1 + OVERSCAN) first n
+  off = clamp off 0 (max 0 (n * rowh + 2 * pad - view))
+  let first, last = rowsof off view rowh pad n
   if nlists == LISTS then panic "ui: FAILED: more than 64 lists in a description\n"
-  lists[nlists] = Rows { el = current, rowh = rowh, rows = n, first = first, last = last, scroll = scroll }
+  lists[nlists] = Rows { el = current, rowh = rowh, rows = n, first = first, last = last, wish = wish, pad = pad }
   nlists = nlists + 1
   if first > 0 then rect Box { w = FILL, h = first * rowh }
   first, last
 }
 
+-- The rows a list scrolled to off describes for a view that high: those
+-- in it and OVERSCAN before and after, of n rows of rowh under pad.
+fn rowsof off int, view int, rowh int, pad int, n int -> int, int = {
+  let top = max 0 (off - pad)
+  let first = clamp (top / rowh - OVERSCAN) 0 n
+  first, clamp ((top + view) / rowh + 1 + OVERSCAN) first n
+}
+
+-- The offset nearest off at which row i of rowh, under pad, is whole in
+-- a view that high.
+fn toshow i int, rowh int, pad int, off int, view int -> int = {
+  let above = i * rowh
+  let below = above + rowh + 2 * pad
+  if above < off then above else if below > off + view then below - view else off
+}
+
 -- The row a list's block described since the description had before
 -- elements: one box, made the row's height and the list's width.
 fn row before int, rowh int = {
+  haskey = false
   if sunk > 0 || count == before then return
   if els[before].kind != BoxElement || els[before].parent != current then panic "ui: FAILED: a list's block describes a row as one box\n"
   for i in before + 1..count {
@@ -564,15 +605,16 @@ fn row before int, rowh int = {
 }
 
 -- The room of the rows after the last one described, and the list left.
-fn rowsend n int, last int, rowh int = {
-  if sunk == 0 && last < n then rect Box { w = FILL, h = (n - last) * rowh }
+fn rowsend last int, rowh int = {
+  if sunk == 0 && last < lists[nlists - 1].rows then rect Box { w = FILL, h = (lists[nlists - 1].rows - last) * rowh }
   leave ()
 }
 
 -- ---- Kept blocks ----
 
 -- How many kept blocks a description may have, and the elements and
--- the bytes of text they hold between them.
+-- the bytes of text they hold between them. A kept block past the 64th
+-- is described at each description, as one that holds rich text is.
 const MEMOS int = 64
 
 -- A kept block: its box's key, the version it was described at, and
@@ -587,7 +629,9 @@ type Memo = rec
   first int,
   n int,
   kids int,
-  hot bool
+  hot bool,
+  painted bool,
+  paint u64
 
 global memos arr 64 Memo = arr 64 Memo
 global keptels arr 8192 El = arr 8192 El
@@ -605,6 +649,7 @@ global describing int = 0
 global memoat int = -1
 global memofrom int = 0
 global memohot bool = false
+global memopaint bool = false
 global relist bool = false
 
 -- A box with key k whose children are kept: the block describes them,
@@ -635,10 +680,11 @@ fn recall k int, version u64, b Box -> bool = {
   memoat = current
   memofrom = count
   memohot = false
+  memopaint = false
   let me = els[current].key
   var m = -1
   for i in 0..MEMOS { if memos[i].key == me && memos[i].stamp == describing - 1 then m = i }
-  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist then return false
+  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist || grabbing then return false
   let e = memos[m]
   if count + e.n > ELEMENTS then return false
   let half = (describing + 1) % 2 * ELEMENTS
@@ -651,18 +697,40 @@ fn recall k int, version u64, b Box -> bool = {
     var c = keptels[half + e.first + i]
     c.parent = if c.parent < 0 then current else count + i - c.parent
     if c.len > 0 then {
-      let room = min c.len (POOL - pooltop)
+      let all = textof c
+      let room = min all (POOL - pooltop)
+      if room < all then poolcut = true
       for j in 0..room { pool[pooltop + j] = kepttext[(describing + 1) % 2 * POOL + c.off + j] }
       c.off = pooltop
-      c.len = room
+      c.len = min c.len room
       pooltop = pooltop + room
     }
     els[count + i] = c
+    if c.kind == BoxElement && c.b.scroll then relisted (count + i)
   }
   count = count + e.n
   els[current].kids = e.kids
+  if e.painted then {
+    els[current].b.color = e.paint
+    memopaint = true
+  }
   retain version
   true
+}
+
+-- The bytes of a kept element's text: its own, and for a line cut to its
+-- width the three dots that cut wrote after it.
+fn textof c El -> int = if c.cut then c.len + 3 else c.len
+
+-- Element i, put back from a kept block, is a list where its group was
+-- one at the description before: it is this description's list too,
+-- with the rows it had then, so that its group asks for others when
+-- its view is no longer theirs.
+fn relisted i int = {
+  let g = int (find (mix els[i].key 2))
+  if g == 0 || sent[g].rowh == 0 || nlists == LISTS then return
+  lists[nlists] = Rows { el = i, rowh = sent[g].rowh, rows = sent[g].rows, first = sent[g].rowfirst, last = sent[g].rowlast, pad = sent[g].rowpad }
+  nlists = nlists + 1
 }
 
 -- The children described since recall, kept for the next description
@@ -681,7 +749,7 @@ fn retain version u64 = {
   var m = -1
   for i in 0..MEMOS {
     if memos[i].key == me then m = i
-    if m < 0 && memos[i].stamp < describing - 1 then m = i
+    if m < 0 && (memos[i].key == 0 || memos[i].stamp < describing - 1) then m = i
   }
   if m >= 0 && keepable then {
     let half = describing % 2 * ELEMENTS
@@ -691,16 +759,17 @@ fn retain version u64 = {
       var c = els[i]
       c.parent = if c.parent == current then -1 else i - c.parent
       if c.len > 0 then {
-        let room = min c.len (POOL - kepttexttop)
+        let all = textof c
+        if all > POOL - kepttexttop then keepable = false
+        let room = min all (POOL - kepttexttop)
         for j in 0..room { kepttext[text + kepttexttop + j] = pool[c.off + j] }
         c.off = kepttexttop
-        c.len = room
         kepttexttop = kepttexttop + room
       }
       keptels[half + kepttop] = c
       kepttop = kepttop + 1
     }
-    memos[m] = Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, hot = memohot }
+    memos[m] = if keepable then Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, hot = memohot, painted = memopaint, paint = els[current].b.color } else Memo { }
   } else if m >= 0 && memos[m].key == me then memos[m] = Memo { }
   memoat = -1
   leave ()
@@ -1303,7 +1372,8 @@ type Sent = rec
   rowh int,
   rows int,
   rowfirst int,
-  rowlast int
+  rowlast int,
+  rowpad int
 
 global sent buffer 4097 Sent = buffer 4097 Sent
 global senttext arr 1048576 byte = arr 1048576 byte
@@ -1313,9 +1383,9 @@ global slots arr 8192 u16 = arr 8192 u16
 -- back at its tail, so that an id is used again as late as may be. A
 -- box that leaves by a motion (Box's exitx, exity) keeps its node in
 -- the scene until the motion rests, with what was under it, while its
--- ids are free here: leaving marks such a node's id, and the
--- description that takes the id first has whatever the scene still
--- holds under it go (changes).
+-- ids are free here: leaving marks the id of such a node and of each
+-- node under it, and the description that takes one of them first has
+-- whatever the scene still holds under it go (changes).
 global free arr 4096 u16 = arr 4096 u16
 
 global freehead int = 0
@@ -1553,16 +1623,19 @@ fn emit i int = {
   let radii = scene.round (f32 els[i].b.radius)
   let bordered = els[i].b.border > 0 && els[i].b.bordercolor != 0
   let grouped = els[i].b.clip || els[i].b.scroll
-  let moves = els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
+  let empty = grouped && (ww == 0 || hh == 0)
+  let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   var under = parent
   var ox = f32 x
   var oy = f32 y
   if moves then {
-    if group i parent x y ww hh == 0 then {
+    if els[i].depth + 1 >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll and moving boxes nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
+    let g = if els[i].b.scroll then shell i parent x y else group i parent x y ww hh true
+    if g == 0 then {
       els[i].hidden = true
       return
     }
-    under = els[i].node
+    under = g
     ox = 0
     oy = 0
   }
@@ -1580,12 +1653,39 @@ fn emit i int = {
     let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
     let _ = queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
   }
-  if !grouped then return
-  if ww == 0 || hh == 0 then {
+  if !grouped || moves && !els[i].b.scroll then return
+  if empty then {
     els[i].hidden = true
     return
   }
-  if !moves && group i parent x y ww hh == 0 then els[i].hidden = true
+  let g = if moves then group i under 0 0 ww hh false else group i parent x y ww hh false
+  if g == 0 then els[i].hidden = true
+}
+
+-- The group of a box that moves and scrolls, under parent at x, y: the
+-- one that moves, with where the box comes in from and goes out to.
+-- The box's own BOX and its scroll group go under it, so that what
+-- scrolls is the content and not the box. Its id, or 0 when none was
+-- free.
+fn shell i int, parent u32, x i32, y i32 -> u32 = {
+  let g = claim (mix els[i].key 4) els[i].key
+  if g == 0 then return 0
+  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y }
+  motion i (ref n)
+  if queue g n 0 0 then presence i
+  els[i].depth = els[i].depth + 1
+  els[i].node = g
+  els[i].gx = els[i].x
+  els[i].gy = els[i].y
+  g
+}
+
+-- Where box i comes in from and goes out to, on its node queued last.
+fn presence i int = {
+  outs[nout - 1].inx = f32 els[i].b.enterx
+  outs[nout - 1].iny = f32 els[i].b.entery
+  outs[nout - 1].outx = f32 els[i].b.exitx
+  outs[nout - 1].outy = f32 els[i].b.exity
 }
 
 -- Element i's curve, duration and bounce into its record n.
@@ -1599,8 +1699,9 @@ fn motion i int, n ref scene.Node = {
 -- clip, ww by hh, when the box clips or scrolls, with a scroll box's
 -- content and offset; and for a box with a curve the node that moves,
 -- which takes what is in the box with it, with where it comes in from
--- and goes out to. The group's id, or 0 when none was free.
-fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
+-- and goes out to, when moves says this group is that node. The group's
+-- id, or 0 when none was free.
+fn group i int, parent u32, x i32, y i32, ww int, hh int, moves bool -> u32 = {
   let g = claim (mix els[i].key 2) els[i].key
   if g == 0 then return 0
   let grouped = els[i].b.clip || els[i].b.scroll
@@ -1629,21 +1730,18 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
   }
   if els[i].b.scroll && revealing > i then bring i (ref n)
   let l = if els[i].b.scroll then listof i else -1
-  if l >= 0 && lists[l].scroll > 0 then n.scrolly = clampf (-f32 (lists[l].scroll - 1)) (f32 (min 0 (hh - extent i))) 0
-  let moves = els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
+  if l >= 0 && lists[l].wish > 0 then n.scrolly = clampf (-f32 (toshow (lists[l].wish - 1) lists[l].rowh lists[l].pad (int (-n.scrolly)) hh)) (f32 (min 0 (hh - extent i))) 0
+  let first = !sent[int g].shown
   if moves then motion i (ref n)
-  if queue g n 0 0 && moves then {
-    outs[nout - 1].inx = f32 els[i].b.enterx
-    outs[nout - 1].iny = f32 els[i].b.entery
-    outs[nout - 1].outx = f32 els[i].b.exitx
-    outs[nout - 1].outy = f32 els[i].b.exity
-  }
+  if queue g n 0 0 && moves then presence i
   if l >= 0 then {
     sent[int g].rowh = lists[l].rowh
     sent[int g].rows = lists[l].rows
     sent[int g].rowfirst = lists[l].first
     sent[int g].rowlast = lists[l].last
-    if !inview (int g) n.scrolly n.h then {
+    sent[int g].rowpad = lists[l].pad
+    let lo, hi = rowsof (int (-n.scrolly)) hh lists[l].rowh lists[l].pad lists[l].rows
+    if !inview (int g) n.scrolly n.h || first && (lo != lists[l].first || hi != lists[l].last) then {
       changed = true
       relist = true
     }
@@ -1656,10 +1754,13 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
 }
 
 -- Whether the rows list group g was described with are the ones in its
--- view, h tall and scrolled to scrolly.
+-- view, h tall and scrolled to scrolly. A list first laid out is held
+-- to more (group): the rows its own height asks for, where it was
+-- described for the window's.
 fn inview g int, scrolly f32, h f32 -> bool = {
-  let top = int (-scrolly) / sent[g].rowh
-  let bottom = min sent[g].rows ((int (-scrolly) + int h) / sent[g].rowh + 1)
+  let off = max 0 (int (-scrolly) - sent[g].rowpad)
+  let top = min sent[g].rows (off / sent[g].rowh)
+  let bottom = min sent[g].rows ((off + int h) / sent[g].rowh + 1)
   top >= sent[g].rowfirst && bottom <= sent[g].rowlast
 }
 
@@ -1794,23 +1895,26 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
 -- own group that says where it goes out to (Box's exitx, exity) is put
 -- there instead, to go when its motion rests with what is under it
 -- (cell/scene.h, SCENE_NODE_EXIT): the scene moves it out while the
--- program sleeps. Every such node's id is free again here, an exit's
--- marked (leaving), and the table of keys is made anew from the nodes
--- left.
+-- program sleeps. A cell's picture under it goes at once: a cell has
+-- one, and the box may be shown again before it has gone. Every such
+-- node's id is free again here, an exit's and those of what is under
+-- it marked (leaving), and the table of keys is made anew from the
+-- nodes left.
 fn sweep send (fn bool, u32, scene.Node) = {
   for id in 1..sent.len {
-    if sent[id].live && sent[id].stamp != stamp && sent[id].shown && !covered id then {
-      let exits = sent[id].outx != 0 || sent[id].outy != 0
-      var n = sent[id].n
-      if exits then {
-        n.x = n.x + sent[id].outx
-        n.y = n.y + sent[id].outy
-        n.flags = n.flags | scene.NODE_EXIT
-        leaving[id] = true
-        puts = puts + 1
-      } else deletes = deletes + 1
-      send (!exits) (u32 id) n
+    if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then continue
+    let top = topgone id
+    let exits = sent[top].outx != 0 || sent[top].outy != 0
+    if exits then leaving[id] = true
+    let goes = top == id && !exits || top != id && exits && sent[id].n.kind == scene.Cell
+    if top != id && !goes then continue
+    if goes then deletes = deletes + 1 else {
+      sent[id].n.x = sent[id].n.x + sent[id].outx
+      sent[id].n.y = sent[id].n.y + sent[id].outy
+      sent[id].n.flags = sent[id].n.flags | scene.NODE_EXIT
+      puts = puts + 1
     }
+    send goes (u32 id) sent[id].n
   }
   for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp then {
@@ -1821,6 +1925,20 @@ fn sweep send (fn bool, u32, scene.Node) = {
   }
   for s in 0..SLOTS { slots[s] = 0 }
   for id in 1..sent.len { if sent[id].live then insert sent[id].key (u32 id) }
+}
+
+-- The highest node over id, or id itself, that goes in this sweep with
+-- it: every node from id up to it is of no element of this description.
+fn topgone id int -> int = {
+  var top = id
+  var a = int sent[id].n.parent
+  var steps = 0
+  while a != 0 && steps < 64 && sent[a].stamp != stamp {
+    top = a
+    a = int sent[a].n.parent
+    steps = steps + 1
+  }
+  top
 }
 
 -- Whether an ancestor of node id goes in this sweep too.
@@ -1879,10 +1997,10 @@ fn frame w ref Window, body (fn) = {
   describe { body () }
   if let r = w.remote then {
     changes { remove id n bytes =>
-      if remove then {
-        while !scene.trydelete r.bytes id { flush w }
-      } else {
-        while !scene.tryput r.bytes n bytes { flush w }
+      loop {
+        let went = if remove then scene.trydelete r.bytes id else scene.tryput r.bytes n bytes
+        if went then break
+        flush w
       }
     }
     w.remote = Some r
@@ -1910,6 +2028,8 @@ fn describe body (fn) = {
   saidlost = lost > 0
   if poolcut && !saidpool then print "ui: more than 262144 bytes of text in a description: the rest is cut\n"
   saidpool = poolcut
+  if cutrows > 0 && !saidlong then print "ui: a list of more than 16777216 units: its last " cutrows " rows are not shown\n"
+  saidlong = cutrows > 0
   let t1 = cpuTicks ()
   layout ()
   if !waiting then keyn = 0
@@ -2003,6 +2123,8 @@ fn begin = {
   latin.begin ()
   describing = describing + 1
   nlists = 0
+  wantrow = -1
+  cutrows = 0
   kepttop = 0
   kepttexttop = 0
   memoat = -1

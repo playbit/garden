@@ -444,8 +444,12 @@ them: the room of the others is left empty, so a list costs what its
 view does, whatever `n` is. The compositor scrolls it without the
 program, and the kit asks to be described again only when the rows in
 view are no longer the ones it described. `std.ui.rowto i` before a
-list scrolls it, as little as shows it, to have row `i` in view. The
-source browser's columns are lists.
+list scrolls it, as little as shows it, to have row `i` in view, when
+the list is laid out, so also one that was not shown before. A list is
+at most 16,777,216 units long, 699,050 rows of 24, what a scene's
+numbers go to: past it the log says how many rows are not shown. The
+source browser's columns are lists: a row picked by a key or from a
+link is brought into view so, and its column with it by `std.ui.reveal`.
 
 **Kept blocks.** `std.ui.memo k version b { ... }` is a box whose
 children are kept: the block is not run again while `version` is what
@@ -453,10 +457,12 @@ it was at the description before, and the elements it described then
 stand in its place, laid out and compared afresh, so nothing of theirs
 is sent. `version` is the program's word for everything the block
 reads. The block is run all the same while the pointer or a press is
-on something in it or a field in it has the keys, when keys wait to be
-read, when a list asked for rows, and when it holds rich text, which
-is shaped anew at each description. A function's code in the source
-browser is kept, by its text and the count of its references.
+on something in it or a field in it has the keys or is to take them,
+when keys wait to be read, when a list asked for rows, and when it
+holds rich text, which is shaped anew at each description. A function's
+code in the source browser is kept, by its text, the count of its
+references, the width it wraps to and the count of elements before it,
+which is where its lines stop.
 
 **Motion.** A box with a `curve` (and a duration, and for a spring a
 bounce) reaches the place, size, corners and colours a later
@@ -467,8 +473,11 @@ comes in from when a description first has it (`enterx`, `entery`) and
 where it goes out to when one no longer does (`exitx`, `exity`), in
 units from its place. It goes out by itself: the kit puts it there
 with the flag that has the compositor take it when it has come to
-rest, and forgets it. A box shown again while it goes out comes in
-anew beside the one going.
+rest, and forgets it. A cell's picture in it goes at once, since a
+cell has one. A box shown again while it goes out comes in anew
+beside the one going. A box that moves and also scrolls is two groups,
+the one that moves around the one that scrolls, so that its own
+colour stays while its content scrolls.
 
 **A frame.** The program's loop is two lines: while `std.ui.due ()` says
 something changed and the last frame is on screen, `std.ui.frame` runs the

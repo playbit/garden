@@ -61,9 +61,9 @@ fn columns mw int = {
   }
 }
 
--- A column keyed k, its rows, which the block describes, inset 8, and
--- the rule at its right; the last one brought into view when a press
--- asked for that.
+-- A column keyed k, what the block describes in it, and the rule at its
+-- right; the last one brought into view when a press asked for that.
+-- Its rows are inset 8 by what holds them: a list, or scrolling.
 fn columnbox k int, last bool, body (fn) = {
   use std.ui
   ui.key k
@@ -365,7 +365,8 @@ const PAGESTOP int = 2900
 -- row each, in a list: the block is run for the rows in view, each found
 -- from the one before it, so a column costs one pass over the entries.
 -- The row picked by a key or from a link is brought into view, wherever
--- it is in the list. Over the root's rows, the button that adds a
+-- it is in the list, and its column with it in the strip of columns.
+-- Over the root's rows, the button that adds a
 -- namespace by hash, which stays while they scroll.
 fn column level int = {
   use std.ui
@@ -386,6 +387,7 @@ fn column level int = {
     }
   }
   if bringrow && focus >= 0 then {
+    ui.reveal ()
     ui.rowto focus
     bringrow = false
   }
@@ -400,6 +402,10 @@ fn column level int = {
   })
 }
 
+-- Entry e in the column of level: its kind's icon, its name and what
+-- follows it dim, a dot when it has changes in the current thread, and the
+-- chevron of a namespace. Black when selected, grey when on its path.
+-- A press on it gives the browser the keys.
 fn entryrow level int, e int = {
   let focused = level == depth - 1 && path[level] == e
   let onpath = level < depth - 1 && path[level] == e
@@ -616,7 +622,11 @@ const INSPECTW int = 320
 -- when it has one; then a definition's text, the names in it links, or
 -- a namespace's definitions, a line each. A comment that filled its
 -- table's 512 bytes was cut there (sys.home.real): it is shown to its
--- last whole word, and three dots after it.
+-- last whole word, and three dots after it. A definition's text is a
+-- kept block: its words are looked up among the node's references when
+-- the text, the references, the width it wraps to or the count of
+-- elements before it changed, which is what its lines and where they
+-- stop (PAGESTOP) follow from, and not at each description between.
 fn nodepage e int, w int = {
   use std.ui
   let comment = if !isns e && data.nodecomment.len > 0 then data.nodecomment else data.entries[e].comment
@@ -652,7 +662,7 @@ fn nodepage e int, w int = {
       let cols = look.max 1 ((w - 2 * PADX) / std.text.departure.CELLW)
       real.fitto cols
       let full = data.fullname e
-      let version = ui.mix (ui.mix (u64 data.nodeserial) (u64 data.nodetext.len)) (ui.mix (u64 data.nrefs) (u64 cols))
+      let version = ui.mix (ui.mix (u64 data.nodeserial) (u64 data.nodetext.len)) (ui.mix (ui.mix (u64 data.nrefs) (u64 cols)) (u64 ui.count))
       ui.memo 1 version ui.Box { w = ui.FILL } { code data.nodetext cols (space full) }
     }
   }

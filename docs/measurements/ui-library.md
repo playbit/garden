@@ -24,15 +24,15 @@ pressable rows, each an icon and a line of text, 2,000 elements and
 
 | µs | Build | Layout | Reconcile | Whole |
 |---|---|---|---|---|
-| All new, before | 209 (207–216) | 39 (37–40) | 359 (346–401) | 607 |
-| All new, after | 257 (254–261) | 45 (44–46) | 464 (431–481) | 766 |
-| The same, mean of 10, before | 208 (207–215) | 34 (34–35) | 160 (160–161) | 402 |
-| The same, mean of 10, after | 260 (253–260) | 43 (42–44) | 177 (174–180) | 480 |
-| One changed, mean of 10, before | 214 (212–219) | 34 (34–34) | 153 (151–154) | 401 |
-| One changed, mean of 10, after | 261 (251–269) | 43 (42–43) | 173 (171–174) | 477 |
+| All new, before | 224 (218–227) | 37 (35–38) | 392 (355–404) | 653 |
+| All new, after | 269 (265–269) | 45 (44–48) | 499 (499–536) | 813 |
+| The same, mean of 10, before | 213 (209–213) | 34 (34–34) | 161 (160–161) | 408 |
+| The same, mean of 10, after | 262 (259–266) | 43 (43–43) | 187 (186–189) | 492 |
+| One changed, mean of 10, before | 212 (208–213) | 34 (34–34) | 153 (152–154) | 399 |
+| One changed, mean of 10, after | 266 (262–266) | 42 (42–42) | 177 (176–177) | 485 |
 
-A description that uses nothing of the step costs **a fifth more: 78 µs
-over 2,000 elements**, 39 ns an element.
+A description that uses nothing of the step costs **a fifth more: 84 µs
+over 2,000 elements**, 42 ns an element.
 
 - **Build, 24 ns an element more.** A `Box` has eight more numbers (a
   minimum and a maximum each way, and where the box comes in from and
@@ -43,7 +43,7 @@ over 2,000 elements**, 39 ns an element.
 - **Layout, 4 ns.** The heights are a pass of their own before the
   places, which a parent's alignment needs when a child's share stopped
   at its maximum.
-- **Reconcile, 9 ns** on a description that sends nothing: each node
+- **Reconcile, 13 ns** on a description that sends nothing: each node
   asks whether it moves, comes in, or has an id an exit left. The first
   version of this step kept a node's records in a buffer of four and
   cost 28 ns; they go through one loop now.
@@ -54,8 +54,8 @@ over 2,000 elements**, 39 ns an element.
 
 `tests.uilibrary` describes a list of 10,000 rows, 240 units high with
 rows of 24, scrolled to row 5,000: the block is run for 27 rows, and
-the description, its layout and its comparison take **8 µs**, three
-boots the same. The 4,096 elements a description may have do not hold
+the description, its layout and its comparison take **8 to 9 µs** over
+six boots. The 4,096 elements a description may have do not hold
 10,000 rows any other way. The gallery's list runs its
 block for 44.
 
@@ -85,9 +85,23 @@ time from the launch to `home: on screen`, four boots each:
 | Before | 513.6 | 482.3–514.9 |
 | After | 517.0 | 511.8–523.3 |
 
-The same within the boots' spread. Home's program is 14,643,204 bytes
-of C where it was 14,121,088, of the 16,777,216 a program may be: the
-helpers that take a block are inlined where they are called.
+The same within the boots' spread.
+
+## Home's C
+
+Home's program is 14,410,550 bytes of C where it was 14,121,088. The
+compiler holds a program's C in three parts, each with its own limit
+(lang/emit.h): 2 MiB of types, 1 MiB of declarations and 13 MiB of
+code. Home's code is close to its 13: a version of this step that was
+26,000 bytes larger in the gallery did not compile for Home. What costs
+is code that is compiled into each place that calls it: a function that
+takes a block, with the block, and a function that sends or waits. The
+step gave back about 250,000 bytes by leaving one such place where
+there were several: the kit's write of a record to the ring (one loop
+that flushes, for a put and a delete) and the host's refusal of a
+record (one, after a function that says why). The limit is the next
+thing Home meets; the text fields of step 5 take the kit's own editing
+out of it.
 
 ## Not measured
 
