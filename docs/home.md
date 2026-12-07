@@ -459,7 +459,10 @@ is sent. `version` is the program's word for everything the block
 reads. The block is run all the same while the pointer or a press is
 on something in it or a field in it has the keys or is to take them,
 when keys wait to be read, when a list asked for rows, and when it
-holds rich text, which is shaped anew at each description. A function's
+holds rich text, which is shaped anew at each description. No block is
+kept from a description that did not fit, in its text, its elements or
+the scene's nodes: what it described may be short, and the next
+description may have the room. A function's
 code in the source browser is kept, by its text, the count of its
 references, the width it wraps to and the count of elements before it,
 which is where its lines stop.

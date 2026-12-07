@@ -719,6 +719,11 @@ fn recall k int, version u64, b Box -> bool = {
   true
 }
 
+-- No block is kept from this description. For one whose nodes the
+-- scene does not all hold: a list in a kept block knows its rows by
+-- its group's node (relisted), which it then may not have.
+fn unkeep = { for i in 0..MEMOS { memos[i] = Memo { } } }
+
 -- The bytes of a kept element's text: its own, and for a line cut to its
 -- width the three dots that cut wrote after it. Where the pool had no
 -- room for the dots, which cuts no text, the block is not kept either
@@ -742,6 +747,8 @@ fn relisted i int = {
 -- as -1, and their text beside them. A block is not kept from a
 -- description whose text or whose elements did not all fit: what it
 -- holds may be cut short, and the next description may have the room.
+-- Nor from one whose nodes did not all fit, which changes finds
+-- (unkeep).
 fn retain version u64 = {
   if sunk > 0 || memoat != current then {
     leave ()
@@ -2119,6 +2126,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
+  if dropped > 0 then unkeep ()
   revealkey = 0
   revealing = -1
   rowkey = 0

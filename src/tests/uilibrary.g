@@ -10,8 +10,11 @@
 -- run: uilibrary: a box that moves and scrolls keeps its own box out of what scrolls, and with no height sends nothing the scene refuses
 -- run: uilibrary: a cell's picture in a box that went out went at once, and after other nodes took its ids the scene holds the kit's <n> nodes and no other
 -- run: ui: more than 262144 bytes of text in a description: the rest is cut
+-- run: uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys
+-- run: ui: more than 262144 bytes of text in a description: the rest is cut
 -- run: ui: more than 4096 elements in a description: the last 4 are not shown
--- run: uilibrary: a kept block kept a cut line's dots and its box's paint, was described again after a description that cut its text and after one that left elements of it out, described its list again when the window grew, and gave its field the keys
+-- run: ui: 71 nodes of the description are not shown: the compositor holds 4096 a client
+-- run: uilibrary: a kept block was described again after a description that cut its text, one that left elements of it out and one whose nodes the scene did not all hold, and its list then asked for rows
 -- run: ui: a list of more than 16777216 units: its last 300950 rows are not shown
 -- run: uilibrary: a row asked into view in a new list is in view, a list scrolled past its rows describes the 10 it has, and a list of a million rows stops where the scene's numbers do
 
@@ -54,6 +57,7 @@ fn main = {
   scrolls ()
   leaves ()
   stands ()
+  fits ()
   finds ()
 }
 
@@ -232,6 +236,22 @@ fn more = {
     ui.memo 1 version ui.Box { w = 200 } {
       runs = runs + 1
       for i in 0..10 { ui.rect ui.Box { w = 1, h = 1, color = u64 (60 + i) } }
+    }
+  } else if mode == 15 then {
+    for _ in 0..2 {
+      ui.box ui.Box { row = true, w = ui.FILL, h = 1 } {
+        for i in 0..crowd {
+          ui.box ui.Box { w = 1, h = 1, color = u64 (100 + i), clip = true } {
+            ui.rect ui.Box { w = 1, h = 1, color = u64 (900 + i) }
+          }
+        }
+      }
+    }
+    ui.memo 1 version ui.Box { w = 200, h = 200 } {
+      runs = runs + 1
+      ui.list 3 ui.Box { w = 200, h = 200 } 1000 20 { i =>
+        ui.box ui.Box { color = u64 (2000 + i) } { }
+      }
     }
   } else {
     described = 0
@@ -432,9 +452,8 @@ fn leaves = {
 
 -- What a kept block stands with: a line cut to its width keeps its
 -- dots and a box its paint, so a description that keeps it sends
--- nothing; a block is not kept from a description whose text or whose
--- elements did not all fit; a list in it is asked for rows when the
--- window grows; and a field in it takes the keys a grab gives it.
+-- nothing; a list in it is asked for rows when the window grows; and a
+-- field in it takes the keys a grab gives it.
 fn stands = {
   use std.ui std.scene
   mode = 6
@@ -463,6 +482,26 @@ fn stands = {
   for _ in 0..131072 { push long 97 }
   frame ()
   frame ()
+  mode = 8
+  version = 12
+  runs = 0
+  frame ()
+  frame ()
+  assert runs == 1 && ui.focus == 0
+  grabs = true
+  frame ()
+  assert runs == 2 && ui.focus != 0
+  print "uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys\n"
+}
+
+-- A block is not kept from a description that did not fit, and is
+-- described again in the next: one whose text was cut at the pool's
+-- end, one that had no room for its last elements, and one whose nodes
+-- the scene does not all hold, where the block's list had no group and
+-- so no rows to ask for when it is scrolled: it is described with the
+-- nodes back, once more at its own height as a list first shown is,
+-- and again when the wheel takes it past its rows.
+fn fits = {
   mode = 13
   version = 14
   shown = true
@@ -481,16 +520,22 @@ fn stands = {
   frame ()
   frame ()
   assert runs == 2
-  mode = 8
-  version = 12
+  mode = 15
+  version = 16
+  crowd = 700
   runs = 0
   frame ()
+  assert std.ui.dropped > 0
+  crowd = 0
   frame ()
-  assert runs == 1 && ui.focus == 0
-  grabs = true
+  let g = scroller ()
   frame ()
-  assert runs == 2 && ui.focus != 0
-  print "uilibrary: a kept block kept a cut line's dots and its box's paint, was described again after a description that cut its text and after one that left elements of it out, described its list again when the window grew, and gave its field the keys\n"
+  frame ()
+  assert runs == 3
+  std.ui.handle (encode std.scene.Scrolled { kind = std.scene.MsgScrolled, node = g.id, scrolly = -4000 })
+  frame ()
+  assert runs == 4
+  print "uilibrary: a kept block was described again after a description that cut its text, one that left elements of it out and one whose nodes the scene did not all hold, and its list then asked for rows\n"
 }
 
 -- A list finds its rows: a row asked into view in a list not laid out
