@@ -237,10 +237,12 @@ handle occupies eight bytes. A variable-size field contains its prefix inline.
 
 Implicit conversions depend on the destination. A writable place can supply
 a `ref T` parameter. An array or buffer can supply a `view T` or `slice T`,
-and a view can supply a slice. A `T` can supply `opt T` as `Some`. Two option
-types fit if their element types fit. A reference can initialize a matching
-link, and a variant value can initialize its `packed` enum. Channel ends fit
-`cap Channel`. Capabilities and channel ends fit `cap Any`.
+and a view can supply a slice. A `T` can supply `opt T` as `Some`, after
+those conversions: an array or buffer can supply `opt view T`, and a writable
+place an `opt ref T` parameter. Two option types fit if their element types
+fit. A reference can initialize a matching link, and a variant value can
+initialize its `packed` enum. Channel ends fit `cap Channel`. Capabilities
+and channel ends fit `cap Any`.
 
 ### Definitions
 

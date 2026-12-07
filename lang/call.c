@@ -232,14 +232,18 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
         unify_error(ck, pat, t, bindings);
         return;
     }
-    /* An argument referenced implicitly at a ref parameter is written
-     * through it (lang.md 2: "References are read-write"), so it must be
-     * writable. */
-    if (ck->types[ps].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR && !pl.writable)
+    /* An argument referenced implicitly at a ref parameter, or at an opt
+     * ref one as its Some, is written through it (lang.md 2: "References
+     * are read-write"), so it must be writable. */
+    uint32_t pr = ps;
+    if (ck->types[ps].kind == TY_OPT && ck->types[t].kind != TY_OPT) {
+        pr = ck->types[ps].a;
+    }
+    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR && !pl.writable)
     {
         immutable_error(ck, &pl);
     }
-    if (ck->types[ps].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR) {
+    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR) {
         field_write(ck, &pl);
     }
 }
