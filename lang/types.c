@@ -852,9 +852,9 @@ static int unify_exact(struct checker* ck, uint32_t pat, uint32_t actual, uint32
 
 /* unify for a value's whole type, which fits as type_fits has it: across
  * a name, a place at a ref, a sized value at a view or a slice, a ref at a
- * link, a T at an opt T. An opt's element and a tuple's elements are values
- * still, unified here; every other part of the type is the type itself
- * (unify_exact). */
+ * link, a variant at its packed enum, a T at an opt T. An opt's element and
+ * a tuple's elements are values still, unified here; every other part of
+ * the type is the type itself (unify_exact). */
 static int unify(
     struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place) {
     const struct type* p = &ck->types[pat];
