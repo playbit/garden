@@ -1235,9 +1235,9 @@ fn scrollto i int, axis int, v f32 = {
 -- It is at least BAR_MIN long, or as long as a rail shorter than that.
 -- BAR_STRIP is the band along the edge
 -- that takes the pointer while a bar shows, and BAR_FADE the seconds a
--- bar takes to go. A group has a bar only where the band is half of it
--- or less, so one less than two bands across the bar has none: what is
--- in a thin row takes its presses.
+-- bar takes to go. A group has bars only when it is two bands or more
+-- wide and high, so that a band is half of it or less each way: what
+-- is in a thin row takes its presses.
 const BAR_CENTER f32 = 8
 
 const BAR_THIN f32 = 8
@@ -1361,12 +1361,11 @@ fn barsgo k int -> bool = {
 -- units from its origin: where it starts (start) and how long it is
 -- (span), 0 for no bar; the thumb's place (place) and length (thumb); how
 -- thick the thumb is (thick); and how far the content scrolls (more).
--- An edge too short for a thin thumb's rail has no bar, wide or thin:
--- the pointer on one bar never brings the other. Where both axes
--- scroll, that is an edge too short for the rail beside the corner,
--- and the other axis's bar then has the corner too. A group no thicker
--- across a bar than its band, BAR_STRIP, has none along that edge: the
--- band would take the pointer from all of it.
+-- A group less than two bands, 2 * BAR_STRIP, wide or high has no bar
+-- on either axis, wide or thin: a band along an edge is half of the
+-- group at most each way, and a rail is no shorter than the least
+-- thumb or, where the corner leaves it shorter, all thumb. So the two
+-- axes' bars are there or not by the content alone.
 type Rail = rec
   start f32,
   span f32,
@@ -1379,10 +1378,11 @@ type Rail = rec
 -- thumb wide or thin, its place and length whole pixels of a target of
 -- scale pixels to a unit. The thumb is as much of the rail as the clip
 -- is of the content, and as far along it as the scroll is along what
--- it may go. A span of 0 is no bar: nothing to scroll, an edge with no
--- room for the thin thumb, or a group less than two bands across. The
--- other axis has a bar, and the corner is kept for it, when the content
--- is longer that way too and the group is two bands along this one.
+-- it may go, never longer than the rail; where the rail's ends are
+-- between pixels the thumb's are within half a pixel of them. A span
+-- of 0 is no bar: nothing to scroll, or a group less than two bands
+-- wide or high. The other axis has a bar, and the corner is kept for
+-- it, when the content is longer that way too.
 fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let view = if axis == 0 then nodes[i].cur[3] else nodes[i].cur[2]
   let other = if axis == 0 then nodes[i].cur[2] else nodes[i].cur[3]
@@ -1391,12 +1391,11 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let more = content - view
   let thick = if wide then BAR_WIDE else BAR_THIN
   let start = BAR_CENTER - thick / 2
-  let thin = BAR_CENTER - BAR_THIN / 2
-  if !(more > 0) || !(view > 2 * thin) || !(other >= 2 * BAR_STRIP) || !(scale > 0) then return Rail { }
-  let both = across > other && view >= 2 * BAR_STRIP
+  if !(more > 0) || !(view >= 2 * BAR_STRIP) || !(other >= 2 * BAR_STRIP) || !(scale > 0) then return Rail { }
+  let both = across > other
   let len = view - start - (if both then BAR_CORNER else start)
   let share = len * view / content
-  let thumb = snap (paint.low len (paint.high BAR_MIN share)) scale
+  let thumb = paint.low len (snap (paint.high BAR_MIN share) scale)
   let done = paint.low 1 (paint.high 0 (-nodes[i].cur[if axis == 0 then SY else SX] / more))
   Rail { start = start, span = len, place = snap (start + done * (len - thumb)) scale, thumb = thumb, thick = thick, more = more }
 }

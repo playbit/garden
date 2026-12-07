@@ -2,8 +2,9 @@
 -- scroll groups' bars (cell/scene.h, "Scrollbars"), which the
 -- compositor routes. A client of the compositor with a list, a list
 -- with a list in it that reaches under its bar and a thin row that
--- scrolls sideways, a list a little over 26 units high, two whose
--- scroll ends between two pixels, one that grows, and a box, driven by
+-- scrolls both ways, a list a little over 40 units high that scrolls
+-- both ways, two whose scroll ends between two pixels, one that grows,
+-- and a box, driven by
 -- tests/barpointer.input:
 --   ./run.sh incognito=1 compositor=0 gpu=2 input=tests/barpointer.input \
 --     _build/apps/compositor.g.bin _build/tests/barpointer.g.bin _build/apps/gpu.bin
@@ -138,8 +139,8 @@ fn main = {
   scene.put bytes scene.Node { id = 13, parent = 10, kind = scene.Box, w = 300, h = 1200, color = 0x3C0000003C000000, flags = scene.NODE_INPUT } ""
   scene.put bytes scene.Node { id = 11, parent = 10, order = 1, kind = scene.Group, x = 50, y = 50, w = 240, h = 150, contenth = 600, flags = scene.NODE_SCROLL } ""
   scene.put bytes scene.Node { id = 12, parent = 11, kind = scene.Box, w = 240, h = 600, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
-  scene.put bytes scene.Node { id = 14, parent = 10, order = 2, kind = scene.Group, x = 20, y = 990, w = 200, h = 12, contentw = 600, flags = scene.NODE_SCROLL } ""
-  scene.put bytes scene.Node { id = 30, kind = scene.Group, x = 150, y = 400, w = 300, h = 26.8, contenth = 400, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 14, parent = 10, order = 2, kind = scene.Group, x = 20, y = 990, w = 200, h = 12, contentw = 600, contenth = 14, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 30, kind = scene.Group, x = 150, y = 388, w = 300, h = 40.8, contentw = 600, contenth = 400, flags = scene.NODE_SCROLL } ""
   scene.put bytes scene.Node { id = 40, kind = scene.Group, x = 150, y = 430, w = 300, h = 100.2, contenth = 300, flags = scene.NODE_SCROLL } ""
   scene.put bytes scene.Node { id = 41, parent = 40, kind = scene.Box, w = 300, h = 300, color = 0x3C003C0000003C00, flags = scene.NODE_INPUT } ""
   scene.put bytes scene.Node { id = 31, parent = 30, kind = scene.Box, w = 300, h = 400, color = 0x3C0000003C003C00, flags = scene.NODE_INPUT } ""

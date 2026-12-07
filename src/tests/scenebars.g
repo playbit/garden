@@ -38,13 +38,12 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- The reference's numbers with Garden's line 8 in from the edge: a clip
 -- of 336 over a content of 1008 has a rail of 328 from 4, a thumb a
 -- third of it, 109 on whole pixels, at 4 when the scroll is 0, at 114
--- half way, and with its end 4 from the clip's at the end. An edge
--- with no room for a thin thumb's rail has no bar under the pointer
--- either, when the rail is longer. A group less than two bands across
--- a bar, 31 units and not 32, has none, and the other axis's bar is
--- then as long as with nothing to scroll that way: the corner is kept
--- where both bars are. A rail no longer than the least thumb is all
--- thumb.
+-- half way, and with its end 4 from the clip's at the end. A group
+-- less than two bands wide or high, 31 units and not 32, has no bar on
+-- either axis, under the pointer or not, so the corner is kept exactly
+-- where the content is longer both ways. A rail shorter than the least
+-- thumb, beside the corner, is all thumb, and a thumb is never longer
+-- than its rail where a pixel is not a unit.
 fn geometry = {
   use std.scene.store
   let i = group 336 0 1008 0
@@ -70,18 +69,24 @@ fn geometry = {
   let _ = group 6 0 60 0
   assert (store.rail i 0 false 1).span == 0 && (store.rail i 0 true 1).span == 0
   let _ = group 18 300 300 0
-  assert (store.rail i 1 true 1).span == 0 && (store.rail i 0 true 1).span == 16
+  assert (store.rail i 1 true 1).span == 0 && (store.rail i 0 true 1).span == 0 && (store.rail i 0 false 1).span == 0
   let _ = group 40 300 40 0
   assert (store.rail i 1 true 1).span == 98
-  let _ = group 20 0 200 0
-  r = store.rail i 0 true 1
-  assert r.span == 18 && r.thumb == 18
+  let _ = group 31 0 200 0
+  assert (store.rail i 0 false 1).span == 0 && (store.rail i 0 true 1).span == 0
+  let _ = group 32 0 200 0
+  r = store.rail i 0 false 1
+  assert r.span == 24 && r.thumb == 24
   let _ = group 31 300 31 0
   assert (store.rail i 1 false 1).span == 0 && (store.rail i 1 true 1).span == 0
   let _ = group 32 300 32 0
   assert (store.rail i 1 false 1).span == 92
   let _ = group 32 300 300 0
-  assert (store.rail i 1 false 1).span == 81 && (store.rail i 0 false 1).span == 13
+  r = store.rail i 0 false 1
+  assert (store.rail i 1 false 1).span == 81 && r.span == 13 && r.thumb == 13
+  let _ = group 32.5 300 300 (-267.5)
+  r = store.rail i 0 false 1.25
+  assert r.span == 13.5 && r.thumb == 13.5 && r.place == 4
   print "scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls\n"
 }
 
@@ -158,8 +163,8 @@ fn rows = {
 -- upright bar: the band is as long as the rail drawn, one unit past the
 -- thumb's end, so a pick on the thumb's last unit finds the bar, and
 -- the corner past the two bands the box under it. Each bar's rail and
--- thumb are inside its band. With the group too thin for a level bar,
--- the upright one's band is the whole edge.
+-- thumb are inside its band. A group too thin for bars has no rows of
+-- them.
 fn corner = {
   use std.scene.host std.scene std.scene.store
   let i = group 336 300 1008 (-672)
@@ -192,14 +197,8 @@ fn corner = {
   assert past.node == 2 && past.bar == 0
   let _ = group 18 300 300 0
   host.compose 19 431 0 0 true 1 1 1 false
-  let g = ref host.snapshots[1].frame
-  for j in 0..g.rows.len {
-    let t = g.rows[j].tree
-    assert t.bar != 2
-    if t.bar == 1 && g.rows[j].input then assert t.node.h == 18
-  }
-  let short, _ = bars g
-  assert short == 3
+  let short, _ = bars (ref host.snapshots[1].frame)
+  assert short == 0
   assert store.barpoint i 0 0
   print "scenebars: where both axes have a bar the band along an edge is as long as the rail under the pointer, and the corner past it is neither's\n"
 }
