@@ -2,7 +2,7 @@
 -- with no compositor: each description's records are read as the kit
 -- sends them, and the messages a compositor would send are handed to it.
 --   ./run.sh incognito=1 _build/tests/uilibrary.g.bin
--- run: uilibrary: shares of 600 within a minimum and a maximum are 120, 184 and 280, and a share of at most 320 is in the middle
+-- run: uilibrary: shares of 600 within a minimum and a maximum are 120, 184 and 280, a share of at most 320 is in the middle, and two maximums leave the third 280 whichever comes first
 -- run: uilibrary: a list of 10000 rows described 25, then 19 at its own height, 27 around row 1000, none for a scroll of two rows, and row 5000 brought into view through a description again
 -- run: uilibrary: the list's 27 rows of 10000 described, laid out and compared in <n> us
 -- run: uilibrary: a kept block was described once in five descriptions, once more for a new version, and at each while the pointer was on its press
@@ -112,6 +112,18 @@ fn view = {
     ui.box ui.Box { row = true, w = 600, h = 40, along = ui.Center } {
       ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 320, color = 4 }
     }
+    ui.box ui.Box { row = true, w = 600, h = 40 } {
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 100, color = 5 }
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = 6 }
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 220, color = 7 }
+    }
+    ui.box ui.Box { row = true, w = 40, h = 600 } {
+      ui.box ui.Box { w = ui.FILL, h = ui.FILL } {
+        ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxh = 220, color = 8 }
+        ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = 9 }
+        ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxh = 100, color = 10 }
+      }
+    }
   } else if mode == 1 then {
     described = 0
     if bring >= 0 then ui.rowto bring
@@ -212,7 +224,9 @@ fn shares = {
   let d = colored 4
   assert a.w == 120 && b.w == 184 && c.w == 280 && a.x == 4 && b.x == 128 && c.x == 316
   assert d.w == 320 && d.x == 140
-  print "uilibrary: shares of 600 within a minimum and a maximum are " (int a.w) ", " (int b.w) " and " (int c.w) ", and a share of at most 320 is in the middle\n"
+  assert (colored 5).w == 100 && (colored 6).w == 280 && (colored 7).w == 220
+  assert (colored 8).h == 220 && (colored 9).h == 280 && (colored 10).h == 100
+  print "uilibrary: shares of 600 within a minimum and a maximum are " (int a.w) ", " (int b.w) " and " (int c.w) ", a share of at most 320 is in the middle, and two maximums leave the third " (int (colored 6).w) " whichever comes first\n"
 }
 
 -- The scroll group the last description put.

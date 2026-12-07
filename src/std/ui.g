@@ -1119,8 +1119,8 @@ fn gaps i int -> int = if els[i].kids > 1 then els[i].b.gap * (els[i].kids - 1) 
 -- got it. Of the children that share what a parent has left (FILL),
 -- those whose even share is past their maximum or short of their
 -- minimum are given that first, and the others share what then is
--- left; where its children leave room the parent's alignment along its
--- axis places them in it.
+-- left, the same again among them; where its children leave room the
+-- parent's alignment along its axis places them in it.
 fn layout = {
   widths false
   var i = count - 1
@@ -1192,36 +1192,48 @@ fn widthof i int = {
 -- Box p's children that share what it has left along its axis, the
 -- width when wide, else the height, and whose even share is past their
 -- maximum or short of their minimum: each is given that, held, and the
--- others share what is left after them. A box's children come after it
--- with what is in them, up to the first element that is not in it.
+-- others share what is left after them, which may put another past its
+-- bound, so they are looked through again until none is, at most once a
+-- child: the sizes do not depend on the children's order. A box's
+-- children come after it with what is in them, up to the first element
+-- that is not in it.
 fn hold p int, wide bool = {
-  let left = if wide then els[p].leftw else els[p].lefth
-  let weights = if wide then els[p].wleft else els[p].hleft
   var j = p + 1
   while j < count && els[j].parent >= p {
-    let n = if wide then els[j].b.w else els[j].b.h
-    if els[j].parent == p && n < 0 && !els[j].b.overlay then {
-      let even = left * -n / weights
-      let b = if wide then bound even els[j].b.minw els[j].b.maxw else bound even els[j].b.minh els[j].b.maxh
-      if wide then {
-        els[j].heldw = b != even
+    if els[j].parent == p then { if wide then els[j].heldw = false else els[j].heldh = false }
+    j = j + 1
+  }
+  for _ in 0..els[p].kids {
+    let left = if wide then els[p].leftw else els[p].lefth
+    let weights = if wide then els[p].wleft else els[p].hleft
+    var more = false
+    j = p + 1
+    while j < count && els[j].parent >= p {
+      let n = if wide then els[j].b.w else els[j].b.h
+      let held = if wide then els[j].heldw else els[j].heldh
+      if els[j].parent == p && n < 0 && !held && !els[j].b.overlay then {
+        let even = left * -n / weights
+        let b = if wide then bound even els[j].b.minw els[j].b.maxw else bound even els[j].b.minh els[j].b.maxh
         if b != even then {
-          els[j].w = b
-          els[p].leftw = max 0 (els[p].leftw - b)
-          els[p].wleft = els[p].wleft + n
-          els[p].takenw = els[p].takenw + b
-        }
-      } else {
-        els[j].heldh = b != even
-        if b != even then {
-          els[j].h = b
-          els[p].lefth = max 0 (els[p].lefth - b)
-          els[p].hleft = els[p].hleft + n
-          els[p].takenh = els[p].takenh + b
+          more = true
+          if wide then {
+            els[j].heldw = true
+            els[j].w = b
+            els[p].leftw = max 0 (els[p].leftw - b)
+            els[p].wleft = els[p].wleft + n
+            els[p].takenw = els[p].takenw + b
+          } else {
+            els[j].heldh = true
+            els[j].h = b
+            els[p].lefth = max 0 (els[p].lefth - b)
+            els[p].hleft = els[p].hleft + n
+            els[p].takenh = els[p].takenh + b
+          }
         }
       }
+      j = j + 1
     }
-    j = j + 1
+    if !more then break
   }
 }
 
