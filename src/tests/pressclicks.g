@@ -171,7 +171,9 @@ fn vanishing = {
 
 -- A latin field of a line longer than it, its caret at the end, so that
 -- it is scrolled: one click at its right edge, and then a click at its
--- left edge and one at its right before one description.
+-- left edge and one at its right before one description. The field shows
+-- the line's last characters, so a click at its right edge lands among
+-- them, not near the start as it would without the scroll.
 fn scrolledfield = {
   scrollmode = true
   rich = std.ui.latin.Field { }
@@ -192,7 +194,7 @@ fn scrolledfield = {
   clickat latinfield RIGHT
   settle ()
   print "pressclicks: a scrolled field, clicks at its left and right edges: caret " rich.caret ", one click at the right edge " want "\n"
-  assert rich.caret == want && want < rich.len
+  assert rich.caret == want && want > rich.len - 20 && want < rich.len
   scrollmode = false
   std.ui.letgo ()
 }

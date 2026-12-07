@@ -1547,8 +1547,9 @@ global focus u64 = 0
 global grabbing bool = false
 
 -- The press the left button holds now, as the compositor said: its
--- release on it is a click. held is what descriptions see, read in order
--- from the inputs (readinputs).
+-- release on it is a click, unless the press's node went before it
+-- (changes ends the press then). held is what descriptions see, read in
+-- order from the inputs (readinputs).
 global down u64 = 0
 
 type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2
