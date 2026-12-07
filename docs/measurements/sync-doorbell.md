@@ -63,3 +63,22 @@ notification is a cross-CPU wake like a pipe. On a 4-vCPU x86 VM (Linux
 6.18) the same exchange with a child that computes about 8 µs between
 calls kept its 7.6 to 7.9 µs a trip with two or four such pairs at once,
 one 11.5 µs: Linux's balancing still gives busy pairs a CPU each.
+
+## Two busy cells
+
+docs/m3.md 7's acceptance run, `tests/hello` alone and twice on one line,
+5:12 to 5:15 PM PT, load 5.9 to 9.4, no other Garden VM, alternating; the
+after column at fb3f8ae's parent 51502c7 (`SV_FDS_CELL` 3, comments), the
+same kernel. A cell's wall, ms, and its sync round trip, ns:
+
+| Run | Before | After |
+|---|---|---|
+| alone | 29,045 (29,005) | 1,306 (1,298) |
+| two cells, first boot | 61,972 and 62,006 (61,896 and 61,947) | 1,640 and 1,628 (1,632 and 1,616) |
+| two cells, second boot | 43,215 and 43,206 (43,174 and 43,160) | 1,232 and 1,241 (1,222 and 1,235) |
+
+The synchronous wake does not tie two busy cells to one CPU: each of the
+two takes 0.94 to 1.26 times the one-cell wall, and the pair ends in 1.7
+to 2.3 s of the host's time where two runs one after the other take 4.1.
+`main`'s pair took 1.5 to 2.1 times its one-cell wall in this sitting,
+each cell's two cross-CPU wakes a trip on four vCPUs.
