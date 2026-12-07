@@ -209,9 +209,17 @@ type Box = rec
   radius int,
   border int,
   bordercolor u64,
+  minw int,
+  maxw int,
+  minh int,
+  maxh int,
   curve scene.Curve,
   duration int,
   bounce f32,
+  enterx int,
+  entery int,
+  exitx int,
+  exity int,
   clip bool,
   scroll bool,
   tail bool,
@@ -276,6 +284,8 @@ type El = rec
   lefth int,
   wleft int,
   hleft int,
+  takenw int,
+  takenh int,
   cursor int,
   node u32,
   gx int,
@@ -722,13 +732,26 @@ fn max a int, b int -> int = if a > b then a else b
 -- fixed one, else the content's.
 fn base n int, hug int -> int = if n > 0 then n else hug
 
+-- v no more than hi where there is one, and no less than lo: a box's
+-- size within its minimum and maximum, the minimum the stronger.
+fn bound v int, lo int, hi int -> int = {
+  let a = if hi > 0 && v > hi then hi else v
+  if a < lo then lo else a
+}
+
 fn padw i int -> int = els[i].b.pad + els[i].b.padx
 fn padh i int -> int = els[i].b.pad + els[i].b.pady
 fn gaps i int -> int = if els[i].kids > 1 then els[i].b.gap * (els[i].kids - 1) else 0
 
--- The tree laid out: four passes over the flat array, the hugged widths
--- last to first, the widths first to last, then the heights the same way,
--- which wrapped text needs the widths for, and the places with them.
+-- The tree laid out, in passes over the flat array: the hugged widths
+-- last to first, the widths first to last, then the heights the same
+-- way, which wrapped text needs the widths for, and the places.
+-- A box's size stays within its minimum and maximum, whichever way it
+-- got it. A share of what a parent has left (FILL) is taken in the
+-- children's order: what a maximum leaves goes to the FILL children
+-- after it, what a minimum takes comes off theirs, and where its
+-- children leave room the parent's alignment along its axis places
+-- them in it.
 fn layout = {
   widths false
   var i = count - 1
@@ -736,6 +759,7 @@ fn layout = {
     hugh i
     i = i - 1
   }
+  for j in 0..count { heightof j }
   for j in 0..count { place j }
 }
 
@@ -760,11 +784,11 @@ fn hugw i int = {
   let kind = els[i].kind
   if kind == TextElement then els[i].hw = textwidth i else if kind == IconElement then els[i].hw = icons.SIZE else {
     let inner = if els[i].b.row then els[i].cw + gaps i else els[i].cw
-    els[i].hw = base els[i].b.w (inner + 2 * padw i)
+    els[i].hw = bound (base els[i].b.w (inner + 2 * padw i)) els[i].b.minw els[i].b.maxw
   }
   let p = els[i].parent
   if p < 0 then return
-  let b = base els[i].b.w els[i].hw
+  let b = els[i].hw
   if els[p].b.row then {
     els[p].cw = els[p].cw + b
     if els[i].b.w < 0 then els[p].ww = els[p].ww - els[i].b.w else els[p].fw = els[p].fw + b
@@ -777,16 +801,18 @@ fn widthof i int = {
     let n = els[i].b.w
     if els[p].b.row then {
       if n < 0 then {
-        let share = els[p].leftw * -n / els[p].wleft
-        els[p].leftw = els[p].leftw - share
+        let share = bound (els[p].leftw * -n / els[p].wleft) els[i].b.minw els[i].b.maxw
+        els[p].leftw = max 0 (els[p].leftw - share)
         els[p].wleft = els[p].wleft + n
+        els[p].takenw = els[p].takenw + share
         els[i].w = share
-      } else els[i].w = base n els[i].hw
-    } else els[i].w = if n < 0 then max 0 (els[p].w - 2 * padw p) else base n els[i].hw
+      } else els[i].w = els[i].hw
+    } else els[i].w = if n < 0 then bound (max 0 (els[p].w - 2 * padw p)) els[i].b.minw els[i].b.maxw else els[i].hw
   }
   if els[i].kind == BoxElement && els[i].b.row then {
     els[i].leftw = max 0 (els[i].w - 2 * padw i - gaps i - els[i].fw)
     els[i].wleft = els[i].ww
+    els[i].takenw = 0
   }
 }
 
@@ -794,60 +820,63 @@ fn hugh i int = {
   let kind = els[i].kind
   if kind == LatinElement then els[i].hh = latin.height i else if kind == TextElement then els[i].hh = textlines i * els[i].lineheight else if kind == IconElement then els[i].hh = icons.SIZE else {
     let inner = if els[i].b.row then els[i].ch else els[i].ch + gaps i
-    els[i].hh = base els[i].b.h (inner + 2 * padh i)
+    els[i].hh = bound (base els[i].b.h (inner + 2 * padh i)) els[i].b.minh els[i].b.maxh
   }
   let p = els[i].parent
   if p < 0 || els[i].b.overlay then return
-  let b = base els[i].b.h els[i].hh
+  let b = els[i].hh
   if !els[p].b.row then {
     els[p].ch = els[p].ch + b
     if els[i].b.h < 0 then els[p].wh = els[p].wh - els[i].b.h else els[p].fh = els[p].fh + b
   } else els[p].ch = max els[p].ch b
 }
 
--- An element's height and its place, from its parent's; then where its
--- own children start along its axis, after its padding and as far as its
--- alignment along it moves them.
-fn place i int = {
+-- An element's height, from its parent's, and what a column has left
+-- for its children that share.
+fn heightof i int = {
   let p = els[i].parent
-  if p < 0 then {
-    els[i].h = winh
-    els[i].x = 0
-    els[i].y = 0
-  } else if els[i].b.overlay then {
-    assert p == 0
-    els[i].x = 0
-    els[i].y = 0
-    els[i].h = winh
-  } else {
+  if p < 0 || els[i].b.overlay then els[i].h = winh else {
     let n = els[i].b.h
     if !els[p].b.row then {
       if n < 0 then {
-        let share = els[p].lefth * -n / els[p].hleft
-        els[p].lefth = els[p].lefth - share
+        let share = bound (els[p].lefth * -n / els[p].hleft) els[i].b.minh els[i].b.maxh
+        els[p].lefth = max 0 (els[p].lefth - share)
         els[p].hleft = els[p].hleft + n
+        els[p].takenh = els[p].takenh + share
         els[i].h = share
-      } else els[i].h = base n els[i].hh
-      els[i].x = els[p].x + padw p + max 0 (els[p].w - 2 * padw p - els[i].w) * int (u32 els[p].b.across) / 2
-      els[i].y = els[p].y + els[p].cursor
-      els[p].cursor = els[p].cursor + els[i].h + els[p].b.gap
-    } else {
-      els[i].h = if n < 0 then max 0 (els[p].h - 2 * padh p) else base n els[i].hh
-      els[i].x = els[p].x + els[p].cursor
-      els[i].y = els[p].y + padh p + max 0 (els[p].h - 2 * padh p - els[i].h) * int (u32 els[p].b.across) / 2
-      els[p].cursor = els[p].cursor + els[i].w + els[p].b.gap
-    }
+      } else els[i].h = els[i].hh
+    } else els[i].h = if n < 0 then bound (max 0 (els[p].h - 2 * padh p)) els[i].b.minh els[i].b.maxh else els[i].hh
   }
-  if els[i].kind != BoxElement then return
-  if !els[i].b.row then {
+  if els[i].kind == BoxElement && !els[i].b.row then {
     els[i].lefth = max 0 (els[i].h - 2 * padh i - gaps i - els[i].fh)
     els[i].hleft = els[i].wh
+    els[i].takenh = 0
   }
+}
+
+-- An element's place, from its parent's; then where its own children
+-- start along its axis, after its padding and as far as its alignment
+-- along it moves them in what they leave.
+fn place i int = {
+  let p = els[i].parent
+  if p < 0 || els[i].b.overlay then {
+    if p >= 0 then assert p == 0
+    els[i].x = 0
+    els[i].y = 0
+  } else if !els[p].b.row then {
+    els[i].x = els[p].x + padw p + max 0 (els[p].w - 2 * padw p - els[i].w) * int (u32 els[p].b.across) / 2
+    els[i].y = els[p].y + els[p].cursor
+    els[p].cursor = els[p].cursor + els[i].h + els[p].b.gap
+  } else {
+    els[i].x = els[p].x + els[p].cursor
+    els[i].y = els[p].y + padh p + max 0 (els[p].h - 2 * padh p - els[i].h) * int (u32 els[p].b.across) / 2
+    els[p].cursor = els[p].cursor + els[i].w + els[p].b.gap
+  }
+  if els[i].kind != BoxElement then return
   let inner = if els[i].b.row then els[i].w - 2 * padw i else els[i].h - 2 * padh i
   let fixed = if els[i].b.row then els[i].fw else els[i].fh
-  let weights = if els[i].b.row then els[i].ww else els[i].wh
-  let free = max 0 (inner - gaps i - fixed)
-  let used = fixed + gaps i + (if weights > 0 then free else 0)
+  let taken = if els[i].b.row then els[i].takenw else els[i].takenh
+  let used = fixed + gaps i + taken
   let start = if els[i].b.row then padw i else padh i
   els[i].cursor = start + max 0 (inner - used) * int (u32 els[i].b.along) / 2
 }
@@ -924,13 +953,26 @@ type Sent = rec
   stamp int,
   key u64,
   owner u64,
-  n scene.Node
+  n scene.Node,
+  outx f32,
+  outy f32
 
 global sent buffer 4097 Sent = buffer 4097 Sent
 global senttext arr 1048576 byte = arr 1048576 byte
 global slots arr 8192 u16 = arr 8192 u16
+
+-- The ids no node has, in a ring: one is taken at its head and given
+-- back at its tail, so that an id is used again as late as may be. A
+-- box that leaves by a motion (Box's exitx, exity) keeps its node in
+-- the scene until the motion rests, with what was under it, while its
+-- ids are free here: leaving marks such a node's id, and the
+-- description that takes the id first has whatever the scene still
+-- holds under it go (changes).
 global free arr 4096 u16 = arr 4096 u16
+
+global freehead int = 0
 global freecount int = 0
+global leaving arr 4097 bool = arr 4097 bool
 global stamp int = 0
 
 -- The records the last description sent: node puts and deletes. dropped
@@ -983,8 +1025,9 @@ fn claim k u64, owner u64 -> u32 = {
       dropped = dropped + 1
       return 0
     }
+    id = u32 free[freehead]
+    freehead = (freehead + 1) % NODES
     freecount = freecount - 1
-    id = u32 free[freecount]
     let slot = Sent { live = true, key = key, n = scene.Node { kind = scene.Group } }
     if int id == sent.len then push sent slot else sent[int id] = slot
     insert key id
@@ -1032,17 +1075,23 @@ type Out = rec
   id u32,
   n scene.Node,
   off int,
-  len int
+  len int,
+  inx f32,
+  iny f32,
+  outx f32,
+  outy f32
 
 global outs buffer 4096 Out = buffer 4096 Out
 global nout int = 0
 
--- A node of this description; none when it has no id.
-fn queue id u32, n scene.Node, off int, len int = {
-  if id == 0 || nout == NODES then return
+-- A node of this description, and whether it is one: none when it has
+-- no id.
+fn queue id u32, n scene.Node, off int, len int -> bool = {
+  if id == 0 || nout == NODES then return false
   let entry = Out { id = id, n = n, off = off, len = len }
   if nout == outs.len then push outs entry else outs[nout] = entry
   nout = nout + 1
+  true
 }
 
 -- The orders: each node's after the one before it under the same parent,
@@ -1130,7 +1179,7 @@ fn emit i int = {
   }
   if kind == OutlineElement then {
     let n = scene.Node { kind = scene.Outline, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, color = els[i].color, resource = els[i].resource }
-    queue (claim (mix me 1) me) n 0 0
+    let _ = queue (claim (mix me 1) me) n 0 0
     return
   }
   if kind == IconElement then {
@@ -1140,7 +1189,7 @@ fn emit i int = {
     n.source[1] = f32 (icons.srcy icon els[i].white)
     n.source[2] = f32 icons.PX
     n.source[3] = f32 icons.PX
-    queue (claim (mix me 1) me) n 0 0
+    let _ = queue (claim (mix me 1) me) n 0 0
     return
   }
   if kind == TextElement && els[i].cut then {
@@ -1155,36 +1204,63 @@ fn emit i int = {
   let hh = max 0 els[i].h
   let radii = scene.round (f32 els[i].b.radius)
   let bordered = els[i].b.border > 0 && els[i].b.bordercolor != 0
+  let grouped = els[i].b.clip || els[i].b.scroll
+  let moves = els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
+  var under = parent
+  var ox = f32 x
+  var oy = f32 y
+  if moves then {
+    if group i parent x y ww hh == 0 then {
+      els[i].hidden = true
+      return
+    }
+    under = els[i].node
+    ox = 0
+    oy = 0
+  }
   if els[i].b.color != 0 || bordered || els[i].press then {
     let flags = if els[i].press then scene.NODE_INPUT else 0
-    var n = scene.Node { kind = scene.Box, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
+    var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
     if bordered then {
       n.border = f32 els[i].b.border
       n.bordercolor = els[i].b.bordercolor
     }
-    if els[i].b.curve != scene.NoCurve && els[i].b.duration > 0 then {
-      n.curve = els[i].b.curve
-      n.duration = u32 els[i].b.duration
-      if n.curve == scene.Spring then n.bounce = els[i].b.bounce
-    }
-    queue (claim (mix me 1) me) n 0 0
+    if moves then motion i (ref n)
+    let _ = queue (claim (mix me 1) me) n 0 0
   }
   if els[i].shows then {
-    let n = scene.Node { kind = scene.Cell, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
-    queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
+    let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
+    let _ = queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
   }
-  if !els[i].b.clip && !els[i].b.scroll then return
+  if !grouped then return
   if ww == 0 || hh == 0 then {
     els[i].hidden = true
     return
   }
-  let g = claim (mix me 2) me
-  if g == 0 then {
-    els[i].hidden = true
-    return
+  if !moves && group i parent x y ww hh == 0 then els[i].hidden = true
+}
+
+-- Element i's curve, duration and bounce into its record n.
+fn motion i int, n ref scene.Node = {
+  n.curve = els[i].b.curve
+  n.duration = u32 els[i].b.duration
+  if n.curve == scene.Spring then n.bounce = els[i].b.bounce
+}
+
+-- Box i's GROUP under parent at x, y, which its children go under: its
+-- clip, ww by hh, when the box clips or scrolls, with a scroll box's
+-- content and offset; and for a box with a curve the node that moves,
+-- which takes what is in the box with it, with where it comes in from
+-- and goes out to. The group's id, or 0 when none was free.
+fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
+  let g = claim (mix els[i].key 2) els[i].key
+  if g == 0 then return 0
+  let grouped = els[i].b.clip || els[i].b.scroll
+  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y }
+  if grouped then {
+    n.w = f32 ww
+    n.h = f32 hh
   }
-  els[i].depth = els[i].depth + 1
-  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh }
   if els[i].b.scroll then {
     n.flags = scene.NODE_SCROLL
     let content = extent i
@@ -1204,10 +1280,19 @@ fn emit i int = {
     }
   }
   if els[i].b.scroll && revealing > i then bring i (ref n)
-  queue g n 0 0
+  let moves = els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
+  if moves then motion i (ref n)
+  if queue g n 0 0 && moves then {
+    outs[nout - 1].inx = f32 els[i].b.enterx
+    outs[nout - 1].iny = f32 els[i].b.entery
+    outs[nout - 1].outx = f32 els[i].b.exitx
+    outs[nout - 1].outy = f32 els[i].b.exity
+  }
+  els[i].depth = els[i].depth + 1
   els[i].node = g
   els[i].gx = els[i].x
   els[i].gy = els[i].y
+  g
 }
 
 -- What a CELL node's key is mixed from, with the cell's number.
@@ -1289,11 +1374,11 @@ fn emitcut i int, parent u32, x i32, y i32 = {
   let me = els[i].key
   let n, shift, ellipsis = cutparts i
   let node = scene.Node { kind = scene.Text, parent = parent, x = f32 (x + i32 shift), y = f32 y, color = els[i].color, resource = fontname }
-  if n > 0 then queue (claim (mix me 16) me) node els[i].off n
+  if n > 0 then { let _ = queue (claim (mix me 16) me) node els[i].off n }
   if !ellipsis then return
   var dots = node
   dots.x = f32 (x + i32 (n * std.text.departure.CELLW))
-  queue (claim (mix me 17) me) dots (els[i].off + els[i].len) 3
+  let _ = queue (claim (mix me 17) me) dots (els[i].off + els[i].len) 3
 }
 
 -- A text's nodes. The text of a field that has the keys carries its
@@ -1323,7 +1408,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     while c < end {
       let n = min 256 (end - c)
       let node = scene.Node { kind = scene.Text, parent = parent, x = f32 (x + i32 ((c - s) * departure.CELLW)), y = f32 (top + i32 (line * lineheight)), color = els[i].color, resource = fontname }
-      queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n
+      let _ = queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n
       c = c + n
       piece = piece + 1
     }
@@ -1332,24 +1417,37 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
   }
   if els[i].caret > 0 then {
     let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 ((els[i].caret - 1) * departure.CELLW)), y = f32 y, w = 1, h = f32 departure.CELLH, color = els[i].color }
-    queue (claim (mix me 3) me) n 0 0
+    let _ = queue (claim (mix me 3) me) n 0 0
   }
 }
 
--- The nodes no element named in this description deleted, a record each
--- but for those under a group that goes too, which go with it; their ids
--- free again, and the table of keys made anew from the nodes left.
-fn sweep remove (fn u32) = {
+-- The nodes no element named in this description go: a delete each,
+-- but for those under a node that goes too, which go with it. A box's
+-- own group that says where it goes out to (Box's exitx, exity) is put
+-- there instead, to go when its motion rests with what is under it
+-- (cell/scene.h, SCENE_NODE_EXIT): the scene moves it out while the
+-- program sleeps. Every such node's id is free again here, an exit's
+-- marked (leaving), and the table of keys is made anew from the nodes
+-- left.
+fn sweep send (fn bool, u32, scene.Node) = {
   for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp && sent[id].shown && !covered id then {
-      remove (u32 id)
-      deletes = deletes + 1
+      let exits = sent[id].outx != 0 || sent[id].outy != 0
+      var n = sent[id].n
+      if exits then {
+        n.x = n.x + sent[id].outx
+        n.y = n.y + sent[id].outy
+        n.flags = n.flags | scene.NODE_EXIT
+        leaving[id] = true
+        puts = puts + 1
+      } else deletes = deletes + 1
+      send (!exits) (u32 id) n
     }
   }
   for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp then {
       sent[id] = Sent { n = scene.Node { kind = scene.Group } }
-      free[freecount] = u16 id
+      free[(freehead + freecount) % NODES] = u16 id
       freecount = freecount + 1
     }
   }
@@ -1466,7 +1564,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     for id in 1..sent.len {
       if sent[id].live && sent[id].stamp == stamp && sent[id].shown && covered id then sent[id].shown = false
     }
-    sweep { id => write true id sent[int id].n "" }
+    sweep { remove id n => write remove id n "" }
     stamp = stamp + 1
     nout = 0
     dropped = 0
@@ -1481,9 +1579,35 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   for j in 0..nout {
     let o = ref outs[j]
     let bytes = payload o
-    if update o.id o.n bytes then write false o.id sent[int o.id].n bytes
+    let id = int o.id
+    let fresh = !sent[id].shown
+    var steps = buffer 4 Step
+    if leaving[id] then {
+      let was = scene.Node { id = o.id, kind = scene.Group }
+      push steps Step { n = was }
+      push steps Step { remove = true, n = was }
+      leaving[id] = false
+      puts = puts + 1
+      deletes = deletes + 1
+    }
+    if update o.id o.n bytes then {
+      if fresh && (o.inx != 0 || o.iny != 0) then {
+        var start = sent[id].n
+        start.x = start.x + o.inx
+        start.y = start.y + o.iny
+        start.curve = scene.NoCurve
+        start.duration = 0
+        start.bounce = 0
+        push steps Step { n = start, text = true }
+        puts = puts + 1
+      }
+      push steps Step { n = sent[id].n, text = true }
+    }
+    sent[id].outx = o.outx
+    sent[id].outy = o.outy
+    for k in 0..steps.len { write steps[k].remove o.id steps[k].n (if steps[k].text then bytes else "") }
   }
-  sweep { id => write true id sent[int id].n "" }
+  sweep { remove id n => write remove id n "" }
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
   if held != 0 && find (mix held 1) == 0 then held = 0
   if down != 0 && find (mix down 1) == 0 then {
@@ -1493,6 +1617,14 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   records = puts + deletes
   reconcileticks = cpuTicks () - started
 }
+
+-- A record a node of the description is sent as: a put, with its text
+-- or without, or a delete. A node whose id an exit's node had is first
+-- put and deleted, which takes whatever the scene still held under that
+-- id; one that comes in from somewhere (Box's enterx, entery) is put
+-- there with no motion and then at its place with its own, in one
+-- present (cell/scene.h, "Motion").
+type Step = rec remove bool, n scene.Node, text bool
 
 fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placements[o.off..o.off + o.len] else pool[o.off..o.off + o.len]
 
@@ -1584,13 +1716,9 @@ fn start info scene.Info, font arr 32 byte, icons arr 32 byte = {
   fontname = font
   iconname = icons
   if sent.len == 0 then push sent Sent { n = scene.Node { kind = scene.Group } }
-  freecount = 0
-  var id = NODES
-  while id >= 1 {
-    free[freecount] = u16 id
-    freecount = freecount + 1
-    id = id - 1
-  }
+  freehead = 0
+  freecount = NODES
+  for id in 1..NODES + 1 { free[id - 1] = u16 id }
 }
 
 -- A present, and the messages that come until its frame, each handled:

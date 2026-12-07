@@ -161,7 +161,7 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
     placed = placed + scene.PLACEMENT
   }
   let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 (-floor64 (-right) - l), h = f32 (-floor64 (-bottom) - t), em = f32 SIZE, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname) }
-  queue id node off (placed - off)
+  let _ = queue id node off (placed - off)
 }
 
 -- A scene packet holds placements of one face, up to the wire payload limit.
@@ -188,7 +188,7 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     if anchor != caret then {
       let lo = min anchor caret
       let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 lo), y = f32 y, w = f32 (max caret anchor - lo), h = f32 HEIGHT, color = 0x3C003B0039003500 }
-      queue (claim (mix me 2) me) n 0 0
+      let _ = queue (claim (mix me 2) me) n 0 0
     }
   }
   var s = 0
@@ -212,7 +212,7 @@ fn emit i int, parent u32, x0 i32, y i32 = {
   }
   if els[i].caret > 0 then {
     let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 caret), y = f32 y, w = 1, h = f32 HEIGHT, color = els[i].color }
-    queue (claim (mix me 3) me) n 0 0
+    let _ = queue (claim (mix me 3) me) n 0 0
   }
 }
 
@@ -307,7 +307,7 @@ fn scrolled owner u64 -> int = {
 fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, coord int, paste (fn u32) -> bool = {
   var bb = boxstyle
   bb.clip = true
-  let p = std.ui.pressed k bb
+  let p = ui.pressed k bb
   if sunk > 0 then {
     leave ()
     return false
