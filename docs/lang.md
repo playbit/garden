@@ -1419,8 +1419,10 @@ send still receives its completion after the capability moves.
   not canceled), the send, the receive's request and the `WAIT` go to the
   supervisor together, the request made when the send completes, at once
   or when its message is taken or discarded, as the receive would have
-  made it then. A request and its reply then
-  cost each cell one exit, and the supervisor can run the woken peer on
+  made it then (except that, for a pending send, a request another
+  receiver of the channel left unused meanwhile is not reused, so one
+  more value may come and wait for the next receive). A request and its
+  reply then cost each cell one exit, and the supervisor can run the woken peer on
   the sender's thread. A refused send returns at once; a send that
   completes leaves the cell asleep where its receive would have slept; a
   pending send waits for its `TAKEN` as before.

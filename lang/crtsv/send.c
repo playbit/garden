@@ -86,8 +86,14 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
  * in, and the record keeps the seq until that event counts the credit
  * (g_sv_note), so that a receiver that parks on it meanwhile still asks
  * for its own (g_sv_pull). Behind a refused send nothing is asked, as
- * without the ride. A coroutine canceled while its send is pending
- * leaves the credit out, as one canceled parked in its recv does. */
+ * without the ride. Decision: a pending send's credit is asked whatever
+ * the record holds by the time the send completes, where the recv
+ * unridden would reuse a credit another receiver left over meanwhile (a
+ * select's other case won, a poll, a cancel), so the record may let in
+ * one message more, which waits in its stash for the next receive; and a
+ * coroutine canceled while its send is pending leaves the credit out, as
+ * one canceled parked in its recv does. Telling the cell whether sv made
+ * the pull would cost the TAKEN and CLOSED events a field. */
 static int64_t g_sv_ride(
     struct g_chan* ch,
     const uint8_t* p,
