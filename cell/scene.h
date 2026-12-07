@@ -121,10 +121,11 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * it is going too. What has come to rest is at the put's value, to the
  * bit, and a scene at rest draws no frame. A new node, and CURVE_NONE,
  * are there at once. A motion carries no number past twice
- * SCENE_UNIT_MAX: it is held there. A group clips while both its sizes
- * are above zero, so one that a motion takes to nothing clips nothing
- * once it is there: a group that closes goes (SCENE_NODE_EXIT), which
- * takes it before a frame places it so.
+ * SCENE_UNIT_MAX: it is held there. A group clips while neither of its
+ * sizes is zero, so one that a motion takes to nothing clips nothing
+ * from the tick its size is there, and shows what is in it whole. A
+ * group that closes and is to go (SCENE_NODE_EXIT) goes at that tick
+ * when its size is the last of its motions to rest.
  *
  * The cubic curves are CSS's, by their two control points. A spring is
  * given by its duration, the period it would swing with were nothing

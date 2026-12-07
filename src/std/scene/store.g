@@ -68,7 +68,7 @@ global lastlifetime u64 = 0
 -- And the frames composited so far, which whoever draws counts.
 global period u64 = 16666667
 
-global now arr 7 u64 = arr 7 u64
+global now arr 7 int = arr 7 int
 global composited int = 0
 
 -- Whether a node of each scene moves or is to go when it rests, so that
@@ -837,7 +837,7 @@ fn retarget i int, r scene.Node = {
 -- says EXIT goes, with what is under it, once it is at rest. A scene
 -- none of whose nodes moves or is to go is not looked through.
 fn advance k int, tick u64 = {
-  now[k] = tick
+  now[k] = int tick
   if !lively[k] then return
   lively[k] = false
   let unit = float period / 1000000000
@@ -864,7 +864,7 @@ fn advance k int, tick u64 = {
           nodes[i].tracks[g].settle = settles tr.curve tr.seconds tr.bounce (far / near g) (fast / near g) unit
         }
         let tr = nodes[i].tracks[g]
-        let ticks = since tick tr.start
+        let ticks = since (int tick) tr.start
         if ticks >= tr.settle then {
           nodes[i].tracks[g] = Track { }
           for s in a..b { nodes[i].cur[s] = to[s] }
@@ -891,13 +891,16 @@ fn advance k int, tick u64 = {
 -- from now as it would have, in ticks of the new period, so that it
 -- neither jumps nor rests early. Now is the display's last tick, the
 -- latest any scene was advanced to: a scene that sat out since has its
--- motions run on meanwhile, as a frame that came late has. A period of
--- 0 is none, and is not taken.
+-- motions run on meanwhile, as a frame that came late has. The tick
+-- such a scene was last advanced to is counted again too, as long
+-- before the display's last as it was, so that a put to it still reads
+-- the moment its numbers are of. A period of 0 is none, and is not
+-- taken.
 fn setperiod ns u64 = {
   if ns == 0 || ns == period then return
   let ratio = float period / float ns
   period = ns
-  var last = u64 0
+  var last = 0
   for k in 0..SCENES { if now[k] > last then last = now[k] }
   for i in 0..nodes.len {
     if !nodes[i].used || !nodes[i].moving then continue
@@ -907,15 +910,16 @@ fn setperiod ns u64 = {
       let ran = since last tr.start
       let left = if tr.settle > ran then tr.settle - ran else 0
       let ranthen = rescaled ran ratio false
-      nodes[i].tracks[g].start = int last - int ranthen
+      nodes[i].tracks[g].start = last - int ranthen
       nodes[i].tracks[g].settle = ranthen + rescaled left ratio true
     }
   }
+  for k in 0..SCENES { now[k] = last - int (rescaled (u64 (last - now[k])) ratio false) }
 }
 
 -- The ticks from a track's start to tick, none before it.
-fn since tick u64, start int -> u64 = {
-  let ran = int tick - start
+fn since tick int, start int -> u64 = {
+  let ran = tick - start
   if ran <= 0 then 0 else u64 ran
 }
 

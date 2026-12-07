@@ -10,7 +10,7 @@
 -- run: scenemotion: three springs and five curves within <n> millionths of a unit of their equations at every tick
 -- run: scenemotion: a put to a moving spring went on from where it was and as fast, within <n> millionths
 -- run: scenemotion: a frame four ticks late showed what its tick's number says
--- run: scenemotion: a spring put again in a scene not advanced for a second went on as fast as it was, within <n> millionths
+-- run: scenemotion: a spring put again in a scene not advanced for a second went on as fast as it was, and so with the period halved meanwhile, within <n> millionths
 -- run: scenemotion: each came to rest at its record's bits, and stayed
 -- run: scenemotion: a node put at a start and then at its target in one frame moved from the start
 -- run: scenemotion: a color moved premultiplied
@@ -175,7 +175,8 @@ fn retargets = {
 -- was not advanced for four, are at the same place at the same tick.
 -- A scene nobody shows is not advanced while another is, as a client
 -- a home hides. A put to its spring then goes on from where the
--- scene last showed it and as fast as it was going there.
+-- scene last showed it and as fast as it was going there, and the same
+-- when the display's period halved while the scene sat out.
 fn late = {
   use std.scene.store std.scene
   store.make 1
@@ -199,42 +200,50 @@ fn late = {
   let skipped = store.nodes[store.node 1 30].cur[0]
   assert every == skipped && every > 0 && every != 300
   print "scenemotion: a frame four ticks late showed what its tick's number says\n"
-  let unit = float store.period / 1000000000
-  assert store.put 1 (box 31 0 40) "" 0 scene.NoReason == scene.NoReason
-  tick = tick + 1
-  store.advance 0 tick
-  store.advance 1 tick
-  var far = box 31 200 40
-  far.curve = scene.Spring
-  far.duration = 600
-  far.bounce = 0.3
-  assert store.put 1 far "" 0 scene.NoReason == scene.NoReason
-  var body = Body { x = -200, v = 0 }
-  for _ in 0..9 {
-    tick = tick + 1
-    store.advance 0 tick
-    store.advance 1 tick
-    let _ = swing (ref body) 0.6 0.3 unit
-  }
-  for _ in 0..60 {
-    tick = tick + 1
-    store.advance 0 tick
-  }
-  far.x = 50
-  far.duration = 300
-  far.bounce = 0
-  assert store.put 1 far "" 0 scene.NoReason == scene.NoReason
-  body.x = body.x + 200 - 50
+  let was = store.period
+  let unit = float was / 1000000000
   var worst = float 0
-  for _ in 0..40 {
+  for halved in 0..2 {
+    let id = u32 (31 + halved)
+    assert store.put 1 (box id 0 40) "" 0 scene.NoReason == scene.NoReason
     tick = tick + 1
+    store.advance 0 tick
     store.advance 1 tick
-    let want = 50 + swing (ref body) 0.3 0 unit
-    let i = store.node 1 31
-    if store.nodes[i].moving then worst = larger worst (float store.nodes[i].cur[0] - want) else assert store.nodes[i].cur[0] == 50 && larger 0 (50 - want) < 0.005
+    var far = box id 200 40
+    far.curve = scene.Spring
+    far.duration = 600
+    far.bounce = 0.3
+    assert store.put 1 far "" 0 scene.NoReason == scene.NoReason
+    var body = Body { x = -200, v = 0 }
+    for _ in 0..9 {
+      tick = tick + 1
+      store.advance 0 tick
+      store.advance 1 tick
+      let _ = swing (ref body) 0.6 0.3 unit
+    }
+    for _ in 0..60 {
+      tick = tick + 1
+      store.advance 0 tick
+    }
+    if halved == 1 then store.setperiod (was / 2)
+    let now = if halved == 1 then unit / 2 else unit
+    far.x = 50
+    far.duration = 300
+    far.bounce = 0
+    assert store.put 1 far "" 0 scene.NoReason == scene.NoReason
+    body.x = body.x + 200 - 50
+    for _ in 0..80 {
+      tick = tick + 1
+      store.advance 1 tick
+      let want = 50 + swing (ref body) 0.3 0 now
+      let i = store.node 1 id
+      if store.nodes[i].moving then worst = larger worst (float store.nodes[i].cur[0] - want) else assert store.nodes[i].cur[0] == 50 && larger 0 (50 - want) < 0.005
+    }
+    store.advance 0 tick
+    store.setperiod was
   }
   assert worst < 0.0005
-  print "scenemotion: a spring put again in a scene not advanced for a second went on as fast as it was, within " (int (worst * 1000000)) " millionths\n"
+  print "scenemotion: a spring put again in a scene not advanced for a second went on as fast as it was, and so with the period halved meanwhile, within " (int (worst * 1000000)) " millionths\n"
 }
 
 -- A node put at a start and then at its target with a curve, before a
@@ -435,7 +444,7 @@ fn pumped = {
 -- it was, the spring as its equation of motion has it at the new ticks,
 -- and both rest at their records.
 fn periods = {
-  use std.scene.store std.scene
+  use std.scene.store
   let was = store.period
   let unit = float was / 1000000000
   var tick = u64 19000
@@ -443,11 +452,11 @@ fn periods = {
   put (box 81 0 20)
   store.advance 0 tick
   var line = box 80 600 0
-  line.curve = scene.Linear
+  line.curve = std.scene.Linear
   line.duration = 1000
   put line
   var spring = box 81 600 20
-  spring.curve = scene.Spring
+  spring.curve = std.scene.Spring
   spring.duration = 1000
   spring.bounce = 0.3
   put spring
