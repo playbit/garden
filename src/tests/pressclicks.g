@@ -19,7 +19,8 @@
 -- In a field scrolled to its caret, two clicks before one description,
 -- at its left edge and then at its right, put the caret where one click
 -- at the right edge does: the second lands on the text as shown, not as
--- the first click scrolled it. No compositor:
+-- the first click scrolled it. 127 keys and a click leave no press
+-- held either. No compositor:
 -- ./run.sh incognito=1 _build/tests/pressclicks.g.bin
 -- run: pressclicks: next frame: 1 click, due true
 -- run: pressclicks: next frame: 2 clicks, due true
@@ -36,6 +37,8 @@
 -- run: pressclicks: a scrolled field, clicks at its left and right edges: caret 68, one click at the right edge 68
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
 -- run: pressclicks: 63 clicks, x, a click: 63 clicked, held false, due false
+-- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
+-- run: pressclicks: 127 keys, then a click: held false, due false
 
 global button u32
 global fielda u32
@@ -91,6 +94,11 @@ fn main = {
   for _ in 0..70 { if ui.changed then frame () }
   print "pressclicks: 63 clicks, x, a click: " clicks " clicked, held " (ui.held != 0) ", due " ui.changed "\n"
   assert clicks == 63 && ui.held == 0 && !ui.changed
+  for _ in 0..127 { key KEY_X }
+  click button
+  for _ in 0..8 { if ui.changed then frame () }
+  print "pressclicks: 127 keys, then a click: held " (ui.held != 0) ", due " ui.changed "\n"
+  assert ui.held == 0 && !ui.changed
 }
 
 -- Two fields and a key, before one description, in three orders; a key
