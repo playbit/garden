@@ -105,11 +105,13 @@ uint32_t cell_binary_load(const char* path, uint64_t* size) {
 /* The binary's bytes a start maps from its object rather than copies
  * (cell/sys.h, SYS_BINARY_SHARED): the whole host pages below its shared
  * word, while the object has no writer, which it then never has again (a
- * capability's rights only narrow); else none. */
+ * capability's rights only narrow), on a host whose instruction cache sv
+ * can sync from its own address of the pages (vm_code_shareable); else
+ * none. */
 uint64_t cell_binary_shared(uint32_t binary_object, uint64_t binary_size) {
     const struct object* binary = object_at(binary_object);
     if (binary->kind != SYS_OBJ_MEMORY || binary->writers != 0 || binary_size > binary->size
-        || binary_size < SYS_BINARY_SHARED + sizeof(uint64_t))
+        || binary_size < SYS_BINARY_SHARED + sizeof(uint64_t) || !vm_code_shareable())
     {
         return 0;
     }
