@@ -1,3 +1,4 @@
+-- expect: E008 caps:1 Type expected opt opt cap Any, got opt opt cap Memory
 -- expect: E008 main:6 Type expected opt view byte, got opt arr 4 byte
 -- expect: E008 main:7 Type expected opt view byte, got opt arr 4 byte
 -- expect: E008 main:8 Type expected opt view byte, got opt buffer byte
@@ -9,9 +10,11 @@
 -- 2, "Types"): the same type, across a name or a capability as cap Any. An
 -- opt goes over as its tag and payload, so no other conversion of the
 -- element is made under the tag: an arr or a buffer is no view there, an
--- int no opt int, a variant no packed enum and a channel end no cap. The
--- line before the last has the two that fit; a program unwraps the opt
--- and converts the value, as the last call does.
+-- int no opt int, a variant no packed enum and a channel end no cap, and
+-- under a further opt a capability is no cap Any either. A name is crossed
+-- under further opts too, as deep does. The line before the last has the
+-- two that fit at the top; a program unwraps the opt and converts the
+-- value, as the last call does.
 type E = enum A n int | B
 type Msg = arr 4 byte
 fn size v opt view byte -> int = if let w = v then w.len else 0
@@ -22,6 +25,10 @@ fn any a opt cap Any -> bool = if a then true else false
 fn chan a opt cap Channel -> bool = if a then true else false
 fn named v opt arr 4 byte -> int = if let b = v then b.len else 0
 fn msg -> opt Msg = Some (arr 4 byte)
+fn nested v opt opt arr 4 byte -> int = 1
+fn deep v opt opt Msg -> int = nested v
+fn anys v opt opt cap Any -> int = 1
+fn caps v opt opt cap Memory -> int = anys v
 fn main = {
   var o = Some (arr 4 byte)
   var b = buffer byte

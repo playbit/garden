@@ -688,23 +688,38 @@ static int across(const struct checker* ck, uint32_t from, uint32_t to, int want
     return (wanted && ck->types[from].name != 0) || !type_is_numeric(unnamed(ck, from));
 }
 
+/* Whether a value of from is one of to in the same C type: the same type,
+ * across a name, or two opts whose elements are so in turn, so an opt Msg
+ * is an opt arr byte under another opt too. Two named types are not. */
+static int same_bytes(const struct checker* ck, uint32_t from, uint32_t to, int wanted) {
+    const struct type* f = &ck->types[from];
+    const struct type* t = &ck->types[to];
+    if (from == to || across(ck, from, to, wanted)) {
+        return 1;
+    }
+    if (f->kind != TY_OPT || t->kind != TY_OPT || (f->name != 0 && t->name != 0)) {
+        return 0;
+    }
+    return same_bytes(ck, f->a, t->a, wanted); /* bound: a type's depth */
+}
+
 /* Whether an opt of from fits where an opt of to is wanted, from and to the
- * elements: only where the element keeps its bytes, the same type, across a
- * name or a capability as cap Any, since an opt goes over as its tag and
- * payload unchanged (lang/cexpr.c coerce); or a reference as its link,
- * which only a field's store makes, None as the offset 0 (lang/cstack.c).
- * Decision (Rasmus 2026-12-07): any other conversion of the element, an
- * arr as a view, an int as an opt int, a variant as its packed enum, a
- * channel end as a cap, is refused rather than made under the tag; the
- * program unwraps the opt instead. */
+ * elements: only where the element keeps its bytes (same_bytes) or is a
+ * capability as cap Any, since an opt goes over as its tag and payload
+ * unchanged (lang/cexpr.c coerce, which copies a capability's handle into
+ * the other struct); or a reference as its link, which only a field's
+ * store makes, None as the offset 0 (lang/cstack.c). Decision (Rasmus
+ * 2026-12-07): any other conversion of the element, an arr as a view, an
+ * int as an opt int, a variant as its packed enum, a channel end as a cap,
+ * is refused rather than made under the tag; the program unwraps the opt
+ * instead. */
 static int opt_keeps(const struct checker* ck, uint32_t from, uint32_t to, int wanted) {
-    if (from == to || from == TY_ERR || from == TY_NEVER || to == TY_ERR) {
+    if (from == TY_ERR || from == TY_NEVER || to == TY_ERR || same_bytes(ck, from, to, wanted)) {
         return 1;
     }
     const struct type* f = &ck->types[from];
     const struct type* t = &ck->types[to];
-    return across(ck, from, to, wanted)
-        || (f->kind == TY_CAP && t->kind == TY_CAP && t->a == CAP_ANY)
+    return (f->kind == TY_CAP && t->kind == TY_CAP && t->a == CAP_ANY)
         || (f->kind == TY_REF && t->kind == TY_LINK && f->a == t->a);
 }
 
