@@ -251,7 +251,7 @@ fn textpackets cells str, first int, end int, cols int -> int = {
   var nodes = 0
   while start < end {
     let stop, next = std.ui.breakline cells start end cols
-    nodes = nodes + (stop - start + std.scene.host.TEXT_MAX - 1) / std.scene.host.TEXT_MAX
+    nodes = nodes + (stop - start + std.scene.store.TEXT_MAX - 1) / std.scene.store.TEXT_MAX
     start = next
   }
   nodes

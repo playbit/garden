@@ -73,10 +73,12 @@ fn main = {
 -- sides. The payload has many more bytes than the line has scene units.
 -- A refused replacement leaves the previously accepted payload intact.
 fn hitbounds = {
-  use std.scene.host std.scene std.ui
+  use std.scene std.scene.host std.ui
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
+  scene.store.period = host.mode.period
   host.clients[0] = host.Client { used = true, gen = 1 }
-  for _ in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
+  scene.store.stamps[0] = scene.store.Stamp { gen = 1 }
+  scene.store.make 0
   let o = ref ui.outs[ui.nout - 1]
   let bytes = ui.payload o
   var n = o.n
@@ -87,7 +89,7 @@ fn hitbounds = {
   n.flags = scene.NODE_INPUT
   n.textsize = u32 bytes.len
   var supplied = copy bytes
-  assert host.put 0 n supplied 0 == scene.NoReason
+  assert scene.store.put 0 n supplied 0 scene.NoReason == scene.NoReason
   store supplied 0 (u32 std.text.inter.GLYPHS)
   host.compose 1 0 0 false 1 1 1 false
   let frame = ref host.snapshots[1]
@@ -99,15 +101,15 @@ fn hitbounds = {
   assert (host.pickframe frame right 20 (-1)).slot < 0
   assert (host.pickframe frame 10 19.75 (-1)).slot < 0
   assert (host.pickframe frame 10 bottom (-1)).slot < 0
-  assert host.put 0 n bytes 1 == scene.BadText
-  assert host.put 0 n supplied 0 == scene.BadSource
-  let stored = ref host.nodes[host.node 0 n.id]
+  assert scene.store.put 0 n bytes 1 scene.NoReason == scene.BadText
+  assert scene.store.put 0 n supplied 0 scene.NoReason == scene.BadSource
+  let stored = ref scene.store.nodes[scene.store.node 0 n.id]
   for j in 0..bytes.len { assert stored.text[j] == bytes[j] }
   n.weight = u32 (2 * std.text.variation.ONE + 1)
-  assert host.put 0 n bytes 0 == scene.BadSource
+  assert scene.store.put 0 n bytes 0 scene.NoReason == scene.BadSource
   n.weight = o.n.weight
   n.resource[0] = n.resource[0] ^ 1
-  assert host.put 0 n bytes 0 == scene.BadResource
+  assert scene.store.put 0 n bytes 0 scene.NoReason == scene.BadResource
   print "latinfield: final row " (int n.w) "x" (int n.h) ", four hit edges and malformed placement refusals passed\n"
 }
 

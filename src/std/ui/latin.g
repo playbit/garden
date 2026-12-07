@@ -167,7 +167,7 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
 -- A scene packet holds placements of one face, up to the wire payload limit.
 fn packetend r ref std.text.Run, start int, end int -> int = {
   var last = start + 1
-  let limit = min end (start + scene.host.TEXT_MAX / scene.PLACEMENT)
+  let limit = min end (start + scene.store.TEXT_MAX / scene.PLACEMENT)
   while last < limit && r.glyphs[last].emoji == r.glyphs[start].emoji { last = last + 1 }
   last
 }

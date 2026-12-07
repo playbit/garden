@@ -1,4 +1,17 @@
--- Ordered linear Display P3 drawing into a caller-owned texture view.
+-- std.paint: draws in order become instances and passes, in linear
+-- Display P3, on a texture view the caller owns (docs/ui_plan.md 3.1). It
+-- knows a box, an image, a glyph and an outline, each inside a clip, and
+-- nothing of nodes, time or clients. A cell has one painter: its
+-- pipeline, the instances staged for the part being drawn and the
+-- textures made with it are this library's, and nothing else is kept
+-- from one frame to the next.
+--
+--     std.paint.start g device queue format     once, with the cell's device
+--     std.paint.begin g screen rounds           a frame onto a target of that size and scale
+--     std.paint.box clip box fill dim           draws, in order: box, image, glyph, contour,
+--                                               std.paint.glyphs.run and std.paint.emoji.run
+--     if !std.paint.room n then std.paint.part g view     before n draws the buffer has no room for
+--     std.paint.part g view                     the last part: the frame is on view
 
 -- The pipeline's two stages. screen is the target's size in pixels, how
 -- many pixels a unit of the scene is, and the frame's rounded clips. An instance is rect, the quad on the target in units, x0,
@@ -85,8 +98,10 @@ const ROUNDS int = 16
 
 const UNIFORM int = 528
 
--- The caller submits one batch before refilling its instance buffer. Each
--- subsequent pass loads the same target, preserving ordering across chunks.
+-- The instances staged for the part being drawn, the texture each
+-- reads, and the frame's screen. A part is drawn before the buffer is
+-- filled again, and each part after the first loads the target, which
+-- keeps the draws' order across parts.
 type Batch = rec
   staged arr 393216 byte,
   groups arr 3072 wgpu.BindGroup,
@@ -94,7 +109,10 @@ type Batch = rec
   cleared bool,
   screen Screen
 
--- sent is the uniform as the shader has it, its first sentlen bytes.
+global batch Batch
+
+-- The cell's painter: sent is the uniform as the shader has it, its
+-- first sentlen bytes.
 type Renderer = rec
   device wgpu.Device,
   queue wgpu.Queue,
@@ -105,9 +123,25 @@ type Renderer = rec
   sent arr 528 byte,
   sentlen int
 
+global renderer Renderer
+
+-- A Memory object kept mapped: its handle and its view, which go
+-- together (docs/lang.md 2, "Binding and references"). A map asks sv
+-- and installs the object's pages, so what is read again is mapped once
+-- and kept so: a colour font's bytes here, and what a scene's host keeps
+-- of its clients.
+type Mapped = rec mem cap Memory, bytes view byte in mem
+
+-- A texture a draw reads, and the bind group that has it beside the
+-- uniform.
 type Texture = rec texture wgpu.Texture, view wgpu.TextureView, group wgpu.BindGroup
 
-fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 -> Renderer = {
+-- A texel of nothing: what a part whose draws read no texture is drawn
+-- with, since a pass needs one bound.
+global blank Texture
+
+-- The painter made on the cell's device, for targets of format.
+fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
   let module = outline.gpu.module g device SHADER
   var buffers = arr 1 wgpu.VertexBufferLayout
   buffers[0] = wgpu.VertexBufferLayout { u64 INSTANCE, wgpu.STEP_INSTANCE, 8 }
@@ -126,14 +160,16 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 -> Ren
   let pipeline = wgpu.device.createrenderpipeline g device wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] "fs" targets[0..1]
   let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 UNIFORM, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
   wgpu.shadermodule.release g module
-  Renderer { device = device, queue = queue, pipeline = pipeline, layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0, screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
+  renderer = Renderer { device = device, queue = queue, pipeline = pipeline, layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0, screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
+  var texel = arr 8 byte
+  blank = picture g 1 1 wgpu.FORMAT_RGBA16FLOAT texel
 }
 
 -- A frame onto a target of s, inside the rounded clips rounds, at most
 -- ROUNDS, which a Clip names by its place among them from 1: nothing
 -- staged, the target not cleared yet, and the screen and the clips sent
 -- to the shader when they are not what it has.
-fn begin g ref wgpu.Gpu, renderer ref Renderer, batch ref Batch, s Screen, rounds slice Round = {
+fn begin g ref wgpu.Gpu, s Screen, rounds slice Round = {
   assert rounds.len <= ROUNDS
   batch.count = 0
   batch.cleared = false
@@ -150,7 +186,8 @@ fn begin g ref wgpu.Gpu, renderer ref Renderer, batch ref Batch, s Screen, round
   renderer.sentlen = n
 }
 
-fn picture g ref wgpu.Gpu, renderer ref Renderer, w u32, h u32, format u32, bytes view byte -> Texture = {
+-- A texture of w by h in format, its rows bytes.
+fn picture g ref wgpu.Gpu, w u32, h u32, format u32, bytes view byte -> Texture = {
   let size = wgpu.Extent3D { w, h, 1 }
   let hdr = format == wgpu.FORMAT_RGBA16FLOAT
   let texture = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { size, format, wgpu.TEXTURE_TEXTURE_BINDING + wgpu.TEXTURE_COPY_DST }
@@ -195,7 +232,7 @@ const MARGIN f32 = 0.4921875
 
 -- The quad of a shape at x, y of w by h, cut to its clip: false when the
 -- clip leaves nothing of it.
-fn quad batch ref Batch, k Clip, x f32, y f32, w f32, h f32, q Instance, group wgpu.BindGroup -> bool = {
+fn quad k Clip, x f32, y f32, w f32, h f32, q Instance, group wgpu.BindGroup -> bool = {
   let m = MARGIN / batch.screen.scale
   let b = clipto k (x - m) (y - m) (w + 2 * m) (h + 2 * m)
   if b.x0 >= b.x1 || b.y0 >= b.y1 || w <= 0 || h <= 0 then return false
@@ -216,9 +253,9 @@ fn quad batch ref Batch, k Clip, x f32, y f32, w f32, h f32, q Instance, group w
 }
 
 -- A box filled with fill.
-fn box batch ref Batch, k Clip, b Box, fill u64, dim u32 = {
+fn box k Clip, b Box, fill u64, dim u32 = {
   if fill >> 48 == 0 && (b.borderw <= 0 || b.border >> 48 == 0) then return
-  let _ = quad batch k b.x b.y b.w b.h Instance { radii = b.radii, fill = fill, border = b.border, borderw = b.borderw, kind = u32 BoxQuad | dim } wgpu.BindGroup { }
+  let _ = quad k b.x b.y b.w b.h Instance { radii = b.radii, fill = fill, border = b.border, borderw = b.borderw, kind = u32 BoxQuad | dim } wgpu.BindGroup { }
 }
 
 -- The part of a texture a box shows, in its texels.
@@ -229,13 +266,14 @@ type Source = rec
   h f32
 
 -- A box filled with the part source of group's texture.
-fn image batch ref Batch, k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
-  let _ = quad batch k b.x b.y b.w b.h Instance { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
+fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
+  let _ = quad k b.x b.y b.w b.h Instance { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
-fn glyph batch ref Batch, k Clip, x f32, baseline f32, face text.Face, placed text.Glyph, color u64, group wgpu.BindGroup, dim u32 = {
+-- A glyph of a fixed-cell face, group's atlas, its ink color.
+fn glyph k Clip, x f32, baseline f32, face text.Face, placed text.Glyph, color u64, group wgpu.BindGroup, dim u32 = {
   let u = f32 (int placed.id * face.cellw)
-  let _ = quad batch k (x + f32 placed.x) (baseline + f32 placed.y) (f32 face.cellw) (f32 face.cellh) Instance { fill = color, srcx = u, stepx = 1, stepy = 1, limx0 = u, limx1 = u + f32 face.cellw, limy1 = f32 face.cellh, kind = u32 GlyphQuad | dim } group
+  let _ = quad k (x + f32 placed.x) (baseline + f32 placed.y) (f32 face.cellw) (f32 face.cellh) Instance { fill = color, srcx = u, stepx = 1, stepy = 1, limx0 = u, limx1 = u + f32 face.cellw, limy1 = f32 face.cellh, kind = u32 GlyphQuad | dim } group
 }
 
 -- The least an outline's box may be across, in pixels, to be drawn: a
@@ -246,7 +284,7 @@ const SPECK f32 = 0.0009765625
 -- A prepared outline, group's texture, over box from x, y, in ink. Its
 -- quad reaches a pixel past the box, where an edge on the box's side
 -- still covers part of a pixel.
-fn contour batch ref Batch, k Clip, x f32, y f32, box outline.Bounds, ink u64, group wgpu.BindGroup, dim u32 = {
+fn contour k Clip, x f32, y f32, box outline.Bounds, ink u64, group wgpu.BindGroup, dim u32 = {
   if box.w * batch.screen.scale < SPECK || box.h * batch.screen.scale < SPECK then return
   let m = 1 / batch.screen.scale
   let b = clipto k (x + box.x - m) (y + box.y - m) (box.w + 2 * m) (box.h + 2 * m)
@@ -256,9 +294,12 @@ fn contour batch ref Batch, k Clip, x f32, y f32, box outline.Bounds, ink u64, g
   batch.count = batch.count + 1
 }
 
+-- Whether the buffer has room for n more draws.
+fn room n int -> bool = batch.count + n <= INSTANCES
+
 -- The part staged drawn onto view: the instances, and a pass that loads
 -- what the parts before it drew.
-fn part g ref wgpu.Gpu, renderer ref Renderer, batch ref Batch, fallback wgpu.BindGroup, view wgpu.TextureView = {
+fn part g ref wgpu.Gpu, view wgpu.TextureView = {
   use wgpu.renderpass
   if batch.count != 0 then wgpu.queue.writebuffer g renderer.queue renderer.instances 0 batch.staged[0..batch.count * INSTANCE]
   let encoder = wgpu.device.createcommandencoder g renderer.device
@@ -275,7 +316,7 @@ fn part g ref wgpu.Gpu, renderer ref Renderer, batch ref Batch, fallback wgpu.Bi
       if groupid == 0 then groupid = batch.groups[j].id
       j = j + 1
     }
-    renderpass.setbindgroup g pass 0 (if groupid == 0 then fallback else wgpu.BindGroup { groupid })
+    renderpass.setbindgroup g pass 0 (if groupid == 0 then blank.group else wgpu.BindGroup { groupid })
     renderpass.draw g pass 6 (u32 (j - i)) 0 (u32 i)
     i = j
   }
@@ -287,4 +328,17 @@ fn part g ref wgpu.Gpu, renderer ref Renderer, batch ref Batch, fallback wgpu.Bi
   wgpu.commandencoder.release g encoder
   batch.cleared = true
   batch.count = 0
+}
+
+-- A placed glyph of a run, as std.paint.glyphs.run and
+-- std.paint.emoji.draw read it: twelve bytes, the glyph's id, then its
+-- baseline origin's x and y in 26.6 units (cell/scene.h, struct
+-- scene_placement).
+const PLACEMENT int = 12
+
+-- A texture given back.
+fn release g ref wgpu.Gpu, t Texture = {
+  wgpu.bindgroup.release g t.group
+  wgpu.textureview.release g t.view
+  wgpu.texture.release g t.texture
 }

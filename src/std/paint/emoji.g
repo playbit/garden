@@ -1,43 +1,26 @@
--- Immutable font objects seen by the two scene snapshots. A departing
--- resource can still be drawn when the previous frame is captured.
+-- std.paint.emoji: runs of a colour font, COLRv1, each glyph painted by
+-- a compute pass into a tile and resolved onto the target.
+
+-- A colour font a run may name: its name, the SHA-256 of its bytes, its
+-- face and its bytes' length. serial tells it from another that had its
+-- place before.
 type Font = rec
   name arr 32 byte,
-  face std.text.color.Face,
+  face text.color.Face,
   size int,
   serial int
 
--- The compositor owns the handles in its coroutine. Keep plain face metadata
--- once per cell, outside the frame storage reserved for every coroutine.
-type Fonts = rec active arr 192 opt std.scene.host.Mapped, retired arr 192 opt std.scene.host.Mapped
+-- The colour fonts the cell's draws may name, by a number below FONTS:
+-- the bytes of each, kept mapped, as it is now (active) and as it was
+-- while a frame drawn before may still be drawn again (retired). The
+-- handles are their owner's coroutine's, so the owner keeps this and
+-- hands it to draw. The faces are the cell's, once.
+const FONTS int = 192
 
-global activefaces arr std.scene.host.RESOURCES Font
-global retiredfaces arr std.scene.host.RESOURCES Font
+type Fonts = rec active arr 192 opt Mapped, retired arr 192 opt Mapped
 
-fn sync fonts ref Fonts, peers ref std.scene.host.PeerCaps = {
-  use std.scene.host
-  for i in 0..host.RESOURCES {
-    fonts.retired[i] = None
-    let r = ref host.resources[i]
-    let present = r.used && r.r.kind == u32 std.scene.ColorFontResource
-    var reuse = false
-    if let f = fonts.active[i] then {
-      reuse = present && activefaces[i].serial == r.serial
-      if reuse then fonts.active[i] = Some f else {
-        retiredfaces[i] = activefaces[i]
-        fonts.retired[i] = Some f
-      }
-    }
-    if present && !reuse then {
-      for k in 0..host.CLIENTS {
-        if r.sent[k] then if let o = peers.res[i * host.CLIENTS + k] then {
-          activefaces[i] = Font { r.r.hash, r.face, int r.r.size, r.serial }
-          fonts.active[i] = Some o
-          break
-        }
-      }
-    }
-  }
-}
+global activefaces arr FONTS Font
+global retiredfaces arr FONTS Font
 
 -- Default-instance COLRv1. Each completed upload owns one curve texture
 -- and paint buffer. LRU age is shared across all faces and pixel sizes.
@@ -48,33 +31,33 @@ type Entry = rec
   id int,
   age int,
   bytes int,
-  ink std.text.color.Clip,
-  group std.wgpu.BindGroup,
-  tex std.wgpu.Texture,
-  view std.wgpu.TextureView,
-  paints std.wgpu.Buffer
+  ink text.color.Clip,
+  group wgpu.BindGroup,
+  tex wgpu.Texture,
+  view wgpu.TextureView,
+  paints wgpu.Buffer
 
 global glyphs arr 64 Entry
 global age int
 global resident int
 global preparations int
 global uploads int
-global pipe std.wgpu.RenderPipeline
-global painter std.wgpu.ComputePipeline
-global pixels std.wgpu.Buffer
+global pipe wgpu.RenderPipeline
+global painter wgpu.ComputePipeline
+global pixels wgpu.Buffer
 global capacity int
-global writegroup std.wgpu.BindGroup
-global readgroup std.wgpu.BindGroup
-global layout std.wgpu.BindGroupLayout
-global uniform std.wgpu.Buffer
+global writegroup wgpu.BindGroup
+global readgroup wgpu.BindGroup
+global layout wgpu.BindGroupLayout
+global uniform wgpu.Buffer
 
-fn evict g ref std.wgpu.Gpu, i int = {
+fn evict g ref wgpu.Gpu, i int = {
   let e = ref glyphs[i]
   if e.bytes > 0 then {
-    std.wgpu.bindgroup.release g e.group
-    std.wgpu.buffer.release g e.paints
-    std.wgpu.textureview.release g e.view
-    std.wgpu.texture.release g e.tex
+    wgpu.bindgroup.release g e.group
+    wgpu.buffer.release g e.paints
+    wgpu.textureview.release g e.view
+    wgpu.texture.release g e.tex
     resident = resident - e.bytes
   }
   e.age = 0
@@ -83,13 +66,13 @@ fn evict g ref std.wgpu.Gpu, i int = {
 fn lookup name arr 32 byte, id int -> int = {
   for i in 0..glyphs.len {
     let e = ref glyphs[i]
-    if e.age != 0 && e.id == id && std.scene.samename e.name name then return i
+    if e.age != 0 && e.id == id && samename e.name name then return i
   }
   -1
 }
 
-fn cached g ref std.wgpu.Gpu, f ref Font, fontdata str, id int, clip std.text.color.Clip, ink std.text.color.Clip, slot int -> int = {
-  use std.text.color std.wgpu
+fn cached g ref wgpu.Gpu, f ref Font, fontdata str, id int, clip text.color.Clip, ink text.color.Clip, slot int -> int = {
+  use text.color wgpu.device
   age = age + 1
   if slot >= 0 then {
     glyphs[slot].age = age
@@ -113,32 +96,32 @@ fn cached g ref std.wgpu.Gpu, f ref Font, fontdata str, id int, clip std.text.co
   let e = ref glyphs[i]
   e = Entry { name = f.name, id = id, age = age, bytes = bytes, ink = ink }
   if !valid then {
-    print "desktop: unsupported COLRv1 glyph " id " in " (std.scene.host.hex16 f.name) "\n"
+    print "paint: unsupported COLRv1 glyph " id " in a font whose name begins " f.name[0] " " f.name[1] " " f.name[2] " " f.name[3] "\n"
     return -1
   }
   let header = 4 * int (load u32 color.paints 0)
   e.ink = color.Clip { true, try decode color.Box color.paints[header + 4..header + 20] }
-  let dev = gpu.scene.device
-  let queue = gpu.scene.queue
+  let dev = renderer.device
+  let queue = renderer.queue
   let extent = wgpu.Extent3D { 256, u32 rows, 1 }
-  e.tex = wgpu.device.createtexture g dev wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_COPY_DST + wgpu.TEXTURE_TEXTURE_BINDING }
+  e.tex = device.createtexture g dev wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_COPY_DST + wgpu.TEXTURE_TEXTURE_BINDING }
   wgpu.queue.writetexture g queue wgpu.TexelCopyTextureInfo { texture = e.tex } color.words[0..rows * 1024] wgpu.TexelCopyBufferLayout { 0, 1024 } extent
   e.view = wgpu.texture.createview g e.tex
-  e.paints = wgpu.device.createbuffer g dev wgpu.BufferDescriptor { u64 (color.used * 4), wgpu.BUFFER_STORAGE + wgpu.BUFFER_COPY_DST }
+  e.paints = device.createbuffer g dev wgpu.BufferDescriptor { u64 (color.used * 4), wgpu.BUFFER_STORAGE + wgpu.BUFFER_COPY_DST }
   wgpu.queue.writebuffer g queue e.paints 0 color.paints[0..color.used * 4]
   var entries = arr 2 wgpu.BindGroupEntry
   entries[0] = wgpu.BindGroupEntry { binding = 0, textureview = e.view }
   entries[1] = wgpu.BindGroupEntry { binding = 1, buffer = e.paints, size = u64 (color.used * 4) }
-  e.group = wgpu.device.createbindgroup g dev layout entries
+  e.group = device.createbindgroup g dev layout entries
   resident = resident + bytes
   uploads = uploads + 1
   i
 }
 
-fn setup g ref std.wgpu.Gpu = {
-  use std.wgpu std.wgpu.device
-  let dev = gpu.scene.device
-  let kernel = std.text.colr.module g dev COMPUTE
+fn setup g ref wgpu.Gpu = {
+  use wgpu.device
+  let dev = renderer.device
+  let kernel = text.colr.module g dev COMPUTE
   painter = device.createcomputepipeline g dev kernel "main"
   layout = wgpu.computepipeline.getbindgrouplayout g painter 0
   wgpu.shadermodule.release g kernel
@@ -153,10 +136,9 @@ fn setup g ref std.wgpu.Gpu = {
   wgpu.shadermodule.release g module
 }
 
-fn room g ref std.wgpu.Gpu, n int = {
-  use std.wgpu
+fn room g ref wgpu.Gpu, n int = {
   if n <= capacity then return
-  let dev = gpu.scene.device
+  let dev = renderer.device
   if capacity != 0 then {
     wgpu.bindgroup.release g readgroup
     wgpu.bindgroup.release g writegroup
@@ -193,57 +175,61 @@ type Draw = rec
   w u32,
   h u32
 
-fn draw g ref std.wgpu.Gpu, fonts ref Fonts, r ref std.scene.host.Placed, dim u32, target std.wgpu.TextureView = {
-  let i = r.resource
+-- A run of colour font number i, which must be the one named name: each
+-- of placements at its baseline origin in 26.6 units from x, y, at em
+-- units to the em, its alpha color's, cut to k.
+fn draw g ref wgpu.Gpu, fonts ref Fonts, i int, name arr 32 byte, k Clip, x f32, y f32, em f32, color u64, placements str, dim u32, target wgpu.TextureView = {
   if let file = fonts.active[i] then {
     let f = ref activefaces[i]
-    let matches = std.scene.samename f.name r.tree.node.resource
-    if matches then drawrun g f file.bytes[0..f.size] r dim target
+    let matches = samename f.name name
+    if matches then drawrun g f file.bytes[0..f.size] k x y em (u32 (color >> 48)) placements dim target
     fonts.active[i] = Some file
     if matches then return
   }
   if let file = fonts.retired[i] then {
     let f = ref retiredfaces[i]
-    if std.scene.samename f.name r.tree.node.resource then drawrun g f file.bytes[0..f.size] r dim target
+    if samename f.name name then drawrun g f file.bytes[0..f.size] k x y em (u32 (color >> 48)) placements dim target
     fonts.retired[i] = Some file
   }
 }
 
+fn samename a arr 32 byte, b arr 32 byte -> bool = {
+  for i in 0..32 { if a[i] != b[i] then return false }
+  true
+}
+
 -- Bound scratch even when a transformed glyph spans the entire display.
-fn drawrun g ref std.wgpu.Gpu, font ref Font, fontdata str, r ref std.scene.host.Placed, dim u32, target std.wgpu.TextureView = {
-  use std.scene
-  let node = ref r.tree.node
-  let clip = std.canvas.clipto r.clip r.x r.y node.w node.h
+fn drawrun g ref wgpu.Gpu, font ref Font, fontdata str, clip Clip, x f32, y f32, size f32, alpha u32, placements str, dim u32, target wgpu.TextureView = {
   if clip.x0 >= clip.x1 || clip.y0 >= clip.y1 then return
   if pipe.id == 0 then setup g
-  if gpu.batch.count != 0 || !gpu.batch.cleared then std.canvas.part g gpu.scene.renderer gpu.batch gpu.scene.cursor.group target
-  let screen = gpu.batch.screen
+  if batch.count != 0 || !batch.cleared then part g target
+  let screen = batch.screen
   let d = screen.scale
-  let em = d * node.em
+  let em = d * size
   let units = f32 font.face.tt.units
   let scale = em / units
   let colr = font.face.colr
-  var u = Draw { x0 = d * clip.x0, y0 = d * clip.y0, x1 = d * clip.x1, y1 = d * clip.y1, pixel = units / em, width = screen.w, height = screen.h, alpha = u32 (scene.host.clampalpha node.color >> 48), dim = dim }
-  for j in 0..int node.textsize / scene.PLACEMENT {
-    use std.text.color std.outline
-    let pos = j * scene.PLACEMENT
-    let p = try decode scene.Placement r.tree.text[pos..pos + scene.PLACEMENT]
-    u.x = f32 ((float r.x + float p.x / 64.0) * float d)
-    u.y = f32 ((float r.y + float p.y / 64.0) * float d)
-    let found = lookup font.name (int p.id)
+  var u = Draw { x0 = d * clip.x0, y0 = d * clip.y0, x1 = d * clip.x1, y1 = d * clip.y1, pixel = units / em, width = screen.w, height = screen.h, alpha = alpha, dim = dim }
+  for j in 0..placements.len / PLACEMENT {
+    use text.color
+    let pos = j * PLACEMENT
+    let id = int (load u32 placements pos)
+    u.x = f32 ((float x + float (load i32 placements (pos + 4)) / 64.0) * float d)
+    u.y = f32 ((float y + float (load i32 placements (pos + 8)) / 64.0) * float d)
+    let found = lookup font.name id
     var clipbox = color.Clip { }
     var ink = color.Clip { }
     if found >= 0 then ink = glyphs[found].ink else {
-      clipbox = color.bounds fontdata[colr.off..colr.off + colr.len] font.face (int p.id)
+      clipbox = color.bounds fontdata[colr.off..colr.off + colr.len] font.face id
       ink = clipbox
-      if !ink.explicit then if let b = color.paint.envelope fontdata font.face (int p.id) then ink = color.Clip { true, b }
+      if !ink.explicit then if let b = color.paint.envelope fontdata font.face id then ink = color.Clip { true, b }
     }
     if ink.explicit then {
       let b = ink.box
       if b.left >= b.right || b.bottom >= b.top then continue
       if u.x + b.right * scale + 1 <= u.x0 || u.x + b.left * scale - 1 >= u.x1 || u.y - b.bottom * scale + 1 <= u.y0 || u.y - b.top * scale - 1 >= u.y1 then continue
     }
-    let slot = cached g font fontdata (int p.id) clipbox ink found
+    let slot = cached g font fontdata id clipbox ink found
     if slot < 0 then continue
     let b = glyphs[slot].ink.box
     let left = outline.high u.x0 (u.x + b.left * scale - 1.0)
@@ -271,11 +257,11 @@ fn drawrun g ref std.wgpu.Gpu, font ref Font, fontdata str, r ref std.scene.host
   }
 }
 
-fn tile g ref std.wgpu.Gpu, u Draw, glyph std.wgpu.BindGroup, target std.wgpu.TextureView = {
-  use std.wgpu std.wgpu.computepass std.wgpu.renderpass
+fn tile g ref wgpu.Gpu, u Draw, glyph wgpu.BindGroup, target wgpu.TextureView = {
+  use wgpu.computepass wgpu.renderpass
   room g (int u.w * int u.h * 16)
-  wgpu.queue.writebuffer g gpu.scene.queue uniform 0 (encode u)
-  let enc = wgpu.device.createcommandencoder g gpu.scene.device
+  wgpu.queue.writebuffer g renderer.queue uniform 0 (encode u)
+  let enc = wgpu.device.createcommandencoder g renderer.device
   let compute = wgpu.commandencoder.begincomputepass g enc
   computepass.setpipeline g compute painter
   computepass.setbindgroup g compute 0 glyph
@@ -290,7 +276,7 @@ fn tile g ref std.wgpu.Gpu, u Draw, glyph std.wgpu.BindGroup, target std.wgpu.Te
   renderpass.draw g pass 6 1 0 0
   renderpass.end g pass
   let cmd = wgpu.commandencoder.finish g enc
-  wgpu.queue.submit g gpu.scene.queue cmd
+  wgpu.queue.submit g renderer.queue cmd
   wgpu.commandbuffer.release g cmd
   renderpass.release g pass
   computepass.release g compute
