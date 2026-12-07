@@ -1232,7 +1232,8 @@ fn scrollto i int, axis int, v f32 = {
 -- is from the edge, so that its end cap sits in the corner as it does
 -- against the edge, and ends so too, or BAR_CORNER before the far edge
 -- where the other axis has a bar, which leaves the corner to neither.
--- It is at least BAR_MIN long. BAR_STRIP is the band along the edge
+-- It is at least BAR_MIN long, or as long as a rail shorter than that.
+-- BAR_STRIP is the band along the edge
 -- that takes the pointer while a bar shows, and BAR_FADE the seconds a
 -- bar takes to go.
 const BAR_CENTER f32 = 8
@@ -1359,7 +1360,9 @@ fn barsgo k int -> bool = {
 -- (span), 0 for no bar; the thumb's place (place) and length (thumb); how
 -- thick the thumb is (thick); and how far the content scrolls (more).
 -- An edge too short for a thin thumb's rail has no bar, wide or thin:
--- the pointer on one bar never brings the other.
+-- the pointer on one bar never brings the other. Where both axes
+-- scroll, that is an edge too short for the rail beside the corner,
+-- and the other axis's bar then has the corner too.
 type Rail = rec
   start f32,
   span f32,
@@ -1381,9 +1384,10 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let more = content - view
   let thick = if wide then BAR_WIDE else BAR_THIN
   let start = BAR_CENTER - thick / 2
-  let len = view - start - (if across > other then BAR_CORNER else start)
   let thin = BAR_CENTER - BAR_THIN / 2
-  if !(more > 0) || !(view - thin - (if across > other then BAR_CORNER else thin) > 0) || !(scale > 0) then return Rail { }
+  let both = across > other
+  if !(more > 0) || !(view - thin - (if both then BAR_CORNER else thin) > 0) || !(scale > 0) then return Rail { }
+  let len = view - start - (if both && other - thin - BAR_CORNER > 0 then BAR_CORNER else start)
   let share = len * view / content
   let thumb = snap (paint.low len (paint.high BAR_MIN share)) scale
   let done = paint.low 1 (paint.high 0 (-nodes[i].cur[if axis == 0 then SY else SX] / more))
@@ -1398,8 +1402,8 @@ fn snap v f32, scale f32 -> f32 = f32 (int (v * scale + 0.5)) / scale
 -- into frame f after what is in the group: for each axis that has a
 -- bar, the band that takes the pointer, which draws nothing, as long as
 -- the edge or, where the other axis has a bar, as the rail drawn under
--- the pointer; while the pointer is on a bar or drags it, that rail;
--- and the thumb. Each is a BOX with the group's id, which the tree's
+-- the pointer; while the pointer is on that bar or drags it, its rail,
+-- under a thumb that is wide; and the thumb. Each is a BOX with the group's id, which the tree's
 -- record says is a bar's. They are there while the bars go too.
 fn placebars f ref Frame, e Walk = {
   let i = e.bar - 1
@@ -1407,13 +1411,13 @@ fn placebars f ref Frame, e Walk = {
   if b < 0 then return
   let level = barlevel b
   if !(level > 0) then return
-  let wide = bars[b].hot != 0 || bars[b].held != 0
   let w = nodes[i].cur[2]
   let h = nodes[i].cur[3]
   for axis in 0..2 {
+    let wide = bars[b].hot == axis + 1 || bars[b].held == axis + 1
     let r = rail i axis wide f.scale
     if !(r.span > 0) then continue
-    let both = (if axis == 0 then nodes[i].n.contentw else nodes[i].n.contenth) > (if axis == 0 then w else h)
+    let both = (rail i (1 - axis) wide f.scale).span > 0
     let long = (if axis == 0 then h else w) - (if both then BAR_CORNER - 1 else 0)
     let far = if axis == 0 then w else h
     let edge = far - BAR_CENTER - r.thick / 2

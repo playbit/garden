@@ -40,7 +40,9 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- third of it, 109 on whole pixels, at 4 when the scroll is 0, at 114
 -- half way, and with its end 4 from the clip's at the end. An edge
 -- with no room for a thin thumb's rail has no bar under the pointer
--- either, when the rail is longer.
+-- either, when the rail is longer, and the other axis's bar is then as
+-- long as with nothing to scroll that way. A rail no longer than the
+-- least thumb is all thumb.
 fn geometry = {
   use std.scene.store
   let i = group 336 0 1008 0
@@ -66,7 +68,12 @@ fn geometry = {
   let _ = group 6 0 60 0
   assert (store.rail i 0 false 1).span == 0 && (store.rail i 0 true 1).span == 0
   let _ = group 18 300 300 0
-  assert (store.rail i 0 true 1).span == 0 && (store.rail i 1 true 1).span == 84
+  assert (store.rail i 0 true 1).span == 0 && (store.rail i 1 true 1).span == 98
+  let _ = group 18 300 18 0
+  assert (store.rail i 1 true 1).span == 98
+  let _ = group 26 0 260 0
+  r = store.rail i 0 true 1
+  assert r.span == 24 && r.thumb == 24
   print "scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls\n"
 }
 
@@ -143,7 +150,8 @@ fn rows = {
 -- upright bar: the band is as long as the rail drawn, one unit past the
 -- thumb's end, so a pick on the thumb's last unit finds the bar, and
 -- the corner past the two bands the box under it. Each bar's rail and
--- thumb are inside its band.
+-- thumb are inside its band. With the group too short for an upright
+-- bar, the level one's band is the whole edge.
 fn corner = {
   use std.scene.host std.scene std.scene.store
   let i = group 336 300 1008 (-672)
@@ -153,7 +161,7 @@ fn corner = {
   host.compose 18 430 0 0 true 1 1 1 false
   let f = ref host.snapshots[0].frame
   let n, _ = bars f
-  assert n == 6
+  assert n == 5
   var drawn = 0
   for j in 0..f.rows.len {
     let t = f.rows[j].tree
@@ -164,15 +172,26 @@ fn corner = {
     }
     drawn = drawn + 1
     if t.bar == 1 then assert t.y + t.node.h == (if t.node.w == 16 then 342 else 341)
+    if t.bar == 2 then assert t.node.h == 8
     for b in 0..f.rows.len {
       let d = f.rows[b].tree
       if d.bar == t.bar && f.rows[b].input then assert t.x >= d.x && t.y >= d.y && t.x + t.node.w <= d.x + d.node.w && t.y + t.node.h <= d.y + d.node.h
     }
   }
-  assert drawn == 4
+  assert drawn == 3
   assert (host.pickframe host.snapshots[0] 102 340.5 (-1)).bar == 1 && (host.pickframe host.snapshots[0] 102 341.5 (-1)).bar == 1
   let past = host.pickframe host.snapshots[0] 102 342.5 (-1)
   assert past.node == 2 && past.bar == 0
+  let _ = group 18 300 300 0
+  host.compose 19 431 0 0 true 1 1 1 false
+  let g = ref host.snapshots[1].frame
+  for j in 0..g.rows.len {
+    let t = g.rows[j].tree
+    assert t.bar != 1
+    if t.bar == 2 && g.rows[j].input then assert t.node.w == 100
+  }
+  let short, _ = bars g
+  assert short == 2
   assert store.barpoint i 0 0
   print "scenebars: where both axes have a bar the band along an edge is as long as the rail under the pointer, and the corner past it is neither's\n"
 }
@@ -275,8 +294,9 @@ fn goes = {
 }
 
 -- Every scene full, 28,672 nodes, and as many groups as show bars at
--- once with both their bars under the pointer: the frame has a row for
--- every node and the bars' 48, which is all it has room for.
+-- once, each with one bar under the pointer and the other held: the
+-- frame has a row for every node and the bars' 48, which is all it has
+-- room for.
 fn brim = {
   use std.scene.store std.scene std.scene.host
   assert store.delete 0 1
@@ -298,7 +318,7 @@ fn brim = {
   }
   for j in 0..store.BARS {
     store.barshow j
-    assert store.barpoint j 1 0
+    assert store.barpoint j 1 2
   }
   host.compose 22 600 0 0 true 1 1 1 false
   let f = ref host.snapshots[0].frame
