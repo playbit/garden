@@ -30,7 +30,8 @@ enum node_kind {
     /* The definitions. Every definition keeps the comments that precede it,
      * and those inside it, in d (lang.md 2, "Lexical"). */
     N_COMMENT,  /* tok = the comment */
-    N_TYPE,     /* tok = name, a = N_REC, N_ENUM or a type (a named type), d = comments */
+    N_TYPE,     /* tok = name, a = N_REC, N_ENUM or a type (a named type), b = the
+                   parameters of a generic type (N_TNAME, a letter each), d = comments */
     N_FN,       /* tok = name, a = params (N_PARAM), b = result types, c = body or
                    0 for a builtin's declaration, d = comments, flags & NF_RAW */
     N_GLOBAL,   /* tok = name, a = type, b = initializer or 0, c = attributes
@@ -52,7 +53,8 @@ enum node_kind {
     N_SECTION, /* a = N_STR */
     /* Types: prefix words of fixed arity (lang.md 2, "Types"). */
     N_TPRIM, /* tok = int byte float bool i8 i16 i32 u16 u32 u64 f32 cell */
-    N_TNAME, /* tok = a rec, enum or generic name, a = its qualifier */
+    N_TNAME, /* tok = a rec, enum or generic name, a = its qualifier, b = its arguments,
+                types: "Pair int (opt str)" */
     N_TCON,  /* tok = arr buffer view ref link opt packed cap wchan rchan task, a = argument */
     N_TFIX,  /* tok = arr or buffer, a = count (N_INT, or N_NAME of a constant), b = element type */
     N_TFN,   /* a = parameter types, b = result types: (fn T, U -> V) */
@@ -98,6 +100,11 @@ enum node_kind {
     N_PANIC,   /* a = message */
     N_USE,     /* a = namespace paths, in binding order */
     N_NS_PATH, /* tok = last word, a = qualifier */
+    /* The type of a field of an instance of a generic type, on a node the
+     * checker makes and no file holds (lang/check.c type_instance): a = the
+     * generic type's field, an N_PARAM, b = the instance, a definition's
+     * index and no node. */
+    N_TFILL,
     N_KIND_COUNT
 };
 
@@ -213,6 +220,10 @@ struct unit {
     uint32_t     tok_count;
     struct node* nodes;
     uint32_t     node_count;
+    /* The first node a check made, the fields of an instance of a generic
+     * type (lang/check.c type_instance), or 0 for none: the nodes from it
+     * on are no file's, and the next check begins without them. */
+    uint32_t     made_nodes;
     struct file* files;
     uint32_t     file_count;
     int          has_text; /* files[0] is the text of the command line */

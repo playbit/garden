@@ -357,8 +357,11 @@ static uint32_t fields_of(const struct hasher* h, uint32_t d) {
     return def->kind == D_VARIANT ? at(h, def->node)->a : at(h, at(h, def->node)->a)->a;
 }
 
-/* A variant: a reference to its enum and its position in it. */
-static void put_variant(struct hasher* h, uint32_t d) {
+/* A variant: a reference to its enum and its position in it. t is the
+ * enum type the checker gave the value, or 0: of a generic enum the
+ * variant is its instance's (def_in_type). */
+static void put_variant(struct hasher* h, uint32_t d, uint32_t t) {
+    d = t != 0 ? def_in_type(h->ck, t, d) : d;
     const struct def* def = &h->ck->defs[d];
     uint32_t          body = at(h, h->ck->defs[def->owner].node)->a;
     put_ref(h, def_node(def->owner));
@@ -375,8 +378,9 @@ static uint32_t named_def(const struct hasher* h, uint32_t tok) {
     return u->tok_local[tok] != 0 ? 0 : u->tok_def[tok];
 }
 
-/* A name where a value or a type word stands. */
-static void put_name(struct hasher* h, uint32_t tok) {
+/* A name where a value or a type word stands, t the type the checker gave
+ * it or 0. */
+static void put_name(struct hasher* h, uint32_t tok, uint32_t t) {
     struct checker*    ck = h->ck;
     const struct unit* u = ck->u;
     uint32_t           d = named_def(h, tok);
@@ -393,7 +397,7 @@ static void put_name(struct hasher* h, uint32_t tok) {
         switch (ck->defs[d].kind) {
             case D_VARIANT:
                 put_u8(h, X_VARIANT);
-                put_variant(h, d);
+                put_variant(h, d, t);
                 return;
             case D_FN: internal(h, "a function named where it is not called"); return;
             default:
@@ -495,6 +499,22 @@ static uint32_t named_item(const struct hasher* h, uint32_t n) {
     return d != 0 && type_def_named(h->ck, d) ? d : 0;
 }
 
+/* The type a list's item is, where a type is written as an expression in
+ * parentheses, a generic type's name and its arguments, "(Box int)": what
+ * the checker left on the call the parser made of it (lang/call.c
+ * paren_type); 0 for any other item. Some v, the one value with an
+ * upper-case head, is an opt and no rec or enum. */
+static uint32_t paren_item(const struct hasher* h, uint32_t n) {
+    const struct node* e = at(h, n);
+    if (e->kind != N_CALL || at(h, e->a)->kind != N_NAME
+        || h->ck->u->toks[at(h, e->a)->tok].kind != T_UPPER)
+    {
+        return 0;
+    }
+    uint32_t t = h->ck->ntype[n];
+    return h->ck->types[t].kind == TY_REC || h->ck->types[t].kind == TY_ENUM ? t : 0;
+}
+
 /* A list, with a named type in it written as its structure's words, so
  * that "endpoint Msg" is hashed as "endpoint arr byte" is (lang.md 2, "The
  * two hashes": a named type is its structure to the code). */
@@ -507,8 +527,11 @@ static void put_list(struct hasher* h, uint32_t n) {
     put_u32(h, count);
     for (; n != 0; n = at(h, n)->next) {
         uint32_t d = named_item(h, n);
+        uint32_t t = paren_item(h, n);
         if (d != 0) {
             put_words(h, h->ck->defs[d].type, 1);
+        } else if (t != 0) {
+            put_words(h, t, 1); /* an instance of a generic type: one reference */
         } else {
             put_expr(h, n);
         }
@@ -598,10 +621,11 @@ static void put_cons(struct hasher* h, uint32_t n) {
     if (d == 0 || (h->ck->defs[d].kind != D_TYPE && h->ck->defs[d].kind != D_VARIANT)) {
         internal(h, "a construction of no type");
     }
+    d = def_in_type(h->ck, h->ck->ntype[n], d); /* of a generic type, its instance */
     put_u8(h, X_CONS);
     if (h->ck->defs[d].kind == D_VARIANT) {
         put_u8(h, 1);
-        put_variant(h, d);
+        put_variant(h, d, 0);
     } else {
         put_u8(h, 0);
         put_ref(h, def_node(d));
@@ -645,7 +669,7 @@ static void put_arm(struct hasher* h, uint32_t n) {
     put_u8(h, X_ARM);
     if (d != 0 && h->ck->defs[d].kind == D_VARIANT) {
         put_u8(h, 1);
-        put_variant(h, d);
+        put_variant(h, d, h->scrut);
     } else {
         put_u8(h, 0);
         put_tok(h, e->tok); /* Some, None */
@@ -831,7 +855,7 @@ static void put_expr(struct hasher* h, uint32_t n) {
         return;
     }
     switch (e->kind) {
-        case N_NAME:  put_name(h, e->tok); break;
+        case N_NAME:  put_name(h, e->tok, h->ck->ntype[n]); break;
         case N_FIELD: put_field(h, n); break;
         case N_CALL:  put_call(h, n); break;
         case N_CONS:  put_cons(h, n); break;
@@ -864,11 +888,17 @@ static void put_expr(struct hasher* h, uint32_t n) {
             put_expr(h, e->a);
             put_type(h, ck->ntype[n]);
             break;
-        case N_MATCH:
+        case N_MATCH: {
+            /* the enum matched, which an arm's variant is of (put_arm) */
+            uint32_t saved = h->scrut;
+            uint32_t t = h->ck->ntype[e->a] != 0 ? type_through(h->ck, h->ck->ntype[e->a]) : 0;
             put_u8(h, X_MATCH);
             put_expr(h, e->a);
+            h->scrut = h->ck->types[t].kind == TY_PACKED ? h->ck->types[t].a : t;
             put_list(h, e->b);
+            h->scrut = saved;
             break;
+        }
         case N_SELECT:
             put_u8(h, X_SELECT);
             put_list(h, e->a);
@@ -1338,6 +1368,7 @@ static int hash_graph(
     /* The arena is not zeroed: the counters, and the nodes there can be. */
     h->ck = ck;
     h->def = 0;
+    h->scrut = 0;
     h->boot_fields = 0;
     h->len = 0;
     h->overflow = 0;
@@ -1345,6 +1376,8 @@ static int hash_graph(
     h->work_head = 0;
     h->work_tail = 0;
     memset(h->nodes, 0, sizeof h->nodes[0] * ck->def_count);
+    /* the definitions the checker made, instances of generic types */
+    memset(h->nodes + ck->made_first, 0, sizeof h->nodes[0] * (DEFS_MAX - ck->made_first));
     memset(h->nodes + DEFS_MAX, 0, sizeof h->nodes[0] * ck->gnode_count);
     h->boot_ready = root >= boot_node(0) ? ck->type_count : 0;
     memset(h->nodes + boot_node(0), 0, sizeof h->nodes[0] * h->boot_ready);
@@ -1373,6 +1406,9 @@ int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA2
     uint32_t          root = def_node(d);
     if (def->kind == D_VARIANT) {
         return HASH_NONE; /* a name of its enum, no definition */
+    }
+    if (def->kind == D_TYPE && def->nvars != 0) {
+        return HASH_NONE; /* a generic type: its instances are what code refers to */
     }
     if (def->kind == D_FN) {
         if (!def->rooted) {

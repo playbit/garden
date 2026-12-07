@@ -898,6 +898,23 @@ uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
                 "Literal",
                 "a count from 1 to %llu takes no unit: a literal or a constant",
                 (unsigned long long)max);
+        } else if (
+            n != 0 && at(ck, n)->kind == N_NAME && ck->u->toks[at(ck, n)->tok].kind == T_UPPER
+            && names_lookup(ck, at(ck, n)->tok) != 0
+            && ck->defs[names_lookup(ck, at(ck, n)->tok)].kind == D_TYPE
+            && ck->defs[names_lookup(ck, at(ck, n)->tok)].nvars != 0)
+        {
+            /* "buffer Box int": a name before a type is the count
+             * (lang.md 2, "Types"), which a generic type before its
+             * arguments is not */
+            check_error(
+                ck,
+                10,
+                "Literal",
+                "%.*s is a generic type where a count stands: write it and its arguments in "
+                "parentheses",
+                tok_len(ck, at(ck, n)->tok),
+                tok_text(ck, at(ck, n)->tok));
         } else if (n != 0) {
             check_error(
                 ck,

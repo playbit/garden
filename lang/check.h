@@ -25,7 +25,7 @@
 #define GNODES_MAX     (1u << 16)            /* function instances and blocks */
 #define EDGES_MAX      (1u << 18)            /* calls between them */
 #define FRAMES_MAX     (PARSE_DEPTH_MAX + 1) /* a block is a nested expression */
-#define FN_VARS_MAX    8u                    /* type variables of one function */
+#define FN_VARS_MAX    8u                    /* type variables of one function or type */
 #define FN_PARAMS_MAX  32u                   /* parameters of one function */
 #define PRINT_ARGS_MAX 32u                   /* arguments of one print, as a call's */
 #define FN_BLOCKS_MAX  4u                    /* block parameters of one function */
@@ -34,6 +34,11 @@
 #define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
 #define SYS_MAX        88u                   /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
+/* How deep one instance of a generic type may make another as its fields
+ * are typed, "type Grow T = rec next opt link Grow (Box T)": a type whose
+ * instances never end is refused here, and no written nest of types comes
+ * near it. */
+#define TYPE_INST_DEPTH_MAX 32u
 /* A spawn's word, without its NUL: cell/sys.h's SYS_SPAWN_WORD_MAX less
  * one, which the emitted C holds it to (lang/cco.c, xspawn). */
 #define SPAWN_WORD_MAX 63u
@@ -127,9 +132,9 @@ enum def_state { DS_NEW, DS_CHECKING, DS_DONE };
 struct def {
     uint8_t kind;
     uint8_t state;
-    uint8_t builtin; /* qualified device declaration, index plus one in the builtin table */
-    uint8_t
-        nvars; /* D_FN: type variables: the letters of the signature and the untyped parameters */
+    uint8_t builtin;     /* qualified device declaration, index plus one in the builtin table */
+    uint8_t nvars;       /* D_FN: type variables: the letters of the signature and the untyped
+                            parameters; D_TYPE: the parameters of a generic type */
     uint8_t  rooted;     /* D_FN: an instance with no bindings was made as a root */
     uint8_t  in_prog;    /* in checker.prog; a variant's is its enum's */
     uint8_t  resolved;   /* lang/resolve.c walked it */
@@ -150,9 +155,30 @@ struct def {
     uint64_t value;      /* D_CONST: the folded value's bits (lang/const.c): a signed integer or a
                             bool as its int64_t, an unsigned one as its uint64_t, a float as its
                             double; for an arr byte the N_STR node; for a rec the index in
-                            checker.cfields of its first field's, its construction the node's b */
-    uint32_t
-        vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped parameter */
+                            checker.cfields of its first field's, its construction the node's b;
+                            D_TYPE with parameters: the instance made of it last, a definition,
+                            or 0 (lang/check.c type_instance) */
+    union {
+        uint32_t vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped
+                                       parameter; D_TYPE with parameters: each one's token */
+        /* D_TYPE without parameters: of is 0 for a type as it is written. An
+         * instance of a generic type, "Pair int str", is a definition the
+         * checker makes (type_instance): the rec or enum with its
+         * parameters filled, its fields nodes of its own, so that every
+         * pass after the checker reads it as it reads a written type. */
+        struct {
+            uint32_t of;    /* the generic type's definition */
+            uint32_t args;  /* its arguments, a type list; their structures after
+                               check_structural */
+            uint32_t next;  /* the instance of it made before this one, or 0 */
+            uint32_t canon; /* the first instance of it with these arguments' structures:
+                               what the code sees for this one (type_plain) */
+            uint32_t site;  /* the definition whose check first named it, and */
+            uint32_t stmt;  /* the statement: where its layout's errors are said */
+            uint32_t depth; /* 1 where a program names it, one more than the instance
+                               whose field made it otherwise (TYPE_INST_DEPTH_MAX) */
+        } inst;
+    };
     uint32_t boot;      /* D_FN a prog names: its program's boot type, what prog_boot found, names
                            intact; 0 until asked, TY_ERR when that failed */
     uint32_t boot_seen; /* the function whose program prog_boot last found this in */
@@ -233,7 +259,16 @@ struct checker {
     int        raw_store; /* the program uses its plain store to index private records */
     uint32_t   init_reads, init_writes;
     uint32_t   def_count;
-    uint32_t   names[NAMES_MAX]; /* open addressing: a definition index by its namespace and
+    /* The definitions the checker makes, instances of generic types and
+     * their variants, are defs[made_first..DEFS_MAX), taken from the top
+     * down: no walk of the unit's definitions, 1 to def_count, meets one. */
+    uint32_t made_first;
+    uint32_t inst_depth;       /* the depth of the instance whose field is being typed, or 0 */
+    uint32_t inst_field_of;    /* and the generic type it is an instance of, for the refusal */
+    uint8_t  inst_refused;     /* a type whose instances never end was said: no more are made */
+    uint32_t tdef;             /* the generic type whose fields are being resolved: letters are its
+                                  parameters */
+    uint32_t names[NAMES_MAX]; /* open addressing: a definition index by its namespace and
                                     name, 0 empty */
     /* the program: the roots and what they reach, in the order reached
      * (lang/resolve.c); what is checked and emitted */
@@ -257,6 +292,7 @@ struct checker {
     uint32_t    sys_decl[SYS_MAX]; /* the root or namespace declaration of each builtin, or 0 */
     bool        sys_ready;         /* sys_init ran for this check: sys_sig holds the signatures */
     uint32_t    conflict;          /* unify: the variable bound twice, plus one; 0 for none */
+    uint32_t    conflict_with;     /* and the second type it met, a part of the value's */
     uint32_t var_def; /* type_str: the definition whose variables TY_VAR names, 0 for a builtin */
     uint8_t  structural; /* check_structural ran: a named type is made as its structure */
     /* scopes and frames */
@@ -352,6 +388,24 @@ int         tok_eq(const struct checker* ck, uint32_t a, uint32_t b);
 void     check_def(struct checker* ck, uint32_t d);
 uint32_t fn_sig(struct checker* ck, uint32_t d);
 uint32_t field_type(struct checker* ck, uint32_t param);
+/* The type of field param of the generic type d as it is written, its
+ * parameters variables: what an instance's field is made of, and what a
+ * construction's values are unified with (lang/call.c). */
+uint32_t field_pattern(struct checker* ck, uint32_t d, uint32_t param);
+/* The instance of the generic rec or enum d whose arguments are the type
+ * list args, one a parameter and none with a variable: its definition, made
+ * when new, or 0, said. */
+uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args);
+/* The type of the field of instance inst that copies the generic type's
+ * field param: the written type with the instance's arguments filled. What
+ * an N_TFILL node resolves to (lang/types.c resolve_type). */
+uint32_t type_instance_field(struct checker* ck, uint32_t inst, uint32_t param);
+/* The generic type the type definition d is an instance of, or 0. */
+uint32_t def_inst_of(const struct checker* ck, uint32_t d);
+/* The definition a construction or an arm names, d, as the rec or enum
+ * type t has it: of an instance of a generic type the instance's own, whose
+ * fields are its fields; d itself of any other type. */
+uint32_t def_in_type(const struct checker* ck, uint32_t t, uint32_t d);
 uint32_t instance_get(
     struct checker* ck,
     uint32_t        d,
@@ -416,7 +470,14 @@ void field_write(struct checker* ck, const struct place* pl);
 
 uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
 uint32_t check_start(struct checker* ck, uint32_t n, int kind); /* kind: NF_SPAWN_* */
-uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags);
+uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
+/* The arguments of the instance of the generic type g that a place wants,
+ * expected, into bindings, through an opt and a packed as a value fits
+ * them; nothing when it wants no instance of g. */
+void generic_wanted(struct checker* ck, uint32_t g, uint32_t expected, uint32_t* bindings);
+/* The instance of g with its parameters as bound, for the construction or
+ * the variant named at tok: TY_ERR, said (E011), when one is not bound. */
+uint32_t generic_result(struct checker* ck, uint32_t g, uint32_t* bindings, uint32_t tok);
 /* The builtin a call names by its head, index plus one, from what the
  * resolver found: a lower word, no local's and no definition's; 0 for any
  * other call. */
@@ -478,6 +539,15 @@ int global_has_zero(struct checker* ck, uint32_t t);
 /* ---- lang/names.c ----------------------------------------------------- */
 
 void names_build(struct checker* ck);
+/* Room for count definitions the checker makes, taken together so that
+ * an enum's variants are the definitions after it: the first's index, or
+ * 0, said, when the table is full. */
+uint32_t names_made_room(struct checker* ck, uint32_t count);
+/* Makes d, of that room, a definition of kind at node with the name, the
+ * namespace and the file of the definition like; a variant's owner is its
+ * enum. No name finds it. */
+void names_made(
+    struct checker* ck, uint32_t d, uint8_t kind, uint32_t node, uint32_t like, uint32_t owner);
 /* The definition the name at tok refers to as a name of its namespaces,
  * whatever local hides it: what lang/resolve.c found; 0 for none. */
 uint32_t names_lookup(struct checker* ck, uint32_t tok);
@@ -556,6 +626,13 @@ uint32_t type_list(struct checker* ck, const uint32_t* items, uint32_t count);
 uint32_t type_of_def(struct checker* ck, uint32_t d);
 uint32_t resolve_type(struct checker* ck, uint32_t n);
 uint32_t resolve_type_name(struct checker* ck, uint32_t tok);
+/* The type the name at tok is with the count types at args as its
+ * arguments, "Pair int str": an instance of a generic rec or enum, or with
+ * a variable among them the application itself, a pattern. Without
+ * arguments it is resolve_type_name of an upper word. */
+uint32_t resolve_type_app(struct checker* ck, uint32_t tok, const uint32_t* args, uint32_t count);
+/* The generic rec or enum d applied to the count types at args. */
+uint32_t type_apply(struct checker* ck, uint32_t d, const uint32_t* args, uint32_t count);
 uint32_t resolve_cap_name(struct checker* ck, uint32_t tok);
 uint32_t type_through(const struct checker* ck, uint32_t t);
 uint32_t type_results(struct checker* ck, uint32_t list);

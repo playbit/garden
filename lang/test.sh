@@ -719,6 +719,15 @@ differ "types: B1 and B2" "$(code_of hash_types t.B1)" "$(code_of hash_types t.B
 same "types: R1 and R2" "$(code_of hash_types t.R1)" "$(code_of hash_types t.R2)"
 differ "types: a field read by name at two positions" "$(code_of hash_types p.get)" "$(code_of hash_types q.get)"
 same "types: a template has no code hash" - "$(code_of hash_types t.first)"
+
+# An instance of a generic type is to the code the rec of its fields with
+# the arguments filled (docs/lang.md 6, "The two hashes"): the instance and
+# the rec written out are one, two instances differ, and arguments of one
+# structure, an int and a named int, make one. The generic type has none.
+same "generic: an instance and the rec written out" "$(code_of hash_generic a.take)" "$(code_of hash_generic b.take)"
+differ "generic: two instances" "$(code_of hash_generic a.take)" "$(code_of hash_generic c.take)"
+same "generic: arguments of one structure" "$(code_of hash_generic a.take)" "$(code_of hash_generic d.take)"
+same "generic: the type itself has no code hash" - "$(code_of hash_generic t.Bx)"
 same "types: tagged variants renamed, tags respelled" "$(code_of hash_types t.T8)" "$(code_of hash_types t.T8n)"
 differ "types: an enum's tag type" "$(code_of hash_types t.T8)" "$(code_of hash_types t.T16)"
 differ "types: a tag's high half" "$(code_of hash_types t.T64)" "$(code_of hash_types t.T64h)"
