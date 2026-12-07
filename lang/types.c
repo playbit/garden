@@ -757,7 +757,7 @@ int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
 
 /* fits with variables in pat, which unification binds: bindings[k] is the
  * type of TY_VAR k, 0 until bound. A variable met with a second type sets
- * ck->conflict to k + 1 and fails. */
+ * ck->conflict to k + 1 and ck->conflict_with to that type, and fails. */
 /* Binds every unbound variable of pat to TY_ERR: what an argument that
  * failed would have bound stays failed, and nothing is reported twice. */
 static void bind_failed(struct checker* ck, uint32_t pat, uint32_t* bindings) {
@@ -797,6 +797,7 @@ static int unify_var(struct checker* ck, uint32_t k, uint32_t actual, uint32_t* 
         return 1;
     }
     ck->conflict = k + 1;
+    ck->conflict_with = actual;
     return 0;
 }
 

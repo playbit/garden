@@ -288,6 +288,7 @@ struct checker {
     uint32_t    sys_decl[SYS_MAX]; /* the root or namespace declaration of each builtin, or 0 */
     bool        sys_ready;         /* sys_init ran for this check: sys_sig holds the signatures */
     uint32_t    conflict;          /* unify: the variable bound twice, plus one; 0 for none */
+    uint32_t    conflict_with;     /* and the second type it met, a part of the value's */
     uint32_t var_def; /* type_str: the definition whose variables TY_VAR names, 0 for a builtin */
     uint8_t  structural; /* check_structural ran: a named type is made as its structure */
     /* scopes and frames */

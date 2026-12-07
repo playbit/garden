@@ -4,7 +4,7 @@
 -- expect: E025 Loop:0 Schema Loop contains itself
 -- expect: E025 Odd:0 Schema Odd contains itself
 -- expect: E008 main:2 Type expected wchan arr byte, got wchan Msg
--- expect: E011 main:3 Generic T is arr byte and wchan Msg
+-- expect: E011 main:3 Generic T is arr byte and Msg
 -- expect: E008 note:1 Type expected Note, got Msg
 -- expect: E008 all:1 Type expected buffer arr byte, got buffer Msg
 -- expect: E008 make:1 Type Msg is a named type, which has no fields

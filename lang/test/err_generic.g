@@ -1,8 +1,12 @@
 -- expect: E011 g:1 Generic T is int and float
 -- expect: E011 k:1 Generic the result of mk is not determined by the arguments
+-- expect: E011 part:3 Generic T is int and float
 -- A type variable is one type per use (lang.md 2): a generic used at two
--- types in one call, and a result the arguments do not determine.
+-- types in one call, a result the arguments do not determine, and a
+-- variable met inside two arguments' types, which the message names.
 fn same a T, b T -> bool = true
 fn g x int, y float -> bool = same x y
 fn mk -> buffer T = buffer T
 fn k = { let v = mk (); }
+fn both a view T, b view T -> bool = true
+fn part = { var xs = buffer int; var fs = buffer float; assert both xs fs }

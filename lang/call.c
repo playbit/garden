@@ -209,7 +209,7 @@ static void unify_error(struct checker* ck, uint32_t pat, uint32_t t, const uint
             "%s is %s and %s",
             v,
             type_str(ck, bindings[k], x),
-            type_str(ck, t, y));
+            type_str(ck, ck->conflict_with, y)); /* the part of t it met, not all of t */
     } else {
         type_error(ck, type_subst(ck, pat, bindings), t);
     }
