@@ -1,23 +1,18 @@
-// gen.swift: writes the kit's font and icons as source in the app
-// language, src/std/text/departure.g and src/std/ui/icons.g (docs/home.md 5).
-// Run by hand on a Mac, from the repository's root:
+// gen.swift: writes the kit's icons as source in the app language,
+// src/std/ui/icons.g (docs/home.md 5). Run by hand on a Mac, from the
+// repository's root:
 //
-//   swift tools/ui-assets/gen.swift [font=<otf>] [icons=<png>] [list=<txt>] [out=<dir>]
+//   swift tools/ui-assets/gen.swift [icons=<png>] [list=<txt>] [out=<dir>]
 //
-// font=  Departure Mono's file, ~/Library/Fonts/DepartureMono-Regular.otf
 // icons= the design's icons, tools/ui-assets/icons.png
 // list=  their names and places, tools/ui-assets/icons.txt
-// out=   the parent of text/ and ui/, src/std
+// out=   the parent of ui/, src/std
 //
-// The font's outlines, as CoreText gives them at its design size, 11, are
-// filled into cells of a pixel on or off: the tool checks first that every
-// point of every outline is on the pixel grid and that the antialiased
-// fill has no pixel between on and off, and refuses otherwise. An icon's pixel is how far it
-// is from the picture's background toward black, in 16 levels. Nothing in
-// the build runs this; what make reads is what it wrote.
+// An icon's pixel is how far it is from the picture's background toward
+// black, in 16 levels. Nothing in the build runs this; what make reads is
+// what it wrote.
 
 import CoreGraphics
-import CoreText
 import Foundation
 import ImageIO
 
@@ -26,7 +21,6 @@ func fail(_ s: String) -> Never {
     exit(1)
 }
 
-var fontPath = NSString(string: "~/Library/Fonts/DepartureMono-Regular.otf").expandingTildeInPath
 var iconsPath = "tools/ui-assets/icons.png"
 var listPath = "tools/ui-assets/icons.txt"
 var outDir = "src/std"
@@ -35,154 +29,12 @@ for a in CommandLine.arguments.dropFirst() {
     let k = String(a[..<eq])
     let v = NSString(string: String(a[a.index(after: eq)...])).expandingTildeInPath
     switch k {
-    case "font": fontPath = v
     case "icons": iconsPath = v
     case "list": listPath = v
     case "out": outDir = v
     default: fail("no argument \(k)")
     }
 }
-
-// ---- The font ---------------------------------------------------------------
-
-let SIZE: CGFloat = 11 // Departure Mono's design size: an em of 11 pixels
-let FIRST = 32
-let COUNT = 95 // code points 32 to 126
-
-guard let descs = CTFontManagerCreateFontDescriptorsFromURL(URL(fileURLWithPath: fontPath) as CFURL) as? [CTFontDescriptor],
-    let desc = descs.first
-else { fail("no font in \(fontPath)") }
-let font = CTFontCreateWithFontDescriptor(desc, SIZE, nil)
-let fontName = CTFontCopyFullName(font) as String
-let copyright = (CTFontCopyName(font, kCTFontCopyrightNameKey) as String?) ?? ""
-
-var chars = (FIRST..<FIRST + COUNT).map { UniChar($0) }
-var glyphs = [CGGlyph](repeating: 0, count: COUNT)
-if !CTFontGetGlyphsForCharacters(font, &chars, &glyphs, COUNT) { fail("the font lacks a glyph of 32 to 126") }
-
-// The cell: the advance, which is every glyph's, wide; the ascent and the
-// descent high, or the ink's extent where a glyph reaches past them.
-var advances = [CGSize](repeating: .zero, count: COUNT)
-CTFontGetAdvancesForGlyphs(font, .horizontal, &glyphs, &advances, COUNT)
-let widths = Set(advances.map { $0.width })
-guard widths.count == 1, let advance = widths.first, advance == advance.rounded() else {
-    fail("the advances are not one whole number of pixels: \(widths)")
-}
-var bounds = [CGRect](repeating: .zero, count: COUNT)
-let ink = CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyphs, &bounds, COUNT)
-if ink.minX < 0 || ink.maxX > advance { fail("a glyph's ink reaches out of its advance: \(ink)") }
-let ascent = max(CTFontGetAscent(font), ink.maxY)
-let descent = max(CTFontGetDescent(font), -ink.minY)
-let above = Int(ascent.rounded())
-let below = Int(descent.rounded())
-if abs(CGFloat(above) - ascent) > 0.001 || abs(CGFloat(below) - descent) > 0.001 {
-    fail("the ascent and descent are not whole pixels at \(SIZE): \(ascent), \(descent)")
-}
-let cellw = Int(advance)
-let cellh = above + below
-
-// Every point of every outline on the pixel grid at this size.
-var offGrid = [String]()
-for (i, g) in glyphs.enumerated() {
-    guard let path = CTFontCreatePathForGlyph(font, g, nil) else { continue }
-    var bad = false
-    path.applyWithBlock { e in
-        let n: Int
-        switch e.pointee.type {
-        case .moveToPoint, .addLineToPoint: n = 1
-        case .addQuadCurveToPoint: n = 2
-        case .addCurveToPoint: n = 3
-        default: n = 0
-        }
-        for k in 0..<n {
-            let p = e.pointee.points[k]
-            if abs(p.x - p.x.rounded()) > 1e-4 || abs(p.y - p.y.rounded()) > 1e-4 { bad = true }
-        }
-    }
-    if bad { offGrid.append(String(UnicodeScalar(UInt8(FIRST + i)))) }
-}
-if !offGrid.isEmpty { fail("at \(SIZE) these glyphs' outlines are off the pixel grid: \(offGrid.joined())") }
-
-// The glyphs' outlines filled antialiased in a row of cells, one byte of
-// coverage a pixel, rows top down: an outline on the grid covers a pixel
-// all or not at all. The outlines are filled as paths, not drawn as text,
-// so that no hinting or rounding of a glyph's place by the text renderer
-// hides an outline off the grid.
-let atlasw = cellw * COUNT
-var cover = [UInt8](repeating: 0, count: atlasw * cellh)
-cover.withUnsafeMutableBytes { buf in
-    guard let ctx = CGContext(data: buf.baseAddress, width: atlasw, height: cellh, bitsPerComponent: 8,
-        bytesPerRow: atlasw, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
-    else { fail("no bitmap context") }
-    ctx.setShouldAntialias(true)
-    ctx.setFillColor(gray: 1, alpha: 1)
-    for (i, g) in glyphs.enumerated() {
-        guard let path = CTFontCreatePathForGlyph(font, g, nil) else { continue }
-        var at = CGAffineTransform(translationX: CGFloat(i * cellw), y: CGFloat(below))
-        guard let placed = path.copy(using: &at) else { fail("no path for glyph \(i)") }
-        ctx.addPath(placed)
-        ctx.fillPath()
-    }
-}
-var partial = Set<Int>()
-for (k, v) in cover.enumerated() where v != 0 && v != 255 { partial.insert((k % atlasw) / cellw) }
-if !partial.isEmpty {
-    fail("at \(SIZE) these glyphs cover pixels in part: " + partial.sorted().map { String(UnicodeScalar(UInt8(FIRST + $0))) }.joined())
-}
-
-func glyphRows(_ i: Int) -> String {
-    var rows = [String]()
-    for r in 0..<cellh {
-        var s = ""
-        for c in 0..<cellw { s += cover[r * atlasw + i * cellw + c] >= 128 ? "#" : "." }
-        rows.append(s)
-    }
-    return rows.joined(separator: "/")
-}
-
-let stride = cellw + 1
-var font_g = """
--- std.text.departure: Garden's bundled bitmap font, \(fontName) by
--- Helena Zhang at its design size, 11 units: code points 32 to 126 in
--- cells of \(cellw) by \(cellh), the baseline under row \(above - 1) of a cell, every
--- character one cell wide. tools/ui-assets/gen.swift wrote this file from
--- the font's own file, which is not in the repository; run it again
--- rather than editing it. The font is under the SIL Open Font License
--- 1.1, \(copyright), and the licence is in
--- tools/ui-assets/DepartureMono-LICENSE.txt.
-
--- A glyph's cell, in units: a text's width is its length times CELLW.
-
-const CELLW int = \(cellw)
-const BASELINE int = \(above)
-const CELLH int = \(cellh)
-
--- The atlas: the cells in a row, RGBA8 white, its bytes and
--- the whole pages of the object that holds them.
-
-const W int = \(COUNT) * CELLW
-const BYTES int = W * CELLH * 4
-const PAGES int = (BYTES + 4095) / 4096 * 4096
-
--- The glyphs from the space on, \(cellh) rows of \(cellw) each, "#" a pixel
--- and "/" between rows.
-fn atlas px view byte = {
-
-"""
-for i in 0..<COUNT { font_g += "  glyph px \(i) \"\(glyphRows(i))\"\n" }
-font_g += """
-}
-
-fn glyph px view byte, g int, s str = {
-  for r in 0..CELLH {
-    for c in 0..CELLW {
-      let texel = if s[r * \(stride) + c] == 35 then u32 0xFFFFFFFF else u32 0
-      store px ((r * W + g * CELLW + c) * 4) texel
-    }
-  }
-}
-
-"""
 
 // ---- The icons --------------------------------------------------------------
 
@@ -373,12 +225,8 @@ fn icon px view byte, i int, s str = {
 """
 
 do {
-    for directory in ["text", "ui"] {
-        try FileManager.default.createDirectory(atPath: outDir + "/" + directory, withIntermediateDirectories: true)
-    }
-    try font_g.write(toFile: outDir + "/text/departure.g", atomically: true, encoding: .utf8)
+    try FileManager.default.createDirectory(atPath: outDir + "/ui", withIntermediateDirectories: true)
     try icons_g.write(toFile: outDir + "/ui/icons.g", atomically: true, encoding: .utf8)
 } catch { fail("writing into \(outDir): \(error)") }
-print("gen: \(fontName) at \(Int(SIZE)): cells of \(cellw) x \(cellh), baseline under row \(above - 1), outlines on the grid")
 print("gen: \(icons.count) icons of \(ICON) x \(ICON) units, \(PX) x \(PX) pixels, \(cells.reduce(0) { $0 + $1.count }) characters of runs")
-print("gen: wrote \(outDir)/text/departure.g and \(outDir)/ui/icons.g")
+print("gen: wrote \(outDir)/ui/icons.g")
