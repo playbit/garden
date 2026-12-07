@@ -516,19 +516,19 @@ fn edges s ref Shape, x float -> float, float = {
 }
 
 -- How much of the pixel at px, py the shape covers: its area there, by
--- 64 slices across the part of the pixel between the shape's sides.
+-- 256 slices across the part of the pixel between the shape's sides.
 fn area s ref Shape, px int, py int -> float = {
   let lo = if float px > s.x0 then float px else s.x0
   let hi = if float (px + 1) < s.x1 then float (px + 1) else s.x1
-  if hi <= lo then return 0
+  if hi <= lo || float (py + 1) <= s.y0 || float py >= s.y1 then return 0
   var sum = float 0
-  for k in 0..64 {
-    let top, bottom = edges s (lo + (hi - lo) * (float k + 0.5) / 64)
+  for k in 0..256 {
+    let top, bottom = edges s (lo + (hi - lo) * (float k + 0.5) / 256)
     let a = if top > float py then top else float py
     let b = if bottom < float (py + 1) then bottom else float (py + 1)
     if b > a then sum = sum + (b - a)
   }
-  sum * (hi - lo) / 64
+  sum * (hi - lo) / 256
 }
 
 -- A binary16 as a number.
@@ -540,21 +540,43 @@ fn half bits u32 -> float = {
 
 fn alphaat pixels str, x int, y int -> float = half (u32 (load u16 pixels (768 * y + x * 8 + 6)))
 
--- The largest difference, over the target's pixels, between a white
--- box's alpha as drawn at scale and the area of each pixel the box covers.
-fn worst g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.Texture, view std.wgpu.TextureView, buf std.wgpu.Buffer, none std.wgpu.BindGroup, b std.canvas.Box, scale f32 -> float = {
+const WHITE u64 = 0x3C003C003C003C00
+
+-- b less its border: the box the border's inner edge is, its corners'
+-- radii less by the border's width, as the shader draws it.
+fn inset b std.canvas.Box -> std.canvas.Box = {
+  var less = std.canvas.Box { x = b.x + b.borderw, y = b.y + b.borderw, w = b.w - 2 * b.borderw, h = b.h - 2 * b.borderw }
+  for i in 0..4 { less.radii[i] = if b.radii[i] > b.borderw then b.radii[i] - b.borderw else 0 }
+  less
+}
+
+-- The largest difference, over the target's pixels, between what is drawn
+-- at scale and the area of each pixel it covers: a white box b, or of a
+-- box with a border its white border alone, and inside the rounded clip
+-- cut when that has a width, the part of each pixel that both cover.
+fn worst g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.Texture, view std.wgpu.TextureView, buf std.wgpu.Buffer, none std.wgpu.BindGroup, b std.canvas.Box, cut std.canvas.Round, scale f32 -> float = {
   use std.canvas
   var pixels = arr 49152 byte
   var rounds = arr 1 canvas.Round
-  canvas.begin g renderer batch canvas.Screen { 96, 64, scale } rounds[0..0]
-  canvas.box batch canvas.Clip { 0, 0, 96, 64, 0 } b 0x3C003C003C003C00 0
+  rounds[0] = cut
+  let clipped = cut.x1 > cut.x0
+  let framed = b.borderw > 0
+  var drawn = b
+  if framed then drawn.border = WHITE
+  canvas.begin g renderer batch canvas.Screen { 96, 64, scale } rounds[0..(if clipped then 1 else 0)]
+  canvas.box batch canvas.Clip { 0, 0, 96, 64, (if clipped then 1 else 0) } drawn (if framed then 0 else WHITE) 0
   canvas.part g renderer batch none view
   snapshot g renderer target buf pixels
-  var s = shape b (float scale)
+  var outer = shape b (float scale)
+  var inner = shape (inset b) (float scale)
+  var hole = shape canvas.Box { x = cut.x0, y = cut.y0, w = cut.x1 - cut.x0, h = cut.y1 - cut.y0, radii = cut.radii } (float scale)
   var most = float 0
   for y in 0..64 {
     for x in 0..96 {
-      let d = alphaat pixels x y - area s x y
+      var want = area outer x y
+      if framed then want = want - area inner x y
+      if clipped then want = want * area hole x y
+      let d = alphaat pixels x y - want
       if d > most then most = d
       if -d > most then most = -d
     }
@@ -563,42 +585,64 @@ fn worst g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer, target std.wgpu.T
 }
 
 -- Boxes drawn by the pipeline's own coverage (docs/ui_plan.md 4, step 1).
--- At each display scale, half a pixel to four to a unit, a square box
--- between pixels is the exact area; a disc and a box of four different
--- radii, from half a pixel up, are within CORNER of it. A disc moved a
--- tenth of a unit at a time moves by that each time. A border is a band
--- inside the box's edge over its fill, and a rounded clip cuts what is
--- drawn inside it.
-const CORNER float = 0.02
+-- At each display scale, half a pixel to four to a unit, every pixel's
+-- alpha is within CORNER of the area of the pixel the shape covers: a
+-- square box between pixels, a disc, a box of four different radii, a
+-- box of radius 1 at 16 places between pixels, a round box smaller than
+-- a pixel, a border alone, and a rounded clip. A disc moved a tenth of
+-- a unit at a time moves by that each time. A border is a band inside
+-- the box's edge over its fill, a rounded clip cuts what is drawn
+-- inside it, and an image whose source is narrower than a texel reads
+-- that texel and not the one after it.
+const CORNER float = 0.001
 
 fn boxes g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
-  use std.canvas std.wgpu
+  use std.canvas std.wgpu std.wgpu.texture
   let extent = wgpu.Extent3D { 96, 64, 1 }
   let target = wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
-  let view = wgpu.texture.createview g target
+  let view = texture.createview g target
   let buf = wgpu.device.createbuffer g renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   var texel = arr 8 byte
   let none = canvas.picture g renderer 1 1 wgpu.FORMAT_RGBA16FLOAT texel
-  var edge = float 0
   var corner = float 0
   for halves in 1..9 {
     let scale = f32 halves * 0.5
-    let square = worst g renderer target view buf none.group canvas.Box { x = 1.3, y = 0.85, w = 9.45, h = 6.2 } scale
-    var disc = canvas.Box { x = 0.95, y = 1.25, w = 6.7, h = 6.7 }
-    for i in 0..4 { disc.radii[i] = 3.35 }
-    var mixed = canvas.Box { x = 9.4, y = 1.3, w = 11.2, h = 9.1 }
-    mixed.radii[0] = 1
-    mixed.radii[1] = 2.5
-    mixed.radii[2] = 4
-    let round = worst g renderer target view buf none.group disc scale
-    let four = worst g renderer target view buf none.group mixed scale
-    print "canvas: boxes at " halves " halves of a pixel to a unit: off the area by at most " (int (square * 10000)) " (square), " (int (round * 10000)) " (disc), " (int (four * 10000)) " (four radii) ten-thousandths\n"
-    if square > edge then edge = square
-    if round > corner then corner = round
-    if four > corner then corner = four
+    var shapes = arr 23 canvas.Box
+    var cuts = arr 23 canvas.Round
+    shapes[0] = canvas.Box { x = 1.3, y = 0.85, w = 9.45, h = 6.2 }
+    shapes[1] = canvas.Box { x = 0.95, y = 1.25, w = 6.7, h = 6.7 }
+    for i in 0..4 { shapes[1].radii[i] = 3.35 }
+    shapes[2] = canvas.Box { x = 9.4, y = 1.3, w = 11.2, h = 9.1 }
+    shapes[2].radii[0] = 1
+    shapes[2].radii[1] = 2.5
+    shapes[2].radii[2] = 4
+    shapes[3] = shapes[2]
+    shapes[3].x = 9.0625
+    shapes[3].y = 1.0625
+    for k in 0..16 {
+      shapes[4 + k] = canvas.Box { x = 1 + f32 k / 16, y = 1 + f32 (k * 5 % 16) / 16, w = 6, h = 6 }
+      for i in 0..4 { shapes[4 + k].radii[i] = 1 }
+    }
+    shapes[20] = canvas.Box { x = 3.3, y = 2.6, w = 0.6, h = 0.45 }
+    for i in 0..4 { shapes[20].radii[i] = 0.3 }
+    shapes[21] = shapes[3]
+    shapes[21].borderw = 1.25
+    shapes[22] = canvas.Box { x = 0, y = 0, w = 192, h = 128 }
+    cuts[22] = canvas.Round { 3.3, 2.4, 18, 12, arr 4 f32 }
+    cuts[22].radii[0] = 4
+    cuts[22].radii[1] = 1
+    cuts[22].radii[2] = 2.5
+    var most = arr 7 float
+    for c in 0..23 {
+      let d = worst g renderer target view buf none.group shapes[c] cuts[c] scale
+      let of = if c < 2 then c else if c < 4 then 2 else if c < 20 then 3 else c - 16
+      if d > most[of] then most[of] = d
+      if d > corner then corner = d
+    }
+    print "canvas: boxes at " halves " halves of a pixel to a unit: off the area by at most " (int (most[0] * 100000)) " (square), " (int (most[1] * 100000)) " (disc), " (int (most[2] * 100000)) " (four radii), " (int (most[3] * 100000)) " (radius 1 at 16 places), " (int (most[4] * 100000)) " (under a pixel), " (int (most[5] * 100000)) " (border), " (int (most[6] * 100000)) " (rounded clip) hundred-thousandths\n"
   }
-  assert edge < 0.001 && corner < CORNER
-  print "canvas: box coverage at 8 scales: square edges exact, corners within " (int (corner * 10000)) " ten-thousandths of the area\n"
+  assert corner < CORNER
+  print "canvas: box coverage at 8 scales: within " (int (corner * 100000)) " hundred-thousandths of the area\n"
   var pixels = arr 49152 byte
   var cut = arr 1 canvas.Round
   cut[0] = canvas.Round { 30, 2, 50, 22, arr 4 f32 }
@@ -648,10 +692,22 @@ fn boxes g ref std.wgpu.Gpu, renderer ref std.canvas.Renderer = {
   assert load u64 pixels (768 * 2 + 30 * 8) == 0 && load u64 pixels (768 * 12 + 40 * 8) == 0x3C003C003C003C00
   assert load u64 pixels (768 * 12 + 28 * 8) == 0 && load u64 pixels (768 * 21 + 49 * 8) == 0
   print "canvas: a border inside a box's edge over its fill, and a rounded clip, passed\n"
+  var strip = arr 96 byte
+  store strip 80 WHITE
+  let atlas = canvas.picture g renderer 12 1 wgpu.FORMAT_RGBA16FLOAT strip
+  canvas.begin g renderer batch canvas.Screen { 96, 64, 1 } cut[0..0]
+  canvas.image batch all canvas.Box { x = 2, y = 2, w = 4, h = 4 } canvas.Source { 10.99995, 0, 0.00004, 1 } atlas.group 0
+  canvas.part g renderer batch none.group view
+  snapshot g renderer target buf pixels
+  assert load u64 pixels (768 * 4 + 4 * 8) == WHITE
+  print "canvas: a source narrower than a texel read that texel, not the next\n"
+  wgpu.bindgroup.release g atlas.group
+  wgpu.textureview.release g atlas.view
+  texture.release g atlas.texture
   wgpu.bindgroup.release g none.group
   wgpu.textureview.release g none.view
-  wgpu.texture.release g none.texture
+  texture.release g none.texture
   wgpu.buffer.release g buf
   wgpu.textureview.release g view
-  wgpu.texture.release g target
+  texture.release g target
 }

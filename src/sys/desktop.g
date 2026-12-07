@@ -220,7 +220,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
 -- client that heard at this tick that its last one is shown has not
 -- presented since. Only a present makes a client one that heard: a
 -- client told of a frame that holds a motion of its nodes alone, which
--- the compositor draws by itself (ANIMATE), presents nothing for it, and
+-- the compositor draws by itself (a curve), presents nothing for it, and
 -- a wait for it would draw the motion every other refresh. A client that
 -- presents when it hears of its frame is
 -- so drawn in the refresh it heard in, with whatever else changed, the

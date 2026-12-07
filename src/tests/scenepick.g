@@ -4,6 +4,9 @@
 -- The hidden client still participates in frame acknowledgements without an inspector.
 -- A put refuses a number that is not finite, a negative size and a field
 -- its kind does not name, and a pick at a fractional position hits.
+-- A CELL node's radii are cut to half its shorter side for the pointer as
+-- for the picture, and in a corner they cut off the pointer reaches what
+-- the home has behind the node.
 fn main = {
   use std.scene.host std.scene sys.desktop
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
@@ -100,7 +103,27 @@ fn main = {
   assert pending.rows.len == pending.drawn && pending.ack[1].owes && pending.ack[1].tail == 288
   host.compose 6 0 0 false 1 1 1 true
   assert pending.rows.len == pending.drawn + 1 && pending.rows[pending.drawn].tree.tile == host.TREE_NO_TILE
-  print "scenepick: sibling wheel and pointer hits, node replacement, slot reuse, focus across a pending hide, number and kind refusals and fractional picks passed\n"
+  var plain = group
+  plain.resource[5] = 77
+  assert host.put 1 plain "" 0 == scene.BadKind
+  plain = group
+  plain.duration = 40
+  assert host.put 1 plain "" 0 == scene.BadKind
+  host.clients[1].cell = 12
+  assert host.put 1 scene.Node { id = 2, kind = scene.Box, w = 100, h = 100, flags = scene.NODE_INPUT } "" 0 == scene.NoReason
+  assert host.put 0 scene.Node { id = 7, kind = scene.Box, order = 8, w = 200, h = 200, flags = scene.NODE_INPUT } "" 0 == scene.NoReason
+  assert host.put 0 scene.Node { id = 8, kind = scene.Cell, order = 9, w = 100, h = 100, cell = 12, radii = scene.round 1000 } "" 0 == scene.NoReason
+  host.shownby[1] = 8
+  host.compose 8 0 0 false 1 1 1 false
+  let round = ref host.snapshots[0]
+  let centre = host.pickframe round 50 50 (-1)
+  let disc = host.pickframe round 30 30 (-1)
+  let corner = host.pickframe round 2 2 (-1)
+  let beside = host.pickframe round 150 150 (-1)
+  assert round.roundn == 1 && round.rounds[0].radii[0] == 50
+  assert centre.slot == 1 && centre.node == 2 && disc.slot == 1 && disc.node == 2
+  assert corner.slot == 0 && corner.node == 7 && beside.slot == 0 && beside.node == 7
+  print "scenepick: sibling wheel and pointer hits, node replacement, slot reuse, focus across a pending hide, number and kind refusals, fractional picks and a rounded cell's corners passed\n"
 }
 
 -- The f32 whose binary32 bits are v: a NaN or an infinity, which no

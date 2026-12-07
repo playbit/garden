@@ -6,11 +6,13 @@ From the repository root after gmake:
 
 Each boot is a disposable offscreen instance with the standalone
 compositor and the gallery as its client. The display's scale is stepped
-from a half to four with the compositor's own keys, Command with - and =,
-and the last frame the display showed at each scale is the one that
-counts: its SHA-256 as sv prints it. The frames of the two boots must
-hash the same, scale for scale. With --out the first boot's frame at each
-scale is copied there as a PNG, a pixel of the display a pixel.
+down from 1 to a half, then up a half at a time to four, with the
+compositor's own keys, Command with - and =: eight scales, each once.
+The last frame the display showed at each is the one that counts: its
+SHA-256 as sv prints it. The frames of the two boots must hash the
+same, scale for scale, and no two scales the same. With --out the first
+boot's frame at each scale is copied there as a PNG, a pixel of the
+display a pixel.
 """
 import argparse
 import re
@@ -25,8 +27,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
 META, MINUS, EQUAL = 125, 12, 13
-# From the scale a boot starts at, 1: down a half, then up to four.
+# From the scale a boot starts at, 1: down to a half, then up to four.
+# The frame at each scale so reached counts, the boot's first at 1 not.
 STEPS = [MINUS] + [EQUAL] * 7
+SCALES = ["0.5", "1.0", "1.5", "2.0", "2.5", "3.0", "3.5", "4.0"]
 FRAME = re.compile(r"sv: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
 SCALE = re.compile(r"compositor: the scale is ([0-9.]+): the display is (\d+)x(\d+)")
 
@@ -66,16 +70,14 @@ def boot(out):
     try:
         garden("load", "-n", name, "_build/programs/sys/ui_gallery.g.bin", "client")
         text = settle(name, "gallery: on screen")
-        scale = "1.0"
-        for step, key in enumerate([None] + STEPS):
-            if key is not None:
-                garden("input", "-n", name, f"key {META} down", f"key {key} down", f"key {key} up", f"key {META} up")
-                before = len(SCALE.findall(text))
-                deadline = time.monotonic() + 10
-                while len(SCALE.findall(console(name))) == before and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                text = settle(name, "compositor: the scale is")
-                scale = SCALE.findall(text)[-1][0]
+        for key in STEPS:
+            garden("input", "-n", name, f"key {META} down", f"key {key} down", f"key {key} up", f"key {META} up")
+            before = len(SCALE.findall(text))
+            deadline = time.monotonic() + 10
+            while len(SCALE.findall(console(name))) == before and time.monotonic() < deadline:
+                time.sleep(0.05)
+            text = settle(name, "compositor: the scale is")
+            scale = SCALE.findall(text)[-1][0]
             number, w, h, digest = FRAME.findall(text)[-1]
             shown.append((scale, digest))
             if out is not None:
@@ -101,8 +103,10 @@ def main():
         mark = "the same" if a == b else f"DIFFERS: {b}"
         same = same and a == b
         print(f"ui-gallery: scale {scale}: frame {a}, {mark} in the second boot")
-    if len(first) != len(STEPS) + 1 or len(first) != len(second) or len({d for _, d in first}) != len(first):
-        sys.exit("ui-gallery: FAILED: a scale was not reached, or two scales drew the same frame")
+    if [s for s, _ in first] != SCALES or [s for s, _ in second] != SCALES:
+        sys.exit(f"ui-gallery: FAILED: the scales reached were {[s for s, _ in first]} and {[s for s, _ in second]}, not {SCALES}")
+    if len({d for _, d in first}) != len(first):
+        sys.exit("ui-gallery: FAILED: two scales drew the same frame")
     if not same:
         sys.exit("ui-gallery: FAILED: a frame's hash differs between two boots")
     print(f"ui-gallery: {len(first)} scales, every frame the same in two boots")

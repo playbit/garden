@@ -93,29 +93,54 @@ where it was 36,288, and compositing the first 6.8 million instructions
 
 ## A corner's coverage
 
-`tests.canvas` draws a white box into a target of 96 × 64 pixels at each
-display scale and compares every pixel's alpha with the area of the
-pixel the box covers, which it integrates by 64 slices. The largest
-difference, in ten-thousandths of a pixel:
+`tests.canvas` draws a white shape into a target of 96 × 64 pixels at
+each display scale and compares every pixel's alpha with the area of the
+pixel the shape covers, which it integrates by 256 slices. The largest
+difference, in hundred-thousandths of a pixel:
 
-| Pixels to a unit | A square box between pixels | A disc, radius 3.35 units | Radii of 1, 2.5, 4 and 0 units |
-|---:|---:|---:|---:|
-| 0.5 | 2 | 108 | 43 |
-| 1 | 4 | 31 | 106 |
-| 1.5 | 3 | 17 | 138 |
-| 2 | 2 | 14 | 51 |
-| 2.5 | 0 | 49 | 31 |
-| 3 | 1 | 9 | 15 |
-| 3.5 | 2 | 8 | 30 |
-| 4 | 4 | 10 | 28 |
+| Pixels to a unit | A square box between pixels | A disc, radius 3.35 units | Radii of 1, 2.5, 4 and 0 units, at two places | Radius 1 unit, at 16 places between pixels | A round box of 0.6 × 0.45 units | A border of 1.25 units alone | A rounded clip |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.5 | 29 | 38 | 40 | 49 | 3 | 37 | 48 |
+| 1 | 48 | 44 | 48 | 49 | 5 | 48 | 48 |
+| 1.5 | 39 | 43 | 47 | 49 | 7 | 47 | 48 |
+| 2 | 24 | 47 | 48 | 49 | 12 | 48 | 48 |
+| 2.5 | 0 | 44 | 48 | 50 | 15 | 48 | 45 |
+| 3 | 12 | 62 | 53 | 50 | 31 | 53 | 48 |
+| 3.5 | 24 | 52 | 49 | 50 | 44 | 49 | 48 |
+| 4 | 48 | 48 | 48 | 47 | 38 | 48 | 48 |
 
-The coverage went through three forms. By the distance to the corner's
+The target's alpha is a binary16, which steps by 49 hundred-thousandths
+below 1: most of each figure is that step.
+
+The coverage went through four forms. By the distance to the corner's
 arc alone, a ramp a pixel wide, the largest difference was 0.075 and did
 not fall with the radius: a ramp is the area only for an edge along the
 pixels. As the area a straight edge covers at the arc's distance and
 angle, 0.064, at a radius of 1.5 pixels. Less what the arc's bend
 leaves of it, the cube of the edge's length in the pixel over 24 times
-the radius, 0.014.
+the radius, 0.014 at the places the test then drew, and as its review
+found by moving the shapes, 0.04 at a radius of a pixel and 0.09 at
+half a pixel. The fourth is the area itself: the part of the pixel in
+the box's rectangle, less what of it lies in each corner's square
+outside the arc, where the area under the arc is the trapezoid under its
+chord and the bow between chord and arc. In binary32 that is within
+0.001 of the area up to a radius of 8,000 pixels and 0.003 at 20,000,
+by a model of the shader's arithmetic against the same in binary64.
+
+The area costs the fragment stage a little, which shows where a frame
+waits for the GPU, in the figures with the read back. `scenebench` beside
+the compositor with the third form and with the fourth, six boots each,
+turn about, load 3.2 to 3.8: 1,000 rects 1,988 µs (1,970–2,007) and
+2,034 (2,030–2,044), the text 1,954 (1,942–1,973) and 1,976
+(1,957–2,121), the image 1,871 (1,852–1,897) and 1,881 (1,857–1,888). A
+box with no radius leaves `cover` before its corners. Taking every box
+through them made the 1,000 rects 2,212 µs (2,180–2,235) against 2,089
+(2,074–2,123).
+
+Five changes to the shader, each run alone, each fail the test: the
+border's inner corners left at the box's radii, the bow left out, two
+corners' radii exchanged, a rounded clip's radii taken as zero, and an
+image's filter reading the texel after a source narrower than one.
 
 A disc of radius 6 units moved a tenth of a unit 20 times: the centre
 of its alpha was within 0.02 pixel of where it should be at each step,

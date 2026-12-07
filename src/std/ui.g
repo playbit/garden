@@ -1163,13 +1163,13 @@ fn emit i int = {
       n.contentw = f32 (max ww content)
       n.contenth = f32 hh
       let lo = f32 (min 0 (ww - content))
-      let atend = !was.shown || was.n.scrollx <= was.n.w - was.n.contentw
+      let atend = !was.shown || was.n.scrollx <= was.n.w - was.n.contentw + ATEND
       n.scrollx = if els[i].b.tail && atend then lo else clampf was.n.scrollx lo 0
     } else {
       n.contentw = f32 ww
       n.contenth = f32 (max hh content)
       let lo = f32 (min 0 (hh - content))
-      let atend = !was.shown || was.n.scrolly <= was.n.h - was.n.contenth
+      let atend = !was.shown || was.n.scrolly <= was.n.h - was.n.contenth + ATEND
       n.scrolly = if els[i].b.tail && atend then lo else clampf was.n.scrolly lo 0
     }
   }
@@ -1185,6 +1185,13 @@ const SHOWN u64 = 0x53484F574E
 
 fn clamp v int, lo int, hi int -> int = if v < lo then lo else if v > hi then hi else v
 fn clampf v f32, lo f32, hi f32 -> f32 = if v < lo then lo else if v > hi then hi else v
+
+-- How near its end a scroll counts as at it, for a box that follows its
+-- tail: an eighth of a unit, under a pixel at every scale. A wheel moves
+-- by pixels, which are fractions of a unit at a scale that is not whole,
+-- and a scroll that came back to its end by them is there only to a
+-- binary32's rounding.
+const ATEND f32 = 0.125
 
 -- ---- Bringing into view ----
 

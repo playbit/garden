@@ -908,8 +908,9 @@ fn numbers r scene.Node -> bool = {
 }
 
 -- Whether every field the node's kind does not name is zero (cell/scene.h,
--- struct scene_node): what a later kind or flag gives a meaning to was
--- never set by a client that did not know it.
+-- struct scene_node), a duration without a curve and a resource's name
+-- on a node that draws none among them: what a later kind or flag gives
+-- a meaning to was never set by a client that did not know it.
 fn plain r scene.Node -> bool = {
   let box = r.kind == Box
   let image = box && r.paint == ImagePaint
@@ -924,6 +925,10 @@ fn plain r scene.Node -> bool = {
   if r.flags & NODE_SCROLL == 0 && (r.contentw != 0 || r.contenth != 0) then return false
   if r.kind != GlyphRun && (r.em != 0 || r.weight != 0) then return false
   if r.kind == Text && (r.w != 0 || r.h != 0) then return false
+  if r.curve == NoCurve && r.duration != 0 then return false
+  if r.kind == Group || r.kind == Cell || box && !image then {
+    for i in 0..32 { if r.resource[i] != 0 then return false }
+  }
   r.kind == Cell || r.cell == 0
 }
 
@@ -1192,6 +1197,9 @@ fn pick x f32, y f32, axis int -> Hit = pickframe snapshots[visible] x y axis
 fn onscreen f ref Snapshot, k int -> bool = k >= 0 && f.showing[k] && f.ack[k].gen == clients[k].gen && !clients[k].gone && !clients[k].dropped && !clients[k].leaving
 
 -- Prefer the deepest eligible group within the layer. Reverse order breaks ties.
+-- A row inside a rounded clip is not at a point the clip's corners cut
+-- off, and neither is the CELL node whose clip it is: there the pointer
+-- reaches what the home has behind the node.
 fn pickframe f ref Snapshot, x f32, y f32, axis int -> Hit = {
   var best = -1
   var layer = -1
@@ -1390,11 +1398,14 @@ fn placeclient f ref Snapshot, k int, tile canvas.Clip, tileno u32 = {
       let s = embedded e.slot (u32 e.id)
       if s >= 0 then {
         var cl = canvas.clipto e.k x y w h
-        let radii = nodes[i].n.radii
+        var radii = nodes[i].n.radii
+        let most = canvas.low w h / 2
+        for c in 0..4 { if radii[c] > most then radii[c] = most }
         if (radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0) && f.roundn < f.rounds.len then {
           f.rounds[f.roundn] = canvas.Round { x, y, x + w, y + h, radii }
           f.roundn = f.roundn + 1
           cl.round = f.roundn
+          f.rows[f.rows.len - 1].clip.round = f.roundn
         }
         walks[sp] = Walk { id = clients[s].rootfirst, ox = px, oy = py, k = cl, depth = e.depth + 1, slot = s, dim = e.dim || nodes[i].n.flags & NODE_DIM != 0 }
         sp = sp + 1

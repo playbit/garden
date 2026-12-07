@@ -33,7 +33,7 @@ The steps of section 4 are what is not. Namespace names are proposals.
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
 | Not drawn | Shadows, group opacity, a group's rounded clip | home.md 5 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
-| Kit | Describe the window on change, lay out, reconcile by key, send changed records. 1,559 lines in one file | `std.ui` |
+| Kit | Describe the window on change, lay out, reconcile by key, send changed records. 1,695 lines in one file | `std.ui` |
 | Structure | The retained nodes, the protocol and the clients are one file. The painter is the desktop's | `std.scene.host`, `sys.desktop.gpu` |
 | Budget | 1,000 rects within a 4 ms compositor turn. The draw is 0.20 ms of it, and a frame of them 128,640 bytes of the GPU ring | m7.md 8, criterion 10 · [float records](measurements/ui-floats.md) |
 | `std.wgpu` | Render and compute passes, textures as attachments. No texture-to-texture copy, no async pipeline creation | `src/std/wgpu/` |
@@ -178,7 +178,7 @@ shape:
 
 | Source | Made by |
 |---|---|
-| Image resource | The client's bytes, as today's IMAGE |
+| Image resource | The client's bytes, as a box's image paint today |
 | Layer | The scene, from a group that needs isolating (3.5) |
 | Another scene | The host, as today's CELL node. The design's cell picture has round corners, which this gives |
 | Canvas | A display list, or a cell's WebGPU surface (3.6) |

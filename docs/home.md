@@ -55,9 +55,8 @@ sidebar goes first, and the panel only once the sidebar is gone, and a
 toggle does nothing while the window has no room for its side. While
 the panel is not shown the keys are the browser's; a character typed
 brings back a panel its toggle collapsed, and is dropped where the
-window has no room for one. Corners are square and all text
-is the kit's one font (section 5): the compositor draws no round corner
-and no other face.
+window has no room for one. All text is the kit's one font (section 5):
+the compositor draws no other face.
 
 - **The top bar**, left to right: the sidebar's toggle, an upright
   rectangle outlined in white and filled while the sidebar is

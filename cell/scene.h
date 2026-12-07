@@ -73,7 +73,9 @@
 /* CELL: the tree of the client of cell, its origin at the node's, clipped
  * to w x h, to the node's radii and to the home's groups around it; w x h
  * is the client's tile: its
- * INFO says w x h, again whenever they change. The home's alone
+ * INFO says w x h, again whenever they change. A radius is cut to half
+ * the shorter side, as a box's, and in a corner the radii cut off the
+ * pointer reaches what the home draws behind the node. The home's alone
  * (SCENE_CLIENT_HOME), and no child of its own: one node a cell, not the
  * home's own; a client no node names is not drawn and takes no input, its
  * tree kept: its PRESENT is taken and draws nothing, and its FRAME comes
@@ -122,7 +124,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * and negative values extend the gamut. Alpha clamps to [0, 1], with NaN
  * treated as transparent. The same rules apply to RGBA16Float images.
  *
- * A field that a node's kind does not name below is zero. */
+ * A field that a node's kind does not name below is zero, as a number: a
+ * binary32's negative zero is zero. */
 struct scene_node {              /* 192 bytes, then text_size bytes of UTF-8 or glyph placements */
     uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
     uint32_t parent;             /* 0 the root, or a node of this client */
@@ -144,10 +147,10 @@ struct scene_node {              /* 192 bytes, then text_size bytes of UTF-8 or 
     uint32_t weight;       /* glyph run: Inter's F2DOT14 weight + 16384; 0 for a color font */
     uint32_t flags;        /* SCENE_NODE_*, or 0 */
     uint32_t curve;        /* SCENE_CURVE_* */
-    uint32_t duration_ms;  /* with a curve: how long the motion takes */
+    uint32_t duration_ms;  /* with a curve: how long the motion takes; else zero */
     uint32_t text_size;    /* TEXT or GLYPH_RUN payload bytes, 0..SCENE_TEXT_MAX */
     uint32_t cell;         /* CELL: the cell whose client it shows */
-    uint8_t  resource[32]; /* IMAGE paint, text font, outline or glyph run: the hash */
+    uint8_t  resource[32]; /* IMAGE paint, text font, outline or glyph run: the hash; else zero */
     uint32_t reserved[7];  /* zero: what docs/ui_plan.md's later steps name */
 };
 
