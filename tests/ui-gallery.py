@@ -128,7 +128,7 @@ PAGES = [
 
 def boot(out):
     name = "uig" + uuid.uuid4().hex[:6]
-    garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=400", "compositor=0", "gateway=1", "gpu=2",
+    garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=1000", "compositor=0", "gateway=1", "gpu=2",
            "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin")
     shown = []
     try:

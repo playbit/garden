@@ -9,6 +9,7 @@
 -- run: uilibrary: a box came in by two puts, moved with what is in it by one, went out by one put with EXIT and no delete, and its id's next node was put and deleted first
 -- run: uilibrary: a box that moves and scrolls keeps its own box out of what scrolls, and with no height sends nothing the scene refuses
 -- run: uilibrary: a cell's picture in a box that went out went at once, and after other nodes took its ids the scene holds the kit's <n> nodes and no other
+-- run: ui: more than 262144 bytes of text in a description: the rest is cut
 -- run: uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys
 -- run: ui: a list of more than 16777216 units: its last 300950 rows are not shown
 -- run: uilibrary: a row asked into view in a new list is in view, a list scrolled past its rows describes the 10 it has, and a list of a million rows stops where the scene's numbers do
@@ -31,6 +32,7 @@ global room int = 10
 global grabs bool = false
 global typed std.ui.Field
 global listkey int = 5
+global long buffer 131072 byte = buffer 131072 byte
 global rowcount int = 10000
 global runs int = 0
 global version u64 = 0
@@ -117,6 +119,11 @@ fn view = {
       ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = 6 }
       ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 220, color = 7 }
     }
+    ui.box ui.Box { row = true, w = 300, h = 40 } {
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 90, color = 13 }
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, minw = 250, color = 14 }
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = 15 }
+    }
     ui.box ui.Box { row = true, w = 40, h = 600 } {
       ui.box ui.Box { w = ui.FILL, h = ui.FILL } {
         ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxh = 220, color = 8 }
@@ -196,6 +203,20 @@ fn more = {
       runs = runs + 1
       let _ = ui.field 3 (ref typed) ui.Box { w = 100, h = 20 } INK
     }
+  } else if mode == 11 then {
+    ui.list 20 ui.Box { w = 300, h = 240 } 1000 100 { i =>
+      ui.box ui.Box { color = u64 (100 + i) } {
+        if i == 0 then {
+          ui.list 21 ui.Box { w = 100, h = 60 } 3 24 { j =>
+            ui.box ui.Box { color = u64 (50 + j) } { }
+          }
+        }
+      }
+    }
+  } else if mode == 12 then {
+    ui.text long[0..131070] INK
+    ui.text long[0..131070] INK
+    ui.memo 1 version ui.Box { w = 60 } { ui.cut "a label longer than sixty units" INK ui.Start }
   } else {
     described = 0
     if bring >= 0 then ui.rowto bring
@@ -226,6 +247,7 @@ fn shares = {
   assert d.w == 320 && d.x == 140
   assert (colored 5).w == 100 && (colored 6).w == 280 && (colored 7).w == 220
   assert (colored 8).h == 220 && (colored 9).h == 280 && (colored 10).h == 100
+  assert (colored 13).w == 25 && (colored 14).w == 250 && (colored 15).w == 25
   print "uilibrary: shares of 600 within a minimum and a maximum are " (int a.w) ", " (int b.w) " and " (int c.w) ", a share of at most 320 is in the middle, and two maximums leave the third " (int (colored 6).w) " whichever comes first\n"
 }
 
@@ -367,6 +389,7 @@ fn leaves = {
   let _, one = held 7
   shown = false
   frame ()
+  assert count == 2 && records[0].remove && records[0].n.kind == std.scene.Cell && !records[1].remove && records[1].n.flags & std.scene.NODE_EXIT != 0
   let _, none = held 7
   shown = true
   frame ()
@@ -418,6 +441,11 @@ fn stands = {
   frame ()
   assert before == 1 && runs == 2 && described > rows
   ui.handle (encode scene.Info { kind = scene.MsgInfo, w = 800, h = 400 })
+  mode = 12
+  version = 13
+  for _ in 0..131072 { push long 97 }
+  frame ()
+  frame ()
   mode = 8
   version = 12
   runs = 0
@@ -457,5 +485,12 @@ fn finds = {
   rowcount = 1000000
   frame ()
   assert (scroller ()).contenth <= 16777216
+  mode = 11
+  frame ()
+  var outer = f32 0
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].n.h == 240 then outer = records[i].n.contenth
+  }
+  assert outer == 100000
   print "uilibrary: a row asked into view in a new list is in view, a list scrolled past its rows describes the " few " it has, and a list of a million rows stops where the scene's numbers do\n"
 }

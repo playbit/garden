@@ -606,7 +606,8 @@ fn row before int, rowh int = {
 
 -- The room of the rows after the last one described, and the list left.
 fn rowsend last int, rowh int = {
-  if sunk == 0 && last < lists[nlists - 1].rows then rect Box { w = FILL, h = (lists[nlists - 1].rows - last) * rowh }
+  let l = if sunk == 0 then listof current else -1
+  if l >= 0 && last < lists[l].rows then rect Box { w = FILL, h = (lists[l].rows - last) * rowh }
   leave ()
 }
 
@@ -719,7 +720,8 @@ fn recall k int, version u64, b Box -> bool = {
 }
 
 -- The bytes of a kept element's text: its own, and for a line cut to its
--- width the three dots that cut wrote after it.
+-- width the three dots that cut wrote after it. Where the pool had no
+-- room for the dots the block is not kept (retain).
 fn textof c El -> int = if c.cut then c.len + 3 else c.len
 
 -- Element i, put back from a kept block, is a list where its group was
@@ -760,8 +762,8 @@ fn retain version u64 = {
       c.parent = if c.parent == current then -1 else i - c.parent
       if c.len > 0 then {
         let all = textof c
-        if all > POOL - kepttexttop then keepable = false
-        let room = min all (POOL - kepttexttop)
+        if all > POOL - kepttexttop || c.off + all > pooltop then keepable = false
+        let room = min (min all (POOL - kepttexttop)) (pooltop - c.off)
         for j in 0..room { kepttext[text + kepttexttop + j] = pool[c.off + j] }
         c.off = kepttexttop
         kepttexttop = kepttexttop + room
@@ -1191,12 +1193,16 @@ fn widthof i int = {
 
 -- Box p's children that share what it has left along its axis, the
 -- width when wide, else the height, and whose even share is past their
--- maximum or short of their minimum: each is given that, held, and the
--- others share what is left after them, which may put another past its
--- bound, so they are looked through again until none is, at most once a
--- child: the sizes do not depend on the children's order. A box's
--- children come after it with what is in them, up to the first element
--- that is not in it.
+-- maximum or short of their minimum: those are given that, held, and
+-- the others share what is left after them, which may put another past
+-- its bound, so they are looked through again until none is, at most
+-- once a child. Where some are short of a minimum and others past a
+-- maximum, the side that is out by more is held first and the other
+-- looked at again with what that leaves, as CSS's flexible boxes do:
+-- a minimum then takes from a sibling that had a maximum to spare. The
+-- sizes do not depend on the children's order. A box's children come
+-- after it with what is in them, up to the first element that is not
+-- in it.
 fn hold p int, wide bool = {
   var j = p + 1
   while j < count && els[j].parent >= p {
@@ -1206,16 +1212,25 @@ fn hold p int, wide bool = {
   for _ in 0..els[p].kids {
     let left = if wide then els[p].leftw else els[p].lefth
     let weights = if wide then els[p].wleft else els[p].hleft
-    var more = false
+    var over = 0
+    var under = 0
     j = p + 1
     while j < count && els[j].parent >= p {
-      let n = if wide then els[j].b.w else els[j].b.h
-      let held = if wide then els[j].heldw else els[j].heldh
-      if els[j].parent == p && n < 0 && !held && !els[j].b.overlay then {
+      if shares j p wide then {
+        let even = left * -(if wide then els[j].b.w else els[j].b.h) / weights
+        let b = bounded j even wide
+        if b > even then over = over + b - even else under = under + even - b
+      }
+      j = j + 1
+    }
+    if over == 0 && under == 0 then break
+    j = p + 1
+    while j < count && els[j].parent >= p {
+      if shares j p wide then {
+        let n = if wide then els[j].b.w else els[j].b.h
         let even = left * -n / weights
-        let b = if wide then bound even els[j].b.minw els[j].b.maxw else bound even els[j].b.minh els[j].b.maxh
-        if b != even then {
-          more = true
+        let b = bounded j even wide
+        if b > even && over >= under || b < even && under >= over then {
           if wide then {
             els[j].heldw = true
             els[j].w = b
@@ -1233,9 +1248,18 @@ fn hold p int, wide bool = {
       }
       j = j + 1
     }
-    if !more then break
   }
 }
+
+-- Whether element j is a child of p that shares what p has left along
+-- its axis and is not yet held.
+fn shares j int, p int, wide bool -> bool = {
+  if els[j].parent != p || els[j].b.overlay then return false
+  if wide then els[j].b.w < 0 && !els[j].heldw else els[j].b.h < 0 && !els[j].heldh
+}
+
+-- A share within element j's minimum and maximum along the axis.
+fn bounded j int, share int, wide bool -> int = if wide then bound share els[j].b.minw els[j].b.maxw else bound share els[j].b.minh els[j].b.maxh
 
 fn hugh i int = {
   let kind = els[i].kind
@@ -1907,26 +1931,36 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
 -- own group that says where it goes out to (Box's exitx, exity) is put
 -- there instead, to go when its motion rests with what is under it
 -- (cell/scene.h, SCENE_NODE_EXIT): the scene moves it out while the
--- program sleeps. A cell's picture under it goes at once: a cell has
--- one, and the box may be shown again before it has gone. Every such
+-- program sleeps. A cell's picture under it goes at once, and before
+-- the box's put, which the scene may act on before it has the delete:
+-- a cell has one picture, and the box may be shown again before it has
+-- gone. Every such
 -- node's id is free again here, an exit's and those of what is under
 -- it marked (leaving), and the table of keys is made anew from the
 -- nodes left.
 fn sweep send (fn bool, u32, scene.Node) = {
-  for id in 1..sent.len {
-    if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then continue
-    let top = topgone id
-    let exits = sent[top].outx != 0 || sent[top].outy != 0
-    if exits then leaving[id] = true
-    let goes = top == id && !exits || top != id && exits && sent[id].n.kind == scene.Cell
-    if top != id && !goes then continue
-    if goes then deletes = deletes + 1 else {
-      sent[id].n.x = sent[id].n.x + sent[id].outx
-      sent[id].n.y = sent[id].n.y + sent[id].outy
-      sent[id].n.flags = sent[id].n.flags | scene.NODE_EXIT
-      puts = puts + 1
+  for pass in 0..2 {
+    for id in 1..sent.len {
+      if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then continue
+      let top = topgone id
+      let exits = sent[top].outx != 0 || sent[top].outy != 0
+      let picture = top != id && exits && sent[id].n.kind == scene.Cell
+      if picture != (pass == 0) || top != id && !picture then continue
+      let goes = picture || !exits
+      if goes then deletes = deletes + 1 else {
+        sent[id].n.x = sent[id].n.x + sent[id].outx
+        sent[id].n.y = sent[id].n.y + sent[id].outy
+        sent[id].n.flags = sent[id].n.flags | scene.NODE_EXIT
+        puts = puts + 1
+      }
+      send goes (u32 id) sent[id].n
     }
-    send goes (u32 id) sent[id].n
+  }
+  for id in 1..sent.len {
+    if sent[id].live && sent[id].stamp != stamp && sent[id].shown then {
+      let top = topgone id
+      if sent[top].outx != 0 || sent[top].outy != 0 then leaving[id] = true
+    }
   }
   for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp then {
