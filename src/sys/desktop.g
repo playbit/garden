@@ -594,7 +594,10 @@ const CURSOR str = "#          ##         #.#        #..#       #...#      #....
 -- The wheel over a scroll group that scrolls along its axis: moved by
 -- delta units, clamped so that the content's far edge never passes the
 -- clip's, and its client told when it moved. What it cannot take goes
--- nowhere: a group at its end moves no other.
+-- nowhere: a group at its end moves no other. Its bars show in place of
+-- any other group's, but not while the pointer is on a bar of that one or
+-- a button holds one: the band is over what the wheel scrolls there, and
+-- a drag goes on wherever the pointer is.
 fn wheel h std.scene.host.Hit, axis u32, delta f32 = {
   use std.scene.store
   let i = std.scene.host.scrollnode h
@@ -606,6 +609,7 @@ fn wheel h std.scene.host.Hit, axis u32, delta f32 = {
   if got == cur then return
   scrolled h i (int axis) got
   if !samegroup h barsat then {
+    if target.bar != 0 && samegroup target barsat then return
     unbar ()
     barsat = h
     barsat.bar = 0
