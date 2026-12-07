@@ -10,7 +10,7 @@
 -- run: uilibrary: a box that moves and scrolls keeps its own box out of what scrolls, and with no height sends nothing the scene refuses
 -- run: uilibrary: a cell's picture in a box that went out went at once, and after other nodes took its ids the scene holds the kit's <n> nodes and no other
 -- run: ui: more than 262144 bytes of text in a description: the rest is cut
--- run: uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys
+-- run: uilibrary: a kept block kept a cut line's dots and its box's paint, was described again after a description that cut its text, described its list again when the window grew, and gave its field the keys
 -- run: ui: a list of more than 16777216 units: its last 300950 rows are not shown
 -- run: uilibrary: a row asked into view in a new list is in view, a list scrolled past its rows describes the 10 it has, and a list of a million rows stops where the scene's numbers do
 
@@ -217,6 +217,15 @@ fn more = {
     ui.text long[0..131070] INK
     ui.text long[0..131070] INK
     ui.memo 1 version ui.Box { w = 60 } { ui.cut "a label longer than sixty units" INK ui.Start }
+  } else if mode == 13 then {
+    if shown then {
+      ui.text long[0..131070] INK
+      ui.text long[0..131070] INK
+    }
+    ui.memo 1 version ui.Box { w = 200 } {
+      runs = runs + 1
+      ui.text "hello world" INK
+    }
   } else {
     described = 0
     if bring >= 0 then ui.rowto bring
@@ -416,7 +425,8 @@ fn leaves = {
 
 -- What a kept block stands with: a line cut to its width keeps its
 -- dots and a box its paint, so a description that keeps it sends
--- nothing; a list in it is asked for rows when the window grows; and a
+-- nothing; a block is not kept from a description whose text did not
+-- all fit; a list in it is asked for rows when the window grows; and a
 -- field in it takes the keys a grab gives it.
 fn stands = {
   use std.ui std.scene
@@ -446,6 +456,15 @@ fn stands = {
   for _ in 0..131072 { push long 97 }
   frame ()
   frame ()
+  mode = 13
+  version = 14
+  shown = true
+  runs = 0
+  frame ()
+  shown = false
+  frame ()
+  frame ()
+  assert runs == 2
   mode = 8
   version = 12
   runs = 0
@@ -455,7 +474,7 @@ fn stands = {
   grabs = true
   frame ()
   assert runs == 2 && ui.focus != 0
-  print "uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys\n"
+  print "uilibrary: a kept block kept a cut line's dots and its box's paint, was described again after a description that cut its text, described its list again when the window grew, and gave its field the keys\n"
 }
 
 -- A list finds its rows: a row asked into view in a list not laid out
