@@ -527,13 +527,14 @@ fn near g int -> float = if g == 4 then 0.000244140625 else 0.00390625
 -- a spring's bounce; the tick it started at, which is the one before
 -- the first frame that showed it, not known while it is pending, put
 -- and not yet met by a frame; and how many ticks after its start it
--- rests.
+-- rests. The start is below zero for a motion that a shorter period
+-- found further along than ticks had been counted (setperiod).
 type Track = rec
   curve Curve,
   pending bool,
   seconds float,
   bounce float,
-  start u64,
+  start int,
   settle u64
 
 -- A binary16 as a number: an infinity or a NaN, which only an alpha may
@@ -817,8 +818,7 @@ fn retarget i int, r scene.Node = {
     let going = nodes[i].tracks[g]
     if going.curve == NoCurve || !going.pending then {
       var c = Coef { }
-      let last = now[i / NODES]
-      let ticks = if last > going.start then last - going.start else 0
+      let ticks = since now[i / NODES] going.start
       if going.curve != NoCurve then c = coef going.curve going.seconds going.bounce (float ticks * unit)
       for s in a..b {
         nodes[i].vel[s] = f32 (within (c.dp * (float nodes[i].began[s] - float was[s]) + c.dq * float nodes[i].vel[s]) FASTEST)
@@ -860,11 +860,11 @@ fn advance k int, tick u64 = {
           }
           let tr = nodes[i].tracks[g]
           nodes[i].tracks[g].pending = false
-          nodes[i].tracks[g].start = if tick > 0 then tick - 1 else 0
+          nodes[i].tracks[g].start = int tick - 1
           nodes[i].tracks[g].settle = settles tr.curve tr.seconds tr.bounce (far / near g) (fast / near g) unit
         }
         let tr = nodes[i].tracks[g]
-        let ticks = if tick > tr.start then tick - tr.start else 0
+        let ticks = since tick tr.start
         if ticks >= tr.settle then {
           nodes[i].tracks[g] = Track { }
           for s in a..b { nodes[i].cur[s] = to[s] }
@@ -889,25 +889,34 @@ fn advance k int, tick u64 = {
 -- The display's period is ns from now on, ticks counted on as they
 -- were: a motion under way has run as long as it had, and rests as long
 -- from now as it would have, in ticks of the new period, so that it
--- neither jumps nor rests early. A period of 0 is none, and is not
--- taken.
+-- neither jumps nor rests early. Now is the display's last tick, the
+-- latest any scene was advanced to: a scene that sat out since has its
+-- motions run on meanwhile, as a frame that came late has. A period of
+-- 0 is none, and is not taken.
 fn setperiod ns u64 = {
   if ns == 0 || ns == period then return
   let ratio = float period / float ns
   period = ns
+  var last = u64 0
+  for k in 0..SCENES { if now[k] > last then last = now[k] }
   for i in 0..nodes.len {
     if !nodes[i].used || !nodes[i].moving then continue
     for g in 0..TRACKS {
       let tr = nodes[i].tracks[g]
       if tr.curve == NoCurve || tr.pending then continue
-      let last = now[i / NODES]
-      let ran = if last > tr.start then last - tr.start else 0
+      let ran = since last tr.start
       let left = if tr.settle > ran then tr.settle - ran else 0
       let ranthen = rescaled ran ratio false
-      nodes[i].tracks[g].start = if last > ranthen then last - ranthen else 0
+      nodes[i].tracks[g].start = int last - int ranthen
       nodes[i].tracks[g].settle = ranthen + rescaled left ratio true
     }
   }
+}
+
+-- The ticks from a track's start to tick, none before it.
+fn since tick u64, start int -> u64 = {
+  let ran = int tick - start
+  if ran <= 0 then 0 else u64 ran
 }
 
 -- ticks of one period as ticks of another, ratio the first over the

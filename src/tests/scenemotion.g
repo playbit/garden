@@ -6,6 +6,7 @@
 -- equation of motion integrated in small steps, which shares nothing
 -- with the closed form but the stiffness and the damping; a cubic curve
 -- with its own curve solved by halving.
+-- run: scenemotion: a period halved moved neither a curve begun at the first ticks nor one in a scene that sat out
 -- run: scenemotion: three springs and five curves within <n> millionths of a unit of their equations at every tick
 -- run: scenemotion: a put to a moving spring went on from where it was and as fast, within <n> millionths
 -- run: scenemotion: a frame four ticks late showed what its tick's number says
@@ -23,6 +24,7 @@
 fn main = {
   use std.scene.store std.scene
   store.make 0
+  firstticks ()
   let unit = float store.period / 1000000000
   var tick = u64 100
   var worst = float 0
@@ -433,7 +435,7 @@ fn pumped = {
 -- it was, the spring as its equation of motion has it at the new ticks,
 -- and both rest at their records.
 fn periods = {
-  use std.scene.store
+  use std.scene.store std.scene
   let was = store.period
   let unit = float was / 1000000000
   var tick = u64 19000
@@ -441,11 +443,11 @@ fn periods = {
   put (box 81 0 20)
   store.advance 0 tick
   var line = box 80 600 0
-  line.curve = std.scene.Linear
+  line.curve = scene.Linear
   line.duration = 1000
   put line
   var spring = box 81 600 20
-  spring.curve = std.scene.Spring
+  spring.curve = scene.Spring
   spring.duration = 1000
   spring.bounce = 0.3
   put spring
@@ -499,4 +501,48 @@ fn many = {
   store.advance 0 (tick + 1)
   assert store.stillmoving == 1000
   print "scenemotion: 1000 moving nodes advanced in " us " us a tick\n"
+}
+
+-- Two cases a period's change must not move, run before any other
+-- scene has ticks. A curve that began at the display's first ticks has
+-- run more ticks of the shorter period than were counted, so its start
+-- falls before tick 0. And a scene that sat out while another was
+-- shown: its motion ran on meanwhile, as one whose frame came late, so
+-- it is where the shown one is.
+fn firstticks = {
+  use std.scene.store std.scene
+  let was = store.period
+  let unit = float was / 1000000000
+  store.make 2
+  store.make 3
+  var slow = box 82 0 0
+  assert store.put 2 slow "" 0 scene.NoReason == scene.NoReason
+  assert store.put 3 slow "" 0 scene.NoReason == scene.NoReason
+  store.advance 2 13
+  store.advance 3 13
+  slow.x = 1000
+  slow.curve = scene.Linear
+  slow.duration = 100000
+  assert store.put 2 slow "" 0 scene.NoReason == scene.NoReason
+  assert store.put 3 slow "" 0 scene.NoReason == scene.NoReason
+  var early = u64 13
+  for n in 0..600 {
+    early = early + 1
+    store.advance 2 early
+    if n < 30 then store.advance 3 early
+  }
+  let shown = float store.nodes[store.node 2 82].cur[0]
+  store.setperiod (was / 2)
+  early = early + 1
+  store.advance 2 early
+  store.advance 3 early
+  let after = float store.nodes[store.node 2 82].cur[0]
+  let satout = float store.nodes[store.node 3 82].cur[0]
+  assert larger 0 (after - shown - 1000 * unit / 2 / 100) < 0.01 && larger 0 (satout - after) < 0.01
+  store.setperiod was
+  print "scenemotion: a period halved moved neither a curve begun at the first ticks nor one in a scene that sat out\n"
+  slow.curve = scene.NoCurve
+  slow.duration = 0
+  assert store.put 2 slow "" 0 scene.NoReason == scene.NoReason
+  assert store.put 3 slow "" 0 scene.NoReason == scene.NoReason
 }
