@@ -177,13 +177,14 @@ flowchart TB
    operations. Applications submit scene records and GPU commands in batches.
 4. **Confine the task before loading the program.** A fixed launcher keeps
    just the pipe end of its seal, installs its fault handler and a seccomp
-   filter, whose listener `sv` takes from it. Linux then allows exit, signal return and a write to that pipe,
+   filter, whose listener `sv` takes from it. Linux then allows exit, signal return, close and a write to that pipe,
    and hands one more call to `sv`'s listener for the filter (seccomp user
    notification): the doorbell. Strict seccomp allowed read and any write
    besides; it gave `sv` no way to answer a cell on the cell's CPU, and the
    wake of a thread asleep on another CPU was most of a doorbell's cost
    ([sync doorbell](measurements/sync-doorbell.md)). The launcher
-   acknowledges confinement before `sv` grants application memory. A cell
+   acknowledges confinement before `sv` grants application memory, and
+   closes its copy of the listener once `sv` answers. A cell
    can execute arbitrary native instructions with its EL0 permissions.
 5. **Scene graph, not pixels.** See vocabulary. A proposed surface
    node would let an app embed a texture it renders. [Surface nodes](m7.md#11-after-m7)

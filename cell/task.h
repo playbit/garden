@@ -9,7 +9,9 @@
  * filter is in place (TASK_SEALED). sv closes the read end after it. */
 #define TASK_SEAL_FD 101
 /* The filter's listener: the lowest free descriptor once the launcher has
- * closed all others (Linux allocates the lowest, fs/file.c alloc_fd). */
+ * closed all others (Linux allocates the lowest, fs/file.c alloc_fd). The
+ * launcher closes it once sv has answered TASK_SEALED, by which sv holds
+ * its own copy. */
 #define TASK_LISTENER_FD 0
 /* The call's number, far past the last that asm-generic/unistd.h assigns,
  * so that it names no Linux system call: the filter sends it to sv before

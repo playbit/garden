@@ -75,11 +75,13 @@ static int install_signals(void) {
 }
 
 /* Linux UAPI linux/filter.h (classic BPF) and linux/seccomp.h. The filter
- * allows less than strict seccomp did: exit, rt_sigreturn and a write to
- * the seal's pipe, and the cell's one call to sv, which it sends to the
- * listener (SECCOMP_RET_USER_NOTIF) instead of to Linux. Any other call
- * ends the process. struct seccomp_data: nr at 0, arch at 4, args[0] at 16
- * (its low word, an fd, on little-endian arm64). */
+ * allows exit, rt_sigreturn, close, a write to the seal's pipe, and the
+ * cell's one call to sv, which it sends to the listener
+ * (SECCOMP_RET_USER_NOTIF) instead of to Linux. Any other call ends the
+ * process. close lets the launcher drop its copy of the listener once sv
+ * holds one; a cell can close only what it holds, and after that it holds
+ * nothing but the seal's pipe. struct seccomp_data: nr at 0, arch at 4,
+ * args[0] at 16 (its low word, an fd, on little-endian arm64). */
 struct sock_filter {
     uint16_t code;
     uint8_t  jt, jf;
@@ -90,17 +92,18 @@ struct sock_filter {
 #define BPF_RET(k)       { 0x06, 0, 0, (k) }     /* BPF_RET | BPF_K */
 static const struct sock_filter cell_filter[] = {
     /* 0 */ BPF_LD_ABS(4),
-    /* 1 */ BPF_JEQ(0xc00000b7u /* AUDIT_ARCH_AARCH64 */, 0, 7),
+    /* 1 */ BPF_JEQ(0xc00000b7u /* AUDIT_ARCH_AARCH64 */, 0, 8),
     /* 2 */ BPF_LD_ABS(0),
-    /* 3 */ BPF_JEQ(TASK_CALL, 6, 0),
-    /* 4 */ BPF_JEQ(93 /* exit */, 6, 0),
-    /* 5 */ BPF_JEQ(139 /* rt_sigreturn */, 5, 0),
-    /* 6 */ BPF_JEQ(64 /* write */, 0, 2),
-    /* 7 */ BPF_LD_ABS(16),
-    /* 8 */ BPF_JEQ(TASK_SEAL_FD, 2, 0),
-    /* 9 */ BPF_RET(0x80000000u /* SECCOMP_RET_KILL_PROCESS */),
-    /* 10 */ BPF_RET(0x7fc00000u /* SECCOMP_RET_USER_NOTIF */),
-    /* 11 */ BPF_RET(0x7fff0000u /* SECCOMP_RET_ALLOW */),
+    /* 3 */ BPF_JEQ(TASK_CALL, 7, 0),
+    /* 4 */ BPF_JEQ(93 /* exit */, 7, 0),
+    /* 5 */ BPF_JEQ(139 /* rt_sigreturn */, 6, 0),
+    /* 6 */ BPF_JEQ(57 /* close */, 5, 0),
+    /* 7 */ BPF_JEQ(64 /* write */, 0, 2),
+    /* 8 */ BPF_LD_ABS(16),
+    /* 9 */ BPF_JEQ(TASK_SEAL_FD, 2, 0),
+    /* 10 */ BPF_RET(0x80000000u /* SECCOMP_RET_KILL_PROCESS */),
+    /* 11 */ BPF_RET(0x7fc00000u /* SECCOMP_RET_USER_NOTIF */),
+    /* 12 */ BPF_RET(0x7fff0000u /* SECCOMP_RET_ALLOW */),
 };
 
 /* Every descriptor but the seal's pipe is closed, so the listener the
@@ -143,10 +146,12 @@ _Noreturn void launch(uintptr_t linux_sp) {
         linux_exit_thread(1);
     }
     /* sv takes the listener once the byte is read, then answers this call
-     * when the app's RAM is in place. */
+     * when the app's RAM is in place. The answer means sv holds its own
+     * copy of the listener, so the cell's copy can go. */
     const uint8_t msg = TASK_SEALED;
     if (linux_write(TASK_SEAL_FD, &msg, 1) != 1
-        || linux_call6(TASK_CALL, TASK_SEALED, 0, 0, 0, 0, 0) != TASK_RESUME)
+        || linux_call6(TASK_CALL, TASK_SEALED, 0, 0, 0, 0, 0) != TASK_RESUME
+        || linux_call6(57 /* close */, TASK_LISTENER_FD, 0, 0, 0, 0, 0) != 0)
     {
         linux_exit_thread(1);
     }

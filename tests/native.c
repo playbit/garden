@@ -2,7 +2,8 @@
  * did not wait for the answer. This cell sends a message and WAIT together
  * and then would execute a store loop: the recipient must see it held
  * before the message reaches it. Further children exercise Linux syscall
- * confinement, a malformed call and a write to the seal's pipe. */
+ * confinement, a malformed call, a write to the seal's pipe and the close
+ * of a listener the launcher already closed. */
 #include "cell/cell.h"
 #include "cell/task.h"
 #include "sv/linux.h" /* deliberate raw Linux syscalls in the test children */
@@ -36,7 +37,8 @@ static void expect_exit(int64_t child, int64_t code) {
 
 static void run_child(uint64_t entry) {
     expect_exit(
-        cell_spawn(entry, NULL, 0, NULL, 0), entry == 4 || entry == 7 ? 0 : SYS_EXIT_FAULTED);
+        cell_spawn(entry, NULL, 0, NULL, 0),
+        entry == 4 || entry == 7 || entry == 8 ? 0 : SYS_EXIT_FAULTED);
 }
 
 /* The first delivery after the child's CQ becomes invalid is made on the
@@ -117,6 +119,11 @@ void cell_main(const struct sys_boot_info* boot) {
          * across the exec, so the write fails and the cell goes on. */
         const uint8_t late = TASK_SEALED;
         cell_exit(linux_write(TASK_SEAL_FD, &late, 1) == -LINUX_EPIPE ? 0 : 1);
+    } else if (boot->entry == 8) {
+        /* The filter allows close, and the launcher closed the listener
+         * before the app began. */
+        cell_exit(
+            linux_call6(57 /* close */, TASK_LISTENER_FD, 0, 0, 0, 0, 0) == -LINUX_EBADF ? 0 : 1);
     }
     check(boot->entry == 0);
     int64_t command = cell_mem_create(SYS_PAGE_SIZE), status = cell_mem_create(SYS_PAGE_SIZE);
@@ -143,6 +150,7 @@ void cell_main(const struct sys_boot_info* boot) {
     run_child(3);
     run_child(5);
     run_child(7);
+    run_child(8);
     send_to_invalid_receiver();
     run_child(4);
     check(!__atomic_load_n(changed, __ATOMIC_ACQUIRE));
