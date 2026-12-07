@@ -2472,6 +2472,84 @@ static void close_with_two_queued(uint32_t d, uint32_t first, bool delayed) {
 /* On a bidirectional channel, a pending send's TAKEN and a peer's reply
  * compete for the next free slot on the same CQ (docs/mailbox.md 4).
  * Start with empty CQs and retire one entry per doorbell. */
+/* One doorbell of n slots, as mail_op rings one: each slot's result. */
+static void mail_ops(uint32_t slot, const struct sys_slot* ops, uint32_t n, int64_t* results) {
+    struct cell* c = sv_cell(slot);
+    uint32_t     pos = c->ring_tail;
+    for (uint32_t i = 0; i < n; i++)
+        c->ring->slots[(pos + i) % SYS_RING_SLOT_COUNT] = ops[i];
+    c->ring->head = (pos + n) % SYS_RING_SLOT_COUNT;
+    m.thread = slot;
+    m.mailbox = true;
+    CHECK(!cell_step(c));
+    m.mailbox = false;
+    m.thread = NO_THREAD;
+    audit();
+    CHECK(c->state == CELL_RUNNABLE && !c->stopping && c->ring_tail == c->ring->head);
+    for (uint32_t i = 0; i < n; i++)
+        results[i] = c->ring->slots[(pos + i) % SYS_RING_SLOT_COUNT].result;
+}
+
+/* A MSG_RECV with SYS_RECV_IF_SENT behind a MSG_SEND of its doorbell
+ * (docs/mailbox.md 4): made when the send completed at once, so that the
+ * answer B queued arrives; no op behind a pending send and behind a
+ * refused one, the answer left in B's queue; and refused with CANCEL. A
+ * counted with no credit on each channel, so that only a pull lets in
+ * what B sends; B counted too on the unbuffered one, so that A's send
+ * there pends. */
+static void pull_if_sent(void) {
+    struct cell*    a = sv_cell(0);
+    struct cell*    b = sv_cell(1);
+    uint32_t        both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    struct sys_slot ops[2];
+    int64_t         r[2];
+    int64_t         last = 0;
+    for (uint32_t depth = 0; depth < 3; depth++) { /* taken at once, pending, refused */
+        for (uint32_t k = 0; k < 2; k++) { /* earlier runs' events read, and what they let in */
+            a->ring->cq_tail = a->cq_head;
+            b->ring->cq_tail = b->cq_head;
+            CHECK(mail_op(k, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
+        }
+        a->ring->cq_tail = a->cq_head;
+        b->ring->cq_tail = b->cq_head;
+        uint32_t left, right;
+        object_create_channel(depth == 1 ? 0 : 1, 0, &a->share, &left, &right);
+        int64_t ah = give(a, left, both), bh = give(b, right, both);
+        CHECK(
+            mail_op(
+                0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .flags = SYS_RECV_CANCEL })
+            == 0);
+        if (depth == 1)
+            CHECK(
+                mail_op(
+                    1,
+                    (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .flags = SYS_RECV_CANCEL })
+                == 0);
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = bh }) >= 0);
+        uint32_t before = a->cq_head;
+        ops[0] =
+            (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = ah, .flags = depth == 2 ? 0x80 : 0 };
+        ops[1] =
+            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = 1, .flags = SYS_RECV_IF_SENT };
+        mail_ops(0, ops, 2, r);
+        CHECK(depth == 0 ? r[0] == 0 : depth == 1 ? r[0] > 0 : r[0] == SYS_E_INVALID);
+        CHECK(r[1] == 0);
+        CHECK(a->cq_head == before + (depth == 0 ? 1 : 0));
+        if (depth == 0) {
+            const struct sys_event* e = mail_event(a, before);
+            CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ah);
+        }
+    }
+    CHECK(
+        mail_op(
+            0,
+            (struct sys_slot){
+                .op = SYS_OP_MSG_RECV,
+                .a = (uint64_t)last,
+                .flags = SYS_RECV_CANCEL | SYS_RECV_IF_SENT })
+        == SYS_E_INVALID);
+}
+
 static void reply_after_completion(void) {
     struct cell* a = sv_cell(0);
     struct cell* b = sv_cell(1);
@@ -2658,6 +2736,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     run_start(bytes, size, seed);
     mailbox_trace();
     reply_after_completion();
+    pull_if_sent();
     world_end();
     run_start(bytes, size, seed);
     if (setjmp(m.halted) == 0) {

@@ -6,10 +6,13 @@
 /* Whether g_out_sent, once sv has x, only lets go of what the message
  * took: no capability that moves whole (no clone of it made) closes a
  * record another holder or a parked coroutine of this cell still uses, or
- * the record of next, rc, or drops what a record stashed, whose handles
- * would go to sv as drops. A message that would is sent before the WAIT
- * of the recv after it, as without a ride, so that those drops and wakes
- * come before the cell sleeps. */
+ * the receiving side of rc, the record of next, or drops what a record
+ * stashed, whose handles would go to sv as drops. rc's own wchan may go
+ * whole, the request that carries where to answer: it closes only rc's
+ * sending side, unless rc is a duplex boot endpoint, one capability for
+ * both sides. A message that would is sent before the WAIT of the recv
+ * after it, as without a ride, so that those drops and wakes come before
+ * the cell sleeps. */
 static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
         if (x->kind[i] == G_K_CAP || x->made[i]) {
@@ -17,7 +20,8 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
         }
         const struct g_chan* ch = g_chan_at(*x->field[i]);
         int32_t              held = x->kind[i] == G_K_W ? ch->writers : ch->readers;
-        if (ch == rc || held != 1 || ch->recvq != 0 || ch->sendq != 0
+        int                  same = ch == rc && (x->kind[i] == G_K_R || rc->sv_w == rc->sv_r);
+        if (same || held != 1 || ch->recvq != 0 || ch->sendq != 0
             || (x->kind[i] == G_K_R && ch->count != 0))
         {
             return 0;
