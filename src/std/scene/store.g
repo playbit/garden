@@ -77,7 +77,8 @@ global composited int = 0
 -- a scene at rest costs a frame nothing (advance).
 global lively arr 7 bool
 
--- The nodes the last frame left still moving.
+-- The nodes the last frame left still moving, and one more for each
+-- scene a bar of which is still going.
 global stillmoving int = 0
 
 fn node k int, id u32 -> int = k * NODES + int id - 1
@@ -1129,7 +1130,8 @@ fn turn i int, apply bool -> bool = {
 fn advance k int, tick u64 = {
   now[k] = float tick
   if !lively[k] then return
-  lively[k] = false
+  lively[k] = barsgo k
+  if lively[k] then stillmoving = stillmoving + 1
   let unit = float period / 1000000000
   for j in 0..NODES {
     let i = k * NODES + j
@@ -1201,6 +1203,7 @@ fn setperiod ns u64 = {
       nodes[i].tracks[g].settle = tr.settle * ratio
     }
   }
+  for b in 0..BARS { if bars[b].used then bars[b].since = last - (last - bars[b].since) * ratio }
   for k in 0..SCENES { now[k] = last - (last - now[k]) * ratio }
 }
 
@@ -1212,6 +1215,214 @@ fn since tick float, start float -> float = if tick > start then tick - start el
 fn scrollto i int, axis int, v f32 = {
   nodes[i].cur[if axis == 0 then SY else SX] = v
   nodes[i].tracks[2] = Track { }
+}
+
+-- ---- Scrollbars ----
+
+-- A scroll group's bars are the scene's own (cell/scene.h,
+-- "Scrollbars"): a thumb over the content along the far edge of each
+-- axis the content is longer than the clip on. The numbers are units.
+-- The thumb's middle line is BAR_CENTER in from the edge, and it is
+-- BAR_THIN thick, BAR_WIDE while the pointer is on the bar or drags it,
+-- a pill. Its rail starts as far in from the clip's start as the thumb
+-- is from the edge, so that its end cap sits in the corner as it does
+-- against the edge, and ends so too, or BAR_CORNER before the far edge
+-- where the other axis has a bar, which leaves the corner to neither.
+-- It is at least BAR_MIN long. BAR_STRIP is the band along the edge
+-- that takes the pointer while a bar shows, and BAR_FADE the seconds a
+-- bar takes to go.
+const BAR_CENTER f32 = 8
+
+const BAR_THIN f32 = 8
+const BAR_WIDE f32 = 14
+const BAR_MIN f32 = 24
+const BAR_CORNER f32 = 15
+const BAR_STRIP f32 = 16
+const BAR_FADE float = 0.2
+
+-- A scroll group whose bars show or are going: the node, by its index
+-- and its lifetime; whether it shows, else the tick it began to go at,
+-- which is the tick before its scene's next when pending; and the
+-- axis, one more than it, 0 for none, the pointer is on a bar of and
+-- the one it drags, which a host says (barpoint).
+type Bar = rec
+  used bool,
+  i int,
+  lifetime u64,
+  on bool,
+  pending bool,
+  since float,
+  hot int,
+  held int
+
+-- As many groups as show bars at once: the one the pointer is on, and
+-- those still going that it left.
+const BARS int = 8
+
+global bars arr 8 Bar = arr 8 Bar
+
+-- Which of bars is node i's, a scroll group that is still that node,
+-- or -1.
+fn barof i int -> int = {
+  for b in 0..BARS {
+    if bars[b].used && bars[b].i == i then {
+      if nodes[i].used && nodes[i].lifetime == bars[b].lifetime && nodes[i].n.flags & NODE_SCROLL != 0 then return b
+      bars[b] = Bar { }
+    }
+  }
+  -1
+}
+
+-- Node i's bars show from now on: a host says so when the wheel or a
+-- drag scrolled it. With every place taken, the one that has gone
+-- furthest gives its own.
+fn barshow i int = {
+  var b = barof i
+  if b < 0 then {
+    var least = float 2
+    for j in 0..BARS {
+      let l = if bars[j].used then barlevel j else float (-1)
+      if l < least then {
+        least = l
+        b = j
+      }
+    }
+    bars[b] = Bar { used = true, i = i, lifetime = nodes[i].lifetime }
+  }
+  bars[b].on = true
+}
+
+-- Node i's bars go, over BAR_FADE from its scene's next tick, as a
+-- motion put since the last frame starts a tick before the next: a
+-- host says so when the pointer left the group.
+fn barhide i int = {
+  let b = barof i
+  if b < 0 || !bars[b].on then return
+  bars[b].on = false
+  bars[b].pending = true
+  lively[i / NODES] = true
+}
+
+-- The pointer is on the bar of node i along the axis hot is one more
+-- than, and drags the one held is one more than, 0 for none. True when
+-- that is news, so that a frame is due.
+fn barpoint i int, hot int, held int -> bool = {
+  let b = barof i
+  if b < 0 || bars[b].hot == hot && bars[b].held == held then return false
+  bars[b].hot = hot
+  bars[b].held = held
+  true
+}
+
+-- How much of itself bar b shows, 1 to 0: all while it shows or the
+-- pointer is on it or drags it, then less by the tick, evenly.
+fn barlevel b int -> float = {
+  if bars[b].on || bars[b].pending || bars[b].hot != 0 || bars[b].held != 0 then return 1
+  let gone = since now[bars[b].i / NODES] bars[b].since * (float period / 1000000000) / BAR_FADE
+  if gone >= 1 then 0 else 1 - gone
+}
+
+-- Scene k's bars that are going: those gone are forgotten, and true
+-- while one still goes, so that the scene is advanced to its next tick.
+fn barsgo k int -> bool = {
+  var going = false
+  for b in 0..BARS {
+    if !bars[b].used || bars[b].i / NODES != k || barof bars[b].i < 0 then continue
+    if bars[b].pending then {
+      bars[b].pending = false
+      bars[b].since = now[k] - 1
+    }
+    if barlevel b <= 0 then bars[b] = Bar { } else if !bars[b].on && bars[b].hot == 0 && bars[b].held == 0 then going = true
+  }
+  going
+}
+
+-- A bar's rail along an axis of a scroll group, in the group's own
+-- units from its origin: where it starts (start) and how long it is
+-- (span), 0 for no bar; the thumb's place (place) and length (thumb); how
+-- thick the thumb is (thick); and how far the content scrolls (more).
+type Rail = rec
+  start f32,
+  span f32,
+  place f32,
+  thumb f32,
+  thick f32,
+  more f32
+
+-- The rail of node i, a scroll group, along axis, 0 for y, with the
+-- thumb wide or thin, its place and length whole pixels of a target of
+-- scale pixels to a unit. The thumb is as much of the rail as the clip
+-- is of the content, and as far along it as the scroll is along what
+-- it may go.
+fn rail i int, axis int, wide bool, scale f32 -> Rail = {
+  let view = if axis == 0 then nodes[i].cur[3] else nodes[i].cur[2]
+  let other = if axis == 0 then nodes[i].cur[2] else nodes[i].cur[3]
+  let content = if axis == 0 then nodes[i].n.contenth else nodes[i].n.contentw
+  let across = if axis == 0 then nodes[i].n.contentw else nodes[i].n.contenth
+  let more = content - view
+  let thick = if wide then BAR_WIDE else BAR_THIN
+  let start = BAR_CENTER - thick / 2
+  let len = view - start - (if across > other then BAR_CORNER else start)
+  if !(more > 0) || !(len > 0) || !(scale > 0) then return Rail { }
+  let share = len * view / content
+  let thumb = snap (paint.low len (paint.high BAR_MIN share)) scale
+  let done = paint.low 1 (paint.high 0 (-nodes[i].cur[if axis == 0 then SY else SX] / more))
+  Rail { start = start, span = len, place = snap (start + done * (len - thumb)) scale, thumb = thumb, thick = thick, more = more }
+}
+
+-- v units as the nearest whole pixel of a target of scale pixels to a
+-- unit, in units.
+fn snap v f32, scale f32 -> f32 = f32 (int (v * scale + 0.5)) / scale
+
+-- The rows of the bars of the scroll group that walk entry e is for,
+-- into frame f after what is in the group: for each axis that has a
+-- bar, the band that takes the pointer, which draws nothing; while the
+-- pointer is on a bar or drags it, the rail; and the thumb. Each is a
+-- BOX with the group's id, which the tree's record says is a bar's.
+fn placebars f ref Frame, e Walk = {
+  let i = e.bar - 1
+  let b = barof i
+  if b < 0 then return
+  let level = barlevel b
+  if !(level > 0) then return
+  let wide = bars[b].hot != 0 || bars[b].held != 0
+  let w = nodes[i].cur[2]
+  let h = nodes[i].cur[3]
+  for axis in 0..2 {
+    let r = rail i axis wide f.scale
+    if !(r.span > 0) then continue
+    let both = (if axis == 0 then nodes[i].n.contentw else nodes[i].n.contenth) > (if axis == 0 then w else h)
+    let long = (if axis == 0 then h else w) - (if both then BAR_CORNER + 1 else 0)
+    let far = if axis == 0 then w else h
+    let edge = far - BAR_CENTER - r.thick / 2
+    barrow f e axis (far - BAR_STRIP) 0 BAR_STRIP long 0 0 0 true
+    if wide then barrow f e axis (edge - 1) (r.start - 1) (r.thick + 2) (r.span + 2) (tohalf (0.4 * level) << 48 | 0x351935193519) 0 0 false
+    let ink = if bars[b].held == axis + 1 then 0.9 else if wide then 0.7 else 0.6
+    barrow f e axis edge r.place r.thick r.thumb (tohalf (ink * level) << 48) (tohalf ((if wide then 0.07 else 0.3) * level) << 48 | 0x3C003C003C00) 1 false
+  }
+}
+
+-- One row of a bar along axis: a BOX across units from the group's
+-- origin across the axis and along units along it, thick by long, a
+-- pill when it has a color, with a border when it has one.
+fn barrow f ref Frame, e Walk, axis int, across f32, along f32, thick f32, long f32, color u64, bordercolor u64, border f32, input bool = {
+  let i = e.bar - 1
+  let x = f32 e.ox + (if axis == 0 then across else along)
+  let y = f32 e.oy + (if axis == 0 then along else across)
+  let w = if axis == 0 then thick else long
+  let h = if axis == 0 then long else thick
+  let round = if color != 0 then thick / 2 else 0
+  var n = scene.Node { id = nodes[i].n.id, kind = Box, parent = nodes[i].n.id, w = w, h = h, color = color, bordercolor = bordercolor, border = border }
+  for c in 0..4 { n.radii[c] = round }
+  var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = e.region, x = x, y = y, depth = u32 e.depth, bar = u32 (axis + 1), node = n }
+  let vis = paint.clipto e.k x y w h
+  if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
+    tr.visx = vis.x0
+    tr.visy = vis.y0
+    tr.visw = vis.x1 - vis.x0
+    tr.vish = vis.y1 - vis.y0
+  }
+  push f.rows Placed { scrollx = e.scrollx, scrolly = e.scrolly, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = e.k, resource = -1, input = input, dim = e.dim }
 }
 
 -- ---- The frame ----
@@ -1231,7 +1442,7 @@ type TreeNode = rec
   depth u32,
   scrollx f32,
   scrolly f32,
-  reserved u32,
+  bar u32,
   node scene.Node,
   text arr 256 byte,
   incarnation u64
@@ -1322,10 +1533,14 @@ type Walk = rec
   quiet bool,
   depth int,
   slot int,
-  dim bool
+  dim bool,
+  bar int,
+  region u32
 
--- The walks' stack: a node's next sibling and its first child per level.
-global walks arr 68 Walk = arr 68 Walk
+-- The walks' stack: a node's next sibling, its first child and, for a
+-- scroll group whose bars show, the bars to place after what is in it
+-- (bar is one more than its index), per level.
+global walks arr 100 Walk = arr 100 Walk
 
 -- Scene k into frame f's rows after those placed, from the origin of
 -- clip, which is what is visible of it, each row's tree record in
@@ -1337,6 +1552,10 @@ fn place f ref Frame, k int, clip paint.Clip, region u32 = {
   while sp != 0 {
     sp = sp - 1
     let e = walks[sp]
+    if e.bar != 0 then {
+      placebars f e
+      continue
+    }
     if e.id == 0 then continue
     let i = node e.slot (u32 e.id)
     let px = e.ox + float nodes[i].cur[0]
@@ -1367,6 +1586,10 @@ fn place f ref Frame, k int, clip paint.Clip, region u32 = {
     if nodes[i].n.kind == Group then {
       var cl = e.k
       if w != 0 && h != 0 then cl = paint.clipto cl x y w h
+      if scroll && barof i >= 0 then {
+        walks[sp] = Walk { bar = i + 1, ox = px, oy = py, k = cl, scrollx = sx, scrolly = sy, depth = e.depth + 1, slot = e.slot, dim = e.dim, region = region }
+        sp = sp + 1
+      }
       walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float nodes[i].cur[SX], oy = py + float nodes[i].cur[SY], k = cl, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim }
       sp = sp + 1
     }
