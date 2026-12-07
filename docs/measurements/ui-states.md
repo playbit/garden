@@ -5,31 +5,30 @@ looks while it is hovered and pressed are records of the scene
 (`SCENE_RECORD_NODE_STATE`), which the compositor shows by the node's
 own curve; a node that takes input may take it quietly
 (`SCENE_NODE_QUIET`) and hear of the buttons only; and every press of
-`std.ui` does, unless its box says `watch`. Before is Garden `7e85f2ed`,
-[the client library](ui-library.md) with its review's fixes. After is
-this change. The same compiler built both.
+`std.ui` does, unless its box says `watch`. Before is Garden `c2264888`,
+[the GPU queue's frame](wgpu-frames.md). After is this change, with
+its review's fixes. The same compiler built both.
 
 ## The machines
 
 As [the baselines'](ui-baseline.md#the-machines): the M5 Max without a
 window, the memory Display at 1280 × 800; and the web host in headless
 Chromium 149 at two pixels to a CSS pixel. The Mac's one-minute load
-was 4.4 to 5.9 through the `scenebench` series, which ran beside this
-entry's other boots, and 2.5 to 3.2 through the kit's and Home's. The
-screen was locked, so no window drew. Before and after were booted
-turn and turn about.
+was 3.2 to 3.7 through the `scenebench` series and 2.5 to 3.6 through the
+kit's and Home's. The screen was locked, so no window drew. Before and
+after were booted turn and turn about.
 
 ## The pointer crossing a window
 
 `sys.ui_gallery` beside the standalone compositor, the pointer moved
-along its row of page names in 48 steps of ten units, two boots each.
+along its row of page names in 48 steps of ten units, three boots each.
 `sv` counts how often a cell leaves for it, which a cell does at least
 once a turn.
 
 | | The gallery's cell left for `sv` | Frames drawn |
 |---|---:|---:|
-| Before | 96, 96 | 46, 44 |
-| After | **0, 0** | 47, 47 |
+| Before | 96, 96, 96 | 47, 45, 45 |
+| After | **0, 0, 0** | 48, 46, 46 |
 
 Before, each move was a message to the gallery, which woke, read it
 and did nothing with it: the kit used the pointer's coming and going
@@ -53,34 +52,42 @@ boots' mean composite times, then the least and the most.
 
 | Scene | Draw alone, before | Draw alone, after | With the read back, before | After |
 |---|---:|---:|---:|---:|
-| An empty frame | 9 (9–18) | 11 (9–15) | 2,661 (2,540–2,747) | 2,639 (2,616–2,690) |
-| 100 rects | 94 (90–99) | 94 (91–100) | 1,724 (1,711–1,832) | 1,726 (1,696–1,747) |
-| **1,000 rects** | **216 (198–227)** | **221 (204–232)** | 2,062 (2,041–2,108) | 2,072 (2,043–2,306) |
-| A full-tile image | 103 (101–108) | 109 (100–143) | 1,872 (1,855–2,130) | 1,866 (1,858–1,962) |
-| 50 lines of 48 glyphs | 212 (204–222) | 204 (200–208) | 2,010 (1,960–2,145) | 1,967 (1,940–2,003) |
+| An empty frame | 10 (9–10) | 10 (9–11) | 2,700 (2,650–2,804) | 2,711 (2,680–2,798) |
+| 100 rects | 94 (89–107) | 94 (90–122) | 1,720 (1,705–1,756) | 1,737 (1,719–1,804) |
+| **1,000 rects** | **228 (226–251)** | **220 (209–228)** | 2,078 (2,027–2,106) | 2,075 (2,051–2,144) |
+| A full-tile image | 106 (102–126) | 102 (98–108) | 1,875 (1,866–2,056) | 1,882 (1,880–2,060) |
+| 50 lines of 48 glyphs | 213 (203–223) | 212 (196–251) | 1,980 (1,957–1,996) | 1,988 (1,961–2,027) |
 
-The same within the boots' spread. A node at rest in no state costs the
-frame one test of two of its fields. A pointer that comes onto another
-node costs a walk up from it and one through what shows its states.
+The same within the boots' spread. A node with no look costs a frame
+one test of a field. One with a look is asked, when it is drawn, which
+states it is in: a walk up from it to the group whose states it shows,
+and one up from each of the two nodes the pointer has.
 
 ## A description of 2,000 elements
 
 `tests.uidemo`, as in [the library's entry](ui-library.md): four boots
-each beside the same compositor, medians.
+each beside the same compositor, medians, then the least and the most
+of the whole.
 
 | µs | Build | Layout | Reconcile | Whole |
 |---|---:|---:|---:|---:|
-| All new, before | 257 | 46 | 514 | 817 |
-| All new, after | 264 | 45 | 544 | 853 |
-| The same, mean of 10, before | 258 | 43 | 198 | 499 |
-| The same, mean of 10, after | 267 | 44 | 196 | 507 |
-| One changed, mean of 10, before | 257 | 42 | 183 | 482 |
-| One changed, mean of 10, after | 276 | 43 | 184 | 503 |
+| All new, before | 255 | 45 | 507 | 807 (773–829) |
+| All new, after | 265 | 46 | 586 | 887 (880–900) |
+| The same, mean of 10, before | 260 | 45 | 201 | 509 (488–522) |
+| The same, mean of 10, after | 265 | 44 | 210 | 519 (514–525) |
+| One changed, mean of 10, before | 258 | 42 | 186 | 485 (478–497) |
+| One changed, mean of 10, after | 273 | 43 | 199 | 515 (507–519) |
 
-A `Box` has two more colours and an element three more fields: 4 ns an
-element of the build. A node that is new clears the two looks the kit
-remembers having sent for its id, 15 ns a node of a description that is
-all new. A description that sends nothing compares as before.
+A description that names no look costs **a fiftieth more when nothing
+changed**, 10 µs over 2,000 elements, and 30 where one element
+changed: a `Box` has two more colours and a flag, and a node's place
+in the description (`Out`) the look it is to have. Nothing goes
+through the elements for looks unless one names a look. The
+description that is all new is a boot's first, and its 80 µs more are
+mostly the first touch of those larger records' pages. An earlier form
+of this change went through every element once more a description to
+mark the presses that show states, and cost 42 µs where this costs
+10.
 
 ## Home's first frame
 
@@ -89,19 +96,19 @@ Home booted as the display's owner, the time from the launch to
 
 | ms | Median | Range |
 |---|---:|---:|
-| Before | 704 | 692–726 |
-| After | 697 | 693–720 |
+| Before | 695 | 692–701 |
+| After | 692 | 636–695 |
 
 The same.
 
 ## Home's C
 
-Home's program is 14,642,040 bytes of C where it was 14,479,630
-(lang/emit.h's limits, as [the library's entry](ui-library.md#homes-c)
-has them). The kit's part of the states is a function that fills a
-buffer of records, which the frame writes after the nodes', and not
-code in `std.ui.changes`, which is compiled into each program's own
-write.
+Home's program is 11,595,905 bytes of C where it was 11,411,362, and
+its functions 10,730,991 of the 13,631,488 the compiler allows
+(lang/emit.h) where they were 10,554,581. The kit's part of the states
+is a function that fills a buffer of records, which the frame writes
+after the nodes', and not code in `std.ui.changes`, which is compiled
+into each program's own write.
 
 ## The tab
 
