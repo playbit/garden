@@ -2,32 +2,30 @@
 -- many come before one description. Three presses and releases on a
 -- button, as POINTER messages before one description, are three clicks:
 -- each press reads one, and the ones after it wait for the next
--- description: the kit asks for the next frame while clicks wait, and a
--- program that describes again on a click takes one a frame all the
--- same, its second pass describing what the click changed. The keys
+-- description, run again or at the next frame. A program that describes
+-- again on a click takes all three in one frame; one that does not takes
+-- one a frame, and the kit asks for the next while clicks wait. The keys
 -- that come between the presses keep their place: a field a press gives
 -- the keys edits those typed after the button went down on it and before
 -- the next press, and a key typed before any press is not the pressed
 -- field's, whether the press is released or still held. 70 keys before
 -- one description are 70, in two descriptions of KEYS. A click that waits
--- while a description changes the window's presses is dropped, with a
--- line on the log: rows keyed by their place, each with a press that
--- deletes it and describes again, lose the second of two clicks instead
--- of deleting the row that moved into its place. 65 clicks are 64, and
--- the log says that the rest are lost. No compositor:
+-- is read by its press's key after the clicks before it took effect:
+-- rows keyed by std.ui.key, each with a press that deletes it, lose the
+-- two clicked. 65 clicks are 64, and the log says that the rest are lost.
+-- No compositor:
 -- ./run.sh incognito=1 _build/tests/pressclicks.g.bin
 -- run: pressclicks: next frame: 1 click, due true
 -- run: pressclicks: next frame: 2 clicks, due true
 -- run: pressclicks: next frame: 3 clicks, due false
--- run: pressclicks: described again: 3 clicks in 3 frames, due false
+-- run: pressclicks: described again: 3 clicks, due false
 -- run: pressclicks: clicks on A and B, then x: A "" B "x"
 -- run: pressclicks: a click on A, x, a click on B: A "x" B ""
 -- run: pressclicks: x, then a click on A: A "" B ""
 -- run: pressclicks: A has the keys, then a press on B, x, its release: A "" B "x"
 -- run: pressclicks: a click on A, x, a press on B held: A "x" B ""
 -- run: pressclicks: A has the keys, then 70 x: A has 70
--- run: ui: the window's presses changed while clicks waited: those clicks are dropped
--- run: pressclicks: rows 10 20 30 40, deletes on rows 0 and 1: 20 30 40
+-- run: pressclicks: rows 10 20 30 40 keyed by value, deletes on rows 0 and 1: 30 40
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
 -- run: pressclicks: 65 clicks: 64 clicked, due false
 
@@ -64,13 +62,9 @@ fn main = {
   clicks = 0
   redescribe = true
   for _ in 0..3 { click button }
-  var frames = 0
-  while ui.changed && frames < 8 {
-    frame ()
-    frames = frames + 1
-  }
-  print "pressclicks: described again: " clicks " clicks in " frames " frames, due " ui.changed "\n"
-  assert clicks == 3 && frames == 3 && !ui.changed
+  frame ()
+  print "pressclicks: described again: " clicks " clicks, due " ui.changed "\n"
+  assert clicks == 3 && !ui.changed
   redescribe = false
   fields ()
   deleterows ()
@@ -140,9 +134,9 @@ fn restart = {
   b = std.ui.Field { }
 }
 
--- Four rows, each with a press that deletes it, the rows keyed by their
--- place: clicks on the first two before one description delete the
--- first and drop the second, which would name the row that moved up.
+-- Four rows keyed by their value, each with a press that deletes it:
+-- clicks on the first two before one description delete those two, the
+-- second read after the first moved the rows.
 fn deleterows = {
   rowsmode = true
   rows = arr 4 int
@@ -152,10 +146,10 @@ fn deleterows = {
   click rowpress[0]
   click rowpress[1]
   settle ()
-  print "pressclicks: rows 10 20 30 40, deletes on rows 0 and 1:"
+  print "pressclicks: rows 10 20 30 40 keyed by value, deletes on rows 0 and 1:"
   for i in 0..rown { print " " rows[i] }
   print "\n"
-  assert rown == 3 && rows[0] == 20 && rows[1] == 30 && rows[2] == 40
+  assert rown == 2 && rows[0] == 30 && rows[1] == 40
   rowsmode = false
 }
 
@@ -194,13 +188,14 @@ const ROWH int = 24
 const INK u64 = 0x3C00000000000000
 
 -- The button, and on a click one more counted; the two fields. Or the
--- rows, each a box by its place with a press that deletes its row and
--- describes the window again, as a click that changes state does.
+-- rows, each a box keyed by its value with a press that deletes its row
+-- and describes the window again, as a click that changes state does.
 fn view = {
   use std.ui
   if rowsmode then {
     var gone = -1
     for i in 0..rown {
+      ui.key rows[i]
       ui.open ui.Box { row = true, w = 200, h = ROWH }
       let p = ui.press 1 ui.Box { w = int DELETE, h = ROWH }
       ui.close ()

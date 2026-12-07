@@ -397,7 +397,9 @@ values, no map type, and strings are slices of bytes. So:
 - There are no callbacks. A control's call returns what happened to it
   since the last description, one click at a time, the later clicks
   waiting for the descriptions after it: `let p = std.ui.press k box`,
-  then `if p.clicked then ...`.
+  then `if p.clicked then ...`. A waiting click is read by its press's
+  key, after the clicks before it took effect, so a list whose rows a
+  click can change keys them (`std.ui.key`).
 - An element's identity is a 64-bit key: its parent's key mixed with
   the key the caller gave or with its place among its siblings. A table
   with open addressing maps a key to its scene node and what was last
@@ -494,15 +496,13 @@ reads a press or keys, not both: the keys that came after a press are
 read by the description after its, and a press waits while keys from
 before it are left. So keys go where the presses before them gave them:
 a field a press gives the keys edits what was typed after the button
-went down on it and before the next press. A description that changes
-the window's presses drops the clicks that still wait, and the log says
-so: a press is known by its key, which may now be another's, as a row's
-place among its siblings is, so a click waits only while the presses
-stay as they were when it was made. The description run again after
-one that read a press reads none: it shows what the press changed, and
-it is the one that finds the presses changed. So a click that changes
-the presses calls `std.ui.again`, as the kit asks of any click that
-changes state.
+went down on it and before the next press. A click that waits is read
+by its press's key, in the description that reads it, after the clicks
+before it took effect. A list whose rows a click can change keys them
+with `std.ui.key`, so that a click waiting behind that click lands on
+the row that was clicked; rows keyed by their place can shift under a
+waiting click, as they can under any click on a frame older than the
+program's state.
 A scroll box's offset is the compositor's, moved by the wheel, and the
 kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its

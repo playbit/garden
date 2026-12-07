@@ -92,12 +92,14 @@
 -- (held) and its release (clicked): the keys that came after it are read
 -- by the description after its, and a press waits while keys that came
 -- before it are left, so that keys go where the presses before them gave
--- them. A description that changes the window's presses drops the
--- clicks that still wait, and says so on the log: a press is known by
--- its key, which may now be another's, as a row's place among its
--- siblings is. A click that changes state calls std.ui.again so that the
--- rows already described show it, and so that a click waiting behind it
--- is dropped, not read against rows that moved.
+-- them. A click that waits is read by its press's key, in the
+-- description that reads it, after the clicks before it took effect: a
+-- list whose rows a click can change keys them with std.ui.key, so that
+-- a click waiting behind it lands on the row that was clicked. Rows
+-- keyed by their place can shift under a waiting click, as they can
+-- under any click on a frame older than the program's state. A click
+-- that changes state calls std.ui.again so that the rows already
+-- described show it.
 -- The field last pressed has the keys,
 -- or the one std.ui.grab gave them; a press on anything else leaves them
 -- where they are. std.ui.letgo takes them from the field, and so does Escape
@@ -1355,23 +1357,13 @@ fn present w ref Window = {
   inflight = true
 }
 
--- A description reads inputs in a pass after one that read none: a
--- pass that read a click that changed state, and called again, is
--- followed by one that describes the change, and that one drops the
--- clicks that wait when the window's presses are no longer those they
--- were made on.
 fn describe body (fn) = {
   var t0 = cpuTicks ()
-  let shown = shownpresses
-  var read = false
   for _ in 0..4 {
     begin ()
-    if read then read = false else read = readinputs ()
     t0 = cpuTicks ()
     body ()
     if current != 0 || sunk != 0 then panic "ui: FAILED: a box left open at the end of a description\n"
-    shownpresses = presskeys ()
-    if shownpresses != shown then dropclicks ()
     if !redo then break
   }
   changed = waiting || redo || inputn > 0
@@ -1428,7 +1420,8 @@ fn changes write (fn bool, u32, scene.Node, str) = {
 
 fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placements[o.off..o.off + o.len] else pool[o.off..o.off + o.len]
 
--- A new description: the root, the window's size, open.
+-- A new description: the root, the window's size, open; what it reads
+-- of the inputs that wait (readinputs).
 fn begin = {
   latin.begin ()
   redo = false
@@ -1442,6 +1435,7 @@ fn begin = {
   haskey = false
   els[0] = El { kind = BoxElement, parent = -1, key = 1, press = true, b = Box { w = max 1 winw, h = max 1 winh } }
   click = 0
+  readinputs ()
 }
 
 -- What a description reads of the inputs that wait, in the order they
@@ -1450,8 +1444,8 @@ fn begin = {
 -- the button's next, at most KEYS, the rest waiting. A description reads
 -- a press or keys, not both: the keys after a press are read once its
 -- description has given the keys to the field it is on, so that keys go
--- where the presses before them gave them. Whether it read any.
-fn readinputs -> bool = {
+-- where the presses before them gave them.
+fn readinputs = {
   var take = 0
   if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput then {
     var reading = true
@@ -1480,43 +1474,6 @@ fn readinputs -> bool = {
   for q in take..inputn { inputs[q - take] = inputs[q] }
   inputn = inputn - take
   if inputn == 0 then saidinputs = false
-  take > 0
-}
-
--- The keys of a description's presses, mixed.
-fn presskeys -> u64 = {
-  var m = u64 0
-  for i in 0..count { if els[i].press then m = m ^ scramble els[i].key }
-  m
-}
-
--- The presses of the description on screen (presskeys).
-global shownpresses u64 = 0
-
--- The button presses and clicks that wait taken out, the keys and the
--- other releases kept: a description changed the window's presses, and a
--- press is named by a key that may now be another's, as a row's place
--- among its siblings is. A press held now whose down was taken out ends
--- in no click.
-fn dropclicks = {
-  var n = 0
-  var dropped = false
-  for q in 0..inputn {
-    var i = inputs[q]
-    if i.kind == PressInput then {
-      dropped = true
-      down = 0
-    } else {
-      if i.kind == ReleaseInput && i.owner != 0 then {
-        i.owner = 0
-        dropped = true
-      }
-      inputs[n] = i
-      n = n + 1
-    }
-  }
-  inputn = n
-  if dropped then print "ui: the window's presses changed while clicks waited: those clicks are dropped\n"
 }
 
 -- The window on the compositor channel, direct or inside init's service grants.
