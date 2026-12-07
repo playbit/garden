@@ -83,7 +83,7 @@ fn kindicon kind data.EntryKind -> std.ui.icons.Icon = if kind == data.Namespace
 fn title s str, n int = {
   use std.ui
   ui.box ui.Box { row = true, h = ROW, gap = GAP, across = ui.Center } {
-    ui.text s BLACK
+    ui.title s BLACK
     if n >= 0 then ui.text (num "" n) GREY
   }
 }
