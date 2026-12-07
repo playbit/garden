@@ -7,7 +7,8 @@
 -- one a frame, and the kit asks for the next while clicks wait. The keys
 -- that come between the clicks keep their place: a field a click gives
 -- the keys edits those typed after that click and before the next, and a
--- key typed before any click is not the clicked field's. No compositor:
+-- key typed before any click is not the clicked field's. 65 clicks are 64,
+-- and the log says that the rest are lost. No compositor:
 -- ./run.sh incognito=1 _build/tests/pressclicks.g.bin
 -- run: pressclicks: next frame: 1 click, due true
 -- run: pressclicks: next frame: 2 clicks, due true
@@ -16,6 +17,8 @@
 -- run: pressclicks: clicks on A and B, then x: A "" B "x"
 -- run: pressclicks: a click on A, x, a click on B: A "x" B ""
 -- run: pressclicks: x, then a click on A: A "" B ""
+-- run: ui: more than 64 clicks wait for a description: the rest are lost
+-- run: pressclicks: 65 clicks: 64 clicked, due false
 
 global button u32
 global fielda u32
@@ -51,6 +54,11 @@ fn main = {
   assert clicks == 3 && !ui.changed
   redescribe = false
   fields ()
+  clicks = 0
+  for _ in 0..65 { click button }
+  for _ in 0..70 { if ui.changed then frame () }
+  print "pressclicks: 65 clicks: " clicks " clicked, due " ui.changed "\n"
+  assert clicks == 64 && !ui.changed
 }
 
 -- Two fields and a key, before one description, in three orders.

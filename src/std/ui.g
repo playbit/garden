@@ -1447,6 +1447,7 @@ fn takeclick = {
     clickfrom[i] = clickfrom[i + 1]
   }
   clickread = true
+  if clickn == 0 then saidclicks = false
 }
 
 -- The keys that came after the click the last description read, up to
@@ -1532,12 +1533,13 @@ global grabbing bool = false
 -- key of its press and where the keys that came after it start among the
 -- later keys: a description reads one (takeclick). 64, twice the 32
 -- that one input write of SYS_INPUT_WRITE_MAX records can bring; a click
--- past them is lost.
+-- past them is lost, and the log says so once until none wait.
 const CLICKS int = 64
 
 global clicks arr CLICKS u64 = arr CLICKS u64
 global clickfrom arr CLICKS int = arr CLICKS int
 global clickn int = 0
+global saidclicks bool = false
 
 -- The keys that came after the click the last description read, or
 -- after the oldest click that waits, in order, kept for the descriptions
@@ -1623,10 +1625,15 @@ fn pointer p scene.Pointer = {
     held = owner
     changed = true
   } else if p.what == scene.PointerUp && p.button == scene.BUTTON_LEFT then {
-    if held == owner && clickn < CLICKS && p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h then {
-      clicks[clickn] = owner
-      clickfrom[clickn] = latern
-      clickn = clickn + 1
+    if held == owner && p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h then {
+      if clickn < CLICKS then {
+        clicks[clickn] = owner
+        clickfrom[clickn] = latern
+        clickn = clickn + 1
+      } else if !saidclicks then {
+        print "ui: more than 64 clicks wait for a description: the rest are lost\n"
+        saidclicks = true
+      }
     }
     held = 0
     changed = true
