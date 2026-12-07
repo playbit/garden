@@ -5,8 +5,10 @@
 --   ./run.sh incognito=1 _build/tests/scenebars.g.bin
 -- run: scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls
 -- run: scenebars: a frame has a bar's rows after what is in its group and before what comes next, a pick on the band along the edge finds the bar and the wheel there its group, and the thumb is wide with a rail under the pointer
--- run: scenebars: a bar goes over a fifth of a second from the tick after it is told to, shows at once when shown again, and goes with its node
+-- run: scenebars: a bar goes over a fifth of a second from the tick after it is told to, shows at once when shown again, and is gone with its node, with its group's scrolling and with a scene no frame has
+-- run: scenebars: where both axes have a bar the band along an edge is as long as the rail under the pointer, and the corner past it is neither's
 -- run: scenebars: over 1000 boxes in a group whose bars show, a pointer's move asks whether it is still on the group in <n> ns
+-- run: scenebars: a frame of seven full scenes has room for the rows of their bars
 fn main = {
   use std.scene.host std.scene.store
   host.mode = host.Mode { w = 400, h = 400, period = 10000000 }
@@ -17,7 +19,9 @@ fn main = {
   geometry ()
   rows ()
   goes ()
+  corner ()
   costs ()
+  brim ()
 }
 
 fn put n std.scene.Node = {
@@ -124,6 +128,32 @@ fn rows = {
   print "scenebars: a frame has a bar's rows after what is in its group and before what comes next, a pick on the band along the edge finds the bar and the wheel there its group, and the thumb is wide with a rail under the pointer\n"
 }
 
+-- The group scrolled to its end on both axes with the pointer on its
+-- upright bar: the band is as long as the rail drawn, one unit past the
+-- thumb's end, so a pick on the thumb's last unit finds the bar, and
+-- the corner past the two bands the box under it.
+fn corner = {
+  use std.scene.host std.scene std.scene.store
+  let i = group 336 300 1008 (-672)
+  put scene.Node { id = 2, parent = 1, kind = scene.Box, w = 300, h = 1008, flags = scene.NODE_INPUT }
+  store.barshow i
+  assert store.barpoint i 1 0
+  host.compose 18 430 0 0 true 1 1 1 false
+  let f = ref host.snapshots[0].frame
+  let n, _ = bars f
+  assert n == 6
+  for j in 0..f.rows.len {
+    let t = f.rows[j].tree
+    if t.bar == 1 && !f.rows[j].input && t.node.w == 14 then assert t.y + t.node.h == 341
+    if t.bar == 1 && f.rows[j].input then assert t.y + t.node.h == 342
+  }
+  assert (host.pickframe host.snapshots[0] 102 340.5 (-1)).bar == 1 && (host.pickframe host.snapshots[0] 102 341.5 (-1)).bar == 1
+  let past = host.pickframe host.snapshots[0] 102 342.5 (-1)
+  assert past.node == 2 && past.bar == 0
+  assert store.barpoint i 0 0
+  print "scenebars: where both axes have a bar the band along an edge is as long as the rail under the pointer, and the corner past it is neither's\n"
+}
+
 -- What a bar costs a pointer's move while it shows and the pointer is
 -- on its group and not on the bar: two picks, one an axis, to know the
 -- pointer is still on the group (sys.desktop.rebar). Over a group of
@@ -135,7 +165,7 @@ fn costs = {
     put scene.Node { id = u32 (10 + j), parent = 1, kind = scene.Box, x = f32 (j % 25) * 4, y = f32 (j / 25) * 8, w = 3, h = 7, color = 0x3C00000000003C00 }
   }
   scene.store.barshow i
-  host.compose 14 500 0 0 true 1 1 1 false
+  host.compose 20 500 0 0 true 1 1 1 false
   assert host.snapshots[0].frame.drawn >= 1000
   let t0 = cpuTicks ()
   var found = 0
@@ -158,7 +188,10 @@ fn alpha s int -> float = {
 -- A bar told to go is whole in the frames until its scene's next tick,
 -- then less by the tick, evenly, and gone a fifth of a second on, 20
 -- ticks of 10 ms, when the scene rests; shown again while it goes it is
--- whole at once; and it goes with its node.
+-- whole at once; and it goes with its node. A group that scrolls no
+-- more has no bars, and none, held as they were, when it scrolls again;
+-- the pointer on a bar that goes is nothing to the store until it is
+-- shown; and a scene no frame has loses its bars.
 fn goes = {
   use std.scene.store std.scene.host
   let i = store.node 0 1
@@ -187,5 +220,56 @@ fn goes = {
   assert store.delete 0 1
   host.compose 13 423 0 0 true 1 1 1 false
   assert alpha 1 == 0 && store.barof i < 0
-  print "scenebars: a bar goes over a fifth of a second from the tick after it is told to, shows at once when shown again, and goes with its node\n"
+  let _ = group 336 0 1008 0
+  store.barshow i
+  assert store.barpoint i 1 1
+  host.compose 14 424 0 0 true 1 1 1 false
+  assert alpha 0 > 0.89
+  put std.scene.Node { id = 1, kind = std.scene.Group, x = 10, y = 20, w = 100, h = 336 }
+  let _ = group 336 0 1008 0
+  host.compose 15 425 0 0 true 1 1 1 false
+  assert alpha 1 == 0
+  store.barshow i
+  store.barhide i
+  assert !store.barpoint i 1 0 && store.barlevel (store.barof i) == 1
+  host.clients[0].used = false
+  host.compose 16 426 0 0 true 1 1 1 false
+  host.clients[0].used = true
+  assert store.barof i < 0
+  host.compose 17 427 0 0 true 1 1 1 false
+  assert alpha 1 == 0
+  print "scenebars: a bar goes over a fifth of a second from the tick after it is told to, shows at once when shown again, and is gone with its node, with its group's scrolling and with a scene no frame has\n"
+}
+
+-- Every scene full, 28,672 nodes, and as many groups as show bars at
+-- once with both their bars under the pointer: the frame has a row for
+-- every node and the bars' 48, which is all it has room for.
+fn brim = {
+  use std.scene.store std.scene std.scene.host
+  assert store.delete 0 1
+  for k in 0..host.CLIENTS {
+    if k > 0 then {
+      host.clients[k] = host.Client { used = true, gen = 1 }
+      store.stamps[k] = store.Stamp { gen = 1 }
+      store.make k
+    }
+    for j in 0..store.NODES {
+      var n = scene.Node { id = u32 (j + 1), kind = scene.Group, w = 100, h = 100 }
+      if k == 0 && j < store.BARS then {
+        n.flags = scene.NODE_SCROLL
+        n.contentw = 300
+        n.contenth = 300
+      }
+      if store.put k n "" 0 scene.NoReason != scene.NoReason then panic "scenebars: FAILED: a full scene refused a node\n"
+    }
+  }
+  for j in 0..store.BARS {
+    store.barshow j
+    assert store.barpoint j 1 0
+  }
+  host.compose 22 600 0 0 true 1 1 1 false
+  let f = ref host.snapshots[0].frame
+  let n, _ = bars f
+  assert n == 48 && f.rows.len == host.CLIENTS * store.NODES + 48
+  print "scenebars: a frame of seven full scenes has room for the rows of their bars\n"
 }

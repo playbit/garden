@@ -301,11 +301,13 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     lastlifetime = lastlifetime + 1
     nodes[i].lifetime = lastlifetime
   }
+  let scrolled = same && nodes[i].n.flags & NODE_SCROLL != 0
   nodes[i].n = r
   nodes[i].resource = u16 resource
   if r.textsize != 0 then nodes[i].text = payload
   nodes[i].used = true
   link k r.id
+  if scrolled && r.flags & NODE_SCROLL == 0 then { let _ = barof i }
   if same then move i was (look i r) r.curve r.duration r.bounce
   if nodes[i].moving || r.flags & NODE_EXIT != 0 then lively[k] = true
   NoReason
@@ -1242,9 +1244,9 @@ const BAR_FADE float = 0.2
 
 -- A scroll group whose bars show or are going: the node, by its index
 -- and its lifetime; whether it shows, else the tick it began to go at,
--- which is the tick before its scene's next when pending; and the
--- axis, one more than it, 0 for none, the pointer is on a bar of and
--- the one it drags, which a host says (barpoint).
+-- which is the tick before its scene's next when pending; and, while
+-- it shows, the axis, one more than it, 0 for none, the pointer is on a
+-- bar of and the one it drags, which a host says (barpoint).
 type Bar = rec
   used bool,
   i int,
@@ -1262,7 +1264,8 @@ const BARS int = 8
 global bars arr 8 Bar = arr 8 Bar
 
 -- Which of bars is node i's, a scroll group that is still that node,
--- or -1.
+-- or -1: the bars of one that is not are forgotten here, and a put that
+-- has a group scroll no more asks for that.
 fn barof i int -> int = {
   for b in 0..BARS {
     if bars[b].used && bars[b].i == i then {
@@ -1273,9 +1276,10 @@ fn barof i int -> int = {
   -1
 }
 
--- Node i's bars show from now on: a host says so when the wheel or a
--- drag scrolled it. With every place taken, the one that has gone
--- furthest gives its own.
+-- Node i's bars show from now on: a host says so when the wheel
+-- scrolled it or the pointer came onto a bar of it that was going. With
+-- every place taken, the one that has gone furthest gives its own; a
+-- host has one group's bars show at a time, so that is one told to go.
 fn barshow i int = {
   var b = barof i
   if b < 0 then {
@@ -1290,34 +1294,44 @@ fn barshow i int = {
     bars[b] = Bar { used = true, i = i, lifetime = nodes[i].lifetime }
   }
   bars[b].on = true
+  bars[b].pending = false
 }
 
--- Node i's bars go, over BAR_FADE from its scene's next tick, as a
--- motion put since the last frame starts a tick before the next: a
--- host says so when the pointer left the group.
+-- Node i's bars go, the pointer on none of them and dragging none,
+-- over BAR_FADE from its scene's next tick, as a motion put since the
+-- last frame starts a tick before the next: a host says so when the
+-- pointer left the group.
 fn barhide i int = {
   let b = barof i
   if b < 0 || !bars[b].on then return
   bars[b].on = false
   bars[b].pending = true
+  bars[b].hot = 0
+  bars[b].held = 0
   lively[i / NODES] = true
 }
 
--- The pointer is on the bar of node i along the axis hot is one more
--- than, and drags the one held is one more than, 0 for none. True when
--- that is news, so that a frame is due.
+-- Scene k is in no frame: its bars are forgotten, so that none of them
+-- is there, still to go, when it is in one again.
+fn barsdrop k int = {
+  for b in 0..BARS { if bars[b].used && bars[b].i / NODES == k then bars[b] = Bar { } }
+}
+
+-- The pointer is on the bar of node i, whose bars show, along the axis
+-- hot is one more than, and drags the one held is one more than, 0 for
+-- none. True when that is news, so that a frame is due.
 fn barpoint i int, hot int, held int -> bool = {
   let b = barof i
-  if b < 0 || bars[b].hot == hot && bars[b].held == held then return false
+  if b < 0 || !bars[b].on || bars[b].hot == hot && bars[b].held == held then return false
   bars[b].hot = hot
   bars[b].held = held
   true
 }
 
--- How much of itself bar b shows, 1 to 0: all while it shows or the
--- pointer is on it or drags it, then less by the tick, evenly.
+-- How much of itself bar b shows, 1 to 0: all while it shows, then
+-- less by the tick, evenly.
 fn barlevel b int -> float = {
-  if bars[b].on || bars[b].pending || bars[b].hot != 0 || bars[b].held != 0 then return 1
+  if bars[b].on || bars[b].pending then return 1
   let gone = since now[bars[b].i / NODES] bars[b].since * (float period / 1000000000) / BAR_FADE
   if gone >= 1 then 0 else 1 - gone
 }
@@ -1332,7 +1346,7 @@ fn barsgo k int -> bool = {
       bars[b].pending = false
       bars[b].since = now[k] - 1
     }
-    if barlevel b <= 0 then bars[b] = Bar { } else if !bars[b].on && bars[b].hot == 0 && bars[b].held == 0 then going = true
+    if barlevel b <= 0 then bars[b] = Bar { } else if !bars[b].on then going = true
   }
   going
 }
@@ -1376,9 +1390,11 @@ fn snap v f32, scale f32 -> f32 = f32 (int (v * scale + 0.5)) / scale
 
 -- The rows of the bars of the scroll group that walk entry e is for,
 -- into frame f after what is in the group: for each axis that has a
--- bar, the band that takes the pointer, which draws nothing; while the
--- pointer is on a bar or drags it, the rail; and the thumb. Each is a
--- BOX with the group's id, which the tree's record says is a bar's.
+-- bar, the band that takes the pointer, which draws nothing, as long as
+-- the edge or, where the other axis has a bar, as the rail drawn under
+-- the pointer; while the pointer is on a bar or drags it, that rail;
+-- and the thumb. Each is a BOX with the group's id, which the tree's
+-- record says is a bar's. They are there while the bars go too.
 fn placebars f ref Frame, e Walk = {
   let i = e.bar - 1
   let b = barof i
@@ -1392,7 +1408,7 @@ fn placebars f ref Frame, e Walk = {
     let r = rail i axis wide f.scale
     if !(r.span > 0) then continue
     let both = (if axis == 0 then nodes[i].n.contentw else nodes[i].n.contenth) > (if axis == 0 then w else h)
-    let long = (if axis == 0 then h else w) - (if both then BAR_CORNER + 1 else 0)
+    let long = (if axis == 0 then h else w) - (if both then BAR_CORNER - 1 else 0)
     let far = if axis == 0 then w else h
     let edge = far - BAR_CENTER - r.thick / 2
     barrow f e axis (far - BAR_STRIP) 0 BAR_STRIP long 0 0 0 true
@@ -1469,10 +1485,12 @@ type Placed = rec
 -- are only for the inspector. scale is the target's pixels to a unit,
 -- and ux, uy how many units a pixel of the input's own is each way, by
 -- which a point of it is found in this frame once it is shown, whatever
--- the scale is by then; faces are the font resources' cells.
+-- the scale is by then; faces are the font resources' cells. It has
+-- room for a row of every node of every scene and, past those, for the
+-- bars' rows (placebars): three an axis, two axes, of BARS groups, 48.
 type Frame = rec
   id int,
-  rows buffer 28672 Placed,
+  rows buffer 28720 Placed,
   drawn int,
   scale f32,
   ux f32,

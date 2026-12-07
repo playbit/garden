@@ -807,7 +807,9 @@ fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy 
   snapshots[s].cursor = cursor
   snapshots[s].tiles = u32 (tiles ())
   snapshots[s].clients = u32 (live ())
-  for k in 0..CLIENTS { if tiled k || store.mounts[k].node != 0 then store.advance k tick }
+  for k in 0..CLIENTS {
+    if tiled k || store.mounts[k].node != 0 then store.advance k tick else store.barsdrop k
+  }
   for k in 0..CLIENTS { if tiled k then store.place snapshots[s].frame k (tileof k) (u32 (rank k)) }
   snapshots[s].frame.drawn = snapshots[s].frame.rows.len
   for k in 0..CLIENTS {
