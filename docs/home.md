@@ -492,7 +492,9 @@ a click or keys, not both: the keys that came after a click are read by
 the description after the click's, and a click waits while keys from
 before it are left. So keys go where the clicks before them gave them:
 a field a click gives the keys edits what was typed after that click
-and before the next.
+and before the next. A click takes its place among the keys at its
+release: a key typed while a press is held, released before the next
+description, goes where the clicks before it gave the keys.
 A scroll box's offset is the compositor's, moved by the wheel, and the
 kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its

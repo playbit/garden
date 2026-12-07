@@ -91,8 +91,11 @@
 -- click or keys, not both: the keys that came after a click are read by
 -- the description after the click's, and a click waits while keys that
 -- came before it are left, so that keys go where the clicks before them
--- gave them. A click that changes state calls std.ui.again so that the
--- rows already described show it.
+-- gave them. A click is placed among the keys by its release: a key
+-- typed while a press is held, with its release before the next
+-- description, goes where the clicks before it gave the keys. A click
+-- that changes state calls std.ui.again so that the rows already
+-- described show it.
 -- The field last pressed has the keys,
 -- or the one std.ui.grab gave them; a press on anything else leaves them
 -- where they are. std.ui.letgo takes them from the field, and so does Escape

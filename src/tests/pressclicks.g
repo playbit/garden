@@ -7,7 +7,9 @@
 -- one a frame, and the kit asks for the next while clicks wait. The keys
 -- that come between the clicks keep their place: a field a click gives
 -- the keys edits those typed after that click and before the next, and a
--- key typed before any click is not the clicked field's. 129 clicks are 128,
+-- key typed before any click is not the clicked field's. A click takes
+-- its place among the keys at its release: a key typed while a press is
+-- held goes where the clicks before it gave the keys. 129 clicks are 128,
 -- and the log says that the rest are lost. No compositor:
 -- ./run.sh incognito=1 _build/tests/pressclicks.g.bin
 -- run: pressclicks: next frame: 1 click, due true
@@ -17,6 +19,7 @@
 -- run: pressclicks: clicks on A and B, then x: A "" B "x"
 -- run: pressclicks: a click on A, x, a click on B: A "x" B ""
 -- run: pressclicks: x, then a click on A: A "" B ""
+-- run: pressclicks: A has the keys, then a press on B, x, its release: A "x" B ""
 -- run: ui: more than 128 clicks and keys wait for a description: the rest are lost
 -- run: pressclicks: 129 clicks: 128 clicked, due false
 
@@ -61,7 +64,8 @@ fn main = {
   assert clicks == 128 && !ui.changed
 }
 
--- Two fields and a key, before one description, in three orders.
+-- Two fields and a key, before one description, in three orders, and a
+-- key while a press is held.
 fn fields = {
   use std.ui.latin
   restart ()
@@ -84,6 +88,15 @@ fn fields = {
   settle ()
   say "x, then a click on A"
   assert latin.identical a.text[0..a.len] "" && latin.identical b.text[0..b.len] ""
+  restart ()
+  click fielda
+  settle ()
+  pointer fieldb std.scene.PointerDown
+  key KEY_X
+  pointer fieldb std.scene.PointerUp
+  settle ()
+  say "A has the keys, then a press on B, x, its release"
+  assert latin.identical a.text[0..a.len] "x" && latin.identical b.text[0..b.len] ""
 }
 
 -- Both fields empty, and neither has the keys.
