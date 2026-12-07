@@ -39,6 +39,7 @@ global listkey int = 5
 global long buffer 131072 byte = buffer 131072 byte
 global rowcount int = 10000
 global runs int = 0
+global firstrow int = 0
 global version u64 = 0
 global shown bool = false
 global above int = 0
@@ -255,9 +256,11 @@ fn more = {
     }
   } else if mode == 16 then {
     ui.rect ui.Box { w = 200, h = above, color = 5 }
-    ui.memo 1 version ui.Box { w = 200, h = ui.FILL } {
+    ui.memo 2 version ui.Box { w = 200, h = ui.FILL } {
       runs = runs + 1
+      firstrow = -1
       ui.list 3 ui.Box { w = 200, h = ui.FILL } 1000 20 { i =>
+        if firstrow < 0 then firstrow = i
         ui.box ui.Box { color = u64 (2000 + i) } { }
       }
     }
@@ -509,6 +512,8 @@ fn stands = {
 -- description past the scene's nodes or under a box that left it no
 -- height, is still a list when it gets one: it is described at its
 -- own height then, and again when the wheel takes it past its rows.
+-- One that was scrolled when its node went is described from its top
+-- when it gets another, which starts there.
 fn fits = {
   mode = 13
   version = 14
@@ -556,7 +561,16 @@ fn fits = {
   assert runs == 2
   std.ui.handle (encode std.scene.Scrolled { kind = std.scene.MsgScrolled, node = h.id, scrolly = -4000 })
   frame ()
-  assert runs == 3
+  assert runs == 3 && firstrow > 0
+  above = 400
+  frame ()
+  frame ()
+  above = 200
+  frame ()
+  assert runs == 4 && firstrow == 0
+  frame ()
+  frame ()
+  assert runs == 5
   above = 0
   print "uilibrary: a kept block was described again after a description that cut its text and one that left elements of it out, and its list asked for rows after one whose nodes the scene did not all hold and one that gave it no height\n"
 }

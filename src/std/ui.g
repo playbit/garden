@@ -648,7 +648,9 @@ global kepttexttop int = 0
 -- first child it is. A block put back is so the lists it was described
 -- with, whether or not the scene has a group for each: a list that had
 -- no node, for want of a free one or of any height, asks for its rows
--- when it gets one (group).
+-- when it gets one (group). One that was scrolled when its node went is
+-- described anew (recall): a new node starts at its top, where the
+-- rows kept are not.
 global keptlists arr 128 Rows = arr 128 Rows
 
 global keptliststop int = 0
@@ -706,6 +708,11 @@ fn recall k int, version u64, b Box -> bool = {
     let c = ref keptels[half + e.first + i]
     if c.press && (c.key == hover || c.key == held || c.key == click || c.key == down || c.key == focus) then return false
     if c.key == revealkey && revealkey != 0 then return false
+  }
+  for l in 0..e.rowsn {
+    let r = keptlists[(describing + 1) % 2 * LISTS + e.rowsat + l]
+    let g = int (find (mix keptels[half + e.first + r.el].key 2))
+    if r.first > 0 && (g == 0 || !sent[g].shown) then return false
   }
   for i in 0..e.n {
     var c = keptels[half + e.first + i]
