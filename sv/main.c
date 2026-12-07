@@ -976,8 +976,9 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  *
  * Beside the memory, a limit of slots, decided once, at startup
  * (cells_limit_set): what the descriptors allow, and never more than
- * SYS_CELL_INDEX_LIMIT. A cell holds four descriptors in sv: its pidfd, two pipe ends and
- * the eventfd that interrupts its runner. sv raises its limit of open descriptors to what every
+ * SYS_CELL_INDEX_LIMIT. A cell holds three descriptors in sv: its pidfd, its seccomp
+ * listener and the eventfd that interrupts its runner (the seal's pipe end is closed before the
+ * listener is taken, sv/task.c). sv raises its limit of open descriptors to what every
  * index would need, which PID 1 may, and takes what it is given where it may not (a process on a
  * Pi: the hard limit). SV_FDS_OWN, 64, is more than twice sv's own: the console's three, the shared
  * memory file, the store, the epoll and its timers, the display, eight input devices, a script,
@@ -991,7 +992,7 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
 #define SV_CELL_RAM    (SYS_U64(1) << 20)
 #define SV_CELL_BINARY (SYS_U64(512) << 10)
 #define SV_FDS_OWN     64
-#define SV_FDS_CELL    4
+#define SV_FDS_CELL    3
 
 static uint32_t cells_limit;         /* the slots the table may have */
 static uint64_t cells_limit_refused; /* the starts that needed one more */

@@ -34,7 +34,7 @@ task_page_fault:
     cmp x0, #TASK_RESUME
     b.eq 3f
     cmp x0, #TASK_DENIED
-    b.ne 4f                          // any other reply, or ENOSYS: no sv
+    b.ne 4f                          // any other reply ends the cell
 3:
     cmp x0, #TASK_RESUME
     cset w0, eq                      // 1 for TASK_RESUME, 0 for TASK_DENIED

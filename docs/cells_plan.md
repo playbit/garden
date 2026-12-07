@@ -150,7 +150,7 @@ Not planned. Recorded so that the promise above can be checked against it.
   the cell target, one `mrs TPIDR_EL0` per function.
 - **Linux.** A task that shares the address space and can be stopped and
   ended alone. **Guess:** `clone` with `CLONE_VM` and without
-  `CLONE_THREAD` gives that under strict seccomp and the mapping hook.
+  `CLONE_THREAD` gives that under the cell's seccomp filter and the mapping hook.
 - **Elsewhere.** **Guess, from the seL4 manual as I remember it:** a seL4
   thread takes its capability space and its address space separately, so
   "own handles, shared address space" exists there as it stands.

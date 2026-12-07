@@ -550,11 +550,11 @@
  * counter says so and released when the counter says so.
  *
  * The cell writes its slots, advances head, executes "dmb ish", rings
- * through its pipe and waits for sv's reply. sv drains every pending
+ * with its call to sv (cell/task.h) and waits in it for sv's reply. sv drains every pending
  * slot before replying. The cell then reads the results from the slots
  * it wrote. A fault leaves those slots pending. The fault handler can
  * map or unmap a stack range, MAP or GROW a Space, WRITE or PANIC through
- * SYS_FAULT_SLOT_IPA with its own pipe event. The first use of a retired
+ * SYS_FAULT_SLOT_IPA with its own call (TASK_FAULT_CALL). The first use of a retired
  * stack uses that same slot to unmap its tail without flushing a batch.
  * A doorbell with nothing pending is a protocol error and terminates the cell.
  *

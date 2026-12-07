@@ -8,7 +8,7 @@
  * and every spawn succeeds at once; with refuse=<n> before the binary sv
  * refuses the n-th of those host calls in place of making it (sv/vm.h), so
  * the injecting call fails once. Values 1..9 cover a new slot (thread,
- * RAM, two pipes, clone, pidfd, eventfd and two grants). Values 10..16
+ * RAM, the seal's pipe, clone, pidfd, eventfd, the listener and two grants). Values 10..16
  * cover a reused slot, which keeps its supervisor thread and RAM backing.
  *
  * Then entry 0 fills slots 1..63 with waiting cells and spawns into slot
