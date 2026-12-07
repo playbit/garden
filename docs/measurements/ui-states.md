@@ -63,6 +63,24 @@ one test of a field. One with a look is asked, when it is drawn, which
 states it is in: a walk up from it to the group whose states it shows,
 and one up from each of the two nodes the pointer has.
 
+## Many nodes with looks
+
+A scene keeps no states on its nodes: each node with a look is asked
+which states it is in when it is drawn, a walk up to the group whose
+states it shows and one up from each of the pointer's two nodes.
+`tests.scenestates` has the most that costs: 3,800 boxes with a hover
+look, 31 groups deep under one group that says STATES. Four boots:
+
+| µs | Least | Most |
+|---|---:|---:|
+| The pointer onto one of them, which turns all 3,800 | 696 | 857 |
+| Then onto the next, which turns none | 0 | 0 |
+| A frame's reading of their looks | 422 | 560 |
+
+A scene nothing points at asks no node, and a node with no look is
+never asked. `std.ui`'s nodes with looks are a press's own, a few
+groups deep.
+
 ## A description of 2,000 elements
 
 `tests.uidemo`, as in [the library's entry](ui-library.md): four boots
@@ -103,8 +121,8 @@ The same.
 
 ## Home's C
 
-Home's program is 11,595,905 bytes of C where it was 11,411,362, and
-its functions 10,730,991 of the 13,631,488 the compiler allows
+Home's program is 11,703,732 bytes of C where it was 11,411,362, and
+its functions 10,833,830 of the 13,631,488 the compiler allows
 (lang/emit.h) where they were 10,554,581. The kit's part of the states
 is a function that fills a buffer of records, which the frame writes
 after the nodes', and not code in `std.ui.changes`, which is compiled
