@@ -187,7 +187,7 @@ func activityWords(_ tool: String, _ input: [String: Any]) -> String {
         let name = args.count >= 2 ? args[1] : args.first ?? ""
         switch op {
         case "show", "list", "find", "hash": return "reading " + (name.isEmpty ? "the source" : name)
-        case "put", "replace": return "putting " + (args.count >= 2 ? args[1] : "definitions")
+        case "put", "replace-all": return "putting " + (args.count >= 2 ? args[1] : "definitions")
         case "delete": return "deleting " + name
         case "move": return "renaming " + name
         case "place": return "placing " + name

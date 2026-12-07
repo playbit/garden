@@ -374,7 +374,7 @@ func activateCommand(_ instance: Instance) throws {
 // garden src <operation> [words]: lang graph <store> with the instance's
 // graph in place of a file (lang/cmdgraph.c): the operation's output on
 // stdout and its diagnostics on stderr as they come, a put's or a
-// replace's text on stdin, and its status as the exit status, 0, 1, 2 or 3.
+// replace-all's text on stdin, and its status as the exit status, 0, 1, 2 or 3.
 // What is refused before the operation runs, and a status below 0, which
 // says the instance has no source cell or the cell refused the request,
 // is said on stderr and exits 2, as lang graph's refusals do.

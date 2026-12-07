@@ -759,18 +759,18 @@ static void source_gone(int64_t r) {
 static void source_wrote(const struct source_request* q) {
     static const char anywhere[SOURCE_WORD_SIZE];
     switch (q->kind) {
-        case SOURCE_MERGE:   owe_source(q->where); return;
+        case SOURCE_MERGE:       owe_source(q->where); return;
         case SOURCE_OPEN:
         case SOURCE_ABORT:
         case SOURCE_PUT:
-        case SOURCE_REPLACE:
+        case SOURCE_REPLACE_ALL:
         case SOURCE_DELETE:
         case SOURCE_MOVE:
         case SOURCE_PLACE:
         case SOURCE_REBIND:
-        case SOURCE_IMPORT:  owe_source(q->session); return;
-        case SOURCE_COMMIT:  owe_source(anywhere); return;
-        default:             return;
+        case SOURCE_IMPORT:      owe_source(q->session); return;
+        case SOURCE_COMMIT:      owe_source(anywhere); return;
+        default:                 return;
     }
 }
 

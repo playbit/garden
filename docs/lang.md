@@ -1836,8 +1836,8 @@ names following `after` are local to the named namespace.
 | Operation after `lang graph store` | Effect |
 |---|---|
 | `open ref session`, `sessions`, `abort session` | Open at a ref’s head or an empty tree, list open sessions with their ref and base, or discard a session and its conflicts. At most 16 sessions. |
-| `put session namespace [after name]` | Read definitions and headings on stdin. Replace existing definitions in place. Insert new entries together after `name` or at the end. |
-| `replace session namespace` | Replace the namespace comment, definitions and order with stdin. Unmentioned definitions in that namespace are deleted. |
+| `put session namespace [after name]` | Read definitions and headings on stdin. Change existing definitions in place. Insert new entries together after `name` or at the end. Delete nothing: this is how to change one definition. |
+| `replace-all session namespace` | Make the namespace comment, entries and order exactly stdin's. Delete every definition stdin does not define, and name them after the session root on a line `deleted: a, b`, none when none. |
 | `delete session name`, `move session old new`, `place session name [after other]` | Delete a definition or empty namespace. Move renames a definition or an entire namespace subtree and updates references throughout the session. A namespace needs a vacant destination outside its subtree. Moving a single definition between namespaces appends it. Place reorders within a namespace, at the top when `after` is absent. |
 | `import session dir`, `export where dir` | Import replaces the tree. A differing `.base` rebases an unedited session and refuses an edited one. Export writes changed short-form files, removes obsolete `.g` files and empty directories and preserves other files and dot names. `.base` holds the commit or session base, or 64 zeros, then a newline. |
 | `commit session message [author]` | Check the tree and create a commit on the session base. Reject unresolved conflicts and unchanged non-merge trees. Advance the ref or merge concurrent changes, with the session as ours. The session remains open. |

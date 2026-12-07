@@ -967,7 +967,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_SESSIONS] = 0,
     [SOURCE_ABORT] = F_SESSION,
     [SOURCE_PUT] = F_SESSION | F_NAME0 | F_OTHERF | F_TEXT,
-    [SOURCE_REPLACE] = F_SESSION | F_NAME0 | F_TEXT,
+    [SOURCE_REPLACE_ALL] = F_SESSION | F_NAME0 | F_TEXT,
     [SOURCE_DELETE] = F_SESSION | F_NAME,
     [SOURCE_MOVE] = F_SESSION | F_NAME | F_OTHER,
     [SOURCE_PLACE] = F_SESSION | F_NAME | F_OTHERF,
@@ -1447,9 +1447,10 @@ static int64_t run(const struct source_request* q) {
             if (!strcmp(q->session, "mirror"))
                 g->save_assets = settle_declarations;
             return graph_abort(g, q->session);
-        case SOURCE_PUT:     return graph_put(g, q->session, q->name, transfer, q->text, after);
-        case SOURCE_REPLACE: return graph_replace(g, q->session, q->name, transfer, q->text);
-        case SOURCE_DELETE:  return graph_delete(g, q->session, q->name);
+        case SOURCE_PUT: return graph_put(g, q->session, q->name, transfer, q->text, after);
+        case SOURCE_REPLACE_ALL:
+            return graph_replace_all(g, q->session, q->name, transfer, q->text);
+        case SOURCE_DELETE: return graph_delete(g, q->session, q->name);
         case SOURCE_MOVE:
             if (!strcmp(q->session, "mirror"))
                 g->save_assets = move_provenance;
