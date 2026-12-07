@@ -1404,16 +1404,23 @@ send still receives its completion after the capability moves.
   other cases. A receive case with `default` polls the completion queue and
   issues a receive request if needed.
 - **A send and the receive after it.** A send whose next step is a
-  `recv` on a local `rchan` rides with that receive: the statement after
-  the send begins with the `recv`, reading only literals and locals before
-  it, or the send ends the body of `for v in r` over values with no
-  handle. When the send crosses cells, nothing else in the cell is ready,
-  the queue is empty and the receive would wait, the send, the receive's
-  request and the `WAIT` go to the supervisor together, so that a request
-  and its reply cost each cell one exit, and the supervisor can run the
-  woken peer on the sender's thread. A refused send returns at once, as
-  before; a send that completes makes the cell sleep where its receive
-  would have.
+  `recv` on a local `rchan` of fixed-size values rides with that receive:
+  the statement after the send begins with the `recv`, reading only
+  integer or bool literals and locals before it, or the send ends the
+  body of `for v in r` where neither `v` nor a binding of the body holds
+  a handle and `v` is of a fixed size. When the send crosses cells, the
+  receive would wait (its channel crosses, is open, holds nothing that
+  arrived and has no other receiver waiting, and the message does not
+  carry its capability away), and nothing else in the cell would run or
+  reach the supervisor first (no coroutine ready, the completion queue
+  empty, no spawn waiting, no newly arrived channel settling, the sender
+  not canceled), the send, the receive's request and the `WAIT` go to the
+  supervisor together. A request and its reply then cost each cell one
+  exit, and the supervisor can run the woken peer on the sender's thread.
+  A refused send returns at once and takes its request back; a send that
+  completes leaves the cell asleep where its receive would have slept; a
+  pending send waits for its `TAKEN` with the request already made, and a
+  reply that comes before the sender's receive waits locally for it.
 - **Completion queue.** Apart from polling, explicit yields and spawn completion, the scheduler
   services incoming events when no coroutine is runnable. A message waits at
   the queue head if there is no room to stash it or import its handles. If

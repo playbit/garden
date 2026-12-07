@@ -3,6 +3,75 @@
  * side toward sv (lang/crtsv.c): written into each program's C behind
  * lang/crtsv/handles.c and before lang/crtsv/events.c. */
 
+/* The record of next, an rchan the sending coroutine receives from as
+ * the next thing it does (lang/cco.c send_then), when that receive would
+ * park and its WAIT would be the cell's next doorbell; else 0. Then the
+ * send rides with the receive's pull and that WAIT (docs/mailbox.md 3,
+ * "A send and the WAIT for its answer share a doorbell"), and sv may hand
+ * this cell's thread to the peer the send wakes (docs/m3.md 2). The
+ * receive would park: its record crosses, is not closed, holds nothing
+ * stashed and has no receiver parked ahead of it. Its WAIT would come
+ * next: nothing else in the cell is ready, no event is on the queue, no
+ * spawn waits and no record settles, which would each run or ring first;
+ * the queue is looked at as the scheduler's dispatch reads it before its
+ * WAIT (cell_event_next), which takes what is the runtime's own, a
+ * replication batch put off while the store's writer was open among it;
+ * and the coroutine is not canceled, which sends with SYS_MSG_NOW and
+ * receives nothing. The WAIT sleeps only when the send was not refused
+ * (cell/sys.h, SYS_OP_WAIT), and then the coroutine would have slept in
+ * its receive or on the send's seq all the same. */
+static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
+    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_settling != 0 || g_cos[g_current].canceled
+        || cell_event_next() != (const struct sys_event*)0)
+    {
+        return (struct g_chan*)0;
+    }
+    struct g_chan* rc = g_chan_at(next);
+    if (!rc->sv || rc->sv_r == 0 || rc->closed_r || rc->count != 0 || rc->recvq != 0) {
+        return (struct g_chan*)0;
+    }
+    for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        if (x->caps[i].handle == (uint64_t)rc->sv_r) {
+            return (struct g_chan*)0; /* the message takes the capability the recv is on */
+        }
+    }
+    return rc;
+}
+
+/* The send of g_sv_msg, n bytes at p with x's handles, ridden with the
+ * recv on then (g_sv_then): then's credit asked when it has none, and the
+ * send and a WAIT rung as one doorbell. A refused send's credit is taken
+ * back, so that what comes on then is not taken for a receiver that never
+ * parks: the recv after a false send may not run. */
+static int64_t g_sv_ride(
+    struct g_chan* ch,
+    const uint8_t* p,
+    int64_t        n,
+    struct g_xfer* x,
+    uint32_t       flags,
+    struct g_chan* then) {
+    int asked = then->credits == 0;
+    if (asked) {
+        g_pull_push(then->sv_r, 1);
+        then->credits = 1;
+        then->asked = g_rings;
+    }
+    int64_t r = cell_msg_send_attached_wait(
+        ch->sv_w, n != 0 ? p : (const void*)0, (uint64_t)n, x->caps, x->n, flags);
+    g_pulls = 0;
+    g_rings++;
+    g_waits++;
+    if (r < 0 && asked) {
+        int64_t c = hcall_flags(
+            SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)then->sv_r, 0, 0, 0, 0, 0);
+        if (c < 0 && c != SYS_E_CLOSED) {
+            G_FAIL("send: sv refused the cancel of a pull\n");
+        }
+        then->credits = 0;
+    }
+    return r;
+}
+
 /* The value at src, size bytes of the record's message type, as one
  * MSG_SEND: its bytes through RAM when they lie elsewhere or hold handles
  * (the copy goes with the handle fields zeroed), its handles as the
@@ -17,11 +86,11 @@
  * empty one, is false (G_NO_WAY): sv carries no handle of a channel
  * through that channel, and a handle that arrived may be one, and a
  * port's end takes no empty message. Any other refusal is a bug in the
- * program and ends the cell. With then, the record the sender receives
- * from next (g_sv_then), the send rides with that receive's pull and the
- * WAIT it would ring, one doorbell (g_sv_send). */
+ * program and ends the cell. With next, the rchan the sender receives
+ * from next, the send may ride with that receive's pull and the WAIT it
+ * would ring, one doorbell (g_sv_then, g_sv_ride). */
 G_COLD int g_sv_msg(
-    struct g_chan* ch, void* src, int64_t size, uint32_t flags, int64_t* seq, struct g_chan* then) {
+    struct g_chan* ch, void* src, int64_t size, uint32_t flags, int64_t* seq, int64_t next) {
     const struct g_msgt* m = &g_msgs[ch->tag];
     const uint8_t*       p = (const uint8_t*)src;
     int64_t              n = size;
@@ -54,18 +123,10 @@ G_COLD int g_sv_msg(
         }
         p = g_bounce;
     }
-    int64_t r = 0;
+    struct g_chan* then = g_sv_then(next, &x);
+    int64_t        r = 0;
     if (then != (struct g_chan*)0) {
-        if (then->credits == 0) {
-            g_pull_push(then->sv_r, 1);
-            then->credits = 1;
-            then->asked = g_rings;
-        }
-        r = cell_msg_send_attached_wait(
-            ch->sv_w, n != 0 ? p : (const void*)0, (uint64_t)n, x.caps, x.n, flags);
-        g_pulls = 0;
-        g_rings++;
-        g_waits++;
+        r = g_sv_ride(ch, p, n, &x, flags, then);
     } else {
         r = hcall_flags(
             SYS_OP_MSG_SEND,
@@ -193,36 +254,6 @@ static void g_promote(struct g_chan* ch) {
     }
 }
 
-/* The record of next, an rchan the sending coroutine receives from as
- * the next thing it does (lang/cco.c send_then), when that receive would
- * park and its WAIT would be the cell's next doorbell; else 0. Then the
- * send rides with the receive's pull and that WAIT (docs/mailbox.md 3,
- * "A send and the WAIT for its answer share a doorbell"), and sv may hand
- * this cell's thread to the peer the send wakes (docs/m3.md 2). The
- * receive would park: its record crosses, is not closed, holds nothing
- * stashed and has no receiver parked ahead of it. Its WAIT would come
- * next: nothing else in the cell is ready, no event is on the queue, no
- * spawn waits and no record settles, which would each run or ring first;
- * the queue is looked at as the scheduler's dispatch reads it before its
- * WAIT (cell_event_next), which takes what is the runtime's own, a
- * replication batch put off while the store's writer was open among it;
- * and the coroutine is not canceled, which sends with SYS_MSG_NOW and
- * receives nothing. The WAIT sleeps only when the send was not refused
- * (cell/sys.h, SYS_OP_WAIT), and then the coroutine would have slept in
- * its receive or on the send's seq all the same. */
-static struct g_chan* g_sv_then(int64_t next) {
-    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_settling != 0 || g_cos[g_current].canceled
-        || cell_event_next() != (const struct sys_event*)0)
-    {
-        return (struct g_chan*)0;
-    }
-    struct g_chan* rc = g_chan_at(next);
-    if (!rc->sv || rc->sv_r == 0 || rc->closed_r || rc->count != 0 || rc->recvq != 0) {
-        return (struct g_chan*)0;
-    }
-    return rc;
-}
-
 /* send on a record that crosses: 1 true; 0 false (no receiver is left,
  * the queue has no slot, sv will not carry the value's handles there, or
  * canceled where it would wait), the coroutine's refused saying which
@@ -234,7 +265,7 @@ static struct g_chan* g_sv_then(int64_t next) {
 G_COLD int g_sv_send(struct g_chan* ch, int64_t h, void* src, int64_t size, int64_t next) {
     struct g_co* me = &g_cos[g_current];
     int64_t      seq = 0;
-    if (g_sv_msg(ch, src, size, me->canceled ? SYS_MSG_NOW : 0, &seq, g_sv_then(next)) != 1) {
+    if (g_sv_msg(ch, src, size, me->canceled ? SYS_MSG_NOW : 0, &seq, next) != 1) {
         me->refused = g_refused;
         return 0;
     }

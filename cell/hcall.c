@@ -199,6 +199,7 @@ int64_t cell_msg_send_attached_wait(
     const struct sys_attachment* caps,
     uint64_t                     count,
     uint32_t                     flags) {
+    cell_assert(count <= SYS_MSG_CAPS && (caps != NULL || count == 0));
     uint32_t head = ring->head;
     uint32_t tail = ring->tail;
     cell_assert(head < SYS_RING_SLOT_COUNT);

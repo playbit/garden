@@ -800,6 +800,18 @@ same "prog: the checked endpoint type survives an unused block" \
 if grep -q 'struct sys_program g_program' "$OUT/hash_program_interface.4.c"; then
   fail prog "a standalone entry with a generic endpoint has no checked prog interface"
 fi
+# Which sends ride with the recv after them (lang/cco.c send_then): in
+# main the channels named yes_ and no_, in each coroutine function its
+# one send.
+sends_in() { awk -v f="static void co_$2(struct g_co* co) {" 'index($0, f) == 1 {on = 1} on && /^}/ {on = 0} on' "$OUT/$1.c" | grep -oE 'g_send(_then)?\(fr->[a-z_0-9]*' | tr '\n' ' '; }
+st_got="$(sends_in build_send_then main)| $(sends_in build_send_then echo)| $(sends_in build_send_then relay)| $(sends_in build_send_then binds)"
+st_want="g_send_then(fr->v_yes_a_2 g_send_then(fr->v_yes_b_2 g_send(fr->v_no_c_2 g_send(fr->v_no_d_2 g_send(fr->v_no_e_2 | g_send_then(fr->p1 | g_send(fr->p1 | g_send(fr->p1 "
+if [ "$st_got" != "$st_want" ]; then
+  printf 'got:  %s\nwant: %s\n' "$st_got" "$st_want" >&2
+  fail send_then "the sends that ride with the recv after them"
+else
+  passed=$((passed + 1))
+fi
 # A fresh Memory clone is moved with READ rights. A named gift can own a
 # live mapping and must keep its original handle.
 if ! grep -Eq '= g_sendraw\(.*[,] 1\);' "$OUT/build_bytes.c" ||

@@ -31,4 +31,6 @@ where a hand-off keeps the pair on one CPU, the G round trip is the C
 test's one-doorbell case, `tests/handoff`, within 0.3 µs. Hello and the C
 hand-off test do not use the G runtime and stay where they were;
 `tests.pingpong`'s coroutines share a cell, where a send is not across
-cells and `g_send_then` is `g_send`.
+cells: its sends call `g_send_then`, which is `g_send` with one more
+argument moved, and its round trip of one boot each sits within half a
+nanosecond of `main`'s.
