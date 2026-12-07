@@ -286,6 +286,14 @@ type El = rec
   hleft int,
   takenw int,
   takenh int,
+  boundw bool,
+  boundh bool,
+  heldw bool,
+  heldh bool,
+  rowh int,
+  rows int,
+  rowfirst int,
+  rowlast int,
   cursor int,
   node u32,
   gx int,
@@ -406,6 +414,221 @@ fn paint color u64 = { if sunk == 0 then els[current].b.color = color }
 
 -- A rule across the box whose block this is, one unit thick, in color.
 fn rule color u64 = if els[current].b.row then rect Box { w = 1, h = FILL, color = color } else rect Box { w = FILL, h = 1, color = color }
+
+-- ---- Lists ----
+
+-- How many rows before and after those in view a list describes, so
+-- that the wheel finds rows there before the program has described the
+-- ones it brings.
+const OVERSCAN int = 8
+
+-- A list with key k: a column that scrolls, of n rows each rowh high.
+-- The block describes one row, given its number, as one box, which is
+-- made rowh high and as wide as the list. It is run for the rows in
+-- view and OVERSCAN before and after them, and the room of the others
+-- is left empty: a list of a million rows costs what its view does. The
+-- scene scrolls it without the program, which describes the rows the
+-- wheel brings when they are near. A row is keyed by its number, so it
+-- keeps its nodes while it is described; a list has no gap, a row pads
+-- itself.
+fn list k int, b Box, n int, rowh int, body (fn int) = {
+  let first, last = rows k b n rowh
+  for i in first..last {
+    key i
+    let before = count
+    body i
+    row before rowh
+  }
+  rowsend n last rowh
+}
+
+-- A list's box entered and the room of the rows before the first one
+-- described: which rows to describe, from where the scene has the list
+-- scrolled to and how tall it last was, the window's height before it
+-- was ever laid out.
+fn rows k int, b Box, n int, rowh int -> int, int = {
+  if rowh < 1 then panic "ui: FAILED: a list's rows are at least a unit high\n"
+  var bb = b
+  bb.row = false
+  bb.scroll = true
+  bb.gap = 0
+  key k
+  enter bb
+  if sunk > 0 then return 0, 0
+  var off = 0
+  var view = winh
+  let g = int (find (mix els[current].key 2))
+  if g != 0 && sent[g].shown then {
+    off = int (-sent[g].n.scrolly)
+    view = int sent[g].n.h
+  }
+  let top = max 0 (off - padh current)
+  let first = clamp (top / rowh - OVERSCAN) 0 n
+  let last = clamp ((top + view) / rowh + 1 + OVERSCAN) first n
+  els[current].rowh = rowh
+  els[current].rows = n
+  els[current].rowfirst = first
+  els[current].rowlast = last
+  if first > 0 then rect Box { w = FILL, h = first * rowh }
+  first, last
+}
+
+-- The row a list's block described since the description had before
+-- elements: one box, made the row's height and the list's width.
+fn row before int, rowh int = {
+  if sunk > 0 || count == before then return
+  if els[before].kind != BoxElement || els[before].parent != current then panic "ui: FAILED: a list's block describes a row as one box\n"
+  for i in before + 1..count {
+    if els[i].parent == current then panic "ui: FAILED: a list's block describes a row as one box\n"
+  }
+  els[before].b.w = FILL
+  els[before].b.h = rowh
+  els[before].b.minh = 0
+  els[before].b.maxh = 0
+}
+
+-- The room of the rows after the last one described, and the list left.
+fn rowsend n int, last int, rowh int = {
+  if sunk == 0 && last < n then rect Box { w = FILL, h = (n - last) * rowh }
+  leave ()
+}
+
+-- ---- Kept blocks ----
+
+-- How many kept blocks a description may have, and the elements and
+-- the bytes of text they hold between them.
+const MEMOS int = 64
+
+-- A kept block: its box's key, the version it was described at, and
+-- where its children are in the half of keptels that the description
+-- stamp wrote, with their text in the same half of kepttext; hot when
+-- something in it was hovered, held, clicked or had the keys, so that
+-- it is described once more when that ends.
+type Memo = rec
+  key u64,
+  version u64,
+  stamp int,
+  first int,
+  n int,
+  kids int,
+  hot bool
+
+global memos arr 64 Memo = arr 64 Memo
+global keptels arr 8192 El = arr 8192 El
+global kepttext arr 524288 byte = arr 524288 byte
+global kepttop int = 0
+global kepttexttop int = 0
+
+-- The description's number, which says which half of keptels it writes;
+-- the kept block being described now, -1 for none, and where its
+-- children start; whether a press or a field in it had something to
+-- say; and whether a list asked for rows since the last description,
+-- which describes every kept block again.
+global describing int = 0
+
+global memoat int = -1
+global memofrom int = 0
+global memohot bool = false
+global relist bool = false
+
+-- A box with key k whose children are kept: the block describes them,
+-- and is not run again while version is what it was at the description
+-- before, the children it described then standing in its place, laid
+-- out and compared afresh, so their nodes stay. version is the
+-- program's word for everything the block reads: a count it raises
+-- when that changes, or a hash of it. The block is run all the same
+-- when the pointer is on a press in it, or a press or a click is, or a
+-- field in it has the keys, or was at the description before; when
+-- keys wait to be read; when a list asked for rows; and when it holds
+-- rich text (std.ui.latin), which is shaped anew each description. A
+-- kept block in a kept block is part of it.
+fn memo k int, version u64, b Box, body (fn) = {
+  if !recall k version b then {
+    body ()
+    retain version
+  }
+}
+
+-- The kept block's box entered, and its children put back and the box
+-- left when they stand: true then, and false when the block is to
+-- describe them, which retain ends.
+fn recall k int, version u64, b Box -> bool = {
+  key k
+  enter b
+  if sunk > 0 || memoat >= 0 then return false
+  memoat = current
+  memofrom = count
+  memohot = false
+  let me = els[current].key
+  var m = -1
+  for i in 0..MEMOS { if memos[i].key == me && memos[i].stamp == describing - 1 then m = i }
+  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist then return false
+  let e = memos[m]
+  if count + e.n > ELEMENTS then return false
+  let half = (describing + 1) % 2 * ELEMENTS
+  for i in 0..e.n {
+    let c = ref keptels[half + e.first + i]
+    if c.press && (c.key == hover || c.key == held || c.key == click || c.key == down || c.key == focus) then return false
+    if c.key == revealkey && revealkey != 0 then return false
+  }
+  for i in 0..e.n {
+    var c = keptels[half + e.first + i]
+    c.parent = if c.parent < 0 then current else count + i - c.parent
+    if c.len > 0 then {
+      let room = min c.len (POOL - pooltop)
+      for j in 0..room { pool[pooltop + j] = kepttext[(describing + 1) % 2 * POOL + c.off + j] }
+      c.off = pooltop
+      c.len = room
+      pooltop = pooltop + room
+    }
+    els[count + i] = c
+  }
+  count = count + e.n
+  els[current].kids = e.kids
+  retain version
+  true
+}
+
+-- The children described since recall, kept for the next description
+-- under the box's key and version, and the box left. Their parents are
+-- kept as how far before each its parent is, the box's own children
+-- as -1, and their text beside them.
+fn retain version u64 = {
+  if sunk > 0 || memoat != current then {
+    leave ()
+    return
+  }
+  let me = els[current].key
+  let n = count - memofrom
+  var keepable = kepttop + n <= ELEMENTS
+  for i in memofrom..count { if els[i].kind == LatinElement then keepable = false }
+  var m = -1
+  for i in 0..MEMOS {
+    if memos[i].key == me then m = i
+    if m < 0 && memos[i].stamp < describing - 1 then m = i
+  }
+  if m >= 0 && keepable then {
+    let half = describing % 2 * ELEMENTS
+    let text = describing % 2 * POOL
+    let first = kepttop
+    for i in memofrom..count {
+      var c = els[i]
+      c.parent = if c.parent == current then -1 else i - c.parent
+      if c.len > 0 then {
+        let room = min c.len (POOL - kepttexttop)
+        for j in 0..room { kepttext[text + kepttexttop + j] = pool[c.off + j] }
+        c.off = kepttexttop
+        c.len = room
+        kepttexttop = kepttexttop + room
+      }
+      keptels[half + kepttop] = c
+      kepttop = kepttop + 1
+    }
+    memos[m] = Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, hot = memohot }
+  } else if m >= 0 && memos[m].key == me then memos[m] = Memo { }
+  memoat = -1
+  leave ()
+}
 
 -- A line of text in color, as wide as it is long; a "\n" in it starts
 -- another.
@@ -559,6 +782,7 @@ fn pressed k int, b Box -> Press = {
   if sunk > 0 then return Press { }
   els[current].press = true
   let me = els[current].key
+  if hover == me || held == me || click == me || focus == me then memohot = true
   Press { hovered = hover == me, held = held == me, clicked = click == me }
 }
 
@@ -747,11 +971,11 @@ fn gaps i int -> int = if els[i].kids > 1 then els[i].b.gap * (els[i].kids - 1) 
 -- last to first, the widths first to last, then the heights the same
 -- way, which wrapped text needs the widths for, and the places.
 -- A box's size stays within its minimum and maximum, whichever way it
--- got it. A share of what a parent has left (FILL) is taken in the
--- children's order: what a maximum leaves goes to the FILL children
--- after it, what a minimum takes comes off theirs, and where its
--- children leave room the parent's alignment along its axis places
--- them in it.
+-- got it. Of the children that share what a parent has left (FILL),
+-- those whose even share is past their maximum or short of their
+-- minimum are given that first, and the others share what then is
+-- left; where its children leave room the parent's alignment along its
+-- axis places them in it.
 fn layout = {
   widths false
   var i = count - 1
@@ -791,7 +1015,10 @@ fn hugw i int = {
   let b = els[i].hw
   if els[p].b.row then {
     els[p].cw = els[p].cw + b
-    if els[i].b.w < 0 then els[p].ww = els[p].ww - els[i].b.w else els[p].fw = els[p].fw + b
+    if els[i].b.w < 0 then {
+      els[p].ww = els[p].ww - els[i].b.w
+      if els[i].b.minw != 0 || els[i].b.maxw != 0 then els[p].boundw = true
+    } else els[p].fw = els[p].fw + b
   } else els[p].cw = max els[p].cw b
 }
 
@@ -800,19 +1027,56 @@ fn widthof i int = {
   if p < 0 then els[i].w = winw else {
     let n = els[i].b.w
     if els[p].b.row then {
-      if n < 0 then {
+      if n < 0 && !els[i].heldw then {
         let share = bound (els[p].leftw * -n / els[p].wleft) els[i].b.minw els[i].b.maxw
         els[p].leftw = max 0 (els[p].leftw - share)
         els[p].wleft = els[p].wleft + n
         els[p].takenw = els[p].takenw + share
         els[i].w = share
-      } else els[i].w = els[i].hw
+      } else if n >= 0 then els[i].w = els[i].hw
     } else els[i].w = if n < 0 then bound (max 0 (els[p].w - 2 * padw p)) els[i].b.minw els[i].b.maxw else els[i].hw
   }
   if els[i].kind == BoxElement && els[i].b.row then {
     els[i].leftw = max 0 (els[i].w - 2 * padw i - gaps i - els[i].fw)
     els[i].wleft = els[i].ww
     els[i].takenw = 0
+    if els[i].boundw then hold i true
+  }
+}
+
+-- Box p's children that share what it has left along its axis, the
+-- width when wide, else the height, and whose even share is past their
+-- maximum or short of their minimum: each is given that, held, and the
+-- others share what is left after them. A box's children come after it
+-- with what is in them, up to the first element that is not in it.
+fn hold p int, wide bool = {
+  let left = if wide then els[p].leftw else els[p].lefth
+  let weights = if wide then els[p].wleft else els[p].hleft
+  var j = p + 1
+  while j < count && els[j].parent >= p {
+    let n = if wide then els[j].b.w else els[j].b.h
+    if els[j].parent == p && n < 0 && !els[j].b.overlay then {
+      let even = left * -n / weights
+      let b = if wide then bound even els[j].b.minw els[j].b.maxw else bound even els[j].b.minh els[j].b.maxh
+      if wide then {
+        els[j].heldw = b != even
+        if b != even then {
+          els[j].w = b
+          els[p].leftw = max 0 (els[p].leftw - b)
+          els[p].wleft = els[p].wleft + n
+          els[p].takenw = els[p].takenw + b
+        }
+      } else {
+        els[j].heldh = b != even
+        if b != even then {
+          els[j].h = b
+          els[p].lefth = max 0 (els[p].lefth - b)
+          els[p].hleft = els[p].hleft + n
+          els[p].takenh = els[p].takenh + b
+        }
+      }
+    }
+    j = j + 1
   }
 }
 
@@ -827,7 +1091,10 @@ fn hugh i int = {
   let b = els[i].hh
   if !els[p].b.row then {
     els[p].ch = els[p].ch + b
-    if els[i].b.h < 0 then els[p].wh = els[p].wh - els[i].b.h else els[p].fh = els[p].fh + b
+    if els[i].b.h < 0 then {
+      els[p].wh = els[p].wh - els[i].b.h
+      if els[i].b.minh != 0 || els[i].b.maxh != 0 then els[p].boundh = true
+    } else els[p].fh = els[p].fh + b
   } else els[p].ch = max els[p].ch b
 }
 
@@ -838,19 +1105,20 @@ fn heightof i int = {
   if p < 0 || els[i].b.overlay then els[i].h = winh else {
     let n = els[i].b.h
     if !els[p].b.row then {
-      if n < 0 then {
+      if n < 0 && !els[i].heldh then {
         let share = bound (els[p].lefth * -n / els[p].hleft) els[i].b.minh els[i].b.maxh
         els[p].lefth = max 0 (els[p].lefth - share)
         els[p].hleft = els[p].hleft + n
         els[p].takenh = els[p].takenh + share
         els[i].h = share
-      } else els[i].h = els[i].hh
+      } else if n >= 0 then els[i].h = els[i].hh
     } else els[i].h = if n < 0 then bound (max 0 (els[p].h - 2 * padh p)) els[i].b.minh els[i].b.maxh else els[i].hh
   }
   if els[i].kind == BoxElement && !els[i].b.row then {
     els[i].lefth = max 0 (els[i].h - 2 * padh i - gaps i - els[i].fh)
     els[i].hleft = els[i].wh
     els[i].takenh = 0
+    if els[i].boundh then hold i false
   }
 }
 
@@ -955,7 +1223,11 @@ type Sent = rec
   owner u64,
   n scene.Node,
   outx f32,
-  outy f32
+  outy f32,
+  rowh int,
+  rows int,
+  rowfirst int,
+  rowlast int
 
 global sent buffer 4097 Sent = buffer 4097 Sent
 global senttext arr 1048576 byte = arr 1048576 byte
@@ -1288,11 +1560,29 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
     outs[nout - 1].outx = f32 els[i].b.exitx
     outs[nout - 1].outy = f32 els[i].b.exity
   }
+  if els[i].rowh > 0 then {
+    sent[int g].rowh = els[i].rowh
+    sent[int g].rows = els[i].rows
+    sent[int g].rowfirst = els[i].rowfirst
+    sent[int g].rowlast = els[i].rowlast
+    if !inview (int g) n.scrolly n.h then {
+      changed = true
+      relist = true
+    }
+  }
   els[i].depth = els[i].depth + 1
   els[i].node = g
   els[i].gx = els[i].x
   els[i].gy = els[i].y
   g
+}
+
+-- Whether the rows list group g was described with are the ones in its
+-- view, h tall and scrolled to scrolly.
+fn inview g int, scrolly f32, h f32 -> bool = {
+  let top = int (-scrolly) / sent[g].rowh
+  let bottom = min sent[g].rows ((int (-scrolly) + int h) / sent[g].rowh + 1)
+  top >= sent[g].rowfirst && bottom <= sent[g].rowlast
 }
 
 -- What a CELL node's key is mixed from, with the cell's number.
@@ -1537,6 +1827,7 @@ fn describe body (fn) = {
     if !redo then break
   }
   changed = waiting || redo || inputn > 0
+  relist = false
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   saidlost = lost > 0
   if poolcut && !saidpool then print "ui: more than 262144 bytes of text in a description: the rest is cut\n"
@@ -1634,6 +1925,10 @@ fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placement
 -- of the inputs that wait (readinputs).
 fn begin = {
   latin.begin ()
+  describing = describing + 1
+  kepttop = 0
+  kepttexttop = 0
+  memoat = -1
   redo = false
   waiting = false
   count = 1
@@ -1811,6 +2106,10 @@ fn handle m scene.Msg = {
       if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
         sent[int s.node].n.scrollx = s.scrollx
         sent[int s.node].n.scrolly = s.scrolly
+        if sent[int s.node].rowh > 0 && !inview (int s.node) s.scrolly sent[int s.node].n.h then {
+          changed = true
+          relist = true
+        }
       }
     } else if kind == scene.MsgRefused then {
       let r = try decode scene.Refused m

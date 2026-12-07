@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hash sys.ui_gallery's frames at every display scale and its motion at rest, in two boots.
+"""Hash sys.ui_gallery's frames at every display scale and its pages at rest, in two boots.
 
 From the repository root after gmake:
     python3 tests/ui-gallery.py [--out DIR]
@@ -9,7 +9,12 @@ compositor and the gallery as its client. First the Motion page: a click
 on its name opens it, a click on Move sends its boxes across by their
 curves, and a second brings them back. The frame the Display rests at is
 hashed each time, and the third must be the first: a motion ends at its
-record's bits. Then the first page again, and the display's scale is
+record's bits. Then the library's pages, each hashed at rest: Sizes;
+Presence, where the drawer comes in and goes out again, after which the
+frame must be the one before it came, and a chip leaves; List, scrolled
+a hundred rows down and back, which must be the frame it left; and Kept,
+after the window was described again twice and one block's version
+changed. Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
 once. The last frame the display showed at each is the one that counts:
@@ -89,6 +94,25 @@ def point(name, label, click):
     garden("input", "-n", name, f"move {round(float(at[1])) + 4} {round(float(at[2])) + 6}", *(["down left", "up left"] if click else []))
 
 
+def wheel(name, label, dy):
+    """Turn the wheel by dy pixels with the pointer on a text `label` that is in view."""
+    tree = garden("tree", "-n", name).stdout
+    at = re.search(r"text at \S+ visible (\d+),(\d+) \d+x1[0-9] [^\n]*\"" + re.escape(label) + "\"$", tree, re.M)
+    if at is None:
+        sys.exit(f"ui-gallery: FAILED: no text {label!r} in view in the tree:\n{tree[-1500:]}")
+    garden("input", "-n", name, f"move {int(at[1]) + 4} {int(at[2]) + 6}", f"wheel 0 {dy}")
+
+
+# The library's pages after Motion: what is done, and the name the frame it rests at is hashed under, None for none.
+PAGES = [
+    ("click", "Sizes", "sizes"),
+    ("click", "Presence", None), ("point", "Open", "drawer in"), ("click", "Open", "drawer out"), ("click", "Close", "drawer back"),
+    ("click", "Remove the first", "chips"),
+    ("click", "List", None), ("wheel", -2400, None), ("wheel", 2400, "list"), ("wheel", -2400, "list far"), ("wheel", 2400, "list back"),
+    ("click", "Kept", None), ("click", "Describe the window", None), ("click", "Describe the window", "kept"), ("click", "Change", "kept changed"),
+]
+
+
 def boot(out):
     name = "uig" + uuid.uuid4().hex[:6]
     garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=400", "compositor=0", "gateway=1", "gpu=2",
@@ -98,14 +122,18 @@ def boot(out):
         garden("load", "-n", name, "_build/programs/sys/ui_gallery.g.bin", "client")
         text = settle(name, "gallery: on screen")
         # The pointer is on Move for all three frames, so that they differ by the motion alone.
-        for said, label in ((None, "Motion"), ("motion", None), ("moved", "Move"), ("back", "Move"), (None, "Boxes")):
-            point(name, label or "Move", label is not None)
+        steps = [("click" if label else "point", label or "Move", said) for said, label in ((None, "Motion"), ("motion", None), ("moved", "Move"), ("back", "Move"))]
+        for what, label, said in steps + PAGES + [("click", "Boxes", None)]:
+            if what == "wheel":
+                wheel(name, "A row of the list", label)
+            else:
+                point(name, label, what == "click")
             text = rest(name, len(FRAME.findall(text)))
             if said is not None:
                 number, w, h, digest = FRAME.findall(text)[-1]
                 shown.append((said, digest))
                 if out is not None:
-                    shutil.copy(BUILD / "frames" / f"{number}.png", out / f"gallery-{said}.png")
+                    shutil.copy(BUILD / "frames" / f"{number}.png", out / f"gallery-{said.replace(' ', '-')}.png")
         for key in STEPS:
             garden("input", "-n", name, f"key {META} down", f"key {key} down", f"key {key} up", f"key {META} up")
             before = len(SCALE.findall(text))
@@ -139,16 +167,24 @@ def main():
         mark = "the same" if a == b else f"DIFFERS: {b}"
         same = same and a == b
         print(f"ui-gallery: {scale if scale in SCALES else 'page'} {scale if scale not in SCALES else ''}".rstrip() + f": frame {a}, {mark} in the second boot")
-    want = ["motion", "moved", "back"] + SCALES
+    pages = [said for _, _, said in PAGES if said is not None]
+    want = ["motion", "moved", "back"] + pages + SCALES
     if [s for s, _ in first] != want or [s for s, _ in second] != want:
         sys.exit(f"ui-gallery: FAILED: the frames taken were {[s for s, _ in first]} and {[s for s, _ in second]}, not {want}")
-    if first[0][1] != first[2][1] or first[0][1] == first[1][1]:
+    frame = dict(first)
+    if frame["motion"] != frame["back"] or frame["motion"] == frame["moved"]:
         sys.exit("ui-gallery: FAILED: the Motion page moved and moved back is not the page before it moved, or moved is the same")
-    if len({d for _, d in first[3:]}) != len(SCALES):
+    if frame["drawer in"] != frame["drawer back"] or frame["drawer in"] == frame["drawer out"]:
+        sys.exit("ui-gallery: FAILED: the drawer that came and went left the page other than it was, or never showed")
+    if frame["list"] != frame["list back"] or frame["list"] == frame["list far"]:
+        sys.exit("ui-gallery: FAILED: the list scrolled away and back is not the list it was, or did not scroll")
+    if frame["kept"] == frame["kept changed"]:
+        sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
+    if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):
         sys.exit("ui-gallery: FAILED: two scales drew the same frame")
     if not same:
         sys.exit("ui-gallery: FAILED: a frame's hash differs between two boots")
-    print(f"ui-gallery: the Motion page at rest three times and {len(SCALES)} scales, every frame the same in two boots")
+    print(f"ui-gallery: the Motion page at rest three times, {len(pages)} frames of the library's pages and {len(SCALES)} scales, every frame the same in two boots")
 
 
 if __name__ == "__main__":

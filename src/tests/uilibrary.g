@@ -1,0 +1,194 @@
+-- tests.uilibrary: the client library's own rules (docs/ui_plan.md 3.11)
+-- with no compositor: each description's records are read as the kit
+-- sends them, and the messages a compositor would send are handed to it.
+--   ./run.sh incognito=1 _build/tests/uilibrary.g.bin
+-- run: uilibrary: shares of 600 within a minimum and a maximum are 120, 184 and 280, and a share of at most 320 is in the middle
+-- run: uilibrary: a list of 10000 rows described 25, then 19 at its own height, 27 around row 1000, and none for a scroll of two rows
+-- run: uilibrary: a kept block was described once in five descriptions, once more for a new version, and at each while the pointer was on its press
+-- run: uilibrary: a box came in by two puts, moved with what is in it by one, went out by one put with EXIT and no delete, and its id's next node was put and deleted first
+
+-- A record a description sent. The kit's ids are a ring of 4,096: the
+-- last test takes 4,000, gives them back and takes 4,000 again, which
+-- reaches the ids the box that went out had.
+type Sent = rec remove bool, id u32, n std.scene.Node
+
+global records buffer 8192 Sent = buffer 8192 Sent
+global count int = 0
+
+-- Which view is described, and what it reads.
+global mode int = 0
+
+global described int = 0
+global runs int = 0
+global version u64 = 0
+global shown bool = false
+global above int = 0
+global crowd int = 0
+
+const INK u64 = 0x3C00000000000000
+
+fn main = {
+  var name = arr 32 byte
+  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 800, h = 400 } name name
+  shares ()
+  lists ()
+  keeps ()
+  comes ()
+}
+
+-- A description of the window, its records kept.
+fn frame = {
+  count = 0
+  std.ui.describe { view () }
+  std.ui.changes { remove id n _ =>
+    if count == records.len then push records Sent { remove, id, n } else records[count] = Sent { remove, id, n }
+    count = count + 1
+  }
+}
+
+fn view = {
+  use std.ui
+  if mode == 0 then {
+    ui.box ui.Box { row = true, w = 600, h = 40, gap = 4, pad = 4 } {
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 120, color = 1 }
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = 2 }
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, minw = 280, color = 3 }
+    }
+    ui.box ui.Box { row = true, w = 600, h = 40, along = ui.Center } {
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, maxw = 320, color = 4 }
+    }
+  } else if mode == 1 then {
+    described = 0
+    ui.list 1 ui.Box { w = 300, h = 240 } 10000 24 { i =>
+      described = described + 1
+      ui.box ui.Box { color = u64 (100 + i) } { }
+    }
+  } else if mode == 2 then {
+    ui.memo 1 version ui.Box { w = 200 } {
+      runs = runs + 1
+      ui.press 7 ui.Box { w = 50, h = 20, color = 9 } { }
+      ui.text "kept" INK
+    }
+  } else {
+    ui.rect ui.Box { w = 10, h = above }
+    if shown then {
+      ui.key 1
+      ui.box ui.Box { w = 100, h = 30, color = 11, curve = std.scene.Linear, duration = 200, entery = 40, exity = 40 } {
+        ui.rect ui.Box { w = 10, h = 10, color = 12 }
+      }
+    }
+    for i in 0..crowd { ui.rect ui.Box { w = 1, h = 1, color = u64 (1000 + i) } }
+  }
+}
+
+-- The put of the BOX whose color is c, in the last description's records.
+fn colored c u64 -> std.scene.Node = {
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Box && records[i].n.color == c then return records[i].n
+  }
+  panic "uilibrary: FAILED: no box of that color was put\n"
+}
+
+fn shares = {
+  mode = 0
+  frame ()
+  let a = colored 1
+  let b = colored 2
+  let c = colored 3
+  let d = colored 4
+  assert a.w == 120 && b.w == 184 && c.w == 280 && a.x == 4 && b.x == 128 && c.x == 316
+  assert d.w == 320 && d.x == 140
+  print "uilibrary: shares of 600 within a minimum and a maximum are " (int a.w) ", " (int b.w) " and " (int c.w) ", and a share of at most 320 is in the middle\n"
+}
+
+-- The scroll group the last description put.
+fn scroller -> std.scene.Node = {
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].n.flags & std.scene.NODE_SCROLL != 0 then return records[i].n
+  }
+  panic "uilibrary: FAILED: no scroll group was put\n"
+}
+
+fn lists = {
+  use std.ui std.scene
+  mode = 1
+  frame ()
+  let first = described
+  let g = scroller ()
+  assert g.contenth == 240000 && g.h == 240 && (colored 100).y == 0 && (colored 124).y == 576
+  frame ()
+  let own = described
+  ui.handle (encode scene.Scrolled { kind = scene.MsgScrolled, node = g.id, scrolly = -24000 })
+  assert ui.changed
+  frame ()
+  let far = described
+  assert (colored 1100).y == 24000 && (colored 1092).y == 23808
+  ui.handle (encode scene.Scrolled { kind = scene.MsgScrolled, node = g.id, scrolly = -24048 })
+  assert !ui.changed
+  assert first == 25 && own == 19 && far == 27
+  print "uilibrary: a list of 10000 rows described " first ", then " own " at its own height, " far " around row 1000, and none for a scroll of two rows\n"
+}
+
+fn pointer node u32, what std.scene.PointerAction = std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = node, button = std.scene.BUTTON_LEFT, x = 4, y = 4 })
+
+fn keeps = {
+  mode = 2
+  runs = 0
+  frame ()
+  let press = (colored 9).id
+  for _ in 0..4 { frame () }
+  assert runs == 1 && std.ui.puts == 0
+  version = 1
+  frame ()
+  assert runs == 2
+  frame ()
+  assert runs == 2
+  pointer press std.scene.PointerEnter
+  frame ()
+  frame ()
+  assert runs == 4
+  pointer press std.scene.PointerLeave
+  frame ()
+  assert runs == 5
+  frame ()
+  frame ()
+  assert runs == 5
+  print "uilibrary: a kept block was described once in five descriptions, once more for a new version, and at each while the pointer was on its press\n"
+}
+
+fn comes = {
+  use std.scene
+  mode = 3
+  frame ()
+  shown = true
+  frame ()
+  var group = u32 0
+  var puts = 0
+  var came = scene.Node { kind = scene.Group }
+  var stays = scene.Node { kind = scene.Group }
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == scene.Group then {
+      if puts == 0 then came = records[i].n else stays = records[i].n
+      group = records[i].id
+      puts = puts + 1
+    }
+  }
+  assert puts == 2 && came.y == stays.y + 40 && came.x == stays.x && came.curve == scene.NoCurve && stays.curve == scene.Linear && stays.duration == 200
+  assert (colored 11).parent == group && (colored 11).x == 0 && (colored 12).parent == group
+  above = 60
+  frame ()
+  assert count == 1 && records[0].id == group && records[0].n.y == stays.y + 60
+  shown = false
+  frame ()
+  assert count == 1 && !records[0].remove && records[0].id == group && records[0].n.flags & scene.NODE_EXIT != 0 && records[0].n.y == stays.y + 100 && std.ui.deletes == 0
+  crowd = 4000
+  frame ()
+  crowd = 0
+  frame ()
+  crowd = 4000
+  frame ()
+  var j = -1
+  for i in 0..count { if j < 0 && records[i].id == group then j = i }
+  assert j >= 0 && !records[j].remove && records[j].n.kind == scene.Group && records[j + 1].remove && records[j + 1].id == group && !records[j + 2].remove && records[j + 2].id == group && records[j + 2].n.kind == scene.Box
+  print "uilibrary: a box came in by two puts, moved with what is in it by one, went out by one put with EXIT and no delete, and its id's next node was put and deleted first\n"
+}
