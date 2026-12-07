@@ -222,11 +222,10 @@ int64_t cell_msg_send_pull_wait(
         count,
         0);
     ring->slots[send].flags = flags; /* before the doorbell: sv reads the slot then */
-    uint32_t pulled = send;
     if (pull != 0) {
-        pulled = ring_enqueue(SYS_OP_MSG_RECV, (uint64_t)pull, 1, 0, 0, 0, 0);
-        ring->slots[pulled].flags = SYS_RECV_IF_SENT;
-        pull_slots[pull_count++] = pulled;
+        uint32_t pos = ring_enqueue(SYS_OP_MSG_RECV, (uint64_t)pull, 1, 0, 0, 0, 0);
+        ring->slots[pos].flags = SYS_RECV_IF_SENT;
+        pull_slots[pull_count++] = pos;
     }
     uint32_t wait = ring_enqueue(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0);
     cell_ring_doorbell();
@@ -234,10 +233,11 @@ int64_t cell_msg_send_pull_wait(
     int64_t sent = ring->slots[send].result;
     int64_t unread = ring->slots[wait].result;
     cell_assert(sent < 0 ? unread >= 0 : unread > 0); /* it waited unless this send was refused */
-    /* The caller counts the credit by the send's result alone: the pull was
-     * made in the doorbell exactly when the send completed in it, its
-     * result then the credits out or SYS_E_CLOSED, and else 0. */
-    cell_assert(pull == 0 || (sent == 0) == (ring->slots[pulled].result != 0));
+    /* The caller counts the credit by the send's result alone. The pull's
+     * own, checked as any pushed pull's (cell_ring_doorbell), does not
+     * tell whether sv made it: 0 behind a pending or a refused send, and 0
+     * again behind one that completed once a message that waited on the
+     * endpoint used the credit. */
     return sent;
 }
 
