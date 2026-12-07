@@ -19,7 +19,7 @@
 /* Where a "{" ends the expression it follows, as p->nobrace. */
 enum {
     NB_NONE,  /* nowhere: it begins an atom, a block or a construction */
-    NB_BLOCK, /* where it would begin a block argument with no parameters: an if's condition */
+    NB_BLOCK, /* where its braces close where a branch ends: an if's condition */
     NB_ALL,   /* also after an upper-case name: a for, while or match header */
 };
 
@@ -981,22 +981,40 @@ static uint32_t parse_persist(struct parser* p, uint32_t d) {
 
 static uint32_t parse_stmt(struct parser* p);
 static uint32_t parse_block(struct parser* p);
-static int      binding_token(uint8_t k);
 
-/* Whether the "{" at pos opens a block with parameters, { a b => …, which
- * no then branch is: in an if's condition it is a block argument. */
-static int opens_lambda(const struct parser* p, uint32_t pos) {
-    uint32_t k = pos + 1;
+/* Whether the braces that open at pos close where a branch ends: before a
+ * ";" (a line's end among them), an else, a "}" or the end. In an if's
+ * condition such a "{" begins the then branch; any other continues the
+ * condition, as a construction or a block argument, and is followed by
+ * then or by more of it, as the text of an if always was before. */
+static int ends_branch(const struct parser* p, uint32_t pos) {
+    uint32_t depth = 0;
+    uint32_t k = pos;
     /* Bound: the text's tokens; kind_at is T_EOF past them. */
-    while (binding_token(kind_at(p, k))) {
-        k++;
+    for (;; k++) {
+        uint8_t t = kind_at(p, k);
+        if (t == T_EOF) {
+            return 1;
+        }
+        if (t == T_LBRACE) {
+            depth++;
+        } else if (t == T_RBRACE && --depth == 0) {
+            break;
+        }
     }
-    return k > pos + 1 && kind_at(p, k) == T_FATARROW;
+    uint8_t next = kind_at(p, k + 1);
+    return next == T_SEMI || next == T_ELSE || next == T_RBRACE || next == T_EOF;
+}
+
+/* Whether a "{" here continues the expression, as a block argument or, after
+ * an upper-case name, a construction: anywhere but a for, while or match
+ * header, and in an if's condition unless it begins the then branch. */
+static int takes_brace(const struct parser* p) {
+    return p->nobrace == NB_NONE || (p->nobrace == NB_BLOCK && !ends_branch(p, p->pos));
 }
 
 /* Whether the current token can begin an atom: a literal, a name, "(" or a
- * block; a block does not in a for, while or match header, nor in an if's
- * condition unless it has parameters. */
+ * block where one continues the expression (takes_brace). */
 static int starts_atom(const struct parser* p) {
     switch (kind(p)) {
         case T_LOWER:
@@ -1008,9 +1026,8 @@ static int starts_atom(const struct parser* p) {
         case T_FALSE:
         case T_FULL:
         case T_LPAREN: return 1;
-        case T_LBRACE:
-            return p->nobrace == NB_NONE || (p->nobrace == NB_BLOCK && opens_lambda(p, p->pos));
-        default: return 0;
+        case T_LBRACE: return takes_brace(p);
+        default:       return 0;
     }
 }
 
@@ -1160,7 +1177,7 @@ static uint32_t parse_atom(struct parser* p) {
         case T_LOWER: n = leaf(p, N_NAME); break;
         case T_UPPER:
             n = leaf(p, N_NAME);
-            if (kind(p) == T_LBRACE && p->nobrace != NB_ALL) {
+            if (kind(p) == T_LBRACE && takes_brace(p)) {
                 n = parse_cons(p, p->u->nodes[n].tok);
             }
             break;
@@ -1196,7 +1213,7 @@ static uint32_t parse_atom(struct parser* p) {
                 uint32_t name = p->pos;
                 p->u->toks[name].qual = 1;
                 n = leaf(p, N_NAME);
-                if (n != 0 && kind(p) == T_LBRACE && p->nobrace != NB_ALL) {
+                if (n != 0 && kind(p) == T_LBRACE && takes_brace(p)) {
                     n = parse_cons(p, name);
                     if (n != 0) {
                         p->u->nodes[n].b = q;
@@ -1271,17 +1288,6 @@ static int binding_token(uint8_t k) {
     return k == T_LOWER || k == T_BLANK;
 }
 
-/* Whether expression e ends in a construction, R { … }, on its right:
- * an if's condition that took a "{" after an upper-case name, as in
- * if k == Ok { 1 }, for the message that says to write then. */
-static int ends_in_construction(const struct parser* p, uint32_t e) {
-    /* Bound: the right operands of nested binary operators, each a node. */
-    while (p->u->nodes[e].kind == N_BINARY) {
-        e = p->u->nodes[e].b;
-    }
-    return p->u->nodes[e].kind == N_CONS;
-}
-
 static uint32_t parse_binding(struct parser* p) {
     return expect(p, kind(p) == T_BLANK ? T_BLANK : T_LOWER, "a name");
 }
@@ -1299,41 +1305,22 @@ static uint32_t parse_if(struct parser* p) {
     } else {
         n = node(p, N_IF, p->pos);
     }
-    /* Decision (lang.md 2): a "{" ends the condition and begins the then
-     * branch, as if then stood before it, but after an upper-case name,
-     * where it begins a construction as anywhere (if x == Ok { is one), and
-     * where it opens a block with parameters, a block argument, which no
-     * then branch is: if has xs { y => y == x } then reads as it always did. */
+    /* Decision (lang.md 2): a "{" whose braces close where a branch ends
+     * (ends_branch) ends the condition and begins the then branch, as if
+     * then stood before it; any other is a construction or a block argument,
+     * as before. The then branch is read as anywhere, so that an if in a
+     * condition takes a block argument in its then branch as it always did. */
     int saved = p->nobrace;
     p->nobrace = NB_BLOCK;
     uint32_t cond = parse_expr(p);
     p->nobrace = saved;
-    if (cond == 0) {
+    if (cond == 0 || (kind(p) != T_LBRACE && expect(p, T_THEN, "\"then\"") == 0)) {
         return 0;
     }
-    if (kind(p) != T_LBRACE && kind(p) != T_THEN && ends_in_construction(p, cond)) {
-        report(
-            p,
-            1,
-            "Unexpected",
-            "after an upper-case name a \"{\" begins a construction: write then before the branch");
-        return 0;
-    }
-    int braced = kind(p) == T_LBRACE;
-    if (!braced && expect(p, T_THEN, "\"then\"") == 0) {
-        return 0;
-    }
+    p->nobrace = NB_NONE;
     uint32_t then = parse_stmt(p);
+    p->nobrace = saved;
     if (then == 0) {
-        return 0;
-    }
-    if (braced && kind(p) == T_THEN) {
-        report(
-            p,
-            1,
-            "Unexpected",
-            "a block argument with no parameters in an if's condition takes parentheses: if (f { "
-            "... }) then");
         return 0;
     }
     /* Decision (lang.md 2, "Semicolons"): no statement begins with else, so

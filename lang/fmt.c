@@ -76,10 +76,6 @@
 #define F_CHAIN                                                \
     16u /* fitting: an else if on a line of its own, where the \
            else ifs after it stand too */
-#define F_BLOCKARG                                                     \
-    32u /* a "{" that would begin a block argument with no parameters  \
-           ends the expression: an if's condition; a call with such an \
-           argument gets parentheses */
 
 /* Precedence, loosest first; a child whose level is below what its place
  * needs is parenthesized. An if is open to the right and gets level 0. */
@@ -623,7 +619,7 @@ static void fmt_names(struct fmt* f, uint32_t n, const char* sep) {
 }
 
 static void fmt_if(struct fmt* f, const struct node* e, uint32_t flags, uint32_t indent) {
-    uint32_t keep = flags & (F_WRAP | F_NB | F_BLOCKARG);
+    uint32_t keep = flags & (F_WRAP | F_NB);
     int      chained = (flags & F_CHAIN) != 0;
     flags &= ~F_CHAIN;
     put_s(f, "if ");
@@ -633,7 +629,7 @@ static void fmt_if(struct fmt* f, const struct node* e, uint32_t flags, uint32_t
         put_s(f, " = ");
     }
     uint32_t tail = tail_set(f, at(f, e->b)->kind == N_BLOCK ? 7 : 5); /* " then", " then {" */
-    fmt_expr(f, e->a, P_STMT, keep | F_BLOCKARG, indent);
+    fmt_expr(f, e->a, P_STMT, keep, indent);
     f->tail = e->c != 0 ? 5 : tail; /* " else" */
     put_s(f, " then");
     fmt_after(f, e->b, P_STMT, keep | (e->c != 0 ? F_DANGLE : 0), indent);
@@ -771,23 +767,6 @@ static void fmt_cons(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
     f->tail = tail;
 }
 
-/* Whether an argument of call e begins with a block with no parameters:
- * f { … }, or f { … }.len, which an if's condition would read as its then
- * branch. A block with parameters, f { x => x }, reads as an argument. */
-static int block_argument(const struct fmt* f, const struct node* e) {
-    for (uint32_t a = e->b; a != 0; a = at(f, a)->next) {
-        uint32_t x = a;
-        /* Bound: the argument's .field and [index] after its atom. */
-        while (at(f, x)->kind == N_FIELD || at(f, x)->kind == N_INDEX) {
-            x = at(f, x)->a;
-        }
-        if (at(f, x)->kind == N_BLOCK && at(f, x)->a == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
     int                paren = prec(f, n) < need;
@@ -800,17 +779,14 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
     if ((flags & F_UPPER) && e->kind == N_BLOCK) {
         paren = 1;
     }
-    if ((flags & F_BLOCKARG) && e->kind == N_CALL && block_argument(f, e)) {
-        paren = 1;
-    }
     uint32_t tail = f->tail;
     if (paren) {
         put_s(f, "(");
-        flags &= ~(F_NB | F_DANGLE | F_UPPER | F_BLOCKARG);
+        flags &= ~(F_NB | F_DANGLE | F_UPPER);
         f->tail = tail + 1; /* the ")" */
     }
     /* what a closed sub-expression inherits */
-    uint32_t keep = flags & (F_WRAP | F_NB | F_UPPER | F_BLOCKARG);
+    uint32_t keep = flags & (F_WRAP | F_NB | F_UPPER);
     uint32_t wrap = flags & F_WRAP;
     switch (e->kind) {
         case N_INT:

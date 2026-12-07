@@ -71,12 +71,12 @@ fn closed x int, y int -> int = {
   n
 }
 
--- A "{" in place of then begins the then branch, after a name, a literal,
--- a ")" or a "]", after else if and in an if let, and renders as then {.
--- After an upper-case name it begins a construction, as anywhere; after a
--- call, a block with parameters is its argument, and a block argument with
--- none is written in parentheses.
-fn braces x int, ok bool, bs arr 2 bool, o opt int, xs arr 3 int -> int = {
+-- A "{" in place of then begins the then branch where its braces close
+-- at the branch's end, before a line's end, an else or a "}": after a
+-- name, a literal, a ")" or a "]", an upper-case name too, after else if
+-- and in an if let, and renders as then {. Any other "{" in a condition
+-- is a construction or a block argument, as before then follows it.
+fn braces x int, ok bool, bs arr 2 bool, o opt int, xs arr 3 int, k Kind -> int = {
   var n = 0
   if ok { n = 1 }
   if x == 0 {
@@ -88,16 +88,21 @@ fn braces x int, ok bool, bs arr 2 bool, o opt int, xs arr 3 int -> int = {
   }
   if let v = o { n = v }
   if alike Pair { a = x, b = x } { n = 5 }
-  if (has xs { y => y == x }) { n = 6 }
-  if has xs { y => y > x } { n = 7 }
-  if !has xs { y => y < x } then { n = 8 }
-  if (yes { ok }) { n = 9 }
-  if !(yes { ok }) { n = 10 } else if ok && (yes { ok }) { n = 11 }
-  if let v = (pick { o }) { n = v }
-  if x == 1 then { n = 12 } -- An else below a line that ends in a comment continues its if.
-  else { n = 13 }
+  if has xs { y => y == x } { n = 6 }
+  if !has xs { y => y < x } then { n = 7 }
+  if yes { ok } { n = 8 }
+  if !yes { ok } && ok { n = 9 } else if yes { ok } then { n = 10 }
+  if let v = pick { o } { n = v }
+  if k == Ok { n = 11 }
+  if k == Bad {
+    n = 12
+  }
+  if if ok then yes { ok } else false { n = 13 }
+  if x == 1 then { n = 14 } -- An else below a line that ends in a comment continues its if.
+  else { n = 15 }
   n
 }
+type Kind = enum Ok | Bad
 fn yes f (fn -> bool) -> bool = f ()
 fn pick f (fn -> opt int) -> opt int = f ()
 fn alike p Pair -> bool = p.a == p.b
