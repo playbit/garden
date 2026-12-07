@@ -976,8 +976,9 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
  *
  * Beside the memory, a limit of slots, decided once, at startup
  * (cells_limit_set): what the descriptors allow, and never more than
- * SYS_CELL_INDEX_LIMIT. A cell holds four descriptors in sv: its pidfd, two pipe ends and
- * the eventfd that interrupts its runner. sv raises its limit of open descriptors to what every
+ * SYS_CELL_INDEX_LIMIT. A cell holds three descriptors in sv: its pidfd, its seccomp
+ * listener and the eventfd that interrupts its runner (the seal's pipe end is closed before the
+ * listener is taken, sv/task.c). sv raises its limit of open descriptors to what every
  * index would need, which PID 1 may, and takes what it is given where it may not (a process on a
  * Pi: the hard limit). SV_FDS_OWN, 64, is more than twice sv's own: the console's three, the shared
  * memory file, the store, the epoll and its timers, the display, eight input devices, a script,
@@ -991,7 +992,7 @@ _Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in th
 #define SV_CELL_RAM    (SYS_U64(1) << 20)
 #define SV_CELL_BINARY (SYS_U64(512) << 10)
 #define SV_FDS_OWN     64
-#define SV_FDS_CELL    4
+#define SV_FDS_CELL    3
 
 static uint32_t cells_limit;         /* the slots the table may have */
 static uint64_t cells_limit_refused; /* the starts that needed one more */
@@ -1040,7 +1041,7 @@ static uint64_t descriptors_raise(void) {
  * The highest number is the machine's memory to say, as the number of
  * cells is. A table is 8.25 bytes a descriptor, the file's pointer and
  * two bits, with a bit more for each 64, and a power of two of them: for
- * every index, 262,208 descriptors, it is 524,288 and 4.25 MiB of the
+ * every index, 393,280 descriptors, it is 524,288 and 4.25 MiB of the
  * kernel's, measured, eight cells that wait. So it is sized for the slots
  * the machine could come to: its room now, before any cell, over
  * SV_SLOT_LEAST, 128 KiB, which is less than a slot's part of sv's own
@@ -1048,7 +1049,7 @@ static uint64_t descriptors_raise(void) {
  * the run once a cell has been in it, about 0.5 MiB ("The cells' limit"
  * above); and no more than the limit of slots, nor than the descriptors
  * sv may open (fds, descriptors_raise's). On 2,048 MiB that is about
- * 14,300 slots and a table of 32,768, 256 KiB, on a machine whose room
+ * 14,300 slots and a table of 65,536, 512 KiB, on a machine whose room
  * is 4,100 to 4,500 cells that wait, by its size over 0.40 to 0.44 MiB.
  * A run that came past it all the same would have its table grown by the
  * kernel as before, with the wait: slower once, and nothing else.

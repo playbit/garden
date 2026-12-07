@@ -739,7 +739,7 @@ call have separate lifetimes. [AArch64 stack constraints](https://github.com/ARM
 The parser accepts `raw fn`, `asm "…" operands`, `at address T` and the
 global attributes `align` and `section`. Emitting any of these forms is
 `E031`. The EL0 runtime uses C and assembly for counter reads, memory
-barriers, launcher pipe calls and entry at a fixed address.
+barriers, the call to `sv` (cell/task.h) and entry at a fixed address.
 
 ### The ABI, generated
 

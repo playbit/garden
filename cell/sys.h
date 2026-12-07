@@ -184,9 +184,9 @@
  * (sv/main.c, "The cells' limit"); this bounds the table's directory.
  * 131,072: a small cell is 0.40 to 0.44 MiB of the host's memory
  * (docs/measurements/gc-sections.md), so the index space is 51 to
- * 56 GiB of them, more than a host this runs on has; its two
- * descriptors a cell are a quarter of the kernel's default ceiling for a
- * process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
+ * 56 GiB of them, more than a host this runs on has; its three
+ * descriptors a cell are three eighths of the kernel's default ceiling
+ * for a process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
  * 64 slots, is 16 KiB of sv. Not more, since nothing could use it, and a
  * larger number is this line and nothing else. What a host reaches first
  * on the way there is the kernel's count of a process's mappings, 65,530
@@ -567,11 +567,11 @@
  * counter says so and released when the counter says so.
  *
  * The cell writes its slots, advances head, executes "dmb ish", rings
- * through its pipe and waits for sv's reply. sv drains every pending
+ * with its call to sv (cell/task.h) and waits in it for sv's reply. sv drains every pending
  * slot before replying. The cell then reads the results from the slots
  * it wrote. A fault leaves those slots pending. The fault handler can
  * map or unmap a stack range, MAP or GROW a Space, WRITE or PANIC through
- * SYS_FAULT_SLOT_IPA with its own pipe event. The first use of a retired
+ * SYS_FAULT_SLOT_IPA with its own call (TASK_FAULT_CALL). The first use of a retired
  * stack uses that same slot to unmap its tail without flushing a batch.
  * A doorbell with nothing pending is a protocol error and terminates the cell.
  *
