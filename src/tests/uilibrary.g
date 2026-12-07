@@ -19,7 +19,7 @@
 -- run: uilibrary: a row asked into view in a new list is in view, a list scrolled past its rows describes the 10 it has, and a list of a million rows stops where the scene's numbers do
 -- run: uilibrary: a press's looks went as four states' records after its nodes, then none, then the one that changed and one taken back
 -- run: ui: more than 4096 elements in a description: the last 1 are not shown
--- run: uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it
+-- run: uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -175,7 +175,17 @@ fn view = {
 -- The views of the cases a review found.
 fn more = {
   use std.ui
-  if mode == 17 then {
+  if mode == 22 then {
+    ui.states 77 0
+    ui.press 43 ui.Box { w = 60, h = 20, color = 60 } {
+      ui.memo 44 version ui.Box { } {
+        runs = runs + 1
+        ui.text "kept" INK
+      }
+      ui.states 78 0
+      ui.states 78 0
+    }
+  } else if mode == 17 then {
     ui.press 40 ui.Box { w = 60, h = 20, color = 60 } {
       ui.memo 41 version ui.Box { } {
         runs = runs + 1
@@ -715,7 +725,14 @@ fn looks = {
   frame ()
   let inner = colored 68
   assert groups () == 1 && (colored 67).parent == 0 && inner.parent != 0 && inner.flags == scene.NODE_INPUT | scene.NODE_QUIET && (colored 72).flags == scene.NODE_INPUT
-  print "uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it\n"
+  mode = 22
+  version = 31
+  runs = 0
+  frame ()
+  assert groups () == 1 && ui.nstates == 1 && ui.stateouts[0].color == 78 && ui.nlookers == 1
+  frame ()
+  assert runs == 1 && count == 0 && ui.nstates == 0 && ui.nlookers == 1
+  print "uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's\n"
 }
 
 -- How many groups that say STATES the last description put.

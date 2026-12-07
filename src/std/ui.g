@@ -196,8 +196,9 @@
 -- what it describes after them); 262,144 bytes of text a description,
 -- past which text is cut; a list of 16,777,216 units, 699,050 rows of 24,
 -- past which its last rows are not shown; something inside 32 clip,
--- scroll or moving boxes, one in the other, a box that moves and scrolls
--- counting twice, which the compositor's scene is not deep enough for,
+-- scroll or moving boxes and presses with looks, one in the other, a
+-- box that scrolls and moves or has looks counting twice, which the
+-- compositor's scene is not deep enough for,
 -- and more than 64 lists, either of which ends the program; 128 button
 -- downs, ups and keys waiting for descriptions, past which what comes
 -- is lost, a down kept only with room for its up. Nothing says when
@@ -403,8 +404,9 @@ fn key k int = {
   nextkey = u64 k
 }
 
--- The element the last call described, -1 when the description had no
--- room for it: what std.ui.states is for.
+-- The element the last call described, or the last a kept block put
+-- back: what std.ui.states is for. -1 when the description had no
+-- room for it, and before a description's first.
 global said int = -1
 
 -- An element of kind under the box open now: its index, or -1 when the
@@ -468,13 +470,14 @@ fn enter b Box = {
 -- The elements of this description that name a look for a state, a
 -- box its hover or pressed fill, a text or an icon by std.ui.states:
 -- what scopes goes through, so that a description that names none
--- pays nothing for them.
+-- pays nothing for them. Each once: an element is named by the call
+-- that made it or by std.ui.states calls right after it.
 global lookers arr 4096 int = arr 4096 int
 
 global nlookers int = 0
 
 fn looker i int = {
-  if nlookers == ELEMENTS then return
+  if nlookers == ELEMENTS || nlookers > 0 && lookers[nlookers - 1] == i then return
   lookers[nlookers] = i
   nlookers = nlookers + 1
 }
@@ -813,6 +816,7 @@ fn recall k int, version u64, b Box -> bool = {
     nlists = nlists + 1
   }
   count = count + e.n
+  if e.n > 0 then said = count - 1
   els[current].kids = e.kids
   if e.painted then {
     els[current].b.color = e.paint
@@ -1792,9 +1796,9 @@ fn kept j int, p int -> int = {
   if sent[id].shown && int sent[id].n.parent == p then int sent[id].n.order else 0
 }
 
--- Element i's nodes: a box's BOX when it has a colour or a border or is
--- pressable, and its GROUP when it clips or scrolls, which its children
--- go under; a text's TEXT nodes, one a line, at most 256 bytes each, and
+-- Element i's nodes: a box's BOX when it has a colour or a border, is
+-- pressable or names a look, and its GROUP when it clips or scrolls,
+-- which its children go under; a text's TEXT nodes, one a line, at most 256 bytes each, and
 -- its caret; an icon's BOX, which its image fills. Each under the nearest
 -- group of an ancestor, placed
 -- from that group's origin, in the order of the calls.
@@ -1816,7 +1820,7 @@ fn emit i int = {
   els[i].depth = if p < 0 then 0 else els[p].depth
   els[i].hidden = p >= 0 && els[p].hidden
   if els[i].hidden then return
-  if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip and scroll boxes nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
+  if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll and moving boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
   let kind = els[i].kind
   if kind == LatinElement then {
     latin.emit i parent x y
@@ -2381,6 +2385,7 @@ fn begin = {
   kepttexttop = 0
   keptliststop = 0
   nlookers = 0
+  said = -1
   memoat = -1
   redo = false
   waiting = false
