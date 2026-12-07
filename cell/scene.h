@@ -94,9 +94,10 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * neither draws nor reads them. The inspector's tree gives them
  * (docs/m6.md 6), so that what is on screen can be read as text where the
  * program shaped it. The text is the program's to choose: its own glyphs',
- * or its row's with the runs after it on the row saying nothing, as the UI
- * kit does, so that a row reads as one line. A program says of a secret
- * what it shows of it. */
+ * or its row's, said by the row's first runs with those after saying
+ * nothing, as the UI kit does, so that a row one run can say reads as one
+ * line. No one checks the bytes: whoever shows them quotes them. A program
+ * says of a secret what it shows of it. */
 
 /* A box's paint: what fills it. */
 #define SCENE_PAINT_COLOR 0 /* color */

@@ -655,7 +655,8 @@ match. Resizing a paragraph rewraps that run at spaces or cluster boundaries.
 A row goes to the scene as GLYPH_RUN nodes, one face each and 256 bytes
 of payload at most. The first of a row says the row's text after its
 placements, and the rest are placements alone (docs/m4.md 5), so the
-inspector's tree reads the screen as lines of text. A line cut to its
+inspector's tree reads the screen as lines of text. A row of more than
+244 bytes is said by its first nodes, 244 bytes each. A line cut to its
 box ends in three dots: the face has no ellipsis.
 A field (`std.ui.field`, `hinted`) edits one line of at most 256 bytes,
 which the program keeps (`std.ui.Field`). A paste containing a line or paragraph

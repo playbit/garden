@@ -165,10 +165,11 @@ pointer's messages. Playbit Engine moved its canvas commands from
 integer pixels to `f32` for the reason that matters here: a slow-moving
 disc stepped by whole pixels. Floats also let a host scale a scene. The
 record changed shape once, under the ring magic `RIN3`: a node is 192
-bytes, of which six words are spare and zero. A spring's bounce took the
-seventh. The steps below name the rest: a box's blur, a group's opacity,
-an effect's id and seed. A field a node's kind does not name is refused
-unless it is zero, so a client that never knew a field never set it.
+bytes, of which five words are spare and zero. A spring's bounce took the
+seventh and what a glyph run says the sixth. The steps below name the
+rest: a box's blur, a group's opacity, an effect's id and seed. A field a
+node's kind does not name is refused unless it is zero, so a client that
+never knew a field never set it.
 
 An instance is 128 bytes, so a part of `std.paint`'s 393,216 staged
 bytes holds 3,072 instances in place of 6,144.
