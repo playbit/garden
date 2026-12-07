@@ -376,7 +376,9 @@ fn presence = {
 
 -- List (docs/ui_plan.md 3.11): ten thousand rows, of which the block is
 -- run for those in view and a few beside them. The line under it says
--- for how many.
+-- for how many. Its scrollbar is the scene's (3.9): the wheel shows it,
+-- and the pointer drags its thumb. Under it a row that scrolls
+-- sideways, whose bar lies along its lower edge.
 fn rows = {
   use std.ui
   heading "Ten thousand rows"
@@ -391,6 +393,13 @@ fn rows = {
   ui.box ui.Box { row = true, gap = 6 } {
     ui.text (number described) INK
     ui.text "rows described" GREY
+  }
+  ui.box ui.Box { row = true, w = 480, h = 56, scroll = true, gap = 8, pad = 8, color = BUBBLE, radius = 6 } {
+    for i in 0..40 {
+      ui.box ui.Box { w = 64, h = ui.FILL, along = ui.Center, across = ui.Center, color = STRIPE, radius = 3 } {
+        if i == 0 then ui.text "Sideways" INK else ui.text (number i) INK
+      }
+    }
   }
 }
 

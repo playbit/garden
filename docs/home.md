@@ -417,7 +417,8 @@ ring is of `scene`.
   gap between children, how the children are placed along and across
   it, a fill colour, and optionally clips or scrolls its content. A box
   that scrolls is the compositor's scroll group: the wheel moves it with
-  no round trip to Home.
+  no round trip to Home, and the scene draws its scrollbar and takes the
+  thumb's drags (docs/m5.md 4).
 - `text`: a run of text in the kit's font and a colour. It may wrap to
   the width it is given, one scene node a line.
 - `icon`: one image of the icon atlas.
