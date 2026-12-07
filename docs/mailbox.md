@@ -296,7 +296,9 @@ sequenceDiagram
   its handle, rights and credits with this one within the bound. Its
   result is 0 when the pull is not made now, and else any `MSG_RECV`'s
   (0 again when a message that waited used the credit, so the result
-  does not tell whether the pull was made; the send's does), and
+  does not tell whether the pull was made: it is made behind a send
+  whose result is 0, and by the time a pending send's TAKEN or CLOSED
+  is on the CQ), and
   standing or counted the cell stays as it was until the pull is made
   (the two flags together are `SYS_E_INVALID`).
   The first `MSG_RECV` a cell makes on an endpoint turns it from standing

@@ -233,11 +233,13 @@ int64_t cell_msg_send_pull_wait(
     int64_t sent = ring->slots[send].result;
     int64_t unread = ring->slots[wait].result;
     cell_assert(sent < 0 ? unread >= 0 : unread > 0); /* it waited unless this send was refused */
-    /* The caller counts the credit by the send's result alone. The pull's
-     * own, checked as any pushed pull's (cell_ring_doorbell), does not
-     * tell whether sv made it: 0 behind a pending or a refused send, and 0
-     * again behind one that completed once a message that waited on the
-     * endpoint used the credit. */
+    /* The caller counts the credit by the send's result alone: out now
+     * behind 0, and out once the send's TAKEN or CLOSED is read behind a
+     * seq. The pull's own, checked as any pushed pull's
+     * (cell_ring_doorbell), does not tell whether sv made it: 0 behind a
+     * refused send or one still pending as the pull is served, and 0 again
+     * behind one that completed once a message that waited on the endpoint
+     * used the credit. */
     return sent;
 }
 

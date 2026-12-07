@@ -2568,6 +2568,50 @@ static void pull_after_parked_wait(void) {
  * after the table has gone round its generations: the TAKEN alone, no
  * credit on that endpoint, whose queued message stays. The op is refused
  * with CANCEL, and with b other than 1. */
+/* What a SYS_RECV_IF_SENT pull made now answers, as any MSG_RECV: the
+ * credits out when nothing waits on the endpoint, and SYS_E_CLOSED with
+ * the CLOSED event when no SEND on the peer exists and the queue is
+ * empty. (0 with a message that waited: pull_if_sent's first case.) */
+static void pull_made_now(void) {
+    struct cell*    a = sv_cell(0);
+    struct cell*    b = sv_cell(1);
+    uint32_t        both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    struct sys_slot ops[2];
+    int64_t         r[2];
+    for (uint32_t closed = 0; closed < 2; closed++) {
+        for (uint32_t k = 0; k < 2; k++) { /* earlier runs' events read, and what they let in */
+            a->ring->cq_tail = a->cq_head;
+            b->ring->cq_tail = b->cq_head;
+            CHECK(mail_op(k, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
+        }
+        a->ring->cq_tail = a->cq_head;
+        b->ring->cq_tail = b->cq_head;
+        uint32_t left, right;
+        object_create_channel(1, 0, &a->share, &left, &right);
+        int64_t ah = give(a, left, both);
+        int64_t bh = give(b, right, closed ? SYS_RIGHT_RECV : both);
+        CHECK(
+            mail_op(
+                0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .flags = SYS_RECV_CANCEL })
+            == 0);
+        uint32_t before = a->cq_head;
+        ops[0] = (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = ah };
+        ops[1] =
+            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = 1, .flags = SYS_RECV_IF_SENT };
+        mail_ops(0, ops, 2, r);
+        CHECK(r[0] == 0);
+        if (closed) {
+            CHECK(r[1] == SYS_E_CLOSED && a->cq_head == before + 1);
+            CHECK(mail_event(a, before)->kind == SYS_EVENT_CLOSED);
+            continue;
+        }
+        CHECK(r[1] == 1 && a->cq_head == before);
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = bh }) == 0);
+        CHECK(a->cq_head == before + 1); /* the credit was out */
+        CHECK(mail_event(a, before)->kind == SYS_EVENT_MESSAGE);
+    }
+}
+
 static void pull_if_sent(void) {
     struct cell*    a = sv_cell(0);
     struct cell*    b = sv_cell(1);
@@ -2675,6 +2719,7 @@ static void pull_if_sent(void) {
             (struct sys_slot){
                 .op = SYS_OP_MSG_RECV, .a = (uint64_t)last, .b = 2, .flags = SYS_RECV_IF_SENT })
         == SYS_E_INVALID);
+    pull_made_now();
     pull_after_parked_wait();
 }
 
