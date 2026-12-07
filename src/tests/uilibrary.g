@@ -4,6 +4,7 @@
 --   ./run.sh incognito=1 _build/tests/uilibrary.g.bin
 -- run: uilibrary: shares of 600 within a minimum and a maximum are 120, 184 and 280, and a share of at most 320 is in the middle
 -- run: uilibrary: a list of 10000 rows described 25, then 19 at its own height, 27 around row 1000, none for a scroll of two rows, and row 5000 brought into view through a description again
+-- run: uilibrary: the list's 27 rows of 10000 described, laid out and compared in <n> us
 -- run: uilibrary: a kept block was described once in five descriptions, once more for a new version, and at each while the pointer was on its press
 -- run: uilibrary: a box came in by two puts, moved with what is in it by one, went out by one put with EXIT and no delete, and its id's next node was put and deleted first
 
@@ -141,6 +142,9 @@ fn lists = {
   frame ()
   assert count == 0
   print "uilibrary: a list of 10000 rows described " first ", then " own " at its own height, " far " around row 1000, none for a scroll of two rows, and row 5000 brought into view through a description again\n"
+  let t0 = cpuTicks ()
+  for _ in 0..20 { frame () }
+  print "uilibrary: the list's 27 rows of 10000 described, laid out and compared in " ((cpuTicks () - t0) * 1000000 / cpuHz () / 20) " us\n"
 }
 
 fn pointer node u32, what std.scene.PointerAction = std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = node, button = std.scene.BUTTON_LEFT, x = 4, y = 4 })

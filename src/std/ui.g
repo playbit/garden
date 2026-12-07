@@ -323,11 +323,6 @@ type El = rec
   boundh bool,
   heldw bool,
   heldh bool,
-  rowh int,
-  rows int,
-  rowfirst int,
-  rowlast int,
-  rowscroll int,
   cursor int,
   node u32,
   gx int,
@@ -476,6 +471,28 @@ fn list k int, b Box, n int, rowh int, body (fn int) = {
   rowsend n last rowh
 }
 
+-- The lists of this description: the element each is, its rows and
+-- their height, the rows described, and where it is to be scrolled to,
+-- one more than the offset, 0 for where it is.
+type Rows = rec
+  el int,
+  rowh int,
+  rows int,
+  first int,
+  last int,
+  scroll int
+
+const LISTS int = 64
+
+global lists arr 64 Rows = arr 64 Rows
+global nlists int = 0
+
+-- The list that element i is, among this description's, or -1.
+fn listof i int -> int = {
+  for l in 0..nlists { if lists[l].el == i then return l }
+  -1
+}
+
 -- The row the next list described is to have in view, -1 for none; and
 -- once a list was described with one, that list's key and the row,
 -- which outlive a description again, until the description is sent.
@@ -514,20 +531,20 @@ fn rows k int, b Box, n int, rowh int -> int, int = {
     rowwish = wantrow
   }
   wantrow = -1
+  var scroll = 0
   if rowkey == els[current].key && rowwish < n then {
     let above = rowwish * rowh
     let below = above + rowh + 2 * padh current
     if above < off then off = above else if below > off + view then off = below - view
     off = clamp off 0 (max 0 (n * rowh + 2 * padh current - view))
-    els[current].rowscroll = off + 1
+    scroll = off + 1
   }
   let top = max 0 (off - padh current)
   let first = clamp (top / rowh - OVERSCAN) 0 n
   let last = clamp ((top + view) / rowh + 1 + OVERSCAN) first n
-  els[current].rowh = rowh
-  els[current].rows = n
-  els[current].rowfirst = first
-  els[current].rowlast = last
+  if nlists == LISTS then panic "ui: FAILED: more than 64 lists in a description\n"
+  lists[nlists] = Rows { el = current, rowh = rowh, rows = n, first = first, last = last, scroll = scroll }
+  nlists = nlists + 1
   if first > 0 then rect Box { w = FILL, h = first * rowh }
   first, last
 }
@@ -1611,7 +1628,8 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
     }
   }
   if els[i].b.scroll && revealing > i then bring i (ref n)
-  if els[i].rowscroll > 0 then n.scrolly = clampf (-f32 (els[i].rowscroll - 1)) (f32 (min 0 (hh - extent i))) 0
+  let l = if els[i].b.scroll then listof i else -1
+  if l >= 0 && lists[l].scroll > 0 then n.scrolly = clampf (-f32 (lists[l].scroll - 1)) (f32 (min 0 (hh - extent i))) 0
   let moves = els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   if moves then motion i (ref n)
   if queue g n 0 0 && moves then {
@@ -1620,11 +1638,11 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
     outs[nout - 1].outx = f32 els[i].b.exitx
     outs[nout - 1].outy = f32 els[i].b.exity
   }
-  if els[i].rowh > 0 then {
-    sent[int g].rowh = els[i].rowh
-    sent[int g].rows = els[i].rows
-    sent[int g].rowfirst = els[i].rowfirst
-    sent[int g].rowlast = els[i].rowlast
+  if l >= 0 then {
+    sent[int g].rowh = lists[l].rowh
+    sent[int g].rows = lists[l].rows
+    sent[int g].rowfirst = lists[l].first
+    sent[int g].rowlast = lists[l].last
     if !inview (int g) n.scrolly n.h then {
       changed = true
       relist = true
@@ -1900,6 +1918,13 @@ fn describe body (fn) = {
 }
 
 -- Deliver changed nodes in order to a local tree or to the scene writer.
+-- The records a node is sent as, in their order: one whose id an exit's
+-- node had is first put and deleted as an empty group, which takes
+-- whatever the scene still held under that id; one that comes in from
+-- somewhere (Box's enterx, entery) is put there with no motion and then
+-- at its place with its own, in one present (cell/scene.h, "Motion").
+-- One write of the caller's block serves all four, since a block is
+-- inlined where it is called.
 fn changes write (fn bool, u32, scene.Node, str) = {
   let started = cpuTicks ()
   stamp = stamp + 1
@@ -1933,32 +1958,30 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     let bytes = payload o
     let id = int o.id
     let fresh = !sent[id].shown
-    var steps = buffer 4 Step
-    if leaving[id] then {
-      let was = scene.Node { id = o.id, kind = scene.Group }
-      push steps Step { n = was }
-      push steps Step { remove = true, n = was }
+    let was = leaving[id]
+    let sends = update o.id o.n bytes
+    let comes = sends && fresh && (o.inx != 0 || o.iny != 0)
+    if was then {
       leaving[id] = false
       puts = puts + 1
       deletes = deletes + 1
     }
-    if update o.id o.n bytes then {
-      if fresh && (o.inx != 0 || o.iny != 0) then {
-        var start = sent[id].n
-        start.x = start.x + o.inx
-        start.y = start.y + o.iny
-        start.curve = scene.NoCurve
-        start.duration = 0
-        start.bounce = 0
-        push steps Step { n = start, text = true }
-        puts = puts + 1
-      }
-      push steps Step { n = sent[id].n, text = true }
-    }
+    if comes then puts = puts + 1
     sent[id].outx = o.outx
     sent[id].outy = o.outy
-    for k in 0..steps.len {
-      write steps[k].remove o.id steps[k].n (if steps[k].text then bytes else "")
+    if was || sends then {
+      for k in 0..4 {
+        if k < 2 && !was || k == 2 && !comes || k == 3 && !sends then continue
+        var n = if k < 2 then scene.Node { id = o.id, kind = scene.Group } else sent[id].n
+        if k == 2 then {
+          n.x = n.x + o.inx
+          n.y = n.y + o.iny
+          n.curve = scene.NoCurve
+          n.duration = 0
+          n.bounce = 0
+        }
+        write (k == 1) o.id n (if k >= 2 then bytes else "")
+      }
     }
   }
   sweep { remove id n => write remove id n "" }
@@ -1972,14 +1995,6 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   reconcileticks = cpuTicks () - started
 }
 
--- A record a node of the description is sent as: a put, with its text
--- or without, or a delete. A node whose id an exit's node had is first
--- put and deleted, which takes whatever the scene still held under that
--- id; one that comes in from somewhere (Box's enterx, entery) is put
--- there with no motion and then at its place with its own, in one
--- present (cell/scene.h, "Motion").
-type Step = rec remove bool, n scene.Node, text bool
-
 fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placements[o.off..o.off + o.len] else pool[o.off..o.off + o.len]
 
 -- A new description: the root, the window's size, open; what it reads
@@ -1987,6 +2002,7 @@ fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placement
 fn begin = {
   latin.begin ()
   describing = describing + 1
+  nlists = 0
   kepttop = 0
   kepttexttop = 0
   memoat = -1
