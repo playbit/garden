@@ -71,9 +71,13 @@ fn geometry = {
   assert (store.rail i 0 true 1).span == 0 && (store.rail i 1 true 1).span == 98
   let _ = group 18 300 18 0
   assert (store.rail i 1 true 1).span == 98
-  let _ = group 26 0 260 0
+  let _ = group 20 0 200 0
   r = store.rail i 0 true 1
-  assert r.span == 24 && r.thumb == 24
+  assert r.span == 18 && r.thumb == 18
+  let _ = group 16 300 16 0
+  assert (store.rail i 1 false 1).span == 0 && (store.rail i 1 true 1).span == 0
+  let _ = group 17 300 17 0
+  assert (store.rail i 1 false 1).span == 92
   print "scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls\n"
 }
 

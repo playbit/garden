@@ -1362,7 +1362,9 @@ fn barsgo k int -> bool = {
 -- An edge too short for a thin thumb's rail has no bar, wide or thin:
 -- the pointer on one bar never brings the other. Where both axes
 -- scroll, that is an edge too short for the rail beside the corner,
--- and the other axis's bar then has the corner too.
+-- and the other axis's bar then has the corner too. A group no thicker
+-- across a bar than its band, BAR_STRIP, has none along that edge: the
+-- band would take the pointer from all of it.
 type Rail = rec
   start f32,
   span f32,
@@ -1386,7 +1388,7 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let start = BAR_CENTER - thick / 2
   let thin = BAR_CENTER - BAR_THIN / 2
   let both = across > other
-  if !(more > 0) || !(view - thin - (if both then BAR_CORNER else thin) > 0) || !(scale > 0) then return Rail { }
+  if !(more > 0) || !(view - thin - (if both then BAR_CORNER else thin) > 0) || !(other > BAR_STRIP) || !(scale > 0) then return Rail { }
   let len = view - start - (if both && other - thin - BAR_CORNER > 0 then BAR_CORNER else start)
   let share = len * view / content
   let thumb = snap (paint.low len (paint.high BAR_MIN share)) scale
