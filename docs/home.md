@@ -596,6 +596,7 @@ entries, is shown whole.
 
 **What the compositor does not draw**, and so Home does without: round
 corners, strokes (a rule is a thin RECT), and opacity of a group.
+[The plan that changes this](ui_plan.md)
 
 ## 6) Home's reach
 
