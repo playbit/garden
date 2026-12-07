@@ -716,9 +716,10 @@ const SURFACE u32 = 1
 -- multiple of 8 says it is that much longer than its data.
 --
 -- What waits is compiled into each place that calls it (docs/lang.md,
--- "Scheduler"), and a program has a call of this for every command it
--- sends. So frame, tell and take are each as little as waits, around
--- functions that do the rest: framed, write, due and took.
+-- "Scheduler"), and a program has a call of this, through flush, at
+-- every call that sends its batch: one that waits, writes data or
+-- presents. So frame, tell and take are each as little as waits,
+-- around functions that do the rest: framed, write, due and took.
 fn frame g ref Gpu, kind u16, a str, b str, c str = {
   let size = framed a b c
   while QUEUE - (g.ourhead - g.ourtail) < size {
@@ -794,16 +795,18 @@ fn note g ref Gpu, n Note = {
   g.ourtail = tail
 }
 
--- The next frame of the gpu cell's queue, read in place, or copied into
--- got when it wraps around the queue's end: false when there is none.
--- into is where a mapped range that arrives goes (std.wgpu.buffer.mapasync).
+-- The next frame of the gpu cell's queue taken (took), and the note
+-- that is then due sent: false when there is none.
 fn take g ref Gpu, into view byte -> bool = {
   if !took g into then return false
   tell g
   true
 }
 
--- take's frame, read and counted as read: false when there is none.
+-- The next frame of the gpu cell's queue, read in place, or copied into
+-- got when it wraps around the queue's end, and counted as read: false
+-- when there is none. into is where a mapped range that arrives goes
+-- (std.wgpu.buffer.mapasync).
 fn took g ref Gpu, into view byte -> bool = {
   if g.theirhead == g.theirtail then return false
   let o = g.theirtail % QUEUE

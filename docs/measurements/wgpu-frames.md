@@ -3,8 +3,9 @@
 `std.wgpu.frame` writes a frame into a cell's queue to the GPU cell and
 waits for room, `tell` sends the note that is due and `take` reads a
 frame that arrived. A function that waits is compiled into each place
-that calls it (docs/lang.md, "Scheduler"), and a program calls `frame`
-for every command it sends. The three did all their work in their own
+that calls it (docs/lang.md, "Scheduler"), and a program calls `frame`,
+through `flush`, wherever it sends its batch of commands: at each call
+that waits, writes data or presents. The three did all their work in their own
 bodies. Now each is as little as waits, a loop, a send and a recv,
 around functions that wait for nothing and are compiled once (`framed`,
 `write`, `due`, `took`). Before is Garden `7e85f2ed`. After is this
@@ -57,8 +58,8 @@ most. The draw alone is two series, of six and of twelve boots each.
 
 The first six boots had three of the medians a twentieth higher after,
 inside each other's ranges, which is why the twelve more were run: over
-those the medians are within a fortieth of each other, some higher and
-some lower. A frame's commands go through a few calls of `frame`, since
+those the medians are within a thirtieth of each other, some higher
+and some lower. A frame's commands go through a few calls of `frame`, since
 the painter batches them, so a call more a frame is not seen.
 
 ## Home's first frame
