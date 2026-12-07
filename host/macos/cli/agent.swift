@@ -62,9 +62,10 @@ import Foundation
 let agentName = "Claude"
 let getClaude = "https://claude.com/claude-code"
 
-// The model and reasoning effort the harness is asked for, so that a thread
-// is answered by them and not by whatever the person's Claude Code settings
-// name: Opus at high effort.
+// The model and reasoning effort the harness is asked for, Opus at high
+// effort, in place of the model the person's Claude Code settings name.
+// Claude Code's CLAUDE_CODE_EFFORT_LEVEL still overrides the effort, and a
+// maxEffortLevel in its settings still caps it.
 let agentModel = "opus"
 let agentEffort = "high"
 
