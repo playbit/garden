@@ -289,6 +289,7 @@ static int64_t seal(struct vm* vm, const char** why) {
     struct linux_pollfd fds[] = {
         { .fd = vm->listener, .events = LINUX_POLLIN }, { .fd = vm->pidfd, .events = LINUX_POLLIN }
     };
+    *why = "ppoll for a sealed cell's first call";
     do {
         r = linux_ppoll(fds, 2, NULL);
     } while (r == -LINUX_EINTR);

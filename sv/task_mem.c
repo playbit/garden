@@ -154,7 +154,7 @@ int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why) {
 int64_t task_map(int pidfd, uint64_t va, uint64_t size, const uint8_t* host, int prot) {
     struct garden_task_range r = { pidfd, (unsigned int)prot, va, size, (uintptr_t)host };
     int64_t                  result = linux_ioctl(pages_fd, GARDEN_TASK_MAP, &r);
-    /* The task may have called exit before sv heard its pipe close. Its
+    /* The task may have called exit before sv saw it end. Its
      * mm vanished with it, so no grant remains for another cell to see. */
     return result == -3 /* ESRCH */ ? 1 : result;
 }

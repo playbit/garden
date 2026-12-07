@@ -1041,7 +1041,7 @@ static uint64_t descriptors_raise(void) {
  * The highest number is the machine's memory to say, as the number of
  * cells is. A table is 8.25 bytes a descriptor, the file's pointer and
  * two bits, with a bit more for each 64, and a power of two of them: for
- * every index, 262,208 descriptors, it is 524,288 and 4.25 MiB of the
+ * every index, 393,280 descriptors, it is 524,288 and 4.25 MiB of the
  * kernel's, measured, eight cells that wait. So it is sized for the slots
  * the machine could come to: its room now, before any cell, over
  * SV_SLOT_LEAST, 128 KiB, which is less than a slot's part of sv's own
@@ -1049,7 +1049,7 @@ static uint64_t descriptors_raise(void) {
  * the run once a cell has been in it, about 0.5 MiB ("The cells' limit"
  * above); and no more than the limit of slots, nor than the descriptors
  * sv may open (fds, descriptors_raise's). On 2,048 MiB that is about
- * 14,300 slots and a table of 32,768, 256 KiB, on a machine whose room
+ * 14,300 slots and a table of 65,536, 512 KiB, on a machine whose room
  * is 4,100 to 4,500 cells that wait, by its size over 0.40 to 0.44 MiB.
  * A run that came past it all the same would have its table grown by the
  * kernel as before, with the wait: slower once, and nothing else.

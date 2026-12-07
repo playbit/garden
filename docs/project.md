@@ -177,7 +177,7 @@ flowchart TB
    operations. Applications submit scene records and GPU commands in batches.
 4. **Confine the task before loading the program.** A fixed launcher keeps
    just the pipe end of its seal, installs its fault handler and a seccomp
-   filter. Linux then allows exit, signal return and a write to that pipe,
+   filter, whose listener `sv` takes from it. Linux then allows exit, signal return and a write to that pipe,
    and hands one more call to `sv`'s listener for the filter (seccomp user
    notification): the doorbell. Strict seccomp allowed read and any write
    besides; it gave `sv` no way to answer a cell on the cell's CPU, and the

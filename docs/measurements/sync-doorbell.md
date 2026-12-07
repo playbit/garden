@@ -1,4 +1,4 @@
-# 2026-12-06, a doorbell answered on the cell's CPU: seccomp user notification in synchronous mode
+# 2026-12-06, a doorbell answered on the cell's CPU, ns per round trip
 
 A cell's doorbell, its page fault and its fault-slot call are one system
 call that the launcher's seccomp filter hands to `sv`'s listener, in place
@@ -15,7 +15,8 @@ PT, load average 3.4 to 6.1, no other Garden VM running, `incognito=1`.
 Before: `main` at b061530 with the kernel of `linux/package` (Image sha256
 76bad647…89ee). After: this change at 819ca05 with the kernel that
 `linux/build.sh` built from it (package sha256 b0d483fd…fbc3, Image
-bb03cd07…b879). Two worktrees, booted turn and turn about. ns.
+bb03cd07…b879). Two worktrees, booted turn and turn about; every run
+completed. ns.
 
 | Measure | Before | After |
 |---|---|---|
@@ -35,14 +36,16 @@ about 20 times less. Before, each of those paid the wake of a thread
 asleep on another CPU, which costs an idle vCPU's exit through the host.
 A round trip that wakes the peer's own thread, two doorbells a side or
 G's `tests.ping` whose send is its own doorbell, still pays that wake
-once a side: 19 to 20 µs where it was 85 to 97, which is what the G
-runtime's one doorbell per park is to take next. The before column's
-hello is on the high side of its records (22 to 25 µs).
+once a side: 18.8 to 20.0 µs where it was 85 to 97, which is what the G
+runtime's one doorbell per park is to take next. Two of the before
+column's three hello boots, 32.6 and 33.7 µs, are above its records (22 to
+25 µs, the README's series): against those, the exit is about 20 times
+less, not 28.
 
 ## What the mechanism costs, in isolation
 
-A standalone program run as `/init` of the Garden VM, not in the tree
-(tripbench), replays the protocol between two processes and times a
+A standalone program run as `/init` of the Garden VM, kept out of the
+tree (tripbench, an experiment that cannot be rerun from here), replays the protocol between two processes and times a
 trip, 20,000 after 2,000 untimed, three passes in each of three boots,
 4:20 PM PT, load 12 to 14 with another Garden VM running, the kernel of
 `linux/package` (it already has `CONFIG_SECCOMP_FILTER`). ns per trip:

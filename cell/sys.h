@@ -169,9 +169,9 @@
  * (sv/main.c, "The cells' limit"); this bounds the table's directory.
  * 131,072: a small cell is 0.40 to 0.44 MiB of the host's memory
  * (docs/measurements/gc-sections.md), so the index space is 51 to
- * 56 GiB of them, more than a host this runs on has; its two
- * descriptors a cell are a quarter of the kernel's default ceiling for a
- * process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
+ * 56 GiB of them, more than a host this runs on has; its three
+ * descriptors a cell are three eighths of the kernel's default ceiling
+ * for a process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
  * 64 slots, is 16 KiB of sv. Not more, since nothing could use it, and a
  * larger number is this line and nothing else. What a host reaches first
  * on the way there is the kernel's count of a process's mappings, 65,530
