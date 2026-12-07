@@ -76,7 +76,7 @@ fn closed x int, y int -> int = {
 -- name, a literal, a ")" or a "]", an upper-case name too, after else if
 -- and in an if let, and renders as then {. Any other "{" in a condition
 -- is a construction or a block argument, as before then follows it.
-fn braces x int, ok bool, bs arr 2 bool, o opt int, xs arr 3 int, k Kind -> int = {
+fn braces x int, ok bool, bs arr 2 bool, o opt int, xs arr 3 int -> int = {
   var n = 0
   if ok { n = 1 }
   if x == 0 {
@@ -93,8 +93,8 @@ fn braces x int, ok bool, bs arr 2 bool, o opt int, xs arr 3 int, k Kind -> int 
   if yes { ok } { n = 8 }
   if !yes { ok } && ok { n = 9 } else if yes { ok } then { n = 10 }
   if let v = pick { o } { n = v }
-  if k == Ok { n = 11 }
-  if k == Bad {
+  if x < MAX { n = 11 }
+  if x > MAX {
     n = 12
   }
   if if ok then yes { ok } else false { n = 13 }
@@ -102,7 +102,7 @@ fn braces x int, ok bool, bs arr 2 bool, o opt int, xs arr 3 int, k Kind -> int 
   else { n = 15 }
   n
 }
-type Kind = enum Ok | Bad
+const MAX int = 3
 fn yes f (fn -> bool) -> bool = f ()
 fn pick f (fn -> opt int) -> opt int = f ()
 fn alike p Pair -> bool = p.a == p.b

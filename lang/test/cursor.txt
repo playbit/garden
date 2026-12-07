@@ -24,6 +24,12 @@ viable	fn f = {\n  if c {\n    x = 1
 final	fn f x int {
 final	fn f = {\n  for i in 0..3 { if i\n
 final	fn f = {\n  if c then x = 1;\n  else x = 2
+# An unclosed "{" in an if's condition: its insides parse alike as a
+# block argument or a then branch, so an error inside is final.
+final	fn f = {\n  if has xs { y =>\n    let = 0\n
+final	fn f = {\n  if c { )
+final	fn f = {\n  if has xs { y => )
+final	fn f = {\n  if c {\n    x = 1\n    let = 2\n
 final	fn f = {\n  )
 # Complete: definitions that parse as they stand.
 complete	fn f x int -> int = {\n  x * 2\n}

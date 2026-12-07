@@ -985,22 +985,46 @@ static uint32_t parse_block(struct parser* p);
 /* Whether the braces that open at pos close where a branch ends: before a
  * ";" (a line's end among them), an else, a "}" or the end. In an if's
  * condition such a "{" begins the then branch; any other continues the
- * condition, as a construction or a block argument, and is followed by
- * then or by more of it, as the text of an if always was before. */
-static int ends_branch(const struct parser* p, uint32_t pos) {
+ * condition, as a construction (cons, after an upper-case name) or a block
+ * argument, and is followed by then or by more of it, as the text of an if
+ * always was before. */
+static int ends_branch(const struct parser* p, uint32_t pos, int cons) {
+    /* The tokens before the cursor's edge, read without marking the cursor:
+     * a block parses alike as a block argument and as a then branch, so only
+     * the token after its "}" decides, and that is read with kind_at, which
+     * marks it. A construction's fields do not parse as a block does: one
+     * the edge cuts is read as a construction, as before, and the cursor
+     * marked, since its "}" can still make it the then branch. */
+    uint32_t end = p->u->tok_count;
+    if (p->u->cursor_edge != 0 && p->u->cursor_edge - 1 < end) {
+        end = p->u->cursor_edge - 1;
+    }
     uint32_t depth = 0;
     uint32_t k = pos;
-    /* Bound: the text's tokens; kind_at is T_EOF past them. */
-    for (;; k++) {
-        uint8_t t = kind_at(p, k);
-        if (t == T_EOF) {
-            return 1;
-        }
+    /* Bound: the tokens to the end, the edge or the next definition, which
+     * a brace never spans, so that a parse with unclosed braces stays
+     * linear in its definitions. */
+    for (; k < end; k++) {
+        uint8_t t = p->u->toks[k].kind;
         if (t == T_LBRACE) {
             depth++;
         } else if (t == T_RBRACE && --depth == 0) {
             break;
+        } else if (t == T_SEMI && k + 1 < end) {
+            uint8_t d = p->u->toks[k + 1].kind;
+            if (d == T_FN || d == T_TYPE || d == T_GLOBAL || d == T_PERSIST || d == T_CONST
+                || d == T_RAW)
+            {
+                return 1;
+            }
         }
+    }
+    if (k >= end && end < p->u->tok_count && cons) {
+        (void)tok_at(p, end); /* the edge: what follows decides */
+        return 0;
+    }
+    if (k >= end) {
+        return 1; /* unclosed: an error either way, or the edge inside a block */
     }
     uint8_t next = kind_at(p, k + 1);
     return next == T_SEMI || next == T_ELSE || next == T_RBRACE || next == T_EOF;
@@ -1009,8 +1033,8 @@ static int ends_branch(const struct parser* p, uint32_t pos) {
 /* Whether a "{" here continues the expression, as a block argument or, after
  * an upper-case name, a construction: anywhere but a for, while or match
  * header, and in an if's condition unless it begins the then branch. */
-static int takes_brace(const struct parser* p) {
-    return p->nobrace == NB_NONE || (p->nobrace == NB_BLOCK && !ends_branch(p, p->pos));
+static int takes_brace(const struct parser* p, int cons) {
+    return p->nobrace == NB_NONE || (p->nobrace == NB_BLOCK && !ends_branch(p, p->pos, cons));
 }
 
 /* Whether the current token can begin an atom: a literal, a name, "(" or a
@@ -1026,7 +1050,7 @@ static int starts_atom(const struct parser* p) {
         case T_FALSE:
         case T_FULL:
         case T_LPAREN: return 1;
-        case T_LBRACE: return takes_brace(p);
+        case T_LBRACE: return takes_brace(p, 0);
         default:       return 0;
     }
 }
@@ -1177,7 +1201,7 @@ static uint32_t parse_atom(struct parser* p) {
         case T_LOWER: n = leaf(p, N_NAME); break;
         case T_UPPER:
             n = leaf(p, N_NAME);
-            if (kind(p) == T_LBRACE && takes_brace(p)) {
+            if (kind(p) == T_LBRACE && takes_brace(p, 1)) {
                 n = parse_cons(p, p->u->nodes[n].tok);
             }
             break;
@@ -1213,7 +1237,7 @@ static uint32_t parse_atom(struct parser* p) {
                 uint32_t name = p->pos;
                 p->u->toks[name].qual = 1;
                 n = leaf(p, N_NAME);
-                if (n != 0 && kind(p) == T_LBRACE && takes_brace(p)) {
+                if (n != 0 && kind(p) == T_LBRACE && takes_brace(p, 1)) {
                     n = parse_cons(p, name);
                     if (n != 0) {
                         p->u->nodes[n].b = q;
@@ -1308,8 +1332,9 @@ static uint32_t parse_if(struct parser* p) {
     /* Decision (lang.md 2): a "{" whose braces close where a branch ends
      * (ends_branch) ends the condition and begins the then branch, as if
      * then stood before it; any other is a construction or a block argument,
-     * as before. The then branch is read as anywhere, so that an if in a
-     * condition takes a block argument in its then branch as it always did. */
+     * as before. The then branch is read as anywhere but in a for, while or
+     * match header, as it always was: an if in a condition takes a block
+     * argument in its then branch, and one in a header does not. */
     int saved = p->nobrace;
     p->nobrace = NB_BLOCK;
     uint32_t cond = parse_expr(p);
@@ -1317,7 +1342,7 @@ static uint32_t parse_if(struct parser* p) {
     if (cond == 0 || (kind(p) != T_LBRACE && expect(p, T_THEN, "\"then\"") == 0)) {
         return 0;
     }
-    p->nobrace = NB_NONE;
+    p->nobrace = saved == NB_ALL ? NB_ALL : NB_NONE;
     uint32_t then = parse_stmt(p);
     p->nobrace = saved;
     if (then == 0) {
