@@ -1,4 +1,11 @@
-"""Exercise the real Home composer on a fresh incognito instance; save PNGs in argv[1]."""
+"""Exercise the real Home composer on a fresh incognito instance; save PNGs in argv[1].
+
+Home's text is Inter at 13.75 units, shaped in the program and sent as glyph
+runs (docs/home.md 5). Each case reads `garden tree glyphs`, which prints a
+run's placements in 26.6 from its origin and the text its row's first run
+says, and compares the placements with an independent HarfBuzz shape of the
+same text at the weight shown.
+"""
 from itertools import groupby
 from pathlib import Path
 import re
@@ -17,8 +24,17 @@ from home_clipboard import Clipboard
 SAMPLE = "AV office -> x́"
 PARAGRAPH = "A narrow paragraph: office -> x́ with several words and visible ink."
 RUN = re.compile(r"glyph-run at (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) ([\d.]+)x([\d.]+) visible \S+ \S+ color (\w+) (.*)$")
+PLACED = re.compile(r"(\d+)@(-?\d+),(-?\d+)")
 BLACK = "3c00000000000000"
 WHITE = "3c003c003c003c00"
+# std.ui.latin: a line 16 units high, its baseline 13 under its top, text Medium.
+LINE, BASE, MEDIUM = 16, 13, 500
+# The composer's field: its text starts at x 1028 on the line whose top is
+# at y 755, in a field 240 wide with 8 on each side (sys.home.panel).
+FIELDX, FIELDY = 1028, 755
+# The console lines that say the kit left something out (std.ui).
+DROPS = ("nodes of the description are not shown", "elements in a description: the last",
+         "bytes of text in a description: the rest is cut")
 
 
 class Home(Clipboard):
@@ -32,8 +48,9 @@ class Home(Clipboard):
         return super().garden(instance, op, *args)
 
 
-def wait(read, accept):
-    deadline = time.monotonic() + 12
+def wait(read, accept, seconds=40):
+    deadline = time.monotonic() + seconds
+    result = None
     while time.monotonic() < deadline:
         try:
             result = read()
@@ -41,30 +58,165 @@ def wait(read, accept):
                 return result
         except subprocess.CalledProcessError as error:
             result = error.stderr
-        time.sleep(.08)
-    raise AssertionError(result)
+        time.sleep(.15)
+    raise AssertionError(result if result is None or len(result) < 6000 else result[-6000:])
+
+
+def fixed(v):
+    """Font units (2048 an em) at 13.75 units in 26.6, as std.ui.latin.fixed: toward zero."""
+    n = v * 880 + (1024 if v >= 0 else -1024)
+    return n // 2048 if n >= 0 else -(-n // 2048)
+
+
+def pixel(v):
+    return (fixed(v) + 32) // 64
+
+
+class Run:
+    def __init__(self, m):
+        self.x, self.y, self.w, self.h = (round(float(v)) for v in m.groups()[:4])
+        self.ink = m[5]
+        tail = m[6]
+        self.glyphs = []
+        at = 0
+        while True:
+            p = PLACED.match(tail, at)
+            if p is None:
+                break
+            gid, dx, dy = map(int, p.groups())
+            # The glyph's origin on the screen, in 26.6.
+            self.glyphs.append((gid, self.x * 64 + dx, self.y * 64 + dy))
+            at = p.end()
+            while at < len(tail) and tail[at] == " ":
+                at += 1
+        rest = tail[at:]
+        self.said = rest[1:-1] if rest.startswith('"') and rest.endswith('"') else None
+        self.ids = [g[0] for g in self.glyphs]
+        # The baseline of the run's row, in whole units.
+        self.base = (self.glyphs[0][2] + 32) // 64 if self.glyphs else None
 
 
 def runs(tree):
     for line in tree.splitlines():
         m = RUN.search(line)
         if m:
-            x, y, w, h = (round(float(v)) for v in m.groups()[:4])
-            glyphs = [tuple(map(int, re.split(r"[@,]", s))) for s in m[6].split()]
-            yield x, y, w, h, m[5], glyphs
+            yield Run(m)
 
 
-def verify_row(font, text, nodes, weight=400):
-    ref = shape(font, text.encode(), weight=weight)
-    origins = [(gid, (x - nodes[0][0]) * 64 + dx, dy) for x, y, w, h, ink, gs in nodes
-               for gid, dx, dy in gs]
+def rows(tree, ink=None):
+    """The runs of the tree by the baseline of their row, in its order."""
+    found = {}
+    for n in runs(tree):
+        if ink is None or n.ink == ink:
+            found.setdefault(n.base, []).append(n)
+    return found
+
+
+def composer(tree):
+    return [n for n in runs(tree) if n.base == FIELDY + BASE and n.x >= FIELDX - 16]
+
+
+def reference(font, text, weight=MEDIUM):
+    """HarfBuzz's glyphs of text, each its id, cluster, pen, dx, dy and advance in font units."""
     pen = 0
-    expected = []
-    for g in ref:
-        expected.append((g["g"], ((pen + g["dx"]) * 14 * 64 + 1024) // 2048,
-                         14 * 64 - (g["dy"] * 14 * 64 + 1024) // 2048))
+    out = []
+    for g in shape(font, text.encode(), weight=weight):
+        out.append((g["g"], g["cl"], pen, g["dx"], g["dy"], g["ax"]))
         pen += g["ax"]
-    assert origins == expected, (text, origins, expected)
+    return out, pen
+
+
+def verify(glyphs, nodes, x0=None, top=None):
+    """The placements of nodes are the reference glyphs, from one pen: each
+    origin a whole unit from where the reference puts it, the same for all,
+    x0 and the line's top when given. Return the row's left and top."""
+    got = [g for n in nodes for g in n.glyphs]
+    first = glyphs[0][2] if glyphs else 0
+    want = [(gid, fixed(pen - first + dx), -fixed(dy)) for gid, cl, pen, dx, dy, ax in glyphs]
+    assert [g[0] for g in got] == [w[0] for w in want], ([g[0] for g in got], [w[0] for w in want])
+    xs = {g[1] - w[1] for g, w in zip(got, want)}
+    ys = {g[2] - w[2] for g, w in zip(got, want)}
+    assert len(xs) == 1 and len(ys) == 1, (got, want)
+    left, base = xs.pop(), ys.pop()
+    assert left % 64 == 0 and base % 64 == 0, (left, base)
+    if x0 is not None:
+        assert left == x0 * 64, (left // 64, x0)
+    if top is not None:
+        assert base == (top + BASE) * 64, (base // 64 - BASE, top)
+    return left // 64, base // 64 - BASE
+
+
+def verify_row(font, text, nodes, weight=MEDIUM, x0=None, top=None):
+    glyphs, _ = reference(font, text, weight)
+    return verify(glyphs, nodes, x0, top)
+
+
+def stops(text):
+    """The editing grapheme boundaries of text in bytes, for the few kinds of
+    character these cases use: a mark, joiner or selector joins what is before it."""
+    data = text.encode()
+    joins = lambda cp: (0x300 <= cp <= 0x36F or 0x20D0 <= cp <= 0x20FF or cp in (0x200C, 0x200D)
+                        or 0xFE00 <= cp <= 0xFE0F)
+    out = [0]
+    b = 0
+    for ch in text:
+        if b and not joins(ord(ch)):
+            out.append(b)
+        b += len(ch.encode())
+    out.append(len(data))
+    return sorted(set(out))
+
+
+def caretx(glyphs, advance, length, bounds, index):
+    """std.text.caretx: the pen at the cluster that starts at index, else a
+    share of a ligature's advance by the graphemes before index."""
+    i = 0
+    while i < len(glyphs):
+        gid, cl, pen = glyphs[i][:3]
+        j = i + 1
+        while j < len(glyphs) and glyphs[j][1] == cl:
+            j += 1
+        end = length if j == len(glyphs) else glyphs[j][1]
+        if index <= cl:
+            return pen
+        if index < end:
+            inside = [b for b in bounds if cl < b <= end]
+            before = len([b for b in inside if b <= index])
+            right = advance if j == len(glyphs) else glyphs[j][2]
+            return pen + (right - pen) * before // len(inside)
+        i = j
+    return advance
+
+
+def wrap(glyphs, advance, text, width):
+    """std.ui.latin.wrap over the whole line: each row's glyphs, start to end."""
+    data = text.encode()
+    bounds = set(stops(text))
+    out = []
+    first = 0
+    while first < len(glyphs):
+        space = -1
+        i = first
+        cut = None
+        while i < len(glyphs):
+            cl = glyphs[i][1]
+            j = i + 1
+            while j < len(glyphs):
+                c = glyphs[j][1]
+                if c != cl and c in bounds:
+                    break
+                j += 1
+            right = advance if j == len(glyphs) else glyphs[j][2]
+            if j == i + 1 and data[cl] == 32 and i > first:
+                space = i
+            if (right - glyphs[first][2]) * 880 > width * 64 * 2048:
+                cut = (space, space + 1) if space >= 0 else (j, j) if i == first else (i, i)
+                break
+            i = j
+        end, nxt = cut if cut else (i, i)
+        out.append((first, end))
+        first = nxt
+    return out
 
 
 # Each tuple is a whole editing grapheme, with its requested presentation.
@@ -76,43 +228,46 @@ MIXED = [("A", False), ("©︎", False), (" ", False), ("©️", True), (" ", Fa
 def mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot):
     noto = ROOT / "src/sys/noto-emoji.ttf"
     text = "".join(s for s, _ in MIXED)
-    def reference(graphemes):
+    def mixed(graphemes, weight):
         offset = pen = 0
         expected = []
         for color, group in groupby(graphemes, key=lambda item: item[1]):
             span = "".join(cluster for cluster, _ in group).encode()
-            for glyph in shape(noto if color else font, span):
-                expected.append((int(color), glyph["g"], offset + glyph["cl"], pen, glyph["ax"]))
+            for glyph in shape(noto if color else font, span, weight=weight):
+                expected.append((int(color), glyph["g"], offset + glyph["cl"], pen, glyph["ax"], glyph["dx"]))
                 pen += glyph["ax"]
             offset += len(span)
         return expected, pen
 
-    origin = lambda units: (units * 14 * 64 + 1024) // 2048
-    expected, pen = reference(MIXED)
-    stops = [1028]
-    offset = 0
-    for cluster, _ in MIXED:
-        offset += len(cluster.encode())
-        at = next((p for _, _, cl, p, _ in expected if cl >= offset), pen)
-        stops.append(1028 + (origin(at) + 32) // 64)
-
-    loaded = cli("load", "-w", "10", "_build/tests/emoji.g.bin")
+    # tests.emoji shapes at the face's default instance, Regular.
+    console, _ = mixed(MIXED, 400)
+    loaded = cli("load", "-w", "20", "_build/tests/emoji.g.bin")
     assert "exited with 0" in loaded, loaded
     transcript = cli("console", "-l", "100")
     got = [tuple(map(int, m.groups())) for m in
            re.finditer(r"mixed glyph (\d+) (\d+) (\d+) (\d+) (\d+)", transcript)]
-    assert got == expected, (got, expected)
+    assert got == [e[:5] for e in console], (got, console)
+
+    # Home's field draws it at the panel's weight, Medium.
+    expected, pen = mixed(MIXED, MEDIUM)
+    marks = [FIELDX]
+    offset = 0
+    for cluster, _ in MIXED:
+        offset += len(cluster.encode())
+        at = next((p for _, _, cl, p, _, _ in expected if cl >= offset), pen)
+        marks.append(FIELDX + pixel(at))
 
     focus()
     home.paste(name, text)
-    nodes = [n for n in runs(caret(stops[-1])) if n[1] == 755]
-    origins = [(gid, (x - 1028) * 64 + dx, dy) for x, y, w, h, ink, gs in nodes for gid, dx, dy in gs]
-    assert origins == [(g, origin(p), 896) for color, g, cl, p, advance in expected]
+    nodes = composer(caret(marks[-1]))
+    origins = [g for n in nodes for g in n.glyphs]
+    assert origins == [(g, FIELDX * 64 + fixed(p + dx), (FIELDY + BASE) * 64)
+                       for color, g, cl, p, advance, dx in expected], (origins, expected)
     shot("mixed-emoji")
     px = png(out / "mixed-emoji.png")
     def colors(cluster):
         i = next(i for i, item in enumerate(MIXED) if item[0] == cluster)
-        return [px(x, y) for x in range(stops[i], stops[i + 1]) for y in range(756, 772)]
+        return [px(x, y) for x in range(marks[i], marks[i + 1]) for y in range(FIELDY, FIELDY + LINE)]
     def blue(c):
         return c[2] > c[0] + 50 and c[2] > c[1] + 25
     def yellow(c):
@@ -123,30 +278,30 @@ def mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot):
     assert any(r > g + 70 and r > b + 40 for r, g, b in colors("🇪🇨"))
     assert any(max(c) < 48 for c in colors("Z"))
 
-    for x in reversed(stops[:-1]):
+    for x in reversed(marks[:-1]):
         key(105)
         caret(x)
-    for x in stops[1:]:
+    for x in marks[1:]:
         key(106)
         caret(x)
     for count in reversed(range(len(MIXED))):
         key(14)
         # Removing the last grapheme can change its neighbour's kerning.
-        _, end = reference(MIXED[:count])
-        caret(1028 + (origin(end) + 32) // 64)
+        _, end = mixed(MIXED[:count], MEDIUM)
+        caret(FIELDX + pixel(end))
 
     home.paste(name, "A🇸🇪🇪🇨Z")
     key(102)
     key(106)
     for remaining in (["🇪🇨", "Z"], ["Z"]):
         key(111)
-        wanted = [shape(font, b"A")[0]["g"]] + [
-            shape(font if c == "Z" else noto, c.encode())[0]["g"] for c in remaining]
-        wait(tree, lambda t: [g for n in runs(t) if n[1] == 755 for g, dx, dy in n[-1]] == wanted)
+        wanted = [shape(font, b"A", weight=MEDIUM)[0]["g"]] + [
+            shape(font if c == "Z" else noto, c.encode(), weight=MEDIUM)[0]["g"] for c in remaining]
+        wait(tree, lambda t: [g for n in composer(t) for g in n.ids] == wanted)
     key(107)
     key(14)
     key(14)
-    caret(1028)
+    caret(FIELDX)
     print("Home mixed Inter and Noto: reference clusters and advances, both flags, trailing Z, "
           "left/right traversal, backspace and forward delete")
 
@@ -156,171 +311,199 @@ def exercise(home, name, out):
         return home.garden(name, op, *args).stdout
 
     def tree():
-        return cli("tree")
+        return cli("tree", "glyphs")
+
+    def console():
+        return cli("console", "-l", "400")
+
+    def nodrops():
+        said = console()
+        assert not any(d in said for d in DROPS), [l for l in said.splitlines() if any(d in l for d in DROPS)]
 
     def key(code):
         cli("input", f"key {code} down", f"key {code} up")
 
     def caret(x):
-        return wait(tree, lambda t: f"box at {x},755 1x18" in t)
+        return wait(tree, lambda t: f"box at {x},{FIELDY} 1x{LINE}" in t)
 
     def focus():
-        cli("input", "move 1030 762", "down left", "up left", "move 800 600")
+        cli("input", f"move {FIELDX + 2} {FIELDY + 7}", "down left", "up left", "move 800 600")
 
     def shot(stem):
         cli("shot", "-f", str(out / (stem + ".png")))
 
+    def label(said):
+        m = re.search(r"glyph-run at (-?[\d.]+),(-?[\d.]+) [^\n]*\"" + re.escape(said) + '"$', tree(), re.M)
+        assert m, said
+        return round(float(m[1])), round(float(m[2]))
+
     font = out / "Garden.ttf"
     font.write_bytes(font_bytes())
-    wait(tree, lambda t: "glyph-run at 1028,755" in t)
+    wait(tree, lambda t: composer(t) and composer(t)[0].said == "Let's make something")
     mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot)
+
+    # The caret and a selection by grapheme, inside the -> ligature too.
+    glyphs, advance = reference(font, SAMPLE)
+    data = SAMPLE.encode()
+    bounds = stops(SAMPLE)
+    at = lambda index: FIELDX + pixel(caretx(glyphs, advance, len(data), bounds, index))
+    end, mark, space, half = at(len(data)), at(13), at(12), at(11)
+    assert len({end, mark, space, half}) == 4, (end, mark, space, half)
     focus()
     home.paste(name, SAMPLE)
-    typed = caret(1117)
-    verify_row(font, SAMPLE, [n for n in runs(typed) if n[1] == 755])
+    typed = caret(end)
+    verify_row(font, SAMPLE, composer(typed), x0=FIELDX, top=FIELDY)
+    assert composer(typed)[0].said == SAMPLE
     shot("after")
     after = png(out / "after.png")
-    assert after(1116, 755) == after(1118, 755) != after(1117, 755)
-    for x in (1109, 1105, 1099):
+    middle = FIELDY + LINE // 2
+    assert max(after(end, middle)) < 48 and after(end + 3, middle) == after(1250, middle)
+    for x in (mark, space, half):
         key(105)
         caret(x)
     cli("input", "key 42 down")
     key(106)
-    selected = caret(1105)
-    assert "box at 1099,755 6x18" in selected
+    selected = caret(space)
+    assert f"box at {half},{FIELDY} {space - half}x{LINE}" in selected
     shot("selected")
-    pixel = png(out / "selected.png")
-    highlight = pixel(1099, 755)
-    assert all(pixel(x, 755) == highlight for x in range(1099, 1105))
-    assert pixel(1098, 755) == pixel(1106, 755)
-    assert len({highlight, pixel(1098, 755), pixel(1105, 755)}) == 3
+    pixel_at = png(out / "selected.png")
+    highlight = pixel_at(half, FIELDY)
+    assert all(pixel_at(x, FIELDY) == highlight for x in range(half, space))
+    assert pixel_at(half - 1, FIELDY) == pixel_at(space + 1, FIELDY)
+    assert len({highlight, pixel_at(half - 1, FIELDY), pixel_at(space, FIELDY)}) == 3
     cli("input", "key 42 up")
     key(106)  # collapse the selection
-    for x in (1109, 1117):
+    for x in (mark, end):
         key(106)
         caret(x)
     key(14)
-    deleted = caret(1109)
-    verify_row(font, SAMPLE[:-2], [n for n in runs(deleted) if n[1] == 755])
+    deleted = caret(mark)
+    verify_row(font, SAMPLE[:-2], composer(deleted), x0=FIELDX, top=FIELDY)
     key(28)
     wait(lambda: cli("thread", "read", "2"), lambda t: "Person: AV office -> \n" in t)
     focus()
     home.paste(name, SAMPLE)
-    caret(1117)
+    caret(end)
     key(28)
     wait(lambda: cli("thread", "read", "2"), lambda t: "Person: " + SAMPLE + "\n" in t)
-    print("Home: caret 1117 → 1109 → 1105 → 1099; selection [1099,1105); one backspace removed 78 cc 81")
+    print(f"Home: caret {end} → {mark} → {space} → {half}; selection [{half},{space}) in the -> ligature; "
+          "one backspace removed 78 cc 81")
 
     # Vary a focused field and a wrapped message together. Compare each
     # presented step with the independent host shape at the displayed weight.
+    # An agent's bubble here is 196 wide: the panel's 280 less 32, 8/9 of
+    # that less its 24 of padding (sys.home.panel, sys.home.look.bubble).
     focus()
     home.paste(name, SAMPLE)
     cli("thread", "say", "2", "W" * 30)
     coverage = {}
     breaks = {}
-    for weight in [400, *range(500, 901, 100), *range(800, 99, -100), 200, 300, 400]:
-        if coverage:
-            button = "+" if weight > previous else "-"
-            label = re.search(r'text at (-?[\d.]+),(-?[\d.]+) [^\n]*"' + re.escape(button) + '"$', tree(), re.M)
-            assert label, button
-            cli("input", f"move {round(float(label[1])) + 3} {round(float(label[2])) + 4}",
-                "down left", "up left", "move 800 600")
+    previous = None
+    for weight in [MEDIUM, *range(600, 901, 100), *range(800, 99, -100), *range(200, MEDIUM + 1, 100)]:
+        if previous is not None:
+            x, y = label("+" if weight > previous else "-")
+            cli("input", f"move {x + 3} {y + 6}", "down left", "up left", "move 800 600")
         previous = weight
-        ref = shape(font, SAMPLE.encode(), weight=weight)
-        advance = sum(g["ax"] for g in ref)
-        cx = 1028 + ((advance * 14 * 64 + 1024) // 2048 + 32) // 64
-        shown = wait(tree, lambda t: f'"Weight {weight}"' in t and f"box at {cx},755 1x18" in t
-                     and any(n[4] == WHITE for n in runs(t)))
-        verify_row(font, SAMPLE, [n for n in runs(shown) if n[1] == 755], weight)
-        ws = shape(font, b"W" * 30, weight=weight)
-        rows = {}
-        for n in runs(shown):
-            if n[4] == WHITE and all(g[0] == ws[0]["g"] for g in n[-1]):
-                rows.setdefault(n[1], []).append(n)
-        expected = []
-        width = count = 0
-        for g in ws:
-            if (width + g["ax"]) * 14 > 196 * 2048:
-                expected.append(count)
-                width = count = 0
-            width += g["ax"]
-            count += 1
-        expected.append(count)
-        assert [sum(len(n[-1]) for n in row) for row in rows.values()] == expected
-        breaks[weight] = expected
-        for count, row in zip(expected, rows.values()):
-            verify_row(font, "W" * count, row, weight)
+        glyphs, advance = reference(font, SAMPLE, weight)
+        cx = FIELDX + pixel(advance)
+        ws, wadvance = reference(font, "W" * 30, weight)
+        expected = wrap(ws, wadvance, "W" * 30, 196)
+        def bubbled(t):
+            return [row for row in rows(t, WHITE).values() if all(set(n.ids) == {ws[0][0]} for n in row)]
+        shown = wait(tree, lambda t: f'"Weight {weight}"' in t and f"box at {cx},{FIELDY} 1x{LINE}" in t
+                     and [row[0].said for row in bubbled(t)] == ["W" * (b - a) for a, b in expected])
+        verify_row(font, SAMPLE, composer(shown), weight, x0=FIELDX, top=FIELDY)
+        bubble = bubbled(shown)
+        assert [sum(len(n.glyphs) for n in row) for row in bubble] == [b - a for a, b in expected], weight
+        lefts = set()
+        for (a, b), row in zip(expected, bubble):
+            lefts.add(verify(ws[a:b], row)[0])
+            assert row[0].said == "W" * (b - a)
+        assert len(lefts) == 1
+        breaks[weight] = [b - a for a, b in expected]
         shot(f"weight-{weight}")
         px = png(out / f"weight-{weight}.png")
-        assert px(cx, 755) == (0, 0, 0)
-        coverage[weight] = sum(167 - px(x, y)[0] for x in range(1028, cx) for y in range(755, 773))
-    assert coverage[100] < coverage[400] < coverage[900]
+        assert px(cx, FIELDY) == (0, 0, 0)
+        ground = px(1250, FIELDY + 8)[0]
+        coverage[weight] = sum(ground - px(x, y)[0] for x in range(FIELDX, cx) for y in range(FIELDY, FIELDY + LINE))
+    assert coverage[100] < coverage[500] < coverage[900]
     assert breaks[100] != breaks[900]
-    print("Home weight 100/400/900 ink and row lengths:",
-          [(w, coverage[w], breaks[w]) for w in (100, 400, 900)])
+    print("Home weight 100/500/900 ink and row lengths:",
+          [(w, coverage[w], breaks[w]) for w in (100, 500, 900)])
     key(102)
     cli("input", "key 42 down")
     key(107)
     cli("input", "key 42 up")
     key(14)
-    caret(1028)
+    caret(FIELDX)
 
+    # A run's payload is 256 bytes: the row's text, which its first run says,
+    # and 12 bytes a placement. The rest of the row's glyphs go in a second run.
     focus()
     split = "i" * 20 + "x́->"
+    glyphs, _ = reference(font, split)
+    room = (256 - len(split.encode())) // 12
+    assert room < len(glyphs)
     home.paste(name, split)
-    split_tree = wait(tree, lambda t: len([n for n in runs(t) if n[1] == 755]) == 2)
-    packets = [n for n in runs(split_tree) if n[1] == 755]
-    assert [len(n[-1]) for n in packets] == [21, 2]
-    verify_row(font, split, packets)
-    print("Home: the 21 + 2 placements match one unsplit HarfBuzz run")
+    split_tree = wait(tree, lambda t: len(composer(t)) == 2)
+    packets = composer(split_tree)
+    assert [len(n.glyphs) for n in packets] == [room, len(glyphs) - room]
+    assert [n.said for n in packets] == [split, None]
+    verify(glyphs, packets, x0=FIELDX, top=FIELDY)
+    print(f"Home: the {room} + {len(glyphs) - room} placements match one unsplit HarfBuzz run; the first run says the row")
 
+    # The paragraph wraps at the bubble's width as the display's scale makes
+    # the window wide (2560: a bubble 232 wide) and narrow (1280: 196).
     cli("thread", "say", "2", PARAGRAPH)
-    for stem, code, lines in [
-        ("wide", 12, ["A narrow paragraph: office -> x́", "with several words and visible ink."]),
-        ("narrow", 13, ["A narrow paragraph: office ->", "x́ with several words and", "visible ink."]),
-    ]:
+    glyphs, advance = reference(font, PARAGRAPH)
+    for stem, code, width, limit in [("wide", 12, 2560, 232), ("narrow", 13, 1280, 196)]:
         cli("input", "key 125 down", f"key {code} down", f"key {code} up", "key 125 up")
-        width = 2560 if stem == "wide" else 1280
-        shown = wait(tree, lambda t: f": {width}x" in t and any(n[4] == WHITE for n in runs(t)))
-        rows = {}
-        for n in runs(shown):
-            if n[4] == WHITE:
-                rows.setdefault(n[1], []).append(n)
-        ys = sorted(rows)[-len(lines):]
-        assert all(b == a + 18 for a, b in zip(ys, ys[1:]))
+        lines = wrap(glyphs, advance, PARAGRAPH, limit)
+        said = [PARAGRAPH.encode()[glyphs[a][1]:(glyphs[b][1] if b < len(glyphs) else len(PARAGRAPH.encode()))].decode()
+                for a, b in lines]
+        shown = wait(tree, lambda t: f": {width}x" in t and all(f'"{s}"' in t for s in said))
+        found = rows(shown, WHITE)
+        # The newest bubble's rows: the last that say the lines.
+        ys = [max(y for y, row in found.items() if row[0].said == s) for s in said]
+        assert all(b == a + LINE for a, b in zip(ys, ys[1:])), ys
         shot(stem)
-        pixel = png(out / (stem + ".png"))
-        for y, line in zip(ys, lines):
-            row = rows[y]
-            verify_row(font, line, row)
-            x = row[0][0]
-            end = max(n[0] + n[2] for n in row)
-            ink = [(a, b) for a in range(x - 4, min(x + 235, width)) for b in range(y, y + 18)
-                   if min(pixel(a, b)) > 130]
-            assert ink and all(x <= a < end for a, b in ink)
-            print(f"{stem} {line!r}: bounds [{x},{end}) at y={y}, ink {min(ink)[0]}..{max(ink)[0]}")
+        pixel_at = png(out / (stem + ".png"))
+        for y, (a, b), text in zip(ys, lines, said):
+            row = found[y]
+            assert row[0].said == text, (row[0].said, text)
+            x, top = verify(glyphs[a:b], row)
+            right = max(n.x + n.w for n in row)
+            ink = [(p, q) for p in range(x - 4, min(x + limit + 4, width)) for q in range(top, top + LINE)
+                   if min(pixel_at(p, q)) > 130]
+            assert ink and all(min(n.x for n in row) <= p < right for p, q in ink)
+            print(f"{stem} {text!r}: bounds [{x},{right}) at y={top}, ink {min(ink)[0]}..{max(ink)[0]}")
 
-    # Thirteen W glyphs leave room for x alone in this 196-unit bubble.
-    # Its non-joiner and fallback combining mark must move with x.
-    prefix = "W" * 13
-    grapheme = "x\u200c\u20d7"
+    # x, a non-joiner and a fallback combining arrow are one grapheme. With
+    # as many W before it as leave room for x alone in this 196-unit bubble,
+    # the whole grapheme moves to the next row together.
+    grapheme = "x‌⃗"
+    fits = lambda s: reference(font, s)[1] * 880 <= 196 * 64 * 2048
+    count = max(n for n in range(1, 40) if fits("W" * n + "x"))
+    assert not fits("W" * count + grapheme), "the marks have no advance: pick another grapheme"
+    prefix = "W" * count
     cli("thread", "say", "2", prefix + grapheme)
-    ids = [g["g"] for g in shape(font, grapheme.encode())]
+    glyphs, _ = reference(font, prefix + grapheme)
+    ids = [g[0] for g in glyphs[count:]]
 
     def marked_row(t):
-        return next((n for n in runs(t) if n[4] == WHITE and [g[0] for g in n[-1]] == ids), None)
+        return next((row for row in rows(t, WHITE).values() if [g for n in row for g in n.ids] == ids), None)
 
     shown = wait(tree, marked_row)
     marked = marked_row(shown)
-    verify_row(font, grapheme, [marked])
-    verify_row(font, prefix, [n for n in runs(shown) if n[1] == marked[1] - 18 and n[4] == WHITE])
-    print("Home: x, non-joiner and combining arrow moved to the next row together")
+    _, top = verify(glyphs[count:], marked)
+    before = rows(shown, WHITE)[top + BASE - LINE]
+    verify(glyphs[:count], before)
+    print(f"Home: x, non-joiner and combining arrow moved to the next row together after {count} W")
 
     # Start a new thread with a full composer. Its 32-byte title boundary
     # falls between the two bytes of é. Verify both objects through the gateway.
-    label = re.search(r'text at (-?[\d.]+),(-?[\d.]+) [^\n]*"New thread"', tree())
-    assert label
-    cli("input", f"move {round(float(label[1])) + 3} {round(float(label[2])) + 5}", "down left", "up left")
+    x, y = label("New thread")
+    cli("input", f"move {x + 3} {y + 6}", "down left", "up left")
     focus()
     key(102)
     cli("input", "key 42 down")
@@ -330,61 +513,70 @@ def exercise(home, name, out):
     full = title + "é" + "W" * 223
     assert len(full.encode()) == 256
     home.paste(name, full)
-    wait(tree, lambda t: any(len(gs) > 10 and len({g[0] for g in gs}) == 1
-                             for x, y, w, h, ink, gs in runs(t) if y == 755))
+    # The field has scrolled to its caret, so its runs start left of the panel.
+    wait(tree, lambda t: any(len(n.glyphs) > 10 and len(set(n.ids)) == 1
+                             for n in runs(t) if n.base == FIELDY + BASE and n.ink == BLACK))
     key(28)
     wait(lambda: cli("thread", "read", "3"), lambda t: "Person: " + full + "\n" in t)
     assert re.search(r"^thread 3: [^\n]+: " + title + "$", cli("thread", "list"), re.MULTILINE)
     print("Home: 256-byte paste stored intact; derived title ends at byte 31")
 
-    # Thread history shares the kit's element budget with the composer.
+    # Past the kit's 4,096 elements the panel shows the newest messages that
+    # fit whole, says how many earlier ones it left out, and keeps the composer.
+    earlier = re.compile(r'"\d+ earlier messages? (is|are) not shown"')
+    hint = lambda t: any(n.said == "Let's make something" for n in composer(t))
     for _ in range(2):
         cli("thread", "say", "3", "\n" * 2100)
-    wait(tree, lambda t: "earlier messages are not shown" in t and "glyph-run at 1028,755" in t)
+    wait(tree, lambda t: earlier.search(t) and hint(t))
+    nodrops()
     focus()
     home.paste(name, "composer still here")
     key(28)
     wait(lambda: cli("thread", "read", "3"), lambda t: "Person: composer still here\n" in t)
     print("Home: composer submitted after two 2,100-line-feed messages")
 
-    # A line can need a new scene packet at every face change. Retain the
-    # newest bubbles that fit as a whole, including the visible tail.
+    # A run for every face change: Inter and Noto alternate at each glyph,
+    # past what the compositor's 4,096 nodes hold for three such messages.
+    # Retain the newest bubbles that fit as a whole, with the visible tail.
     for ending in ("ONE", "TWO", "END"):
         cli("thread", "say", "3", "A⌚" * 900 + ending)
-    end = [g["g"] for g in shape(font, b"END")]
+    tail = [g[0] for g in reference(font, "END")[0]]
     def latest_visible(t):
-        visible = [gid for x, y, w, h, ink, glyphs in runs(t) if 0 <= y < 700
-                   for gid, dx, dy in glyphs]
-        return ("earlier messages are not shown" in t and "glyph-run at 1028,755" in t and
-                any(visible[i:i + len(end)] == end for i in range(len(visible))))
+        visible = [gid for n in runs(t) if 40 <= n.y < 700 for gid in n.ids]
+        return (earlier.search(t) and hint(t) and
+                any(visible[i:i + len(tail)] == tail for i in range(len(visible))))
     wait(tree, latest_visible)
-    assert "nodes of the description are not shown" not in cli("console", "-l", "180")
+    nodrops()
     print("Home: densest alternating faces retain the newest visible message and composer")
+
+    shown_last = lambda word: re.compile(r'glyph-run at \S+ \S+ visible \S+ [1-9]\d*x[1-9]\d* color \w+ [^"\n]*"' + word + '"$', re.M)
     cli("thread", "note", "3", "x\n" * 1300 + "LAST")
-    def last_note(t):
-        return re.search(r'text at \d+,\d+ visible \d+,\d+ [1-9]\d*x[1-9]\d* color \w+ "LAST"$', t, re.M)
-    wait(tree, last_note)
-    assert "nodes of the description are not shown" not in cli("console", "-l", "180")
-    print("Home: long fixed-cell note after mixed bubbles retains its visible last line")
+    wait(tree, lambda t: shown_last("LAST").search(t) and hint(t))
+    nodrops()
+    print("Home: a note of 1,301 lines after mixed bubbles retains its visible last line")
 
-    # At this width a note holds 35 Departure cells. A full row followed by
-    # LF keeps its last word even when there is an earlier space.
-    row = "x" * 16 + " " + "y" * 18
+    # A note's line as wide as the panel's room, 248, with a space in it,
+    # is one row: it wraps only where it is wider.
+    room = 280 - 32
+    width = lambda s: reference(font, s)[1]
+    ys = max(n for n in range(1, 60) if width("x" * 16 + " " + "y" * n) * 880 <= room * 64 * 2048)
+    row = "x" * 16 + " " + "y" * ys
+    assert width(row + "y") * 880 > room * 64 * 2048
     cli("thread", "note", "3", (row + "\n") * 70 + "EDGE")
-    wait(tree, lambda t: f'"{row}"' in t and
-         re.search(r'text at \d+,\d+ visible \d+,\d+ [1-9]\d*x[1-9]\d* color \w+ "EDGE"$', t, re.M))
-    assert "nodes of the description are not shown" not in cli("console", "-l", "180")
+    wait(tree, lambda t: f'"{row}"' in t and shown_last("EDGE").search(t))
+    nodrops()
+    print(f"Home: a note line {pixel(width(row))} wide in a room of {room} is one row")
 
-    # Three long ASCII notes plus five notes of multibyte fixed cells fit
-    # together. Admit each whole note and the composer within the scene budget.
+    # Three long ASCII notes plus five notes of emoji lines fit together.
+    # Admit each whole note and the composer within the scene budget.
     for i in range(8):
         body = "a\n" * 1000 if i < 3 else ("😀" * 9 + "\n") * 103
         cli("thread", "note", "3", body + f"MARK{i}")
     shown = wait(tree, lambda t: '"MARK7"' in t)
     assert all(f'"MARK{i}"' in shown for i in range(8))
-    assert "glyph-run at 1028,755" in shown
-    assert "nodes of the description are not shown" not in cli("console", "-l", "180")
-    print("Home: all eight fixed-cell notes and the composer fit without drops")
+    assert hint(shown)
+    nodrops()
+    print("Home: all eight wrapped notes and the composer fit without drops")
 
 
 if __name__ == "__main__":
@@ -393,13 +585,16 @@ if __name__ == "__main__":
     name = "latin-" + uuid4().hex[:8]
     home = Home(ROOT / "_build", False)
     apps = ["home.g", "gateway", "source", "gpu", "clipboard.g"]
+    began = time.monotonic()
     try:
         subprocess.run([home.cli, "boot", "-n", name, "offscreen=1", "incognito=1", "service=0", "home=0",
                         "gateway=1", "source=2", "gpu=3", "clipboard=4",
-                        *[f"_build/apps/{app}.bin" for app in apps]], cwd=ROOT, check=True)
+                        *[f"_build/apps/{app}.bin" for app in apps]], cwd=ROOT, check=True,
+                       stdin=subprocess.DEVNULL)
         try:
             exercise(home, name, out)
         finally:
-            subprocess.run([home.cli, "halt", "-n", name], cwd=ROOT)
+            subprocess.run([home.cli, "halt", "-n", name], cwd=ROOT, stdin=subprocess.DEVNULL)
     finally:
         home.close()
+    print(f"home-latin: passed in {time.monotonic() - began:.0f} s")
