@@ -1,8 +1,7 @@
 -- Negations of negations, written with parentheses. "--" begins a
 -- comment (docs/lang.md 2, "Lexical"), so a minus before a negation
 -- renders apart from it, "- -x", in the short form and in the full,
--- and reads back as the same tree: spaced.g holds these definitions as
--- they render, and lang/test.sh asserts that each has its twin's code hash.
+-- which lang/test.sh reads back as this tree.
 
 -- Rendered "let y = --x", this would read back as "let y = y".
 fn twice x int -> int = {
