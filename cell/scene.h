@@ -105,10 +105,11 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * nodes of the client's: along the far edge of each axis that scrolls, a
  * thumb as much of the edge as the clip is of the content, as far along
  * it as the scroll is along what it may go. An edge too short for a
- * thumb has none, nor has a group no thicker than the band below. They
- * show from when the wheel scrolls the group until the pointer leaves
- * it, a group inside it being part of it, or the wheel scrolls another
- * group, one inside it too, whose bars show in their place, and then
+ * thumb has none, nor has a group less than two of the bands below
+ * across the bar: a band is half of its group at most. They show from
+ * when the wheel scrolls the group until the pointer leaves it, a group
+ * inside it being part of it, or the wheel scrolls another group that
+ * has bars, one inside it too, whose bars show in their place, and then
  * go; the pointer on one as it goes shows them again. While a bar is
  * there, a band along that edge takes the pointer in place of what is
  * under it: the wheel on it scrolls what it would with no band, the bars

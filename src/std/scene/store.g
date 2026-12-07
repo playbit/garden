@@ -1235,7 +1235,9 @@ fn scrollto i int, axis int, v f32 = {
 -- It is at least BAR_MIN long, or as long as a rail shorter than that.
 -- BAR_STRIP is the band along the edge
 -- that takes the pointer while a bar shows, and BAR_FADE the seconds a
--- bar takes to go.
+-- bar takes to go. A group has a bar only where the band is half of it
+-- or less, so one less than two bands across the bar has none: what is
+-- in a thin row takes its presses.
 const BAR_CENTER f32 = 8
 
 const BAR_THIN f32 = 8
@@ -1377,7 +1379,10 @@ type Rail = rec
 -- thumb wide or thin, its place and length whole pixels of a target of
 -- scale pixels to a unit. The thumb is as much of the rail as the clip
 -- is of the content, and as far along it as the scroll is along what
--- it may go.
+-- it may go. A span of 0 is no bar: nothing to scroll, an edge with no
+-- room for the thin thumb, or a group less than two bands across. The
+-- other axis has a bar, and the corner is kept for it, when the content
+-- is longer that way too and the group is two bands along this one.
 fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let view = if axis == 0 then nodes[i].cur[3] else nodes[i].cur[2]
   let other = if axis == 0 then nodes[i].cur[2] else nodes[i].cur[3]
@@ -1387,9 +1392,9 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let thick = if wide then BAR_WIDE else BAR_THIN
   let start = BAR_CENTER - thick / 2
   let thin = BAR_CENTER - BAR_THIN / 2
-  let both = across > other
-  if !(more > 0) || !(view - thin - (if both then BAR_CORNER else thin) > 0) || !(other > BAR_STRIP) || !(scale > 0) then return Rail { }
-  let len = view - start - (if both && other - thin - BAR_CORNER > 0 then BAR_CORNER else start)
+  if !(more > 0) || !(view > 2 * thin) || !(other >= 2 * BAR_STRIP) || !(scale > 0) then return Rail { }
+  let both = across > other && view >= 2 * BAR_STRIP
+  let len = view - start - (if both then BAR_CORNER else start)
   let share = len * view / content
   let thumb = snap (paint.low len (paint.high BAR_MIN share)) scale
   let done = paint.low 1 (paint.high 0 (-nodes[i].cur[if axis == 0 then SY else SX] / more))
