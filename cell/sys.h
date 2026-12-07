@@ -128,7 +128,9 @@
  * host page) * host page bytes. A cell's store into them ends the cell
  * with its fault record (sv/cell.c, ram_access): a cell cannot write its
  * own code. A binary whose object has a writer is copied whole, as is one
- * whose word is less than a host page, and its RAM is all writable. sv
+ * whose word is less than a host page, or every binary on a host whose
+ * instruction cache is not PIPT (CTR_EL0.L1Ip), and its RAM is all
+ * writable. sv
  * refuses a binary whose word is past its end, as one built before the
  * word has. */
 #define SYS_BINARY_SHARED 24

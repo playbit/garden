@@ -550,6 +550,11 @@ void vm_code_sync(const uint8_t* at, uint64_t size) {
     (void)size;
 }
 
+/* sv/task_mem.c: the model shares, as a PIPT host does. */
+bool vm_code_shareable(void) {
+    return true;
+}
+
 /* sv/task_mem.c: the object's bytes, read-only, in place of the slot's
  * own pages, a copy here, the model's RAM being private memory; or the
  * slot's own again, which no one wrote under the view: zero. */
