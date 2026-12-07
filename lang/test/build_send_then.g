@@ -3,9 +3,9 @@
 -- docs/lang.md 4 "A send and the receive after it"): the statement after
 -- the send begins with a recv on a local rchan, only literals and locals
 -- read before it, or the send ends a turn of for v in r over values with
--- no handle and binds none in its body. lang/test.sh reads the C: the
--- sends on the channels named yes_ call g_send_then, those named no_
--- g_send.
+-- no handle and binds none in its body, nor a buffer whose stack the end
+-- of the turn gives back. lang/test.sh reads the C: the sends on the
+-- channels named yes_ call g_send_then, those named no_ g_send.
 
 fn main = {
   let yes_a, a = channel int 1
@@ -32,6 +32,8 @@ fn main = {
   let _ = spawn coro echo f yes_f
   let _ = spawn coro relay hr no_g
   let _ = spawn coro binds g no_h
+  let no_k, k = channel int 1
+  let _ = spawn coro holds k no_k
   drop hs
   print x sum y z w (try recv h) "\n"
 }
@@ -52,5 +54,13 @@ fn binds r rchan int, no_h wchan int = {
     let k = clone no_h
     drop k
     try send no_h v
+  }
+}
+
+fn holds r rchan int, no_k wchan int = {
+  for v in r {
+    var b = buffer int
+    push b v
+    try send no_k b.len
   }
 }

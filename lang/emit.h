@@ -187,12 +187,16 @@ struct emitter {
     uint32_t co_count;             /* roots numbered; main is 1 */
     uint32_t co_roots[GNODES_MAX]; /* the roots by tag, from index 1 */
     /* A send whose next step is a recv (lang/cco.c send_then): the send's
-     * node and the recv's rchan, C; and the body of the innermost
-     * for v in r whose end receives from r, with r's C. */
+     * node and the recv's rchan, C, and for a send that ends a turn of
+     * for v in r, 1 + the mark of the turn's bindings, else 0; and the
+     * body of the innermost for v in r whose end receives from r, with
+     * r's C and the mark of its turn's bindings. */
     uint32_t then_send;
     char     then_recv[CX_MAX];
+    uint32_t then_turn;
     uint32_t chan_body;
     char     chan_recv[CX_MAX];
+    uint32_t chan_mark;
     uint32_t rwork[GNODES_MAX]; /* roots whose coroutine function waits to be emitted */
     uint32_t rwork_head;
     uint32_t rwork_tail;

@@ -879,17 +879,20 @@ static uint32_t recv_first(struct emitter* em, uint32_t n) {
 }
 
 /* A send whose next step is a recv (docs/lang.md 4, "Channels across cells"): the
- * statement s is a send, bare or under try, and either the statement after
+ * statement s is a send under try (or bare, which the checker refuses
+ * today: a discarded bool is E013), and either the statement after
  * it begins with a recv (recv_first), or s ends the body of a for v in r
  * whose next turn receives from r, nothing in the body or v holding a
  * handle that the end of the turn would drop. Then xsend calls g_send_then
- * with the recv's rchan, so that across cells the send can ride with the
+ * with the recv's rchan, unless a data stack would be given back between
+ * the two (stack_between), so that across cells the send can ride with the
  * WAIT of the recv (lang/crtsv/send.c g_sv_then): between the send's true
  * and the recv the coroutine only reads, so a cell that sleeps in the
  * send sleeps where the recv would have. The send's false skips the
  * sleep, sv's WAIT answering at once behind a refused send. */
 void send_then(struct emitter* em, uint32_t block, uint32_t s, int last) {
     em->then_send = 0;
+    em->then_turn = 0;
     if (em->co_root == 0) {
         return;
     }
@@ -907,11 +910,36 @@ void send_then(struct emitter* em, uint32_t block, uint32_t s, int last) {
     } else if (block != 0 && block == em->chan_body) {
         snprintf(em->then_recv, sizeof em->then_recv, "%s", em->chan_recv);
         em->then_send = v;
+        em->then_turn = 1 + em->chan_mark;
     }
 }
 
+/* Whether a data stack is given back between the send em->then_send
+ * names and its recv, asked where the send's call is written, its value
+ * emitted: a stack this statement's operands finished with, idle once the
+ * statement ends, or, when the send ends a turn of for v in r, the stack
+ * of a buffer the turn bound, idle at the turn's end (lang/cexpr.c
+ * buffer_drops). A cell that slept in the send would sleep with those
+ * pages not yet offered to sv, which takes an idle stack's pages from a
+ * stopped cell when its share needs the room (sv/cell.c cell_share_fits);
+ * the send unridden offers them before the recv's WAIT. */
+static int stack_between(struct emitter* em) {
+    if (em->statement != NULL && em->statement->slots != 0) {
+        return 1;
+    }
+    if (em->then_turn != 0) {
+        for (uint32_t i = em->then_turn - 1; i < em->bind_count; i++) { /* Bound: EBINDS_MAX */
+            if (em->binds[i].buffer != 0) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* The call of a send of the value at addr, size sz, on c: g_send_then
- * where n is the send em->then_send names, else g_send. */
+ * where n is the send em->then_send names and no stack is given back
+ * before its recv (stack_between), else g_send. */
 static void send_call(
     struct emitter* em,
     uint32_t        n,
@@ -920,7 +948,7 @@ static void send_call(
     const char*     sz,
     char*           out,
     size_t          cap) {
-    if (n != 0 && n == em->then_send) {
+    if (n != 0 && n == em->then_send && !stack_between(em)) {
         snprintf(out, cap, "g_send_then(%s, %s, %s, %s)", c, addr, sz, em->then_recv);
     } else {
         snprintf(out, cap, "g_send(%s, %s, %s)", c, addr, sz);
@@ -1202,7 +1230,8 @@ void try_fail(struct emitter* em, uint32_t v) {
 /* Whether the end of a turn of a for v in r over the body block goes
  * from its last statement to the next turn's recv with nothing between
  * that acts (send_then): v and the body's own bindings hold no handle to
- * drop, and v is of a fixed size. */
+ * drop, and v is of a fixed size. The stacks of the buffers a turn binds
+ * are known only once they are bound: stack_between asks at the send. */
 static int turn_ends_in_recv(struct emitter* em, uint32_t block, uint32_t elem) {
     if (varsize(em, elem) || has_handle(em->st, elem)) {
         return 0;
@@ -1267,10 +1296,13 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     uint32_t chan_body = em->chan_body;
     char     chan_recv[CX_MAX];
     snprintf(chan_recv, sizeof chan_recv, "%s", em->chan_recv);
+    uint32_t chan_mark = em->chan_mark;
     em->chan_body = turn_ends_in_recv(em, e->b, elem) ? e->b : 0;
+    em->chan_mark = body_mark;
     snprintf(em->chan_recv, sizeof em->chan_recv, "%s", c);
     emit_stmts(em, e->b, NULL, 0, 0);
     em->chan_body = chan_body;
+    em->chan_mark = chan_mark;
     snprintf(em->chan_recv, sizeof em->chan_recv, "%s", chan_recv);
     em->loops--;
     handle_drops(em, body_mark); /* v's handles, each turn */

@@ -813,8 +813,8 @@ fi
 # main the channels named yes_ and no_, in each coroutine function its
 # one send.
 sends_in() { awk -v f="static void co_$2(struct g_co* co) {" 'index($0, f) == 1 {on = 1} on && /^}/ {on = 0} on' "$OUT/$1.c" | grep -oE 'g_send(_then)?\(fr->[a-z_0-9]*' | tr '\n' ' '; }
-st_got="$(sends_in build_send_then main)| $(sends_in build_send_then echo)| $(sends_in build_send_then relay)| $(sends_in build_send_then binds)"
-st_want="g_send_then(fr->v_yes_a_2 g_send_then(fr->v_yes_b_2 g_send(fr->v_no_c_2 g_send(fr->v_no_d_2 g_send(fr->v_no_e_2 | g_send_then(fr->p1 | g_send(fr->p1 | g_send(fr->p1 "
+st_got="$(sends_in build_send_then main)| $(sends_in build_send_then echo)| $(sends_in build_send_then relay)| $(sends_in build_send_then binds)| $(sends_in build_send_then holds)"
+st_want="g_send_then(fr->v_yes_a_2 g_send_then(fr->v_yes_b_2 g_send(fr->v_no_c_2 g_send(fr->v_no_d_2 g_send(fr->v_no_e_2 | g_send_then(fr->p1 | g_send(fr->p1 | g_send(fr->p1 | g_send(fr->p1 "
 if [ "$st_got" != "$st_want" ]; then
   printf 'got:  %s\nwant: %s\n' "$st_got" "$st_want" >&2
   fail send_then "the sends that ride with the recv after them"

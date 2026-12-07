@@ -1442,7 +1442,8 @@ send still receives its completion after the capability moves.
   the statement after the send begins with the `recv`, reading only
   integer or bool literals and locals before it, or the send ends the
   body of `for v in r` where neither `v` nor a binding of the body holds
-  a handle and `v` is of a fixed size. When the send crosses cells, the
+  a handle, `v` is of a fixed size, and no buffer of the turn gives its
+  stack back at the turn's end. When the send crosses cells, the
   receive would wait (its channel crosses, is open, holds nothing that
   arrived, has no other receiver waiting and no request that waits for
   an earlier send to complete, and the message moves no
