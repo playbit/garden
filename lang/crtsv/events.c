@@ -106,7 +106,9 @@ static int g_sv_message(const struct sys_event* e) {
 /* TAKEN and CLOSED (docs/mailbox.md 2, 3). With a seq: a pending send of
  * this cell completed, or its message was discarded with the last
  * receiver; the sender parked on the seq is woken to true or false, and
- * one that left meanwhile (canceled) is told nothing. Without: the
+ * one that left meanwhile (canceled) is told nothing; the record whose
+ * pull rode with the send counts the credit sv made with the event
+ * (g_sv_ride, then_seq). Without: the
  * direction the cell pulls from has no sender left and is drained, so
  * every receiver parked on the record finds None, and later ones too. */
 static void g_sv_note(const struct sys_event* e) {
@@ -115,6 +117,13 @@ static void g_sv_note(const struct sys_event* e) {
         memcpy(&seq, e->payload, sizeof seq);
     }
     if (seq != 0) {
+        for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) { /* Bound: the records */
+            if (g_chans[i].live && g_chans[i].then_seq == (int64_t)seq) {
+                g_chans[i].then_seq = 0;
+                g_chans[i].credits++;
+                break;
+            }
+        }
         struct g_chan* ch = g_sv_record(e->endpoint, 0);
         if (!ch) {
             /* Moving a writer retires its handle. sv still completes each send by seq. */
@@ -149,6 +158,7 @@ static void g_sv_note(const struct sys_event* e) {
     }
     ch->closed_r = 1;
     ch->credits = 0;
+    ch->then_seq = 0;
     g_settled(ch);
     for (int32_t n = g_q_pop(&ch->recvq, &ch->recvq_tail); n != 0;
          n = g_q_pop(&ch->recvq, &ch->recvq_tail)) { /* Bound: the parked receivers */

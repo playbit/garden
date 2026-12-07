@@ -323,8 +323,8 @@
  * before it in the same doorbell that no MSG_RECV with the flag followed
  * yet, and is made when that send completes: now when it completed at
  * once, else as its TAKEN or CLOSED is owed. Behind a refused send, or
- * none, it is no op; the result is 0 unless the pull is made now
- * (docs/mailbox.md 4). A runtime whose sender receives next asks for its
+ * none, a slot checked as any MSG_RECV's is no op; the result is 0 unless
+ * the pull is made now (docs/mailbox.md 4). A runtime whose sender receives next asks for its
  * answer in the send's doorbell, and the credit is out from when the
  * sender would have reached its receive. The next bit after CANCEL. */
 #define SYS_RECV_IF_SENT 0x2

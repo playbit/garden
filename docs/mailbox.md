@@ -281,15 +281,18 @@ sequenceDiagram
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
   to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the slot's flags
   `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint;
-  `SYS_RECV_IF_SENT`, with b = 1, ties the pull to the latest `MSG_SEND` before it in
-  the same doorbell that no such `MSG_RECV` followed yet: the pull is made
-  now when that send completed at once (or has completed since), and is
-  left on its message when it is pending, made as its TAKEN or CLOSED is
-  owed and before that event is on the CQ, unless the handle has left the
-  cell or its credits are at the bound by then; behind a refused send, or
-  none, the op does nothing. Its result is 0 unless the pull is made now,
-  and standing or counted the cell stays as it was until the pull is
-  made (the two flags together are `SYS_E_INVALID`).
+  `SYS_RECV_IF_SENT`, with b = 1, ties the pull to the latest `MSG_SEND`
+  before it in the same doorbell that no such `MSG_RECV` followed yet:
+  the pull is made now when that send completed at once (or has
+  completed since), and is left on its message when it is pending, made
+  as its TAKEN or CLOSED is owed, so that the event is on the CQ ahead of
+  any message the pull lets in, unless the handle has left the cell or
+  its credits are at the bound by then; behind a refused send, or none,
+  the op does nothing. The slot is checked as any `MSG_RECV`'s first,
+  its handle, rights and credits with this one within the bound. Its
+  result is 0 unless the pull is made now, and standing or counted the
+  cell stays as it was until the pull is made (the two flags together
+  are `SYS_E_INVALID`).
   The first `MSG_RECV` a cell makes on an endpoint turns it from standing
   to counted on that endpoint, for good: until it holds no capability on
   the endpoint, after which a capability it gets again starts it standing
@@ -795,8 +798,10 @@ flowchart TB
   `SYS_RECV_CANCEL` when its runtime first sees the capability, and
   pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
   a send whose next step is a `recv` (lang.md 4) goes out with that
-  receive's credit, made by sv only when the send completed at once, and
-  its WAIT, `cell_msg_send_pull_wait`, when nothing else in the cell would
+  receive's credit, made by sv when the send completes, now or as its
+  TAKEN or CLOSED is owed (the record counts a pending one's only once
+  that event comes, so that another receiver that parks meanwhile asks
+  for its own), and its WAIT, `cell_msg_send_pull_wait`, when nothing else in the cell would
   run or ring first;
   `for v in rx` ends on CLOSED; `spawn cell f args` is `SPAWN` with the
   arguments as the first message and the root's tag as the entry;

@@ -1609,6 +1609,15 @@ static void task_runs(struct cell* c, struct vm_exit* e) {
     for (uint32_t i = 0; i < n; i++) {
         if (!moved)
             make_slot(c, &batch[i]);
+        /* Now and then a send's pull rides behind it, which a pending send
+         * leaves on its message to be made as it completes (op_msg_recv). */
+        if (!moved && i > 0 && batch[i - 1].op == SYS_OP_MSG_SEND && (next() & 1) == 0)
+            batch[i] = (struct sys_slot){
+                .op = SYS_OP_MSG_RECV,
+                .a = handle(c, SYS_OBJ_CHANNEL),
+                .b = 1,
+                .flags = SYS_RECV_IF_SENT
+            };
         if (how == 15 && i == n - 1)
             batch[i] = (struct sys_slot){ .op = SYS_OP_WAIT };
         memcpy((void*)(uintptr_t)&ring->slots[head], &batch[i], sizeof batch[i]);
@@ -2496,7 +2505,8 @@ static void mail_ops(uint32_t slot, const struct sys_slot* ops, uint32_t n, int6
  * nothing in the doorbell; B's take makes it, so that A's CQ has the
  * TAKEN and then the answer. Pending, B's end then dropped: the CLOSED
  * the send is owed makes it, and the answer, which outlives its sender,
- * still comes. Refused: no op, the answer left in B's queue. The op is
+ * still comes. Refused: no op, the answer left in B's queue. Pending, the
+ * pull's handle dropped before B's take: the TAKEN alone. The op is
  * refused with CANCEL, and with b other than 1. */
 static void pull_if_sent(void) {
     struct cell*    a = sv_cell(0);
@@ -2505,8 +2515,10 @@ static void pull_if_sent(void) {
     struct sys_slot ops[3];
     int64_t         r[3];
     int64_t         last = 0;
-    for (uint32_t how = 0; how < 4; how++) { /* at once, pending, pending and closed, refused */
-        int pending = how == 1 || how == 2;
+    /* at once, pending, pending and closed, refused, pending with the
+     * pull's handle dropped before the take */
+    for (uint32_t how = 0; how < 5; how++) {
+        int pending = how == 1 || how == 2 || how == 4;
         for (uint32_t k = 0; k < 2; k++) { /* earlier runs' events read, and what they let in */
             a->ring->cq_tail = a->cq_head;
             b->ring->cq_tail = b->cq_head;
@@ -2545,6 +2557,15 @@ static void pull_if_sent(void) {
         }
         if (!pending)
             continue;
+        if (how == 4) {
+            int64_t pull = give(a, left, both); /* the pull's handle goes, not the channel */
+            CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = ah }) == 0);
+            CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 1 }) == 0);
+            CHECK(a->cq_head == before + 1 && a->pending == 0);
+            CHECK(mail_event(a, before)->kind == SYS_EVENT_TAKEN);
+            last = pull;
+            continue;
+        }
         if (how == 1) {
             CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 1 }) == 0);
         } else {
@@ -2811,7 +2832,10 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
                 {
                     volatile struct sys_slot* slot = &served->ring->slots[pos];
                     int64_t                   result = slot->result;
-                    if (slot->op == SYS_OP_MSG_SEND && result > 0)
+                    /* A pending send's seq, counted from this run's first;
+                     * a result the cell wrote over it stays as written. */
+                    if (slot->op == SYS_OP_MSG_SEND && result > 0
+                        && (uint64_t)result - m.seq_base < UINT32_MAX)
                         result -= (int64_t)m.seq_base;
                     hash_word((uint64_t)result);
                 }

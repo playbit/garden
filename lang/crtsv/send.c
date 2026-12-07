@@ -78,11 +78,13 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
  * recv on then (g_sv_then): the send, then's pull of one credit when it
  * has none, and a WAIT as one doorbell. sv makes the pull when the send
  * completes (SYS_RECV_IF_SENT), which is when the coroutine goes on to
- * its recv: now, or for a pending send as its TAKEN or CLOSED is owed,
- * the event the coroutine parks on its seq for, so the credit is counted
- * asked either way; behind a refused send nothing is asked, as without
- * the ride. A coroutine canceled while its send is pending leaves the
- * credit out, as one canceled parked in its recv does. */
+ * its recv: now, and the credit is counted asked; or for a pending send
+ * as its TAKEN or CLOSED is owed, ahead of any message the credit lets
+ * in, and the record keeps the seq until that event counts the credit
+ * (g_sv_note), so that a receiver that parks on it meanwhile still asks
+ * for its own (g_sv_pull). Behind a refused send nothing is asked, as
+ * without the ride. A coroutine canceled while its send is pending
+ * leaves the credit out, as one canceled parked in its recv does. */
 static int64_t g_sv_ride(
     struct g_chan* ch,
     const uint8_t* p,
@@ -90,12 +92,14 @@ static int64_t g_sv_ride(
     struct g_xfer* x,
     uint32_t       flags,
     struct g_chan* then) {
-    int64_t pull = then->credits == 0 ? then->sv_r : 0;
+    int64_t pull = then->credits == 0 && then->then_seq == 0 ? then->sv_r : 0;
     int64_t r = cell_msg_send_pull_wait(
         ch->sv_w, n != 0 ? p : (const void*)0, (uint64_t)n, x->caps, x->n, flags, pull);
-    if (pull != 0 && r >= 0) {
+    if (pull != 0 && r == 0) {
         then->credits = 1;
         then->asked = g_rings;
+    } else if (pull != 0 && r > 0) {
+        then->then_seq = r;
     }
     g_pulls = 0;
     g_rings++;

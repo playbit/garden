@@ -191,6 +191,8 @@ static void rt_tables(struct emitter* em) {
         "    uint32_t tag;      /* the message type of its values (g_msgs) */\n"
         "    uint32_t credits;  /* the messages asked of sv and not yet here */\n"
         "    uint64_t asked;    /* g_rings at its last request: not rung yet while equal */\n"
+        "    int64_t  then_seq; /* a pending send's seq whose TAKEN or CLOSED makes a credit here "
+        "*/\n"
         "    int64_t  sv_w;     /* the cell's capability with SEND, and with RECV; 0 for none */\n"
         "    int64_t  sv_r;\n"
         "};\n"
