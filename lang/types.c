@@ -651,7 +651,8 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
             }
             return type_new(ck, TY_FN, params, results);
         }
-        default: check_error(ck, 5, "UnknownType", "not a type"); return TY_ERR;
+        case N_TFILL: return type_instance_field(ck, t->b, t->a);
+        default:      check_error(ck, 5, "UnknownType", "not a type"); return TY_ERR;
     }
 }
 
@@ -804,6 +805,42 @@ static int unify_var(struct checker* ck, uint32_t k, uint32_t actual, uint32_t* 
     return 0;
 }
 
+/* unify for a type inside a generic type's arguments, where nothing fits
+ * but the type itself: no conversion of a value reaches there, an int as
+ * an opt int or an arr as a view, since the instance of the one is another
+ * rec than the instance of the other. A variable is bound to the type met,
+ * and a variable already bound must be it. */
+static int unify_exact(struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings) {
+    const struct type* p = &ck->types[pat];
+    const struct type* a = &ck->types[actual];
+    if (actual == TY_ERR) {
+        bind_failed(ck, pat, bindings);
+        return 1; /* what failed was said */
+    }
+    if (!p->has_var) {
+        return pat == actual;
+    }
+    if (p->kind == TY_VAR) {
+        return unify_var(ck, p->a, actual, bindings, 0);
+    }
+    if (a->kind != p->kind || a->name != 0) {
+        return 0;
+    }
+    switch (p->kind) {
+        case TY_REC:
+        case TY_ENUM:
+            /* a pattern in a pattern: the instance of the same generic type */
+            return a->b == 0 && def_inst_of(ck, a->a) == p->a
+                && unify_exact(ck, p->b, ck->defs[a->a].inst.args, bindings);
+        case TY_FIX:
+        case TY_BOUND: return a->b == p->b && unify_exact(ck, p->a, a->a, bindings);
+        case TY_FN:
+        case TY_LIST:
+            return unify_exact(ck, p->a, a->a, bindings) && unify_exact(ck, p->b, a->b, bindings);
+        default: return kind_has_elem(p->kind) && unify_exact(ck, p->a, a->a, bindings);
+    }
+}
+
 /* unify where top says whether actual is a value's whole type, where a
  * named type fits across its name (type_fits), or a part of one, where a
  * named type is only itself. */
@@ -875,7 +912,7 @@ static int unify(
              * them: an instance of that type, argument for argument, each
              * itself, as an element is: a Box Px is no Box int. */
             uint32_t of = a->kind == p->kind && a->b == 0 ? def_inst_of(ck, a->a) : 0;
-            return of == p->a && unify(ck, p->b, ck->defs[a->a].inst.args, bindings, 0, 0);
+            return of == p->a && unify_exact(ck, p->b, ck->defs[a->a].inst.args, bindings);
         }
         default: return 0;
     }

@@ -112,13 +112,23 @@ static uint32_t field_type_in(struct checker* ck, uint32_t tdef, uint32_t param)
         uint32_t inst = ck->inst;
         uint32_t sigfn = ck->sigfn;
         uint32_t saved_tdef = ck->tdef;
+        uint32_t saved_def = ck->def;
+        uint32_t saved_stmt = ck->stmt;
         ck->inst = 0;
         ck->sigfn = 0;
         ck->tdef = tdef;
+        if (tdef != 0) {
+            /* a generic type's field as written, which an instance may ask
+             * for before the type's own check: its errors are the type's */
+            ck->def = tdef;
+            ck->stmt = 0;
+        }
         ck->ntype[tn] = (uint16_t)resolve_type(ck, tn);
         ck->inst = inst;
         ck->sigfn = sigfn;
         ck->tdef = saved_tdef;
+        ck->def = saved_def;
+        ck->stmt = saved_stmt;
     }
     return ck->ntype[tn];
 }
@@ -164,26 +174,30 @@ static uint32_t node_copy(struct checker* ck, uint32_t n) {
     return c;
 }
 
-/* The fields of an instance of the generic type d: a copy of each field
- * of the list at fields, its type the written one with the parameters
- * filled from bindings. The type is cached on a node of the copy's own, so
- * that field_type gives it to every pass as it gives a written field's.
- * Returns the list, short of a field when the tree is full, said. */
-static uint32_t fields_copy(
-    struct checker* ck, uint32_t d, uint32_t fields, const uint32_t* bindings) {
+/* The fields of the instance inst of a generic type: a copy of each field
+ * of the list at fields. A copy's type node is an N_TFILL, which names the
+ * written field and the instance: field_type resolves it the first time
+ * the field's type is asked for (type_instance_field), and caches it on
+ * the node as it caches a written field's. Not when the instance is made:
+ * a field may go through a named type that is being checked just then,
+ * "type L = opt link Node int" for Node's "next L". Returns the list, short
+ * of a field when the tree is full, said. */
+static uint32_t fields_copy(struct checker* ck, uint32_t inst, uint32_t fields) {
     struct unit* u = ck->u;
     uint32_t     head = 0;
     uint32_t     tail = 0;
     /* Bound: one turn per field. */
     for (uint32_t p = fields; p != 0; p = u->nodes[p].next) {
-        uint32_t t = field_pattern(ck, d, p);
         uint32_t c = node_copy(ck, p);
         uint32_t tn = c != 0 ? node_copy(ck, u->nodes[p].a) : 0;
         if (tn == 0) {
             return head;
         }
+        u->nodes[tn].kind = N_TFILL;
+        u->nodes[tn].a = p;
+        u->nodes[tn].b = inst;
+        u->nodes[tn].c = 0;
         u->nodes[c].a = tn;
-        ck->ntype[tn] = (uint16_t)type_subst(ck, t, bindings);
         if (tail != 0) {
             u->nodes[tail].next = c;
         } else {
@@ -194,11 +208,23 @@ static uint32_t fields_copy(
     return head;
 }
 
+uint32_t type_instance_field(struct checker* ck, uint32_t inst, uint32_t param) {
+    const struct def* def = &ck->defs[inst];
+    uint32_t          bindings[FN_VARS_MAX] = { 0 };
+    uint32_t          k = 0;
+    for (uint32_t l = def->inst.args; l != 0 && k < FN_VARS_MAX; l = ck->types[l].b) {
+        bindings[k++] = ck->types[l].a;
+    }
+    /* An instance this field makes is one deeper than its own (type_instance). */
+    uint32_t saved = ck->inst_depth;
+    ck->inst_depth = def->inst.depth;
+    uint32_t t = type_subst(ck, field_pattern(ck, def->inst.of, param), bindings);
+    ck->inst_depth = saved;
+    return t;
+}
+
 uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args) {
     struct unit* u = ck->u;
-    /* Its fields as written, unless they are being checked: first, since a
-     * field of d may name this very instance, which is then found below. */
-    check_def(ck, d);
     /* Bound: the instances made of d. */
     for (uint32_t i = (uint32_t)ck->defs[d].value; i != 0; i = ck->defs[i].inst.next) {
         if (ck->defs[i].inst.args == args) {
@@ -243,6 +269,7 @@ uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args) {
     inst->inst.canon = i;
     inst->inst.site = ck->def;
     inst->inst.stmt = ck->stmt;
+    inst->inst.depth = ck->inst_depth + 1; /* 1 where a program names it */
     uint32_t plain = type_plain(ck, args);
     for (uint32_t j = inst->inst.next; j != 0; j = ck->defs[j].inst.next) {
         if (type_plain(ck, ck->defs[j].inst.args) == plain) {
@@ -250,19 +277,13 @@ uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args) {
             break;
         }
     }
-    ck->defs[d].value = i; /* before its fields, which may name it: "next opt link Node T" */
-    uint32_t bindings[FN_VARS_MAX] = { 0 };
-    uint32_t k = 0;
-    for (uint32_t l = args; l != 0 && k < FN_VARS_MAX; l = ck->types[l].b) {
-        bindings[k++] = ck->types[l].a;
-    }
-    ck->inst_depth++;
+    ck->defs[d].value = i;
     if (u->nodes[body].kind == N_REC) {
-        uint32_t fields = fields_copy(ck, d, u->nodes[body].a, bindings);
+        uint32_t fields = fields_copy(ck, i, u->nodes[body].a);
         u->nodes[body_node].a = fields;
     } else {
         uint32_t tail = 0;
-        k = 0;
+        uint32_t k = 0;
         /* Bound: one turn per variant. An enum's variants are the
          * definitions after it, in order (lang/names.c), the instance's too. */
         for (uint32_t v = u->nodes[body].a; v != 0; v = u->nodes[v].next, k++) {
@@ -271,7 +292,7 @@ uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args) {
                 break;
             }
             names_made(ck, i + 1 + k, D_VARIANT, c, d + 1 + k, i);
-            uint32_t fields = fields_copy(ck, d, u->nodes[v].a, bindings);
+            uint32_t fields = fields_copy(ck, i, u->nodes[v].a);
             u->nodes[c].a = fields;
             if (tail != 0) {
                 u->nodes[tail].next = c;
@@ -281,9 +302,38 @@ uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args) {
             tail = c;
         }
     }
-    ck->inst_depth--;
     program_add(ck, i);
     return i;
+}
+
+/* Every field of every instance typed, so that the passes after the
+ * checker meet no instance in the making and make none: an instance's
+ * fields are typed when first asked for, and one no code has read yet is
+ * read here. A field may make an instance, below the ones made so far,
+ * which the walk then comes to: bounded by the definitions' table and by
+ * TYPE_INST_DEPTH_MAX, an instance's errors said where it was first named. */
+static void fill_instances(struct checker* ck) {
+    const struct unit* u = ck->u;
+    for (uint32_t d = DEFS_MAX; d > ck->made_first; d--) {
+        uint32_t i = d - 1;
+        if (def_inst_of(ck, i) == 0) {
+            continue; /* a variant: its fields are reached from its enum */
+        }
+        const struct node* body = &u->nodes[u->nodes[ck->defs[i].node].a];
+        ck->def = ck->defs[i].inst.site;
+        ck->stmt = ck->defs[i].inst.stmt;
+        for (uint32_t v = body->a; v != 0; v = u->nodes[v].next) {
+            uint32_t fields = body->kind == N_REC ? v : u->nodes[v].a;
+            for (uint32_t p = fields; p != 0; p = u->nodes[p].next) {
+                field_type(ck, p);
+            }
+            if (body->kind == N_REC) {
+                break;
+            }
+        }
+    }
+    ck->def = 0;
+    ck->stmt = 0;
 }
 
 /* A field's "in g": f is a view of a rec, rooted in the field g, a cap
@@ -1116,6 +1166,7 @@ uint32_t check(struct checker* ck) {
         check_def(ck, ck->prog[i]);
         drain(ck);
     }
+    fill_instances(ck);
     check_cycles(ck);
     return ck->errors;
 }

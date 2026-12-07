@@ -34,8 +34,8 @@
 #define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
 #define SYS_MAX        88u                   /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
-/* How deep one instance of a generic type may make another while its fields
- * are made, "type Grow T = rec next opt link Grow (Box T)": a type whose
+/* How deep one instance of a generic type may make another as its fields
+ * are typed, "type Grow T = rec next opt link Grow (Box T)": a type whose
  * instances never end is refused here, and no written nest of types comes
  * near it. */
 #define TYPE_INST_DEPTH_MAX 32u
@@ -175,6 +175,8 @@ struct def {
                                what the code sees for this one (type_plain) */
             uint32_t site;  /* the definition whose check first named it, and */
             uint32_t stmt;  /* the statement: where its layout's errors are said */
+            uint32_t depth; /* 1 where a program names it, one more than the instance
+                               whose field made it otherwise (TYPE_INST_DEPTH_MAX) */
         } inst;
     };
     uint32_t boot;      /* D_FN a prog names: its program's boot type, what prog_boot found, names
@@ -261,7 +263,7 @@ struct checker {
      * their variants, are defs[made_first..DEFS_MAX), taken from the top
      * down: no walk of the unit's definitions, 1 to def_count, meets one. */
     uint32_t made_first;
-    uint32_t inst_depth;       /* instances being made, one inside another */
+    uint32_t inst_depth;       /* the depth of the instance whose field is being typed, or 0 */
     uint32_t tdef;             /* the generic type whose fields are being resolved: letters are its
                                   parameters */
     uint32_t names[NAMES_MAX]; /* open addressing: a definition index by its namespace and
@@ -392,6 +394,10 @@ uint32_t field_pattern(struct checker* ck, uint32_t d, uint32_t param);
  * list args, one a parameter and none with a variable: its definition, made
  * when new, or 0, said. */
 uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args);
+/* The type of the field of instance inst that copies the generic type's
+ * field param: the written type with the instance's arguments filled. What
+ * an N_TFILL node resolves to (lang/types.c resolve_type). */
+uint32_t type_instance_field(struct checker* ck, uint32_t inst, uint32_t param);
 /* The generic type the type definition d is an instance of, or 0. */
 uint32_t def_inst_of(const struct checker* ck, uint32_t d);
 /* The definition a construction or an arm names, d, as the rec or enum
