@@ -697,14 +697,16 @@ static void op_put(void) {
     text[0] = 0;
 }
 
-/* A write of text into namespace path of the session: what it says, the
- * session's new root on a line, then said_after, the rest. */
+/* A write of text into namespace path of the session, which ends with the
+ * status want: what it says, the session's new root on a line, then
+ * said_after, the rest; nothing for a write refused. */
 static void write_says(
     int         all,
     const char* session,
     const char* path,
     const char* t,
     int         len,
+    int         want,
     const char* said_after,
     const char* what) {
     static char said[SERIAL];
@@ -717,7 +719,11 @@ static void write_says(
                      : graph_put(&ga, session, path, t, (uint32_t)len, NULL);
     ga.out = was;
     out_bytes(was, said, buf.len);
-    expect(status, 0, what);
+    expect(status, want, what);
+    if (want != 0) {
+        need(buf.len == 0, "%s, refused, said \"%s\", expected nothing", what, said);
+        return;
+    }
     need(
         buf.len >= 65 && said[64] == '\n' && strcmp(said + 65, said_after) == 0,
         "%s said \"%s\", expected the root and \"%s\"",
@@ -784,7 +790,7 @@ static void op_replace_all(void) {
     if (said != 0) {
         snprintf(deleted + said, sizeof deleted - (size_t)said, "\n");
     }
-    write_says(1, sess, ns_path[n], text, len, deleted, "a replace-all");
+    write_says(1, sess, ns_path[n], text, len, 0, deleted, "a replace-all");
 }
 
 /* A live definition, not the App: its index, -1 for none. */
@@ -2168,19 +2174,22 @@ static void directed(void) {
 
 /* A put of a definition that exists changes it where it stands and
  * deletes nothing; a replace-all of one definition deletes the others and
- * names them. */
+ * names them; a replace-all refused deletes nothing and names nothing. */
 static void deleted_case(void) {
     const char* abc = "fn a -> int = 1\n\nfn b -> int = 2\n\nfn c -> int = 3\n";
     const char* b = "fn b -> int = 20\n";
+    const char* twice = "fn b -> int = 2\n\nfn b -> int = 3\n";
     const char* bd = "fn b -> int = 21\n\nfn d -> int = 4\n";
     store_new(&kv_a, buf_a, &ga, 1);
     expect(graph_open(&ga, "main", "w"), 0, "the deleted case's session");
-    write_says(0, "w", "x", abc, (int)strlen(abc), "", "a put of three");
-    write_says(0, "w", "x", b, (int)strlen(b), "", "a put of b");
+    write_says(0, "w", "x", abc, (int)strlen(abc), 0, "", "a put of three");
+    write_says(0, "w", "x", b, (int)strlen(b), 0, "", "a put of b");
     order_is("w", "a1 b20 c3", "a put of b changes it in place");
-    write_says(1, "w", "x", b, (int)strlen(b), "deleted: a, c\n", "a replace-all of b alone");
+    write_says(1, "w", "x", twice, (int)strlen(twice), 1, "", "a replace-all of b twice");
+    order_is("w", "a1 b20 c3", "a replace-all refused");
+    write_says(1, "w", "x", b, (int)strlen(b), 0, "deleted: a, c\n", "a replace-all of b alone");
     order_is("w", "b20", "a replace-all of b alone");
-    write_says(1, "w", "x", bd, (int)strlen(bd), "", "a replace-all that deletes nothing");
+    write_says(1, "w", "x", bd, (int)strlen(bd), 0, "", "a replace-all that deletes nothing");
     order_is("w", "b21 d4", "a replace-all that deletes nothing");
 }
 
