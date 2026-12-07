@@ -206,8 +206,9 @@ static int64_t spawn(struct vm* vm, const char** why) {
 }
 
 /* The task's call, taken from the listener: the task is held in it from
- * here until vm_run answers it (resume). 0 where there is none to take:
- * the task ended, or a signal took the call back. */
+ * here until vm_run answers it (resume). 0 where there is none to take
+ * (ENOENT): the task ended, or a kick's SIGSTOP took the call back. Any
+ * other error is sv's or the kernel's, not the cell's. */
 static int receive(struct vm* vm, uint64_t args[3]) {
     struct seccomp_notif call = { 0 };
     int64_t              r;
@@ -221,8 +222,11 @@ static int receive(struct vm* vm, uint64_t args[3]) {
             0,
             0);
     } while (r == -LINUX_EINTR);
-    if (r < 0) {
+    if (r == -LINUX_ENOENT) {
         return 0;
+    }
+    if (r < 0) {
+        sv_die("SECCOMP_IOCTL_NOTIF_RECV failed on a cell's listener");
     }
     if (call.nr != TASK_CALL || call.pid != (uint32_t)vm->pid) {
         sv_die("a cell's listener gave a call its filter does not send");
@@ -284,8 +288,10 @@ static int64_t seal(struct vm* vm, const char** why) {
     if (r < 0) {
         return r;
     }
-    /* The pidfd, for a launcher that ends before its call: the listener
-     * hangs up only once sv has reaped the task (Linux release_task). */
+    /* The pidfd as well, for a launcher that ends before its call: since
+     * Linux 6.11 the listener hangs up as the task begins to exit (do_exit,
+     * seccomp_filter_release), but before that only at the reap
+     * (release_task). The pidfd is readable once the task has exited. */
     struct linux_pollfd fds[] = {
         { .fd = vm->listener, .events = LINUX_POLLIN }, { .fd = vm->pidfd, .events = LINUX_POLLIN }
     };
@@ -396,7 +402,9 @@ static void classify(struct vm* vm, const uint64_t args[3], struct vm_exit* exit
 
 /* The task out of its stop: the answer to the call it is held in, which
  * wakes it on this thread's CPU, or SIGCONT after a kick. 0 where it
- * cannot run again: SEND fails only for a task that SIGKILL ended. */
+ * cannot run again: SEND fails, with ENOENT, only for a task that SIGKILL
+ * ended, since a received call holds the task until a fatal signal
+ * (SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV, linux/cell/launcher.c). */
 static int resume(struct vm* vm) {
     if (vm->held) {
         const struct seccomp_notif_resp answer = { .id = vm->call, .val = vm->reply };
@@ -410,6 +418,9 @@ static int resume(struct vm* vm) {
             0);
         vm->held = 0;
         vm->reply = 0;
+        if (r < 0 && r != -LINUX_ENOENT) {
+            sv_die("SECCOMP_IOCTL_NOTIF_SEND failed on a cell's listener");
+        }
         if (r < 0) {
             vm->stopped = 0;
             (void)stop_child(vm);
@@ -439,8 +450,9 @@ void vm_run(struct vm* vm, struct vm_exit* exit) {
     if (!resume(vm)) {
         return;
     }
-    /* The pidfd is readable once the task has ended; the listener alone
-     * would not tell, since it hangs up only after the reap. */
+    /* The pidfd as well as the listener tells that the task ended: the
+     * listener hangs up at do_exit since Linux 6.11, at the reap before
+     * (see seal). */
     struct linux_pollfd fds[] = {
         { .fd = vm->listener, .events = LINUX_POLLIN },
         { .fd = vm->interrupt, .events = LINUX_POLLIN },

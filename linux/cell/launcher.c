@@ -107,7 +107,12 @@ static const struct sock_filter cell_filter[] = {
 };
 
 /* Every descriptor but the seal's pipe is closed, so the listener the
- * filter makes is TASK_LISTENER_FD, where sv takes it (pidfd_getfd). */
+ * filter makes is TASK_LISTENER_FD, where sv takes it (pidfd_getfd). With
+ * WAIT_KILLABLE_RECV, a call sv has received is held until sv answers it:
+ * only a fatal signal ends the wait (Linux 5.19). Without it, any signal
+ * with a handler, or a stop, would take the call back while sv drains the
+ * ring. A call sv has not received yet is still taken back by a kick's
+ * SIGSTOP and made again after SIGCONT. */
 static int seal(void) {
     const struct {
         uint16_t                  len;
@@ -117,7 +122,7 @@ static int seal(void) {
         && linux_call6(
                277 /* seccomp */,
                1 /* SECCOMP_SET_MODE_FILTER */,
-               8 /* SECCOMP_FILTER_FLAG_NEW_LISTENER */,
+               8 | 32 /* SECCOMP_FILTER_FLAG_NEW_LISTENER | _WAIT_KILLABLE_RECV */,
                (intptr_t)&prog,
                0,
                0,
