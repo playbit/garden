@@ -549,7 +549,10 @@ const PICTURE_MAX int = TREE_SIZE - PICTURE_ROWS
 -- grants that preceded that frame.
 fn forget k int, hiddenframe int = {
   use std.scene.host
-  if target.slot == k then target = host.Hit { slot = -1 }
+  if target.slot == k then {
+    target = host.Hit { slot = -1 }
+    told = false
+  }
   if grab.slot == k then grab = host.Hit { slot = -1 }
   if focus.slot == k && (hiddenframe == 0 || grantafter < hiddenframe) then focus = host.Hit { slot = -1 }
 }
@@ -625,17 +628,20 @@ fn pointerhit -> std.scene.host.Hit = {
 fn repoint c ref Caps, h std.scene.host.Hit, time u64, motion bool = {
   let changed = !samehit h target
   if changed then {
-    pointer c target std.scene.PointerLeave 0 0 time
+    if told then pointer c target std.scene.PointerLeave 0 0 time
     target = h
-    pointer c target std.scene.PointerEnter 0 0 time
-  } else {
-    let quiet = target.quiet
-    target = h
-    target.quiet = quiet
-  }
-  if motion || changed then pointer c target std.scene.PointerMove 0 0 time
+    told = target.slot >= 0 && !target.quiet
+    if told then pointer c target std.scene.PointerEnter 0 0 time
+  } else target = h
+  if (motion || changed) && told then pointer c target std.scene.PointerMove 0 0 time
   restate ()
 }
+
+-- Whether the target's client was told the pointer came onto it: one
+-- that is quiet when the pointer comes (cell/scene.h, SCENE_NODE_QUIET)
+-- is not, and then hears nothing of the pointer's moves or its going
+-- either, whatever it says by then. One that was told hears of both.
+global told bool = false
 
 -- The nodes the scene last showed as hovered and as pressed (cell/scene.h,
 -- "States"): the pointer's target, and the grab.
@@ -734,7 +740,6 @@ fn localy h std.scene.host.Hit -> f32 = f32 rawy * h.uy - h.oy
 
 fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, button u32, value f32, time u64 = {
   if h.slot < 0 then return
-  if std.scene.host.unheard h what then return
   tellinput c h.slot (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = h.node, button = button, x = localx h, y = localy h, value = value, buttons = buttonsheld, time = time })
 }
 
@@ -770,7 +775,7 @@ fn oninput c ref Caps, r InputRecord = {
       buttonsheld = buttonsheld | u32 1 << r.code
       if grab.slot < 0 then {
         grab = host.pick pointerx pointery (-1)
-        target = grab
+        repoint c grab r.time false
       }
       if grab.slot >= 0 then {
         focus = grab

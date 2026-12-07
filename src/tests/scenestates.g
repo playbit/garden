@@ -7,8 +7,11 @@
 -- run: scenestates: pressed shows before hovered, and what is under a group that says STATES shows its states with the node that takes input
 -- run: scenestates: a node put under the group while it is pressed looks pressed, a state with no fields takes the look back, and a node made anew has none
 -- run: scenestates: a group that says STATES under a pressed one is not pressed, a look goes with the node it was for, and a node is in a state by where it is in the tree now
--- run: scenestates: an image's box shows its state's source while the image holds it
+-- run: scenestates: a row hovered through a button keeps its hover when the button goes, and its next motion starts from the color on screen
+-- run: scenestates: an image's box shows its state's source while the image holds it, and no color a state gave it as a box of one
+-- run: scenestates: a box under a group that takes input quietly is quiet, and one that takes input itself is not
 -- run: scenestates: eleven records that are not states' were refused, each for its reason
+-- run: scenestates: 3800 nodes with a look, 31 groups deep: the pointer onto one in <n> us, onto the next in <n> us, and a frame's reading of their looks in <n> us
 -- run: scenestates: a scene emptied keeps no look for the next
 fn main = {
   std.scene.store.make 0
@@ -16,8 +19,11 @@ fn main = {
   owns ()
   comes ()
   changes ()
+  flows ()
   images ()
+  quiets ()
   refuses ()
+  many ()
   clears ()
 }
 
@@ -134,9 +140,10 @@ fn comes = {
 -- A node is in a state by where it is in the tree now. A group that
 -- says STATES put under a pressed one shows its own states, not the
 -- outer one's, while the outer one is hovered when the pointer is on a
--- node in the inner. When the node the pointer is on is deleted, what showed
--- its states shows them no more, and a node made in its place is not
--- hovered. A node moved out from under the group leaves its states,
+-- node in the inner. When the node the pointer is on is deleted, the
+-- pointer is on its parent until a host says where it is: what showed
+-- the group's states and still stands keeps them, and a node made
+-- there has them too. A node moved out from under the group leaves its states,
 -- and one moved in is in them. A group that no longer says STATES no
 -- longer has what is beside the node that takes input show its states.
 fn changes = {
@@ -162,10 +169,11 @@ fn changes = {
   assert store.point 0 33 0 && color 33 == B && color 34 == B
   assert store.point 0 31 0 && color 33 == A && color 34 == B
   assert store.delete 0 31
-  assert color 34 == A
+  assert color 34 == B
   put outer
   look 31 scene.STATE_HOVER B
-  assert color 31 == A && color 34 == A
+  assert color 31 == B && color 34 == B
+  assert store.point 0 0 0 && color 31 == A && color 34 == A
   assert store.point 0 31 0 && color 31 == B && color 34 == B
   var moved = box 34 0 20
   put moved
@@ -178,6 +186,50 @@ fn changes = {
   assert color 34 == B
   assert store.point 0 0 0
   print "scenestates: a group that says STATES under a pressed one is not pressed, a look goes with the node it was for, and a node is in a state by where it is in the tree now\n"
+}
+
+-- A motion starts from the look on screen. A row with a curve and a
+-- hover look, hovered through a button beside it under their group,
+-- stays hovered when the button is deleted: the pointer is then the
+-- group's. Moved out of the group it has its own color at once, and a
+-- put that then gives it another color goes there from its own, with
+-- nothing of the hover color it rested at before.
+fn flows = {
+  use std.scene.store std.scene
+  var tick = u64 1000
+  put scene.Node { id = 40, kind = scene.Group, flags = scene.NODE_STATES }
+  var button = box 41 40 0
+  button.flags = scene.NODE_INPUT
+  put button
+  var line = box 42 40 20
+  line.curve = scene.Linear
+  line.duration = 320
+  put line
+  look 42 scene.STATE_HOVER B
+  store.advance 0 tick
+  assert store.point 0 41 0
+  for _ in 0..60 {
+    tick = tick + 1
+    store.advance 0 tick
+  }
+  let i = store.node 0 42
+  assert !store.nodes[i].moving && color 42 == B
+  assert store.delete 0 41
+  assert color 42 == B && !store.point 0 40 0
+  line.parent = 0
+  put line
+  assert color 42 == A
+  line.color = C
+  put line
+  tick = tick + 1
+  store.advance 0 tick
+  tick = tick + 1
+  store.advance 0 tick
+  let blue = store.unhalf (color 42 >> 32 & 0xFFFF)
+  let red = store.unhalf (color 42 & 0xFFFF)
+  assert store.nodes[i].moving && blue == 0 && red > 0.8
+  let _ = store.point 0 0 0
+  print "scenestates: a row hovered through a button keeps its hover when the button goes, and its next motion starts from the color on screen\n"
 }
 
 -- An image's box with a source for a state shows that source while it
@@ -207,7 +259,69 @@ fn images = {
   put n
   assert (store.shown i).source[0] == 0
   assert store.point 0 0 0
-  print "scenestates: an image's box shows its state's source while the image holds it\n"
+  var tinted = box 51 0 100
+  tinted.flags = scene.NODE_INPUT
+  put tinted
+  look 51 scene.STATE_HOVER B
+  assert store.point 0 51 0 && color 51 == B
+  tinted.color = 0
+  tinted.paint = scene.ImagePaint
+  tinted.resource = big.hash
+  tinted.source[2] = 2
+  tinted.source[3] = 2
+  put tinted
+  assert color 51 == 0
+  let _ = store.point 0 0 0
+  print "scenestates: an image's box shows its state's source while the image holds it, and no color a state gave it as a box of one\n"
+}
+
+-- QUIET is a node's and what is under it, as INPUT is: a hit on a box
+-- under a group that takes input quietly is quiet, and one on a box
+-- that takes input itself is not.
+fn quiets = {
+  use std.scene.host std.scene
+  host.mode = host.Mode { w = 400, h = 400, period = 10000000 }
+  host.clients[0] = host.Client { used = true, gen = 1 }
+  scene.store.stamps[0] = scene.store.Stamp { gen = 1 }
+  put scene.Node { id = 70, kind = scene.Group, x = 300, y = 300, w = 50, h = 50, flags = scene.NODE_INPUT | scene.NODE_QUIET }
+  put scene.Node { id = 71, parent = 70, kind = scene.Box, w = 50, h = 50, color = A }
+  put scene.Node { id = 72, kind = scene.Box, x = 360, y = 300, w = 30, h = 30, color = A, flags = scene.NODE_INPUT }
+  host.compose 1 5000 0 0 true 1 1 1 false
+  let under = host.pickframe host.snapshots[1] 310 310 (-1)
+  let loud = host.pickframe host.snapshots[1] 370 310 (-1)
+  assert under.node == 71 && under.quiet && loud.node == 72 && !loud.quiet
+  print "scenestates: a box under a group that takes input quietly is quiet, and one that takes input itself is not\n"
+}
+
+-- What the states cost where they cost most: 3,800 boxes with a hover
+-- look, 31 groups deep under one group that says STATES. The pointer
+-- onto one turns them all; onto the next turns none, since the group
+-- is hovered either way; and a frame reads each one's look.
+fn many = {
+  use std.scene.store std.scene
+  put scene.Node { id = 100, kind = scene.Group, flags = scene.NODE_STATES }
+  for d in 0..30 {
+    put scene.Node { id = u32 (101 + d), parent = u32 (100 + d), kind = scene.Group }
+  }
+  for j in 0..3800 {
+    var n = box (u32 (200 + j)) 130 0
+    n.flags = scene.NODE_INPUT
+    put n
+    look (u32 (200 + j)) scene.STATE_HOVER B
+  }
+  let t0 = cpuTicks ()
+  assert store.point 0 200 0
+  let t1 = cpuTicks ()
+  assert !store.point 0 201 0
+  let t2 = cpuTicks ()
+  var hovered = 0
+  for j in 0..3800 {
+    if (store.shown (store.node 0 (u32 (200 + j)))).color == B then hovered = hovered + 1
+  }
+  let t3 = cpuTicks ()
+  assert hovered == 3800
+  assert store.point 0 0 0
+  print "scenestates: 3800 nodes with a look, 31 groups deep: the pointer onto one in " ((t1 - t0) * 1000000 / cpuHz ()) " us, onto the next in " ((t2 - t1) * 1000000 / cpuHz ()) " us, and a frame's reading of their looks in " ((t3 - t2) * 1000000 / cpuHz ()) " us\n"
 }
 
 -- What is no state's record, or no node's flags: each refused for its

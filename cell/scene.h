@@ -110,11 +110,13 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * every motion of its has ended, at once when none is under way. A later
  * put of the id without the flag keeps it. */
 #define SCENE_NODE_EXIT 0x8
-/* The node takes input and hears of the buttons and the wheel only: no
- * ENTER, LEAVE or MOVE comes to its client. For a node whose states the
- * scene shows (SCENE_RECORD_NODE_STATE), so that the pointer's coming
- * and going costs its program no turn. A node is told of the pointer's
- * going as it was of its coming: by what it said when the pointer came. */
+/* The node and its subtree, as they take input, hear of the buttons and
+ * the wheel only: no ENTER, LEAVE or MOVE comes to their client. For a
+ * node whose states the scene shows (SCENE_RECORD_NODE_STATE), so that
+ * the pointer's coming and going costs its program no turn. A node is
+ * told of the pointer's moves and its going as it was of its coming: by
+ * what it said in the frame the pointer came onto it in, whatever it
+ * says by then. */
 #define SCENE_NODE_QUIET 0x10
 /* group: what is under it shows its states together (below, "States"). */
 #define SCENE_NODE_STATES 0x20
@@ -286,15 +288,20 @@ struct scene_ring {
  * pointer is, and no other is. The node, and what is under it, may each
  * say how they look then: a state's record names the fields it has in
  * place of the node's own, and the scene shows those while the state
- * lasts, pressed before hovered. It goes from one look to the other by
- * the node's own curve (Motion), an image's source at once, and tells
- * the client nothing of it. A group that says SCENE_NODE_STATES is
+ * lasts, pressed before hovered. When the pointer or a button changes
+ * a node's state it goes from one look to the other by the node's own
+ * curve (Motion), an image's source at once, and the client is told
+ * nothing of it. A group that says SCENE_NODE_STATES is
  * hovered while the pointer is on a node in it, however deep, and
  * pressed while a button holds one, and everything under it, down to
  * the next such group, shows the group's states: a button's label
  * beside its box. A node under no such group shows its own. A node is
  * in a state by where it is in the tree now: one put or moved under
- * such a group is in its states from then, and one moved out no longer.
+ * such a group is in its states from then, and one moved out no longer,
+ * each at once. When the node the pointer is on, or the held one, is
+ * deleted or put as another kind, its parent stands for it until the
+ * pointer is found again, so what showed a group's states with it keeps
+ * them meanwhile.
  *
  * A color is for a node that has one of its own, and a source for a box
  * an image fills, a rectangle of that image as a node's source is; a

@@ -255,9 +255,9 @@ type Client = rec
 -- A client's node under the pointer, held or focused: slot -1 for none.
 -- ox, oy is the node's origin on the display, and ux, uy how many units
 -- of its frame a pixel of the pointer's is (Snapshot). quiet is whether
--- the node said QUIET in the frame the hit was found in: what it is not
--- told then of the pointer's coming it is not told of its going
--- either, whatever became of the node meanwhile.
+-- the node, or a node over it, said QUIET in the frame the hit was
+-- found in, which is when a host decides whether to tell it of the
+-- pointer's coming.
 type Hit = rec
   slot int,
   node u32,
@@ -587,11 +587,6 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
   BadKind
 }
 
--- Whether the node a hit names is not told of what the pointer did: a
--- node that says QUIET hears of the buttons and the wheel, not of the
--- pointer's coming, going and moving, which its states show.
-fn unheard h Hit, what PointerAction -> bool = h.quiet && (what == PointerEnter || what == PointerLeave || what == PointerMove)
-
 -- The node a hit names, when it is still that node: its index in the
 -- store, or -1.
 fn hitnode h Hit -> int = {
@@ -737,7 +732,7 @@ fn pickframe f ref Snapshot, x f32, y f32, axis int -> Hit = {
   Hit { slot = -1 }
 }
 
-fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.tree.node.flags & NODE_QUIET != 0 }
+fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet }
 
 -- Resolve the origin of a retained target even when it no longer wins
 -- the hit test. If the node was removed, its last placement supplies
