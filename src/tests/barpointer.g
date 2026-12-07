@@ -1,8 +1,9 @@
 -- tests.barpointer: what a client hears of the pointer around its
 -- scroll groups' bars (cell/scene.h, "Scrollbars"), which the
 -- compositor routes. A client of the compositor with a list, a list
--- with a list in it that reaches under its bar, a list 20 units high
--- and a box, driven by
+-- with a list in it that reaches under its bar, a list a little over
+-- 20 units high, one whose scroll ends between two pixels, and a box,
+-- driven by
 -- tests/barpointer.input:
 --   ./run.sh incognito=1 compositor=0 gpu=2 input=tests/barpointer.input \
 --     _build/apps/compositor.g.bin _build/tests/barpointer.g.bin _build/apps/gpu.bin
@@ -10,7 +11,7 @@
 -- the script's, in order, and ends at the right button's press on the
 -- box. A move it is told of is not in the script: where the pointer
 -- came onto a node says where it was.
--- run: barpointer: a client heard the pointer leave for a bar and nothing of it there, its group scrolled by a press beside the thumb and by the thumb's drag while the left button held it, a bar there for a press as it went and over a list inside its list, no bar of that list for a wheel on the outer one's, and nothing from the drag of a thumb as long as its rail: passed
+-- run: barpointer: a client heard the pointer leave for a bar and nothing of it there, its group scrolled by a press beside the thumb and by the thumb's drag while the left button held it, a bar there for a press as it went and over a list inside its list, no bar of that list for a wheel on the outer one's, nothing from the drag of a thumb with no room on its rail, and a drag to the end no further than the wheel goes: passed
 type Heard = rec what int, node int, v int
 
 global wants buffer 64 Heard = buffer 64 Heard
@@ -50,9 +51,12 @@ fn want what int, node int, v int = { push wants Heard { what, node, v } }
 -- bars. 4600: the outer list's bar again. 4700: a press beside its
 -- thumb.
 -- 4800: onto the short list's box. 4820: the wheel. 5000: its bar,
--- whose thumb is all of its rail. 5100: a press on the thumb. 5200:
--- its drag scrolls nothing.
--- 5400: the box. 5500: the right button on it.
+-- whose thumb has less than a pixel of its rail to go along. 5100: a
+-- press on the thumb. 5200: its drag scrolls nothing.
+-- 5400: onto the last list's box. 5420: the wheel. 5600: its bar.
+-- 5700: a press beside the thumb. 5800: the drag past the rail's end
+-- scrolls to the end, 199.8, and not to the pixel past it.
+-- 6000: the box. 6100: the right button on it.
 fn script = {
   want ENTER 2 150
   want SCROLLED 1 (-50)
@@ -81,6 +85,11 @@ fn script = {
   want ENTER 31 50
   want SCROLLED 30 (-10)
   want LEAVE 31 0
+  want ENTER 41 50
+  want SCROLLED 40 (-10)
+  want LEAVE 41 0
+  want SCROLLED 40 (-100)
+  want SCROLLED 40 (-199)
   want ENTER 20 50
   want DOWN 20 3
 }
@@ -102,7 +111,9 @@ fn main = {
   scene.put bytes scene.Node { id = 13, parent = 10, kind = scene.Box, w = 300, h = 1200, color = 0x3C0000003C000000, flags = scene.NODE_INPUT } ""
   scene.put bytes scene.Node { id = 11, parent = 10, order = 1, kind = scene.Group, x = 50, y = 50, w = 240, h = 150, contenth = 600, flags = scene.NODE_SCROLL } ""
   scene.put bytes scene.Node { id = 12, parent = 11, kind = scene.Box, w = 240, h = 600, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
-  scene.put bytes scene.Node { id = 30, kind = scene.Group, x = 150, y = 400, w = 300, h = 20, contenth = 40, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 30, kind = scene.Group, x = 150, y = 400, w = 300, h = 20.4, contenth = 40, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 40, kind = scene.Group, x = 150, y = 430, w = 300, h = 100.2, contenth = 300, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 41, parent = 40, kind = scene.Box, w = 300, h = 300, color = 0x3C003C0000003C00, flags = scene.NODE_INPUT } ""
   scene.put bytes scene.Node { id = 31, parent = 30, kind = scene.Box, w = 300, h = 40, color = 0x3C0000003C003C00, flags = scene.NODE_INPUT } ""
   scene.put bytes scene.Node { id = 20, kind = scene.Box, y = 400, w = 100, h = 100, color = 0x3C003C003C003C00, flags = scene.NODE_INPUT } ""
   loop {
@@ -143,7 +154,7 @@ fn heard what int, node int, v int = {
   }
   seen = seen + 1
   if seen == wants.len then {
-    print "barpointer: a client heard the pointer leave for a bar and nothing of it there, its group scrolled by a press beside the thumb and by the thumb's drag while the left button held it, a bar there for a press as it went and over a list inside its list, no bar of that list for a wheel on the outer one's, and nothing from the drag of a thumb as long as its rail: passed\n"
+    print "barpointer: a client heard the pointer leave for a bar and nothing of it there, its group scrolled by a press beside the thumb and by the thumb's drag while the left button held it, a bar there for a press as it went and over a list inside its list, no bar of that list for a wheel on the outer one's, nothing from the drag of a thumb with no room on its rail, and a drag to the end no further than the wheel goes: passed\n"
     exit 0
   }
 }

@@ -41,6 +41,12 @@
 5100 down left
 5200 move 442 414
 5300 up left
-5400 move 50 450
-5500 down right
-5550 up right
+5400 move 200 480
+5420 wheel 0 -10
+5600 move 442 480
+5700 down left
+5800 move 442 600
+5900 up left
+6000 move 50 450
+6100 down right
+6150 up right

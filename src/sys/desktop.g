@@ -723,11 +723,11 @@ fn barpress = {
 }
 
 -- The bar held is dragged to where the pointer is: its group scrolled
--- as far along what it may go as the thumb is along its rail. A thumb
--- as long as its rail, a short edge's, has nowhere to go and scrolls
--- nothing.
+-- as far along what it may go as the thumb is along its rail, and no
+-- further than the wheel takes it. A thumb with less than a pixel of
+-- its rail to go along, a short edge's, scrolls nothing.
 fn bardrag = {
-  use std.scene.store std.scene std.scene.host
+  use std.scene.store std.scene std.scene.host std.paint
   let i = host.scrollnode grab
   if i < 0 then return
   let axis = grab.bar - 1
@@ -736,9 +736,9 @@ fn bardrag = {
   if !(r.span > 0) then return
   let p = if axis == 0 then localy grab else localx grab
   let room = r.span - r.thumb
-  if !(room > 0) then return
-  let done = std.paint.low 1 (std.paint.high 0 ((p - bargrab - r.start) / room))
-  let got = -store.snap (done * r.more) scale
+  if !(room * scale >= 1) then return
+  let done = paint.low 1 (paint.high 0 ((p - bargrab - r.start) / room))
+  let got = -paint.low r.more (store.snap (done * r.more) scale)
   if got != store.nodes[i].cur[if axis == 0 then store.SY else store.SX] then scrolled grab i axis got
 }
 
