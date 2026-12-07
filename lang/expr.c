@@ -51,10 +51,10 @@ void immutable_error(struct checker* ck, const struct place* pl) {
 
 /* A deprecated field is read and never written (lang.md 3, "A type that
  * changed"): an assignment to it or into it, a ref of it, an argument at a
- * ref parameter, a push or a trim of it. E037. An in field and the handle
- * one names are written by their record's construction alone (lang.md 2,
- * "Binding and references"), so that the view stays the handle's: the
- * same writes are E014. */
+ * ref or a view parameter, a push or a trim of it. E037. An in field and
+ * the handle one names are written by their record's construction alone
+ * (lang.md 2, "Binding and references"), so that the view stays the
+ * handle's: the same writes are E014. */
 void field_write(struct checker* ck, const struct place* pl) {
     if (pl->dep != 0) {
         uint32_t rec = ck->defs[pl->dep_rec].tok;

@@ -246,6 +246,16 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
     if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR) {
         field_write(ck, &pl);
     }
+    /* An array or a buffer lent at a view parameter, or at an opt view one
+     * as its Some, is written through the view (lang.md 2, "Types"), so it
+     * is no deprecated field (E037). A view passed on writes no field that
+     * holds it, as a reference does not. A let may lend a view (lang.md 2,
+     * "Binding and references"): writable is not asked here. */
+    if (ck->types[pr].kind == TY_VIEW && t != TY_ERR
+        && ck->types[type_through(ck, t)].kind != TY_VIEW)
+    {
+        field_write(ck, &pl);
+    }
 }
 
 /* A block filling a fn-typed parameter (lang.md 2: a trailing block is a
