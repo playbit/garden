@@ -114,11 +114,12 @@ the compositor draws no other face.
     prose, then a definition's text, the names in it links (a name as
     written, with its namespaces, is a link when it is the end of
     exactly one of the definitions it refers to), laid out by
-    lang's formatter for the columns the page has, and asked for again
+    lang's formatter for the columns the page has, as many as it holds
+    letters of the alphabet's average width, and asked for again
     when that number changes (`show` at a width, docs/lang.md 2,
-    "Reading"); a line still longer than the page, a long string the
-    formatter cannot break, goes on in rows under it, indented four
-    columns past its own indent and broken at a space; a namespace
+    "Reading"); a line still longer than the page, as text in a
+    proportional face can be, goes on in rows under it, indented 24
+    units past its own indent and broken at a space; a namespace
     lists its definitions in their order. Comments and code use a 16dp
     line height. An **inspector** 320 wide at its right, or under it
     where the main area is narrower than 640,
