@@ -66,6 +66,10 @@
 --                                    so is the caller
 --     std.ui.paint color u64             the colour of the box whose block this is, for
 --                                    a press that says what happened to it
+--     std.ui.states hover u64, pressed u64   the text or icon described before it, in a
+--                                    press: how it looks while the pointer is on that
+--                                    press and while a button holds it, 0 for as it
+--                                    is: a text in that colour, an icon its other one
 --     std.ui.field k int, f ref std.ui.Field, b std.ui.Box, color u64 -> bool   true at an Enter;
 --                                    the keys after it wait for the next description
 --     std.ui.hinted k, f, b, color, hint str, hintcolor u64 -> bool
@@ -119,8 +123,18 @@
 -- once, so a box shown again while it goes comes in anew; clip; scroll, along the box's
 -- axis by the wheel, which the compositor does and the kit keeps; tail,
 -- for a scroll box, that it starts at its end and stays there while the
--- content grows, unless the wheel moved it away: a conversation.
--- std.ui.Press says hovered, held and clicked; std.ui.Field is the program's
+-- content grows, unless the wheel moved it away: a conversation; hover
+-- and pressed, for a press and for a box in one, the colour it has
+-- while the pointer is on the press and while a button holds it, 0 for
+-- its own. The scene shows these states (cell/scene.h, "States") and
+-- goes from one look to the other by the box's curve: a press that
+-- names one, or has a box, a text or an icon in it that does
+-- (std.ui.states), is a group of its own in the scene. A press hears
+-- of the buttons only: the pointer's coming, going and moving on it
+-- costs the program no turn. watch, for a press, has it told when the
+-- pointer comes and goes, so that its Press says hovered: for a
+-- program that does something of its own then.
+-- std.ui.Press says hovered, for a press that watches, held and clicked; std.ui.Field is the program's
 -- line of text, its bytes in text[0..len] and its caret. An element is
 -- known from one description to the next by its key: its place among its
 -- siblings, or the k of std.ui.key, std.ui.press or std.ui.field, mixed with its
@@ -262,13 +276,17 @@ type Box = rec
   entery int,
   exitx int,
   exity int,
+  hover u64,
+  pressed u64,
+  watch bool,
   clip bool,
   scroll bool,
   tail bool,
   overlay bool
 
 -- What happened to a pressable since the last description: whether the
--- pointer is on it; whether a press holds it, from the description that
+-- pointer is on it, which only one whose box says watch is told;
+-- whether a press holds it, from the description that
 -- reads the button's down to the one that reads its up, through those
 -- between that read the keys typed meanwhile; and whether the click this
 -- description reads is on it, the clicks after that one waiting.
@@ -330,6 +348,9 @@ type El = rec
   takenh int,
   boundw bool,
   boundh bool,
+  scoped bool,
+  hover u64,
+  pressed u64,
   heldw bool,
   heldh bool,
   cursor int,
@@ -435,6 +456,29 @@ fn enter b Box = {
   }
   els[i].b = b
   current = i
+  if b.hover != 0 || b.pressed != 0 then scope i
+}
+
+-- The press element i is, or is in, shows states: the scene's group for
+-- them is its (emit). None when i is in no press.
+fn scope i int = {
+  var a = i
+  while a > 0 && !els[a].press { a = els[a].parent }
+  if a > 0 then els[a].scoped = true
+}
+
+-- The text or icon described last shows hover while the pointer is on
+-- the press it is in, and pressed while a button holds that press, 0
+-- for as it is: a text its ink in that colour, an icon its other one,
+-- white for black. The scene shows it (cell/scene.h, "States"), and the
+-- program is not told of the pointer's coming and going.
+fn states hover u64, pressed u64 = {
+  if sunk > 0 || count == 0 then return
+  let i = count - 1
+  if els[i].kind != TextElement && els[i].kind != IconElement then panic "ui: FAILED: states is for the text or the icon described before it\n"
+  els[i].hover = hover
+  els[i].pressed = pressed
+  if hover != 0 || pressed != 0 then scope current
 }
 
 fn leave = {
@@ -958,6 +1002,7 @@ fn pressed k int, b Box -> Press = {
   enter b
   if sunk > 0 then return Press { }
   els[current].press = true
+  if b.hover != 0 || b.pressed != 0 then els[current].scoped = true
   let me = els[current].key
   if hover == me || held == me || click == me || focus == me then memohot = true
   Press { hovered = hover == me, held = held == me, clicked = click == me }
@@ -1434,6 +1479,7 @@ type Sent = rec
   key u64,
   owner u64,
   n scene.Node,
+  styled bool,
   outx f32,
   outy f32,
   rowh int,
@@ -1569,6 +1615,102 @@ type Out = rec
 global outs buffer 4096 Out = buffer 4096 Out
 global nout int = 0
 
+-- How a node of this description looks in its states: the node's place
+-- among outs, and for hovered and pressed the colour, 0 for as it is,
+-- or for an icon whether it is its other one, with that one's source.
+type Want = rec
+  out int,
+  hover u64,
+  pressed u64,
+  flip bool,
+  source arr 4 f32
+
+const WANTS int = 1024
+
+global wants arr 1024 Want = arr 1024 Want
+global nwants int = 0
+
+-- The look last sent for a node in a state, at twice its id for hovered
+-- and one more for pressed: the fields of cell/scene.h's struct
+-- scene_state, 0 for none, and the colour or the source.
+type Look = rec fields u32, color u64, source arr 4 f32
+
+global looks arr 8194 Look = arr 8194 Look
+
+-- The node of element i queued last shows the element's states, when
+-- it names any: a box its hover and pressed fills, a text's nodes its
+-- inks, an icon its other one.
+fn want i int = {
+  let box = els[i].kind == BoxElement
+  let hover = if box then els[i].b.hover else els[i].hover
+  let pressed = if box then els[i].b.pressed else els[i].pressed
+  if hover == 0 && pressed == 0 then return
+  if nwants == WANTS then panic "ui: FAILED: more than 1024 nodes with states in a description\n"
+  var w = Want { out = nout - 1, hover = hover, pressed = pressed }
+  if els[i].kind == IconElement then {
+    w.flip = true
+    w.source = outs[nout - 1].n.source
+    w.source[1] = f32 (icons.srcy (int (u32 els[i].icon)) (!els[i].white))
+  }
+  wants[nwants] = w
+  nwants = nwants + 1
+}
+
+-- The look a node is to have in state s, 0 hovered and 1 pressed, by
+-- what its element wants, w among wants or -1 for none.
+fn lookfor w int, s int -> Look = {
+  if w < 0 then return Look { }
+  let color = if s == 0 then wants[w].hover else wants[w].pressed
+  if color == 0 then return Look { }
+  if wants[w].flip then Look { fields = scene.STATE_SOURCE, source = wants[w].source } else Look { fields = scene.STATE_COLOR, color = color }
+}
+
+fn samelook a Look, b Look -> bool = {
+  if a.fields != b.fields || a.color != b.color then return false
+  for i in 0..4 { if a.source[i] != b.source[i] then return false }
+  true
+}
+
+-- The states' records this description sends, for the caller of
+-- changes to write after the nodes' own (frame): a node's look in each
+-- state where it is not the one last sent, hovered and pressed
+-- (cell/scene.h, "States"), none taking one back. Room for the two of
+-- each of WANTS nodes that name a look and of as many that named one
+-- at the description before and no longer do.
+global stateouts arr 4096 scene.State = arr 4096 scene.State
+
+global nstates int = 0
+
+-- The looks of this description's nodes held against the ones last
+-- sent, and stateouts made of what differs. A node that is new to the
+-- scene, or of another kind than it was, which the scene makes anew,
+-- has none there.
+fn restyle = {
+  var next = 0
+  for j in 0..nout {
+    let id = int outs[j].id
+    var w = -1
+    if next < nwants && wants[next].out == j then {
+      w = next
+      next = next + 1
+    }
+    if !sent[id].shown || sent[id].n.kind != outs[j].n.kind then {
+      looks[2 * id] = Look { }
+      looks[2 * id + 1] = Look { }
+    }
+    if w < 0 && !sent[id].styled then continue
+    for st in 0..2 {
+      let wanted = lookfor w st
+      if !samelook wanted looks[2 * id + st] then {
+        looks[2 * id + st] = wanted
+        stateouts[nstates] = scene.State { id = outs[j].id, state = u32 (st + 1), fields = wanted.fields, color = wanted.color, source = wanted.source }
+        nstates = nstates + 1
+      }
+    }
+    sent[id].styled = w >= 0
+  }
+}
+
 -- A node of this description, and whether it is one: none when it has
 -- no id.
 fn queue id u32, n scene.Node, off int, len int -> bool = {
@@ -1674,7 +1816,7 @@ fn emit i int = {
     n.source[1] = f32 (icons.srcy icon els[i].white)
     n.source[2] = f32 icons.PX
     n.source[3] = f32 icons.PX
-    let _ = queue (claim (mix me 1) me) n 0 0
+    if queue (claim (mix me 1) me) n 0 0 then want i
     return
   }
   if kind == TextElement && els[i].cut then {
@@ -1692,10 +1834,11 @@ fn emit i int = {
   let grouped = els[i].b.clip || els[i].b.scroll
   let empty = grouped && (ww == 0 || hh == 0)
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
+  let own = moves || els[i].scoped && !empty
   var under = parent
   var ox = f32 x
   var oy = f32 y
-  if moves then {
+  if own then {
     if els[i].depth + 1 >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll and moving boxes nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
     let g = if els[i].b.scroll then shell i parent x y else group i parent x y ww hh true
     if g == 0 then {
@@ -1707,30 +1850,31 @@ fn emit i int = {
     oy = 0
   }
   if els[i].b.color != 0 || bordered || els[i].press then {
-    let flags = if els[i].press then scene.NODE_INPUT else 0
+    let flags = if !els[i].press then 0 else if els[i].b.watch then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
     if bordered then {
       n.border = f32 els[i].b.border
       n.bordercolor = els[i].b.bordercolor
     }
     if moves then motion i (ref n)
-    let _ = queue (claim (mix me 1) me) n 0 0
+    if queue (claim (mix me 1) me) n 0 0 then want i
   }
   if els[i].shows then {
     let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
     let _ = queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
   }
-  if !grouped || moves && !els[i].b.scroll then return
+  if !grouped || own && !els[i].b.scroll then return
   if empty then {
     els[i].hidden = true
     return
   }
-  let g = if moves then group i under 0 0 ww hh false else group i parent x y ww hh false
+  let g = if own then group i under 0 0 ww hh false else group i parent x y ww hh false
   if g == 0 then els[i].hidden = true
 }
 
--- The group of a box that moves and scrolls, under parent at x, y: the
--- one that moves, with where the box comes in from and goes out to.
+-- The group of a box that scrolls and also moves or shows states, under
+-- parent at x, y: the box's own, the one that moves, with where the box
+-- comes in from and goes out to, and whose states what is under it shows.
 -- The box's own BOX and its scroll group go under it, so that what
 -- scrolls is the content and not the box. Its id, or 0 when none was
 -- free.
@@ -1738,8 +1882,10 @@ fn shell i int, parent u32, x i32, y i32 -> u32 = {
   let g = claim (mix els[i].key 4) els[i].key
   if g == 0 then return 0
   var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y }
-  motion i (ref n)
-  if queue g n 0 0 then presence i
+  if els[i].scoped then n.flags = scene.NODE_STATES
+  let curved = els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
+  if curved then motion i (ref n)
+  if queue g n 0 0 && curved then presence i
   els[i].depth = els[i].depth + 1
   els[i].node = g
   els[i].gx = els[i].x
@@ -1766,8 +1912,9 @@ fn motion i int, n ref scene.Node = {
 -- clip, ww by hh, when the box clips or scrolls, with a scroll box's
 -- content and offset; and for a box with a curve the node that moves,
 -- which takes what is in the box with it, with where it comes in from
--- and goes out to, when moves says this group is that node. The group's
--- id, or 0 when none was free.
+-- and goes out to, and the one whose states what is under it shows, when
+-- moves says this group is the box's own. The group's id, or 0 when
+-- none was free.
 fn group i int, parent u32, x i32, y i32, ww int, hh int, moves bool -> u32 = {
   let g = claim (mix els[i].key 2) els[i].key
   if g == 0 then return 0
@@ -1777,8 +1924,9 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int, moves bool -> u32 = {
     n.w = f32 ww
     n.h = f32 hh
   }
+  if moves && els[i].scoped then n.flags = scene.NODE_STATES
   if els[i].b.scroll then {
-    n.flags = scene.NODE_SCROLL
+    n.flags = n.flags | scene.NODE_SCROLL
     let content = extent i
     let was = sent[int g]
     if els[i].b.row then {
@@ -1799,8 +1947,9 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int, moves bool -> u32 = {
   let l = if els[i].b.scroll then listof i else -1
   if l >= 0 && lists[l].wish > 0 then n.scrolly = clampf (-f32 (toshow (lists[l].wish - 1) lists[l].rowh lists[l].pad (int (-n.scrolly)) hh)) (f32 (min 0 (hh - extent i))) 0
   let first = !sent[int g].shown
-  if moves then motion i (ref n)
-  if queue g n 0 0 && moves then presence i
+  let curved = moves && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
+  if curved then motion i (ref n)
+  if queue g n 0 0 && curved then presence i
   if l >= 0 then {
     sent[int g].rowh = lists[l].rowh
     sent[int g].rows = lists[l].rows
@@ -1910,11 +2059,11 @@ fn emitcut i int, parent u32, x i32, y i32 = {
   let me = els[i].key
   let n, shift, ellipsis = cutparts i
   let node = scene.Node { kind = scene.Text, parent = parent, x = f32 (x + i32 shift), y = f32 y, color = els[i].color, resource = fontname }
-  if n > 0 then { let _ = queue (claim (mix me 16) me) node els[i].off n }
+  if n > 0 && queue (claim (mix me 16) me) node els[i].off n then want i
   if !ellipsis then return
   var dots = node
   dots.x = f32 (x + i32 (n * std.text.departure.CELLW))
-  let _ = queue (claim (mix me 17) me) dots (els[i].off + els[i].len) 3
+  if queue (claim (mix me 17) me) dots (els[i].off + els[i].len) 3 then want i
 }
 
 -- A text's nodes. The text of a field that has the keys carries its
@@ -1944,7 +2093,7 @@ fn emittext i int, parent u32, x0 i32, y i32 = {
     while c < end {
       let n = min 256 (end - c)
       let node = scene.Node { kind = scene.Text, parent = parent, x = f32 (x + i32 ((c - s) * departure.CELLW)), y = f32 (top + i32 (line * lineheight)), color = els[i].color, resource = fontname }
-      let _ = queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n
+      if queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n then want i
       c = c + n
       piece = piece + 1
     }
@@ -1996,6 +2145,8 @@ fn sweep send (fn bool, u32, scene.Node) = {
   for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp then {
       sent[id] = Sent { n = scene.Node { kind = scene.Group } }
+      looks[2 * id] = Look { }
+      looks[2 * id + 1] = Look { }
       free[(freehead + freecount) % NODES] = u16 id
       freecount = freecount + 1
     }
@@ -2080,6 +2231,7 @@ fn frame w ref Window, body (fn) = {
         flush w
       }
     }
+    for i in 0..nstates { while !scene.trystate r.bytes stateouts[i] { flush w } }
     w.remote = Some r
   } else panic "ui: a remote frame needs a ring"
   present w
@@ -2121,11 +2273,15 @@ fn describe body (fn) = {
 -- somewhere (Box's enterx, entery) is put there with no motion and then
 -- at its place with its own, in one present (cell/scene.h, "Motion").
 -- One write of the caller's block serves all four, since a block is
--- inlined where it is called.
+-- inlined where it is called. The nodes' looks in their states are not
+-- written here: the caller writes stateouts after the nodes, which a
+-- state's record needs there (frame).
 fn changes write (fn bool, u32, scene.Node, str) = {
   let started = cpuTicks ()
   stamp = stamp + 1
   nout = 0
+  nwants = 0
+  nstates = 0
   puts = 0
   deletes = 0
   dropped = 0
@@ -2140,6 +2296,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     sweep { remove id n => write remove id n "" }
     stamp = stamp + 1
     nout = 0
+    nwants = 0
     dropped = 0
     latin.placed = 0
     for i in 0..count { emit i }
@@ -2150,6 +2307,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   revealing = -1
   rowkey = 0
   orders ()
+  restyle ()
   for j in 0..nout {
     let o = ref outs[j]
     let bytes = payload o

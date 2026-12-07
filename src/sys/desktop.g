@@ -1032,6 +1032,7 @@ fn localcommand c ref Caps, m std.scene.Msg = {
     std.ui.changes { remove id n bytes =>
       if remove then assert scene.store.delete 0 id else assert scene.store.put 0 n bytes 0 (host.cellcheck 0 n) == scene.NoReason
     }
+    for i in 0..std.ui.nstates { assert scene.store.state 0 std.ui.stateouts[i] == scene.NoReason }
     host.embeds c.peers
     routes ()
     host.clients[0].presented = true

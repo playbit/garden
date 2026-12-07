@@ -161,10 +161,11 @@ global tip int = 0
 fn tipname k int -> str = if k == 1 then "Show Source" else if k == 2 then "Pause" else if k == 3 then "Terminate" else if k == 4 then "Resume" else ""
 
 -- An icon button keyed k, 32 by 32, the icon centred, grey while the
--- pointer is over it, which sets over to k. True when clicked.
+-- pointer is over it, which sets over to k: it watches the pointer, for
+-- the name the card shows of the button it is on. True when clicked.
 fn tool k int, icon std.ui.icons.Icon, over ref int -> bool = {
   use std.ui
-  let p = ui.press k ui.Box { w = 32, h = 32, along = ui.Center, across = ui.Center } { q =>
+  let p = ui.press k ui.Box { w = 32, h = 32, along = ui.Center, across = ui.Center, watch = true } { q =>
     if q.hovered then {
       ui.paint look.PATH
       over = k

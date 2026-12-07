@@ -369,8 +369,7 @@ fn threads w int = {
         }
         ui.rule look.CHROME
       }
-      ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.Center, radius = look.ROUND } { p =>
-        if p.hovered then ui.paint look.DARKGREY
+      ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
         if p.clicked then {
           menu = false
           choose PageSource
@@ -392,9 +391,8 @@ const MENUGAP int = 6
 -- changes. A press makes it current.
 fn threadrow t int = {
   use std.ui
-  ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.Center, radius = look.ROUND } { p =>
+  ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
     if p.clicked then pickthread t
-    if p.hovered then ui.paint look.DARKGREY
     if t == current then ui.icon ui.icons.Checkmark true else look.blank ()
     ui.icon ui.icons.Things true
     ui.cut data.threads[t].name look.ONCHROME ui.Start

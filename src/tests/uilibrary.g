@@ -17,6 +17,7 @@
 -- run: uilibrary: a kept block was described again after a description that cut its text and one that left elements of it out, and its list asked for rows after one whose nodes the scene did not all hold and one that gave it no height
 -- run: ui: a list of more than 16777216 units: its last 300950 rows are not shown
 -- run: uilibrary: a row asked into view in a new list is in view, a list scrolled past its rows describes the 10 it has, and a list of a million rows stops where the scene's numbers do
+-- run: uilibrary: a press's looks went as four states' records after its nodes, then none, then the one that changed and one taken back
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -37,6 +38,8 @@ global grabs bool = false
 global typed std.ui.Field
 global listkey int = 5
 global long buffer 131072 byte = buffer 131072 byte
+global hovers u64 = 32
+global presses u64 = 33
 global rowcount int = 10000
 global runs int = 0
 global firstrow int = 0
@@ -60,6 +63,7 @@ fn main = {
   stands ()
   fits ()
   finds ()
+  looks ()
 }
 
 -- A description of the window, its records kept.
@@ -73,13 +77,14 @@ fn frame = {
   }
 }
 
--- A record as the scene takes it: every node but a text's, which wants
--- a font the test has not sent, goes into scene 0 of std.scene.store,
+-- A record as the scene takes it: every node but a text's and an
+-- icon's, which want a font and an image the test has not sent, goes
+-- into scene 0 of std.scene.store,
 -- the compositor's own, which must take it. So a record a compositor
 -- would refuse, which ends a program, fails here.
 fn taken remove bool, id u32, n std.scene.Node = {
   use std.scene
-  if n.kind == scene.Text then return
+  if n.kind == scene.Text || n.paint == scene.ImagePaint then return
   if remove then {
     if !scene.store.delete 0 id then panic "uilibrary: FAILED: the scene has no node to delete\n"
   } else if scene.store.put 0 n "" 0 scene.NoReason != scene.NoReason then panic "uilibrary: FAILED: the scene refused a record\n"
@@ -168,7 +173,14 @@ fn view = {
 -- The views of the cases a review found.
 fn more = {
   use std.ui
-  if mode == 4 then {
+  if mode == 10 then {
+    ui.press 9 ui.Box { row = true, w = 100, h = 24, color = 31, hover = hovers, pressed = presses } {
+      ui.icon ui.icons.Circle false
+      ui.states 0 1
+      ui.text "label" INK
+      ui.states 0 34
+    }
+  } else if mode == 4 then {
     ui.box ui.Box { w = 100, h = room } {
       ui.rect ui.Box { w = 10, h = 10 }
       ui.box ui.Box { w = 100, h = ui.FILL, scroll = true, color = 5, curve = std.scene.Linear, duration = 200 } {
@@ -610,4 +622,45 @@ fn finds = {
   }
   assert outer == 100000
   print "uilibrary: a row asked into view in a new list is in view, a list scrolled past its rows describes the " few " it has, and a list of a million rows stops where the scene's numbers do\n"
+}
+
+-- A press that says how it looks hovered and pressed, with an icon and
+-- a label that change with it: its box is under a group that says
+-- STATES and is told nothing of the pointer's coming and going, and the
+-- looks are sent once, as states' records after the nodes, then only
+-- the one that changed, and one with no fields for a look taken back.
+-- The scene takes each for the nodes it has.
+fn looks = {
+  use std.scene std.ui
+  mode = 10
+  frame ()
+  var group = u32 0
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == scene.Group && records[i].n.flags & scene.NODE_STATES != 0 then group = records[i].id
+  }
+  let box = colored 31
+  assert group != 0 && box.parent == group && box.x == 0 && box.flags == scene.NODE_INPUT | scene.NODE_QUIET
+  assert ui.nstates == 4
+  var colors = 0
+  var sources = 0
+  for i in 0..ui.nstates {
+    let st = ui.stateouts[i]
+    if st.fields == scene.STATE_COLOR then colors = colors + 1
+    if st.fields == scene.STATE_SOURCE then sources = sources + 1
+    if st.id == box.id then {
+      assert st.color == (if st.state == scene.STATE_HOVER then u64 32 else 33)
+      assert scene.store.state 0 st == scene.NoReason
+    }
+  }
+  assert colors == 3 && sources == 1
+  frame ()
+  assert ui.nstates == 0 && count == 0
+  presses = 35
+  frame ()
+  assert ui.nstates == 1 && ui.stateouts[0].id == box.id && ui.stateouts[0].state == scene.STATE_PRESS && ui.stateouts[0].color == 35 && count == 0
+  hovers = 0
+  frame ()
+  assert ui.nstates == 1 && ui.stateouts[0].state == scene.STATE_HOVER && ui.stateouts[0].fields == 0
+  assert scene.store.state 0 ui.stateouts[0] == scene.NoReason
+  print "uilibrary: a press's looks went as four states' records after its nodes, then none, then the one that changed and one taken back\n"
 }
