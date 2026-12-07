@@ -922,7 +922,10 @@ void send_then(struct emitter* em, uint32_t block, uint32_t s, int last) {
  * buffer_drops). A cell that slept in the send would sleep with those
  * pages not yet offered to sv, which takes an idle stack's pages from a
  * stopped cell when its share needs the room (sv/cell.c cell_share_fits);
- * the send unridden offers them before the recv's WAIT. */
+ * the send unridden offers them before the recv's WAIT. The first check
+ * never fires today: a buffer is bound by a statement of a block, which
+ * send_then passes, and that unmarks the send whose operand the block
+ * is. It is kept so that the ride does not rest on that. */
 static int stack_between(struct emitter* em) {
     if (em->statement != NULL && em->statement->slots != 0) {
         return 1;
