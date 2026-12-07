@@ -40,7 +40,7 @@ fn peer s wchan int, q wchan int, r wchan int, w rchan int = {
   try send s 7
   let freq = cpuHz ()
   let t0 = cpuTicks ()
-  while cpuTicks () - t0 < freq / 50 {}
+  while cpuTicks () - t0 < freq / 50 { }
   try send q 0
   try send r 10
   try send r 11

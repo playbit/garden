@@ -39,7 +39,7 @@ fn second s rchan int, y wchan int, r rchan int -> int = {
 fn peer x rchan int, y rchan int, r wchan int, s wchan int = {
   let freq = cpuHz ()
   let t0 = cpuTicks ()
-  while cpuTicks () - t0 < freq / 50 {}
+  while cpuTicks () - t0 < freq / 50 { }
   try send s 0
   assert try recv y == 2
   try send r 20
