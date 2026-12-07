@@ -859,12 +859,6 @@ static int unify(
     struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place) {
     const struct type* p = &ck->types[pat];
     const struct type* a = &ck->types[actual];
-    if (pat == TY_NONE) {
-        /* The end of a tuple's list of elements: the actual's list ends
-         * there too. To type_fits a type 0 is "no expectation", which any
-         * tail fits. */
-        return actual == TY_NONE;
-    }
     if (!p->has_var) {
         return type_fits(ck, actual, pat, is_place);
     }
@@ -908,10 +902,24 @@ static int unify(
         case TY_FN:
             return a->kind == p->kind && unify_exact(ck, p->a, a->a, bindings)
                 && unify_exact(ck, p->b, a->b, bindings);
-        case TY_LIST: /* a tuple's, whose elements are values, as type_fits has them */
-            return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0)
-                && unify(ck, p->b, a->b, bindings, 0);
-        case TY_TUPLE: return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0);
+        case TY_TUPLE: {
+            if (a->kind != TY_TUPLE) {
+                return 0;
+            }
+            /* Element with element, each a value wherever it stands, as fits
+             * has a tuple: after the last variable too. */
+            uint32_t pl = p->a;
+            uint32_t al = a->a;
+            /* Bound: both lists are finite. */
+            while (pl != 0 && al != 0) {
+                if (!unify(ck, ck->types[pl].a, ck->types[al].a, bindings, 0)) {
+                    return 0;
+                }
+                pl = ck->types[pl].b;
+                al = ck->types[al].b;
+            }
+            return pl == 0 && al == 0;
+        }
         case TY_ARR:
         case TY_VEC:
         case TY_WCHAN:
