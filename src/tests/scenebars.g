@@ -6,6 +6,7 @@
 -- run: scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls
 -- run: scenebars: a frame has a bar's rows after what is in its group and before what comes next, a pick on the band along the edge finds the bar and the wheel there its group, and the thumb is wide with a rail under the pointer
 -- run: scenebars: a bar goes over a fifth of a second from the tick after it is told to, shows at once when shown again, and goes with its node
+-- run: scenebars: over 1000 boxes in a group whose bars show, a pointer's move asks whether it is still on the group in <n> ns
 fn main = {
   use std.scene.host std.scene.store
   host.mode = host.Mode { w = 400, h = 400, period = 10000000 }
@@ -16,6 +17,7 @@ fn main = {
   geometry ()
   rows ()
   goes ()
+  costs ()
 }
 
 fn put n std.scene.Node = {
@@ -120,6 +122,28 @@ fn rows = {
   assert host.snapshots[0].frame.rows[held].tree.node.color >> 48 == 0x3B33
   assert store.barpoint i 0 0
   print "scenebars: a frame has a bar's rows after what is in its group and before what comes next, a pick on the band along the edge finds the bar and the wheel there its group, and the thumb is wide with a rail under the pointer\n"
+}
+
+-- What a bar costs a pointer's move while it shows and the pointer is
+-- on its group and not on the bar: two picks, one an axis, to know the
+-- pointer is still on the group (sys.desktop.rebar). Over a group of
+-- 1,000 boxes that are all in the frame, the mean of 100.
+fn costs = {
+  use std.scene std.scene.host std.scene.store
+  let i = group 336 300 1008 0
+  for j in 0..1000 { put scene.Node { id = u32 (10 + j), parent = 1, kind = scene.Box, x = f32 (j % 25) * 4, y = f32 (j / 25) * 8, w = 3, h = 7, color = 0x3C00000000003C00 } }
+  store.barshow i
+  host.compose 14 500 0 0 true 1 1 1 false
+  assert host.snapshots[0].frame.drawn >= 1000
+  let t0 = cpuTicks ()
+  var found = 0
+  for _ in 0..100 {
+    if (host.pickframe host.snapshots[0] 50 100 0).node == 1 then found = found + 1
+    if (host.pickframe host.snapshots[0] 50 100 1).node == 1 then found = found + 1
+  }
+  let ns = (cpuTicks () - t0) * 10000000 / cpuHz ()
+  assert found == 200
+  print "scenebars: over 1000 boxes in a group whose bars show, a pointer's move asks whether it is still on the group in " ns " ns\n"
 }
 
 -- The thumb's alpha in the frame composed last, 0 for no bar.
