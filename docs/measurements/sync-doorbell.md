@@ -68,8 +68,7 @@ one 11.5 µs: Linux's balancing still gives busy pairs a CPU each.
 
 docs/m3.md 7's acceptance run, `tests/hello` alone and twice on one line,
 5:12 to 5:15 PM PT, load 5.9 to 9.4, no other Garden VM, alternating; the
-after column at fb3f8ae's parent 51502c7 (`SV_FDS_CELL` 3, comments), the
-same kernel. A cell's wall, ms, and its sync round trip, ns:
+after column at 51502c7 (with `SV_FDS_CELL` 3), the same kernel. A cell's wall, ms, and its sync round trip, ns:
 
 | Run | Before | After |
 |---|---|---|
@@ -80,5 +79,4 @@ same kernel. A cell's wall, ms, and its sync round trip, ns:
 The synchronous wake does not tie two busy cells to one CPU: each of the
 two takes 0.94 to 1.26 times the one-cell wall, and the pair ends in 1.7
 to 2.3 s of the host's time where two runs one after the other take 4.1.
-`main`'s pair took 1.5 to 2.1 times its one-cell wall in this sitting,
-each cell's two cross-CPU wakes a trip on four vCPUs.
+`main`'s pair took 1.5 to 2.1 times its one-cell wall in this sitting.
