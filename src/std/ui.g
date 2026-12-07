@@ -720,7 +720,9 @@ fn recall k int, version u64, b Box -> bool = {
 }
 
 -- The bytes of a kept element's text: its own, and for a line cut to its
--- width the three dots that cut wrote after it.
+-- width the three dots that cut wrote after it. Where the pool had no
+-- room for the dots, which cuts no text, the block is not kept either
+-- (retain).
 fn textof c El -> int = if c.cut then c.len + 3 else c.len
 
 -- Element i, put back from a kept block, is a list where its group was
@@ -738,8 +740,8 @@ fn relisted i int = {
 -- under the box's key and version, and the box left. Their parents are
 -- kept as how far before each its parent is, the box's own children
 -- as -1, and their text beside them. A block is not kept from a
--- description whose text did not all fit: what it holds may be cut
--- short, and the next description may have the room.
+-- description whose text or whose elements did not all fit: what it
+-- holds may be cut short, and the next description may have the room.
 fn retain version u64 = {
   if sunk > 0 || memoat != current then {
     leave ()
@@ -747,7 +749,7 @@ fn retain version u64 = {
   }
   let me = els[current].key
   let n = count - memofrom
-  var keepable = kepttop + n <= ELEMENTS && !poolcut
+  var keepable = kepttop + n <= ELEMENTS && !poolcut && lost == 0
   for i in memofrom..count { if els[i].kind == LatinElement then keepable = false }
   var m = -1
   for i in 0..MEMOS {
@@ -1202,9 +1204,9 @@ fn widthof i int = {
 -- looked at again with what that leaves, as CSS's flexible boxes do:
 -- a minimum then takes from a sibling that had a maximum to spare. The
 -- sizes do not depend on the children's order but for the units a
--- share's rounding leaves, which the last to share takes if its
--- maximum lets it. A box's children come after it with what is in
--- them, up to the first element that is not in it.
+-- share's rounding leaves, which the later to share take, each within
+-- its maximum. A box's children come after it with what is in them, up
+-- to the first element that is not in it.
 fn hold p int, wide bool = {
   var j = p + 1
   while j < count && els[j].parent >= p {

@@ -89,7 +89,7 @@ The same within the boots' spread.
 
 ## Home's C
 
-Home's program is 14,473,937 bytes of C where it was 14,121,088. The
+Home's program is 14,474,056 bytes of C where it was 14,121,088. The
 compiler holds a program's C in three parts, each with its own limit
 (lang/emit.h): 2 MiB of types, 1 MiB of declarations and 13 MiB of
 code. Home's code is close to its 13: a version of this step that was
