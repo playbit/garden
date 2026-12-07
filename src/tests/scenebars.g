@@ -129,10 +129,12 @@ fn rows = {
 -- pointer is still on the group (sys.desktop.rebar). Over a group of
 -- 1,000 boxes that are all in the frame, the mean of 100.
 fn costs = {
-  use std.scene std.scene.host std.scene.store
+  use std.scene.host std.scene
   let i = group 336 300 1008 0
-  for j in 0..1000 { put scene.Node { id = u32 (10 + j), parent = 1, kind = scene.Box, x = f32 (j % 25) * 4, y = f32 (j / 25) * 8, w = 3, h = 7, color = 0x3C00000000003C00 } }
-  store.barshow i
+  for j in 0..1000 {
+    put scene.Node { id = u32 (10 + j), parent = 1, kind = scene.Box, x = f32 (j % 25) * 4, y = f32 (j / 25) * 8, w = 3, h = 7, color = 0x3C00000000003C00 }
+  }
+  scene.store.barshow i
   host.compose 14 500 0 0 true 1 1 1 false
   assert host.snapshots[0].frame.drawn >= 1000
   let t0 = cpuTicks ()
