@@ -23,20 +23,20 @@ fn main = {
   for f in 0..warm + FRAMES {
     let start = cpuTicks ()
     ui.frame (ref w) {
-      ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, row = true, color = PAPER }
-      for col in 0..2 {
-        ui.open ui.Box { w = ui.FILL, gap = 4, clip = true }
-        ui.latin.line (if col == 0 then "Build activity" else "Test results") INK ui.NOWRAP bold
-        ui.box ui.Box { h = 6 }
-        for row in 0..ROWS {
-          let n = col * ROWS + row
-          let message = entry f n
-          let strong = (n + f / 24) % 5 == 0
-          ui.latin.line message[0..message.len] (if strong then EMPHASIS else INK) ui.NOWRAP (if strong then bold else regular)
+      ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, row = true, color = PAPER } {
+        for col in 0..2 {
+          ui.box ui.Box { w = ui.FILL, gap = 4, clip = true } {
+            ui.latin.line (if col == 0 then "Build activity" else "Test results") INK ui.NOWRAP bold
+            ui.rect ui.Box { h = 6 }
+            for row in 0..ROWS {
+              let n = col * ROWS + row
+              let message = entry f n
+              let strong = (n + f / 24) % 5 == 0
+              ui.latin.line message[0..message.len] (if strong then EMPHASIS else INK) ui.NOWRAP (if strong then bold else regular)
+            }
+          }
         }
-        ui.close ()
       }
-      ui.close ()
     }
     let sent = cpuTicks ()
     while ui.inflight { ui.handle (try recv w.inbox) }

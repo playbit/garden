@@ -88,12 +88,10 @@ fn main = {
   data.runstate = data.RunFailed
   for _ in 0..100 { for b in "error\n" { push data.runtext b } }
   ui.describe {
-    ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
-    ui.open ui.Box { w = 319, h = ui.FILL, scroll = true }
-    home.source.running 0
-    ui.close ()
-    panel.view 280
-    ui.close ()
+    ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
+      ui.box ui.Box { w = 319, h = ui.FILL, scroll = true } { home.source.running 0 }
+      panel.view 280
+    }
   }
   ui.changes { _ _ _ _ => }
   var packets = 0
@@ -115,13 +113,13 @@ fn main = {
   trim data.runtext
   for _ in 0..10 { for b in "diagnostic\n" { push data.runtext b } }
   ui.describe {
-    ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
-    ui.open ui.Box { w = 319, h = ui.FILL, scroll = true }
-    for i in 1..101 { home.source.entryrow 0 i }
-    home.source.running 0
-    ui.close ()
-    panel.view 280
-    ui.close ()
+    ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
+      ui.box ui.Box { w = 319, h = ui.FILL, scroll = true } {
+        for i in 1..101 { home.source.entryrow 0 i }
+        home.source.running 0
+      }
+      panel.view 280
+    }
   }
   ui.changes { _ _ _ _ => }
   var lines = 0

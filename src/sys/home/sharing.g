@@ -206,25 +206,25 @@ fn installed = {
   use std.ui
   if pins.len == 0 then return
   ui.text "Play installed programs" look.GREY
-  ui.open ui.Box { w = ui.FILL, h = look.min 132 (ui.winh / 4), scroll = true }
-  var i = 0
-  while i < pins.len {
-    let end = real.lineend pins i
-    if end > i + 65 && pins[i + 64] == 32 && look.ishex pins[i..i + 64] then {
-      let row = ui.press (800 + i) ui.Box { w = ui.FILL, pady = 4, gap = 2 }
-      ui.cut pins[i + 65..end] look.BLACK ui.Start
-      ui.para (look.sourcehash pins[i..i + 64]) look.GREY
-      ui.close ()
-      if row.clicked then {
-        trim root
-        data.add (ref root) pins[i..i + 64]
-        localprogram = true
-        build ()
+  ui.box ui.Box { w = ui.FILL, h = look.min 132 (ui.winh / 4), scroll = true } {
+    var i = 0
+    while i < pins.len {
+      let end = real.lineend pins i
+      if end > i + 65 && pins[i + 64] == 32 && look.ishex pins[i..i + 64] then {
+        let row = ui.press (800 + i) ui.Box { w = ui.FILL, pady = 4, gap = 2 } {
+          ui.cut pins[i + 65..end] look.BLACK ui.Start
+          ui.para (look.sourcehash pins[i..i + 64]) look.GREY
+        }
+        if row.clicked then {
+          trim root
+          data.add (ref root) pins[i..i + 64]
+          localprogram = true
+          build ()
+        }
       }
+      i = end + 1
     }
-    i = end + 1
   }
-  ui.close ()
 }
 
 fn view = {
@@ -235,55 +235,55 @@ fn view = {
       return
     }
   }
-  ui.press 752 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
-  ui.open ui.Box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND }
-  ui.text (if author then "Share program" else "Add by hash") look.BLACK
-  if phase == Entry then {
-    var submit = false
-    let n = ui.keyn
-    ui.keyn = 0
-    for i in 0..n {
-      let code = ui.keycodes[i]
-      let mods = ui.keymods[i]
-      if code == 47 && mods == std.scene.MOD_META then {
-        clip.requestpaste ui.keygestures[i]
+  ui.press 752 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
+    ui.box ui.Box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND } {
+      ui.text (if author then "Share program" else "Add by hash") look.BLACK
+      if phase == Entry then {
+        var submit = false
+        let n = ui.keyn
+        ui.keyn = 0
+        for i in 0..n {
+          let code = ui.keycodes[i]
+          let mods = ui.keymods[i]
+          if code == 47 && mods == std.scene.MOD_META then {
+            clip.requestpaste ui.keygestures[i]
+          } else {
+            signin.pasting = false
+            ui.keycodes[0] = code
+            ui.keymods[0] = mods
+            ui.keyn = 1
+            if ui.edit (ref field) then submit = true
+          }
+        }
+        ui.box ui.Box { w = ui.FILL, pad = 8, color = look.LIGHTGREY, clip = true, radius = look.ROUND } {
+          if field.len == 0 then ui.text "Paste a source hash (Command-V)" look.GREY else ui.para field.text[0..field.len] look.BLACK
+        }
+        if submit then validate ()
       } else {
-        signin.pasting = false
-        ui.keycodes[0] = code
-        ui.keymods[0] = mods
-        ui.keyn = 1
-        if ui.edit (ref field) then submit = true
+        if name.len > 0 then ui.para name look.BLACK
+        if root.len == 64 then ui.para (look.sourcehash root) look.GREY
       }
+      if phase == Checking then ui.text "Checking local source..." look.BLACK
+      if phase == Confirm then ui.para (if localprogram then "Add and play this local version?" else "Fetch and play this version from its author?") look.BLACK
+      if phase == Publishing then ui.text "Publishing..." look.BLACK
+      if phase == Copying then ui.text "Published. Copying the hash..." look.BLACK
+      if phase == Shared then ui.para "Hash copied. Keep Garden online to serve this version." look.BLACK
+      if phase == Adding then ui.text "Installing verified source..." look.BLACK
+      if phase == Building then ui.text "Building and opening the installed program..." look.BLACK
+      if message.len > 0 then ui.para message look.BLACK
+      ui.box ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
+        if phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
+          if look.button 753 "Cancel" false then close ()
+        } else if look.button 757 "Close" false then close ()
+        if phase == Entry && look.button 754 "Review" true then validate ()
+        if phase == Confirm && look.button 755 "Add" true then proceed ()
+        if (phase == Failed || phase == Fetching) && look.button 756 "Retry" true then {
+          polling = false
+          generation = generation + 1
+          proceed ()
+        }
+      }
+      if phase == Entry then installed ()
     }
-    ui.open ui.Box { w = ui.FILL, pad = 8, color = look.LIGHTGREY, clip = true, radius = look.ROUND }
-    if field.len == 0 then ui.text "Paste a source hash (Command-V)" look.GREY else ui.para field.text[0..field.len] look.BLACK
-    ui.close ()
-    if submit then validate ()
-  } else {
-    if name.len > 0 then ui.para name look.BLACK
-    if root.len == 64 then ui.para (look.sourcehash root) look.GREY
   }
-  if phase == Checking then ui.text "Checking local source..." look.BLACK
-  if phase == Confirm then ui.para (if localprogram then "Add and play this local version?" else "Fetch and play this version from its author?") look.BLACK
-  if phase == Publishing then ui.text "Publishing..." look.BLACK
-  if phase == Copying then ui.text "Published. Copying the hash..." look.BLACK
-  if phase == Shared then ui.para "Hash copied. Keep Garden online to serve this version." look.BLACK
-  if phase == Adding then ui.text "Installing verified source..." look.BLACK
-  if phase == Building then ui.text "Building and opening the installed program..." look.BLACK
-  if message.len > 0 then ui.para message look.BLACK
-  ui.open ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End }
-  if phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
-    if look.button 753 "Cancel" false then close ()
-  } else if look.button 757 "Close" false then close ()
-  if phase == Entry && look.button 754 "Review" true then validate ()
-  if phase == Confirm && look.button 755 "Add" true then proceed ()
-  if (phase == Failed || phase == Fetching) && look.button 756 "Retry" true then {
-    polling = false
-    generation = generation + 1
-    proceed ()
-  }
-  ui.close ()
-  if phase == Entry then installed ()
-  ui.close ()
-  ui.close ()
 }

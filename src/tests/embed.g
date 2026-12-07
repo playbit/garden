@@ -99,19 +99,19 @@ fn screen = {
   let n = ui.keys ()
   for i in 0..n { print "embed: key " ui.keycodes[i] "\n" }
   ui.used n
-  ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER }
-  ui.open ui.Box { w = 240, h = ui.FILL, pad = 16, gap = 8 }
-  let p = ui.press 1 ui.Box { w = ui.FILL, h = 24, padx = 8, across = ui.Center, color = BUTTON }
-  ui.text "Next" INK
-  ui.close ()
-  if p.clicked && state < 2 then {
-    next = true
-    ui.again ()
+  ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER } {
+    ui.box ui.Box { w = 240, h = ui.FILL, pad = 16, gap = 8 } {
+      let p = ui.press 1 ui.Box { w = ui.FILL, h = 24, padx = 8, across = ui.Center, color = BUTTON } {
+        ui.text "Next" INK
+      }
+      if p.clicked && state < 2 then {
+        next = true
+        ui.again ()
+      }
+      ui.text (if state == 0 then "cell 2" else if state == 1 then "cell 3, dimmed" else "nothing") INK
+    }
+    ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 40 } {
+      if state == 0 then ui.show CLICKER false ui.Box { w = 680, h = 480 } else if state == 1 then ui.show GCLICKER true ui.Box { w = 680, h = 480 }
+    }
   }
-  ui.text (if state == 0 then "cell 2" else if state == 1 then "cell 3, dimmed" else "nothing") INK
-  ui.close ()
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 40 }
-  if state == 0 then ui.show CLICKER false ui.Box { w = 680, h = 480 } else if state == 1 then ui.show GCLICKER true ui.Box { w = 680, h = 480 }
-  ui.close ()
-  ui.close ()
 }

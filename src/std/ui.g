@@ -355,8 +355,23 @@ fn scramble v u64 -> u64 = {
   x
 }
 
--- A box opened: what follows is its children, until close.
-fn open b Box = {
+-- A box: what the block describes is its children.
+fn box b Box, body (fn) = {
+  enter b
+  body ()
+  leave ()
+}
+
+-- A box with no children: a spacer, a swatch.
+fn rect b Box = {
+  enter b
+  leave ()
+}
+
+-- The two halves of box, which the kit's own containers are made of: a
+-- box entered, what is described until leave being its children. A
+-- program writes box.
+fn enter b Box = {
   let i = add BoxElement
   if i < 0 then {
     sunk = sunk + 1
@@ -366,27 +381,21 @@ fn open b Box = {
   current = i
 }
 
-fn close = {
+fn leave = {
   if sunk > 0 then {
     sunk = sunk - 1
     return
   }
-  if current == 0 then panic "ui: FAILED: close with no box open\n"
+  if current == 0 then panic "ui: FAILED: a box left that was not entered\n"
   current = els[current].parent
 }
 
--- The box open now filled with color: for a pressable, whose colour
--- follows what press returned.
+-- The box whose block this is filled with color: for a pressable, whose
+-- colour follows what happened to it.
 fn paint color u64 = { if sunk == 0 then els[current].b.color = color }
 
--- A box with no children: a spacer, a rule, a swatch.
-fn box b Box = {
-  open b
-  close ()
-}
-
--- A rule across the box open now, one unit thick, in color.
-fn rule color u64 = if els[current].b.row then box Box { w = 1, h = FILL, color = color } else box Box { w = FILL, h = 1, color = color }
+-- A rule across the box whose block this is, one unit thick, in color.
+fn rule color u64 = if els[current].b.row then rect Box { w = 1, h = FILL, color = color } else rect Box { w = FILL, h = 1, color = color }
 
 -- A line of text in color, as wide as it is long; a "\n" in it starts
 -- another.
@@ -502,13 +511,13 @@ fn icon i icons.Icon, white bool = {
 -- is the same node and never two at once. The compositor refuses the
 -- home's own cell (mycell) there, and a refusal ends the program.
 fn show c u32, dim bool, b Box = {
-  open b
+  enter b
   if sunk == 0 then {
     els[current].shows = true
     els[current].cell = c
     els[current].dim = dim
   }
-  close ()
+  leave ()
 }
 
 -- The keys to the client of cell c from now on, as a press in its picture
@@ -521,12 +530,22 @@ fn givekeys w ref Window, c u32 = {
 -- The keys back to the home.
 fn takekeys w ref Window = givekeys w scene.KEYS_HOME
 
--- A pressable box with key k: its BOX takes the pointer, so a press on
--- anything in it is its own. What it returns is what happened to it since
--- the last description, one click at a time (Press).
-fn press k int, b Box -> Press = {
+-- A pressable box with key k, what the block describes its children:
+-- its BOX takes the pointer, so a press on anything in it is its own.
+-- The block is given what happened to it since the last description,
+-- one click at a time (Press), and so is the caller.
+fn press k int, b Box, body (fn Press) -> Press = {
+  let p = pressed k b
+  body p
+  leave ()
+  p
+}
+
+-- A pressable box with key k entered, and what happened to it: press
+-- and the fields are made of it.
+fn pressed k int, b Box -> Press = {
   key k
-  open b
+  enter b
   if sunk > 0 then return Press { }
   els[current].press = true
   let me = els[current].key
@@ -545,9 +564,9 @@ fn field k int, f ref Field, b Box, color u64 -> bool = hinted k f b color "" co
 fn hinted k int, f ref Field, b Box, color u64, hint str, hintcolor u64 -> bool = {
   var bb = b
   bb.clip = true
-  let p = press k bb
+  let p = pressed k bb
   if sunk > 0 then {
-    close ()
+    leave ()
     return false
   }
   if grabbing || p.held || p.clicked then {
@@ -558,7 +577,7 @@ fn hinted k int, f ref Field, b Box, color u64, hint str, hintcolor u64 -> bool 
   let submit = if mine then edit f else false
   if f.len == 0 && hint.len > 0 then text hint hintcolor else text f.text[0..f.len] color
   if mine && els[count - 1].kind == TextElement then els[count - 1].caret = textcells f.text[0..f.caret] + 1
-  close ()
+  leave ()
   submit
 }
 
@@ -1416,7 +1435,7 @@ fn describe body (fn) = {
     begin ()
     t0 = cpuTicks ()
     body ()
-    if current != 0 || sunk != 0 then panic "ui: FAILED: a box left open at the end of a description\n"
+    if current != 0 || sunk != 0 then panic "ui: FAILED: a box not left at the end of a description: a block of it returned from the function it is in\n"
     if !redo then break
   }
   changed = waiting || redo || inputn > 0

@@ -62,60 +62,60 @@ global last int = 0
 
 fn screen = {
   use std.ui
-  ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER }
-  sidebar ()
-  ui.rule LINE
-  page ()
-  ui.close ()
+  ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL, color = PAPER } {
+    sidebar ()
+    ui.rule LINE
+    page ()
+  }
 }
 
 -- Twenty rows, indented by depth: the selected one grey, the one held
 -- down black with its icon and text white.
 fn sidebar = {
   use std.ui
-  ui.open ui.Box { w = 240, h = ui.FILL, color = SIDEBAR, pad = 8, gap = 2 }
-  ui.text "Garden" QUIET
-  for i in 0..ROWS {
-    let p = ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center }
-    if p.clicked && selected != i then {
-      selected = i
-      ui.again ()
+  ui.box ui.Box { w = 240, h = ui.FILL, color = SIDEBAR, pad = 8, gap = 2 } {
+    ui.text "Garden" QUIET
+    for i in 0..ROWS {
+      ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center } { p =>
+        if p.clicked && selected != i then {
+          selected = i
+          ui.again ()
+        }
+        if p.held then ui.paint BLACK else if selected == i then ui.paint SELECTED else if p.hovered then ui.paint HOVER
+        ui.icon (glyph i) p.held
+        ui.text (label i) (if p.held then WHITE else INK)
+      }
     }
-    if p.held then ui.paint BLACK else if selected == i then ui.paint SELECTED else if p.hovered then ui.paint HOVER
-    ui.icon (glyph i) p.held
-    ui.text (label i) (if p.held then WHITE else INK)
-    ui.close ()
   }
-  ui.close ()
 }
 
 -- The main area: a heading, a paragraph, the field, the records line and
 -- the scrolling column.
 fn page = {
   use std.ui
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12 }
-  ui.text (label selected) INK
-  ui.para "Garden Home describes its window anew whenever something changed, by calling the kit: there is no tree of widgets that Home keeps and patches. The kit lays the description out, compares it with what the compositor holds, and sends the node records that differ. A word longer than a line, Supercalifragilisticexpialidociousandthensomemoretomakeitlonger, is broken where the line ends." QUIET
-  ui.open ui.Box { row = true, w = ui.FILL, gap = 8, across = ui.Center }
-  ui.text "Name" INK
-  if ui.field 1 (ref name) ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
-    said = name
-    ui.again ()
+  ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12 } {
+    ui.text (label selected) INK
+    ui.para "Garden Home describes its window anew whenever something changed, by calling the kit: there is no tree of widgets that Home keeps and patches. The kit lays the description out, compares it with what the compositor holds, and sends the node records that differ. A word longer than a line, Supercalifragilisticexpialidociousandthensomemoretomakeitlonger, is broken where the line ends." QUIET
+    ui.box ui.Box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
+      ui.text "Name" INK
+      if ui.field 1 (ref name) ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
+        said = name
+        ui.again ()
+      }
+    }
+    ui.text (if said.len == 0 then "Enter puts what the field holds here" else said.text[0..said.len]) QUIET
+    ui.text (records ()) QUIET
+    ui.rule LINE
+    ui.box ui.Box { w = ui.FILL, h = ui.FILL, scroll = true, color = WHITE } {
+      for i in 0..100 {
+        ui.key i
+        ui.box ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if i % 2 == 0 then WHITE else STRIPE) } {
+          ui.icon ui.icons.File false
+          ui.text (number "Row " i) INK
+        }
+      }
+    }
   }
-  ui.close ()
-  ui.text (if said.len == 0 then "Enter puts what the field holds here" else said.text[0..said.len]) QUIET
-  ui.text (records ()) QUIET
-  ui.rule LINE
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, scroll = true, color = WHITE }
-  for i in 0..100 {
-    ui.key i
-    ui.open ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if i % 2 == 0 then WHITE else STRIPE) }
-    ui.icon ui.icons.File false
-    ui.text (number "Row " i) INK
-    ui.close ()
-  }
-  ui.close ()
-  ui.close ()
 }
 
 -- The line of the records the last frame sent.
@@ -184,12 +184,12 @@ fn us t int -> int = t * 1000000 / cpuHz ()
 -- round.
 fn many round int = {
   use std.ui
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL }
-  for i in 0..666 {
-    ui.press i ui.Box { row = true, w = ui.FILL, h = 20, gap = 4 }
-    ui.icon ui.icons.File false
-    ui.text (number (if round > 10 && i == 7 && round % 2 == 1 then "Changed " else "Element ") i) INK
-    ui.close ()
+  ui.box ui.Box { w = ui.FILL, h = ui.FILL } {
+    for i in 0..666 {
+      ui.press i ui.Box { row = true, w = ui.FILL, h = 20, gap = 4 } {
+        ui.icon ui.icons.File false
+        ui.text (number (if round > 10 && i == 7 && round % 2 == 1 then "Changed " else "Element ") i) INK
+      }
+    }
   }
-  ui.close ()
 }

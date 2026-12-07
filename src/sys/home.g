@@ -196,16 +196,16 @@ fn screen = {
   let mw = look.max 0 (ui.winw - sw - pw)
   panelshown = pw > 0
   if !panelshown then ui.letgo ()
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, color = look.CHROME }
-  topbar sw mw pw
-  ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL }
-  if sw > 0 then sidebar.view sw
-  ui.open ui.Box { w = mw, h = ui.FILL, clip = true }
-  if selected == PageSource || selected == PageNode then source.view mw else if selected == PageCell then cell.view selcell mw else nothing ()
-  ui.close ()
-  if pw > 0 then panel.view pw
-  ui.close ()
-  ui.close ()
+  ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
+    topbar sw mw pw
+    ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
+      if sw > 0 then sidebar.view sw
+      ui.box ui.Box { w = mw, h = ui.FILL, clip = true } {
+        if selected == PageSource || selected == PageNode then source.view mw else if selected == PageCell then cell.view selcell mw else nothing ()
+      }
+      if pw > 0 then panel.view pw
+    }
+  }
   if modal then {
     ui.keyn = buffered
     keywish = HOMEKEYS
@@ -272,9 +272,9 @@ fn carry w ref std.ui.Window = {
 -- machine.
 fn nothing = {
   use std.ui
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pady = 24, color = look.WHITE, radius = look.CARDROUND }
-  look.note "Nothing to show here yet."
-  ui.close ()
+  ui.box ui.Box { w = ui.FILL, h = ui.FILL, pady = 24, color = look.WHITE, radius = look.CARDROUND } {
+    look.note "Nothing to show here yet."
+  }
 }
 
 -- The least of main area a side is shown beside: a column of the browser.
@@ -300,31 +300,31 @@ global panelshown bool = true
 -- the panel's toggle at the far right.
 fn topbar sw int, mw int, pw int = {
   use std.ui
-  ui.open ui.Box { row = true, w = ui.FILL, h = look.TOPBAR, across = ui.Center }
-  var left = TOGGLEW + 2 * ARROWW + 5
-  if sw > 0 then {
-    left = sw
-    ui.open ui.Box { row = true, w = sw, h = ui.FILL, across = ui.Center }
-    if toggler 1 false then flipside ()
-    ui.open ui.Box { w = ui.FILL }
-    if data.live then signin.control () else ui.cut "Anne's Garden" look.ONCHROME ui.Start
-    ui.close ()
-    arrows ()
-    ui.box ui.Box { w = 24 }
-    ui.close ()
-  } else {
-    if toggler 1 true then flipside ()
-    if data.live then {
-      left = left + signin.width ()
-      signin.control ()
+  ui.box ui.Box { row = true, w = ui.FILL, h = look.TOPBAR, across = ui.Center } {
+    var left = TOGGLEW + 2 * ARROWW + 5
+    if sw > 0 then {
+      left = sw
+      ui.box ui.Box { row = true, w = sw, h = ui.FILL, across = ui.Center } {
+        if toggler 1 false then flipside ()
+        ui.box ui.Box { w = ui.FILL } {
+          if data.live then signin.control () else ui.cut "Anne's Garden" look.ONCHROME ui.Start
+        }
+        arrows ()
+        ui.rect ui.Box { w = 24 }
+      }
+    } else {
+      if toggler 1 true then flipside ()
+      if data.live then {
+        left = left + signin.width ()
+        signin.control ()
+      }
+      arrows ()
+      ui.rect ui.Box { w = 5 }
     }
-    arrows ()
-    ui.box ui.Box { w = 5 }
+    let right = if pw > 0 then pw else look.min (slotw () + TOGGLEW) (look.max TOGGLEW (ui.winw - left))
+    crumbs (look.max 0 (ui.winw - left - right))
+    threadslot pw (right - TOGGLEW)
   }
-  let right = if pw > 0 then pw else look.min (slotw () + TOGGLEW) (look.max TOGGLEW (ui.winw - left))
-  crumbs (look.max 0 (ui.winw - left - right))
-  threadslot pw (right - TOGGLEW)
-  ui.close ()
 }
 
 -- The width of a toggle's press, and of an arrow's.
@@ -336,11 +336,11 @@ const ARROWW int = 32
 -- white, filled while what it toggles is collapsed. True when pressed.
 fn toggler k int, filled bool -> bool = {
   use std.ui
-  let p = ui.press k ui.Box { w = TOGGLEW, h = look.TOPBAR, along = ui.Center, across = ui.Center }
-  ui.open ui.Box { w = 10, h = 14, pad = 1, color = look.ONCHROME }
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = (if filled then look.ONCHROME else look.CHROME) }
-  ui.close ()
-  ui.close ()
+  let p = ui.press k ui.Box { w = TOGGLEW, h = look.TOPBAR, along = ui.Center, across = ui.Center } {
+    ui.box ui.Box { w = 10, h = 14, pad = 1, color = look.ONCHROME } {
+      ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = (if filled then look.ONCHROME else look.CHROME) }
+    }
+  }
   p.clicked
 }
 
@@ -366,12 +366,12 @@ fn arrows = {
 fn arrow k int, icon std.ui.icons.Icon, can bool -> bool = {
   use std.ui
   if !can then {
-    ui.box ui.Box { w = ARROWW, h = ARROWW }
+    ui.rect ui.Box { w = ARROWW, h = ARROWW }
     return false
   }
-  let p = ui.press k ui.Box { w = ARROWW, h = ARROWW, along = ui.Center, across = ui.Center }
-  ui.icon icon true
-  ui.close ()
+  let p = ui.press k ui.Box { w = ARROWW, h = ARROWW, along = ui.Center, across = ui.Center } {
+    ui.icon icon true
+  }
   p.clicked
 }
 
@@ -471,31 +471,31 @@ fn visit p Place = {
 -- Instances, or a machine's name.
 fn crumbs room int = {
   use std.ui
-  ui.open ui.Box { row = true, w = room, h = ui.FILL, gap = look.GAP, across = ui.Center }
-  var t = buffer 256 byte
-  var id = buffer 64 byte
-  if selected == PageSource || selected == PageNode then {
-    crumb (ref t) data.threads[current].name false
-    if selected == PageNode && depth > 0 then {
-      crumb (ref t) " / " false
-      let full = data.fullname path[depth - 1]
-      crumb (ref t) full true
+  ui.box ui.Box { row = true, w = room, h = ui.FILL, gap = look.GAP, across = ui.Center } {
+    var t = buffer 256 byte
+    var id = buffer 64 byte
+    if selected == PageSource || selected == PageNode then {
+      crumb (ref t) data.threads[current].name false
+      if selected == PageNode && depth > 0 then {
+        crumb (ref t) " / " false
+        let full = data.fullname path[depth - 1]
+        crumb (ref t) full true
+      }
+    } else if selected == PageCell then {
+      let c = data.cellindex selcell
+      if c >= 0 then {
+        crumb (ref t) data.machines[data.cells[c].machine].name false
+        crumb (ref t) " / " false
+        crumb (ref t) data.cells[c].label false
+      } else crumb (ref t) "Cell" false
+      id = look.num "" selcell
+    } else if selected == PageData then crumb (ref t) "Data" false else if selected == PageInstances then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
+    let idw = if id.len > 0 then id.len * std.text.departure.CELLW + look.GAP else 0
+    ui.box ui.Box { w = look.max 0 (look.min (t.len * std.text.departure.CELLW) (room - idw)) } {
+      ui.cut t look.ONCHROME ui.Start
     }
-  } else if selected == PageCell then {
-    let c = data.cellindex selcell
-    if c >= 0 then {
-      crumb (ref t) data.machines[data.cells[c].machine].name false
-      crumb (ref t) " / " false
-      crumb (ref t) data.cells[c].label false
-    } else crumb (ref t) "Cell" false
-    id = look.num "" selcell
-  } else if selected == PageData then crumb (ref t) "Data" false else if selected == PageInstances then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
-  let idw = if id.len > 0 then id.len * std.text.departure.CELLW + look.GAP else 0
-  ui.open ui.Box { w = look.max 0 (look.min (t.len * std.text.departure.CELLW) (room - idw)) }
-  ui.cut t look.ONCHROME ui.Start
-  ui.close ()
-  if id.len > 0 then ui.text id look.DIMCHROME
-  ui.close ()
+    if id.len > 0 then ui.text id look.DIMCHROME
+  }
 }
 
 -- s added to the breadcrumb t, a full name's dots as " / " when dots is
@@ -518,39 +518,42 @@ fn crumb t ref buffer 256 byte, s str, dots bool = {
 fn threadslot pw int, room int = {
   use std.ui
   if pw > 0 then {
-    ui.open ui.Box { row = true, w = pw, h = ui.FILL, across = ui.Center }
-    ui.box ui.Box { w = 5 }
-    slot (pw - 5 - TOGGLEW)
+    ui.box ui.Box { row = true, w = pw, h = ui.FILL, across = ui.Center } {
+      ui.rect ui.Box { w = 5 }
+      slot (pw - 5 - TOGGLEW)
+      if toggler 2 (!panelshown) && panelfits then {
+        panelopen = !panelopen
+        ui.again ()
+      }
+    }
   } else {
-    ui.open ui.Box { row = true, h = ui.FILL, across = ui.Center }
-    slot room
+    ui.box ui.Box { row = true, h = ui.FILL, across = ui.Center } {
+      slot room
+      if toggler 2 (!panelshown) && panelfits then {
+        panelopen = !panelopen
+        ui.again ()
+      }
+    }
   }
-  if toggler 2 (!panelshown) && panelfits then {
-    panelopen = !panelopen
-    ui.again ()
-  }
-  ui.close ()
 }
 
 fn slot w int = {
   use std.ui
   let th = data.threads[current]
-  let p = ui.press 3 ui.Box { row = true, w = w, h = 28, padx = 8, gap = 6, across = ui.Center, radius = look.ROUND }
-  if p.clicked then {
-    if panelshown then menu = !menu else if panelfits && !panelopen then {
-      panelopen = true
-      menu = true
+  ui.press 3 ui.Box { row = true, w = w, h = 28, padx = 8, gap = 6, across = ui.Center, radius = look.ROUND } { p =>
+    if p.clicked then {
+      if panelshown then menu = !menu else if panelfits && !panelopen then {
+        panelopen = true
+        menu = true
+      }
+      ui.again ()
     }
-    ui.again ()
+    let open = menu && panelshown
+    if open then ui.paint look.SELCHROME
+    ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) true
+    ui.box ui.Box { w = ui.FILL } { ui.cut th.name look.ONCHROME ui.Start }
+    if open then ui.icon ui.icons.Minus true
   }
-  let open = menu && panelshown
-  if open then ui.paint look.SELCHROME
-  ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) true
-  ui.open ui.Box { w = ui.FILL }
-  ui.cut th.name look.ONCHROME ui.Start
-  ui.close ()
-  if open then ui.icon ui.icons.Minus true
-  ui.close ()
 }
 
 -- The slot's width while the panel is collapsed: its icon and the

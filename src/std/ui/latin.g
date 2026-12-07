@@ -76,7 +76,7 @@ fn paragraph s str, ink u64, limit int, coord int = {
   var start = 0
   for j in 0..s.len + 1 {
     if j == s.len || s[j] == 10 then {
-      if j == start then box Box { h = HEIGHT } else { line s[start..j] ink limit coord }
+      if j == start then rect Box { h = HEIGHT } else { line s[start..j] ink limit coord }
       start = j + 1
     }
   }
@@ -307,9 +307,9 @@ fn scrolled owner u64 -> int = {
 fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, coord int, paste (fn u32) -> bool = {
   var bb = boxstyle
   bb.clip = true
-  let p = press k bb
+  let p = std.ui.pressed k bb
   if sunk > 0 then {
-    close ()
+    leave ()
     return false
   }
   let owner = els[current].key
@@ -335,6 +335,6 @@ fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, c
     els[i].caret = f.caret + 1
     els[i].anchor = f.anchor
   }
-  close ()
+  leave ()
   submitted
 }

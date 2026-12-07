@@ -23,24 +23,24 @@ fn page = {
   let wide = ui.winw >= 740
   let pad = if wide then 32 else 16
   let h = if wide then ui.clamp ((ui.winh - 226) / 5) 36 100 else 40
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = pad, gap = 18, scroll = true, color = PAPER }
-  ui.open ui.Box { row = true, w = ui.FILL, across = ui.Center }
-  ui.cut "Color atlas" INK ui.Start
-  let p = ui.press 101 ui.Box { padx = 14, h = 32, along = ui.Center, color = BUTTON }
-  if p.hovered || p.held then ui.paint LINE
-  if p.clicked then {
-    preview = !preview
-    ui.again ()
+  ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = pad, gap = 18, scroll = true, color = PAPER } {
+    ui.box ui.Box { row = true, w = ui.FILL, across = ui.Center } {
+      ui.cut "Color atlas" INK ui.Start
+      ui.press 101 ui.Box { padx = 14, h = 32, along = ui.Center, color = BUTTON } { p =>
+        if p.hovered || p.held then ui.paint LINE
+        if p.clicked then {
+          preview = !preview
+          ui.again ()
+        }
+        ui.text (if preview then "Restore P3 + EDR" else "Preview in SDR") INK
+      }
+    }
+    ui.rule LINE
+    ui.box ui.Box { row = wide, w = ui.FILL, gap = 32 } {
+      gamut h
+      brightness h
+    }
   }
-  ui.text (if preview then "Restore P3 + EDR" else "Preview in SDR") INK
-  ui.close ()
-  ui.close ()
-  ui.rule LINE
-  ui.open ui.Box { row = wide, w = ui.FILL, gap = 32 }
-  gamut h
-  brightness h
-  ui.close ()
-  ui.close ()
 }
 
 -- Linear P3 RGB, in row order: (1, 3/16, 0), (1, 0, 1/4),
@@ -48,15 +48,14 @@ fn page = {
 -- convert to linear sRGB, clip each channel to [0, 1] and convert back
 -- to linear P3. Both columns use the scene's opaque RGBA16Float words.
 fn gamut h int = {
-  use std.ui
-  ui.open ui.Box { w = ui.FILL, gap = 6 }
-  heading "Wide gamut" (if preview then "SDR preview clips both columns to sRGB." else "Compare each P3 color with its sRGB clip.") "Display P3" "sRGB clip"
-  pair "Orange" h 0x3C00000032003C00 0x3C00273731CE3ACC
-  pair "Pink" h 0x3C00340000003C00 0x3C0033F928403A94
-  pair "Violet" h 0x3C003C0000003700 0x3C003B5B248E370D
-  pair "Lime" h 0x3C0000003C003000 0x3C002CA23BBC31AE
-  pair "Mint" h 0x3C0038803C000000 0x3C0038823BBC31AE
-  ui.close ()
+  std.ui.box std.ui.Box { w = std.ui.FILL, gap = 6 } {
+    heading "Wide gamut" (if preview then "SDR preview clips both columns to sRGB." else "Compare each P3 color with its sRGB clip.") "Display P3" "sRGB clip"
+    pair "Orange" h 0x3C00000032003C00 0x3C00273731CE3ACC
+    pair "Pink" h 0x3C00340000003C00 0x3C0033F928403A94
+    pair "Violet" h 0x3C003C0000003700 0x3C003B5B248E370D
+    pair "Lime" h 0x3C0000003C003000 0x3C002CA23BBC31AE
+    pair "Mint" h 0x3C0038803C000000 0x3C0038823BBC31AE
+  }
 }
 
 fn pair name str, h int, p3 u64, clipped u64 = swatches name h (if preview then clipped else p3) clipped
@@ -64,15 +63,14 @@ fn pair name str, h int, p3 u64, clipped u64 = swatches name h (if preview then 
 -- White starts at linear P3 (1, 1, 1), amber at (1, 0.375, 0.0625).
 -- Multiply all three channels by the row's gain, leaving alpha at 1.
 fn brightness h int = {
-  use std.ui
-  ui.open ui.Box { w = ui.FILL, gap = 6 }
-  heading "Extended brightness" "1x is SDR white. Peak varies by display." "White" "Amber"
-  level "1x" h WHITE 0x3C002C0036003C00 0x3C002BB135ED3B13
-  level "1.5x" h 0x3C003E003E003E00 0x3C002E0038803E00 0x3C002D3938503B53
-  level "2x" h 0x3C00400040004000 0x3C0030003A004000 0x3C002E9939A93B92
-  level "3x" h 0x3C00420042004200 0x3C0032003C804200 0x3C0030923C003C00
-  level "4x" h 0x3C00440044004400 0x3C0034003E004400 0x3C0031233C003C00
-  ui.close ()
+  std.ui.box std.ui.Box { w = std.ui.FILL, gap = 6 } {
+    heading "Extended brightness" "1x is SDR white. Peak varies by display." "White" "Amber"
+    level "1x" h WHITE 0x3C002C0036003C00 0x3C002BB135ED3B13
+    level "1.5x" h 0x3C003E003E003E00 0x3C002E0038803E00 0x3C002D3938503B53
+    level "2x" h 0x3C00400040004000 0x3C0030003A004000 0x3C002E9939A93B92
+    level "3x" h 0x3C00420042004200 0x3C0032003C804200 0x3C0030923C003C00
+    level "4x" h 0x3C00440044004400 0x3C0034003E004400 0x3C0031233C003C00
+  }
 }
 
 fn level gain str, h int, white u64, amber u64, clippedamber u64 = swatches gain h (if preview then WHITE else white) (if preview then clippedamber else amber)
@@ -81,21 +79,19 @@ fn heading title str, caption str, a str, b str = {
   use std.ui
   ui.text title INK
   ui.para caption MUTED
-  ui.box ui.Box { h = 6 }
-  ui.open ui.Box { row = true, w = ui.FILL }
-  ui.box ui.Box { w = 56 }
-  ui.cut a MUTED ui.Start
-  ui.cut b MUTED ui.Start
-  ui.close ()
+  ui.rect ui.Box { h = 6 }
+  ui.box ui.Box { row = true, w = ui.FILL } {
+    ui.rect ui.Box { w = 56 }
+    ui.cut a MUTED ui.Start
+    ui.cut b MUTED ui.Start
+  }
 }
 
 fn swatches label str, h int, a u64, b u64 = {
   use std.ui
-  ui.open ui.Box { row = true, w = ui.FILL, h = h, across = ui.Center }
-  ui.open ui.Box { w = 56 }
-  ui.text label INK
-  ui.close ()
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = a }
-  ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = b }
-  ui.close ()
+  ui.box ui.Box { row = true, w = ui.FILL, h = h, across = ui.Center } {
+    ui.box ui.Box { w = 56 } { ui.text label INK }
+    ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = a }
+    ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = b }
+  }
 }

@@ -21,9 +21,9 @@ fn main = {
   assets (clone w.out)
   for stage in 0..4 {
     ui.frame (ref w) {
-      ui.open ui.Box { w = 8, h = 16, clip = true }
-      if stage != 3 then ui.vector.draw (if stage == 2 then labelname else glassname) 16 16 LIGHT
-      ui.close ()
+      ui.box ui.Box { w = 8, h = 16, clip = true } {
+        if stage != 3 then ui.vector.draw (if stage == 2 then labelname else glassname) 16 16 LIGHT
+      }
     }
     while ui.inflight { ui.handle (try recv w.inbox) }
     if stage == 0 then {
@@ -58,32 +58,31 @@ global labelh int
 
 fn screen = {
   use std.ui
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, color = BACKGROUND }
-  ui.box ui.Box { h = 8 }
-  lines 0 LIGHT
-  ui.box ui.Box { h = 6 }
-  lines PANEL INK
-  ui.box ui.Box { h = 30 }
-  ui.open ui.Box { row = true, gap = 24 }
-  grid false
-  grid true
-  ui.close ()
-  ui.open ui.Box { row = true, padx = 8, pady = 10, across = ui.Center, gap = 4 }
-  ui.vector.draw glassname 16 16 LIGHT
-  ui.vector.draw labelname labelw labelh LIGHT
-  ui.box ui.Box { w = 36 }
-  ui.vector.draw glassname 64 64 0x3C003A0039003400
-  ui.close ()
-  ui.close ()
+  ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, color = BACKGROUND } {
+    ui.rect ui.Box { h = 8 }
+    lines 0 LIGHT
+    ui.rect ui.Box { h = 6 }
+    lines PANEL INK
+    ui.rect ui.Box { h = 30 }
+    ui.box ui.Box { row = true, gap = 24 } {
+      grid false
+      grid true
+    }
+    ui.box ui.Box { row = true, padx = 8, pady = 10, across = ui.Center, gap = 4 } {
+      ui.vector.draw glassname 16 16 LIGHT
+      ui.vector.draw labelname labelw labelh LIGHT
+      ui.rect ui.Box { w = 36 }
+      ui.vector.draw glassname 64 64 0x3C003A0039003400
+    }
+  }
 }
 
 fn lines panel u64, ink u64 = {
-  use std.ui
-  ui.open ui.Box { padx = 8, pady = (if panel == 0 then 0 else 8), gap = 4, color = panel }
-  line 32 80 ink
-  line 80 127 ink
-  ui.text SENTENCE ink
-  ui.close ()
+  std.ui.box std.ui.Box { padx = 8, pady = (if panel == 0 then 0 else 8), gap = 4, color = panel } {
+    line 32 80 ink
+    line 80 127 ink
+    std.ui.text SENTENCE ink
+  }
 }
 
 fn line lo int, hi int, ink u64 = {
@@ -94,17 +93,17 @@ fn line lo int, hi int, ink u64 = {
 
 fn grid white bool = {
   use std.ui
-  ui.open ui.Box { pad = 8, gap = 8, color = (if white then 0 else PANEL) }
-  for row in 0..(ui.icons.COUNT + COLUMNS - 1) / COLUMNS {
-    ui.open ui.Box { row = true, gap = 8 }
-    for col in 0..COLUMNS {
-      let id = row * COLUMNS + col
-      if id == ui.icons.COUNT then break
-      ui.icon (try decode ui.icons.Icon (encode (u32 id))) white
+  ui.box ui.Box { pad = 8, gap = 8, color = (if white then 0 else PANEL) } {
+    for row in 0..(ui.icons.COUNT + COLUMNS - 1) / COLUMNS {
+      ui.box ui.Box { row = true, gap = 8 } {
+        for col in 0..COLUMNS {
+          let id = row * COLUMNS + col
+          if id == ui.icons.COUNT then break
+          ui.icon (try decode ui.icons.Icon (encode (u32 id))) white
+        }
+      }
     }
-    ui.close ()
   }
-  ui.close ()
 }
 
 -- The icon has one resource at two sizes and in two inks. The label uses
