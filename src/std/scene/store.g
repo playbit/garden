@@ -439,9 +439,10 @@ type Admit = rec how Admission, i int, ticks int
 -- Resource r scene k sent, its bytes o: hashed and the hash checked
 -- against the name before any node may use it, then one entry however
 -- many scenes send it. room is a host's say on its budget for the scene
--- (cell/scene.h): without it the resource is NoRoom, as it is when the
--- table is full. A colour font's bases are noted and a half-float
--- texel's alpha clamped in o.
+-- (cell/scene.h): without it the resource is NoRoom. A table that is
+-- full where room was said ends the cell: a host counts what the table
+-- holds. A colour font's bases are noted and a half-float texel's alpha
+-- clamped in o.
 fn admit k int, r Resource, o view byte, room bool -> Admit = {
   use text.color
   let t0 = cpuTicks ()

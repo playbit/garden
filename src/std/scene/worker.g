@@ -5,7 +5,7 @@
 -- compositor's client speaks (cell/scene.h): a ring, resources, PRESENT,
 -- and FRAME back.
 --
---     let down, inbox = channel std.scene.Msg
+--     let down, inbox = channel std.scene.Msg 16
 --     let out, up = channel std.scene.host.Up
 --     let gputx, gpurx = endpoint std.wgpu.Note
 --     let shows = try memcreate (1280 * 800 * 4)
@@ -20,6 +20,13 @@
 -- hears FRAME. w is a multiple of 64, since a row read back is a
 -- multiple of 256 bytes, and neither side is past SIDE.
 --
+-- down has room for the messages the program has not read yet, as the
+-- 16 above. The worker never waits for its client: a message that finds
+-- no room is lost with a line, as a compositor's is, and with no room
+-- at all, which a channel made without a number has, the worker would
+-- wait for the program to read while the program waits for it to take
+-- its next message.
+--
 -- It has no clock either, so it draws a frame when its client presents
 -- and at no other time: a motion, which counts frames, moves a frame a
 -- present. An error of the GPU's device ends it with a line, as it ends
@@ -28,7 +35,7 @@
 -- client cell 0: a worker is not told its program's number.
 
 fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan host.Up, w u32, h u32, shows cap Memory = {
-  if w == 0 || h == 0 || w % 64 != 0 || w > SIDE || h > SIDE then fail "a frame that has no size, whose width is not a multiple of 64, or that is past 8192 a side"
+  if w == 0 || h == 0 || w % 64 != 0 || w > SIDE || h > SIDE then fail "a frame that has no size, whose width is not a multiple of 64, or that is past 4096 a side"
   let px = try map shows
   if px.len < int w * int h * 4 then fail "a Memory smaller than its frame"
   host.mode = host.Mode { w = w, h = h, period = PERIOD }
@@ -65,8 +72,10 @@ fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan 
   }
 }
 
--- The most a worker's frame is across, each way: a texture's limit.
-const SIDE u32 = 8192
+-- The most a worker's frame is across, each way: at 4096 its picture's
+-- read back buffer, eight bytes a pixel, is half of what a device gives
+-- one buffer.
+const SIDE u32 = 4096
 
 fn fail what str = {
   print "worker: FAILED: " what "\n"
