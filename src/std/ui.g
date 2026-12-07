@@ -329,7 +329,6 @@ type El = rec
   b Box,
   press bool,
   off int,
-  len int,
   wrap bool,
   lineheight int,
   cut bool,
@@ -781,11 +780,14 @@ fn recall k int, version u64, b Box -> bool = {
   let e = memos[m]
   if count + e.n > ELEMENTS || nlists + e.rowsn > LISTS then return false
   let half = (describing + 1) % 2 * ELEMENTS
+  var bytes = 0
   for i in 0..e.n {
     let c = ref keptels[half + e.first + i]
     if c.press && (c.key == hover || c.key == held || c.key == click || c.key == down || c.key == focus) then return false
     if c.key == revealkey && revealkey != 0 then return false
+    if c.kind == TextElement then bytes = bytes + latin.keptbytes c.off
   }
+  if bytes > latin.TEXTMAX - latin.said then return false
   for l in 0..e.rowsn {
     let r = keptlists[(describing + 1) % 2 * LISTS + e.rowsat + l]
     let g = int (find (mix keptels[half + e.first + r.el].key 2))
@@ -795,7 +797,7 @@ fn recall k int, version u64, b Box -> bool = {
     var c = keptels[half + e.first + i]
     c.parent = if c.parent < 0 then current else count + i - c.parent
     els[count + i] = c
-    if c.kind == TextElement && !latin.keep (count + i) then return false
+    if c.kind == TextElement then latin.keep (count + i)
     if c.b.hover != 0 || c.b.pressed != 0 then looker (count + i)
   }
   for l in 0..e.rowsn {

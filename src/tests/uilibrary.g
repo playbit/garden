@@ -20,6 +20,8 @@
 -- run: uilibrary: a press's looks went as four states' records after its nodes, then none, then the one that changed and one taken back
 -- run: ui: more than 4096 elements in a description: the last 1 are not shown
 -- run: uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's
+-- run: ui: more than 65536 bytes of text in a description: the rest is cut
+-- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, and one the text left has no room for was described anew into all of it
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -49,6 +51,8 @@ global version u64 = 0
 global shown bool = false
 global above int = 0
 global crowd int = 0
+global label buffer 256 byte = buffer 256 byte
+global before int = 0
 
 const INK u64 = 0x3C00000000000000
 
@@ -66,6 +70,7 @@ fn main = {
   fits ()
   finds ()
   looks ()
+  reshapes ()
 }
 
 -- A description of the window, its records kept.
@@ -172,7 +177,27 @@ fn view = {
 -- The views of the cases a review found.
 fn more = {
   use std.ui
-  if mode == 22 then {
+  if mode == 23 then {
+    ui.text "a label that stays" INK
+    ui.text label[0..label.len] INK
+  } else if mode == 24 then {
+    ui.memo 50 version ui.Box { } {
+      runs = runs + 1
+      ui.key 5
+      ui.text "AAAA" INK
+      ui.key 5
+      ui.text "AAAA" INK
+      ui.key 5
+      ui.text "BBBBBBBB" INK
+    }
+  } else if mode == 25 then {
+    if before > 0 then ui.text long[0..before] INK
+    ui.memo 51 version ui.Box { } {
+      runs = runs + 1
+      ui.text long[0..20000] INK
+      ui.text long[0..20000] INK
+    }
+  } else if mode == 22 then {
     ui.states 77 0
     ui.press 43 ui.Box { w = 60, h = 20, color = 60 } {
       ui.memo 44 version ui.Box { } {
@@ -740,4 +765,53 @@ fn groups -> int = {
     if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].n.flags & std.scene.NODE_STATES != 0 then n = n + 1
   }
   n
+}
+
+-- How many lines of the description just made say n bytes.
+fn saying n int -> int = {
+  use std.ui.latin
+  var found = 0
+  for j in 0..latin.lines.len {
+    if latin.lines[j].stamp == latin.generation && latin.lines[j].run.source.len == n then found = found + 1
+  }
+  found
+}
+
+-- The kit's shaped lines (std.ui.latin). A label of 200 glyphs that
+-- says another text at each of 4,000 descriptions, with nothing else
+-- changing, is shaped anew in its line each time: 51 MiB of glyphs,
+-- which the kit gives back as it goes. A kept block's texts come back
+-- by the lines they had, also three under one key, two of them alike.
+-- And a kept block that the text before it leaves no room for is
+-- described anew with all the room there is: its first line whole and
+-- its second cut, 30,000 + 20,000 + 15,536 bytes.
+fn reshapes = {
+  use std.ui.latin
+  mode = 23
+  for _ in 0..200 { push label 97 }
+  for round in 0..4000 {
+    label[round % 200] = byte (97 + round % 26)
+    label[(round + 7) % 200] = byte (65 + round % 26)
+    frame ()
+    assert (round == 0 || latin.lines.len == 2) && latin.stale < latin.STALE + 201
+  }
+  mode = 24
+  version = 40
+  runs = 0
+  frame ()
+  frame ()
+  assert runs == 1 && count == 0
+  frame ()
+  assert runs == 1 && count == 0
+  mode = 25
+  version = 41
+  runs = 0
+  before = 0
+  frame ()
+  frame ()
+  assert runs == 1 && saying 20000 == 2
+  before = 30000
+  frame ()
+  assert runs == 2 && latin.textcut && saying 30000 == 1 && saying 20000 == 1 && saying 15536 == 1
+  print "uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, and one the text left has no room for was described anew into all of it\n"
 }

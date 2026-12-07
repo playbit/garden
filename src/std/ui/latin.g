@@ -61,9 +61,25 @@ type Cached = rec
 -- where it looks first.
 global generation int
 
-global usedlines int
 global lines buffer Cached
 global visits buffer int
+
+-- Where each line of the last description is now, by the slot it had
+-- then: what begin did to lines, for a kept block's texts, which know
+-- their lines by those slots (keep). Empty when begin left every line
+-- where it was.
+global moved buffer int
+
+-- A line shaped anew in its slot leaves the glyphs it had behind in
+-- lines' storage, which gives nothing back until lines is made anew
+-- (docs/lang.md 3, "Data stacks"). stale is how many glyphs were so
+-- left since then, and STALE how many begin lets there be: a megabyte
+-- of them, 64 bytes a glyph. A label that changes under its key in a
+-- description that is otherwise the last one's, a clock's or a field's,
+-- would else grow its cell until it ends.
+global stale int
+
+const STALE int = 16384
 
 -- Where lineof looks first: the line after the one it found last.
 global nextline int
@@ -85,15 +101,20 @@ global shapes int
 global emoji std.text.noto.Face
 
 fn begin = {
-  var same = visits.len == lines.len
+  var same = visits.len == lines.len && stale < STALE
   for j in 0..visits.len { if visits[j] != j then same = false }
+  trim moved
   if !same then {
+    for _ in 0..lines.len { push moved (-1) }
     var live = buffer Cached
-    for j in 0..visits.len { push live lines[visits[j]] }
+    for j in 0..visits.len {
+      moved[visits[j]] = j
+      push live lines[visits[j]]
+    }
     lines = live
+    stale = 0
   }
   trim visits
-  usedlines = 0
   nextline = 0
   said = 0
   textcut = false
@@ -104,7 +125,6 @@ fn begin = {
 fn visit slot int = {
   if lines[slot].stamp == generation then return
   lines[slot].stamp = generation
-  usedlines = usedlines + 1
   push visits slot
 }
 
@@ -153,6 +173,7 @@ fn line all str, ink u64, limit int, coord int -> int = {
   var slot = lineof k
   if slot >= 0 && (lines[slot].run.coord != coord || !identical s lines[slot].run.source) then {
     if lines[slot].stamp == generation then slot = -1 else {
+      stale = stale + lines[slot].run.glyphs.len + 1
       lines[slot].run = shaperun s coord
       shapes = shapes + 1
     }
@@ -177,16 +198,23 @@ fn line all str, ink u64, limit int, coord int -> int = {
 -- else its line's own width.
 fn wide i int -> int = if els[i].b.w > 0 then els[i].b.w else across lines[els[i].off].run.advance
 
--- A kept block's text element i, put back as it was: its line is one of
--- this description's too. False when the line is gone or the
--- description has no room for it, and the block is described anew.
-fn keep i int -> bool = {
-  let slot = lineof els[i].key
-  if slot < 0 || lines[slot].run.source.len > TEXTMAX - said then return false
+-- Where the line that had slot off at the last description is now. A
+-- line an element of that description had is one begin kept.
+fn now off int -> int = if moved.len == 0 then off else moved[off]
+
+-- How many bytes the line that had slot off at the last description
+-- says: what keeping its element takes of the description's text.
+fn keptbytes off int -> int = lines[now off].run.source.len
+
+-- A kept block's text element i, put back as it was: its line, which it
+-- knows by the slot it had at the last description, is one of this
+-- description's too. The caller has seen that the description has room
+-- for the block's text (keptbytes).
+fn keep i int = {
+  let slot = now els[i].off
   said = said + lines[slot].run.source.len
   visit slot
   els[i].off = slot
-  true
 }
 
 -- The lines of s, one under the other, each in ink at coord and wrapped
@@ -347,7 +375,9 @@ fn clusterat r ref std.text.Run, k int -> int = if k < r.glyphs.len then r.glyph
 -- many placements of one face as fit beside that. So the first packet
 -- of a row says the row, where that is 244 bytes or less, and the
 -- inspector's tree has a line of the screen as a line of text; the
--- packets after it are placements alone.
+-- packets after it are placements alone. A longer row's next packets
+-- say the rest of it, 244 bytes each at most. A cluster of more bytes
+-- than that is said by none, nor is what its row has after it.
 fn packetend r ref std.text.Run, start int, end int, told int -> int, int = {
   let base = clusterat r told
   var upto = told
