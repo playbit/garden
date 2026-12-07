@@ -1605,7 +1605,9 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     }
     sent[id].outx = o.outx
     sent[id].outy = o.outy
-    for k in 0..steps.len { write steps[k].remove o.id steps[k].n (if steps[k].text then bytes else "") }
+    for k in 0..steps.len {
+      write steps[k].remove o.id steps[k].n (if steps[k].text then bytes else "")
+    }
   }
   sweep { remove id n => write remove id n "" }
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
