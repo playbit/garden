@@ -174,23 +174,21 @@ const NODE_STATES u32 = 32
 
 -- How a node looks in a state (cell/scene.h, "States"): hovered, while
 -- the pointer is on the node that takes input, or pressed, while a
--- button that went down on it is held. fields says which of color,
--- bordercolor and source the state has in place of the node's own.
+-- button that went down on it is held. fields says which of color and
+-- source the state has in place of the node's own.
 type State = rec
   id u32,
   state u32,
   fields u32,
   reserved u32,
   color u64,
-  bordercolor u64,
   source arr 4 f32
 
 const STATE_HOVER u32 = 1
 const STATE_PRESS u32 = 2
 const STATE_COLOR u32 = 1
-const STATE_BORDER_COLOR u32 = 2
-const STATE_SOURCE u32 = 4
-const STATE_BYTES int = 48
+const STATE_SOURCE u32 = 2
+const STATE_BYTES int = 40
 
 -- How what a put changes of a node that is already there reaches the
 -- put's value (cell/scene.h, "Motion"): at once; over duration

@@ -113,7 +113,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 /* The node takes input and hears of the buttons and the wheel only: no
  * ENTER, LEAVE or MOVE comes to its client. For a node whose states the
  * scene shows (SCENE_RECORD_NODE_STATE), so that the pointer's coming
- * and going costs its program no turn. */
+ * and going costs its program no turn. A node is told of the pointer's
+ * going as it was of its coming: by what it said when the pointer came. */
 #define SCENE_NODE_QUIET 0x10
 /* group: what is under it shows its states together (below, "States"). */
 #define SCENE_NODE_STATES 0x20
@@ -280,31 +281,40 @@ struct scene_ring {
 #define SCENE_RECORD_NODE_STATE  4 /* a struct scene_state: how a node looks in a state */
 
 /* States. A node that takes input is hovered while the pointer is on it,
- * and pressed while a button that went down on it is held. The node, and
- * what is under it, may each say how they look then: a state's record
- * names the fields it has in place of the node's own, and the scene
- * shows those while the state lasts, pressed before hovered. It goes
- * from one look to the other by the node's own curve (Motion), an
- * image's source at once, and tells the client nothing of it. Where the
- * node that takes input is under a group that says SCENE_NODE_STATES,
- * the nearest such, everything under that group shows its states with
- * it: a button's label beside its box. A state's record with no fields
- * takes that state's look back, and a node's delete takes both. */
+ * and pressed while a button that went down on it is held; while one is
+ * held, the node it went down on is the one hovered, wherever the
+ * pointer is, and no other is. The node, and what is under it, may each
+ * say how they look then: a state's record names the fields it has in
+ * place of the node's own, and the scene shows those while the state
+ * lasts, pressed before hovered. It goes from one look to the other by
+ * the node's own curve (Motion), an image's source at once, and tells
+ * the client nothing of it. A group that says SCENE_NODE_STATES is
+ * hovered while the pointer is on a node in it, however deep, and
+ * pressed while a button holds one, and everything under it, down to
+ * the next such group, shows the group's states: a button's label
+ * beside its box. A node under no such group shows its own. A node is
+ * in a state by where it is in the tree now: one put or moved under
+ * such a group is in its states from then, and one moved out no longer.
+ *
+ * A color is for a node that has one of its own, and a source for a box
+ * an image fills, a rectangle of that image as a node's source is; a
+ * source the node's image no longer holds, after a put gave it another,
+ * is not shown. What the record's fields do not name is zero. A record
+ * with no fields takes that state's look back, and a node's delete, or
+ * a put of it as another kind, takes both. */
 #define SCENE_STATE_HOVER 1
 #define SCENE_STATE_PRESS 2
 /* What a state has in place of the node's own. */
-#define SCENE_STATE_COLOR        0x1 /* color */
-#define SCENE_STATE_BORDER_COLOR 0x2 /* border_color */
-#define SCENE_STATE_SOURCE       0x4 /* an IMAGE paint's source */
+#define SCENE_STATE_COLOR  0x1 /* color */
+#define SCENE_STATE_SOURCE 0x2 /* an IMAGE paint's source */
 
-struct scene_state {       /* 48 bytes */
-    uint32_t id;           /* the node, which is there */
-    uint32_t state;        /* SCENE_STATE_HOVER or SCENE_STATE_PRESS */
-    uint32_t fields;       /* SCENE_STATE_COLOR, BORDER_COLOR, SOURCE: which follow; 0 for none */
-    uint32_t reserved;     /* zero */
-    uint64_t color;        /* as a node's */
-    uint64_t border_color; /* as a node's */
-    float    source[4];    /* as a node's */
+struct scene_state {    /* 40 bytes */
+    uint32_t id;        /* the node, which is there */
+    uint32_t state;     /* SCENE_STATE_HOVER or SCENE_STATE_PRESS */
+    uint32_t fields;    /* SCENE_STATE_COLOR, SCENE_STATE_SOURCE: which follow; 0 for none */
+    uint32_t reserved;  /* zero */
+    uint64_t color;     /* as a node's */
+    float    source[4]; /* as a node's */
 };
 
 struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
@@ -531,7 +541,7 @@ char cell_key_char(uint32_t code, uint32_t modifiers);
 _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
-_Static_assert(sizeof(struct scene_state) == 48, "a state is 48 bytes");
+_Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
 _Static_assert(
     sizeof(struct scene_msg_client) == 96 && offsetof(struct scene_msg_client, object) == 80,

@@ -46,7 +46,7 @@ type Node = rec
   used bool,
   moving bool,
   styled bool,
-  active u32,
+  was i32,
   cur arr 18 f32,
   began arr 18 f32,
   vel arr 18 f32,
@@ -92,7 +92,12 @@ fn make k int = {
 fn clearnodes k int = {
   roots[k] = 0
   lively[k] = false
-  for i in 0..NODES { nodes[k * NODES + i] = Node { n = scene.Node { kind = Group } } }
+  pointed[2 * k] = Pointed { }
+  pointed[2 * k + 1] = Pointed { }
+  for i in 0..NODES {
+    unstyle (k * NODES + i)
+    nodes[k * NODES + i] = Node { n = scene.Node { kind = Group } }
+  }
 }
 
 -- ---- The tree ----
@@ -197,7 +202,6 @@ fn freesubtree k int, id u32 = {
     nodes[i].firstchild = 0
     nodes[i].nextsibling = 0
     unstyle i
-    nodes[i].active = 0
     for s in 0..SCENES {
       if mounts[s].scene == k && int mounts[s].node == i - k * NODES + 1 then mounts[s].node = 0
     }
@@ -229,8 +233,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if r.kind == Box && r.paint == ImagePaint then {
     let ri = resourceof k r.resource
     if ri < 0 || resources[ri].r.kind != u32 ImageResource then return BadResource
-    let s = r.source
-    if s[0] < 0 || s[1] < 0 || s[2] <= 0 || s[3] <= 0 || s[0] + s[2] > f32 resources[ri].r.w || s[1] + s[3] > f32 resources[ri].r.h then return BadSource
+    if !sourcefits ri r.source then return BadSource
     resource = ri + 1
   }
   if r.kind == Outline then {
@@ -288,7 +291,6 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if nodes[i].used then unlink k r.id
   if nodes[i].used && nodes[i].n.kind == r.kind then retarget i r else {
     unstyle i
-    nodes[i].active = statesof k r.parent
     nodes[i].cur = pose r
     nodes[i].tracks = arr 5 Track
     nodes[i].moving = false
@@ -358,6 +360,10 @@ fn delete k int, id u32 -> bool = {
   freesubtree k id
   true
 }
+
+-- Whether s is a rectangle of image resource ri: its origin in it, a
+-- size, and no part past it.
+fn sourcefits ri int, s arr 4 f32 -> bool = s[0] >= 0 && s[1] >= 0 && s[2] > 0 && s[3] > 0 && s[0] + s[2] <= f32 resources[ri].r.w && s[1] + s[3] <= f32 resources[ri].r.h
 
 -- ---- Resources ----
 
@@ -639,11 +645,8 @@ fn shown i int -> scene.Node = {
   if nodes[i].tracks[4].curve != NoCurve then {
     n.color = straight nodes[i].cur 10
     n.bordercolor = straight nodes[i].cur 14
-  } else if st >= 0 then {
-    if styles[st].fields & STATE_COLOR != 0 then n.color = styles[st].color
-    if styles[st].fields & STATE_BORDER_COLOR != 0 then n.bordercolor = styles[st].bordercolor
-  }
-  if st >= 0 && styles[st].fields & STATE_SOURCE != 0 then n.source = styles[st].source
+  } else if st >= 0 && styles[st].fields & STATE_COLOR != 0 then n.color = styles[st].color
+  if st >= 0 && styles[st].fields & STATE_SOURCE != 0 && n.kind == Box && n.paint == ImagePaint && sourcefits (int nodes[i].resource - 1) styles[st].source then n.source = styles[st].source
   if n.w < 0 then n.w = 0
   if n.h < 0 then n.h = 0
   n
@@ -853,48 +856,29 @@ fn move i int, was arr 18 f32, to arr 18 f32, curve Curve, duration u32, bounce 
 -- ---- States ----
 
 -- How a node looks in a state (cell/scene.h, struct scene_state): which
--- of its color, its border's and its image's source the state has in
--- place of the node's own. A node has two, at twice its index and one
--- more: hovered and pressed.
-type Style = rec
-  fields u32,
-  color u64,
-  bordercolor u64,
-  source arr 4 f32
+-- of its color and its image's source the state has in place of the
+-- node's own. A node has two, at twice its index and one more: hovered
+-- and pressed.
+type Style = rec fields u32, color u64, source arr 4 f32
 
 global styles arr 57344 Style = arr 57344 Style
 
--- The style node i shows now: the pressed one before the hovered, of
--- the states it is in and has a look for, or -1.
-fn looking i int -> int = {
-  if !nodes[i].styled || nodes[i].active == 0 then return -1
-  if nodes[i].active & STATE_PRESS != 0 && styles[2 * i + 1].fields != 0 then return 2 * i + 1
-  if nodes[i].active & STATE_HOVER != 0 && styles[2 * i].fields != 0 then return 2 * i
-  -1
-}
+-- The node of a scene the pointer is on, and the one a button holds,
+-- as a host last said (point): its id and its lifetime, id 0 for none.
+-- At twice the scene and one more.
+type Pointed = rec id u32, lifetime u64
 
--- The 18 numbers node i shows at rest with record r: the record's, with
--- the colors of the look it is in.
-fn look i int, r scene.Node -> arr 18 f32 = {
-  var p = pose r
-  let st = looking i
-  if st >= 0 then {
-    if styles[st].fields & STATE_COLOR != 0 then premultiply (ref p) 10 styles[st].color
-    if styles[st].fields & STATE_BORDER_COLOR != 0 then premultiply (ref p) 14 styles[st].bordercolor
-  }
-  p
-}
+global pointed arr 14 Pointed = arr 14 Pointed
 
--- Node i has no look for either state.
-fn unstyle i int = {
-  if !nodes[i].styled then return
-  styles[2 * i] = Style { }
-  styles[2 * i + 1] = Style { }
-  nodes[i].styled = false
+-- The node p names in scene k while it is still that node, else 0.
+fn live k int, p Pointed -> u32 = {
+  if p.id == 0 then return 0
+  let i = nodeof k p.id
+  if i >= 0 && nodes[i].lifetime == p.lifetime then p.id else 0
 }
 
 -- The node of scene k whose states node id shows: the nearest group
--- over it that says STATES, else id itself.
+-- that says STATES, from id up, else id itself. 0 for 0.
 fn ownerof k int, id u32 -> u32 = {
   var a = id
   for _ in 0..DEPTH_MAX + 1 {
@@ -906,30 +890,84 @@ fn ownerof k int, id u32 -> u32 = {
   id
 }
 
--- The states a node put under parent of scene k is in: those of the
--- nearest group over it that says STATES, none without one.
-fn statesof k int, parent u32 -> u32 = {
-  if parent == 0 then return 0
-  let o = ownerof k parent
-  let n = nodes[node k o].n
-  if n.kind == Group && n.flags & NODE_STATES != 0 then nodes[node k o].active else 0
+-- Whether node id of scene k is node top or under it. Neither is for
+-- no node.
+fn inside k int, top u32, id u32 -> bool = {
+  if top == 0 then return false
+  var a = id
+  for _ in 0..DEPTH_MAX + 1 {
+    if a == top then return true
+    if a == 0 then return false
+    a = nodes[node k a].n.parent
+  }
+  false
+}
+
+-- The states node i is in now, STATE_HOVER and STATE_PRESS: those of
+-- the node whose states it shows, which is hovered while the node the
+-- pointer is on is it or under it, and pressed while the node a button
+-- holds is. They are not kept: they are by the tree as it is, so a node
+-- put, moved or deleted since needs nothing done.
+fn statesof i int -> u32 = {
+  let k = i / NODES
+  let g = ownerof k nodes[i].n.id
+  (if inside k g (live k pointed[2 * k]) then STATE_HOVER else 0) | (if inside k g (live k pointed[2 * k + 1]) then STATE_PRESS else 0)
+}
+
+-- The style node i shows now: the pressed one before the hovered, of
+-- the states it is in and has a look for, or -1.
+fn looking i int -> int = {
+  if !nodes[i].styled then return -1
+  let bits = statesof i
+  if bits & STATE_PRESS != 0 && styles[2 * i + 1].fields != 0 then return 2 * i + 1
+  if bits & STATE_HOVER != 0 && styles[2 * i].fields != 0 then return 2 * i
+  -1
+}
+
+-- The 18 numbers record r shows at rest with style st, -1 for none:
+-- the record's, with the style's color in place of its own.
+fn lookas st int, r scene.Node -> arr 18 f32 = {
+  var p = pose r
+  if st >= 0 && styles[st].fields & STATE_COLOR != 0 then premultiply (ref p) 10 styles[st].color
+  p
+}
+
+-- The 18 numbers node i shows at rest with record r, in the look it is
+-- in.
+fn look i int, r scene.Node -> arr 18 f32 = lookas (looking i) r
+
+-- Node i has no look for either state.
+fn unstyle i int = {
+  if !nodes[i].styled then return
+  styles[2 * i] = Style { }
+  styles[2 * i + 1] = Style { }
+  nodes[i].styled = false
 }
 
 -- A state's record for scene k: how its node looks hovered or pressed,
--- or with no fields no look for that state. The node goes to it by its
--- own curve when it is in the state now. NoReason, or why not.
+-- or with no fields no look for that state. A color is for a node that
+-- has one of its own, and a source for a box an image fills, a
+-- rectangle of that image; what the record does not name is zero. The
+-- node goes to the look by its own curve when it is in the state now.
+-- NoReason, or why not.
 fn state k int, r State -> RefusalReason = {
   let i = nodeof k r.id
   if i < 0 then return BadId
   if r.state != STATE_HOVER && r.state != STATE_PRESS || r.reserved != 0 then return BadKind
-  if r.fields & (0xFFFFFFFF ^ (STATE_COLOR | STATE_BORDER_COLOR | STATE_SOURCE)) != 0 then return BadKind
-  if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
-  for j in 0..4 { if !position r.source[j] then return BadNumber }
+  if r.fields & (0xFFFFFFFF ^ (STATE_COLOR | STATE_SOURCE)) != 0 then return BadKind
   let n = nodes[i].n
+  let image = n.kind == Box && n.paint == ImagePaint
+  if r.fields & STATE_COLOR == 0 && r.color != 0 then return BadKind
+  if r.fields & STATE_COLOR != 0 && (n.kind == Group || n.kind == Cell || image) then return BadKind
+  if !finitecolor r.color then return BadColor
+  for j in 0..4 {
+    if !position r.source[j] then return BadNumber
+    if r.fields & STATE_SOURCE == 0 && r.source[j] != 0 then return BadKind
+  }
+  if r.fields & STATE_SOURCE != 0 && (!image || !sourcefits (int nodes[i].resource - 1) r.source) then return BadSource
   let was = look i n
   var st = Style { fields = r.fields }
   if r.fields & STATE_COLOR != 0 then st.color = clampalpha r.color
-  if r.fields & STATE_BORDER_COLOR != 0 then st.bordercolor = clampalpha r.bordercolor
   if r.fields & STATE_SOURCE != 0 then st.source = r.source
   styles[2 * i + int r.state - 1] = st
   nodes[i].styled = styles[2 * i].fields != 0 || styles[2 * i + 1].fields != 0
@@ -938,16 +976,64 @@ fn state k int, r State -> RefusalReason = {
   NoReason
 }
 
--- Node id of scene k, one that takes input, is in the states bits now,
--- STATE_HOVER and STATE_PRESS: the node whose states it shows, and
--- everything under that one up to the next group that says STATES,
--- goes to the look it has for them by its own curve. True when a node
--- looks other than it did, so that a frame is due.
-fn setstate k int, id u32, bits u32 -> bool = {
-  if nodeof k id < 0 then return false
+-- The pointer is on node hover of scene k and a button holds node
+-- press, each one that takes input, 0 for none: a host says so when
+-- either changed. The nodes that show the states of the ones named
+-- before and of the ones named now, and of every group over them that
+-- says STATES, go to the look they have for the states they are in, by
+-- their own curves. True when a node looks other than it did, so that
+-- a frame is due.
+fn point k int, hover u32, press u32 -> bool = {
+  let h = named k hover
+  let p = named k press
+  if h.id == pointed[2 * k].id && h.lifetime == pointed[2 * k].lifetime && p.id == pointed[2 * k + 1].id && p.lifetime == pointed[2 * k + 1].lifetime then return false
+  let h0 = live k pointed[2 * k]
+  let p0 = live k pointed[2 * k + 1]
+  let _ = chain k h0 false
+  let _ = chain k p0 false
+  let _ = chain k h.id false
+  let _ = chain k p.id false
+  pointed[2 * k] = h
+  pointed[2 * k + 1] = p
+  var seen = chain k h0 true
+  if chain k p0 true then seen = true
+  if chain k h.id true then seen = true
+  if chain k p.id true then seen = true
+  seen
+}
+
+-- Node id of scene k as point keeps it: with its lifetime, none for 0
+-- or for no node.
+fn named k int, id u32 -> Pointed = {
+  let i = if id == 0 then -1 else nodeof k id
+  if i < 0 then Pointed { } else Pointed { id, nodes[i].lifetime }
+}
+
+-- The nodes whose states turn with node hit of scene k, 0 for none:
+-- hit, and from it up each group that says STATES, each with what
+-- shows its states (own). True when turn said so of one.
+fn chain k int, hit u32, apply bool -> bool = {
+  var seen = false
+  var a = hit
+  for _ in 0..DEPTH_MAX + 1 {
+    if a == 0 then break
+    let n = nodes[node k a].n
+    if a == hit || n.kind == Group && n.flags & NODE_STATES != 0 then {
+      if own k a apply then seen = true
+    }
+    a = n.parent
+  }
+  seen
+}
+
+-- Node owner of scene k and, where it is a group that says STATES,
+-- everything under it down to the next such group: each is turned.
+fn own k int, owner u32, apply bool -> bool = {
+  let top = nodes[node k owner].n
+  if top.kind != Group || top.flags & NODE_STATES == 0 then return turn (node k owner) apply
   var seen = false
   var sp = 1
-  stack[0] = u16 (ownerof k id)
+  stack[0] = u16 owner
   while sp != 0 {
     sp = sp - 1
     let i = node k (u32 stack[sp])
@@ -960,17 +1046,28 @@ fn setstate k int, id u32, bits u32 -> bool = {
       }
       ch = u32 nodes[node k ch].nextsibling
     }
-    if nodes[i].active == bits then continue
-    let n = nodes[i].n
-    let was = look i n
-    let before = looking i
-    nodes[i].active = bits
-    if !nodes[i].styled then continue
-    move i was (look i n) n.curve n.duration n.bounce
-    if nodes[i].moving then lively[k] = true
-    if looking i != before then seen = true
+    if turn i apply then seen = true
   }
   seen
+}
+
+-- Node i, when it has a look: before the pointer's nodes change it
+-- remembers the look it is in (was), and with apply, after, goes from
+-- that one to the one it is in now by its own curve. True when its
+-- look changed.
+fn turn i int, apply bool -> bool = {
+  if !nodes[i].styled then return false
+  let st = looking i
+  if !apply then {
+    nodes[i].was = i32 st
+    return false
+  }
+  if st == int nodes[i].was then return false
+  let n = nodes[i].n
+  move i (lookas (int nodes[i].was) n) (lookas st n) n.curve n.duration n.bounce
+  nodes[i].was = i32 st
+  if nodes[i].moving then lively[i / NODES] = true
+  true
 }
 
 -- Every moving node of scene k at tick: each track under way where its
@@ -1196,7 +1293,7 @@ fn place f ref Frame, k int, clip paint.Clip, region u32 = {
     let w = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hitw i else nodes[i].cur[2]
     let h = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hith i else nodes[i].cur[3]
     var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, scrollx = nodes[i].cur[SX], scrolly = nodes[i].cur[SY], node = nodes[i].n }
-    if nodes[i].moving || nodes[i].styled && nodes[i].active != 0 then tr.node = shown i
+    if nodes[i].moving || nodes[i].styled then tr.node = shown i
     let vis = paint.clipto e.k x y w h
     if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
       tr.visx = vis.x0
