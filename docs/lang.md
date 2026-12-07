@@ -19,7 +19,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
   root. Definitions resolve independently of file order. The source graph
   stores their canonical text and resolved references.
 - G compiles to C11 against the cell runtime. The compiler specializes generic
-  functions and checks the whole program. Function calls cannot recurse.
+  functions and types and checks the whole program. Function calls cannot recurse.
   Trailing blocks are statically bound. G has no closures or function pointers.
 - Storage consists of static data, a native call stack, compiler-assigned data
   stacks and persistent storage. G has no general heap. Each borrow has a root
@@ -64,9 +64,12 @@ A semicolon terminates a definition, statement, `match` arm or `select` case.
 The lexer supplies one at a newline or end of input after a name, literal, `_`,
 `true`, `false`, `break`, `continue`, `return`, `use`, `)`, `]` or `}`. A trailing
 comment preserves this rule. Other tokens continue the line. The final
-terminator before `}` is optional.
+terminator before `}` is optional. No statement begins with `else`, so a line
+that does continues the nearest open `if` before it, past the supplied
+semicolon. A written `;` before `else` ends the `if`. The canonical form puts
+`else` on the line of the branch before it: `} else {`.
 
-Keep `} else {` together. Keep call arguments on the same logical line.
+Keep call arguments on the same logical line.
 Break an expression **after** an operator and a field list after a comma.
 A misplaced newline can produce two valid statements. For example, a line
 `let y = a` followed by `-b` binds `a` and discards the negation.
@@ -185,6 +188,7 @@ head of an ordinary call a local hides a builtin.
 | `byte`, `u16`, `u32`, `u64` | Unsigned integers of 8, 16, 32 and 64 bits. |
 | `float`, `f32`, `bool` | Binary64, binary32 and a one-byte boolean. |
 | `Name` | A declared record, enum or named type. |
+| `Name T U` | An instance of a generic record or enum: its name before one type for each parameter. |
 | `arr n T` | Exactly `n` inline elements, without a length prefix. |
 | `arr T` | Inline elements following a length fixed at construction. |
 | `buffer n T` | Inline storage for up to `n` elements and a current length. |
@@ -208,6 +212,16 @@ has element type `arr Item` and channel depth `DEPTH`. A local is never a
 count. Use `arr n T`, `buffer n T` or `buffer T` as a value to construct its
 zero value. `arr T` has an empty default in storage, but no stand-alone empty
 constructor. `copy` of a view or slice constructs an `arr T` of that length.
+
+An argument of a generic type's name is one word, as in `Pair int Msg`, or a
+type in parentheses, as in `Pair (opt int) (Box str)`. A name takes every
+type that follows it, and exactly as many as its type has parameters
+(`E009`). The other constructors take a whole type, so `ref Pair int str`
+and `opt Result int Status` need no parentheses. After `arr` or `buffer`
+without a count, a name before a type is the count, so write
+`buffer (Box int)`. `arr 4 Box int` has its count. Where a type is written
+as an expression, a generic type's name and its arguments stand in
+parentheses: `channel (Pair int str) 4`, `decode (Box int) bytes`.
 
 Elements of arrays and buffers must be fixed-size. A tuple with a
 variable-size field needs separate backing for that field. Using it as an
@@ -234,6 +248,8 @@ link, and a variant value can initialize its `packed` enum. Channel ends fit
 type Point = rec x int, y int
 type Shape = enum Dot | Circle radius float | Rect w float, h float
 type Count = int
+type Pair A B = rec a A, b B
+type Result T E = enum Ok value T | Err error E
 
 const LIMIT int = 4 * 1024
 global origin Point = Point { }
@@ -266,6 +282,27 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   mutable arguments, `push`, `trim`, positional construction and explicitly
   naming that field in a construction are `E037`. Whole-value copies carry
   the field.
+- **Generic type.** `type Pair A B = rec a A, b B` gives a record or an enum
+  parameters, one upper-case letter each and at most eight. In its fields a
+  parameter is a type, whatever definition has its letter. `Pair int str` is
+  an instance: a type of its own with the parameters filled, laid out,
+  checked and emitted as a written record is. Two instances are one type
+  when their arguments are the same types, so a `Box Px` is no `Box int`,
+  and no conversion reaches inside an argument. A field may name its own
+  type, as in `next opt link Node T`. A type whose instances never end, such
+  as a field `Grow (Box T)` in `Grow T`, is `E004`. A parameter needs no
+  field, so `type Handle K = rec id u32` tells one handle from another. A
+  named type takes no parameters (`E008`), and `packed T` of a parameter is
+  refused (`E008`).
+
+  A construction and a pattern write no arguments: `Pair { 1, "one" }`,
+  `Ok { n }`, `match r { Ok v => v; Err e => 0 }`. The values bind the
+  parameters, and so does what the place wants when its type is written
+  whole: a declared result, a field, a parameter without a type variable.
+  A parameter that neither binds is `E011`, as for `let r = Ok { 1 }`, and
+  one bound to two types is `E011` too. A variant without fields takes its
+  type from the place alone. A generic function takes an instance by its
+  pattern: `fn first p ref Pair A B -> A`.
 - **Explicit enum tags.** `enum#T` names the tag’s type: `byte`, `u16`,
   `u32` or `u64`. Each variant then declares a unique unsigned decimal or
   hexadecimal integer literal that `T` holds. It may declare fields after
@@ -371,7 +408,7 @@ declaration order. An omitted field without a zero is `E009`.
 | `place = e` | Assign to a writable binding, field, element or reference target. |
 | `p.x`, `xs[i]`, `xs.len`, `xs[a..b]` | Field, checked index, length (`int`), checked half-open range. Require `0 <= i < xs.len` and `0 <= a <= b <= xs.len`. A range yields a view, or a slice when taken from a slice. |
 | `R { x, y }`, `R { f = x }`, `A { x }`, `Dot` | Positional and named construction, variant with fields, fieldless variant. A multiline field list may end in a comma. |
-| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position. `then` comes before a block too: `if c then { … }`. |
+| `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position, and may begin the next line. The canonical form writes `then` before a block too: `if c then { … }`. A `{` in place of `then` also ends the condition and begins the first branch when its braces close where the branch ends, before a line's end, a `;`, an `else` or a `}`: `if c { … }` and `if n < MAX { … }` read and render as `if c then { … }` and `if n < MAX then { … }`. Any other `{` in a condition is what it is elsewhere, a construction after an upper-case name or a call's block argument, as in `if has xs { x => x > 0 } then …`. |
 | `match e { A x y => expr; B => expr }` | One arm per variant, binding payload fields in order. For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
 | `for x in xs { … }`, `for i in lo..hi { … }` | Iterate elements or integers from `lo` inclusive to `hi` exclusive, none when `hi <= lo`. A channel loop receives until closure. |
 | `while c { … }`, `loop { … }` | Conditional and unconditional repetition. `break` and `continue` target a loop within the same function or trailing block. |
@@ -1539,7 +1576,7 @@ failures use the function’s bare name and statement index.
 | E008 | Type | Type mismatch or invalid operation, declaration, field annotation or boot message type. |
 | E009 | Arity | Wrong number of arguments, results, fields or bindings, or a missing field without a zero value. |
 | E010 | Literal | Literal, count, constant expression, string field or spawn word is invalid or out of range. |
-| E011 | Generic | Inconsistent or undetermined generic types, or a program hash requiring a template. |
+| E011 | Generic | Inconsistent or undetermined generic types, a generic type's parameter that nothing binds, or a program hash requiring a template. |
 | E012 | NonExhaustive | A `match` omits a variant or option case. |
 | E013 | Discarded | Unhandled `bool` or option, discarded results after a comma, or a handle without an owning binding. |
 | E014 | Immutable | Attempted modification or mutable borrow of an immutable place, slice element or `in` field pair. |
@@ -1776,6 +1813,7 @@ In the graph it also preserves the bound source hash and tree root.
 | Constant | Its type and folded value. Record constants use field order and referenced program instances. Counts use their numeric value. |
 | Resource | Kind 10, raw SHA-256 (32 bytes), and byte length (little-endian u64). The logical path belongs to the text hash. |
 | Function | Bare name and body, including the placement of runtime checks. A template has no standalone code hash (`-`). |
+| Generic type | An instance hashes as a written type of its fields does, the arguments filled. Two instances whose arguments have one structure share a code hash. The generic type itself has none (`-`). |
 | Global, persistent root | Full name and type, plus a global’s initializer or the root’s storage namespace and schema hash. The latter includes field and variant names, excluding the type’s own name. |
 | Number with a unit | Its type and folded value, so `5ms` and `5000us` are one code. A non-negative `int` hashes as the integer literal of that value. |
 | Other tokens | Language words and operators by spelling, integer literals by value, decimal and string literals as written. Comments contribute nothing. |
@@ -1836,8 +1874,8 @@ names following `after` are local to the named namespace.
 | Operation after `lang graph store` | Effect |
 |---|---|
 | `open ref session`, `sessions`, `abort session` | Open at a ref’s head or an empty tree, list open sessions with their ref and base, or discard a session and its conflicts. At most 16 sessions. |
-| `put session namespace [after name]` | Read definitions and headings on stdin. Replace existing definitions in place. Insert new entries together after `name` or at the end. |
-| `replace session namespace` | Replace the namespace comment, definitions and order with stdin. Unmentioned definitions in that namespace are deleted. |
+| `put session namespace [after name]` | Read definitions and headings on stdin. Change existing definitions in place. Insert new entries together after `name` or at the end. Delete nothing: this is how to change one definition. |
+| `replace-all session namespace` | Make the namespace comment, entries and order exactly stdin's. Delete every definition stdin does not define, and name them after the session root on a line `deleted: a, b`, none when none. |
 | `delete session name`, `move session old new`, `place session name [after other]` | Delete a definition or empty namespace. Move renames a definition or an entire namespace subtree and updates references throughout the session. A namespace needs a vacant destination outside its subtree. Moving a single definition between namespaces appends it. Place reorders within a namespace, at the top when `after` is absent. |
 | `import session dir`, `export where dir` | Import replaces the tree. A differing `.base` rebases an unedited session and refuses an edited one. Export writes changed short-form files, removes obsolete `.g` files and empty directories and preserves other files and dot names. `.base` holds the commit or session base, or 64 zeros, then a newline. |
 | `commit session message [author]` | Check the tree and create a commit on the session base. Reject unresolved conflicts and unchanged non-merge trees. Advance the ref or merge concurrent changes, with the session as ours. The session remains open. |

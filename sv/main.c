@@ -1166,14 +1166,17 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
  * What a cell that does little costs, SV_CELL_RAM, with SV_CELL_BINARY of
  * a binary in it. What a larger binary has past
  * that in its first block is asked for with it, by the block, since
- * sv writes the whole binary into the cell's RAM right after (sv/cell.c,
- * cell_prepare). The blocks past that one that the binary's word names,
+ * sv writes it into the cell's RAM right after (sv/cell.c,
+ * cell_prepare): what the binary does not share, its shared pages being
+ * its object's, which every cell of it maps (cell/sys.h,
+ * SYS_BINARY_SHARED). The blocks past that one that the binary's word names,
  * its .bss and the rest of the binary, as the caller read it once
  * (sv/cell.h, cell_binary_blocks), promised whole (sv/cell.c,
  * cell_ram_start_room). And the heap's block 0, which the runtime reads
  * before the cell's main (sv/space.h, space_heap_fresh). */
 static int64_t start_memory(
     int64_t             heap_space,
+    uint32_t            binary_object,
     uint64_t            binary_size,
     uint32_t            blocks,
     const struct share* share,
@@ -1181,6 +1184,8 @@ static int64_t start_memory(
     uint64_t            startup_charge) {
     uint64_t head = (uint64_t)SYS_RAM_START_LEAST * SYS_BLOCK_SIZE;
     uint64_t in_head = binary_size < head ? binary_size : head; /* past it, promised below */
+    uint64_t shared = cell_binary_shared(binary_object, binary_size);
+    in_head -= shared < in_head ? shared : in_head; /* what sv copies there */
     uint64_t more = 0;
     if (in_head > SV_CELL_BINARY) {
         more = (in_head - SV_CELL_BINARY + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
@@ -1443,6 +1448,7 @@ int64_t sv_cell_start(
         return SYS_E_FULL;
     r = start_memory(
         object_at(heap->object)->space,
+        binary_object,
         a->size,
         blocks,
         held,
@@ -1681,6 +1687,7 @@ int64_t sv_cell_spawn(
     uint64_t size_bytes = entry.program ? entry.program->size : parent->binary_size;
     r = start_memory(
         data.heap.index,
+        binary,
         size_bytes,
         blocks,
         cell_share(parent),
@@ -1700,8 +1707,9 @@ int64_t sv_cell_spawn(
     }
     char by[32];
     by_cell(by, "spawned by cell ", parent->index);
-    /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the binary's
-     * Memory object, kept per cell; no file is read twice. */
+    /* Decision 10 of docs/mailbox.md 13: the binary's Memory object, its
+     * shared pages mapped and the rest copied, kept per cell; no file is
+     * read twice. */
     entry.assets = entry.program ? entry.program->assets : parent->assets;
     r = cell_prepare(c, c->index, binary, size_bytes, blocks, entry, name, by);
     if (r < 0) {
@@ -2509,8 +2517,11 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
  * boot, said as which: a boot's cell holds no share yet, so only a binary
  * whose blocks past the first are more than a share is refused by it
  * (sv/cell.c, cell_ram_start_room). */
-static void boot_memory(const char* path, uint64_t binary_size, uint32_t blocks) {
-    if (start_memory(space_boot_heap_find(path), binary_size, blocks, NULL, cell_ram_share, 0) == 0)
+static void boot_memory(
+    const char* path, uint32_t binary_object, uint64_t binary_size, uint32_t blocks) {
+    if (start_memory(
+            space_boot_heap_find(path), binary_object, binary_size, blocks, NULL, cell_ram_share, 0)
+        == 0)
     {
         return;
     }
@@ -2558,7 +2569,7 @@ static void boot_bare(
             object_free(binary, NULL); /* sv's, and nothing holds it */
             continue;
         }
-        boot_memory(argv[1 + i], size, blocks);
+        boot_memory(argv[1 + i], binary, size, blocks);
         cell_create(c, i, argv[1 + i], binary, size, blocks);
         c->one_writer = (flags & SYS_BINARY_ONE_WRITER) != 0;
         space_heap(c, argv[1 + i], fork_cell == i);
@@ -2609,7 +2620,7 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
     uint32_t     binary = cell_binary_load(argv[1 + first], &size);
     uint32_t     flags;
     uint32_t     blocks = cell_binary_blocks(binary, size, &flags); /* checked by the load */
-    boot_memory(argv[1 + first], size, blocks);
+    boot_memory(argv[1 + first], binary, size, blocks);
     cell_create(init, SV_INIT_SLOT, argv[1 + first], binary, size, blocks);
     init->one_writer = !!(flags & SYS_BINARY_ONE_WRITER);
     space_heap(init, argv[1 + first], 0);
@@ -2665,7 +2676,7 @@ static void boot_root_cells(const char** envp) {
             "invalid for a direct start (SYS_BINARY_FLAGS) or an ISA word this host does not "
             "meet (SYS_BINARY_ISA); stage a root from a build that fits");
     }
-    boot_memory(root_init_name, size, blocks);
+    boot_memory(root_init_name, binary, size, blocks);
     int64_t r = cell_prepare(
         init,
         SV_INIT_SLOT,

@@ -368,15 +368,49 @@ static void fmt_type_list(struct fmt* f, uint32_t n) {
     }
 }
 
+/* Whether the token is the word. */
+static int tok_word(const struct fmt* f, uint32_t tok, const char* word) {
+    const struct tok* t = &f->u->toks[tok];
+    return t->len == strlen(word) && memcmp(f->u->src + t->off, word, t->len) == 0;
+}
+
+/* The type at n, in parentheses when it is a name with arguments, or when
+ * always says so. */
+static void fmt_type_paren(struct fmt* f, uint32_t n, int always) {
+    int paren = always || (at(f, n)->kind == N_TNAME && at(f, n)->b != 0);
+    if (paren) {
+        put_s(f, "(");
+    }
+    fmt_type(f, n);
+    if (paren) {
+        put_s(f, ")");
+    }
+}
+
 static void fmt_type(struct fmt* f, uint32_t n) {
     const struct node* t = at(f, n);
     switch (t->kind) {
         case N_TPRIM: put_tok(f, t->tok); break;
-        case N_TNAME: put_ref(f, n, t->tok, t->a); break;
+        case N_TNAME:
+            put_ref(f, n, t->tok, t->a);
+            /* The arguments of a generic type's name: each one word, or a
+             * type in parentheses (lang.md 2, "Types"). */
+            for (uint32_t a = t->b; a != 0; a = at(f, a)->next) {
+                put_s(f, " ");
+                fmt_type_paren(f, a, at(f, a)->kind == N_TCON || at(f, a)->kind == N_TFIX);
+            }
+            break;
         case N_TCON:
             put_tok(f, t->tok);
             put_s(f, " ");
-            fmt_type(f, t->a);
+            /* After arr or buffer a name with a type after it is a count
+             * (lang/parse.c at_count), so a name with arguments there is
+             * written in parentheses: "buffer (Box int)", and "ref Box int". */
+            if (tok_word(f, t->tok, "arr") || tok_word(f, t->tok, "buffer")) {
+                fmt_type_paren(f, t->a, 0);
+            } else {
+                fmt_type(f, t->a);
+            }
             break;
         case N_TFIX:
             put_tok(f, t->tok);
@@ -1144,6 +1178,10 @@ static void fmt_type_def(struct fmt* f, const struct node* d, const char* name, 
     const struct node* body = at(f, d->a);
     put_s(f, "type ");
     put_name(f, d->tok, name);
+    for (uint32_t v = d->b; v != 0; v = at(f, v)->next) {
+        put_s(f, " "); /* a generic type's parameters, a letter each */
+        put_tok(f, at(f, v)->tok);
+    }
     put_s(f, " = ");
     struct place p = here(f);
     if (body->kind == N_REC) {

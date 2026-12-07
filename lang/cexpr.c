@@ -1079,6 +1079,7 @@ static uint32_t cons_def(struct emitter* em, uint32_t n, uint32_t* fields, uint6
     if (d == 0 || ntype(em, n) == TY_ERR) {
         return 0;
     }
+    d = def_in_type(em->ck, ntype(em, n), d); /* of a generic type, its instance's fields */
     if (em->ck->defs[d].kind == D_VARIANT) {
         *tag = variant_tag(em->ck->u, em->ck->defs[d].node);
         *fields = at(em, em->ck->defs[d].node)->a;
@@ -1891,6 +1892,9 @@ static void bind_arm(
         return;
     }
     uint32_t d = names_lookup(em->ck, a->tok);
+    uint32_t st = type_through(em->ck, ntype(em, scrut));
+    /* the variant as the enum matched has it: of a generic enum, its instance's */
+    d = d != 0 ? def_in_type(em->ck, ty(em, st)->kind == TY_PACKED ? ty(em, st)->a : st, d) : 0;
     uint32_t f = d != 0 ? at(em, em->ck->defs[d].node)->a : 0;
     for (uint32_t p = a->a; p != 0 && f != 0; p = at(em, p)->next, f = at(em, f)->next) {
         uint32_t ft = field_type(em->ck, f);

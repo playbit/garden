@@ -399,7 +399,16 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->align = 0;
             break;
         case TY_REC:
-        case TY_ENUM: tinfo_def(st, info, t, depth); break;
+        case TY_ENUM:
+            if (ty_->b != 0) {
+                /* a generic type's name before a variable, in a signature:
+                 * no shape, as a variable has none; an instance has its own */
+                tinfo_scalar(info, 0);
+                info->align = 1;
+                break;
+            }
+            tinfo_def(st, info, t, depth);
+            break;
         default:
             tinfo_scalar(info, 0);
             info->align = 1;
@@ -844,6 +853,15 @@ static void walk_defs(struct stacks* st) {
         ck->stmt = 0;
         switch (def->kind) {
             case D_TYPE: {
+                if (def->nvars != 0) {
+                    break; /* a generic type has no shape: its instances have theirs */
+                }
+                if (def_inst_of(ck, d) != 0 && def->inst.site != 0) {
+                    /* an instance's shape is said where it was first
+                     * named, since the generic type is right for others */
+                    ck->def = def->inst.site;
+                    ck->stmt = def->inst.stmt;
+                }
                 uint32_t t = type_of_def(ck, d);
                 tinfo_get(st, t, 0);
                 if (type_def_named(ck, d)) {
@@ -1131,6 +1149,9 @@ static void shrinkables(struct stacks* st) {
     struct checker* ck = st->ck;
     uint32_t        count = 0;
     memset(st->shrinkable, 0, sizeof(uint8_t) * ck->def_count);
+    /* and of the definitions the checker made, which are the program's too
+     * (lang/check.c type_instance): no global, so none shrinks */
+    memset(st->shrinkable + ck->made_first, 0, sizeof(uint8_t) * (DEFS_MAX - ck->made_first));
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t          d = ck->prog[i];
         const struct def* def = &ck->defs[d];

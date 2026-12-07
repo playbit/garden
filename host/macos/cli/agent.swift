@@ -17,7 +17,7 @@
 // get it. Every
 // two seconds it asks for the threads; the thread whose waiting message it
 // saw first is given to the harness, one thread at a time, oldest first:
-// claude -p with garden mcp graph
+// claude -p, Opus at high effort (agentModel), with garden mcp graph
 // attached and the allowed and refused tools below, in a Claude Code
 // session of the thread's own that later messages resume, run in the
 // service's directory so that it reads no project's instructions. It reads
@@ -61,6 +61,13 @@ import Foundation
 
 let agentName = "Claude"
 let getClaude = "https://claude.com/claude-code"
+
+// The model and reasoning effort the harness is asked for, Opus at high
+// effort, in place of the model the person's Claude Code settings name.
+// Claude Code's CLAUDE_CODE_EFFORT_LEVEL still overrides the effort, and a
+// maxEffortLevel in its settings still caps it.
+let agentModel = "opus"
+let agentEffort = "high"
 
 // garden mcp graph's tools the agent has, and those refused by name: what
 // ends or replaces the instance, what deletes binaries, what reads a file
@@ -180,7 +187,7 @@ func activityWords(_ tool: String, _ input: [String: Any]) -> String {
         let name = args.count >= 2 ? args[1] : args.first ?? ""
         switch op {
         case "show", "list", "find", "hash": return "reading " + (name.isEmpty ? "the source" : name)
-        case "put", "replace": return "putting " + (args.count >= 2 ? args[1] : "definitions")
+        case "put", "replace-all": return "putting " + (args.count >= 2 ? args[1] : "definitions")
         case "delete": return "deleting " + name
         case "move": return "renaming " + name
         case "place": return "placing " + name
@@ -442,7 +449,8 @@ final class AgentService {
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: harness.path!)
-        p.arguments = ["-p", agentPrompt(t, base: base), "--mcp-config", state + "/mcp.json", "--strict-mcp-config",
+        p.arguments = ["-p", agentPrompt(t, base: base), "--model", agentModel, "--effort", agentEffort,
+                       "--mcp-config", state + "/mcp.json", "--strict-mcp-config",
                        "--tools", "", "--allowedTools", allowedTools.map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--disallowedTools", refusedTools.map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--output-format", "stream-json", "--verbose"] + sessionFlag

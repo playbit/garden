@@ -73,7 +73,7 @@ int64_t clipboard_open(struct cell* c, const struct sys_slot* slot) {
     if ((slot->c | slot->d | slot->e | slot->f) != 0) {
         return SYS_E_INVALID;
     }
-    if (!cell_in_ram(c, slot->b, sizeof(uint64_t)))
+    if (!cell_ram_writable(c, slot->b, sizeof(uint64_t)))
         return SYS_E_BOUNDS;
     struct cap* k = cap_lookup(&c->caps, slot->a, SYS_OBJ_CLIPBOARD);
     if (k == NULL) {

@@ -314,10 +314,22 @@ int64_t vm_make(
     uint64_t                pc,
     uint64_t                x0,
     struct vm_refusal*      why) {
-    if (count != 2 || pc != SYS_CELL_ENTRY_IPA || x0 != SYS_BOOT_INFO_IPA || regions[0].ipa != pc
-        || regions[1].ipa != SYS_STACK_BOTTOM)
+    if (count < 2 || count > 3 || pc != SYS_CELL_ENTRY_IPA || x0 != SYS_BOOT_INFO_IPA
+        || regions[0].ipa != pc || regions[count - 1].ipa != SYS_STACK_BOTTOM)
     {
         sv_die("invalid cell entry or initial RAM");
+    }
+    /* The parts of the start's RAM follow each other from its base, the
+     * first alone without write (the binary's shared pages) when there are
+     * three, and every part is readable. */
+    for (uint32_t i = 0; i < count; i++) {
+        const struct vm_region* p = &regions[i];
+        int                     ro = count == 3 && i == 0;
+        if ((p->prot & ~7) || !(p->prot & 1) || ro != !(p->prot & 2)
+            || (i + 2 < count && p->ipa + p->size != regions[i + 1].ipa))
+        {
+            sv_die("invalid cell entry or initial RAM");
+        }
     }
     *vm = (struct vm){ .seal = -1, .listener = -1, .interrupt = -1, .pidfd = -1 };
     const char* call;
@@ -328,9 +340,7 @@ int64_t vm_make(
     for (uint32_t i = 0; r >= 0 && i < count; i++) {
         const struct vm_region* p = &regions[i];
         call = "initial cell RAM mapping";
-        r = vm_refuse()
-              ? -LINUX_ENOMEM
-              : task_map(vm->pidfd, p->ipa, p->size, p->host, i == 0 ? 7 : 3);
+        r = vm_refuse() ? -LINUX_ENOMEM : task_map(vm->pidfd, p->ipa, p->size, p->host, p->prot);
     }
     if (r < 0) {
         *why = (struct vm_refusal){ .part = VM_PART_TASK, .call = call, .err = r };

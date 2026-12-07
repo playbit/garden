@@ -155,14 +155,13 @@ Not planned. Recorded so that the promise above can be checked against it.
   thread takes its capability space and its address space separately, so
   "own handles, shared address space" exists there as it stands.
 
-What it would save is small as far as I can tell. `sv` copies the binary
-into each cell's RAM (`cell_prepare` in sv/cell.c), and the 150 G test
-programs in a current build are 42 KB to 779 KB each. Globals, runtime
-state and stacks are per instance either way. **Guess:** the saving is the
-binary copy plus page tables, well under 1 MiB a cell, and mapping one
-read-only copy of the binary into every cell of a program would get most
-of it with no change to the promise. Memory per idle worker cell is not
-measured. That measurement comes before any of this work.
+What it would save is small as far as I can tell. `sv` maps a frozen
+binary's code and constants into every cell of it from one copy, its
+Memory object, and copies only the rest (cell/sys.h, `SYS_BINARY_SHARED`;
+[measured](measurements/shared-binary-text.md)). Globals, runtime state
+and stacks are per instance either way. **Guess:** what is left to save
+is page tables, well under 1 MiB a cell. Memory per idle worker cell is
+not measured. That measurement comes before any of this work.
 
 ## 3) Step C1: a ring under cross-cell channels
 

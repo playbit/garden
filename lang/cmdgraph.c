@@ -53,7 +53,7 @@ static int usage(void) {
     fputs(
         "usage: lang graph store open ref session | sessions | abort session\n"
         "       lang graph store put session namespace [after name] < text\n"
-        "       lang graph store replace session namespace < text\n"
+        "       lang graph store replace-all session namespace < text\n"
         "       lang graph store delete session name | move session name name\n"
         "       lang graph store place session name [after name] | import session dir [--source]\n"
         "       lang graph store commit session message [author]\n"
@@ -93,14 +93,14 @@ static int operation(struct graph* g, int argc, char** argv) {
         return graph_abort(g, argv[1]);
     } else if (
         (strcmp(op, "put") == 0 && (argc == 3 || (argc == 5 && after)))
-        || (strcmp(op, "replace") == 0 && argc == 3))
+        || (strcmp(op, "replace-all") == 0 && argc == 3))
     {
         uint32_t len = read_stdin(text, EDIT_BYTES_MAX);
         if (len == UINT32_MAX) {
             return 2;
         }
         return op[0] == 'p' ? graph_put(g, argv[1], argv[2], text, len, after ? argv[4] : NULL)
-                            : graph_replace(g, argv[1], argv[2], text, len);
+                            : graph_replace_all(g, argv[1], argv[2], text, len);
     } else if (strcmp(op, "delete") == 0 && argc == 3) {
         return graph_delete(g, argv[1], argv[2]);
     } else if (strcmp(op, "move") == 0 && argc == 4) {

@@ -78,10 +78,15 @@ static uint32_t intern(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b,
     ty->b = b;
     ty->name = name;
     ty->plain = 0;
+    /* A rec or an enum with a list in b is a generic type's name before
+     * arguments with a variable among them, "Pair T int": a pattern, which
+     * unify and type_subst read; with none it is an instance, a definition
+     * of its own (type_apply). */
     ty->has_var =
         kind == TY_VAR
         || (kind_has_elem(kind)
-            && (ck->types[a].has_var || (kind_has_b(kind) && ck->types[b].has_var)));
+            && (ck->types[a].has_var || (kind_has_b(kind) && ck->types[b].has_var)))
+        || ((kind == TY_REC || kind == TY_ENUM) && b != 0 && ck->types[b].has_var);
     ty->chain = ck->type_buckets[h];
     ck->type_buckets[h] = t;
     return t;
@@ -123,7 +128,7 @@ uint32_t type_list(struct checker* ck, const uint32_t* items, uint32_t count) {
 /* A rec's or an enum's type is its definition. A named type's is its
  * structure, resolved by check_def, under its name, and after a clean
  * check the structure alone (check_structural). TY_ERR while it fails or
- * is being resolved, which resolve_name says. */
+ * is being resolved, which resolve_type_app says. */
 uint32_t type_of_def(struct checker* ck, uint32_t d) {
     const struct node* n = &ck->u->nodes[ck->defs[d].node];
     if (!type_def_named(ck, d)) {
@@ -284,6 +289,9 @@ static int holds(struct checker* ck, uint32_t t, uint32_t depth, uint8_t kind) {
             return 0;
         case TY_REC:
         case TY_ENUM: {
+            if (ty->b != 0) {
+                return 0; /* a pattern, as a variable: an instance holds what it holds */
+            }
             const struct node* body = &ck->u->nodes[ck->u->nodes[ck->defs[ty->a].node].a];
             for (uint32_t v = body->a; v != 0; v = ck->u->nodes[v].next) {
                 uint32_t fields = body->kind == N_REC ? v : ck->u->nodes[v].a;
@@ -408,7 +416,15 @@ static uint32_t cap_of_name(struct checker* ck, uint32_t n) {
  * misspelled type name is an error rather than a silent generic. In a body
  * it is the instance's binding. */
 static uint32_t type_variable(struct checker* ck, uint32_t tok) {
-    if (ck->sigfn != 0) {
+    if (ck->tdef != 0) {
+        /* in a generic type's fields, a parameter of the type */
+        const struct def* d = &ck->defs[ck->tdef];
+        for (uint32_t k = 0; k < d->nvars; k++) {
+            if (tok_eq(ck, d->vars[k], tok)) {
+                return type_new(ck, TY_VAR, k, 0);
+            }
+        }
+    } else if (ck->sigfn != 0) {
         struct def* d = &ck->defs[ck->sigfn];
         for (uint32_t k = 0; k < d->nvars; k++) {
             if (tok_eq(ck, d->vars[k], tok)) {
@@ -421,8 +437,7 @@ static uint32_t type_variable(struct checker* ck, uint32_t tok) {
         }
         d->vars[d->nvars] = tok;
         return type_new(ck, TY_VAR, d->nvars++, 0);
-    }
-    if (ck->inst != 0) {
+    } else if (ck->inst != 0) {
         const struct gnode* g = &ck->gnodes[ck->inst];
         const struct def*   d = &ck->defs[g->def];
         for (uint32_t k = 0; k < d->nvars; k++) {
@@ -450,8 +465,49 @@ static void named_cycle(struct checker* ck, uint32_t d) {
     ck->stmt = saved_stmt;
 }
 
-static uint32_t resolve_name(struct checker* ck, uint32_t tok) {
+uint32_t def_inst_of(const struct checker* ck, uint32_t d) {
+    const struct def* def = &ck->defs[d];
+    return def->kind == D_TYPE && def->nvars == 0 ? def->inst.of : 0;
+}
+
+uint32_t def_in_type(const struct checker* ck, uint32_t t, uint32_t d) {
+    const struct type* x = &ck->types[t];
+    if ((x->kind != TY_REC && x->kind != TY_ENUM) || x->b != 0) {
+        return d;
+    }
+    uint32_t of = def_inst_of(ck, x->a);
+    if (of == 0) {
+        return d;
+    }
+    if (d == of) {
+        return x->a;
+    }
+    /* an enum's variants are the definitions after it, the instance's too */
+    return ck->defs[d].kind == D_VARIANT && ck->defs[d].owner == of ? x->a + (d - of) : d;
+}
+
+uint32_t type_apply(struct checker* ck, uint32_t d, const uint32_t* args, uint32_t count) {
+    uint8_t  kind = ck->u->nodes[ck->u->nodes[ck->defs[d].node].a].kind == N_REC ? TY_REC : TY_ENUM;
+    uint32_t list = type_list(ck, args, count);
+    if (list == TY_ERR) {
+        return TY_ERR;
+    }
+    if (ck->types[list].has_var) {
+        return intern(ck, kind, d, list, 0);
+    }
+    uint32_t i = type_instance(ck, d, list);
+    return i != 0 ? type_new(ck, kind, i, 0) : TY_ERR;
+}
+
+uint32_t resolve_type_app(struct checker* ck, uint32_t tok, const uint32_t* args, uint32_t count) {
     uint32_t d = names_lookup(ck, tok);
+    int      len = tok_len(ck, tok);
+    if (d != 0 && ck->defs[d].kind == D_TYPE && (type_def_named(ck, d) || ck->defs[d].nvars == 0)
+        && count != 0)
+    {
+        check_error(ck, 9, "Arity", "%.*s takes no type arguments", len, tok_text(ck, tok));
+        return TY_ERR;
+    }
     if (d != 0 && ck->defs[d].kind == D_TYPE && type_def_named(ck, d)) {
         if (ck->defs[d].state == DS_CHECKING) {
             named_cycle(ck, d);
@@ -469,20 +525,37 @@ static uint32_t resolve_name(struct checker* ck, uint32_t tok) {
         if (ck->defs[d].state == DS_NEW && !(ck->def != 0 && type_def_named(ck, ck->def))) {
             check_def(ck, d);
         }
-        return type_of_def(ck, d);
+        if (ck->defs[d].nvars != count) {
+            check_error(
+                ck,
+                9,
+                "Arity",
+                "%.*s takes %u type argument%s, got %u",
+                len,
+                tok_text(ck, tok),
+                ck->defs[d].nvars,
+                ck->defs[d].nvars == 1 ? "" : "s",
+                count);
+            return TY_ERR;
+        }
+        return count == 0 ? type_of_def(ck, d) : type_apply(ck, d, args, count);
     }
-    if (d == 0 && tok_len(ck, tok) == 1) {
+    if (d == 0 && len == 1 && count == 0) {
         return type_variable(ck, tok);
     }
-    check_error(
-        ck, 5, "UnknownType", "\"%.*s\" is not a type", tok_len(ck, tok), tok_text(ck, tok));
+    if (d == 0 && len == 1) {
+        /* a letter is a type variable or a parameter, which takes none */
+        check_error(ck, 9, "Arity", "%.*s takes no type arguments", len, tok_text(ck, tok));
+        return TY_ERR;
+    }
+    check_error(ck, 5, "UnknownType", "\"%.*s\" is not a type", len, tok_text(ck, tok));
     return TY_ERR;
 }
 
 /* The type one word names: a scalar, a definition or a variable. */
 uint32_t resolve_type_name(struct checker* ck, uint32_t tok) {
     if (ck->u->toks[tok].kind == T_UPPER) {
-        return resolve_name(ck, tok);
+        return resolve_type_app(ck, tok, NULL, 0);
     }
     if (tok_is(ck, tok, "str")) {
         return type_new(ck, TY_SLICE, TY_BYTE, 0); /* str is slice byte (lang.md 3, "Slices") */
@@ -517,8 +590,24 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
             }
             return s;
         }
-        case N_TNAME: return resolve_name(ck, t->tok);
-        case N_TCON:  {
+        case N_TNAME: {
+            uint32_t args[FN_VARS_MAX];
+            uint32_t count = 0;
+            int      failed = 0;
+            for (uint32_t a = t->b; a != 0; a = ck->u->nodes[a].next) {
+                if (count == FN_VARS_MAX) {
+                    check_error(ck, 4, "Limit", "more than %u type arguments", FN_VARS_MAX);
+                    return TY_ERR;
+                }
+                args[count++] = resolve_type(ck, a);
+                failed |= args[count - 1] == TY_ERR;
+            }
+            if (failed) {
+                return TY_ERR; /* an argument that failed: said */
+            }
+            return resolve_type_app(ck, t->tok, args, count);
+        }
+        case N_TCON: {
             uint8_t k = con_of_word(ck, t->tok);
             if (k == TY_CAP) {
                 return cap_of_name(ck, t->a);
@@ -567,7 +656,8 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
             }
             return type_new(ck, TY_FN, params, results);
         }
-        default: check_error(ck, 5, "UnknownType", "not a type"); return TY_ERR;
+        case N_TFILL: return type_instance_field(ck, t->b, t->a);
+        default:      check_error(ck, 5, "UnknownType", "not a type"); return TY_ERR;
     }
 }
 
@@ -673,7 +763,7 @@ int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
 
 /* fits with variables in pat, which unification binds: bindings[k] is the
  * type of TY_VAR k, 0 until bound. A variable met with a second type sets
- * ck->conflict to k + 1 and fails. */
+ * ck->conflict to k + 1 and ck->conflict_with to that type, and fails. */
 /* Binds every unbound variable of pat to TY_ERR: what an argument that
  * failed would have bound stays failed, and nothing is reported twice. */
 static void bind_failed(struct checker* ck, uint32_t pat, uint32_t* bindings) {
@@ -685,6 +775,10 @@ static void bind_failed(struct checker* ck, uint32_t pat, uint32_t* bindings) {
         if (bindings[p->a] == 0) {
             bindings[p->a] = TY_ERR;
         }
+        return;
+    }
+    if (p->kind == TY_REC || p->kind == TY_ENUM) {
+        bind_failed(ck, p->b, bindings); /* a generic type's arguments */
         return;
     }
     bind_failed(ck, p->a, bindings);
@@ -705,11 +799,51 @@ static int unify_var(struct checker* ck, uint32_t k, uint32_t actual, uint32_t* 
         bindings[k] = actual;
         return 1;
     }
+    if (bindings[k] == TY_ERR) {
+        return 1; /* what a failed value would have bound: said there, and no type to meet */
+    }
     if (bindings[k] == actual || (top && across(ck, actual, bindings[k], 1))) {
         return 1;
     }
     ck->conflict = k + 1;
+    ck->conflict_with = actual;
     return 0;
+}
+
+/* unify for a type inside a generic type's arguments, where nothing fits
+ * but the type itself: no conversion of a value reaches there, an int as
+ * an opt int or an arr as a view, since the instance of the one is another
+ * rec than the instance of the other. A variable is bound to the type met,
+ * and a variable already bound must be it. */
+static int unify_exact(struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings) {
+    const struct type* p = &ck->types[pat];
+    const struct type* a = &ck->types[actual];
+    if (actual == TY_ERR) {
+        bind_failed(ck, pat, bindings);
+        return 1; /* what failed was said */
+    }
+    if (!p->has_var) {
+        return pat == actual;
+    }
+    if (p->kind == TY_VAR) {
+        return unify_var(ck, p->a, actual, bindings, 0);
+    }
+    if (a->kind != p->kind || a->name != 0) {
+        return 0;
+    }
+    switch (p->kind) {
+        case TY_REC:
+        case TY_ENUM:
+            /* a pattern in a pattern: the instance of the same generic type */
+            return a->b == 0 && def_inst_of(ck, a->a) == p->a
+                && unify_exact(ck, p->b, ck->defs[a->a].inst.args, bindings);
+        case TY_FIX:
+        case TY_BOUND: return a->b == p->b && unify_exact(ck, p->a, a->a, bindings);
+        case TY_FN:
+        case TY_LIST:
+            return unify_exact(ck, p->a, a->a, bindings) && unify_exact(ck, p->b, a->b, bindings);
+        default: return kind_has_elem(p->kind) && unify_exact(ck, p->a, a->a, bindings);
+    }
 }
 
 /* unify where top says whether actual is a value's whole type, where a
@@ -777,7 +911,15 @@ static int unify(
         case TY_OPEN:
         case TY_OBJ:
         case TY_PROG:  return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 0);
-        default:       return 0;
+        case TY_REC:
+        case TY_ENUM:  {
+            /* A generic type's name before arguments with a variable among
+             * them: an instance of that type, argument for argument, each
+             * itself, as an element is: a Box Px is no Box int. */
+            uint32_t of = a->kind == p->kind && a->b == 0 ? def_inst_of(ck, a->a) : 0;
+            return of == p->a && unify_exact(ck, p->b, ck->defs[a->a].inst.args, bindings);
+        }
+        default: return 0;
     }
 }
 
@@ -795,6 +937,16 @@ uint32_t type_subst(struct checker* ck, uint32_t t, const uint32_t* bindings) {
     if (ty->kind == TY_VAR) {
         return bindings[ty->a] != 0 ? bindings[ty->a] : t;
     }
+    if (ty->kind == TY_REC || ty->kind == TY_ENUM) {
+        /* a generic type's arguments: with none left a variable, its instance */
+        uint32_t args[FN_VARS_MAX];
+        uint32_t count = 0;
+        uint32_t d = ty->a;
+        for (uint32_t l = ty->b; l != 0 && count < FN_VARS_MAX; l = ck->types[l].b) {
+            args[count++] = type_subst(ck, ck->types[l].a, bindings);
+        }
+        return type_apply(ck, d, args, count);
+    }
     uint32_t a = type_subst(ck, ty->a, bindings);
     uint32_t b = kind_has_b(ty->kind) ? type_subst(ck, ty->b, bindings) : ty->b;
     return type_new(ck, ty->kind, a, b);
@@ -808,6 +960,15 @@ uint32_t type_plain(struct checker* ck, uint32_t t) {
     uint32_t p = t;
     if (ty->name != 0) {
         p = type_plain(ck, ck->defs[ty->name].type);
+    } else if (ty->kind == TY_REC || ty->kind == TY_ENUM) {
+        /* An instance of a generic type is the first one made with its
+         * arguments' structures, so a Box Px and a Box int are one type to
+         * the code as an int and a Px are; a pattern keeps its variables. */
+        if (ty->b != 0) {
+            p = intern(ck, ty->kind, ty->a, type_plain(ck, ty->b), 0);
+        } else if (def_inst_of(ck, ty->a) != 0) {
+            p = type_new(ck, ty->kind, ck->defs[ty->a].inst.canon, 0);
+        }
     } else if (kind_has_elem(ty->kind)) {
         uint32_t a = type_plain(ck, ty->a);
         uint32_t b = kind_has_b(ty->kind) ? type_plain(ck, ty->b) : ty->b;
@@ -945,7 +1106,25 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         case TY_REC:
         case TY_ENUM: {
             uint32_t tok = ck->defs[ty->a].tok;
+            uint32_t args = ty->b;
             tw_put(w, tok_text(ck, tok), (uint32_t)tok_len(ck, tok));
+            if (args == 0 && def_inst_of(ck, ty->a) != 0) {
+                args = ck->defs[ty->a].inst.args;
+            }
+            /* a generic type's arguments, as a program writes them: one
+             * word each, or a type in parentheses */
+            for (uint32_t l = args; l != 0; l = ck->types[l].b) {
+                const struct type* x = &ck->types[ck->types[l].a];
+                int                word = x->name != 0 || x->kind <= TY_CELL || x->kind == TY_VAR
+                                       || (x->kind == TY_SLICE && x->a == TY_BYTE)
+                                       || ((x->kind == TY_REC || x->kind == TY_ENUM) && x->b == 0
+                                           && def_inst_of(ck, x->a) == 0);
+                tw_puts(w, word ? " " : " (");
+                tw_type(ck, w, ck->types[l].a, depth + 1);
+                if (!word) {
+                    tw_puts(w, ")");
+                }
+            }
             break;
         }
         case TY_FIX:

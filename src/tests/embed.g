@@ -24,6 +24,7 @@
 -- run: clicker: key 30 down for node 0
 -- run: clicker: pointer enter node 10 at 40,30, t <ms> ms ... down, up, leave
 -- run: embed: showing cell 3 dimmed, the keys to it
+-- run: clicker: tile 680x480
 -- run: clicker: key 30 down for node 0
 -- run: clicker: pointer enter node 11 at 40,30, t <ms> ms ... down, up
 -- run: embed: the keys back to the home

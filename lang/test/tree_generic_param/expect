@@ -1,0 +1,17 @@
+$ fmt
+= 0
+$ check lib.take
+= 0
+stacks 0
+fn lib.take none
+$ show lib.Box
+= 0
+type Box T = rec v T, w lib.T
+
+type lib.T = rec x int
+$ full lib.Box
+= 0
+type Box T = rec v T, w @lib.T
+$ hash lib.Box
+= 0
+dcd7e2d066b76201adbce6a8ec492bdd454a165b673587cc0cad6859db8a4d9e - lib.Box

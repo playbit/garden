@@ -13,7 +13,7 @@ import Foundation
 // garden_src's enum and what sourcePlan takes.
 let sourceForms: [(op: String, words: String)] = [
     ("open", "<ref> <session>"), ("sessions", ""), ("abort", "<session>"),
-    ("put", "<session> <namespace> [after <name>]"), ("replace", "<session> <namespace>"),
+    ("put", "<session> <namespace> [after <name>]"), ("replace-all", "<session> <namespace>"),
     ("delete", "<session> <name>"), ("move", "<session> <name> <name>"), ("place", "<session> <name> [after <name>]"),
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
     ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
@@ -30,11 +30,17 @@ let sourceForms: [(op: String, words: String)] = [
 
 func sourceForm(_ op: String) -> String {
     let words = sourceForms.first(where: { $0.op == op })?.words ?? ""
-    return "garden src \(op)" + (words.isEmpty ? "" : " " + words) + (["put", "replace", "save", "save-file", "save-intent"].contains(op) ? " < input" : "")
+    return "garden src \(op)" + (words.isEmpty ? "" : " " + words) + (["put", "replace-all", "save", "save-file", "save-intent"].contains(op) ? " < input" : "")
 }
 
+// What put and replace-all do to a namespace's other definitions, which
+// garden src's usage and garden_src's description both say.
+let sourceWrites = "put adds definitions and changes existing ones in place, deleting nothing: "
+    + "it is how to change one definition. replace-all makes the namespace's comment, entries and order "
+    + "exactly what it is given and deletes every definition not given, naming them on a line \"deleted: a, b\"."
+
 let sourceUsage = "usage: garden src [-n <name>] <operation> [words], one of:\n"
-    + sourceForms.map { "  " + sourceForm($0.op) }.joined(separator: "\n")
+    + sourceForms.map { "  " + sourceForm($0.op) }.joined(separator: "\n") + "\n" + sourceWrites
 
 struct MirrorSnapshot: Equatable {
     let base: [UInt8]?
@@ -79,7 +85,7 @@ enum SourcePlan {
 // The operation's words made a plan, before the instance is asked: nil for
 // words that are not the operation's (lang/cmdgraph.c, operation), which
 // the caller refuses with its form. text is asked for a put's or a
-// replace's definitions once the words are right. An import's directory is
+// replace-all's definitions once the words are right. An import's directory is
 // read here, so that what it refuses it refuses without the instance.
 func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> SourcePlan? {
     let after = w.count == 4 && w[2] == "after"
@@ -99,7 +105,8 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     case "put" where w.count == 2 || after:
         return .request(SourceRequest(kind: SOURCE_PUT, flags: after ? SOURCE_AFTER : 0, session: w[0], name: w[1],
                                       other: after ? w[3] : "", text: text()))
-    case "replace" where w.count == 2: return .request(SourceRequest(kind: SOURCE_REPLACE, session: w[0], name: w[1], text: text()))
+    case "replace-all" where w.count == 2:
+        return .request(SourceRequest(kind: SOURCE_REPLACE_ALL, session: w[0], name: w[1], text: text()))
     case "delete" where w.count == 2: return .request(SourceRequest(kind: SOURCE_DELETE, session: w[0], name: w[1]))
     case "move" where w.count == 3: return .request(SourceRequest(kind: SOURCE_MOVE, session: w[0], name: w[1], other: w[2]))
     case "place" where w.count == 2 || after:
