@@ -286,9 +286,10 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
 - **Record and enum.** `type R = rec f T, g U` declares fields in order.
   `type E = enum A | B f T` assigns tags in variant order. A record or variant
   field marked `deprecated` after its type is readable. Direct writes, `ref`,
-  mutable arguments, `push`, `trim`, positional construction and explicitly
-  naming that field in a construction are `E037`. Whole-value copies carry
-  the field.
+  a view of it, mutable arguments, `push`, `trim`, positional construction
+  and explicitly naming that field in a construction are `E037`. A range of
+  it is read where a slice is expected and where it is copied, printed,
+  looped over, measured or indexed. Whole-value copies carry the field.
 - **Generic type.** `type Pair A B = rec a A, b B` gives a record or an enum
   parameters, one upper-case letter each and at most eight. In its fields a
   parameter is a type, whatever definition has its letter. `Pair int str` is

@@ -51,10 +51,10 @@ void immutable_error(struct checker* ck, const struct place* pl) {
 
 /* A deprecated field is read and never written (lang.md 3, "A type that
  * changed"): an assignment to it or into it, a ref of it, an argument at a
- * ref or a view parameter, a push or a trim of it. E037. An in field and
- * the handle one names are written by their record's construction alone
- * (lang.md 2, "Binding and references"), so that the view stays the
- * handle's: the same writes are E014. */
+ * ref parameter, a view of it (view_lent, check_index), a push or a trim
+ * of it. E037. An in field and the handle one names are written by their
+ * record's construction alone (lang.md 2, "Binding and references"), so
+ * that the view stays the handle's: the same writes are E014. */
 void field_write(struct checker* ck, const struct place* pl) {
     if (pl->dep != 0) {
         uint32_t rec = ck->defs[pl->dep_rec].tok;
@@ -84,6 +84,29 @@ void field_write(struct checker* ck, const struct place* pl) {
             tok_text(ck, f),
             tok_len(ck, rec),
             tok_text(ck, rec));
+    }
+}
+
+/* An array or a buffer where a view is expected, or an opt view as its
+ * Some, becomes a view of it, which is written through (lang.md 2,
+ * "Types"): of a deprecated field, E037. A view handed on writes no field
+ * that holds it, as a reference does not, and a let may lend a view
+ * (lang.md 2, "Binding and references"): writable is not asked. check_expr
+ * asks this of the type its context expects, which reaches the value
+ * through a block or a branch; a context whose type has variables expects
+ * none and asks it of the type unification found (check_arg, cons_field). */
+void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place* pl) {
+    if (pl->dep == 0 || t == TY_ERR) {
+        return;
+    }
+    uint32_t v = want;
+    if (ck->types[v].kind == TY_OPT && ck->types[t].kind != TY_OPT) {
+        v = ck->types[v].a;
+    }
+    if (ck->types[v].kind == TY_VIEW && ck->types[type_through(ck, t)].kind != TY_VIEW
+        && type_fits(ck, t, want, 0))
+    {
+        field_write(ck, pl);
     }
 }
 
@@ -401,7 +424,7 @@ uint32_t read_type(struct checker* ck, uint32_t t) {
 static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
     const struct node* e = at(ck, n);
     struct place       bp;
-    uint32_t           base = check_expr(ck, e->a, 0, X_OBJ_PLACE, &bp);
+    uint32_t           base = check_expr(ck, e->a, 0, X_OBJ_PLACE | X_READ, &bp);
     if (base == TY_ERR) {
         return TY_ERR;
     }
@@ -456,10 +479,19 @@ static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
     return narrowed != 0 ? narrowed : read_type(ck, field_type(ck, f));
 }
 
-static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
+static uint32_t check_index(
+    struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl) {
     const struct node* e = at(ck, n);
+    int                range = at(ck, e->b)->kind == N_RANGE;
     struct place       bp;
-    uint32_t base = check_expr(ck, e->a, 0, at(ck, e->b)->kind == N_RANGE ? 0 : X_OBJ_PLACE, &bp);
+    /* A range of a range is read by it, which lends the place it takes on.
+     * A range of a block or a branch takes on no place: what that hands on
+     * stays a view made there, to be refused there (X_READ does not reach it). */
+    uint32_t bf = X_OBJ_PLACE;
+    if (range) {
+        bf = at(ck, e->a)->kind == N_INDEX ? X_READ : 0;
+    }
+    uint32_t base = check_expr(ck, e->a, 0, bf, &bp);
     if (base == TY_ERR) {
         return TY_ERR;
     }
@@ -471,10 +503,27 @@ static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
     }
     uint32_t elem = ck->types[through].a;
     int      slice = ck->types[through].kind == TY_SLICE;
-    if (at(ck, e->b)->kind == N_RANGE) {
+    if (range) {
         check_expr(ck, e->b, 0, 0, NULL);
         /* a range of a slice is a slice: read-only stays read-only */
-        return type_new(ck, slice ? TY_SLICE : TY_VIEW, elem, 0);
+        if (slice) {
+            return type_new(ck, TY_SLICE, elem, 0);
+        }
+        /* Any other range is a view, which is written through (lang.md 2,
+         * "Types"), so of a deprecated field it is E037 wherever it could be
+         * kept, through a block, a branch or a generic value as well, unless
+         * it is read: where a slice is expected (lang.md 3, "Slices"), a
+         * generic slice T too, or where it stands, copied, printed, looped
+         * over or measured (X_READ, which a block or a branch hands to its
+         * value as it does statement position) or indexed (X_OBJ_PLACE).
+         * Its place carries the field, as an element's does, to a write of
+         * an element or a range of it. */
+        pl->dep = bp.dep;
+        pl->dep_rec = bp.dep_rec;
+        if (!(flags & (X_READ | X_OBJ_PLACE)) && ck->types[expected].kind != TY_SLICE) {
+            field_write(ck, pl);
+        }
+        return type_new(ck, TY_VIEW, elem, 0);
     }
     struct place ip;
     uint32_t     i = check_expr(ck, e->b, TY_INT, 0, &ip);
@@ -514,7 +563,7 @@ uint32_t check_stmts(struct checker* ck, uint32_t n, uint32_t expected, uint32_t
             ck->stmt = i;
         }
         if (at(ck, s)->next == 0) {
-            t = check_expr(ck, s, expected, flags & X_STMT, NULL);
+            t = check_expr(ck, s, expected, flags & (X_STMT | X_READ), NULL);
         } else {
             check_expr(ck, s, 0, X_STMT, NULL);
         }
@@ -643,6 +692,7 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
     const struct node* e = at(ck, n);
     uint32_t           mark = ck->scope_len;
     uint32_t           stmt = flags & X_STMT;
+    uint32_t           arms = flags & (X_STMT | X_READ); /* the if's value is an arm's */
     if (e->kind == N_IFLET) {
         uint32_t v = check_expr(ck, e->a, 0, 0, NULL);
         uint32_t x = TY_ERR;
@@ -658,17 +708,17 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
     }
     if (e->c != 0 && !stmt && is_literal(ck, e->b) && !is_literal(ck, e->c)) {
         scope_pop(ck, mark); /* the literal arm last (above) */
-        uint32_t et = check_expr(ck, e->c, expected, stmt, NULL);
-        uint32_t tt = check_expr(ck, e->b, arm_hint(ck, expected, et, stmt), stmt, NULL);
+        uint32_t et = check_expr(ck, e->c, expected, arms, NULL);
+        uint32_t tt = check_expr(ck, e->b, arm_hint(ck, expected, et, stmt), arms, NULL);
         int      lit = 1;
         return join_arm(ck, join_arm(ck, TY_NONE, &lit, et, e->c), &lit, tt, e->b);
     }
-    uint32_t tt = check_expr(ck, e->b, expected, e->c == 0 ? X_STMT : stmt, NULL);
+    uint32_t tt = check_expr(ck, e->b, expected, e->c == 0 ? X_STMT : arms, NULL);
     scope_pop(ck, mark);
     if (e->c == 0) {
         return TY_UNIT;
     }
-    uint32_t et = check_expr(ck, e->c, arm_hint(ck, expected, tt, stmt), stmt, NULL);
+    uint32_t et = check_expr(ck, e->c, arm_hint(ck, expected, tt, stmt), arms, NULL);
     int      lit = 1;
     return stmt ? TY_UNIT : join_arm(ck, join_arm(ck, TY_NONE, &lit, tt, e->b), &lit, et, e->c);
 }
@@ -694,6 +744,7 @@ static void bind_arm(struct checker* ck, uint32_t names, uint32_t fields, uint32
 static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     const struct node* e = at(ck, n);
     uint32_t           stmt = flags & X_STMT;
+    uint32_t           arms = flags & (X_STMT | X_READ); /* as check_if */
     uint32_t           s = type_through(ck, check_expr(ck, e->a, 0, 0, NULL));
     char               buf[TYPE_STR_MAX];
     if (ck->types[s].kind == TY_PACKED) {
@@ -803,7 +854,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
             scope_pop(ck, mark);
             continue;
         }
-        uint32_t t = check_expr(ck, a->b, arm_hint(ck, expected, result, stmt), stmt, NULL);
+        uint32_t t = check_expr(ck, a->b, arm_hint(ck, expected, result, stmt), arms, NULL);
         scope_pop(ck, mark);
         if (!stmt) {
             result = join_arm(ck, result, &lit, t, a->b);
@@ -812,7 +863,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
     for (uint32_t arm = e->b; arm != 0 && last; arm = at(ck, arm)->next) {
         uint32_t b = at(ck, arm)->b;
         if (b != 0 && is_literal(ck, b)) {
-            uint32_t t = check_expr(ck, b, arm_hint(ck, expected, result, stmt), stmt, NULL);
+            uint32_t t = check_expr(ck, b, arm_hint(ck, expected, result, stmt), arms, NULL);
             result = join_arm(ck, result, &lit, t, b);
         }
     }
@@ -851,6 +902,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
  * recv and send (lang.md 4). */
 static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     uint32_t stmt = flags & X_STMT;
+    uint32_t arms = flags & (X_STMT | X_READ); /* as check_if */
     uint32_t result = TY_NONE;
     int      lit = 1; /* every arm's value so far is all literal (join_arm) */
     char     buf[TYPE_STR_MAX];
@@ -888,7 +940,7 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
                 }
             }
         }
-        uint32_t t = check_expr(ck, cs->c, arm_hint(ck, expected, result, stmt), stmt, NULL);
+        uint32_t t = check_expr(ck, cs->c, arm_hint(ck, expected, result, stmt), arms, NULL);
         scope_pop(ck, mark);
         if (!stmt) {
             result = join_arm(ck, result, &lit, t, cs->c);
@@ -918,7 +970,7 @@ static uint32_t check_loop(struct checker* ck, uint32_t n) {
             type_error(ck, TY_BOOL, c);
         }
     } else if (e->kind == N_FOR) {
-        uint32_t it = check_expr(ck, e->a, 0, 0, NULL);
+        uint32_t it = check_expr(ck, e->a, 0, X_READ, NULL);
         uint32_t through = type_through(ck, it);
         uint32_t x = TY_ERR;
         /* Decision: for binds each element by value, each received value,
@@ -1179,7 +1231,7 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
             /* Decision: copy of a view is an arr of its elements, and so is
              * copy of a slice, for a program that wants to write them
              * (lang.md 3, "Slices"). */
-            uint32_t v = check_expr(ck, e->a, 0, 0, NULL);
+            uint32_t v = check_expr(ck, e->a, 0, X_READ, NULL);
             if (ck->types[v].kind == TY_REF) {
                 return ck->types[v].a;
             }
@@ -1641,7 +1693,7 @@ uint32_t check_expr(
         case N_NAME:  t = check_name(ck, n, expected, flags, pl); break;
         case N_MULTI: t = check_multi(ck, n, expected, flags); break;
         case N_FIELD: t = check_field(ck, n, pl); break;
-        case N_INDEX: t = check_index(ck, n, pl); break;
+        case N_INDEX: t = check_index(ck, n, expected, flags, pl); break;
         case N_RANGE: {
             uint32_t lo = check_expr(ck, e->a, TY_INT, 0, NULL);
             uint32_t hi = check_expr(ck, e->b, TY_INT, 0, NULL);
@@ -1682,6 +1734,7 @@ uint32_t check_expr(
             t = TY_ERR;
             break;
     }
+    view_lent(ck, expected, t, pl);
     if (!(flags & X_OBJ_PLACE) && type_contains(ck, t, TY_OBJ)) {
         check_error(ck, 19, "Place", "an owned object field cannot be copied, use moveobj");
         t = TY_ERR;
