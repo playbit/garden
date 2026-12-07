@@ -288,7 +288,9 @@ sequenceDiagram
   as its TAKEN or CLOSED is owed, so that the event is on the CQ ahead of
   any message the pull lets in, unless the handle has left the cell or
   its credits are at the bound by then; behind a refused send, or none,
-  the op does nothing. The slot is checked as any `MSG_RECV`'s first,
+  the op does nothing. A `WAIT` between the two that parks does not part
+  them: the drain that resumes is the same doorbell's. The slot is
+  checked as any `MSG_RECV`'s first,
   its handle, rights and credits with this one within the bound. Its
   result is 0 unless the pull is made now, and standing or counted the
   cell stays as it was until the pull is made (the two flags together

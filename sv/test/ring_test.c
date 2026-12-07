@@ -2497,6 +2497,63 @@ static void mail_ops(uint32_t slot, const struct sys_slot* ops, uint32_t n, int6
         results[i] = c->ring->slots[(pos + i) % SYS_RING_SLOT_COUNT].result;
 }
 
+/* A WAIT that parks between a pending send and its SYS_RECV_IF_SENT
+ * pull: the drain that resumes after the TAKEN is the same doorbell's, so
+ * the pull is made then, and lets in the answer B queued first. */
+static void pull_after_parked_wait(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    uint32_t     both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    for (uint32_t k = 0; k < 2; k++) {
+        a->ring->cq_tail = a->cq_head;
+        b->ring->cq_tail = b->cq_head;
+        CHECK(mail_op(k, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
+    }
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+    uint32_t left, right;
+    object_create_channel(0, 0, &a->share, &left, &right);
+    int64_t         ah = give(a, left, both), bh = give(b, right, both);
+    struct sys_slot cancel = { .op = SYS_OP_MSG_RECV, .flags = SYS_RECV_CANCEL };
+    cancel.a = (uint64_t)ah;
+    CHECK(mail_op(0, cancel) == 0);
+    cancel.a = (uint64_t)bh;
+    CHECK(mail_op(1, cancel) == 0);
+    int64_t answer = mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)bh });
+    CHECK(answer > 0);
+    uint32_t before = a->cq_head;
+    uint32_t pos = a->ring_tail;
+    a->ring->slots[pos] = (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah };
+    a->ring->slots[(pos + 1) % SYS_RING_SLOT_COUNT] = (struct sys_slot){ .op = SYS_OP_WAIT };
+    a->ring->slots[(pos + 2) % SYS_RING_SLOT_COUNT] = (struct sys_slot){
+        .op = SYS_OP_MSG_RECV, .a = (uint64_t)ah, .b = 1, .flags = SYS_RECV_IF_SENT
+    };
+    a->ring->head = (pos + 3) % SYS_RING_SLOT_COUNT;
+    m.thread = 0;
+    m.mailbox = true;
+    (void)cell_step(a);
+    m.mailbox = false;
+    m.thread = NO_THREAD;
+    audit();
+    int64_t sent = a->ring->slots[pos].result;
+    CHECK(sent > 0 && a->state == CELL_WAITING && a->parked);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)bh, .b = 1 }) == 0);
+    CHECK(a->state == CELL_RUNNABLE && a->cq_head == before + 1);
+    m.thread = 0;
+    m.mailbox = true;
+    (void)cell_step(a);
+    m.mailbox = false;
+    m.thread = NO_THREAD;
+    audit();
+    CHECK(a->state == CELL_RUNNABLE && a->ring_tail == a->ring->head);
+    CHECK(a->ring->slots[(pos + 2) % SYS_RING_SLOT_COUNT].result == 0);
+    CHECK(a->cq_head == before + 2);
+    CHECK(mail_event(a, before)->kind == SYS_EVENT_TAKEN);
+    const struct sys_event* e = mail_event(a, before + 1);
+    CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ah);
+    CHECK(e->seq == (uint64_t)answer);
+}
+
 /* A MSG_RECV with SYS_RECV_IF_SENT behind a MSG_SEND of its doorbell
  * (docs/mailbox.md 4). A is counted with no credit on each channel, so
  * that only a pull lets in the answer B queued first. Taken at once: the
@@ -2596,6 +2653,7 @@ static void pull_if_sent(void) {
             (struct sys_slot){
                 .op = SYS_OP_MSG_RECV, .a = (uint64_t)last, .b = 2, .flags = SYS_RECV_IF_SENT })
         == SYS_E_INVALID);
+    pull_after_parked_wait();
 }
 
 /* On a bidirectional channel, a pending send's TAKEN and a peer's reply
