@@ -85,14 +85,14 @@ The same.
 
 | Bytes | Before | After |
 |---|---:|---:|
-| Home's program in C | 11,703,264 | 11,806,229 |
-| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,833,429 | 10,932,003 |
-| Home's binary | 978,276 | 994,028 |
-| The compositor's program in C | 8,788,765 | 8,893,065 |
-| The compositor's binary | 753,012 | 768,228 |
+| Home's program in C | 11,703,264 | 11,808,586 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,833,429 | 10,934,360 |
+| Home's binary | 978,276 | 994,220 |
+| The compositor's program in C | 8,788,765 | 8,895,422 |
+| The compositor's binary | 753,012 | 768,740 |
 
 Home is its display's owner, so the store and the pointer's handling
-are compiled into it too: 99,000 bytes of functions for the bars, with
+are compiled into it too: 101,000 bytes of functions for the bars, with
 2.7 million left.
 
 ## The tab
