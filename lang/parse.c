@@ -1011,9 +1011,14 @@ static int ends_branch(const struct parser* p, uint32_t pos, int cons) {
         } else if (t == T_RBRACE && --depth == 0) {
             break;
         } else if (t == T_SEMI && k + 1 < end) {
+            /* Where recover() resumes (starts_def), but at resource, which
+             * a block may hold as a name: a ";" and a definition's keyword,
+             * or scrub fn. Each read is before the edge and marks nothing. */
             uint8_t d = p->u->toks[k + 1].kind;
             if (d == T_FN || d == T_TYPE || d == T_GLOBAL || d == T_PERSIST || d == T_CONST
-                || d == T_RAW)
+                || d == T_RAW
+                || (k + 2 < end && tok_is_word(p, k + 1, "scrub")
+                    && p->u->toks[k + 2].kind == T_FN))
             {
                 return 1;
             }

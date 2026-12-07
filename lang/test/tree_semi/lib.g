@@ -104,6 +104,19 @@ fn braces x int, ok bool, bs arr 2 bool, o opt int, xs arr 3 int -> int = {
 }
 const MAX int = 3
 fn yes f (fn -> bool) -> bool = f ()
+
+-- A block argument in a condition may hold a statement that begins with
+-- the name resource, which is a definition's word only at the top level.
+fn named n int -> int = {
+  var resource = 0
+  if yes {
+    resource = n
+    resource > 0
+  } then {
+    resource = 2
+  }
+  resource
+}
 fn pick f (fn -> opt int) -> opt int = f ()
 fn alike p Pair -> bool = p.a == p.b
 fn has xs view int, p (fn int -> bool) -> bool = {
