@@ -225,8 +225,8 @@ export class GpuHost {
 	#streams = new Map(); // stream -> { server, tickAfter: the tick it asked after, or null }
 	#surfaceStream = 0;
 	#frames = 0;
-	#period = 1000 / 60; // ms from tick to tick: measured from the first frames, then kept right by the ticks' own gaps
-	#gaps = []; // the last gaps between frames that came one after the other, ms
+	#period = 1000 / 60; // ms from tick to tick: measured from the first frames, then kept right by the frame after each tick's
+	#gaps = []; // the last gaps from a tick's frame to the page's next, ms
 	#lastFrame = 0; // when the frame of the last tick came, 0 before any
 	#measured; // resolves when it has been, or cannot be
 	#settle = 0; // the timer after which a changed surface is said
@@ -743,7 +743,7 @@ export class GpuHost {
 			// The period was measured while the page's thread was starting
 			// the machine, when its frames were late. It is measured again
 			// now that a program has the surface, and said if it is off by
-			// a fifth, as a period the ticks correct is (#refine).
+			// a fifth, as a period the frames after ticks correct is (#refine).
 			const before = this.#period;
 			this.#measure().then(() => {
 				if (Math.abs(this.#period - before) <= before / 5) {
@@ -821,7 +821,7 @@ export class GpuHost {
 
 	// The screen's period, from the gaps between the page's first frames. A
 	// hidden page has no frames, as a display that sleeps has no tick: after
-	// MEASURE_MS the period stays 60 Hz's until the ticks' own frames say
+	// MEASURE_MS the period stays 60 Hz's until the frames after ticks say
 	// another (#refine).
 	#measure() {
 		return new Promise((done) => {
@@ -848,13 +848,23 @@ export class GpuHost {
 		});
 	}
 
-	// The period again, from the gaps between the ticks' own frames. A
-	// page's first frames are late while its thread is busy starting the
-	// machine, and say a period whole periods too long; a compositor counts
-	// a motion's time by the period, so a wrong one runs every motion
-	// fast. One that is off by a fifth, which uneven frames alone do not
-	// make it, is told to the surface's stream.
-	#refine() {
+	// The period again, from the gap between a tick's frame and the page's
+	// next one, which a tick's frame asks for only to time it: two frames
+	// one after the other, whatever the ticks' own pace, which follows how
+	// often a compositor has something to draw and says nothing of the
+	// screen. A page's first frames are late while its thread is busy
+	// starting the machine, and say a period whole periods too long; a
+	// compositor counts a motion's time by the period, so a wrong one runs
+	// every motion fast. One that is off by a fifth, which uneven frames
+	// alone do not make it, is told to the surface's stream.
+	#refine(gap) {
+		if (!(gap > 0 && gap < 100)) {
+			return;
+		}
+		this.#gaps.push(gap);
+		if (this.#gaps.length > 24) {
+			this.#gaps.shift();
+		}
 		if (this.#gaps.length < 12) {
 			return;
 		}
@@ -879,13 +889,7 @@ export class GpuHost {
 			const since = this.#lastFrame === 0 ? 0 : t - this.#lastFrame;
 			this.#lastTick = this.#lastFrame === 0 ? Math.round(t / this.#period) : this.#lastTick + Math.max(1, Math.round(since / this.#period));
 			this.#lastFrame = t;
-			if (since > 0 && since < 100) {
-				this.#gaps.push(since);
-				if (this.#gaps.length > 24) {
-					this.#gaps.shift();
-				}
-				this.#refine();
-			}
+			requestAnimationFrame((next) => this.#refine(next - t));
 			for (const [stream, s] of this.#streams) {
 				if (s.tickAfter === null || this.#lastTick <= s.tickAfter) {
 					continue;

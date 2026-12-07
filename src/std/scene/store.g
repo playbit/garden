@@ -6,14 +6,16 @@
 -- and draw paints through std.paint onto a view the caller owns. It
 -- knows nothing of cells, rings or the display: what it is told of them
 -- is which scene a CELL node shows (mounts), what each scene's rows are
--- stamped with and its generation (stamps), the frame period (period)
--- and the frames drawn so far (composited).
+-- stamped with and its generation (stamps), the frame period
+-- (setperiod) and the frames drawn so far (composited). A mount goes
+-- with the node it names.
 --
 --     std.scene.store.put k record bytes at cell      a node into scene k, or why not
 --     std.scene.store.delete k id                     a node and its subtree out of it
 --     std.scene.store.admit k resource bytes room     a resource scene k sent into the table
 --     std.scene.store.open f id scale ux uy           frame f begun, empty
---     std.scene.store.advance k id                    scene k's motions at frame id
+--     std.scene.store.setperiod ns                    the display's period, motions under way kept in time
+--     std.scene.store.advance k tick                  scene k's motions at the display's tick
 --     std.scene.store.place f k clip region           scene k into f's rows
 --     std.scene.store.pick f x y axis                 the row of f under a point
 --     std.scene.store.sync g objects fonts next       the resources' textures, before a frame
@@ -61,7 +63,7 @@ global lastlifetime u64 = 0
 
 -- The time from one tick of the display to the next in nanoseconds,
 -- which a motion's time is counted by: a 60th of a second until whoever
--- draws says its display's. The tick the scenes were last advanced to.
+-- draws says its display's (setperiod). The tick the scenes were last advanced to.
 -- And the frames composited so far, which whoever draws counts.
 global period u64 = 16666667
 
@@ -191,6 +193,9 @@ fn freesubtree k int, id u32 = {
     nodes[i].used = false
     nodes[i].firstchild = 0
     nodes[i].nextsibling = 0
+    for s in 0..SCENES {
+      if mounts[s].scene == k && int mounts[s].node == i - k * NODES + 1 then mounts[s].node = 0
+    }
   }
 }
 
@@ -576,20 +581,23 @@ fn tohalf v float -> u64 = {
 }
 
 -- A color's four numbers into p from o: red, green and blue times its
--- alpha, and the alpha, between 0 and 1.
+-- alpha, and the alpha, between 0 and 1 as clampalpha has it: an
+-- infinity above is 1, and a NaN 0.
 fn premultiply p ref arr 18 f32, o int, color u64 = {
-  let alpha = unhalf (color >> 48)
+  let alpha = if color >> 48 == 0x7C00 then float 1 else unhalf (color >> 48)
   let a = if !(alpha > 0) then float 0 else if alpha > 1 then float 1 else alpha
   for c in 0..3 { p[o + c] = f32 (unhalf (color >> u64 (16 * c) & 0xFFFF) * a) }
   p[o + 3] = f32 a
 }
 
--- The color whose premultiplied numbers are the four of p from o.
+-- The color whose premultiplied numbers are the four of p from o. A
+-- spring may carry an alpha past 1 on its way: the color is the numbers
+-- over that alpha, and its alpha 1.
 fn straight p ref arr 18 f32, o int -> u64 = {
   let alpha = float p[o + 3]
-  let a = if !(alpha > 0) then float 0 else if alpha > 1 then float 1 else alpha
-  var color = tohalf a << 48
-  if a > 0 then { for c in 0..3 { color = color | tohalf (float p[o + c] / a) << u64 (16 * c) } }
+  if !(alpha > 0) then return 0
+  var color = tohalf (if alpha > 1 then float 1 else alpha) << 48
+  for c in 0..3 { color = color | tohalf (float p[o + c] / alpha) << u64 (16 * c) }
   color
 }
 
@@ -770,6 +778,21 @@ fn settles curve Curve, seconds float, bounce float, far float, fast float, unit
 fn size v float -> float = if v < 0 then -v else v
 fn larger a float, b float -> float = if a > b then a else b
 
+-- The farthest a motion carries a number, each way: twice what a record
+-- may. A spring put after a faster one starts with that one's speed,
+-- which a slow spring would carry any distance: past REACH the number
+-- is held there, so that what a frame places stays finite and the sums
+-- of a walk stay numbers.
+const REACH float = 33554432
+
+-- The fastest a motion is taken to go, in units a second: what the
+-- shortest spring, a millisecond's, gives a number that has all of
+-- REACH to go, many times over.
+const FASTEST float = 1000000000000000000
+
+-- v within lim of zero, a NaN at -lim.
+fn within v float, lim float -> float = if !(v >= -lim) then -lim else if v > lim then lim else v
+
 -- A put of record r to node i, which is there and of r's kind: each
 -- track r changes any number of moves by r's curve from where it is,
 -- and a spring from how fast it is going, as the tick last advanced to
@@ -796,7 +819,7 @@ fn retarget i int, r scene.Node = {
       let ticks = if now > going.start then now - going.start else 0
       if going.curve != NoCurve then c = coef going.curve going.seconds going.bounce (float ticks * unit)
       for s in a..b {
-        nodes[i].vel[s] = f32 (c.dp * (float nodes[i].began[s] - float was[s]) + c.dq * float nodes[i].vel[s])
+        nodes[i].vel[s] = f32 (within (c.dp * (float nodes[i].began[s] - float was[s]) + c.dq * float nodes[i].vel[s]) FASTEST)
         nodes[i].began[s] = nodes[i].cur[s]
       }
     }
@@ -848,7 +871,7 @@ fn advance k int, tick u64 = {
         still = true
         let c = coef tr.curve tr.seconds tr.bounce (float ticks * unit)
         for s in a..b {
-          nodes[i].cur[s] = f32 (float to[s] + c.p * (float nodes[i].began[s] - float to[s]) + c.q * float nodes[i].vel[s])
+          nodes[i].cur[s] = f32 (within (float to[s] + c.p * (float nodes[i].began[s] - float to[s]) + c.q * float nodes[i].vel[s]) REACH)
         }
       }
       nodes[i].moving = still
@@ -859,6 +882,39 @@ fn advance k int, tick u64 = {
     }
     if !nodes[i].moving && nodes[i].n.flags & NODE_EXIT != 0 then { let _ = delete k (u32 (j + 1)) }
   }
+}
+
+-- The display's period is ns from now on, ticks counted on as they
+-- were: a motion under way has run as long as it had, and rests as long
+-- from now as it would have, in ticks of the new period, so that it
+-- neither jumps nor rests early. A period of 0 is none, and is not
+-- taken.
+fn setperiod ns u64 = {
+  if ns == 0 || ns == period then return
+  let ratio = float period / float ns
+  period = ns
+  for i in 0..nodes.len {
+    if !nodes[i].used || !nodes[i].moving then continue
+    for g in 0..TRACKS {
+      let tr = nodes[i].tracks[g]
+      if tr.curve == NoCurve || tr.pending then continue
+      let ran = if now > tr.start then now - tr.start else 0
+      let left = if tr.settle > ran then tr.settle - ran else 0
+      let ranthen = rescaled ran ratio false
+      nodes[i].tracks[g].start = if now > ranthen then now - ranthen else 0
+      nodes[i].tracks[g].settle = ranthen + rescaled left ratio true
+    }
+  }
+}
+
+-- ticks of one period as ticks of another, ratio the first over the
+-- second: the nearest, or the next whole one up, and no more than a
+-- motion lasts.
+fn rescaled ticks u64, ratio float, up bool -> u64 = {
+  let v = float ticks * ratio
+  if v >= float LASTS then return LASTS
+  let whole = u64 v
+  if up then if float whole < v then whole + 1 else whole else u64 (math.nearest v)
 }
 
 -- A scroll group's scroll set to v along an axis, as the wheel sets it:

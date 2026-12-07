@@ -21,7 +21,12 @@ spring and advances the scene a tick at a time, with no host and no GPU:
 **23 to 25 µs a tick** on the Mac over four runs, and 643 thousand
 instructions in the tab. The nodes of a list move by one curve from one
 tick, so the curve's four numbers are worked out once a tick and each
-node takes two multiplications a number.
+node takes two multiplications a number. That is the cheapest a tick
+of 1,000 moving nodes is. A reviewer's 4,096 nodes with four tracks
+each, every one by a spring of its own and put anew at every tick, took
+21 ms a tick, each track working out its own numbers; the same present's
+4,096 puts took 76 ms, so a client's cost to the compositor is still its
+records'.
 
 Through the compositor, `tests/scene-motion.py`: a spring of half a
 second and a bounce of 0.3 across 1,080 units drew 81 to 83 frames over

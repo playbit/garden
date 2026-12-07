@@ -230,8 +230,8 @@ type PeerCaps = rec
 -- A client: its slot, which orders its tile among the others';
 -- presented that it presented since the last frame was drawn, and asked
 -- that it asked for the next one (NEXT), either of which has it told of
--- the frame drawn next; heard that the last tick showed such a frame and
--- it has not presented since (waits); listed that a present of its has had a frame
+-- the frame drawn next; heard that the last tick showed a frame that held
+-- a present of its and it has not presented since (waits); listed that a present of its has had a frame
 -- drawn, and so its nodes written to the inspector's tree (hidden); held
 -- is the bytes of the resources it sent, and told is the last INFO reply.
 type Client = rec
@@ -788,7 +788,7 @@ fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy 
     if inspect && clients[k].used && !clients[k].gone && !clients[k].dropped && hidden k then store.place snapshots[s].frame k paint.Clip { } TREE_NO_TILE
     snapshots[s].showing[k] = clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
     let answers = clients[k].presented || clients[k].asked
-    snapshots[s].ack[k] = Ack { clients[k].gen, clients[k].tail, answers, answers }
+    snapshots[s].ack[k] = Ack { clients[k].gen, clients[k].tail, answers, clients[k].presented }
     clients[k].presented = false
     clients[k].asked = false
   }

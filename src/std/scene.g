@@ -160,8 +160,7 @@ type Paint = enum#u32 ColorPaint#0 | ImagePaint#1
 -- the keys; SCROLL has the wheel scroll a group along an axis its content
 -- is longer than its clip on, contentw and contenth the content's size;
 -- DIM has a CELL node show its client in grey at half its brightness;
--- EXIT has the node, and what is under it, go when the motions its put
--- starts have come to rest.
+-- EXIT has the node, and what is under it, go when it has come to rest.
 const NODE_INPUT u32 = 1
 
 const NODE_SCROLL u32 = 2

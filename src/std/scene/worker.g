@@ -40,7 +40,7 @@ fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan 
   let px = try map shows
   if px.len < int w * int h * 4 then fail "a Memory smaller than its frame"
   host.mode = host.Mode { w = w, h = h, period = PERIOD }
-  store.period = PERIOD
+  store.setperiod PERIOD
   let fwdtx, fwd = channel host.Fwd
   var peers = host.PeerCaps { fwdtx = fwdtx }
   var client = host.Boot { kind = u32 sys.BootClient, send = Some down, recv = Some up }

@@ -11,10 +11,12 @@ const PI float = 3.141592653589793
 -- int holds.
 fn nearest x float -> int = if x >= 0 then int (x + 0.5) else -int (0.5 - x)
 
--- The square root of x, 0 for an x that is not above 0: x brought into
--- 1 to 4 by fours, then Newton's steps from the middle.
+-- The square root of x, 0 for an x that is not above 0, a NaN among
+-- them, and an infinity for one: x brought into 1 to 4 by fours, then
+-- Newton's steps from the middle.
 fn sqrt x float -> float = {
   if !(x > 0) then return 0
+  if x * 0 != 0 then return x
   var s = float 1
   var y = x
   while y >= 4 {

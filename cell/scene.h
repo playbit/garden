@@ -106,9 +106,9 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * opacity. Each pixel is so darkened where it is drawn, so what a
  * client draws over its own nodes covers them as it did. */
 #define SCENE_NODE_DIM 0x4
-/* The node, and what is under it, goes when the motions this put starts
- * have come to rest, at once when it starts none. A later put of the id
- * without the flag keeps it. */
+/* The node, and what is under it, goes when it has come to rest: when
+ * every motion of its has ended, at once when none is under way. A later
+ * put of the id without the flag keeps it. */
 #define SCENE_NODE_EXIT 0x8
 
 /* Motion. A put of a node that is already there moves each thing of it
@@ -314,7 +314,9 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_KEYS     10 /* home to compositor: the keys to a client by its cell, or back */
 /* Client to compositor: a FRAME for the next frame, whatever it holds,
  * once. A frame that holds only the scene's own motion tells no client;
- * one that draws each frame asks, and asks again when it hears. */
+ * one that draws each frame asks, and asks again when it hears: it then
+ * hears of the frames drawn after its asking came, which while a motion
+ * runs may be every other one. */
 #define SCENE_MSG_NEXT 11
 
 /* What a client sends the compositor, each kind in one layout, so that a

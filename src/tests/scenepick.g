@@ -12,7 +12,7 @@
 fn main = {
   use std.scene std.scene.host std.scene.store sys.desktop
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
-  store.period = host.mode.period
+  store.setperiod host.mode.period
   host.clients[0] = host.Client { used = true, gen = 1 }
   store.stamps[0] = store.Stamp { gen = 1 }
   store.make 0

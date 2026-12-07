@@ -12,7 +12,11 @@
 -- run: scenemotion: each came to rest at its record's bits, and stayed
 -- run: scenemotion: a node put at a start and then at its target in one frame moved from the start
 -- run: scenemotion: a color moved premultiplied
+-- run: scenemotion: a spring past an alpha of 1 kept its color, and an alpha of infinity is 1 in motion as at rest
 -- run: scenemotion: a node put to exit went when it came to rest, and one put again stayed
+-- run: scenemotion: a moving node put to exit went when its motion ended, and the mount that named a CELL node went with it
+-- run: scenemotion: springs of 67 ms and of 49 days put one after the other 20 times stayed within twice the range
+-- run: scenemotion: a period halved under a curve and a spring moved neither, within <n> millionths, and both rested at their records
 -- run: scenemotion: 1000 moving nodes advanced in <n> us a tick
 -- Springs that swing, that do not, and that are slower still; then the curves.
 fn main = {
@@ -59,6 +63,8 @@ fn main = {
   enters ()
   colors ()
   exits ()
+  pumped ()
+  periods ()
   many ()
 }
 
@@ -216,15 +222,18 @@ fn enters = {
 
 -- A color moves premultiplied: from clear to opaque red, half way it is
 -- red at half its alpha, not a darker red.
+-- A spring that swings carries the alpha past 1 on its way to an
+-- opaque grey of 0.5: the grey shown is never brighter than that.
+-- An alpha of infinity is 1 at rest (cell/scene.h): a motion has it 1 too.
 fn colors = {
-  use std.scene.store
+  use std.scene.store std.scene
   var tick = u64 12000
   var n = box 50 0 100
   n.color = 0
   put n
   store.advance 0 tick
   n.color = 0x3C00000000003C00
-  n.curve = std.scene.Linear
+  n.curve = scene.Linear
   n.duration = 320
   put n
   let half = u64 (0.16 / (float store.period / 1000000000))
@@ -243,10 +252,49 @@ fn colors = {
   }
   assert !store.nodes[i].moving && (store.shown i).color == 0x3C00000000003C00
   print "scenemotion: a color moved premultiplied\n"
+  var g = box 51 0 120
+  g.color = 0
+  put g
+  store.advance 0 tick
+  g.color = 0x3C00380038003800
+  g.curve = scene.Spring
+  g.duration = 400
+  g.bounce = 0.9
+  put g
+  var past = false
+  var brightest = float 0
+  for _ in 0..200 {
+    tick = tick + 1
+    store.advance 0 tick
+    let k = store.node 0 51
+    if store.nodes[k].cur[13] > 1 then past = true
+    let c = store.shown k
+    if store.unhalf (c.color >> 48) > 0 then brightest = larger brightest (store.unhalf (c.color & 0xFFFF))
+  }
+  assert past && brightest < 0.501
+  var o = box 52 0 140
+  o.color = 0x7C003C003C003C00
+  put o
+  store.advance 0 tick
+  o.color = 0x7C0000003C003C00
+  o.curve = scene.Linear
+  o.duration = 320
+  put o
+  for _ in 0..4 {
+    tick = tick + 1
+    store.advance 0 tick
+  }
+  let j = store.node 0 52
+  assert store.nodes[j].moving && store.nodes[j].cur[13] == 1 && store.unhalf ((store.shown j).color >> 48) == 1
+  print "scenemotion: a spring past an alpha of 1 kept its color, and an alpha of infinity is 1 in motion as at rest\n"
 }
 
 -- A node put to exit goes, with its child, when its motion rests; one
 -- put again without the flag stays.
+-- A node under way, put to exit by a record that changes nothing of
+-- it: it goes when the motion it was in ends, not at once. It is a
+-- CELL node that a mount names, as a home's of an app is: the mount
+-- goes with the node.
 fn exits = {
   use std.scene.store std.scene
   var tick = u64 15000
@@ -277,6 +325,113 @@ fn exits = {
   }
   assert store.nodeof 0 60 < 0 && store.nodeof 0 61 < 0 && store.nodeof 0 62 >= 0
   print "scenemotion: a node put to exit went when it came to rest, and one put again stayed\n"
+  var cell = scene.Node { id = 63, kind = scene.Cell, x = 0, y = 240, w = 40, h = 30, cell = 9 }
+  put cell
+  store.mounts[1] = store.Mount { 0, 63 }
+  store.advance 0 tick
+  cell.x = 100
+  cell.curve = scene.Linear
+  cell.duration = 200
+  put cell
+  tick = tick + 1
+  store.advance 0 tick
+  cell.curve = scene.NoCurve
+  cell.duration = 0
+  cell.flags = scene.NODE_EXIT
+  put cell
+  for _ in 0..4 {
+    tick = tick + 1
+    store.advance 0 tick
+  }
+  assert store.nodeof 0 63 >= 0 && store.mounted 0 63 == 1
+  for _ in 0..10 {
+    tick = tick + 1
+    store.advance 0 tick
+  }
+  assert store.nodeof 0 63 < 0 && store.mounts[1].node == 0
+  print "scenemotion: a moving node put to exit went when its motion ended, and the mount that named a CELL node went with it\n"
+}
+
+-- A spring put after a faster one starts with its speed. A client that
+-- puts the shortest spring across the whole range and then the longest,
+-- over and over, would carry a number any distance: what the scene
+-- shows, and the speed it keeps, stay finite and within twice the range.
+fn pumped = {
+  use std.scene.store
+  var tick = u64 17000
+  var n = box 70 (-16777216) 0
+  put n
+  store.advance 0 tick
+  var side = f32 16777216
+  for _ in 0..20 {
+    n.x = side
+    n.curve = std.scene.Spring
+    n.duration = 67
+    n.bounce = 0.9
+    put n
+    tick = tick + 1
+    store.advance 0 tick
+    n.x = side - 1
+    n.duration = 0xFFFFFFFF
+    put n
+    for _ in 0..60 {
+      tick = tick + 1
+      store.advance 0 tick
+      let i = store.node 0 70
+      let x = store.nodes[i].cur[0]
+      let v = store.nodes[i].vel[0]
+      assert x >= -33554432 && x <= 33554432 && v == v && v * 0 == 0
+    }
+    side = -side
+  }
+  put (box 70 0 0)
+  print "scenemotion: springs of 67 ms and of 49 days put one after the other 20 times stayed within twice the range\n"
+}
+
+-- The display's period halves while a curve and a spring are under way,
+-- as a window moved to a faster screen has it: each goes on from where
+-- it was, the spring as its equation of motion has it at the new ticks,
+-- and both rest at their records.
+fn periods = {
+  use std.scene.store
+  let was = store.period
+  let unit = float was / 1000000000
+  var tick = u64 19000
+  put (box 80 0 0)
+  put (box 81 0 20)
+  store.advance 0 tick
+  var line = box 80 600 0
+  line.curve = std.scene.Linear
+  line.duration = 1000
+  put line
+  var spring = box 81 600 20
+  spring.curve = std.scene.Spring
+  spring.duration = 1000
+  spring.bounce = 0.3
+  put spring
+  var body = Body { x = -600, v = 0 }
+  for _ in 0..30 {
+    tick = tick + 1
+    store.advance 0 tick
+    let _ = swing (ref body) 1 0.3 unit
+  }
+  let before = float store.nodes[store.node 0 80].cur[0]
+  store.setperiod (was / 2)
+  var worst = float 0
+  var rested = 0
+  for n in 1..400 {
+    tick = tick + 1
+    store.advance 0 tick
+    let i = store.node 0 80
+    let j = store.node 0 81
+    let want = 600 + swing (ref body) 1 0.3 (unit / 2)
+    if n == 1 then assert larger 0 (float store.nodes[i].cur[0] - before - 600 * unit / 2) < 0.01
+    if store.nodes[i].moving then assert rested == 0 else if rested == 0 then rested = n
+    if store.nodes[j].moving then worst = larger worst (float store.nodes[j].cur[0] - want) else assert store.nodes[j].cur[0] == 600 && larger 0 (600 - want) < 0.005
+  }
+  assert worst < 0.0005 && rested >= 59 && rested <= 61 && store.nodes[store.node 0 80].cur[0] == 600 && !store.nodes[store.node 0 81].moving
+  store.setperiod was
+  print "scenemotion: a period halved under a curve and a spring moved neither, within " (int (worst * 1000000)) " millionths, and both rested at their records\n"
 }
 
 -- What a tick costs while 1,000 nodes move by one spring.

@@ -4,12 +4,15 @@
  * records and presents once, which one FRAME answers. The compositor
  * draws the motion by itself and tells nobody of its frames, so the
  * client asks for each frame it wants to hear of (SCENE_MSG_NEXT) for
- * 2.2 seconds, and checks that a frame's number and its time agree with
- * the one before's: so many periods later as its number is higher. Then
- * it puts the box at its target without motion and presents, so that the
- * frame's hash can be held against the motion's last. With frames=<n>
- * the dumps make every present late, so the times are checked in a run
- * without them:
+ * 2.2 seconds: it hears of the frames drawn after each asking came, no
+ * frame twice, and its line says how many it heard of how many were
+ * drawn, how far apart at most, and how many whose number and time
+ * disagree with the one before's, which is so many periods later as its
+ * number is higher. Then it puts the box at its target without motion
+ * and presents, so that the frame's hash can be held against the
+ * motion's last. With frames=<n> the dumps make every present late, so
+ * the count of times that disagree is read in a run without them, where
+ * it is 0:
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/slide.bin
  * _build/apps/gpu.bin
  *   ./run.sh compositor=0 gpu=2 frames=125 _build/apps/compositor.g.bin _build/tests/slide.bin

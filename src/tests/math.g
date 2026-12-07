@@ -23,6 +23,9 @@ fn main = {
   worst = off worst c2 0.8623188722876839
   let s3, _ = math.sincos (math.PI / 6)
   worst = off worst s3 0.5
+  var endless = float 10
+  for _ in 0..12 { endless = endless * endless }
+  assert endless * 0 != 0 && math.sqrt endless == endless && math.sqrt (endless * 0) == 0
   assert worst < 0.000000000000001
   print "math: sqrt, exp, sin and cos within " (int (worst * 10000000000000000)) " parts in 10^16 of 12 known values\n"
   var apart = float 0

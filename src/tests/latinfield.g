@@ -75,7 +75,7 @@ fn main = {
 fn hitbounds = {
   use std.scene std.scene.host std.ui
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
-  scene.store.period = host.mode.period
+  scene.store.setperiod host.mode.period
   host.clients[0] = host.Client { used = true, gen = 1 }
   scene.store.stamps[0] = scene.store.Stamp { gen = 1 }
   scene.store.make 0
