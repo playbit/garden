@@ -198,7 +198,11 @@ sequenceDiagram
   leaves for another reason, a first store to a space window among them,
   so a send or a pull pushed long before its `WAIT` is still the
   `WAIT`'s. A pull pushed before the two (`cell_msg_recv`, section 4)
-  goes out with them. What it saves is in
+  goes out with them. A pull pushed between the two with
+  `SYS_RECV_IF_SENT` is made only when that send completed at once,
+  section 4: a sender that receives next asks for its answer in the same
+  exit, and asks nothing when it sent nothing or still waits for its
+  TAKEN. What it saves is in
   docs/measurements/send-wait-one-doorbell.md and hand-off.md: the exits
   of a round trip halve, and `sv` hands the thread of a cell that ends a
   doorbell so to the one cell the doorbell woke (docs/m3.md 2, the
@@ -276,7 +280,11 @@ sequenceDiagram
   order across every endpoint the cell holds.
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
   to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the slot's flags
-  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint.
+  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint;
+  `SYS_RECV_IF_SENT` makes the pull only when the latest `MSG_SEND` before
+  it in the same doorbell completed at once, result 0, and is otherwise no
+  op, result 0, standing or counted as the cell was (the two flags
+  together are `SYS_E_INVALID`).
   The first `MSG_RECV` a cell makes on an endpoint turns it from standing
   to counted on that endpoint, for good: until it holds no capability on
   the endpoint, after which a capability it gets again starts it standing
@@ -651,6 +659,7 @@ and CLOSED.
 | `SYS_OP_STARTED` | 28 | section 6 |
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
 | `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
+| `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_MSG_CAPS` | 8 | section 5 |
 | `SYS_MSG_MAX` | 4000 | a page less the 96-byte header |
 | `SYS_SENDS_PENDING_MAX` | 128 | section 3 |
@@ -758,7 +767,8 @@ flowchart TB
   rights0, rights1, &h1)`; `cell_msg_send(endpoint, payload, size,
   handles, count, flags)`; `cell_msg_send_wait` with the same
   arguments, that send and a `cell_wait` in one doorbell (section 3),
-  and `cell_msg_send_attached_wait` with `cell_msg_send_attached`'s;
+  and `cell_msg_send_pull_wait` with `cell_msg_send_attached`'s and a
+  pull between the two with `SYS_RECV_IF_SENT`;
   `cell_msg_recv(endpoint, credits)`, which
   pushes the `MSG_RECV` with `hcall_push` and lets the next `cell_wait`
   flush it; `cell_cap_clone(handle, rights)`; `cell_spawn(entry, payload,
@@ -780,8 +790,9 @@ flowchart TB
   `SYS_RECV_CANCEL` when its runtime first sees the capability, and
   pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
   a send whose next step is a `recv` (lang.md 4) goes out with that
-  receive's credit and WAIT, `cell_msg_send_attached_wait`, when nothing
-  else in the cell would run or ring first;
+  receive's credit, made by sv only when the send completed at once, and
+  its WAIT, `cell_msg_send_pull_wait`, when nothing else in the cell would
+  run or ring first;
   `for v in rx` ends on CLOSED; `spawn cell f args` is `SPAWN` with the
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`

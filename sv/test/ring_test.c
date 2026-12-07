@@ -1379,6 +1379,8 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             if (b >= 224) { /* counted and without a credit: what is sent to it waits */
                 s->b = 0;
                 s->flags = SYS_RECV_CANCEL;
+            } else if (b >= 200) { /* made only behind a send of the doorbell taken at once */
+                s->flags = SYS_RECV_IF_SENT;
             }
             break;
         case SYS_OP_CAP_DROP: s->a = handle(c, 0); break;
@@ -2328,6 +2330,16 @@ static void send_mail(uint32_t d, uint32_t from, bool now) {
 static void pull_mail(uint32_t d, uint32_t t, uint32_t credits) {
     struct inbox* b = &mail.inbox[d];
     take_mail(t, DIRECTIONS); /* the doorbell observes any earlier tail release before the pull */
+    if (credits != 0 && credits + b->credits[t] <= SYS_CQ_ENTRIES) {
+        /* With no send before it in its doorbell, a pull that asks for one
+         * is no op: no credit, no delivery, standing or counted as before. */
+        int64_t none = mail_op(
+            SENDERS + t,
+            (struct sys_slot){
+                .op = SYS_OP_MSG_RECV, .a = b->recv[t], .b = credits, .flags = SYS_RECV_IF_SENT });
+        CHECK(none == 0);
+        check_mail();
+    }
     int64_t result = mail_op(
         SENDERS + t,
         (struct sys_slot){

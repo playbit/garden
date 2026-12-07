@@ -3,46 +3,68 @@
  * side toward sv (lang/crtsv.c): written into each program's C behind
  * lang/crtsv/handles.c and before lang/crtsv/events.c. */
 
+/* Whether g_out_sent, once sv has x, only lets go of what the message
+ * took: no capability that moves whole (no clone of it made) closes a
+ * record another holder or a parked coroutine of this cell still uses, or
+ * the record of next, rc, or drops what a record stashed, whose handles
+ * would go to sv as drops. A message that would is sent before the WAIT
+ * of the recv after it, as without a ride, so that those drops and wakes
+ * come before the cell sleeps. */
+static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
+    for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        if (x->kind[i] == G_K_CAP || x->made[i]) {
+            continue;
+        }
+        const struct g_chan* ch = g_chan_at(*x->field[i]);
+        int32_t              held = x->kind[i] == G_K_W ? ch->writers : ch->readers;
+        if (ch == rc || held != 1 || ch->recvq != 0 || ch->sendq != 0
+            || (x->kind[i] == G_K_R && ch->count != 0))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* The record of next, an rchan the sending coroutine receives from as
  * the next thing it does (lang/cco.c send_then), when that receive would
  * park and its WAIT would be the cell's next doorbell; else 0. Then the
  * send rides with the receive's pull and that WAIT (docs/mailbox.md 3,
  * "A send and the WAIT for its answer share a doorbell"), and sv may hand
- * this cell's thread to the peer the send wakes (docs/m3.md 2). The
- * receive would park: its record crosses, is not closed, holds nothing
- * stashed and has no receiver parked ahead of it. Its WAIT would come
- * next: nothing else in the cell is ready, no event is on the queue, no
- * spawn waits and no record settles, which would each run or ring first;
- * the queue is looked at as the scheduler's dispatch reads it before its
- * WAIT (cell_event_next), which takes what is the runtime's own, a
- * replication batch put off while the store's writer was open among it;
- * and the coroutine is not canceled, which sends with SYS_MSG_NOW and
- * receives nothing. The WAIT sleeps only when the send was not refused
- * (cell/sys.h, SYS_OP_WAIT), and then the coroutine would have slept in
- * its receive or on the send's seq all the same. */
+ * this cell's thread to the peer the send wakes (docs/m3.md 2). Asked
+ * once the message x is made, whose promotions may wake coroutines
+ * (g_promote). The receive would park: its record crosses, is not closed,
+ * holds nothing stashed and has no receiver parked ahead of it, and x
+ * moves nothing that sv having it would close or drop here
+ * (g_moves_quietly). Its WAIT would come next: nothing else in the cell is
+ * ready, no spawn waits and no record settles, which would each run or
+ * ring first, and no event is on the queue, looked at last since the
+ * look takes what is the runtime's own (cell_event_next), as the
+ * scheduler's dispatch does before its WAIT; and the coroutine is not
+ * canceled, which sends with SYS_MSG_NOW and receives nothing. The WAIT
+ * sleeps only when the send was not refused (cell/sys.h, SYS_OP_WAIT),
+ * and then the coroutine would have slept in its receive or on the send's
+ * seq all the same. */
 static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
-    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_settling != 0 || g_cos[g_current].canceled
-        || cell_event_next() != (const struct sys_event*)0)
-    {
+    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_settling != 0 || g_cos[g_current].canceled) {
         return (struct g_chan*)0;
     }
     struct g_chan* rc = g_chan_at(next);
-    if (!rc->sv || rc->sv_r == 0 || rc->closed_r || rc->count != 0 || rc->recvq != 0) {
+    if (!rc->sv || rc->sv_r == 0 || rc->closed_r || rc->count != 0 || rc->recvq != 0
+        || !g_moves_quietly(x, rc) || cell_event_next() != (const struct sys_event*)0)
+    {
         return (struct g_chan*)0;
-    }
-    for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
-        if (x->caps[i].handle == (uint64_t)rc->sv_r) {
-            return (struct g_chan*)0; /* the message takes the capability the recv is on */
-        }
     }
     return rc;
 }
 
 /* The send of g_sv_msg, n bytes at p with x's handles, ridden with the
- * recv on then (g_sv_then): then's credit asked when it has none, and the
- * send and a WAIT rung as one doorbell. A refused send's credit is taken
- * back, so that what comes on then is not taken for a receiver that never
- * parks: the recv after a false send may not run. */
+ * recv on then (g_sv_then): the send, then's pull of one credit when it
+ * has none, and a WAIT as one doorbell. sv makes the pull only when the
+ * send completed at once (SYS_RECV_IF_SENT), which is when the coroutine
+ * goes on to its recv; behind a refused send, and a pending one, whose
+ * coroutine parks on its seq first, nothing is asked, as without the
+ * ride. */
 static int64_t g_sv_ride(
     struct g_chan* ch,
     const uint8_t* p,
@@ -50,25 +72,16 @@ static int64_t g_sv_ride(
     struct g_xfer* x,
     uint32_t       flags,
     struct g_chan* then) {
-    int asked = then->credits == 0;
-    if (asked) {
-        g_pull_push(then->sv_r, 1);
+    int64_t pull = then->credits == 0 ? then->sv_r : 0;
+    int64_t r = cell_msg_send_pull_wait(
+        ch->sv_w, n != 0 ? p : (const void*)0, (uint64_t)n, x->caps, x->n, flags, pull);
+    if (pull != 0 && r == 0) {
         then->credits = 1;
         then->asked = g_rings;
     }
-    int64_t r = cell_msg_send_attached_wait(
-        ch->sv_w, n != 0 ? p : (const void*)0, (uint64_t)n, x->caps, x->n, flags);
     g_pulls = 0;
     g_rings++;
     g_waits++;
-    if (r < 0 && asked) {
-        int64_t c = hcall_flags(
-            SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)then->sv_r, 0, 0, 0, 0, 0);
-        if (c < 0 && c != SYS_E_CLOSED) {
-            G_FAIL("send: sv refused the cancel of a pull\n");
-        }
-        then->credits = 0;
-    }
     return r;
 }
 

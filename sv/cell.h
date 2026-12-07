@@ -204,6 +204,8 @@ struct cell {
                            /* does not park (docs/mailbox.md 4) */
     uint32_t send_refused; /* the latest MSG_SEND of this doorbell was refused: the */
                            /* same (docs/mailbox.md 3) */
+    uint32_t send_done;    /* the latest MSG_SEND of this doorbell completed at once: */
+                           /* a MSG_RECV with SYS_RECV_IF_SENT pulls (docs/mailbox.md 4) */
     uint32_t parked;       /* a WAIT stopped the drain with its slot at the tail: the */
                            /* thread finishes that drain once the cell is runnable */
                            /* again, the one drain no doorbell starts (cell_turn) */

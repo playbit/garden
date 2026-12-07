@@ -1253,9 +1253,12 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
  * counted there from now (Decision 5 of docs/mailbox.md 13: standing by
  * default, counted by opt-in, for good); with SYS_RECV_CANCEL and b = 0,
  * its credits cleared. What the credits let it take is delivered now, so
- * that a WAIT in the same doorbell finds it. */
+ * that a WAIT in the same doorbell finds it. With SYS_RECV_IF_SENT, only
+ * behind a MSG_SEND of this doorbell that completed at once (serve_slots,
+ * send_done); else nothing, once the slot is found well formed. */
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
-    if ((s->c | s->d | s->e | s->f) != 0 || (s->flags & ~(uint32_t)SYS_RECV_CANCEL) != 0) {
+    const uint32_t flags = SYS_RECV_CANCEL | SYS_RECV_IF_SENT;
+    if ((s->c | s->d | s->e | s->f) != 0 || (s->flags & ~flags) != 0 || s->flags == flags) {
         return SYS_E_INVALID;
     }
     struct cap* ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
@@ -1281,6 +1284,9 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     }
     if (r->credit + s->b > SYS_CQ_ENTRIES) {
         return SYS_E_INVALID; /* a cell cannot hold more events than its CQ */
+    }
+    if ((s->flags & SYS_RECV_IF_SENT) != 0 && !c->send_done) {
+        return 0; /* nothing was sent, or the sender waits for its TAKEN */
     }
     /* Closed for receivers and drained at the pull: nothing will ever
      * come (docs/mailbox.md 2), so the credits become the CLOSED event

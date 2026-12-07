@@ -191,21 +191,26 @@ int64_t cell_msg_send(
  * the message is sent before the cell waits, and a WAIT after a refused
  * send completes at once with 0 (cell/sys.h, SYS_OP_WAIT). Both slots go
  * in the same doorbell or that rule would not see the send: slots pushed
- * before are flushed first when the ring has no room for two more. */
-int64_t cell_msg_send_attached_wait(
+ * before are flushed first when the ring has no room for two more, or
+ * three with pull, a MSG_RECV of one credit between the two with
+ * SYS_RECV_IF_SENT, made only when the send completed at once, and
+ * checked as a pushed pull is (cell_ring_doorbell). */
+int64_t cell_msg_send_pull_wait(
     int64_t                      endpoint,
     const void*                  payload,
     uint64_t                     size,
     const struct sys_attachment* caps,
     uint64_t                     count,
-    uint32_t                     flags) {
+    uint32_t                     flags,
+    int64_t                      pull) {
     cell_assert(count <= SYS_MSG_CAPS && (caps != NULL || count == 0));
     uint32_t head = ring->head;
     uint32_t tail = ring->tail;
     cell_assert(head < SYS_RING_SLOT_COUNT);
     cell_assert(tail < SYS_RING_SLOT_COUNT);
     uint32_t pending = head >= tail ? head - tail : head + SYS_RING_SLOT_COUNT - tail;
-    if (pending + 2 > SYS_RING_SLOT_COUNT - 1) {
+    uint32_t slots = pull != 0 ? 3 : 2;
+    if (pending + slots > SYS_RING_SLOT_COUNT - 1 || (pull != 0 && pull_count == SYS_CQ_ENTRIES)) {
         hcall_flush();
     }
     uint32_t send = ring_enqueue(
@@ -217,6 +222,11 @@ int64_t cell_msg_send_attached_wait(
         count,
         0);
     ring->slots[send].flags = flags; /* before the doorbell: sv reads the slot then */
+    if (pull != 0) {
+        uint32_t pos = ring_enqueue(SYS_OP_MSG_RECV, (uint64_t)pull, 1, 0, 0, 0, 0);
+        ring->slots[pos].flags = SYS_RECV_IF_SENT;
+        pull_slots[pull_count++] = pos;
+    }
     uint32_t wait = ring_enqueue(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0);
     cell_ring_doorbell();
     cell_assert(ring->tail == ring->head); /* sv drained everything */
@@ -238,7 +248,7 @@ int64_t cell_msg_send_wait(
     }
     struct sys_attachment caps[SYS_MSG_CAPS];
     move_handles(caps, handles, count);
-    return cell_msg_send_attached_wait(endpoint, payload, size, caps, count, flags);
+    return cell_msg_send_pull_wait(endpoint, payload, size, caps, count, flags, 0);
 }
 
 void cell_msg_recv(int64_t endpoint, uint64_t credits) {

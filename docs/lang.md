@@ -1415,12 +1415,12 @@ send still receives its completion after the capability moves.
   reach the supervisor first (no coroutine ready, the completion queue
   empty, no spawn waiting, no newly arrived channel settling, the sender
   not canceled), the send, the receive's request and the `WAIT` go to the
-  supervisor together. A request and its reply then cost each cell one
-  exit, and the supervisor can run the woken peer on the sender's thread.
-  A refused send returns at once and takes its request back; a send that
+  supervisor together, the request made only when the send completed at
+  once, as the receive would have made it. A request and its reply then
+  cost each cell one exit, and the supervisor can run the woken peer on
+  the sender's thread. A refused send returns at once; a send that
   completes leaves the cell asleep where its receive would have slept; a
-  pending send waits for its `TAKEN` with the request already made, and a
-  reply that comes before the sender's receive waits locally for it.
+  pending send waits for its `TAKEN` as before.
 - **Completion queue.** Apart from polling, explicit yields and spawn completion, the scheduler
   services incoming events when no coroutine is runnable. A message waits at
   the queue head if there is no room to stash it or import its handles. If

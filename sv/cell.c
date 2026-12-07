@@ -352,6 +352,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->pending = 0;
     c->pull_refused = 0;
     c->send_refused = 0;
+    c->send_done = 0;
     c->parked = 0;
     c->lent = NULL;
     c->borrower = NULL;
@@ -2247,7 +2248,7 @@ static uint32_t ring_next(uint32_t pos) {
  * still copied out before validation. Serving stops at a WAIT with an empty
  * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
  * done). Two callers, and the slots of one drain are what "the same
- * doorbell" means to pull_refused and send_refused: the doorbell message
+ * doorbell" means to pull_refused, send_refused and send_done: the doorbell message
  * (cell_drain), and the thread that runs a cell runnable again after its
  * WAIT parked, which finishes the doorbell's drain (cell_turn). */
 static void serve_slots(struct cell* c) {
@@ -2268,6 +2269,7 @@ static void serve_slots(struct cell* c) {
     mailbox_deliver(c); /* the cell may have released CQ entries since its last doorbell */
     c->pull_refused = 0;
     c->send_refused = 0;
+    c->send_done = 0;
     uint32_t pos = c->ring_tail;
     uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
     for (uint32_t i = 0; i < n && !c->stopping; i++) {
@@ -2299,6 +2301,7 @@ static void serve_slots(struct cell* c) {
                 /* Nor after this one refused; a send taken after it and
                  * before the WAIT has the cell wait again (op_wait). */
                 c->send_refused = slot->result < 0;
+                c->send_done = slot->result == 0; /* a MSG_RECV with SYS_RECV_IF_SENT pulls */
             }
         }
         pos = ring_next(pos);

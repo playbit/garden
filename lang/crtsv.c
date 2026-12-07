@@ -44,7 +44,9 @@
  *    pull and WAIT when nothing else in the cell would run or ring first
  *    (lang/crtsv/send.c g_sv_then): one doorbell where a request and its
  *    reply rang two, and the one that ends in WAIT, which sv's hand-off
- *    needs (docs/m3.md 2).
+ *    needs (docs/m3.md 2). sv makes the pull only when the send completed
+ *    at once (SYS_RECV_IF_SENT), so that no credit is out for a recv the
+ *    coroutine has not reached.
  *  - Receiving. The cell is counted on every endpoint it receives from, by
  *    a MSG_RECV with SYS_RECV_CANCEL when the record is made, and pulls one
  *    credit per receiver parked on the record, pushed, so that the WAIT of
