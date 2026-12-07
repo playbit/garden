@@ -793,6 +793,9 @@ static int unify_var(struct checker* ck, uint32_t k, uint32_t actual, uint32_t* 
         bindings[k] = actual;
         return 1;
     }
+    if (bindings[k] == TY_ERR) {
+        return 1; /* what a failed value would have bound: said there, and no type to meet */
+    }
     if (bindings[k] == actual || (top && across(ck, actual, bindings[k], 1))) {
         return 1;
     }
