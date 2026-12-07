@@ -49,8 +49,10 @@ global convert wgpu.RenderPipeline
 global source wgpu.BindGroup
 
 -- The conversion of target t made: its pipeline and the XRGB8888 texture
--- of t's size it draws into.
+-- of t's size it draws into. t is a multiple of 64 pixels wide, since a
+-- row read back is a multiple of 256 bytes.
 fn start g ref wgpu.Gpu, t Target = {
+  assert t.w % 64 == 0
   let device = renderer.device
   let module = wgpu.device.createshadermodule g device SHADER
   var colors = arr 1 wgpu.ColorTargetState
@@ -69,8 +71,10 @@ fn start g ref wgpu.Gpu, t Target = {
 }
 
 -- The target start was given, as the frame painted left it, converted
--- and read back into px, rows of its width * 4: false when the bytes
--- did not arrive.
+-- and read back into px, rows of its width * 4: false when the buffer
+-- was not mapped. An error of the device's, as for a size it refuses,
+-- is not said here but among the connection's events, which the caller
+-- reads.
 fn show g ref wgpu.Gpu, px view byte -> bool = {
   use wgpu.renderpass
   let encoder = wgpu.device.createcommandencoder g renderer.device

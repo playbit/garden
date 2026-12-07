@@ -58,7 +58,7 @@ def build():
             shutil.copyfile(HERE/name, app/name)
         (app/"revision.g").write_text(revision(src/"sys/noto-emoji.ttf"))
         wrap(src, "std/text/color/paint.g", "compile", "compilefont", "compile.g")
-        wrap(src, "sys/desktop/emoji.g", "cached", "stockcached", "upload.g")
+        wrap(src, "std/paint/emoji.g", "cached", "stockcached", "upload.g")
         noto = src/"std/text/noto.g"
         source, matches = re.subn(r"^fn name -> arr 32 byte = \{.*?^\}",
                                   "fn name -> arr 32 byte = tests.colorperf.feed.facename",

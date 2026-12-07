@@ -142,8 +142,10 @@ refused. Nor can a program hand its worker the boot endpoint init
 speaks on: what init said before the move stays with the program. So
 the display owner as a worker of Home's is not this worker, and a
 worker with no window converts each frame into a Memory object its
-program gave it. Drawing on the window of the Channel it was given
-waits for a run with a window.
+program gave it. It has no clock then either, a cell's clocks being a
+Display's frames and a window's ticks, so it draws when its client
+presents. Drawing on the window of the Channel it was given, at that
+window's ticks, waits for a run with a window.
 
 The inspector reads the scene, as it reads the compositor's tree today.
 An agent then sees a field's text, an open menu and a hovered node as

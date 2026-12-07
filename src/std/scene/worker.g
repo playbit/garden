@@ -17,12 +17,20 @@
 -- picture of w by h, converted as for a memory Display (std.paint.sdr)
 -- into shows, w * h * 4 bytes of a Memory object the program made and
 -- gave it, keeping a clone to read the frames by, and then the client
--- hears FRAME. A motion is drawn frame after frame with
--- no clock between them. It ends when its client does.
+-- hears FRAME. w is a multiple of 64, since a row read back is a
+-- multiple of 256 bytes, and neither side is past SIDE.
+--
+-- It has no clock either, so it draws a frame when its client presents
+-- and at no other time: a motion, which counts frames, moves a frame a
+-- present. An error of the GPU's device ends it with a line, as it ends
+-- a compositor. It ends with the program, or when the program drops the
+-- cell it spawned. Its host's own lines say "compositor:", and name its
+-- client cell 0: a worker is not told its program's number.
 
 fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan host.Up, w u32, h u32, shows cap Memory = {
+  if w == 0 || h == 0 || w % 64 != 0 || w > SIDE || h > SIDE then fail "a frame that has no size, whose width is not a multiple of 64, or that is past 8192 a side"
   let px = try map shows
-  if px.len < int w * int h * 4 then host.fail "a worker's Memory smaller than its frame"
+  if px.len < int w * int h * 4 then fail "a Memory smaller than its frame"
   host.mode = host.Mode { w = w, h = h, period = PERIOD }
   store.period = PERIOD
   let fwdtx, fwd = channel host.Fwd
@@ -36,28 +44,44 @@ fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan 
     let target = paint.sdr.target g w h
     paint.sdr.start g target
     var fonts = paint.emoji.Fonts { }
-    var on = true
-    while on {
-      if !host.dirty then {
-        var m = try recv fwd
-        host.receive peers m
-        if host.live () == 0 then on = false
-      }
-      if on && host.dirty then {
+    loop {
+      var m = try recv fwd
+      host.receive peers m
+      if host.dirty then {
         let next = store.composited + 1
         store.sync g peers.res fonts (next % 2)
         host.compose next 0 0 false 1 1 1 false
         let f = ref host.snapshots[next % 2]
         store.draw g fonts f.frame paint.Screen { f32 w, f32 h, 1 } target.view
         paint.part g target.view
-        if !paint.sdr.show g px[0..int w * int h * 4] then host.fail "the frame was not read back"
+        if !paint.sdr.show g px[0..int w * int h * 4] then fail "the frame was not read back"
+        said g
         store.composited = next
-        host.dirty = store.stillmoving != 0
+        host.dirty = false
         host.visible = next % 2
         host.shown peers f host.Shown { u64 next, u64 (monotime ()), PERIOD } 0
       }
     }
   }
+}
+
+-- The most a worker's frame is across, each way: a texture's limit.
+const SIDE u32 = 8192
+
+fn fail what str = {
+  print "worker: FAILED: " what "\n"
+  exit 1
+}
+
+-- What the device said: nothing, or the worker ends, since it sends the
+-- GPU nothing its client chose but numbers the scene has checked.
+fn said g ref wgpu.Gpu = select {
+  recv g.events e => {
+    print "worker: FAILED: the GPU's device: "
+    wgpu.say e
+    exit 1
+  }
+  default => { }
 }
 
 -- The period a worker's frames are counted by, a 60th of a second: a
