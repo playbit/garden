@@ -513,7 +513,7 @@ fn stands = {
 -- height, is still a list when it gets one: it is described at its
 -- own height then, and again when the wheel takes it past its rows.
 -- One that was scrolled when its node went is described from its top
--- when it gets another, which starts there.
+-- at the description after, where a node it gets will start.
 fn fits = {
   mode = 13
   version = 14

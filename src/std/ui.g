@@ -43,7 +43,8 @@
 --                                    same while the pointer or a press is on something
 --                                    in it or a field in it has the keys or is to
 --                                    take them (std.ui.grab), when keys wait, when a
---                                    list asked for rows, and when it holds rich text
+--                                    list asked for rows or a scrolled list in it has
+--                                    lost its node, and when it holds rich text
 --                                    (std.ui.latin)
 --     std.ui.rule color u64              a line one unit thick across the box it is in
 --     std.ui.text s str, color u64       a line of text, as wide as it is long
@@ -676,9 +677,10 @@ global relist bool = false
 -- when that changes, or a hash of it. The block is run all the same
 -- when the pointer is on a press in it, or a press or a click is, or a
 -- field in it has the keys, or was at the description before; when
--- keys wait to be read; when a list asked for rows; and when it holds
--- rich text (std.ui.latin), which is shaped anew each description. A
--- kept block in a kept block is part of it.
+-- keys wait to be read; when a list asked for rows, or a list in it
+-- that was scrolled has no node in the scene any more; and when it
+-- holds rich text (std.ui.latin), which is shaped anew each
+-- description. A kept block in a kept block is part of it.
 fn memo k int, version u64, b Box, body (fn) = {
   if !recall k version b then {
     body ()

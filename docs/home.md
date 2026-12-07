@@ -458,8 +458,9 @@ stand in its place, laid out and compared afresh, so nothing of theirs
 is sent. `version` is the program's word for everything the block
 reads. The block is run all the same while the pointer or a press is
 on something in it or a field in it has the keys or is to take them,
-when keys wait to be read, when a list asked for rows, and when it
-holds rich text, which is shaped anew at each description. A block at
+when keys wait to be read, when a list asked for rows or a scrolled
+list in it has lost its node, and when it holds rich text, which is
+shaped anew at each description. A block at
 whose end the description had run out of room for text or elements is
 not kept: what it described may be short, and the next description may
 have the room. A function's
