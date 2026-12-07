@@ -156,7 +156,6 @@ fn fields = {
 -- the same key; then its up, which the compositor sends to the node it
 -- pressed: no click, and nothing held.
 fn vanishing = {
-  use std.ui
   clicks = 0
   pointer button std.scene.PointerDown
   frame ()
@@ -166,15 +165,14 @@ fn vanishing = {
   frame ()
   pointer button std.scene.PointerUp
   settle ()
-  print "pressclicks: a press whose button goes and comes back before its up: " clicks " clicks, held " (ui.held != 0) "\n"
-  assert clicks == 0 && ui.held == 0
+  print "pressclicks: a press whose button goes and comes back before its up: " clicks " clicks, held " (std.ui.held != 0) "\n"
+  assert clicks == 0 && std.ui.held == 0
 }
 
 -- A latin field of a line longer than it, its caret at the end, so that
 -- it is scrolled: one click at its right edge, and then a click at its
 -- left edge and one at its right before one description.
 fn scrolledfield = {
-  use std.ui
   scrollmode = true
   rich = std.ui.latin.Field { }
   for c in LONG {
@@ -182,7 +180,7 @@ fn scrolledfield = {
     rich.len = rich.len + 1
   }
   ending ()
-  ui.grab ()
+  std.ui.grab ()
   frame ()
   frame ()
   clickat latinfield RIGHT
@@ -196,7 +194,7 @@ fn scrolledfield = {
   print "pressclicks: a scrolled field, clicks at its left and right edges: caret " rich.caret ", one click at the right edge " want "\n"
   assert rich.caret == want && want < rich.len
   scrollmode = false
-  ui.letgo ()
+  std.ui.letgo ()
 }
 
 fn ending = {
@@ -209,8 +207,9 @@ const LEFT i32 = 4
 const RIGHT i32 = 110
 
 fn clickat node u32, x i32 = {
-  std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = std.scene.PointerDown, node = node, button = std.scene.BUTTON_LEFT, x = x, y = 4 })
-  std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = std.scene.PointerUp, node = node, button = std.scene.BUTTON_LEFT, x = x, y = 4 })
+  use std.scene std.ui
+  ui.handle (encode scene.Pointer { kind = scene.MsgPointer, what = scene.PointerDown, node = node, button = scene.BUTTON_LEFT, x = x, y = 4 })
+  ui.handle (encode scene.Pointer { kind = scene.MsgPointer, what = scene.PointerUp, node = node, button = scene.BUTTON_LEFT, x = x, y = 4 })
 }
 
 -- Both fields empty, and neither has the keys.
@@ -259,11 +258,12 @@ fn key code u32 = std.ui.handle (encode std.scene.Key { kind = std.scene.MsgKey,
 fn frame = {
   std.ui.describe { view () }
   std.ui.changes { remove id n _ =>
-    if !remove && n.kind == std.scene.Rect && n.w == WIDTH then button = id
-    if !remove && n.kind == std.scene.Rect && n.w == AWIDTH then fielda = id
-    if !remove && n.kind == std.scene.Rect && n.w == BWIDTH then fieldb = id
-    if !remove && n.kind == std.scene.Rect && n.w == LWIDTH then latinfield = id
-    if !remove && n.kind == std.scene.Rect && n.w == DELETE && n.y >= 0 && int n.y / ROWH < 4 then rowpress[int n.y / ROWH] = id
+    use std.scene
+    if !remove && n.kind == scene.Rect && n.w == WIDTH then button = id
+    if !remove && n.kind == scene.Rect && n.w == AWIDTH then fielda = id
+    if !remove && n.kind == scene.Rect && n.w == BWIDTH then fieldb = id
+    if !remove && n.kind == scene.Rect && n.w == LWIDTH then latinfield = id
+    if !remove && n.kind == scene.Rect && n.w == DELETE && n.y >= 0 && int n.y / ROWH < 4 then rowpress[int n.y / ROWH] = id
   }
 }
 

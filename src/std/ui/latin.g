@@ -296,7 +296,9 @@ global pressx int
 -- (std.ui.pointer): a press read after another moved the caret, and the
 -- scroll with it, still lands on the character the person saw.
 fn scrolled owner u64 -> int = {
-  for j in 0..lines.len { if lines[j].stamp == generation && lines[j].key == mix owner 1 then return lines[j].scroll }
+  for j in 0..lines.len {
+    if lines[j].stamp == generation && lines[j].key == mix owner 1 then return lines[j].scroll
+  }
   0
 }
 
