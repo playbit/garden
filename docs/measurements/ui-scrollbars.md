@@ -32,8 +32,10 @@ screen and this section and that table replaced.
 
 While a group's bars show, each change of the pointer asks whether it
 is still on the group: two picks through the frame's rows, one for
-each axis (`sys.desktop.rebar`). `tests.scenebars` times that over
-1,000 boxes that are all in the frame, the mean of 100:
+each axis, and from a group a pick finds that is not the bars' own a
+walk up its parents, in a tree 32 deep at most, to see whether it is
+inside (`sys.desktop.rebar`). `tests.scenebars` times the picks over 1,000
+boxes that are all in the frame, the mean of 100:
 
 | | A move |
 |---|---:|
@@ -83,19 +85,19 @@ The same.
 
 | Bytes | Before | After |
 |---|---:|---:|
-| Home's program in C | 11,703,264 | 11,805,003 |
-| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,833,429 | 10,930,387 |
-| Home's binary | 978,276 | 990,124 |
-| The compositor's program in C | 8,788,765 | 8,891,928 |
-| The compositor's binary | 753,012 | 766,244 |
+| Home's program in C | 11,703,264 | 11,806,229 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,833,429 | 10,932,003 |
+| Home's binary | 978,276 | 994,028 |
+| The compositor's program in C | 8,788,765 | 8,893,065 |
+| The compositor's binary | 753,012 | 768,228 |
 
 Home is its display's owner, so the store and the pointer's handling
-are compiled into it too: 97,000 bytes of functions for the bars, with
+are compiled into it too: 99,000 bytes of functions for the bars, with
 2.7 million left.
 
 ## The tab
 
-`tests.scenebars` prints the Mac's four lines in headless Chromium 149.
+`tests.scenebars` prints the Mac's six lines in headless Chromium 149.
 The gallery's List page there, after a wheel over its list, shows the
 thumb at the list's right edge. The step adds no command of the GPU.
 
