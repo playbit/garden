@@ -424,7 +424,7 @@ uint32_t read_type(struct checker* ck, uint32_t t) {
 static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
     const struct node* e = at(ck, n);
     struct place       bp;
-    uint32_t           base = check_expr(ck, e->a, 0, X_OBJ_PLACE, &bp);
+    uint32_t           base = check_expr(ck, e->a, 0, X_OBJ_PLACE | X_READ, &bp);
     if (base == TY_ERR) {
         return TY_ERR;
     }
@@ -508,9 +508,10 @@ static uint32_t check_index(
          * kept, through a block, a branch or a generic value as well, unless
          * it is read: where a slice is expected (lang.md 3, "Slices"), a
          * generic slice T too, or where it stands, copied, printed, looped
-         * over (X_READ), measured or indexed (X_OBJ_PLACE). Its place carries
-         * the field, as an element's does, to a write of an element or a
-         * range of it. */
+         * over or measured (X_READ, which a block or a branch hands to its
+         * value as it does statement position) or indexed (X_OBJ_PLACE).
+         * Its place carries the field, as an element's does, to a write of
+         * an element or a range of it. */
         pl->dep = bp.dep;
         pl->dep_rec = bp.dep_rec;
         if (!(flags & (X_READ | X_OBJ_PLACE)) && ck->types[expected].kind != TY_SLICE) {
@@ -556,7 +557,7 @@ uint32_t check_stmts(struct checker* ck, uint32_t n, uint32_t expected, uint32_t
             ck->stmt = i;
         }
         if (at(ck, s)->next == 0) {
-            t = check_expr(ck, s, expected, flags & X_STMT, NULL);
+            t = check_expr(ck, s, expected, flags & (X_STMT | X_READ), NULL);
         } else {
             check_expr(ck, s, 0, X_STMT, NULL);
         }
@@ -685,6 +686,7 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
     const struct node* e = at(ck, n);
     uint32_t           mark = ck->scope_len;
     uint32_t           stmt = flags & X_STMT;
+    uint32_t           arms = flags & (X_STMT | X_READ); /* the if's value is an arm's */
     if (e->kind == N_IFLET) {
         uint32_t v = check_expr(ck, e->a, 0, 0, NULL);
         uint32_t x = TY_ERR;
@@ -700,17 +702,17 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
     }
     if (e->c != 0 && !stmt && is_literal(ck, e->b) && !is_literal(ck, e->c)) {
         scope_pop(ck, mark); /* the literal arm last (above) */
-        uint32_t et = check_expr(ck, e->c, expected, stmt, NULL);
-        uint32_t tt = check_expr(ck, e->b, arm_hint(ck, expected, et, stmt), stmt, NULL);
+        uint32_t et = check_expr(ck, e->c, expected, arms, NULL);
+        uint32_t tt = check_expr(ck, e->b, arm_hint(ck, expected, et, stmt), arms, NULL);
         int      lit = 1;
         return join_arm(ck, join_arm(ck, TY_NONE, &lit, et, e->c), &lit, tt, e->b);
     }
-    uint32_t tt = check_expr(ck, e->b, expected, e->c == 0 ? X_STMT : stmt, NULL);
+    uint32_t tt = check_expr(ck, e->b, expected, e->c == 0 ? X_STMT : arms, NULL);
     scope_pop(ck, mark);
     if (e->c == 0) {
         return TY_UNIT;
     }
-    uint32_t et = check_expr(ck, e->c, arm_hint(ck, expected, tt, stmt), stmt, NULL);
+    uint32_t et = check_expr(ck, e->c, arm_hint(ck, expected, tt, stmt), arms, NULL);
     int      lit = 1;
     return stmt ? TY_UNIT : join_arm(ck, join_arm(ck, TY_NONE, &lit, tt, e->b), &lit, et, e->c);
 }
@@ -736,6 +738,7 @@ static void bind_arm(struct checker* ck, uint32_t names, uint32_t fields, uint32
 static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     const struct node* e = at(ck, n);
     uint32_t           stmt = flags & X_STMT;
+    uint32_t           arms = flags & (X_STMT | X_READ); /* as check_if */
     uint32_t           s = type_through(ck, check_expr(ck, e->a, 0, 0, NULL));
     char               buf[TYPE_STR_MAX];
     if (ck->types[s].kind == TY_PACKED) {
@@ -845,7 +848,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
             scope_pop(ck, mark);
             continue;
         }
-        uint32_t t = check_expr(ck, a->b, arm_hint(ck, expected, result, stmt), stmt, NULL);
+        uint32_t t = check_expr(ck, a->b, arm_hint(ck, expected, result, stmt), arms, NULL);
         scope_pop(ck, mark);
         if (!stmt) {
             result = join_arm(ck, result, &lit, t, a->b);
@@ -854,7 +857,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
     for (uint32_t arm = e->b; arm != 0 && last; arm = at(ck, arm)->next) {
         uint32_t b = at(ck, arm)->b;
         if (b != 0 && is_literal(ck, b)) {
-            uint32_t t = check_expr(ck, b, arm_hint(ck, expected, result, stmt), stmt, NULL);
+            uint32_t t = check_expr(ck, b, arm_hint(ck, expected, result, stmt), arms, NULL);
             result = join_arm(ck, result, &lit, t, b);
         }
     }
@@ -893,6 +896,7 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
  * recv and send (lang.md 4). */
 static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     uint32_t stmt = flags & X_STMT;
+    uint32_t arms = flags & (X_STMT | X_READ); /* as check_if */
     uint32_t result = TY_NONE;
     int      lit = 1; /* every arm's value so far is all literal (join_arm) */
     char     buf[TYPE_STR_MAX];
@@ -930,7 +934,7 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
                 }
             }
         }
-        uint32_t t = check_expr(ck, cs->c, arm_hint(ck, expected, result, stmt), stmt, NULL);
+        uint32_t t = check_expr(ck, cs->c, arm_hint(ck, expected, result, stmt), arms, NULL);
         scope_pop(ck, mark);
         if (!stmt) {
             result = join_arm(ck, result, &lit, t, cs->c);

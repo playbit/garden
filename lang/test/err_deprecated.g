@@ -27,7 +27,7 @@
 -- of a record or a variant with one, which would write it. A slice of it
 -- is read, and so is a range of it where a slice is expected, a generic
 -- slice T too, and where it is copied, printed, looped over, measured or
--- indexed.
+-- indexed, through a block or a branch too.
 type User = rec name buffer 16 byte, age int deprecated, born int
 type Bag = rec n int, old buffer int deprecated, tag arr 4 byte deprecated
 type Holder = rec v view int
@@ -56,6 +56,7 @@ fn looked b ref Bag -> int = { var s = 0; for x in b.old[0..1] { s = s + x }; pr
 fn measured b ref Bag -> int = (copy b.old[0..1])[0] + b.old[0..1][0] + b.old[0..1].len + total b.old[0..2][0..1] + some b.old[0..1]
 fn shown b ref Bag -> int = { let x = Shown { s = b.old[0..1] }; x.s.len }
 fn sliced b ref Bag -> slice int = b.old[0..1]
+fn branched b ref Bag, c bool, o opt int -> int = { print (if c then b.tag[0..1] else b.tag[1..2]); let m = copy (match o { Some _ => b.old[0..1]; None => b.old[1..2] }); m[0] + (copy { b.old[0..1] })[0] + { b.old[0..1] }.len }
 fn named = { let _ = User { age = 4, born = 1 }; }
 fn positional = { let u = User { buffer 16 byte, 4, 1 }; }
 fn variant = { let s = Circle { 1, 2 }; }
