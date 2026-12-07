@@ -192,33 +192,40 @@ fn main = {
   loop {
     if ui.due () then ui.frame (ref win) {
       ui.text "Clipboard round trip" 0x3C003C003C003C00
+      keys (ref port)
     } else select {
-      recv win.inbox message => {
-        ui.handle message
-        for i in 0..ui.keyn {
-          if ui.keycodes[i] == 47 && ui.keymods[i] == std.scene.MOD_META then {
-            let previous = if selected then lease else u64 0
-            enumerate (ref port) ui.keygestures[i]
-            if previous != 0 && lease != 0 then {
-              assert previous != lease && read (ref port) previous 3
-              assert std.clipboard.emit (ref port) std.clipboard.Head { op = std.clipboard.RELEASE, offer = previous } ""
-            }
-            selected = lease != 0 && read (ref port) lease 2
-            if selected then {
-              print "clipboard-test: selected second private\n"
-              if previous != 0 then print "clipboard-test: independent native snapshots\n"
-            }
-          }
-          if ui.keycodes[i] == 38 then putlocal (ref port)
-          if ui.keycodes[i] == 19 then getlocal (ref port)
-          if selected && ui.keycodes[i] == ui.KEY_ENTER then {
-            selected = false
-            publish (ref port)
-          }
-        }
-        ui.keyn = 0
-      }
+      recv win.inbox message => ui.handle message
       recv port.inbox packet => provider (ref port) packet
     }
   }
+}
+
+-- The keys that came, read in the description, where the kit has them in
+-- the order they came among the clicks: Paste enumerates and selects the
+-- second private format, L and R publish and read locally, and Return
+-- publishes what Paste selected.
+fn keys port ref std.clipboard.Link = {
+  use std.ui
+  for i in 0..ui.keyn {
+    if ui.keycodes[i] == 47 && ui.keymods[i] == std.scene.MOD_META then {
+      let previous = if selected then lease else u64 0
+      enumerate port ui.keygestures[i]
+      if previous != 0 && lease != 0 then {
+        assert previous != lease && read port previous 3
+        assert std.clipboard.emit port std.clipboard.Head { op = std.clipboard.RELEASE, offer = previous } ""
+      }
+      selected = lease != 0 && read port lease 2
+      if selected then {
+        print "clipboard-test: selected second private\n"
+        if previous != 0 then print "clipboard-test: independent native snapshots\n"
+      }
+    }
+    if ui.keycodes[i] == 38 then putlocal port
+    if ui.keycodes[i] == 19 then getlocal port
+    if selected && ui.keycodes[i] == ui.KEY_ENTER then {
+      selected = false
+      publish port
+    }
+  }
+  ui.keyn = 0
 }

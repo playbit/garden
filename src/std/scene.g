@@ -84,6 +84,10 @@ const MOD_CTRL u32 = 2
 const MOD_ALT u32 = 4
 const MOD_META u32 = 8
 
+-- A key, struct scene_msg_key, sent to the focus: the client and node a
+-- button last went down on where a NODE_INPUT node took the pointer, or
+-- the client a home gave the keys (docs/m5.md 4). A client with no
+-- NODE_INPUT node hears no key unless a home gives it the keys.
 type Key = rec
   kind MessageKind,
   node u32,
