@@ -286,7 +286,9 @@ sequenceDiagram
   the pull is made now when that send completed at once (or has
   completed since), and is left on its message when it is pending, made
   as its TAKEN or CLOSED is owed, so that the event is on the CQ ahead of
-  any message the pull lets in, unless the handle has left the cell or
+  any message the pull lets in, unless the handle has left the cell (a
+  later capability that took its value is pulled on only if it is to the
+  same endpoint) or
   its credits are at the bound by then; behind a refused send, or none,
   the op does nothing. A `WAIT` between the two that parks does not part
   them: the drain that resumes is the same doorbell's. The slot is

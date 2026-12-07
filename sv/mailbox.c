@@ -597,11 +597,17 @@ static struct message* oldest_takeable(
  * (op_msg_recv), made as the send completes: one credit on the endpoint
  * of handle, as the op makes at once behind a send that completed at once,
  * unless the handle has left k's table or holds RECV no more, or its
- * record's credits are at their bound. The delivery that follows the note
- * finds it; the record moves nowhere, since adding a credit takes no slot. */
-static void pull_after_send(struct cell* k, uint64_t handle) {
+ * record's credits are at their bound. A send may stay pending for as
+ * long as its peer likes, and a handle's value comes back once the table
+ * has gone round its generations (cell/sys.h, SYS_HANDLE): a capability
+ * that took the value since is pulled on only if it is one to the same
+ * endpoint, object, so that no credit goes out on an endpoint the cell
+ * never asked on (sends_forget does as much for the handle a TAKEN
+ * names). The delivery that follows the note finds the credit; the record
+ * moves nowhere, since adding a credit takes no slot. */
+static void pull_after_send(struct cell* k, uint64_t handle, uint32_t object) {
     struct cap* ep = cap_lookup(&k->caps, handle, SYS_OBJ_CHANNEL);
-    if (ep == NULL || (ep->rights & SYS_RIGHT_RECV) == 0) {
+    if (ep == NULL || ep->object != object || (ep->rights & SYS_RIGHT_RECV) == 0) {
         return;
     }
     struct receiver* r = cap_receiver(&k->caps, ep);
@@ -636,7 +642,7 @@ static void note_push(const struct message* m, uint32_t kind) {
     n->seq = m->seq;
     k->note_count++;
     if (m->then_pull != 0) {
-        pull_after_send(k, m->then_pull);
+        pull_after_send(k, m->then_pull, m->then_object);
     }
     deliver_and_wake(k);
 }
@@ -1324,6 +1330,7 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
         c->send_waits = NULL;
         if (m != NULL && m->pending && m->seq == c->send_waits_seq) {
             m->then_pull = s->a; /* its TAKEN or CLOSED makes the pull */
+            m->then_object = ep->object;
             return 0;
         }
         if (!done && m == NULL) {

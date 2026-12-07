@@ -2563,8 +2563,11 @@ static void pull_after_parked_wait(void) {
  * TAKEN and then the answer. Pending, B's end then dropped: the CLOSED
  * the send is owed makes it, and the answer, which outlives its sender,
  * still comes. Refused: no op, the answer left in B's queue. Pending, the
- * pull's handle dropped before B's take: the TAKEN alone. The op is
- * refused with CANCEL, and with b other than 1. */
+ * pull's handle dropped before B's take: the TAKEN alone. The same, and
+ * the handle's value taken since by a capability to another endpoint, as
+ * after the table has gone round its generations: the TAKEN alone, no
+ * credit on that endpoint, whose queued message stays. The op is refused
+ * with CANCEL, and with b other than 1. */
 static void pull_if_sent(void) {
     struct cell*    a = sv_cell(0);
     struct cell*    b = sv_cell(1);
@@ -2573,9 +2576,10 @@ static void pull_if_sent(void) {
     int64_t         r[3];
     int64_t         last = 0;
     /* at once, pending, pending and closed, refused, pending with the
-     * pull's handle dropped before the take */
-    for (uint32_t how = 0; how < 5; how++) {
-        int pending = how == 1 || how == 2 || how == 4;
+     * pull's handle dropped before the take, and the same with its value
+     * a later capability's */
+    for (uint32_t how = 0; how < 6; how++) {
+        int pending = how == 1 || how == 2 || how >= 4;
         for (uint32_t k = 0; k < 2; k++) { /* earlier runs' events read, and what they let in */
             a->ring->cq_tail = a->cq_head;
             b->ring->cq_tail = b->cq_head;
@@ -2614,9 +2618,27 @@ static void pull_if_sent(void) {
         }
         if (!pending)
             continue;
-        if (how == 4) {
+        if (how >= 4) {
             int64_t pull = give(a, left, both); /* the pull's handle goes, not the channel */
             CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = ah }) == 0);
+            if (how == 5) {
+                /* Another channel's end under the dropped handle's value,
+                 * counted with no credit, a message queued for it. */
+                uint32_t other, far;
+                object_create_channel(1, 0, &a->share, &other, &far);
+                uint64_t generation = a->caps.next_generation;
+                a->caps.next_generation = SYS_HANDLE_GENERATION((uint64_t)ah);
+                CHECK(give(a, other, both) == ah);
+                a->caps.next_generation = generation;
+                int64_t fh = give(b, far, both);
+                CHECK(
+                    mail_op(
+                        0,
+                        (struct sys_slot){
+                            .op = SYS_OP_MSG_RECV, .a = ah, .flags = SYS_RECV_CANCEL })
+                    == 0);
+                CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = fh }) == 0);
+            }
             CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 1 }) == 0);
             CHECK(a->cq_head == before + 1 && a->pending == 0);
             CHECK(mail_event(a, before)->kind == SYS_EVENT_TAKEN);
