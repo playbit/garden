@@ -3,6 +3,7 @@
 -- precedence puts back: operators, application, construction, blocks.
 fn ops a int, b int, c int -> bool = a * b / c % 2 + a - b == c && !(a < b) || a >= b
 fn unary a int -> int = -a - -a
+fn negations a int -> int = - -a + - - -1 + - -1.5 + -!-a + -(-a).f + -(-a)[0] + f (- -a) - - -a
 fn bits a u32, b u32 -> bool = a & b | (a ^ b) << (2 >> 1) == a && (a | b) & 1 != 0 && a + b << 1 == (a + b) * 2
 fn ranges xs view int, i int, n int -> int = xs[i] + xs[i + 1..n][0] + xs[0..n - 1][i]
 fn calls f int -> int = f (g a) b + monotime () + f (if a then b else c) (match a { Some x => x })
