@@ -14,7 +14,9 @@
 -- rows keyed by std.ui.key, each with a press that deletes it, lose the
 -- two clicked. 63 clicks, a key and one more click fill the 128 inputs
 -- but for the last click's up: its down is lost, with a line on the log,
--- so that no press is left held. No compositor:
+-- so that no press is left held. A press whose button goes for a frame
+-- and comes back before the button's up ends where it went: no click.
+-- No compositor:
 -- ./run.sh incognito=1 _build/tests/pressclicks.g.bin
 -- run: pressclicks: next frame: 1 click, due true
 -- run: pressclicks: next frame: 2 clicks, due true
@@ -27,6 +29,7 @@
 -- run: pressclicks: a click on A, x, a press on B held: A "x" B ""
 -- run: pressclicks: A has the keys, then 70 x: A has 70
 -- run: pressclicks: rows 10 20 30 40 keyed by value, deletes on rows 0 and 1: 30 40
+-- run: pressclicks: a press whose button goes and comes back before its up: 0 clicks, held false
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
 -- run: pressclicks: 63 clicks, x, a click: 63 clicked, held false, due false
 
@@ -41,6 +44,7 @@ global rowsmode bool
 global rows arr 4 int
 global rown int
 global rowpress arr 4 u32
+global hidebutton bool
 
 const KEY_X u32 = 45
 
@@ -70,6 +74,7 @@ fn main = {
   fields ()
   deleterows ()
   frame ()
+  vanishing ()
   clicks = 0
   for _ in 0..63 { click button }
   key KEY_X
@@ -128,6 +133,24 @@ fn fields = {
   settle ()
   print "pressclicks: A has the keys, then 70 x: A has " a.len "\n"
   assert a.len == 70
+}
+
+-- The button down, read; the button gone for a frame and back, under
+-- the same key; then its up, which the compositor sends to the node it
+-- pressed: no click, and nothing held.
+fn vanishing = {
+  use std.ui
+  clicks = 0
+  pointer button std.scene.PointerDown
+  frame ()
+  hidebutton = true
+  frame ()
+  hidebutton = false
+  frame ()
+  pointer button std.scene.PointerUp
+  settle ()
+  print "pressclicks: a press whose button goes and comes back before its up: " clicks " clicks, held " (ui.held != 0) "\n"
+  assert clicks == 0 && ui.held == 0
 }
 
 -- Both fields empty, and neither has the keys.
@@ -211,8 +234,11 @@ fn view = {
     ui.again ()
     return
   }
-  let p = ui.press 1 ui.Box { w = int WIDTH, h = 24 }
-  ui.close ()
+  var p = ui.Press { }
+  if !hidebutton then {
+    p = ui.press 1 ui.Box { w = int WIDTH, h = 24 }
+    ui.close ()
+  }
   let _ = ui.field 2 (ref a) ui.Box { w = int AWIDTH, h = 24 } INK
   let _ = ui.field 3 (ref b) ui.Box { w = int BWIDTH, h = 24 } INK
   if !p.clicked then return

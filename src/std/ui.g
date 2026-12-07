@@ -1342,7 +1342,10 @@ fn again = {
 -- again, whether its record changed or not.
 -- An element that went while the pointer was on it or held it is not
 -- hovered or held when it comes back: no message says so of a node
--- that is gone.
+-- that is gone. A press that went while the button held it ends there,
+-- a release with no click put after the inputs that wait, so that its
+-- button's up, which the compositor sends to the node it pressed, is no
+-- click even when the same press is back under that node's id.
 fn frame w ref Window, body (fn) = {
   describe { body () }
   if let r = w.remote then {
@@ -1420,6 +1423,10 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   sweep { id => write true id sent[int id].n "" }
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
   if held != 0 && find (mix held 1) == 0 then held = 0
+  if down != 0 && find (mix down 1) == 0 then {
+    down = 0
+    enqueue Input { kind = ReleaseInput } 1
+  }
   records = puts + deletes
   reconcileticks = cpuTicks () - started
 }
