@@ -7,7 +7,9 @@
  * which sv does; prints lines whose bytes sv reads from .rodata; then
  * stores into its first word, _start's branch. That store is a permission fault no
  * grant resolves: a fault record with FAR 0x40000000 and the run's end, as
- * for tests/fault. Expect "refused a store to" and "fault: data abort". */
+ * for tests/fault. Expect "refused a store to" and "fault: data abort".
+ * On a host whose instruction cache is not PIPT sv shares no binary
+ * (sv/task_mem.c, vm_code_shareable), and this test says so and exits 1. */
 #include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
