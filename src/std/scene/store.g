@@ -63,11 +63,12 @@ global lastlifetime u64 = 0
 
 -- The time from one tick of the display to the next in nanoseconds,
 -- which a motion's time is counted by: a 60th of a second until whoever
--- draws says its display's (setperiod). The tick the scenes were last advanced to.
+-- draws says its display's (setperiod). The tick each scene was last
+-- advanced to: a scene nobody shows is not advanced while others are.
 -- And the frames composited so far, which whoever draws counts.
 global period u64 = 16666667
 
-global now u64 = 0
+global now arr 7 u64 = arr 7 u64
 global composited int = 0
 
 -- Whether a node of each scene moves or is to go when it rests, so that
@@ -816,7 +817,8 @@ fn retarget i int, r scene.Node = {
     let going = nodes[i].tracks[g]
     if going.curve == NoCurve || !going.pending then {
       var c = Coef { }
-      let ticks = if now > going.start then now - going.start else 0
+      let last = now[i / NODES]
+      let ticks = if last > going.start then last - going.start else 0
       if going.curve != NoCurve then c = coef going.curve going.seconds going.bounce (float ticks * unit)
       for s in a..b {
         nodes[i].vel[s] = f32 (within (c.dp * (float nodes[i].began[s] - float was[s]) + c.dq * float nodes[i].vel[s]) FASTEST)
@@ -835,7 +837,7 @@ fn retarget i int, r scene.Node = {
 -- says EXIT goes, with what is under it, once it is at rest. A scene
 -- none of whose nodes moves or is to go is not looked through.
 fn advance k int, tick u64 = {
-  now = tick
+  now[k] = tick
   if !lively[k] then return
   lively[k] = false
   let unit = float period / 1000000000
@@ -898,10 +900,11 @@ fn setperiod ns u64 = {
     for g in 0..TRACKS {
       let tr = nodes[i].tracks[g]
       if tr.curve == NoCurve || tr.pending then continue
-      let ran = if now > tr.start then now - tr.start else 0
+      let last = now[i / NODES]
+      let ran = if last > tr.start then last - tr.start else 0
       let left = if tr.settle > ran then tr.settle - ran else 0
       let ranthen = rescaled ran ratio false
-      nodes[i].tracks[g].start = if now > ranthen then now - ranthen else 0
+      nodes[i].tracks[g].start = if last > ranthen then last - ranthen else 0
       nodes[i].tracks[g].settle = ranthen + rescaled left ratio true
     }
   }
