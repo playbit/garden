@@ -89,14 +89,16 @@ global rows int
 -- The step from one row of the grid to the next.
 global step int
 
--- The height of a rect, which leaves a gap of 20 under it in a row.
+-- The height of a rect: 20 less than the step, at most 80.
 global tall int
 
 -- The tile of an INFO laid out: the ground over all of it; the grid in
 -- as many columns 160 apart as fit beside a margin of 40, at most four,
 -- its rows 120 apart, or closer where the tile is too short for them
--- and the line, but never under 30, its rects as tall as that leaves
--- room for, at most 80; and the line under them.
+-- and the line, but never under 30, its rects 20 less than that, at
+-- most 80 tall; and the line under them. A tile too short for rows 30
+-- apart, under 460 high with one column down to 190 with four, cuts
+-- off the last rows and the line.
 fn layout ring view byte, info std.scene.Info = {
   width = info.w
   height = info.h
