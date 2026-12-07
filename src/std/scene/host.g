@@ -556,7 +556,8 @@ fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
 }
 
 -- What record r of client k's ring does to its scene: a node put, a
--- node deleted, or nothing for the ring's padding. NoReason, or why it
+-- node deleted, a node's look in a state, or nothing for the ring's
+-- padding. NoReason, or why it
 -- was not taken. A function of its own, which sends nothing, so that
 -- apply has one refusal to send: a function that sends is compiled
 -- into each place that calls it.
@@ -573,8 +574,30 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
     if size < 4 then return BadText
     return if store.delete k (load u32 v off) then NoReason else BadId
   }
+  if r.kind == u32 NodeState then {
+    if size < STATE_BYTES then return BadText
+    if let st = decode State v[off..off + STATE_BYTES] then return store.state k st
+    return BadKind
+  }
   if r.kind == u32 Pad then return NoReason
   BadKind
+}
+
+-- Whether the node a hit names is not told of what the pointer did: a
+-- node that says QUIET hears of the buttons and the wheel, not of the
+-- pointer's coming, going and moving, which its states show.
+fn unheard h Hit, what PointerAction -> bool = {
+  if what != PointerEnter && what != PointerLeave && what != PointerMove then return false
+  let i = hitnode h
+  i >= 0 && store.nodes[i].n.flags & NODE_QUIET != 0
+}
+
+-- The node a hit names, when it is still that node: its index in the
+-- store, or -1.
+fn hitnode h Hit -> int = {
+  if h.slot < 0 then return -1
+  let i = store.nodeof h.slot h.node
+  if i >= 0 && store.nodes[i].lifetime == h.lifetime then i else -1
 }
 
 -- A CELL node put by client k: NoReason or its refusal reason, which

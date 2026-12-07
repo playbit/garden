@@ -630,6 +630,38 @@ fn repoint c ref Caps, h std.scene.host.Hit, time u64, motion bool = {
     pointer c target std.scene.PointerEnter 0 0 time
   } else target = h
   if motion || changed then pointer c target std.scene.PointerMove 0 0 time
+  restate ()
+}
+
+-- The nodes the scene last showed as hovered and as pressed (cell/scene.h,
+-- "States"): the pointer's target, and the grab.
+global hovered std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
+
+global pressed std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
+
+-- The scene shows the states the pointer and the buttons now give: the
+-- node that was hovered or pressed and is no more goes back to its own
+-- look, and the one that is now goes to the look it has for it. The
+-- scene moves them, and no client hears of it.
+fn restate = {
+  if samehit target hovered && samehit grab pressed then return
+  let washovered = hovered
+  let waspressed = pressed
+  hovered = target
+  pressed = grab
+  showstate washovered
+  showstate waspressed
+  showstate hovered
+  showstate pressed
+}
+
+-- The node a hit names in the states it is in now, when it is still
+-- that node. A frame is due when something looks other than it did.
+fn showstate h std.scene.host.Hit = {
+  use std.scene
+  if scene.host.hitnode h < 0 then return
+  let bits = (if samehit h hovered then scene.STATE_HOVER else 0) | (if samehit h pressed then scene.STATE_PRESS else 0)
+  if scene.store.setstate h.slot h.node bits then scene.host.dirty = true
 }
 
 -- Command with = (and so +, its shift) raises the display's scale a
@@ -696,6 +728,7 @@ fn localy h std.scene.host.Hit -> f32 = f32 rawy * h.uy - h.oy
 
 fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, button u32, value f32, time u64 = {
   if h.slot < 0 then return
+  if std.scene.host.unheard h what then return
   tellinput c h.slot (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = h.node, button = button, x = localx h, y = localy h, value = value, buttons = buttonsheld, time = time })
 }
 
@@ -739,6 +772,7 @@ fn oninput c ref Caps, r InputRecord = {
         keyswanted = false
       }
       pointer c grab scene.PointerDown r.code 0 r.time
+      restate ()
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
       pointer c grab scene.PointerUp r.code 0 r.time
