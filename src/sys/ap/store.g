@@ -318,7 +318,7 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
       let n, op = ap.prefix r s
       if n == 0 || !current version then return
       if op == ap.MESSAGE then {
-        if !(receive state r s n version pair.remote { f => deliver binding f }) then return
+        if !receive state r s n version pair.remote { f => deliver binding f } then return
       } else {
         let frame = ap.control r s n op
         if frame.len == 0 || !current version || r.limit != 0 && monotime () >= r.limit then return

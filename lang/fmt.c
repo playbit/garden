@@ -76,10 +76,10 @@
 #define F_CHAIN                                                \
     16u /* fitting: an else if on a line of its own, where the \
            else ifs after it stand too */
-#define F_BLOCKARG                                                      \
-    32u /* a "{" that would begin a block argument ends the expression: \
-           an if's condition; a call with a block argument gets         \
-           parentheses */
+#define F_BLOCKARG                                                     \
+    32u /* a "{" that would begin a block argument with no parameters  \
+           ends the expression: an if's condition; a call with such an \
+           argument gets parentheses */
 
 /* Precedence, loosest first; a child whose level is below what its place
  * needs is parenthesized. An if is open to the right and gets level 0. */
@@ -771,8 +771,9 @@ static void fmt_cons(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
     f->tail = tail;
 }
 
-/* Whether an argument of call e begins with a block: f { x => x }, or
- * f { … }.len. */
+/* Whether an argument of call e begins with a block with no parameters:
+ * f { … }, or f { … }.len, which an if's condition would read as its then
+ * branch. A block with parameters, f { x => x }, reads as an argument. */
 static int block_argument(const struct fmt* f, const struct node* e) {
     for (uint32_t a = e->b; a != 0; a = at(f, a)->next) {
         uint32_t x = a;
@@ -780,7 +781,7 @@ static int block_argument(const struct fmt* f, const struct node* e) {
         while (at(f, x)->kind == N_FIELD || at(f, x)->kind == N_INDEX) {
             x = at(f, x)->a;
         }
-        if (at(f, x)->kind == N_BLOCK) {
+        if (at(f, x)->kind == N_BLOCK && at(f, x)->a == 0) {
             return 1;
         }
     }
