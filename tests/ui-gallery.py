@@ -215,7 +215,7 @@ def boot(out):
                 x, y, w, h = bars(name)[-1]
                 garden("input", "-n", name, f"move {round(x + w / 2)} {round(y + h / 2)}")
             elif what == "drag":
-                x, y, w, h = bars(name)[-1]
+                rail, (x, y, w, h) = bars(name)[-2:]
                 was = scrolled(name)
                 garden("input", "-n", name, f"move {round(x + w / 2)} {round(y + h / 2)}", "down left")
                 text = rest(name, len(FRAME.findall(text)))
@@ -225,8 +225,12 @@ def boot(out):
                 text = rest(name, len(FRAME.findall(text)))
                 held = bars(name)
                 garden("input", "-n", name, "up left")
-                if len(held) != 3 or held[-1][1] != y + label or scrolled(name) <= was:
-                    sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, the list scrolled {scrolled(name)} from {was}")
+                # The thumb was `along` its rail, to half a pixel, with the list scrolled `was`, and is `label` further exactly:
+                # the list is scrolled as much further as that is of `along`, to the half pixels and the scroll's own rounding.
+                along = y - (rail[1] + 1)
+                low, high = was * (along + label) / (along + 0.5) - 0.5, was * (along + label) / (along - 0.5) + 0.5
+                if len(held) != 3 or held[-1][1] != y + label or not low <= scrolled(name) <= high:
+                    sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, {along} along its rail, and the list scrolled {scrolled(name)} from {was}, not {low:.1f} to {high:.1f}")
             elif what in ("down", "up"):
                 if what == "down":
                     point(name, label, False)

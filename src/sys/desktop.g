@@ -553,7 +553,10 @@ fn forget k int, hiddenframe int = {
     target = host.Hit { slot = -1 }
     told = false
   }
-  if grab.slot == k then grab = host.Hit { slot = -1 }
+  if grab.slot == k then {
+    grab = host.Hit { slot = -1 }
+    barheld = false
+  }
   if focus.slot == k && (hiddenframe == 0 || grantafter < hiddenframe) then focus = host.Hit { slot = -1 }
 }
 
@@ -637,25 +640,31 @@ fn scrolltell c ref Caps = {
 -- ---- Scrollbars (cell/scene.h, "Scrollbars") ----
 
 -- The scroll group whose bars show, slot -1 for none: the one the wheel
--- or a drag of its bar last scrolled, while the pointer stays on it.
--- And where on the thumb a drag holds it, in units from the thumb's
+-- last scrolled or whose bar the pointer came back onto as it went,
+-- while the pointer stays on it.
+-- Whether the left button holds the bar the grab is of, from its press
+-- on the bar to its release, whatever other button is held by then.
+-- And where on the thumb that drag holds it, in units from the thumb's
 -- start.
 global barsat std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
 
+global barheld bool = false
 global bargrab f32 = 0
 
 -- Whether two hits are of one node, a bar of it or not.
 fn samegroup a std.scene.host.Hit, b std.scene.host.Hit -> bool = a.slot == b.slot && a.node == b.node && a.lifetime == b.lifetime
+
+-- Whether h, the scroll group a pick found, is the group whose bars
+-- show or one inside it: the pointer over a list in a list is on the
+-- outer one still.
+fn onbars h std.scene.host.Hit -> bool = h.slot == barsat.slot && std.scene.host.scrollnode h >= 0 && std.scene.store.inside h.slot barsat.node h.node
 
 -- The bars that show go, and none shows.
 fn unbar = {
   use std.scene.host
   if barsat.slot < 0 then return
   let i = host.scrollnode barsat
-  if i >= 0 then {
-    let _ = std.scene.store.barpoint i 0 0
-    std.scene.store.barhide i
-  }
+  if i >= 0 then std.scene.store.barhide i
   barsat = host.Hit { slot = -1 }
   host.dirty = true
 }
@@ -663,21 +672,32 @@ fn unbar = {
 -- The bars that show, after the pointer or what is under it changed:
 -- they go when the pointer is no longer on their group and drags
 -- neither, and say which of them the pointer is on and which it drags.
+-- A bar that is going still takes the pointer, and the pointer on one
+-- shows its group's bars again, in place of any that showed: a person
+-- who went past the edge and came back finds the bar they reached for,
+-- and one grabbed while it goes stays for its drag.
 fn rebar = {
-  use std.scene.host
+  use std.scene.host std.scene.store
+  if target.bar != 0 && !samegroup target barsat && host.scrollnode target >= 0 then {
+    unbar ()
+    barsat = target
+    barsat.bar = 0
+    store.barshow (host.scrollnode target)
+    host.dirty = true
+  }
   if barsat.slot < 0 then return
   let i = host.scrollnode barsat
   if i < 0 then {
     barsat = host.Hit { slot = -1 }
     return
   }
-  let held = if grab.bar != 0 && samegroup grab barsat then grab.bar else 0
+  let held = if barheld && grab.bar != 0 && samegroup grab barsat then grab.bar else 0
   let hot = if target.bar != 0 && samegroup target barsat then target.bar else 0
-  if held == 0 && hot == 0 && !samegroup (host.pick pointerx pointery 0) barsat && !samegroup (host.pick pointerx pointery 1) barsat then {
+  if held == 0 && hot == 0 && !onbars (host.pick pointerx pointery 0) && !onbars (host.pick pointerx pointery 1) then {
     unbar ()
     return
   }
-  if std.scene.store.barpoint i hot held then host.dirty = true
+  if store.barpoint i hot held then host.dirty = true
 }
 
 -- A press of the left button on a bar: the thumb is held where the
@@ -881,7 +901,7 @@ fn input c ref Caps, r InputRecord = {
   if r.kind == Move then {
     host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
-    if grab.bar != 0 then bardrag ()
+    if barheld then bardrag ()
     repoint c (pointerhit ()) r.time true
     return
   }
@@ -893,7 +913,6 @@ fn input c ref Caps, r InputRecord = {
       let free = grab.slot < 0
       if free then {
         grab = host.pick pointerx pointery (-1)
-        if grab.bar != 0 && r.code != scene.BUTTON_LEFT then grab = host.Hit { slot = -1 }
         repoint c grab r.time false
       }
       if grab.slot >= 0 && grab.bar == 0 then {
@@ -901,17 +920,21 @@ fn input c ref Caps, r InputRecord = {
         grantafter = -1
         keyswanted = false
       }
-      if free && grab.bar != 0 then barpress ()
+      if free && grab.bar != 0 && r.code == scene.BUTTON_LEFT then {
+        barheld = true
+        barpress ()
+      }
       pointer c grab scene.PointerDown r.code 0 r.time
       restate ()
       rebar ()
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
+      if r.code == scene.BUTTON_LEFT then barheld = false
       pointer c grab scene.PointerUp r.code 0 r.time
       if buttonsheld == 0 then {
         grab = host.Hit { slot = -1 }
         repoint c (pointerhit ()) r.time false
-      }
+      } else rebar ()
     }
     return
   }

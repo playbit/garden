@@ -105,13 +105,17 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * nodes of the client's: along the far edge of each axis that scrolls, a
  * thumb as much of the edge as the clip is of the content, as far along
  * it as the scroll is along what it may go. They show from when the wheel
- * or a drag of a thumb scrolls the group until the pointer leaves it, and
- * then go. While they show, a band along that edge takes the pointer in
- * place of what is under it, the wheel excepted: a press of the left
- * button on the thumb holds it and one beside it brings the thumb's middle
- * there, and the pointer then drags it, the group scrolled as by the
- * wheel (SCENE_MSG_SCROLLED). The client hears nothing of the pointer on
- * a bar. */
+ * scrolls the group until the pointer leaves it, a group inside it being
+ * part of it, and then go; the pointer on one as it goes shows them
+ * again. While a bar is there, a band along that edge takes the pointer
+ * in place of what is under it: the wheel on it scrolls what it would
+ * with no band, and one that scrolls nothing is no node's. A press of the
+ * left button on the thumb holds it and one beside it brings the thumb's
+ * middle there, and until that button's release the pointer drags it,
+ * the group scrolled as by the wheel (SCENE_MSG_SCROLLED). The client
+ * hears nothing of the pointer on a bar, nor of a button pressed on one
+ * or of any other while that one is held. A group that says SCROLL no
+ * more has no bars. */
 #define SCENE_NODE_SCROLL 0x2
 /* CELL: the client's picture in grey at half its brightness, its alpha
  * kept: over black, which a home's ground is, the picture at half its
