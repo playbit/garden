@@ -289,15 +289,14 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   let below = if nodes[i].used then heightof k r.id else 1
   if depthof k r.parent + below > DEPTH_MAX then return BadParent
   if nodes[i].used then unlink k r.id
-  if nodes[i].used && nodes[i].n.kind == r.kind then retarget i r else {
+  let same = nodes[i].used && nodes[i].n.kind == r.kind
+  var was = arr 18 f32
+  if same then was = look i nodes[i].n else {
     if nodes[i].used then repoint k r.id false
     unstyle i
     nodes[i].cur = pose r
     nodes[i].tracks = arr 5 Track
     nodes[i].moving = false
-  }
-  if nodes[i].moving || r.flags & NODE_EXIT != 0 then lively[k] = true
-  if !nodes[i].used || nodes[i].n.kind != r.kind then {
     lastlifetime = lastlifetime + 1
     nodes[i].lifetime = lastlifetime
   }
@@ -306,6 +305,8 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if r.textsize != 0 then nodes[i].text = payload
   nodes[i].used = true
   link k r.id
+  if same then move i was (look i r) r.curve r.duration r.bounce
+  if nodes[i].moving || r.flags & NODE_EXIT != 0 then lively[k] = true
   NoReason
 }
 
@@ -817,19 +818,14 @@ const FASTEST float = 1000000000000000000
 -- v within lim of zero, a NaN at -lim.
 fn within v float, lim float -> float = if !(v >= -lim) then -lim else if v > lim then lim else v
 
--- A put of record r to node i, which is there and of r's kind: each
--- track r changes any number of moves by r's curve from where it is,
--- and a spring from how fast it is going, as the tick last advanced to
--- had it; with no curve it is at r's at once. A track r leaves as it
--- was goes on as it was going. What it moves between is the look the
--- node has in the states it is in.
-fn retarget i int, r scene.Node = move i (look i nodes[i].n) (look i r) r.curve r.duration r.bounce
-
 -- Node i from the 18 numbers was to the 18 numbers to, by a curve: each
 -- track any number of which changed moves from where it is, and a
 -- spring from how fast it is going, as the tick its scene was last
 -- advanced to had it; with no curve it is at to at once. A track
--- nothing changed goes on as it was going. The colors at rest are
+-- nothing changed goes on as it was going. A put of a node that is
+-- there, of its kind, is this by the record's curve, from the look the
+-- node had where it was in the tree to the one the record has where
+-- the put places it. The colors at rest are
 -- where was has them and not where they last moved to: a node's look
 -- changes with the tree and the pointer with no motion of its own
 -- (statesof), and the next motion starts from what is on screen.

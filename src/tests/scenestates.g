@@ -7,7 +7,7 @@
 -- run: scenestates: pressed shows before hovered, and what is under a group that says STATES shows its states with the node that takes input
 -- run: scenestates: a node put under the group while it is pressed looks pressed, a state with no fields takes the look back, and a node made anew has none
 -- run: scenestates: a group that says STATES under a pressed one is not pressed, a look goes with the node it was for, and a node is in a state by where it is in the tree now
--- run: scenestates: a row hovered through a button keeps its hover when the button goes, and its next motion starts from the color on screen
+-- run: scenestates: a row hovered through a button keeps its hover when the button goes, a motion starts from the color on screen, and a put that moves a node into or out of a hovered group takes it to its look there by its curve
 -- run: scenestates: an image's box shows its state's source while the image holds it, and no color a state gave it as a box of one
 -- run: scenestates: a box under a group that takes input quietly is quiet, and one that takes input itself is not
 -- run: scenestates: eleven records that are not states' were refused, each for its reason
@@ -191,12 +191,14 @@ fn changes = {
 -- A motion starts from the look on screen. A row with a curve and a
 -- hover look, hovered through a button beside it under their group,
 -- stays hovered when the button is deleted: the pointer is then the
--- group's. Moved out of the group it has its own color at once, and a
--- put that then gives it another color goes there from its own, with
--- nothing of the hover color it rested at before.
+-- group's. When the group stops saying STATES the row has its own
+-- color at once, with no put of its own, and a put that then gives it
+-- another color goes there from its own, with nothing of the hover
+-- color it rested at before. A put of the row that moves it out of the
+-- hovered group, or into it, takes it to the look it has there by the
+-- put's curve.
 fn flows = {
   use std.scene.store std.scene
-  var tick = u64 1000
   put scene.Node { id = 40, kind = scene.Group, flags = scene.NODE_STATES }
   var button = box 41 40 0
   button.flags = scene.NODE_INPUT
@@ -206,30 +208,59 @@ fn flows = {
   line.duration = 320
   put line
   look 42 scene.STATE_HOVER B
-  store.advance 0 tick
+  flowtick = 1000
+  store.advance 0 flowtick
   assert store.point 0 41 0
-  for _ in 0..60 {
-    tick = tick + 1
-    store.advance 0 tick
-  }
+  rest ()
   let i = store.node 0 42
   assert !store.nodes[i].moving && color 42 == B
   assert store.delete 0 41
   assert color 42 == B && !store.point 0 40 0
-  line.parent = 0
-  put line
-  assert color 42 == A
+  put scene.Node { id = 40, kind = scene.Group }
+  assert color 42 == A && !store.nodes[i].moving
   line.color = C
   put line
-  tick = tick + 1
-  store.advance 0 tick
-  tick = tick + 1
-  store.advance 0 tick
+  flowtick = flowtick + 1
+  store.advance 0 flowtick
+  flowtick = flowtick + 1
+  store.advance 0 flowtick
   let blue = store.unhalf (color 42 >> 32 & 0xFFFF)
   let red = store.unhalf (color 42 & 0xFFFF)
   assert store.nodes[i].moving && blue == 0 && red > 0.8
+  rest ()
+  assert color 42 == C
+  put scene.Node { id = 40, kind = scene.Group, flags = scene.NODE_STATES }
+  assert color 42 == B
+  put button
+  assert !store.point 0 41 0 && color 42 == B
+  line.parent = 0
+  line.color = A
+  put line
+  flowtick = flowtick + 1
+  store.advance 0 flowtick
+  assert store.nodes[i].moving && color 42 != A && color 42 != B
+  rest ()
+  assert color 42 == A
+  line.parent = 40
+  put line
+  flowtick = flowtick + 1
+  store.advance 0 flowtick
+  assert store.nodes[i].moving && color 42 != A && color 42 != B
+  rest ()
+  assert color 42 == B
   let _ = store.point 0 0 0
-  print "scenestates: a row hovered through a button keeps its hover when the button goes, and its next motion starts from the color on screen\n"
+  print "scenestates: a row hovered through a button keeps its hover when the button goes, a motion starts from the color on screen, and a put that moves a node into or out of a hovered group takes it to its look there by its curve\n"
+}
+
+-- flows' tick, and scene 0 advanced sixty ticks on, past the rest of a
+-- motion of 320 ms.
+global flowtick u64 = 0
+
+fn rest = {
+  for _ in 0..60 {
+    flowtick = flowtick + 1
+    std.scene.store.advance 0 flowtick
+  }
 }
 
 -- An image's box with a source for a state shows that source while it
