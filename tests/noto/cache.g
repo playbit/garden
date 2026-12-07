@@ -153,8 +153,7 @@ fn main = std.wgpu.runsurface { g _ =>
   assert !scene.samename noto square
   let adapter = try wgpu.requestadapter g
   gpu.scene.device = try wgpu.adapter.requestdevice g adapter
-  gpu.scene.queue = wgpu.device.getqueue g gpu.scene.device
-  std.paint.start g gpu.scene.device gpu.scene.queue wgpu.FORMAT_RGBA16FLOAT
+  std.paint.start g gpu.scene.device (wgpu.device.getqueue g gpu.scene.device) wgpu.FORMAT_RGBA16FLOAT
   gpu.maketarget g gpu.PictureTarget 96 64
   store.syncfonts fonts peers.res
   var firstleft = 0

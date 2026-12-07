@@ -7,7 +7,8 @@
 -- A CELL node's radii, each its own, are cut to half its shorter side for
 -- the pointer as for the picture; in a corner they cut off the pointer
 -- reaches what the home has behind the node, and a node of the home's
--- over the cell is reached before the cell's client.
+-- over the cell is reached before the cell's client. A CELL node is not
+-- put over a node that has children, whoever puts it.
 fn main = {
   use std.scene std.scene.host std.scene.store sys.desktop
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
@@ -139,6 +140,7 @@ fn main = {
   let over = host.pickframe round 50 5 (-1)
   let beside = host.pickframe round 150 150 (-1)
   assert over.slot == 0 && over.node == 9 && beside.slot == 0 && beside.node == 7
+  assert store.put 0 scene.Node { id = 1, kind = scene.Cell, w = 10, h = 10, cell = 13 } "" 0 scene.NoReason == scene.BadParent
   print "scenepick: sibling wheel and pointer hits, node replacement, slot reuse, focus across a pending hide, number and kind refusals, fractional picks and a rounded cell's corners passed\n"
 }
 

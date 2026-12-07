@@ -571,9 +571,8 @@ fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
 -- A CELL node put by client k: NoReason or its refusal reason, which
 -- store.put returns where its checks reach a CELL node. Only the home's,
 -- and of a cell that is not the home's own nor another of its CELL
--- nodes'; and never over children, since it has none of its own
--- (cell/scene.h). NoReason for a node of another kind, or of an id the
--- put refuses before.
+-- nodes' (cell/scene.h). NoReason for a node of another kind, or of an
+-- id the put refuses before.
 fn cellcheck k int, r Node -> RefusalReason = {
   if r.kind != Cell || r.id == 0 || int r.id > store.NODES then return NoReason
   if k != home || r.cell == clients[k].cell then return BadCell
@@ -581,7 +580,6 @@ fn cellcheck k int, r Node -> RefusalReason = {
     let o = k * store.NODES + j
     if j + 1 != int r.id && store.nodes[o].used && store.nodes[o].n.kind == Cell && store.nodes[o].n.cell == r.cell then return BadCell
   }
-  if store.nodes[store.node k r.id].used && store.nodes[store.node k r.id].firstchild != 0 then return BadParent
   NoReason
 }
 

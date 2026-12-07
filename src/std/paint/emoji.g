@@ -96,7 +96,7 @@ fn cached g ref wgpu.Gpu, f ref Font, fontdata str, id int, clip text.color.Clip
   let e = ref glyphs[i]
   e = Entry { name = f.name, id = id, age = age, bytes = bytes, ink = ink }
   if !valid then {
-    print "paint: unsupported COLRv1 glyph " id " in a font whose name begins " f.name[0] " " f.name[1] " " f.name[2] " " f.name[3] "\n"
+    print "paint: unsupported COLRv1 glyph " id " in " (hex16 f.name) "\n"
     return -1
   }
   let header = 4 * int (load u32 color.paints 0)
@@ -285,3 +285,15 @@ fn tile g ref wgpu.Gpu, u Draw, glyph wgpu.BindGroup, target wgpu.TextureView = 
 
 const COMPUTE str = "struct Draw { clip: vec4f, origin: vec2f, pixel: f32, alpha: u32, screen: vec2f, slot: u32, dim: u32, tile: vec4u };\n@group(1) @binding(0) var<uniform> u: Draw;\n@group(1) @binding(1) var<storage,read_write> pixels: array<vec4f>;\n@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id: vec3u) {\n    if any(id.xy >= u.tile.zw) { return; }\n    let p = vec2f(u.tile.xy+id.xy)+.5;\n    let c = paint(data[u.slot],(p-u.origin)*vec2f(u.pixel,-u.pixel),u.pixel)*unpack2x16float(u.alpha).x;\n    let p3 = mat3x3f(vec3f(.8225929,.0331995,.0170853),vec3f(.177534,.9667835,.0723957),vec3f(0.,0.,.9103015))*c.rgb;\n    let rgb = select(p3,vec3f(dot(p3,vec3f(.22897456,.69173852,.07928691))*.5),u.dim!=0u);\n    pixels[id.x+id.y*u.tile.z] = vec4f(rgb,c.a);\n}\n"
 const RESOLVE str = "struct Draw { clip: vec4f, origin: vec2f, pixel: f32, alpha: u32, screen: vec2f, slot: u32, dim: u32, tile: vec4u };\n@group(0) @binding(0) var<uniform> u: Draw;\n@group(0) @binding(1) var<storage,read> pixels: array<vec4f>;\n@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {\n    let a = max(u.clip.xy,vec2f(u.tile.xy));\n    let b = min(u.clip.zw,vec2f(u.tile.xy+u.tile.zw));\n    let p = vec2f(select(a.x,b.x,i==1u||i==4u||i==5u),select(a.y,b.y,i==2u||i==3u||i==5u));\n    return vec4f((p/u.screen*2.-1.)*vec2f(1.,-1.),0.,1.);\n}\n@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {\n    let xy = vec2u(p.xy)-u.tile.xy;\n    return pixels[xy.x+xy.y*u.tile.z];\n}\n"
+
+-- The first eight bytes of a font's name in hexadecimal, as a scene's
+-- host says a resource's.
+fn hex16 h arr 32 byte -> arr 16 byte = {
+  let digits = "0123456789abcdef"
+  var s = arr 16 byte
+  for i in 0..8 {
+    s[2 * i] = digits[int (h[i] >> 4)]
+    s[2 * i + 1] = digits[int (h[i] & 0xF)]
+  }
+  s
+}

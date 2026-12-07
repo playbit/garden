@@ -202,14 +202,16 @@ fn resourceof k int, hash arr 32 byte -> int = {
 -- A put into scene k, with the record's text at textat in v: NoReason or
 -- the reason it is refused for, the tree untouched. cell is a host's
 -- verdict on a CELL node, which only a host can judge, returned where
--- the checks reach it; NoReason without a host.
--- The submission ring belongs to the client. Check and retain the same
--- private bytes, leaving the previous node intact on any refusal.
+-- the checks reach it; NoReason without a host. A CELL node has no
+-- child of its own, so one is never put over a node that has some.
+-- v is its sender's to change, so what is kept of it is a copy, and a
+-- refusal leaves the node as it was.
 fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> RefusalReason = {
   if r.id == 0 || int r.id > NODES then return BadId
   if !numbers r then return BadNumber
   if !plain r then return BadKind
   if r.kind == Cell && cell != NoReason then return cell
+  if r.kind == Cell && nodes[node k r.id].used && nodes[node k r.id].firstchild != 0 then return BadParent
   var resource = 0
   if r.kind == Box && r.paint == ImagePaint then {
     let ri = resourceof k r.resource
@@ -473,7 +475,7 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
   }
   var i = 0
   while i < resourcecount && resources[i].used { i = i + 1 }
-  if i == RESOURCES then return Admit { NoRoom, -1, ticks }
+  if i == RESOURCES then panic "scene: FAILED: more resources than the table holds, where room was said\n"
   if i == resourcecount then resourcecount = resourcecount + 1
   resourceserial = resourceserial + 1
   if r.kind == u32 ColorFontResource then {
@@ -560,7 +562,7 @@ type TreeNode = rec
   text arr 256 byte,
   incarnation u64
 
--- A row is one retained node. Glyph instances are expanded only into the bounded canvas batch.
+-- A row is one retained node. Glyph instances are expanded only into the painter's bounded batch.
 type Placed = rec
   tree TreeNode,
   slot int,

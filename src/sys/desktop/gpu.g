@@ -58,7 +58,6 @@ type Scene = rec
   scale u32,
   surface std.wgpu.Surface,
   device std.wgpu.Device,
-  queue std.wgpu.Queue,
   cursor std.paint.Texture
 
 global scene Scene = Scene { }
@@ -81,9 +80,8 @@ fn start g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
   use std.wgpu std.paint
   let adapter = try wgpu.requestadapter g
   let device = try wgpu.adapter.requestdevice g adapter
-  let queue = wgpu.device.getqueue g device
-  scene = Scene { device = device, queue = queue }
-  paint.start g device queue wgpu.FORMAT_RGBA16FLOAT
+  scene = Scene { device = device }
+  paint.start g device (wgpu.device.getqueue g device) wgpu.FORMAT_RGBA16FLOAT
   if let surface = s then {
     scene.onsurface = true
     scene.surface = surface
