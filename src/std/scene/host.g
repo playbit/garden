@@ -551,31 +551,30 @@ fn dropclient c ref PeerCaps, k int = {
 
 -- One record, its body of size bytes at off, applied or refused.
 fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
+  let reason = applied k r v off size
+  if reason != NoReason then refuse c k RefusedRecord r.seq reason
+}
+
+-- What record r of client k's ring does to its scene: a node put, a
+-- node deleted, or nothing for the ring's padding. NoReason, or why it
+-- was not taken. A function of its own, which sends nothing, so that
+-- apply has one refusal to send: a function that sends is compiled
+-- into each place that calls it.
+fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason = {
   if r.kind == u32 NodePut then {
-    if size < NODE_BYTES then {
-      refuse c k RefusedRecord r.seq BadText
-      return
-    }
+    if size < NODE_BYTES then return BadText
     if let n = decode Node v[off..off + NODE_BYTES] then {
-      if NODE_BYTES + int n.textsize > size then {
-        refuse c k RefusedRecord r.seq BadText
-        return
-      }
-      let reason = store.put k n v (off + NODE_BYTES) (cellcheck k n)
-      if reason != NoReason then refuse c k RefusedRecord r.seq reason
-    } else refuse c k RefusedRecord r.seq BadKind
-    return
+      if NODE_BYTES + int n.textsize > size then return BadText
+      return store.put k n v (off + NODE_BYTES) (cellcheck k n)
+    }
+    return BadKind
   }
   if r.kind == u32 NodeDelete then {
-    if size < 4 then {
-      refuse c k RefusedRecord r.seq BadText
-      return
-    }
-    if !store.delete k (load u32 v off) then refuse c k RefusedRecord r.seq BadId
-    return
+    if size < 4 then return BadText
+    return if store.delete k (load u32 v off) then NoReason else BadId
   }
-  if r.kind == u32 Pad then return
-  refuse c k RefusedRecord r.seq BadKind
+  if r.kind == u32 Pad then return NoReason
+  BadKind
 }
 
 -- A CELL node put by client k: NoReason or its refusal reason, which
