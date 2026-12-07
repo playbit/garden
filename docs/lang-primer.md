@@ -6,7 +6,7 @@ std.ui` (the window kit; its top comment is its manual), `_build/lang show
 src <name>`, `src/prelude.g`, and `src/tests`: `uidemo` (window),
 `pingpong` (coroutines), `actors` (cells), `counter` (persistence).
 
-- `if c then { … }` needs `then`; keep `} else {` on one line.
+- Write `if c then { … }` and `} else {` on one line.
 - Calls are `f x y`; write `f (g x) (-1)`. No recursion or closures.
 - `const N int = 5`; `Rect { 2, 3 }` builds a variant.
 - No character literals (`65`, `"A"[0]`); build window text in a
