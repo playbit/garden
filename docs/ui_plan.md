@@ -34,7 +34,7 @@ Nothing here is built. Namespace names are proposals.
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, lay out, reconcile by key, send changed records. 1,559 lines in one file | `std.ui` |
 | Structure | The retained nodes, the protocol and the clients are one file. The painter is the desktop's | `std.scene.host`, `sys.desktop.gpu` |
-| Budget | 1,000 rects within a 4 ms compositor turn | m7.md 8, criterion 10 |
+| Budget | 1,000 rects within a 4 ms compositor turn. The draw is 0.18 ms of it, and a frame of them 64,640 bytes of the GPU ring | m7.md 8, criterion 10 · [baselines](measurements/ui-baseline.md) |
 | `std.wgpu` | Render and compute passes, textures as attachments. No texture-to-texture copy, no async pipeline creation | `src/std/wgpu/` |
 
 A device error ends the compositor, since it sends nothing a client
@@ -408,12 +408,13 @@ whose frames are hashed.
 ## 4) Steps
 
 Each step builds and runs and ends with a measurement entry where it
-touches the compositor's turn. The gallery is every step's caller. Home
-follows its design in Figma, the file home.md names.
+touches the compositor's turn, against
+[the baselines](measurements/ui-baseline.md) of `tests/scenebench` and
+Home's first frame on the Mac and the web host. The gallery is every
+step's caller. Home follows its design in Figma, the file home.md names.
 
 | Step | Change | Done when |
 |---|---|---|
-| 0 | Baselines: `tests/scenebench` turn and ring bytes, Home's first frame, on the Mac and the web host | The entries exist on a quiet machine |
 | 1 | Float records and instances. Box with radii, fill and border. The gallery starts. Home's rows, cards, bubbles and the cell picture get the design's corners | Corner coverage matches the analytic value at each display scale. A disc moved a tenth of a unit a tick moves every tick. The scene tests of m7.md 8 pass on the new record. `scenebench` stays within 4 ms, or the budget changes in the open |
 | 2 | The split of 3.1: `std.paint`, `std.scene.store`, `std.scene.host` | One scene gives the same pixels run centrally, in a worker cell and in the program |
 | 3 | Motion on the display's tick, and frames on request (3.4) | Presented values equal the closed form at every tick. A retarget is continuous in value and velocity. A late frame does not stretch a motion. The client's cell takes no turn while a track runs. Nothing is drawn after the last settle tick |
