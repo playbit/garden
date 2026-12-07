@@ -151,7 +151,7 @@ _Noreturn void launch(uintptr_t linux_sp) {
     const uint8_t msg = TASK_SEALED;
     if (linux_write(TASK_SEAL_FD, &msg, 1) != 1
         || linux_call6(TASK_CALL, TASK_SEALED, 0, 0, 0, 0, 0) != TASK_RESUME
-        || linux_call6(57 /* close */, TASK_LISTENER_FD, 0, 0, 0, 0, 0) != 0)
+        || linux_close(TASK_LISTENER_FD) != 0)
     {
         linux_exit_thread(1);
     }

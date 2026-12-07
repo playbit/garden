@@ -122,8 +122,7 @@ void cell_main(const struct sys_boot_info* boot) {
     } else if (boot->entry == 8) {
         /* The filter allows close, and the launcher closed the listener
          * before the app began. */
-        cell_exit(
-            linux_call6(57 /* close */, TASK_LISTENER_FD, 0, 0, 0, 0, 0) == -LINUX_EBADF ? 0 : 1);
+        cell_exit(linux_close(TASK_LISTENER_FD) == -LINUX_EBADF ? 0 : 1);
     }
     check(boot->entry == 0);
     int64_t command = cell_mem_create(SYS_PAGE_SIZE), status = cell_mem_create(SYS_PAGE_SIZE);
