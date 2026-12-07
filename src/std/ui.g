@@ -620,9 +620,10 @@ const MEMOS int = 64
 
 -- A kept block: its box's key, the version it was described at, and
 -- where its children are in the half of keptels that the description
--- stamp wrote, with their text in the same half of kepttext; hot when
--- something in it was hovered, held, clicked or had the keys, so that
--- it is described once more when that ends.
+-- stamp wrote, with their text in the same half of kepttext and the
+-- lists among them in the same half of keptlists; hot when something
+-- in it was hovered, held, clicked or had the keys, so that it is
+-- described once more when that ends.
 type Memo = rec
   key u64,
   version u64,
@@ -630,6 +631,8 @@ type Memo = rec
   first int,
   n int,
   kids int,
+  rowsat int,
+  rowsn int,
   hot bool,
   painted bool,
   paint u64
@@ -639,6 +642,16 @@ global keptels arr 8192 El = arr 8192 El
 global kepttext arr 524288 byte = arr 524288 byte
 global kepttop int = 0
 global kepttexttop int = 0
+
+-- The lists in kept blocks, in two halves as keptels: each as the
+-- description had it (lists), its element as how far after the block's
+-- first child it is. A block put back is so the lists it was described
+-- with, whether or not the scene has a group for each: a list that had
+-- no node, for want of a free one or of any height, asks for its rows
+-- when it gets one (group).
+global keptlists arr 128 Rows = arr 128 Rows
+
+global keptliststop int = 0
 
 -- The description's number, which says which half of keptels it writes;
 -- the kept block being described now, -1 for none, and where its
@@ -687,7 +700,7 @@ fn recall k int, version u64, b Box -> bool = {
   for i in 0..MEMOS { if memos[i].key == me && memos[i].stamp == describing - 1 then m = i }
   if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist || grabbing then return false
   let e = memos[m]
-  if count + e.n > ELEMENTS then return false
+  if count + e.n > ELEMENTS || nlists + e.rowsn > LISTS then return false
   let half = (describing + 1) % 2 * ELEMENTS
   for i in 0..e.n {
     let c = ref keptels[half + e.first + i]
@@ -707,7 +720,13 @@ fn recall k int, version u64, b Box -> bool = {
       pooltop = pooltop + room
     }
     els[count + i] = c
-    if c.kind == BoxElement && c.b.scroll then relisted (count + i)
+  }
+  for l in 0..e.rowsn {
+    var r = keptlists[(describing + 1) % 2 * LISTS + e.rowsat + l]
+    r.el = count + r.el
+    r.wish = 0
+    lists[nlists] = r
+    nlists = nlists + 1
   }
   count = count + e.n
   els[current].kids = e.kids
@@ -719,36 +738,19 @@ fn recall k int, version u64, b Box -> bool = {
   true
 }
 
--- No block is kept from this description. For one whose nodes the
--- scene does not all hold: a list in a kept block knows its rows by
--- its group's node (relisted), which it then may not have.
-fn unkeep = { for i in 0..MEMOS { memos[i] = Memo { } } }
-
 -- The bytes of a kept element's text: its own, and for a line cut to its
 -- width the three dots that cut wrote after it. Where the pool had no
 -- room for the dots, which cuts no text, the block is not kept either
 -- (retain).
 fn textof c El -> int = if c.cut then c.len + 3 else c.len
 
--- Element i, put back from a kept block, is a list where its group was
--- one at the description before: it is this description's list too,
--- with the rows it had then, so that its group asks for others when
--- its view is no longer theirs.
-fn relisted i int = {
-  let g = int (find (mix els[i].key 2))
-  if g == 0 || sent[g].rowh == 0 || nlists == LISTS then return
-  lists[nlists] = Rows { el = i, rowh = sent[g].rowh, rows = sent[g].rows, first = sent[g].rowfirst, last = sent[g].rowlast, pad = sent[g].rowpad }
-  nlists = nlists + 1
-}
-
 -- The children described since recall, kept for the next description
 -- under the box's key and version, and the box left. Their parents are
 -- kept as how far before each its parent is, the box's own children
--- as -1, and their text beside them. A block is not kept from a
--- description whose text or whose elements did not all fit: what it
--- holds may be cut short, and the next description may have the room.
--- Nor from one whose nodes did not all fit, which changes finds
--- (unkeep).
+-- as -1, their text beside them, and the lists among them. A block
+-- at whose end the description's text or its elements had run out is
+-- not kept: what it holds may be cut short, and the next description
+-- may have the room.
 fn retain version u64 = {
   if sunk > 0 || memoat != current then {
     leave ()
@@ -781,7 +783,16 @@ fn retain version u64 = {
       keptels[half + kepttop] = c
       kepttop = kepttop + 1
     }
-    memos[m] = if keepable then Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, hot = memohot, painted = memopaint, paint = els[current].b.color } else Memo { }
+    let rowsat = keptliststop
+    for l in 0..nlists {
+      if lists[l].el >= memofrom && lists[l].el < count then {
+        var r = lists[l]
+        r.el = r.el - memofrom
+        keptlists[describing % 2 * LISTS + keptliststop] = r
+        keptliststop = keptliststop + 1
+      }
+    }
+    memos[m] = if keepable then Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, rowsat = rowsat, rowsn = keptliststop - rowsat, hot = memohot, painted = memopaint, paint = els[current].b.color } else Memo { }
   } else if m >= 0 && memos[m].key == me then memos[m] = Memo { }
   memoat = -1
   leave ()
@@ -2126,7 +2137,6 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
-  if dropped > 0 then unkeep ()
   revealkey = 0
   revealing = -1
   rowkey = 0
@@ -2185,6 +2195,7 @@ fn begin = {
   cutrows = 0
   kepttop = 0
   kepttexttop = 0
+  keptliststop = 0
   memoat = -1
   redo = false
   waiting = false

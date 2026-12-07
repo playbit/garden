@@ -14,7 +14,7 @@
 -- run: ui: more than 262144 bytes of text in a description: the rest is cut
 -- run: ui: more than 4096 elements in a description: the last 4 are not shown
 -- run: ui: 71 nodes of the description are not shown: the compositor holds 4096 a client
--- run: uilibrary: a kept block was described again after a description that cut its text, one that left elements of it out and one whose nodes the scene did not all hold, and its list then asked for rows
+-- run: uilibrary: a kept block was described again after a description that cut its text and one that left elements of it out, and its list asked for rows after one whose nodes the scene did not all hold and one that gave it no height
 -- run: ui: a list of more than 16777216 units: its last 300950 rows are not shown
 -- run: uilibrary: a row asked into view in a new list is in view, a list scrolled past its rows describes the 10 it has, and a list of a million rows stops where the scene's numbers do
 
@@ -250,6 +250,14 @@ fn more = {
     ui.memo 1 version ui.Box { w = 200, h = 200 } {
       runs = runs + 1
       ui.list 3 ui.Box { w = 200, h = 200 } 1000 20 { i =>
+        ui.box ui.Box { color = u64 (2000 + i) } { }
+      }
+    }
+  } else if mode == 16 then {
+    ui.rect ui.Box { w = 200, h = above, color = 5 }
+    ui.memo 1 version ui.Box { w = 200, h = ui.FILL } {
+      runs = runs + 1
+      ui.list 3 ui.Box { w = 200, h = ui.FILL } 1000 20 { i =>
         ui.box ui.Box { color = u64 (2000 + i) } { }
       }
     }
@@ -494,13 +502,13 @@ fn stands = {
   print "uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys\n"
 }
 
--- A block is not kept from a description that did not fit, and is
--- described again in the next: one whose text was cut at the pool's
--- end, one that had no room for its last elements, and one whose nodes
--- the scene does not all hold, where the block's list had no group and
--- so no rows to ask for when it is scrolled: it is described with the
--- nodes back, once more at its own height as a list first shown is,
--- and again when the wheel takes it past its rows.
+-- A block is not kept where the description ran out of room in it,
+-- and is described again in the next: one whose text was cut at the
+-- pool's end, and one that had no room for its last elements. A list
+-- in a block that was kept while the list had no node, in a
+-- description past the scene's nodes or under a box that left it no
+-- height, is still a list when it gets one: it is described at its
+-- own height then, and again when the wheel takes it past its rows.
 fn fits = {
   mode = 13
   version = 14
@@ -531,11 +539,26 @@ fn fits = {
   let g = scroller ()
   frame ()
   frame ()
-  assert runs == 3
+  assert runs == 2
   std.ui.handle (encode std.scene.Scrolled { kind = std.scene.MsgScrolled, node = g.id, scrolly = -4000 })
   frame ()
-  assert runs == 4
-  print "uilibrary: a kept block was described again after a description that cut its text, one that left elements of it out and one whose nodes the scene did not all hold, and its list then asked for rows\n"
+  assert runs == 3
+  mode = 16
+  version = 17
+  above = 400
+  runs = 0
+  frame ()
+  above = 200
+  frame ()
+  let h = scroller ()
+  frame ()
+  frame ()
+  assert runs == 2
+  std.ui.handle (encode std.scene.Scrolled { kind = std.scene.MsgScrolled, node = h.id, scrolly = -4000 })
+  frame ()
+  assert runs == 3
+  above = 0
+  print "uilibrary: a kept block was described again after a description that cut its text and one that left elements of it out, and its list asked for rows after one whose nodes the scene did not all hold and one that gave it no height\n"
 }
 
 -- A list finds its rows: a row asked into view in a list not laid out
