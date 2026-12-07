@@ -50,7 +50,8 @@
 --     std.ui.letgo ()                    no field has the keys: they are the program's
 --     std.ui.keys () -> int              how many keys came since the last description,
 --                                    or waited after a field's Enter or behind a
---                                    press, that are the
+--                                    press, at most KEYS (64) a description, the
+--                                    rest waiting for the next, that are the
 --                                    program's: std.ui.keycodes[i] (the
 --                                    kernel's KEY_* code, std.ui.KEY_UP ...) and
 --                                    std.ui.keymods[i] (std.scene.MOD_*) for i below it;
@@ -136,7 +137,9 @@
 -- what it describes after them); 262,144 bytes of text a description,
 -- past which text is cut; something inside 32 clip or scroll boxes, one in the
 -- other, which the compositor's scene is not deep enough for and which
--- ends the program. A clip or scroll box laid out with no width or no
+-- ends the program; 128 button downs, ups and keys waiting for
+-- descriptions, past which what comes is lost, a down kept only with
+-- room for its up. A clip or scroll box laid out with no width or no
 -- height shows nothing of what is in it.
 --
 --     fn main = {
@@ -203,8 +206,10 @@ type Box = rec
   overlay bool
 
 -- What happened to a pressable since the last description: whether the
--- pointer is on it, and whether the press this description reads holds
--- it and clicked it, the presses after that one waiting.
+-- pointer is on it; whether a press holds it, from the description that
+-- reads the button's down to the one that reads its up, through those
+-- between that read the keys typed meanwhile; and whether the click this
+-- description reads is on it, the clicks after that one waiting.
 type Press = rec hovered bool, held bool, clicked bool
 
 -- A line of text a field edits, which the program keeps: its bytes, its
@@ -572,7 +577,8 @@ const KEY_DOWN u32 = 108
 const KEY_DELETE u32 = 111
 
 -- The number of keys that came since the last description, or waited
--- after a field's Enter or behind a press, and are the program's, keycodes[0..n] and
+-- after a field's Enter or behind a press, at most KEYS a description and
+-- the rest waiting for the next, and are the program's, keycodes[0..n] and
 -- keymods[0..n]: all of them while no field has the keys and none is
 -- about to take them (grab), else none.
 fn keys -> int = if focus == 0 && !grabbing then keyn else 0
@@ -1554,23 +1560,27 @@ type Input = rec
 -- The inputs that wait for descriptions, in the order they came
 -- (readinputs). 128: two input writes of SYS_INPUT_WRITE_MAX records, a
 -- button down, a button up or a key each; what comes past them is lost,
--- and the log says so once until none wait.
+-- and the log says so once until none wait. A down is kept only with room
+-- for its up after it, which the queue holds for it (enqueue), so that a
+-- down read always has its up and held ends.
 const INPUTS int = 128
 
 global inputs arr INPUTS Input = arr INPUTS Input
 global inputn int = 0
 global saidinputs bool = false
 
--- An input that came, put after those that wait, and the window due.
-fn enqueue i Input = {
-  if inputn < INPUTS then {
+-- An input that came, put after those that wait when there are n free
+-- slots for it, past the one a kept down holds for its up, and the window
+-- due; else lost, and the log says so.
+fn enqueue i Input, n int = {
+  if INPUTS - inputn - (if down != 0 then 1 else 0) >= n then {
     inputs[inputn] = i
     inputn = inputn + 1
+    changed = true
   } else if !saidinputs then {
     print "ui: more than 128 button presses, releases and keys wait for a description: the rest are lost\n"
     saidinputs = true
   }
-  changed = true
 }
 
 -- The next field described takes the keys.
@@ -1593,7 +1603,7 @@ fn handle m scene.Msg = {
       }
     } else if kind == scene.MsgPointer then pointer (try decode scene.Pointer m) else if kind == scene.MsgKey then {
       let k = try decode scene.Key m
-      if k.value != scene.KeyUp then enqueue Input { code = k.code, mods = k.modifiers, gesture = k.gesture }
+      if k.value != scene.KeyUp then enqueue Input { code = k.code, mods = k.modifiers, gesture = k.gesture } 1
     } else if kind == scene.MsgScrolled then {
       let s = try decode scene.Scrolled m
       if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
@@ -1616,9 +1626,9 @@ fn pointer p scene.Pointer = {
   let id = int p.node
   let left = p.button == scene.BUTTON_LEFT
   if id < 1 || id >= sent.len || !sent[id].live then {
-    if p.what == scene.PointerUp && left && (down != 0 || held != 0) then {
+    if p.what == scene.PointerUp && left && down != 0 then {
       down = 0
-      enqueue Input { kind = ReleaseInput }
+      enqueue Input { kind = ReleaseInput } 1
     }
     return
   }
@@ -1630,12 +1640,14 @@ fn pointer p scene.Pointer = {
     if hover == owner then hover = 0
     changed = true
   } else if p.what == scene.PointerDown && left then {
-    down = owner
-    enqueue Input { kind = PressInput, owner = owner, x = p.x }
-  } else if p.what == scene.PointerUp && left then {
+    let before = inputn
+    enqueue Input { kind = PressInput, owner = owner, x = p.x } 2
+    if inputn > before then down = owner
+  } else if p.what == scene.PointerUp && left && down != 0 then {
     let inside = p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h
-    enqueue Input { kind = ReleaseInput, owner = (if down == owner && inside then owner else 0) }
+    let clicked = down == owner && inside
     down = 0
+    enqueue Input { kind = ReleaseInput, owner = (if clicked then owner else 0) } 1
   }
 }
 

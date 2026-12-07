@@ -477,7 +477,8 @@ or the one the program gave them (`std.ui.grab`); a press on anything else
 leaves them where they are. `std.ui.letgo` takes them from the field, and
 Escape typed in it does too. While no field has them the keys are the
 program's: its description reads the ones that came since the last,
-up to the next press, which a description reads alone, and any a field
+up to the next press, which a description reads alone, and at most 64
+(`KEYS`), the rest waiting for the next description, and any a field
 left after an Enter (`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
 and takes out what it read (`std.ui.used`), so that a field that takes the
 keys in the same description edits only the rest, and a description
@@ -502,7 +503,10 @@ before it took effect. A list whose rows a click can change keys them
 with `std.ui.key`, so that a click waiting behind that click lands on
 the row that was clicked; rows keyed by their place can shift under a
 waiting click, as they can under any click on a frame older than the
-program's state.
+program's state. The kit holds 128 button downs, ups and keys waiting
+for descriptions; what comes past them is lost and the log says so, and
+a down is kept only with room for its up, so that a press read always
+ends.
 A scroll box's offset is the compositor's, moved by the wheel, and the
 kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its

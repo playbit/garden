@@ -12,8 +12,9 @@
 -- one description are 70, in two descriptions of KEYS. A click that waits
 -- is read by its press's key after the clicks before it took effect:
 -- rows keyed by std.ui.key, each with a press that deletes it, lose the
--- two clicked. 65 clicks are 64, and the log says that the rest are lost.
--- No compositor:
+-- two clicked. 63 clicks, a key and one more click fill the 128 inputs
+-- but for the last click's up: its down is lost, with a line on the log,
+-- so that no press is left held. No compositor:
 -- ./run.sh incognito=1 _build/tests/pressclicks.g.bin
 -- run: pressclicks: next frame: 1 click, due true
 -- run: pressclicks: next frame: 2 clicks, due true
@@ -27,7 +28,7 @@
 -- run: pressclicks: A has the keys, then 70 x: A has 70
 -- run: pressclicks: rows 10 20 30 40 keyed by value, deletes on rows 0 and 1: 30 40
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
--- run: pressclicks: 65 clicks: 64 clicked, due false
+-- run: pressclicks: 63 clicks, x, a click: 63 clicked, held false, due false
 
 global button u32
 global fielda u32
@@ -70,10 +71,12 @@ fn main = {
   deleterows ()
   frame ()
   clicks = 0
-  for _ in 0..65 { click button }
+  for _ in 0..63 { click button }
+  key KEY_X
+  click button
   for _ in 0..70 { if ui.changed then frame () }
-  print "pressclicks: 65 clicks: " clicks " clicked, due " ui.changed "\n"
-  assert clicks == 64 && !ui.changed
+  print "pressclicks: 63 clicks, x, a click: " clicks " clicked, held " (ui.held != 0) ", due " ui.changed "\n"
+  assert clicks == 63 && ui.held == 0 && !ui.changed
 }
 
 -- Two fields and a key, before one description, in three orders; a key
