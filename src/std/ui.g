@@ -294,6 +294,7 @@ type El = rec
   rows int,
   rowfirst int,
   rowlast int,
+  rowscroll int,
   cursor int,
   node u32,
   gx int,
@@ -442,6 +443,19 @@ fn list k int, b Box, n int, rowh int, body (fn int) = {
   rowsend n last rowh
 }
 
+-- The row the next list described is to have in view, -1 for none; and
+-- once a list was described with one, that list's key and the row,
+-- which outlive a description again, until the description is sent.
+global wantrow int = -1
+
+global rowkey u64 = 0
+global rowwish int = 0
+
+-- The next list described is scrolled, as little as shows it, to have
+-- row i in view: a row picked by a key or from elsewhere, which may be
+-- far from the rows the list last described.
+fn rowto i int = { wantrow = i }
+
 -- A list's box entered and the room of the rows before the first one
 -- described: which rows to describe, from where the scene has the list
 -- scrolled to and how tall it last was, the window's height before it
@@ -461,6 +475,18 @@ fn rows k int, b Box, n int, rowh int -> int, int = {
   if g != 0 && sent[g].shown then {
     off = int (-sent[g].n.scrolly)
     view = int sent[g].n.h
+  }
+  if wantrow >= 0 then {
+    rowkey = els[current].key
+    rowwish = wantrow
+  }
+  wantrow = -1
+  if rowkey == els[current].key && rowwish < n then {
+    let above = rowwish * rowh
+    let below = above + rowh + 2 * padh current
+    if above < off then off = above else if below > off + view then off = below - view
+    off = clamp off 0 (max 0 (n * rowh + 2 * padh current - view))
+    els[current].rowscroll = off + 1
   }
   let top = max 0 (off - padh current)
   let first = clamp (top / rowh - OVERSCAN) 0 n
@@ -1552,6 +1578,7 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
     }
   }
   if els[i].b.scroll && revealing > i then bring i (ref n)
+  if els[i].rowscroll > 0 then n.scrolly = clampf (-f32 (els[i].rowscroll - 1)) (f32 (min 0 (hh - extent i))) 0
   let moves = els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   if moves then motion i (ref n)
   if queue g n 0 0 && moves then {
@@ -1866,6 +1893,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   saiddropped = dropped
   revealkey = 0
   revealing = -1
+  rowkey = 0
   orders ()
   for j in 0..nout {
     let o = ref outs[j]

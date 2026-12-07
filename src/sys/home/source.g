@@ -53,8 +53,8 @@ fn columns mw int = {
   if levels == 0 then levels = 1
   let names = !onconcluded
   std.ui.box std.ui.Box { row = true, w = std.ui.FILL, h = COLUMNS, scroll = true, tail = true } {
-    columnbox 0 false { threadcolumn () }
-    if concluded then columnbox 1 false { concludedcolumn () }
+    columnbox 0 false { scrolling { threadcolumn () } }
+    if concluded then columnbox 1 false { scrolling { concludedcolumn () } }
     if names && data.live && data.rootlisted == data.Refused then empty (look.max COLUMNW (mw - 2 * COLUMNW)) else if names then {
       for k in 0..levels { columnbox (10 + k) (k == levels - 1) { column k } }
     }
@@ -68,7 +68,7 @@ fn columnbox k int, last bool, body (fn) = {
   use std.ui
   ui.key k
   ui.box ui.Box { row = true, w = COLUMNW, h = ui.FILL } {
-    ui.box ui.Box { w = COLUMNW - 1, h = ui.FILL, padx = 8, pady = 8, scroll = true } {
+    ui.box ui.Box { w = COLUMNW - 1, h = ui.FILL } {
       if last && bringcolumn then {
         ui.reveal ()
         bringcolumn = false
@@ -77,6 +77,12 @@ fn columnbox k int, last bool, body (fn) = {
     }
     ui.rect ui.Box { w = 1, h = ui.FILL, color = look.RULE }
   }
+}
+
+-- What a column's rows are in: a box that scrolls, padded from the
+-- column's edges, for the columns whose rows are few.
+fn scrolling body (fn) = std.ui.box std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, padx = 8, pady = 8, scroll = true } {
+  body ()
 }
 
 -- The first column: main and stable, the open threads, Concluded Threads
@@ -349,38 +355,51 @@ fn isns e int -> bool = data.entries[e].kind == data.Namespace || data.entries[e
 
 -- A window is at most 4,096 elements and 4,096 scene nodes (ui), and what
 -- is described last is what does not fit: the thread panel and its
--- composer. So the lists of any length stop while there is room for what
--- comes after them, by the count of elements so far: the columns' rows at
--- ROWSTOP, which the columns share in their order and which holds a
--- namespace of some 400 definitions, and a page's lines at PAGESTOP, which
--- leaves the panel a thousand. What a list left out it says.
-const ROWSTOP int = 1900
-
+-- composer. A column's rows are a list, which describes the rows in
+-- view however many the namespace has. A page's lines stop at PAGESTOP,
+-- by the count of elements so far, which leaves the panel a thousand,
+-- and the page says what it left out.
 const PAGESTOP int = 2900
 
 -- The entries of the namespace at level of the path, the root's at 0, a
--- row each; under the root's the button that adds a namespace by hash.
+-- row each, in a list: the block is run for the rows in view, each found
+-- from the one before it, so a column costs one pass over the entries.
+-- The row picked by a key or from a link is brought into view, wherever
+-- it is in the list. Over the root's rows, the button that adds a
+-- namespace by hash, which stays while they scroll.
 fn column level int = {
   use std.ui
   let parent = if level == 0 then data.ROOT else path[level - 1]
   data.wantcolumn parent
   if level == 0 && data.live then {
-    sharing.addbutton ()
-    ui.rect ui.Box { h = 8 }
-  }
-  var more = 0
-  for e in 0..data.nentries {
-    if data.entries[e].parent == parent then {
-      if ui.count < ROWSTOP then entryrow level e else more = more + 1
+    ui.box ui.Box { w = ui.FILL, padx = 8 } {
+      ui.rect ui.Box { h = 8 }
+      sharing.addbutton ()
     }
   }
-  if more > 0 then ui.text (look.num2 more " more, not shown") look.GREY
+  var n = 0
+  var focus = -1
+  for e in 0..data.nentries {
+    if data.entries[e].parent == parent then {
+      if level == depth - 1 && path[level] == e then focus = n
+      n = n + 1
+    }
+  }
+  if bringrow && focus >= 0 then {
+    ui.rowto focus
+    bringrow = false
+  }
+  var seen = -1
+  var e = -1
+  ui.list 1 ui.Box { w = ui.FILL, h = ui.FILL, padx = 8, pady = 8 } n look.ROW ({ i =>
+    while seen < i {
+      e = e + 1
+      if data.entries[e].parent == parent then seen = seen + 1
+    }
+    entryrow level e
+  })
 }
 
--- Entry e in the column of level: its kind's icon, its name and what
--- follows it dim, a dot when it has changes in the current thread, and the
--- chevron of a namespace. Black when selected, grey when on its path.
--- A press on it gives the browser the keys.
 fn entryrow level int, e int = {
   let focused = level == depth - 1 && path[level] == e
   let onpath = level < depth - 1 && path[level] == e
@@ -388,10 +407,6 @@ fn entryrow level int, e int = {
     use std.ui
     if p.held || p.clicked then ui.letgo ()
     if p.clicked then selectnode level e
-    if focused && bringrow then {
-      ui.reveal ()
-      bringrow = false
-    }
     ui.icon (look.kindicon data.entries[e].kind) focused
     ui.text data.entries[e].name (look.ink focused)
     ui.cut data.entries[e].sig (if focused then look.WHITE else look.GREY) ui.Start
@@ -637,7 +652,8 @@ fn nodepage e int, w int = {
       let cols = look.max 1 ((w - 2 * PADX) / std.text.departure.CELLW)
       real.fitto cols
       let full = data.fullname e
-      code data.nodetext cols (space full)
+      let version = ui.mix (ui.mix (u64 data.nodeserial) (u64 data.nodetext.len)) (ui.mix (u64 data.nrefs) (u64 cols))
+      ui.memo 1 version ui.Box { w = ui.FILL } { code data.nodetext cols (space full) }
     }
   }
 }
