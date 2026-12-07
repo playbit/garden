@@ -74,18 +74,32 @@ global pointers int
 global keys int
 global first u64
 
--- The grid as the tile last said fits it: its columns, its rows and the
--- step from one row to the next.
-global cols int = 4
+-- The tile's width, as the INFO it was last laid out by said it.
+global width u32
 
-global rows int = 3
-global step int = 120
+-- The tile's height, as that INFO said it.
+global height u32
+
+-- The grid's columns, as many as fit the tile.
+global cols int
+
+-- The grid's rows, enough for every rect in those columns.
+global rows int
+
+-- The step from one row of the grid to the next.
+global step int
+
+-- The height of a rect, which leaves a gap of 20 under it in a row.
+global tall int
 
 -- The tile of an INFO laid out: the ground over all of it; the grid in
 -- as many columns 160 apart as fit beside a margin of 40, at most four,
 -- its rows 120 apart, or closer where the tile is too short for them
--- and the line; and the line under them.
+-- and the line, but never under 30, its rects as tall as that leaves
+-- room for, at most 80; and the line under them.
 fn layout ring view byte, info std.scene.Info = {
+  width = info.w
+  height = info.h
   std.scene.put ring std.scene.Node { id = BACKGROUND_ID, kind = std.scene.Rect, w = info.w, h = info.h, color = BACKGROUND } ""
   cols = (int info.w - 40) / 160
   if cols > 4 then cols = 4
@@ -93,12 +107,18 @@ fn layout ring view byte, info std.scene.Info = {
   rows = (RECTS + cols - 1) / cols
   step = 120
   if 60 + rows * step + 40 > int info.h then step = (int info.h - 100) / rows
+  if step < 30 then step = 30
+  tall = step - 20
+  if tall > 80 then tall = 80
   for i in 0..RECTS { rect ring i }
   line ring
 }
 
--- An INFO it did not ask for: its tile's new size, printed and laid out.
+-- An INFO it did not ask for: a size other than the tile's, printed and
+-- laid out; one that says only a new period changes nothing, the frames
+-- counted from the first INFO's period.
 fn resized ring view byte, info std.scene.Info = {
+  if info.w == width && info.h == height then return
   print CLICKER "tile " info.w "x" info.h "\n"
   layout ring info
 }
@@ -127,13 +147,13 @@ fn key k std.scene.Key = {
 }
 
 -- Rect i of the grid, on or off: a node whose unnamed fields are zero.
-fn rect ring view byte, i int = std.scene.put ring std.scene.Node { id = FIRST_RECT + u32 i, kind = std.scene.Rect, x = i32 (40 + i % cols * 160), y = i32 (60 + i / cols * step), w = 120, h = 80, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
+fn rect ring view byte, i int = std.scene.put ring std.scene.Node { id = FIRST_RECT + u32 i, kind = std.scene.Rect, x = i32 (40 + i % cols * 160), y = i32 (60 + i / cols * step), w = 120, h = u32 tall, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
 
--- The rect clicked last, 0 for none, and when: from the first pointer
--- message, to 10 ms, so that a scripted boot's frames hash the same as
--- the last boot's.
+-- The rect clicked last, 0 for none.
 global clicked u32
 
+-- When it was clicked: from the first pointer message, to 10 ms, so that
+-- a scripted boot's frames hash the same as the last boot's.
 global when u64
 
 -- The line under the grid: which rect was clicked last and when.
