@@ -1,17 +1,17 @@
 -- tests.barpointer: what a client hears of the pointer around its
 -- scroll groups' bars (cell/scene.h, "Scrollbars"), which the
 -- compositor routes. A client of the compositor with a list, a list
--- with a list in it that reaches under its bar, a list a little over
--- 20 units high, one whose scroll ends between two pixels, and a box,
--- driven by
+-- with a list in it that reaches under its bar and a thin row that
+-- scrolls sideways, a list a little over 26 units high, two whose
+-- scroll ends between two pixels, one that grows, and a box, driven by
 -- tests/barpointer.input:
 --   ./run.sh incognito=1 compositor=0 gpu=2 input=tests/barpointer.input \
 --     _build/apps/compositor.g.bin _build/tests/barpointer.g.bin _build/apps/gpu.bin
 -- It checks each pointer message and each scroll it is told against
--- the script's, in order, and ends at the right button's press on the
--- box. A move it is told of is not in the script: where the pointer
+-- the script's, in order, and ends at the last of them. A move it is
+-- told of is not in the script: where the pointer
 -- came onto a node says where it was.
--- run: barpointer: a client heard the pointer leave for a bar and nothing of it there, its group scrolled by a press beside the thumb and by the thumb's drag while the left button held it, a bar there for a press as it went and over a list inside its list, no bar of that list for a wheel on the outer one's, nothing from the drag of a thumb with no room on its rail, and a drag to the end no further than the wheel goes: passed
+-- run: barpointer: a client heard the pointer leave for a bar and nothing of it there, its group scrolled by a press beside the thumb and by the thumb's drag while the left button held it, a bar there for a press as it went and over a list inside its list, no bar of that list for a wheel on the outer one's, nothing from the drag of a thumb with no room on its rail, a drag to the end as far as the wheel goes and no further, as its group grows too, and a list's bars still there after the wheel on a thin row in it: passed
 type Heard = rec what int, node int, v int
 
 global wants buffer 64 Heard = buffer 64 Heard
@@ -57,6 +57,18 @@ fn want what int, node int, v int = { push wants Heard { what, node, v } }
 -- 5700: a press beside the thumb. 5800: the drag past the rail's end
 -- scrolls to the end, 199.8, and not to the pixel past it.
 -- 6000: the box. 6100: the right button on it.
+-- 6200: onto the box of a list whose end, 199.2, is no whole pixel.
+-- 6220: the wheel. 6400: its bar, on the thumb. 6500: a press. 6600:
+-- the drag past the rail's end scrolls to the end, and 6800: the wheel
+-- there finds no more to scroll.
+-- 7000: onto the box of a list that grows from 100 to 200 over a
+-- minute. 7020: the wheel. 7200: its bar. 7300: a press beside the
+-- thumb near the rail's end scrolls as far as the wheel may, 100, and
+-- no further.
+-- 7500: onto the second list's box. 7520: the wheel, and that list's
+-- bars show. 7700: the wheel sideways on the thin row in it, which
+-- has no bar. 8100: the list's bar is there still, and 8200: a press
+-- beside its thumb.
 fn script = {
   want ENTER 2 150
   want SCROLLED 1 (-50)
@@ -92,6 +104,21 @@ fn script = {
   want SCROLLED 40 (-199)
   want ENTER 20 50
   want DOWN 20 3
+  want UP 20 3
+  want LEAVE 20 0
+  want ENTER 51 50
+  want SCROLLED 50 (-10)
+  want LEAVE 51 0
+  want SCROLLED 50 (-199)
+  want ENTER 61 50
+  want SCROLLED 60 (-10)
+  want LEAVE 61 0
+  want SCROLLED 60 (-100)
+  want ENTER 13 30
+  want SCROLLED 10 (-844)
+  want SCROLLED 14 0
+  want LEAVE 13 0
+  want SCROLLED 10 (-450)
 }
 
 fn main = {
@@ -111,10 +138,16 @@ fn main = {
   scene.put bytes scene.Node { id = 13, parent = 10, kind = scene.Box, w = 300, h = 1200, color = 0x3C0000003C000000, flags = scene.NODE_INPUT } ""
   scene.put bytes scene.Node { id = 11, parent = 10, order = 1, kind = scene.Group, x = 50, y = 50, w = 240, h = 150, contenth = 600, flags = scene.NODE_SCROLL } ""
   scene.put bytes scene.Node { id = 12, parent = 11, kind = scene.Box, w = 240, h = 600, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
-  scene.put bytes scene.Node { id = 30, kind = scene.Group, x = 150, y = 400, w = 300, h = 20.4, contenth = 40, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 14, parent = 10, order = 2, kind = scene.Group, x = 20, y = 990, w = 200, h = 12, contentw = 600, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 30, kind = scene.Group, x = 150, y = 400, w = 300, h = 26.8, contenth = 400, flags = scene.NODE_SCROLL } ""
   scene.put bytes scene.Node { id = 40, kind = scene.Group, x = 150, y = 430, w = 300, h = 100.2, contenth = 300, flags = scene.NODE_SCROLL } ""
   scene.put bytes scene.Node { id = 41, parent = 40, kind = scene.Box, w = 300, h = 300, color = 0x3C003C0000003C00, flags = scene.NODE_INPUT } ""
-  scene.put bytes scene.Node { id = 31, parent = 30, kind = scene.Box, w = 300, h = 40, color = 0x3C0000003C003C00, flags = scene.NODE_INPUT } ""
+  scene.put bytes scene.Node { id = 31, parent = 30, kind = scene.Box, w = 300, h = 400, color = 0x3C0000003C003C00, flags = scene.NODE_INPUT } ""
+  scene.put bytes scene.Node { id = 50, kind = scene.Group, x = 500, y = 400, w = 300, h = 100.8, contenth = 300, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 51, parent = 50, kind = scene.Box, w = 300, h = 300, color = 0x3C0000003C000000, flags = scene.NODE_INPUT } ""
+  scene.put bytes scene.Node { id = 60, kind = scene.Group, x = 850, y = 400, w = 300, h = 100, contenth = 300, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 61, parent = 60, kind = scene.Box, w = 300, h = 300, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
+  scene.put bytes scene.Node { id = 60, kind = scene.Group, x = 850, y = 400, w = 300, h = 200, contenth = 300, flags = scene.NODE_SCROLL, curve = scene.Linear, duration = 60000 } ""
   scene.put bytes scene.Node { id = 20, kind = scene.Box, y = 400, w = 100, h = 100, color = 0x3C003C003C003C00, flags = scene.NODE_INPUT } ""
   loop {
     try send out (encode scene.Up { kind = scene.MsgPresent })
@@ -154,7 +187,7 @@ fn heard what int, node int, v int = {
   }
   seen = seen + 1
   if seen == wants.len then {
-    print "barpointer: a client heard the pointer leave for a bar and nothing of it there, its group scrolled by a press beside the thumb and by the thumb's drag while the left button held it, a bar there for a press as it went and over a list inside its list, no bar of that list for a wheel on the outer one's, nothing from the drag of a thumb with no room on its rail, and a drag to the end no further than the wheel goes: passed\n"
+    print "barpointer: a client heard the pointer leave for a bar and nothing of it there, its group scrolled by a press beside the thumb and by the thumb's drag while the left button held it, a bar there for a press as it went and over a list inside its list, no bar of that list for a wheel on the outer one's, nothing from the drag of a thumb with no room on its rail, a drag to the end as far as the wheel goes and no further, as its group grows too, and a list's bars still there after the wheel on a thin row in it: passed\n"
     exit 0
   }
 }

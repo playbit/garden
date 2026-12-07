@@ -50,3 +50,22 @@
 6000 move 50 450
 6100 down right
 6150 up right
+6200 move 550 420
+6220 wheel 0 -10
+6400 move 792 420
+6500 down left
+6600 move 792 700
+6700 up left
+6750 move 792 420
+6800 wheel 0 -500
+7000 move 900 450
+7020 wheel 0 -10
+7200 move 1142 490
+7300 down left
+7400 up left
+7500 move 430 150
+7520 wheel 0 10
+7700 wheel -10 0
+8100 move 692 150
+8200 down left
+8250 up left

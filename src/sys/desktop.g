@@ -597,10 +597,11 @@ const CURSOR str = "#          ##         #.#        #..#       #...#      #....
 -- nowhere: a group at its end moves no other. Its bars show in place of
 -- any other group's, but not while the pointer is on a bar of that one or
 -- a button holds one: the band is over what the wheel scrolls there, and
--- a drag goes on wherever the pointer is.
+-- a drag goes on wherever the pointer is. A group with no bar, a thin
+-- row, takes no other's place: the bars that show stay.
 fn wheel h std.scene.host.Hit, axis u32, delta f32 = {
-  use std.scene.store
-  let i = std.scene.host.scrollnode h
+  use std.scene.store std.scene std.scene.host
+  let i = host.scrollnode h
   if i < 0 then return
   let cur = store.nodes[i].cur[if axis == 0 then store.SY else store.SX]
   let clip = if axis == 0 then store.nodes[i].n.h else store.nodes[i].n.w
@@ -608,6 +609,8 @@ fn wheel h std.scene.host.Hit, axis u32, delta f32 = {
   let got = std.paint.low (std.paint.high (cur + delta) (clip - content)) 0
   if got == cur then return
   scrolled h i (int axis) got
+  let scale = host.snapshots[host.visible].frame.scale
+  if !((store.rail i 0 false scale).span > 0) && !((store.rail i 1 false scale).span > 0) then return
   if !samegroup h barsat then {
     if target.bar != 0 && samegroup target barsat then return
     unbar ()
@@ -723,9 +726,11 @@ fn barpress = {
 }
 
 -- The bar held is dragged to where the pointer is: its group scrolled
--- as far along what it may go as the thumb is along its rail, and no
--- further than the wheel takes it. A thumb with less than a pixel of
--- its rail to go along, a short edge's, scrolls nothing.
+-- as far along what it may go as the thumb is along its rail, on whole
+-- pixels, but at the rail's end to the end the wheel takes it to, which
+-- need be no whole pixel, and never further than the wheel does, by
+-- the record's size where the group's is in motion. A thumb with less
+-- than a pixel of its rail to go along, a short edge's, scrolls nothing.
 fn bardrag = {
   use std.scene.store std.scene std.scene.host std.paint
   let i = host.scrollnode grab
@@ -738,7 +743,10 @@ fn bardrag = {
   let room = r.span - r.thumb
   if !(room * scale >= 1) then return
   let done = paint.low 1 (paint.high 0 ((p - bargrab - r.start) / room))
-  let got = -paint.low r.more (store.snap (done * r.more) scale)
+  let clip = if axis == 0 then store.nodes[i].n.h else store.nodes[i].n.w
+  let content = if axis == 0 then store.nodes[i].n.contenth else store.nodes[i].n.contentw
+  let most = paint.high 0 (paint.low r.more (content - clip))
+  let got = if done < 1 then -paint.low most (store.snap (done * r.more) scale) else -most
   if got != store.nodes[i].cur[if axis == 0 then store.SY else store.SX] then scrolled grab i axis got
 }
 
