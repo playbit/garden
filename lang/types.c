@@ -712,13 +712,16 @@ static int same_bytes(const struct checker* ck, uint32_t from, uint32_t to, int 
  * 2026-12-07): any other conversion of the element, an arr as a view, an
  * int as an opt int, a variant as its packed enum, a channel end as a cap,
  * is refused rather than made under the tag; the program unwraps the opt
- * instead. */
+ * instead. Two named types fit neither way, as in fits. */
 static int opt_keeps(const struct checker* ck, uint32_t from, uint32_t to, int wanted) {
     if (from == TY_ERR || from == TY_NEVER || to == TY_ERR || same_bytes(ck, from, to, wanted)) {
         return 1;
     }
     const struct type* f = &ck->types[from];
     const struct type* t = &ck->types[to];
+    if (f->name != 0 && t->name != 0) {
+        return 0;
+    }
     return (f->kind == TY_CAP && t->kind == TY_CAP && t->a == CAP_ANY)
         || (f->kind == TY_REF && t->kind == TY_LINK && f->a == t->a);
 }
