@@ -1,7 +1,7 @@
 -- std.ui: the kit (docs/home.md 5). A program describes its whole window by
 -- calls each time something changed, from the top: boxes, rows and
--- columns, open and closed around their children, text, icons and the
--- controls made of them. It keeps no widgets. The kit lays the
+-- columns, each with a block that describes its children, text, icons
+-- and the controls made of them. It keeps no widgets. The kit lays the
 -- description out, compares the scene nodes it makes with what the
 -- compositor holds, sends the records that differ and presents. The
 -- kit's state is globals of ui: a program has one window.
@@ -23,10 +23,26 @@
 --
 -- The description, inside std.ui.frame's block; the window is a column:
 --
---     std.ui.open b std.ui.Box               a box; what follows is its children until
---     std.ui.close ()
---     std.ui.box b std.ui.Box                a box with no children: a spacer, a swatch
---     std.ui.rule color u64              a line one unit thick across the open box
+--     std.ui.box b std.ui.Box { ... }        a box; the block describes its children
+--     std.ui.rect b std.ui.Box               a box with no children: a spacer, a swatch
+--     std.ui.list k int, b std.ui.Box, n int, rowh int { i => ... }
+--                                    a column that scrolls, of n rows each rowh high:
+--                                    the block describes row i as one box, and is run
+--                                    for the rows in view and eight before and after
+--                                    them, whatever n is; a row keeps its nodes by its
+--                                    number, or by the std.ui.key or press its box has
+--     std.ui.rowto i int                 the next list described is scrolled, as little
+--                                    as shows it, to have row i in view
+--     std.ui.memo k int, version u64, b std.ui.Box { ... }
+--                                    a box whose children are kept: the block is not
+--                                    run again while version is what it was at the
+--                                    description before, and what it described then
+--                                    stands, its nodes untouched; it is run all the
+--                                    same while the pointer or a press is on something
+--                                    in it or a field in it has the keys, when keys
+--                                    wait, when a list asked for rows, and when it
+--                                    holds rich text (std.ui.latin)
+--     std.ui.rule color u64              a line one unit thick across the box it is in
 --     std.ui.text s str, color u64       a line of text, as wide as it is long
 --     std.ui.para s str, color u64       text wrapped to the width it is given (FILL)
 --     std.ui.paraheight s str, color u64, lineheight int   the same with a given line height
@@ -40,8 +56,12 @@
 --                                    client's tile; dim, in grey at half its brightness:
 --                                    a home's alone, one box a cell
 --     std.ui.key k int                   the key of the next element, k >= 0
---     std.ui.press k int, b std.ui.Box -> std.ui.Press   a pressable box keyed k, open; close it
---     std.ui.paint color u64             the open box's colour, set after press
+--     std.ui.press k int, b std.ui.Box { p => ... } -> std.ui.Press
+--                                    a pressable box keyed k; the block describes its
+--                                    children and is given what happened to it, and
+--                                    so is the caller
+--     std.ui.paint color u64             the colour of the box whose block this is, for
+--                                    a press that says what happened to it
 --     std.ui.field k int, f ref std.ui.Field, b std.ui.Box, color u64 -> bool   true at an Enter;
 --                                    the keys after it wait for the next description
 --     std.ui.hinted k, f, b, color, hint str, hintcolor u64 -> bool
@@ -60,8 +80,8 @@
 --     std.ui.used n int                  the first n of them read: taken out, so that a
 --                                    field that takes the keys now (std.ui.grab) edits
 --                                    those after them
---     std.ui.reveal ()                   the box open now brought into view in every
---                                    scroll box it is in, once, when this
+--     std.ui.reveal ()                   the box whose block this is brought into view
+--                                    in every scroll box it is in, once, when this
 --                                    description is sent
 --
 -- Outside a description, a home's alone:
@@ -78,10 +98,21 @@
 -- gap between children; along and across, Start, Center or End; color,
 -- straight linear P3 RGBA16Float (std.scene.Node), 0 for none; radius, its
 -- corners', in units; border and bordercolor, a band that wide inside its
--- edge, over its colour; curve, with duration in milliseconds and for a
--- spring bounce, by which the box's own rectangle, corners and colours
--- reach what a later description gives them (cell/scene.h, "Motion"),
--- what is in the box being placed at once; clip; scroll, along the box's
+-- edge, over its colour; minw, maxw, minh and maxh, which its size stays
+-- within whichever way it got it, 0 for none: of the children that share
+-- what a parent has left, those whose even share is past a maximum or
+-- short of a minimum are given that first and the others share the
+-- rest, and where they leave room the parent's along places them in it;
+-- curve, with duration in milliseconds and for a spring bounce, by which
+-- the box reaches the place, size, corners and colours a later
+-- description gives it (cell/scene.h, "Motion"), taking what is in it
+-- along: such a box is a group of its own in the scene, and its
+-- children are placed in it at once unless they have curves of theirs;
+-- enterx, entery and exitx, exity, for a box with a curve, where it
+-- comes in from when a description first has it and where it goes out
+-- to when one no longer does, in units from its place: it goes out by
+-- itself, the scene taking it when it is there, and its key is free at
+-- once, so a box shown again while it goes comes in anew; clip; scroll, along the box's
 -- axis by the wheel, which the compositor does and the kit keeps; tail,
 -- for a scroll box, that it starts at its end and stays there while the
 -- content grows, unless the wheel moved it away: a conversation.
@@ -105,7 +136,10 @@
 -- keyed by their place can shift under a waiting click, as they can
 -- under any click on a frame older than the program's state. A click
 -- that changes state calls std.ui.again so that the rows already
--- described show it.
+-- described show it. A block is left at its end, or by a plain return,
+-- which leaves the block and not the function it is in: a return from
+-- the function out of a block (return x from f) would leave the box
+-- entered, and ends the program.
 -- The field last pressed has the keys,
 -- or the one std.ui.grab gave them; a press on anything else leaves them
 -- where they are. std.ui.letgo takes them from the field, and so does Escape
@@ -153,25 +187,24 @@
 --     }
 --
 --     fn screen = {
---       std.ui.open std.ui.Box { row = true, w = std.ui.FILL, h = std.ui.FILL }
---       std.ui.open std.ui.Box { w = 240, h = std.ui.FILL, color = GREY, pad = 8, gap = 2 }
---       for i in 0..names.len {
---         let p = std.ui.press i std.ui.Box { row = true, w = std.ui.FILL, h = 24, padx = 8, gap = 8, across = std.ui.Center }
---         if p.clicked && selected != i then {
---           selected = i
---           std.ui.again ()
+--       use std.ui
+--       ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
+--         ui.list 1 ui.Box { w = 240, h = ui.FILL, color = GREY, pad = 8 } names.len 24 { i =>
+--           ui.press i ui.Box { row = true, padx = 8, gap = 8, across = ui.Center } { p =>
+--             if p.clicked && selected != i then {
+--               selected = i
+--               ui.again ()
+--             }
+--             if selected == i then ui.paint BLACK
+--             ui.icon ui.icons.File (selected == i)
+--             ui.text names[i] (if selected == i then WHITE else BLACK)
+--           }
 --         }
---         if selected == i then std.ui.paint BLACK
---         std.ui.icon std.ui.icons.File (selected == i)
---         std.ui.text names[i] (if selected == i then WHITE else BLACK)
---         std.ui.close ()
+--         ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
+--           ui.para about INK
+--           if ui.field 1 (ref query) ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = WHITE } INK then search ()
+--         }
 --       }
---       std.ui.close ()
---       std.ui.open std.ui.Box { w = std.ui.FILL, h = std.ui.FILL, pad = 16, gap = 12, scroll = true }
---       std.ui.para about INK
---       if std.ui.field 1 (ref query) std.ui.Box { w = std.ui.FILL, h = 24, padx = 6, pady = 4, color = WHITE } INK then search ()
---       std.ui.close ()
---       std.ui.close ()
 --     }
 
 -- ---- The description: boxes, text, icons ----

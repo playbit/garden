@@ -33,7 +33,7 @@ The steps of section 4 are what is not. Namespace names are proposals.
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
 | Not drawn | Shadows, group opacity, a group's rounded clip | home.md 5 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
-| Kit | Describe the window on change, lay out, reconcile by key, send changed records, in one file of 1,700 lines | `std.ui` |
+| Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
 | Structure | Three layers (3.1): the painter, the scenes with their resources and walk, and the host with its clients and protocol. A cell's scenes are named by index and share one table of resources | `std.paint`, `std.scene.store`, `std.scene.host` |
 | Budget | 1,000 rects within a 4 ms compositor turn. The draw is 0.20 ms of it, and a frame of them 128,640 bytes of the GPU ring | m7.md 8, criterion 10 · [float records](measurements/ui-floats.md) |
 | `std.wgpu` | Render and compute passes, textures as attachments. No texture-to-texture copy, no async pipeline creation | `src/std/wgpu/` |
@@ -230,9 +230,9 @@ scroll, radii and color. Opacity joins them with the scopes of 3.5.
   as `requestAnimationFrame` does, and is told once. A present is still
   answered.
 
-`std.ui.Box` names a curve for its own rectangle, corners and colours.
-What is in a box is placed at once: a box that moves with its content
-is the client library's (3.11).
+A `std.ui.Box` names a curve for its place, size, corners and colours,
+and moves with what is in it: the library gives it a group of its own
+(3.11).
 
 ### 3.5 Scopes and layers
 
@@ -398,13 +398,24 @@ the program describes its window when state changed, the library lays
 it out, reconciles by key and sends what differs. Layout stays in the
 program, with text it only shows shaped there for measuring. G's
 trailing blocks are statically bound (docs/lang.md), which is enough to
-give that API structure:
+give that API structure ([the kit](home.md#5-the-kit-stdui)):
 
-- A container takes its children as a block, in place of `open` and
-  `close`.
-- A list takes a block per row and runs it only for rows in view.
-- A keyed block whose inputs did not change is not run, and its nodes
-  stay.
+- A container takes its children as a block: `std.ui.box b { ... }`.
+- A list takes a block per row and runs it only for rows in view:
+  `std.ui.list`. Its rows are one height. Rows of their own heights, a
+  conversation's, are still described whole.
+- A keyed block whose version did not change is not run, and its nodes
+  stay: `std.ui.memo`. It holds no rich text yet, which the kit shapes
+  anew at each description, so a conversation's bubbles are not kept.
+- A box with a curve is a group of its own in the scene and moves with
+  what is in it. It says where it comes in from and goes out to, and
+  the scene takes it when it has gone (3.4). **Debt:** a box shown
+  again while it goes out comes in anew beside the one going. The wire
+  lets a put take a going node back, but the kit frees a going node's
+  key at once, since nothing tells it when the scene has taken the
+  node. Taking it back needs the kit to keep such nodes by key for as
+  long as the motion lasts, by its own count of the time.
+- A box's size stays within a minimum and a maximum.
 
 A control's call still returns what happened to it. Handlers as values
 would need closures that escape, which G's static stacks, no-recursion
@@ -436,7 +447,6 @@ step's caller. Home follows its design in Figma, the file home.md names.
 
 | Step | Change | Done when |
 |---|---|---|
-| 4 | The client library of 3.11: blocks, presence, minimum and maximum sizes | Home and the gallery are written on it and `std.ui`'s old surface is gone |
 | 5 | The scene's own behaviour (3.9), one at a time: states, scrollbars, child surfaces and menus with a box's shadow, plain text fields (3.10) | Each has a gallery page and a scripted input test. A hover and a typed character cost the program no turn. A shadow's samples match the Gaussian integral. Home's composer and thread menu use them, and `std.ui`'s own editing is gone |
 | 6 | Scopes (3.5): group opacity and rounded clip | Two overlapping half-opaque children under a half-opaque group give the composite's pixel. A frame without such a group makes no target |
 | 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
@@ -444,7 +454,7 @@ step's caller. Home follows its design in Figma, the file home.md names.
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Step 4 comes next. Steps 5 to 8 follow it in any order.
+Steps 5 to 8 come next, in any order.
 
 ## 5) Left out, by name
 
