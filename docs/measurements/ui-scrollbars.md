@@ -85,14 +85,14 @@ The same.
 
 | Bytes | Before | After |
 |---|---:|---:|
-| Home's types, declarations and functions in C | 11,703,264 | 11,809,089 |
-| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,833,429 | 10,934,863 |
-| Home's binary | 978,276 | 994,028 |
-| The compositor's types, declarations and functions in C | 8,788,765 | 8,895,925 |
-| The compositor's binary | 753,012 | 768,404 |
+| Home's types, declarations and functions in C | 11,703,264 | 11,811,419 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,833,429 | 10,937,193 |
+| Home's binary | 978,276 | 994,300 |
+| The compositor's types, declarations and functions in C | 8,788,765 | 8,898,255 |
+| The compositor's binary | 753,012 | 768,676 |
 
 Home is its display's owner, so the store and the pointer's handling
-are compiled into it too: 101,000 bytes of functions for the bars, with
+are compiled into it too: 104,000 bytes of functions for the bars, with
 2.7 million left.
 
 ## The tab
