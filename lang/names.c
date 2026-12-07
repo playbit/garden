@@ -177,7 +177,7 @@ uint32_t names_full(struct checker* ck, const char* s) {
 
 static uint32_t def_new(
     struct checker* ck, uint8_t kind, uint32_t node, uint32_t tok, uint32_t owner, uint32_t file) {
-    if (ck->def_count == DEFS_MAX) {
+    if (ck->def_count == ck->made_first) {
         check_error(ck, 4, "Limit", "more than %u definitions", DEFS_MAX);
         return 0;
     }
@@ -191,6 +191,54 @@ static uint32_t def_new(
     def->file = file;
     def->ns = ck->u->files[file].ns;
     return d;
+}
+
+uint32_t names_made_room(struct checker* ck, uint32_t count) {
+    if (ck->made_first - ck->def_count < count) {
+        check_error(ck, 4, "Limit", "more than %u definitions", DEFS_MAX);
+        return 0;
+    }
+    ck->made_first -= count;
+    return ck->made_first;
+}
+
+void names_made(
+    struct checker* ck, uint32_t d, uint8_t kind, uint32_t node, uint32_t like, uint32_t owner) {
+    struct def* def = &ck->defs[d];
+    memset(def, 0, sizeof *def);
+    def->kind = kind;
+    def->state = DS_DONE; /* its fields are made with it: nothing is left to check */
+    def->resolved = 1;    /* and its nodes name nothing the resolver has to find */
+    def->node = node;
+    def->tok = ck->defs[like].tok;
+    def->owner = owner;
+    def->file = ck->defs[like].file;
+    def->ns = ck->defs[like].ns;
+}
+
+/* The parameters of a generic type, "type Pair A B = ...": their count and
+ * their letters, each once. */
+static void type_params(struct checker* ck, uint32_t d) {
+    struct def* def = &ck->defs[d];
+    for (uint32_t v = ck->u->nodes[def->node].b; v != 0; v = ck->u->nodes[v].next) {
+        uint32_t tok = ck->u->nodes[v].tok;
+        if (def->nvars == FN_VARS_MAX) {
+            check_error(ck, 4, "Limit", "more than %u type parameters", FN_VARS_MAX);
+            return;
+        }
+        for (uint32_t k = 0; k < def->nvars; k++) {
+            if (tok_eq(ck, def->vars[k], tok)) {
+                check_error(
+                    ck,
+                    6,
+                    "Duplicate",
+                    "parameter %.*s is defined twice",
+                    tok_len(ck, tok),
+                    tok_text(ck, tok));
+            }
+        }
+        def->vars[def->nvars++] = tok;
+    }
 }
 
 /* Enters d under its name in its namespace, or reports the definition
@@ -300,6 +348,9 @@ void names_build(struct checker* ck) {
                 declare(ck, d);
             } else {
                 names_enter(ck, d);
+            }
+            if (kind == D_TYPE) {
+                type_params(ck, d);
             }
             if (kind == D_TYPE && u->nodes[def->a].kind == N_ENUM) {
                 for (uint32_t v = u->nodes[def->a].a; v != 0; v = u->nodes[v].next) {

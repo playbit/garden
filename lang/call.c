@@ -31,14 +31,85 @@ static int is_upper(const struct checker* ck, uint32_t tok) {
  * type word, before a type, is read as a count that is none
  * (const_miscount): "channel arr n Item" with a local n is refused for its
  * count, and Item is still its element type. */
+static uint32_t type_from_exprs(struct checker* ck, uint32_t* c);
+static uint32_t type_from_word(struct checker* ck, uint32_t tok, uint32_t* c);
+
+/* A type in parentheses where a type is written as an expression, which
+ * the parser made a call (lang/parse.c parse_atom): a generic type's name
+ * and its arguments, "(Pair int (opt str))", each argument one word or a
+ * type in parentheses, as in a type (lang.md 2, "Types"); or, where arg
+ * says it is such an argument, a type word and what it takes, "(opt str)".
+ * The type is left on the node, where the hash reads it (lang/hash.c
+ * put_list). lang/resolve.c paren_type walks the same nodes. */
+static uint32_t paren_type(struct checker* ck, uint32_t n, int arg) {
+    const struct node* e = at(ck, n);
+    uint32_t           tok = at(ck, e->a)->tok;
+    uint32_t           t;
+    if (at(ck, e->a)->kind != N_NAME || (!arg && !is_upper(ck, tok))) {
+        check_error(ck, 8, "Type", "expected a type");
+        return TY_ERR;
+    }
+    if (!is_upper(ck, tok)) {
+        uint32_t rest = e->b; /* what the word takes */
+        t = type_from_word(ck, tok, &rest);
+        if (rest != 0 && t != TY_ERR) {
+            check_error(ck, 8, "Type", "one type stands in the parentheses");
+            t = TY_ERR;
+        }
+        return t;
+    }
+    uint32_t args[FN_VARS_MAX];
+    uint32_t count = 0;
+    uint32_t a = e->b;
+    int      failed = 0;
+    /* Bound: each turn consumes an argument. */
+    while (a != 0) {
+        uint32_t next = at(ck, a)->next;
+        uint32_t c = a;
+        if (count == FN_VARS_MAX) {
+            check_error(ck, 4, "Limit", "more than %u type arguments", FN_VARS_MAX);
+            return TY_ERR;
+        }
+        uint32_t x = at(ck, a)->kind == N_CALL ? paren_type(ck, a, 1) : type_from_exprs(ck, &c);
+        if (at(ck, a)->kind != N_CALL && c != next && x != TY_ERR) {
+            check_error(
+                ck,
+                8,
+                "Type",
+                "a type argument is one word: write (%.*s ...) in parentheses",
+                tok_len(ck, at(ck, a)->tok),
+                tok_text(ck, at(ck, a)->tok));
+            x = TY_ERR;
+        }
+        failed |= x == TY_ERR;
+        args[count++] = x;
+        /* what is no name was refused where it stands, and is stepped over */
+        a = at(ck, a)->kind == N_CALL || c == a ? next : c;
+    }
+    if (failed) {
+        return TY_ERR; /* an argument that failed: said */
+    }
+    t = resolve_type_app(ck, tok, args, count);
+    ck->ntype[n] = (uint16_t)t;
+    return t;
+}
+
 static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
     uint32_t n = *c;
+    if (n != 0 && at(ck, n)->kind == N_CALL) {
+        *c = at(ck, n)->next;
+        return paren_type(ck, n, 0);
+    }
     if (n == 0 || at(ck, n)->kind != N_NAME) {
         check_error(ck, 8, "Type", "expected a type");
         return TY_ERR;
     }
     *c = at(ck, n)->next;
-    uint32_t tok = at(ck, n)->tok;
+    return type_from_word(ck, at(ck, n)->tok, c);
+}
+
+/* The type the word at tok begins, the atoms it takes read from *c. */
+static uint32_t type_from_word(struct checker* ck, uint32_t tok, uint32_t* c) {
     if (is_upper(ck, tok)) {
         return resolve_type_name(ck, tok);
     }
@@ -122,6 +193,28 @@ uint32_t count_types(const struct checker* ck, uint32_t l) {
     return count;
 }
 
+/* A variable of a generic type or function met with two types, or a value
+ * that does not fit: said. */
+static void unify_error(struct checker* ck, uint32_t pat, uint32_t t, const uint32_t* bindings) {
+    if (ck->conflict != 0) {
+        uint32_t k = ck->conflict - 1;
+        char     x[TYPE_STR_MAX];
+        char     y[TYPE_STR_MAX];
+        char     v[TYPE_STR_MAX];
+        type_str(ck, type_new(ck, TY_VAR, k, 0), v);
+        check_error(
+            ck,
+            11,
+            "Generic",
+            "%s is %s and %s",
+            v,
+            type_str(ck, bindings[k], x),
+            type_str(ck, t, y));
+    } else {
+        type_error(ck, type_subst(ck, pat, bindings), t);
+    }
+}
+
 /* One argument against its parameter's type, which may hold the callee's
  * variables: unification binds them. */
 static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* bindings) {
@@ -136,23 +229,7 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
     uint32_t t = check_expr(ck, arg, ck->types[ps].has_var ? 0 : ps, 0, &pl);
     ck->conflict = 0;
     if (!type_unify(ck, pat, t, bindings, pl.is_place)) {
-        if (ck->conflict != 0) {
-            uint32_t k = ck->conflict - 1;
-            char     x[TYPE_STR_MAX];
-            char     y[TYPE_STR_MAX];
-            char     v[TYPE_STR_MAX];
-            type_str(ck, type_new(ck, TY_VAR, k, 0), v);
-            check_error(
-                ck,
-                11,
-                "Generic",
-                "%s is %s and %s",
-                v,
-                type_str(ck, bindings[k], x),
-                type_str(ck, t, y));
-        } else {
-            type_error(ck, type_subst(ck, pat, bindings), t);
-        }
+        unify_error(ck, pat, t, bindings);
         return;
     }
     /* An argument referenced implicitly at a ref parameter is written
@@ -1496,13 +1573,95 @@ static int const_string(const struct checker* ck, uint32_t flags, uint32_t from,
         && type_scalar(ck, f->a) == TY_BYTE;
 }
 
-uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
+void generic_wanted(struct checker* ck, uint32_t g, uint32_t expected, uint32_t* bindings) {
+    const struct type* x = &ck->types[expected];
+    /* Bound: an opt and a packed, each at most once before the enum. */
+    for (uint32_t i = 0; i < 2 && (x->kind == TY_OPT || x->kind == TY_PACKED); i++) {
+        x = &ck->types[x->a];
+    }
+    if ((x->kind != TY_REC && x->kind != TY_ENUM) || x->b != 0 || def_inst_of(ck, x->a) != g) {
+        return;
+    }
+    uint32_t k = 0;
+    for (uint32_t l = ck->defs[x->a].inst.args; l != 0 && k < FN_VARS_MAX; l = ck->types[l].b) {
+        bindings[k++] = ck->types[l].a;
+    }
+}
+
+uint32_t generic_result(struct checker* ck, uint32_t g, uint32_t* bindings, uint32_t tok) {
+    uint32_t saved_var_def = ck->var_def;
+    ck->var_def = g;
+    for (uint32_t k = 0; k < ck->defs[g].nvars; k++) {
+        if (bindings[k] == TY_ERR) {
+            ck->var_def = saved_var_def;
+            return TY_ERR; /* a value that failed: said */
+        }
+        if (bindings[k] == 0 || ck->types[bindings[k]].has_var) {
+            char v[TYPE_STR_MAX];
+            char name[DEF_STR_MAX];
+            check_error(
+                ck,
+                11,
+                "Generic",
+                "%s of %s is not determined by %.*s or by what it is given to",
+                type_str(ck, type_new(ck, TY_VAR, k, 0), v),
+                def_str(ck, g, name),
+                tok_len(ck, tok),
+                tok_text(ck, tok));
+            ck->var_def = saved_var_def;
+            return TY_ERR;
+        }
+    }
+    ck->var_def = saved_var_def;
+    return type_apply(ck, g, bindings, ck->defs[g].nvars);
+}
+
+/* One field's value, against the field's type. Of a generic type g, not
+ * 0, the type is the written one, a pattern whose variables the value
+ * binds; what is bound so far is the context a literal takes its type
+ * from, as for a generic function's argument (check_arg). A place is no
+ * reference here, as in any construction. Returns 0 when the value does
+ * not fit the pattern, said: the parameters are then not known. */
+static int cons_field(
+    struct checker* ck,
+    uint32_t        g,
+    uint32_t        f,
+    uint32_t        value,
+    uint32_t*       bindings,
+    uint32_t        flags) {
+    struct place pl;
+    if (g == 0) {
+        uint32_t ft = field_type(ck, f);
+        uint32_t t = check_expr(ck, value, ft, 0, &pl);
+        if (!type_fits(ck, t, ft, 0) && !const_string(ck, flags, t, ft)) {
+            type_error(ck, ft, t);
+        }
+        return 1;
+    }
+    uint32_t pat = field_pattern(ck, g, f);
+    uint32_t want = type_subst(ck, pat, bindings);
+    uint32_t t = check_expr(ck, value, ck->types[want].has_var ? 0 : want, 0, &pl);
+    ck->conflict = 0;
+    if (!type_unify(ck, pat, t, bindings, 0) && !const_string(ck, flags, t, want)) {
+        uint32_t saved_var_def = ck->var_def;
+        ck->var_def = g; /* the message names the type's parameters */
+        unify_error(ck, pat, t, bindings);
+        ck->var_def = saved_var_def;
+        return 0;
+    }
+    return 1;
+}
+
+uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     const struct node* e = at(ck, n);
     int                len = tok_len(ck, e->tok);
     const char*        text = tok_text(ck, e->tok);
     uint32_t           d = names_lookup(ck, e->tok);
     uint32_t           fields;
     uint32_t           result;
+    uint32_t           g = 0; /* the generic type constructed: its parameters are bound here */
+    uint32_t           bindings[FN_VARS_MAX] = { 0 };
+    int                fit = 1; /* every value fit its field's pattern */
     if (d == 0) {
         check_unresolved(ck, pending_name(ck, e->tok), "%.*s", len, text);
         return TY_ERR;
@@ -1511,6 +1670,7 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
         check_def(ck, ck->defs[d].owner);
         fields = at(ck, ck->defs[d].node)->a;
         result = type_of_def(ck, ck->defs[d].owner);
+        g = ck->defs[ck->defs[d].owner].nvars != 0 ? ck->defs[d].owner : 0;
     } else if (ck->defs[d].kind == D_TYPE) {
         check_def(ck, d);
         const struct node* body = at(ck, at(ck, ck->defs[d].node)->a);
@@ -1524,9 +1684,16 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
         }
         fields = body->a;
         result = type_of_def(ck, d);
+        g = ck->defs[d].nvars != 0 ? d : 0;
     } else {
         check_error(ck, 8, "Type", "%.*s is not a type", len, text);
         return TY_ERR;
+    }
+    if (g != 0) {
+        /* What the place wants binds the parameters first, so that
+         * "Ok { 1 }" is a Result int Status where one is wanted, and a
+         * field's literal takes its type from it. */
+        generic_wanted(ck, g, expected, bindings);
     }
     uint32_t nf = count_list(ck, fields);
     uint32_t na = count_list(ck, e->a);
@@ -1570,14 +1737,12 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
         }
         uint32_t f = fields;
         for (uint32_t a = e->a; a != 0; a = at(ck, a)->next, f = at(ck, f)->next) {
-            uint32_t     ft = field_type(ck, f);
-            struct place pl;
-            uint32_t     t = check_expr(ck, a, ft, 0, &pl);
-            if (!type_fits(ck, t, ft, 0) && !const_string(ck, flags, t, ft)) {
-                type_error(ck, ft, t);
-            }
+            fit &= cons_field(ck, g, f, a, bindings, flags);
         }
-        return result;
+        if (!fit) {
+            return TY_ERR; /* a value that did not fit says nothing of the parameters */
+        }
+        return g != 0 ? generic_result(ck, g, bindings, e->tok) : result;
     }
     uint8_t given[FIELDS_MAX];
     memset(given, 0, sizeof given);
@@ -1598,6 +1763,7 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
                 tok_text(ck, tok),
                 len,
                 text);
+            fit &= g == 0; /* of a generic type, what it would have bound is not known */
             continue;
         }
         if (given[i]) {
@@ -1622,19 +1788,21 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
                 tok_len(ck, tok),
                 tok_text(ck, tok));
         }
-        uint32_t     ft = field_type(ck, f);
-        struct place pl;
-        uint32_t     t = check_expr(ck, at(ck, a)->a, ft, 0, &pl);
-        if (!type_fits(ck, t, ft, 0) && !const_string(ck, flags, t, ft)) {
-            type_error(ck, ft, t);
-        }
+        fit &= cons_field(ck, g, f, at(ck, a)->a, bindings, flags);
+    }
+    if (!fit) {
+        return TY_ERR; /* a value that did not fit says nothing of the parameters */
     }
     /* A named construction may leave out a field whose type has a zero
      * value, which the field gets (lang.md 2, 3; A6d); one whose type has
      * none, a reference or a handle or anything holding one, is named. */
     uint32_t i = 0;
     for (uint32_t f = fields; f != 0; f = at(ck, f)->next, i++) {
-        uint32_t ft = field_type(ck, f);
+        uint32_t ft =
+            g != 0 ? type_subst(ck, field_pattern(ck, g, f), bindings) : field_type(ck, f);
+        if (ck->types[ft].has_var) {
+            continue; /* a parameter nothing bound: said below */
+        }
         if (!given[i] && ft != TY_ERR && !type_has_zero(ck, ft)) {
             char buf[TYPE_STR_MAX];
             check_error(
@@ -1649,5 +1817,5 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
                 type_str(ck, ft, buf));
         }
     }
-    return result;
+    return g != 0 ? generic_result(ck, g, bindings, e->tok) : result;
 }

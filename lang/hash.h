@@ -55,8 +55,9 @@ int hash_components(
 
 struct hasher {
     struct checker* ck;
-    uint32_t        def; /* the function whose instance is being written, for its variables */
-    uint32_t        len; /* of bytes */
+    uint32_t        def;   /* the function whose instance is being written, for its variables */
+    uint32_t        scrut; /* the enum the match being written is on, for its arms' variants */
+    uint32_t        len;   /* of bytes */
     int             overflow;
     uint32_t        boot_ready;  /* initialized prefix of the boot type nodes */
     int             boot_fields; /* encode a structural child type as a graph edge */

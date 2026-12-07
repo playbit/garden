@@ -22,6 +22,7 @@
  * bounded. */
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "lang/check.h"
 
@@ -100,8 +101,9 @@ void check_unresolved(struct checker* ck, bool pending, const char* fmt, ...) {
 
 /* The type of a field or parameter node, resolved once and cached on the
  * node. Fields are resolved by check_def of their type, outside any
- * instance, so a letter in one is an unknown type. */
-uint32_t field_type(struct checker* ck, uint32_t param) {
+ * instance, so a letter in one is an unknown type, but in a generic type's
+ * own fields, tdef's, where it is a parameter of the type. */
+static uint32_t field_type_in(struct checker* ck, uint32_t tdef, uint32_t param) {
     uint32_t tn = ck->u->nodes[param].a;
     if (tn == 0) {
         return TY_ERR;
@@ -109,13 +111,179 @@ uint32_t field_type(struct checker* ck, uint32_t param) {
     if (ck->ntype[tn] == 0) {
         uint32_t inst = ck->inst;
         uint32_t sigfn = ck->sigfn;
+        uint32_t saved_tdef = ck->tdef;
         ck->inst = 0;
         ck->sigfn = 0;
+        ck->tdef = tdef;
         ck->ntype[tn] = (uint16_t)resolve_type(ck, tn);
         ck->inst = inst;
         ck->sigfn = sigfn;
+        ck->tdef = saved_tdef;
     }
     return ck->ntype[tn];
+}
+
+uint32_t field_type(struct checker* ck, uint32_t param) {
+    uint32_t t = field_type_in(ck, 0, param);
+    if (ck->structural && ck->types[t].has_var) {
+        /* A bug in the compiler: a pass after the checker read a field of a
+         * generic type as written, where it reads an instance's
+         * (def_in_type). Never emit or hash a parameter. */
+        out_printf(ck->u->err, "lang: internal: a field of a generic type read as written\n");
+        exit(2);
+    }
+    return t;
+}
+
+uint32_t field_pattern(struct checker* ck, uint32_t d, uint32_t param) {
+    return field_type_in(ck, ck->defs[d].nvars != 0 ? d : 0, param);
+}
+
+/* ---- instances of generic types ----------------------------------------- */
+
+/* A copy of node n, a node of its own that no file holds, with no type on
+ * it yet: 0, said, when the tree is full. */
+static uint32_t node_copy(struct checker* ck, uint32_t n) {
+    struct unit* u = ck->u;
+    if (u->node_count == AST_NODES_MAX) {
+        check_error(ck, 4, "Limit", "more than %u nodes", AST_NODES_MAX);
+        return 0;
+    }
+    if (u->made_nodes == 0) {
+        u->made_nodes = u->node_count;
+    }
+    uint32_t c = u->node_count++;
+    u->nodes[c] = u->nodes[n];
+    u->nodes[c].next = 0;
+    ck->ntype[c] = 0;
+    ck->ninst[c] = 0;
+    if (u->ref_ns != NULL) {
+        u->ref_ns[c] = 0;
+        u->ref_keep[c] = 0;
+    }
+    return c;
+}
+
+/* The fields of an instance of the generic type d: a copy of each field
+ * of the list at fields, its type the written one with the parameters
+ * filled from bindings. The type is cached on a node of the copy's own, so
+ * that field_type gives it to every pass as it gives a written field's.
+ * Returns the list, short of a field when the tree is full, said. */
+static uint32_t fields_copy(
+    struct checker* ck, uint32_t d, uint32_t fields, const uint32_t* bindings) {
+    struct unit* u = ck->u;
+    uint32_t     head = 0;
+    uint32_t     tail = 0;
+    /* Bound: one turn per field. */
+    for (uint32_t p = fields; p != 0; p = u->nodes[p].next) {
+        uint32_t t = field_pattern(ck, d, p);
+        uint32_t c = node_copy(ck, p);
+        uint32_t tn = c != 0 ? node_copy(ck, u->nodes[p].a) : 0;
+        if (tn == 0) {
+            return head;
+        }
+        u->nodes[c].a = tn;
+        ck->ntype[tn] = (uint16_t)type_subst(ck, t, bindings);
+        if (tail != 0) {
+            u->nodes[tail].next = c;
+        } else {
+            head = c;
+        }
+        tail = c;
+    }
+    return head;
+}
+
+uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args) {
+    struct unit* u = ck->u;
+    /* Its fields as written, unless they are being checked: first, since a
+     * field of d may name this very instance, which is then found below. */
+    check_def(ck, d);
+    /* Bound: the instances made of d. */
+    for (uint32_t i = (uint32_t)ck->defs[d].value; i != 0; i = ck->defs[i].inst.next) {
+        if (ck->defs[i].inst.args == args) {
+            /* after check_structural the arguments are structures, which
+             * several instances may share: the first is the one the code has */
+            return ck->structural ? ck->defs[i].inst.canon : i;
+        }
+    }
+    if (ck->inst_depth == TYPE_INST_DEPTH_MAX) {
+        char name[DEF_STR_MAX];
+        check_error(
+            ck,
+            4,
+            "Limit",
+            "the instances of %s nest deeper than %u",
+            def_str(ck, d, name),
+            TYPE_INST_DEPTH_MAX);
+        return 0;
+    }
+    uint32_t body = u->nodes[ck->defs[d].node].a;
+    uint32_t variants = 0;
+    if (u->nodes[body].kind == N_ENUM) {
+        for (uint32_t v = u->nodes[body].a; v != 0; v = u->nodes[v].next) {
+            variants++;
+        }
+    }
+    uint32_t def_node = node_copy(ck, ck->defs[d].node);
+    uint32_t body_node = def_node != 0 ? node_copy(ck, body) : 0;
+    uint32_t i = body_node != 0 ? names_made_room(ck, 1 + variants) : 0;
+    if (i == 0) {
+        return 0;
+    }
+    u->nodes[def_node].a = body_node;
+    u->nodes[def_node].b = 0; /* no parameters: they are filled */
+    u->nodes[def_node].d = 0; /* and no comment */
+    u->nodes[body_node].a = 0;
+    names_made(ck, i, D_TYPE, def_node, d, 0);
+    struct def* inst = &ck->defs[i];
+    inst->inst.of = d;
+    inst->inst.args = args;
+    inst->inst.next = (uint32_t)ck->defs[d].value;
+    inst->inst.canon = i;
+    inst->inst.site = ck->def;
+    inst->inst.stmt = ck->stmt;
+    uint32_t plain = type_plain(ck, args);
+    for (uint32_t j = inst->inst.next; j != 0; j = ck->defs[j].inst.next) {
+        if (type_plain(ck, ck->defs[j].inst.args) == plain) {
+            inst->inst.canon = ck->defs[j].inst.canon;
+            break;
+        }
+    }
+    ck->defs[d].value = i; /* before its fields, which may name it: "next opt link Node T" */
+    uint32_t bindings[FN_VARS_MAX] = { 0 };
+    uint32_t k = 0;
+    for (uint32_t l = args; l != 0 && k < FN_VARS_MAX; l = ck->types[l].b) {
+        bindings[k++] = ck->types[l].a;
+    }
+    ck->inst_depth++;
+    if (u->nodes[body].kind == N_REC) {
+        uint32_t fields = fields_copy(ck, d, u->nodes[body].a, bindings);
+        u->nodes[body_node].a = fields;
+    } else {
+        uint32_t tail = 0;
+        k = 0;
+        /* Bound: one turn per variant. An enum's variants are the
+         * definitions after it, in order (lang/names.c), the instance's too. */
+        for (uint32_t v = u->nodes[body].a; v != 0; v = u->nodes[v].next, k++) {
+            uint32_t c = node_copy(ck, v);
+            if (c == 0) {
+                break;
+            }
+            names_made(ck, i + 1 + k, D_VARIANT, c, d + 1 + k, i);
+            uint32_t fields = fields_copy(ck, d, u->nodes[v].a, bindings);
+            u->nodes[c].a = fields;
+            if (tail != 0) {
+                u->nodes[tail].next = c;
+            } else {
+                u->nodes[body_node].a = c;
+            }
+            tail = c;
+        }
+    }
+    ck->inst_depth--;
+    program_add(ck, i);
+    return i;
 }
 
 /* A field's "in g": f is a view of a rec, rooted in the field g, a cap
@@ -174,7 +342,7 @@ static void check_in(struct checker* ck, uint32_t fields, uint32_t p, int rec) {
 /* The fields of a rec or a variant: each type resolved, each name once. */
 static void check_fields(struct checker* ck, uint32_t fields, int rec) {
     for (uint32_t p = fields; p != 0; p = ck->u->nodes[p].next) {
-        field_type(ck, p);
+        field_pattern(ck, ck->def, p); /* a generic type's with its parameters as variables */
         if (ck->u->nodes[p].b != 0) {
             check_in(ck, fields, p, rec);
         }
@@ -252,6 +420,15 @@ static void check_named(struct checker* ck, uint32_t d) {
 static void check_type_def(struct checker* ck, uint32_t d) {
     const struct node* body = &ck->u->nodes[ck->u->nodes[ck->defs[d].node].a];
     if (type_def_named(ck, d)) {
+        if (ck->u->nodes[ck->defs[d].node].b != 0) {
+            /* Decision: a rec or an enum takes parameters, whose instance
+             * is a definition; a named type's would be a name for a
+             * structure that differs by its arguments, which waits for
+             * something that needs it. */
+            check_error(ck, 8, "Type", "a named type takes no parameters: a rec or an enum does");
+            ck->defs[d].type = TY_ERR;
+            return;
+        }
         check_named(ck, d);
         return;
     }
@@ -434,6 +611,7 @@ void check_def(struct checker* ck, uint32_t d) {
     uint32_t     saved_inst = ck->inst;
     uint32_t     saved_gnode = ck->gnode;
     uint32_t     saved_sigfn = ck->sigfn;
+    uint32_t     saved_tdef = ck->tdef;
     struct bind* saved_scope = ck->scope;
     uint32_t     saved_len = ck->scope_len;
     uint32_t     saved_frames = ck->frame_count;
@@ -444,6 +622,7 @@ void check_def(struct checker* ck, uint32_t d) {
     ck->inst = 0;
     ck->gnode = 0;
     ck->sigfn = 0;
+    ck->tdef = 0;
     /* Rendering and type checking are separate passes. A nested definition
      * gets its own binding table when its caller has locals to preserve. */
     _Static_assert(PARSE_DEPTH_MAX * sizeof ck->outer_scope <= OUT_MAX, "nested scopes fit");
@@ -491,6 +670,7 @@ void check_def(struct checker* ck, uint32_t d) {
     scope_pop(ck, 1);
     ck->scope = saved_scope;
     ck->scope_len = saved_len;
+    ck->tdef = saved_tdef;
     ck->sigfn = saved_sigfn;
     ck->gnode = saved_gnode;
     ck->inst = saved_inst;
@@ -846,6 +1026,13 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     ck->sites = NULL;
     ck->errors = 0;
     ck->def_count = 0;
+    ck->made_first = DEFS_MAX;
+    ck->inst_depth = 0;
+    ck->tdef = 0;
+    if (u->made_nodes != 0) {
+        u->node_count = u->made_nodes; /* the last check's instances go with its definitions */
+        u->made_nodes = 0;
+    }
     ck->storage_count = 1;
     ck->raw_store = 0;
     ck->init_reads = ck->init_writes = 0;
@@ -957,6 +1144,14 @@ void check_structural(struct checker* ck) {
     for (uint32_t i = 0; i < SYS_MAX; i++) {
         if (ck->sys_sig[i] != 0) {
             ck->sys_sig[i] = type_plain(ck, ck->sys_sig[i]); /* monotime's MonoTime */
+        }
+    }
+    /* An instance of a generic type is found by its arguments, which are
+     * made their structures as an instance's bindings are below: a check
+     * again then finds the instance the code has (type_instance). */
+    for (uint32_t d = ck->made_first; d < DEFS_MAX; d++) {
+        if (def_inst_of(ck, d) != 0) {
+            ck->defs[d].inst.args = type_plain(ck, ck->defs[d].inst.args);
         }
     }
     memset(ck->gnode_buckets, 0, sizeof ck->gnode_buckets);
