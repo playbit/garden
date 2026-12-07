@@ -12,6 +12,8 @@
 -- expect: E037 ranged:3 Deprecated Bag.old is read and never written
 -- expect: E037 ranged:5 Deprecated Bag.old is read and never written
 -- expect: E037 ranged:6 Deprecated Bag.old is read and never written
+-- expect: E037 rebased:1 Deprecated Bag.old is read and never written
+-- expect: E037 rebased:2 Deprecated Bag.old is read and never written
 -- expect: E037 held:1 Deprecated Bag.old is read and never written
 -- expect: E037 boxed:1 Deprecated Bag.old is read and never written
 -- expect: E037 returned:1 Deprecated Bag.old is read and never written
@@ -27,7 +29,8 @@
 -- of a record or a variant with one, which would write it. A slice of it
 -- is read, and so is a range of it where a slice is expected, a generic
 -- slice T too, and where it is copied, printed, looped over, measured or
--- indexed, through a block or a branch too.
+-- indexed, and through a block or a branch where it is copied, printed,
+-- looped over or measured.
 type User = rec name buffer 16 byte, age int deprecated, born int
 type Bag = rec n int, old buffer int deprecated, tag arr 4 byte deprecated
 type Holder = rec v view int
@@ -49,6 +52,7 @@ fn some s slice T -> int = s.len
 fn lend = { var b = Bag { n = 1 }; fill b.old; maybe b.old; spread b.old; }
 fn read -> int = { let b = Bag { n = 1 }; total b.old }
 fn ranged = { var b = Bag { n = 1 }; fill b.old[0..1]; let v = b.old[0..1]; v[0] = 3; b.old[0..1][0] = 3; fill b.old[0..2][0..1]; }
+fn rebased b ref Bag, w view int, c bool = { fill { b.old[0..2] }[0..1]; fill (if c then b.old[0..2] else w)[0..1]; }
 fn held b ref Bag -> Holder = Holder { v = b.old }
 fn boxed b ref Bag -> int = { let x = Box { v = b.old }; x.v.len }
 fn returned b ref Bag -> view int = { b.old }

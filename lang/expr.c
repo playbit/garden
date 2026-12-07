@@ -484,8 +484,14 @@ static uint32_t check_index(
     const struct node* e = at(ck, n);
     int                range = at(ck, e->b)->kind == N_RANGE;
     struct place       bp;
-    /* a range of a range is read by it, which lends what it takes on */
-    uint32_t base = check_expr(ck, e->a, 0, range ? X_READ : X_OBJ_PLACE, &bp);
+    /* A range of a range is read by it, which lends the place it takes on.
+     * A range of a block or a branch takes on no place: what that hands on
+     * stays a view made there, to be refused there (X_READ does not reach it). */
+    uint32_t bf = X_OBJ_PLACE;
+    if (range) {
+        bf = at(ck, e->a)->kind == N_INDEX ? X_READ : 0;
+    }
+    uint32_t base = check_expr(ck, e->a, 0, bf, &bp);
     if (base == TY_ERR) {
         return TY_ERR;
     }
