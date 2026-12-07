@@ -51,10 +51,10 @@ void immutable_error(struct checker* ck, const struct place* pl) {
 
 /* A deprecated field is read and never written (lang.md 3, "A type that
  * changed"): an assignment to it or into it, a ref of it, an argument at a
- * ref or a view parameter, a push or a trim of it. E037. An in field and
- * the handle one names are written by their record's construction alone
- * (lang.md 2, "Binding and references"), so that the view stays the
- * handle's: the same writes are E014. */
+ * ref parameter, a view of it (view_lent, check_index), a push or a trim
+ * of it. E037. An in field and the handle one names are written by their
+ * record's construction alone (lang.md 2, "Binding and references"), so
+ * that the view stays the handle's: the same writes are E014. */
 void field_write(struct checker* ck, const struct place* pl) {
     if (pl->dep != 0) {
         uint32_t rec = ck->defs[pl->dep_rec].tok;
@@ -84,6 +84,29 @@ void field_write(struct checker* ck, const struct place* pl) {
             tok_text(ck, f),
             tok_len(ck, rec),
             tok_text(ck, rec));
+    }
+}
+
+/* An array or a buffer where a view is expected, or an opt view as its
+ * Some, becomes a view of it, which is written through (lang.md 2,
+ * "Types"): of a deprecated field, E037. A view handed on writes no field
+ * that holds it, as a reference does not, and a let may lend a view
+ * (lang.md 2, "Binding and references"): writable is not asked. check_expr
+ * asks this of the type its context expects, which reaches the value
+ * through a block or a branch; a context whose type has variables expects
+ * none and asks it of the type unification found (check_arg, cons_field). */
+void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place* pl) {
+    if (pl->dep == 0 || t == TY_ERR) {
+        return;
+    }
+    uint32_t v = want;
+    if (ck->types[v].kind == TY_OPT && ck->types[t].kind != TY_OPT) {
+        v = ck->types[v].a;
+    }
+    if (ck->types[v].kind == TY_VIEW && ck->types[type_through(ck, t)].kind != TY_VIEW
+        && type_fits(ck, t, want, 0))
+    {
+        field_write(ck, pl);
     }
 }
 
@@ -456,10 +479,13 @@ static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
     return narrowed != 0 ? narrowed : read_type(ck, field_type(ck, f));
 }
 
-static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
+static uint32_t check_index(
+    struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl) {
     const struct node* e = at(ck, n);
+    int                range = at(ck, e->b)->kind == N_RANGE;
     struct place       bp;
-    uint32_t base = check_expr(ck, e->a, 0, at(ck, e->b)->kind == N_RANGE ? 0 : X_OBJ_PLACE, &bp);
+    /* a range of a range is read by it, which lends what it takes on */
+    uint32_t base = check_expr(ck, e->a, 0, range ? X_READ : X_OBJ_PLACE, &bp);
     if (base == TY_ERR) {
         return TY_ERR;
     }
@@ -471,10 +497,26 @@ static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
     }
     uint32_t elem = ck->types[through].a;
     int      slice = ck->types[through].kind == TY_SLICE;
-    if (at(ck, e->b)->kind == N_RANGE) {
+    if (range) {
         check_expr(ck, e->b, 0, 0, NULL);
         /* a range of a slice is a slice: read-only stays read-only */
-        return type_new(ck, slice ? TY_SLICE : TY_VIEW, elem, 0);
+        if (slice) {
+            return type_new(ck, TY_SLICE, elem, 0);
+        }
+        /* Any other range is a view, which is written through (lang.md 2,
+         * "Types"), so of a deprecated field it is E037 wherever it could be
+         * kept, through a block, a branch or a generic value as well, unless
+         * it is read: where a slice is expected (lang.md 3, "Slices"), a
+         * generic slice T too, or where it stands, copied, printed, looped
+         * over (X_READ), measured or indexed (X_OBJ_PLACE). Its place carries
+         * the field, as an element's does, to a write of an element or a
+         * range of it. */
+        pl->dep = bp.dep;
+        pl->dep_rec = bp.dep_rec;
+        if (!(flags & (X_READ | X_OBJ_PLACE)) && ck->types[expected].kind != TY_SLICE) {
+            field_write(ck, pl);
+        }
+        return type_new(ck, TY_VIEW, elem, 0);
     }
     struct place ip;
     uint32_t     i = check_expr(ck, e->b, TY_INT, 0, &ip);
@@ -918,7 +960,7 @@ static uint32_t check_loop(struct checker* ck, uint32_t n) {
             type_error(ck, TY_BOOL, c);
         }
     } else if (e->kind == N_FOR) {
-        uint32_t it = check_expr(ck, e->a, 0, 0, NULL);
+        uint32_t it = check_expr(ck, e->a, 0, X_READ, NULL);
         uint32_t through = type_through(ck, it);
         uint32_t x = TY_ERR;
         /* Decision: for binds each element by value, each received value,
@@ -1179,7 +1221,7 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
             /* Decision: copy of a view is an arr of its elements, and so is
              * copy of a slice, for a program that wants to write them
              * (lang.md 3, "Slices"). */
-            uint32_t v = check_expr(ck, e->a, 0, 0, NULL);
+            uint32_t v = check_expr(ck, e->a, 0, X_READ, NULL);
             if (ck->types[v].kind == TY_REF) {
                 return ck->types[v].a;
             }
@@ -1641,7 +1683,7 @@ uint32_t check_expr(
         case N_NAME:  t = check_name(ck, n, expected, flags, pl); break;
         case N_MULTI: t = check_multi(ck, n, expected, flags); break;
         case N_FIELD: t = check_field(ck, n, pl); break;
-        case N_INDEX: t = check_index(ck, n, pl); break;
+        case N_INDEX: t = check_index(ck, n, expected, flags, pl); break;
         case N_RANGE: {
             uint32_t lo = check_expr(ck, e->a, TY_INT, 0, NULL);
             uint32_t hi = check_expr(ck, e->b, TY_INT, 0, NULL);
@@ -1682,6 +1724,7 @@ uint32_t check_expr(
             t = TY_ERR;
             break;
     }
+    view_lent(ck, expected, t, pl);
     if (!(flags & X_OBJ_PLACE) && type_contains(ck, t, TY_OBJ)) {
         check_error(ck, 19, "Place", "an owned object field cannot be copied, use moveobj");
         t = TY_ERR;
