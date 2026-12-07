@@ -62,7 +62,7 @@ class Check:
     def texts(self):
         out = []
         for n in self.run.tree():
-            m = re.search(r' text at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$', n)
+            m = re.search(r' (?:text|glyph-run) at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$', n)
             if m:
                 out.append((m.group(5), *(float(m.group(i)) for i in range(1, 5))))
         return out

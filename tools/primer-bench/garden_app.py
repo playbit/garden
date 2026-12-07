@@ -291,7 +291,7 @@ def status(text, cell):
     return m.group(1)
 
 
-TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ text at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$')
+TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ (?:text|glyph-run) at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$')
 
 
 def find_text(nodes, text):

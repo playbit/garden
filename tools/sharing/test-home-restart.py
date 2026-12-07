@@ -108,7 +108,7 @@ def run(host):
         while time.monotonic() < deadline:
             tree = cli("tree")
             assert typed not in tree, "account key in the scene"
-            found = re.findall(r'text at (-?[\d.]+),(-?[\d.]+).* visible .* "' + re.escape(text) + '"', tree)
+            found = re.findall(r'(?:text|glyph-run) at (-?[\d.]+),(-?[\d.]+).* visible .* "' + re.escape(text) + '"', tree)
             if found:
                 return tuple(round(float(v)) for v in found[0])
             time.sleep(.1)
