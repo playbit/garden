@@ -352,6 +352,8 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->pending = 0;
     c->pull_refused = 0;
     c->send_refused = 0;
+    c->send_done = 0;
+    c->send_waits = NULL;
     c->parked = 0;
     c->lent = NULL;
     c->borrower = NULL;
@@ -2246,10 +2248,13 @@ static uint32_t ring_next(uint32_t pos) {
  * stopped while this runs, so the ring cannot change under us; each slot is
  * still copied out before validation. Serving stops at a WAIT with an empty
  * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
- * done). Two callers, and the slots of one drain are what "the same
- * doorbell" means to pull_refused and send_refused: the doorbell message
- * (cell_drain), and the thread that runs a cell runnable again after its
- * WAIT parked, which finishes the doorbell's drain (cell_turn). */
+ * done). Two callers: the doorbell message (cell_drain), which starts a
+ * doorbell and clears what pull_refused, send_refused, send_done and
+ * send_waits say of the one before, and the thread that runs a cell
+ * runnable again after its WAIT parked, which finishes the doorbell's
+ * drain (cell_turn) and keeps them: a send before that WAIT and a
+ * SYS_RECV_IF_SENT pull after it are the same doorbell's. (A WAIT parks
+ * only with both refusals 0, so those two are 0 at a resume either way.) */
 static void serve_slots(struct cell* c) {
     volatile struct sys_ring* ring = c->ring;
     uint32_t                  head = ring->head;
@@ -2266,8 +2271,6 @@ static void serve_slots(struct cell* c) {
         return;
     }
     mailbox_deliver(c); /* the cell may have released CQ entries since its last doorbell */
-    c->pull_refused = 0;
-    c->send_refused = 0;
     uint32_t pos = c->ring_tail;
     uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
     for (uint32_t i = 0; i < n && !c->stopping; i++) {
@@ -2291,6 +2294,9 @@ static void serve_slots(struct cell* c) {
                 slot->result = r;
             }
         } else {
+            if (s.op == SYS_OP_MSG_SEND) {
+                c->send_waits = NULL; /* the op names the message it leaves pending */
+            }
             slot->result = dispatch(c, &s);
             if (s.op == SYS_OP_MSG_RECV && slot->result < 0 && slot->result != SYS_E_CLOSED) {
                 c->pull_refused = 1; /* a WAIT after it in this doorbell does not park (op_wait) */
@@ -2299,6 +2305,7 @@ static void serve_slots(struct cell* c) {
                 /* Nor after this one refused; a send taken after it and
                  * before the WAIT has the cell wait again (op_wait). */
                 c->send_refused = slot->result < 0;
+                c->send_done = slot->result == 0; /* a MSG_RECV with SYS_RECV_IF_SENT pulls */
             }
         }
         pos = ring_next(pos);
@@ -2383,6 +2390,10 @@ static void cell_drain(struct cell* c) {
         cell_dead(c, "doorbell with nothing pending");
         return;
     }
+    c->pull_refused = 0; /* a new doorbell (serve_slots) */
+    c->send_refused = 0;
+    c->send_done = 0;
+    c->send_waits = NULL;
     serve(c);
 }
 

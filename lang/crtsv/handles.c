@@ -92,6 +92,7 @@ static void g_out_sent(struct g_xfer* x) {
                     ch->sv_r = 0;
                     ch->closed_r = 1;
                     ch->credits = 0;
+                    ch->then_seq = 0;
                     g_chan_closed(ch, &ch->recvq, &ch->recvq_tail);
                 }
             }
@@ -205,6 +206,7 @@ G_COLD void g_sv_last_r(struct g_chan* ch) {
     g_stash_drop(ch);
     g_settled(ch);
     ch->credits = 0;
+    ch->then_seq = 0;
     if (ch->sv_r != 0) {
         g_sv_drop((uint64_t)ch->sv_r);
         ch->sv_r = 0;
