@@ -1,5 +1,5 @@
 -- Color probes for tests/edr.py. Present once and keep the snapshot available.
--- The rects occupy the first row, then a two-texel image at native size
+-- Boxes of a color occupy the first row, then a two-texel image at native size
 -- and averaged to one pixel, then a glyph with half coverage.
 -- INFO follows the resource on the channel. Changing the sender's
 -- pixels after admission must leave the submitted texel in the shot.
@@ -12,13 +12,13 @@ fn main = {
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
   let out, inbox = endpoint scene.Msg
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
-  rect bytes 1 0 0x7C003801B4004000
-  rect bytes 2 1 0x3C00000000000000
-  rect bytes 3 1 0x38003C003C003C00
-  rect bytes 4 2 0x40000001B4004000
-  rect bytes 5 2 0xBC003C003C003C00
-  rect bytes 11 0 0xFC003C003C003C00
-  rect bytes 12 0 0x7D013C003C003C00
+  colorbox bytes 1 0 0x7C003801B4004000
+  colorbox bytes 2 1 0x3C00000000000000
+  colorbox bytes 3 1 0x38003C003C003C00
+  colorbox bytes 4 2 0x40000001B4004000
+  colorbox bytes 5 2 0xBC003C003C003C00
+  colorbox bytes 11 0 0xFC003C003C003C00
+  colorbox bytes 12 0 0x7D013C003C003C00
   let image = try memcreate 4096
   let pixels = try map image
   store pixels 0 (u64 0x7C003801B4004000)
@@ -31,8 +31,8 @@ fn main = {
   assert try scene.kind reply == scene.MsgInfo
   let info = try decode scene.Info reply
   store pixels 0 (u64 0)
-  scene.put bytes scene.Node { id = 6, kind = scene.Image, w = 2, h = 1, y = 1, srcw = 2, srch = 1, resource = hash } ""
-  scene.put bytes scene.Node { id = 7, kind = scene.Image, x = 2, y = 1, w = 1, h = 1, srcw = 2, srch = 1, resource = hash } ""
+  imagebox bytes 6 0 1 2 0 2 hash
+  imagebox bytes 7 2 1 1 0 2 hash
   let font = try memcreate 4096
   let atlas = try map font
   store atlas 0 (u32 0x80000000)
@@ -48,8 +48,8 @@ fn main = {
   let gradient = sha256 gray[0..12]
   let rampdesc = scene.Resource { kind = scene.ImageResource, format = scene.FORMAT_RGBA8, w = 3, h = 1, size = 12, hash = gradient }
   try sendraw out (encode scene.Up { kind = scene.MsgResource, resource = rampdesc, tag = 1 }) (Some ramp)
-  scene.put bytes scene.Node { id = 9, kind = scene.Image, x = 1, y = 2, w = 1, h = 1, srcw = 2, srch = 1, resource = gradient } ""
-  scene.put bytes scene.Node { id = 10, kind = scene.Image, x = 2, y = 2, w = 1, h = 1, srcx = 2, srcw = 1, srch = 1, resource = gradient } ""
+  imagebox bytes 9 1 2 1 0 2 gradient
+  imagebox bytes 10 2 2 1 2 1 gradient
   let shared = try memcreate 4096
   let swatch = try map shared
   store swatch 0 (u64 0x3C0000003C000000)
@@ -57,7 +57,7 @@ fn main = {
   let hdr = info.cell % 2 != 0
   let desc = scene.Resource { kind = scene.ImageResource, format = (if hdr then scene.FORMAT_RGBA16F else scene.FORMAT_RGBA8), w = (if hdr then 1 else 2), h = 1, size = 8, hash = name }
   try sendraw out (encode scene.Up { kind = scene.MsgResource, resource = desc, tag = 1 }) (Some shared)
-  scene.put bytes scene.Node { id = 13, kind = scene.Image, x = 3, w = 1, h = 1, srcw = 1, srch = 1, resource = name } ""
+  imagebox bytes 13 3 0 1 0 1 name
   try send out (encode scene.Up { kind = scene.MsgPresent })
   loop {
     let msg = try recv inbox
@@ -67,4 +67,15 @@ fn main = {
   }
 }
 
-fn rect ring view byte, id u32, x i32, color u64 = std.scene.put ring std.scene.Node { id = id, kind = std.scene.Rect, x = x, w = 1, h = 1, color = color } ""
+-- A unit of color at x of the first row.
+fn colorbox ring view byte, id u32, x f32, color u64 = std.scene.put ring std.scene.Node { id = id, kind = std.scene.Box, x = x, w = 1, h = 1, color = color } ""
+
+-- An image box one unit high at x, y, w wide, showing the pixels sx to
+-- sx + sw of the first row of the image named hash.
+fn imagebox ring view byte, id u32, x f32, y f32, w f32, sx f32, sw f32, hash arr 32 byte = {
+  var n = std.scene.Node { id = id, kind = std.scene.Box, paint = std.scene.ImagePaint, x = x, y = y, w = w, h = 1, resource = hash }
+  n.source[0] = sx
+  n.source[2] = sw
+  n.source[3] = 1
+  std.scene.put ring n ""
+}

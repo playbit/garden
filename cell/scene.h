@@ -29,7 +29,7 @@
  * cells: a client is a tile, a column of the display beside the others
  * (src/std/scene/host.g), and seven of a display 1280 wide are 182 pixels
  * each, which a narrower one is of no use as; and each is a table of
- * SCENE_NODE_MAX nodes in the compositor's RAM, 1.7 MiB, and three of its
+ * SCENE_NODE_MAX nodes in the compositor's RAM, 2 MiB, and three of its
  * capabilities, its Channel's two ends and a ring, which the compositor
  * counts against its table beside the resources. A client past the
  * limit is refused with a line. */
@@ -37,7 +37,7 @@
 #define SCENE_NODE_MAX     4096              /* per client: a screen of text is a few hundred */
 #define SCENE_TEXT_MAX     256               /* a line, not a paragraph */
 #define SCENE_DEPTH_MAX    32                /* the renderer's stack */
-#define SCENE_RING_SIZE    SYS_U64(0x100000) /* 1 MiB: 7,281 rect puts after the header */
+#define SCENE_RING_SIZE    SYS_U64(0x100000) /* 1 MiB: 5,040 box puts after the header */
 #define SCENE_RESOURCE_MAX 192 /* the compositor's capabilities to resources at once, */
                                /* one for each client that sent a resource, of its    */
                                /* table of 255 (src/std/scene/host.g, resourcecaps)  */
@@ -49,7 +49,11 @@
  * texture of each resource a client sent, and one object sent under 192 names, a byte changed
  * between, would else be 192 textures of its size (docs/m7.md 7). */
 #define SCENE_RESOURCE_SIZE_MAX SYS_U64(0x4000000)
-#define SCENE_RING_MAGIC        0x324E4952 /* "RIN2": nodes carry binary16 RGBA */
+#define SCENE_RING_MAGIC        0x334E4952 /* "RIN3": nodes of 192 bytes, in float units */
+/* The largest position or size a node may carry, each way: past it a
+ * binary32 no longer tells one unit from the next, and within it no sum
+ * of a walk SCENE_DEPTH_MAX deep leaves what a binary64 holds exactly. */
+#define SCENE_UNIT_MAX 16777216.0f
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -61,65 +65,90 @@
 /* ---- Nodes ---------------------------------------------------------------- */
 
 #define SCENE_NODE_GROUP 1 /* moves, scrolls and optionally clips its children */
-#define SCENE_NODE_RECT  2 /* a filled rectangle of w x h */
-#define SCENE_NODE_IMAGE 3 /* src of an image resource, drawn at w x h */
-#define SCENE_NODE_TEXT  4 /* the text after the record, with a font resource */
+/* BOX: a rectangle of w x h with four corner radii. Its fill is its paint
+ * and its border a band of border units inside its edge, in
+ * border_color, over the fill. A radius is cut to half the shorter side. */
+#define SCENE_NODE_BOX  2
+#define SCENE_NODE_TEXT 3 /* the text after the record, with a font resource */
 /* CELL: the tree of the client of cell, its origin at the node's, clipped
- * to w x h and to the home's groups around it; w x h is the client's tile: its
+ * to w x h, to the node's radii and to the home's groups around it; w x h
+ * is the client's tile: its
  * INFO says w x h, again whenever they change. The home's alone
  * (SCENE_CLIENT_HOME), and no child of its own: one node a cell, not the
  * home's own; a client no node names is not drawn and takes no input, its
  * tree kept: its PRESENT is taken and draws nothing, and its FRAME comes
  * with the next frame drawn for another reason. A cell that is no client,
  * or one that ended, draws nothing. */
-#define SCENE_NODE_CELL    5
-#define SCENE_NODE_OUTLINE 6 /* a prepared quadratic outline at w x h in color */
-#define SCENE_NODE_GLYPH_RUN \
-    7 /* sfnt SHA-256; src_w: em size; src_h: Inter F2DOT14 weight + 16384, color font 0 */
+#define SCENE_NODE_CELL      4
+#define SCENE_NODE_OUTLINE   5 /* a prepared quadratic outline at w x h in color */
+#define SCENE_NODE_GLYPH_RUN 6 /* sfnt SHA-256 in resource, em and weight, then placements */
 struct scene_placement {
     uint32_t id;
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
 };
 _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 
-#define SCENE_NODE_ANIMATE 0x1 /* x, y and scroll move to these values over duration_ms */
+/* A box's paint: what fills it. */
+#define SCENE_PAINT_COLOR 0 /* color */
+/* The part of an image resource that source names, drawn over the box:
+ * each pixel of the display takes the mean of the image's it covers. */
+#define SCENE_PAINT_IMAGE 1
+
 #define SCENE_NODE_INPUT \
-    0x2 /* the node and its subtree take pointer and key events (docs/m5.md 4) */
+    0x1 /* the node and its subtree take pointer and key events (docs/m5.md 4) */
 /* group: the wheel scrolls it along an axis its content is longer than */
-/* its clip on; src_w, src_h are the content's size (docs/m5.md 4)       */
-#define SCENE_NODE_SCROLL 0x4
+/* its clip on; content_w, content_h are the content's size (docs/m5.md 4) */
+#define SCENE_NODE_SCROLL 0x2
 /* CELL: the client's picture in grey at half its brightness, its alpha
  * kept: over black, which a home's ground is, the picture at half its
  * opacity. Each pixel is so darkened where it is drawn, so what a
  * client draws over its own nodes covers them as it did. */
-#define SCENE_NODE_DIM    0x8
-#define SCENE_EASE_LINEAR 0
-#define SCENE_EASE_OUT    1
+#define SCENE_NODE_DIM 0x4
 
-/* Wire colors are straight, linear-light extended Display P3. Four binary16
+/* How x, y and the scroll of a node that is already there reach a put's. */
+#define SCENE_CURVE_NONE     0 /* at once */
+#define SCENE_CURVE_LINEAR   1 /* over duration_ms, evenly */
+#define SCENE_CURVE_EASE_OUT 2 /* over duration_ms, 1 - (1 - t)^2 */
+
+/* Positions and sizes are binary32 numbers of scene units, y down. Every
+ * one must be finite and within SCENE_UNIT_MAX, and a size, a radius or
+ * a width not below zero. A
+ * unit is as many pixels as the display's scale says, so a node may sit
+ * between pixels: the compositor draws how much of each pixel it covers.
+ *
+ * Wire colors are straight, linear-light extended Display P3. Four binary16
  * words in RGBA memory order give 0xAAAABBBBGGGGRRRR on little endian.
  * RGB must be finite. 1.0 is SDR white, values above it use EDR headroom,
  * and negative values extend the gamut. Alpha clamps to [0, 1], with NaN
- * treated as transparent. The same rules apply to RGBA16Float images. */
-struct scene_node {  /* 120 bytes, then text_size bytes of UTF-8 or glyph placements */
-    uint32_t id;     /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
-    uint32_t parent; /* 0 the root, or a node of this client */
-    uint32_t kind;   /* SCENE_NODE_* */
-    uint32_t order;  /* among siblings, lowest first; ties by id */
-    int32_t  x, y;   /* from the parent's origin and scroll */
-    uint32_t w, h;   /* group: the clip when nonzero; rect, image, outline: size; glyph run: bounds;
-                        text: 0 */
-    uint64_t color;  /* rect fill or glyph/outline ink, in the wire color format above */
-    uint32_t flags;  /* SCENE_NODE_*, or 0 */
-    uint32_t duration_ms;        /* with ANIMATE: how long the motion takes */
-    uint32_t easing;             /* with ANIMATE: SCENE_EASE_* */
-    int32_t  scroll_x, scroll_y; /* group: added to every child's position */
-    uint32_t src_x, src_y;       /* image: the part of the resource drawn */
-    uint32_t src_w, src_h;
+ * treated as transparent. The same rules apply to RGBA16Float images.
+ *
+ * A field that a node's kind does not name below is zero. */
+struct scene_node {              /* 192 bytes, then text_size bytes of UTF-8 or glyph placements */
+    uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
+    uint32_t parent;             /* 0 the root, or a node of this client */
+    uint32_t kind;               /* SCENE_NODE_* */
+    uint32_t order;              /* among siblings, lowest first; ties by id */
+    float    x, y;               /* from the parent's origin and scroll */
+    float    w, h;               /* group: the clip when both are nonzero; box, outline: size; */
+                                 /* glyph run: bounds; cell: the tile */
+    float    radii[4];           /* box, cell: the corners' radii, from the top left clockwise */
+    uint64_t color;              /* box: a COLOR paint's fill; text, outline, glyph run: the ink */
+    uint64_t border_color;       /* box: its border's */
+    float    border;             /* box: the border's width; 0 for none */
+    uint32_t paint;              /* box: SCENE_PAINT_* */
+    float    source[4];          /* IMAGE paint: the part of the image drawn, x, y, w, h */
+                                 /* in its pixels */
+    float    scroll_x, scroll_y; /* group: added to every child's position */
+    float    content_w, content_h; /* SCROLL: the content's size */
+    float    em;                   /* glyph run: the em's size in units, 1..256 */
+    uint32_t weight;       /* glyph run: Inter's F2DOT14 weight + 16384; 0 for a color font */
+    uint32_t flags;        /* SCENE_NODE_*, or 0 */
+    uint32_t curve;        /* SCENE_CURVE_* */
+    uint32_t duration_ms;  /* with a curve: how long the motion takes */
     uint32_t text_size;    /* TEXT or GLYPH_RUN payload bytes, 0..SCENE_TEXT_MAX */
-    uint32_t cell;         /* CELL: the cell whose client it shows; else zero */
-    uint8_t  resource[32]; /* image, text font or outline hash; else zero */
-    uint32_t reserved;     /* zero */
+    uint32_t cell;         /* CELL: the cell whose client it shows */
+    uint8_t  resource[32]; /* IMAGE paint, text font, outline or glyph run: the hash */
+    uint32_t reserved[7];  /* zero: what docs/ui_plan.md's later steps name */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
@@ -139,10 +168,10 @@ struct scene_tree_header { /* 128 bytes */
     uint64_t frame;        /* the frame these records drew; 0 while they are being written */
     uint32_t count;        /* records after the header */
     uint32_t truncated;    /* 1: the scene had more nodes than SCENE_TREE_NODES_MAX */
-    uint32_t w, h;         /* the display */
+    uint32_t w, h;         /* the display, in units */
     uint32_t tiles;
     uint32_t clients; /* live */
-    int32_t  pointer_x, pointer_y;
+    float    pointer_x, pointer_y;
     uint32_t cursor_shown;
     uint32_t buttons;                /* a bit per SYS_BUTTON_* held */
     uint32_t modifiers;              /* SCENE_MOD_* */
@@ -153,14 +182,14 @@ struct scene_tree_header { /* 128 bytes */
     uint8_t  pad[48];
 };
 
-struct scene_tree_node {   /* 432 bytes */
+struct scene_tree_node {   /* 504 bytes */
     uint32_t cell;         /* the client's cell */
     uint32_t tile;         /* its tile, or SCENE_TREE_NO_TILE */
-    int32_t  x, y;         /* the node's origin on the display */
-    int32_t  vis_x, vis_y; /* what the clip leaves visible of it; 0 by 0 for nothing */
-    uint32_t vis_w, vis_h;
+    float    x, y;         /* the node's origin on the display */
+    float    vis_x, vis_y; /* what the clip leaves visible of it; 0 by 0 for nothing */
+    float    vis_w, vis_h;
     uint32_t depth; /* 0 for a child of the client's root */
-    int32_t  scroll_x,
+    float    scroll_x,
         scroll_y; /* GROUP: its scroll as the frame drew it, the wheel's and the motion's */
     uint32_t          reserved;
     struct scene_node node; /* as the client put it; payload: text_size bytes in text */
@@ -316,8 +345,8 @@ struct scene_msg_pointer { /* 40 bytes */
     uint32_t what;         /* SCENE_POINTER_* */
     uint32_t node;         /* the target */
     uint32_t button;       /* DOWN, UP: SYS_BUTTON_*; WHEEL: 0 vertical, 1 horizontal */
-    int32_t  x, y;         /* the pointer, from the node's origin */
-    int32_t  value;        /* WHEEL: how far, in units, positive away (docs/m5.md 4) */
+    float    x, y;         /* the pointer, from the node's origin, in units */
+    float    value;        /* WHEEL: how far, in units, positive away (docs/m5.md 4) */
     uint32_t buttons;      /* the buttons held, a bit per SYS_BUTTON_* */
     uint64_t time_ns;      /* sv's time of the record */
 };
@@ -340,7 +369,7 @@ struct scene_msg_key {     /* 32 bytes */
 struct scene_msg_scrolled {      /* 16 bytes */
     uint32_t kind;               /* SCENE_MSG_SCROLLED */
     uint32_t node;               /* the scroll group */
-    int32_t  scroll_x, scroll_y; /* where the compositor put it, clamped to the content */
+    float    scroll_x, scroll_y; /* where the compositor put it, clamped to the content */
 };
 
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
@@ -361,15 +390,19 @@ struct scene_msg_refused {
 #define SCENE_REASON_ID     1   /* id 0, or past SCENE_NODE_MAX */
 #define SCENE_REASON_PARENT 2   /* not a node of the client, a cycle, too deep, a CELL node, */
                                 /* or a CELL node over children                          */
-#define SCENE_REASON_KIND     3 /* an unknown kind, flag or easing; a cell on no CELL node */
+#define SCENE_REASON_KIND 3     /* an unknown kind, flag, paint or curve; a field set that the */
+                                /* node's kind does not name                             */
 #define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
 #define SCENE_REASON_TEXT   5 /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
 #define SCENE_REASON_HASH   6 /* the resource's bytes do not hash to its name */
 #define SCENE_REASON_FULL   7 /* no room for one more resource, or for its bytes (SIZE_MAX) */
-#define SCENE_REASON_SOURCE 8 /* an image node's source rectangle is empty or outside the image */
-#define SCENE_REASON_CELL   9 /* a CELL node from a client that is no home, of the home's own */
+#define SCENE_REASON_SOURCE 8 /* an IMAGE paint's source is empty or outside the image; a glyph */
+                              /* run's em, weight or a glyph of it is not the font's       */
+#define SCENE_REASON_CELL 9   /* a CELL node from a client that is no home, of the home's own */
                               /* cell, or of a cell another node of the home's shows   */
-#define SCENE_REASON_COLOR 10 /* non-finite RGB in a node or image */
+#define SCENE_REASON_COLOR  10 /* non-finite RGB in a node or image */
+#define SCENE_REASON_NUMBER 11 /* a position or size that is not finite or is past       */
+                               /* SCENE_UNIT_MAX; a size, radius or width below zero     */
 
 /* ---- The client library (cell/scene.c) ------------------------------------- */
 
@@ -416,7 +449,7 @@ const uint8_t* cell_font(void);
  * among the modifiers; 0 for any other key or modifier. */
 char cell_key_char(uint32_t code, uint32_t modifiers);
 
-_Static_assert(sizeof(struct scene_node) == 120, "a node record is 120 bytes");
+_Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
@@ -428,7 +461,7 @@ _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
 _Static_assert(sizeof(struct scene_tree_header) == 128, "the tree's header is 128 bytes");
-_Static_assert(sizeof(struct scene_tree_node) == 432, "a tree record is 432 bytes");
+_Static_assert(sizeof(struct scene_tree_node) == 504, "a tree record is 504 bytes");
 _Static_assert(
     sizeof(struct scene_tree_header)
             + (uint64_t)SCENE_TREE_NODES_MAX * sizeof(struct scene_tree_node) + 8

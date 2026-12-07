@@ -272,7 +272,7 @@ fn carry w ref std.ui.Window = {
 -- machine.
 fn nothing = {
   use std.ui
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pady = 24, color = look.WHITE }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, pady = 24, color = look.WHITE, radius = look.CARDROUND }
   look.note "Nothing to show here yet."
   ui.close ()
 }
@@ -535,7 +535,7 @@ fn threadslot pw int, room int = {
 fn slot w int = {
   use std.ui
   let th = data.threads[current]
-  let p = ui.press 3 ui.Box { row = true, w = w, h = 28, padx = 8, gap = 6, across = ui.Center }
+  let p = ui.press 3 ui.Box { row = true, w = w, h = 28, padx = 8, gap = 6, across = ui.Center, radius = look.ROUND }
   if p.clicked then {
     if panelshown then menu = !menu else if panelfits && !panelopen then {
       panelopen = true

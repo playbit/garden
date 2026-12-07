@@ -28,7 +28,7 @@ fn view id int, mw int = {
     picture c
     ui.box ui.Box { w = SPACE }
   } else ui.box ui.Box { w = ui.FILL }
-  ui.open ui.Box { w = look.min CARDW mw, h = ui.FILL, scroll = true, color = look.WHITE }
+  ui.open ui.Box { w = look.min CARDW mw, h = ui.FILL, scroll = true, color = look.WHITE, radius = look.CARDROUND }
   if c < 0 then gone id else card c
   ui.close ()
   ui.close ()
@@ -43,16 +43,16 @@ fn view id int, mw int = {
 fn picture c int = {
   use std.ui
   if c < 0 then {
-    ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = look.WHITE }
+    ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = look.WHITE, radius = look.CARDROUND }
     return
   }
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
   if cell.home then placeholder "Garden Home: its picture is this window." else if !cell.client then placeholder "No display output" else if data.live then {
-    ui.show (u32 cell.id) paused ui.Box { w = ui.FILL, h = ui.FILL }
+    ui.show (u32 cell.id) paused ui.Box { w = ui.FILL, h = ui.FILL, radius = look.CARDROUND }
     if !paused then showing = cell.id
   } else {
-    ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN) }
+    ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN), radius = look.CARDROUND }
     var t = look.words "The picture of "
     data.add (ref t) cell.label
     ui.text t (if paused then look.GREY else look.WHITE)
@@ -63,7 +63,7 @@ fn picture c int = {
 -- A white card in the picture's place with s centred in it, dim.
 fn placeholder s str = {
   use std.ui
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = look.WHITE }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = look.WHITE, radius = look.CARDROUND }
   ui.text s look.GREY
   ui.close ()
 }

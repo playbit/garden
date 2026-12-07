@@ -170,7 +170,10 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       var t0 = cpuTicks ()
       if draw then {
         gpu.sync g c.peers c.fonts ((host.composited + 1) % 2)
-        host.compose (host.composited + 1) (rawx * int host.mode.w / displayw) (rawy * int host.mode.h / displayh) cursorshown (u32 halves) treeheld
+        let scale = f32 halves / 2
+        let ux = f32 pixelw / f32 displayw / scale
+        let uy = f32 pixelh / f32 displayh / scale
+        host.compose (host.composited + 1) (f32 rawx * ux) (f32 rawy * uy) cursorshown scale ux uy treeheld
         if treeheld then {
           let next = (host.composited + 1) % 2
           headers[next] = routingheader host.snapshots[next]
@@ -378,8 +381,8 @@ global inputrecords int = 0
 global inputsent int = 0
 global inputlost int = 0
 global cursorshown bool = false
-global pointerx int = 0
-global pointery int = 0
+global pointerx f32 = 0
+global pointery f32 = 0
 
 -- The pointer as sv last said it, in the Display's pixels: pointerx and
 -- pointery are it in units, anew when the scale changes.
@@ -399,8 +402,7 @@ global buttonsheld u32 = 0
 -- window's surface, screenscale, and starts there again when the window
 -- is on a screen of another (onwindow). pixelw and pixelh are the
 -- Display's size or the surface's, in pixels; mode the display's, in
--- units (layout). Of each axis of the wheel, what was less than a unit,
--- in halves of a pixel (wheelunits).
+-- units (layout).
 global halves int = 2
 
 global screenscale u32 = 0
@@ -410,7 +412,6 @@ global pixelh int = 1
 const HALVES_MIN int = 1
 const HALVES_MAX int = 8
 
-global wheelrest arr 2 int = arr 2 int
 global modifiers u32 = 0
 global target std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
 global grab std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
@@ -575,32 +576,27 @@ const CURSOR str = "#          ##         #.#        #..#       #...#      #....
 -- delta units, clamped so that the content's far edge never passes the
 -- clip's, and its client told when it moved. What it cannot take goes
 -- nowhere: a group at its end moves no other.
-fn wheel c ref Caps, h std.scene.host.Hit, axis u32, delta int = {
+fn wheel c ref Caps, h std.scene.host.Hit, axis u32, delta f32 = {
   use std.scene.host
   let i = host.scrollnode h
   if i < 0 then return
-  let cur = if axis == 0 then int host.nodes[i].cursy else int host.nodes[i].cursx
-  let clip = if axis == 0 then int host.nodes[i].n.h else int host.nodes[i].n.w
-  let content = if axis == 0 then int host.nodes[i].n.srch else int host.nodes[i].n.srcw
-  let got = host.min (host.max (cur + delta) (clip - content)) 0
+  let cur = if axis == 0 then host.nodes[i].cursy else host.nodes[i].cursx
+  let clip = if axis == 0 then host.nodes[i].n.h else host.nodes[i].n.w
+  let content = if axis == 0 then host.nodes[i].n.contenth else host.nodes[i].n.contentw
+  let got = std.canvas.low (std.canvas.high (cur + delta) (clip - content)) 0
   if got == cur then return
-  if axis == 0 then host.nodes[i].cursy = host.wrap got else host.nodes[i].cursx = host.wrap got
+  if axis == 0 then host.nodes[i].cursy = got else host.nodes[i].cursx = got
   host.nodes[i].moving = false
   host.dirty = true
   tellinput c h.slot (encode std.scene.Scrolled { kind = std.scene.MsgScrolled, node = h.node, scrollx = host.nodes[i].cursx, scrolly = host.nodes[i].cursy })
 }
 
--- A wheel record's pixels of the screen as units of the display, at
--- halves halves of a pixel to a unit; what is less than a unit waits for
--- the next record along the axis, in wheelrest, in halves of a pixel.
-fn wheelunits axis u32, pixels i32 -> int = {
-  let a = int axis
-  let n = wheelrest[a] + int pixels * 2
-  let scale = int std.scene.host.snapshots[std.scene.host.visible].scale
-  if scale == 0 then return 0
-  let units = n / scale
-  wheelrest[a] = n - units * scale
-  units
+-- A wheel record's pixels of the screen as units of the display, at the
+-- scale of the frame on screen: a pixel of the wheel moves what it
+-- scrolls a pixel, at any scale.
+fn wheelunits pixels i32 -> f32 = {
+  let scale = std.scene.host.snapshots[std.scene.host.visible].scale
+  if scale == 0 then 0 else f32 pixels / scale
 }
 
 fn samehit a std.scene.host.Hit, b std.scene.host.Hit -> bool = a.slot == b.slot && a.node == b.node && a.lifetime == b.lifetime
@@ -666,8 +662,6 @@ fn rescale c ref Caps, to int = {
   use std.scene.host
   halves = to
   layout ()
-  wheelrest[0] = 0
-  wheelrest[1] = 0
   print "compositor: the scale is " (halves / 2) "." (halves % 2 * 5) ": the display is " host.mode.w "x" host.mode.h "\n"
   host.dirty = true
   host.retile c.peers
@@ -677,18 +671,20 @@ fn rescale c ref Caps, to int = {
   }
 }
 
+-- The pointer in units of the frame on screen: sv says it in the
+-- Display's pixels, and a frame says how many of its units one is.
 fn mapinput = {
   let f = ref std.scene.host.snapshots[std.scene.host.visible]
-  pointerx = rawx * int f.w / displayw
-  pointery = rawy * int f.h / displayh
+  pointerx = f32 rawx * f.ux
+  pointery = f32 rawy * f.uy
 }
 
-fn localx h std.scene.host.Hit -> int = rawx * int h.framew / displayw - h.ox
-fn localy h std.scene.host.Hit -> int = rawy * int h.frameh / displayh - h.oy
+fn localx h std.scene.host.Hit -> f32 = f32 rawx * h.ux - h.ox
+fn localy h std.scene.host.Hit -> f32 = f32 rawy * h.uy - h.oy
 
-fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, button u32, value i32, time u64 = {
+fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, button u32, value f32, time u64 = {
   if h.slot < 0 then return
-  tellinput c h.slot (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = h.node, button = button, x = std.scene.host.wrap (localx h), y = std.scene.host.wrap (localy h), value = value, buttons = buttonsheld, time = time })
+  tellinput c h.slot (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = h.node, button = button, x = localx h, y = localy h, value = value, buttons = buttonsheld, time = time })
 }
 
 -- The modifiers from the keys held: the kernel's codes for the shifts,
@@ -743,16 +739,16 @@ fn oninput c ref Caps, r InputRecord = {
   }
   if r.kind == Wheel then {
     if r.code > 1 then host.fail "a wheel of no axis"
-    let units = wheelunits r.code r.value
-    if units == 0 then return
+    let moved = wheelunits r.value
+    if moved == 0 then return
     let sc = host.pick pointerx pointery (int r.code)
     if sc.slot >= 0 then {
-      wheel c sc r.code units
+      wheel c sc r.code moved
       if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
       return
     }
     let h = if grab.slot >= 0 then grab else host.pick pointerx pointery (-1)
-    pointer c h scene.PointerWheel r.code (host.wrap units) r.time
+    pointer c h scene.PointerWheel r.code moved r.time
     return
   }
   if r.kind == Key then {
@@ -882,7 +878,7 @@ fn routingheader f ref std.scene.host.Snapshot -> std.scene.host.TreeHeader = {
   let keys = if host.onscreen f focus.slot then focus else none
   let held = if host.onscreen f grab.slot then grab else none
   let over = if held.slot >= 0 then held else if f.cursor then host.pickframe f f.px f.py (-1) else none
-  host.TreeHeader { w = f.w, h = f.h, tiles = f.tiles, clients = f.clients, pointerx = i32 f.px, pointery = i32 f.py, cursorshown = (if f.cursor then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = host.cellof over, undernode = over.node, focuscell = host.cellof keys, focusnode = keys.node, grabcell = host.cellof held, grabnode = held.node }
+  host.TreeHeader { w = f.w, h = f.h, tiles = f.tiles, clients = f.clients, pointerx = f.px, pointery = f.py, cursorshown = (if f.cursor then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = host.cellof over, undernode = over.node, focuscell = host.cellof keys, focusnode = keys.node, grabcell = host.cellof held, grabnode = held.node }
 }
 
 -- The scene into the tree object (cell/scene.h, the tree): the frame
@@ -897,8 +893,8 @@ fn treewrite v view byte, f ref std.scene.host.Snapshot = {
   let t0 = cpuTicks ()
   store v 0 (u64 0)
   let count = host.min f.rows.len host.TREE_NODES_MAX
-  for i in 0..count { store v (128 + i * 432) f.rows[i].tree }
-  store v (128 + count * 432) (u64 f.id)
+  for i in 0..count { store v (128 + i * 504) f.rows[i].tree }
+  store v (128 + count * 504) (u64 f.id)
   let took = host.us (cpuTicks () - t0)
   var header = headers[f.id % 2]
   header.count = u32 count

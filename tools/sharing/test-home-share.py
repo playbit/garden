@@ -75,14 +75,14 @@ def run(host, native):
                 raise RuntimeError(snapshot.stderr)
             matches = re.findall(pattern, snapshot.stdout) if snapshot.returncode == 0 else []
             if matches:
-                x, y, w, h = map(int, matches[-1])
-                return x + w // 2, y + h // 2
+                x, y, w, h = map(float, matches[-1])
+                return round(x + w / 2), round(y + h / 2)
             time.sleep(.05)
         failure = private / (instance + "-tree.txt")
         failure.write_text(snapshot.stdout)
         raise RuntimeError(f"{instance}: no visible match for {pattern}; tree in {failure}")
 
-    visible = r' visible (\d+),(\d+) (\d+)x(\d+) color '
+    visible = r' visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) color '
     def label(instance, text):
         return find(instance, r'text at [^\n]*?' + visible + r'\w+ "' + re.escape(text) + '"')
 
@@ -109,7 +109,7 @@ def run(host, native):
         click(instance, "Sign in")
 
     def play(shot):
-        x, y = find(friend, r'node/10 rect at [^\n]*?' + visible + r'3c002f5b2e352d55', timeout=120)
+        x, y = find(friend, r'node/10 box at [^\n]*?' + visible + r'3c002f5b2e352d55', timeout=120)
         cli(friend, "input", f"move {x} {y}", "down left", "up left")
         find(friend, r'text at [^\n]*?' + visible + r'\w+ "clicked: 10 at \+\d+ ms"', timeout=3)
         tree = cli(friend, "tree")

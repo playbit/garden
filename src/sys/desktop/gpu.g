@@ -1,17 +1,20 @@
 -- sys.desktop.gpu: the compositor's renderer on the GPU (docs/m7.md
--- 7), through wgpu. One pipeline draws everything: a rect, an image, a
--- glyph of a text and the cursor are each a quad, an instance of 64 bytes
--- in one vertex buffer, back to front in the order of the tree's walk,
--- blended over what is there as a color already multiplied by its alpha
--- is. The walk clips each quad to its clip as it writes it, so a clip
+-- 7), through wgpu. One pipeline draws everything: a box, a glyph of a
+-- text and the cursor are each a quad, an instance of 128 bytes in one
+-- vertex buffer, back to front in the order of the tree's walk, blended
+-- over what is there as a color already multiplied by its alpha is. The
+-- walk cuts each quad to its rectangular clip as it writes it, so a clip
 -- never ends a draw: the draws of a frame are split only where the
--- texture changes.
+-- texture changes. A rounded clip, a CELL node's corners, is a number in
+-- the instance, and the shader finds how much of each pixel it leaves.
 --
--- The shader integrates texels over each pixel's footprint with integer
--- coverage weights. SDR textures use the Display P3 transfer curve and
--- are linearized by the texture load. HDR texels and scene colors are
--- already linear P3. Premultiply each sample before the weighted sum,
--- then blend into a half-float target so negative RGB and EDR survive.
+-- Positions are binary32 units. The shader finds how much of each pixel
+-- a box and its border cover, and for an image takes the mean of the
+-- texels each pixel covers. SDR textures use the Display P3 transfer
+-- curve and are linearized by the texture load. HDR texels and scene
+-- colors are already linear P3. Premultiply each sample before the
+-- weighted sum, then blend into a half-float target so negative RGB and
+-- EDR survive.
 --
 -- A resource becomes a texture once for each client that sent it, from
 -- that client's own object, before the first frame after its hash was
@@ -32,8 +35,7 @@
 -- that becomes (fit). A unit of the scene is the display's scale in
 -- pixels each way, 0.5 to 4 by halves (sys.desktop, halves), which
 -- starts as the screen's pixels to a point, so that the picture is the
--- size the Mac's own programs have theirs: the vertex stage multiplies
--- and the fragment stage finds where a pixel is in a node by dividing.
+-- size the Mac's own programs have theirs: both stages multiply by it.
 -- Without a surface the target is a linear P3 texture of the Display's
 -- size. A final pass converts it to the Display's SDR frame buffer.
 -- The inspector reads the linear texture at one pixel per scene unit.
@@ -227,8 +229,8 @@ fn frame g ref std.wgpu.Gpu, fonts ref emoji.Fonts, f ref std.scene.host.Snapsho
   use std.canvas std.wgpu
   let tosurface = onto == SurfaceTarget
   let t = int (u32 onto)
-  let s = if tosurface then canvas.Screen { w = scene.width, h = scene.height, halves = f.scale } else canvas.Screen { w = targets[t].w, h = targets[t].h, halves = (if onto == PictureTarget then 2 else f.scale) }
-  canvas.begin g scene.renderer batch s
+  let s = if tosurface then canvas.Screen { f32 scene.width, f32 scene.height, f.scale } else canvas.Screen { f32 targets[t].w, f32 targets[t].h, (if onto == PictureTarget then 1 else f.scale) }
+  canvas.begin g scene.renderer batch s f.rounds[0..f.roundn]
   var texture = wgpu.Texture { }
   var view = if tosurface then wgpu.TextureView { } else targets[t].view
   if tosurface then {
@@ -242,11 +244,11 @@ fn frame g ref std.wgpu.Gpu, fonts ref emoji.Fonts, f ref std.scene.host.Snapsho
     let most = if n.kind == std.scene.Text then int n.textsize else if n.kind == std.scene.GlyphRun then int n.textsize / std.scene.PLACEMENT else 1
     if batch.count + most > canvas.INSTANCES then canvas.part g scene.renderer batch scene.cursor.group view
     let dim = if r.dim then canvas.FLAG_DIM else u32 0
-    if n.kind == std.scene.Rect then canvas.rect batch r.clip r.x r.y (int n.w) (int n.h) (host.clampalpha n.color) dim else if n.kind == std.scene.Image then {
-      let source = canvas.Clip { int n.srcx, int n.srcy, int (n.srcx + n.srcw), int (n.srcy + n.srch) }
-      canvas.image batch r.clip r.x r.y (int n.w) (int n.h) source groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim
+    if n.kind == std.scene.Box then {
+      let b = canvas.Box { r.x, r.y, n.w, n.h, n.radii, host.clampalpha n.bordercolor, n.border }
+      if n.paint == std.scene.ImagePaint then canvas.image batch r.clip b canvas.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim else canvas.box batch r.clip b (host.clampalpha n.color) dim
     } else if n.kind == std.scene.Outline && r.tree.vish != 0 then {
-      canvas.contour batch r.clip r.x r.y (int n.w) (int n.h) (host.clampalpha n.color) groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim
+      canvas.contour batch r.clip r.x r.y std.outline.Bounds { 0, 0, n.w, n.h } (host.clampalpha n.color) groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim
     } else if n.kind == std.scene.GlyphRun && r.tree.vish != 0 then {
       if r.resource >= 0 then emoji.draw g fonts r dim view else glyphs.draw g r dim view
     } else if n.kind == std.scene.Text && r.tree.vish != 0 then {
@@ -254,9 +256,9 @@ fn frame g ref std.wgpu.Gpu, fonts ref emoji.Fonts, f ref std.scene.host.Snapsho
       let bytes = r.tree.text[0..int n.textsize]
       var pen = 0
       var offset = 0
-      while offset < bytes.len && r.x + pen < r.clip.x1 {
+      while offset < bytes.len && r.x + f32 pen < r.clip.x1 {
         let glyph, next = std.text.place face bytes offset pen
-        canvas.glyph batch r.clip r.x (r.y + face.baseline) face glyph (host.clampalpha n.color) groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim
+        canvas.glyph batch r.clip r.x (r.y + f32 face.baseline) face glyph (host.clampalpha n.color) groups[f.id % 2][r.resource * host.CLIENTS + r.slot] dim
         pen = pen + face.cellw
         offset = next
       }
@@ -264,7 +266,7 @@ fn frame g ref std.wgpu.Gpu, fonts ref emoji.Fonts, f ref std.scene.host.Snapsho
   }
   if f.cursor then {
     if batch.count == canvas.INSTANCES then canvas.part g scene.renderer batch scene.cursor.group view
-    canvas.image batch canvas.Clip { 0, 0, int f.w, int f.h } f.px f.py 11 19 canvas.Clip { 0, 0, 11, 19 } scene.cursor.group 0
+    canvas.image batch canvas.Clip { 0, 0, f32 f.w, f32 f.h, 0 } canvas.Box { x = f.px, y = f.py, w = 11, h = 19 } canvas.Source { 0, 0, 11, 19 } scene.cursor.group 0
   }
   canvas.part g scene.renderer batch scene.cursor.group view
   if tosurface then {

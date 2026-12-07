@@ -62,17 +62,17 @@ class Check:
     def texts(self):
         out = []
         for n in self.run.tree():
-            m = re.search(r' text at .* visible (-?\d+),(-?\d+) (\d+)x(\d+).*?"(.*)"$', n)
+            m = re.search(r' text at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$', n)
             if m:
-                out.append((m.group(5), int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))))
+                out.append((m.group(5), *(float(m.group(i)) for i in range(1, 5))))
         return out
 
     def rects(self):
         out = []
         for n in self.run.tree():
-            m = re.search(r' rect at .* visible (-?\d+),(-?\d+) (\d+)x(\d+) color ([0-9a-f]{16})', n)
+            m = re.search(r' box at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) color ([0-9a-f]{16})', n)
             if m:
-                out.append((m.group(5), int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))))
+                out.append((m.group(5), *(float(m.group(i)) for i in range(1, 5))))
         return out
 
     def has_text(self, s):
@@ -337,7 +337,7 @@ def _(c):
     sq = [r for r in c.rects() if r[3] == 40 and r[4] == 40]
     if sq:
         r = sq[len(sq) // 2]
-        c.step("click", str(r[1] + 20), str(r[2] + 20))
+        c.step("click", str(round(r[1] + 20)), str(round(r[2] + 20)))
     for k in ["up", "left", "right", "right", "right", "down", "right", "right", "down", "down",
               "down", "left", "left", "left", "up", "up"]:
         c.step("key", k)

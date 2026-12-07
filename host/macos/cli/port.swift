@@ -255,6 +255,7 @@ func le64(_ v: UInt64) -> [UInt8] { withUnsafeBytes(of: v.littleEndian) { Array(
 func u32(_ b: ArraySlice<UInt8>) -> UInt32 { b.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) } }
 func u64(_ b: ArraySlice<UInt8>) -> UInt64 { b.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) } }
 func i32(_ b: ArraySlice<UInt8>) -> Int32 { Int32(bitPattern: u32(b)) }
+func f32(_ b: ArraySlice<UInt8>) -> Float { Float(bitPattern: u32(b)) }
 func cstring(_ b: ArraySlice<UInt8>) -> String { String(decoding: b.prefix { $0 != 0 }, as: UTF8.self) }
 func hex(_ v: UInt64) -> String { String(v, radix: 16) }
 
@@ -993,7 +994,7 @@ struct TreeHeader { // struct scene_tree_header (cell/scene.h); all zero before 
     let truncated: Bool
     let w: UInt32, h: UInt32
     let tiles: UInt32, clients: UInt32
-    let pointerX: Int32, pointerY: Int32
+    let pointerX: Float, pointerY: Float
     let cursorShown: Bool
     let buttons: UInt32, modifiers: UInt32
     let underCell: UInt32, underNode: UInt32
@@ -1002,13 +1003,25 @@ struct TreeHeader { // struct scene_tree_header (cell/scene.h); all zero before 
     let writeUs: UInt32
     var line: String {
         func ref(_ cell: UInt32, _ node: UInt32) -> String { node == 0 ? "none" : "cell/\(cell)/node/\(node)" }
-        return "frame \(frame): \(w)x\(h), \(tiles) tiles, \(clients) clients; pointer \(pointerX),\(pointerY)" + (cursorShown ? " shown" : "")
+        return "frame \(frame): \(w)x\(h), \(tiles) tiles, \(clients) clients; pointer \(units(pointerX)),\(units(pointerY))"
+            + (cursorShown ? " shown" : "")
             + " over \(ref(underCell, underNode)); focus \(ref(focusCell, focusNode)); grab \(ref(grabCell, grabNode))"
             + "; buttons \(buttons), modifiers \(modifiers)" + (truncated ? "; TRUNCATED" : "")
     }
 }
 
-let nodeKinds = ["?", "group", "rect", "image", "text", "cell", "outline", "glyph-run"]
+// A number of scene units as a person reads it: a whole one as an integer,
+// another with up to two decimals, trailing zeros trimmed (53.33, 10.5).
+func units(_ v: Float) -> String {
+    if !v.isFinite { return "\(v)" }
+    if v == v.rounded() && abs(v) < 1e9 { return "\(Int(v))" }
+    var s = String(format: "%.2f", v)
+    while s.hasSuffix("0") { s.removeLast() }
+    if s.hasSuffix(".") { s.removeLast() }
+    return s == "-0" ? "0" : s
+}
+
+let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run"]
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
@@ -1018,32 +1031,44 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let id: UInt32
     let kind: UInt32
     let depth: UInt32
-    let x: Int32, y: Int32 // the origin on the display
-    let w: UInt32, h: UInt32
-    let visX: Int32, visY: Int32, visW: UInt32, visH: UInt32
-    let scrollX: Int32, scrollY: Int32
+    let x: Float, y: Float // the origin on the display
+    let w: Float, h: Float
+    let visX: Float, visY: Float, visW: Float, visH: Float
+    let scrollX: Float, scrollY: Float
+    let radii: [Float] // box, cell: from the top left clockwise
     let color: UInt64
+    let borderColor: UInt64
+    let border: Float
+    let paint: UInt32 // box: SCENE_PAINT_*: 0 color, 1 image
     let flags: UInt32
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
     let text: String
     var kindName: String { Int(kind) < nodeKinds.count ? nodeKinds[Int(kind)] : "kind \(kind)" }
     var flagNames: [String] {
         var f: [String] = []
-        if flags & 1 != 0 { f.append("animate") }
-        if flags & 2 != 0 { f.append("input") }
-        if flags & 4 != 0 { f.append("scroll") }
-        if flags & 8 != 0 { f.append("dim") }
+        if flags & 1 != 0 { f.append("input") }
+        if flags & 2 != 0 { f.append("scroll") }
+        if flags & 4 != 0 { f.append("dim") }
         return f
     }
+    var radiusText: String {
+        if radii.allSatisfy({ $0 == 0 }) { return "" }
+        if radii.allSatisfy({ $0 == radii[0] }) { return " radius \(units(radii[0]))" }
+        return " radii " + radii.map(units).joined(separator: ",")
+    }
     var line: String {
-        var line = String(repeating: "  ", count: Int(depth)) + "cell/\(cell)/node/\(id) \(kindName) at \(x),\(y)"
-        if w != 0 || h != 0 { line += " \(w)x\(h)" }
-        line += visW != 0 && visH != 0 ? " visible \(visX),\(visY) \(visW)x\(visH)" : shown ? " not visible" : " not shown"
-        if kind == 2 || kind == 4 || kind == 6 || kind == 7 { line += " color \(String(format: "%016llx", color))" }
-        if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(scrollX),\(scrollY)" }
-        if kind == 4 { line += " \"" + text + "\"" }
-        if kind == 7 { line += " " + text }
-        if kind == 5 { line += " shows cell \(shows)" }
+        var line = String(repeating: "  ", count: Int(depth)) + "cell/\(cell)/node/\(id) \(kindName) at \(units(x)),\(units(y))"
+        if w != 0 || h != 0 { line += " \(units(w))x\(units(h))" }
+        line += visW != 0 && visH != 0 ? " visible \(units(visX)),\(units(visY)) \(units(visW))x\(units(visH))"
+            : shown ? " not visible" : " not shown"
+        if (kind == 2 && paint == 0) || kind == 3 || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
+        if kind == 2 && paint == 1 { line += " image" }
+        if kind == 2 || kind == 4 { line += radiusText }
+        if kind == 2 && border != 0 { line += " border \(units(border)) \(String(format: "%016llx", borderColor))" }
+        if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(units(scrollX)),\(units(scrollY))" }
+        if kind == 3 { line += " \"" + text + "\"" }
+        if kind == 6 { line += " " + text }
+        if kind == 4 { line += " shows cell \(shows)" }
         if !flagNames.isEmpty { line += " [" + flagNames.joined(separator: " ") + "]" }
         return line
     }
@@ -1059,6 +1084,35 @@ struct Tree {
     }
 }
 
+// One struct scene_tree_node record of 504 bytes: the compositor's fields,
+// the client's 192-byte struct scene_node at 48 and its payload at 240.
+func treeNode(_ p: [UInt8]) throws -> TreeNode {
+    guard p.count == 504 else { throw Failure("unsupported tree node of \(p.count) bytes (expected 504)") }
+    // struct scene_node at 48: id 0, kind 8, x 16, y 20, w 24, h 28, radii 32, color 48, border_color 56,
+    // border 64, paint 68, flags 112, text_size 124, cell 128
+    let n = 48
+    let kind = u32(p[(n + 8)..<(n + 12)])
+    let textSize = Int(u32(p[(n + 124)..<(n + 128)]))
+    let description: String
+    if kind == 6 {
+        guard textSize <= 256, textSize % 12 == 0 else { throw Failure("invalid glyph-run size") }
+        description = stride(from: 240, to: 240 + textSize, by: 12).map { i in
+            "\(u32(p[i..<i+4]))@\(i32(p[i+4..<i+8])),\(i32(p[i+8..<i+12]))"
+        }.joined(separator: " ")
+    } else {
+        description = String(decoding: p[240..<(240 + min(textSize, 256))], as: UTF8.self)
+    }
+    return TreeNode(cell: u32(p[0..<4]), incarnation: u64(p[496..<504]), tile: u32(p[4..<8]), id: u32(p[n..<(n + 4)]), kind: kind,
+                    depth: u32(p[32..<36]), x: f32(p[8..<12]), y: f32(p[12..<16]),
+                    w: f32(p[(n + 24)..<(n + 28)]), h: f32(p[(n + 28)..<(n + 32)]),
+                    visX: f32(p[16..<20]), visY: f32(p[20..<24]), visW: f32(p[24..<28]), visH: f32(p[28..<32]),
+                    scrollX: f32(p[36..<40]), scrollY: f32(p[40..<44]),
+                    radii: (0..<4).map { f32(p[(n + 32 + 4 * $0)..<(n + 36 + 4 * $0)]) },
+                    color: u64(p[(n + 48)..<(n + 56)]), borderColor: u64(p[(n + 56)..<(n + 64)]),
+                    border: f32(p[(n + 64)..<(n + 68)]), paint: u32(p[(n + 68)..<(n + 72)]),
+                    flags: u32(p[(n + 112)..<(n + 116)]), shows: u32(p[(n + 128)..<(n + 132)]), text: description)
+}
+
 func tree(_ c: Connection) throws -> Tree {
     let start = DispatchTime.now().uptimeNanoseconds
     let (records, result) = try request(c, AGENT_TREE, [])
@@ -1066,34 +1120,12 @@ func tree(_ c: Connection) throws -> Tree {
     if result < 0 { throw Failure("sv refused: \(result)") }
     guard let h = records.first(where: { $0.type == AGENT_TREE_HEADER })?.payload, h.count == 128 else { throw Failure("no tree header") }
     let header = TreeHeader(frame: u64(h[0..<8]), count: u32(h[8..<12]), truncated: u32(h[12..<16]) != 0, w: u32(h[16..<20]), h: u32(h[20..<24]),
-                            tiles: u32(h[24..<28]), clients: u32(h[28..<32]), pointerX: i32(h[32..<36]), pointerY: i32(h[36..<40]),
+                            tiles: u32(h[24..<28]), clients: u32(h[28..<32]), pointerX: f32(h[32..<36]), pointerY: f32(h[36..<40]),
                             cursorShown: u32(h[40..<44]) != 0, buttons: u32(h[44..<48]), modifiers: u32(h[48..<52]),
                             underCell: u32(h[52..<56]), underNode: u32(h[56..<60]), focusCell: u32(h[60..<64]), focusNode: u32(h[64..<68]),
                             grabCell: u32(h[68..<72]), grabNode: u32(h[72..<76]), writeUs: u32(h[76..<80]))
     var nodes: [TreeNode] = []
-    for r in records where r.type == AGENT_NODE {
-        let p = r.payload
-        guard p.count == 432 else { throw Failure("unsupported tree node of \(p.count) bytes (expected 432)") }
-        // struct scene_node at 48: id 0, parent 4, kind 8, order 12, x 16, y 20, w 24, h 28, color 32,
-        // flags 40, text_size 76, cell 80; the text after the 120-byte node at 168
-        let textSize = Int(u32(p[124..<128]))
-        let payload = p[168..<(168 + min(textSize, 256))]
-        let description: String
-        if u32(p[56..<60]) == 7 {
-            guard textSize <= 256, textSize % 12 == 0 else { throw Failure("invalid glyph-run size") }
-            description = stride(from: 168, to: 168 + textSize, by: 12).map { i in
-                "\(u32(p[i..<i+4]))@\(i32(p[i+4..<i+8])),\(i32(p[i+8..<i+12]))"
-            }.joined(separator: " ")
-        } else {
-            description = String(decoding: payload, as: UTF8.self)
-        }
-        nodes.append(TreeNode(cell: u32(p[0..<4]), incarnation: u64(p[424..<432]), tile: u32(p[4..<8]), id: u32(p[48..<52]), kind: u32(p[56..<60]), depth: u32(p[32..<36]),
-                              x: i32(p[8..<12]), y: i32(p[12..<16]), w: u32(p[72..<76]), h: u32(p[76..<80]),
-                              visX: i32(p[16..<20]), visY: i32(p[20..<24]), visW: u32(p[24..<28]), visH: u32(p[28..<32]),
-                              scrollX: i32(p[36..<40]), scrollY: i32(p[40..<44]), color: u64(p[80..<88]), flags: u32(p[88..<92]),
-                              shows: u32(p[128..<132]),
-                              text: description))
-    }
+    for r in records where r.type == AGENT_NODE { nodes.append(try treeNode(r.payload)) }
     guard nodes.count == result, nodes.count == header.count else { throw Failure("tree node count differs from the reported count") }
     return Tree(header: header, nodes: nodes, count: result, us: (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }

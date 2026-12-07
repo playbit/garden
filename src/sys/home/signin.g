@@ -314,8 +314,8 @@ fn control = {
 fn entry id int, f ref std.ui.Field, hint str, secret bool = {
   use std.ui
   let focus = second == secret
-  let p = ui.press id ui.Box { w = ui.FILL, h = 28, pad = 1, color = (if focus then look.BLACK else look.LIGHTGREY) }
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 7, along = ui.Center, color = look.WHITE, clip = true }
+  let p = ui.press id ui.Box { w = ui.FILL, h = 28, pad = 1, color = (if focus then look.BLACK else look.LIGHTGREY), radius = look.ROUND }
+  ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 7, along = ui.Center, color = look.WHITE, clip = true, radius = look.ROUND - 1 }
   if f.len == 0 then ui.text hint look.GREY else if secret then {
     var mask = buffer 256 byte
     for _ in 0..f.len { push mask 42 }
@@ -360,7 +360,7 @@ fn view = {
     }
   }
   ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
-  ui.open ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE }
+  ui.open ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE, radius = look.CARDROUND }
   if name.len > 0 then ui.para name look.BLACK else if editing () then {
     ui.text "Sign in to your Playbit account" look.BLACK
     ui.box ui.Box { h = 18 }

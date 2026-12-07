@@ -1,8 +1,8 @@
 # The scene: a UI system for Garden
 
-Garden's scene protocol draws rectangles, images, outlines and text, and
-eases a node's position. This plan turns it into a UI system: shapes
-with round corners, strokes and shadows, spring motion, group opacity,
+Garden's scene protocol draws boxes, outlines and text, and eases a
+node's position. This plan turns it into a UI system: shapes with round
+corners, strokes and shadows, spring motion, group opacity,
 a free drawing canvas, effects, menus and text fields, with the program
 asleep while any of it moves. The scene becomes a library that a
 compositor runs for many programs and a program can run for itself. The
@@ -15,7 +15,8 @@ editing, scrolling and menus Archipelago's desktop UI.
 
 Lines marked **Guess** are not checked against code or a measurement.
 Section 6 lists what Rasmus decided on 2026-12-06 and what is open.
-Nothing here is built. Namespace names are proposals.
+The record, the box and the gallery's first page are built (3.2, 3.3).
+The steps of section 4 are what is not. Namespace names are proposals.
 
 [Scene protocol](m4.md) · [Compositor on the GPU](m7.md#7-stage-b-the-compositor) ·
 [Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md)
@@ -24,17 +25,17 @@ Nothing here is built. Namespace names are proposals.
 
 | Part | Today | Source |
 |---|---|---|
-| Node kinds | GROUP, RECT, IMAGE, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 120 bytes | `cell/scene.h` |
-| Motion | `ANIMATE` eases x, y and scroll over a duration, linear or ease-out, counted in composited frames | `std.scene.host.advance` |
-| Geometry | Whole scene units. A unit is 1 to 8 half pixels | `sys.desktop.gpu` |
-| Clip | Rectangles only. The walk trims each quad before writing it | m7.md decision 29 |
-| Renderer | One pipeline, 64-byte integer instances, 4 quad kinds. Glyph runs and emoji have their own paths | `std.canvas` |
+| Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 192 bytes, in float units | `cell/scene.h` |
+| Motion | A `curve` eases x, y and scroll over a duration, linear or ease-out, counted in composited frames | `std.scene.host.advance` |
+| Geometry | Binary32 scene units. A unit is a half to four pixels | `sys.desktop.gpu` |
+| Clip | Rectangles, which the walk trims each quad to, and a CELL node's rounded corners, a number in the instance | m7.md decision 29 |
+| Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.canvas` |
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
-| Not drawn | Round corners, strokes, group opacity | home.md 5 |
+| Not drawn | Shadows, group opacity, a group's rounded clip | home.md 5 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, lay out, reconcile by key, send changed records. 1,559 lines in one file | `std.ui` |
 | Structure | The retained nodes, the protocol and the clients are one file. The painter is the desktop's | `std.scene.host`, `sys.desktop.gpu` |
-| Budget | 1,000 rects within a 4 ms compositor turn. The draw is 0.18 ms of it, and a frame of them 64,640 bytes of the GPU ring | m7.md 8, criterion 10 · [baselines](measurements/ui-baseline.md) |
+| Budget | 1,000 rects within a 4 ms compositor turn. The draw is 0.20 ms of it, and a frame of them 128,640 bytes of the GPU ring | m7.md 8, criterion 10 · [float records](measurements/ui-floats.md) |
 | `std.wgpu` | Render and compute passes, textures as attachments. No texture-to-texture copy, no async pipeline creation | `src/std/wgpu/` |
 
 A device error ends the compositor, since it sends nothing a client
@@ -146,16 +147,18 @@ A **display list** is draws alone, in order. `std.paint` consumes both,
 so a retained scene and a free drawing canvas share one painter and one
 set of pixel tests.
 
-Floats replace whole units throughout, in records and instances.
-Playbit Engine moved its canvas commands from integer pixels to `f32`
-for the reason that matters here: a slow-moving disc stepped by whole
-pixels. Floats also let a host scale a scene. The record changes shape
-once, under a new ring magic. `RECT`, `IMAGE`, `ANIMATE`, `easing` and
-`duration_ms` go, with their tests and their words in the docs.
+Floats replaced whole units throughout, in records, instances and the
+pointer's messages. Playbit Engine moved its canvas commands from
+integer pixels to `f32` for the reason that matters here: a slow-moving
+disc stepped by whole pixels. Floats also let a host scale a scene. The
+record changed shape once, under the ring magic `RIN3`: a node is 192
+bytes, of which seven words are spare and zero. The steps below name
+them: a spring's bounce, a box's blur, a group's opacity, an effect's
+id and seed. A field a node's kind does not name is refused unless it
+is zero, so a client that never knew a field never set it.
 
-**Guess:** a node record is about 176 bytes and an instance 128, so a
-part of `std.canvas`'s 393,216 staged bytes holds 3,072 instances in
-place of 6,144.
+An instance is 128 bytes, so a part of `std.canvas`'s 393,216 staged
+bytes holds 3,072 instances in place of 6,144.
 
 ### 3.3 Shape, coverage, paint
 
@@ -183,10 +186,12 @@ shape:
 This is Playbit Engine's rule that a canvas is a texture usable wherever
 a texture is, applied to every producer of pixels.
 
-A box's coverage is one signed-distance function per pixel. The walk
-still trims a quad to its rectangular clip, so decision 29 holds. Each
-instance names at most one rounded clip. A second rounded clip around it
-makes the inner group a layer.
+A box's coverage is one function per pixel: the exact area where its
+corner is square, and by the distance and angle of the corner's arc
+where it is round (m7.md 7, "Coverage"). The walk still trims a quad to
+its rectangular clip, so decision 29 holds. Each instance names at most
+one rounded clip, which today is a CELL node's. A second rounded clip
+around it makes the inner group a layer.
 
 ### 3.4 Motion and frames
 
@@ -410,12 +415,12 @@ whose frames are hashed.
 Each step builds and runs and ends with a measurement entry where it
 touches the compositor's turn, against
 [the baselines](measurements/ui-baseline.md) of `tests/scenebench` and
-Home's first frame on the Mac and the web host. The gallery is every
+Home's first frame on the Mac and the web host, as
+[the float records'](measurements/ui-floats.md) does. The gallery is every
 step's caller. Home follows its design in Figma, the file home.md names.
 
 | Step | Change | Done when |
 |---|---|---|
-| 1 | Float records and instances. Box with radii, fill and border. The gallery starts. Home's rows, cards, bubbles and the cell picture get the design's corners | Corner coverage matches the analytic value at each display scale. A disc moved a tenth of a unit a tick moves every tick. The scene tests of m7.md 8 pass on the new record. `scenebench` stays within 4 ms, or the budget changes in the open |
 | 2 | The split of 3.1: `std.paint`, `std.scene.store`, `std.scene.host` | One scene gives the same pixels run centrally, in a worker cell and in the program |
 | 3 | Motion on the display's tick, and frames on request (3.4) | Presented values equal the closed form at every tick. A retarget is continuous in value and velocity. A late frame does not stretch a motion. The client's cell takes no turn while a track runs. Nothing is drawn after the last settle tick |
 | 4 | The client library of 3.11: blocks, presence, minimum and maximum sizes | Home and the gallery are written on it and `std.ui`'s old surface is gone |
@@ -426,7 +431,7 @@ step's caller. Home follows its design in Figma, the file home.md names.
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 1 to 4 go in order. Steps 5 to 8 follow in any order.
+Steps 2 to 4 go in order. Steps 5 to 8 follow in any order.
 
 ## 5) Left out, by name
 

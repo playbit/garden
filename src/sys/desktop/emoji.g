@@ -213,23 +213,23 @@ fn draw g ref std.wgpu.Gpu, fonts ref Fonts, r ref std.scene.host.Placed, dim u3
 fn drawrun g ref std.wgpu.Gpu, font ref Font, fontdata str, r ref std.scene.host.Placed, dim u32, target std.wgpu.TextureView = {
   use std.scene
   let node = ref r.tree.node
-  let clip = std.canvas.clipto r.clip r.x r.y (int node.w) (int node.h)
+  let clip = std.canvas.clipto r.clip r.x r.y node.w node.h
   if clip.x0 >= clip.x1 || clip.y0 >= clip.y1 then return
   if pipe.id == 0 then setup g
   if gpu.batch.count != 0 || !gpu.batch.cleared then std.canvas.part g gpu.scene.renderer gpu.batch gpu.scene.cursor.group target
-  let screen = gpu.scene.renderer.written
-  let d = f32 screen.halves * 0.5
-  let em = d * f32 node.srcw
+  let screen = gpu.batch.screen
+  let d = screen.scale
+  let em = d * node.em
   let units = f32 font.face.tt.units
   let scale = em / units
   let colr = font.face.colr
-  var u = Draw { x0 = d * f32 clip.x0, y0 = d * f32 clip.y0, x1 = d * f32 clip.x1, y1 = d * f32 clip.y1, pixel = units / em, width = f32 screen.w, height = f32 screen.h, alpha = u32 (scene.host.clampalpha node.color >> 48), dim = dim }
+  var u = Draw { x0 = d * clip.x0, y0 = d * clip.y0, x1 = d * clip.x1, y1 = d * clip.y1, pixel = units / em, width = screen.w, height = screen.h, alpha = u32 (scene.host.clampalpha node.color >> 48), dim = dim }
   for j in 0..int node.textsize / scene.PLACEMENT {
     use std.text.color std.outline
     let pos = j * scene.PLACEMENT
     let p = try decode scene.Placement r.tree.text[pos..pos + scene.PLACEMENT]
-    u.x = f32 (r.x * 64 + int p.x) * (d / 64.0)
-    u.y = f32 (r.y * 64 + int p.y) * (d / 64.0)
+    u.x = f32 ((float r.x + float p.x / 64.0) * float d)
+    u.y = f32 ((float r.y + float p.y / 64.0) * float d)
     let found = lookup font.name (int p.id)
     var clipbox = color.Clip { }
     var ink = color.Clip { }

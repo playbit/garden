@@ -552,6 +552,7 @@ const STEP_INSTANCE u32 = 2
 -- GPUVertexFormat: those this library has drawn with so far.
 const VERTEX_FLOAT32X2 u32 = 29
 
+const VERTEX_FLOAT32X4 u32 = 31
 const VERTEX_UINT32X2 u32 = 33
 const VERTEX_UINT32X4 u32 = 35
 const VERTEX_SINT32X4 u32 = 39

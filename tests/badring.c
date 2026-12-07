@@ -1,7 +1,7 @@
 /* tests/badring: a client that corrupts its ring's header (docs/m4.md 7,
  * acceptance 7): it is dropped by the compositor, told so, and the other
  * clients are untouched. It speaks the protocol of cell/scene.h without
- * the library, since the library never shows its ring. One rect, a
+ * the library, since the library never shows its ring. One box, a
  * present and its frame first, so that the drop is of a client that was
  * fine; then the magic overwritten and a present. Run beside tests/rects:
  *   ./run.sh compositor=0 gpu=3 frames=3 _build/apps/compositor.g.bin _build/tests/rects.bin
@@ -65,7 +65,7 @@ void cell_main(const struct sys_boot_info* boot) {
     if (clone <= 0 || cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0) != 0) {
         fail("the RING message");
     }
-    /* One rect, the record and its body written by hand. */
+    /* One box, the record and its body written by hand. */
     uint8_t*            data = (uint8_t*)ring + sizeof *ring;
     struct scene_record r = {
         .size = (sizeof(struct scene_record) + sizeof(struct scene_node) + 15) & ~15u,
@@ -75,7 +75,7 @@ void cell_main(const struct sys_boot_info* boot) {
     struct scene_node n;
     memset(&n, 0, sizeof n);
     n.id = 1;
-    n.kind = SCENE_NODE_RECT;
+    n.kind = SCENE_NODE_BOX;
     n.x = 20;
     n.y = 20;
     n.w = 120;

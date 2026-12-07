@@ -29,8 +29,8 @@ fn inventory font str = {
 fn pressure g ref std.wgpu.Gpu, f ref sys.desktop.emoji.Font, bytes str, fonts ref sys.desktop.emoji.Fonts, second arr 32 byte = {
   use sys.desktop.emoji std.text.color std.scene std.scene.host
   let d = bytes[f.face.colr.off..f.face.colr.off+f.face.colr.len]
-  let node = scene.Node { kind = scene.GlyphRun, resource = second, w = 48, h = 64, srcw = 20, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 second, clip = std.canvas.Clip { 0,0,48,64 } }
+  let node = scene.Node { kind = scene.GlyphRun, resource = second, w = 48, h = 64, em = 20, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
+  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 second, clip = std.canvas.Clip { 0,0,48,64,0 } }
   store row.tree.text 0 scene.Placement { id = 44, y = 48*64 }
   -- Touch the unsupported glyph after 63 other entries, then admit one more.
   var supported = 0
@@ -65,12 +65,12 @@ fn draw g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, row ref std.scene
 fn reference g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 byte, gid u32, scrolled bool = {
   use std.scene std.scene.host sys.desktop.gpu sys.desktop.emoji
   let fractional = gid == 37 || gid >= 43 && gid <= 53
-  let offset = if scrolled then 20000000 else 0
-  let node = scene.Node { kind = scene.GlyphRun, resource = name, w = u32 (50 + offset), h = u32 (48 + offset), srcw = (if fractional then 20 else 32), color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 name, clip = std.canvas.Clip { 0,0,50,48 }, x = -offset, y = -offset }
+  let offset = if scrolled then 16000000 else 0
+  let node = scene.Node { kind = scene.GlyphRun, resource = name, w = f32 (50 + offset), h = f32 (48 + offset), em = (if fractional then 20 else 32), color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
+  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 name, clip = std.canvas.Clip { 0,0,50,48,0 }, x = f32 (-offset), y = f32 (-offset) }
   let fraction = if fractional then 8 else 0
   store row.tree.text 0 scene.Placement { id = gid, x = i32 ((6+offset)*64+fraction), y = i32 ((34+offset)*64+fraction) }
-  std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 96,64,2,0 }
+  std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 96,64,1 } norounds[0..0]
   draw g fonts row
   var pixels = arr 49152 byte
   gpu.capture g gpu.targets[1] pixels
@@ -88,9 +88,9 @@ fn reference g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 
 
 fn overlap g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 byte = {
   use std.scene std.scene.host sys.desktop.gpu sys.desktop.emoji
-  let node = scene.Node { kind = scene.GlyphRun, resource = name, w = 48, h = 64, srcw = 20, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 name, clip = std.canvas.Clip { 0,0,48,64 } }
-  std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 96,64,2,0 }
+  let node = scene.Node { kind = scene.GlyphRun, resource = name, w = 48, h = 64, em = 20, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
+  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 name, clip = std.canvas.Clip { 0,0,48,64,0 } }
+  std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 96,64,1 } norounds[0..0]
   let count = emoji.preparations
   for pass in 0..3 {
     -- Disjoint masks and a viewport showing just the backdrop both stay cold.
@@ -111,9 +111,9 @@ fn overlap g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 by
 fn tiles g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 byte = {
   use std.scene std.scene.host sys.desktop.gpu sys.desktop.emoji
   gpu.maketarget g gpu.PictureTarget 576 576
-  std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 576,576,2,0 }
-  let node = scene.Node { kind = scene.GlyphRun, resource = name, w = 576, h = 576, srcw = 128, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 name, clip = std.canvas.Clip { 0,0,576,576 } }
+  std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 576,576,1 } norounds[0..0]
+  let node = scene.Node { kind = scene.GlyphRun, resource = name, w = 576, h = 576, em = 128, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
+  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 name, clip = std.canvas.Clip { 0,0,576,576,0 } }
   store row.tree.text 0 scene.Placement { id = 38, x = -64*64, y = 800*64 }
   draw g fonts row
   let memory = try memcreate 2654208
@@ -155,15 +155,15 @@ fn main = std.wgpu.runsurface { g _ =>
   var firstright = 0
   for pass in 0..2 {
     let em = if pass == 0 then 20 else 40
-    std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 96,64,2,0 }
+    std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 96,64,1 } norounds[0..0]
     for j in 0..2 {
       let hash = if j == 0 then noto else square
       let packet = encode scene.Placement { id = 37, x = 0, y = 48*64 }
-      let node = scene.Node { kind = scene.GlyphRun, id = u32 (j+1), resource = hash, w = 48, h = 64, srcw = u32 em, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
+      let node = scene.Node { kind = scene.GlyphRun, id = u32 (j+1), resource = hash, w = 48, h = 64, em = f32 em, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
       let accepted = host.put 0 node packet 0
       if accepted != scene.NoReason then print "glyph run refused " (u32 accepted) "\n"
       assert accepted == scene.NoReason
-      var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 hash, x = j*48, clip = std.canvas.Clip { 0,0,96,64 } }
+      var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 hash, x = f32 (j*48), clip = std.canvas.Clip { 0,0,96,64,0 } }
       store row.tree.text 0 scene.Placement { id = 37, x = 0, y = 48*64 }
       if pass == 0 then {
         store row.tree.text 0 scene.Placement { id = 37, x = -200*64, y = 48*64 }
@@ -222,3 +222,6 @@ fn main = std.wgpu.runsurface { g _ =>
   tiles g fonts square
   inventory sys.home.NOTO_EMOJI
 }
+
+-- No rounded clip: what every frame here begins with.
+global norounds arr 1 std.canvas.Round

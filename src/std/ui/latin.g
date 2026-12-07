@@ -160,7 +160,7 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
     store placements placed p
     placed = placed + scene.PLACEMENT
   }
-  let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = x + i32 l, y = y + i32 t, w = u32 (-floor64 (-right) - l), h = u32 (-floor64 (-bottom) - t), srcw = u32 SIZE, srch = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname) }
+  let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 (-floor64 (-right) - l), h = f32 (-floor64 (-bottom) - t), em = f32 SIZE, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname) }
   queue id node off (placed - off)
 }
 
@@ -187,7 +187,7 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     let anchor = pixel (std.text.caretx r els[i].anchor)
     if anchor != caret then {
       let lo = min anchor caret
-      let n = scene.Node { kind = scene.Rect, parent = parent, x = x + i32 lo, y = y, w = u32 (max caret anchor - lo), h = u32 HEIGHT, color = 0x3C003B0039003500 }
+      let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 lo), y = f32 y, w = f32 (max caret anchor - lo), h = f32 HEIGHT, color = 0x3C003B0039003500 }
       queue (claim (mix me 2) me) n 0 0
     }
   }
@@ -211,7 +211,7 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     s = next
   }
   if els[i].caret > 0 then {
-    let n = scene.Node { kind = scene.Rect, parent = parent, x = x + i32 caret, y = y, w = 1, h = u32 HEIGHT, color = els[i].color }
+    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 caret), y = f32 y, w = 1, h = f32 HEIGHT, color = els[i].color }
     queue (claim (mix me 3) me) n 0 0
   }
 }

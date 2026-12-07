@@ -1,4 +1,4 @@
-/* tests/clicker: a client that takes input (docs/m5.md 6). Twelve rects that
+/* tests/clicker: a client that takes input (docs/m5.md 6). Twelve boxes that
  * ask for input in a tile; a click turns one on or off, and a text line
  * under them says which was clicked last and when, from the message's
  * time. Every pointer and key message it gets is printed, so that a
@@ -12,8 +12,8 @@
 #define SAY(s)  cell_write(s, sizeof s - 1)
 #define ROWS    3
 #define COLS    4
-#define RECT_W  120
-#define RECT_H  80
+#define BOX_W   120
+#define BOX_H   80
 #define SECONDS 4 /* of the display's frames: the scripts fit in them */
 
 static const uint8_t* font;
@@ -32,12 +32,17 @@ static void put_u64(uint64_t v) {
     cell_write(buf + i, sizeof buf - i);
 }
 
-static void put_i64(int64_t v) {
+/* A number of units: whole, or to two decimals. */
+static void put_units(float v) {
     if (v < 0) {
         SAY("-");
-        put_u64((uint64_t)-v);
-    } else {
-        put_u64((uint64_t)v);
+        v = -v;
+    }
+    uint64_t hundredths = (uint64_t)(v * 100 + 0.5f);
+    put_u64(hundredths / 100);
+    if (v != (float)(uint64_t)v) {
+        char d[3] = { '.', (char)('0' + hundredths / 10 % 10), (char)('0' + hundredths % 10) };
+        cell_write(d, sizeof d);
     }
 }
 
@@ -58,22 +63,22 @@ static void put(const struct scene_node* n) {
     }
 }
 
-/* Rect i of the grid, on or off. */
-static void rect(uint32_t i) {
+/* Box i of the grid, on or off. */
+static void box(uint32_t i) {
     struct scene_node n;
     memset(&n, 0, sizeof n);
     n.id = 10 + i;
-    n.kind = SCENE_NODE_RECT;
+    n.kind = SCENE_NODE_BOX;
     n.flags = SCENE_NODE_INPUT;
-    n.x = (int32_t)(40 + (i % COLS) * (RECT_W + 40));
-    n.y = (int32_t)(60 + (i / COLS) * (RECT_H + 40));
-    n.w = RECT_W;
-    n.h = RECT_H;
+    n.x = (float)(40 + (i % COLS) * (BOX_W + 40));
+    n.y = (float)(60 + (i / COLS) * (BOX_H + 40));
+    n.w = BOX_W;
+    n.h = BOX_H;
     n.color = on[i] ? 0x3C00338A38173058ULL : 0x3C002F5B2E352D55ULL;
     put(&n);
 }
 
-/* The line under the grid: which rect was clicked last and when, from the
+/* The line under the grid: which box was clicked last and when, from the
  * first pointer message, to 10 ms, so that a scripted boot's frames hash
  * the same as the last boot's. */
 static void line(uint32_t i, uint64_t when_ms) {
@@ -144,16 +149,16 @@ static void say_pointer(const struct scene_msg_pointer* p) {
     SAY(" node ");
     put_u64(p->node);
     SAY(" at ");
-    put_i64(p->x);
+    put_units(p->x);
     SAY(",");
-    put_i64(p->y);
+    put_units(p->y);
     if (p->what == SCENE_POINTER_DOWN || p->what == SCENE_POINTER_UP) {
         SAY(" button ");
         put_u64(p->button);
     }
     if (p->what == SCENE_POINTER_WHEEL) {
         SAY(" units ");
-        put_i64(p->value);
+        put_units(p->value);
     }
     SAY(", t ");
     put_u64(p->time_ns / 1000000);
@@ -169,13 +174,13 @@ void cell_main(const struct sys_boot_info* boot) {
     struct scene_node bg;
     memset(&bg, 0, sizeof bg);
     bg.id = 1;
-    bg.kind = SCENE_NODE_RECT;
-    bg.w = info.w;
-    bg.h = info.h;
+    bg.kind = SCENE_NODE_BOX;
+    bg.w = (float)info.w;
+    bg.h = (float)info.h;
     bg.color = 0x3C002556247D23B0ULL;
     put(&bg);
     for (uint32_t i = 0; i < ROWS * COLS; i++) {
-        rect(i);
+        box(i);
     }
     line(0, 0);
     if (info.period_ns == 0) {
@@ -199,7 +204,7 @@ void cell_main(const struct sys_boot_info* boot) {
                 {
                     uint32_t i = r.pointer.node - 10;
                     on[i] = !on[i];
-                    rect(i);
+                    box(i);
                     line(r.pointer.node, (r.pointer.time_ns - first_ns + 5000000) / 10000000 * 10);
                 }
             } else if (kind == SCENE_MSG_KEY) {
