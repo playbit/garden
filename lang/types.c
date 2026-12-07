@@ -859,6 +859,12 @@ static int unify(
     struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place) {
     const struct type* p = &ck->types[pat];
     const struct type* a = &ck->types[actual];
+    if (pat == TY_NONE) {
+        /* The end of a tuple's list of elements: the actual's list ends
+         * there too. To type_fits a type 0 is "no expectation", which any
+         * tail fits. */
+        return actual == TY_NONE;
+    }
     if (!p->has_var) {
         return type_fits(ck, actual, pat, is_place);
     }
