@@ -2248,13 +2248,14 @@ static uint32_t ring_next(uint32_t pos) {
  * stopped while this runs, so the ring cannot change under us; each slot is
  * still copied out before validation. Serving stops at a WAIT with an empty
  * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
- * done). Two callers, and the slots of one drain are what "the same
- * doorbell" means to pull_refused and send_refused: the doorbell message
- * (cell_drain), and the thread that runs a cell runnable again after its
- * WAIT parked, which finishes the doorbell's drain (cell_turn), resumed;
- * send_done and send_waits span the whole doorbell, a WAIT that parked
- * between a send and its SYS_RECV_IF_SENT pull included. */
-static void serve_slots(struct cell* c, bool resumed) {
+ * done). Two callers: the doorbell message (cell_drain), which starts a
+ * doorbell and clears what pull_refused, send_refused, send_done and
+ * send_waits say of the one before, and the thread that runs a cell
+ * runnable again after its WAIT parked, which finishes the doorbell's
+ * drain (cell_turn) and keeps them: a send before that WAIT and a
+ * SYS_RECV_IF_SENT pull after it are the same doorbell's. (A WAIT parks
+ * only with both refusals 0, so those two are 0 at a resume either way.) */
+static void serve_slots(struct cell* c) {
     volatile struct sys_ring* ring = c->ring;
     uint32_t                  head = ring->head;
     if (head >= SYS_RING_SLOT_COUNT) {
@@ -2270,12 +2271,6 @@ static void serve_slots(struct cell* c, bool resumed) {
         return;
     }
     mailbox_deliver(c); /* the cell may have released CQ entries since its last doorbell */
-    c->pull_refused = 0;
-    c->send_refused = 0;
-    if (!resumed) { /* a send before the WAIT that parked is still this doorbell's */
-        c->send_done = 0;
-        c->send_waits = NULL;
-    }
     uint32_t pos = c->ring_tail;
     uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
     for (uint32_t i = 0; i < n && !c->stopping; i++) {
@@ -2346,7 +2341,7 @@ static int ends_in_wait(const struct cell* c) {
  * one and the WAIT; it could not have run before now, since finishing its
  * own WAIT takes the lock this thread holds. A cell on a borrowed thread
  * lends nothing. */
-static void serve(struct cell* c, bool resumed) {
+static void serve(struct cell* c) {
     if (!sv_locked()) {
         sv_die("bug: a drain without the lock");
     }
@@ -2357,7 +2352,7 @@ static void serve(struct cell* c, bool resumed) {
         sv_die("bug: a drain for a cell whose thread is lent");
     }
     handoff_from = c->borrower == NULL && ends_in_wait(c) ? c : NULL;
-    serve_slots(c, resumed);
+    serve_slots(c);
     struct cell* k = handoff_to;
     handoff_from = NULL;
     handoff_to = NULL;
@@ -2395,7 +2390,11 @@ static void cell_drain(struct cell* c) {
         cell_dead(c, "doorbell with nothing pending");
         return;
     }
-    serve(c, false);
+    c->pull_refused = 0; /* a new doorbell (serve_slots) */
+    c->send_refused = 0;
+    c->send_done = 0;
+    c->send_waits = NULL;
+    serve(c);
 }
 
 /* ---- A cell's RAM, committed a unit at a time (cell/sys.h, SYS_CELL_RAM_SIZE) */
@@ -3065,7 +3064,7 @@ static void cell_turn(struct cell* c) {
             cell_dead(c, "ring head moved under a WAIT");
             return;
         }
-        serve(c, true);
+        serve(c);
     } else {
         cell_run(c);
     }
