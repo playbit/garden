@@ -521,8 +521,8 @@ int64_t vm_make(
     *vm = (struct vm){
         .pid = 1,
         .pidfd = (int)c->index,
-        .command = -1,
-        .response = -1,
+        .seal = -1,
+        .listener = -1,
         .interrupt = -1,
         .stopped = 1,
         .reply = 1
@@ -543,7 +543,7 @@ void vm_reap(struct vm* vm) {
 
 void vm_destroy(struct vm* vm) {
     vm_reap(vm);
-    *vm = (struct vm){ .command = -1, .response = -1, .interrupt = -1, .pidfd = -1 };
+    *vm = (struct vm){ .seal = -1, .listener = -1, .interrupt = -1, .pidfd = -1 };
 }
 
 void vm_kick(struct vm* vm) {

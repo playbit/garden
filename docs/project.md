@@ -153,9 +153,9 @@ flowchart TB
 
 - **Memory object**: pages owned by the supervisor. A capability grants access to
   them. Two tasks can map the same pages with different permissions.
-- **Ring + doorbell**: a cell writes operation slots into shared RAM, sends one
-  event on its response pipe, and waits for a reply on its command pipe.
-  One doorbell can carry many operations.
+- **Ring + doorbell**: a cell writes operation slots into shared RAM and makes
+  one system call that its seccomp filter hands to `sv`, waiting in it for
+  the reply. One doorbell can carry many operations.
 - **Scene graph**: clients publish retained nodes and resources to the display
   owner. Home and the standalone compositor render these trees through
   WebGPU and expose their geometry to the inspector. A surface client can
@@ -173,13 +173,18 @@ flowchart TB
    memory. Two ioctls on that file install a grant in a confined direct child
    or revoke one. Linux completes the target's TLB invalidation before a
    revoke returns. Capability checks and storage policy live in `sv`.
-3. **Batch operations on the ring.** One pipe exchange serves a batch of
+3. **Batch operations on the ring.** One doorbell serves a batch of
    operations. Applications submit scene records and GPU commands in batches.
 4. **Confine the task before loading the program.** A fixed launcher keeps
-   just its two pipe ends, installs its fault handler and enters strict
-   seccomp. Linux then allows read, write, exit and signal return. The
-   launcher acknowledges confinement before `sv` grants application memory.
-   A cell can execute arbitrary native instructions with its EL0 permissions.
+   just the pipe end of its seal, installs its fault handler and a seccomp
+   filter. Linux then allows exit, signal return and a write to that pipe,
+   and hands one more call to `sv`'s listener for the filter (seccomp user
+   notification): the doorbell. Strict seccomp allowed read and any write
+   besides; it gave `sv` no way to answer a cell on the cell's CPU, and the
+   wake of a thread asleep on another CPU was most of a doorbell's cost
+   ([sync doorbell](measurements/sync-doorbell.md)). The launcher
+   acknowledges confinement before `sv` grants application memory. A cell
+   can execute arbitrary native instructions with its EL0 permissions.
 5. **Scene graph, not pixels.** See vocabulary. A proposed surface
    node would let an app embed a texture it renders. [Surface nodes](m7.md#11-after-m7)
 6. **WebGPU, by Dawn, remoted over its wire.** WebGPU was designed to be
@@ -246,7 +251,7 @@ source files.
 The runtime enters the flat binary at its RAM base with the boot-info address
 in `x0`. Pointers passed to ring operations must name committed cell RAM.
 The supervisor checks each range. The cell's trusted launcher text, signal
-stack and pipe ends exist before any app code runs.
+stack and the seal's pipe end exist before any app code runs.
 
 The [ring ABI](../cell/sys.h) defines operations, argument ranges and
 error codes.
@@ -256,20 +261,21 @@ error codes.
 ```mermaid
 sequenceDiagram
   participant C as EL0 cell
-  participant S as Userspace sv
   participant K as Linux
-  C->>S: Publish ring and write doorbell event
-  S->>K: Stop task via pidfd and wait for stop
-  K-->>S: Task stopped
+  participant S as Userspace sv
+  C->>K: Publish ring, then the doorbell call
+  K->>S: Notification on the listener, sv woken on the cell's CPU
+  Note over C: Held in the call
   S->>S: Validate and drain ring
-  S->>K: Continue task
-  S-->>C: Resume reply
+  S->>K: Answer the call
+  K-->>C: Reply as the call's return, cell woken on sv's CPU
 ```
 
-A cell may write an event and keep executing. Waiting for the kernel stop
-gives the supervisor a stable submission ring. The completion queue also
-accepts asynchronous deliveries with release/acquire ordering. A WAIT with
-no deliverable event parks the cell until it has work.
+The cell cannot execute while its call waits for the answer, which gives
+the supervisor a stable submission ring. A kick that must interrupt a cell
+that runs stops it with SIGSTOP instead. The completion queue also accepts
+asynchronous deliveries with release/acquire ordering. A WAIT with no
+deliverable event parks the cell, held in its call, until it has work.
 
 ### Supervisor and runtime
 

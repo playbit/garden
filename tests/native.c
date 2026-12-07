@@ -1,7 +1,8 @@
-/* Native code need not read a doorbell acknowledgement. This cell sends a
- * message and WAIT together and keeps executing a store loop. The recipient
- * must see it stopped before the message reaches it. Two further children
- * exercise Linux syscall confinement and malformed pipe input. */
+/* Native code may make sv's call itself (cell/task.h) and act as if it
+ * did not wait for the answer. This cell sends a message and WAIT together
+ * and then would execute a store loop: the recipient must see it held
+ * before the message reaches it. Further children exercise Linux syscall
+ * confinement, a malformed call and a write to the seal's pipe. */
 #include "cell/cell.h"
 #include "cell/task.h"
 #include "sv/linux.h" /* deliberate raw Linux syscalls in the test children */
@@ -34,7 +35,8 @@ static void expect_exit(int64_t child, int64_t code) {
 }
 
 static void run_child(uint64_t entry) {
-    expect_exit(cell_spawn(entry, NULL, 0, NULL, 0), entry == 4 ? 0 : SYS_EXIT_FAULTED);
+    expect_exit(
+        cell_spawn(entry, NULL, 0, NULL, 0), entry == 4 || entry == 7 ? 0 : SYS_EXIT_FAULTED);
 }
 
 /* The first delivery after the child's CQ becomes invalid is made on the
@@ -84,9 +86,8 @@ static void dishonest(void) {
     check(go != NULL && changed != NULL);
     hcall_push(SYS_OP_MSG_SEND, (uint64_t)send, 0, 0, 0, 0, 0);
     hcall_push(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0);
-    const struct task_event bell = { .kind = TASK_DOORBELL };
-    check(linux_write(TASK_RESPONSE_FD, &bell, sizeof bell) == sizeof bell);
-    /* A conforming cell would read the release here. */
+    /* A conforming cell would check the answer: this one goes on. */
+    (void)linux_call6(TASK_CALL, TASK_DOORBELL, 0, 0, 0, 0, 0);
     while (!__atomic_load_n(go, __ATOMIC_ACQUIRE)) {}
     __atomic_store_n(changed, 1, __ATOMIC_RELEASE);
     for (;;) {}
@@ -98,10 +99,9 @@ void cell_main(const struct sys_boot_info* boot) {
     } else if (boot->entry == 2) {
         (void)linux_mmap(
             SYS_PAGE_SIZE, LINUX_PROT_READ, LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS, -1);
-        cell_exit(1); /* Even returning an errno here violates strict confinement. */
+        cell_exit(1); /* Even returning an errno here violates the confinement. */
     } else if (boot->entry == 3) {
-        const struct task_event malformed = { .kind = 0xffffffff };
-        check(linux_write(TASK_RESPONSE_FD, &malformed, sizeof malformed) == sizeof malformed);
+        (void)linux_call6(TASK_CALL, 0xffffffff, 0, 0, 0, 0, 0);
         for (;;) {}
     } else if (boot->entry == 4) {
         return;
@@ -112,6 +112,11 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_exit(1);
     } else if (boot->entry == 6) {
         invalid_receiver();
+    } else if (boot->entry == 7) {
+        /* sv closed the seal's pipe; SIGPIPE stays ignored, as sv left it
+         * across the exec, so the write fails and the cell goes on. */
+        const uint8_t late = TASK_SEALED;
+        cell_exit(linux_write(TASK_SEAL_FD, &late, 1) == -LINUX_EPIPE ? 0 : 1);
     }
     check(boot->entry == 0);
     int64_t command = cell_mem_create(SYS_PAGE_SIZE), status = cell_mem_create(SYS_PAGE_SIZE);
@@ -137,6 +142,7 @@ void cell_main(const struct sys_boot_info* boot) {
     run_child(2);
     run_child(3);
     run_child(5);
+    run_child(7);
     send_to_invalid_receiver();
     run_child(4);
     check(!__atomic_load_n(changed, __ATOMIC_ACQUIRE));
