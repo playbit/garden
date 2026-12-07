@@ -44,7 +44,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 | Unit | A constant's name directly after a decimal integer or a decimal, as in `12ms`, `2.5cm` and `4KB`. [Units](#units) |
 | Boolean | `true`, `false` |
 | String | Double-quoted bytes on one line. Escapes are `\n`, `\r`, `\t`, `\0`, `\"` and `\\`. Type `str`. UTF-8 is a convention. |
-| Comment | `--` through the end of the line. Write `a - -b` to subtract a negation. |
+| Comment | `--` through the end of the line. Write `a - -b` to subtract a negation and `- -b` to negate one, as the renderer does. |
 
 The lexer reserves the following words.
 
