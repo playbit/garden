@@ -714,16 +714,37 @@ const SURFACE u32 = 1
 -- each a multiple of 8 with its padding, so its size counts the zeros
 -- that end the last one: a write command whose data is 4 bytes past a
 -- multiple of 8 says it is that much longer than its data.
+--
+-- What waits is compiled into each place that calls it (docs/lang.md,
+-- "Scheduler"), and a program has a call of this for every command it
+-- sends. So frame, tell and take are each as little as waits, around
+-- functions that do the rest: framed, write, due and took.
 fn frame g ref Gpu, kind u16, a str, b str, c str = {
-  let ab = if c.len == 0 then a.len + b.len else pad8 (a.len + b.len)
-  let n = ab + c.len
-  if n > FRAME_MAX then fail "a frame larger than GPU_FRAME_MAX"
-  let size = 8 + pad8 n
-  let payload = if kind == GPU_WIRE then pad8 n else n
+  let size = framed a b c
   while QUEUE - (g.ourhead - g.ourtail) < size {
     if g.gone != 0 then gone g
-    if !take g (nowhere ()) then idle g
+    let had = took g (nowhere ())
+    tell g
+    if !had then note g (try recv g.rx)
   }
+  write g kind a b c size
+  tell g
+}
+
+-- The bytes a frame of payload a, b, c takes of the queue, its header
+-- and its zeros with it.
+fn framed a str, b str, c str -> int = {
+  let ab = if c.len == 0 then a.len + b.len else pad8 (a.len + b.len)
+  if ab + c.len > FRAME_MAX then fail "a frame larger than GPU_FRAME_MAX"
+  8 + pad8 (ab + c.len)
+}
+
+-- A frame of size bytes written at the queue's head, which has the
+-- room, and the head past it.
+fn write g ref Gpu, kind u16, a str, b str, c str, size int = {
+  let ab = if c.len == 0 then a.len + b.len else pad8 (a.len + b.len)
+  let n = ab + c.len
+  let payload = if kind == GPU_WIRE then pad8 n else n
   store g.ours (g.ourhead % QUEUE) Frame { size = u32 payload, kind = kind }
   into g.ours (g.ourhead + 8) a 0 a.len
   into g.ours (g.ourhead + 8 + a.len) b 0 b.len
@@ -731,7 +752,6 @@ fn frame g ref Gpu, kind u16, a str, b str, c str = {
   into g.ours (g.ourhead + 8 + ab) c 0 c.len
   for k in 8 + n..size { g.ours[(g.ourhead + k) % QUEUE] = 0 }
   g.ourhead = g.ourhead + size
-  tell g
 }
 
 -- The note that says where the two queues stand, if one is due: the
@@ -739,10 +759,17 @@ fn frame g ref Gpu, kind u16, a str, b str, c str = {
 -- send parks the coroutine until the gpu cell has taken the note, so
 -- there is never more than one on its way.
 fn tell g ref Gpu = {
-  if g.ourhead == g.toldhead && g.theirtail - g.toldtail < NOTE_TAIL then return
+  if due g then {
+    if !send g.tx Note { kind = u32 NoteMoved, head = u32 (g.ourhead % WRAP), tail = u32 (g.theirtail % WRAP) } then fail "a note to the GPU's cell, which is gone"
+  }
+}
+
+-- Whether a note is due, which is then counted as told.
+fn due g ref Gpu -> bool = {
+  if g.ourhead == g.toldhead && g.theirtail - g.toldtail < NOTE_TAIL then return false
   g.toldhead = g.ourhead
   g.toldtail = g.theirtail
-  if !send g.tx Note { kind = u32 NoteMoved, head = u32 (g.ourhead % WRAP), tail = u32 (g.theirtail % WRAP) } then fail "a note to the GPU's cell, which is gone"
+  true
 }
 
 -- Nothing to take: the note that is due, then a sleep until the gpu cell
@@ -771,6 +798,13 @@ fn note g ref Gpu, n Note = {
 -- got when it wraps around the queue's end: false when there is none.
 -- into is where a mapped range that arrives goes (std.wgpu.buffer.mapasync).
 fn take g ref Gpu, into view byte -> bool = {
+  if !took g into then return false
+  tell g
+  true
+}
+
+-- take's frame, read and counted as read: false when there is none.
+fn took g ref Gpu, into view byte -> bool = {
   if g.theirhead == g.theirtail then return false
   let o = g.theirtail % QUEUE
   let f = try decode Frame g.theirs[o..o + 8]
@@ -786,7 +820,6 @@ fn take g ref Gpu, into view byte -> bool = {
     arrived g f.kind got[0..n] into
   }
   g.theirtail = g.theirtail + size
-  tell g
   true
 }
 
