@@ -291,8 +291,17 @@ fn edit f ref Field, paste (fn u32) -> bool = {
 global pressed u64
 global pressx int
 
--- Hit-test the last displayed run, including the horizontal scroll
--- used to reveal its caret. All pointer coordinates are box-local.
+-- How far the line of the press owner was scrolled to reveal its caret
+-- when it was last shown, which a press on it adds to its x as it comes
+-- (std.ui.pointer): a press read after another moved the caret, and the
+-- scroll with it, still lands on the character the person saw.
+fn scrolled owner u64 -> int = {
+  for j in 0..lines.len { if lines[j].stamp == generation && lines[j].key == mix owner 1 then return lines[j].scroll }
+  0
+}
+
+-- Hit-test the last displayed run at pressx, box-local and with the
+-- horizontal scroll the field had when it was pressed (scrolled).
 fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, coord int, paste (fn u32) -> bool = {
   var bb = boxstyle
   bb.clip = true
@@ -310,7 +319,7 @@ fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, c
     for j in 0..lines.len {
       let old = ref lines[j]
       if old.stamp != generation - 1 || old.key != mix owner 1 || !identical old.run.source f.text[0..f.len] then continue
-      f.caret = std.text.hitbyte old.run ((pressx - padw current + old.scroll) * std.text.face.units / SIZE)
+      f.caret = std.text.hitbyte old.run ((pressx - padw current) * std.text.face.units / SIZE)
       f.anchor = f.caret
       break
     }

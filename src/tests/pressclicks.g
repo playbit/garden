@@ -16,7 +16,10 @@
 -- but for the last click's up: its down is lost, with a line on the log,
 -- so that no press is left held. A press whose button goes for a frame
 -- and comes back before the button's up ends where it went: no click.
--- No compositor:
+-- In a field scrolled to its caret, two clicks before one description,
+-- at its left edge and then at its right, put the caret where one click
+-- at the right edge does: the second lands on the text as shown, not as
+-- the first click scrolled it. No compositor:
 -- ./run.sh incognito=1 _build/tests/pressclicks.g.bin
 -- run: pressclicks: next frame: 1 click, due true
 -- run: pressclicks: next frame: 2 clicks, due true
@@ -30,6 +33,7 @@
 -- run: pressclicks: A has the keys, then 70 x: A has 70
 -- run: pressclicks: rows 10 20 30 40 keyed by value, deletes on rows 0 and 1: 30 40
 -- run: pressclicks: a press whose button goes and comes back before its up: 0 clicks, held false
+-- run: pressclicks: a scrolled field, clicks at its left and right edges: caret 68, one click at the right edge 68
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
 -- run: pressclicks: 63 clicks, x, a click: 63 clicked, held false, due false
 
@@ -45,6 +49,9 @@ global rows arr 4 int
 global rown int
 global rowpress arr 4 u32
 global hidebutton bool
+global scrollmode bool
+global rich std.ui.latin.Field
+global latinfield u32
 
 const KEY_X u32 = 45
 
@@ -75,6 +82,8 @@ fn main = {
   deleterows ()
   frame ()
   vanishing ()
+  scrolledfield ()
+  frame ()
   clicks = 0
   for _ in 0..63 { click button }
   key KEY_X
@@ -153,6 +162,49 @@ fn vanishing = {
   assert clicks == 0 && ui.held == 0
 }
 
+-- A latin field of a line longer than it, its caret at the end, so that
+-- it is scrolled: one click at its right edge, and then a click at its
+-- left edge and one at its right before one description.
+fn scrolledfield = {
+  use std.ui
+  scrollmode = true
+  rich = std.ui.latin.Field { }
+  for c in LONG {
+    rich.text[rich.len] = c
+    rich.len = rich.len + 1
+  }
+  ending ()
+  ui.grab ()
+  frame ()
+  frame ()
+  clickat latinfield RIGHT
+  settle ()
+  let want = rich.caret
+  ending ()
+  frame ()
+  clickat latinfield LEFT
+  clickat latinfield RIGHT
+  settle ()
+  print "pressclicks: a scrolled field, clicks at its left and right edges: caret " rich.caret ", one click at the right edge " want "\n"
+  assert rich.caret == want && want < rich.len
+  scrollmode = false
+  ui.letgo ()
+}
+
+fn ending = {
+  rich.caret = rich.len
+  rich.anchor = rich.len
+}
+
+const LONG str = "the quick brown fox jumps over the lazy dog, and then it naps all day"
+const LEFT i32 = 4
+const RIGHT i32 = 110
+
+fn clickat node u32, x i32 = {
+  std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = std.scene.PointerDown, node = node, button = std.scene.BUTTON_LEFT, x = x, y = 4 })
+  std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = std.scene.PointerUp, node = node, button = std.scene.BUTTON_LEFT, x = x, y = 4 })
+}
+
 -- Both fields empty, and neither has the keys.
 fn restart = {
   std.ui.letgo ()
@@ -202,6 +254,7 @@ fn frame = {
     if !remove && n.kind == std.scene.Rect && n.w == WIDTH then button = id
     if !remove && n.kind == std.scene.Rect && n.w == AWIDTH then fielda = id
     if !remove && n.kind == std.scene.Rect && n.w == BWIDTH then fieldb = id
+    if !remove && n.kind == std.scene.Rect && n.w == LWIDTH then latinfield = id
     if !remove && n.kind == std.scene.Rect && n.w == DELETE && n.y >= 0 && int n.y / ROWH < 4 then rowpress[int n.y / ROWH] = id
   }
 }
@@ -209,6 +262,7 @@ fn frame = {
 const WIDTH u32 = 100
 const AWIDTH u32 = 150
 const BWIDTH u32 = 160
+const LWIDTH u32 = 120
 const DELETE u32 = 40
 const ROWH int = 24
 const INK u64 = 0x3C00000000000000
@@ -218,6 +272,10 @@ const INK u64 = 0x3C00000000000000
 -- and describes the window again, as a click that changes state does.
 fn view = {
   use std.ui
+  if scrollmode then {
+    let _ = ui.latin.field 4 (ref rich) ui.Box { w = int LWIDTH, h = 24 } INK "" 0 0 { _ => }
+    return
+  }
   if rowsmode then {
     var gone = -1
     for i in 0..rown {

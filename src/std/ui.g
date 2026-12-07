@@ -1554,8 +1554,9 @@ global down u64 = 0
 type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2
 
 -- What no description has read yet: a key; the left button down on a
--- press, owner its key and x where; or the button up, owner the press's
--- key when it is a click, else 0.
+-- press, owner its key and x where, in the text the press shows as it
+-- was shown, scrolled (latin.scrolled); or the button up, owner the
+-- press's key when it is a click, else 0.
 type Input = rec
   kind InputKind,
   owner u64,
@@ -1648,7 +1649,7 @@ fn pointer p scene.Pointer = {
     changed = true
   } else if p.what == scene.PointerDown && left then {
     let before = inputn
-    enqueue Input { kind = PressInput, owner = owner, x = p.x } 2
+    enqueue Input { kind = PressInput, owner = owner, x = p.x + i32 (latin.scrolled owner) } 2
     if inputn > before then down = owner
   } else if p.what == scene.PointerUp && left && down != 0 then {
     let inside = p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h
