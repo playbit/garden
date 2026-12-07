@@ -217,9 +217,12 @@ uint32_t type_instance_field(struct checker* ck, uint32_t inst, uint32_t param) 
     }
     /* An instance this field makes is one deeper than its own (type_instance). */
     uint32_t saved = ck->inst_depth;
+    uint32_t saved_of = ck->inst_field_of;
     ck->inst_depth = def->inst.depth;
+    ck->inst_field_of = def->inst.of;
     uint32_t t = type_subst(ck, field_pattern(ck, def->inst.of, param), bindings);
     ck->inst_depth = saved;
+    ck->inst_field_of = saved_of;
     return t;
 }
 
@@ -233,15 +236,20 @@ uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args) {
             return ck->structural ? ck->defs[i].inst.canon : i;
         }
     }
+    if (ck->inst_refused) {
+        return 0; /* said once: every branch of such a type would say it again */
+    }
     if (ck->inst_depth == TYPE_INST_DEPTH_MAX) {
+        /* the type whose field asks for one more is the one that never ends */
         char name[DEF_STR_MAX];
         check_error(
             ck,
             4,
             "Limit",
             "the instances of %s nest deeper than %u",
-            def_str(ck, d, name),
+            def_str(ck, ck->inst_field_of != 0 ? ck->inst_field_of : d, name),
             TYPE_INST_DEPTH_MAX);
+        ck->inst_refused = 1;
         return 0;
     }
     uint32_t body = u->nodes[ck->defs[d].node].a;
@@ -311,10 +319,15 @@ uint32_t type_instance(struct checker* ck, uint32_t d, uint32_t args) {
  * fields are typed when first asked for, and one no code has read yet is
  * read here. A field may make an instance, below the ones made so far,
  * which the walk then comes to: bounded by the definitions' table and by
- * TYPE_INST_DEPTH_MAX, an instance's errors said where it was first named. */
+ * TYPE_INST_DEPTH_MAX, an instance's errors said where it was first named.
+ * After an error some fields stay untyped, which no pass reads: the passes
+ * after the checker run on a clean check alone. */
 static void fill_instances(struct checker* ck) {
     const struct unit* u = ck->u;
-    for (uint32_t d = DEFS_MAX; d > ck->made_first; d--) {
+    uint32_t           errors = ck->errors;
+    /* An error here ends the walk: a type whose instances never end, or
+     * that fill a table, is said once, not once a branch. */
+    for (uint32_t d = DEFS_MAX; d > ck->made_first && ck->errors == errors; d--) {
         uint32_t i = d - 1;
         if (def_inst_of(ck, i) == 0) {
             continue; /* a variant: its fields are reached from its enum */
@@ -1078,6 +1091,8 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     ck->def_count = 0;
     ck->made_first = DEFS_MAX;
     ck->inst_depth = 0;
+    ck->inst_field_of = 0;
+    ck->inst_refused = 0;
     ck->tdef = 0;
     if (u->made_nodes != 0) {
         u->node_count = u->made_nodes; /* the last check's instances go with its definitions */

@@ -5,7 +5,7 @@
 -- expect: E009 many:0 Arity Box takes 1 type argument, got 2
 -- expect: E009 bare:0 Arity Pair takes 2 type arguments, got 0
 -- expect: E009 plain:0 Arity Px takes no type arguments
--- expect: E005 letter:0 UnknownType "T" is not a type
+-- expect: E009 letter:0 Arity T takes no type arguments
 -- expect: E011 open:1 Generic E of Result is not determined by Ok or by what it is given to
 -- expect: E011 open:2 Generic T of Result is not determined by Empty or by what it is given to
 -- expect: E011 open:3 Generic B of Pair is not determined by Pair or by what it is given to
@@ -19,7 +19,7 @@
 -- expect: E009 inner:0 Arity Box takes 1 type argument, got 0
 -- expect: E008 fitted:1 Type expected Pair (opt int) T, got Pair int float
 -- expect: E011 apart:1 Generic T is int and Px
--- expect: E004 grow:0 Limit the instances of Box nest deeper than 32
+-- expect: E004 grow:0 Limit the instances of Grow nest deeper than 32
 -- Generic types (lang.md 2, "Definitions"): a name takes as many type
 -- arguments as its type has parameters, a named type has none, and a
 -- construction's parameters are bound by its values or by what the place

@@ -1149,6 +1149,9 @@ static void shrinkables(struct stacks* st) {
     struct checker* ck = st->ck;
     uint32_t        count = 0;
     memset(st->shrinkable, 0, sizeof(uint8_t) * ck->def_count);
+    /* and of the definitions the checker made, which are the program's too
+     * (lang/check.c type_instance): no global, so none shrinks */
+    memset(st->shrinkable + ck->made_first, 0, sizeof(uint8_t) * (DEFS_MAX - ck->made_first));
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t          d = ck->prog[i];
         const struct def* def = &ck->defs[d];

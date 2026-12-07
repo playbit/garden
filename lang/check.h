@@ -264,6 +264,8 @@ struct checker {
      * down: no walk of the unit's definitions, 1 to def_count, meets one. */
     uint32_t made_first;
     uint32_t inst_depth;       /* the depth of the instance whose field is being typed, or 0 */
+    uint32_t inst_field_of;    /* and the generic type it is an instance of, for the refusal */
+    uint8_t  inst_refused;     /* a type whose instances never end was said: no more are made */
     uint32_t tdef;             /* the generic type whose fields are being resolved: letters are its
                                   parameters */
     uint32_t names[NAMES_MAX]; /* open addressing: a definition index by its namespace and

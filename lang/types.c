@@ -543,6 +543,11 @@ uint32_t resolve_type_app(struct checker* ck, uint32_t tok, const uint32_t* args
     if (d == 0 && len == 1 && count == 0) {
         return type_variable(ck, tok);
     }
+    if (d == 0 && len == 1) {
+        /* a letter is a type variable or a parameter, which takes none */
+        check_error(ck, 9, "Arity", "%.*s takes no type arguments", len, tok_text(ck, tok));
+        return TY_ERR;
+    }
     check_error(ck, 5, "UnknownType", "\"%.*s\" is not a type", len, tok_text(ck, tok));
     return TY_ERR;
 }
