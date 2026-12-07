@@ -805,6 +805,128 @@ void xchannel(struct emitter* em, uint32_t n, char* out) {
     eline(em, "%s.r1 = %s;", out, h);
 }
 
+/* ---- a send whose next step is a recv ------------------------------------- */
+
+/* Whether evaluating n only reads, and cannot end the cell: a literal of
+ * an integer or a bool, or a local. */
+static int read_leaf(struct emitter* em, uint32_t n) {
+    const struct node* e = at(em, n);
+    if (e->kind == N_INT || e->kind == N_BOOL) {
+        return 1;
+    }
+    return e->kind == N_NAME && e->a == 0 && tok_kind(em, e->tok) != T_UPPER
+        && bind_find(em, e->tok) != 0;
+}
+
+/* The operators that evaluate both operands, the left first. */
+static int both_operands(uint8_t op) {
+    switch (op) {
+        case T_PLUS:
+        case T_MINUS:
+        case T_STAR:
+        case T_SLASH:
+        case T_PERCENT:
+        case T_EQEQ:
+        case T_NE:
+        case T_LT:
+        case T_LE:
+        case T_GT:
+        case T_GE:
+        case T_BAR:
+        case T_AMP:
+        case T_CARET:
+        case T_SHL:
+        case T_SHR:     return 1;
+        default:        return 0;
+    }
+}
+
+/* The rchan of the recv that the statement or expression n begins with,
+ * where whatever is evaluated before it is a read_leaf and the recv runs
+ * whenever n does; else 0. The rchan is a local whose values are of a
+ * fixed size, so that nothing is built for it before the recv (vemit_co). */
+static uint32_t recv_first(struct emitter* em, uint32_t n) {
+    const struct node* e = at(em, n);
+    /* Bound: the walk descends the operands, which the parser bounded in
+     * depth. */
+    switch (e->kind) {
+        case N_PREFIX: return tok_kind(em, e->tok) == T_TRY ? recv_first(em, e->a) : 0;
+        case N_UNARY:  return recv_first(em, e->a);
+        case N_BINARY:
+            if (!both_operands(tok_kind(em, e->tok))) {
+                return 0;
+            }
+            return read_leaf(em, e->a) ? recv_first(em, e->b) : recv_first(em, e->a);
+        case N_LET: return recv_first(em, e->b);
+        case N_ASSIGN:
+            return at(em, e->a)->kind == N_NAME && read_leaf(em, e->a) ? recv_first(em, e->b) : 0;
+        case N_ASSERT: return recv_first(em, e->a);
+        case N_CALL:   {
+            uint32_t c = e->b;
+            if (!is_builtin_call(em, n, "recv") || c == 0 || at(em, c)->next != 0
+                || at(em, c)->kind != N_NAME || !read_leaf(em, c))
+            {
+                return 0;
+            }
+            uint32_t ct = ntype(em, c);
+            if (ty(em, ct)->kind != TY_RCHAN || varsize(em, ty(em, ct)->a)) {
+                return 0;
+            }
+            return c;
+        }
+        default: return 0;
+    }
+}
+
+/* A send whose next step is a recv (docs/lang.md 4, "Channels across cells"): the
+ * statement s is a send, bare or under try, and either the statement after
+ * it begins with a recv (recv_first), or s ends the body of a for v in r
+ * whose next turn receives from r, nothing in the body or v holding a
+ * handle that the end of the turn would drop. Then xsend calls g_send_then
+ * with the recv's rchan, so that across cells the send can ride with the
+ * WAIT of the recv (lang/crtsv/send.c g_sv_then): between the send's true
+ * and the recv the coroutine only reads, so a cell that sleeps in the
+ * send sleeps where the recv would have. The send's false skips the
+ * sleep, sv's WAIT answering at once behind a refused send. */
+void send_then(struct emitter* em, uint32_t block, uint32_t s, int last) {
+    em->then_send = 0;
+    if (em->co_root == 0) {
+        return;
+    }
+    const struct node* e = at(em, s);
+    uint32_t           v = e->kind == N_PREFIX && tok_kind(em, e->tok) == T_TRY ? e->a : s;
+    if (!is_builtin_call(em, v, "send")) {
+        return;
+    }
+    if (!last) {
+        uint32_t c = e->next != 0 ? recv_first(em, e->next) : 0;
+        if (c != 0) {
+            xemit(em, c, em->then_recv);
+            em->then_send = v;
+        }
+    } else if (block != 0 && block == em->chan_body) {
+        snprintf(em->then_recv, sizeof em->then_recv, "%s", em->chan_recv);
+        em->then_send = v;
+    }
+}
+
+/* The call of a send of the value at addr, size sz, on c: g_send_then
+ * where n is the send em->then_send names, else g_send. */
+static void send_call(
+    struct emitter* em,
+    uint32_t        n,
+    const char*     c,
+    const char*     addr,
+    const char*     sz,
+    char*           out,
+    size_t          cap) {
+    if (n != 0 && n == em->then_send) {
+        snprintf(out, cap, "g_send_then(%s, %s, %s, %s)", c, addr, sz, em->then_recv);
+    } else {
+        snprintf(out, cap, "g_send(%s, %s, %s)", c, addr, sz);
+    }
+}
+
 /* send w v -> bool: the value in a temporary of the element type, or the
  * pointer to a variable-size one, which the channel keeps while the sender
  * waits for a receiver; the channel holds its handles from here, and a
@@ -831,14 +953,14 @@ void xsend(struct emitter* em, uint32_t n, char* out) {
     const char* why = "send: a link in the value lands on no value of its type";
     if (varsize(em, elem)) {
         send_slot(em, n, elem, val, slot, sz, why);
-        snprintf(init, sizeof init, "g_send(%s, %s, %s)", c, slot, sz);
+        send_call(em, n, c, slot, sz, init, sizeof init);
     } else {
         coerce(em, val, ntype(em, v), elem, val);
         temp_init(em, elem, val, slot);
         value_size(em, elem, slot, sz);
-        snprintf(init, sizeof init, "g_send(%s, &%s, %s)", c, slot, sz);
         char addr[CX_MAX + 1];
         snprintf(addr, sizeof addr, "&%s", slot);
+        send_call(em, n, c, addr, sz, init, sizeof init);
         out_check(em, elem, addr, why);
     }
     consume(em, v);
@@ -1077,6 +1199,22 @@ void try_fail(struct emitter* em, uint32_t v) {
     emit_fail(em, what);
 }
 
+/* Whether the end of a turn of a for v in r over the body block goes
+ * from its last statement to the next turn's recv with nothing between
+ * that acts (send_then): v and the body's own bindings hold no handle to
+ * drop, and v is of a fixed size. */
+static int turn_ends_in_recv(struct emitter* em, uint32_t block, uint32_t elem) {
+    if (varsize(em, elem) || has_handle(em->st, elem)) {
+        return 0;
+    }
+    for (uint32_t s = at(em, block)->b; s != 0; s = at(em, s)->next) { /* Bound: the body */
+        if (at(em, s)->kind == N_LET && has_handle(em->st, ntype(em, at(em, s)->b))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* for v in r { }: a recv at the head of each turn until None (lang.md 4);
  * break and continue are the C loop's. A variable-size v is received onto
  * its own stack. */
@@ -1126,7 +1264,14 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
         declare_local(em, e->tok, NULL, elem, slot, 0);
     }
     em->loops++;
+    uint32_t chan_body = em->chan_body;
+    char     chan_recv[CX_MAX];
+    snprintf(chan_recv, sizeof chan_recv, "%s", em->chan_recv);
+    em->chan_body = turn_ends_in_recv(em, e->b, elem) ? e->b : 0;
+    snprintf(em->chan_recv, sizeof em->chan_recv, "%s", c);
     emit_stmts(em, e->b, NULL, 0, 0);
+    em->chan_body = chan_body;
+    snprintf(em->chan_recv, sizeof em->chan_recv, "%s", chan_recv);
     em->loops--;
     handle_drops(em, body_mark); /* v's handles, each turn */
     scope_release(em, mark);

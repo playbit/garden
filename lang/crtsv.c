@@ -39,7 +39,12 @@
  *    a failed try says so. A message is at most SYS_MSG_MAX bytes; a
  *    canceled sender sends with SYS_MSG_NOW and never waits; a send sv
  *    holds pending cannot be taken back, so a sender canceled while it
- *    waits may still be received.
+ *    waits may still be received. A send whose next step is a recv, which
+ *    the compiler finds (lang/cco.c send_then), rides with that recv's
+ *    pull and WAIT when nothing else in the cell would run or ring first
+ *    (lang/crtsv/send.c g_sv_then): one doorbell where a request and its
+ *    reply rang two, and the one that ends in WAIT, which sv's hand-off
+ *    needs (docs/m3.md 2).
  *  - Receiving. The cell is counted on every endpoint it receives from, by
  *    a MSG_RECV with SYS_RECV_CANCEL when the record is made, and pulls one
  *    credit per receiver parked on the record, pushed, so that the WAIT of

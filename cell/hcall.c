@@ -192,18 +192,13 @@ int64_t cell_msg_send(
  * send completes at once with 0 (cell/sys.h, SYS_OP_WAIT). Both slots go
  * in the same doorbell or that rule would not see the send: slots pushed
  * before are flushed first when the ring has no room for two more. */
-int64_t cell_msg_send_wait(
-    int64_t        endpoint,
-    const void*    payload,
-    uint64_t       size,
-    const int64_t* handles,
-    uint64_t       count,
-    uint32_t       flags) {
-    if (count > SYS_MSG_CAPS || (handles == NULL && count != 0)) {
-        return SYS_E_INVALID;
-    }
-    struct sys_attachment caps[SYS_MSG_CAPS];
-    move_handles(caps, handles, count);
+int64_t cell_msg_send_attached_wait(
+    int64_t                      endpoint,
+    const void*                  payload,
+    uint64_t                     size,
+    const struct sys_attachment* caps,
+    uint64_t                     count,
+    uint32_t                     flags) {
     uint32_t head = ring->head;
     uint32_t tail = ring->tail;
     cell_assert(head < SYS_RING_SLOT_COUNT);
@@ -228,6 +223,21 @@ int64_t cell_msg_send_wait(
     int64_t unread = ring->slots[wait].result;
     cell_assert(sent < 0 ? unread >= 0 : unread > 0); /* it waited unless this send was refused */
     return sent;
+}
+
+int64_t cell_msg_send_wait(
+    int64_t        endpoint,
+    const void*    payload,
+    uint64_t       size,
+    const int64_t* handles,
+    uint64_t       count,
+    uint32_t       flags) {
+    if (count > SYS_MSG_CAPS || (handles == NULL && count != 0)) {
+        return SYS_E_INVALID;
+    }
+    struct sys_attachment caps[SYS_MSG_CAPS];
+    move_handles(caps, handles, count);
+    return cell_msg_send_attached_wait(endpoint, payload, size, caps, count, flags);
 }
 
 void cell_msg_recv(int64_t endpoint, uint64_t credits) {

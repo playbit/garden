@@ -1403,6 +1403,17 @@ send still receives its completion after the capability moves.
   is no wakeup when sending becomes possible. A blocking select waits on its
   other cases. A receive case with `default` polls the completion queue and
   issues a receive request if needed.
+- **A send and the receive after it.** A send whose next step is a
+  `recv` on a local `rchan` rides with that receive: the statement after
+  the send begins with the `recv`, reading only literals and locals before
+  it, or the send ends the body of `for v in r` over values with no
+  handle. When the send crosses cells, nothing else in the cell is ready,
+  the queue is empty and the receive would wait, the send, the receive's
+  request and the `WAIT` go to the supervisor together, so that a request
+  and its reply cost each cell one exit, and the supervisor can run the
+  woken peer on the sender's thread. A refused send returns at once, as
+  before; a send that completes makes the cell sleep where its receive
+  would have.
 - **Completion queue.** Apart from polling, explicit yields and spawn completion, the scheduler
   services incoming events when no coroutine is runnable. A message waits at
   the queue head if there is no room to stash it or import its handles. If

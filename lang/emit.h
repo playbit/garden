@@ -186,7 +186,14 @@ struct emitter {
     uint32_t co_tag[GNODES_MAX];   /* a root's tag in the frames enum, in order of discovery */
     uint32_t co_count;             /* roots numbered; main is 1 */
     uint32_t co_roots[GNODES_MAX]; /* the roots by tag, from index 1 */
-    uint32_t rwork[GNODES_MAX];    /* roots whose coroutine function waits to be emitted */
+    /* A send whose next step is a recv (lang/cco.c send_then): the send's
+     * node and the recv's rchan, C; and the body of the innermost
+     * for v in r whose end receives from r, with r's C. */
+    uint32_t then_send;
+    char     then_recv[CX_MAX];
+    uint32_t chan_body;
+    char     chan_recv[CX_MAX];
+    uint32_t rwork[GNODES_MAX]; /* roots whose coroutine function waits to be emitted */
     uint32_t rwork_head;
     uint32_t rwork_tail;
     uint8_t  spawned[GNODES_MAX];  /* a root spawn starts: an entry of the binary (lang/crtsv.c) */
@@ -522,6 +529,10 @@ void xclone(struct emitter* em, uint32_t n, char* out);
 void xdrop(struct emitter* em, uint32_t n);
 void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want);
 void emit_for_chan(struct emitter* em, uint32_t n);
+/* Before statement s of block, last its last: when s is a send, bare or
+ * under try, whose next step is a recv, what xsend makes a send_then
+ * (em->then_send). */
+void send_then(struct emitter* em, uint32_t block, uint32_t s, int last);
 /* A recv, a try recv, an await or a try await of a variable-size value
  * built straight into the value at dst (lang.md 4: the rendezvous copy goes
  * into the receiver's binding); 1 when n is one of those, else 0. */

@@ -757,7 +757,8 @@ flowchart TB
 - **`cell/cell.h`, `cell/hcall.c`:** `cell_channel_create(depth,
   rights0, rights1, &h1)`; `cell_msg_send(endpoint, payload, size,
   handles, count, flags)`; `cell_msg_send_wait` with the same
-  arguments, that send and a `cell_wait` in one doorbell (section 3);
+  arguments, that send and a `cell_wait` in one doorbell (section 3),
+  and `cell_msg_send_attached_wait` with `cell_msg_send_attached`'s;
   `cell_msg_recv(endpoint, credits)`, which
   pushes the `MSG_RECV` with `hcall_push` and lets the next `cell_wait`
   flush it; `cell_cap_clone(handle, rights)`; `cell_spawn(entry, payload,
@@ -778,6 +779,9 @@ flowchart TB
   on every endpoint it receives from, from a `MSG_RECV` with
   `SYS_RECV_CANCEL` when its runtime first sees the capability, and
   pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
+  a send whose next step is a `recv` (lang.md 4) goes out with that
+  receive's credit and WAIT, `cell_msg_send_attached_wait`, when nothing
+  else in the cell would run or ring first;
   `for v in rx` ends on CLOSED; `spawn cell f args` is `SPAWN` with the
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`

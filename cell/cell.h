@@ -132,6 +132,14 @@ int64_t cell_msg_send_wait(
     const int64_t* handles,
     uint64_t       count,
     uint32_t       flags);
+/* The same with the attachments as cell_msg_send_attached takes them. */
+int64_t cell_msg_send_attached_wait(
+    int64_t                      endpoint,
+    const void*                  payload,
+    uint64_t                     size,
+    const struct sys_attachment* caps,
+    uint64_t                     count,
+    uint32_t                     flags);
 int64_t cell_cap_clone(int64_t handle, uint32_t rights);
 int64_t cell_cap_drop(int64_t handle);
 /* SPAWN (docs/mailbox.md 6): a cell from this binary running cell_main
