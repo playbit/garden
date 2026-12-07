@@ -29,9 +29,18 @@
 3800 move 420 250
 4000 move 500 100
 4200 move 420 250
-4400 move 692 250
-4500 down left
-4550 up left
-4600 move 50 450
-4700 down right
-4750 up right
+4400 move 687 100
+4420 wheel 0 -20
+4500 move 680 100
+4600 move 692 250
+4700 down left
+4750 up left
+4800 move 200 410
+4820 wheel 0 -10
+5000 move 442 410
+5100 down left
+5200 move 442 414
+5300 up left
+5400 move 50 450
+5500 down right
+5550 up right
