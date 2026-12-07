@@ -277,7 +277,12 @@ global resourcecaps int = 0
 global dirty bool = false
 global refusals int = 0
 
-fn us t int -> int = t * 1000000 / cpuHz ()
+-- Ticks of the cell's counter as microseconds: the whole seconds and the
+-- rest apart, so that a count of days does not pass what an int holds.
+fn us t int -> int = {
+  let hz = cpuHz ()
+  t / hz * 1000000 + t % hz * 1000000 / hz
+}
 
 fn live -> int = {
   var n = 0
