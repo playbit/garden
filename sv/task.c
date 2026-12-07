@@ -126,8 +126,9 @@ void vm_reap_previous(void) {
 
 /* SIGSTOP is unmaskable. A successful kill only queued it; WUNTRACED
  * establishes that all user instructions stopped before the caller returns.
- * Never for a task held in its call: the signal would end the wait, and
- * Linux would take back the call that sv is to answer. A call the task had
+ * Never for a task held in its call: the stop would wait for the answer
+ * (WAIT_KILLABLE_RECV, linux/cell/launcher.c), which only this thread can
+ * send, so wait4 would never return. A call the task had
  * made and sv had not yet received is taken back that way, and the task
  * makes it again when continued (kernel/seccomp.c, -ERESTARTSYS). */
 static int stop_child(struct vm* vm) {
@@ -408,14 +409,17 @@ static void classify(struct vm* vm, const uint64_t args[3], struct vm_exit* exit
 static int resume(struct vm* vm) {
     if (vm->held) {
         const struct seccomp_notif_resp answer = { .id = vm->call, .val = vm->reply };
-        int64_t                         r = linux_call6(
-            LINUX_NR_ioctl,
-            vm->listener,
-            (int64_t)SECCOMP_IOCTL_NOTIF_SEND,
-            (int64_t)(uintptr_t)&answer,
-            0,
-            0,
-            0);
+        int64_t                         r;
+        do {
+            r = linux_call6(
+                LINUX_NR_ioctl,
+                vm->listener,
+                (int64_t)SECCOMP_IOCTL_NOTIF_SEND,
+                (int64_t)(uintptr_t)&answer,
+                0,
+                0,
+                0);
+        } while (r == -LINUX_EINTR);
         vm->held = 0;
         vm->reply = 0;
         if (r < 0 && r != -LINUX_ENOENT) {

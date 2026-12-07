@@ -274,8 +274,9 @@ sequenceDiagram
 
 The cell cannot execute while its call waits for the answer, which gives
 the supervisor a stable submission ring: once `sv` has received the call,
-only a fatal signal ends the wait (`SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV`). A kick that must interrupt a cell
-that runs stops it with SIGSTOP instead. The completion queue also accepts
+only a fatal signal ends the wait
+(`SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV`). A kick that must interrupt a
+cell that runs stops it with SIGSTOP instead. The completion queue also accepts
 asynchronous deliveries with release/acquire ordering. A WAIT with no
 deliverable event parks the cell, held in its call, until it has work.
 
