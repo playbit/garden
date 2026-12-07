@@ -26,7 +26,7 @@ The steps of section 4 are what is not. Namespace names are proposals.
 | Part | Today | Source |
 |---|---|---|
 | Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 192 bytes, in float units | `cell/scene.h` |
-| Motion | A `curve` eases x, y and scroll over a duration, linear or ease-out, counted in composited frames | `std.scene.store.advance` |
+| Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
 | Clip | Rectangles, which the walk trims each quad to, and a CELL node's rounded corners, a number in the instance | m7.md decision 29 |
 | Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.paint` |
@@ -142,10 +142,11 @@ refused. Nor can a program hand its worker the boot endpoint init
 speaks on: what init said before the move stays with the program. So
 the display owner as a worker of Home's is not this worker, and a
 worker with no window converts each frame into a Memory object its
-program gave it. It has no clock then either, a cell's clocks being a
-Display's frames and a window's ticks, so it draws when its client
-presents. Drawing on the window of the Channel it was given, at that
-window's ticks, waits for a run with a window.
+program gave it. It has no display's tick then either, a cell's being
+a Display's frames and a window's ticks, so it draws when its client
+presents or asks for a frame, and a motion is then where the worker's
+own clock has it. Drawing on the window of the Channel it was given,
+at that window's ticks, waits for a run with a window.
 
 The inspector reads the scene, as it reads the compositor's tree today.
 An agent then sees a field's text, an open menu and a hovered node as
@@ -164,10 +165,10 @@ pointer's messages. Playbit Engine moved its canvas commands from
 integer pixels to `f32` for the reason that matters here: a slow-moving
 disc stepped by whole pixels. Floats also let a host scale a scene. The
 record changed shape once, under the ring magic `RIN3`: a node is 192
-bytes, of which seven words are spare and zero. The steps below name
-them: a spring's bounce, a box's blur, a group's opacity, an effect's
-id and seed. A field a node's kind does not name is refused unless it
-is zero, so a client that never knew a field never set it.
+bytes, of which six words are spare and zero. A spring's bounce took the
+seventh. The steps below name the rest: a box's blur, a group's opacity,
+an effect's id and seed. A field a node's kind does not name is refused
+unless it is zero, so a client that never knew a field never set it.
 
 An instance is 128 bytes, so a part of `std.paint`'s 393,216 staged
 bytes holds 3,072 instances in place of 6,144.
@@ -198,9 +199,9 @@ shape:
 This is Playbit Engine's rule that a canvas is a texture usable wherever
 a texture is, applied to every producer of pixels.
 
-A box's coverage is one function per pixel: the exact area where its
-corner is square, and by the distance and angle of the corner's arc
-where it is round (m7.md 7, "Coverage"). The walk still trims a quad to
+A box's coverage is one function per pixel: the area of the pixel the
+box covers, round corners included, in closed form (m7.md 7,
+"Coverage"). The walk still trims a quad to
 its rectangular clip, so decision 29 holds. Each instance names at most
 one rounded clip, which today is a CELL node's. A second rounded clip
 around it makes the inner group a layer.
@@ -209,19 +210,17 @@ around it makes the inner group a layer.
 
 A node's motion names a curve, a duration and a bounce. It applies to
 every animatable field whose target this put changes: position, size,
-scroll, opacity, radii and color.
+scroll, radii and color. Opacity joins them with the scopes of 3.5.
 
-- **Curves.** A spring by duration and bounce in closed form, and a cubic
-  ease.
+- **Curves.** A spring by duration and bounce in closed form, and CSS's
+  four cubic curves and the straight line.
 - **Time.** The display's tick, so a frame that was missed is skipped
-  and a tick's number still decides the picture. `advance` counts
-  composited frames today, which stretches a motion when a frame is
-  late.
-- **Retarget.** A put to a moving node starts from the presented value
-  and velocity.
+  and a tick's number still decides the picture.
+- **Retarget.** A put to a moving node starts from the presented value,
+  and a spring from the velocity too.
 - **Enter.** A node put twice in one present, at its start pose and then
-  at its target with motion. **Guess:** records of one present apply in
-  order, so this needs nothing new.
+  at its target with motion. Records of one present apply in order, so
+  this needed nothing new.
 - **Exit.** A flag on a put: the node goes when its tracks settle. A
   later put to that id cancels the exit.
 - **Rest.** A track knows its settle tick. The scene draws nothing after
@@ -230,6 +229,10 @@ scroll, opacity, radii and color.
   tells no client. A client that draws per frame asks for the next one,
   as `requestAnimationFrame` does, and is told once. A present is still
   answered.
+
+`std.ui.Box` names a curve for its own rectangle, corners and colours.
+What is in a box is placed at once: a box that moves with its content
+is the client library's (3.11).
 
 ### 3.5 Scopes and layers
 
@@ -433,7 +436,6 @@ step's caller. Home follows its design in Figma, the file home.md names.
 
 | Step | Change | Done when |
 |---|---|---|
-| 3 | Motion on the display's tick, and frames on request (3.4) | Presented values equal the closed form at every tick. A retarget is continuous in value and velocity. A late frame does not stretch a motion. The client's cell takes no turn while a track runs. Nothing is drawn after the last settle tick |
 | 4 | The client library of 3.11: blocks, presence, minimum and maximum sizes | Home and the gallery are written on it and `std.ui`'s old surface is gone |
 | 5 | The scene's own behaviour (3.9), one at a time: states, scrollbars, child surfaces and menus with a box's shadow, plain text fields (3.10) | Each has a gallery page and a scripted input test. A hover and a typed character cost the program no turn. A shadow's samples match the Gaussian integral. Home's composer and thread menu use them, and `std.ui`'s own editing is gone |
 | 6 | Scopes (3.5): group opacity and rounded clip | Two overlapping half-opaque children under a half-opaque group give the composite's pixel. A frame without such a group makes no target |
@@ -442,7 +444,7 @@ step's caller. Home follows its design in Figma, the file home.md names.
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 3 and 4 go in order. Steps 5 to 8 follow in any order.
+Step 4 comes next. Steps 5 to 8 follow it in any order.
 
 ## 5) Left out, by name
 

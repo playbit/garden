@@ -22,7 +22,7 @@ type Msg = arr byte
 -- The messages of cell/scene.h, as they cross the boot channel: the
 -- leading word says which.
 
-type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10
+type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11
 
 fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 
@@ -159,15 +159,23 @@ type Paint = enum#u32 ColorPaint#0 | ImagePaint#1
 -- A node's flags: INPUT has the node and its subtree take the pointer and
 -- the keys; SCROLL has the wheel scroll a group along an axis its content
 -- is longer than its clip on, contentw and contenth the content's size;
--- DIM has a CELL node show its client in grey at half its brightness.
+-- DIM has a CELL node show its client in grey at half its brightness;
+-- EXIT has the node, and what is under it, go when the motions its put
+-- starts have come to rest.
 const NODE_INPUT u32 = 1
 
 const NODE_SCROLL u32 = 2
 const NODE_DIM u32 = 4
+const NODE_EXIT u32 = 8
 
--- How x, y and the scroll of a node that is already there reach a put's:
--- at once, or over duration milliseconds, evenly or easing out.
-type Curve = enum#u32 NoCurve#0 | Linear#1 | EaseOut#2
+-- How what a put changes of a node that is already there reaches the
+-- put's value (cell/scene.h, "Motion"): at once; over duration
+-- milliseconds, evenly or by one of CSS's four cubic curves; or as a
+-- spring of that duration and the record's bounce, which is within
+-- BOUNCE_MAX of zero.
+type Curve = enum#u32 NoCurve#0 | Linear#1 | Ease#2 | EaseIn#3 | EaseOut#4 | EaseInOut#5 | Spring#6
+
+const BOUNCE_MAX f32 = 0.9
 
 -- struct scene_node: positions and sizes in units, y down, each finite.
 -- A color is straight RGBA binary16 in memory order, linear extended
@@ -203,7 +211,8 @@ type Node = rec
   textsize u32,
   cell u32,
   resource arr 32 byte,
-  reserved arr 7 u32
+  bounce f32,
+  reserved arr 6 u32
 
 -- The same radius at each corner of a box.
 fn round r f32 -> arr 4 f32 = {

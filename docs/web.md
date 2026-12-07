@@ -97,7 +97,11 @@ the fault's syndrome in the signal frame, which the launcher reads.
   and the page looks at the ring before that call returns, so a cell
   that spins for its answer finds it. The surface's size is the canvas's in the
   screen's pixels; its period is measured from the page's first frames,
-  and no ring is served before it is known; the browser's pointer is
+  and no ring is served before it is known. Those frames are late while
+  the page's thread starts the machine, so the period is measured again
+  when a program takes the surface and from the gaps between ticks, and
+  a stream is told one that was off by a fifth: a compositor counts a
+  motion's time by it. The browser's pointer is
   hidden over the canvas while a stream has the surface. A canvas shows
   its frames at the screen's refresh, so the present mode is Fifo and any
   other is refused.

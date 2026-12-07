@@ -78,7 +78,10 @@
 -- gap between children; along and across, Start, Center or End; color,
 -- straight linear P3 RGBA16Float (std.scene.Node), 0 for none; radius, its
 -- corners', in units; border and bordercolor, a band that wide inside its
--- edge, over its colour; clip; scroll, along the box's
+-- edge, over its colour; curve, with duration in milliseconds and for a
+-- spring bounce, by which the box's own rectangle, corners and colours
+-- reach what a later description gives them (cell/scene.h, "Motion"),
+-- what is in the box being placed at once; clip; scroll, along the box's
 -- axis by the wheel, which the compositor does and the kit keeps; tail,
 -- for a scroll box, that it starts at its end and stays there while the
 -- content grows, unless the wheel moved it away: a conversation.
@@ -206,6 +209,9 @@ type Box = rec
   radius int,
   border int,
   bordercolor u64,
+  curve scene.Curve,
+  duration int,
+  bounce f32,
   clip bool,
   scroll bool,
   tail bool,
@@ -1136,6 +1142,11 @@ fn emit i int = {
     if bordered then {
       n.border = f32 els[i].b.border
       n.bordercolor = els[i].b.bordercolor
+    }
+    if els[i].b.curve != scene.NoCurve && els[i].b.duration > 0 then {
+      n.curve = els[i].b.curve
+      n.duration = u32 els[i].b.duration
+      if n.curve == scene.Spring then n.bounce = els[i].b.bounce
     }
     queue (claim (mix me 1) me) n 0 0
   }

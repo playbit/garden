@@ -106,11 +106,36 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * opacity. Each pixel is so darkened where it is drawn, so what a
  * client draws over its own nodes covers them as it did. */
 #define SCENE_NODE_DIM 0x4
+/* The node, and what is under it, goes when the motions this put starts
+ * have come to rest, at once when it starts none. A later put of the id
+ * without the flag keeps it. */
+#define SCENE_NODE_EXIT 0x8
 
-/* How x, y and the scroll of a node that is already there reach a put's. */
-#define SCENE_CURVE_NONE     0 /* at once */
-#define SCENE_CURVE_LINEAR   1 /* over duration_ms, evenly */
-#define SCENE_CURVE_EASE_OUT 2 /* over duration_ms, 1 - (1 - t)^2 */
+/* Motion. A put of a node that is already there moves each thing of it
+ * the put changes, by the put's curve: its position, its size, its
+ * scroll, its radii, and its two colors, which move premultiplied.
+ * Whatever the put leaves as it was goes on as it was going. Time is the
+ * display's ticks: a tick's number decides what a frame shows, so a
+ * frame that came late skips what it missed and stretches nothing. A put
+ * to what is moving starts from where it is, and a spring from how fast
+ * it is going too. What has come to rest is at the put's value, to the
+ * bit, and a scene at rest draws no frame. A new node, and CURVE_NONE,
+ * are there at once.
+ *
+ * The cubic curves are CSS's, by their two control points. A spring is
+ * given by its duration, the period it would swing with were nothing
+ * to slow it, and its bounce: at 0 it comes to rest without passing its
+ * target, above 0 it passes and returns, below 0 it is slower still. It
+ * takes longer than its duration to rest. */
+#define SCENE_CURVE_NONE        0 /* at once */
+#define SCENE_CURVE_LINEAR      1 /* over duration_ms, evenly */
+#define SCENE_CURVE_EASE        2 /* over duration_ms, by the cubic 0.25, 0.1, 0.25, 1 */
+#define SCENE_CURVE_EASE_IN     3 /* 0.42, 0, 1, 1 */
+#define SCENE_CURVE_EASE_OUT    4 /* 0, 0, 0.58, 1 */
+#define SCENE_CURVE_EASE_IN_OUT 5 /* 0.42, 0, 0.58, 1 */
+#define SCENE_CURVE_SPRING      6 /* a spring of duration_ms and bounce */
+/* A spring's bounce is within this of zero, so that it comes to rest. */
+#define SCENE_BOUNCE_MAX 0.9f
 
 /* Positions and sizes are binary32 numbers of scene units, y down. Every
  * one must be finite and within SCENE_UNIT_MAX, and a size, a radius or
@@ -151,7 +176,8 @@ struct scene_node {              /* 192 bytes, then text_size bytes of UTF-8 or 
     uint32_t text_size;    /* TEXT or GLYPH_RUN payload bytes, 0..SCENE_TEXT_MAX */
     uint32_t cell;         /* CELL: the cell whose client it shows */
     uint8_t  resource[32]; /* IMAGE paint, text font, outline or glyph run: the hash; else zero */
-    uint32_t reserved[7];  /* zero: what docs/ui_plan.md's later steps name */
+    float    bounce;       /* CURVE_SPRING: -SCENE_BOUNCE_MAX to SCENE_BOUNCE_MAX; else zero */
+    uint32_t reserved[6];  /* zero: what docs/ui_plan.md's later steps name */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
@@ -278,19 +304,24 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_PRESENT  3 /* the doorbell: the records up to head are a frame */
 #define SCENE_MSG_INFO     4 /* either way: the request, and the reply with the rest filled; */
                              /* and unasked, when the display's size changed (below)        */
-#define SCENE_MSG_FRAME   5  /* compositor to client: a frame holding its present is on screen */
+#define SCENE_MSG_FRAME 5    /* compositor to client: a frame holding its present, or the */
+                             /* frame it asked for, is on screen                        */
 #define SCENE_MSG_REFUSED 6  /* compositor to client: a record or a resource was not taken */
 #define SCENE_MSG_POINTER \
     7 /* compositor to client: the pointer over a node of its (docs/m5.md 4) */
 #define SCENE_MSG_KEY      8  /* compositor to client: a key, to the focus */
 #define SCENE_MSG_SCROLLED 9  /* compositor to client: the wheel moved a scroll group of its */
 #define SCENE_MSG_KEYS     10 /* home to compositor: the keys to a client by its cell, or back */
+/* Client to compositor: a FRAME for the next frame, whatever it holds,
+ * once. A frame that holds only the scene's own motion tells no client;
+ * one that draws each frame asks, and asks again when it hears. */
+#define SCENE_MSG_NEXT 11
 
 /* What a client sends the compositor, each kind in one layout, so that a
  * compositor in the language receives them as one record (docs/lang.md 3,
  * "Messages are flat"): RING with the ring's object, READ, in the slot;
  * RESOURCE with the resource, and the object that holds its bytes, READ,
- * in the slot; PRESENT and the INFO request with the kind alone; KEYS,
+ * in the slot; PRESENT, NEXT and the INFO request with the kind alone; KEYS,
  * the home's alone (SCENE_CLIENT_HOME), with the cell whose client the
  * keys go to from then on, as a press there would give them, or
  * SCENE_KEYS_HOME for the home: one whose client is not there yet has
@@ -427,7 +458,8 @@ union scene_reply {
  * with text_size payload bytes following it in RAM for TEXT or GLYPH_RUN, into
  * the ring; its sequence number, or SYS_E_FULL when the ring is full,
  * which a present and a wait for its frame cure. cell_node_delete: the
- * same for a delete. cell_present: the doorbell. cell_resource_put: the
+ * same for a delete. cell_present: the doorbell. cell_next: a FRAME for
+ * the next frame, whatever it holds (SCENE_MSG_NEXT). cell_resource_put: the
  * bytes in a Memory object of their own, hashed into r->hash, sent with
  * r; 0, or an error. cell_scene_event: the next message from the
  * compositor, a frame or a refusal, copied into reply; its kind. Both
@@ -441,6 +473,7 @@ int64_t  cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info
 int64_t  cell_node_put(const struct scene_node* n);
 int64_t  cell_node_delete(uint32_t id);
 int64_t  cell_present(void);
+int64_t  cell_next(void);
 int64_t  cell_resource_put(struct scene_resource* r, const void* bytes);
 uint32_t cell_scene_event(union scene_reply* reply);
 void     cell_scene_follow_size(void);

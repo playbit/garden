@@ -30,8 +30,11 @@ const RESOURCE_SIZE_MAX u64 = 0x4000000
 const IMAGE_SIDE_MAX u32 = 8192
 
 -- A node of a scene: the record as it was put, its place among its
--- siblings, the resource it draws from, and where a motion has it
--- (docs/m4.md 8 step 6).
+-- siblings, the resource it draws from, and its motion ("Motion",
+-- below): cur, the 18 numbers of it that move as the last frame had
+-- them, which are the record's when it is at rest; and for each track
+-- under way, where its numbers began, how fast they then went in
+-- units a second, vel, and the track.
 type Node = rec
   n scene.Node,
   lifetime u64,
@@ -40,16 +43,10 @@ type Node = rec
   resource u16,
   used bool,
   moving bool,
-  curx f32,
-  cury f32,
-  cursx f32,
-  cursy f32,
-  fromx f32,
-  fromy f32,
-  fromsx f32,
-  fromsy f32,
-  startframe u64,
-  frames u32,
+  cur arr 18 f32,
+  began arr 18 f32,
+  vel arr 18 f32,
+  tracks arr 5 Track,
   text arr 256 byte
 
 -- The nodes of every scene, NODES a scene at k * NODES, there once the
@@ -62,13 +59,18 @@ global roots arr 7 u16 = arr 7 u16
 -- A node keeps its lifetime across same-kind PUTs. A new occupant of its ID gets a fresh one.
 global lastlifetime u64 = 0
 
--- The frame period in nanoseconds, which a motion's duration is counted
--- in frames by: a 60th of a second until whoever draws says its
--- display's. And the frames composited so far, the one a motion put now
--- starts from, which whoever draws counts.
+-- The time from one tick of the display to the next in nanoseconds,
+-- which a motion's time is counted by: a 60th of a second until whoever
+-- draws says its display's. The tick the scenes were last advanced to.
+-- And the frames composited so far, which whoever draws counts.
 global period u64 = 16666667
 
+global now u64 = 0
 global composited int = 0
+
+-- Whether a node of each scene moves or is to go when it rests, so that
+-- a scene at rest costs a frame nothing (advance).
+global lively arr 7 bool
 
 -- The nodes the last frame left still moving.
 global stillmoving int = 0
@@ -84,6 +86,7 @@ fn make k int = {
 -- Scene k emptied: no roots, every node free.
 fn clearnodes k int = {
   roots[k] = 0
+  lively[k] = false
   for i in 0..NODES { nodes[k * NODES + i] = Node { n = scene.Node { kind = Group } } }
 }
 
@@ -231,7 +234,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     resource = ri + 1
   }
   if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
-  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM)) != 0 then return BadKind
+  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT)) != 0 then return BadKind
   if r.flags & NODE_DIM != 0 && r.kind != Cell then return BadKind
   if int r.textsize > TEXT_MAX || r.kind != Text && r.kind != GlyphRun && r.textsize != 0 then return BadText
   var payload = arr TEXT_MAX byte
@@ -272,22 +275,12 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   let below = if nodes[i].used then heightof k r.id else 1
   if depthof k r.parent + below > DEPTH_MAX then return BadParent
   if nodes[i].used then unlink k r.id
-  let frames = (u64 r.duration * 1000000 + period - 1) / period
-  if nodes[i].used && r.curve != NoCurve && frames != 0 then {
-    nodes[i].fromx = nodes[i].curx
-    nodes[i].fromy = nodes[i].cury
-    nodes[i].fromsx = nodes[i].cursx
-    nodes[i].fromsy = nodes[i].cursy
-    nodes[i].startframe = u64 composited
-    nodes[i].frames = u32 frames
-    nodes[i].moving = true
-  } else {
-    nodes[i].curx = r.x
-    nodes[i].cury = r.y
-    nodes[i].cursx = r.scrollx
-    nodes[i].cursy = r.scrolly
+  if nodes[i].used && nodes[i].n.kind == r.kind then retarget i r else {
+    nodes[i].cur = pose r
+    nodes[i].tracks = arr 5 Track
     nodes[i].moving = false
   }
+  if nodes[i].moving || r.flags & NODE_EXIT != 0 then lively[k] = true
   if !nodes[i].used || nodes[i].n.kind != r.kind then {
     lastlifetime = lastlifetime + 1
     nodes[i].lifetime = lastlifetime
@@ -315,18 +308,20 @@ fn extent v f32 -> bool = v >= 0 && v <= UNIT_MAX
 fn numbers r scene.Node -> bool = {
   if !position r.x || !position r.y || !extent r.w || !extent r.h || !position r.scrollx || !position r.scrolly then return false
   if !extent r.contentw || !extent r.contenth || !extent r.border || !extent r.em then return false
+  if !(r.bounce >= -BOUNCE_MAX && r.bounce <= BOUNCE_MAX) then return false
   for i in 0..4 { if !extent r.radii[i] || !position r.source[i] then return false }
   true
 }
 
 -- Whether every field the node's kind does not name is zero (cell/scene.h,
--- struct scene_node), a duration without a curve and a resource's name
--- on a node that draws none among them: what a later kind or flag gives
+-- struct scene_node), a duration without a curve, a bounce without a
+-- spring and a resource's name on a node that draws none among them:
+-- what a later kind or flag gives
 -- a meaning to was never set by a client that did not know it.
 fn plain r scene.Node -> bool = {
   let box = r.kind == Box
   let image = box && r.paint == ImagePaint
-  for i in 0..7 { if r.reserved[i] != 0 then return false }
+  for i in 0..6 { if r.reserved[i] != 0 then return false }
   for i in 0..4 {
     if !image && r.source[i] != 0 then return false
     if !box && r.kind != Cell && r.radii[i] != 0 then return false
@@ -337,7 +332,7 @@ fn plain r scene.Node -> bool = {
   if r.flags & NODE_SCROLL == 0 && (r.contentw != 0 || r.contenth != 0) then return false
   if r.kind != GlyphRun && (r.em != 0 || r.weight != 0) then return false
   if r.kind == Text && (r.w != 0 || r.h != 0) then return false
-  if r.curve == NoCurve && r.duration != 0 then return false
+  if r.curve == NoCurve && r.duration != 0 || r.curve != Spring && r.bounce != 0 then return false
   if r.kind == Group || r.kind == Cell || box && !image then {
     for i in 0..32 { if r.resource[i] != 0 then return false }
   }
@@ -502,43 +497,375 @@ fn unsend i int, k int = {
   if !any then resources[i] = Res { }
 }
 
--- ---- Motion ----
+-- ---- Motion (cell/scene.h, "Motion") ----
 
--- How far along a motion is at t of it, 0 to 1: evenly, or easing out,
--- 1 - (1 - t)^2.
-fn eased curve Curve, t float -> float = if curve == EaseOut then 1 - (1 - t) * (1 - t) else t
+-- What moves of a node is 18 numbers: its position, its size, its
+-- scroll, its four radii, and its color and its border's, each
+-- premultiplied. A track is the numbers that move together, and there
+-- are five: a put's curve moves every number of a track it changes any
+-- of. SX and SY are where the scroll is among the 18.
+const TRACKS int = 5
 
-fn between a f32, b f32, e float -> f32 = f32 (float a + (float b - float a) * e)
+const SX int = 4
+const SY int = 5
 
--- Every moving node of scene k at frame f: its position and scroll from
--- where the motion started towards the record's, by the curve; at the
--- motion's last frame they are the record's exactly, and the motion is
--- over. Frames are the clock, so a boot draws the same frames. True when
--- a node of the scene moved.
-fn advance k int, f int -> bool = {
-  var moved = false
-  for j in 0..NODES {
-    let i = k * NODES + j
-    if nodes[i].used && nodes[i].moving then {
-      let t = float (u64 f - nodes[i].startframe) / float nodes[i].frames
-      moved = true
-      if t >= 1 then {
-        nodes[i].moving = false
-        nodes[i].curx = nodes[i].n.x
-        nodes[i].cury = nodes[i].n.y
-        nodes[i].cursx = nodes[i].n.scrollx
-        nodes[i].cursy = nodes[i].n.scrolly
-        continue
-      }
-      stillmoving = stillmoving + 1
-      let e = eased nodes[i].n.curve t
-      nodes[i].curx = between nodes[i].fromx nodes[i].n.x e
-      nodes[i].cury = between nodes[i].fromy nodes[i].n.y e
-      nodes[i].cursx = between nodes[i].fromsx nodes[i].n.scrollx e
-      nodes[i].cursy = between nodes[i].fromsy nodes[i].n.scrolly e
+-- Where track g's numbers start among the 18: the fifth is their end.
+fn trackat g int -> int = if g == 0 then 0 else if g == 1 then 2 else if g == 2 then 4 else if g == 3 then 6 else if g == 4 then 10 else 18
+
+-- How near its target a track's numbers are when it is taken to be at
+-- rest: a 256th of a unit, a 64th of a pixel at the largest scale; and
+-- for the colors a 4,096th, under a binary16's step near 1.
+fn near g int -> float = if g == 4 then 0.000244140625 else 0.00390625
+
+-- A track: its curve, NoCurve at rest, the curve's time in seconds and
+-- a spring's bounce; the tick it started at, which is the one before
+-- the first frame that showed it, not known while it is pending, put
+-- and not yet met by a frame; and how many ticks after its start it
+-- rests.
+type Track = rec
+  curve Curve,
+  pending bool,
+  seconds float,
+  bounce float,
+  start u64,
+  settle u64
+
+-- A binary16 as a number: an infinity or a NaN, which only an alpha may
+-- be, as 0.
+fn unhalf bits u64 -> float = {
+  let e = int (bits >> 10 & 31)
+  let m = float (bits & 1023)
+  var v = float 0
+  if e == 0 then v = m / 16777216 else if e < 31 then {
+    v = (1024 + m) / 1024
+    var k = e - 15
+    while k > 0 {
+      v = v * 2
+      k = k - 1
+    }
+    while k < 0 {
+      v = v / 2
+      k = k + 1
     }
   }
-  moved
+  if bits & 0x8000 != 0 then -v else v
+}
+
+-- The binary16 nearest v, the largest for one past it.
+fn tohalf v float -> u64 = {
+  let sign = if v < 0 then u64 0x8000 else 0
+  var a = if v < 0 then -v else v
+  if !(a > 0) then return sign
+  if a >= 65504 then return sign | 0x7BFF
+  if a < 0.00006103515625 then return sign | u64 (math.nearest (a * 16777216))
+  var e = 15
+  while a >= 2 {
+    a = a / 2
+    e = e + 1
+  }
+  while a < 1 {
+    a = a * 2
+    e = e - 1
+  }
+  var m = math.nearest ((a - 1) * 1024)
+  if m == 1024 then {
+    m = 0
+    e = e + 1
+  }
+  sign | u64 e << 10 | u64 m
+}
+
+-- A color's four numbers into p from o: red, green and blue times its
+-- alpha, and the alpha, between 0 and 1.
+fn premultiply p ref arr 18 f32, o int, color u64 = {
+  let alpha = unhalf (color >> 48)
+  let a = if !(alpha > 0) then float 0 else if alpha > 1 then float 1 else alpha
+  for c in 0..3 { p[o + c] = f32 (unhalf (color >> u64 (16 * c) & 0xFFFF) * a) }
+  p[o + 3] = f32 a
+}
+
+-- The color whose premultiplied numbers are the four of p from o.
+fn straight p ref arr 18 f32, o int -> u64 = {
+  let alpha = float p[o + 3]
+  let a = if !(alpha > 0) then float 0 else if alpha > 1 then float 1 else alpha
+  var color = tohalf a << 48
+  if a > 0 then { for c in 0..3 { color = color | tohalf (float p[o + c] / a) << u64 (16 * c) } }
+  color
+}
+
+-- A record's 18 numbers.
+fn pose r scene.Node -> arr 18 f32 = {
+  var p = arr 18 f32
+  p[0] = r.x
+  p[1] = r.y
+  p[2] = r.w
+  p[3] = r.h
+  p[SX] = r.scrollx
+  p[SY] = r.scrolly
+  for c in 0..4 { p[6 + c] = r.radii[c] }
+  premultiply p 10 r.color
+  premultiply p 14 r.bordercolor
+  p
+}
+
+-- Node i's record as the last frame showed it: its size, radii and
+-- colors where its motions have them. Its position and scroll a frame
+-- takes from cur.
+fn shown i int -> scene.Node = {
+  var n = nodes[i].n
+  n.w = nodes[i].cur[2]
+  n.h = nodes[i].cur[3]
+  for c in 0..4 { n.radii[c] = if nodes[i].cur[6 + c] > 0 then nodes[i].cur[6 + c] else 0 }
+  if nodes[i].tracks[4].curve != NoCurve then {
+    n.color = straight nodes[i].cur 10
+    n.bordercolor = straight nodes[i].cur 14
+  }
+  if n.w < 0 then n.w = 0
+  if n.h < 0 then n.h = 0
+  n
+}
+
+-- A motion t seconds after its start, as four numbers. What is left of
+-- a number's way to its target is p times what it was at the start plus
+-- q times the speed it started with, and its speed dp and dq times
+-- those: a spring is linear in where it starts and how fast, and a
+-- cubic curve takes no speed, so its q and dq are 0.
+type Coef = rec
+  p float,
+  q float,
+  dp float,
+  dq float
+
+-- The last motion asked for and its numbers: the nodes of a list move
+-- by one curve from one tick, and ask the same.
+type Asked = rec
+  curve Curve,
+  seconds float,
+  bounce float,
+  t float,
+  c Coef
+
+global asked Asked
+
+fn coef curve Curve, seconds float, bounce float, t float -> Coef = {
+  if curve == asked.curve && seconds == asked.seconds && bounce == asked.bounce && t == asked.t then return asked.c
+  var c = Coef { }
+  if curve == Spring then c = sprung seconds bounce t else {
+    let e, slope = cubic curve (if t >= seconds then float 1 else t / seconds)
+    c = Coef { p = 1 - e, dp = -slope / seconds }
+  }
+  asked = Asked { curve, seconds, bounce, t, c }
+  c
+}
+
+-- A cubic curve at u of its time, 0 to 1: how far along it is, and how
+-- steep. CSS's four, each by its two control points, and the straight
+-- line. Newton's steps find where the curve's time is u, and halving
+-- does where they leave the curve.
+fn cubic curve Curve, u float -> float, float = {
+  if curve == Linear then return u, 1
+  let x1 = if curve == Ease then 0.25 else if curve == EaseOut then float 0 else 0.42
+  let y1 = if curve == Ease then 0.1 else float 0
+  let x2 = if curve == Ease then 0.25 else if curve == EaseIn then float 1 else 0.58
+  let cx = 3 * x1
+  let bx = 3 * (x2 - x1) - cx
+  let ax = 1 - cx - bx
+  let cy = 3 * y1
+  let by = 3 * (1 - y1) - cy
+  let ay = 1 - cy - by
+  var s = u
+  for _ in 0..8 {
+    let d = (3 * ax * s + 2 * bx) * s + cx
+    if d > 0.000001 then s = s - (((ax * s + bx) * s + cx) * s - u) / d
+  }
+  let miss = ((ax * s + bx) * s + cx) * s - u
+  if s < 0 || s > 1 || miss > 0.0000001 || miss < -0.0000001 then {
+    var lo = float 0
+    var hi = float 1
+    for _ in 0..48 {
+      s = (lo + hi) / 2
+      if ((ax * s + bx) * s + cx) * s < u then lo = s else hi = s
+    }
+  }
+  let dx = (3 * ax * s + 2 * bx) * s + cx
+  let dy = (3 * ay * s + 2 * by) * s + cy
+  ((ay * s + by) * s + cy) * s, if dx > 0.000001 then dy / dx else 0
+}
+
+-- A spring's stiffness and damping from its duration and bounce, as
+-- SwiftUI's has them: it turns 2 pi in its duration, and is damped 1
+-- less its bounce, or for a bounce below 0 the more, 1 over 1 plus it.
+fn stiff seconds float, bounce float -> float, float = {
+  let z = if bounce >= 0 then 1 - bounce else 1 / (1 + bounce)
+  2 * math.PI / seconds, z
+}
+
+-- A spring t seconds after its start: the closed form of a damped
+-- spring, which swings while it decays when damped under 1, and decays
+-- as one exponential at 1 and as two above it.
+fn sprung seconds float, bounce float, t float -> Coef = {
+  let w, z = stiff seconds bounce
+  if z < 1 then {
+    let wd = w * math.sqrt (1 - z * z)
+    let d = math.exp (-z * w * t)
+    let s, c = math.sincos (wd * t)
+    return Coef { d * (c + z * w / wd * s), d * s / wd, -d * w * w / wd * s, d * (c - z * w / wd * s) }
+  }
+  if z == 1 then {
+    let d = math.exp (-w * t)
+    return Coef { d * (1 + w * t), d * t, -d * w * w * t, d * (1 - w * t) }
+  }
+  let root = w * math.sqrt (z * z - 1)
+  let r1 = root - z * w
+  let r2 = -root - z * w
+  let e1 = math.exp (r1 * t)
+  let e2 = math.exp (r2 * t)
+  Coef { (r1 * e2 - r2 * e1) / (r1 - r2), (e1 - e2) / (r1 - r2), r1 * r2 * (e2 - e1) / (r1 - r2), (r1 * e1 - r2 * e2) / (r1 - r2) }
+}
+
+-- Whether a spring that started far from its target and fast, both in
+-- nears, is within one of it from t on: by what bounds its p and q from
+-- then on, which falls with t once t is the spring's time over 2 pi.
+fn rests seconds float, bounce float, far float, fast float, t float -> bool = {
+  let w, z = stiff seconds bounce
+  if z < 1 then {
+    let d = math.exp (-z * w * t)
+    let wd = w * math.sqrt (1 - z * z)
+    return d * (1 + z * w / wd) * far + d / wd * fast <= 1
+  }
+  if z == 1 then {
+    let d = math.exp (-w * t)
+    return d * (1 + w * t) * far + d * t * fast <= 1
+  }
+  let root = w * math.sqrt (z * z - 1)
+  let e1 = math.exp ((root - z * w) * t)
+  (root + z * w) * e1 / (2 * root) * far + e1 / (2 * root) * fast <= 1
+}
+
+-- The most ticks a motion lasts: past them it is taken to be at rest.
+const LASTS u64 = 1099511627776
+
+-- How many ticks of unit seconds after its start a motion rests: a
+-- cubic curve at its time's end, and a spring at the first tick from
+-- which it stays within near of its target, found by doubling and then
+-- by halving.
+fn settles curve Curve, seconds float, bounce float, far float, fast float, unit float -> u64 = {
+  if curve != Spring then {
+    let whole = u64 (seconds / unit)
+    return if float whole * unit < seconds then whole + 1 else if whole == 0 then 1 else whole
+  }
+  var lo = u64 (seconds / (2 * math.PI) / unit) + 1
+  var hi = lo
+  while !rests seconds bounce far fast (float hi * unit) && hi < LASTS {
+    lo = hi
+    hi = hi * 2
+  }
+  while hi - lo > 1 {
+    let mid = lo + (hi - lo) / 2
+    if rests seconds bounce far fast (float mid * unit) then hi = mid else lo = mid
+  }
+  hi
+}
+
+fn size v float -> float = if v < 0 then -v else v
+fn larger a float, b float -> float = if a > b then a else b
+
+-- A put of record r to node i, which is there and of r's kind: each
+-- track r changes any number of moves by r's curve from where it is,
+-- and a spring from how fast it is going, as the tick last advanced to
+-- had it; with no curve it is at r's at once. A track r leaves as it
+-- was goes on as it was going.
+fn retarget i int, r scene.Node = {
+  let to = pose r
+  let was = pose nodes[i].n
+  let unit = float period / 1000000000
+  for g in 0..TRACKS {
+    var changed = false
+    let a = trackat g
+    let b = trackat (g + 1)
+    for s in a..b { if was[s] != to[s] then changed = true }
+    if !changed then continue
+    if r.curve == NoCurve || r.duration == 0 then {
+      nodes[i].tracks[g] = Track { }
+      for s in a..b { nodes[i].cur[s] = to[s] }
+      continue
+    }
+    let going = nodes[i].tracks[g]
+    if going.curve == NoCurve || !going.pending then {
+      var c = Coef { }
+      let ticks = if now > going.start then now - going.start else 0
+      if going.curve != NoCurve then c = coef going.curve going.seconds going.bounce (float ticks * unit)
+      for s in a..b {
+        nodes[i].vel[s] = f32 (c.dp * (float nodes[i].began[s] - float was[s]) + c.dq * float nodes[i].vel[s])
+        nodes[i].began[s] = nodes[i].cur[s]
+      }
+    }
+    nodes[i].tracks[g] = Track { curve = r.curve, pending = true, seconds = float r.duration / 1000, bounce = float r.bounce }
+    nodes[i].moving = true
+  }
+}
+
+-- Every moving node of scene k at tick: each track under way where its
+-- closed form has it so long after its start, or at the record's, to
+-- the bit, from its settle tick on, when it is over. A track put since
+-- the last frame starts a tick before this one. A node whose record
+-- says EXIT goes, with what is under it, once it is at rest. A scene
+-- none of whose nodes moves or is to go is not looked through.
+fn advance k int, tick u64 = {
+  now = tick
+  if !lively[k] then return
+  lively[k] = false
+  let unit = float period / 1000000000
+  for j in 0..NODES {
+    let i = k * NODES + j
+    if !nodes[i].used then continue
+    if nodes[i].moving then {
+      let to = pose nodes[i].n
+      var still = false
+      for g in 0..TRACKS {
+        if nodes[i].tracks[g].curve == NoCurve then continue
+        let a = trackat g
+        let b = trackat (g + 1)
+        if nodes[i].tracks[g].pending then {
+          var far = float 0
+          var fast = float 0
+          for s in a..b {
+            far = larger far (size (float nodes[i].began[s] - float to[s]))
+            fast = larger fast (size (float nodes[i].vel[s]))
+          }
+          let tr = nodes[i].tracks[g]
+          nodes[i].tracks[g].pending = false
+          nodes[i].tracks[g].start = if tick > 0 then tick - 1 else 0
+          nodes[i].tracks[g].settle = settles tr.curve tr.seconds tr.bounce (far / near g) (fast / near g) unit
+        }
+        let tr = nodes[i].tracks[g]
+        let ticks = if tick > tr.start then tick - tr.start else 0
+        if ticks >= tr.settle then {
+          nodes[i].tracks[g] = Track { }
+          for s in a..b { nodes[i].cur[s] = to[s] }
+          continue
+        }
+        still = true
+        let c = coef tr.curve tr.seconds tr.bounce (float ticks * unit)
+        for s in a..b {
+          nodes[i].cur[s] = f32 (float to[s] + c.p * (float nodes[i].began[s] - float to[s]) + c.q * float nodes[i].vel[s])
+        }
+      }
+      nodes[i].moving = still
+      if still then {
+        stillmoving = stillmoving + 1
+        lively[k] = true
+      }
+    }
+    if !nodes[i].moving && nodes[i].n.flags & NODE_EXIT != 0 then { let _ = delete k (u32 (j + 1)) }
+  }
+}
+
+-- A scroll group's scroll set to v along an axis, as the wheel sets it:
+-- there at once, and whatever motion its scroll was in is over.
+fn scrollto i int, axis int, v f32 = {
+  nodes[i].cur[if axis == 0 then SY else SX] = v
+  nodes[i].tracks[2] = Track { }
 }
 
 -- ---- The frame ----
@@ -663,13 +990,14 @@ fn place f ref Frame, k int, clip paint.Clip, region u32 = {
     let e = walks[sp]
     if e.id == 0 then continue
     let i = node e.slot (u32 e.id)
-    let px = e.ox + float nodes[i].curx
-    let py = e.oy + float nodes[i].cury
+    let px = e.ox + float nodes[i].cur[0]
+    let py = e.oy + float nodes[i].cur[1]
     let x = f32 px
     let y = f32 py
-    let w = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hitw i else nodes[i].n.w
-    let h = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hith i else nodes[i].n.h
-    var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
+    let w = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hitw i else nodes[i].cur[2]
+    let h = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hith i else nodes[i].cur[3]
+    var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, scrollx = nodes[i].cur[SX], scrolly = nodes[i].cur[SY], node = nodes[i].n }
+    if nodes[i].moving then tr.node = shown i
     let vis = paint.clipto e.k x y w h
     if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
       tr.visx = vis.x0
@@ -689,15 +1017,15 @@ fn place f ref Frame, k int, clip paint.Clip, region u32 = {
     sp = sp + 1
     if nodes[i].n.kind == Group then {
       var cl = e.k
-      if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = paint.clipto cl x y nodes[i].n.w nodes[i].n.h
-      walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float nodes[i].cursx, oy = py + float nodes[i].cursy, k = cl, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, dim = e.dim }
+      if w != 0 && h != 0 then cl = paint.clipto cl x y w h
+      walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float nodes[i].cur[SX], oy = py + float nodes[i].cur[SY], k = cl, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, dim = e.dim }
       sp = sp + 1
     }
     if nodes[i].n.kind == Cell then {
       let s = mounted e.slot (u32 e.id)
       if s >= 0 then {
         var cl = paint.clipto e.k x y w h
-        var radii = nodes[i].n.radii
+        var radii = tr.node.radii
         let most = paint.low w h / 2
         for c in 0..4 { if radii[c] > most then radii[c] = most }
         if (radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0) && f.roundn < f.rounds.len then {

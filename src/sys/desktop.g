@@ -136,6 +136,11 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
         nopicture c
       }
     }
+    if window && u64 g.window.periodns != host.mode.period && g.window.periodns != 0 then {
+      host.mode.period = u64 g.window.periodns
+      store.period = host.mode.period
+      print "compositor: a tick every " host.mode.period " ns, the screen says now\n"
+    }
     let owed = window && treeheld && captured != host.snapshots[host.visible].frame.id && fits ()
     if window && (inflight || host.dirty && (!ready || waits ()) || owed) then std.wgpu.asktick g
     let slept = g.window.asleep
@@ -175,7 +180,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
         let scale = f32 halves / 2
         let ux = f32 pixelw / f32 displayw / scale
         let uy = f32 pixelh / f32 displayh / scale
-        host.compose (store.composited + 1) (f32 rawx * ux) (f32 rawy * uy) cursorshown scale ux uy treeheld
+        host.compose (store.composited + 1) (if window then g.lasttick.count + 1 else displaytick ()) (f32 rawx * ux) (f32 rawy * uy) cursorshown scale ux uy treeheld
         if treeheld then {
           let next = (store.composited + 1) % 2
           headers[next] = routingheader host.snapshots[next]
@@ -222,10 +227,10 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
 
 -- On the surface, whether the frame to draw waits for a present: a
 -- client that heard at this tick that its last one is shown has not
--- presented since. Only a present makes a client one that heard: a
--- client told of a frame that holds a motion of its nodes alone, which
--- the compositor draws by itself (a curve), presents nothing for it, and
--- a wait for it would draw the motion every other refresh. A client that
+-- presented since. A client hears of a frame that holds its present or
+-- that it asked for (NEXT), and one that asked is taken to present when
+-- it hears; a frame that holds only a motion, which the compositor draws
+-- by itself, tells no client and waits for none. A client that
 -- presents when it hears of its frame is
 -- so drawn in the refresh it heard in, with whatever else changed, the
 -- cursor, a motion or another client's present: a frame drawn off the
@@ -585,15 +590,14 @@ fn wheel c ref Caps, h std.scene.host.Hit, axis u32, delta f32 = {
   use std.scene.store std.scene
   let i = scene.host.scrollnode h
   if i < 0 then return
-  let cur = if axis == 0 then store.nodes[i].cursy else store.nodes[i].cursx
+  let cur = store.nodes[i].cur[if axis == 0 then store.SY else store.SX]
   let clip = if axis == 0 then store.nodes[i].n.h else store.nodes[i].n.w
   let content = if axis == 0 then store.nodes[i].n.contenth else store.nodes[i].n.contentw
   let got = std.paint.low (std.paint.high (cur + delta) (clip - content)) 0
   if got == cur then return
-  if axis == 0 then store.nodes[i].cursy = got else store.nodes[i].cursx = got
-  store.nodes[i].moving = false
+  store.scrollto i (int axis) got
   scene.host.dirty = true
-  tellinput c h.slot (encode scene.Scrolled { kind = scene.MsgScrolled, node = h.node, scrollx = store.nodes[i].cursx, scrolly = store.nodes[i].cursy })
+  tellinput c h.slot (encode scene.Scrolled { kind = scene.MsgScrolled, node = h.node, scrollx = store.nodes[i].cur[store.SX], scrolly = store.nodes[i].cur[store.SY] })
 }
 
 -- A wheel record's pixels of the screen as units of the display, at the
@@ -778,11 +782,38 @@ fn hiddenroutes previous ref std.scene.host.Snapshot, displayed ref std.scene.ho
   }
 }
 
+-- When the Display last showed a frame, 0 before it has shown one, and
+-- what the clock and the cell's counter said when that was heard: the
+-- counter, a register, then tells the time since without a call to sv.
+global lastshown u64 = 0
+
+global heardns u64 = 0
+global heardticks int = 0
+
+-- The tick of the Display that a frame drawn now is shown at, by which a
+-- motion's time is counted (std.scene.store.advance): the Display's
+-- ticks are a period apart from the frame it last showed, and this is
+-- the first of them after now. So a frame drawn as soon as the last one
+-- was shown is a tick after it, and one drawn late, or after a rest, as
+-- many as went by. Before a frame was shown, the counter's own periods.
+fn displaytick -> u64 = {
+  let period = std.scene.host.mode.period
+  let since = u64 ((cpuTicks () - heardticks) * 1000000000 / cpuHz ())
+  if lastshown == 0 then return since / period + 1
+  let now = heardns + since
+  if now < lastshown then return (lastshown + period / 2) / period + 1
+  let ticks = (now - lastshown + period - 1) / period
+  (lastshown + period / 2) / period + (if ticks == 0 then 1 else ticks)
+}
+
 -- The frame in flight is on screen: every client whose present it holds
 -- hears.
 fn onframe c ref Caps, f std.scene.host.Shown = {
   use std.scene.host
   let now = u64 (monotime ())
+  lastshown = f.when
+  heardns = now
+  heardticks = cpuTicks ()
   let turn = if now > f.when then int ((now - f.when) / 1000) else 0
   add turnus turn
   if frameinputns != 0 then {

@@ -59,6 +59,17 @@ const PAUSE_MAX_MS = 10;
 const SETTLE_MS = 100; // a size that has not changed for this long has settled
 const MEASURE_MS = 500; // the wait for the screen's period, which a page with no frames never gives
 
+// The screen's period in ms from gaps between frames that came one after
+// the other. A frame's time is given to a tenth of a millisecond, and a
+// page whose frames come from a timer gives them unevenly: the median
+// says which gaps are one period, and their mean says it.
+function periodOf(gaps) {
+	const sorted = [...gaps].sort((a, b) => a - b);
+	const median = sorted[sorted.length >> 1];
+	const whole = sorted.filter((g) => Math.abs(g - median) < median / 4);
+	return whole.reduce((sum, g) => sum + g, 0) / whole.length;
+}
+
 const frameBytes = (size) => 8 + ((size + 7) & ~7);
 
 // The window's surface: a canvas. A stream draws on a texture of the
@@ -214,7 +225,9 @@ export class GpuHost {
 	#streams = new Map(); // stream -> { server, tickAfter: the tick it asked after, or null }
 	#surfaceStream = 0;
 	#frames = 0;
-	#period = 1000 / 60; // ms from tick to tick, measured from the first frames
+	#period = 1000 / 60; // ms from tick to tick: measured from the first frames, then kept right by the ticks' own gaps
+	#gaps = []; // the last gaps between frames that came one after the other, ms
+	#lastFrame = 0; // when the frame of the last tick came, 0 before any
 	#measured; // resolves when it has been, or cannot be
 	#settle = 0; // the timer after which a changed surface is said
 	#said = ""; // the surface as its stream was last told it
@@ -727,6 +740,17 @@ export class GpuHost {
 			this.#surface.taken(true);
 			this.#surface.presents = 0;
 			this.#surfaceNow(answer);
+			// The period was measured while the page's thread was starting
+			// the machine, when its frames were late. It is measured again
+			// now that a program has the surface, and said if it is off by
+			// a fifth, as a period the ticks correct is (#refine).
+			const before = this.#period;
+			this.#measure().then(() => {
+				if (Math.abs(this.#period - before) <= before / 5) {
+					this.#period = before;
+				}
+				this.#news();
+			});
 		}
 		this.#streams.set(stream, { server, tickAfter: null });
 		this.#emit(GPU_OPEN, stream, new Uint8Array(answer.buffer));
@@ -763,7 +787,12 @@ export class GpuHost {
 		into.setUint32(16, now.scale, true);
 		into.setUint32(20, GPU_MODE_SDR_SRGB | GPU_MODE_EDR_LINEAR_P3, true);
 		into.setFloat32(24, 1, true);
-		this.#said = `${now.width}x${now.height}@${now.scale} ${now.asleep}`;
+		this.#said = this.#saying(now);
+	}
+
+	// What a stream is told of the surface, as one string to tell a change by.
+	#saying(now) {
+		return `${now.width}x${now.height}@${now.scale} ${now.asleep} ${Math.round(this.#period * 1000)}`;
 	}
 
 	// The canvas's size, the screen's scale or the page's visibility may
@@ -781,7 +810,7 @@ export class GpuHost {
 			return;
 		}
 		const now = this.#surface.now();
-		if (this.#said === `${now.width}x${now.height}@${now.scale} ${now.asleep}`) {
+		if (this.#said === this.#saying(now)) {
 			return;
 		}
 		const surface = new DataView(new ArrayBuffer(28));
@@ -792,8 +821,8 @@ export class GpuHost {
 
 	// The screen's period, from the gaps between the page's first frames. A
 	// hidden page has no frames, as a display that sleeps has no tick: after
-	// MEASURE_MS the period stays 60 Hz's, and frames that come later do
-	// not change what a stream may have been told by then.
+	// MEASURE_MS the period stays 60 Hz's until the ticks' own frames say
+	// another (#refine).
 	#measure() {
 		return new Promise((done) => {
 			const times = [];
@@ -811,17 +840,29 @@ export class GpuHost {
 					requestAnimationFrame(frame);
 					return;
 				}
-				// A frame's time is given to a tenth of a millisecond, so the
-				// median says which gaps are one period, and their mean says it.
-				const gaps = times.slice(1).map((v, i) => v - times[i]).sort((a, b) => a - b);
-				const median = gaps[gaps.length >> 1];
-				const whole = gaps.filter((g) => Math.abs(g - median) < median / 4);
-				this.#period = whole.reduce((sum, g) => sum + g, 0) / whole.length;
+				this.#period = periodOf(times.slice(1).map((v, i) => v - times[i]));
 				clearTimeout(giveUp);
 				done();
 			};
 			requestAnimationFrame(frame);
 		});
+	}
+
+	// The period again, from the gaps between the ticks' own frames. A
+	// page's first frames are late while its thread is busy starting the
+	// machine, and say a period whole periods too long; a compositor counts
+	// a motion's time by the period, so a wrong one runs every motion
+	// fast. One that is off by a fifth, which uneven frames alone do not
+	// make it, is told to the surface's stream.
+	#refine() {
+		if (this.#gaps.length < 12) {
+			return;
+		}
+		const period = periodOf(this.#gaps);
+		if (Math.abs(period - this.#period) > this.#period / 5) {
+			this.#period = period;
+			this.#news();
+		}
 	}
 
 	// A tick for the streams that asked: at the page's next frame, which a
@@ -833,7 +874,18 @@ export class GpuHost {
 		this.#ticking = true;
 		requestAnimationFrame((t) => {
 			this.#ticking = false;
-			this.#lastTick = Math.max(this.#lastTick + 1, Math.round(t / this.#period));
+			// Ticks are counted on from the last by the time since it, so
+			// that a period measured anew does not move their numbers.
+			const since = this.#lastFrame === 0 ? 0 : t - this.#lastFrame;
+			this.#lastTick = this.#lastFrame === 0 ? Math.round(t / this.#period) : this.#lastTick + Math.max(1, Math.round(since / this.#period));
+			this.#lastFrame = t;
+			if (since > 0 && since < 100) {
+				this.#gaps.push(since);
+				if (this.#gaps.length > 24) {
+					this.#gaps.shift();
+				}
+				this.#refine();
+			}
 			for (const [stream, s] of this.#streams) {
 				if (s.tickAfter === null || this.#lastTick <= s.tickAfter) {
 					continue;

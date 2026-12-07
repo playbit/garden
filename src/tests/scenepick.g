@@ -43,7 +43,7 @@ fn main = {
   assert store.put 0 scene.Node { id = 5, kind = scene.Text, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
   assert store.put 0 scene.Node { id = 5, kind = scene.Group, w = 100, h = 100, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
   assert store.put 0 box "" 0 scene.NoReason == scene.NoReason
-  host.compose 1 0 0 true 1 1 1 false
+  host.compose 1 1 0 0 true 1 1 1 false
   let fractional = ref host.snapshots[1]
   assert (host.pickframe fractional 10.5 20.25 (-1)).node == 5 && (host.pickframe fractional 99.75 99.5 (-1)).node == 5
   assert (host.pickframe fractional 10.25 50 (-1)).slot < 0 && (host.pickframe fractional 99.75 99.75 (-1)).slot < 0
@@ -52,7 +52,7 @@ fn main = {
   assert store.put 0 deep "" 0 scene.NoReason == scene.NoReason
   assert store.put 0 shallow "" 0 scene.NoReason == scene.NoReason
   assert store.put 0 scene.Node { id = 4, kind = scene.Box, order = 2, w = 100, h = 100, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
-  host.compose 1 50 50 true 1 1 1 false
+  host.compose 1 1 50 50 true 1 1 1 false
   let shown = ref host.snapshots[1]
   assert (host.pickframe shown 50 50 (-1)).node == 4
   let hit = host.pickframe shown 50 50 0
@@ -61,21 +61,21 @@ fn main = {
   assert host.scrollnode hit >= 0
   deep.scrolly = -45
   assert store.put 0 deep "" 0 scene.NoReason == scene.NoReason
-  assert store.nodes[host.scrollnode hit].cursy == -45
+  assert store.nodes[host.scrollnode hit].cur[store.SY] == -45
   assert store.put 0 scene.Node { id = 2, kind = scene.Box, w = 100, h = 100 } "" 0 scene.NoReason == scene.NoReason
   assert host.scrollnode hit < 0
   let held = host.pickframe shown 50 50 (-1)
   var button = scene.Node { id = 4, kind = scene.Box, x = 10, w = 100, h = 100, flags = scene.NODE_INPUT }
   assert store.put 0 button "" 0 scene.NoReason == scene.NoReason
-  host.compose 2 20 50 true 1 1 1 false
+  host.compose 2 2 20 50 true 1 1 1 false
   let placed = host.relocate host.snapshots[0] held
   assert placed.ox == 10 && desktop.samehit held placed
   assert store.delete 0 button.id
-  host.compose 4 20 50 true 1 1 1 false
+  host.compose 4 4 20 50 true 1 1 1 false
   let absent = host.relocate host.snapshots[0] placed
   button.x = 140
   assert store.put 0 button "" 0 scene.NoReason == scene.NoReason
-  host.compose 6 20 50 true 1 1 1 false
+  host.compose 6 6 20 50 true 1 1 1 false
   let release = host.relocate host.snapshots[0] absent
   let replacement = host.pickframe host.snapshots[0] 150 50 (-1)
   assert release.ox == 10 && !desktop.samehit release replacement
@@ -105,9 +105,9 @@ fn main = {
   store.stamps[1] = store.Stamp { gen = 3 }
   store.make 1
   assert store.put 1 group "" 0 scene.NoReason == scene.NoReason
-  host.compose 4 0 0 false 1 1 1 false
+  host.compose 4 4 0 0 false 1 1 1 false
   assert pending.frame.rows.len == pending.frame.drawn && pending.ack[1].owes && pending.ack[1].tail == 288
-  host.compose 6 0 0 false 1 1 1 true
+  host.compose 6 6 0 0 false 1 1 1 true
   assert pending.frame.rows.len == pending.frame.drawn + 1 && pending.frame.rows[pending.frame.drawn].tree.region == host.TREE_NO_TILE
   var plain = group
   plain.resource[5] = 77
@@ -126,7 +126,7 @@ fn main = {
   assert store.put 0 mount "" 0 (host.cellcheck 0 mount) == scene.NoReason
   assert store.put 0 scene.Node { id = 9, kind = scene.Box, order = 10, x = 40, w = 20, h = 10, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
   store.mounts[1] = store.Mount { 0, 8 }
-  host.compose 8 0 0 false 1 1 1 false
+  host.compose 8 8 0 0 false 1 1 1 false
   let round = ref host.snapshots[0]
   let radii = round.frame.rounds[0].radii
   assert round.frame.roundn == 1 && radii[0] == 20 && radii[1] == 0 && radii[2] == 10 && radii[3] == 5
