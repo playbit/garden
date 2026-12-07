@@ -38,7 +38,9 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- The reference's numbers with Garden's line 8 in from the edge: a clip
 -- of 336 over a content of 1008 has a rail of 328 from 4, a thumb a
 -- third of it, 109 on whole pixels, at 4 when the scroll is 0, at 114
--- half way, and with its end 4 from the clip's at the end.
+-- half way, and with its end 4 from the clip's at the end. An edge
+-- with no room for a thin thumb's rail has no bar under the pointer
+-- either, when the rail is longer.
 fn geometry = {
   use std.scene.store
   let i = group 336 0 1008 0
@@ -62,8 +64,17 @@ fn geometry = {
   let _ = group 336 0 336 0
   assert (store.rail i 0 false 1).span == 0
   let _ = group 6 0 60 0
-  assert (store.rail i 0 false 1).span == 0
+  assert (store.rail i 0 false 1).span == 0 && (store.rail i 0 true 1).span == 0
+  let _ = group 18 300 300 0
+  assert (store.rail i 0 true 1).span == 0 && (store.rail i 1 true 1).span == 84
   print "scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls\n"
+}
+
+-- How many places of the store's table hold a group's bars.
+fn used -> int = {
+  var n = 0
+  for b in 0..std.scene.store.BARS { if std.scene.store.bars[b].used then n = n + 1 }
+  n
 }
 
 -- How many rows of frame f are a bar's, and the last of them, the thumb.
@@ -131,7 +142,8 @@ fn rows = {
 -- The group scrolled to its end on both axes with the pointer on its
 -- upright bar: the band is as long as the rail drawn, one unit past the
 -- thumb's end, so a pick on the thumb's last unit finds the bar, and
--- the corner past the two bands the box under it.
+-- the corner past the two bands the box under it. Each bar's rail and
+-- thumb are inside its band.
 fn corner = {
   use std.scene.host std.scene std.scene.store
   let i = group 336 300 1008 (-672)
@@ -142,11 +154,22 @@ fn corner = {
   let f = ref host.snapshots[0].frame
   let n, _ = bars f
   assert n == 6
+  var drawn = 0
   for j in 0..f.rows.len {
     let t = f.rows[j].tree
-    if t.bar == 1 && !f.rows[j].input && t.node.w == 14 then assert t.y + t.node.h == 341
-    if t.bar == 1 && f.rows[j].input then assert t.y + t.node.h == 342
+    if t.bar == 0 then continue
+    if f.rows[j].input then {
+      if t.bar == 1 then assert t.y + t.node.h == 342
+      continue
+    }
+    drawn = drawn + 1
+    if t.bar == 1 then assert t.y + t.node.h == (if t.node.w == 16 then 342 else 341)
+    for b in 0..f.rows.len {
+      let d = f.rows[b].tree
+      if d.bar == t.bar && f.rows[b].input then assert t.x >= d.x && t.y >= d.y && t.x + t.node.w <= d.x + d.node.w && t.y + t.node.h <= d.y + d.node.h
+    }
   }
+  assert drawn == 4
   assert (host.pickframe host.snapshots[0] 102 340.5 (-1)).bar == 1 && (host.pickframe host.snapshots[0] 102 341.5 (-1)).bar == 1
   let past = host.pickframe host.snapshots[0] 102 342.5 (-1)
   assert past.node == 2 && past.bar == 0
@@ -188,12 +211,14 @@ fn alpha s int -> float = {
 -- A bar told to go is whole in the frames until its scene's next tick,
 -- then less by the tick, evenly, and gone a fifth of a second on, 20
 -- ticks of 10 ms, when the scene rests; shown again while it goes it is
--- whole at once; and it goes with its node. A group that scrolls no
--- more has no bars, and none, held as they were, when it scrolls again;
+-- whole at once; and it goes with its node, its place in the table
+-- free as soon as the node is deleted or made another kind. A group
+-- that scrolls no more has no bars, and none, held as they were, when it
+-- scrolls again;
 -- the pointer on a bar that goes is nothing to the store until it is
--- shown; and a scene no frame has loses its bars.
+-- shown; and a scene no frame has loses its bars, as one emptied does.
 fn goes = {
-  use std.scene.store std.scene.host
+  use std.scene.store std.scene std.scene.host
   let i = store.node 0 1
   host.compose 5 200 0 0 true 1 1 1 false
   assert alpha 1 > 0.59
@@ -218,6 +243,7 @@ fn goes = {
   host.compose 12 422 0 0 true 1 1 1 false
   assert alpha 0 > 0.59
   assert store.delete 0 1
+  assert used () == 0
   host.compose 13 423 0 0 true 1 1 1 false
   assert alpha 1 == 0 && store.barof i < 0
   let _ = group 336 0 1008 0
@@ -225,10 +251,14 @@ fn goes = {
   assert store.barpoint i 1 1
   host.compose 14 424 0 0 true 1 1 1 false
   assert alpha 0 > 0.89
-  put std.scene.Node { id = 1, kind = std.scene.Group, x = 10, y = 20, w = 100, h = 336 }
+  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336 }
   let _ = group 336 0 1008 0
   host.compose 15 425 0 0 true 1 1 1 false
   assert alpha 1 == 0
+  store.barshow i
+  put scene.Node { id = 1, kind = scene.Box, x = 10, y = 20, w = 100, h = 336 }
+  assert used () == 0
+  let _ = group 336 0 1008 0
   store.barshow i
   store.barhide i
   assert !store.barpoint i 1 0 && store.barlevel (store.barof i) == 1
@@ -238,6 +268,9 @@ fn goes = {
   assert store.barof i < 0
   host.compose 17 427 0 0 true 1 1 1 false
   assert alpha 1 == 0
+  store.barshow i
+  store.clearnodes 0
+  assert used () == 0
   print "scenebars: a bar goes over a fifth of a second from the tick after it is told to, shows at once when shown again, and is gone with its node, with its group's scrolling and with a scene no frame has\n"
 }
 

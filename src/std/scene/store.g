@@ -93,6 +93,7 @@ fn make k int = {
 fn clearnodes k int = {
   roots[k] = 0
   lively[k] = false
+  barsdrop k
   pointed[2 * k] = Pointed { }
   pointed[2 * k + 1] = Pointed { }
   for i in 0..NODES {
@@ -301,7 +302,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     lastlifetime = lastlifetime + 1
     nodes[i].lifetime = lastlifetime
   }
-  let scrolled = same && nodes[i].n.flags & NODE_SCROLL != 0
+  let scrolled = nodes[i].used && nodes[i].n.flags & NODE_SCROLL != 0
   nodes[i].n = r
   nodes[i].resource = u16 resource
   if r.textsize != 0 then nodes[i].text = payload
@@ -364,6 +365,7 @@ fn delete k int, id u32 -> bool = {
   repoint k id true
   unlink k id
   freesubtree k id
+  for b in 0..BARS { if bars[b].used && bars[b].i / NODES == k then { let _ = barof bars[b].i } }
   true
 }
 
@@ -1265,7 +1267,8 @@ global bars arr 8 Bar = arr 8 Bar
 
 -- Which of bars is node i's, a scroll group that is still that node,
 -- or -1: the bars of one that is not are forgotten here, and a put that
--- has a group scroll no more asks for that.
+-- has a group scroll no more or be another kind of node, and a delete,
+-- ask for that, so that every bar in the table is a live group's.
 fn barof i int -> int = {
   for b in 0..BARS {
     if bars[b].used && bars[b].i == i then {
@@ -1355,6 +1358,8 @@ fn barsgo k int -> bool = {
 -- units from its origin: where it starts (start) and how long it is
 -- (span), 0 for no bar; the thumb's place (place) and length (thumb); how
 -- thick the thumb is (thick); and how far the content scrolls (more).
+-- An edge too short for a thin thumb's rail has no bar, wide or thin:
+-- the pointer on one bar never brings the other.
 type Rail = rec
   start f32,
   span f32,
@@ -1377,7 +1382,8 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let thick = if wide then BAR_WIDE else BAR_THIN
   let start = BAR_CENTER - thick / 2
   let len = view - start - (if across > other then BAR_CORNER else start)
-  if !(more > 0) || !(len > 0) || !(scale > 0) then return Rail { }
+  let thin = BAR_CENTER - BAR_THIN / 2
+  if !(more > 0) || !(view - thin - (if across > other then BAR_CORNER else thin) > 0) || !(scale > 0) then return Rail { }
   let share = len * view / content
   let thumb = snap (paint.low len (paint.high BAR_MIN share)) scale
   let done = paint.low 1 (paint.high 0 (-nodes[i].cur[if axis == 0 then SY else SX] / more))
