@@ -1061,6 +1061,30 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if radii.allSatisfy({ $0 == radii[0] }) { return " radius \(units(radii[0]))" }
         return " radii " + radii.map(units).joined(separator: ",")
     }
+    // The node's text between quotes, as its line ends: the bytes are the cell's own choice, and a glyph
+    // run's are drawn nowhere, so a quote, a backslash and every control character are escaped, and the
+    // text is one string on its node's line whatever it holds: no line of the tree is a cell's to forge,
+    // and no escape sequence reaches a terminal.
+    var quoted: String {
+        var out = "\""
+        for u in text.unicodeScalars {
+            switch u {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\t": out += "\\t"
+            case "\r": out += "\\r"
+            default:
+                // C0, DEL and C1, and the two separators a reader may take for a line's end.
+                if u.value < 0x20 || (u.value >= 0x7F && u.value < 0xA0) || u.value == 0x2028 || u.value == 0x2029 {
+                    out += "\\u{" + String(u.value, radix: 16) + "}"
+                } else {
+                    out.unicodeScalars.append(u)
+                }
+            }
+        }
+        return out + "\""
+    }
     // A glyph run is the text it says, as the UI kit's first run of a row says the row, or else how many
     // glyphs it has; with withGlyphs, each run's glyphs and where they are, before what it says.
     func line(glyphs withGlyphs: Bool) -> String {
@@ -1074,7 +1098,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if kind == 2 && border != 0 { line += " border \(units(border)) \(String(format: "%016llx", borderColor))" }
         if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(units(scrollX)),\(units(scrollY))" }
         if kind == 6 && withGlyphs { line += " " + glyphs.joined(separator: " ") }
-        if kind == 3 || (kind == 6 && !text.isEmpty) { line += " \"" + text + "\"" }
+        if kind == 3 || (kind == 6 && !text.isEmpty) { line += " " + quoted }
         if kind == 6 && text.isEmpty && !withGlyphs { line += " \(glyphs.count) glyph\(glyphs.count == 1 ? "" : "s")" }
         if kind == 4 { line += " shows cell \(shows)" }
         if !flagNames.isEmpty { line += " [" + flagNames.joined(separator: " ") + "]" }

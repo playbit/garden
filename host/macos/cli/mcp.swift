@@ -458,8 +458,9 @@ let tools: [Tool] = [
              + "the display, its size, the part the clip leaves visible, in units (a whole number, or one with up to two decimals), "
              + "the color of a box, text, outline or glyph-run node as 16 hex digits (AAAABBBBGGGGRRRR, binary16 linear Display P3), "
              + "\"image\" for a box an image fills, a box's or cell's corner radius (radius r, or radii from the top left clockwise), "
-             + "a box's border (its width and color), a text's string, the text a glyph-run says (the UI kit's first run of a row says the row; "
-             + "a run that says nothing is how many glyphs it has), "
+             + "a box's border (its width and color), a text's string, the text a glyph-run says (the UI kit's first run of a row says the row, "
+             + "a row of more than 244 bytes going on in the run after; a run that says nothing is how many glyphs it has; either "
+             + "between quotes, a quote, a backslash and a control character in it escaped with a backslash), "
              + "and its flags (input, scroll, dim). A node is as its client put it; the positions are the compositor's.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_screenshot",
