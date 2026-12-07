@@ -856,6 +856,12 @@ static int unify(
     if (!top && (p->name != 0 || a->name != 0) && pat != actual && p->kind != TY_VAR) {
         return 0; /* wchan Msg is no wchan arr byte, and no wchan T of a structure */
     }
+    if (pat == TY_NONE) {
+        /* The end of a list: of a tuple's elements, or of a fn type's
+         * parameters or results. The actual's list ends there too. To
+         * type_fits a type 0 is "no expectation", which any tail fits. */
+        return actual == TY_NONE;
+    }
     if (!p->has_var) {
         return type_fits(ck, actual, pat, is_place);
     }
@@ -899,18 +905,9 @@ static int unify(
         case TY_FN:
             return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 0)
                 && unify(ck, p->b, a->b, bindings, 0, 0);
-        case TY_LIST:
-            /* top: a tuple's, whose elements are values, as type_fits has
-             * them. The two lists end together: an end is type 0, and
-             * unified as a type it would be "no expectation" to type_fits,
-             * which any tail of actual fits. */
-            if (a->kind != p->kind || !unify(ck, p->a, a->a, bindings, 0, top)) {
-                return 0;
-            }
-            if (p->b == 0 || a->b == 0) {
-                return p->b == a->b;
-            }
-            return unify(ck, p->b, a->b, bindings, 0, top);
+        case TY_LIST: /* top: a tuple's, whose elements are values, as type_fits has them */
+            return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, top)
+                && unify(ck, p->b, a->b, bindings, 0, top);
         case TY_TUPLE: return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 1);
         case TY_ARR:
         case TY_VEC:
