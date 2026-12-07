@@ -1418,7 +1418,8 @@ fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placement
 
 -- A new description: the root, the window's size, open; from the inputs
 -- that wait, the oldest click made current when no keys are left, else
--- the keys up to the next click made this description's. A description
+-- the keys up to the next click made this description's, at most KEYS,
+-- the rest waiting for the next. A description
 -- reads a click or keys, not both: the keys after a click are read once
 -- its description has given the keys to the field it is on, so that keys
 -- go where the clicks before them gave them.
@@ -1440,13 +1441,11 @@ fn begin = {
     click = inputs[0].click
     take = 1
   } else {
-    while take < inputn && inputs[take].click == 0 {
-      if keyn < KEYS then {
-        keycodes[keyn] = inputs[take].code
-        keymods[keyn] = inputs[take].mods
-        keygestures[keyn] = inputs[take].gesture
-        keyn = keyn + 1
-      }
+    while take < inputn && inputs[take].click == 0 && keyn < KEYS {
+      keycodes[keyn] = inputs[take].code
+      keymods[keyn] = inputs[take].mods
+      keygestures[keyn] = inputs[take].gesture
+      keyn = keyn + 1
       take = take + 1
     }
   }
