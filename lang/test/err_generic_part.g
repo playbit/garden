@@ -7,15 +7,17 @@
 -- expect: E008 main:19 Type expected arr 4 opt T, got arr 4 int
 -- expect: E008 main:20 Type expected wchan opt T, got wchan int
 -- expect: E008 main:21 Type expected wchan opt T, got wchan int
+-- expect: E008 main:22 Type expected opt view int, got opt buffer int
 -- A part of a generic parameter's type is the type itself (lang.md 2,
 -- "Types"): a channel's message type, an element, a reference's target and
 -- a task's result take no conversion of a value, so an int is no opt int
 -- there, since a wchan int and a wchan opt int hold different bytes; the
--- same for a block's result and a generic record's field. The value's
--- whole type keeps its conversions, an opt's element with it: a buffer at
--- a view, a place at a ref and a T at an opt T, which the calls after the
--- refused ones are, with the parts that are the type itself, a packed
--- enum under a ref among them.
+-- same for a block's result and a generic record's field. An opt's
+-- element keeps its bytes too, so an opt buffer is no opt view. The
+-- value's whole type keeps its conversions: a buffer at a view, a place at
+-- a ref and a T at an opt T, which the calls after the refused ones are,
+-- with the parts that are the type itself, a packed enum under a ref among
+-- them.
 type May T = enum Has v T | Not
 type Pick = rec id int, s packed May int
 type Chan T = rec ch wchan opt T
@@ -57,7 +59,8 @@ fn main = {
   print (four a)
   print (made { tx })
   let _ = Chan { tx }
+  print (span wb)
   print (sent otx 5) (got orx) (seen ob) (read ob) (held o) (done ot) (four oa) (made { otx })
-  print (maybe 5) (maybe o) (span b) (span ob) (span wb) (tight p.s)
+  print (maybe 5) (maybe o) (span b) (span ob) (tight p.s)
   let _ = Chan { otx }
 }

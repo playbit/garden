@@ -239,10 +239,14 @@ Implicit conversions depend on the destination. A writable place can supply
 a `ref T` parameter. An array or buffer can supply a `view T` or `slice T`,
 and a view can supply a slice. A `T` can supply `opt T` as `Some`, after
 those conversions: an array or buffer can supply `opt view T`, and a writable
-place an `opt ref T` parameter. Two option types fit if their element types
-fit. A reference can initialize a matching link, and a variant value can
-initialize its `packed` enum. Channel ends fit `cap Channel`. Capabilities
-and channel ends fit `cap Any`.
+place an `opt ref T` parameter. An option fits another option only where its
+element keeps its bytes: the same type, a named type and its structure, or a
+capability as `cap Any`; and an `opt ref T` initializes an `opt link T`. No
+other conversion is made under the tag, so an `opt arr 4 byte` is no
+`opt view byte` and an `opt int` no `opt opt int` (`E008`); unwrap the
+option and convert its value. A reference can initialize a matching link,
+and a variant value can initialize its `packed` enum. Channel ends fit
+`cap Channel`. Capabilities and channel ends fit `cap Any`.
 
 ### Definitions
 

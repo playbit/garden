@@ -750,6 +750,8 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
                 return;
             }
             if (ty(em, from)->kind == TY_OPT || ty(em, t->a)->kind == TY_LINK) {
+                /* an opt that fits another keeps its bytes (lang/types.c
+                 * opt_keeps); a link is made by its field's store */
                 strcpy(out, tmp);
                 return;
             }
