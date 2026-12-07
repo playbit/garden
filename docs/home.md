@@ -395,8 +395,9 @@ values, no map type, and strings are slices of bytes. So:
   element with its parent's index. Layout is two loops, last to first
   for sizes and first to last for places. Nothing walks by recursion.
 - There are no callbacks. A control's call returns what happened to it
-  since the last description: `let p = std.ui.press k box`, then `if
-  p.clicked then ...`.
+  since the last description, one click at a time, the later clicks
+  waiting for the descriptions after it: `let p = std.ui.press k box`,
+  then `if p.clicked then ...`.
 - An element's identity is a 64-bit key: its parent's key mixed with
   the key the caller gave or with its place among its siblings. A table
   with open addressing maps a key to its scene node and what was last
@@ -486,7 +487,12 @@ the field edits up to it and is true, and the keys that came after it
 wait for the field's next description, run again or at the next frame,
 so that a program sees every Enter however fast the keys come. Clicks
 wait the same way: a description reads one, so that a press is clicked
-once for each click however many came before it.
+once for each click however many came before it. A description reads
+a click or keys, not both: the keys that came after a click are read by
+the description after the click's, and a click waits while keys from
+before it are left. So keys go where the clicks before them gave them:
+a field a click gives the keys edits what was typed after that click
+and before the next.
 A scroll box's offset is the compositor's, moved by the wheel, and the
 kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its

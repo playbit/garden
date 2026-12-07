@@ -4,25 +4,36 @@
 -- each press reads one, and the ones after it wait for the next
 -- description, run again or at the next frame. A program that describes
 -- again on a click takes all three in one frame; one that does not takes
--- one a frame, and the kit asks for the next while clicks wait. No
--- compositor:
+-- one a frame, and the kit asks for the next while clicks wait. The keys
+-- that come between the clicks keep their place: a field a click gives
+-- the keys edits those typed after that click and before the next, and a
+-- key typed before any click is not the clicked field's. No compositor:
 -- ./run.sh incognito=1 _build/tests/pressclicks.g.bin
 -- run: pressclicks: next frame: 1 click, due true
 -- run: pressclicks: next frame: 2 clicks, due true
 -- run: pressclicks: next frame: 3 clicks, due false
 -- run: pressclicks: described again: 3 clicks, due false
+-- run: pressclicks: clicks on A and B, then x: A "" B "x"
+-- run: pressclicks: a click on A, x, a click on B: A "x" B ""
+-- run: pressclicks: x, then a click on A: A "" B ""
 
 global button u32
+global fielda u32
+global fieldb u32
 global clicks int
 global redescribe bool
+global a std.ui.Field
+global b std.ui.Field
+
+const KEY_X u32 = 45
 
 fn main = {
   use std.ui
   var name = arr 32 byte
   ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 400, h = 100 } name name
   frame ()
-  assert button != 0
-  for _ in 0..3 { click () }
+  assert button != 0 && fielda != 0 && fieldb != 0
+  for _ in 0..3 { click button }
   frame ()
   print "pressclicks: next frame: " clicks " click, due " ui.changed "\n"
   assert clicks == 1 && ui.changed
@@ -34,36 +45,83 @@ fn main = {
   assert clicks == 3 && !ui.changed
   clicks = 0
   redescribe = true
-  for _ in 0..3 { click () }
+  for _ in 0..3 { click button }
   frame ()
   print "pressclicks: described again: " clicks " clicks, due " ui.changed "\n"
   assert clicks == 3 && !ui.changed
+  redescribe = false
+  fields ()
 }
 
--- A press and a release on the button, as the compositor sends them.
-fn click = {
-  pointer std.scene.PointerDown
-  pointer std.scene.PointerUp
+-- Two fields and a key, before one description, in three orders.
+fn fields = {
+  use std.ui.latin
+  restart ()
+  click fielda
+  click fieldb
+  key KEY_X
+  settle ()
+  say "clicks on A and B, then x"
+  assert latin.identical a.text[0..a.len] "" && latin.identical b.text[0..b.len] "x"
+  restart ()
+  click fielda
+  key KEY_X
+  click fieldb
+  settle ()
+  say "a click on A, x, a click on B"
+  assert latin.identical a.text[0..a.len] "x" && latin.identical b.text[0..b.len] ""
+  restart ()
+  key KEY_X
+  click fielda
+  settle ()
+  say "x, then a click on A"
+  assert latin.identical a.text[0..a.len] "" && latin.identical b.text[0..b.len] ""
 }
 
-fn pointer what std.scene.PointerAction = std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = button, button = std.scene.BUTTON_LEFT, x = 4, y = 4 })
+-- Both fields empty, and neither has the keys.
+fn restart = {
+  std.ui.letgo ()
+  a = std.ui.Field { }
+  b = std.ui.Field { }
+}
 
--- A description of the window, one button, and what it sent worked out:
--- the button's node is the RECT as wide as it.
+-- Descriptions until none is due, at most eight.
+fn settle = { for _ in 0..8 { if std.ui.changed then frame () } }
+
+fn say order str = print "pressclicks: " order ": A \"" a.text[0..a.len] "\" B \"" b.text[0..b.len] "\"\n"
+
+-- A press and a release on a node, as the compositor sends them.
+fn click node u32 = {
+  pointer node std.scene.PointerDown
+  pointer node std.scene.PointerUp
+}
+
+fn pointer node u32, what std.scene.PointerAction = std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = node, button = std.scene.BUTTON_LEFT, x = 4, y = 4 })
+fn key code u32 = std.ui.handle (encode std.scene.Key { kind = std.scene.MsgKey, code = code, value = std.scene.KeyDown })
+
+-- A description of the window, and what it sent worked out: the nodes of
+-- the button and the fields are the RECTs as wide as each.
 fn frame = {
   std.ui.describe { view () }
   std.ui.changes { remove id n _ =>
     if !remove && n.kind == std.scene.Rect && n.w == WIDTH then button = id
+    if !remove && n.kind == std.scene.Rect && n.w == AWIDTH then fielda = id
+    if !remove && n.kind == std.scene.Rect && n.w == BWIDTH then fieldb = id
   }
 }
 
 const WIDTH u32 = 100
+const AWIDTH u32 = 150
+const BWIDTH u32 = 160
+const INK u64 = 0x3C00000000000000
 
--- The button, and on a click one more counted.
+-- The button, and on a click one more counted; the two fields.
 fn view = {
   use std.ui
   let p = ui.press 1 ui.Box { w = int WIDTH, h = 24 }
   ui.close ()
+  let _ = ui.field 2 (ref a) ui.Box { w = int AWIDTH, h = 24 } INK
+  let _ = ui.field 3 (ref b) ui.Box { w = int BWIDTH, h = 24 } INK
   if !p.clicked then return
   clicks = clicks + 1
   if redescribe then ui.again ()
