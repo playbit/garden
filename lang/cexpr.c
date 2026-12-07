@@ -749,10 +749,15 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
                 eline(em, "%s.v = %s.v;", out, tmp);
                 return;
             }
-            if (ty(em, from)->kind == TY_OPT || is_ref_type(em, t->a)
-                || ty(em, t->a)->kind == TY_LINK)
-            {
-                strcpy(out, tmp); /* a reference is its own opt: 0 for None */
+            if (ty(em, from)->kind == TY_OPT || ty(em, t->a)->kind == TY_LINK) {
+                strcpy(out, tmp);
+                return;
+            }
+            if (is_ref_type(em, t->a)) {
+                /* a reference is its own opt, 0 for None: Some is the
+                 * reference, so a sized value becomes its view and a place
+                 * its ref as where the reference itself is wanted */
+                coerce(em, tmp, from, t->a, out);
                 return;
             }
             if (varsize(em, to)) {
