@@ -680,6 +680,14 @@ differ() { # <what> <a> <b>
 same "use: text" "$(text_of tree_use app.calc)" "$(text_of tree_use plain.calc)"
 same "use: code" "$(code_of tree_use app.calc)" "$(code_of tree_use plain.calc)"
 
+# A minus before a negation renders apart from it, "- -x", since "--"
+# begins a comment: each definition written with parentheses has the code
+# hash of its twin written as it renders, so the rendering reads back as
+# the tree it was rendered from.
+for n in twice thrice literal decimal named grouped subtract last spans wide; do
+  same "minus: code of $n" "$(code_of tree_minus parens.$n)" "$(code_of tree_minus spaced.$n)"
+done
+
 # A type renamed across the tree, with a field and a variant: every text
 # that names them changes, no code hash does.
 for n in app.main lib.area lib.Shape; do
