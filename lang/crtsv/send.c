@@ -50,7 +50,9 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
  * this cell's thread to the peer the send wakes (docs/m3.md 2). Asked
  * once the message x is made, whose promotions may wake coroutines
  * (g_promote). The receive would park: its record crosses, is not closed,
- * holds nothing stashed and has no receiver parked ahead of it, and x
+ * holds nothing stashed and has no receiver parked ahead of it, nor a
+ * ride whose send is pending, whose credit is not the record's yet (a
+ * ride after it would ask for none and sleep without its own), and x
  * moves nothing that sv having it would close or drop here
  * (g_moves_quietly). Its WAIT would come next: nothing else in the cell is
  * ready, no spawn waits and no record settles, which would each run or
@@ -67,7 +69,8 @@ static struct g_chan* g_sv_then(int64_t next, const struct g_xfer* x) {
     }
     struct g_chan* rc = g_chan_at(next);
     if (!rc->sv || rc->sv_r == 0 || rc->closed_r || rc->count != 0 || rc->recvq != 0
-        || !g_moves_quietly(x, rc) || cell_event_next() != (const struct sys_event*)0)
+        || rc->then_seq != 0 || !g_moves_quietly(x, rc)
+        || cell_event_next() != (const struct sys_event*)0)
     {
         return (struct g_chan*)0;
     }
@@ -92,7 +95,7 @@ static int64_t g_sv_ride(
     struct g_xfer* x,
     uint32_t       flags,
     struct g_chan* then) {
-    int64_t pull = then->credits == 0 && then->then_seq == 0 ? then->sv_r : 0;
+    int64_t pull = then->credits == 0 ? then->sv_r : 0;
     int64_t r = cell_msg_send_pull_wait(
         ch->sv_w, n != 0 ? p : (const void*)0, (uint64_t)n, x->caps, x->n, flags, pull);
     if (pull != 0 && r == 0) {

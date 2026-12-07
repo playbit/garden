@@ -1410,7 +1410,8 @@ send still receives its completion after the capability moves.
   body of `for v in r` where neither `v` nor a binding of the body holds
   a handle and `v` is of a fixed size. When the send crosses cells, the
   receive would wait (its channel crosses, is open, holds nothing that
-  arrived and has no other receiver waiting, and the message moves no
+  arrived, has no other receiver waiting and no request that waits for
+  an earlier send to complete, and the message moves no
   channel end whose release would close or drop something in this cell,
   other than the sending end of the receive's own channel), and nothing else in the cell would run or
   reach the supervisor first (no coroutine ready, the completion queue
