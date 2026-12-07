@@ -4,9 +4,10 @@
 -- The hidden client still participates in frame acknowledgements without an inspector.
 -- A put refuses a number that is not finite, a negative size and a field
 -- its kind does not name, and a pick at a fractional position hits.
--- A CELL node's radii are cut to half its shorter side for the pointer as
--- for the picture, and in a corner they cut off the pointer reaches what
--- the home has behind the node.
+-- A CELL node's radii, each its own, are cut to half its shorter side for
+-- the pointer as for the picture; in a corner they cut off the pointer
+-- reaches what the home has behind the node, and a node of the home's
+-- over the cell is reached before the cell's client.
 fn main = {
   use std.scene.host std.scene sys.desktop
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
@@ -112,17 +113,27 @@ fn main = {
   host.clients[1].cell = 12
   assert host.put 1 scene.Node { id = 2, kind = scene.Box, w = 100, h = 100, flags = scene.NODE_INPUT } "" 0 == scene.NoReason
   assert host.put 0 scene.Node { id = 7, kind = scene.Box, order = 8, w = 200, h = 200, flags = scene.NODE_INPUT } "" 0 == scene.NoReason
-  assert host.put 0 scene.Node { id = 8, kind = scene.Cell, order = 9, w = 100, h = 100, cell = 12, radii = scene.round 1000 } "" 0 == scene.NoReason
+  var mount = scene.Node { id = 8, kind = scene.Cell, order = 9, w = 100, h = 40, cell = 12 }
+  mount.radii[0] = 1000
+  mount.radii[2] = 10
+  mount.radii[3] = 5
+  assert host.put 0 mount "" 0 == scene.NoReason
+  assert host.put 0 scene.Node { id = 9, kind = scene.Box, order = 10, x = 40, w = 20, h = 10, flags = scene.NODE_INPUT } "" 0 == scene.NoReason
   host.shownby[1] = 8
   host.compose 8 0 0 false 1 1 1 false
   let round = ref host.snapshots[0]
-  let centre = host.pickframe round 50 50 (-1)
-  let disc = host.pickframe round 30 30 (-1)
-  let corner = host.pickframe round 2 2 (-1)
+  let radii = round.rounds[0].radii
+  assert round.roundn == 1 && radii[0] == 20 && radii[1] == 0 && radii[2] == 10 && radii[3] == 5
+  let body = host.pickframe round 50 20 (-1)
+  let square = host.pickframe round 99 1 (-1)
+  assert body.slot == 1 && body.node == 2 && square.slot == 1 && square.node == 2
+  let topleft = host.pickframe round 2 2 (-1)
+  let low = host.pickframe round 99 39 (-1)
+  let lowleft = host.pickframe round 1 39 (-1)
+  assert topleft.slot == 0 && topleft.node == 7 && low.slot == 0 && low.node == 7 && lowleft.slot == 0 && lowleft.node == 7
+  let over = host.pickframe round 50 5 (-1)
   let beside = host.pickframe round 150 150 (-1)
-  assert round.roundn == 1 && round.rounds[0].radii[0] == 50
-  assert centre.slot == 1 && centre.node == 2 && disc.slot == 1 && disc.node == 2
-  assert corner.slot == 0 && corner.node == 7 && beside.slot == 0 && beside.node == 7
+  assert over.slot == 0 && over.node == 9 && beside.slot == 0 && beside.node == 7
   print "scenepick: sibling wheel and pointer hits, node replacement, slot reuse, focus across a pending hide, number and kind refusals, fractional picks and a rounded cell's corners passed\n"
 }
 
