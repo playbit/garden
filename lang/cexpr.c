@@ -2209,7 +2209,9 @@ void emit_stmts(struct emitter* em, uint32_t block, const char* dest, uint32_t w
         if (run) {
             skip = run - 1;
         } else {
+            send_then(em, block, s, last && dest == NULL);
             semit(em, s, last ? dest : NULL, last ? want : 0);
+            em->then_send = 0;
         }
         if (!transfer) {
             buffer_drops(em, em->bind_count, statement.outer, NULL, 0, s);

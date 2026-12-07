@@ -1443,6 +1443,30 @@ send still receives its completion after the capability moves.
   is no wakeup when sending becomes possible. A blocking select waits on its
   other cases. A receive case with `default` polls the completion queue and
   issues a receive request if needed.
+- **A send and the receive after it.** A send whose next step is a
+  `recv` on a local `rchan` of fixed-size values rides with that receive:
+  the statement after the send begins with the `recv`, reading only
+  integer or bool literals and locals before it, or the send ends the
+  body of `for v in r` where neither `v` nor a binding of the body holds
+  a handle, `v` is of a fixed size, and no buffer of the turn gives its
+  stack back at the turn's end. When the send crosses cells, the
+  receive would wait (its channel crosses, is open, holds nothing that
+  arrived, has no other receiver waiting and no request that waits for
+  an earlier send to complete, and the message moves no
+  channel end whose release would close or drop something in this cell,
+  other than the sending end of the receive's own channel), and nothing else in the cell would run or
+  reach the supervisor first (no coroutine ready, the completion queue
+  empty, no spawn waiting, no newly arrived channel settling, the sender
+  not canceled), the send, the receive's request and the `WAIT` go to the
+  supervisor together, the request made when the send completes, at once
+  or when its message is taken or discarded, as the receive would have
+  made it then (except that, for a pending send, a request another
+  receiver of the channel left unused meanwhile is not reused, so one
+  more value may come and wait for the next receive). A request and its
+  reply then cost each cell one exit, and the supervisor can run the woken peer on
+  the sender's thread. A refused send returns at once; a send that
+  completes leaves the cell asleep where its receive would have slept; a
+  pending send waits for its `TAKEN` as before.
 - **Completion queue.** Apart from polling, explicit yields and spawn completion, the scheduler
   services incoming events when no coroutine is runnable. A message waits at
   the queue head if there is no room to stash it or import its handles. If

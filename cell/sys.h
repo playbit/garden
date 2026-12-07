@@ -319,6 +319,17 @@
 /* MSG_RECV's slot flag, with b = 0: the cell's credits on the endpoint are
  * cleared (docs/mailbox.md 4). */
 #define SYS_RECV_CANCEL 0x1
+/* MSG_RECV's slot flag, with b = 1: the pull follows the latest MSG_SEND
+ * before it in the same doorbell that no MSG_RECV with the flag followed
+ * yet, and is made when that send completes: now when it completed at
+ * once, else as its TAKEN or CLOSED is owed. Behind a refused send, or
+ * none, a slot checked as any MSG_RECV's is no op; a pull made now gives
+ * MSG_RECV's result, which is 0 too when a waiting message used the
+ * credit, and one not made now gives 0 (docs/mailbox.md 4). A runtime
+ * whose sender receives next asks for its answer in the send's doorbell,
+ * and the credit is out from when the sender would have reached its
+ * receive. The next bit after CANCEL. */
+#define SYS_RECV_IF_SENT 0x2
 
 /* ---- Memory objects and the window region ----------------------------- */
 
@@ -859,7 +870,9 @@
                                   /* right and may step, back as well as forward. */
 #define SYS_OP_MSG_RECV 25        /* a = endpoint handle (RECV), b = credits to   */
                                   /* add, 1..SYS_CQ_ENTRIES; flags =              */
-                                  /* SYS_RECV_CANCEL with b = 0 clears them. The  */
+                                  /* SYS_RECV_CANCEL with b = 0 clears them;     */
+                                  /* SYS_RECV_IF_SENT pulls when the doorbell's  */
+                                  /* send before it completes, if it does. The   */
                                   /* cell is counted on the endpoint from its     */
                                   /* first MSG_RECV (docs/mailbox.md 4). result = */
                                   /* the credits outstanding once what they let   */

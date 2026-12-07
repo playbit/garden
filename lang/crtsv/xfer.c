@@ -45,13 +45,16 @@ static void g_pull_push(int64_t h, uint32_t n) {
 }
 
 /* One credit per receiver parked on the record, at most what a completion
- * queue holds; a settling record pulls once the queue was read out. */
+ * queue holds with the one a pending send's completion will make
+ * (then_seq, g_sv_ride); a settling record pulls once the queue was read
+ * out. */
 G_COLD void g_sv_pull(struct g_chan* ch) {
     if (ch->sv_r == 0 || ch->closed_r || ch->settling) {
         return;
     }
     uint32_t want = 0;
-    for (int32_t n = ch->recvq; n != 0 && want < SYS_CQ_ENTRIES; n = g_node(n)->next) {
+    uint32_t most = SYS_CQ_ENTRIES - (ch->then_seq != 0);
+    for (int32_t n = ch->recvq; n != 0 && want < most; n = g_node(n)->next) {
         want++;
     }
     if (ch->credits < want) {
