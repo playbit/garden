@@ -275,7 +275,9 @@ no deliverable event parks the cell until it has work.
 
 `sv/task.c` starts the fixed `/cell` executable, grants the binary's initial
 RAM and boot state, handles doorbells and faults, and reaps the child at
-exit. The kernel's mapping interface checks the caller's relationship to
+exit. A binary no one can write has its code and constants granted read
+and execute only from its Memory object, one copy for all of its cells
+(cell/sys.h, `SYS_BINARY_SHARED`); a cell cannot write its own code. The kernel's mapping interface checks the caller's relationship to
 the target, the target's confinement and the backing file. A cell owns
 neither a mapping descriptor nor a syscall that changes its address space.
 

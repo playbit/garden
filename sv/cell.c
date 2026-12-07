@@ -96,24 +96,99 @@ static uint32_t binary_load(const char* path, uint64_t* size) {
 uint32_t cell_binary_load(const char* path, uint64_t* size) {
     uint32_t object = binary_load(path, size);
     if (!cell_binary_blocks(object, *size, NULL))
-        binary_dead(path, "invalid binary size, ISA word or direct-start namespace requirements");
+        binary_dead(
+            path,
+            "invalid binary size, ISA word, shared word or direct-start namespace requirements");
     return object;
 }
 
-/* The binary, a Memory object of the pool that a spawn copies too
- * (docs/mailbox.md 6; cell_binary_load), into the slot's RAM. */
-static void load_binary(struct cell* c, uint32_t binary_object, uint64_t binary_size) {
-    c->binary_object = binary_object;
-    c->binary_size = binary_size;
-    object_hold(c->binary_object, SYS_RIGHT_READ); /* the cell's own, until it ends (cell_finish) */
-    memcpy(c->ram, object_at(c->binary_object)->host, c->binary_size);
+/* The binary's bytes a start maps from its object rather than copies
+ * (cell/sys.h, SYS_BINARY_SHARED): the whole host pages below its shared
+ * word, while the object has no writer, which it then never has again (a
+ * capability's rights only narrow), on a host whose instruction cache sv
+ * can sync from its own address of the pages (vm_code_shareable); else
+ * none. */
+uint64_t cell_binary_shared(uint32_t binary_object, uint64_t binary_size) {
+    const struct object* binary = object_at(binary_object);
+    if (binary->kind != SYS_OBJ_MEMORY || binary->writers != 0 || binary_size > binary->size
+        || binary_size < SYS_BINARY_SHARED + sizeof(uint64_t) || !vm_code_shareable())
+    {
+        return 0;
+    }
+    uint64_t word;
+    memcpy(&word, binary->host + SYS_BINARY_SHARED, sizeof word);
+    uint64_t bytes = word < binary_size ? word : binary_size;
+    return bytes - bytes % room_page();
+}
+
+/* sv's view of the binary's shared bytes at the slot's RAM's base: the
+ * object's pages, read-only, so that what sv reads of the cell's RAM there
+ * is what the cell runs, and a write of sv's there is a fault of sv's,
+ * which every op that writes a cell's buffer refuses first
+ * (cell_ram_writable). Undone at the cell's end (ram_unshare). */
+static int64_t ram_share(
+    struct cell* c, uint32_t binary_object, uint64_t shared, struct vm_refusal* why) {
+    if (c->ram_shared != 0 || shared % room_page() != 0) {
+        sv_die("bug: a slot's view shares a binary already, or a part of a page");
+    }
+    if (shared == 0) {
+        return 0;
+    }
+    const uint8_t* code = object_at(binary_object)->host;
+    int64_t        r = vm_view(c->ram, shared, code);
+    if (r < 0) {
+        *why =
+            (struct vm_refusal){ .part = VM_PART_RAM, .call = "mmap of a shared binary", .err = r };
+        return -1;
+    }
+    /* The object's pages may have held another object's code, executed
+     * and then rewritten in place: the task's mapping of them is not
+     * their first, and Linux syncs the instruction cache only at that. */
+    vm_code_sync(code, shared);
+    c->ram_shared = shared;
+    return 0;
+}
+
+/* The slot's own pages back in sv's view, once no task maps the binary's. */
+static void ram_unshare(struct cell* c) {
+    if (c->ram_shared != 0 && vm_view(c->ram, c->ram_shared, NULL) < 0) {
+        sv_die("could not map a slot's own RAM back over a shared binary");
+    }
+    c->ram_shared = 0;
+}
+
+/* The start's line: the binary, its bytes, and how many of them it shares. */
+static void say_binary(struct cell* c, const char* by) {
     say(c, "");
     print_str(SV_STDERR, c->path);
     print_str(SV_STDERR, ", ");
     print_u64(SV_STDERR, c->binary_size);
     print_str(SV_STDERR, " bytes at ");
     print_hex(SV_STDERR, SYS_CELL_RAM_IPA);
+    if (c->ram_shared != 0) {
+        print_str(SV_STDERR, ", ");
+        print_u64(SV_STDERR, c->ram_shared);
+        print_str(SV_STDERR, " shared");
+    }
+    if (by != NULL) {
+        print_str(SV_STDERR, ", ");
+        print_str(SV_STDERR, by);
+    }
     print_str(SV_STDERR, "\n");
+}
+
+/* The binary, a Memory object of the pool that a spawn copies too
+ * (docs/mailbox.md 6; cell_binary_load), into the slot's RAM: what it does
+ * not share. */
+static void load_binary(struct cell* c, uint32_t binary_object, uint64_t binary_size) {
+    c->binary_object = binary_object;
+    c->binary_size = binary_size;
+    object_hold(c->binary_object, SYS_RIGHT_READ); /* the cell's own, until it ends (cell_finish) */
+    memcpy(
+        c->ram + c->ram_shared,
+        object_at(c->binary_object)->host + c->ram_shared,
+        c->binary_size - c->ram_shared);
+    say_binary(c, NULL);
 }
 
 /* A name into the cell's own buffer. */
@@ -200,8 +275,8 @@ static enum start_cause cause_of(enum vm_part part) {
  * reaped its task and discarded the backing pages. A failed start leaves
  * an empty slot and never exposes pages of the previous cell. */
 static int64_t slot_ram(struct cell* c, struct vm_refusal* why) {
-    if (c->vm_made) {
-        sv_die("a free slot still has a running task");
+    if (c->vm_made || c->ram_shared != 0) {
+        sv_die("a free slot still has a running task, or its view shares a binary");
     }
     if (c->ram == NULL && vm_ram_alloc(CELL_RAM_OWN, &c->ram, why) < 0) {
         return -1;
@@ -209,27 +284,42 @@ static int64_t slot_ram(struct cell* c, struct vm_refusal* why) {
     return 0;
 }
 
-static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) {
-    if (blocks < SYS_RAM_START_LEAST || blocks > SYS_RAM_BLOCKS_MAX) {
-        sv_die("bug: a start's blocks of RAM out of their range");
+static int64_t slot_vm(
+    struct cell* c, uint32_t blocks, uint32_t binary_object, struct vm_refusal* why) {
+    uint64_t start = (uint64_t)blocks * SYS_BLOCK_SIZE;
+    uint64_t shared = c->ram_shared;
+    if (blocks < SYS_RAM_START_LEAST || blocks > SYS_RAM_BLOCKS_MAX || shared >= start) {
+        sv_die("bug: a start's blocks of RAM out of their range, or within its shared binary");
     }
-    /* The start's blocks and the boot state, the two parts of RAM a cell
-     * has from its start (cell/sys.h, SYS_CELL_RAM_SIZE): the binary, .bss
+    /* The start's blocks and the boot state, the parts of RAM a cell has
+     * from its start (cell/sys.h, SYS_CELL_RAM_SIZE): the binary, .bss
      * and the pool's first SYS_POOL_MIN, which the cell touches before its
-     * main, and the native stack, the CQ, the boot info and the ring. */
-    const struct vm_region regions[2] = {
-        {
+     * main, the binary's shared pages of them from its object, read and
+     * execute only (cell/sys.h, SYS_BINARY_SHARED); and the native stack,
+     * the CQ, the boot info and the ring. */
+    struct vm_region regions[3];
+    uint32_t         n = 0;
+    if (shared != 0) {
+        regions[n++] = (struct vm_region){
             .ipa = SYS_CELL_RAM_IPA,
-            .size = (uint64_t)blocks * SYS_BLOCK_SIZE,
-            .host = c->ram,
-        },
-        {
-            .ipa = SYS_STACK_BOTTOM,
-            .size = SYS_BOOT_END - SYS_STACK_BOTTOM,
-            .host = c->ram + (SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA),
-        },
+            .size = shared,
+            .host = object_at(binary_object)->host,
+            .prot = 5, /* PROT_READ | PROT_EXEC */
+        };
+    }
+    regions[n++] = (struct vm_region){
+        .ipa = SYS_CELL_RAM_IPA + shared,
+        .size = start - shared,
+        .host = c->ram + shared,
+        .prot = 7, /* PROT_READ | PROT_WRITE | PROT_EXEC: a binary copied whole runs here */
     };
-    if (vm_make(&c->vm, regions, 2, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA, why) < 0) {
+    regions[n++] = (struct vm_region){
+        .ipa = SYS_STACK_BOTTOM,
+        .size = SYS_BOOT_END - SYS_STACK_BOTTOM,
+        .host = c->ram + (SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA),
+        .prot = 3, /* PROT_READ | PROT_WRITE */
+    };
+    if (vm_make(&c->vm, regions, n, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA, why) < 0) {
         return -1;
     }
     c->vm_made = 1;
@@ -357,7 +447,10 @@ void cell_create(
         binary_dead(path, "bootstrap binary requires a resource loader");
     copy_name(c->path, path);
     struct vm_refusal why;
-    if (slot_ram(c, &why) < 0 || slot_vm(c, blocks, &why) < 0) {
+    if (slot_ram(c, &why) < 0
+        || ram_share(c, binary_object, cell_binary_shared(binary_object, binary_size), &why) < 0
+        || slot_vm(c, blocks, binary_object, &why) < 0)
+    {
         vm_refusal_print(&why);
         sv_exit(SV_EXIT_SV_ERROR);
     }
@@ -432,7 +525,7 @@ static bool binary_isa_fits(const uint8_t* binary) {
 static uint32_t binary_blocks(
     uint32_t binary_object, uint64_t binary_size, uint32_t* flags, bool direct) {
     const struct object* binary = object_at(binary_object);
-    if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_ISA + sizeof(uint32_t)
+    if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_SHARED + sizeof(uint64_t)
         || binary_size > binary->size)
     {
         return 0;
@@ -445,8 +538,16 @@ static uint32_t binary_blocks(
     memcpy(&word, binary->host + SYS_BINARY_RAM, sizeof word);
     uint64_t                    own = (binary_size + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
     struct sys_namespace_access access;
+    /* The pool's floor past the binary, which the runtime checks too
+     * (cell/cell.ld): so a start's blocks hold more than the binary, and
+     * more than the pages it shares (slot_vm). And a shared word within the
+     * binary (cell/sys.h, SYS_BINARY_SHARED), which a binary built before
+     * it had not: its bytes there are instructions. */
+    uint64_t shared;
+    memcpy(&shared, binary->host + SYS_BINARY_SHARED, sizeof shared);
     if (!namespace_access(binary->host, binary_size, 0, &access, NULL) || word < own
-        || word > SYS_RAM_BLOCKS_MAX)
+        || word > SYS_RAM_BLOCKS_MAX || word * SYS_BLOCK_SIZE - binary_size < SYS_POOL_MIN
+        || shared > binary_size)
     {
         return 0;
     }
@@ -546,21 +647,27 @@ int64_t cell_prepare(
     }
     start_check(binary_object, binary_size, blocks);
     struct vm_refusal why;
-    if (slot_ram(c, &why) < 0)
+    if (slot_ram(c, &why) < 0
+        || ram_share(c, binary_object, cell_binary_shared(binary_object, binary_size), &why) < 0)
         return start_refused(cause_of(why.part), why.call, why.err);
-    memcpy(c->ram, object_at(binary_object)->host, binary_size);
+    /* The shared bytes are the object's, which has no writer: what sv
+     * checks of them in its view is what the cell runs. */
+    uint64_t shared = c->ram_shared;
+    memcpy(c->ram + shared, object_at(binary_object)->host + shared, binary_size - shared);
     int64_t r = SYS_E_INVALID;
     if (image_assets_fit(c->ram, binary_size, entry.assets)
         && image_admits(c->ram, binary_size, entry))
     {
-        r = slot_vm(c, blocks, &why);
+        r = slot_vm(c, blocks, binary_object, &why);
         if (r < 0)
             r = start_refused(cause_of(why.part), why.call, why.err);
     }
     if (r < 0) {
-        if (task_discard(c->ram, (binary_size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1))
-            < 0)
+        uint64_t copied =
+            ((binary_size + SYS_PAGE_SIZE - 1) & ~(uint64_t)(SYS_PAGE_SIZE - 1)) - shared;
+        if (copied != 0 && task_discard(c->ram + shared, copied) < 0)
             sv_die("could not discard a refused binary copy");
+        ram_unshare(c);
         return r;
     }
     /* From here nothing fails, and the cell is written. */
@@ -575,15 +682,7 @@ int64_t cell_prepare(
      * cell that started this one does with its handle. Taken here, after
      * everything the host could refuse. */
     object_hold(binary_object, SYS_RIGHT_READ);
-    say(c, "");
-    print_str(SV_STDERR, c->path);
-    print_str(SV_STDERR, ", ");
-    print_u64(SV_STDERR, binary_size);
-    print_str(SV_STDERR, " bytes at ");
-    print_hex(SV_STDERR, SYS_CELL_RAM_IPA);
-    print_str(SV_STDERR, ", ");
-    print_str(SV_STDERR, by);
-    print_str(SV_STDERR, "\n");
+    say_binary(c, by);
     write_boot_state(c);
     if (entry.assets) {
         c->assets = entry.assets;
@@ -855,7 +954,9 @@ static int64_t op_mem_copy(struct cell* c, const struct sys_slot* s) {
     if (!(cap->rights & s->e))
         return SYS_E_RIGHTS;
     struct object* o = object_at(cap->object);
-    if (s->b > o->size || s->d > o->size - s->b || !cell_in_ram(c, s->c, s->d))
+    if (s->b > o->size || s->d > o->size - s->b
+        || !(
+            s->e == SYS_RIGHT_READ ? cell_ram_writable(c, s->c, s->d) : cell_in_ram(c, s->c, s->d)))
         return SYS_E_BOUNDS;
     uint8_t* buf = cell_ram_at(c, s->c);
     if (s->e == SYS_RIGHT_READ)
@@ -882,7 +983,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
     if (s->b == 0) {
         return (int64_t)o->size; /* Size query leaves the window untouched. */
     }
-    if (!cell_in_ram(c, s->b, sizeof(struct sys_mem_info))) {
+    if (!cell_ram_writable(c, s->b, sizeof(struct sys_mem_info))) {
         return SYS_E_BOUNDS;
     }
     if (cap->mapped_ipa == 0) {
@@ -1373,7 +1474,7 @@ static int64_t op_display_info(struct cell* c, const struct sys_slot* s) {
     if (cap_lookup(&c->caps, s->a, SYS_OBJ_DISPLAY) == NULL) {
         return SYS_E_INVALID;
     }
-    if (!cell_in_ram(c, s->b, sizeof(struct sys_display_info))) {
+    if (!cell_ram_writable(c, s->b, sizeof(struct sys_display_info))) {
         return SYS_E_BOUNDS;
     }
     const struct display_mode* m = display_mode();
@@ -1402,7 +1503,7 @@ static int64_t op_display_map(struct cell* c, const struct sys_slot* s) {
     if ((cap->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
-    if (!cell_in_ram(c, s->c, sizeof(struct sys_mem_info))) {
+    if (!cell_ram_writable(c, s->c, sizeof(struct sys_mem_info))) {
         return SYS_E_BOUNDS;
     }
     uint32_t b = (uint32_t)s->b;
@@ -1566,7 +1667,7 @@ static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
         return SYS_E_RIGHTS;
     struct program_binary* p = &programs[s->b];
     if (!s->c) {
-        if (!cell_in_ram(c, s->d, sizeof p->size))
+        if (!cell_ram_writable(c, s->d, sizeof p->size))
             return SYS_E_BOUNDS;
         if (cell_cap_reserve(c, 1) < 0)
             return SYS_E_FULL;
@@ -1639,7 +1740,7 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     if ((sys->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
-    if (!cell_in_ram(c, s->b, sizeof(struct sys_cell_start))) {
+    if (!cell_ram_writable(c, s->b, sizeof(struct sys_cell_start))) {
         return SYS_E_BOUNDS;
     }
     struct sys_cell_start a;
@@ -1863,7 +1964,7 @@ static int64_t op_inspect(struct cell* c, const struct sys_slot* s) {
     if ((k->rights & SYS_RIGHT_READ) == 0) {
         return SYS_E_RIGHTS;
     }
-    if (s->c == 0 || !cell_in_ram(c, s->b, s->c)) {
+    if (s->c == 0 || !cell_ram_writable(c, s->b, s->c)) {
         return SYS_E_BOUNDS;
     }
     uint8_t* dst = cell_ram_at(c, s->b);
@@ -2043,7 +2144,7 @@ static int64_t op_random(struct cell* c, const struct sys_slot* s) {
     if ((s->c | s->d | s->e | s->f) != 0 || s->b == 0 || s->b > SYS_RANDOM_MAX) {
         return SYS_E_INVALID;
     }
-    if (!cell_in_ram(c, s->a, s->b)) {
+    if (!cell_ram_writable(c, s->a, s->b)) {
         return SYS_E_BOUNDS;
     }
     int64_t got = host_random(cell_ram_at(c, s->a), s->b);
@@ -2085,7 +2186,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
                 return SYS_E_INVALID;
             }
             if (s->a != 0) {
-                if (!cell_in_ram(c, s->a, sizeof(struct sys_zone))) {
+                if (!cell_ram_writable(c, s->a, sizeof(struct sys_zone))) {
                     return SYS_E_BOUNDS;
                 }
                 struct sys_zone zone;
@@ -2305,6 +2406,7 @@ static struct {
     uint64_t host;   /* first touches whose mapping the host refused */
     uint64_t guard;  /* touches of the guard below a native stack */
     uint64_t stray;  /* first touches of a unit that is not the next */
+    uint64_t code;   /* stores into a binary's shared pages */
 } ram_refusals;
 
 /* How far a cell's RAM went past its first GiB, the most of the run, for
@@ -2630,6 +2732,10 @@ int cell_in_ram(const struct cell* c, uint64_t ipa, uint64_t len) {
     return (ipa + len - 1 - SYS_CELL_RAM_IPA) / SYS_BLOCK_SIZE < c->ram_next;
 }
 
+int cell_ram_writable(const struct cell* c, uint64_t ipa, uint64_t len) {
+    return cell_in_ram(c, ipa, len) && (len == 0 || ipa - SYS_CELL_RAM_IPA >= c->ram_shared);
+}
+
 /* The end of c at an access to its RAM, with the reason and the
  * reported address. The other cells continue. */
 static void ram_end(struct cell* c, const struct vm_exit* e, const char* why) {
@@ -2689,7 +2795,8 @@ static uint8_t* ram_unit_memory(struct cell* c, uint32_t u) {
  * in sv, and the runtime may ask just before the reserved boot block. */
 static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64_t pages) {
     if (backing < SYS_CELL_RAM_IPA || backing >= SYS_CELL_RAM_END
-        || (backing >= SYS_BOOT_BLOCK_IPA && backing < SYS_BOOT_END))
+        || (backing >= SYS_BOOT_BLOCK_IPA && backing < SYS_BOOT_END)
+        || backing - SYS_CELL_RAM_IPA < c->ram_shared) /* the binary's, not the slot's */
     {
         return SYS_E_BOUNDS;
     }
@@ -2761,6 +2868,15 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
     }
     if (c->ram_refused) {
         ram_end(c, e, "a touch of RAM after one refused");
+        return;
+    }
+    /* A store into the binary's shared pages, which the task maps read
+     * and execute only, faults whether its page's entry is old or young
+     * (cell/hcall.c, resolve_fault), and no grant resolves it: the
+     * runtime prints its fault record and the cell ends. */
+    if (e->is_write && e->addr - SYS_CELL_RAM_IPA < c->ram_shared) {
+        ram_refusals.code++;
+        ram_refuse(c, e, "its binary's code, which no cell writes (cell/sys.h, SYS_BINARY_SHARED)");
         return;
     }
     if (e->addr >= SYS_BOOT_BLOCK_IPA && e->addr < SYS_STACK_BOTTOM) {
@@ -2903,6 +3019,7 @@ static void cell_ended(struct cell* c) {
     sv_cell_stopped();
     /* The task has ended and all of its mappings are gone. */
     ram_release(c);
+    ram_unshare(c);
     if (task_discard(c->ram, CELL_RAM_OWN) < 0) {
         sv_die("madvise of an ended cell's RAM failed (CONFIG_ADVISE_SYSCALLS?)");
     }
@@ -3170,7 +3287,7 @@ void cell_report(void) {
         print_str(SV_STDERR, " past every index\n");
     }
     if ((ram_refusals.starts | ram_refusals.share | ram_refusals.room | ram_refusals.host
-         | ram_refusals.guard | ram_refusals.stray)
+         | ram_refusals.guard | ram_refusals.stray | ram_refusals.code)
         != 0)
     {
         print_str(SV_STDERR, "sv: RAM refused: ");
@@ -3187,7 +3304,9 @@ void cell_report(void) {
         print_u64(SV_STDERR, ram_refusals.guard);
         print_str(SV_STDERR, " touches of a guard below a native stack, ");
         print_u64(SV_STDERR, ram_refusals.stray);
-        print_str(SV_STDERR, " stray accesses\n");
+        print_str(SV_STDERR, " stray accesses, ");
+        print_u64(SV_STDERR, ram_refusals.code);
+        print_str(SV_STDERR, " stores into a binary's shared code\n");
     }
     if (ram_most.bytes != 0) {
         print_str(SV_STDERR, "sv: RAM past a cell's first GiB: at the most ");

@@ -441,7 +441,11 @@ void cell_started(void) {
  * its page's entry is old, esr 0x9200004b. Garden's kernel leaves the
  * flag to software (no ARM64_HW_AFDBM) and makes old every page that
  * compaction moves (no SWAP, so a migration entry keeps no young bit),
- * as it moves most of them during a large read of the store. */
+ * as it moves most of them during a large read of the store. A store
+ * into the binary's shared code (cell/sys.h, SYS_BINARY_SHARED) reports
+ * either, by whether its page is old: sv refuses both alike, by address
+ * and direction (sv/cell.c, ram_access), and the cell ends with its fault
+ * record. */
 static int resolve_fault(const struct sys_fault* fault) {
     uint64_t at = fault->far;
     uint32_t ec = (uint32_t)(fault->esr >> 26) & 0x3f;

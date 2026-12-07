@@ -126,6 +126,67 @@ int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping) {
     return r;
 }
 
+int64_t vm_view(uint8_t* at, uint64_t size, const uint8_t* source) {
+    if (!size || pages_fd < 0) {
+        sv_die("invalid view of a cell's RAM");
+    }
+    if (source != NULL && vm_refuse()) {
+        return -LINUX_ENOMEM;
+    }
+    const uint8_t* pages = source != NULL ? source : at;
+    int64_t        mapped = linux_call6(
+        LINUX_NR_mmap,
+        (intptr_t)at,
+        size,
+        source != NULL ? LINUX_PROT_READ : LINUX_PROT_READ | LINUX_PROT_WRITE,
+        LINUX_MAP_SHARED | 0x10 /* MAP_FIXED, over the slot's own mapping */ | LINUX_MAP_NORESERVE,
+        pages_fd,
+        (intptr_t)pages);
+    if (mapped >= 0 && mapped != (int64_t)(uintptr_t)at) {
+        sv_die("fixed view of a cell's RAM moved");
+    }
+    return mapped < 0 ? mapped : 0;
+}
+
+/* Arm ARM, "Concurrent modification and execution of instructions" and
+ * the cache maintenance instructions: DC CVAU over the data, DSB ISH, IC
+ * IVAU over it, DSB ISH, ISB; the sequence of Linux's
+ * caches_clean_inval_pou. CTR_EL0 gives the smallest line of each cache
+ * (DminLine, bits 19:16; IminLine, bits 3:0, log2 of words) and whether
+ * a step is needed at all: IDC, bit 28, no clean for coherence; DIC, bit
+ * 29, no invalidation. Linux lets EL0 read CTR_EL0 and run both
+ * (SCTLR_EL1.UCT and UCI). Bound: size / the smaller line, each. */
+void vm_code_sync(const uint8_t* at, uint64_t size) {
+    uint64_t ctr;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    uintptr_t start = (uintptr_t)at;
+    uintptr_t end = start + size;
+    if (((ctr >> 28) & 1) == 0) {
+        uint64_t line = UINT64_C(4) << ((ctr >> 16) & 0xf);
+        for (uintptr_t p = start & ~(uintptr_t)(line - 1); p < end; p += line) {
+            __asm__ volatile("dc cvau, %0" : : "r"(p) : "memory");
+        }
+    }
+    __asm__ volatile("dsb ish" : : : "memory");
+    if (((ctr >> 29) & 1) == 0) {
+        uint64_t line = UINT64_C(4) << (ctr & 0xf);
+        for (uintptr_t p = start & ~(uintptr_t)(line - 1); p < end; p += line) {
+            __asm__ volatile("ic ivau, %0" : : "r"(p) : "memory");
+        }
+    }
+    __asm__ volatile("dsb ish\n\tisb" : : : "memory");
+}
+
+/* CTR_EL0.L1Ip, bits 15:14: 3 is PIPT, where IC IVAU of one address
+ * invalidates the line for all of them. 2 is VIPT, which Linux takes as
+ * aliasing (arch/arm64/kernel/cpuinfo.c, ICACHEF_ALIASING) and for which
+ * it invalidates the whole cache (IC IALLU), which EL0 cannot. */
+bool vm_code_shareable(void) {
+    uint64_t ctr;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    return ((ctr >> 14) & 3) == 3;
+}
+
 int64_t task_discard(uint8_t* at, uint64_t size) {
     return linux_call6(
         47 /* fallocate */, pages_fd, 3 /* PUNCH_HOLE | KEEP_SIZE */, (intptr_t)at, size, 0, 0);

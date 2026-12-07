@@ -28,6 +28,10 @@ _start:
 #error "CELL_ISA: the AT_HWCAP bits of the target's -march (Makefile)"
 #endif
   .word CELL_ISA
+  .if (. - _start) != SYS_BINARY_SHARED
+  .error "binary shared word offset"
+  .endif
+  .quad __binary_shared
 1:
   mov x19, x0
   mov x1, #SYS_STACK_TOP

@@ -28,9 +28,13 @@ struct vm_refusal {
     const char*  call;
     int64_t      err;
 };
+/* A part of a cell's RAM at its start: size bytes at ipa, the pages of
+ * the cells' file at host (sv/task_mem.c), with prot (Linux UAPI
+ * asm-generic/mman-common.h: PROT_READ 1, PROT_WRITE 2, PROT_EXEC 4). */
 struct vm_region {
     uint64_t ipa, size;
     uint8_t* host;
+    int      prot;
 };
 
 int64_t vm_init(void);
@@ -53,6 +57,27 @@ int64_t task_memory_fd(void);
 int64_t task_map(int pidfd, uint64_t va, uint64_t size, const uint8_t* host, int prot);
 int64_t task_unmap(int pidfd, uint64_t va, uint64_t size);
 
+/* sv's own view of size bytes at at, a slot's RAM: the pages of the
+ * cells' file at source, read-only, so that sv reads what the cell runs
+ * and a write of sv's there faults; or with source NULL, the slot's own
+ * pages again, read-write. 0, or the host's negative errno. */
+int64_t vm_view(uint8_t* at, uint64_t size, const uint8_t* source);
+
+/* The instruction cache made to hold size bytes at at as they are in
+ * memory, before a task maps them to execute: their data cache lines
+ * cleaned to the point of unification, then their instruction cache lines
+ * invalidated. Linux does it for a page only at its first executable
+ * mapping, and a Memory object's pages are reused for the next object
+ * without being given back (sv/cap.c, pool_give). */
+void vm_code_sync(const uint8_t* at, uint64_t size);
+/* Whether vm_code_sync through sv's address of a page reaches every
+ * address of it: an instruction cache indexed and tagged by the physical
+ * address, as CTR_EL0 says. */
+bool vm_code_shareable(void);
+
+/* A sealed task with regions mapped, 2 or 3: the start's RAM from its
+ * base, the binary's shared pages first when there are any, then the boot
+ * state at SYS_STACK_BOTTOM. */
 int64_t vm_make(
     struct vm*              vm,
     const struct vm_region* regions,

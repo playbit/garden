@@ -1459,7 +1459,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (space_deleting(under)) {
         return SYS_E_INVALID;
     }
-    if (!cell_in_ram(c, s->c, 2 * sizeof(uint64_t))) {
+    if (!cell_ram_writable(c, s->c, 2 * sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
     if (objects_room(cell_share(c)) == 0 || cell_cap_reserve(c, 1) < 0) {
@@ -1662,7 +1662,7 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     }
     if ((cap->rights & SYS_RIGHT_SNAPSHOT) && !snapshot)
         return SYS_E_RIGHTS;
-    if (!cell_in_ram(c, s->d, sizeof(struct sys_space_info))) {
+    if (!cell_ram_writable(c, s->d, sizeof(struct sys_space_info))) {
         return SYS_E_BOUNDS;
     }
     uint32_t space = object_at(cap->object)->space;
