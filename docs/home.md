@@ -486,16 +486,23 @@ arrive after the first press anywhere in the window, and not before. A field is 
 it is wide moves left to keep the caret in view. An Enter ends the line:
 the field edits up to it and is true, and the keys that came after it
 wait for the field's next description, run again or at the next frame,
-so that a program sees every Enter however fast the keys come. Clicks
-wait the same way: a description reads one, so that a press is clicked
-once for each click however many came before it. A description reads
-a click or keys, not both: the keys that came after a click are read by
-the description after the click's, and a click waits while keys from
-before it are left. So keys go where the clicks before them gave them:
-a field a click gives the keys edits what was typed after that click
-and before the next. A click takes its place among the keys at its
-release: a key typed while a press is held, released before the next
-description, goes where the clicks before it gave the keys.
+so that a program sees every Enter however fast the keys come. Presses
+wait the same way, a press being the button down on a pressable (held)
+and its release (clicked): a description reads one, so that a press is
+clicked once for each click however many came before it. A description
+reads a press or keys, not both: the keys that came after a press are
+read by the description after its, and a press waits while keys from
+before it are left. So keys go where the presses before them gave them:
+a field a press gives the keys edits what was typed after the button
+went down on it and before the next press. A description that changes
+the window's presses drops the clicks that still wait, and the log says
+so: a press is known by its key, which may now be another's, as a row's
+place among its siblings is, so a click waits only while the presses
+stay as they were when it was made. The description run again after
+one that read a press reads none: it shows what the press changed, and
+it is the one that finds the presses changed. So a click that changes
+the presses calls `std.ui.again`, as the kit asks of any click that
+changes state.
 A scroll box's offset is the compositor's, moved by the wheel, and the
 kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its

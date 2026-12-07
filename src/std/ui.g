@@ -50,7 +50,7 @@
 --     std.ui.letgo ()                    no field has the keys: they are the program's
 --     std.ui.keys () -> int              how many keys came since the last description,
 --                                    or waited after a field's Enter or behind a
---                                    click, that are the
+--                                    press, that are the
 --                                    program's: std.ui.keycodes[i] (the
 --                                    kernel's KEY_* code, std.ui.KEY_UP ...) and
 --                                    std.ui.keymods[i] (std.scene.MOD_*) for i below it;
@@ -88,14 +88,16 @@
 -- description, one click at a time: the clicks after it wait for the
 -- next description, run again or at the next frame, so that a program
 -- counts every click however fast they come. A description reads a
--- click or keys, not both: the keys that came after a click are read by
--- the description after the click's, and a click waits while keys that
--- came before it are left, so that keys go where the clicks before them
--- gave them. A click is placed among the keys by its release: a key
--- typed while a press is held, with its release before the next
--- description, goes where the clicks before it gave the keys. A click
--- that changes state calls std.ui.again so that the rows already
--- described show it.
+-- press or keys, not both, a press being the button down on a press
+-- (held) and its release (clicked): the keys that came after it are read
+-- by the description after its, and a press waits while keys that came
+-- before it are left, so that keys go where the presses before them gave
+-- them. A description that changes the window's presses drops the
+-- clicks that still wait, and says so on the log: a press is known by
+-- its key, which may now be another's, as a row's place among its
+-- siblings is. A click that changes state calls std.ui.again so that the
+-- rows already described show it, and so that a click waiting behind it
+-- is dropped, not read against rows that moved.
 -- The field last pressed has the keys,
 -- or the one std.ui.grab gave them; a press on anything else leaves them
 -- where they are. std.ui.letgo takes them from the field, and so does Escape
@@ -199,8 +201,8 @@ type Box = rec
   overlay bool
 
 -- What happened to a pressable since the last description: whether the
--- pointer is on it and holds it, and whether the click this description
--- reads is on it, the clicks after that one waiting.
+-- pointer is on it, and whether the press this description reads holds
+-- it and clicked it, the presses after that one waiting.
 type Press = rec hovered bool, held bool, clicked bool
 
 -- A line of text a field edits, which the program keeps: its bytes, its
@@ -568,7 +570,7 @@ const KEY_DOWN u32 = 108
 const KEY_DELETE u32 = 111
 
 -- The number of keys that came since the last description, or waited
--- after a field's Enter or behind a click, and are the program's, keycodes[0..n] and
+-- after a field's Enter or behind a press, and are the program's, keycodes[0..n] and
 -- keymods[0..n]: all of them while no field has the keys and none is
 -- about to take them (grab), else none.
 fn keys -> int = if focus == 0 && !grabbing then keyn else 0
@@ -1317,7 +1319,7 @@ fn again = {
 
 -- A frame: body describes the window, from the root, a column the
 -- window's size; again in it describes it once more, up to four times,
--- and an again in the fourth makes the next frame due, as clicks or
+-- and an again in the fourth makes the next frame due, as presses or
 -- keys that wait do.
 -- The keys the description leaves go with it, unless a field stopped at
 -- an Enter before them: they wait for the next frame, which is due.
@@ -1353,13 +1355,23 @@ fn present w ref Window = {
   inflight = true
 }
 
+-- A description reads inputs in a pass after one that read none: a
+-- pass that read a click that changed state, and called again, is
+-- followed by one that describes the change, and that one drops the
+-- clicks that wait when the window's presses are no longer those they
+-- were made on.
 fn describe body (fn) = {
   var t0 = cpuTicks ()
+  let shown = shownpresses
+  var read = false
   for _ in 0..4 {
     begin ()
+    if read then read = false else read = readinputs ()
     t0 = cpuTicks ()
     body ()
     if current != 0 || sunk != 0 then panic "ui: FAILED: a box left open at the end of a description\n"
+    shownpresses = presskeys ()
+    if shownpresses != shown then dropclicks ()
     if !redo then break
   }
   changed = waiting || redo || inputn > 0
@@ -1416,13 +1428,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
 
 fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placements[o.off..o.off + o.len] else pool[o.off..o.off + o.len]
 
--- A new description: the root, the window's size, open; from the inputs
--- that wait, the oldest click made current when no keys are left, else
--- the keys up to the next click made this description's, at most KEYS,
--- the rest waiting for the next. A description
--- reads a click or keys, not both: the keys after a click are read once
--- its description has given the keys to the field it is on, so that keys
--- go where the clicks before them gave them.
+-- A new description: the root, the window's size, open.
 fn begin = {
   latin.begin ()
   redo = false
@@ -1436,12 +1442,34 @@ fn begin = {
   haskey = false
   els[0] = El { kind = BoxElement, parent = -1, key = 1, press = true, b = Box { w = max 1 winw, h = max 1 winh } }
   click = 0
+}
+
+-- What a description reads of the inputs that wait, in the order they
+-- came: when no keys are left and the oldest is the button's, a press
+-- (held) and its release, the click when it is one; else the keys up to
+-- the button's next, at most KEYS, the rest waiting. A description reads
+-- a press or keys, not both: the keys after a press are read once its
+-- description has given the keys to the field it is on, so that keys go
+-- where the presses before them gave them. Whether it read any.
+fn readinputs -> bool = {
   var take = 0
-  if keyn == 0 && inputn > 0 && inputs[0].click != 0 then {
-    click = inputs[0].click
-    take = 1
+  if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput then {
+    var reading = true
+    while reading && take < inputn && inputs[take].kind != KeyInput {
+      let i = inputs[take]
+      take = take + 1
+      if i.kind == PressInput then {
+        held = i.owner
+        latin.pressed = i.owner
+        latin.pressx = int i.x
+      } else {
+        held = 0
+        click = i.owner
+        reading = false
+      }
+    }
   } else {
-    while take < inputn && inputs[take].click == 0 && keyn < KEYS {
+    while take < inputn && inputs[take].kind == KeyInput && keyn < KEYS {
       keycodes[keyn] = inputs[take].code
       keymods[keyn] = inputs[take].mods
       keygestures[keyn] = inputs[take].gesture
@@ -1452,6 +1480,43 @@ fn begin = {
   for q in take..inputn { inputs[q - take] = inputs[q] }
   inputn = inputn - take
   if inputn == 0 then saidinputs = false
+  take > 0
+}
+
+-- The keys of a description's presses, mixed.
+fn presskeys -> u64 = {
+  var m = u64 0
+  for i in 0..count { if els[i].press then m = m ^ scramble els[i].key }
+  m
+}
+
+-- The presses of the description on screen (presskeys).
+global shownpresses u64 = 0
+
+-- The button presses and clicks that wait taken out, the keys and the
+-- other releases kept: a description changed the window's presses, and a
+-- press is named by a key that may now be another's, as a row's place
+-- among its siblings is. A press held now whose down was taken out ends
+-- in no click.
+fn dropclicks = {
+  var n = 0
+  var dropped = false
+  for q in 0..inputn {
+    var i = inputs[q]
+    if i.kind == PressInput then {
+      dropped = true
+      down = 0
+    } else {
+      if i.kind == ReleaseInput && i.owner != 0 then {
+        i.owner = 0
+        dropped = true
+      }
+      inputs[n] = i
+      n = n + 1
+    }
+  }
+  inputn = n
+  if dropped then print "ui: the window's presses changed while clicks waited: those clicks are dropped\n"
 }
 
 -- The window on the compositor channel, direct or inside init's service grants.
@@ -1511,19 +1576,28 @@ global click u64 = 0
 global focus u64 = 0
 global grabbing bool = false
 
--- A click or a key that no description has read yet: a click is the key
--- of its press, a key's click is 0.
+-- The press the left button holds now, as the compositor said: its
+-- release on it is a click. held is what descriptions see, read in order
+-- from the inputs (readinputs).
+global down u64 = 0
+
+type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2
+
+-- What no description has read yet: a key; the left button down on a
+-- press, owner its key and x where; or the button up, owner the press's
+-- key when it is a click, else 0.
 type Input = rec
-  click u64,
+  kind InputKind,
+  owner u64,
   code u32,
   mods u32,
-  gesture u32
+  gesture u32,
+  x i32
 
--- The clicks and keys that wait for descriptions, in the order they came
--- (begin). 128: the 32 clicks that one input write of
--- SYS_INPUT_WRITE_MAX records can bring and the KEYS after them, with
--- room; what comes past them is lost, and the log says so once until
--- none wait.
+-- The inputs that wait for descriptions, in the order they came
+-- (readinputs). 128: two input writes of SYS_INPUT_WRITE_MAX records, a
+-- button down, a button up or a key each; what comes past them is lost,
+-- and the log says so once until none wait.
 const INPUTS int = 128
 
 global inputs arr INPUTS Input = arr INPUTS Input
@@ -1536,7 +1610,7 @@ fn enqueue i Input = {
     inputs[inputn] = i
     inputn = inputn + 1
   } else if !saidinputs then {
-    print "ui: more than 128 clicks and keys wait for a description: the rest are lost\n"
+    print "ui: more than 128 button presses, releases and keys wait for a description: the rest are lost\n"
     saidinputs = true
   }
   changed = true
@@ -1578,14 +1652,16 @@ fn handle m scene.Msg = {
 }
 
 -- A pointer message, on the RECT of a pressable: which one it is over,
--- holds and clicked, a click being a press and a release on it.
+-- and the button down and up on it, in order with the keys (Input), a
+-- click being a press and a release on it.
 -- Of a node that went since: the button is up all the same.
 fn pointer p scene.Pointer = {
   let id = int p.node
+  let left = p.button == scene.BUTTON_LEFT
   if id < 1 || id >= sent.len || !sent[id].live then {
-    if p.what == scene.PointerUp && p.button == scene.BUTTON_LEFT && held != 0 then {
-      held = 0
-      changed = true
+    if p.what == scene.PointerUp && left && (down != 0 || held != 0) then {
+      down = 0
+      enqueue Input { kind = ReleaseInput }
     }
     return
   }
@@ -1596,17 +1672,13 @@ fn pointer p scene.Pointer = {
   } else if p.what == scene.PointerLeave then {
     if hover == owner then hover = 0
     changed = true
-  } else if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT then {
-    latin.pressed = owner
-    latin.pressx = int p.x
-    held = owner
-    changed = true
-  } else if p.what == scene.PointerUp && p.button == scene.BUTTON_LEFT then {
-    if held == owner && p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h then {
-      enqueue Input { click = owner }
-    }
-    held = 0
-    changed = true
+  } else if p.what == scene.PointerDown && left then {
+    down = owner
+    enqueue Input { kind = PressInput, owner = owner, x = p.x }
+  } else if p.what == scene.PointerUp && left then {
+    let inside = p.x >= 0 && p.y >= 0 && int p.x < int sent[id].n.w && int p.y < int sent[id].n.h
+    enqueue Input { kind = ReleaseInput, owner = (if down == owner && inside then owner else 0) }
+    down = 0
   }
 }
 
