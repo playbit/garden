@@ -531,6 +531,7 @@ static uint32_t parse_count(struct parser* p) {
 }
 
 static uint32_t parse_type(struct parser* p);
+static uint32_t parse_type_in(struct parser* p, int arg);
 
 /* Types separated by commas: the parameters of a fn type and the results
  * after "->", which must be at least one. Decision: a fn type names no
@@ -558,7 +559,31 @@ static uint32_t parse_type_list(struct parser* p, uint32_t* head, int required) 
     return 1;
 }
 
+/* The arguments of a type's name, "Pair int (opt str)" (lang.md 2,
+ * "Types"): every type that follows the name, each one word or a type in
+ * parentheses, as a call's arguments are atoms. No token that may follow a
+ * whole type begins one (at_count), so the run ends where the type does;
+ * how many the name takes is the checker's to say. */
+static int parse_type_args(struct parser* p, uint32_t name) {
+    uint32_t tail = 0;
+    /* Bound: each turn consumes a token or returns. */
+    while (name != 0 && type_at(p, p->pos)) {
+        uint32_t a = parse_type_in(p, 1);
+        if (a == 0) {
+            return 0;
+        }
+        append(p, &p->u->nodes[name].b, &tail, a);
+    }
+    return name != 0;
+}
+
 static uint32_t parse_type(struct parser* p) {
+    return parse_type_in(p, 0);
+}
+
+/* arg: the type is an argument of a type's name, one word or a type in
+ * parentheses. */
+static uint32_t parse_type_in(struct parser* p, int arg) {
     if (!enter(p)) {
         return 0;
     }
@@ -569,8 +594,13 @@ static uint32_t parse_type(struct parser* p) {
         return 0;
     }
     switch (kind(p)) {
-        case T_UPPER: n = leaf(p, N_TNAME); break;
-        case T_REF:   /* ref is a keyword as a prefix and a constructor as a type */
+        case T_UPPER:
+            n = leaf(p, N_TNAME);
+            if (!arg && !parse_type_args(p, n)) {
+                n = 0;
+            }
+            break;
+        case T_REF: /* ref is a keyword as a prefix and a constructor as a type */
         case T_LOWER:
             if (at_qualified(p)) {
                 /* Decision: a lower word before a "." is a namespace, whatever
@@ -581,6 +611,9 @@ static uint32_t parse_type(struct parser* p) {
                     if (n != 0) {
                         p->u->nodes[n].a = q;
                     }
+                    if (!arg && !parse_type_args(p, n)) {
+                        n = 0;
+                    }
                 }
             } else if (word_in(p, p->pos, prim_types, sizeof prim_types / sizeof prim_types[0])) {
                 n = leaf(p, N_TPRIM);
@@ -589,6 +622,16 @@ static uint32_t parse_type(struct parser* p) {
                 || word_in(p, p->pos, con_types, sizeof con_types / sizeof con_types[0])
                 || tok_is_word(p, p->pos, "arr") || tok_is_word(p, p->pos, "buffer"))
             {
+                if (arg) {
+                    report_token(
+                        p,
+                        1,
+                        "Unexpected",
+                        "a type argument is one word: write (",
+                        p->pos,
+                        " ...) in parentheses");
+                    break;
+                }
                 int array = tok_is_word(p, p->pos, "arr") || tok_is_word(p, p->pos, "buffer");
                 n = leaf(p, N_TCON);
                 uint32_t count = 0;
@@ -600,20 +643,32 @@ static uint32_t parse_type(struct parser* p) {
                         break;
                     }
                 }
-                uint32_t arg = parse_type(p);
-                if (arg == 0) {
+                uint32_t elem = parse_type(p);
+                if (elem == 0) {
                     n = 0;
                 } else if (count != 0) {
                     p->u->nodes[n].a = count;
-                    p->u->nodes[n].b = arg;
+                    p->u->nodes[n].b = elem;
                 } else {
-                    p->u->nodes[n].a = arg;
+                    p->u->nodes[n].a = elem;
                 }
             } else {
                 report_token(p, 5, "UnknownType", "\"", p->pos, "\" is not a type");
             }
             break;
         case T_LPAREN: {
+            if (kind_at(p, p->pos + 1) != T_FN) {
+                /* A type in parentheses, an argument of a type's name or
+                 * what arr and buffer hold, "buffer (Box int)": the type
+                 * itself, and the renderer writes the parentheses where
+                 * the type read without them is another (lang/fmt.c). */
+                advance(p);
+                n = parse_type_in(p, 0);
+                if (n != 0 && expect(p, T_RPAREN, "\")\"") == 0) {
+                    n = 0;
+                }
+                break;
+            }
             n = node(p, N_TFN, p->pos);
             advance(p);
             if (expect(p, T_FN, "\"fn\"") == 0) {
@@ -806,6 +861,25 @@ static uint32_t parse_type_def(struct parser* p, uint32_t d) {
         return 0;
     }
     p->u->nodes[d].tok = name;
+    /* The parameters of a generic type, "type Pair A B = rec a A, b B"
+     * (lang.md 2, "Definitions"): one upper-case letter each, as a
+     * function's type variables are. */
+    uint32_t params = 0;
+    uint32_t params_tail = 0;
+    while (kind(p) == T_UPPER) {
+        if (tok_at(p, p->pos)->len != 1) {
+            report_token(
+                p,
+                1,
+                "Unexpected",
+                "a type parameter is one upper-case letter, got \"",
+                p->pos,
+                "\"");
+            return 0;
+        }
+        append(p, &params, &params_tail, leaf(p, N_TNAME));
+    }
+    p->u->nodes[d].b = params;
     if (expect(p, T_EQ, "\"=\"") == 0) {
         return 0;
     }
@@ -1011,9 +1085,14 @@ static int ends_branch(const struct parser* p, uint32_t pos, int cons) {
         } else if (t == T_RBRACE && --depth == 0) {
             break;
         } else if (t == T_SEMI && k + 1 < end) {
+            /* Where recover() resumes (starts_def), but at resource, which
+             * a block may hold as a name: a ";" and a definition's keyword,
+             * or scrub fn. Each read is before the edge and marks nothing. */
             uint8_t d = p->u->toks[k + 1].kind;
             if (d == T_FN || d == T_TYPE || d == T_GLOBAL || d == T_PERSIST || d == T_CONST
-                || d == T_RAW)
+                || d == T_RAW
+                || (k + 2 < end && tok_is_word(p, k + 1, "scrub")
+                    && p->u->toks[k + 2].kind == T_FN))
             {
                 return 1;
             }
@@ -2223,11 +2302,13 @@ static uint32_t parse_def(struct parser* p) {
 
 /* After an error: to the token after the next ";" that a definition keyword
  * follows, or to the end. Comments on the way are dropped, since a unit
- * with an error is never rendered. */
+ * with an error is never rendered. The next definition starts at depth 0:
+ * a failed one returns from its blocks and brackets without leave(). */
 static void recover(struct parser* p) {
     p->failed = 0;
     p->def = 0;
     p->stmt = 0;
+    p->depth = 0;
     while (kind(p) != T_EOF) {
         if (kind(p) == T_SEMI && starts_def(p, p->pos + 1)) {
             p->pos++;
@@ -2273,6 +2354,7 @@ uint32_t parse(struct unit* u) {
     memset(&p, 0, sizeof p);
     p.u = u;
     u->node_count = 0;
+    u->made_nodes = 0;
     u->asset_count = 0;
     uint32_t none = node(&p, N_NONE, 0); /* index 0 is "none" */
     (void)none;

@@ -295,6 +295,13 @@ static uint32_t check_name(
                 check_error(ck, 8, "Type", "%.*s is constructed with { }", len, text);
                 return TY_ERR;
             }
+            if (ck->defs[ck->defs[d].owner].nvars != 0) {
+                /* a generic enum's variant without fields: of the instance
+                 * the place wants, as None is of the opt it wants */
+                uint32_t bindings[FN_VARS_MAX] = { 0 };
+                generic_wanted(ck, ck->defs[d].owner, expected, bindings);
+                return generic_result(ck, ck->defs[d].owner, bindings, tok);
+            }
             return type_of_def(ck, ck->defs[d].owner);
         }
         if (ck->defs[d].kind == D_RESOURCE) {
@@ -750,7 +757,8 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
                     type_str(ck, s, buf));
                 i = VARIANTS_MAX;
             } else if (
-                names_lookup(ck, a->tok) == 0 || ck->defs[names_lookup(ck, a->tok)].node != v)
+                names_lookup(ck, a->tok) == 0
+                || ck->defs[def_in_type(ck, s, names_lookup(ck, a->tok))].node != v)
             {
                 /* The arm's constructor is a name like any other, found by
                  * the rule (lang.md 2, "Namespaces and files"), and the
@@ -1647,7 +1655,7 @@ uint32_t check_expr(
             break;
         }
         case N_CALL:     t = check_call(ck, n, expected, flags); break;
-        case N_CONS:     t = check_cons(ck, n, flags); break;
+        case N_CONS:     t = check_cons(ck, n, expected, flags); break;
         case N_BLOCK:    t = check_block(ck, n, expected, flags); break;
         case N_UNARY:    t = check_unary(ck, n, expected); break;
         case N_BINARY:   t = check_binary(ck, n, expected); break;

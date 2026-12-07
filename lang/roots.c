@@ -2993,6 +2993,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
     struct hold_save   hs;
     xr_none(out, ntype(st, n));
     hold_begin(st, &hs);
+    d = d != 0 ? def_in_type(st->ck, ntype(st, n), d) : 0; /* a generic type's instance */
     if (d != 0 && st->ck->defs[d].kind == D_VARIANT) {
         fields = at(st, st->ck->defs[d].node)->a;
     } else if (d != 0) {
@@ -3456,7 +3457,8 @@ static int bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
     if (ty(st, scrut)->kind == TY_OPT) {
         opt_elem = ty(st, scrut)->a;
     } else if (d != 0 && st->ck->defs[d].kind == D_VARIANT) {
-        fields = at(st, st->ck->defs[d].node)->a;
+        /* the variant as the enum matched has it: a generic one's instance's */
+        fields = at(st, st->ck->defs[def_in_type(st->ck, scrut, d)].node)->a;
     }
     uint32_t f = fields;
     for (uint32_t p = a->a; p != 0; p = at(st, p)->next) {

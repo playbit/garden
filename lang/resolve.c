@@ -82,6 +82,7 @@ struct resolver {
     uint32_t        local_count;
     uint32_t        aliases[NS_MAX]; /* visible namespaces, each bound by its last word */
     uint32_t        alias_count;
+    uint32_t        tparams; /* the parameters of the generic type being walked, N_TNAMEs, or 0 */
 };
 
 static const struct node* at(const struct resolver* rs, uint32_t n) {
@@ -284,6 +285,22 @@ static uint8_t keep_prefix(struct resolver* rs, uint32_t ns, int lower) {
     return REF_KEEP_FULL;
 }
 
+/* Whether the word at tok is the letter of a parameter of the generic
+ * type being walked: bare, it is the parameter there, whatever definition
+ * has the name (type_param), so a reference to that definition keeps a
+ * qualifier, "type Box T = rec v T, w lib.T". */
+static int param_letter(const struct resolver* rs, uint32_t tok) {
+    if (length(rs, tok) != 1) {
+        return 0;
+    }
+    for (uint32_t v = rs->tparams; v != 0; v = at(rs, v)->next) {
+        if (text(rs, at(rs, v)->tok)[0] == text(rs, tok)[0]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* How many words of d's namespace the short form writes before the name
  * here: none when the plain rule finds d, else the fewest trailing words
  * whose first resolves, by the rule, to the namespace it is; REF_KEEP_FULL
@@ -300,7 +317,8 @@ static uint8_t keep_of(
     struct resolver* rs, uint32_t d, uint32_t tok, int lower, int fields, int unit) {
     uint32_t other = 0;
     if (plain_lookup(rs, tok, unit) == d && !(lower && is_local(rs, text(rs, tok), length(rs, tok)))
-        && !(fields && ordinary_head(rs, text(rs, tok), length(rs, tok), &other) != HEAD_DEF))
+        && !(fields && ordinary_head(rs, text(rs, tok), length(rs, tok), &other) != HEAD_DEF)
+        && !param_letter(rs, tok))
     {
         return 0;
     }
@@ -695,7 +713,62 @@ static int types_follow(uint32_t s) {
     }
 }
 
-static void walk(struct resolver* rs, uint32_t n);
+static void     walk(struct resolver* rs, uint32_t n);
+static void     walk_list(struct resolver* rs, uint32_t n);
+static uint32_t type_run(struct resolver* rs, uint32_t a, int counted);
+
+/* Whether the word at tok is a parameter of the generic type being walked,
+ * "type Box T = rec v T": its letter, with no qualifier and no "@". It is
+ * the parameter whatever definition has its name, as a local hides one. */
+static int type_param(const struct resolver* rs, uint32_t tok, uint32_t qual) {
+    return qual == 0 && !rs->u->toks[tok].full && param_letter(rs, tok);
+}
+
+/* Whether the argument a, where a type is written as an expression, is a
+ * type in parentheses: the parser made it a call (lang/parse.c parse_atom). */
+static int paren_type_arg(const struct resolver* rs, uint32_t a) {
+    return a != 0 && at(rs, a)->kind == N_CALL && at(rs, at(rs, a)->a)->kind == N_NAME;
+}
+
+/* A type in parentheses where a type is written as an expression, the
+ * N_CALL at n, as the checker's paren_type reads it (lang/call.c): a
+ * generic type's name and its arguments, "(Pair int (opt str))", each
+ * argument one word or a type in parentheses; or, as an argument of one, a
+ * type word and what it takes, "(opt str)", "(arr 4 byte)". Every node is
+ * walked once. */
+static void paren_type(struct resolver* rs, uint32_t n) {
+    uint32_t head = at(rs, n)->a;
+    uint32_t tok = at(rs, head)->tok;
+    uint32_t args = at(rs, n)->b;
+    int      word = rs->u->toks[tok].kind == T_LOWER && at(rs, head)->a == 0;
+    walk(rs, head);
+    if (word) {
+        rs->u->tok_local[tok] = 0; /* the word, not a local of its name */
+    }
+    if (word && rs->u->tok_def[tok] == 0) {
+        if (tok_word(rs, tok, "cap") && args != 0 && at(rs, args)->kind == N_NAME) {
+            kind_word(rs, args);
+            args = at(rs, args)->next;
+        } else {
+            args = type_run(rs, args, tok_word(rs, tok, "arr") || tok_word(rs, tok, "buffer"));
+        }
+        walk_list(rs, args); /* what the checker refuses after the type */
+        return;
+    }
+    /* Bound: one turn per argument. */
+    for (uint32_t a = args; a != 0; a = at(rs, a)->next) {
+        if (paren_type_arg(rs, a)) {
+            paren_type(rs, a);
+            continue;
+        }
+        walk(rs, a);
+        if (at(rs, a)->kind == N_NAME && at(rs, a)->a == 0
+            && rs->u->toks[at(rs, a)->tok].kind == T_LOWER)
+        {
+            rs->u->tok_local[at(rs, a)->tok] = 0; /* a type word */
+        }
+    }
+}
 
 /* Whether the argument a, which walk has resolved, is a count after arr or
  * buffer: a literal, or a name of a constant (lang/const.c
@@ -788,6 +861,10 @@ static uint32_t type_run(struct resolver* rs, uint32_t a, int counted) {
                 }
                 return next; /* the element type's name, or what the checker refuses */
             }
+        }
+        if (paren_type_arg(rs, a)) {
+            paren_type(rs, a); /* a generic type's name and its arguments: the type's end */
+            return next;
         }
         if (at(rs, a)->kind != N_NAME) {
             return a;
@@ -1069,8 +1146,15 @@ static void walk(struct resolver* rs, uint32_t n) {
     const struct node* e = at(rs, n);
     uint32_t           mark = rs->local_count;
     switch (e->kind) {
-        case N_NAME:
-        case N_TNAME: name_ref(rs, n, e->tok, e->a); break;
+        case N_NAME: name_ref(rs, n, e->tok, e->a); break;
+        case N_TNAME:
+            if (type_param(rs, e->tok, e->a)) {
+                rs->u->tok_def[e->tok] = 0; /* the parameter: no definition's name */
+            } else {
+                name_ref(rs, n, e->tok, e->a);
+            }
+            walk_list(rs, e->b); /* its arguments */
+            break;
         case N_FIELD: walk_chain(rs, n); break;
         case N_CONS:
             name_ref(rs, n, e->tok, e->b);
@@ -1258,12 +1342,17 @@ static void resolve_def(
     rs.ns = def->ns;
     rs.local_count = 0;
     rs.alias_count = 0;
+    rs.tparams = 0;
     ck->def = d;
     ck->stmt = 0;
     const struct node* n = at(&rs, def->node);
     switch (n->kind) {
         case N_TYPE: {
             const struct node* body = at(&rs, n->a);
+            rs.tparams = n->b;
+            for (uint32_t v = n->b; v != 0; v = at(&rs, v)->next) {
+                ck->u->tok_def[at(&rs, v)->tok] = 0; /* a parameter's own letter */
+            }
             if (body->kind == N_REC) {
                 walk_list(&rs, body->a);
                 break;

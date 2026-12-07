@@ -30,6 +30,9 @@ final	fn f = {\n  if has xs { y =>\n    let = 0\n
 final	fn f = {\n  if c { )
 final	fn f = {\n  if has xs { y => )
 final	fn f = {\n  if c {\n    x = 1\n    let = 2\n
+# A definition after an unclosed construction in a condition is final.
+final	fn f = {\n  if x == R { a = 1\nfn g
+final	fn f = {\n  if x == R { a = 1\nscrub fn g
 final	fn f = {\n  )
 # Complete: definitions that parse as they stand.
 complete	fn f x int -> int = {\n  x * 2\n}

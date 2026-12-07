@@ -4,9 +4,13 @@
 #define SV_VM_H
 #include "sv/host.h"
 
+/* stopped: the task runs no instruction of its own, either held in its
+ * call to sv (held, call names the notification that sv answers) or
+ * stopped by SIGSTOP after a kick. */
 struct vm {
-    int      pid, pidfd, command, response, interrupt;
-    uint32_t kicked, stopped, reaped, reply;
+    int      pid, pidfd, seal, listener, interrupt;
+    uint32_t kicked, stopped, held, reaped, reply;
+    uint64_t call;
 };
 
 enum vm_exit_kind {

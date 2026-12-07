@@ -19,7 +19,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
   root. Definitions resolve independently of file order. The source graph
   stores their canonical text and resolved references.
 - G compiles to C11 against the cell runtime. The compiler specializes generic
-  functions and checks the whole program. Function calls cannot recurse.
+  functions and types and checks the whole program. Function calls cannot recurse.
   Trailing blocks are statically bound. G has no closures or function pointers.
 - Storage consists of static data, a native call stack, compiler-assigned data
   stacks and persistent storage. G has no general heap. Each borrow has a root
@@ -44,7 +44,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 | Unit | A constant's name directly after a decimal integer or a decimal, as in `12ms`, `2.5cm` and `4KB`. [Units](#units) |
 | Boolean | `true`, `false` |
 | String | Double-quoted bytes on one line. Escapes are `\n`, `\r`, `\t`, `\0`, `\"` and `\\`. Type `str`. UTF-8 is a convention. |
-| Comment | `--` through the end of the line. Write `a - -b` to subtract a negation. |
+| Comment | `--` through the end of the line. Write `a - -b` to subtract a negation and `- -b` to negate one, as the renderer does. |
 
 The lexer reserves the following words.
 
@@ -188,6 +188,7 @@ head of an ordinary call a local hides a builtin.
 | `byte`, `u16`, `u32`, `u64` | Unsigned integers of 8, 16, 32 and 64 bits. |
 | `float`, `f32`, `bool` | Binary64, binary32 and a one-byte boolean. |
 | `Name` | A declared record, enum or named type. |
+| `Name T U` | An instance of a generic record or enum: its name before one type for each parameter. |
 | `arr n T` | Exactly `n` inline elements, without a length prefix. |
 | `arr T` | Inline elements following a length fixed at construction. |
 | `buffer n T` | Inline storage for up to `n` elements and a current length. |
@@ -211,6 +212,16 @@ has element type `arr Item` and channel depth `DEPTH`. A local is never a
 count. Use `arr n T`, `buffer n T` or `buffer T` as a value to construct its
 zero value. `arr T` has an empty default in storage, but no stand-alone empty
 constructor. `copy` of a view or slice constructs an `arr T` of that length.
+
+An argument of a generic type's name is one word, as in `Pair int Msg`, or a
+type in parentheses, as in `Pair (opt int) (Box str)`. A name takes every
+type that follows it, and exactly as many as its type has parameters
+(`E009`). The other constructors take a whole type, so `ref Pair int str`
+and `opt Result int Status` need no parentheses. After `arr` or `buffer`
+without a count, a name before a type is the count, so write
+`buffer (Box int)`. `arr 4 Box int` has its count. Where a type is written
+as an expression, a generic type's name and its arguments stand in
+parentheses: `channel (Pair int str) 4`, `decode (Box int) bytes`.
 
 Elements of arrays and buffers must be fixed-size. A tuple with a
 variable-size field needs separate backing for that field. Using it as an
@@ -237,6 +248,8 @@ link, and a variant value can initialize its `packed` enum. Channel ends fit
 type Point = rec x int, y int
 type Shape = enum Dot | Circle radius float | Rect w float, h float
 type Count = int
+type Pair A B = rec a A, b B
+type Result T E = enum Ok value T | Err error E
 
 const LIMIT int = 4 * 1024
 global origin Point = Point { }
@@ -269,6 +282,27 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   mutable arguments, `push`, `trim`, positional construction and explicitly
   naming that field in a construction are `E037`. Whole-value copies carry
   the field.
+- **Generic type.** `type Pair A B = rec a A, b B` gives a record or an enum
+  parameters, one upper-case letter each and at most eight. In its fields a
+  parameter is a type, whatever definition has its letter. `Pair int str` is
+  an instance: a type of its own with the parameters filled, laid out,
+  checked and emitted as a written record is. Two instances are one type
+  when their arguments are the same types, so a `Box Px` is no `Box int`,
+  and no conversion reaches inside an argument. A field may name its own
+  type, as in `next opt link Node T`. A type whose instances never end, such
+  as a field `Grow (Box T)` in `Grow T`, is `E004`. A parameter needs no
+  field, so `type Handle K = rec id u32` tells one handle from another. A
+  named type takes no parameters (`E008`), and `packed T` of a parameter is
+  refused (`E008`).
+
+  A construction and a pattern write no arguments: `Pair { 1, "one" }`,
+  `Ok { n }`, `match r { Ok v => v; Err e => 0 }`. The values bind the
+  parameters, and so does what the place wants when its type is written
+  whole: a declared result, a field, a parameter without a type variable.
+  A parameter that neither binds is `E011`, as for `let r = Ok { 1 }`, and
+  one bound to two types is `E011` too. A variant without fields takes its
+  type from the place alone. A generic function takes an instance by its
+  pattern: `fn first p ref Pair A B -> A`.
 - **Explicit enum tags.** `enum#T` names the tag’s type: `byte`, `u16`,
   `u32` or `u64`. Each variant then declares a unique unsigned decimal or
   hexadecimal integer literal that `T` holds. It may declare fields after
@@ -705,7 +739,7 @@ call have separate lifetimes. [AArch64 stack constraints](https://github.com/ARM
 The parser accepts `raw fn`, `asm "…" operands`, `at address T` and the
 global attributes `align` and `section`. Emitting any of these forms is
 `E031`. The EL0 runtime uses C and assembly for counter reads, memory
-barriers, launcher pipe calls and entry at a fixed address.
+barriers, the call to `sv` (cell/task.h) and entry at a fixed address.
 
 ### The ABI, generated
 
@@ -1565,7 +1599,7 @@ failures use the function’s bare name and statement index.
 | E008 | Type | Type mismatch or invalid operation, declaration, field annotation or boot message type. |
 | E009 | Arity | Wrong number of arguments, results, fields or bindings, or a missing field without a zero value. |
 | E010 | Literal | Literal, count, constant expression, string field or spawn word is invalid or out of range. |
-| E011 | Generic | Inconsistent or undetermined generic types, or a program hash requiring a template. |
+| E011 | Generic | Inconsistent or undetermined generic types, a generic type's parameter that nothing binds, or a program hash requiring a template. |
 | E012 | NonExhaustive | A `match` omits a variant or option case. |
 | E013 | Discarded | Unhandled `bool` or option, discarded results after a comma, or a handle without an owning binding. |
 | E014 | Immutable | Attempted modification or mutable borrow of an immutable place, slice element or `in` field pair. |
@@ -1802,6 +1836,7 @@ In the graph it also preserves the bound source hash and tree root.
 | Constant | Its type and folded value. Record constants use field order and referenced program instances. Counts use their numeric value. |
 | Resource | Kind 10, raw SHA-256 (32 bytes), and byte length (little-endian u64). The logical path belongs to the text hash. |
 | Function | Bare name and body, including the placement of runtime checks. A template has no standalone code hash (`-`). |
+| Generic type | An instance hashes as a written type of its fields does, the arguments filled. Two instances whose arguments have one structure share a code hash. The generic type itself has none (`-`). |
 | Global, persistent root | Full name and type, plus a global’s initializer or the root’s storage namespace and schema hash. The latter includes field and variant names, excluding the type’s own name. |
 | Number with a unit | Its type and folded value, so `5ms` and `5000us` are one code. A non-negative `int` hashes as the integer literal of that value. |
 | Other tokens | Language words and operators by spelling, integer literals by value, decimal and string literals as written. Comments contribute nothing. |

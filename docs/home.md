@@ -397,7 +397,9 @@ values, no map type, and strings are slices of bytes. So:
 - There are no callbacks. A control's call returns what happened to it
   since the last description, one click at a time, the later clicks
   waiting for the descriptions after it: `let p = std.ui.press k box`,
-  then `if p.clicked then ...`.
+  then `if p.clicked then ...`. A waiting click is read by its press's
+  key, after the clicks before it took effect, so a list whose rows a
+  click can change keys them (`std.ui.key`).
 - An element's identity is a 64-bit key: its parent's key mixed with
   the key the caller gave or with its place among its siblings. A table
   with open addressing maps a key to its scene node and what was last
@@ -475,7 +477,9 @@ or the one the program gave them (`std.ui.grab`); a press on anything else
 leaves them where they are. `std.ui.letgo` takes them from the field, and
 Escape typed in it does too. While no field has them the keys are the
 program's: its description reads the ones that came since the last,
-and any a field left after an Enter (`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
+up to the next press, which a description reads alone, and at most 64
+(`KEYS`), the rest waiting for the next description, and any a field
+left after an Enter (`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
 and takes out what it read (`std.ui.used`), so that a field that takes the
 keys in the same description edits only the rest, and a description
 run again does not read them twice. The compositor sends a client its
@@ -485,16 +489,24 @@ arrive after the first press anywhere in the window, and not before. A field is 
 it is wide moves left to keep the caret in view. An Enter ends the line:
 the field edits up to it and is true, and the keys that came after it
 wait for the field's next description, run again or at the next frame,
-so that a program sees every Enter however fast the keys come. Clicks
-wait the same way: a description reads one, so that a press is clicked
-once for each click however many came before it. A description reads
-a click or keys, not both: the keys that came after a click are read by
-the description after the click's, and a click waits while keys from
-before it are left. So keys go where the clicks before them gave them:
-a field a click gives the keys edits what was typed after that click
-and before the next. A click takes its place among the keys at its
-release: a key typed while a press is held, released before the next
-description, goes where the clicks before it gave the keys.
+so that a program sees every Enter however fast the keys come. Presses
+wait the same way, a press being the button down on a pressable (held)
+and its release (clicked): a description reads one, so that a press is
+clicked once for each click however many came before it. A description
+reads a press or keys, not both: the keys that came after a press are
+read by the description after its, and a press waits while keys from
+before it are left. So keys go where the presses before them gave them:
+a field a press gives the keys edits what was typed after the button
+went down on it and before the next press. A click that waits is read
+by its press's key, in the description that reads it, after the clicks
+before it took effect. A list whose rows a click can change keys them
+with `std.ui.key`, so that a click waiting behind that click lands on
+the row that was clicked; rows keyed by their place can shift under a
+waiting click, as they can under any click on a frame older than the
+program's state. The kit holds 128 button downs, ups and keys waiting
+for descriptions; what comes past them is lost and the log says so, and
+a down is kept only with room for its up, so that a press read always
+ends.
 A scroll box's offset is the compositor's, moved by the wheel, and the
 kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its
@@ -596,6 +608,7 @@ entries, is shown whole.
 
 **What the compositor does not draw**, and so Home does without: round
 corners, strokes (a rule is a thin RECT), and opacity of a group.
+[The plan that changes this](ui_plan.md)
 
 ## 6) Home's reach
 
