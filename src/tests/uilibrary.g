@@ -111,11 +111,13 @@ fn fades = {
 -- one it had, and nothing comes in or goes out again; so it is when
 -- the box is given a clip or a border, or loses one, and the clip it
 -- is given is put once, where the box is. A scroll group has no curve,
--- whatever its box has. A press with a look that clips says its states
--- on its own group and not on its clip, and one that scrolls not on
--- its scroll group. And what is in a box that fades and clips is two
--- levels down, by the kit's count as in the scene, and so is what is
--- in a box that moves and scrolls and in a press that scrolls.
+-- whatever its box has, and comes in with its box as a clip does, put
+-- once where the box is while the box's own group is put twice. A
+-- press with a look that clips says its states on its own group and
+-- not on its clip, and one that scrolls not on its scroll group. And
+-- what is in a box that fades and clips is two levels down, by the
+-- kit's count as in the scene, and so is what is in a box that moves
+-- and clips or scrolls and in a press that clips or scrolls.
 fn shells = {
   use std.scene std.ui
   mode = 43
@@ -147,15 +149,17 @@ fn shells = {
   assert (grouped stays).parent == 0 && (colored 85).parent == stays
   let rolls = grouped (colored 88).parent
   assert rolls.flags == scene.NODE_SCROLL && (grouped rolls.parent).flags == scene.NODE_STATES && (colored 87).parent == rolls.parent
-  assert deep 81 == 2 && deep 88 == 2
+  assert deep 81 == 2 && deep 88 == 2 && deep 77 == 2 && deep 83 == 2
+  let rolled = (colored 93).parent
+  assert (grouped rolled).flags == scene.NODE_SCROLL && puts rolled == 1 && (grouped rolled).x == 0 && puts (grouped rolled).parent == 2 && ui.sent[int rolled].outx == 0
   frame ()
   assert count == 0
   odd = true
   frame ()
-  assert count == 1 && !records[0].remove && records[0].n.kind == scene.Box && records[0].n.color == 78 && records[0].n.parent == mover
+  assert count == 1 && !records[0].remove && records[0].n.kind == scene.Box && records[0].n.color == 78 && records[0].n.parent == mover && untouched mover
   odd = false
   frame ()
-  assert count == 1 && records[0].remove
+  assert count == 1 && records[0].remove && untouched mover
   nofade = true
   frame ()
   assert count == 2 && (colored 76).h == 100 && (colored 76).curve == scene.EaseOut
@@ -655,6 +659,9 @@ fn more = {
     }
     let _ = ui.press 87 ui.Box { w = 100, h = 20, scroll = true, color = 87, hover = 99 } { _ =>
       ui.rect ui.Box { w = 10, h = 100, color = 88 }
+    }
+    ui.box ui.Box { w = 100, h = 40, scroll = true, color = 92, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 10, h = 100, color = 93 }
     }
     ui.box ui.Box { w = 100, h = 40, clip = clipped, border = (if edged then 2 else 0), bordercolor = 86, radius = 8, color = 84, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
       ui.rect ui.Box { w = 10, h = 10, color = 85 }
