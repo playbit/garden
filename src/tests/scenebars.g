@@ -3,7 +3,7 @@
 -- thumb by the group's sizes and its scroll, the rows a frame has of
 -- them and where, what a pick finds on them, and how they go.
 --   ./run.sh incognito=1 _build/tests/scenebars.g.bin
--- run: scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by what the corner's radius is more than 8
+-- run: scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by what the corner's radius is more than 8, the corner at each of its own ends, where a put's curve has the radius
 -- run: scenebars: a frame has a bar's rows after what is in its group and before what comes next, a pick on the band along the edge finds the bar and the wheel there its group, and the thumb is wide with a rail under the pointer
 -- run: scenebars: a bar goes over a fifth of a second from the tick after it is told to, shows at once when shown again, and is gone with its node, with its group's scrolling and with a scene no frame has
 -- run: scenebars: where both axes have a bar the band along an edge is as long as the rail under the pointer, and the corner past it is neither's
@@ -45,7 +45,12 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- thumb, beside the corner, is all thumb, and a thumb is never longer
 -- than its rail where a pixel is not a unit. A group with corners
 -- round by 16 has its rail end 8 further in at each, thin or wide, and
--- one with corners round by 6 as one with none.
+-- one with corners round by 6 as one with none. Of the four corners
+-- the bar along the right edge ends short of the two on the right and
+-- the one along the bottom of the two at the bottom, each end by its
+-- own corner. While a put's curve moves the radii the rail is where
+-- the clip's corners are shown: five ticks of 10 ms into a tenth of a
+-- second from 40 to none they are 20.
 fn geometry = {
   use std.scene.store std.scene
   let i = group 336 0 1008 0
@@ -97,7 +102,26 @@ fn geometry = {
   put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 6, flags = scene.NODE_SCROLL, contenth = 1008 }
   r = store.rail i 0 false 1
   assert r.start == 4 && r.span == 328
-  print "scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by what the corner's radius is more than 8\n"
+  for c in 0..4 {
+    var radii = arr 4 f32
+    radii[c] = 16
+    put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = radii, flags = scene.NODE_SCROLL, contenth = 1008 }
+    r = store.rail i 0 false 1
+    assert r.start == (if c == 1 then f32 12 else 4) && r.start + r.span == (if c == 2 then f32 324 else 332)
+    put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 336, h = 100, radii = radii, flags = scene.NODE_SCROLL, contentw = 1008, contenth = 100 }
+    r = store.rail i 1 false 1
+    assert r.start == (if c == 3 then f32 12 else 4) && r.start + r.span == (if c == 2 then f32 324 else 332)
+  }
+  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 40, flags = scene.NODE_SCROLL, contenth = 1008 }
+  assert (store.rail i 0 false 1).start == 36
+  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, flags = scene.NODE_SCROLL, contenth = 1008, curve = scene.Linear, duration = 100 }
+  store.advance 0 1
+  store.advance 0 5
+  r = store.rail i 0 false 1
+  assert r.start > 15.9 && r.start < 16.1 && r.start + r.span > 319.9 && r.start + r.span < 320.1
+  store.advance 0 20
+  assert (store.rail i 0 false 1).start == 4
+  print "scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by what the corner's radius is more than 8, the corner at each of its own ends, where a put's curve has the radius\n"
 }
 
 -- How many places of the store's table hold a group's bars.
