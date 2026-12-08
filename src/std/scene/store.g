@@ -420,9 +420,10 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if r.flags & NODE_SCROLL != 0 && (r.kind != Group || r.w == 0 || r.h == 0) then return BadKind
   if r.kind == Surface && (r.flags != 0 || r.w == 0 || r.h == 0) then return BadKind
   if r.kind == Field then {
-    if r.flags != 0 || r.line < 1 || r.line > 1024 || int r.limit > FIELD_MAX then return BadKind
+    if r.flags != 0 || r.field & (0xFFFFFFFF ^ (FIELD_MULTI | FIELD_ENTER | FIELD_SECRET | FIELD_TAKE)) != 0 then return BadKind
+    if r.field & FIELD_SECRET != 0 && r.field & FIELD_MULTI != 0 then return BadKind
+    if r.line < 1 || r.line > 1024 || int r.limit > FIELD_MAX then return BadNumber
     if r.w < f32 (2 * int r.padx + 1) || r.h < f32 (2 * int r.pady + 1) then return BadNumber
-    if r.field & (0xFFFFFFFF ^ (FIELD_MULTI | FIELD_ENTER | FIELD_SECRET | FIELD_TAKE)) != 0 then return BadKind
     if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource
     if !samename r.resource (arr 32 byte) then {
       let ri = resourceof k r.resource
@@ -2000,6 +2001,22 @@ fn pick f ref Frame, x f32, y f32, axis int -> int = {
     if scroll != 0 && (best < 0 || f.rows[scroll - 1].tree.depth > f.rows[best].tree.depth) then best = scroll - 1
   }
   best
+}
+
+-- Scene k's fields that are in view of frame f, the frame composed
+-- last, and that a press could not reach are in view no more for Tab
+-- (field.tab): a field is reached where a press at the middle of what
+-- the frame shows of it would be its own, and not what is over it, a
+-- dialog's backdrop or a menu. So Tab does not take the keys under
+-- what is there to keep the person from what it covers. Before the
+-- first frame no field is in view (field.tab), and none is asked of.
+fn covered f ref Frame, k int = {
+  for j in 0..field.FIELDS {
+    let d = ref field.fields[k * field.FIELDS + j]
+    if !d.used || d.shown != field.frame || d.order >= f.rows.len then continue
+    let t = ref f.rows[d.order].tree
+    if pick f (t.visx + t.visw / 2) (t.visy + t.vish / 2) (-1) != d.order then d.shown = 0
+  }
 }
 
 -- Whether the point x, y is inside a rounded clip: inside its rectangle

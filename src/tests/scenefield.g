@@ -6,11 +6,11 @@
 -- ./run.sh incognito=1 _build/tests/scenefield.g.bin
 -- run: scenefield: edits, words, keys, undo by words and pauses, a limit, rows that wrap, the moves up and down, the pointer's caret, word and drag, what a draw asks, and a program's edit moved past later ones passed
 -- run: scenefield: a field that names the colour font had a flag as one glyph of it, one stop wide, and without the name none
--- run: scenefield: a drag went to the nearest edge and ended where its text became another, a refused edit kept what could be done again, 64 steps and their bytes were kept with the oldest gone first, text put into a field without the keys was no step, a caret left inside a grapheme went to its end, a program's edit kept the text in view, a text of more rows than a field has was laid out with the rest on its last, controls and line separators were no text, a secret field was one word and forgot its steps, what a program replaced kept what was typed into it since, and Tab went by the frame's order
+-- run: scenefield: a drag went to the nearest edge and ended where its text became another, a refused edit kept what could be done again, 64 steps and their bytes were kept with the oldest gone first, text put into a field without the keys was no step, a caret left inside a grapheme went to its end, a program's edit kept the text in view, a text of more rows than a field has was laid out with the rest on its last, controls and line separators were no text, a secret field was one word and forgot its steps, what a program replaced kept what was typed into it since, after a selection was typed over too and as a model of 2,000 rounds of edits has it, a text longer than a limit put after it took only what cut it down, a paste longer than any field holds changed nothing, a field that went ended its drag, and Tab went by the frame's order
 -- run: compositor: cell 0: an edit of field 1 dropped: its revision is too old to follow, its range was typed into in too many places since, or the field has no room
 -- run: compositor: cell 0: text for field 1 dropped: not text the field holds, or more than it has room for
 -- run: compositor: cell 0: a copy from field 1 dropped: the text before it is not read yet
--- run: scenefield: a field's node was refused for a flag, a row of no height, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many, and a text was counted for its client alone and erased when the client went
+-- run: scenefield: a field's node was refused for a flag, a row of no height or too much, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many and was no secret of many, a text was counted for its client alone and erased when its last part went and when the client did, a cut took its selection from a text past its limit, and the records of one present were refused once they had a quarter of a megabyte of text worked over
 fn said e int, s str -> bool = {
   use std.scene.field
   if field.fields[e].len != s.len then return false
@@ -423,6 +423,25 @@ fn mended = {
   read = field.fields[y].revision
   for i in 0..9 { assert field.set y (18 - 2 * i) (18 - 2 * i) "X" }
   assert !field.amend y read 0 20 "!" && field.fields[y].len == 29
+  assert field.set y 0 field.fields[y].len "ABCDEFGHIJ"
+  read = field.fields[y].revision
+  assert field.set y 5 5 "xy" && field.set y 3 6 "q" && field.set y 3 3 "z" && field.set y 4 7 "w" && said y "ABCzwGHIJ"
+  assert field.amend y read 5 10 "!" && said y "ABCzw!"
+  model y
+  assert field.set y 0 field.fields[y].len "0123456789" && field.scratch[0] == 0 && field.scratch[9] == 0
+  field.style y 0 5 coord 880 16 (300 * 64) 16 0 0 false
+  assert field.fields[y].limit == 5 && field.scratch[0] == 0 && field.scratch[9] == 0 && said y "0123456789"
+  read = field.fields[y].revision
+  assert !field.set y 0 1 "x" && !field.amend y read 0 2 "zz" && field.set y 9 10 "" && field.amend y read 0 2 "" && said y "2345678"
+  assert !field.set y 0 0 "x" && field.set y 0 2 "" && field.set y 0 1 "x" && said y "x5678" && !field.set y 0 0 "x"
+  for i in 0..long.len { long[i] = 97 }
+  assert !field.paste y long 0 && said y "x5678" && field.pasted[0] == 0
+  field.style y 0 0 coord 880 16 (400 * 64) 16 0 0 false
+  let y1 = field.to64 y (field.xat y 0 1)
+  field.press y (y1 + 1) 6 1 false
+  assert field.dragging != 0 && field.dragof == y
+  field.drop y
+  assert field.dragging == 0 && field.text[y * field.TEXT] == 0 && field.of 2 7 < 0
   field.frame = 7
   field.fields[a].shown = 7
   field.fields[a].order = 5
@@ -442,7 +461,100 @@ fn mended = {
   field.clear 2
   field.clear 3
   assert field.chosen[2] == 0 && field.undoof < 0
-  print "scenefield: a drag went to the nearest edge and ended where its text became another, a refused edit kept what could be done again, 64 steps and their bytes were kept with the oldest gone first, text put into a field without the keys was no step, a caret left inside a grapheme went to its end, a program's edit kept the text in view, a text of more rows than a field has was laid out with the rest on its last, controls and line separators were no text, a secret field was one word and forgot its steps, what a program replaced kept what was typed into it since, and Tab went by the frame's order\n"
+  print "scenefield: a drag went to the nearest edge and ended where its text became another, a refused edit kept what could be done again, 64 steps and their bytes were kept with the oldest gone first, text put into a field without the keys was no step, a caret left inside a grapheme went to its end, a program's edit kept the text in view, a text of more rows than a field has was laid out with the rest on its last, controls and line separators were no text, a secret field was one word and forgot its steps, what a program replaced kept what was typed into it since, after a selection was typed over too and as a model of 2,000 rounds of edits has it, a text longer than a limit put after it took only what cut it down, a paste longer than any field holds changed nothing, a field that went ended its drag, and Tab went by the frame's order\n"
+}
+
+-- A text longer than any field holds.
+global long arr 65537 byte = arr 65537 byte
+
+-- What the model's bytes were at the revision an edit is made against,
+-- each by its place then, -1 for one put in since; what the text is to
+-- be without the range's bytes; and the bytes of one edit.
+global origin arr 512 int = arr 512 int
+
+global want arr 512 byte = arr 512 byte
+global some arr 4 byte = arr 4 byte
+global seed u64 = 99172645463325211
+
+fn rnd n int -> int = {
+  seed = seed ^ seed << 13
+  seed = seed ^ seed >> 7
+  seed = seed ^ seed << 17
+  int ((seed >> 20) % u64 n)
+}
+
+-- field.amend against a model, in field e: up to eleven edits of the
+-- alphabets since a revision, insertions, deletions and bytes put in place of
+-- others, then an edit of a range of the text as it was at that
+-- revision. Every byte of the range that is still there is gone, every
+-- other byte is there in its order, those put in since too, and the
+-- edit's own bytes are together.
+fn model e int = {
+  use std.scene.field
+  let f = ref field.fields[e]
+  var kept = 0
+  var refused = 0
+  for _ in 0..2000 {
+    assert field.set e 0 f.len "" && field.set e 0 0 "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let len0 = f.len
+    for i in 0..len0 { origin[i] = i }
+    let revision = f.revision
+    let edits = rnd 12
+    for _ in 0..edits {
+      let lo = rnd (f.len + 1)
+      let hi = lo + (if rnd 3 == 0 then 0 else rnd (field.least 6 (f.len - lo + 1)))
+      let n = if hi > lo && rnd 3 == 0 then 0 else 1 + rnd 3
+      for i in 0..n { some[i] = byte (48 + rnd 10) }
+      let length = f.len
+      assert field.set e lo hi some[0..n]
+      let delta = n - (hi - lo)
+      if delta > 0 then {
+        var j = length
+        while j > hi {
+          j = j - 1
+          origin[j + delta] = origin[j]
+        }
+      } else {
+        for j in hi..length { origin[j + delta] = origin[j] }
+      }
+      for i in 0..n { origin[lo + i] = -1 }
+    }
+    let lo = rnd (len0 + 1)
+    let hi = lo + rnd (len0 - lo + 1)
+    let n = rnd 4
+    var w = 0
+    var inside = false
+    for i in 0..f.len {
+      if origin[i] >= lo && origin[i] < hi then continue
+      if origin[i] < 0 && i > 0 && i + 1 < f.len && origin[i - 1] >= lo && origin[i - 1] < hi then inside = true
+      want[w] = field.text[e * field.TEXT + i]
+      w = w + 1
+    }
+    let length = f.len
+    if !field.amend e revision lo hi "####"[0..n] then {
+      assert f.len == length
+      refused = refused + 1
+      continue
+    }
+    assert f.len == w + n
+    if inside then kept = kept + 1
+    var g = 0
+    var first = -1
+    var last = -1
+    for i in 0..f.len {
+      let b = field.text[e * field.TEXT + i]
+      if b == 35 then {
+        if first < 0 then first = i
+        last = i
+        continue
+      }
+      assert g < w && want[g] == b
+      g = g + 1
+    }
+    assert g == w && (n == 0 || last - first + 1 == n)
+  }
+  assert kept > 500 && refused < 20
+  assert field.set e 0 f.len ""
 }
 
 -- A field's node as a client may put it.
@@ -453,10 +565,20 @@ fn put n std.scene.Node -> std.scene.RefusalReason = std.scene.store.put 0 n "" 
 -- What the host makes of a FIELD record of client 0, whose bytes are s
 -- and whose record says size bytes of body.
 fn done d std.scene.FieldDone, s str, size int -> std.scene.RefusalReason = {
+  std.scene.field.work = 0
+  more d s size
+}
+
+-- The same as one more record of the present the last was of: what
+-- that one had worked over counts against this one.
+fn more d std.scene.FieldDone, s str, size int -> std.scene.RefusalReason = {
+  use std.scene.host
   var v = arr 256 byte
   store v 0 d
   for i in 0..s.len { v[std.scene.FIELD_BYTES + i] = s[i] }
-  std.scene.host.applied 0 std.scene.host.RecordHead { kind = u32 std.scene.FieldOp } v 0 size
+  let reason = host.applied 0 host.RecordHead { kind = u32 std.scene.FieldOp } v 0 size
+  assert host.given[0] == 0 && host.given[s.len / 2] == 0
+  reason
 }
 
 fn op verb std.scene.FieldVerb, revision u32, start u32, end u32, s str -> std.scene.RefusalReason = done std.scene.FieldDone { id = 1, verb = verb, revision = revision, start = start, end = end, size = u32 s.len } s (std.scene.FIELD_BYTES + s.len)
@@ -478,12 +600,16 @@ fn rules = {
   assert put n == scene.BadKind
   n = fieldnode 1
   n.line = 0
-  assert put n == scene.BadKind
+  assert put n == scene.BadNumber
+  n.line = 1025
+  assert put n == scene.BadNumber
   n = fieldnode 1
   n.limit = u32 (scene.FIELD_MAX + 1)
-  assert put n == scene.BadKind
+  assert put n == scene.BadNumber
   n = fieldnode 1
   n.field = 16
+  assert put n == scene.BadKind
+  n.field = scene.FIELD_SECRET | scene.FIELD_MULTI
   assert put n == scene.BadKind
   n = fieldnode 1
   n.w = 8
@@ -551,10 +677,33 @@ fn rules = {
   assert host.take 0 e scene.TEXT_COPY 0 && host.transfers[0].serial == 1 && host.transfers[0].total == 0
   host.fieldtold 0 0
   assert host.transfers[0].live && host.transfers[0].serial == 2 && host.transfers[0].total == 8 && !field.fields[e].asked
+  assert host.taken[0] == 97 && host.taken[7] == 53
+  host.fieldtold 0 0
+  assert !host.transfers[0].live && host.taken[0] == 0 && host.taken[7] == 0
+  n = fieldnode 1
+  n.x = 50
+  n.limit = 4
+  assert put n == scene.NoReason && said e "aBc12345" && op scene.FieldFocus 0 scene.FIELD_ALL 0 "" == scene.NoReason && sel e 0 8
+  field.fields[e].anchor = 6
+  assert host.take 0 e scene.TEXT_CUT 0 && said e "aBc123" && host.transfers[0].total == 2
+  host.fieldtold 0 0
+  assert !host.transfers[0].live
+  let four = field.of 0 4
+  assert four >= 0 && field.set four 0 0 long[0..60000]
+  let stale = field.fields[four].revision
+  let one = scene.FieldDone { id = 4, verb = scene.FieldEdit, revision = stale, end = 1, size = 1 }
+  assert done one "b" (scene.FIELD_BYTES + 1) == scene.NoReason && field.work > 60000
+  var took = 1
+  while took < 8 && more one "b" (scene.FIELD_BYTES + 1) == scene.NoReason { took = took + 1 }
+  assert took <= 4 && field.work > scene.FIELD_WORK && field.fields[four].len == 60000 + took - 1
+  assert more scene.FieldDone { id = 4, verb = scene.FieldFocus } "" scene.FIELD_BYTES == scene.BadFull && field.chosen[0] - 1 != four
+  assert more scene.FieldDone { id = 4, verb = scene.FieldRead } "" scene.FIELD_BYTES == scene.BadId
+  assert done scene.FieldDone { id = 4, verb = scene.FieldFocus } "" scene.FIELD_BYTES == scene.NoReason && field.chosen[0] - 1 == four
+  assert store.delete 0 4 && field.text[four * field.TEXT] == 0
   let far = field.make 1 1
-  assert far == field.FIELDS && host.take 1 far scene.TEXT_SUBMIT 0 && host.transfers[1].serial == 1 && host.transfers[0].serial == 2
+  assert far == field.FIELDS && host.take 1 far scene.TEXT_SUBMIT 0 && host.transfers[1].serial == 1 && host.transfers[0].serial == 3
   host.untake 1
   host.untake 0
   field.clear 1
-  print "scenefield: a field's node was refused for a flag, a row of no height, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many, and a text was counted for its client alone and erased when the client went\n"
+  print "scenefield: a field's node was refused for a flag, a row of no height or too much, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many and was no secret of many, a text was counted for its client alone and erased when its last part went and when the client did, a cut took its selection from a text past its limit, and the records of one present were refused once they had a quarter of a megabyte of text worked over\n"
 }

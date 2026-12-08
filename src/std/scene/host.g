@@ -524,6 +524,8 @@ fn drain c ref PeerCaps, k int = {
   }
 }
 
+-- A present's FIELD records are taken by the text they work over
+-- (fielddone, FIELD_WORK), counted from here.
 fn drainring c ref PeerCaps, k int, v view byte = {
   if load u32 v 0 != RING_MAGIC || load u32 v 4 != u32 RING_SIZE then {
     dropclient c k
@@ -532,6 +534,7 @@ fn drainring c ref PeerCaps, k int, v view byte = {
   let head = load u64 v 8
   let room = u64 (RING_SIZE - RING_HEADER)
   var tail = clients[k].tail
+  field.work = 0
   if head < tail || head - tail > room || (head - tail) % 16 != 0 then {
     dropclient c k
     return
@@ -673,9 +676,12 @@ fn untake k int = {
 -- record is refused for what its program could have known was wrong: a
 -- node that is no field of its, a part of a text it is not being told,
 -- a revision its field never had, bytes a field does not hold, a word
--- its verb does not read that is not zero. What it could not know is no
--- refusal, and is dropped with a line: an edit against a revision too
--- old to follow, or one the field has no room for.
+-- its verb does not read that is not zero, and a record after those of
+-- its present that had FIELD_WORK bytes of text worked over (BadFull):
+-- each counts its field's text and its own, and what it has shaped.
+-- What it could not know is no refusal, and is dropped with a line: an
+-- edit against a revision too old to follow, or one the field has no
+-- room for.
 fn fielddone k int, d FieldDone, s str -> RefusalReason = {
   let ranged = d.verb == FieldEdit
   let counted = ranged || d.verb == FieldRead
@@ -691,6 +697,8 @@ fn fielddone k int, d FieldDone, s str -> RefusalReason = {
   let e = field.of k d.id
   if e < 0 then return BadId
   let f = ref field.fields[e]
+  if field.work > FIELD_WORK then return BadFull
+  field.work = field.work + f.len + s.len
   if !hidden k then dirty = true
   if d.verb == FieldBlur then {
     if field.chosen[k] - 1 == e then {
@@ -1067,6 +1075,7 @@ global visible int = 0
 -- since the last one is told of this one, and no other.
 fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy f32, inspect bool = {
   let s = id % 2
+  latest = s
   field.frame = field.frame + 1
   store.open snapshots[s].frame id scale ux uy
   snapshots[s].w = mode.w
@@ -1095,6 +1104,15 @@ fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy 
     clients[k].asked = false
   }
 }
+
+-- The snapshot composed last, whose rows the fields' places in a frame
+-- are of (field.Field, order).
+global latest int = 0
+
+-- Client k's fields that nothing could press in the frame composed
+-- last are out of Tab's way (store.covered): asked before a Tab is
+-- given a field.
+fn uncover k int = store.covered snapshots[latest].frame k
 
 -- A tree record's tile for a client the home does not show.
 const TREE_NO_TILE u32 = 0xFFFFFFFF

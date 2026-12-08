@@ -315,9 +315,18 @@ global face std.text.noto.Face = std.text.noto.Face { }
 global faced bool = false
 global sent arr 7 bool = arr 7 bool
 
+-- The bytes of text shaped for the fields since whoever counts last
+-- set it to 0: what an edit costs is the text it has shaped, a single
+-- line's whole text and a multi-line field's paragraph, and a program's
+-- records are taken by that count (std.scene.FIELD_WORK).
+global work int = 0
+
 -- A run of the text s at field e's weight, with the colour font's
 -- glyphs for what it has when the field's node names it.
-fn shaped e int, s str -> std.text.Run = if fields[e].color && sent[e / FIELDS] then std.text.mixed s fields[e].coord (ref face) else std.text.shape s fields[e].coord
+fn shaped e int, s str -> std.text.Run = {
+  work = work + s.len
+  if fields[e].color && sent[e / FIELDS] then std.text.mixed s fields[e].coord (ref face) else std.text.shape s fields[e].coord
+}
 
 -- Where the row that starts at glyph first of run r ends when the room
 -- is field e's, and where the next starts: as std.ui.latin.wrap, a row
@@ -446,11 +455,13 @@ global made arr 1792 Made = arr 1792 Made
 
 -- Whether field e takes s for its bytes lo..hi: s is text the field
 -- holds, the text stays within the field's limit, and the field has
--- not had every edit a revision counts.
+-- not had every edit a revision counts. An edit that puts nothing in
+-- is taken whatever the limit: a text longer than its limit is what a
+-- put with a lower limit leaves, and it can be cut down.
 fn takes e int, lo int, hi int, s str -> bool = {
   let f = ref fields[e]
   let length = f.len - (hi - lo) + s.len
-  length <= f.limit && length <= TEXT && f.revision != 0xFFFFFFFF && holds e s
+  (length <= f.limit || s.len == 0) && length <= TEXT && f.revision != 0xFFFFFFFF && holds e s
 }
 
 -- Bytes lo..hi of field e become s, and its rows follow: false, and
@@ -519,10 +530,10 @@ fn splice e int, lo int, hi int, s str -> bool = {
   true
 }
 
--- Position p of field e, or the first edge of a grapheme after it
--- where an edit left it inside one: what was put in before a mark
--- joins it. Two ASCII bytes have an edge between them, a field having
--- no carriage return.
+-- Position p of field e, a code point's edge, or the first edge of a
+-- grapheme after it where an edit left it inside one: what was put in
+-- before a mark joins it. Two ASCII bytes have an edge between them, a
+-- field having no carriage return.
 fn snap e int, p int -> int = {
   let f = ref fields[e]
   if p <= 0 || p >= f.len then return p
@@ -697,10 +708,16 @@ fn undoes e int, again bool -> bool = {
 -- An edit that is not the person's: the program's, of bytes lo..hi of
 -- field e. The selection's ends move with the text they are in, to a
 -- grapheme's edge (snap), and the undo steps are forgotten: they say
--- where the person's edits were. The text is kept in view: a single
--- line's caret, and a multi-line field's rows no further up than its
--- last.
+-- where the person's edits were. The text is kept in view (view).
 fn set e int, lo int, hi int, s str -> bool = {
+  if !change e lo hi s then return false
+  view e
+  true
+}
+
+-- set without the view: for an edit made of several, which is shown
+-- once they are all made.
+fn change e int, lo int, hi int, s str -> bool = {
   let f = ref fields[e]
   if !splice e lo hi s then return false
   if undoof == e then forget ()
@@ -711,8 +728,14 @@ fn set e int, lo int, hi int, s str -> bool = {
   f.head = snap e f.head
   f.upstream = false
   f.goal = -1
-  if f.flags & MULTI == 0 then reveal e else f.scrolly = most 0 (least f.scrolly (f.rows * f.line - f.high))
   true
+}
+
+-- Field e's text kept in view after a program's edit: a single line's
+-- caret, and a multi-line field's rows no further up than its last.
+fn view e int = {
+  let f = ref fields[e]
+  if f.flags & MULTI == 0 then reveal e else f.scrolly = most 0 (least f.scrolly (f.rows * f.line - f.high))
 }
 
 -- What was put into a stale range since it was read, at most: an edit
@@ -729,12 +752,17 @@ global islands arr 8 Row = arr 8 Row
 -- start after what was put in and its end before. What an edit since
 -- put inside the range stays, so that what a person typed meanwhile is
 -- not undone: the range's bytes around it go, and s goes in where the
--- range starts. False, and nothing changed, when the revision is not
--- one the field had or is more than LOG edits old, when more than
--- ISLANDS runs of bytes were put inside the range since, when the range
--- is not on code points of the text, and when the field does not take
--- it (takes). A range at the text's start is there whatever came
--- since, however old.
+-- range starts. Such a run of bytes (an island) is moved past the
+-- later edits as the range is, its start as the range's start and its
+-- end as the range's end, so that it stays inside the range and is
+-- only what is left of what was put. The edits since are every one,
+-- the program's own earlier ones too: two edits against one revision
+-- are each moved past the other's. False, and nothing changed, when
+-- the revision is not one the field had or is more than LOG edits old,
+-- when more than ISLANDS runs of bytes were put inside the range since,
+-- when the range is not on code points of the text, and when the field
+-- does not take it (takes). A range at the text's start is there
+-- whatever came since, however old.
 fn amend e int, revision u32, lo int, hi int, s str -> bool = {
   let f = ref fields[e]
   if revision > f.revision || lo < 0 || hi < lo then return false
@@ -758,7 +786,7 @@ fn amend e int, revision u32, lo int, hi int, s str -> bool = {
     for j in 0..n {
       var x = int islands[j].start
       var y = int islands[j].end
-      x = if x <= p then x else if x >= p + o then x + put - o else p
+      x = if x <= p then x else if x >= p + o then x + put - o else p + put
       y = if y <= p then y else if y >= p + o then y + put - o else p
       if put > 0 && a <= p && p + put <= b && x <= x1 && y >= x0 then {
         x0 = least x0 x
@@ -780,18 +808,20 @@ fn amend e int, revision u32, lo int, hi int, s str -> bool = {
   var inside = 0
   for j in 0..n { inside = inside + int islands[j].end - int islands[j].start }
   let length = f.len - (b - a - inside) + s.len
-  if length > f.limit || length > TEXT || !holds e s || f.revision >= 0xFFFFFFFF - u32 (ISLANDS + 2) then return false
+  if length > f.limit && s.len > 0 || length > TEXT || !holds e s || f.revision >= 0xFFFFFFFF - u32 (ISLANDS + 2) then return false
   var end = b
   while n > 0 {
     var last = 0
     for j in 0..n { if islands[j].start > islands[last].start then last = j }
-    if end > int islands[last].end then { let _ = set e (int islands[last].end) end "" }
+    assert int islands[last].start >= a && int islands[last].end <= end
+    if end > int islands[last].end then { let _ = change e (int islands[last].end) end "" }
     end = int islands[last].start
     islands[last] = islands[n - 1]
     n = n - 1
   }
-  if end > a then { let _ = set e a end "" }
-  if s.len > 0 then { let _ = set e a a s }
+  if end > a then { let _ = change e a end "" }
+  if s.len > 0 then { let _ = change e a a s }
+  view e
   true
 }
 
@@ -1374,10 +1404,11 @@ global frame u64 = 0
 -- The field of e's scene that Tab moves the keys to from e, back for
 -- Shift-Tab: the next of the scene's fields in view of the last frame,
 -- in the order the frame has them, which is their nodes' in the tree,
--- around from the last to the first; -1 when no other is in view, and
--- Tab is the program's.
+-- around from the last to the first; -1 when no other is in view, as
+-- none is before the first frame, and Tab is the program's.
 fn tab e int, back bool -> int = {
   let k = e / FIELDS
+  if frame == 0 then return -1
   var best = -1
   var edge = -1
   for j in 0..FIELDS {
