@@ -1023,7 +1023,10 @@ fn pressed k int, b Box -> Press = {
 -- a press outside it or Escape ends it, as does another menu that is
 -- not in it, any program's. open is then false, and the window is
 -- described once more, for what the program said of it before this
--- call. A menu in a menu that is not open is not described, and its
+-- call. An end is read in its turn with the presses and the keys: a
+-- click made before it is read while the menu is there, and one made
+-- after it, on the box that opens the menu say, by the description
+-- after the one that read the end. A menu in a menu that is not open is not described, and its
 -- open stays as the program left it. A row of it is a press like any
 -- other, and the program that reads its click sets open false.
 -- A description shows four menus, the scene's count of surfaces
@@ -1065,18 +1068,18 @@ fn float = {
   els[p].kids = els[p].kids - 1
 }
 
--- The menus the compositor ended that no description has read yet, by
--- their elements' keys: each is described no more in the next one, so
--- that its surface goes with it, and a menu opened again is a new one.
--- endedread of them the description that is being sent read (describe),
--- and those go when it is sent (changes): one that came while its
--- records were written, the ring being full (flush), is the next
--- description's. Eight: the scene's four surfaces read, and four that
--- came in their place.
+-- The menus the compositor ended that this description read, by their
+-- elements' keys (readinputs): each is described no more in it, so that
+-- its surface goes with it, and a menu opened again is a new one. An
+-- end waits its turn with the presses and the keys (inputs), so that a
+-- click before it is read while its menu is there still and one after
+-- it once the menu is gone; one whose menu a description let go before
+-- reading it, which came while that menu closed, goes with it (changes).
+-- Eight: the scene's four surfaces twice over; ends past them are the
+-- next description's.
 global endedkeys arr 8 u64 = arr 8 u64
 
 global nended int = 0
-global endedread int = 0
 
 -- The surfaces the scene holds of the last description, and of this
 -- one's menus how many have a surface and how many of those are new to
@@ -2045,7 +2048,9 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- a cell has one picture, and the box may be shown again before it has
 -- gone. So does a menu's surface under it: the scene counts a surface
 -- until it is deleted, and the kit knows of none it has no node for
--- (heldmenus). Every such
+-- (heldmenus). What is under such a surface goes with it, a menu's menu
+-- and a cell's picture in a menu too, and has no delete of its own,
+-- which the scene would refuse. Every such
 -- node's id is free again here, an exit's and those of what is under
 -- it marked (leaving), and the table of keys is made anew from the
 -- nodes left.
@@ -2055,7 +2060,7 @@ fn sweep send (fn bool, u32, scene.Node) = {
       if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then continue
       let top = topgone id
       let exits = sent[top].outx != 0 || sent[top].outy != 0
-      let picture = top != id && exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface)
+      let picture = top != id && exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface) && !insurface id top
       if picture != (pass == 0) || top != id && !picture then continue
       let goes = picture || !exits
       if goes then deletes = deletes + 1 else {
@@ -2098,6 +2103,18 @@ fn topgone id int -> int = {
     steps = steps + 1
   }
   top
+}
+
+-- Whether a surface is over node id, under top.
+fn insurface id int, top int -> bool = {
+  var a = int sent[id].n.parent
+  var steps = 0
+  while a != 0 && a != top && steps < 64 {
+    if sent[a].n.kind == scene.Surface then return true
+    a = int sent[a].n.parent
+    steps = steps + 1
+  }
+  false
 }
 
 -- Whether an ancestor of node id goes in this sweep too.
@@ -2177,7 +2194,7 @@ fn present w ref Window = {
 
 fn describe body (fn) = {
   var t0 = cpuTicks ()
-  endedread = nended
+  nended = 0
   for _ in 0..4 {
     begin ()
     t0 = cpuTicks ()
@@ -2283,14 +2300,13 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   sweep { remove id n => write remove id n "" }
   heldmenus = nmenus
   var later = 0
-  for e in endedread..nended {
-    if find (mix endedkeys[e] 5) != 0 then {
-      endedkeys[later] = endedkeys[e]
-      later = later + 1
-    }
+  for q in 0..inputn {
+    if inputs[q].kind == EndedInput && find (mix inputs[q].owner 5) == 0 then continue
+    inputs[later] = inputs[q]
+    later = later + 1
   }
-  nended = later
-  endedread = 0
+  inputn = later
+  nended = 0
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
   if held != 0 && find (mix held 1) == 0 then held = 0
   if down != 0 && find (mix down 1) == 0 then {
@@ -2330,16 +2346,26 @@ fn begin = {
 
 -- What a description reads of the inputs that wait, in the order they
 -- came: when no keys are left and the oldest is the button's, a press
--- (held) and its release, the click when it is one; else the keys up to
+-- (held) and its release, the click when it is one; when it is a menu's
+-- end, that and the ends next to it (endedkeys); else the keys up to
 -- the button's next, at most KEYS, the rest waiting. A description reads
 -- a press or keys, not both: the keys after a press are read once its
 -- description has given the keys to the field it is on, so that keys go
--- where the presses before them gave them.
+-- where the presses before them gave them. And one that read an end
+-- reads nothing after it: what a click after the end opens is a menu
+-- anew, of the description after the one that let the ended one go.
 fn readinputs = {
+  if nended > 0 then return
   var take = 0
-  if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput then {
+  if keyn == 0 && inputn > 0 && inputs[0].kind == EndedInput then {
+    while take < inputn && inputs[take].kind == EndedInput && nended < endedkeys.len {
+      endedkeys[nended] = inputs[take].owner
+      nended = nended + 1
+      take = take + 1
+    }
+  } else if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput then {
     var reading = true
-    while reading && take < inputn && inputs[take].kind != KeyInput {
+    while reading && take < inputn && (inputs[take].kind == PressInput || inputs[take].kind == ReleaseInput) {
       let i = inputs[take]
       take = take + 1
       if i.kind == PressInput then {
@@ -2424,12 +2450,13 @@ global grabbing bool = false
 -- order from the inputs (readinputs).
 global down u64 = 0
 
-type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2
+type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3
 
 -- What no description has read yet: a key; the left button down on a
 -- press, owner its key and x where, in the text the press shows as it
--- was shown, scrolled (latin.scrolled); or the button up, owner the
--- press's key when it is a click, else 0.
+-- was shown, scrolled (latin.scrolled); the button up, owner the
+-- press's key when it is a click, else 0; or a menu the compositor
+-- ended, owner its key.
 type Input = rec
   kind InputKind,
   owner u64,
@@ -2440,7 +2467,8 @@ type Input = rec
 
 -- The inputs that wait for descriptions, in the order they came
 -- (readinputs). 128: two input writes of SYS_INPUT_WRITE_MAX records, a
--- button down, a button up or a key each; what comes past them is lost,
+-- button down, a button up or a key each, and the menus ended between
+-- them; what comes past them is lost,
 -- and the log says so once until none wait. A down is kept only with room
 -- for its up after it, which the queue holds for it (enqueue), so that a
 -- down read always has its up and held ends.
@@ -2497,11 +2525,7 @@ fn handle m scene.Msg = {
       }
     } else if kind == scene.MsgEnded then {
       let id = int (try decode scene.Ended m).node
-      if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface && nended < endedkeys.len then {
-        endedkeys[nended] = sent[id].owner
-        nended = nended + 1
-        changed = true
-      }
+      if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface then enqueue Input { kind = EndedInput, owner = sent[id].owner } 1
     } else if kind == scene.MsgRefused then {
       let r = try decode scene.Refused m
       print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"

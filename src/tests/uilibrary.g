@@ -61,6 +61,7 @@ global menuopen bool = false
 global inner bool = false
 global levels int = 0
 global anchorkey int = 0
+global picked int = 0
 
 -- The surface a description's first record is to be followed by the
 -- end of, as a full ring has the kit hear a message while it writes
@@ -286,6 +287,33 @@ fn more = {
           ui.rect ui.Box { w = ui.FILL, h = 20, color = 44 }
         }
       }
+    }
+  } else if mode == 35 then {
+    if shown then {
+      ui.key 1
+      ui.box ui.Box { w = 100, h = 30, color = 81, curve = scene.Linear, duration = 200, exity = 40 } {
+        ui.menu 1 (ref menuopen) ui.Box { w = 80, color = 42 } {
+          ui.show 7 false ui.Box { w = 20, h = 20 }
+          ui.menu 2 (ref inner) ui.Box { w = 70, color = 46 } {
+            ui.rect ui.Box { w = ui.FILL, h = 20, color = 47 }
+          }
+        }
+      }
+    }
+  } else if mode == 36 then {
+    let p = ui.press 9 ui.Box { w = 120, h = 24, color = 82 } { _ =>
+      ui.menu 1 (ref menuopen) ui.Box { w = 90, color = 42 } {
+        let row = ui.press 10 ui.Box { w = ui.FILL, h = 20, color = 83 } { _ => }
+        if row.clicked then {
+          picked = picked + 1
+          menuopen = false
+          ui.again ()
+        }
+      }
+    }
+    if p.clicked then {
+      menuopen = !menuopen
+      ui.again ()
     }
   } else if mode == 23 then {
     ui.text "a label that stays" INK
@@ -999,8 +1027,12 @@ fn surfacesput -> int = {
 -- together are more than the scene takes. A menu whose anchor scrolls
 -- hangs from the group the anchor is in, at the anchor's bottom. One
 -- the compositor ended while a description's records were written is
--- read by the next description. And a menu under a box that went out
--- by a motion went at once.
+-- read by the next description, unless that one closed it. A menu under a box that went out
+-- by a motion went at once, and with one delete what was in it, a menu
+-- and a cell's picture. And an end is read in its turn: a click on the
+-- menu's opener after it opens the menu anew, where the opener's
+-- program turns over an open the end has set false, and a click on a
+-- row before it is the row's.
 fn manymenus = {
   use std.scene.store std.scene
   mode = 30
@@ -1084,7 +1116,56 @@ fn manymenus = {
   }
   assert exits == 1 && deleted leaves.id && records[0].remove && records[0].id == leaves.id && store.surfaces 0 == 0
   menuopen = false
-  print "uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, and one under a box that went out by a motion went at once\n"
+  mode = 35
+  shown = true
+  menuopen = true
+  inner = true
+  frame ()
+  let outer = surface 0
+  let _, pictured = held 7
+  assert store.surfaces 0 == 2 && pictured == 1
+  shown = false
+  frame ()
+  var removes = 0
+  for i in 0..count { if records[i].remove then removes = removes + 1 }
+  let _, unpictured = held 7
+  assert removes == 1 && records[0].remove && records[0].id == outer.id && store.surfaces 0 == 0 && unpictured == 0
+  shown = true
+  frame ()
+  assert store.surfaces 0 == 2
+  shown = false
+  frame ()
+  menuopen = false
+  inner = false
+  frame ()
+  mode = 36
+  menuopen = true
+  picked = 0
+  frame ()
+  let opener = colored 82
+  let first = surface 0
+  ends first.id
+  pointer opener.id scene.PointerDown
+  pointer opener.id scene.PointerUp
+  frame ()
+  assert !menuopen && deleted first.id && store.surfaces 0 == 0
+  frame ()
+  let second = surface 0
+  let row = colored 83
+  assert menuopen && second.id != first.id && store.surfaces 0 == 1 && picked == 0
+  pointer row.id scene.PointerDown
+  pointer row.id scene.PointerUp
+  ends second.id
+  frame ()
+  assert picked == 1 && !menuopen && deleted second.id && store.surfaces 0 == 0
+  menuopen = true
+  frame ()
+  assert menuopen && store.surfaces 0 == 1
+  frame ()
+  assert menuopen && count == 0
+  menuopen = false
+  frame ()
+  print "uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, one under a box that went out by a motion went at once with the menu and the cell's picture in it by one delete, and a click after a menu's end opened it anew where one before it was its row's\n"
 }
 
 -- Menus and shadows (std.ui, "Menus"). A menu is a surface under its

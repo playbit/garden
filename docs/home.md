@@ -517,7 +517,10 @@ there. Its look is its box's and its rows are presses like any other;
 the program that reads a row's click sets `open` false. The compositor
 closes it: at a press outside it, which goes to nobody, at Escape, and
 when another menu opens, any program's. The kit then sets `open` false
-and describes the window once more. While a menu shows, nothing else
+and describes the window once more. It reads the end in its turn with
+the clicks and the keys, so a click made after it, on the button that
+opens the menu say, finds `open` false, and one made before it, on a
+row, is that row's. While a menu shows, nothing else
 hears the pointer or the keys. A description shows four menus, the
 scene's count of surfaces: a fifth is not shown, and the log says so. A
 menu whose anchor scrolls stays at the anchor's edge, and one whose
