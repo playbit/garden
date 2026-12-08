@@ -7,7 +7,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 | To look up | Section |
 |---|---|
 | Tokens, line endings and name lookup | [Lexical](#lexical) · [Semicolons](#semicolons) · [Namespaces and files](#namespaces-and-files) |
-| Declarations, values and control flow | [Types](#types) · [Definitions](#definitions) · [Expressions and statements](#expressions-and-statements) · [Units](#units) |
+| Declarations, values and control flow | [Types](#types) · [Definitions](#definitions) · [Resources](#resources) · [Expressions and statements](#expressions-and-statements) · [Units](#units) |
 | Mutation and lifetime | [Evaluation order](#the-order-of-evaluation) · [Binding and references](#binding-and-references) · [Links](#links) · [Slices](#slices) |
 | System operations and data exchange | [Builtins](#the-abi-generated) · [Message layout](#messages-are-flat) · [Persistent roots](#persistent-roots) |
 | Concurrency and ownership | [Coroutines](#coroutines) · [Handles](#handles) · [Channels](#channels) · [Actors](#actors) |
@@ -15,8 +15,8 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 
 ## 1) Program model
 
-- The unit of definition is a function, type, constant, global or persistent
-  root. Definitions resolve independently of file order. The source graph
+- The unit of definition is a function, type, constant, global, persistent
+  root or resource. Definitions resolve independently of file order. The source graph
   stores their canonical text and resolved references.
 - G compiles to C11 against the cell runtime. The compiler specializes generic
   functions and types and checks the whole program. Function calls cannot recurse.
@@ -267,12 +267,9 @@ fn twice x T -> T = x + x
 fn each n int, body (fn int) = { for i in 0..n { body i } }
 ```
 
-- **Resource.** `resource GRADIENT "shaders/day.wgsl"` declares a read-only
-  `slice byte`. The path is relative to the working tree's filesystem grant.
-  The source service binds the raw SHA-256 and length of that revision.
-  `resource` remains available as a local or field name. Checking and hashing
-  a stored declaration use its binding. Before initialization each reachable resource becomes a read-only
-  slice of the exact bound bytes. [Executable resources](file_system.md#g-source-assets-and-resource).
+- **Resource.** `resource GRADIENT "shaders/day.wgsl"` names a file of the
+  source tree. In the program `GRADIENT` is a `str` of that file's bytes.
+  [Resources](#resources)
 - **Function.** `fn f p T, q U -> R = expr`. Commas separate parameters and
   result types. Omit `->` for no result. A function has a body. A [builtin declaration](#the-abi-generated) omits it. A program entry has no parameters and no result.
 - **Generic function.** An untyped parameter introduces a type variable.
@@ -387,6 +384,77 @@ accepts exactly 32 bytes. The hash carries no proof of the program’s existence
 Programs may receive, store, encode and spawn these values. Compiling
 `prog f` embeds the 32-byte hash. Only a function call, `spawn coro` or
 `spawn cell` makes the target's implementation part of the caller's executable.
+
+### Resources
+
+A resource gives a program the bytes of a file, such as a font, a shader or
+a certificate, without copying them into its source or its executable.
+
+```
+resource FONT "std/text/inter.ttf" = v1 "dc044af5e52fb511d42e7e07407a70b9aab288f090595655dab87617893b5f71" 78776
+```
+
+The declaration is the word `resource`, an upper-case name, a string
+literal path and a binding. The path is relative to the root of the source
+tree, `src/` in this repository, and not to the declaring file:
+`src/std/text/inter.g` declares `"std/text/inter.ttf"`. The binding
+`= v1 "DIGEST" LENGTH` records the SHA-256 of the file's raw bytes as 64
+lowercase hexadecimal digits and their length in decimal. `resource` is a
+word only at the start of a top-level definition. Elsewhere it is an
+ordinary name, so `let resource = GRADIENT` and a field named `resource`
+are valid.
+
+**Binding.** The compiler never opens the file. It trusts the binding,
+and a reachable declaration without one is `E007` (`asset needs a bound
+file revision`). A declaration the program does not reach needs no binding.
+Write a new declaration without one. Importing text into the source graph
+binds each of its declarations from the file at its path, and an export
+writes the bound form back. [Local G source resources](running.md#local-g-source-resources).
+A tool that generates the file can write the binding itself, as
+`tools/ui-assets/inter.py` does for `FONT`.
+
+**Value.** A resource is a `str`, a read-only `slice byte`, wherever its
+name is used: index it, slice it, take its `len`, loop over it, pass it, or
+store it in a global or a record. Writing an element is `E014`,
+as for any slice. The bytes are mapped read-only for the life of the cell,
+so the slice never dangles and global initializers can read it. A resource
+is not a constant: `const C str = FONT` is `E010`.
+
+**Slots.** The compiler lists the resources the program reaches in bytewise
+order of their full names, one slot each. Two declarations of one file are
+two slots. `lang assets src <program>` prints each slot's number, full name,
+digest and length. The executable records each slot's digest and length,
+and a binding hash over the program's code hash and its ordered paths.
+At start init supplies one read-only Memory object holding every slot's
+bytes in slot order, checked against the executable. The runtime lends each
+slot as a slice before any global initializer runs. A writable mapping ends
+the cell with `SYS_E_RIGHTS` and one shorter than the slots with
+`SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and a
+same-binary spawn inherits its parent's. Init gets the bytes from the
+source service, which retains each bound revision, or from the system
+image's public catalog, the Makefile's `SYSTEM_ASSETS`.
+[Executable resources](file_system.md#g-source-assets-and-resource)
+
+```mermaid
+flowchart LR
+    D["resource NAME path"] -->|import binds digest and length| G["source graph"]
+    G -->|compile: slots in name order| X["executable manifest"]
+    X -->|start: bytes by digest| I["init"]
+    I -->|one read-only Memory| C["cell: a str per slot"]
+```
+
+**Identity.** A resource's code hash is its digest and length, and its path
+belongs to the text hash. [The two hashes](#the-two-hashes). New bytes
+change the code hash of every definition that uses them. Moving or
+renaming the file keeps the code hash but yields a distinct executable,
+whose binding hash names the new path.
+
+| Resource rule | Limit and failure |
+|---|---|
+| Declarations | 128 in one compiled tree. More is `E004`. |
+| Path | The decoded string is at most 4,096 bytes of valid UTF-8 without NUL. Each `/`-separated component has 1 to 255 bytes and is not `.` or `..`, so a path cannot start or end with `/`. Otherwise `E001`. |
+| Path in the source graph | The file name is not hidden and does not end in `.g`. Each directory is a namespace name, at most eight deep and 64 bytes each. [Mirror rules](running.md#local-g-source-resources) |
+| Bytes | The length is at most 2⁶³ − 1. All slots of a program share one read-only mapping. |
 
 ### Zero values
 
