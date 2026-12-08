@@ -204,14 +204,14 @@ A box's coverage is one function per pixel: the area of the pixel the
 box covers, round corners included, in closed form (m7.md 7,
 "Coverage"). The walk still trims a quad to
 its rectangular clip, so decision 29 holds. Each instance names at most
-one rounded clip, which today is a CELL node's. A second rounded clip
-around it makes the inner group a layer.
+two rounded clips, a group's or a CELL node's, one inside the other. A
+third around them makes the innermost group a layer (3.5).
 
 ### 3.4 Motion and frames
 
 A node's motion names a curve, a duration and a bounce. It applies to
 every animatable field whose target this put changes: position, size,
-scroll, radii and color. Opacity joins them with the scopes of 3.5.
+scroll, radii and color, a group's opacity among them (3.5).
 
 - **Curves.** A spring by duration and bounce in closed form, and CSS's
   four cubic curves and the straight line.
@@ -237,21 +237,27 @@ and moves with what is in it: the library gives it a group of its own
 
 ### 3.5 Scopes and layers
 
-A GROUP moves, clips and scrolls its children. It gains opacity and a
-corner radius for its clip.
+A GROUP moves, clips and scrolls its children, clips them at its
+corners' radii, and shows them at its opacity as one thing
+(cell/scene.h, "Scopes").
 
 ```mermaid
 flowchart TB
-  G["group with opacity or a rounded clip"] --> Q{"needs a target?"}
-  Q -- "opacity 1, or children<br/>do not overlap" --> I["inline: opacity multiplies<br/>each child's paint"]
-  Q -- "opacity below 1 and<br/>children overlap" --> T["children into a pooled<br/>RGBA16Float target"]
-  T --> K["one texture paint<br/>at the group's opacity"]
+  G["group with an opacity or a rounded clip"] --> Q{"needs a target?"}
+  Q -- "opacity 1, or what it draws<br/>does not overlap" --> I["inline: the opacity multiplies<br/>each draw"]
+  Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
+  Q -- "opacity below 1 and<br/>two draws overlap" --> T["what is under it into a<br/>target of the frame's format"]
+  Q -- "rounded clip inside<br/>two others" --> T
+  T --> K["one texture paint in its place,<br/>at the group's opacity"]
 ```
 
-The decision is made on the snapshot's rows before anything is sent.
-Targets come from a pool with a fixed byte limit. A scope the pool cannot
-serve is drawn inline and the log says so. A frame with no isolated scope
-makes no target and no extra pass.
+The decision is made on the frame's rows before anything is sent
+(`std.scene.store.closescope`). A frame has 16 rounded clips and 8
+targets of 64 MiB together, each kept from frame to frame while its
+group's size stays within 64 pixels. A group past those is drawn with
+a square clip, or with its opacity on each draw, and the log says so
+once. A frame with no isolated scope makes no target and no extra pass.
+[What a frame with scopes costs](measurements/ui-scopes.md)
 
 ### 3.6 The canvas
 
@@ -462,13 +468,12 @@ step's caller. Home follows its design in Figma, the file home.md names.
 | Step | Change | Done when |
 |---|---|---|
 | 5 | The rest of the scene's own behaviour (3.9): plain text fields (3.10) with the state for focus | They have a gallery page and a scripted input test. A typed character costs the program no turn. Home's composer uses them, and `std.ui`'s own editing is gone |
-| 6 | Scopes (3.5): group opacity and rounded clip | Two overlapping half-opaque children under a half-opaque group give the composite's pixel. A frame without such a group makes no target |
 | 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
 | 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 5 to 8 come next, in any order.
+Steps 5, 7 and 8 come next, in any order.
 
 ## 5) Left out, by name
 

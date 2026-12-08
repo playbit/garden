@@ -557,7 +557,10 @@ has the keys without a click.
 
 **Scene nodes.** A box with a colour or a border is a BOX, its corners
 `radius` round; a box that clips or scrolls is a GROUP holding its
-content; text is GLYPH_RUN nodes, a row's shaped glyphs in as many as
+content, which it clips at those corners; a box with a `fade` is a
+GROUP with an opacity over its BOX and its content, which the
+compositor shows as one thing less that much (cell/scene.h, "Scopes");
+text is GLYPH_RUN nodes, a row's shaped glyphs in as many as
 their records need; an icon is a BOX that its image
 fills; a cell's picture is a CELL node, its corners the box's radius
 round, known by the cell and not by its place, so that a picture that
@@ -733,10 +736,7 @@ newest messages that fit and reports how many earlier messages it omitted.
 a cell's picture 6, a bubble and the composer 16, the composer's chip 12
 (`sys.home.look`). A button's outline is its box's border.
 
-**What the compositor does not draw yet**, and so Home does without: a
-rounded clip of a group, so what scrolls in a card is cut square at the
-card's corners, and opacity of a group.
-[The plan that changes this](ui_plan.md) · [The gallery](../src/sys/ui_gallery.g)
+[The plan](ui_plan.md) · [The gallery](../src/sys/ui_gallery.g)
 
 ## 6) Home's reach
 
