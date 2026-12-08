@@ -10,7 +10,7 @@
 -- run: compositor: cell 0: an edit of field 1 dropped: its revision is too old to follow, its range was typed into in too many places since, or the field has no room
 -- run: compositor: cell 0: text for field 1 dropped: not text the field holds, or more than it has room for
 -- run: compositor: cell 0: a copy from field 1 dropped: the text before it is not read yet
--- run: scenefield: a field's node was refused for a flag, a row of no height or too much, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many and was no secret of many, a text was counted for its client alone and erased when its last part went and when the client did, a cut took its selection from a text past its limit, and the records of one present were refused once they had a quarter of a megabyte of text worked over
+-- run: scenefield: a field's node was refused for a flag, a row of no height or too much, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many and was no secret of many, a text was counted for its client alone and erased when its last part went and when the client did, a cut took its selection from a text past its limit, and the records and puts of one present were refused once they had a megabyte of text worked over, which eight puts of the longest text are not and a ring of edits to short lines is, and the display owner's own were not counted
 fn said e int, s str -> bool = {
   use std.scene.field
   if field.fields[e].len != s.len then return false
@@ -581,6 +581,14 @@ fn more d std.scene.FieldDone, s str, size int -> std.scene.RefusalReason = {
   reason
 }
 
+-- What the host makes of a put of node n that is a record of client
+-- 0's ring, in the present the last record was of.
+fn putmore n std.scene.Node -> std.scene.RefusalReason = {
+  var v = arr 256 byte
+  store v 0 n
+  std.scene.host.applied 0 std.scene.host.RecordHead { kind = u32 std.scene.NodePut } v 0 std.scene.NODE_BYTES
+}
+
 fn op verb std.scene.FieldVerb, revision u32, start u32, end u32, s str -> std.scene.RefusalReason = done std.scene.FieldDone { id = 1, verb = verb, revision = revision, start = start, end = end, size = u32 s.len } s (std.scene.FIELD_BYTES + s.len)
 
 -- The node.
@@ -694,16 +702,47 @@ fn rules = {
   let one = scene.FieldDone { id = 4, verb = scene.FieldEdit, revision = stale, end = 1, size = 1 }
   assert done one "b" (scene.FIELD_BYTES + 1) == scene.NoReason && field.work > 60000
   var took = 1
-  while took < 8 && more one "b" (scene.FIELD_BYTES + 1) == scene.NoReason { took = took + 1 }
-  assert took <= 4 && field.work > scene.FIELD_WORK && field.fields[four].len == 60000 + took - 1
+  while took < 40 && more one "b" (scene.FIELD_BYTES + 1) == scene.NoReason { took = took + 1 }
+  assert took <= 10 && field.work > scene.FIELD_WORK && field.fields[four].len == 60000 + took - 1
   assert more scene.FieldDone { id = 4, verb = scene.FieldFocus } "" scene.FIELD_BYTES == scene.BadFull && field.chosen[0] - 1 != four
   assert more scene.FieldDone { id = 4, verb = scene.FieldRead } "" scene.FIELD_BYTES == scene.BadId
+  var wide = fieldnode 4
+  wide.w = 120
+  assert putmore wide == scene.BadFull && field.fields[four].room == 92 * 64
+  assert host.fielddone 0 scene.FieldDone { id = 4, verb = scene.FieldBlur } "" == scene.NoReason && put (fieldnode 4) == scene.NoReason
   assert done scene.FieldDone { id = 4, verb = scene.FieldFocus } "" scene.FIELD_BYTES == scene.NoReason && field.chosen[0] - 1 == four
+  assert field.set four 0 field.fields[four].len long[0..65536]
+  field.work = 0
+  var puts = 0
+  while puts < 40 && putmore wide == scene.NoReason {
+    puts = puts + 1
+    wide.w = if puts % 2 == 0 then 120 else 110
+  }
+  assert puts >= 8 && puts <= 10 && field.work > scene.FIELD_WORK
+  field.work = 0
+  assert putmore wide == scene.NoReason
   assert store.delete 0 4 && field.text[four * field.TEXT] == 0
+  var lines = fieldnode 4
+  lines.field = scene.FIELD_MULTI
+  lines.h = 104
+  lines.w = 300
+  for i in 0..60000 { if i % 16 == 15 then long[i] = 10 }
+  assert put lines == scene.NoReason && field.set (field.of 0 4) 0 0 long[0..60000]
+  for i in 0..60000 { long[i] = 97 }
+  let short = field.of 0 4
+  field.work = 0
+  var moved = 0
+  var full = false
+  while moved < 21800 && !full {
+    let d = scene.FieldDone { id = 4, verb = scene.FieldEdit, revision = field.fields[short].revision, end = 1, size = 1 }
+    if more d "b" (scene.FIELD_BYTES + 1) == scene.NoReason then moved = moved + 1 else full = true
+  }
+  assert moved > 1000 && moved < 8000 && field.work > scene.FIELD_WORK && field.fields[short].rows == 3751
+  assert store.delete 0 4
   let far = field.make 1 1
   assert far == field.FIELDS && host.take 1 far scene.TEXT_SUBMIT 0 && host.transfers[1].serial == 1 && host.transfers[0].serial == 3
   host.untake 1
   host.untake 0
   field.clear 1
-  print "scenefield: a field's node was refused for a flag, a row of no height or too much, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many and was no secret of many, a text was counted for its client alone and erased when its last part went and when the client did, a cut took its selection from a text past its limit, and the records of one present were refused once they had a quarter of a megabyte of text worked over\n"
+  print "scenefield: a field's node was refused for a flag, a row of no height or too much, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many and was no secret of many, a text was counted for its client alone and erased when its last part went and when the client did, a cut took its selection from a text past its limit, and the records and puts of one present were refused once they had a megabyte of text worked over, which eight puts of the longest text are not and a ring of edits to short lines is, and the display owner's own were not counted\n"
 }

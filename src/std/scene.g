@@ -226,16 +226,19 @@ type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRu
 -- are how far in from its box, across and down, its text is: the whole
 -- box is the field's to press, and has room for text inside them. A
 -- field is not SECRET and MULTI both. FIELD_WORK is the bytes of field
--- text one present's FIELD records may have the scene work over before
--- one more is refused (BadFull): four times the longest text, since an
--- edit shapes the text it is in and a ring holds 21,800 edits.
+-- text the FIELD puts and records of one present may have the scene
+-- work over before one more is refused (BadFull): what laying out and
+-- showing all eight of a client's fields at their longest shapes, so
+-- that no put of them is refused for the others. An edit shapes the
+-- text it is in, and a put its field's text when its room is another:
+-- a ring holds 21,800 edits and 5,000 puts.
 const FIELD_MULTI u32 = 1
 
 const FIELD_ENTER u32 = 2
 const FIELD_SECRET u32 = 4
 const FIELD_TAKE u32 = 8
 const FIELD_MAX int = 65536
-const FIELD_WORK int = 262144
+const FIELD_WORK int = 1048576
 
 -- How many surfaces a scene holds, and how near a display's edge the
 -- compositor leaves one (cell/scene.h).

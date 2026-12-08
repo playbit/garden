@@ -317,8 +317,9 @@ global sent arr 7 bool = arr 7 bool
 
 -- The bytes of text shaped for the fields since whoever counts last
 -- set it to 0: what an edit costs is the text it has shaped, a single
--- line's whole text and a multi-line field's paragraph, and a program's
--- records are taken by that count (std.scene.FIELD_WORK).
+-- line's whole text and a multi-line field's paragraph, and what a
+-- put that changes a field's room costs is all of its text. A client's
+-- puts and records are taken by that count (std.scene.host.applied).
 global work int = 0
 
 -- A run of the text s at field e's weight, with the colour font's

@@ -524,8 +524,8 @@ fn drain c ref PeerCaps, k int = {
   }
 }
 
--- A present's FIELD records are taken by the text they work over
--- (fielddone, FIELD_WORK), counted from here.
+-- What a present does to fields is taken by the text it has the scene
+-- work over (applied, FIELD_WORK), counted from here.
 fn drainring c ref PeerCaps, k int, v view byte = {
   if load u32 v 0 != RING_MAGIC || load u32 v 4 != u32 RING_SIZE then {
     dropclient c k
@@ -579,11 +579,23 @@ fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
 -- into each place that calls it.
 -- The ring is the client's to write still: the bytes are checked
 -- and used as they are in a copy of them here.
+-- A FIELD's put and a FIELD record but a READ are refused (BadFull)
+-- once the records of this present had FIELD_WORK bytes of field text
+-- worked over (field.work, which drainring sets to 0): a put that
+-- changes a field's room or look lays its text out again, and an edit
+-- shapes the text it is in, so a ring of them is minutes of this cell
+-- with no bound. The bytes shaped are counted where they are shaped; a
+-- record counts a 256th of its field's text and its own besides, for
+-- the bytes it moves, moving one being about that much of shaping one
+-- (docs/measurements/ui-fields.md). The bound is on what a ring
+-- brings: the display owner's own puts and records come another way
+-- (sys.desktop.localcommand) and are not counted.
 fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason = {
   if r.kind == u32 NodePut then {
     if size < NODE_BYTES then return BadText
     if let n = decode Node v[off..off + NODE_BYTES] then {
       if NODE_BYTES + int n.textsize > size then return BadText
+      if n.kind == Field && field.work > FIELD_WORK then return BadFull
       return store.put k n v (off + NODE_BYTES) (cellcheck k n)
     }
     return BadKind
@@ -602,6 +614,11 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
     if let d = decode FieldDone v[off..off + FIELD_BYTES] then {
       let n = int d.size
       if n > field.TEXT || FIELD_BYTES + n > size then return BadText
+      if d.verb != FieldRead then {
+        if field.work > FIELD_WORK then return BadFull
+        let e = field.of k d.id
+        if e >= 0 then field.work = field.work + (field.fields[e].len + n) / 256
+      }
       for i in 0..n { given[i] = v[off + FIELD_BYTES + i] }
       let reason = fielddone k d given[0..n]
       erasebytes given[0..n]
@@ -676,12 +693,9 @@ fn untake k int = {
 -- record is refused for what its program could have known was wrong: a
 -- node that is no field of its, a part of a text it is not being told,
 -- a revision its field never had, bytes a field does not hold, a word
--- its verb does not read that is not zero, and a record after those of
--- its present that had FIELD_WORK bytes of text worked over (BadFull):
--- each counts its field's text and its own, and what it has shaped.
--- What it could not know is no refusal, and is dropped with a line: an
--- edit against a revision too old to follow, or one the field has no
--- room for.
+-- its verb does not read that is not zero. What it could not know is
+-- no refusal, and is dropped with a line: an edit against a revision
+-- too old to follow, or one the field has no room for.
 fn fielddone k int, d FieldDone, s str -> RefusalReason = {
   let ranged = d.verb == FieldEdit
   let counted = ranged || d.verb == FieldRead
@@ -697,8 +711,6 @@ fn fielddone k int, d FieldDone, s str -> RefusalReason = {
   let e = field.of k d.id
   if e < 0 then return BadId
   let f = ref field.fields[e]
-  if field.work > FIELD_WORK then return BadFull
-  field.work = field.work + f.len + s.len
   if !hidden k then dirty = true
   if d.verb == FieldBlur then {
     if field.chosen[k] - 1 == e then {
