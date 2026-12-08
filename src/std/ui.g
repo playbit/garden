@@ -95,7 +95,7 @@
 --     std.ui.park (ref f)                field f's text kept though this description
 --                                    shows nothing of it
 --     std.ui.paste (ref f) s str         s in place of f's selection, as the person's
---                                    own edit
+--                                    own edit, as far as f has room for it
 --     std.ui.selectall (ref f)           f has the keys and all of its text selected:
 --                                    a paste after it takes the text's place
 --     std.ui.ask (ref f)                 f's text asked for: a description after this
@@ -1380,7 +1380,8 @@ fn fieldssent = {
 }
 
 -- s in place of field f's selection, as the person's own edit: what a
--- paste gives. Nothing for a field no description has had.
+-- paste gives. A text longer than the field has room for goes in as
+-- far as it fits. Nothing for a field no description has had.
 fn paste f ref Field, s str = if f.id != 0 then fieldop FieldOut { id = f.id, verb = scene.FieldInsert } s
 
 -- Field f has the keys, with all of its text selected: a paste after
@@ -3089,8 +3090,10 @@ fn grab = { grabbing = true }
 
 -- A message from the compositor: a frame shown, the tile's new size, the
 -- pointer, a key, a scroll group moved, a menu ended, what a field
--- says, a part of a field's text, or a refusal, which is a bug of the
--- kit's and ends the cell.
+-- says, a part of a field's text, or a refusal, which ends the cell: a
+-- bug of the kit's, or a description that had the scene work over more
+-- field text than it takes of one present (std.scene.FIELD_WORK), ten
+-- changes to a line of 64 KiB.
 fn handle m scene.Msg = {
   if let kind = scene.kind m then {
     if kind == scene.MsgFrame then {
