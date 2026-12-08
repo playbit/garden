@@ -387,9 +387,9 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     resource = ri + 1
   }
   if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
-  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT | NODE_QUIET | NODE_STATES)) != 0 then return BadKind
+  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT | NODE_QUIET | NODE_STATES | NODE_OPACITY)) != 0 then return BadKind
   if r.flags & NODE_DIM != 0 && r.kind != Cell then return BadKind
-  if r.flags & NODE_QUIET != 0 && r.flags & NODE_INPUT == 0 || r.flags & NODE_STATES != 0 && r.kind != Group then return BadKind
+  if r.flags & NODE_QUIET != 0 && r.flags & NODE_INPUT == 0 || r.flags & (NODE_STATES | NODE_OPACITY) != 0 && r.kind != Group then return BadKind
   if int r.textsize > TEXT_MAX || r.kind != Text && r.kind != GlyphRun && r.textsize != 0 then return BadText
   var payload = arr TEXT_MAX byte
   if r.textsize != 0 then {
@@ -492,10 +492,12 @@ fn plain r scene.Node -> bool = {
   if r.kind != GlyphRun && r.saidsize != 0 then return false
   for i in 0..4 {
     if !image && r.source[i] != 0 then return false
-    if !box && r.kind != Cell && r.radii[i] != 0 then return false
+    if !box && r.kind != Cell && r.kind != Group && r.radii[i] != 0 then return false
+    if r.kind == Group && (r.w == 0 || r.h == 0) && r.radii[i] != 0 then return false
   }
   if !box && (r.bordercolor != 0 || r.border != 0 || r.paint != ColorPaint) then return false
-  if (r.kind == Group || r.kind == Cell || r.kind == Surface || image) && r.color != 0 then return false
+  if (r.kind == Cell || r.kind == Surface || image) && r.color != 0 then return false
+  if r.kind == Group && r.color & (if r.flags & NODE_OPACITY != 0 then u64 0x0000FFFFFFFFFFFF else 0xFFFFFFFFFFFFFFFF) != 0 then return false
   if r.kind != Group && (r.scrollx != 0 || r.scrolly != 0) then return false
   if r.flags & NODE_SCROLL == 0 && (r.contentw != 0 || r.contenth != 0) then return false
   if r.kind != GlyphRun && (r.em != 0 || r.weight != 0) then return false
@@ -776,7 +778,9 @@ fn straight p ref arr 18 f32, o int -> u64 = {
   color
 }
 
--- A record's 18 numbers.
+-- A record's 18 numbers. A group that says no opacity has all of it:
+-- its color's alpha is 1 among them, so that an opacity a put gives
+-- or takes moves from and to none, and not from and to nothing shown.
 fn pose r scene.Node -> arr 18 f32 = {
   var p = arr 18 f32
   p[0] = r.x
@@ -788,12 +792,14 @@ fn pose r scene.Node -> arr 18 f32 = {
   for c in 0..4 { p[6 + c] = r.radii[c] }
   premultiply p 10 r.color
   premultiply p 14 r.bordercolor
+  if r.kind == Group && r.flags & NODE_OPACITY == 0 then p[13] = 1
   p
 }
 
 -- Node i's record as the last frame showed it: its size, radii and
 -- colors where its motions have them. Its position and scroll a frame
--- takes from cur.
+-- takes from cur. A group whose opacity moves has one, whatever its
+-- record says: the one it is at.
 fn shown i int -> scene.Node = {
   var n = nodes[i].n
   n.w = nodes[i].cur[2]
@@ -803,6 +809,7 @@ fn shown i int -> scene.Node = {
   if nodes[i].tracks[4].curve != NoCurve then {
     n.color = straight nodes[i].cur 10
     n.bordercolor = straight nodes[i].cur 14
+    if n.kind == Group then n.flags = n.flags | NODE_OPACITY
   } else if st >= 0 && styles[st].fields & STATE_COLOR != 0 && colored n then n.color = styles[st].color
   if st >= 0 && styles[st].fields & STATE_SOURCE != 0 && n.kind == Box && n.paint == ImagePaint && sourcefits (int nodes[i].resource - 1) styles[st].source then n.source = styles[st].source
   if n.w < 0 then n.w = 0
@@ -1640,7 +1647,37 @@ type Placed = rec
   input bool,
   quiet bool,
   dim bool,
-  embed bool
+  embed bool,
+  fade f32
+
+-- A group whose content a frame draws as one picture (cell/scene.h,
+-- "Scopes"): the rows of what is in it, first up to end; the clip its
+-- picture is drawn inside, the group's parent's, and the clip of what
+-- is in it; how much of it the group's opacity takes away; whether it
+-- is one because its rounded clip is inside another; and, once the
+-- walk has left it, whether it has a picture (used) and the picture's
+-- first pixel in the frame and its size in pixels.
+type Scope = rec
+  first int,
+  end int,
+  outer paint.Clip,
+  inner paint.Clip,
+  fade f32,
+  forced bool,
+  used bool,
+  px int,
+  py int,
+  pw int,
+  ph int
+
+-- How many groups of a frame have a picture, and the bytes of their
+-- pictures together, each counted as it is made: its sides up to a
+-- multiple of TARGET_SIDE pixels, eight bytes a pixel. Two displays of
+-- 2560 by 1600.
+const TARGETS int = 8
+
+const TARGET_BYTES int = 67108864
+const TARGET_SIDE int = 64
 
 -- Frame id frozen: the scenes' nodes where their motions have them, in
 -- the order they are drawn, each with its place, its clip and the
@@ -1661,8 +1698,11 @@ type Frame = rec
   ux f32,
   uy f32,
   faces arr 192 text.Face,
-  rounds arr 7 paint.Round,
-  roundn int
+  rounds arr 16 paint.Round,
+  roundn int,
+  scopes arr 48 Scope,
+  scopen int,
+  targetbytes int
 
 -- Frame f begun as frame id, no rows in it and no motion counted yet.
 fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
@@ -1671,6 +1711,8 @@ fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
   f.ux = ux
   f.uy = uy
   f.roundn = 0
+  f.scopen = 0
+  f.targetbytes = 0
   f.above = 0
   ndeferred = 0
   trim f.rows
@@ -1720,12 +1762,15 @@ type Walk = rec
   slot int,
   dim bool,
   bar int,
+  close int,
   region u32
 
 -- The walks' stack: a node's next sibling, its first child and, for a
 -- scroll group whose bars show, the bars to place after what is in it
--- (bar is one more than its index), per level.
-global walks arr 100 Walk = arr 100 Walk
+-- (bar is one more than its index) and, for a group that may need a
+-- picture, the entry that ends its scope after those (close is one more
+-- than the scope's index), per level.
+global walks arr 136 Walk = arr 136 Walk
 
 -- Scene k into frame f's rows after those placed, from the origin of
 -- clip, which is what is visible of it, each row's tree record in
@@ -1803,6 +1848,10 @@ fn walk f ref Frame, region u32 = {
       placebars f e
       continue
     }
+    if e.close != 0 then {
+      closescope f (e.close - 1)
+      continue
+    }
     if e.id == 0 then continue
     let i = node e.slot (u32 e.id)
     if nodes[i].n.kind == Surface then {
@@ -1844,6 +1893,23 @@ fn walk f ref Frame, region u32 = {
     if nodes[i].n.kind == Group then {
       var cl = e.k
       if w != 0 && h != 0 then cl = paint.clipto cl x y w h
+      var radii = tr.node.radii
+      let most = paint.low w h / 2
+      for c in 0..4 { if radii[c] > most then radii[c] = most }
+      let rounded = (radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0) && cl.x1 > cl.x0 && cl.y1 > cl.y0
+      if rounded && f.roundn < f.rounds.len then {
+        f.rounds[f.roundn] = paint.Round { x, y, x + w, y + h, radii }
+        f.roundn = f.roundn + 1
+        cl.round = if e.k.round != 0 && e.k.round < 256 then f.roundn + e.k.round * 256 else f.roundn
+      } else if rounded then unserved "a rounded clip"
+      let gone = if tr.node.flags & NODE_OPACITY != 0 then f32 (1.0 - unhalf (clampalpha tr.node.color >> 48)) else 0
+      let nested = cl.round != e.k.round && e.k.round >= 256
+      if (gone > 0 || nested) && f.scopen < f.scopes.len then {
+        f.scopes[f.scopen] = Scope { first = f.rows.len, outer = e.k, inner = cl, fade = gone, forced = nested }
+        f.scopen = f.scopen + 1
+        walks[sp] = Walk { close = f.scopen }
+        sp = sp + 1
+      }
       if scroll && barof i >= 0 then {
         walks[sp] = Walk { bar = i + 1, ox = px, oy = py, k = cl, scrollx = sx, scrolly = sy, depth = e.depth + 1, slot = e.slot, dim = e.dim, region = region }
         sp = sp + 1
@@ -1861,8 +1927,8 @@ fn walk f ref Frame, region u32 = {
         if (radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0) && f.roundn < f.rounds.len then {
           f.rounds[f.roundn] = paint.Round { x, y, x + w, y + h, radii }
           f.roundn = f.roundn + 1
-          cl.round = f.roundn
-          f.rows[f.rows.len - 1].clip.round = f.roundn
+          cl.round = if e.k.round != 0 && e.k.round < 256 then f.roundn + e.k.round * 256 else f.roundn
+          f.rows[f.rows.len - 1].clip.round = cl.round
         }
         walks[sp] = Walk { id = roots[s], ox = px, oy = py, k = cl, depth = e.depth + 1, slot = s, dim = e.dim || nodes[i].n.flags & NODE_DIM != 0 }
         sp = sp + 1
@@ -1870,6 +1936,122 @@ fn walk f ref Frame, region u32 = {
     }
   }
 }
+
+-- What a frame could not give a group, said once until a frame gives
+-- every group what it asks: a rounded clip past the frame's ROUNDS, or
+-- a picture past TARGETS or TARGET_BYTES. Such a group is drawn with a
+-- square clip, or with its opacity on each thing in it.
+global short bool = false
+
+fn unserved what str = {
+  if !short then print "scene: a frame has no room for " what " of a group: drawn without\n"
+  short = true
+}
+
+-- What row r of a frame draws, as a rectangle in units inside its clip:
+-- one with nothing in it for a row that draws nothing. A shadow reaches
+-- past its box.
+fn drawnof r ref Placed, scale f32 -> paint.Clip = {
+  let n = ref r.tree.node
+  if n.kind == Group || n.kind == Cell || n.kind == Surface then return paint.Clip { }
+  if n.kind != Box then return paint.Clip { r.tree.visx, r.tree.visy, r.tree.visx + r.tree.visw, r.tree.visy + r.tree.vish, 0 }
+  if n.paint != ImagePaint && clampalpha n.color >> 48 == 0 && (n.blur > 0 || n.border <= 0 || clampalpha n.bordercolor >> 48 == 0) then return paint.Clip { }
+  let m = if n.blur > 0 then paint.REACH * n.blur + 1 / scale else 0
+  paint.clipto r.clip (r.x - m) (r.y - m) (n.w + 2 * m) (n.h + 2 * m)
+}
+
+-- How much is taken away by a and then by b.
+fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
+
+-- The walk has left the group of scope s of frame f: what the rows in
+-- it draw says whether the group needs a picture. One whose rounded
+-- clip is inside another does. One with an opacity does when two of
+-- the things in it overlap, a group in it that has a picture being one
+-- thing, and past 64 things taken to: else the
+-- opacity is put on each row in it, and on the picture of each such
+-- group, and it is a scope no more. A scope the frame has no picture
+-- for is drawn so too, and the log says so.
+fn closescope f ref Frame, s int = {
+  var sc = f.scopes[s]
+  sc.end = f.rows.len
+  var rects = arr 64 paint.Clip
+  var n = 0
+  var overlap = false
+  var b = paint.Clip { }
+  var t = s + 1
+  var j = sc.first
+  while j < sc.end {
+    var d = paint.Clip { }
+    if t < f.scopen && f.scopes[t].first == j then {
+      let held = f.scopes[t]
+      d = paint.Clip { f32 held.px / f.scale, f32 held.py / f.scale, f32 (held.px + held.pw) / f.scale, f32 (held.py + held.ph) / f.scale, 0 }
+      j = held.end
+      while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
+    } else {
+      d = drawnof (ref f.rows[j]) f.scale
+      j = j + 1
+    }
+    if d.x1 <= d.x0 || d.y1 <= d.y0 then continue
+    if n == 0 then b = d else b = paint.Clip { paint.low b.x0 d.x0, paint.low b.y0 d.y0, paint.high b.x1 d.x1, paint.high b.y1 d.y1, 0 }
+    for q in 0..(if n < 64 then n else 64) {
+      if d.x0 < rects[q].x1 && rects[q].x0 < d.x1 && d.y0 < rects[q].y1 && rects[q].y0 < d.y1 then overlap = true
+    }
+    if n < 64 then rects[n] = d else overlap = true
+    n = n + 1
+  }
+  b = paint.clipto sc.inner b.x0 b.y0 (b.x1 - b.x0) (b.y1 - b.y0)
+  var pictured = n != 0 && b.x1 > b.x0 && b.y1 > b.y0 && (sc.forced || overlap)
+  if pictured then {
+    sc.px = under (float (b.x0 * f.scale))
+    sc.py = under (float (b.y0 * f.scale))
+    sc.pw = -under (-float (b.x1 * f.scale)) - sc.px
+    sc.ph = -under (-float (b.y1 * f.scale)) - sc.py
+    let bytes = side sc.pw * side sc.ph * 8
+    var used = 0
+    for q in 0..f.scopen { if f.scopes[q].used then used = used + 1 }
+    if used < TARGETS && f.targetbytes + bytes <= TARGET_BYTES then {
+      f.targetbytes = f.targetbytes + bytes
+      sc.used = true
+      f.scopes[s] = sc
+      return
+    }
+    unserved "a picture"
+  }
+  t = s + 1
+  j = sc.first
+  while j < sc.end && sc.fade > 0 {
+    if t < f.scopen && f.scopes[t].first == j then {
+      f.scopes[t].fade = fades f.scopes[t].fade sc.fade
+      j = f.scopes[t].end
+      while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
+    } else {
+      f.rows[j].fade = fades f.rows[j].fade sc.fade
+      j = j + 1
+    }
+  }
+  for q in s + 1..f.scopen { f.scopes[q - 1] = f.scopes[q] }
+  f.scopen = f.scopen - 1
+}
+
+-- The whole number that is v or the next under it.
+fn under v float -> int = {
+  let t = int v
+  if float t > v then t - 1 else t
+}
+
+-- A picture's side for p pixels: up to a multiple of TARGET_SIDE, so
+-- that a group whose size moves has a new picture every so often and
+-- not every frame.
+fn side p int -> int = (p + TARGET_SIDE - 1) / TARGET_SIDE * TARGET_SIDE
+
+-- The pictures of the frame being drawn: the texture of each scope that
+-- has one, by the scope's place among the frame's, and its sides.
+type Target = rec t paint.Texture, w int, h int
+
+global targets arr 8 Target = arr 8 Target
+
+-- A color with gone of its alpha taken away.
+fn faded color u64, gone f32 -> u64 = if gone == 0 then color else color & 0x0000FFFFFFFFFFFF | tohalf (unhalf (color >> 48) * float (1 - gone)) << 48
 
 -- ---- The hit test (docs/m5.md 4) ----
 
@@ -1888,7 +2070,9 @@ fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i
 -- or of the surface it hangs from, is not what the wheel is over.
 -- A row inside a rounded clip is not at a point the clip's corners cut
 -- off, and neither is the CELL node whose clip it is: there a pick
--- finds what the scene has behind the node.
+-- finds what the scene has behind the node. A row names two such clips
+-- at most: those a third is inside are the clips its group's picture
+-- is drawn inside (Scope), and cut the row as they cut the picture.
 -- The rows of a surface that is open no more, ended or deleted since
 -- the frame was made, are nothing's: an ended surface takes nothing,
 -- from when it is ended and not from the frame without it. A frame
@@ -1916,7 +2100,12 @@ fn pick f ref Frame, x f32, y f32, axis int -> int = {
     let row = ref f.rows[j]
     let t = ref row.tree
     if x < t.visx || y < t.visy || x >= t.visx + t.visw || y >= t.visy + t.vish then continue
-    if row.clip.round != 0 && !inround f.rounds[row.clip.round - 1] x y then continue
+    if !inrounds f row.clip.round x y then continue
+    var cut = false
+    for q in 0..f.scopen {
+      if j >= f.scopes[q].first && j < f.scopes[q].end && !inrounds f f.scopes[q].outer.round x y then cut = true
+    }
+    if cut then continue
     if row.embed || layer >= 0 && row.slot != layer then break
     if axis < 0 then {
       if !row.input then continue
@@ -1929,6 +2118,18 @@ fn pick f ref Frame, x f32, y f32, axis int -> int = {
   }
   best
 }
+
+-- Whether the point x, y is inside the rounded clips of frame f that
+-- round names (std.paint.Clip), none, one or two.
+fn inrounds f ref Frame, round int, x f32, y f32 -> bool = {
+  if round % 256 != 0 && !inround f.rounds[round % 256 - 1] x y then return false
+  round < 256 || inround f.rounds[round / 256 - 1] x y
+}
+
+-- The rounded clips round names less those outer names: what cuts a
+-- row drawn onto the picture of a group whose picture is then drawn
+-- inside outer's clips, so that no clip cuts a thing twice.
+fn roundsin round int, outer int -> int = if outer == 0 then round else if round == outer then 0 else if round >= 256 && round / 256 == outer then round % 256 else round
 
 -- Whether the point x, y is inside a rounded clip: inside its rectangle
 -- and not in what a corner's arc cuts off.
@@ -2030,34 +2231,91 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- for as much of them as the buffer holds, from the textures sync made
 -- for frame f.id. It returns before the last part, so that the caller
 -- draws what it adds over the rows and then calls std.paint.part.
+-- A group that has a picture (Scope) is drawn first, the rows in it
+-- onto its target, a group inside another before that one, and where
+-- its first row comes its picture is drawn in their place, less what
+-- its opacity takes away. What is drawn onto a target is not cut by
+-- the rounded clips its picture is then drawn inside (roundsin). A
+-- target a frame has no scope for is given back.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
-  paint.begin g s f.rounds[0..f.roundn]
-  for i in 0..f.drawn {
-    let r = ref f.rows[i]
-    let n = ref r.tree.node
-    let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
-    if !paint.room most then paint.part g view
-    let dim = if r.dim then paint.FLAG_DIM else u32 0
-    if n.kind == Box then {
-      let b = paint.Box { r.x, r.y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
-      if n.paint == ImagePaint then paint.image r.clip b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else paint.box r.clip b (clampalpha n.color) dim
-    } else if n.kind == Outline && r.tree.vish != 0 then {
-      paint.contour r.clip r.x r.y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
-    } else if n.kind == GlyphRun && r.tree.vish != 0 then {
-      let k = paint.clipto r.clip r.x r.y n.w n.h
-      let placements = r.tree.text[0..int (n.textsize - n.saidsize)]
-      if r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource k r.x r.y n.em (clampalpha n.color) placements dim view else paint.glyphs.run g k r.x r.y n.em n.weight (clampalpha n.color) placements dim view
-    } else if n.kind == Text && r.tree.vish != 0 then {
-      let face = f.faces[r.resource]
-      let bytes = r.tree.text[0..int n.textsize]
-      var pen = 0
-      var offset = 0
-      while offset < bytes.len && r.x + f32 pen < r.clip.x1 {
-        let glyph, next = text.place face bytes offset pen
-        paint.glyph r.clip r.x (r.y + f32 face.baseline) face glyph (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
-        pen = pen + face.cellw
-        offset = next
+  var pass = f.scopen
+  while pass >= 0 {
+    pass = pass - 1
+    var onto = view
+    var i = 0
+    var end = f.drawn
+    var screen = s
+    var px = 0
+    var py = 0
+    var outer = 0
+    if pass >= 0 then {
+      let sc = f.scopes[pass]
+      outer = sc.outer.round
+      let w = side sc.pw
+      let h = side sc.ph
+      if targets[pass].w != w || targets[pass].h != h then {
+        if targets[pass].w != 0 then paint.release g targets[pass].t
+        targets[pass] = Target { paint.target g (u32 w) (u32 h), w, h }
       }
+      onto = targets[pass].t.view
+      i = sc.first
+      end = if sc.end < f.drawn then sc.end else f.drawn
+      screen = paint.Screen { f32 w, f32 h, f.scale }
+      px = sc.px
+      py = sc.py
+    }
+    paint.beginat g screen (f32 px / f.scale) (f32 py / f.scale) f.rounds[0..f.roundn]
+    var inner = pass + 1
+    while i < end {
+      if inner < f.scopen && f.scopes[inner].first == i then {
+        let sc = f.scopes[inner]
+        if !paint.room 1 then paint.part g onto
+        paint.fade sc.fade
+        var k = sc.outer
+        k.round = roundsin k.round outer
+        paint.image k paint.Box { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale } paint.Source { 0, 0, f32 sc.pw, f32 sc.ph } targets[inner].t.group paint.FLAG_PREMULTIPLIED
+        i = sc.end
+        while inner < f.scopen && f.scopes[inner].first < i { inner = inner + 1 }
+        continue
+      }
+      let r = ref f.rows[i]
+      i = i + 1
+      paint.fade r.fade
+      let n = ref r.tree.node
+      let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
+      if !paint.room most then paint.part g onto
+      let dim = if r.dim then paint.FLAG_DIM else u32 0
+      var k = r.clip
+      k.round = roundsin k.round outer
+      if n.kind == Box then {
+        let b = paint.Box { r.x, r.y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
+        if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else paint.box k b (clampalpha n.color) dim
+      } else if n.kind == Outline && r.tree.vish != 0 then {
+        paint.contour k r.x r.y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
+      } else if n.kind == GlyphRun && r.tree.vish != 0 then {
+        let run = paint.clipto k r.x r.y n.w n.h
+        let placements = r.tree.text[0..int (n.textsize - n.saidsize)]
+        if r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource run r.x r.y n.em (faded (clampalpha n.color) r.fade) placements dim onto else paint.glyphs.run g run r.x r.y n.em n.weight (clampalpha n.color) placements dim onto
+      } else if n.kind == Text && r.tree.vish != 0 then {
+        let face = f.faces[r.resource]
+        let bytes = r.tree.text[0..int n.textsize]
+        var pen = 0
+        var offset = 0
+        while offset < bytes.len && r.x + f32 pen < r.clip.x1 {
+          let glyph, next = text.place face bytes offset pen
+          paint.glyph k r.x (r.y + f32 face.baseline) face glyph (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
+          pen = pen + face.cellw
+          offset = next
+        }
+      }
+    }
+    paint.fade 0
+    if pass >= 0 then paint.part g onto
+  }
+  for t in f.scopen..TARGETS {
+    if targets[t].w != 0 then {
+      paint.release g targets[t].t
+      targets[t] = Target { }
     }
   }
 }

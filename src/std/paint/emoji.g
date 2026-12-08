@@ -209,13 +209,13 @@ fn drawrun g ref wgpu.Gpu, font ref Font, fontdata str, clip Clip, x f32, y f32,
   let units = f32 font.face.tt.units
   let scale = em / units
   let colr = font.face.colr
-  var u = Draw { x0 = d * clip.x0, y0 = d * clip.y0, x1 = d * clip.x1, y1 = d * clip.y1, pixel = units / em, width = screen.w, height = screen.h, alpha = alpha, dim = dim }
+  var u = Draw { x0 = d * (clip.x0 - batch.ox), y0 = d * (clip.y0 - batch.oy), x1 = d * (clip.x1 - batch.ox), y1 = d * (clip.y1 - batch.oy), pixel = units / em, width = screen.w, height = screen.h, alpha = alpha, dim = dim }
   for j in 0..placements.len / PLACEMENT {
     use text.color
     let pos = j * PLACEMENT
     let id = int (load u32 placements pos)
-    u.x = f32 ((float x + float (load i32 placements (pos + 4)) / 64.0) * float d)
-    u.y = f32 ((float y + float (load i32 placements (pos + 8)) / 64.0) * float d)
+    u.x = f32 ((float x - float batch.ox + float (load i32 placements (pos + 4)) / 64.0) * float d)
+    u.y = f32 ((float y - float batch.oy + float (load i32 placements (pos + 8)) / 64.0) * float d)
     let found = lookup font.name id
     var clipbox = color.Clip { }
     var ink = color.Clip { }

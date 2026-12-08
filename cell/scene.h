@@ -70,7 +70,7 @@
 
 /* ---- Nodes ---------------------------------------------------------------- */
 
-#define SCENE_NODE_GROUP 1 /* moves, scrolls and optionally clips its children */
+#define SCENE_NODE_GROUP 1 /* moves, scrolls, clips and fades its children ("Scopes") */
 /* BOX: a rectangle of w x h with four corner radii. Its fill is its paint
  * and its border a band of border units inside its edge, in
  * border_color, over the fill. A radius is cut to half the shorter side.
@@ -196,6 +196,40 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 #define SCENE_NODE_QUIET 0x10
 /* group: what is under it shows its states together (below, "States"). */
 #define SCENE_NODE_STATES 0x20
+/* group: its color's alpha is its opacity (below, "Scopes"). */
+#define SCENE_NODE_OPACITY 0x40
+
+/* Scopes. A group shows what is under it inside its clip and at its
+ * opacity.
+ *
+ * A group that clips, w and h both nonzero, clips to its radii too:
+ * each is cut to half the shorter side, as a box's, and in a corner the
+ * radii cut off the pointer reaches what is behind the group. The radii
+ * move with a put's curve, as a box's do. A group that does not clip
+ * has none: its radii are zero.
+ *
+ * A group that says SCENE_NODE_OPACITY has an opacity, the alpha of its
+ * color, whose other three numbers are zero; a group that does not say
+ * so has no color. What is under the group is shown as one thing at
+ * that opacity: a node that covers another under the group covers it as
+ * it does at full opacity, and neither shows through the other, as each
+ * would were its own color's alpha lowered. The opacity moves with a
+ * put's curve, as a color does. It changes nothing of the input: a
+ * group at opacity 0 takes the pointer as it does at 1.
+ *
+ * What it costs. The compositor draws what is under a group onto a
+ * texture of its own, and that texture in its place, only where the
+ * picture needs it: for a group whose opacity is under 1 when two of
+ * the things under it that draw overlap, and for a group whose rounded
+ * clip is inside two others. Any other group's opacity is multiplied
+ * into each thing under it and its rounded clip into each thing's
+ * coverage, and a frame with no group of the first two kinds has no
+ * such texture and no pass for one. A frame
+ * has 16 rounded clips at most, the CELL nodes' among them, and 8 such
+ * textures of 64 MiB together. A group past those is drawn with a
+ * square clip, or with its opacity on each thing under it, and the
+ * compositor's log says so once. The glyphs of a COLOR_FONT are cut by
+ * a rounded clip's rectangle and not by its corners. */
 
 /* Motion. A put of a node that is already there moves each thing of it
  * the put changes, by the put's curve: its position, its size, its
@@ -242,24 +276,24 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  *
  * A field that a node's kind does not name below is zero, as a number: a
  * binary32's negative zero is zero. */
-struct scene_node {              /* 192 bytes, then text_size bytes: UTF-8, or glyph placements */
-                                 /* and the said_size bytes they say */
-    uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
-    uint32_t parent;             /* 0 the root, or a node of this client */
-    uint32_t kind;               /* SCENE_NODE_* */
-    uint32_t order;              /* among siblings, lowest first; ties by id */
-    float    x, y;               /* from the parent's origin and scroll */
-    float    w, h;               /* group: the clip when both are nonzero; box, outline: size; */
-                                 /* glyph run: bounds; cell: the tile; surface: what is kept */
-                                 /* on the display */
-    float    radii[4];           /* box, cell: the corners' radii, from the top left clockwise */
-    uint64_t color;              /* box: a COLOR paint's fill; text, outline, glyph run: the ink */
-    uint64_t border_color;       /* box: its border's */
-    float    border;             /* box: the border's width; 0 for none */
-    uint32_t paint;              /* box: SCENE_PAINT_* */
-    float    source[4];          /* IMAGE paint: the part of the image drawn, x, y, w, h */
-                                 /* in its pixels */
-    float    scroll_x, scroll_y; /* group: added to every child's position */
+struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph placements */
+                           /* and the said_size bytes they say */
+    uint32_t id;           /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
+    uint32_t parent;       /* 0 the root, or a node of this client */
+    uint32_t kind;         /* SCENE_NODE_* */
+    uint32_t order;        /* among siblings, lowest first; ties by id */
+    float    x, y;         /* from the parent's origin and scroll */
+    float    w, h;         /* group: the clip when both are nonzero; box, outline: size; */
+                           /* glyph run: bounds; cell: the tile; surface: what is kept */
+                           /* on the display */
+    float    radii[4];     /* box, cell, group: the corners' radii, from the top left clockwise */
+    uint64_t color;        /* box: a COLOR paint's fill; text, outline, glyph run: the ink */
+    uint64_t border_color; /* box: its border's */
+    float    border;       /* box: the border's width; 0 for none */
+    uint32_t paint;        /* box: SCENE_PAINT_* */
+    float    source[4];    /* IMAGE paint: the part of the image drawn, x, y, w, h */
+                           /* in its pixels */
+    float    scroll_x, scroll_y;   /* group: added to every child's position */
     float    content_w, content_h; /* SCROLL: the content's size */
     float    em;                   /* glyph run: the em's size in units, 1..256 */
     uint32_t weight;       /* glyph run: Inter's F2DOT14 weight + 16384; 0 for a color font */

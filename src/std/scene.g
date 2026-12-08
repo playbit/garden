@@ -186,6 +186,7 @@ const NODE_DIM u32 = 4
 const NODE_EXIT u32 = 8
 const NODE_QUIET u32 = 16
 const NODE_STATES u32 = 32
+const NODE_OPACITY u32 = 64
 
 -- How a node looks in a state (cell/scene.h, "States"): hovered, while
 -- the pointer is on the node that takes input, or pressed, while a
