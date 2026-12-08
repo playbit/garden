@@ -141,7 +141,38 @@ fn main = {
   let beside = host.pickframe round 150 150 (-1)
   assert over.slot == 0 && over.node == 9 && beside.slot == 0 && beside.node == 7
   assert store.put 0 scene.Node { id = 1, kind = scene.Cell, w = 10, h = 10, cell = 13 } "" 0 scene.NoReason == scene.BadParent
-  print "scenepick: sibling wheel and pointer hits, node replacement, slot reuse, focus across a pending hide, number and kind refusals, fractional picks and a rounded cell's corners passed\n"
+  heldkey ()
+  print "scenepick: sibling wheel and pointer hits, node replacement, slot reuse, focus across a pending hide, number and kind refusals, fractional picks, a rounded cell's corners and a held key's field passed\n"
+}
+
+-- A key held in a field is that field's (sys.desktop.fieldkey): its
+-- repeat types while the field has the keys, and types nothing once
+-- the field is gone, into a field made after it that has the old one's
+-- place and the keys. The key is a field's again at its next press.
+fn heldkey = {
+  use std.scene.field std.scene std.scene.store sys.desktop
+  let n = scene.Node { id = 20, kind = scene.Field, order = 20, w = 100, h = 24, em = 14, weight = u32 (std.text.variation.coord 500 + std.text.variation.ONE), line = 16, padx = 4, pady = 4 }
+  assert store.put 0 n "" 0 scene.NoReason == scene.NoReason
+  let e = field.of 0 20
+  desktop.focus.slot = 0
+  field.chosen[0] = e + 1
+  let down = sys.InputRecord { kind = sys.Key, code = 30, value = 1 }
+  var again = down
+  again.value = 2
+  var up = down
+  up.value = 0
+  assert desktop.fieldkey down && desktop.fieldkey again && field.fields[e].len == 2
+  assert store.delete 0 20
+  var m = n
+  m.id = 21
+  assert store.put 0 m "" 0 scene.NoReason == scene.NoReason
+  let f = field.of 0 21
+  field.chosen[0] = f + 1
+  assert f == e && desktop.fieldkey again && field.fields[f].len == 0
+  assert desktop.fieldkey up && !desktop.fieldkey up
+  assert desktop.fieldkey down && desktop.fieldkey again && desktop.fieldkey up && field.fields[f].len == 2
+  assert store.delete 0 21
+  desktop.focus.slot = -1
 }
 
 -- The f32 whose binary32 bits are v: a NaN or an infinity, which no

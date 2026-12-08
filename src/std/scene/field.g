@@ -75,7 +75,9 @@ type Row = rec start u32, end u32
 -- and its rows; asked, that a submit of it waits for the text its
 -- program is being told to end. shown is the last frame that had some
 -- of it in view, by the count of frames (frame), and order where it
--- was among that frame's rows: what Tab goes by.
+-- was among that frame's rows: what Tab goes by. born is which field
+-- it is of all that were ever made (births), since an entry is another
+-- field's once this one is gone: what a held key goes by.
 type Field = rec
   used bool,
   node u32,
@@ -103,9 +105,14 @@ type Field = rec
   asked bool,
   color bool,
   shown u64,
-  order int
+  order int,
+  born u32
 
 global fields arr 56 Field = arr 56 Field
+
+-- How many fields were made, the last one's born. Never 0 for a field.
+global births u32 = 0
+
 global text arr 3670016 byte = arr 3670016 byte
 global rows arr 229376 Row = arr 229376 Row
 
@@ -141,7 +148,8 @@ fn make k int, id u32 -> int = {
   for j in 0..FIELDS {
     let e = k * FIELDS + j
     if !fields[e].used then {
-      fields[e] = Field { used = true, node = id, goal = -1, limit = TEXT, rows = 1, saidrows = 1 }
+      births = births + 1
+      fields[e] = Field { used = true, node = id, goal = -1, limit = TEXT, rows = 1, saidrows = 1, born = births }
       rows[e * ROWS] = Row { 0, 0 }
       return e
     }

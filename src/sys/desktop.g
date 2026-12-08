@@ -883,14 +883,16 @@ global fielddrag bool = false
 -- whole units.
 global fieldwheel f32 = 0
 
--- The field each key that is down went to, by its code: the field's
--- entry and one, 0 for a key no field took. The key is that field's
--- until it is up: its repeats are applied while the field still has
--- the keys and go nowhere once it has not, so that a key held across
--- a Tab, a press elsewhere or another program's taking the keys types
--- nothing into what has them next. A Tab's own repeats are the field's
--- it moved the keys to, and move them on.
-global keyfield arr 768 byte = arr 768 byte
+-- The field each key that is down went to, by its code: which field
+-- it is of all that were made (std.scene.field.Field, born), 0 for a
+-- key no field took. The key is that field's until it is up: its
+-- repeats are applied while the field still has the keys and go
+-- nowhere once it has not, so that a key held across a Tab, a press
+-- elsewhere, another program's taking the keys or the field's end
+-- types nothing into what has them next, a field made where the old
+-- one was neither. A Tab's own repeats are the field's it moved the
+-- keys to, and move them on.
+global keyfield arr 768 u32 = arr 768 u32
 
 -- The node a key message names: the chosen field of the client that
 -- has the keys, or with none what a press gave them to.
@@ -949,9 +951,9 @@ fn fieldkey r InputRecord -> bool = {
   if r.code >= 768 then return false
   let code = int r.code
   let e = field.chosen[focus.slot] - 1
-  let owner = int keyfield[code] - 1
-  if r.value != 1 && owner < 0 then return false
-  if r.value == 0 || r.value == 2 && owner != e then {
+  let owner = keyfield[code]
+  if r.value != 1 && owner == 0 then return false
+  if r.value == 0 || r.value == 2 && (e < 0 || owner != field.fields[e].born) then {
     if r.value == 0 then keyfield[code] = 0
     return true
   }
@@ -970,7 +972,7 @@ fn fieldkey r InputRecord -> bool = {
     field.owed = true
   } else did = field.key e r.code modifiers r.time
   if r.value == 1 && (did == field.PASS || did == field.PASTE) then return false
-  keyfield[code] = byte ((if to >= 0 then to else e) + 1)
+  keyfield[code] = field.fields[if to >= 0 then to else e].born
   if r.value == 1 && (did == field.SUBMIT || did == field.COPY || did == field.CUT) then {
     let what = if did == field.SUBMIT then scene.TEXT_SUBMIT else if did == field.COPY then scene.TEXT_COPY else scene.TEXT_CUT
     let _ = host.take focus.slot e what r.time
