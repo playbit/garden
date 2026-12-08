@@ -8,12 +8,13 @@
 -- ./run.sh incognito=1 _build/tests/uifields.g.bin
 -- run: uifields: two fields were two FIELD nodes, the second's limit and flags its program's
 -- run: uifields: what the scene said of a field was its Field's at the next description: the keys, text, and rows that made its box higher
--- run: uifields: two submits before one description were read one a description, and a text of two parts once the part asked for came
--- run: uifields: a paste's key was the field's ticket, Tab the program's, Escape let the keys go; a field given the keys had the characters typed before the scene said so
--- run: uifields: replace, paste and ask were the scene's records, a replace at the revision last read, and their bytes were erased once sent
+-- run: uifields: two submits before one description were read one a description, and a text of two parts once the part asked for came; two fields' texts were read one a description, and a text read while another came in parts left that one whole
+-- run: uifields: a paste's key was the field's ticket, Tab the program's, Escape let the keys go; a field given the keys had the characters typed before the scene said so, and kept them until the scene said it had them and then that it had not
+-- run: uifields: replace, paste, ask and select all were the scene's records, a replace at the revision last read, and their bytes were erased once sent
 -- run: uifields: a field's box with a keyed fill was a group that says STATES over its fill and its field, with the fill's look for focus, and a box that is no field's had none
--- run: uifields: a parked field kept its node, out of sight, and a field described no more lost it and its entry
+-- run: uifields: a parked field kept its node, out of sight, and a field described no more lost it and its entry; each let the keys go, and so did a field whose box had no room for it
 -- run: uifields: a field in a box that went before the description's puts was put under the root first, and kept its node and its entry
+-- run: uifields: a kept block with a field in it was described again when the scene said something of the field and when a text waited for it, and not else
 -- run: ui: more than 8 fields in a window: the rest are not shown
 -- run: uifields: a ninth field was not shown, and a text no description read went after four
 
@@ -40,6 +41,9 @@ global firstmenu int
 global opens arr 5 bool
 global fieldnodes int
 global hide bool
+global squeezed bool
+global kept bool
+global keptruns int
 global parked bool
 global many bool
 global grab bool
@@ -83,6 +87,7 @@ fn main = {
   looking ()
   parking ()
   lifting ()
+  keeping ()
   limits ()
 }
 
@@ -120,7 +125,23 @@ fn texts = {
   text 999 scene.TEXT_SUBMIT 10 1 long[scene.TEXT_PART..5000] 5000 scene.TEXT_PART
   frame ()
   assert ui.ntexts == 0 && submits == 2 && copies == 1
-  print "uifields: two submits before one description were read one a description, and a text of two parts once the part asked for came\n"
+  text onenode scene.TEXT_SUBMIT 11 5 "one" 3 0
+  text twonode scene.TEXT_COPY 12 7 "two" 3 0
+  frame ()
+  assert submits == 3 && copies == 1 && same "one" && ui.ntexts == 1
+  frame ()
+  assert submits == 3 && copies == 2 && same "two" && ui.ntexts == 0
+  ui.fieldssent ()
+  text onenode scene.TEXT_SUBMIT 13 5 "first" 5 0
+  text twonode scene.TEXT_COPY 14 7 long[0..scene.TEXT_PART] 5000 0
+  frame ()
+  assert submits == 4 && copies == 2 && same "first" && ui.nfieldouts == 1
+  ui.fieldssent ()
+  text twonode scene.TEXT_COPY 14 7 long[scene.TEXT_PART..5000] 5000 scene.TEXT_PART
+  frame ()
+  assert copies == 3 && lastlen == 5000 && ui.fieldtext[0] == long[0] && ui.fieldtext[scene.TEXT_PART - 1] == long[scene.TEXT_PART - 1] && ui.fieldtext[scene.TEXT_PART] == long[scene.TEXT_PART] && ui.fieldtext[4999] == long[4999]
+  frame ()
+  print "uifields: two submits before one description were read one a description, and a text of two parts once the part asked for came; two fields' texts were read one a description, and a text read while another came in parts left that one whole\n"
 }
 
 -- The keys the scene sends on while field one has them, and a field
@@ -150,11 +171,20 @@ fn keys = {
   assert one.keyed && ui.nfieldouts == 2 && focus.verb == scene.FieldFocus && focus.id == onenode
   assert typed.verb == scene.FieldInsert && typed.id == onenode && typed.size == 1 && ui.fieldbytes[ui.fieldoffs[1]] == 120 && keysleft == 0
   ui.fieldssent ()
+  said onenode 3 16 0
+  frame ()
+  assert one.keyed && ui.focus == one.id
   said onenode 3 16 scene.FIELD_KEYS
   key KEY_X 0 0
   frame ()
   assert one.keyed && ui.nfieldouts == 0 && keysleft == 1
-  print "uifields: a paste's key was the field's ticket, Tab the program's, Escape let the keys go; a field given the keys had the characters typed before the scene said so\n"
+  said onenode 3 16 0
+  frame ()
+  assert !one.keyed && ui.focus == 0 && ui.nfieldouts == 0
+  said onenode 3 16 scene.FIELD_KEYS
+  frame ()
+  assert one.keyed
+  print "uifields: a paste's key was the field's ticket, Tab the program's, Escape let the keys go; a field given the keys had the characters typed before the scene said so, and kept them until the scene said it had them and then that it had not\n"
 }
 
 -- A field's box that names a keyed fill is a group of its own that
@@ -193,7 +223,7 @@ fn operations = {
   let paste = ui.fieldout 1
   let ask = ui.fieldout 2
   assert ui.nfieldouts == 3 && ui.changed
-  assert edit.verb == scene.FieldEdit && edit.id == onenode && edit.revision == 4 && edit.start == 0 && edit.end == 2 && edit.size == 1 && ui.fieldbytes[ui.fieldoffs[0]] == 88
+  assert edit.verb == scene.FieldEdit && edit.id == onenode && edit.revision == 5 && edit.start == 0 && edit.end == 2 && edit.size == 1 && ui.fieldbytes[ui.fieldoffs[0]] == 88
   assert paste.verb == scene.FieldInsert && paste.id == onenode && paste.size == 3 && ui.fieldoffs[1] == 1 && ui.fieldbytes[3] == 99
   assert ask.verb == scene.FieldSubmit && ask.id == onenode && ask.size == 0
   ui.fieldssent ()
@@ -203,30 +233,58 @@ fn operations = {
   ui.ask (ref none)
   ui.replace (ref none) 0 0 "lost"
   assert ui.nfieldouts == 0
-  print "uifields: replace, paste and ask were the scene's records, a replace at the revision last read, and their bytes were erased once sent\n"
+  ui.selectall (ref none)
+  assert ui.nfieldouts == 0 && ui.focus == one.id
+  ui.selectall (ref one)
+  let all = ui.fieldout 0
+  assert ui.nfieldouts == 1 && all.verb == scene.FieldFocus && all.id == onenode && all.start == scene.FIELD_ALL && ui.focus == one.id
+  ui.fieldssent ()
+  print "uifields: replace, paste, ask and select all were the scene's records, a replace at the revision last read, and their bytes were erased once sent\n"
 }
 
 -- Field two parked, shown again, and described no more.
 fn parking = {
-  use std.ui
+  use std.ui std.scene
   let node = twonode
   let id = two.id
+  said twonode 40 48 scene.FIELD_KEYS
+  frame ()
+  assert two.keyed && !one.keyed && ui.focus == id
   parked = true
   twogone = false
   frame ()
+  let blur = ui.fieldout 0
+  assert ui.focus == 0 && ui.nfieldouts == 1 && blur.verb == scene.FieldBlur && blur.id == node
+  ui.fieldssent ()
   assert !twogone && twonode == node && twoparent == 0 && twox == ui.PARKED && ui.fieldat id >= 0
   frame ()
   assert !twogone && ui.fieldat id >= 0
   parked = false
   frame ()
   assert !twogone && twonode == node && twox != ui.PARKED
+  said twonode 40 48 scene.FIELD_KEYS
+  frame ()
+  assert two.keyed && ui.focus == id
   hide = true
   frame ()
-  assert twogone && ui.fieldat id < 0
+  assert twogone && ui.fieldat id < 0 && ui.focus == 0
   hide = false
   frame ()
   assert ui.fieldat id >= 0 && !two.full
-  print "uifields: a parked field kept its node, out of sight, and a field described no more lost it and its entry\n"
+  ui.fieldssent ()
+  said onenode 3 16 scene.FIELD_KEYS
+  frame ()
+  assert one.keyed
+  onegone = false
+  squeezed = true
+  frame ()
+  let hidden = ui.fieldout 0
+  assert ui.focus == 0 && ui.nfieldouts == 1 && hidden.verb == scene.FieldBlur && hidden.id == onenode && !onegone && ui.fieldat one.id >= 0
+  ui.fieldssent ()
+  squeezed = false
+  frame ()
+  assert !one.keyed && !onegone && ui.fieldat one.id >= 0
+  print "uifields: a parked field kept its node, out of sight, and a field described no more lost it and its entry; each let the keys go, and so did a field whose box had no room for it\n"
 }
 
 -- Field one in a box that clips, which has a node of its own, beside
@@ -262,6 +320,41 @@ fn lifting = {
   print "uifields: a field in a box that went before the description's puts was put under the root first, and kept its node and its entry\n"
 }
 
+-- Field one in a kept block (std.ui.memo): its block is described
+-- again when the scene said something new of the field and when a text
+-- waits for it, and in the description after one that read a text; no
+-- other description runs it.
+fn keeping = {
+  kept = true
+  frame ()
+  frame ()
+  let runs = keptruns
+  frame ()
+  assert keptruns == runs && !one.keyed
+  said onenode 0 16 0
+  frame ()
+  assert keptruns == runs + 1 && !one.full
+  frame ()
+  assert keptruns == runs + 1
+  said onenode 5 16 0
+  frame ()
+  assert keptruns == runs + 2 && one.full
+  frame ()
+  assert keptruns == runs + 2
+  let before = submits
+  text onenode std.scene.TEXT_SUBMIT 20 9 "kept" 4 0
+  frame ()
+  assert keptruns == runs + 3 && submits == before + 1 && same "kept"
+  frame ()
+  frame ()
+  let cold = keptruns
+  frame ()
+  assert keptruns == cold && submits == before + 1
+  kept = false
+  frame ()
+  print "uifields: a kept block with a field in it was described again when the scene said something of the field and when a text waited for it, and not else\n"
+}
+
 -- Nine fields where there were two: the one that left keeps its entry
 -- through the description it left in, so seven show in that one and
 -- eight from the next. And a text that no description's field reads.
@@ -280,7 +373,7 @@ fn limits = {
   frame ()
   assert std.ui.ntexts == 1
   for _ in 0..4 { frame () }
-  assert std.ui.ntexts == 0 && submits == 2
+  assert std.ui.ntexts == 0 && submits == 5
   print "uifields: a ninth field was not shown, and a text no description read went after four\n"
 }
 
@@ -342,8 +435,9 @@ fn frame = {
   for i in 0..ui.nout { if ui.outs[i].n.kind == scene.Field then fieldnodes = fieldnodes + 1 }
 }
 
--- Field one, a line; field two, of many lines and at most 72 high, or
--- parked, or not there; or nine fields.
+-- Field one, a line, in a box that clips beside menus, in a kept
+-- block, or with padding that leaves it no room; field two, of many
+-- lines and at most 72 high, or parked, or not there; or nine fields.
 fn view = {
   use std.ui
   if many then {
@@ -367,7 +461,12 @@ fn view = {
         }
       }
     }
-  } else if ui.field 1 (ref one) ui.Box { w = 200, h = 24, color = (if filled then u64 0x51 else 0), keyed = keyedlook } INK then keep true
+  } else if kept then {
+    ui.memo 8 0 ui.Box { w = 220, h = 40 } {
+      keptruns = keptruns + 1
+      if ui.field 1 (ref one) ui.Box { w = 200, h = 24 } INK then keep true
+    }
+  } else if ui.field 1 (ref one) ui.Box { w = 200, h = 24, pad = (if squeezed then 12 else 0), color = (if filled then u64 0x51 else 0), keyed = keyedlook } INK then keep true
   if keyedlook != 0 then ui.rect ui.Box { w = 30, h = 10, color = 0x53, keyed = 0x54 }
   if one.copied then keep false
   if one.ticket != 0 then ticket = one.ticket

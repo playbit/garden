@@ -42,8 +42,9 @@ the tree says: a press on the line gives it the keys, its first
 character is one the page hears of, and the two after it are in the
 field while the gallery's cell does not once leave for sv; a button
 has the text back in capitals, a copy of all of it is the page's, and
-the other button puts that in after it; a secret line has its length
-in the tree and none of its text; the box of the field that has the
+the other button puts that in after it; Tab moves the keys from the
+line to the secret line under it, which has its length in the tree
+and none of its text; the box of the field that has the
 keys, and no other's, has its look for that; and a field of many rows is as high
 as its two rows at Shift with Enter and is emptied into the page at
 Enter. Then the first page again, and the display's scale is
@@ -70,7 +71,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
 META, MINUS, EQUAL, ESCAPE = 125, 12, 13, 1
-SHIFT, ENTER, RIGHT = 42, 28, 106
+SHIFT, ENTER, RIGHT, TAB = 42, 28, 106, 15
 # The keys of the letters the Fields page types.
 A, B, C, H, I, O, X, Y, Z = 30, 48, 46, 35, 23, 24, 45, 21, 44
 # From the scale a boot starts at, 1: down to a half, then up to four.
@@ -183,7 +184,7 @@ PAGES = [
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
     ("click", "Fields", "fields"), ("click", "Type here", None), ("type", [A], "field a"), ("type", [B, C], "field typed"),
     ("click", "Capitals", "field capitals"), ("type", [(META, A), (META, C), RIGHT], None), ("click", "Paste", "field pasted"),
-    ("click", "At most 32 bytes", None), ("type", [X, Y, Z], "field secret"),
+    ("type", [TAB, X, Y, Z], "field secret"),
     ("click", "Write a note. Enter sends it.", None), ("type", [H, I, (SHIFT, ENTER), Y, O], "field rows"), ("type", [ENTER], "field sent"),
 ]
 

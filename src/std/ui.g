@@ -96,10 +96,13 @@
 --                                    shows nothing of it
 --     std.ui.paste (ref f) s str         s in place of f's selection, as the person's
 --                                    own edit
+--     std.ui.selectall (ref f)           f has the keys and all of its text selected:
+--                                    a paste after it takes the text's place
 --     std.ui.ask (ref f)                 f's text asked for: a description after this
 --                                    reads it submitted
 --     std.ui.replace (ref f) start int, end int, s str   bytes start..end of f's text,
 --                                    as the program last read it, become s
+--     std.ui.forget ()                   the text read is erased: after a secret
 --     std.ui.grab ()                     the next field described takes the keys
 --     std.ui.letgo ()                    no field has the keys: they are the program's
 --     std.ui.keys () -> int              how many keys came since the last description,
@@ -199,9 +202,12 @@
 -- program nothing. The program hears when a field gets or loses the
 -- keys, when its text is none or some and when its rows are more or
 -- fewer, and has its text when it is submitted, copied or cut. The
--- field last pressed has the keys, or the one std.ui.grab gave them; a
+-- field last pressed has the keys, or the one std.ui.grab gave them, or
+-- the one Tab and Shift-Tab moved them to, which the scene does among
+-- the fields in view, in the order they are described; a
 -- press on anything else in the window leaves them with it, and
--- std.ui.letgo and Escape typed in it take them from it. While a field has the keys the
+-- std.ui.letgo and Escape typed in it take them from it, as does a
+-- description that parks it or lays it out where nothing of it shows. While a field has the keys the
 -- program is sent only the keys the field has no use for; while none
 -- has them, all keys are the program's to
 -- read in its description, by std.ui.keys, and to take out by std.ui.used as it
@@ -1223,6 +1229,7 @@ fn fieldfor f ref Field -> int = {
     }
     fieldtab[t] = Fielded { id = f.id }
   }
+  if f.limit < 0 || f.limit > scene.FIELD_MAX then panic "ui: FAILED: a field's limit is 0, for the most a field holds, to 65536 bytes\n"
   fieldtab[t].seen = describing
   fieldtab[t].limit = f.limit
   t
@@ -1347,6 +1354,17 @@ fn fieldssent = {
 -- s in place of field f's selection, as the person's own edit: what a
 -- paste gives. Nothing for a field no description has had.
 fn paste f ref Field, s str = if f.id != 0 then fieldop FieldOut { id = f.id, verb = scene.FieldInsert } s
+
+-- Field f has the keys, with all of its text selected: a paste after
+-- it takes the text's place, and is one step to undo. Nothing for a
+-- field no description has had.
+fn selectall f ref Field = if f.id != 0 then {
+  if focus != f.id then {
+    focus = f.id
+    confirmed = false
+  }
+  fieldop FieldOut { id = f.id, verb = scene.FieldFocus, start = scene.FIELD_ALL } ""
+}
 
 -- Field f's text asked for, as its submit chord asks: a description
 -- after this reads it submitted.
@@ -1494,6 +1512,7 @@ fn fieldkeys = {
     } else if !confirmed && c != 0 then {
       onebyte[0] = c
       fieldop FieldOut { id = focus, verb = scene.FieldInsert } onebyte[0..1]
+      onebyte[0] = 0
     } else mine = false
     if mine then continue
     keycodes[left] = code
@@ -2336,11 +2355,14 @@ fn emit i int = {
   if g == 0 then els[i].hidden = true
 }
 
--- Element i is not shown: a field it is keeps its node, parked.
+-- Element i is not shown: a field it is keeps its node, parked, and
+-- has the keys no more, as one that std.ui.park parks: what is typed
+-- is not to go where nothing shows it.
 fn parkhidden i int = {
   if els[i].fieldid == 0 then return
   let t = fieldat els[i].fieldid
   if t >= 0 then fieldtab[t].parked = describing
+  if focus == els[i].fieldid then letgo ()
 }
 
 -- The group of a box that scrolls, or clips and has a shadow, and also
