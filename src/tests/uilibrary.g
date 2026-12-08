@@ -29,6 +29,8 @@
 -- run: uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, one under a box that went out by a motion went at once with the menu and the cell's picture in it by one delete, and a click after a menu's end opened it anew where one before it was its row's, an end that came behind 127 waiting inputs and a button down closed its menu and left the button's release its slot, as four keys after it did, which were lost, a sweep before the puts deleted a group over a node that stays, which was first put under the root and was not made anew, with a delete of its own for what went under it, and a menu that became a plain box of its key gave up its surface before a fifth menu's was put
 -- run: ui: 2 nodes of the description are not shown: the compositor holds 4096 a client
 -- run: uilibrary: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move two nodes past the ids showed all but two, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to
+-- run: ui: more than 4 menus in a description: the last 1 are not shown
+-- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -97,6 +99,7 @@ fn main = {
   floats ()
   manymenus ()
   lifts ()
+  fifth ()
 }
 
 -- A description of the window, its records kept.
@@ -410,6 +413,24 @@ fn more = {
           ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
         }
       }
+    }
+  } else if mode == 41 then {
+    ui.box ui.Box { w = 100, h = 20, color = 60 } {
+      for m in 0..5 {
+        ui.menu (m + 1) (ref opens[m]) ui.Box { w = 50, color = u64 (44 + m) } {
+          ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
+        }
+      }
+    }
+    ui.key 4
+    ui.box ui.Box { w = 1, h = 1 } {
+      for i in 0..crowd {
+        ui.rect ui.Box { w = 1, h = 1, color = u64 (1000 + i), shadow = 1, shadowcolor = 7 }
+      }
+    }
+    if odd then {
+      ui.key 5
+      ui.rect ui.Box { w = 1, h = 1, color = 91 }
     }
   } else if mode == 23 then {
     ui.text "a label that stays" INK
@@ -1412,6 +1433,43 @@ fn lifts = {
   assert store.surfaces 0 == 2 && life look.id == bornlook && life tail.id == borntail
   assert store.styles[2 * store.nodeof 0 look.id].fields == 0 && (scroller ()).scrolly == -20 && ui.sent[int tail.id].n.scrolly == -20
   print "uilibrary: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move two nodes past the ids showed all but two, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to\n"
+}
+
+-- Four menus open and every id taken; then a fifth, described before
+-- them, opens while ten nodes go. The first naming has no id for its
+-- surface and keeps the four; the second has one, and the four keep
+-- their places still: the fifth is the one not shown, and no surface
+-- past the scene's four is put, which the scene would refuse (frame).
+-- At the next description, which has ids, the menus are counted in the
+-- order described, as always: the last one goes and the first shows.
+fn fifth = {
+  use std.scene.store std.ui
+  mode = 41
+  crowd = 0
+  odd = false
+  for i in 0..5 { opens[i] = false }
+  frame ()
+  for i in 1..5 { opens[i] = true }
+  frame ()
+  let last = (colored 48).parent
+  let born = life last
+  assert store.surfaces 0 == 4
+  odd = (ui.NODES - kept ()) % 2 == 1
+  crowd = (ui.NODES - kept ()) / 2
+  frame ()
+  assert ui.dropped == 0 && kept () == ui.NODES && store.surfaces 0 == 4 && born != 0
+  opens[0] = true
+  crowd = crowd - 5
+  frame ()
+  assert store.surfaces 0 == 4 && ui.heldmenus == 4 && ui.lostmenus == 1 && life last == born && !deleted last
+  frame ()
+  assert store.surfaces 0 == 4 && ui.heldmenus == 4 && ui.lostmenus == 1 && deleted last && (colored 44).id != 0
+  for i in 0..5 { opens[i] = false }
+  crowd = 0
+  odd = false
+  frame ()
+  assert store.surfaces 0 == 0
+  print "uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was\n"
 }
 
 -- Menus and shadows (std.ui, "Menus"). A menu is a surface under its

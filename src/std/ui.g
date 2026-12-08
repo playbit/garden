@@ -1084,12 +1084,16 @@ global nended int = 0
 -- The surfaces the scene holds of the last description, and of this
 -- one's menus how many have a surface and how many of those are new to
 -- the scene. A menu past scene.SURFACES is not shown: lostmenus counts
--- them, and saidmenus is the count the log last said.
+-- them, and saidmenus is the count the log last said. renaming is that
+-- the description's nodes are named a second time (changes): a menu
+-- whose surface the scene holds has its place then, among those the
+-- first naming kept, and a new one only what they leave.
 global heldmenus int = 0
 
 global nmenus int = 0
 global newmenus int = 0
 global lostmenus int = 0
+global renaming bool = false
 global saidmenus int = 0
 
 -- A field with key k editing f, its text in color: a pressable box that
@@ -1505,6 +1509,17 @@ fn insert k u64, id u32 = {
   slots[s] = u16 id
 }
 
+-- The node claim would give key k that is there already, or 0.
+fn had k u64 -> u32 = {
+  var key = k
+  var id = find key
+  while id != 0 && sent[int id].stamp == stamp {
+    key = mix key 77
+    id = find key
+  }
+  id
+}
+
 -- The node of key k for element owner in this description: the one it
 -- had, or a new one; 0 when every id is taken. A key named twice in one
 -- description is mixed again, so that the second has a node of its own.
@@ -1782,7 +1797,9 @@ fn emit i int = {
       els[i].hidden = true
       return
     }
-    if nmenus == scene.SURFACES then {
+    let old = had (mix me 5)
+    let stays = renaming && old != 0 && sent[int old].shown
+    if !stays && nmenus == scene.SURFACES then {
       lostmenus = lostmenus + 1
       els[i].hidden = true
       return
@@ -1802,7 +1819,7 @@ fn emit i int = {
       els[i].hidden = true
       return
     }
-    nmenus = nmenus + 1
+    if !stays then nmenus = nmenus + 1
     if !sent[int s].shown then newmenus = newmenus + 1
     let _ = queue s scene.Node { kind = scene.Surface, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh } 0 0
     els[i].depth = els[i].depth + 1
@@ -2207,14 +2224,17 @@ fn again = {
 -- surfaces the scene still holds are more than the scene takes. Those
 -- go first, and the
 -- description's nodes are named once more, the ones named already by
--- their keys. A node that goes takes what the compositor holds under it,
+-- their keys, and of its menus first the ones whose surfaces that left
+-- in the scene, so that the puts make no surface more than the scene
+-- takes: a new menu that had no id before may be the one not shown,
+-- whichever comes first. A node that goes takes what the compositor holds under it,
 -- and here it goes before this description's puts, which would have
 -- moved out what stays: so what stays under a node that goes is moved
 -- out from under it first (lifted), and nothing of it is made anew: a
 -- box keeps where it was scrolled to and a node its looks. What is in a
 -- box that had no id for a node of its own in the first naming is not
 -- named there (emit): it goes with the rest and is made anew, which
--- leaves the box's node the ids it needs.
+-- leaves the box's node the ids what is in it held.
 -- An element that went while the pointer was on it or held it is not
 -- hovered or held when it comes back: no message says so of a node
 -- that is gone. A press that went while the button held it ends there,
@@ -2298,10 +2318,12 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     nout = 0
     dropped = 0
     latin.placed = 0
-    nmenus = 0
+    nmenus = nmenus - newmenus
     newmenus = 0
     lostmenus = 0
+    renaming = true
     for i in 0..count { emit i }
+    renaming = false
   }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
