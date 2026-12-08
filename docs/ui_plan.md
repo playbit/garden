@@ -244,25 +244,28 @@ corners' radii, and shows them at its opacity as one thing
 ```mermaid
 flowchart TB
   G["group with an opacity or a rounded clip"] --> Q{"needs a target?"}
-  Q -- "opacity 1 or 0, under a group at 0,<br/>or what it draws does not overlap" --> I["inline: the opacity multiplies<br/>each draw"]
+  Q -- "opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
   Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
-  Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws overlap<br/>or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]
+  Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws that show<br/>overlap or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]
   Q -- "rounded clip inside<br/>two others" --> T
   T --> K["one texture paint in its place,<br/>at the group's opacity"]
 ```
 
 The decision is made on the frame's rows before anything is sent
-(`std.scene.store.closescope`). A frame has 16 rounded clips for its
-groups, a CELL node's apart from them, and 8 targets of 64 MiB
-together, each kept from frame to frame while its group's size stays
-within 64 pixels. They are every scene's, first come in the order the
-nodes are drawn. A group past them is drawn with a square clip, or with
-its opacity on each draw, or cut by the two clips around it and not by
-its own corners nor those of a group in it, but for what a group in it
-draws onto a target of its own, and the log says each once. What a
-program draws stays inside its CELL node's corners whatever the frame
-is short of. A frame with no isolated scope makes no target and no
-extra pass.
+(`std.scene.store.closescope`). A draw that shows is one under no group
+at 0, and a target on which none shows is no draw that shows either. A
+frame has 16 rounded clips for its groups, a CELL node's apart from
+them, and 8 targets of 64 MiB together, each kept from frame to frame
+while its group's size stays within 64 pixels. They are every scene's,
+first come in the order the nodes are drawn. A group past them is drawn
+with a square clip, or with its opacity on each draw, or cut by the two
+clips around it and not by its own corners nor those of a group in it.
+What a group in it draws onto a target of its own keeps its clips there,
+and the target is cut by those two alone, so a group in it whose own
+rounded clip is inside two, in no other such target, is not cut by the
+corners of its two. The log says each once. What a program draws stays
+inside its CELL node's corners whatever the frame is short of. A frame
+with no isolated scope makes no target and no extra pass.
 [What a frame with scopes costs](measurements/ui-scopes.md)
 
 ### 3.6 The canvas
