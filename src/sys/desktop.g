@@ -911,7 +911,10 @@ fn fieldreleased = {
 
 -- True when the wheel, moved by delta units along axis, was over a
 -- field, hit h: the rows of a field of more lines than it shows move,
--- and its program hears nothing of the wheel.
+-- and its program hears nothing of the wheel. A field whose rows the
+-- wheel would move is asked before a group that scrolls around it
+-- (input), and such a group has the wheel once the field is at its
+-- rows' end.
 fn fieldwheeled h std.scene.host.Hit, axis u32, delta f32 -> bool = {
   let e = fieldof h
   if e < 0 then return false
@@ -925,32 +928,46 @@ fn fieldwheeled h std.scene.host.Hit, axis u32, delta f32 -> bool = {
 
 -- True when key record r is the field's that has the keys, the chosen
 -- field of the client that has them: the field applies it, and its
--- program hears nothing of it, nor of its repeats and its release. A
--- key the field does not take (std.scene.field.key) goes on to the
--- program, a paste's with its ticket; a submit, a copy and a cut begin
--- the text's telling.
+-- program hears nothing of it, nor of its repeats and its release,
+-- whatever has the keys by then. A key the field does not take at its
+-- press (std.scene.field.key) goes on to the program with its repeats
+-- and its release, a paste's with its ticket. Tab moves the keys to
+-- the client's next field in view, Shift-Tab to the one before, and is
+-- the program's when there is no other (std.scene.field.tab). A
+-- submit, a copy and a cut begin the text's telling, at the press
+-- alone: a held key does none again.
 fn fieldkey r InputRecord -> bool = {
   use std.scene.field std.scene
   let e = field.chosen[focus.slot] - 1
   if r.code >= 768 then return false
   let w = int r.code / 64
   let bit = u64 1 << u64 (r.code % 64)
-  if r.value == 0 then {
-    if fieldkeys[w] & bit == 0 then return false
-    fieldkeys[w] = fieldkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
-    return true
+  let held = fieldkeys[w] & bit != 0
+  fieldkeys[w] = fieldkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
+  if r.value != 1 && !held then return false
+  if r.value == 0 then return true
+  fieldkeys[w] = fieldkeys[w] | bit
+  if e < 0 then {
+    if r.value == 1 then fieldkeys[w] = fieldkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
+    return r.value == 2
   }
-  let did = if e >= 0 then field.key e r.code modifiers r.time else field.PASS
-  if did == field.PASS || did == field.PASTE then {
+  let back = modifiers & scene.MOD_SHIFT != 0
+  let to = if r.code == field.KEY_TAB && modifiers & (0xFFFFFFFF ^ scene.MOD_SHIFT) == 0 then field.tab e back else -1
+  var did = field.CHANGED
+  if to >= 0 then {
+    field.blur e
+    field.chosen[focus.slot] = to + 1
+    field.owed = true
+  } else did = field.key e r.code modifiers r.time
+  if r.value == 1 && (did == field.PASS || did == field.PASTE) then {
     fieldkeys[w] = fieldkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
     return false
   }
-  fieldkeys[w] = fieldkeys[w] | bit
-  if did == field.SUBMIT || did == field.COPY || did == field.CUT then {
+  if r.value == 1 && (did == field.SUBMIT || did == field.COPY || did == field.CUT) then {
     let what = if did == field.SUBMIT then scene.TEXT_SUBMIT else if did == field.COPY then scene.TEXT_COPY else scene.TEXT_CUT
     let _ = scene.host.take focus.slot e what r.time
   }
-  if did != field.QUIET then {
+  if did == field.CHANGED || r.value == 1 && did != field.QUIET then {
     scene.host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
   }
@@ -1165,13 +1182,19 @@ fn input c ref Caps, r InputRecord = {
     if r.code > 1 then host.fail "a wheel of no axis"
     let moved = wheelunits r.value
     if moved == 0 then return
+    let h = if grab.slot >= 0 then grab else chained (host.pick pointerx pointery (-1))
+    let over = fieldof h
+    if r.code == 0 && over >= 0 && scene.field.wheels over (moved < 0) then {
+      let _ = fieldwheeled h r.code moved
+      if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
+      return
+    }
     let sc = chained (host.pick pointerx pointery (int r.code))
     if sc.slot >= 0 then {
       wheel sc r.code moved
       if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
       return
     }
-    let h = if grab.slot >= 0 then grab else chained (host.pick pointerx pointery (-1))
     if fieldwheeled h r.code moved then return
     pointer c h scene.PointerWheel r.code moved r.time
     return
