@@ -10,7 +10,15 @@ global localprogram bool
 global generation int
 global statusowed bool
 global polling bool
+
+-- The dialog's field and its text, a base58 hash's bytes at most
+-- (sys.home.look.parsehash), and whether the field takes the keys at
+-- the dialog's next description.
+const HASH int = 44
+
 global field std.ui.Field = std.ui.Field { }
+global hashtext arr HASH byte = arr HASH byte
+global wantkeys bool = false
 global root buffer 64 byte = buffer 64 byte
 global name buffer 592 byte = buffer 592 byte
 global message buffer 512 byte = buffer 512 byte
@@ -34,7 +42,7 @@ fn start publishrequest bool = {
   close ()
   author = publishrequest
   localprogram = false
-  field = std.ui.Field { }
+  let _ = std.ui.set (ref field) hashtext ""
   trim root
   trim name
   trim pins
@@ -56,6 +64,7 @@ fn ask kind real.RequestKind -> bool = {
 fn addbutton = if look.button 99999 "Add by hash..." false then {
   start false
   phase = Entry
+  wantkeys = true
   if !real.queue real.AskInstalled generation "" "" "" then note "Installed programs could not be read."
 }
 
@@ -72,7 +81,7 @@ fn proceed = {
   } else if (author || !localprogram) && hasaccount && signin.name.len == 0 then {
     phase = SigningIn
     signin.dialog = true
-    signin.second = false
+    signin.wish = 1
     std.ui.letgo ()
     std.ui.again ()
   } else confirmed ()
@@ -90,10 +99,13 @@ fn confirmed = {
   std.ui.again ()
 }
 
+-- What the clipboard gave takes the place of what the field held, and
+-- is checked as Enter in it would be: a text the field does not take
+-- (sys.home.signin.insert) leaves it empty.
 fn paste text str = if phase == Entry && signin.pasting then {
   signin.pasting = false
-  field = std.ui.Field { }
-  signin.insert (ref field) text true
+  let _ = std.ui.set (ref field) hashtext ""
+  signin.insert (ref field) hashtext text true
   validate ()
 }
 
@@ -101,7 +113,7 @@ fn validate = {
   signin.pasting = false
   trim root
   trim name
-  if let hash = look.parsehash field.text[0..field.len] then root = hash else {
+  if let hash = look.parsehash hashtext[0..field.len] then root = hash else {
     note "Enter the full base58 source hash."
     std.ui.again ()
     return
@@ -227,10 +239,17 @@ fn installed = {
   }
 }
 
+-- The dialog, over all of Home. Escape closes it, whatever has the
+-- keys: the keys up to it are taken out, and those after it are for
+-- what the dialog was over. Its field has the keys from when it opens;
+-- the field's paste chord asks the clipboard, which answers later
+-- (sys.home.clip), its copy and its cut go there, and its Enter checks
+-- the hash as Review does.
 fn view = {
   use std.ui
   for i in 0..ui.keyn {
     if ui.keycodes[i] == ui.KEY_ESC then {
+      ui.used (i + 1)
       close ()
       return
     }
@@ -239,24 +258,13 @@ fn view = {
     ui.box ui.Box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND } {
       ui.text (if author then "Share program" else "Add by hash") look.BLACK
       if phase == Entry then {
-        var submit = false
-        let n = ui.keyn
-        ui.keyn = 0
-        for i in 0..n {
-          let code = ui.keycodes[i]
-          let mods = ui.keymods[i]
-          if code == 47 && mods == std.scene.MOD_META then {
-            clip.requestpaste ui.keygestures[i]
-          } else {
-            signin.pasting = false
-            ui.keycodes[0] = code
-            ui.keymods[0] = mods
-            ui.keyn = 1
-            if ui.latin.edit (ref field) { _ => } then submit = true
-          }
+        if wantkeys then {
+          ui.grab ()
+          wantkeys = false
         }
-        ui.box ui.Box { w = ui.FILL, pad = 8, color = look.LIGHTGREY, clip = true, radius = look.ROUND } {
-          if field.len == 0 then ui.text "Paste a source hash (Command-V)" look.GREY else ui.para field.text[0..field.len] look.BLACK
+        let submit = ui.latin.field 1 (ref field) hashtext ui.Box { w = ui.FILL, pad = 8, color = look.LIGHTGREY, radius = look.ROUND } look.BLACK "Paste a source hash (Command-V)" look.GREY (ui.latin.medium ()) { what gesture text =>
+          if what == ui.edit.PASTE then clip.requestpaste gesture
+          what != ui.edit.PASTE && clip.publish text
         }
         if submit then validate ()
       } else {

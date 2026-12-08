@@ -41,7 +41,15 @@ it and opens nothing; and Scopes, whose three faded boxes the tree has
 as groups with an opacity of a half and whose four clips as groups with
 their radii: a click on Fade fades the card to a fifth by its curve,
 and a click on Show brings it back, after which the frame must be the
-one before it faded. Then the first
+one before it faded; and Fields, whose texts the tree has as glyph runs
+and whose two counts of bytes as numbers: a click on the line gives it
+the keys and five letters typed are its text, a click on Capitals has
+the program write them in capitals, Command with A and with C put them
+on the page's own clipboard, which it shows, End and a click on Paste
+put them in again after the caret, three letters typed into the secret
+field count as three bytes and are no text of the tree, and a click on
+"Give it the keys" gives them to the field of many lines, where two
+letters and Enter send a note and leave the field empty. Then the first
 page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -70,6 +78,9 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
 META, MINUS, EQUAL, ESCAPE = 125, 12, 13, 1
+A, C, END, ENTER = 30, 46, 107, 28
+# The key of each letter the Fields page is typed.
+LETTERS = {"a": 30, "b": 48, "c": 46, "e": 18, "h": 35, "i": 23, "l": 38, "o": 24}
 # From the scale a boot starts at, 1: down to a half, then up to four.
 # The frame at each scale so reached counts, the boot's first at 1 not.
 STEPS = [MINUS] + [EQUAL] * 7
@@ -237,7 +248,32 @@ PAGES = [
     ("click", "More", "menu more"), ("click", "Fifth", "menu chosen"), ("click", "Open a menu", None), ("click", "Boxes", "menu left"),
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
     ("click", "Scopes", None), ("point", "Fade", "scopes"), ("click", "Fade", "scopes faded"), ("click", "Show", "scopes shown"),
+    ("click", "Fields", "fields"), ("click", "Type here", None), ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
+    ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
+    ("click", "At most 32 bytes", None), ("type", "abc", "fields secret"),
+    ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"),
 ]
+
+# At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
+FIELDS = {
+    "fields": ([], ["0", "0"]),
+    "fields typed": (["hello"], ["5", "0"]),
+    "fields capitals": (["HELLO"], ["5", "0"]),
+    "fields copied": (["HELLO", "HELLO"], ["5", "0"]),
+    "fields pasted": (["HELLOHELLO", "HELLO"], ["10", "0"]),
+    "fields secret": (["HELLOHELLO", "HELLO"], ["10", "3"]),
+    "fields sent": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
+}
+GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi)\"$", re.M)
+HINT = '"Write a note. Enter sends it."'
+
+
+def fields(name, said):
+    """What the tree must say at the frame `said` of the Fields page: the secret's letters are no text of it, and the field of many lines shows its hint, as it is empty at each."""
+    tree = garden("tree", "-n", name).stdout
+    texts, numbers = GIVEN.findall(tree), counts(name)
+    if [texts, numbers] != list(FIELDS[said]) or HINT not in tree:
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree has the texts {texts} and the counts {numbers}, not {FIELDS[said]}, or no hint in the field of many lines:\n{tree[-2500:]}")
 
 # At each frame of the Scopes page: the opacities of the tree's groups that have one, in its order.
 OPACITIES = {"scopes": ["0.5", "0.5", "0.5"], "scopes faded": ["0.5", "0.5", "0.5", "0.2"], "scopes shown": ["0.5", "0.5", "0.5"]}
@@ -381,6 +417,11 @@ def boot(out):
                     sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, {along} along its rail, and the list scrolled {scrolled(name)} from {was}, not {low:.1f} to {high:.1f}")
             elif what == "key":
                 garden("input", "-n", name, f"key {label} down", f"key {label} up")
+            elif what == "type":
+                for letter in label:
+                    garden("input", "-n", name, f"key {LETTERS[letter]} down", f"key {LETTERS[letter]} up")
+            elif what == "chord":
+                garden("input", "-n", name, *[f"key {code} down" for code in label], *[f"key {code} up" for code in reversed(label)])
             elif what in ("down", "up"):
                 if what == "down":
                     point(name, label, False)
@@ -413,6 +454,8 @@ def boot(out):
                 menus(name, said, int(FRAME.findall(text)[-1][1]))
             if said in OPACITIES:
                 scopes(name, said)
+            if said in FIELDS:
+                fields(name, said)
             if said == "states clicked" and exits(name) == left:
                 sys.exit("ui-gallery: FAILED: the gallery's cell did not leave for sv through a press and a click: the count says nothing of a hover")
             if said is not None:
@@ -470,6 +513,8 @@ def main():
         sys.exit("ui-gallery: FAILED: a menu opened again is not the frame it first was, or a menu drew nothing")
     if frame["scopes"] != frame["scopes shown"] or frame["scopes"] == frame["scopes faded"]:
         sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
+    if len({frame[said] for said in FIELDS}) != len(FIELDS):
+        sys.exit("ui-gallery: FAILED: two of the Fields page's frames are the same: something typed, written, copied, pasted or sent drew nothing")
     if frame["kept"] == frame["kept changed"]:
         sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
     if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):

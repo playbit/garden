@@ -35,12 +35,21 @@ fn prepare d str, layout opentype.Plan, plan ref Plan = {
   plan.entries[key] = plan.entries.len
 }
 
+-- What a glyph that joined a ligature is marked invisible as until its
+-- lookup has gone over every glyph, when all of them are taken out at
+-- once (apply): taking each out as it joined moved every glyph after
+-- it, the square of a text of ligatures, 1.5 s for 32,767 arrows. No
+-- code point is this, and whatever looks past an invisible glyph looks
+-- past it.
+const GONE u32 = 0xFFFFFFFF
+
 -- GSUB single and ligature subtables. Inter's Latin GSUB lookups have
 -- LookupFlag zero. Ignorables can intervene between matched components.
 -- A non-joiner blocks substitution across it.
 -- Marks following the last component retain its cluster when the
 -- component joins the ligature. The whole grapheme has one cluster.
-fn simple d str, lookup int, gs view Positioned, index int, n ref int -> bool = {
+-- gone counts the glyphs marked GONE.
+fn simple d str, lookup int, gs view Positioned, index int, n int, gone ref int -> bool = {
   assert opentype.word d (lookup + 2) == 0
   let kind = opentype.word d lookup
   for i in 0..opentype.word d (lookup + 4) {
@@ -62,10 +71,10 @@ fn simple d str, lookup int, gs view Positioned, index int, n ref int -> bool = 
       var matches = true
       for k in 1..count {
         last = last + 1
-        while last < copy n && gs[last].invisible != 0 && gs[last].invisible != 0x200C {
+        while last < n && gs[last].invisible != 0 && gs[last].invisible != 0x200C {
           last = last + 1
         }
-        if last >= copy n || gs[last].invisible != 0 || gs[last].id != opentype.word d (lig + 2 + 2 * k) then {
+        if last >= n || gs[last].invisible != 0 || gs[last].id != opentype.word d (lig + 2 + 2 * k) then {
           matches = false
           break
         }
@@ -73,23 +82,18 @@ fn simple d str, lookup int, gs view Positioned, index int, n ref int -> bool = 
       if !matches then continue
       let cluster = gs[last].cluster
       var following = last + 1
-      while following < copy n && gs[following].cluster == cluster {
+      while following < n && gs[following].cluster == cluster {
         gs[following].cluster = gs[index].cluster
         following = following + 1
       }
       gs[index].id = opentype.word d lig
-      var write = index + 1
-      for k in index + 1..last {
-        if gs[k].invisible == 0 then continue
-        gs[write] = gs[k]
-        gs[write].cluster = gs[index].cluster
-        write = write + 1
+      for k in index + 1..last + 1 {
+        if gs[k].invisible == 0 then {
+          gs[k].invisible = GONE
+          gone = copy gone + 1
+        }
+        gs[k].cluster = gs[index].cluster
       }
-      for k in last + 1..copy n {
-        gs[write] = gs[k]
-        write = write + 1
-      }
-      n = write
       return true
     }
   }
@@ -119,25 +123,25 @@ fn sequence d str, q ref int, gs slice Positioned, cursor ref int, step int, ski
 }
 
 -- All nested lookups in this face act on the first input.
-fn records d str, q int, index int, gs view Positioned, n ref int, list int = {
+fn records d str, q int, index int, gs view Positioned, n int, gone ref int, list int = {
   for j in 0..opentype.word d q {
     let a = q + 2 + 4 * j
     assert opentype.word d a == 0
     let lookup = opentype.item d list (opentype.word d (a + 2))
-    let _ = simple d lookup gs index n
+    let _ = simple d lookup gs index n gone
   }
 }
 
-fn context d str, p int, gs view Positioned, index int, n ref int, list int -> bool = {
+fn context d str, p int, gs view Positioned, index int, n int, gone ref int, list int -> bool = {
   let fmt = opentype.word d p
   if fmt == 3 then {
     var q = p + 2
     var back = index - 1
     var forward = index
-    if !sequence d (ref q) gs[0..copy n] (ref back) (-1) 0 p (-1) false then return false
-    if !sequence d (ref q) gs[0..copy n] (ref forward) 1 0 p (-1) true then return false
-    if !sequence d (ref q) gs[0..copy n] (ref forward) 1 0 p (-1) false then return false
-    records d q index gs n list
+    if !sequence d (ref q) gs[0..n] (ref back) (-1) 0 p (-1) false then return false
+    if !sequence d (ref q) gs[0..n] (ref forward) 1 0 p (-1) true then return false
+    if !sequence d (ref q) gs[0..n] (ref forward) 1 0 p (-1) false then return false
+    records d q index gs n gone list
     return true
   }
   assert fmt == 2
@@ -151,21 +155,24 @@ fn context d str, p int, gs view Positioned, index int, n ref int, list int -> b
     var q = opentype.item d set i
     var back = index - 1
     var forward = index + 1
-    if !sequence d (ref q) gs[0..copy n] (ref back) (-1) 0 p (opentype.rel d p 4) false then continue
-    if !sequence d (ref q) gs[0..copy n] (ref forward) 1 1 p input true then continue
-    if !sequence d (ref q) gs[0..copy n] (ref forward) 1 0 p (opentype.rel d p 8) false then continue
-    records d q index gs n list
+    if !sequence d (ref q) gs[0..n] (ref back) (-1) 0 p (opentype.rel d p 4) false then continue
+    if !sequence d (ref q) gs[0..n] (ref forward) 1 1 p input true then continue
+    if !sequence d (ref q) gs[0..n] (ref forward) 1 0 p (opentype.rel d p 8) false then continue
+    records d q index gs n gone list
     return true
   }
   false
 }
 
+-- Every lookup in order over every glyph, and the glyphs that joined
+-- a ligature taken out after the lookup that joined them (GONE).
 fn apply d str, plan ref Plan, gs view Positioned -> int = {
   var n = gs.len
   var row = 0
   for lookup in plan.layout.lookups {
     let chained = opentype.word d lookup == 6
     assert opentype.word d (lookup + 2) == 0
+    var gone = 0
     var index = 0
     while index < n {
       if gs[index].invisible != 0 then {
@@ -175,12 +182,21 @@ fn apply d str, plan ref Plan, gs view Positioned -> int = {
       if chained then {
         let key = row + gs[index].id
         for i in plan.entries[key]..plan.entries[key + 1] {
-          if context d plan.entries[i] gs index (ref n) plan.layout.list then break
+          if context d plan.entries[i] gs index n (ref gone) plan.layout.list then break
         }
       } else {
-        let _ = simple d lookup gs index (ref n)
+        let _ = simple d lookup gs index n (ref gone)
       }
       index = index + 1
+    }
+    if gone > 0 then {
+      var write = 0
+      for k in 0..n {
+        if gs[k].invisible == GONE then continue
+        gs[write] = gs[k]
+        write = write + 1
+      }
+      n = write
     }
     if chained then row = row + inter.GLYPHS
   }

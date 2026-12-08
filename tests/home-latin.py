@@ -363,14 +363,15 @@ def exercise(home, name, out):
         caret(x)
     cli("input", "key 42 down")
     key(106)
-    selected = caret(space)
-    assert f"box at {half},{FIELDY} {space - half}x{LINE}" in selected
+    # A selection is shown as its box, with no caret beside it.
+    selected = wait(tree, lambda t: f"box at {half},{FIELDY} {space - half}x{LINE}" in t)
+    assert f"box at {space},{FIELDY} 1x{LINE}" not in selected
     shot("selected")
     pixel_at = png(out / "selected.png")
     highlight = pixel_at(half, FIELDY)
     assert all(pixel_at(x, FIELDY) == highlight for x in range(half, space))
     assert pixel_at(half - 1, FIELDY) == pixel_at(space + 1, FIELDY)
-    assert len({highlight, pixel_at(half - 1, FIELDY), pixel_at(space, FIELDY)}) == 3
+    assert pixel_at(space, FIELDY) == pixel_at(space + 1, FIELDY) != highlight
     cli("input", "key 42 up")
     key(106)  # collapse the selection
     for x in (mark, end):
@@ -513,9 +514,9 @@ def exercise(home, name, out):
     full = title + "é" + "W" * 223
     assert len(full.encode()) == 256
     home.paste(name, full)
-    # The field has scrolled to its caret, so its runs start left of the panel.
+    # The field wraps the paste into rows and has scrolled to its caret: rows of W alone.
     wait(tree, lambda t: any(len(n.glyphs) > 10 and len(set(n.ids)) == 1
-                             for n in runs(t) if n.base == FIELDY + BASE and n.ink == BLACK))
+                             for n in runs(t) if n.x >= FIELDX - 16 and n.ink == BLACK))
     key(28)
     wait(lambda: cli("thread", "read", "3"), lambda t: "Person: " + full + "\n" in t)
     assert re.search(r"^thread 3: [^\n]+: " + title + "$", cli("thread", "list"), re.MULTILINE)

@@ -72,11 +72,14 @@ fn main = {
   }
   for _ in 0..4 { assert data.post 2 data.Note 0 "" note }
   home.current = 2
-  for i in 0..256 { home.draft.text[i] = 97 }
-  home.draft.len = 256
+  var filled = buffer home.DRAFT byte
+  for _ in 0..home.DRAFT { push filled 97 }
+  assert ui.set (ref home.draft) home.drafttext filled
   ui.describe { panel.view 280 }
   ui.changes { _ _ _ _ => }
-  assert panel.draftpackets () == 14 && ui.nout > 3920 && ui.lost == 0 && ui.dropped == 0
+  let cost = panel.draftcost 224
+  let rows = (cost.elements - 2) / 2
+  assert rows > 1 && ui.nout > 3920 && ui.lost == 0 && ui.dropped == 0
   print "homepanel: four 980-line notes and the filled composer fit\n"
   for _ in 0..20 {
     push note 120
@@ -112,7 +115,7 @@ fn main = {
     }
   }
   print "homepanel: diagnostic frame used " ui.nout " nodes, dropped " ui.dropped " and emitted " packets " draft packets\n"
-  assert ui.nout > 3100 && ui.lost == 0 && ui.dropped == 0 && packets == panel.draftpackets () && glyphs == 256
+  assert ui.nout > 3100 && ui.lost == 0 && ui.dropped == 0 && packets == cost.nodes - rows && glyphs == home.DRAFT
   print "homepanel: 100 diagnostic lines, three 1000-line notes and all " packets " composer packets fit\n"
   trim note
   for _ in 0..890 {
