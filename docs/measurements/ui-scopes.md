@@ -163,9 +163,12 @@ Home booted as the display's owner, the time from the launch to
 | Before | 791 | 752–848 |
 | After | 784 | 737–895 |
 
-The same. Home's first view and its sign-in dialog are the pixels
-they were, but for the name of Home's own binary in its list of
-cells. The dialog's two entries are rounded clips now, of radius 2.
+The same. Home has four boxes that clip at round corners now: the
+sign-in dialog's two entries (radius 2), the field of "Add by hash"
+(3) and the card of a cell's page, which scrolls (6). Its first view,
+both dialogs, opened and nothing typed, and a cell's page are the
+pixels they were, with Home's binary under one name both times: its
+own row in its list of cells says the name.
 
 ## `tests/hello`
 
@@ -195,6 +198,68 @@ which is compiled into each place that describes one. Home's binary is
 way again, and by the recipe that built both for the series it is
 25,128 bytes more.
 
+## After the first review
+
+The review's first round changed what a frame short of room draws, and
+with it three things a frame pays for: the painter's uniform is 768
+bytes where it was 544, 23 rounded clips for 16, written in a pass
+whose clips are not the pass before's; a group's own row names the
+group's rounded clip; and the look for two draws that overlap under a
+faded group ends at the first pair, and is skipped once the frame's
+pictures are spent. Everything above is of `3a8ce61f`, before it.
+
+Six rounds more, the compositor of the series above beside the round's
+(`6540f16e`), each as it is and with the draw-alone probe, turn and
+turn about, with the one-minute load between 3.8 and 4.3 and someone
+at the keyboard. The least composite of a boot, drawn alone: the
+median of six boots, then the least and the most. Microseconds.
+
+| Scene | `3a8ce61f` | After the review |
+|---|---:|---:|
+| An empty frame | 6 (4–7) | 6 (5–6) |
+| 100 rects | 129 (95–198) | 109 (87–128) |
+| 1,000 rects | 230 (216–275) | 232 (200–352) |
+| A full-tile image | 71 (67–77) | 74 (69–83) |
+| 50 lines of 48 glyphs | 354 (188–415) | 235 (195–407) |
+| 100 shadows, corners of 8 | 140 (90–164) | 129 (88–162) |
+| 100 rects in a group with a rounded clip | 113 (102–213) | 136 (84–188) |
+| 100 rects in a group at a half: one picture | 322 (231–370) | 344 (250–388) |
+| 8 groups at a half: 8 pictures | 1,306 (1,181–1,465) | 1,372 (1,310–1,394) |
+
+Not told apart, and neither are they with the read back: 1,597 and
+1,639 µs for an empty frame, 2,153 and 2,290 for the 1,000 rects,
+2,578 and 2,561 for the eight pictures.
+
+In the tab, a composite's instructions in thousands, the median of
+three runs' means, in two sittings of the round's build:
+
+| Scene | `3a8ce61f` | After the review |
+|---|---:|---:|
+| An empty frame | 154 | 144, 149 |
+| 100 rects | 410 | 422, 412 |
+| 1,000 rects | 2,247 | 2,294, 2,279 |
+| A full-tile image | 403 | 398, 386 |
+| 50 lines of 48 glyphs | 2,698 | 2,703, 2,681 |
+| 100 shadows, corners of 8 | 392 | 403, 415 |
+| 100 rects in a group with a rounded clip | 408 | 416, 427 |
+| 100 rects in a group at a half: one picture | 519 | 500, 500 |
+| 8 groups at a half: 8 pictures | 630 | 635, 630 |
+
+A frame's bytes of the GPU ring are what they were in every scene: the
+uniform goes when it changes, which a scene at rest does not make it.
+**The 1,000 rects are 32 to 47 thousand instructions more, 1.4 to
+2.1%**, with the runs of a sitting within 22 thousand of each other
+and the two builds' runs apart. The round added nothing that runs once
+a row: the walk's branches for a group and for a CELL node grew, as
+did the frame's record, and the walk is one function. The difference
+was not taken apart. The one picture of 100 rects is 19 thousand
+fewer, which the compares the round skips would be: the 36 draws past
+the 64th, against 64 each.
+
+Home's functions in C are 11,185,047 bytes, 21,678 more, the
+compositor's binary 802,500, the gallery's 369,468 and Home's as make
+builds it 999,988.
+
 ## Not measured
 
 - **A quiet Mac**, and the means that the entries before this one
@@ -207,6 +272,6 @@ way again, and by the recipe that built both for the series it is
   above: the alpha is the group's own, and the decision between a
   picture and a fade a draw is taken anew each frame, over the first 64
   draws of the group.
-- A frame at the limits, 16 rounded clips and 8 pictures of 64 MiB
-  together. `tests.scenescopes` holds what is drawn past them, and
-  that the line is said once.
+- A frame at the limits, 16 rounded clips for groups and 8 pictures
+  of 64 MiB together. `tests.scenescopes` holds what is drawn past
+  them, and that each lack is said once.
