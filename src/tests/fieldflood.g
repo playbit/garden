@@ -8,10 +8,14 @@
 -- and then the field is put at another width again and again. A secret
 -- line has the same done, and all of it selected again and again. A
 -- field of many rows holds one paragraph of words, then 3,750 lines of
--- 16 bytes. Then one EDIT is made around eight runs of 8,000 bytes
--- put in since the revision it names, which is the most one record
--- has worked over, in letters and in brackets. Then 21,800 INSERTs
--- into a field at its limit, which do nothing, and 200 EDITs against a
+-- 16 bytes; then its last byte is edited while its selection starts
+-- after 60,000 bytes that are not ASCII, and 60,000 empty lines are
+-- put at another width, which shapes nothing. Then one EDIT is made
+-- around eight runs of 8,000 bytes put in since the revision it names,
+-- which is the most one record has worked over, in letters, in
+-- brackets and in a letter that is not ASCII, each at a width where
+-- the paragraph has a field's most rows. Then 21,800 INSERTs into a
+-- field at its limit, which do nothing, and 200 EDITs against a
 -- revision too old to follow, each dropped with a line on the log.
 -- Each line says how many were taken, the bytes of text they had the
 -- scene work over and the time.
@@ -120,14 +124,18 @@ fn line name str, flags u32, first str, unit str = {
 }
 
 -- One EDIT of nine bytes that eight runs of 8,000 were put into since
--- the revision it names: ten changes, each of which lays out all of a
--- paragraph that has a field's most rows.
-fn islands name str, unit str = {
+-- the revision it names, in a field w units wide: ten changes, each of
+-- which lays out all of a paragraph that has a field's most rows, at a
+-- width where it has them, and brings the caret, which is in the
+-- middle of it, to a grapheme's edge: a walk of half the paragraph
+-- where the runs are not ASCII.
+fn islands name str, unit str, w f32 = {
   use std.scene.field std.scene
   var n = fieldnode 2 scene.FIELD_MULTI
-  n.w = 100
+  n.w = w
   let _ = fill "" "012345678" 9
   let e = fresh n 9
+  field.move e 4 false
   let r0 = field.fields[e].revision
   let _ = fill "" unit 8000
   for i in 0..8 { assert field.set e (8 - i) (8 - i) sample[0..8000] }
@@ -135,8 +143,24 @@ fn islands name str, unit str = {
   let t0 = cpuTicks ()
   assert record scene.FieldDone { id = 2, verb = scene.FieldEdit, revision = r0, end = 9, size = 1 } "#" == scene.NoReason
   let us = since t0
-  assert field.fields[e].len == 64001
+  assert field.fields[e].len == 64001 && field.fields[e].rows == field.ROWS
   said name "EDIT" 1 us
+}
+
+-- A field of many rows whose selection starts after a paragraph of
+-- 60,000 bytes of unit, which is not ASCII, and ends at the text's
+-- end, a line later: the last byte becomes an x again and again. Each
+-- change brings the selection's start to a grapheme's edge, a walk of
+-- that paragraph, which nothing of the edit is in.
+fn far name str, unit str = {
+  use std.scene std.scene.field
+  let n = fieldnode 3 scene.FIELD_MULTI
+  let _ = fill "" "\ny" 2
+  let e = fresh n 2
+  assert record scene.FieldDone { id = 3, verb = scene.FieldFocus, start = scene.FIELD_ALL } "" == scene.NoReason
+  let len = fill "" unit 60000
+  assert field.set e 0 0 sample[0..len] && field.fields[e].anchor == len && field.fields[e].head == len + 2
+  edits name 3 e (len + 1) (len + 2)
 }
 
 fn main = {
@@ -167,8 +191,13 @@ fn main = {
   len = fill "" "aaaaaaaaaaaaaaa\n" 60000
   e = fresh many len
   edits "3,750 lines of 16 bytes" 3 e 0 1
-  islands "one EDIT around eight runs of letters" "a"
-  islands "one EDIT around eight runs of brackets" "}]"
+  far "a selection from after 60,000 bytes of e acute" "é"
+  len = fill "" "\n" 60000
+  e = fresh many len
+  puts "60,000 empty lines" many
+  islands "one EDIT around eight runs of letters" "a" 100
+  islands "one EDIT around eight runs of brackets" "}]" 40
+  islands "one EDIT around eight runs of e acute" "é" 40
   var short = fieldnode 4 0
   short.limit = 5
   let _ = fill "" "abcde" 5
