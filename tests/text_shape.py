@@ -39,6 +39,11 @@ CASES = {
     "nonjoinmark": "x\u200c\u0301".encode(),
     "variant": "x\ufe0e".encode(),
     "controlmark": "x\u2060\u0301".encode(),
+    # A run of 32 marks is put in canonical order and one of 33 is left as written.
+    "marks32": ("x" + "\u0301\u0327" * 16).encode(),
+    "marks33": ("x" + "\u0301\u0327" * 16 + "\u0301").encode(),
+    "arrows": b"->->-->=><-->",
+    "arrowmarks": "->\u0301->\u034f->\u0301 a\u0327\u0301\u0301\u0301".encode(),
     "malformed": bytes.fromhex("c1 81 ed a0 80 f4 90 80 80 41"),
     "truncated": bytes.fromhex("c3 a9 ff c3"),
 }

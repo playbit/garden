@@ -41,6 +41,10 @@ fn main = {
   shaped "nonjoinmark" "x‌́"
   shaped "variant" "x︎"
   shaped "controlmark" "x⁠́"
+  shaped "marks32" "x̧̧̧̧̧̧̧̧̧̧̧̧̧̧̧̧́́́́́́́́́́́́́́́́"
+  shaped "marks33" "x̧̧̧̧̧̧̧̧̧̧̧̧̧̧̧̧́́́́́́́́́́́́́́́́́"
+  shaped "arrows" "->->-->=><-->"
+  shaped "arrowmarks" "->́->͏->́ á̧́́"
   shaped "empty" ""
   outlines ()
   fontoutlines ()
@@ -97,6 +101,7 @@ fn main = {
   text.mask custom atlas 1 mask
   assert mask[0] == 0 && mask[1] == 255
   print "text: advances, ink, byte offsets, fallback and coverage passed\n"
+  long ()
 }
 
 -- The reference coordinates come directly from Inter's default glyf table.
@@ -204,6 +209,27 @@ fn maxoutline = {
   assert store.resourcecheck desc == scene.BadKind
   print "text: maximal outline " prepared.end " words, " rows " rows admitted; one row larger refused\n"
 }
+
+-- A text of one letter under 32,767 marks and one of 32,767 arrows,
+-- each a ligature, are shaped in the time of their length: either was
+-- the square of it, 16 s and 1.5 s, when each mark walked back to its
+-- letter and each ligature moved every glyph after it.
+fn long = {
+  for i in 0..runs.len { runs[i] = if i == 0 then 97 else if i % 2 == 1 then 0xCC else 0x81 }
+  var t0 = cpuTicks ()
+  var r = std.text.shape runs[0..runs.len] 0
+  let marks = (cpuTicks () - t0) * 1000 / cpuHz ()
+  assert r.glyphs.len == 32767 && r.glyphs[32766].cluster == 0 && r.glyphs[32766].dy > r.glyphs[32765].dy && r.advance == r.glyphs[0].advance
+  for i in 0..runs.len - 1 { runs[i] = if i % 2 == 0 then 45 else 62 }
+  t0 = cpuTicks ()
+  r = std.text.shape runs[0..runs.len - 1] 0
+  let arrows = (cpuTicks () - t0) * 1000 / cpuHz ()
+  assert r.glyphs.len == 32767 && r.glyphs[32766].cluster == 65532 && r.glyphs[1].id == r.glyphs[32766].id
+  assert marks < 2000 && arrows < 500
+  print "text: 32,767 marks on a letter shaped in " marks " ms and 32,767 arrows in " arrows " ms\n"
+}
+
+global runs arr 65535 byte = arr 65535 byte
 
 -- Machine-readable output for tests/text-shape.py; design units, y upwards.
 fn shaped name str, s str = {
