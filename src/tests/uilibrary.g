@@ -31,6 +31,7 @@
 -- run: uilibrary: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move two nodes past the ids showed all but two, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
+-- run: uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was
 
 -- The put of the GROUP whose id is id, in the last description's
 -- records.
@@ -43,33 +44,55 @@ fn grouped id u32 -> std.scene.Node = {
 
 -- A box that fades has a group of its own, with the opacity that is
 -- left as its color's alpha, over its box and what is in it; one that
--- does not has none. A box that clips has its corners on its clip, and
--- one that scrolls on its scroll group, under the group that fades. A
--- fade that changes is one put, of that group.
+-- does not has none. A box that clips at round corners has them on its
+-- clip, and one that scrolls on its scroll group, each under the group
+-- that fades, which the box's own BOX is under and no clip cuts. A
+-- press with a look that fades says both on its one group, whether it
+-- clips or scrolls. A fade that changes is one put, of that group; one
+-- that goes to nothing takes the group away and puts what was under it
+-- where the group was, each with the curve it has.
 fn fades = {
   use std.scene
   mode = 42
   odd = false
+  nofade = false
   frame ()
   let faded = (colored 60).parent
   let half = grouped faded
   assert half.flags == scene.NODE_OPACITY && half.color == 0x3800000000000000 && half.w == 0 && half.h == 0 && half.radii[0] == 0 && (colored 61).parent == (colored 60).parent
   assert (colored 62).parent == half.parent && (colored 63).parent == half.parent
-  let clip = grouped (colored 64).parent
-  assert clip.flags == scene.NODE_OPACITY && clip.color == 0x3A00000000000000 && clip.w == 100 && clip.h == 40 && (colored 65).parent == (colored 64).parent
-  assert clip.radii[0] == 0 && clip.radii[1] == 0 && clip.radii[2] == 8 && clip.radii[3] == 8
+  let shell = grouped (colored 64).parent
+  let clip = grouped (colored 65).parent
+  assert shell.flags == scene.NODE_OPACITY && shell.color == 0x3A00000000000000 && shell.w == 0 && shell.radii[2] == 0 && clip.parent == (colored 64).parent
+  assert clip.flags == 0 && clip.color == 0 && clip.w == 100 && clip.h == 40 && clip.radii[0] == 0 && clip.radii[1] == 0 && clip.radii[2] == 8 && clip.radii[3] == 8
   let gone = grouped (colored 66).parent
   let scrolled = grouped (colored 67).parent
   assert gone.flags == scene.NODE_OPACITY && gone.color == 0 && gone.w == 0 && gone.radii[0] == 0
   assert scrolled.parent == (colored 66).parent && scrolled.flags == scene.NODE_SCROLL && scrolled.color == 0 && scrolled.w == 100 && scrolled.radii[0] == 6 && scrolled.radii[3] == 6
   let square = grouped (colored 69).parent
   assert square.flags == 0 && square.radii[0] == 0 && square.radii[2] == 0 && (colored 68).parent == half.parent
+  let both = scene.NODE_STATES | scene.NODE_OPACITY
+  let plain = grouped (colored 70).parent
+  let clipped = grouped (colored 71).parent
+  let scrolling = grouped (colored 72).parent
+  assert plain.flags == both && plain.color == 0x3800000000000000 && plain.w == 0 && clipped.flags == both && clipped.color == 0x3800000000000000 && clipped.w == 100
+  assert scrolling.flags == both && scrolling.color == 0x3800000000000000 && scrolling.w == 0
+  let leaves = (colored 73).parent
+  let under = (grouped leaves).parent
+  let mover = (colored 74).parent
+  assert (grouped mover).parent == leaves && (grouped leaves).flags == scene.NODE_OPACITY
   frame ()
   assert count == 0
   odd = true
   frame ()
   assert count == 1 && !records[0].remove && records[0].id == faded && records[0].n.kind == scene.Group && records[0].n.color == 0x3A00000000000000 && records[0].n.flags == scene.NODE_OPACITY
-  print "uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners, a scroll's under the group that fades; and another fade was one put\n"
+  nofade = true
+  frame ()
+  var deleted = false
+  for i in 0..count { if records[i].remove && records[i].id == leaves then deleted = true }
+  assert count == 3 && deleted && (colored 73).parent == under && (grouped mover).parent == under && (grouped mover).curve == scene.EaseOut && (grouped mover).duration == 300
+  nofade = false
+  print "uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was\n"
 }
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
@@ -113,6 +136,7 @@ global menus int = 0
 global plain bool = false
 global wrap bool = false
 global odd bool = false
+global nofade bool = false
 
 -- The surface a description's first record is to be followed by the
 -- end of, as a full ring has the kit hear a message while it writes
@@ -486,6 +510,12 @@ fn more = {
     }
     ui.box ui.Box { w = 100, h = 40, clip = true, color = 68 } {
       ui.rect ui.Box { w = 10, h = 10, color = 69 }
+    }
+    let _ = ui.press 70 ui.Box { w = 100, h = 20, color = 70, hover = 99, fade = 0.5 } { _ => }
+    let _ = ui.press 71 ui.Box { w = 100, h = 20, clip = true, color = 71, hover = 99, fade = 0.5 } { _ => }
+    let _ = ui.press 72 ui.Box { w = 100, h = 20, scroll = true, color = 72, hover = 99, fade = 0.5 } { _ => }
+    ui.box ui.Box { w = 100, pad = 4, color = 73, fade = (if nofade then 0 else 0.5) } {
+      ui.rect ui.Box { w = 10, h = 10, color = 74, curve = scene.EaseOut, duration = 300 }
     }
   } else if mode == 23 then {
     ui.text "a label that stays" INK

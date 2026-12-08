@@ -135,7 +135,9 @@
 -- the wheel, which the compositor does and the kit keeps, clipped so
 -- too; fade, how much of the box and of what is in it is taken away,
 -- 0 to 1, as of one thing (cell/scene.h, "Scopes"), by the box's curve
--- where it has one: such a box is a group of its own too; tail,
+-- where it has one: such a box is a group of its own too, and a menu
+-- described in it, which the scene shows above every group, is not
+-- faded; tail,
 -- for a scroll box, that it starts at its end and stays there while the
 -- content grows, unless the wheel moved it away: a conversation; hover
 -- and pressed, for a press and for a box in one, the colour it has
@@ -216,8 +218,9 @@
 -- about what those nodes can show, past which a line is cut and the
 -- lines after it are empty; a list of 16,777,216 units, 699,050 rows of 24,
 -- past which its last rows are not shown; something inside 32 clip,
--- scroll or moving boxes and presses with looks, one in the other, a
--- box that scrolls and moves or has looks counting twice, which the
+-- scroll, moving or fading boxes and presses with looks, one in the
+-- other, a box that moves, fades or has looks and also scrolls, or
+-- clips with a shadow or round corners, counting twice, which the
 -- compositor's scene is not deep enough for,
 -- and more than 64 lists, either of which ends the program; 128 button
 -- downs, ups and keys waiting for descriptions, past which what comes
@@ -1849,7 +1852,9 @@ fn emit i int = {
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   let own = moves || (els[i].scoped || els[i].b.fade > 0) && !empty
   let shadowed = els[i].b.shadow > 0 && els[i].b.shadowcolor != 0
-  let apart = els[i].b.scroll || shadowed && grouped
+  let boxed = els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0
+  let round = radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0
+  let apart = els[i].b.scroll || grouped && (shadowed || round && boxed)
   var under = parent
   var ox = f32 x
   var oy = f32 y
@@ -1869,7 +1874,7 @@ fn emit i int = {
     if moves then motion i (ref n)
     let _ = queue (claim (mix me 6) me) n 0 0
   }
-  if els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0 then {
+  if boxed then {
     let flags = if !els[i].press then 0 else if els[i].b.watch then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
     if bordered then {
@@ -1920,13 +1925,15 @@ fn fades i int, n ref scene.Node = if els[i].b.fade > 0 then {
   n.color = half (1 - els[i].b.fade) << 48
 }
 
--- The group of a box that scrolls, or clips and has a shadow, and also
--- moves, fades or shows states, under parent at x, y: the box's own,
--- the one that moves and fades, with where the box comes in from and
--- goes out to, and whose states what is under it shows. The box's shadow, its own BOX
--- and its clip or scroll group go under it, so that what scrolls is the
--- content and not the box, and its clip does not cut its shadow. Its
--- id, or 0 when none was free.
+-- The group of a box that scrolls, or clips and has a shadow or round
+-- corners, and also moves, fades or shows states, under parent at x, y:
+-- the box's own, the one that moves and fades, with where the box comes
+-- in from and goes out to, and whose states what is under it shows. The
+-- box's shadow, its own BOX and its clip or scroll group go under it,
+-- so that what scrolls is the content and not the box, and its clip
+-- cuts neither its shadow nor its own BOX, whose round corners a clip
+-- of the same corners would thin twice. Its id, or 0 when none was
+-- free.
 fn shell i int, parent u32, x i32, y i32 -> u32 = {
   let g = claim (mix els[i].key 4) els[i].key
   if g == 0 then return 0
