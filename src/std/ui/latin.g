@@ -50,12 +50,14 @@ fn weigh = {
 type Cached = rec
   key u64,
   stamp int,
+  shaped int,
   scroll int,
   run std.text.Run
 
 -- The shaped lines of the last description and of this one: a line is
 -- its element's, by its key, and shaped anew only when its text or its
--- weight is another. visits are the lines of this description in the
+-- weight is another. A line's stamp is the description that came to it
+-- last, and shaped the one that shaped it anew in its slot last. visits are the lines of this description in the
 -- order it came to them, which is the order begin leaves them in, so
 -- that a description that says what the last one said finds each line
 -- where it looks first.
@@ -176,6 +178,7 @@ fn line all str, ink u64, limit int, coord int -> int = {
     if lines[slot].stamp == generation then slot = -1 else {
       stale = stale + lines[slot].run.glyphs.len + 1
       lines[slot].run = shaperun s coord
+      lines[slot].shaped = generation
       shapes = shapes + 1
     }
   }
@@ -203,10 +206,11 @@ fn wide i int -> int = if els[i].b.w > 0 then els[i].b.w else across lines[els[i
 -- line an element of that description had is one begin kept.
 fn now off int -> int = if moved.len == 0 then off else moved[off]
 
--- Whether the line that had slot off at the last description is one of
--- this description's already: an element of the same key came first and
--- took it, and may have shaped it to say something else.
-fn taken off int -> bool = lines[now off].stamp == generation
+-- Whether the line that had slot off at the last description says
+-- something else in this one already: an element of the same key came
+-- first and shaped it anew. One that came first and says the same
+-- shares the line, which is then still the kept element's.
+fn taken off int -> bool = lines[now off].shaped == generation
 
 -- How many bytes the line that had slot off at the last description
 -- says: what keeping its element takes of the description's text.
@@ -216,7 +220,7 @@ fn keptbytes off int -> int = lines[now off].run.source.len
 -- knows by the slot it had at the last description, is one of this
 -- description's too. The caller has seen that the description has room
 -- for the block's text (keptbytes) and that no element before the block
--- took the line (taken).
+-- shaped the line anew (taken).
 fn keep i int = {
   let slot = now els[i].off
   said = said + lines[slot].run.source.len

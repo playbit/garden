@@ -21,7 +21,7 @@
 -- run: ui: more than 4096 elements in a description: the last 1 are not shown
 -- run: uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's
 -- run: ui: more than 65536 bytes of text in a description: the rest is cut
--- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, and one whose line a press of its key took was described anew beside it
+-- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -198,7 +198,8 @@ fn more = {
       ui.text long[0..20000] INK
     }
   } else if mode == 26 then {
-    if before > 0 then ui.press 7 ui.Box { } { ui.text "the press says this" INK }
+    if before == 1 then ui.press 7 ui.Box { } { ui.text "the press says this" INK }
+    if before == 2 then ui.press 7 ui.Box { } { ui.text "the kept block says this" INK }
     ui.memo 7 version ui.Box { } {
       runs = runs + 1
       ui.text "the kept block says this" INK
@@ -794,6 +795,8 @@ fn saying n int -> int = {
 -- program gave a kept block's key, described before it for the first
 -- time, takes the line the block's text had: the block is described
 -- anew and its text has a line of its own, and is kept from then on.
+-- A press that says what the block says shares its line and the block
+-- stays kept, until the press says something else.
 fn reshapes = {
   use std.ui.latin
   mode = 23
@@ -834,5 +837,16 @@ fn reshapes = {
   assert runs == 2 && saying 19 == 1 && saying 24 == 1
   frame ()
   assert runs == 2 && saying 19 == 1 && saying 24 == 1
-  print "uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, and one whose line a press of its key took was described anew beside it\n"
+  before = 0
+  frame ()
+  frame ()
+  assert runs == 2 && saying 24 == 1 && latin.lines.len == 1
+  before = 2
+  frame ()
+  frame ()
+  assert runs == 2 && saying 24 == 1 && latin.lines.len == 1
+  before = 1
+  frame ()
+  assert runs == 3 && saying 19 == 1 && saying 24 == 1
+  print "uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept\n"
 }

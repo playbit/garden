@@ -755,8 +755,8 @@ global relist bool = false
 -- when a list asked for rows, or a list in it that was scrolled has no
 -- node in the scene any more; and when the description has no room
 -- left for its text, or an element before it that the program gave the
--- same key took a line of its text. A kept block in a kept block is
--- part of it.
+-- same key shaped a line of its text to say something else. A kept
+-- block in a kept block is part of it.
 fn memo k int, version u64, b Box, body (fn) = {
   if !recall k version b then {
     body ()
