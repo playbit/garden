@@ -1932,11 +1932,12 @@ fn walk f ref Frame, region u32 = {
     sp = sp + 1
     if nodes[i].n.kind == Group then {
       var cl = e.k
-      if w != 0 && h != 0 then cl = paint.clipto cl x y w h
+      let clips = w != 0 && h != 0
+      if clips then cl = paint.clipto cl x y w h
       var radii = tr.node.radii
       let most = paint.low w h / 2
       for c in 0..4 { if radii[c] > most then radii[c] = most }
-      let rounded = (radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0) && cl.x1 > cl.x0 && cl.y1 > cl.y0
+      let rounded = clips && (radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0) && cl.x1 > cl.x0 && cl.y1 > cl.y0
       var own = 0
       if rounded && f.grouprounds < GROUP_ROUNDS then {
         f.grouprounds = f.grouprounds + 1
