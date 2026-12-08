@@ -45,6 +45,12 @@ def code(source):
     return "\n".join(out)
 
 
+def unquoted(s):
+    """A node's text as its cell put it: the tree's escapes undone (docs/m6.md 6)."""
+    letters = {"n": "\n", "t": "\t", "r": "\r"}
+    return re.sub(r"\\(u\{([0-9a-f]+)\}|.)", lambda m: chr(int(m.group(2), 16)) if m.group(2) else letters.get(m.group(1), m.group(1)), s)
+
+
 class Check:
     def __init__(self, run, source):
         self.run, self.notes, self.ok = run, [], True
@@ -64,7 +70,7 @@ class Check:
         for n in self.run.tree():
             m = re.search(r' (?:text|glyph-run) at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$', n)
             if m:
-                out.append((m.group(5), *(float(m.group(i)) for i in range(1, 5))))
+                out.append((unquoted(m.group(5)), *(float(m.group(i)) for i in range(1, 5))))
         return out
 
     def rects(self):
