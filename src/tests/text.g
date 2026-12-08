@@ -210,23 +210,67 @@ fn maxoutline = {
   print "text: maximal outline " prepared.end " words, " rows " rows admitted; one row larger refused\n"
 }
 
--- A text of one letter under 32,767 marks and one of 32,767 arrows,
--- each a ligature, are shaped in the time of their length: either was
--- the square of it, 7.7 s and 1.5 s, when each mark walked back to its
--- letter and each ligature moved every glyph after it.
+-- Byte i of long text kind: 0 a letter under acutes, 1 arrows, each a
+-- ligature, 2 a letter under an acute and a dot below in turn, and 3 a
+-- hyphen, soft hyphens and a greater-than sign, n bytes, a ligature
+-- across what does not show.
+fn longbyte kind int, i int, n int -> byte = {
+  if kind == 1 then return if i % 2 == 0 then 45 else 62
+  if kind == 3 then return if i == 0 then 45 else if i == n - 1 then 62 else if i % 2 == 1 then 0xC2 else 0xAD
+  if i == 0 then return 97
+  if i % 2 == 1 then return 0xCC
+  if kind == 2 && i % 4 == 0 then 0xA3 else 0x81
+}
+
+-- The least of three times, in microseconds, that the first n bytes of
+-- long text kind take to shape, or, where hit is said, that the byte
+-- under an x in the last quarter of its shaped width takes to find.
+fn longtime kind int, n int, hit bool -> int = {
+  for i in 0..n { runs[i] = longbyte kind i n }
+  var least = 0
+  for round in 0..3 {
+    var t0 = cpuTicks ()
+    var r = std.text.shape runs[0..n] 0
+    var found = r.glyphs.len
+    if hit then {
+      t0 = cpuTicks ()
+      found = std.text.hitbyte r (r.advance * 3 / 4)
+    }
+    let us = (cpuTicks () - t0) * 1000000 / cpuHz ()
+    if found >= 0 && (round == 0 || us < least) then least = us
+  }
+  least
+}
+
+-- A long text is shaped, and the byte under a press on it found, in
+-- the time of its length: twice the text takes no more than three
+-- times as long, where the square of it would take four. A letter
+-- under 32,767 marks took 7.7 s, when each mark walked back to its
+-- letter, as many arrows 1.5 s, when each ligature moved every glyph
+-- after it, two marks in turn 1.9 s, when a run of marks was ordered
+-- whatever its length, and a press on a ligature across 32,766 soft
+-- hyphens 43 s, when each grapheme of a cluster walked the cluster:
+-- that one is timed at 8 and 16 KiB, where it was 0.7 and 2.7 s, and
+-- then once at its longest.
 fn long = {
-  for i in 0..runs.len { runs[i] = if i == 0 then 97 else if i % 2 == 1 then 0xCC else 0x81 }
-  var t0 = cpuTicks ()
-  var r = std.text.shape runs[0..runs.len] 0
-  let marks = (cpuTicks () - t0) * 1000 / cpuHz ()
+  use std.text
+  let marks0 = longtime 0 32767 false
+  let marks = longtime 0 65535 false
+  var r = text.shape runs[0..65535] 0
   assert r.glyphs.len == 32767 && r.glyphs[32766].cluster == 0 && r.glyphs[32766].dy > r.glyphs[32765].dy && r.advance == r.glyphs[0].advance
-  for i in 0..runs.len - 1 { runs[i] = if i % 2 == 0 then 45 else 62 }
-  t0 = cpuTicks ()
-  r = std.text.shape runs[0..runs.len - 1] 0
-  let arrows = (cpuTicks () - t0) * 1000 / cpuHz ()
+  let arrows0 = longtime 1 32766 false
+  let arrows = longtime 1 65534 false
+  r = text.shape runs[0..65534] 0
   assert r.glyphs.len == 32767 && r.glyphs[32766].cluster == 65532 && r.glyphs[1].id == r.glyphs[32766].id
-  assert marks < 2000 && arrows < 500
-  print "text: 32,767 marks on a letter shaped in " marks " ms and 32,767 arrows in " arrows " ms\n"
+  let pairs0 = longtime 2 32765 false
+  let pairs = longtime 2 65533 false
+  let hit0 = longtime 3 8192 true
+  let hit1 = longtime 3 16384 true
+  assert marks <= 3 * marks0 && arrows <= 3 * arrows0 && pairs <= 3 * pairs0 && hit1 <= 3 * hit0
+  let hit = longtime 3 65534 true
+  r = text.shape runs[0..65534] 0
+  assert r.glyphs.len == 32767 && r.glyphs[32766].cluster == 0 && text.hitbyte r (r.advance * 3 / 4) == 65533 && text.hitbyte r (r.advance / 4) == 0
+  print "text: 64 KiB of marks on a letter shaped in " (marks / 1000) " ms, of arrows in " (arrows / 1000) " ms and of two marks in turn in " (pairs / 1000) " ms, and a press on a ligature across 32,766 soft hyphens found in " (hit / 1000) " ms, each in no more than three times what half of it takes\n"
 }
 
 global runs arr 65535 byte = arr 65535 byte
