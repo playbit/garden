@@ -1,8 +1,9 @@
 -- tests.fieldclient: what a client hears of its text fields (cell/scene.h,
 -- "Fields"), which the compositor holds, edits and draws. A client of
 -- the compositor with a box, a field of one line that a submit empties,
--- a field of three rows that wraps and one of fifty rows in a group
--- that scrolls, driven by tests/fieldclient.input:
+-- a field under a box that takes the pointer, a field of three rows
+-- that wraps and one of fifty rows in a group that scrolls, driven by
+-- tests/fieldclient.input:
 --   ./run.sh incognito=1 compositor=0 gpu=2 input=tests/fieldclient.input \
 --     _build/apps/compositor.g.bin _build/tests/fieldclient.g.bin _build/apps/gpu.bin
 -- It checks every message but a pointer's move against the script's, in
@@ -11,8 +12,10 @@
 -- gets or loses the keys, when its text is none or some, and when its
 -- rows are more or fewer. Then it keeps a line of 4,096 bytes on the
 -- display for 300 frames: a draw of a field keeps nothing, and the
--- compositor is there at the end.
--- run: fieldclient: 20 characters typed into two fields were 6 messages, each where a field's text began or its rows grew; Tab moved the keys to the next field and back, and a paste's key, Shift and Command went on to the program; a submit emptied its field into a message, once for a held Enter, a copy and a cut said the selection, a program's text went in where the person's had moved it, a press beside a field left it the keys, a held key's repeat and release were nobody's once its field had them no more, a text of 5016 bytes came in two parts with a submit waiting behind it, the wheel moved a field's rows before the group around it, and a line of 4096 bytes was drawn for 300 frames
+-- compositor is there at the end, where one more record is taken: the
+-- text a present's records may have worked over is counted from the
+-- present, not from the frames before it.
+-- run: fieldclient: 20 characters typed into two fields were 6 messages, each where a field's text began or its rows grew; Tab moved the keys to the next field a press could reach and back, past one under a box, a key held across it typed nothing into the next, and a paste's key, Shift and Command went on to the program; a submit emptied its field into a message, once for a held Enter, a copy and a cut said the selection, a program's text went in where the person's had moved it, a press beside a field left it the keys, a held key's repeat and release were nobody's once its field had them no more, a text of 5016 bytes came in two parts with a submit waiting behind it, the wheel moved a field's rows before the group around it, and a line of 4096 bytes was drawn for 300 frames with a record taken after them
 type Heard = rec
   what int,
   node int,
@@ -48,8 +51,11 @@ fn want what int, node int, a int, b int = { push wants Heard { what, node, a, b
 -- another were two lines read in one turn. The field of fifty rows
 -- has its text. A press on the padding of
 -- the field of one line gives it the keys. h is its first character, and i after it is
--- no message. Tab gives the next field the keys, Shift goes on to the
--- program, and Tab with it gives them back. Enter submits "hi", once
+-- no message, and is held. Tab gives the next field in reach the keys,
+-- which is not the one under the box that takes the pointer there, and
+-- the held i's repeat is no character of that field's: it has no text.
+-- Shift goes on to the
+-- program, and Tab with it gives them back, past the covered field again. Enter submits "hi", once
 -- though it is held and repeats, and the field
 -- is empty. a, b. Command goes on to the program. With A, all is
 -- selected; with C, the selection is said; with X, said and gone. With
@@ -164,8 +170,10 @@ fn main = {
   scene.put bytes scene.Node { id = 1, kind = scene.Box, w = 300, h = 300, color = 0x3C003C003C003C00, flags = scene.NODE_INPUT } ""
   scene.put bytes scene.Node { id = 2, kind = scene.Field, order = 1, x = 14, y = 16, w = 212, h = 24, padx = 6, pady = 4, color = 0x3C00000000000000, bordercolor = 0x3C003C0030003000, em = 13.75, weight = 16384, field = scene.FIELD_TAKE, line = 16 } ""
   scene.put bytes scene.Node { id = 4, parent = 2, kind = scene.Box, w = 40, h = 16, color = 0x3C00300030003000 } ""
-  scene.put bytes scene.Node { id = 3, kind = scene.Field, order = 2, x = 20, y = 60, w = 60, h = 48, color = 0x3C00000000000000, bordercolor = 0x3C003C0030003000, em = 13.75, weight = 16384, field = scene.FIELD_MULTI, line = 16 } ""
-  scene.put bytes scene.Node { id = 5, kind = scene.Group, order = 3, x = 100, y = 130, w = 120, h = 60, contenth = 300, flags = scene.NODE_SCROLL } ""
+  scene.put bytes scene.Node { id = 7, kind = scene.Field, order = 2, x = 240, y = 60, w = 50, h = 24, color = 0x3C00000000000000, bordercolor = 0x3C003C0030003000, em = 13.75, weight = 16384, line = 16 } ""
+  scene.put bytes scene.Node { id = 8, kind = scene.Box, order = 3, x = 236, y = 56, w = 58, h = 32, color = 0x3800300030003000, flags = scene.NODE_INPUT } ""
+  scene.put bytes scene.Node { id = 3, kind = scene.Field, order = 4, x = 20, y = 60, w = 60, h = 48, color = 0x3C00000000000000, bordercolor = 0x3C003C0030003000, em = 13.75, weight = 16384, field = scene.FIELD_MULTI, line = 16 } ""
+  scene.put bytes scene.Node { id = 5, kind = scene.Group, order = 5, x = 100, y = 130, w = 120, h = 60, contenth = 300, flags = scene.NODE_SCROLL } ""
   scene.put bytes scene.Node { id = 6, parent = 5, kind = scene.Field, w = 120, h = 48, color = 0x3C00000000000000, bordercolor = 0x3C003C0030003000, em = 13.75, weight = 16384, field = scene.FIELD_MULTI, line = 16 } ""
   var fifty = buffer byte
   for i in 0..50 {
@@ -244,7 +252,9 @@ fn main = {
 
 -- A frame of the 300 with the line of 4,096 bytes, which the first of
 -- them puts in the field of one line: the box put in another colour,
--- so that the next is drawn; after the last the test is through.
+-- so that the next is drawn. The last puts a byte before the line, a
+-- record the compositor takes whatever the frames before it shaped,
+-- and after the frame that follows it the test is through.
 fn soak ring view byte = {
   use std.scene
   if soaked == 0 then {
@@ -253,9 +263,10 @@ fn soak ring view byte = {
   }
   soaked = soaked + 1
   if soaked > SOAK then {
-    print "fieldclient: " TYPED " characters typed into two fields were " SAIDS " messages, each where a field's text began or its rows grew; Tab moved the keys to the next field and back, and a paste's key, Shift and Command went on to the program; a submit emptied its field into a message, once for a held Enter, a copy and a cut said the selection, a program's text went in where the person's had moved it, a press beside a field left it the keys, a held key's repeat and release were nobody's once its field had them no more, a text of " (big.len + 16) " bytes came in two parts with a submit waiting behind it, the wheel moved a field's rows before the group around it, and a line of 4096 bytes was drawn for " SOAK " frames\n"
+    print "fieldclient: " TYPED " characters typed into two fields were " SAIDS " messages, each where a field's text began or its rows grew; Tab moved the keys to the next field a press could reach and back, past one under a box, a key held across it typed nothing into the next, and a paste's key, Shift and Command went on to the program; a submit emptied its field into a message, once for a held Enter, a copy and a cut said the selection, a program's text went in where the person's had moved it, a press beside a field left it the keys, a held key's repeat and release were nobody's once its field had them no more, a text of " (big.len + 16) " bytes came in two parts with a submit waiting behind it, the wheel moved a field's rows before the group around it, and a line of 4096 bytes was drawn for " SOAK " frames with a record taken after them\n"
     exit 0
   }
+  if soaked == SOAK then act ring scene.FieldDone { id = 2, verb = scene.FieldEdit } "b"
   scene.put ring scene.Node { id = 1, kind = scene.Box, w = 300, h = 300, color = (if soaked % 2 == 0 then 0x3C003C003C003C00 else 0x3C003A003A003A00), flags = scene.NODE_INPUT } ""
 }
 

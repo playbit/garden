@@ -883,9 +883,14 @@ global fielddrag bool = false
 -- whole units.
 global fieldwheel f32 = 0
 
--- The keys that were pressed while a field took them, a bit a code: the
--- field's until they are up.
-global fieldkeys arr 12 u64 = arr 12 u64
+-- The field each key that is down went to, by its code: the field's
+-- entry and one, 0 for a key no field took. The key is that field's
+-- until it is up: its repeats are applied while the field still has
+-- the keys and go nowhere once it has not, so that a key held across
+-- a Tab, a press elsewhere or another program's taking the keys types
+-- nothing into what has them next. A Tab's own repeats are the field's
+-- it moved the keys to, and move them on.
+global keyfield arr 768 byte = arr 768 byte
 
 -- The node a key message names: the chosen field of the client that
 -- has the keys, or with none what a press gave them to.
@@ -929,46 +934,49 @@ fn fieldwheeled h std.scene.host.Hit, axis u32, delta f32 -> bool = {
 -- True when key record r is the field's that has the keys, the chosen
 -- field of the client that has them: the field applies it, and its
 -- program hears nothing of it, nor of its repeats and its release,
--- whatever has the keys by then. A key the field does not take at its
--- press (std.scene.field.key) goes on to the program with its repeats
--- and its release, a paste's with its ticket. Tab moves the keys to
--- the client's next field in view, Shift-Tab to the one before, and is
--- the program's when there is no other (std.scene.field.tab). A
--- submit, a copy and a cut begin the text's telling, at the press
--- alone: a held key does none again.
+-- whatever has the keys by then: a repeat is applied while that field
+-- has the keys still, and dropped once another has them or none
+-- (keyfield). A key the field does not take at its press
+-- (std.scene.field.key) goes on to the program with its repeats and its
+-- release, a paste's with its ticket. Tab moves the keys to the
+-- client's next field in view that a press could reach, Shift-Tab to
+-- the one before, and is the program's when there is no other
+-- (std.scene.field.tab, std.scene.store.covered). A submit, a copy and
+-- a cut begin the text's telling, at the press alone: a held key does
+-- none again.
 fn fieldkey r InputRecord -> bool = {
-  use std.scene.field std.scene
-  let e = field.chosen[focus.slot] - 1
+  use std.scene.field std.scene std.scene.host
   if r.code >= 768 then return false
-  let w = int r.code / 64
-  let bit = u64 1 << u64 (r.code % 64)
-  let held = fieldkeys[w] & bit != 0
-  fieldkeys[w] = fieldkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
-  if r.value != 1 && !held then return false
-  if r.value == 0 then return true
-  fieldkeys[w] = fieldkeys[w] | bit
-  if e < 0 then {
-    if r.value == 1 then fieldkeys[w] = fieldkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
-    return r.value == 2
+  let code = int r.code
+  let e = field.chosen[focus.slot] - 1
+  let owner = int keyfield[code] - 1
+  if r.value != 1 && owner < 0 then return false
+  if r.value == 0 || r.value == 2 && owner != e then {
+    if r.value == 0 then keyfield[code] = 0
+    return true
   }
+  keyfield[code] = 0
+  if e < 0 then return false
   let back = modifiers & scene.MOD_SHIFT != 0
-  let to = if r.code == field.KEY_TAB && modifiers & (0xFFFFFFFF ^ scene.MOD_SHIFT) == 0 then field.tab e back else -1
+  var to = -1
+  if r.code == field.KEY_TAB && modifiers & (0xFFFFFFFF ^ scene.MOD_SHIFT) == 0 then {
+    host.uncover focus.slot
+    to = field.tab e back
+  }
   var did = field.CHANGED
   if to >= 0 then {
     field.blur e
     field.chosen[focus.slot] = to + 1
     field.owed = true
   } else did = field.key e r.code modifiers r.time
-  if r.value == 1 && (did == field.PASS || did == field.PASTE) then {
-    fieldkeys[w] = fieldkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
-    return false
-  }
+  if r.value == 1 && (did == field.PASS || did == field.PASTE) then return false
+  keyfield[code] = byte ((if to >= 0 then to else e) + 1)
   if r.value == 1 && (did == field.SUBMIT || did == field.COPY || did == field.CUT) then {
     let what = if did == field.SUBMIT then scene.TEXT_SUBMIT else if did == field.COPY then scene.TEXT_COPY else scene.TEXT_CUT
-    let _ = scene.host.take focus.slot e what r.time
+    let _ = host.take focus.slot e what r.time
   }
   if did == field.CHANGED || r.value == 1 && did != field.QUIET then {
-    scene.host.dirty = true
+    host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
   }
   true
