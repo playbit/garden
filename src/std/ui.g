@@ -1401,7 +1401,8 @@ fn ask f ref Field = if f.id != 0 then fieldop FieldOut { id = f.id, verb = scen
 
 -- Bytes start..end of field f's text as the program last read it
 -- become s, moved past what the person typed since; at 0, 0, s goes
--- before the text whatever came since.
+-- before the text whatever came since. start is not after end: the
+-- scene refuses such an edit, and a refusal ends the program (handle).
 fn replace f ref Field, start int, end int, s str = {
   let t = fieldat f.id
   if t >= 0 then fieldop FieldOut { id = f.id, verb = scene.FieldEdit, revision = fieldtab[t].told, start = u32 start, end = u32 end } s
@@ -3092,8 +3093,8 @@ fn grab = { grabbing = true }
 -- pointer, a key, a scroll group moved, a menu ended, what a field
 -- says, a part of a field's text, or a refusal, which ends the cell: a
 -- bug of the kit's, or a description that had the scene work over more
--- field text than it takes of one present (std.scene.FIELD_WORK), ten
--- changes to a line of 64 KiB.
+-- field text than it takes of one present (std.scene.FIELD_WORK), which
+-- eight edits or puts of a line of 64 KiB do not come to and ten do.
 fn handle m scene.Msg = {
   if let kind = scene.kind m then {
     if kind == scene.MsgFrame then {
