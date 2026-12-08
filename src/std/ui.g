@@ -2117,16 +2117,21 @@ fn insurface id int, top int -> bool = {
   false
 }
 
--- Whether an ancestor of node id goes in this sweep too.
-fn covered id int -> bool = {
+-- The nodes over node id, which stays, that would go: this sweep leaves
+-- them, as nodes that stay, up to the first that stays. A sweep before
+-- the puts finds a node that stays where the scene still has it, under
+-- what it was under, and a delete of a node over it would take it and
+-- what is under it, the nodes that go there too, whose own deletes the
+-- scene would then refuse. The sweep after the puts, by when what stays
+-- is where it now belongs, deletes what was left here.
+fn spare id int = {
   var a = int sent[id].n.parent
   var steps = 0
-  while a != 0 && steps < 64 {
-    if sent[a].stamp != stamp then return true
+  while a != 0 && steps < 64 && sent[a].stamp != stamp {
+    sent[a].stamp = stamp
     a = int sent[a].n.parent
     steps = steps + 1
   }
-  false
 }
 
 -- ---- A frame ----
@@ -2194,7 +2199,6 @@ fn present w ref Window = {
 
 fn describe body (fn) = {
   var t0 = cpuTicks ()
-  nended = 0
   for _ in 0..4 {
     begin ()
     t0 = cpuTicks ()
@@ -2245,7 +2249,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   for i in 0..count { emit i }
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     for id in 1..sent.len {
-      if sent[id].live && sent[id].stamp == stamp && sent[id].shown && covered id then sent[id].shown = false
+      if sent[id].live && sent[id].stamp == stamp && sent[id].shown then spare id
     }
     sweep { remove id n => write remove id n "" }
     stamp = stamp + 1
@@ -2466,23 +2470,26 @@ type Input = rec
   x i32
 
 -- The inputs that wait for descriptions, in the order they came
--- (readinputs). 128: two input writes of SYS_INPUT_WRITE_MAX records, a
--- button down, a button up or a key each, and the menus ended between
--- them; what comes past them is lost,
--- and the log says so once until none wait. A down is kept only with room
--- for its up after it, which the queue holds for it (enqueue), so that a
--- down read always has its up and held ends.
-const INPUTS int = 128
+-- (readinputs). 128 of the buttons and the keys: two input writes of
+-- SYS_INPUT_WRITE_MAX records, a button down, a button up or a key
+-- each; what comes past them is lost, and the log says so once until
+-- none wait. A down is kept only with room for its up after it, which
+-- the queue holds for it (enqueue), so that a down read always has its
+-- up and held ends. And past those, room that only a menu's end takes,
+-- one for each surface a program has: an end is told once, and one lost
+-- would leave its menu open in the program and gone from the display.
+const INPUTS int = 132
 
 global inputs arr INPUTS Input = arr INPUTS Input
 global inputn int = 0
 global saidinputs bool = false
 
 -- An input that came, put after those that wait when there are n free
--- slots for it, past the one a kept down holds for its up, and the window
--- due; else lost, and the log says so.
+-- slots for it, past the one a kept down holds for its up and those
+-- only an end takes, and the window due; else lost, and the log says so.
 fn enqueue i Input, n int = {
-  if INPUTS - inputn - (if down != 0 then 1 else 0) >= n then {
+  let room = if i.kind == EndedInput then INPUTS - inputn else INPUTS - scene.SURFACES - inputn - (if down != 0 then 1 else 0)
+  if room >= n then {
     inputs[inputn] = i
     inputn = inputn + 1
     changed = true

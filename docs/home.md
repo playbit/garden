@@ -615,7 +615,8 @@ waiting click, as they can under any click on a frame older than the
 program's state. The kit holds 128 button downs, ups and keys waiting
 for descriptions; what comes past them is lost and the log says so, and
 a down is kept only with room for its up, so that a press read always
-ends.
+ends. A menu's end waits among them, in the order it came, in room of
+its own: it is not lost behind them.
 A scroll box's offset is the compositor's, moved by the wheel, and the
 kit keeps what it last heard; `std.ui.reveal`, called inside a box, moves
 every scroll box around it once, as little as shows the box whole (its
