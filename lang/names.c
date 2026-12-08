@@ -330,13 +330,12 @@ void names_build(struct checker* ck) {
             }
             uint8_t kind = D_NONE;
             switch (def->kind) {
-                case N_TYPE:     kind = D_TYPE; break;
-                case N_FN:       kind = D_FN; break;
-                case N_GLOBAL:   kind = D_GLOBAL; break;
-                case N_PERSIST:  kind = D_PERSIST; break;
-                case N_CONST:    kind = D_CONST; break;
-                case N_RESOURCE: kind = D_RESOURCE; break;
-                default:         break;
+                case N_TYPE:    kind = D_TYPE; break;
+                case N_FN:      kind = D_FN; break;
+                case N_GLOBAL:  kind = D_GLOBAL; break;
+                case N_PERSIST: kind = D_PERSIST; break;
+                case N_CONST:   kind = D_CONST; break;
+                default:        break;
             }
             uint32_t d = def_new(ck, kind, n, def->tok, 0, f);
             if (d == 0) {

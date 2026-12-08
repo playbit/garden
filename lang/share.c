@@ -152,24 +152,24 @@ enum share_result share_walk(
     uint32_t d = names_full(g->ck, name);
     if (!d || g->ck->defs[d].kind != D_FN || run_program(g->ck, g->passes, name, 1, NULL))
         return SHARE_ERROR;
+    /* The walk loaded only this closure: every blob constant in it, a
+     * named program's reached through prog among them, belongs to it. */
     inv->assets.count = 0;
-    for (uint32_t i = 0; i < g->u.asset_count; i++) {
-        const struct asset_binding* b = &g->u.assets[i];
-        if (!b->bound)
-            return SHARE_ERROR;
+    for (uint32_t d = 1; d < g->ck->def_count; d++) {
+        uint8_t id[32];
+        if (!const_blob(g->ck, d, id))
+            continue;
         uint32_t j = 0;
-        while (j < inv->assets.count && memcmp(inv->assets.entries[j].digest, b->digest, 32) < 0)
+        while (j < inv->assets.count && memcmp(inv->assets.entries[j].id, id, 32) < 0)
             j++;
         struct share_asset* a = &inv->assets.entries[j];
-        if (j < inv->assets.count && !memcmp(a->digest, b->digest, 32)) {
-            if (a->size != b->length)
-                return SHARE_ERROR;
+        if (j < inv->assets.count && !memcmp(a->id, id, 32))
             continue;
-        }
+        if (inv->assets.count == BLOBS_MAX)
+            return SHARE_ERROR;
         memmove(a + 1, a, (inv->assets.count - j) * sizeof *a);
         inv->assets.count++;
-        a->size = b->length;
-        memcpy(a->digest, b->digest, 32);
+        memcpy(a->id, id, 32);
     }
     return SHARE_OK;
 }
@@ -289,11 +289,10 @@ static enum share_result pin(
         result = SHARE_ERROR;
     if (result == SHARE_OK && inv->assets.count) {
         if (received || flag == SHARE_PUBLISHED) {
-            if (!g->transfer_assets
-                || !g->transfer_assets(g->ck, &inv->assets, flag == SHARE_PUBLISHED))
+            if (!g->transfer_assets || !g->transfer_assets(&inv->assets, flag == SHARE_PUBLISHED))
                 result = SHARE_ERROR;
-        } else if (!g->verify_local_assets || !g->verify_local_assets(g->ck)) {
-            out_put(g->err, "source: cannot verify local resource pins\n");
+        } else if (!g->verify_local_assets || !g->verify_local_assets(&inv->assets)) {
+            out_put(g->err, "source: cannot verify the program's local blobs\n");
             result = SHARE_MISSING;
         }
     }
@@ -305,17 +304,6 @@ static enum share_result pin(
     uint8_t flags = (uint8_t)(f | flag);
     int     ok = kv_put(g->s, KV_WRITER, key, sizeof key, &flags, 1) == 0
               && (flag == SHARE_PUBLISHED || clear_pending(g, root));
-    if (ok && inv->assets.count) {
-        key[0] = 'I';
-        ok = kv_put(
-                 g->s,
-                 KV_WRITER,
-                 key,
-                 sizeof key,
-                 (const uint8_t*)inv->assets.entries,
-                 inv->assets.count * sizeof(struct share_asset))
-          == 0;
-    }
     return finish(g, ok) ? SHARE_OK : SHARE_ERROR;
 }
 
@@ -336,12 +324,7 @@ int share_drop(struct share_peer* p, const uint8_t root[32]) {
     if (kv_begin_write(g->s, 1) < 0)
         return 0;
     int64_t r = kv_del(g->s, KV_WRITER, key, sizeof key);
-    key[0] = 'I';
-    int64_t assets = kv_del(g->s, KV_WRITER, key, sizeof key);
-    if (!finish(
-            g,
-            (r == 0 || r == KV_E_NOTFOUND) && (assets == 0 || assets == KV_E_NOTFOUND)
-                && clear_pending(g, root)))
+    if (!finish(g, (r == 0 || r == KV_E_NOTFOUND) && clear_pending(g, root)))
         return 0;
     if (!memcmp(p->root, root, 32))
         p->fetching = 0;

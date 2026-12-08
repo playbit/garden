@@ -126,7 +126,7 @@ struct type {
 
 /* ---- definitions and scopes (lang/names.c) ---------------------------- */
 
-enum def_kind { D_NONE, D_TYPE, D_FN, D_GLOBAL, D_PERSIST, D_CONST, D_VARIANT, D_RESOURCE };
+enum def_kind { D_NONE, D_TYPE, D_FN, D_GLOBAL, D_PERSIST, D_CONST, D_VARIANT };
 enum def_state { DS_NEW, DS_CHECKING, DS_DONE };
 
 struct def {
@@ -565,8 +565,11 @@ uint32_t names_full(struct checker* ck, const char* s);
  * For what reads a tree entry by entry, never for what a name refers to. */
 uint32_t names_entry(struct checker* ck, uint32_t ns, const char* s, uint32_t len);
 /* A definition's full name, for the compiler's own messages. */
-uint32_t asset_slots(struct checker* ck, uint32_t slots[RESOURCES_MAX]);
-int asset_binding_hash(struct checker* ck, const uint32_t* defs, uint32_t count, uint8_t out[32]);
+/* The program's blob slots (lang.md 2, "Blobs"): the distinct ids of the blob
+ * constants it reaches, in bytewise order. BLOBS_MAX + 1 when there are more. */
+uint32_t blob_slots(struct checker* ck, uint8_t ids[BLOBS_MAX][32]);
+/* Whether the constant d is a blob, and then its id. */
+int         const_blob(const struct checker* ck, uint32_t d, uint8_t id[32]);
 const char* def_str(const struct checker* ck, uint32_t d, char* buf);
 /* strcmp's order of def_str's full names of definitions a and b, without
  * making them: less than, equal to or greater than 0. */

@@ -29,16 +29,15 @@ enum node_kind {
     N_NONE,
     /* The definitions. Every definition keeps the comments that precede it,
      * and those inside it, in d (lang.md 2, "Lexical"). */
-    N_COMMENT,  /* tok = the comment */
-    N_TYPE,     /* tok = name, a = N_REC, N_ENUM or a type (a named type), b = the
-                   parameters of a generic type (N_TNAME, a letter each), d = comments */
-    N_FN,       /* tok = name, a = params (N_PARAM), b = result types, c = body or
-                   0 for a builtin's declaration, d = comments, flags & NF_RAW */
-    N_GLOBAL,   /* tok = name, a = type, b = initializer or 0, c = attributes
-                   (N_ALIGN, N_SECTION), d = comments */
-    N_RESOURCE, /* tok = name, a = logical path literal, b = index in unit.assets */
-    N_PERSIST,  /* tok = name, a = type, b = storage namespace token or 0, d = comments */
-    N_CONST,    /* tok = name (an upper word), a = type, b = value, d = comments */
+    N_COMMENT, /* tok = the comment */
+    N_TYPE,    /* tok = name, a = N_REC, N_ENUM or a type (a named type), b = the
+                  parameters of a generic type (N_TNAME, a letter each), d = comments */
+    N_FN,      /* tok = name, a = params (N_PARAM), b = result types, c = body or
+                  0 for a builtin's declaration, d = comments, flags & NF_RAW */
+    N_GLOBAL,  /* tok = name, a = type, b = initializer or 0, c = attributes
+                  (N_ALIGN, N_SECTION), d = comments */
+    N_PERSIST, /* tok = name, a = type, b = storage namespace token or 0, d = comments */
+    N_CONST,   /* tok = name (an upper word), a = type, b = value, d = comments */
     /* A free comment: comment lines of a tree file that belong to no
      * definition, an entry of the file where they stand (lang.md 2,
      * "Namespaces and files"). */
@@ -62,6 +61,7 @@ enum node_kind {
     N_INT,
     N_DEC,
     N_STR,
+    N_BLOB, /* tok = the string literal of a blob's id: a constant's value alone */
     N_BOOL,
     N_NAME,   /* tok = name, a = qualifier; d on its head expands an unresolved alias */
     N_MULTI,  /* a = values: "a, b", the two results of a fn, where a statement
@@ -199,13 +199,9 @@ struct fmt_rename {
     const char* to;
 };
 
-#define ASSET_PATH_MAX 4096u
-#define RESOURCES_MAX  128u
-struct asset_binding {
-    uint64_t length;
-    uint8_t  digest[32];
-    uint8_t  bound;
-};
+/* A program's blob slots: the distinct ids of the blob constants it reaches.
+ * One message from init to source holds them (cell/sys.h, SYS_ASSETS_MAX). */
+#define BLOBS_MAX 120u
 
 /* One compile: the source, its tokens, its nodes and the rendering, all in
  * one allocation made at start and released at exit. err is where every
@@ -244,10 +240,6 @@ struct unit {
      * changes nss[].parent, nss[].name and ns_count, and keeps this with
      * them. */
     uint16_t ns_slots[NS_SLOTS];
-    /* Logical declarations in this unit. Stored drafts carry their raw identities. */
-    uint32_t             asset_count;
-    struct asset_binding assets[RESOURCES_MAX];
-
     /* What lang/resolve.c found, absent (NULL) when a text is only rendered.
      * tok_def: per name token, the definition the name refers to as a name
      * of its namespaces, whatever local hides it; 0 for none, UINT32_MAX
@@ -292,8 +284,13 @@ uint32_t parse(struct unit* u);
  * unit's one file; its errors are said on u->err. */
 enum cursor_verdict { CURSOR_COMPLETE, CURSOR_VIABLE, CURSOR_FINAL, CURSOR_REFUSED };
 enum cursor_verdict cursor_viable(struct unit* u, const char* text, uint32_t len);
-int asset_path(const struct unit* u, const struct node* resource, char out[ASSET_PATH_MAX + 1]);
-int tok_u64(const struct unit* u, uint32_t tok, uint64_t* v);
+/* The 32 bytes a blob literal's token names (lang.md 2, "Blobs"): 0 when the
+ * string is not the base58 of exactly 32 bytes. */
+int blob_id(const struct unit* u, uint32_t tok, uint8_t out[32]);
+/* The base58 of 32 bytes, at most 44 digits and a NUL. */
+void base58_encode32(const uint8_t in[32], char out[45]);
+int  base58_decode32(const char* s, uint32_t len, uint8_t out[32]);
+int  tok_u64(const struct unit* u, uint32_t tok, uint64_t* v);
 /* The tag of the variant node v: its position in an ordinary enum, the
  * number written after "#" in an explicitly tagged one, up to 64 bits. */
 uint64_t variant_tag(const struct unit* u, uint32_t v);
@@ -399,7 +396,6 @@ int tree_binary(
 uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path);
 /* Forgets the namespaces from ns_count on and the names from paths_len on,
  * which tree_ns made after the unit had those counts. */
-void tree_trim(struct unit* u, uint32_t ns_count, uint32_t paths_len);
 /* Where the next file's bytes go, and in room how many fit; one byte more
  * may be written there, which is how a reader sees that a file is too
  * large. NULL, said, when the unit has all the files it can. */

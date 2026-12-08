@@ -210,22 +210,7 @@ static int read_base(struct out* err, const char* dir, uint8_t base[32]) {
     return 1;
 }
 
-/* A code projection already names immutable contents. Reading it does
- * not create a filesystem pin or grant access to those contents. */
-static int projected_asset(
-    const char*           ref,
-    const char*           session,
-    const char*           name,
-    const char*           path,
-    struct asset_binding* binding) {
-    (void)ref;
-    (void)session;
-    (void)name;
-    (void)path;
-    return binding->bound;
-}
-
-int mirror_import(struct graph* g, const char* session, const char* dir, int projection) {
+int mirror_import(struct graph* g, const char* session, const char* dir) {
     static const uint8_t none[32];
     uint8_t              base[32];
     int                  has = read_base(g->err, dir, base);
@@ -234,9 +219,5 @@ int mirror_import(struct graph* g, const char* session, const char* dir, int pro
     }
     /* a base of zeros is an export of a session on nothing */
     int any = has > 0 && memcmp(base, none, 32) != 0;
-    if (projection)
-        g->bind_asset = projected_asset;
-    int status = graph_import(g, session, any ? base : NULL, load_dir, (void*)dir);
-    g->bind_asset = NULL;
-    return status;
+    return graph_import(g, session, any ? base : NULL, load_dir, (void*)dir);
 }

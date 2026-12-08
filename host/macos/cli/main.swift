@@ -61,7 +61,7 @@
 // directory (docs/source.md 6 and 7; source.swift).
 import Foundation
 
-let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|activate|good|src|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|activate|good|src|blob|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
 
 // A direct boot can report that it never handed the instance to macOS.
 // Once open is running, the VM can outlive both open and this command.
@@ -83,7 +83,7 @@ if CommandLine.arguments.dropFirst() == ["test-mirror-root"] {
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--binary-needs-resources" {
     do {
         let image = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]), options: .mappedIfSafe)
-        print(try executableResourceManifest(image) == nil ? "0" : "1")
+        print(try executableHasBlobs(image) ? "1" : "0")
         exit(0)
     } catch { fail(String(describing: error)) }
 }
@@ -550,6 +550,17 @@ do {
     case "resume": try pauseCommand(instance, resume: true)
     case "stage": try stageCommand(instance)
     case "src": srcCommand(instance)
+    case "blob":
+        // garden blob put <file>, - for standard input: the bytes kept as a public
+        // blob, their Blob ID printed; garden blob read <id>: its bytes on standard output.
+        guard rest.count == 2, rest[0] == "put" || rest[0] == "read" else { throw Failure("garden blob put <file> | garden blob read <id>") }
+        if rest[0] == "put" {
+            let data: Data? = rest[1] == "-" ? FileHandle.standardInput.readDataToEndOfFile() : FileManager.default.contents(atPath: rest[1])
+            guard let data else { throw Failure("\(rest[1]): cannot read the file") }
+            try withConnection(instance) { c in say(try blobPut(c, [UInt8](data))) }
+        } else {
+            try withConnection(instance) { c in FileHandle.standardOutput.write(Data(try blobRead(c, rest[1]))) }
+        }
     case "thread": try threadCommand(instance, author: author)
     case "roots":
         try withConnection(instance) { c in

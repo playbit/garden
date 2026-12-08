@@ -381,8 +381,6 @@ static int send_unit(const void* data, uint32_t size, uint64_t until) {
     return 0;
 }
 
-static int bind_binary(struct checker* ck, const uint8_t binary[32], const uint8_t expected[32]);
-
 static int build_result(void) {
     if (build_reply.kind == BUILD_BINARY) {
         uint8_t  digest[32];
@@ -403,17 +401,9 @@ static int build_result(void) {
             }
             struct cell_asset_manifest m;
             if (!cell_assets(build_buffer + sizeof digest, n, &m)) {
-                out_put(&sink_err, "source: malformed executable resource manifest\n");
+                out_put(&sink_err, "source: malformed executable blob manifest\n");
                 return 2;
             }
-            uint8_t manifest[32] = { 0 };
-            if (m.count)
-                sha256(
-                    m.slots,
-                    m.count * sizeof(struct sys_asset_slot) + sizeof(struct sys_asset_footer),
-                    manifest);
-            if (!bind_binary(graph.ck, digest, manifest))
-                return 2;
             if (private_build) {
                 job.meta.size = n;
                 memcpy(job.meta.binary, digest, 32);
@@ -486,7 +476,7 @@ static int      lookup_expired(void) {
     return cell_ticks() >= lookup_deadline;
 }
 
-/* Keep both graph readers through the host reply and resource binding. */
+/* Keep both graph readers through the host reply. */
 static int find_tree(struct graph* g, const uint8_t root[32], char name[DEF_STR_MAX]) {
     return !graph_tree_read(g, root, 0)
         && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
@@ -971,15 +961,8 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_DELETE] = F_SESSION | F_NAME,
     [SOURCE_MOVE] = F_SESSION | F_NAME | F_OTHER,
     [SOURCE_PLACE] = F_SESSION | F_NAME | F_OTHERF,
-    [SOURCE_IMPORT] = F_SESSION | F_TEXT | F_NAME0,
-    [SOURCE_SAVE_INTENT] = F_SESSION | F_WHERE | F_TEXT,
-    [SOURCE_SAVE_FILE] = F_SESSION | F_WHERE | F_TEXT,
-    [SOURCE_REBIND] = F_SESSION | F_WHERE,
-    [SOURCE_ABANDON] = F_SESSION | F_WHERE,
-    [SOURCE_BINDING] = F_SESSION | F_NAME,
-    [SOURCE_USERS] = F_SESSION | F_WHERE | F_NAME,
-    [SOURCE_SAVES] = F_SESSION,
-    [SOURCE_COMMIT] = F_SESSION | F_AUTHOR | F_TEXT | F_NAME0,
+    [SOURCE_IMPORT] = F_SESSION | F_TEXT,
+    [SOURCE_COMMIT] = F_SESSION | F_AUTHOR | F_TEXT,
     [SOURCE_MERGE] = F_WHERE | F_OTHER,
     [SOURCE_CONFLICTS] = F_SESSION,
     [SOURCE_SHOW] = F_WHERE | F_NAME,
@@ -987,7 +970,6 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_FIND] = F_WHERE | F_NAME,
     [SOURCE_CHECK] = F_WHERE,
     [SOURCE_BUILD] = F_WHERE | F_NAME,
-    [SOURCE_BIND_BINARY] = F_WHERE | F_NAME | F_OTHER,
     [SOURCE_HASH] = F_WHERE | F_NAME,
     [SOURCE_LOG] = F_WHERE,
     [SOURCE_DIFF] = F_WHERE | F_OTHER,
@@ -999,6 +981,8 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_PREVIEW] = F_WHERE,
     [SOURCE_DROP] = F_WHERE,
     [SOURCE_PIN_TREE] = F_WHERE,
+    [SOURCE_BLOB_PUT] = F_TEXT,
+    [SOURCE_BLOB_READ] = F_WHERE,
 };
 
 static int zero(const void* p, uint32_t n) {
@@ -1025,23 +1009,20 @@ static int request_fields(const struct source_request* q) {
     uint16_t u = uses[q->kind];
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
-        : q->kind == SOURCE_IMPORT      ? SOURCE_BASE | SOURCE_CHUNK | SOURCE_AUTO_ID
-        : q->kind == SOURCE_PUBLISH     ? SOURCE_EXPORT_PUBLIC
-        : q->kind == SOURCE_EXPORT      ? SOURCE_EXPORT_TEXT
-        : q->kind == SOURCE_COMMIT      ? SOURCE_IF_ROOT | SOURCE_AUTO_ID
-        : q->kind == SOURCE_BIND_BINARY ? SOURCE_BIND_INSTALLED
+        : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE | SOURCE_CHUNK
+        : q->kind == SOURCE_BLOB_PUT                     ? SOURCE_CHUNK
+        : q->kind == SOURCE_PUBLISH                      ? SOURCE_EXPORT_PUBLIC
+        : q->kind == SOURCE_EXPORT                       ? SOURCE_EXPORT_TEXT
+        : q->kind == SOURCE_COMMIT                       ? SOURCE_IF_ROOT
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
     int has_other = (u & F_OTHER) != 0 || ((u & F_OTHERF) != 0 && (q->flags & SOURCE_AFTER) != 0);
     int has_session =
         (u & F_SESSION) != 0 || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
-    return (!(q->flags & SOURCE_AUTO_ID) || q->name[0])
-        && (q->kind != SOURCE_COMMIT || !q->name[0] || (q->flags & SOURCE_IF_ROOT))
-        && (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
+    return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
-        && (((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT)) != 0 || q->kind == SOURCE_BIND_BINARY)
-            == !zero(q->base, sizeof q->base))
+        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT)) != 0) == !zero(q->base, sizeof q->base)
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
         && (has_session || q->session[0] == 0)
         && field(q->where, sizeof q->where, 64, (u & F_WHERE) != 0)
@@ -1056,7 +1037,6 @@ static int request_fields(const struct source_request* q) {
         && (has_other || (u & F_AUTHOR) != 0 || q->other[0] == 0);
 }
 
-static int export_file(void* arg, const char* path, const char* bytes, uint32_t len);
 #include "apps/source_assets.h"
 
 /* IMPORT's loader: the files of the text (struct source_file each, then
@@ -1069,17 +1049,7 @@ struct files {
     uint32_t       len;
 };
 
-/* The host supplies a fresh ID for ordinary resource mirrors. A system with
- * only the public catalog has no editor transaction. Explicit IDs always
- * request the private save protocol, including on a mirror without assets. */
-static int journal_import(const struct source_request* q) {
-    return q->name[0] && (asset_scope || !(q->flags & SOURCE_AUTO_ID));
-}
-
 static int files_load(struct unit* u, void* arg) {
-    importing_mirror = 1;
-    if (journal_import(asset_request))
-        graph.stage_assets = stage_save;
     const struct files* f = arg;
     uint32_t            off = 0;
     tree_begin(u);
@@ -1091,36 +1061,19 @@ static int files_load(struct unit* u, void* arg) {
         }
         memcpy(&h, f->at + off, sizeof h);
         off += sizeof h;
-        int asset = (h.path_len & SOURCE_FILE_ASSET) != 0;
-        h.path_len &= ~SOURCE_FILE_ASSET;
-        if (h.path_len == 0 || h.path_len > (asset ? ASSET_PATH_MAX : SOURCE_PATH_MAX)
-            || h.path_len > f->len - off || h.len > f->len - off - h.path_len)
+        if (h.path_len == 0 || h.path_len > SOURCE_PATH_MAX || h.path_len > f->len - off
+            || h.len > f->len - off - h.path_len)
         {
             out_put(u->err, "lang: the import's files are not a struct source_file each\n");
             return 0;
         }
-        char path[ASSET_PATH_MAX + 1];
+        char path[SOURCE_PATH_MAX + 1];
         memcpy(path, f->at + off, h.path_len);
         path[h.path_len] = 0;
         const char* bytes = (const char*)f->at + off + h.path_len;
         off += (h.path_len + h.len + 7u) & ~7u;
         if (off > f->len) {
             off = f->len;
-        }
-        if (asset) {
-            if (import_asset_count == RESOURCES_MAX || memchr(path, 0, h.path_len))
-                return 0;
-            for (uint32_t i = 0; i < import_asset_count; i++)
-                if (import_assets[i].path_len == h.path_len
-                    && !memcmp(import_assets[i].path, path, h.path_len))
-                    return 0;
-            import_assets[import_asset_count++] = (struct imported_asset){
-                .path = (const uint8_t*)bytes - h.path_len,
-                .path_len = h.path_len,
-                .bytes = (const uint8_t*)bytes,
-                .size = h.len
-            };
-            continue;
         }
         int      binary = h.path_len > 9 && !memcmp(path + h.path_len - 9, ".binary.g", 9);
         uint32_t ns = NS_ROOT;
@@ -1180,6 +1133,7 @@ static int files_load(struct unit* u, void* arg) {
 /* EXPORT's files: FILE records, a file longer than one in several of its
  * path. */
 static int export_file(void* arg, const char* path, const char* bytes, uint32_t len) {
+    (void)arg;
     uint32_t path_len = (uint32_t)strlen(path);
     uint32_t head = (uint32_t)sizeof(struct source_file) + path_len;
     uint32_t done = 0;
@@ -1187,7 +1141,7 @@ static int export_file(void* arg, const char* path, const char* bytes, uint32_t 
         record_open(AGENT_SOURCE_FILE, head + (len - done != 0 ? 1u : 0u));
         uint32_t           room = SOURCE_REPLY_SIZE - answered - head;
         uint32_t           n = len - done < room ? len - done : room;
-        struct source_file h = { .path_len = path_len | (arg ? SOURCE_FILE_ASSET : 0), .len = n };
+        struct source_file h = { .path_len = path_len, .len = n };
         record_grow(&h, sizeof h);
         record_grow(path, path_len);
         record_grow(bytes + done, n);
@@ -1326,7 +1280,7 @@ static int shared_source(const struct source_request* q) {
     char name[DEF_STR_MAX];
     if (q->kind == SOURCE_PREVIEW) {
         enum share_result result = share_walk(g, root, &closure, name);
-        if (result == SHARE_OK && (!closure.assets.count || verify_local_assets(g->ck)))
+        if (result == SHARE_OK && (!closure.assets.count || verify_local_assets(&closure.assets)))
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }
@@ -1363,32 +1317,10 @@ static void drop_import(void) {
     memset(&incoming, 0, sizeof incoming);
 }
 
-/* A retry uses the base in its journal. Ordinary imports still check
- * the snapshot's base before changing a dirty session. The staged tree
- * must match the recorded proposal before resume_import returns a result. */
-static int import_snapshot(const struct source_request* q, struct files* files) {
-    const uint8_t* base = (q->flags & SOURCE_BASE) ? q->base : NULL;
-    if (base && journal_import(q)) {
-        if (!graph_begin(&graph))
-            return graph_end(&graph, 2);
-        if (!grant_key(q->name))
-            return graph_end(
-                &graph, save_error("import needs its request ID and working-tree grant"));
-        int found = load_edit();
-        graph_end(&graph, 0);
-        if (found < 0)
-            return save_error("damaged editor intent");
-        if (found)
-            base = NULL;
-    }
-    return graph_import(&graph, q->session, base, files_load, files);
-}
-
-static int64_t import_files(const struct source_request* q) {
-    struct files f = { (const uint8_t*)transfer, q->text };
-    if (!(q->flags & SOURCE_CHUNK))
-        return import_snapshot(q, &f);
-
+/* A text in parts (SOURCE_CHUNK), an import's or a blob's, gathered in
+ * incoming: 0 with the whole text there, SOURCE_CONTINUE for the next part,
+ * or an error. The caller drops the text once it is used. */
+static int64_t chunk_text(const struct source_request* q) {
     struct source_import_chunk part;
     if (q->text <= sizeof part)
         return SYS_E_INVALID;
@@ -1415,7 +1347,7 @@ static int64_t import_files(const struct source_request* q) {
     if (part.offset != incoming.used || part.total != incoming.total
         || memcmp(incoming.digest, part.digest, sizeof part.digest) != 0)
     {
-        out_put(&sink_err, "source: import transfer changed; retry the import\n");
+        out_put(&sink_err, "source: transfer changed; retry the request\n");
         return SYS_E_BUSY;
     }
     memcpy(incoming.data + incoming.used, transfer + sizeof part, n);
@@ -1424,11 +1356,34 @@ static int64_t import_files(const struct source_request* q) {
         return SOURCE_CONTINUE;
     uint8_t digest[SHA256_SIZE];
     sha256(incoming.data, incoming.used, digest);
-    int64_t result = SYS_E_INVALID;
-    if (memcmp(digest, incoming.digest, sizeof digest) == 0) {
-        f = (struct files){ incoming.data, incoming.used };
-        result = import_snapshot(q, &f);
+    if (memcmp(digest, incoming.digest, sizeof digest) != 0) {
+        drop_import();
+        return SYS_E_INVALID;
     }
+    return 0;
+}
+
+static int64_t import_files(const struct source_request* q) {
+    const uint8_t* base = (q->flags & SOURCE_BASE) ? q->base : NULL;
+    struct files   f = { (const uint8_t*)transfer, q->text };
+    if (!(q->flags & SOURCE_CHUNK))
+        return graph_import(&graph, q->session, base, files_load, &f);
+    int64_t result = chunk_text(q);
+    if (result)
+        return result;
+    f = (struct files){ incoming.data, incoming.used };
+    result = graph_import(&graph, q->session, base, files_load, &f);
+    drop_import();
+    return result;
+}
+
+static int64_t put_blob(const struct source_request* q) {
+    if (!(q->flags & SOURCE_CHUNK))
+        return blob_put(q->text ? (const uint8_t*)transfer : (const uint8_t*)"", q->text);
+    int64_t result = chunk_text(q);
+    if (result)
+        return result;
+    result = blob_put(incoming.data, incoming.used);
     drop_import();
     return result;
 }
@@ -1443,28 +1398,15 @@ static int64_t run(const struct source_request* q) {
     switch (q->kind) {
         case SOURCE_OPEN:     return graph_open(g, q->where, q->session);
         case SOURCE_SESSIONS: return graph_sessions(g);
-        case SOURCE_ABORT:
-            if (!strcmp(q->session, "mirror"))
-                g->save_assets = settle_declarations;
-            return graph_abort(g, q->session);
-        case SOURCE_PUT: return graph_put(g, q->session, q->name, transfer, q->text, after);
+        case SOURCE_ABORT:    return graph_abort(g, q->session);
+        case SOURCE_PUT:      return graph_put(g, q->session, q->name, transfer, q->text, after);
         case SOURCE_REPLACE_ALL:
             return graph_replace_all(g, q->session, q->name, transfer, q->text);
         case SOURCE_DELETE: return graph_delete(g, q->session, q->name);
-        case SOURCE_MOVE:
-            if (!strcmp(q->session, "mirror"))
-                g->save_assets = move_provenance;
-            return graph_move(g, q->session, q->name, q->other);
-        case SOURCE_PLACE:       return graph_place(g, q->session, q->name, after);
-        case SOURCE_IMPORT:      return import_files(q);
-        case SOURCE_SAVE_INTENT:
-        case SOURCE_SAVE_FILE:
-        case SOURCE_REBIND:
-        case SOURCE_ABANDON:
-        case SOURCE_SAVES:
-        case SOURCE_BINDING:
-        case SOURCE_USERS:       return resource_request(q);
-        case SOURCE_COMMIT:      {
+        case SOURCE_MOVE:   return graph_move(g, q->session, q->name, q->other);
+        case SOURCE_PLACE:  return graph_place(g, q->session, q->name, after);
+        case SOURCE_IMPORT: return import_files(q);
+        case SOURCE_COMMIT: {
             static char message[GRAPH_MESSAGE_MAX + 1];
             if (q->text > GRAPH_MESSAGE_MAX || memchr(transfer, 0, q->text) != NULL) {
                 out_printf(
@@ -1475,37 +1417,26 @@ static int64_t run(const struct source_request* q) {
             }
             memcpy(message, transfer, q->text);
             message[q->text] = 0;
-            if (journal_import(q)) {
-                int result = prepare_import_commit(q);
-                if (result >= 0)
-                    return result;
-            } else if (!strcmp(q->session, "mirror"))
-                g->save_assets = settle_declarations;
             return graph_commit_if_root(
                 g, q->session, message, q->other, (q->flags & SOURCE_IF_ROOT) ? q->base : NULL);
         }
         case SOURCE_MERGE:
             return graph_merge(
                 g, q->where, q->other, (q->flags & SOURCE_SESSION) != 0 ? q->session : NULL);
-        case SOURCE_CONFLICTS:   return graph_conflicts(g, q->session);
-        case SOURCE_SHOW:        return graph_show(g, q->where, q->name, q->columns);
-        case SOURCE_LIST:        return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
-        case SOURCE_FIND:        return graph_find(g, q->where, q->name);
-        case SOURCE_BUILD:       return source_build(g, q);
-        case SOURCE_BIND_BINARY: return sdk_bind_binary(g, q);
-        case SOURCE_CHECK:       return graph_check(g, q->where);
-        case SOURCE_HASH:        return graph_hash(g, q->where, q->name);
-        case SOURCE_LOG:         return graph_log(g, q->where);
-        case SOURCE_DIFF:        return graph_diff(g, q->where, q->other);
-        case SOURCE_EXPORT:      {
+        case SOURCE_CONFLICTS: return graph_conflicts(g, q->session);
+        case SOURCE_SHOW:      return graph_show(g, q->where, q->name, q->columns);
+        case SOURCE_LIST:      return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
+        case SOURCE_FIND:      return graph_find(g, q->where, q->name);
+        case SOURCE_BUILD:     return source_build(g, q);
+        case SOURCE_CHECK:     return graph_check(g, q->where);
+        case SOURCE_HASH:      return graph_hash(g, q->where, q->name);
+        case SOURCE_LOG:       return graph_log(g, q->where);
+        case SOURCE_DIFF:      return graph_diff(g, q->where, q->other);
+        case SOURCE_EXPORT:    {
             uint8_t                base[64];
             enum graph_export_kind kind =
                 q->flags & SOURCE_EXPORT_TEXT ? GRAPH_EXPORT_SOURCE : GRAPH_EXPORT_MIRROR;
             int status = graph_export(g, q->where, kind, export_file, NULL, base, base + 32);
-            if (!status && kind == GRAPH_EXPORT_MIRROR && !export_assets()) {
-                out_put(&sink_err, "source: missing or conflicting retained asset for export\n");
-                return 2;
-            }
             if (status == 0) {
                 uint32_t n = kind == GRAPH_EXPORT_SOURCE ? 64 : 32;
                 record_open(AGENT_SOURCE_BASE, n);
@@ -1533,7 +1464,9 @@ static int64_t run(const struct source_request* q) {
             out_printf(g->out, "%u cached objects collected\n", removed);
             return 0;
         }
-        case SOURCE_APPS: return graph_apps(g, q->where);
+        case SOURCE_APPS:      return graph_apps(g, q->where);
+        case SOURCE_BLOB_PUT:  return put_blob(q);
+        case SOURCE_BLOB_READ: return blob_read(q->where);
     }
     return SYS_E_INVALID;
 }
@@ -1541,31 +1474,10 @@ static int64_t run(const struct source_request* q) {
 static void serve(const struct source_request* q) {
     serving = 1;
     graph.now_ms = kvt_now_ms(cell_time());
-    asset_request = q;
-    importing_mirror = 0;
-    import_asset_count = 0;
-    pending_count = 0;
-    graph.bind_asset = bind_file;
-    graph.verify_local_assets = verify_local_assets;
-    graph.transfer_assets = transfer_assets;
-    graph.private_edits = private_edits;
     struct kv_stat before;
     kv_stat(graph.s, &before);
     int64_t status = request_fields(q) ? run(q) : SYS_E_INVALID;
-    graph.stage_assets = NULL;
-    graph.save_assets = NULL;
-    /* The intent, rebind and public commit each have a durable boundary.
-     * Roll back intermediate KV writers (including a proposed root 0 tree)
-     * to the last such boundary. A merge conflict has its own session. */
-    if (graph.changed && status != 0 && status != 3
-        && (q->kind == SOURCE_COMMIT || q->kind == SOURCE_IMPORT || q->kind == SOURCE_MOVE
-            || q->kind == SOURCE_REBIND || q->kind == SOURCE_SAVE_FILE
-            || q->kind == SOURCE_SAVE_INTENT))
-    {
-        store_restore();
-        graph.changed = 0;
-    }
-    int settled = store_settle(&before);
+    int     settled = store_settle(&before);
     if (status >= 0 && settled != 0 && status != 2) {
         status = settled;
     }
@@ -1605,6 +1517,9 @@ static void from_gateway(const struct sys_event* e, struct source_request* q) {
     }
 }
 
+/* A load request's Blob IDs, init's on the asset updates channel. */
+static uint8_t load_ids[BLOBS_MAX][32];
+
 /* The gateway's TAKEN after a PART, every other event meanwhile kept or
  * refused: a notice for after the request. */
 static void wait_taken(void) {
@@ -1615,10 +1530,10 @@ static void wait_taken(void) {
             cell_event_done();
             continue;
         }
-        uint8_t digest[32];
-        int64_t load = take_load_request(e, 0, digest);
+        uint32_t count;
+        int64_t  load = take_load_request(e, 0, load_ids, &count);
         if (load) {
-            reply_load(load, load_resources(digest));
+            reply_load(load, load_resources(load_ids, count));
             continue;
         }
         if (asset_event(e) || compiler_event(e) || ap_event(e)) {
@@ -1674,10 +1589,10 @@ void cell_main(const struct sys_boot_info* boot) {
     peer.g = &graph;
     peer.send = send_peer;
     store_open();
+    graph.transfer_assets = transfer_assets;
+    graph.verify_local_assets = verify_local_assets;
     SAY("source: the source graph, for the gateway\n");
     for (;;) { /* Bound: the run's end ends the cell */
-        if (recover_asset_pins)
-            poll_pin_handoffs();
         if (notice) {
             meet();
         }
@@ -1753,10 +1668,10 @@ void cell_main(const struct sys_boot_info* boot) {
                 fail("private build completion");
             continue;
         }
-        uint8_t digest[32];
-        int64_t load = take_load_request(e, 0, digest);
+        uint32_t count;
+        int64_t  load = take_load_request(e, 0, load_ids, &count);
         if (load) {
-            reply_load(load, load_resources(digest));
+            reply_load(load, load_resources(load_ids, count));
             continue;
         }
         if (asset_event(e) || compiler_event(e) || ap_event(e)) {
@@ -1779,10 +1694,8 @@ void cell_main(const struct sys_boot_info* boot) {
         {
             struct sys_boot_message m;
             memcpy(&m, e->payload, sizeof m);
-            if (m.kind != SYS_BOOT_SOURCE_ASSETS || m.code < 0 || asset_updates)
+            if (m.kind != SYS_BOOT_SOURCE_ASSETS || m.code != 0 || asset_updates)
                 fail("unexpected source asset grant");
-            asset_scope = m.code;
-            recover_asset_pins = asset_scope != 0;
             asset_session = (int64_t)e->caps[0];
             asset_updates = (int64_t)e->caps[1];
             cell_msg_recv(asset_updates, 1);
@@ -1794,10 +1707,10 @@ void cell_main(const struct sys_boot_info* boot) {
         {
             struct sys_boot_message m;
             memcpy(&m, e->payload, sizeof m);
-            if (m.kind == SYS_BOOT_SYSTEM_ASSETS && !catalog.slots) {
+            if (m.kind == SYS_BOOT_SYSTEM_ASSETS && !catalog.entries) {
                 if (m.code <= 0
                     || !system_assets_open(&catalog, (int64_t)e->caps[0], (uint64_t)m.code))
-                    fail("invalid public resource catalog");
+                    fail("invalid public blob catalog");
                 cell_event_done();
                 continue;
             }

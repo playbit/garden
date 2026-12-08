@@ -595,7 +595,17 @@ static uint32_t str_node(struct checker* ck, uint32_t v) {
     if (d == 0 || ck->defs[d].kind != D_CONST || !is_str_type(ck, ck->defs[d].type)) {
         return 0;
     }
-    return (uint32_t)ck->defs[d].value;
+    uint32_t lit = (uint32_t)ck->defs[d].value;
+    return at(ck, lit)->kind == N_STR ? lit : 0; /* a blob's bytes are not the compiler's */
+}
+
+int const_blob(const struct checker* ck, uint32_t d, uint8_t id[32]) {
+    const struct def* def = &ck->defs[d];
+    if (def->kind != D_CONST || def->type == TY_ERR || ck->types[def->type].kind != TY_SLICE) {
+        return 0;
+    }
+    const struct node* v = &ck->u->nodes[(uint32_t)def->value];
+    return v->kind == N_BLOB && blob_id(ck->u, v->tok, id);
 }
 
 /* Field f of a constant's construction, of type ft, whose value is v,
@@ -742,7 +752,7 @@ static void check_const_rec(struct checker* ck, uint32_t d, uint32_t t) {
 /* The constant's type, then its value typed against it as any expression
  * is and folded. Decision: the type is a scalar, so that the value is a C
  * literal, or arr byte, a named string literal, whose value is the literal
- * itself and whose every use is that literal, or a rec of those a
+ * itself and whose every use is that literal, or a blob, or a rec of those a
  * constant's field may be (check_const_rec); a constant of an enum or
  * anything else waits for a program that wants one. */
 void check_const(struct checker* ck, uint32_t d) {
@@ -762,6 +772,17 @@ void check_const(struct checker* ck, uint32_t d) {
     if (!is_scalar(type_scalar(ck, t)) && !is_str_type(ck, t)) {
         check_error(
             ck, 8, "Type", "a constant is a scalar, a str or a rec, not %s", type_str(ck, t, buf));
+        return;
+    }
+    if (at(ck, c->b)->kind == N_BLOB) {
+        /* blob "id": the bytes the id names, which the cell is lent at its
+         * start (lang.md 2, "Blobs"); every use is that slice */
+        if (!is_str_type(ck, t)) {
+            check_error(ck, 8, "Type", "a blob is a str, not %s", type_str(ck, t, buf));
+            return;
+        }
+        def->value = c->b;
+        def->type = t;
         return;
     }
     struct place pl;

@@ -890,7 +890,7 @@ app_lines() { # <ref> <program hash> <about>
 original=$("$lang" hash "$APPS/src" demo.main | cut -d ' ' -f 2)
 other_hash=$("$lang" hash "$APPS/src" demo.other | cut -d ' ' -f 2)
 app_graph open main w > /dev/null
-app_graph import w "$APPS/src" --source > /dev/null
+app_graph import w "$APPS/src" > /dev/null
 app_graph commit w initial > /dev/null
 app_lines main "$original" Original
 echo 'fn main = { let _, _ = endpoint std.scene.Msg; exit 1 }' | app_graph put w demo > /dev/null

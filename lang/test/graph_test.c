@@ -474,7 +474,7 @@ static void verify(void) {
     need(mirror_export(&ga, sess, DIR, GRAPH_EXPORT_MIRROR) == 0, "the session exports");
     store_new(&kv_b, buf_b, &gb, 2);
     need(graph_open(&gb, "main", "t") == 0, "an empty store's session opens");
-    need(mirror_import(&gb, "t", DIR, 0) == 0, "the export imports");
+    need(mirror_import(&gb, "t", DIR) == 0, "the export imports");
     need(graph_tree(&gb, "t", root_b) == 0, "the import reads back");
     need(memcmp(root_a, root_b, 32) == 0, "the export imported is the same root");
 }
@@ -2898,204 +2898,52 @@ static void import_base_case(void) {
     graph_end(&ga, 0);
 }
 
-/* A sealed file is available at every path in this fixture. Authoring in the
- * mirror session must still refuse names it cannot round-trip to disk. */
-static uint8_t sealed_revision;
-
-static int sealed_asset(
-    const char*           ref,
-    const char*           session,
-    const char*           name,
-    const char*           path,
-    struct asset_binding* asset) {
-    need(!strcmp(ref, "main") && !strcmp(session, "mirror") && *name && *path, "asset grant");
-    *asset = (struct asset_binding){ .bound = 1, .digest = { sealed_revision } };
-    return 1;
-}
-
-static void resource_path_case(void) {
-    uint8_t key[32] = { 45 }, root[32];
-    garden_new(&kv_a, buf_a, &ga, key, 1);
-    ga.bind_asset = sealed_asset;
-    expect(graph_open(&ga, "main", "mirror"), 0, "open the asset grant's session");
-    const char valid[] = "resource LOGO \"a/b/c/d/e/f/g/h/\xc3\xa9.G\"";
-    expect(graph_put(&ga, "mirror", "", valid, sizeof valid - 1, NULL), 0, "bind a mirror asset");
-    need(ns_child(&ga.u, NS_ROOT, "a", 1) == 0, "the asset's directories counted, then forgotten");
-    memcpy(root, ga.last, 32);
-    const char* const paths[] = {
-        ".logo.png",
-        "images/.logo",
-        "images/asset.g",
-        "Upper/logo",
-        "a-b/logo",
-        "prelude/logo",
-        "a/b/c/d/e/f/g/h/i/logo",
-        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklm/logo",
-        "images/\xc0\xaf",
-        "images/\xe0\x80\x80",
-        "images/\xed\xa0\x80",
-        "images/\xf4\x90\x80\x80",
-        "images/\xe2\x82",
-        "images/\x80",
-    };
-    for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
-        char decl[128];
-        int  n = snprintf(decl, sizeof decl, "resource LOGO \"%s\"", paths[i]);
-        need(n > 0 && (size_t)n < sizeof decl, "fixture path fits");
-        need(graph_put(&ga, "mirror", "", decl, (uint32_t)n, NULL) != 0, "put refused path %zu", i);
-        need(
-            graph_replace_all(&ga, "mirror", "", decl, (uint32_t)n) != 0,
-            "replace-all refused path %zu",
-            i);
-    }
-    struct session s;
-    need(graph_begin(&ga) && graph_session_named(&ga, "mirror", &s), "read after refused assets");
-    need(!memcmp(root, s.root, 32), "refused asset declarations preserve the accepted tree");
-    graph_end(&ga, 0);
-    ga.bind_asset = NULL;
-}
-
-static void resource_tree_case(void) {
-    uint8_t key[32] = { 46 }, old[32], files[32], accepted[32];
-    garden_new(&kv_a, buf_a, &ga, key, 1);
-    ga.bind_asset = sealed_asset;
-    expect(graph_open(&ga, "main", "mirror"), 0, "open the asset session");
-    const char leaf[] = "resource COVER \"album\"";
-    const char same[] = "resource ART \"album\"";
-    const char nested[] = "resource PAGE \"album/pages/one\"";
-    const char fn[] = "fn page -> int = 1";
-    expect(graph_put(&ga, "mirror", "", leaf, sizeof leaf - 1, NULL), 0, "an asset leaf");
-    memcpy(old, ga.last, 32);
-    expect(graph_put(&ga, "mirror", "", same, sizeof same - 1, NULL), 0, "same path and bytes");
-    expect(graph_put(&ga, "mirror", "album", fn, sizeof fn - 1, NULL), 0, "album and album.g");
-    expect(graph_put(&ga, "mirror", "albums.pages", fn, sizeof fn - 1, NULL), 0, "sibling prefix");
-    memcpy(accepted, ga.last, 32);
-    expect(graph_put(&ga, "mirror", "", nested, sizeof nested - 1, NULL), 2, "raw under raw");
-    expect(graph_put(&ga, "mirror", "album.chapter", fn, sizeof fn - 1, NULL), 2, "G under raw");
-    expect(graph_replace_all(&ga, "mirror", "album.chapter", fn, sizeof fn - 1), 2, "replace-all");
-    expect(graph_move(&ga, "mirror", "album.page", "album.chapter.page"), 2, "move into directory");
-    need(!graph_tree(&ga, "mirror", files) && !memcmp(files, accepted, 32), "refusals kept root");
-    sealed_revision++;
-    expect(graph_put(&ga, "mirror", "", same, sizeof same - 1, NULL), 0, "partial file rebind");
-    expect(
-        graph_export(&ga, "mirror", GRAPH_EXPORT_MIRROR, NULL, NULL, files, NULL),
-        2,
-        "one file cannot export both revisions");
-    sealed_revision--;
-    expect(graph_replace_all(&ga, "mirror", "", nested, sizeof nested - 1), 0, "remove old leaves");
-    expect(graph_put(&ga, "mirror", "", leaf, sizeof leaf - 1, NULL), 2, "raw above raw");
-
-    /* A previous writer could combine these independently valid root entries.
-     * Keep that tree readable for repair, and refuse to publish it again. */
-    expect(graph_open(&ga, "chapters", "writer"), 0, "open G tree");
-    expect(graph_put(&ga, "writer", "album.chapter", fn, sizeof fn - 1, NULL), 0, "G directory");
-    memcpy(files, ga.last, 32);
-    const uint8_t* b;
-    uint32_t       len, child;
-    need(graph_begin(&ga), "read the previous writer's objects");
-    need(
-        graph_object_get(&ga, ga.r0, old, KIND_NS, &b, &len) && get32(b + 8) == 0,
-        "root with just the resource");
-    memcpy(ga.obj, b - 1, 1 + len);
-    need(
-        graph_object_get(&ga, ga.r0, files, KIND_NS, &b, &child) && !get32(b) && !get32(b + 4)
-            && get32(b + 8) == 1,
-        "root with just the G directory");
-    put32(ga.obj + 1 + 8, 1);
-    memcpy(ga.obj + 1 + len, b + NS_HEAD, child - NS_HEAD);
-    graph_end(&ga, 0);
-    uint8_t head[32];
-    need(
-        kvt_begin_write(&ga.t, 0, ga.now_ms) >= 0
-            && graph_object_put(&ga, ga.obj, len + child - NS_HEAD, old)
-            && graph_commit_put(&ga, old, graph_zero_hash, 0, 0, "", "", head)
-            && kvt_commit(&ga.t, KV_WRITER) >= 0,
-        "store the previous writer's tree and commit");
-    struct session s = { .name = "repair", .ref = "fixed" };
-    memcpy(s.root, old, 32);
-    need(graph_session_put(&ga, &s), "open the old tree for repair");
-    expect(graph_show(&ga, "repair", "album.chapter.page", 80), 0, "read a conflicting old tree");
-    expect(graph_commit(&ga, "repair", "unrepaired", ""), 2, "refuse publishing the old tree");
-    char hex[65];
-    graph_hex(head, hex);
-    expect(graph_merge(&ga, "fixed", hex, NULL), 2, "refuse fast-forward to unexportable tree");
-    expect(graph_delete(&ga, "repair", "COVER"), 0, "repair by removing the conflicting leaf");
-    need(!memcmp(ga.last, files, 32), "repair reproduced the valid G tree");
-    expect(graph_commit(&ga, "repair", "repaired", ""), 0, "publish repaired tree");
-    ga.bind_asset = NULL;
-}
-
-static uint64_t last_asset_bytes;
-
-static int sized_asset(
-    const char*           ref,
-    const char*           session,
-    const char*           name,
-    const char*           path,
-    struct asset_binding* asset) {
-    sealed_asset(ref, session, name, path, asset);
-    asset->length = !strcmp(path, "a7") ? last_asset_bytes : (SOURCE_IMPORT_MAX / 8 - 76);
-    return 1;
-}
-
-/* Measure what export actually delivered, independently of its admission check. */
-static int count_frame(void* arg, const char* path, const char* text, uint32_t len) {
-    (void)text;
-    *(uint64_t*)arg += 8 * ((sizeof(struct source_file) + strlen(path) + len + 7) / 8);
+/* A blob constant's text reads back as it was put, and the closure of a
+ * program with two constants of one blob names that blob once. */
+static char     blob_text[4096];
+static uint32_t blob_text_len;
+static int      blob_file(void* arg, const char* path, const char* bytes, uint32_t len) {
+    (void)arg;
+    (void)path;
+    need(len < sizeof blob_text - blob_text_len, "the blob case's export fits");
+    memcpy(blob_text + blob_text_len, bytes, len);
+    blob_text_len += len;
+    blob_text[blob_text_len] = 0;
     return 0;
 }
-
-static void resource_frame_case(void) {
-    uint8_t key[32] = { 48 }, root[32], base[32];
+static int blob_transfer(const struct share_assets* assets, int publish) {
+    (void)assets;
+    return publish;
+}
+static void blob_case(void) {
+    uint8_t     key[32] = { 51 }, root[32], base[64], id[32];
+    const char* word = "BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF";
+    char        text[512];
+    need(base58_decode32(word, (uint32_t)strlen(word), id), "the case's Blob ID");
     garden_new(&kv_a, buf_a, &ga, key, 1);
-    ga.bind_asset = sized_asset;
-    expect(graph_open(&ga, "main", "mirror"), 0, "open the sized asset session");
-    const char fn[] = "fn value -> int = 42";
-    expect(graph_put(&ga, "mirror", "pages.chapter", fn, sizeof fn - 1, NULL), 0, "G namespace");
-    char text[512] =
-        "fn number -> int = @pages.chapter.value () + @pages.chapter.value "
-        "()\nresource COPY \"a0\"\n";
-    size_t len = strlen(text);
-    for (unsigned i = 0; i < 8; i++) {
-        int n = snprintf(text + len, sizeof text - len, "resource A%u \"a%u\"\n", i, i);
-        need(n > 0 && (size_t)n < sizeof text - len, "short declarations fit");
-        len += (size_t)n;
-    }
-    last_asset_bytes = SOURCE_IMPORT_MAX / 8 - 8192;
+    expect(graph_open(&ga, "main", "blobs"), 0, "open the blob session");
+    int len = snprintf(
+        text,
+        sizeof text,
+        "const LOGO str = blob \"%s\"\n\nconst AGAIN str = blob \"%s\"\n\n"
+        "fn main = { assert LOGO.len == AGAIN.len }",
+        word,
+        word);
+    expect(graph_put(&ga, "blobs", "app", text, (uint32_t)len, NULL), 0, "two blob constants");
+    blob_text_len = 0;
     expect(
-        graph_put(&ga, "mirror", "pages", text, (uint32_t)len, NULL), 0, "bind short declarations");
-    uint64_t gfiles = 0;
-    expect(
-        graph_export(&ga, "mirror", GRAPH_EXPORT_MIRROR, count_frame, &gfiles, base, NULL),
+        graph_export(&ga, "blobs", GRAPH_EXPORT_SOURCE, blob_file, NULL, base, base + 32),
         0,
-        "measure canonical G files");
-    /* Seven distinct aN frames have two bytes of padding. Size a7 exactly
-     * to the remaining bytes, including its two-byte name and header. */
-    last_asset_bytes =
-        SOURCE_IMPORT_MAX - gfiles - 7 * (8 + 2 + (SOURCE_IMPORT_MAX / 8 - 76) + 2) - 8 - 2;
-    need(last_asset_bytes >= 1000000 && last_asset_bytes < 10000000, "seven-digit staged asset");
-    expect(graph_put(&ga, "mirror", "pages", text, (uint32_t)len, NULL), 0, "exact framed limit");
-    memcpy(root, ga.last, 32);
-    expect(graph_commit(&ga, "mirror", "full mirror", ""), 0, "commit exact framed limit");
-    uint64_t checked = 0;
-    expect(
-        graph_export(&ga, "main", GRAPH_EXPORT_MIRROR, count_frame, &checked, base, NULL),
-        0,
-        "export exact framed limit");
-    need(checked == gfiles, "canonical lengths stay fixed after commit");
-    last_asset_bytes++;
-    expect(
-        graph_put(&ga, "mirror", "pages", text, (uint32_t)len, NULL),
-        2,
-        "first padded frame past the limit");
-    expect(
-        graph_put(&ga, "mirror", "more", fn, sizeof fn - 1, NULL),
-        2,
-        "additional source file past the limit");
+        "export the blob constants");
+    snprintf(text, sizeof text, "const LOGO str = blob \"%s\"\n", word);
+    need(strstr(blob_text, text) != NULL, "a blob constant reads back as it was put");
+    source_hash("blobs", "app.main", root);
+    ga.transfer_assets = blob_transfer;
     need(
-        !graph_tree(&ga, "mirror", base) && !memcmp(base, root, 32),
-        "refusals preserve the full tree");
-    ga.bind_asset = NULL;
+        share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_OK && closure.assets.count == 1
+            && !memcmp(closure.assets.entries[0].id, id, 32),
+        "the program's closure names its one blob");
+    ga.transfer_assets = NULL;
 }
 
 int main(void) {
@@ -3126,9 +2974,7 @@ int main(void) {
     recursive_source_case();
     clock_source_case();
     import_base_case();
-    resource_path_case();
-    resource_tree_case();
-    resource_frame_case();
+    blob_case();
     legacy_merge_case();
     dprintf(
         err_fd,

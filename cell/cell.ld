@@ -32,7 +32,7 @@ SECTIONS {
   __binary_shared = . - 0x40000000;
   .got : { *(.got .got.plt) }
   .data : { *(.data .data.*) }
-  .assets : { KEEP(*(.garden.assets)) } /* ordered raw byte identities, no payload */
+  .assets : { KEEP(*(.garden.assets)) } /* ordered Blob IDs, no payload */
   .program : { KEEP(*(.garden.program)) } /* optional G interface at the end of the flat bytes */
   __binary_end = .;
   /* In no binary and zeroed by no one: zero because sv's RAM is

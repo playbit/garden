@@ -1669,19 +1669,16 @@ func pause(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0, resume: Bool)
 // ---- The source graph (docs/source.md 6, cell/source.h) -----------------------
 
 let AGENT_SOURCE: UInt32 = 22
-let SOURCE_BIND_INSTALLED: UInt32 = 0x80
 let AGENT_SOURCE_OUT: UInt32 = 115, AGENT_SOURCE_ERR: UInt32 = 116, AGENT_SOURCE_FILE: UInt32 = 117, AGENT_SOURCE_BASE: UInt32 = 118
 let SOURCE_OPEN: UInt32 = 1, SOURCE_SESSIONS: UInt32 = 2, SOURCE_ABORT: UInt32 = 3, SOURCE_PUT: UInt32 = 4, SOURCE_REPLACE_ALL: UInt32 = 5
 let SOURCE_DELETE: UInt32 = 6, SOURCE_MOVE: UInt32 = 7, SOURCE_PLACE: UInt32 = 8, SOURCE_IMPORT: UInt32 = 9, SOURCE_COMMIT: UInt32 = 10
 let SOURCE_MERGE: UInt32 = 11, SOURCE_CONFLICTS: UInt32 = 12, SOURCE_SHOW: UInt32 = 13, SOURCE_LIST: UInt32 = 14, SOURCE_FIND: UInt32 = 15
 let SOURCE_CHECK: UInt32 = 16, SOURCE_HASH: UInt32 = 17, SOURCE_LOG: UInt32 = 18, SOURCE_DIFF: UInt32 = 19, SOURCE_EXPORT: UInt32 = 20
 let SOURCE_APPS: UInt32 = 21, SOURCE_PUBLISH: UInt32 = 22, SOURCE_ADD: UInt32 = 23, SOURCE_STATUS: UInt32 = 24
-let SOURCE_BUILD: UInt32 = 30, SOURCE_BIND_BINARY: UInt32 = 31
-let SOURCE_SAVE_FILE: UInt32 = 32, SOURCE_REBIND: UInt32 = 33, SOURCE_ABANDON: UInt32 = 34
-let SOURCE_USERS: UInt32 = 35, SOURCE_SAVES: UInt32 = 36, SOURCE_SAVE_INTENT: UInt32 = 37, SOURCE_BINDING: UInt32 = 38
+let SOURCE_BUILD: UInt32 = 30, SOURCE_BLOB_PUT: UInt32 = 31, SOURCE_BLOB_READ: UInt32 = 32
 let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt32 = 27
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
-let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20, SOURCE_AUTO_ID: UInt32 = 0x40
+let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20
 let SOURCE_CONTINUE: Int64 = 4
 let SOURCE_IMPORT_MAX = 8 << 20 // cell/source.h: the complete framed file stream
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
@@ -1703,7 +1700,7 @@ struct SourceRequest {
     var at = "" // a session, a ref or a commit; MERGE's and OPEN's ref
     var name = ""
     var other = ""
-    var text: [UInt8] = [] // a put's or a replace-all's definitions, a commit's message, an import's files
+    var text: [UInt8] = [] // a put's or a replace-all's definitions, a commit's message, an import's files, a blob's bytes
     var columns: UInt32 = 0 // SHOW: the width its text is laid out at, or 0 for the canonical form
 }
 
@@ -1711,6 +1708,7 @@ struct SourceRequest {
 func sourceFieldNames(_ kind: UInt32) -> (at: String, name: String, other: String) {
     switch kind {
     case SOURCE_OPEN, SOURCE_APPS: return ("the ref", "", "")
+    case SOURCE_BLOB_READ: return ("the blob's id", "", "")
     case SOURCE_MERGE: return ("the ref", "", "the where merged in")
     case SOURCE_PUT, SOURCE_REPLACE_ALL, SOURCE_LIST: return ("where", "the namespace", "the name after")
     case SOURCE_MOVE: return ("where", "the name", "the new name")
@@ -1750,8 +1748,8 @@ func sourcePayload(_ q: SourceRequest) throws -> [UInt8] {
 // A FILE record's path, checked before anything on the Mac uses it as one:
 // relative, UTF-8 with no NUL, no component empty or beginning with "."
 // (so neither "." nor ".."), ending in ".g"; nil for one that is not.
-func sourceFilePath(_ b: ArraySlice<UInt8>, asset: Bool = false) -> String? {
-    guard !b.contains(0), let path = String(bytes: b, encoding: .utf8), !b.isEmpty, asset != b.suffix(2).elementsEqual(".g".utf8) else { return nil }
+func sourceFilePath(_ b: ArraySlice<UInt8>) -> String? {
+    guard !b.contains(0), let path = String(bytes: b, encoding: .utf8), !b.isEmpty, b.suffix(2).elementsEqual(".g".utf8) else { return nil }
     let parts = b.split(separator: 47, omittingEmptySubsequences: false)
     if parts.contains(where: { $0.isEmpty || $0.first == 46 || $0.count > 255 }) { return nil }
     return path
@@ -1781,13 +1779,10 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
         case AGENT_SOURCE_OUT: out(p)
         case AGENT_SOURCE_ERR: err(p)
         case AGENT_SOURCE_FILE:
-            let field = p.count >= 8 ? u32(p[0..<4]) : 0
-            let asset = field & 0x8000_0000 != 0
-            let pathLen = Int(field & 0x7fff_ffff), len = p.count >= 8 ? Int(u32(p[4..<8])) : 0
-            let allowsAssets = q.kind == SOURCE_EXPORT && q.flags & SOURCE_EXPORT_TEXT == 0
-            if (asset && !allowsAssets) || pathLen < 1 || pathLen > (asset ? 4096 : SOURCE_PATH_MAX) || 8 + pathLen + len != p.count {
+            let pathLen = p.count >= 8 ? Int(u32(p[0..<4])) : 0, len = p.count >= 8 ? Int(u32(p[4..<8])) : 0
+            if pathLen < 1 || pathLen > SOURCE_PATH_MAX || 8 + pathLen + len != p.count {
                 bad = bad ?? "a FILE record of \(p.count) bytes whose struct source_file does not add up to them"
-            } else if let path = sourceFilePath(p[8..<(8 + pathLen)], asset: asset) {
+            } else if let path = sourceFilePath(p[8..<(8 + pathLen)]) {
                 file(path, p[(8 + pathLen)...])
             } else {
                 bad = bad ?? "a FILE record whose path is not a relative path of the tree's to a .g file: \(cstring(p[8..<(8 + pathLen)]))"

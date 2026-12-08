@@ -80,15 +80,9 @@ enum source_ap_op {
 #define SOURCE_PREVIEW     28 /* where: verified local function name, empty on a cache miss */
 #define SOURCE_INSTALLED   29 /* local installed pins: source hash and verified name per line */
 #define SOURCE_BUILD       30 /* where, name: checked flat binary bytes on OUT */
-#define SOURCE_BIND_BINARY 31 /* SDK: base = exact binary hash, other = compiled manifest hash */
-#define SOURCE_SAVE_FILE   32 /* session, where: request ID, text: selected names then file bytes */
-#define SOURCE_REBIND      33 /* session, where: request ID */
-#define SOURCE_ABANDON     34 /* session, where: request ID */
-#define SOURCE_USERS       35 /* session, where: file or digest, name: declaration or SHA-256 */
-#define SOURCE_SAVES       36 /* session: list pending requests under the live grant */
-#define SOURCE_SAVE_INTENT 37 /* prepare selection before the editor sends its own fs close */
-#define SOURCE_BINDING     38 /* session, name: local FileRef, descriptor ID, digest and length */
-#define SOURCE_KINDS       38
+#define SOURCE_BLOB_PUT  31 /* text: a blob's bytes, kept as a public blob; its base58 id on OUT */
+#define SOURCE_BLOB_READ 32 /* where: a base58 Blob ID; the blob's bytes on OUT */
+#define SOURCE_KINDS     32
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's
@@ -104,10 +98,7 @@ enum source_ap_op {
 #define SOURCE_BASE    0x2  /* IMPORT: base holds the commit the files were exported from */
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its file bytes */
-#define SOURCE_IF_ROOT 0x10 /* COMMIT: root in base, optional import ID in name */
-#define SOURCE_BIND_INSTALLED 0x80 /* BIND_BINARY: where is the installed source hash */
-#define SOURCE_AUTO_ID \
-    0x40 /* IMPORT/COMMIT: generated mirror ID; public-only boot needs no FS receipt */
+#define SOURCE_IF_ROOT 0x10 /* COMMIT: commit only while the session's root is the one in base */
 #define SOURCE_EXPORT_PUBLIC                                                                   \
     0x100                       /* PUBLISH: export reachable bytes to the public blob provider \
                                  */
