@@ -10,6 +10,7 @@
 -- run: scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's
 -- run: scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box <n> millionths, and a node a put gave another parent was there at once
 -- run: scenescopes: a group that does not clip had no rounded clip, and its box was picked, while a spring had its width under zero in <n> frames
+-- run: scenescopes: a group at no opacity inside two rounded clips kept its picture and its corners for the pointer, and an opacity with no picture was put once on a picture that has one in it and once on the picture after
 -- run: scenescopes: two half-opaque boxes that overlap under a half-opaque group were one picture at half, and two that do not were each drawn at half with no picture
 -- run: scenescopes: a group's rounded clip cut its corners, its radii of 1000 cut to half its side, one inside another cut what the other left, and one inside two was a picture that all three cut, for the pointer too
 -- run: scenescopes: a frame with no such group made no target, and an opacity on a box, a group's color beyond its alpha and the radii of a group that does not clip were refused
@@ -18,6 +19,7 @@
 -- run: scenescopes: an opacity a put gave a group by a curve came from none by way of three quarters to a half, and one a put took went back the same way
 -- run: scenescopes: a picture that grew past its target's side had a larger one, a group with a picture inside one with a picture was drawn at a quarter, and of nine groups that each need a picture the ninth was drawn with its opacity on each box
 -- run: scenescopes: a run of two glyphs that overlap under a group at a half was drawn at a half with no picture, three quarters where they overlap, and with a box beside them in a picture, the same <n> pixels inked and none past a half
+-- run: scenescopes: a picture after a picture in a picture, all under a group at a half that has none, was drawn as a picture, a quarter where its two boxes overlap and where they do not
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -262,6 +264,7 @@ fn edges = {
   cleared ()
   print "scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box " left " millionths, and a node a put gave another parent was there at once\n"
   unclipped ()
+  spared ()
 }
 
 -- A group that does not clip, one of its sizes zero, has no rounded
@@ -285,6 +288,45 @@ fn unclipped = {
   print "scenescopes: a group that does not clip had no rounded clip, and its box was picked, while a spring had its width under zero in " under " frames\n"
 }
 
+-- A group at opacity 0 whose rounded clip is inside two others keeps
+-- its picture, which is what cuts the pointer by its corners. And an
+-- opacity that has no picture is put on the pictures in its group,
+-- each once: one with a picture in it, and the one after that.
+fn spared = {
+  use std.scene
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_OPACITY | scene.NODE_INPUT }
+  assert putin 1 scene.Node { id = 4, parent = 3, kind = scene.Box, w = 80, h = 80, color = WHITE, flags = scene.NODE_INPUT }
+  placed 1 402
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1
+  assert scene.store.pick frame 12.5 12.5 (-1) < 0 && scene.store.pick frame 50.5 50.5 (-1) >= 0
+  cleared ()
+  nested 1
+  placed 1 403
+  assert frame.scopen == 3 && frame.scopes[0].used && frame.scopes[1].used && frame.scopes[2].used
+  assert frame.scopes[0].fade == 0.75 && frame.scopes[1].fade == 0.5 && frame.scopes[2].fade == 0.75 && frame.scopes[2].px == 54 && frame.scopes[2].pw == 15
+  cleared ()
+  print "scenescopes: a group at no opacity inside two rounded clips kept its picture and its corners for the pointer, and an opacity with no picture was put once on a picture that has one in it and once on the picture after\n"
+}
+
+-- In scene k a group at a half over two groups at a half that do not
+-- overlap each other: the first a box under a group at a half whose
+-- two boxes overlap, a picture in a picture, and the second two boxes
+-- that overlap, the picture after it.
+fn nested k int = {
+  use std.scene
+  assert putin k scene.Node { id = 1, kind = scene.Group, x = 4, y = 4, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin k scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin k scene.Node { id = 3, parent = 2, kind = scene.Box, w = 20, h = 20, color = WHITE }
+  assert putin k scene.Node { id = 4, parent = 2, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin k scene.Node { id = 5, parent = 4, kind = scene.Box, w = 10, h = 10, color = WHITE }
+  assert putin k scene.Node { id = 6, parent = 4, kind = scene.Box, order = 1, x = 5, w = 10, h = 10, color = WHITE }
+  assert putin k scene.Node { id = 7, parent = 1, kind = scene.Group, order = 1, x = 50, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin k scene.Node { id = 8, parent = 7, kind = scene.Box, w = 10, h = 10, color = WHITE }
+  assert putin k scene.Node { id = 9, parent = 7, kind = scene.Box, order = 1, x = 5, w = 10, h = 10, color = WHITE }
+}
+
 -- The scene placed and drawn as frame id at the display's tick and at
 -- scale pixels a unit, and read back.
 fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, id int, tick u64, scale f32 = {
@@ -301,7 +343,7 @@ fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
 -- The frames the test shows, one after another: main draws each from
 -- one place, since what draws a frame is compiled into every place
 -- that calls it, and is large.
-const STEPS int = 16
+const STEPS int = 17
 
 -- How many pixels the run of steps 14 and 15 inked in the first.
 global inked int = 0
@@ -410,6 +452,9 @@ fn before step int = {
     assert store.put 0 scene.Node { id = 2, parent = 1, kind = scene.GlyphRun, w = 60, h = 40, color = WHITE, em = 32, weight = u32 (text.variation.coord 400 + text.variation.ONE), resource = text.fontname, textsize = u32 places.len } places[0..places.len] 0 scene.NoReason == scene.NoReason
   } else if step == 15 then {
     assert put scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 56, y = 36, w = 4, h = 4, color = WHITE }
+  } else if step == 16 then {
+    for id in 1..4 { let _ = store.delete 0 (u32 id) }
+    nested 0
   }
 }
 
@@ -481,6 +526,11 @@ fn after step int = {
     let most, count = ink ()
     assert frame.scopen == 1 && frame.scopes[0].used && frame.rows[1].fade == 0 && most > 0.49 && most < 0.51 && count == inked
     print "scenescopes: a run of two glyphs that overlap under a group at a half was drawn at a half with no picture, three quarters where they overlap, and with a box beside them in a picture, the same " inked " pixels inked and none past a half\n"
+  } else if step == 16 then {
+    assert frame.scopen == 3 && frame.scopes[2].used && frame.scopes[2].fade == 0.75
+    assert alpha 61 9 == 0.25 && alpha 56 9 == 0.25 && alpha 66 9 == 0.25 && pixel 52 9 == 0 && pixel 70 9 == 0
+    assert alpha 11 9 == 0.25 && alpha 20 20 == 0.25 && pixel 30 9 == 0
+    print "scenescopes: a picture after a picture in a picture, all under a group at a half that has none, was drawn as a picture, a quarter where its two boxes overlap and where they do not\n"
   } else {
     var used = 0
     for q in 0..frame.scopen { if frame.scopes[q].used then used = used + 1 }

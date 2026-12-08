@@ -32,7 +32,7 @@
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
 -- run: uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was
--- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size, and a fill given to a box that comes in was one put and taken one delete
+-- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips said its states on its own group, what is in a box that fades and clips was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was
 
 -- The put of the GROUP whose id is id, in the last description's
 -- records.
@@ -108,9 +108,14 @@ fn fades = {
 -- comes in with the box, having no place of its own to come in from.
 -- Such a box that says where it comes in from is given a fill by one
 -- put, the BOX's, and loses it by one delete: its own group is the
--- one it had, and nothing comes in or goes out again.
+-- one it had, and nothing comes in or goes out again; so it is when
+-- the box is given a clip or a border, or loses one. A scroll group
+-- has no curve, whatever its box has. A press with a look that clips
+-- says its states on its own group and not on its clip. And what is
+-- in a box that fades and clips is two levels down, by the kit's
+-- count as in the scene.
 fn shells = {
-  use std.scene
+  use std.scene std.ui
   mode = 43
   odd = false
   nofade = false
@@ -119,6 +124,7 @@ fn shells = {
   let own = grouped clip.parent
   assert clip.flags == 0 && clip.w == 100 && clip.h == 40 && clip.radii[0] == 5 && clip.radii[3] == 5 && clip.curve == scene.NoCurve
   assert own.flags == scene.NODE_OPACITY && own.color == 0x3800000000000000 && own.w == 0 && own.radii[0] == 0
+  assert own.parent == 0 && ui.els[2].kind == ui.BoxElement && ui.els[2].b.color == 75 && ui.els[2].depth == 2
   var cell = scene.Node { kind = scene.Group }
   for i in 0..count {
     if !records[i].remove && records[i].n.kind == scene.Cell then cell = records[i].n
@@ -131,6 +137,12 @@ fn shells = {
   assert (grouped mover).curve == scene.EaseOut && (grouped mover).w == 0
   let grows = grouped (colored 79).parent
   assert grows.h == 40 && grows.curve == scene.EaseOut && grows.duration == 300 && grows.parent == (colored 76).parent && (colored 76).curve == scene.EaseOut
+  let scrolls = grouped (colored 81).parent
+  assert scrolls.flags == scene.NODE_SCROLL && scrolls.curve == scene.NoCurve && scrolls.duration == 0 && (grouped scrolls.parent).curve == scene.EaseOut && (colored 80).curve == scene.EaseOut
+  let cut = grouped (colored 83).parent
+  assert cut.flags == 0 && cut.w == 100 && (grouped cut.parent).flags == scene.NODE_STATES && (colored 82).parent == cut.parent
+  let stays = (colored 84).parent
+  assert (grouped stays).parent == 0 && (colored 85).parent == stays
   frame ()
   assert count == 0
   odd = true
@@ -145,7 +157,20 @@ fn shells = {
   let grown = within (colored 76).parent
   assert grown.h == 100 && grown.curve == scene.EaseOut && grown.duration == 300 && grown.radii[0] == 8
   nofade = false
-  print "uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size, and a fill given to a box that comes in was one put and taken one delete\n"
+  frame ()
+  clipped = true
+  frame ()
+  assert count > 0 && untouched stays
+  edged = true
+  frame ()
+  assert count > 0 && untouched stays
+  clipped = false
+  frame ()
+  assert count > 0 && untouched stays
+  edged = false
+  frame ()
+  assert count > 0 && untouched stays
+  print "uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips said its states on its own group, what is in a box that fades and clips was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was\n"
 }
 
 -- The group a description put under node p.
@@ -154,6 +179,15 @@ fn within p u32 -> std.scene.Node = {
     if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].n.parent == p then return records[i].n
   }
   panic "uilibrary: FAILED: no group was put under that node\n"
+}
+
+-- Whether the last description left the group id alone, neither put
+-- nor deleted, and put nothing that is to go out (NODE_EXIT).
+fn untouched id u32 -> bool = {
+  for i in 0..count {
+    if records[i].id == id || !records[i].remove && records[i].n.flags & std.scene.NODE_EXIT != 0 then return false
+  }
+  std.ui.sent[int id].live && std.ui.sent[int id].shown
 }
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
@@ -198,6 +232,8 @@ global plain bool = false
 global wrap bool = false
 global odd bool = false
 global nofade bool = false
+global clipped bool = false
+global edged bool = false
 
 -- The surface a description's first record is to be followed by the
 -- end of, as a full ring has the kit hear a message while it writes
@@ -586,6 +622,15 @@ fn more = {
     ui.show 7 false ui.Box { w = 20, h = 20, clip = true, radius = 6, fade = 0.5 }
     ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, color = (if odd then 78 else 0), curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
       ui.rect ui.Box { w = 10, h = 10, color = 77 }
+    }
+    ui.box ui.Box { w = 100, h = 40, scroll = true, color = 80, curve = scene.EaseOut, duration = 300 } {
+      ui.rect ui.Box { w = 10, h = 100, color = 81 }
+    }
+    let _ = ui.press 82 ui.Box { w = 100, h = 20, clip = true, color = 82, hover = 99 } { _ =>
+      ui.rect ui.Box { w = 10, h = 10, color = 83 }
+    }
+    ui.box ui.Box { w = 100, h = 40, clip = clipped, border = (if edged then 2 else 0), bordercolor = 86, radius = 8, color = 84, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 85 }
     }
     ui.box ui.Box { w = 100, h = (if nofade then 100 else 40), clip = true, radius = 8, color = 76, curve = scene.EaseOut, duration = 300 } {
       ui.rect ui.Box { w = 10, h = 10, color = 79 }
