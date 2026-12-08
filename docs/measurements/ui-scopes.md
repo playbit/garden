@@ -1,0 +1,212 @@
+# 2026-12-08, scopes: what a group's opacity and its rounded clip cost
+
+Step 6 of [the UI system](../ui_plan.md): a group's opacity is over
+what is in it as one picture, and a group that clips cuts at its round
+corners ([the protocol](../m4.md), "Scopes"). Before is Garden
+`406a49f1`, [menus and shadows](ui-menus.md). After is this change.
+The same compiler built both.
+
+## The machines
+
+As [the baselines'](ui-baseline.md#the-machines): the M5 Max without a
+window, the memory Display at 1280 × 800; and the web host in headless
+Chromium 149 at two pixels to a CSS pixel.
+
+**The Mac was not quiet.** The series ran in the morning beside other
+sessions' builds and runs, the one-minute load between 4.6 and 54 at a
+boot's start. A boot's mean composite time is the load's under that:
+the same build's 1,000 rects read 306 µs in one boot and 3,403 in
+another. So the tables below have **the least composite of a boot**,
+which the load moves far less: the median of six boots' leasts, then
+the least and the most of the six. They tell before from after, and
+say what a frame costs when nothing else has the cores. They do not
+compare with the means of the entries before this one, and
+[the README's row](README.md) keeps its figures but for the groups'.
+
+The series are of `3a8ce61f`.
+
+## `tests/scenebench` on the Mac
+
+Four compositors beside `tests/scenebench` as `406a49f1` had it, six
+rounds, turn and turn about: before and after, each as it is and with
+the clock read before the memory Display's read back
+([the baselines'](ui-baseline.md) "draw alone"). No scene of these six
+has a group with an opacity or a rounded clip. Microseconds.
+
+| Scene | Draw alone, before | Draw alone, after | With the read back, before | After |
+|---|---:|---:|---:|---:|
+| An empty frame | 9 (8–11) | 10 (7–13) | 1,692 (1,430–2,134) | 1,692 (1,317–2,928) |
+| 100 rects | 122 (102–192) | 112 (104–148) | 1,882 (1,337–2,955) | 1,856 (1,758–2,210) |
+| 1,000 rects | 291 (279–394) | 280 (232–337) | 2,462 (1,880–3,083) | 2,180 (2,151–2,464) |
+| A full-tile image | 78 (69–106) | 87 (76–118) | 2,094 (1,579–2,512) | 1,885 (1,592–2,541) |
+| 50 lines of 48 glyphs | 238 (201–379) | 231 (202–560) | 2,234 (2,000–3,385) | 2,094 (1,896–4,516) |
+| 100 shadows, corners of 8 | 105 (96–127) | 104 (93–159) | 2,852 (2,405–3,691) | 2,870 (2,451–3,588) |
+
+Not told apart. The medians of the boots' means, for what they are
+under that load: 18, 254, 540, 220, 476 and 243 µs drawn alone before
+and 21, 222, 527, 212, 508 and 204 after.
+
+What the change adds to a frame with no such group: a row of the frame
+carries how much is taken from it and which rounded clips it is
+inside, the draw sets the first and renames the second for each row,
+and a box's instance carries both in words that were spare. An
+instance is 128 bytes of the GPU ring as before, and a frame of 1,000
+rects 128,640. In the tab, where a composite is counted in
+instructions, the 1,000 rects take 2,247 thousand where they took
+2,149 (below): 98 more a rect, 4.6%.
+
+## Groups
+
+`tests/scenebench` has three more scenes. Beside this change's
+compositor, as it is and with the draw-alone probe, the same six
+rounds:
+
+| µs | Draw alone | With the read back |
+|---|---:|---:|
+| 100 rects | 106 (101–198) | 2,022 (1,859–2,084) |
+| 100 rects in a group with a rounded clip | 96 (90–137) | 2,017 (1,795–2,725) |
+| 100 rects in a group at a half: one picture | 295 (219–355) | 2,239 (1,984–3,194) |
+| 8 groups at a half, two rects that overlap in each: 8 pictures | 1,162 (748–1,281) | 2,762 (2,534–3,422) |
+
+**A rounded clip costs nothing that shows**: the corners are a test in
+the fragment shader of each draw inside it, of a table the frame sends
+once, and the hundred rects are the same hundred instances.
+
+**A picture costs the compositor a pass**: 0.14 to 0.19 ms of its draw
+on the M5 Max, where 900 rects more cost 0.17. A pass is the screen's
+uniform written, the instances written, an encoder and a submit of its
+own, and the frame's pass draws the picture as one image. The 100
+rects lie apart from each other, and are more than the 64 draws the
+compositor looks through for two that overlap, so they are one
+picture, which covers nearly all of the display: about 8 MiB by the
+store's count of eight bytes a pixel. With the read back, which waits
+for the GPU, that frame is 0.2 ms more than the rects alone. The eight
+pictures are 64 pixels square, and their frame is 1.0 ms more than an
+empty one with the read back, where its draw alone is 1.15 ms more.
+The pictures are kept from frame to frame while their sizes stay,
+whose sides are rounded up to 64 pixels.
+
+Each pass is a submit because the passes of a frame share one uniform
+and one buffer of instances, written from its start. A frame's passes
+in one encoder, each with its own place in both, was not tried.
+
+The medians of the boots' means: 170, 144, 508 and 1,588 µs drawn
+alone, and 2,888, 2,974, 3,568 and 4,036 with the read back.
+
+## The tab
+
+Headless Chromium 149, three runs a build. A composite's instructions
+in thousands, the same in all three runs, and the bytes of the GPU
+ring a frame is:
+
+| Scene | Before | After | A frame's bytes |
+|---|---:|---:|---:|
+| An empty frame | 146 | 154 | 520 |
+| 100 rects | 401 | 410 | 13,440 |
+| 1,000 rects | 2,149 | 2,247 | 128,640 |
+| A full-tile image | 366 | 403 | 768 |
+| 50 lines of 48 glyphs | 2,642 | 2,698 | 307,840 |
+| 100 shadows, corners of 8 | 386 | 392 | 13,440 |
+| 100 rects in a group with a rounded clip | | 408 | 13,440 |
+| 100 rects in a group at a half: one picture | | 519 | 14,064 |
+| 8 groups at a half: 8 pictures | | 630 | 8,848 |
+
+An empty frame is 8 thousand instructions more and the image's, which
+is one instance, 37 thousand: neither is taken apart. The one picture
+of 100 rects is 109 thousand instructions more than the 100, and the
+eight pictures of two about 60 thousand each over an empty frame. The
+difference would be the look through the group's first 64 draws for
+two that overlap, 2,016 pairs when none does; it was not taken apart
+either. A picture is about 640 bytes of the ring.
+
+From tick to present the run medians were 0.9, 1.4, 3.1, 1.0, 3.75
+and 1.2 ms before and 1.1, 1.75, 3.8, 1.2, 4.55 and 1.4 after, and
+1.4, 1.8 and 3.2 ms for the three scenes of groups. The two builds'
+runs were hours apart on a Mac whose load had changed, and the tab's
+clock is the page's: the instructions are what tells them apart.
+
+`tests.scenescopes`, `tests.canvas`, `tests.scenepick`,
+`tests.scenestates`, `tests.scenesurface`, `tests.scenebars` and
+`tests.uilibrary` print the Mac's lines in the tab, the gallery's
+Scopes page shows there as it does on Metal, at rest and faded, and
+Home its first view and its sign-in dialog. The change adds no command
+of the GPU: a picture is a texture, a view, a bind group and a pass,
+which the renderer made already for an image and for the frame.
+
+## A description of 2,000 elements
+
+`tests.uidemo`, as in [the library's entry](ui-library.md): six boots
+each beside the same compositor, turn and turn about, medians, then
+the least and the most of the whole.
+
+| µs | Build | Layout | Reconcile | Whole |
+|---|---:|---:|---:|---:|
+| All new, before | 4,291 | 46 | 914 | 5,201 (4,609–6,853) |
+| All new, after | 4,178 | 45 | 712 | 4,967 (4,309–5,958) |
+| The same, mean of 10, before | 325 | 42 | 403 | 770 (721–1,961) |
+| The same, mean of 10, after | 335 | 41 | 398 | 776 (736–823) |
+| One changed, mean of 10, before | 346 | 40 | 404 | 796 (738–1,584) |
+| One changed, mean of 10, after | 369 | 44 | 423 | 832 (813–907) |
+
+Not told apart under that load. A `Box` has one more word, its fade.
+A box that fades has a group of its own over it, and a box that clips
+gives its corners to the group it had: a description that names
+neither has the nodes it had.
+
+## Home's first frame
+
+Home booted as the display's owner, the time from the launch to
+`home: on screen`, six boots each, turn and turn about:
+
+| ms | Median | Range |
+|---|---:|---:|
+| Before | 791 | 752–848 |
+| After | 784 | 737–895 |
+
+The same. Home's first view and its sign-in dialog are the pixels
+they were, but for the name of Home's own binary in its list of
+cells. The dialog's two entries are rounded clips now, of radius 2.
+
+## `tests/hello`
+
+Four boots of the suite, one each, at one-minute loads of 8, 31, 28
+and 38: 23.5, 27.5, 44.3 and 40.2 µs a synchronous round trip and 27,
+29, 33 and 42 ns a batched op, where [the README's rows](README.md)
+have 22 to 25 µs and 26 to 29 ns. The first is the README's; the
+others are the load's. The change does not touch `sv` or the cell
+runtime.
+
+## The C
+
+| Bytes | Before | After |
+|---|---:|---:|
+| Home's types, declarations and functions in C | 11,674,104 | 12,046,047 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,809,128 | 11,163,369 |
+| The gallery's types, declarations and functions in C | 1,745,115 | 1,835,563 |
+| The gallery's binary | 347,916 | 369,436 |
+| The compositor's types, declarations and functions in C | 8,936,186 | 9,311,775 |
+| The compositor's binary | 773,916 | 800,052 |
+
+Home's functions are 354,241 bytes more, with 2.47 million left of
+what the compiler allows. Most of it is the store's walk and its draw,
+which are compiled into each place that composites, and the kit's box,
+which is compiled into each place that describes one. Home's binary is
+998,572 bytes as make builds it; the build before was not made that
+way again, and by the recipe that built both for the series it is
+25,128 bytes more.
+
+## Not measured
+
+- **A quiet Mac**, and the means that the entries before this one
+  have: the load was other sessions' and did not end.
+- A window on the Mac, as for the entries before this one.
+- A slower GPU than the M5 Max's. A picture is blended once more than
+  its draws, over its own pixels, and the bench's first is nearly the
+  display's size.
+- A group's opacity in motion. A frame of it is one of the frames
+  above: the alpha is the group's own, and the decision between a
+  picture and a fade a draw is taken anew each frame, over the first 64
+  draws of the group.
+- A frame at the limits, 16 rounded clips and 8 pictures of 64 MiB
+  together. `tests.scenescopes` holds what is drawn past them, and
+  that the line is said once.
