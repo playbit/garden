@@ -2130,15 +2130,31 @@ fn deleting id int -> bool = {
 }
 
 -- Whether this sweep deletes a node over node id, however far over it
--- and whatever is between: the scene's delete takes node id with it.
--- Only a sweep before the puts finds one over a node that stays, or
--- over a node that goes under one that stays: by the sweep after them
--- every node that stays is under nodes that stay.
+-- and whatever is between: the scene's delete takes node id with it,
+-- and node id has no delete of its own. Only a sweep before the puts
+-- finds one over a node that goes under one that stays: by the sweep
+-- after them every node that stays is under nodes that stay.
 fn taken id int -> bool = {
   var a = int sent[id].n.parent
   var steps = 0
   while a != 0 && steps < 64 {
     if deleting a then return true
+    a = int sent[a].n.parent
+    steps = steps + 1
+  }
+  false
+}
+
+-- Whether a node over node id goes in this sweep, however far over it
+-- and whatever is between: by a delete, which takes node id with it,
+-- or out by a motion, which takes it when the motion rests or when the
+-- id of the node that goes out, free from this sweep on, is another
+-- node's. A sweep before the puts finds such nodes over ones that stay.
+fn covered id int -> bool = {
+  var a = int sent[id].n.parent
+  var steps = 0
+  while a != 0 && steps < 64 {
+    if sent[a].live && sent[a].stamp != stamp then return true
     a = int sent[a].n.parent
     steps = steps + 1
   }
@@ -2178,11 +2194,14 @@ fn again = {
 -- go first, and the
 -- description's nodes are named once more, the ones named already by
 -- their keys. A node that goes takes what the compositor holds under it,
--- and here it goes before this description's puts, which would have
--- moved out what stays: so a node that stays and was under one, however
--- far, is put again as one the scene has not, whether its record
--- changed or not, and comes in by its motion again if it has one; and a
--- node that goes under such a one has no delete of its own (taken).
+-- at its delete, or for one that goes out by a motion when that rests
+-- or when its id, free from then on, is put as another node. Here it
+-- goes before this description's puts, which would have moved out what
+-- stays: so a node that stays and was under one, however far (covered),
+-- is put again as one the scene has not, whether its record changed or
+-- not, and comes in by its motion again if it has one; and a node that
+-- goes under one that stays under a deleted one has no delete of its
+-- own (taken).
 -- An element that went while the pointer was on it or held it is not
 -- hovered or held when it comes back: no message says so of a node
 -- that is gone. A press that went while the button held it ends there,
@@ -2262,7 +2281,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   for i in 0..count { emit i }
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     for id in 1..sent.len {
-      if sent[id].live && sent[id].stamp == stamp && sent[id].shown && taken id then sent[id].shown = false
+      if sent[id].live && sent[id].stamp == stamp && sent[id].shown && covered id then sent[id].shown = false
     }
     sweep { remove id n => write remove id n "" }
     stamp = stamp + 1

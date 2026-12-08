@@ -25,7 +25,8 @@
 -- run: uilibrary: a menu was a surface under its anchor that took no room in its column, its top corners square as asked, its shadow a blurred box of that shape behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
--- run: uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, one under a box that went out by a motion went at once with the menu and the cell's picture in it by one delete, and a click after a menu's end opened it anew where one before it was its row's, an end that came behind 127 waiting inputs and a button down closed its menu and left the button's release its slot, as four keys after it did, which were lost, a sweep before the puts deleted a group over a node that stays, which was put anew, with no delete for what went under it, and a menu that became a plain box of its key gave up its surface before a fifth menu's was put
+-- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
+-- run: uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, one under a box that went out by a motion went at once with the menu and the cell's picture in it by one delete, and a click after a menu's end opened it anew where one before it was its row's, an end that came behind 127 waiting inputs and a button down closed its menu and left the button's release its slot, as four keys after it did, which were lost, a sweep before the puts deleted a group over a node that stays, which was put anew, with no delete for what went under it, a menu that became a plain box of its key gave up its surface before a fifth menu's was put, and with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -351,6 +352,25 @@ fn more = {
             ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
           }
         }
+      }
+    }
+  } else if mode == 39 then {
+    if !shown then {
+      ui.key 3
+      ui.rect ui.Box { w = 10, h = 10, color = 90 }
+    }
+    ui.key 1
+    ui.box ui.Box { w = 200, h = 100, color = 21, curve = (if shown then scene.Linear else scene.NoCurve), duration = 200, exity = 40 } {
+      ui.key 2
+      ui.box ui.Box { w = 150, h = 80, clip = true } {
+        ui.rect ui.Box { w = 10, h = 10, color = 87 }
+        if !inner then ui.rect ui.Box { w = 10, h = 10, color = 86 }
+      }
+    }
+    ui.key 4
+    ui.box ui.Box { w = 1, h = 1 } {
+      for i in 0..crowd {
+        ui.rect ui.Box { w = 1, h = 1, color = u64 (1000 + i), shadow = 1, shadowcolor = 7 }
       }
     }
   } else if mode == 23 then {
@@ -1266,7 +1286,24 @@ fn manymenus = {
   menus = 0
   frame ()
   assert store.surfaces 0 == 0
-  print "uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, one under a box that went out by a motion went at once with the menu and the cell's picture in it by one delete, and a click after a menu's end opened it anew where one before it was its row's, an end that came behind 127 waiting inputs and a button down closed its menu and left the button's release its slot, as four keys after it did, which were lost, a sweep before the puts deleted a group over a node that stays, which was put anew, with no delete for what went under it, and a menu that became a plain box of its key gave up its surface before a fifth menu's was put\n"
+  mode = 39
+  shown = true
+  inner = false
+  crowd = 0
+  frame ()
+  let under = colored 87
+  let goes = colored 86
+  let out = (colored 21).parent
+  crowd = (ui.sent.len - 1 - kept ()) / 2
+  frame ()
+  assert ui.dropped == 0 && kept () == ui.sent.len - 1
+  shown = false
+  frame ()
+  assert ui.dropped == 0 && (colored 90).id == out && store.nodeof 0 under.id >= 0 && store.nodeof 0 goes.id >= 0
+  inner = true
+  frame ()
+  assert deleted goes.id && store.nodeof 0 under.id >= 0
+  print "uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, one under a box that went out by a motion went at once with the menu and the cell's picture in it by one delete, and a click after a menu's end opened it anew where one before it was its row's, an end that came behind 127 waiting inputs and a button down closed its menu and left the button's release its slot, as four keys after it did, which were lost, a sweep before the puts deleted a group over a node that stays, which was put anew, with no delete for what went under it, a menu that became a plain box of its key gave up its surface before a fifth menu's was put, and with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node\n"
 }
 
 -- Menus and shadows (std.ui, "Menus"). A menu is a surface under its
