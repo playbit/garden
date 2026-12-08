@@ -497,7 +497,10 @@ of its own whose nodes show their states together, and the compositor
 goes from one look to the other by the box's curve as the pointer comes
 and goes and the button goes down and up. A press is hovered while the
 pointer is on anything in it, another press too, and pressed while a
-button holds one. A look named in no press is none. The looks go as
+button holds one. A look named in no press is none. A field's box may
+say `keyed`, the colour it has while the field has the keys: the
+scene's look for focus, shown in the frame that shows the caret, and
+such a box is a group of its own too. The looks go as
 records of their own after a description's nodes, only those that are
 not the ones last sent. Every press takes input quietly: the
 compositor tells the program of the buttons, and not of the pointer's
@@ -581,32 +584,45 @@ which was clicked, and for a press that watches which is under the
 pointer, SCROLLED into a scroll
 box's offset, and KEY messages into characters by a table of the US
 layout (the compositor sends key codes; a held key repeats, and the kit
-takes a repeat as a press). One element has the keys: the field that was last pressed,
-or the one the program gave them (`std.ui.grab`); a press on anything else
-leaves them where they are. `std.ui.letgo` takes them from the field, and
-Escape typed in it does too. While no field has them the keys are the
+takes a repeat as a press). A field is the scene's (docs/m4.md 4,
+"Fields"): the compositor holds its text, shows it with its caret and
+selection and edits it at the keys, the pointer and the wheel, so a
+character typed costs the program no turn. One field has the keys: the
+one that was last pressed, or the one the program gave them
+(`std.ui.grab`); a press on anything else leaves them where they are.
+`std.ui.letgo` takes them from the field, and Escape typed in it does
+too. While a field has them the program is sent only the keys the
+field has no use for: Tab, Escape, a chord it does not know, and a
+paste's chord with its ticket. While none has them the keys are the
 program's: its description reads the ones that came since the last,
 up to the next press, which a description reads alone, and at most 64
-(`KEYS`), the rest waiting for the next description, and any a field
-left after an Enter (`std.ui.keys`, the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`)
-and takes out what it read (`std.ui.used`), so that a field that takes the
-keys in the same description edits only the rest, and a description
-run again does not read them twice. The compositor sends a client its
-keys once a button was pressed on a node of its that asks for input,
-and the window's own background is one, under everything else: so keys
-arrive after the first press anywhere in the window, and not before. A field is one line, and text longer than
-it is wide moves left to keep the caret in view. An Enter ends the line:
-the field edits up to it and is true, and the keys that came after it
-wait for the field's next description, run again or at the next frame,
+(`KEYS`), the rest waiting for the next description (`std.ui.keys`,
+the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`),
+and takes out what it read (`std.ui.used`), so that a description run
+again does not read them twice. A field that takes the keys in that
+description has the characters left after them put into it: what was
+typed before the scene knew of the grab, which may land after a
+character typed in the frame between. The compositor sends a client
+its keys once a button was pressed on a node of its that asks for
+input, and the window's own background is one, under everything else:
+so keys arrive, and a field types, after the first press anywhere in
+the window, and not before. What the program hears of a field is when
+it gets or loses the keys, when its text is none or some, and when
+its rows are more or fewer (`std.ui.Field`'s `keyed` and `full`; the
+box of a field of many lines is as high as its rows): never a
+character that changes none of those. It has the text when it is
+submitted, by Enter or by `std.ui.ask`: the field's call is true in
+the description that reads it, and the text is
+`std.ui.fieldtext[0..std.ui.fieldlen]` there. Each submit is one
+true, in the order they came, a description reading one text and the
+texts after it waiting for the next, run again or at the next frame,
 so that a program sees every Enter however fast the keys come. Presses
 wait the same way, a press being the button down on a pressable (held)
 and its release (clicked): a description reads one, so that a press is
 clicked once for each click however many came before it. A description
 reads a press or keys, not both: the keys that came after a press are
 read by the description after its, and a press waits while keys from
-before it are left. So keys go where the presses before them gave them:
-a field a press gives the keys edits what was typed after the button
-went down on it and before the next press. A click that waits is read
+before it are left. A click that waits is read
 by its press's key, in the description that reads it, after the clicks
 before it took effect. A list whose rows a click can change keys them
 with `std.ui.key`, so that a click waiting behind that click lands on
@@ -688,18 +704,45 @@ placements, and the rest are placements alone (docs/m4.md 5), so the
 inspector's tree reads the screen as lines of text. A row of more than
 244 bytes is said by its first nodes, 244 bytes each. A line cut to its
 box ends in three dots: the face has no ellipsis.
-A field (`std.ui.field`, `hinted`) edits one line of at most 256 bytes,
-which the program keeps (`std.ui.Field`). A paste containing a line or paragraph
-separator leaves the field and its selection intact. Arrow keys and deletion
-step by Unicode extended grapheme boundaries, including flags, joiner sequences
-and combining marks the font cannot draw. The two characters of an arrow ligature have separate caret stops. Shift extends
-the selection. A pointer press chooses the nearest stop.
+A field (`std.ui.field`, `hinted`, `std.ui.latin.field`) is a FIELD
+node (docs/m4.md 4, "Fields"): the compositor shapes its text with the
+same shaper, in the same two faces, and the program keeps only which
+field it is and what it last heard of it (`std.ui.Field`). It holds at
+most 65,536 bytes, or the `limit` its record says, and a window has
+at most 8 fields. A field is one line, which moves left to keep the
+caret in view and submits at Enter, or, with `FIELD_MULTI`, lines that
+wrap at its width in a box as high as its rows, between the box's
+`minh` and `maxh`, under which they scroll; with `FIELD_ENTER` Enter
+submits those too and Shift with Enter is the new line. `FIELD_SECRET`
+shows a dot for each character and tells the inspector nothing of the
+text; `FIELD_TAKE` empties the field as its submit takes the text, so
+that what is typed after an Enter is the next text's. A field's text
+is there while a description has the field, shown or parked
+(`std.ui.park`, for a field in a part of the window not shown now); a
+field no description has loses its text, and a new `Field` record is a
+new, empty field. Arrow keys and deletion step by Unicode extended
+grapheme boundaries, including flags, joiner sequences and combining
+marks the font cannot draw; with Alt they step by word, with Command
+to the row's and the text's ends, and Shift extends the selection.
+The two characters of an arrow ligature have separate caret stops. A
+press puts the caret at the nearest stop, a second press in a row
+takes the word, a third all of it, and a drag selects. Undo and redo
+are the field's, typing a step for each word. A field with a selection
+shows no caret. Copy, cut and paste are the program's to finish: the
+field's `copied` says that this description has its selection in
+`fieldtext`, for the program's clipboard, and `pasted` that a paste's
+key was typed in it, with the key's ticket, which the program redeems
+and puts in with `std.ui.paste`, as the person's own edit. A text the
+program puts in for itself is `std.ui.replace`, against the text as it
+last read it: the compositor moves it past what the person typed
+meanwhile. Home's composer is a field of many lines, at most six rows
+high, that Enter sends and empties.
 
 ```mermaid
 flowchart LR
     weight["Weight → normalized Inter coordinate"] --> run
-    source["UTF-8 in the program"] --> run["Inter and Noto glyphs with byte clusters"]
-    run --> edit["Pointer, caret and selection"]
+    source["UTF-8 in the program, or a field's in the compositor"] --> run["Inter and Noto glyphs with byte clusters"]
+    run --> edit["A field: pointer, caret and selection, in the compositor"]
     run --> wrap["Wrap by advance"]
     wrap --> packet["GlyphRun nodes by face, with 26.6 origins, the first of a row with its text"]
     packet --> draw["Desktop draws glyph at that coordinate"]
@@ -717,7 +760,8 @@ display's pixels, so an icon is as sharp as the display at any scale up
 to 4.
 
 **Limits.** The compositor's: 4096 nodes a client, 256 bytes a text
-node, a ring of 1 MiB, a scene 32 deep. The kit's: 4096 elements and
+node, 8 fields a client of 65,536 bytes each, a ring of 1 MiB, a scene
+32 deep. The kit's: 4096 elements and
 65,536 bytes of text a description. Past the elements or the nodes
 what was described last is not shown, past the bytes of text the rest
 is cut, and the log says so; a

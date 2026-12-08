@@ -318,10 +318,10 @@ Motion is so by 3.4. Four more follow it.
 
 **States.** A node may carry a second style for hover, for press and for
 focus. The scene switches between them with the node's motion and tells
-the program only of the click. A hover costs the program no turn. Hover
-and press are in ([the protocol](m4.md), "States"; `std.ui.Box`'s
-`hover` and `pressed`, `std.ui.states`). Focus comes with the text
-fields, where the scene first knows which node has the keys.
+the program only of the click. A hover costs the program no turn. All
+three are in ([the protocol](m4.md), "States"; `std.ui.Box`'s
+`hover`, `pressed` and `keyed`, `std.ui.states`). A node is focused
+while the field that has the keys is it or under its group.
 
 **Scrolling.** A scroll group moves by the wheel with no round trip, as
 today. The scene also draws its scrollbars and takes their drags
@@ -329,10 +329,12 @@ today. The scene also draws its scrollbars and takes their drags
 the pointer leaves the group, since the scene has no clock but its
 frames to hold them a while by.
 
-**Text fields.** A text field is a node kind. The scene shapes and draws
-its text and owns the caret, the selection, an input method's
-composition, undo and redo. One field of a host has the keyboard, and
-the scene is where that is known. Section 3.10 defines it.
+**Text fields.** A text field is a node kind
+([the protocol](m4.md), "Fields"; [its keys and pointer](m5.md),
+"Fields"; `std.ui.field`). The scene shapes and draws its text and owns
+the caret, the selection, undo and redo. One field of a host has the
+keyboard, and the scene is where that is known. Section 3.10 says what
+version 1 is and what it leaves room for.
 
 **Surfaces and menus.** A client's scene is placed by a host: in its
 tile, or in the box of a mounted cell. A **surface** is a node of that
@@ -354,31 +356,52 @@ Archipelago's menus on macOS are child windows of this kind.
 
 ### 3.10 Text fields
 
-Version 1 edits plain text in one style. Each choice below is made so
-that rich text is more data in the same field and not a second kind of
-field. A chat composer and a Markdown editor are the cases it has to
-reach.
+Version 1 edits plain text in one style, and is built. Each choice
+below is made so that rich text is more data in the same field and not
+a second kind of field. A chat composer and a Markdown editor are the
+cases it has to reach.
 
-| To define | Version 1 | How rich text extends it |
+| To define | Version 1, as built | How rich text extends it |
 |---|---|---|
-| Content | UTF-8 bytes in the scene, one style from the node: font, size, weight, color, line height | A table of **runs** beside the bytes: a byte range and a style from a table the program sent. Paragraph styles are runs over whole lines. No tree |
+| Content | UTF-8 bytes in the scene, one style from the node: size, weight, color, line height, in Inter and the colour font the node names | A table of **runs** beside the bytes: a byte range and a style from a table the program sent. Paragraph styles are runs over whole lines. No tree |
 | Who styles | The node's one style | The program sets runs with the revision they answer. A Markdown editor restyles on each change. Typed text takes the run at the caret |
 | Things in the text | None | An attachment is one replacement character whose box is a node the program owns: an image, a mention, a chip |
-| Shaping | `std.text` runs in the scene's cell, on font resources. Text that is only shown may still arrive shaped | The same |
-| Lines | One line, or many with wrap. A field has a box and scrolls inside it. It may grow to a maximum height, and the scene tells its content's height for the program's layout | The same |
-| Selection | One, as an anchor and a focus with an affinity. Drag by grapheme, word and paragraph | A list of selections |
-| Keys | A fixed set: movement and deletion by grapheme, word, line and document, select all, cut, copy, paste, undo, redo, and the Emacs keys macOS has | The same |
-| The program's keys | A field declares which chords it leaves to the program: Enter or Cmd-Enter to submit, Tab, Escape, any chord a program names. The scene sends those as keys and does not edit. No round trip decides | Formatting chords are declared the same way and answered with runs |
-| Changes | CHANGED with the revision and the edit as operations: delete a byte range, insert bytes at an offset, on code point boundaries. SUBMIT. FOCUS and BLUR. The selection only if asked for. `std.ui` keeps a copy of the text | CHANGED carries the runs that moved |
-| Setting | The program sends the same operations with the revision they were made against. The scene moves them past edits it made since and applies them, so an edit from elsewhere never loses a race with typing. Replacing the whole text is refused when stale | Runs are set the same way |
-| Proposals | A field may ask that each edit be proposed and wait for an answer, for a custom input method or a filter no limit expresses. That is slower by a round trip | The same |
-| Undo | In the scene, per field, grouped by pauses in typing of 350 ms. A step is operations, not a copy of the text, and undoing applies their inverse moved past what came since. An operation says whether it is the person's or from elsewhere, and only the person's are undone. A program with its own undo declares those chords and sends operations | A step holds runs too |
-| Focus | One field of a host has the keyboard. It moves by a press, by Tab in node order, by the program's request, and to a surface that asks | The same |
-| Clipboard | Plain text through the paste tickets the scene already carries | A second flavor with runs |
-| Composition | The scene holds the marked range and draws it underlined. **Guess:** nothing reaches it yet, since the Mac runner sends key codes and no composed text. The host's port is its own work | The same |
-| Secret | A flag: drawn as dots, left out of the inspector's tree and of pictures | The same |
-| Limits | A length the scene refuses past, one line, a set of characters. 64 KiB a field. **Guess** at the number | The run table has a limit too |
-| Caret anchor | A node or surface placed at the caret or at a range's box, for completion lists and floating tools | A range anchor serves a link's popover |
+| Shaping | `std.text` runs in the scene's cell, on the faces it has. The rows that show are shaped at each draw. Text that is only shown still arrives shaped | The same |
+| Lines | One line, or many with wrap. A field has a box and scrolls inside it. The scene tells the height of its rows, and `std.ui` grows the box to a maximum | The same |
+| Selection | One, as an anchor and a head with an affinity. A press, a word at the second, all at the third, and a drag by each | A list of selections |
+| Keys | A fixed set: movement and deletion by grapheme, word, row and text, select all, cut, copy, paste, undo, redo, and the Emacs keys macOS has | The same |
+| The program's keys | A rule and two flags, not a list a field declares: Enter submits a line and, with `ENTER`, a field of many; Command-Enter submits any; Tab, Escape and every chord the field has no use for are sent on as keys. No round trip decides | Formatting chords are sent on the same way and answered with runs |
+| Changes | The program is told no edit and `std.ui` keeps no copy. It hears FIELD when the field gets or loses the keys, when it becomes empty or stops being, and when its rows' height changes, and has the text in TEXT messages at a submit, a copy or a cut. A submit may take the text (`TAKE`), so that what is typed after it is the next text's | A program that restyles asks for the text, or CHANGED comes back with the runs |
+| Setting | The program sends an edit of a byte range with the revision it read. The scene moves it past edits it made since and applies it, so an edit from elsewhere never loses a race with typing. One older than the last 32 edits is dropped with a line on the log | Runs are set the same way |
+| Undo | In the scene, for the field that has the keys, grouped by word and by pauses in typing of 350 ms. A step is an edit, not a copy of the text. A program's edit forgets the steps, and so does the keys' going to another field. A secret field keeps none | A step holds runs too |
+| Focus | One field of a host has the keyboard. It moves by a press on a field and by the program's request. A node shows a look for it (3.9) | The same |
+| Clipboard | Plain text through the paste tickets the scene already carries: the program redeems a ticket and inserts, and is told a copy's or a cut's text | A second flavor with runs |
+| Secret | A flag: drawn as dots, no undo, no copy, and no text in the inspector's tree | The same |
+| Limits | A length the field takes nothing past, and one line. 65,536 bytes a field, 8 fields a client | The run table has a limit too |
+
+Left for a caller, each a row of the first design that nothing built
+needs yet:
+
+- **Edits told as operations**, in the scene's direction too: a filter
+  as one types, a counter, collaborative editing. Until then a program
+  that wants the text asks for it (`std.ui.ask`). The queue from the
+  compositor to a program drops what it has no room for, so an edit
+  told once could be lost for good: such a message needs the queue's
+  rule changed first, or the text read in place from memory the two
+  share, which today's capability rules do not allow (a program cannot
+  give another cell a writable Memory, and a message of bytes carries
+  no capability).
+- **Proposals**: a field that asks before each edit.
+- **Composition**: no host sends composed text.
+- **A caret anchor**: a node placed at the caret or at a range.
+- **Tab between fields** in node order, a set of characters a field
+  takes, undo of the person's edits moved past a program's, and the
+  caret's blink, which needs a clock the scene does not have while it
+  rests.
+- **A row cache.** A draw shapes the rows that show, 75 µs for eight,
+  and a typed character lays out its paragraph again: 0.2 ms in
+  paragraphs of 600 bytes, 21 ms in one paragraph of 64 KiB
+  ([measured](measurements/ui-fields.md)).
 
 The keys, the selection's shape and the timings are Archipelago's text
 editor's, where they were worked out.
@@ -461,20 +484,20 @@ step's caller. Home follows its design in Figma, the file home.md names.
 
 | Step | Change | Done when |
 |---|---|---|
-| 5 | The rest of the scene's own behaviour (3.9): plain text fields (3.10) with the state for focus | They have a gallery page and a scripted input test. A typed character costs the program no turn. Home's composer uses them, and `std.ui`'s own editing is gone |
 | 6 | Scopes (3.5): group opacity and rounded clip | Two overlapping half-opaque children under a half-opaque group give the composite's pixel. A frame without such a group makes no target |
 | 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
 | 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 5 to 8 come next, in any order.
+Steps 6 to 8 come next, in any order.
 
 ## 5) Left out, by name
 
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
   Rich text comes after the first apps are written on the library.
-- **The input method's port** from the host to the scene.
+- **The input method's port** from the host to the scene, and what
+  3.10 lists as left for a caller.
 - **Gradients.** Playbit Engine's linear, radial, conic and mesh
   gradients are the model. They are paints and fit 3.3 when the design
   asks.
@@ -521,7 +544,9 @@ Decided by Rasmus on 2026-12-07:
 Open:
 
 1. **Where a field ends and a canvas begins** (3.10): the size a field
-   holds.
+   holds. It is built at 65,536 bytes, where a typed character costs
+   0.2 ms in paragraphs of 600 bytes and 21 ms in one paragraph of that
+   size ([measured](measurements/ui-fields.md)).
 2. **Nested functions in G** (3.11).
 3. **A second GPU Channel for one cell** (3.1), so a program and its
    worker both draw.
