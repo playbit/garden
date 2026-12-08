@@ -6,6 +6,7 @@
 -- run: scene: a frame has no room for a group's rounded clip: drawn without
 -- run: scene: a frame has no room for a group's picture: drawn without
 -- run: scenescopes: a group that takes input and one that scrolls were not picked in their own cut corners, 64 things apart under a group at a half had no picture and a 65th gave them one, a fade inside a fade left a quarter, a shadow's reach was in its group's picture, and a group clipped to nothing took no rounded clip
+-- run: scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade
 -- run: scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's
 -- run: scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box <n> millionths, and a node a put gave another parent was there at once
 -- run: scenescopes: two half-opaque boxes that overlap under a half-opaque group were one picture at half, and two that do not were each drawn at half with no picture
@@ -15,6 +16,7 @@
 -- run: scenescopes: a group at a half with a box over another, inside a rounded clip, and one that clips to its own corners too, were cut by each clip once: every pixel within <n> ten-thousandths of a box at a half there, <n> of them on an edge
 -- run: scenescopes: an opacity a put gave a group by a curve came from none by way of three quarters to a half, and one a put took went back the same way
 -- run: scenescopes: a picture that grew past its target's side had a larger one, a group with a picture inside one with a picture was drawn at a quarter, and of nine groups that each need a picture the ninth was drawn with its opacity on each box
+-- run: scenescopes: a run of two glyphs that overlap under a group at a half was drawn at a half with no picture, three quarters where they overlap, and with a box beside them in a picture, the same <n> pixels inked and none past a half
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -37,11 +39,17 @@ fn put n std.scene.Node -> bool = std.scene.store.put 0 n "" 0 std.scene.NoReaso
 fn putin k int, n std.scene.Node -> bool = std.scene.store.put k n "" 0 std.scene.NoReason == std.scene.NoReason
 
 -- Scene k placed as frame id, which nothing draws.
-fn placed k int, id int = {
+fn placed k int, id int = placedat k id 1
+
+-- The same at scale pixels a unit, with the surfaces the walk met
+-- placed after the rest.
+fn placedat k int, id int, scale f32 = {
   use std.scene.store
-  store.open frame id 1 1 1
+  store.open frame id scale 1 1
   store.advance k (u64 id)
   store.place frame k std.paint.Clip { 0, 0, 400, 400, 0 } 0
+  frame.above = frame.rows.len
+  store.above frame std.paint.Clip { 0, 0, 400, 400, 0 }
   frame.drawn = frame.rows.len
 }
 
@@ -65,6 +73,53 @@ fn eight k int, first int = {
     assert putin k scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 4, h = 4, color = WHITE }
     assert putin k scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, w = 4, h = 4, color = WHITE }
   }
+}
+
+-- A picture's pixels are its bounds' in units times the scale, each
+-- product rounded to a binary32: two boxes one binary32 step wide, one
+-- over the other under a group at a half, are a picture a pixel wide
+-- at two pixels a unit, and at one and a half and at three, where both
+-- edges round to one whole number, none: a picture no pixel wide is
+-- a texture the device refuses. A group at opacity 0 shows nothing and
+-- has no picture either. A picture at one and a half pixels a unit
+-- is from the pixel its first unit is in to the one its last is in. A
+-- surface under a group with an opacity is
+-- not under that opacity (cell/scene.h, "Scopes"): its rows come after
+-- the group's, at no fade.
+fn slivers = {
+  use std.scene
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, x = 3.3333333, y = 4, w = 0.00000024, h = 10, color = WHITE }
+  assert putin 1 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 3.3333333, y = 6, w = 0.00000024, h = 10, color = WHITE }
+  placedat 1 40 2
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].pw == 1
+  placedat 1 41 1.5
+  assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[1].fade == 0.5 && frame.rows[2].fade == 0.5
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, x = 1.6666666, y = 4, w = 0.00000012, h = 10, color = WHITE }
+  assert putin 1 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 1.6666666, y = 6, w = 0.00000012, h = 10, color = WHITE }
+  placedat 1 42 3
+  assert frame.scopen == 0 && frame.targetbytes == 0
+  cleared ()
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 300, h = 300, color = WHITE }
+  assert putin 1 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 300, h = 300, color = WHITE }
+  placed 1 43
+  assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[1].fade == 1 && frame.rows[2].fade == 1
+  cleared ()
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 30, h = 30, color = WHITE }
+  assert putin 1 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 3.3, flags = scene.NODE_OPACITY, color = HALF }
+  placedat 1 45 1.5
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].px == 4 && frame.scopes[0].pw == 61 && frame.scopes[0].py == 0 && frame.scopes[0].ph == 45
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 4, parent = 1, kind = scene.Surface, order = 2, x = 5, y = 5, w = 40, h = 40 }
+  assert putin 1 scene.Node { id = 5, parent = 4, kind = scene.Box, w = 40, h = 40, color = WHITE }
+  placed 1 44
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].end <= frame.above && frame.rows.len > frame.above
+  for j in frame.above..frame.rows.len { assert frame.rows[j].fade == 0 }
+  assert frame.rows[frame.rows.len - 1].tree.node.id == 5
+  print "scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade\n"
 }
 
 -- What the store does where nothing needs to be drawn to say it, in
@@ -103,6 +158,8 @@ fn edges = {
   assert frame.rows[2].fade == 0.75 && frame.scopen == 2 && frame.scopes[0].used && frame.scopes[0].fade == 0.75 && frame.scopes[0].px == 40 && frame.scopes[0].pw == 12
   assert frame.scopes[1].used && frame.scopes[1].px == store.under (float (60 - std.paint.REACH * 4 - 1)) && frame.scopes[1].px < 56 && frame.grouprounds == 0
   print "scenescopes: a group that takes input and one that scrolls were not picked in their own cut corners, 64 things apart under a group at a half had no picture and a 65th gave them one, a fade inside a fade left a quarter, a shadow's reach was in its group's picture, and a group clipped to nothing took no rounded clip\n"
+  cleared ()
+  slivers ()
   cleared ()
   assert putin 1 scene.Node { id = 1, kind = scene.Cell, w = 100, h = 100, radii = scene.round 20, cell = 12 }
   assert putin 1 scene.Node { id = 2, kind = scene.Cell, order = 1, x = 100, w = 100, h = 100, radii = scene.round 20, cell = 13 }
@@ -210,7 +267,25 @@ fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
 -- The frames the test shows, one after another: main draws each from
 -- one place, since what draws a frame is compiled into every place
 -- that calls it, and is large.
-const STEPS int = 14
+const STEPS int = 16
+
+-- How many pixels the run of steps 14 and 15 inked in the first.
+global inked int = 0
+
+-- The most alpha where steps 14 and 15 have their run, and how many
+-- pixels there have any.
+fn ink -> float, int = {
+  var most = float 0
+  var count = 0
+  for y in 20..60 {
+    for x in 40..80 {
+      let a = alpha x y
+      if a > most then most = a
+      if a > 0.01 then count = count + 1
+    }
+  }
+  most, count
+}
 
 -- The display's tick of frame step, and its pixels a unit.
 fn tick step int -> u64 = if step < 5 then u64 (step + 1) else if step == 5 then 100 else if step == 6 then 130 else if step == 7 then 162 else if step == 8 then 192 else 224
@@ -287,6 +362,20 @@ fn before step int = {
       assert put scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 6, h = 6, color = OPAQUE | RED }
       assert put scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, y = 2, w = 6, h = 6, color = OPAQUE | RED }
     }
+  } else if step == 14 then {
+    use std.text
+    for id in 1..28 { let _ = store.delete 0 (u32 id) }
+    text.fontinit ()
+    let glyph = try text.truetype.glyph text.inter.FONT text.face (u32 "H"[0])
+    var places = buffer 64 byte
+    for i in 0..2 {
+      let one = encode scene.Placement { u32 glyph, i32 (i * 2 * 64), i32 (32 * 64) }
+      for b in one { push places b }
+    }
+    assert put scene.Node { id = 1, kind = scene.Group, x = 40, y = 20, flags = scene.NODE_OPACITY, color = HALF }
+    assert store.put 0 scene.Node { id = 2, parent = 1, kind = scene.GlyphRun, w = 60, h = 40, color = WHITE, em = 32, weight = u32 (text.variation.coord 400 + text.variation.ONE), resource = text.fontname, textsize = u32 places.len } places[0..places.len] 0 scene.NoReason == scene.NoReason
+  } else if step == 15 then {
+    assert put scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 56, y = 36, w = 4, h = 4, color = WHITE }
   }
 }
 
@@ -350,6 +439,14 @@ fn after step int = {
   } else if step == 12 then {
     assert frame.scopen == 2 && frame.scopes[0].used && frame.scopes[1].used && store.targets[1].w == 64
     assert pixel 52 32 == 0x3400340034003400 && pixel 60 40 == 0x3400340034003400 && pixel 68 48 == 0x3400340034003400 && pixel 90 8 == 0x3800000000003800 && pixel 72 45 == 0
+  } else if step == 14 then {
+    let most, count = ink ()
+    assert frame.scopen == 0 && frame.rows[1].fade == 0.5 && most > 0.74 && most < 0.76 && count > 100
+    inked = count
+  } else if step == 15 then {
+    let most, count = ink ()
+    assert frame.scopen == 1 && frame.scopes[0].used && frame.rows[1].fade == 0 && most > 0.49 && most < 0.51 && count == inked
+    print "scenescopes: a run of two glyphs that overlap under a group at a half was drawn at a half with no picture, three quarters where they overlap, and with a box beside them in a picture, the same " inked " pixels inked and none past a half\n"
   } else {
     var used = 0
     for q in 0..frame.scopen { if frame.scopes[q].used then used = used + 1 }

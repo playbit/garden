@@ -2030,9 +2030,13 @@ fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
 -- it draw says whether the group needs a picture. One whose rounded
 -- clip is inside two others does. One with an opacity does when two of
 -- the things in it overlap, a group in it that has a picture being one
--- thing, or when it holds more than 64 things, taken to overlap. Else
+-- thing, or when it holds more than 64 things, taken to overlap, and
+-- not when its opacity is 0, which shows nothing. Else
 -- the opacity is put on each row in it, and on the picture of each
--- such group, and it is a scope no more. A scope the frame has no
+-- such group, and it is a scope no more. So is a scope whose picture
+-- would be no pixel wide or high: the bounds are not empty in units,
+-- and at a scale that is no power of two their two edges can round to
+-- one pixel's. A scope the frame has no
 -- picture for is drawn so too, and the log says so; when the frame has
 -- none left at all, the rows are read only as far as says that.
 -- A scope that ends without a picture and was one for its rounded clip
@@ -2074,12 +2078,15 @@ fn closescope f ref Frame, s int = {
     n = n + 1
   }
   b = paint.clipto sc.inner b.x0 b.y0 (b.x1 - b.x0) (b.y1 - b.y0)
-  var pictured = n != 0 && b.x1 > b.x0 && b.y1 > b.y0 && (sc.forced || overlap)
+  var pictured = n != 0 && b.x1 > b.x0 && b.y1 > b.y0 && (sc.forced || overlap && sc.fade < 1)
   if pictured then {
     sc.px = under (float (b.x0 * f.scale))
     sc.py = under (float (b.y0 * f.scale))
     sc.pw = -under (-float (b.x1 * f.scale)) - sc.px
     sc.ph = -under (-float (b.y1 * f.scale)) - sc.py
+    pictured = sc.pw > 0 && sc.ph > 0
+  }
+  if pictured then {
     let bytes = side sc.pw * side sc.ph * 8
     if used < TARGETS && f.targetbytes + bytes <= TARGET_BYTES then {
       f.targetbytes = f.targetbytes + bytes
