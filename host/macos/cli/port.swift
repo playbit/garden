@@ -1062,9 +1062,9 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         return " radii " + radii.map(units).joined(separator: ",")
     }
     // The node's text between quotes, as its line ends: the bytes are the cell's own choice, and a glyph
-    // run's are drawn nowhere, so a quote, a backslash and every control character are escaped, and the
-    // text is one string on its node's line whatever it holds: no line of the tree is a cell's to forge,
-    // and no escape sequence reaches a terminal.
+    // run's are drawn nowhere, so a quote, a backslash and every control and format character are
+    // escaped, and the text is one string on its node's line whatever it holds: no line of the tree is a
+    // cell's to forge, no escape sequence reaches a terminal, and nothing in it is unseen by its reader.
     var quoted: String {
         var out = "\""
         for u in text.unicodeScalars {
@@ -1075,8 +1075,11 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
             case "\t": out += "\\t"
             case "\r": out += "\\r"
             default:
-                // C0, DEL and C1, and the two separators a reader may take for a line's end.
-                if u.value < 0x20 || (u.value >= 0x7F && u.value < 0xA0) || u.value == 0x2028 || u.value == 0x2029 {
+                // C0, DEL and C1, the two separators a reader may take for a line's end, and the format
+                // characters, which show nothing themselves: among them those that turn the direction of
+                // what a terminal shows after them, the zero-width ones, and the joiner between emoji.
+                if u.value < 0x20 || (u.value >= 0x7F && u.value < 0xA0) || u.value == 0x2028 || u.value == 0x2029
+                    || u.properties.generalCategory == .format {
                     out += "\\u{" + String(u.value, radix: 16) + "}"
                 } else {
                     out.unicodeScalars.append(u)

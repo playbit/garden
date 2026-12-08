@@ -460,7 +460,7 @@ let tools: [Tool] = [
              + "\"image\" for a box an image fills, a box's or cell's corner radius (radius r, or radii from the top left clockwise), "
              + "a box's border (its width and color), a text's string, the text a glyph-run says (the UI kit's first run of a row says the row, "
              + "a row of more than 244 bytes going on in the run after; a run that says nothing is how many glyphs it has; either "
-             + "between quotes, a quote, a backslash and a control character in it escaped with a backslash), "
+             + "between quotes, a quote, a backslash and a control or format character in it escaped with a backslash, as \\u{2028} where it has no letter), "
              + "and its flags (input, scroll, dim). A node is as its client put it; the positions are the compositor's.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_screenshot",
