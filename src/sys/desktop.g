@@ -774,8 +774,8 @@ fn pointerhit -> std.scene.host.Hit = {
 
 -- ---- Surfaces (cell/scene.h, "Surfaces") ----
 
--- While the frame on screen shows a surface, a chain is open, and the
--- pointer and the keys are the chain's: a node that is no surface's
+-- While the frame on screen shows a surface that is open still, a chain
+-- is open, and the pointer and the keys are the chain's: a node that is no surface's
 -- hears nothing of the pointer over it or of the wheel, a press on one
 -- ends the chain and goes to nobody, its release too, and a key pressed
 -- is the compositor's, which ends the chain at Escape. A grab taken

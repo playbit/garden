@@ -311,6 +311,12 @@ fn isopen k int, id u32 -> bool = {
   nodes[i].used && nodes[i].n.kind == Surface && !nodes[i].ended
 }
 
+-- Whether row r of a frame is the row of a surface that is open still:
+-- the node the frame placed, by its lifetime, and not ended. A surface
+-- deleted since and put anew under its id is another, which no row of
+-- that frame is.
+fn openrow r ref Placed -> bool = r.tree.node.kind == Surface && isopen r.slot r.tree.node.id && nodes[node r.slot r.tree.node.id].lifetime == r.lifetime
+
 -- Whether node id of scene k is an ended surface or under one.
 fn underended k int, id u32 -> bool = {
   var a = id
@@ -1885,7 +1891,8 @@ fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i
 -- finds what the scene has behind the node.
 -- The rows of a surface that is open no more, ended or deleted since
 -- the frame was made, are nothing's: an ended surface takes nothing,
--- from when it is ended and not from the frame without it. A tile's
+-- from when it is ended and not from the frame without it. A frame
+-- whose above nobody set has no surfaces' rows, whatever it says. A tile's
 -- row pays one comparison for the surfaces' rules: the walk is what a
 -- pointer's move costs (docs/measurements/ui-menus.md).
 fn pick f ref Frame, x f32, y f32, axis int -> int = {
@@ -1902,7 +1909,7 @@ fn pick f ref Frame, x f32, y f32, axis int -> int = {
       if j >= above && j < head then {
         head = j
         while head > above && f.rows[head].tree.node.kind != Surface { head = head - 1 }
-        gone = !isopen f.rows[head].slot f.rows[head].tree.node.id
+        gone = f.rows[head].tree.node.kind == Surface && !openrow f.rows[head]
       }
       if j >= above && gone then continue
     }

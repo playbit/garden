@@ -23,7 +23,12 @@
 -- An ended surface takes nothing of the pointer in the frame that still
 -- shows it, and that frame is no chain. A scene's surfaces are counted
 -- through deletes, a put as another kind and back, and a scene's end.
--- A scene that goes takes what was to be told of it.
+-- A scene that goes takes what was to be told of it. A surface deleted
+-- and put anew since a frame is no row of that frame: it is no chain
+-- and takes nothing there. And a frame made with no host, whose above
+-- nobody set, is picked as tiles' rows.
+global lone std.scene.store.Frame
+
 fn main = {
   use std.scene.store std.scene std.scene.host sys.desktop
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
@@ -197,6 +202,23 @@ fn main = {
   assert store.isopen 1 2 && !store.isopen 1 1 && !store.isopen 1 4 && !store.isopen 1 5 && !store.isopen 1 3
   store.clearnodes 1
   assert store.surfaces 1 == 0 && store.put 1 scene.Node { id = 4, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok && store.surfaces 1 == 1
+  store.clearnodes 1
+  assert store.put 1 scene.Node { id = 4, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  host.compose 1 1 0 0 false 1 1 1 false
+  let anewx = f.rows[f.above].tree.visx + 1
+  let anewy = f.rows[f.above].tree.visy + 1
+  assert host.chain () && f.drawn - f.above == 1 && (host.pickframe host.snapshots[1] anewx anewy (-1)).above
+  assert store.delete 1 4 && store.put 1 scene.Node { id = 4, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  assert store.isopen 1 4 && !host.chain () && !(host.pickframe host.snapshots[1] anewx anewy (-1)).above
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert host.chain () && (host.pickframe host.snapshots[1] anewx anewy (-1)).above
+  store.clearnodes 1
+  assert store.put 1 scene.Node { id = 1, kind = scene.Box, w = 100, h = 100, flags = scene.NODE_INPUT } "" 0 ok == ok
+  store.open lone 1 1 1 1
+  store.advance 1 1
+  store.place lone 1 std.paint.Clip { 0, 0, 100, 100, 0 } 0
+  lone.drawn = lone.rows.len
+  assert lone.above == 0 && lone.drawn == 1 && store.pick lone 50 50 (-1) == 0
   store.clearnodes 1
   store.nends = 0
   print "scenesurface: a surface was placed over everything, kept on the display and out of its parent's clip; a new one ended the others but those it is in; an ended one stayed away until it was put anew; a fifth was refused; a key pressed while one showed was the compositor's until it was up\n"

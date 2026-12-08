@@ -745,7 +745,7 @@ fn placedhit f ref Snapshot, i int -> Hit = {
 fn chainin f ref Snapshot -> bool = {
   for i in f.frame.above..f.frame.drawn {
     let r = ref f.frame.rows[i]
-    if r.tree.node.kind == Surface && store.isopen r.slot r.tree.node.id then return true
+    if store.openrow r then return true
   }
   false
 }
