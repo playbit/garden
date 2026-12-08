@@ -201,19 +201,19 @@ runtime.
 
 | Bytes | Before | After |
 |---|---:|---:|
-| Home's types, declarations and functions in C | 11,690,139 | 11,670,815 |
-| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 10,805,964 |
-| Home's binary | 971,660 | 975,236 |
-| The gallery's types, declarations and functions in C | 1,639,458 | 1,743,019 |
-| The gallery's binary | 322,452 | 347,532 |
-| The compositor's types, declarations and functions in C | 8,942,042 | 8,933,376 |
+| Home's types, declarations and functions in C | 11,690,139 | 11,669,666 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 10,804,864 |
+| Home's binary | 971,660 | 975,460 |
+| The gallery's types, declarations and functions in C | 1,639,458 | 1,742,457 |
+| The gallery's binary | 322,452 | 347,404 |
+| The compositor's types, declarations and functions in C | 8,942,042 | 8,932,487 |
 | The compositor's binary | 757,708 | 771,460 |
 
 Home is its display's owner, so the store, the host and the pointer's
-handling are compiled into it with the kit. Its functions are 18,472
+handling are compiled into it with the kit. Its functions are 19,572
 bytes fewer than before, with 2.83 million left: surfaces, shadows and
 menus were 226,410 bytes of them at review round 6's head, and round 7
-took 244,882 out of the kit's sweep (below).
+took 245,982 out of the kit's sweep (below).
 The telling of ended surfaces sends, and what sends is compiled into
 each place that calls it: the display's owner tells in one place, in
 its turn, before it takes each event. Telling where the chain is
@@ -232,15 +232,14 @@ were 28,250 bytes fewer again. Round 6's, that sweep's rule for a
 node that stays under one that goes out by a motion, was 1,586 bytes.
 
 Round 7 replaced rounds 5's and 6's rule: a sweep before the puts
-first puts what stays under a node that goes under the root, and a
-naming that another follows names what is in a box with no id.
-Written into `sweep` that was 26,339 bytes more of Home's functions.
-`sweep` is given a block, so it is compiled into `changes` twice, and
+first puts what stays under a node that goes under the root. Written
+into `sweep` that was 26,133 bytes more of Home's functions. `sweep`
+is given a block, so it is compiled into `changes` twice, and
 `changes` into each of its callers, four in Home: eight copies. With
 what a sweep writes for a node, and what the nodes that went leave,
 in functions of their own (`sweeps`, `swept`), each compiled once,
-Home's functions are 244,882 bytes fewer than at round 6's head, the
-compositor's C 145,074 and the gallery's 34,731.
+Home's functions are 245,982 bytes fewer than at round 6's head, the
+compositor's C 145,963 and the gallery's 35,293.
 
 ## The tab
 
