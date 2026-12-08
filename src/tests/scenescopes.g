@@ -9,7 +9,7 @@
 -- run: scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, nor had a group at a half under one at none, which under one at a half had one, nor one at a half over one at none or two groups under it, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade
 -- run: scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, whose rows kept the corners they had, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's
 -- run: scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box <n> millionths, and a node a put gave another parent was there at once
--- run: scenescopes: a group that does not clip had no rounded clip, and its box was picked, while a spring had its width under zero in <n> frames
+-- run: scenescopes: a group that does not clip, of no height or of no width, had no rounded clip, and its box was picked, while a spring had its width under zero in <n> frames, and the box of one that clips was picked in none of the <n> its width was under zero in
 -- run: scenescopes: a group at no opacity inside two rounded clips kept its picture and its corners for the pointer, a group at a half after it had its own, a rounded group inside two kept its picture under a group at none, where a box over that picture gave a group at a half around both none, and over one, and an opacity with no picture was put once on a picture that has one in it and once on the picture after
 -- run: scenescopes: two half-opaque boxes that overlap under a half-opaque group were one picture at half, and two that do not were each drawn at half with no picture
 -- run: scenescopes: a group's rounded clip cut its corners, its radii of 1000 cut to half its side, one inside another cut what the other left, and one inside two was a picture that all three cut, for the pointer too
@@ -284,7 +284,8 @@ fn edges = {
 
 -- A group that does not clip, one of its sizes zero, has no rounded
 -- clip while a spring takes its other size under zero: what is in it
--- is shown and picked (cell/scene.h, "Motion").
+-- is shown and picked (cell/scene.h, "Motion"). One that clips clips
+-- to nothing while a spring has a size of it under zero.
 fn unclipped = {
   use std.scene std.scene.store
   assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 10, y = 10, w = 50 }
@@ -300,7 +301,27 @@ fn unclipped = {
   }
   assert under > 10
   cleared ()
-  print "scenescopes: a group that does not clip had no rounded clip, and its box was picked, while a spring had its width under zero in " under " frames\n"
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 10, y = 10, h = 50 }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
+  placed 1 381
+  assert frame.grouprounds == 0 && store.pick frame 15.5 15.5 (-1) == 1
+  cleared ()
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 10, y = 10, w = 50, h = 40, radii = scene.round 8 }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
+  placed 1 382
+  assert frame.grouprounds == 1 && store.pick frame 15.5 15.5 (-1) == 1
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, x = 10, y = 10, w = 1, h = 40, radii = scene.round 8, curve = scene.Spring, duration = 300, bounce = 0.8 }
+  var cut = 0
+  for t in 383..462 {
+    placed 1 t
+    if store.nodes[store.node 1 1].cur[2] < 0 then {
+      cut = cut + 1
+      assert frame.grouprounds == 0 && store.pick frame 15.5 15.5 (-1) < 0
+    }
+  }
+  assert cut > 10
+  cleared ()
+  print "scenescopes: a group that does not clip, of no height or of no width, had no rounded clip, and its box was picked, while a spring had its width under zero in " under " frames, and the box of one that clips was picked in none of the " cut " its width was under zero in\n"
 }
 
 -- A group at opacity 0 whose rounded clip is inside two others keeps

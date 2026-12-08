@@ -32,7 +32,7 @@
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
 -- run: uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was
--- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips said its states on its own group, what is in a box that fades and clips was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was
+-- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is
 
 -- The put of the GROUP whose id is id, in the last description's
 -- records.
@@ -109,11 +109,13 @@ fn fades = {
 -- Such a box that says where it comes in from is given a fill by one
 -- put, the BOX's, and loses it by one delete: its own group is the
 -- one it had, and nothing comes in or goes out again; so it is when
--- the box is given a clip or a border, or loses one. A scroll group
--- has no curve, whatever its box has. A press with a look that clips
--- says its states on its own group and not on its clip. And what is
--- in a box that fades and clips is two levels down, by the kit's
--- count as in the scene.
+-- the box is given a clip or a border, or loses one, and the clip it
+-- is given is put once, where the box is. A scroll group has no curve,
+-- whatever its box has. A press with a look that clips says its states
+-- on its own group and not on its clip, and one that scrolls not on
+-- its scroll group. And what is in a box that fades and clips is two
+-- levels down, by the kit's count as in the scene, and so is what is
+-- in a box that moves and scrolls and in a press that scrolls.
 fn shells = {
   use std.scene std.ui
   mode = 43
@@ -143,6 +145,9 @@ fn shells = {
   assert cut.flags == 0 && cut.w == 100 && (grouped cut.parent).flags == scene.NODE_STATES && (colored 82).parent == cut.parent
   let stays = (colored 84).parent
   assert (grouped stays).parent == 0 && (colored 85).parent == stays
+  let rolls = grouped (colored 88).parent
+  assert rolls.flags == scene.NODE_SCROLL && (grouped rolls.parent).flags == scene.NODE_STATES && (colored 87).parent == rolls.parent
+  assert deep 81 == 2 && deep 88 == 2
   frame ()
   assert count == 0
   odd = true
@@ -160,17 +165,18 @@ fn shells = {
   frame ()
   clipped = true
   frame ()
-  assert count > 0 && untouched stays
+  let given = (colored 85).parent
+  assert count > 0 && untouched stays && given != stays && puts given == 1 && (grouped given).x == 0 && (grouped given).parent == stays
   edged = true
   frame ()
-  assert count > 0 && untouched stays
+  assert count > 0 && untouched stays && puts given == 0
   clipped = false
   frame ()
   assert count > 0 && untouched stays
   edged = false
   frame ()
   assert count > 0 && untouched stays
-  print "uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips said its states on its own group, what is in a box that fades and clips was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was\n"
+  print "uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is\n"
 }
 
 -- The group a description put under node p.
@@ -182,12 +188,30 @@ fn within p u32 -> std.scene.Node = {
 }
 
 -- Whether the last description left the group id alone, neither put
--- nor deleted, and put nothing that is to go out (NODE_EXIT).
+-- nor deleted, and put nothing that is to go out (NODE_EXIT), and the
+-- kit still has it going out 40 units to the right.
 fn untouched id u32 -> bool = {
   for i in 0..count {
     if records[i].id == id || !records[i].remove && records[i].n.flags & std.scene.NODE_EXIT != 0 then return false
   }
-  std.ui.sent[int id].live && std.ui.sent[int id].shown
+  std.ui.sent[int id].live && std.ui.sent[int id].shown && std.ui.sent[int id].outx == 40
+}
+
+-- How many times the last description put node id.
+fn puts id u32 -> int = {
+  var times = 0
+  for i in 0..count { if !records[i].remove && records[i].id == id then times = times + 1 }
+  times
+}
+
+-- How many levels down the scene the kit counts the box whose color
+-- is c.
+fn deep c u64 -> int = {
+  use std.ui
+  for i in 0..ui.count {
+    if ui.els[i].kind == ui.BoxElement && ui.els[i].b.color == c then return ui.els[i].depth
+  }
+  panic "uilibrary: FAILED: no box of that color was described\n"
 }
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
@@ -628,6 +652,9 @@ fn more = {
     }
     let _ = ui.press 82 ui.Box { w = 100, h = 20, clip = true, color = 82, hover = 99 } { _ =>
       ui.rect ui.Box { w = 10, h = 10, color = 83 }
+    }
+    let _ = ui.press 87 ui.Box { w = 100, h = 20, scroll = true, color = 87, hover = 99 } { _ =>
+      ui.rect ui.Box { w = 10, h = 100, color = 88 }
     }
     ui.box ui.Box { w = 100, h = 40, clip = clipped, border = (if edged then 2 else 0), bordercolor = 86, radius = 8, color = 84, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
       ui.rect ui.Box { w = 10, h = 10, color = 85 }
