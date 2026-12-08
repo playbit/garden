@@ -142,7 +142,6 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
     let slept = g.window.asleep
     waitgpu c g
     turn c
-    host.tellends c.peers
     var rest = false
     if window && slept != g.window.asleep then {
       ready = false
@@ -311,14 +310,21 @@ fn waitgpu c ref Caps, g ref std.wgpu.Gpu = select {
 }
 
 -- Every event that is there, taken, the forwarders let run first, until
--- a turn brings no message of init's or a client's.
+-- a turn brings no message of init's or a client's. What an event ended
+-- of the surfaces is told before the next is taken, so that a program
+-- hears an end before what the next input sends it (cell/scene.h,
+-- "Surfaces"), and here alone, since what sends is compiled into each
+-- place that tells; an end that did not go is tried again once a turn.
 fn turn c ref Caps = {
   var more = true
+  var told = false
   while more {
     yield ()
     more = false
     var any = true
     while any {
+      if !told || std.scene.store.endings != std.scene.host.toldendings then std.scene.host.tellends c.peers
+      told = true
       select {
         recv c.shown f => onframe c f
         recv c.commands m => localcommand c m
@@ -786,7 +792,7 @@ fn pointerhit -> std.scene.host.Hit = {
 fn chained h std.scene.host.Hit -> std.scene.host.Hit = if std.scene.host.chain () && !h.above then std.scene.host.Hit { slot = -1 } else h
 
 -- The chain is ended. Its programs are told, and a frame asked for
--- without it, once the turn took what was there (std.scene.host.tellends).
+-- without it, before the next event is taken (turn).
 fn endchain = std.scene.store.endall ()
 
 -- The keys that were pressed while a chain was open, a bit a code: the

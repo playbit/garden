@@ -755,10 +755,12 @@ fn chainin f ref Snapshot -> bool = {
 fn chain -> bool = chainin snapshots[visible]
 
 -- The programs whose surfaces the store ended are told, once each
--- surface, and a frame is due without them. A host calls this once it
--- took what was there to take: a ring's drain, where a new surface ends
+-- surface, and a frame is due without them. A host calls this after
+-- what may have ended one: a ring's drain, where a new surface ends
 -- others, a scene's own puts, and an input record that ended them all
--- (store.endall). An end is what its program has to know, where a
+-- (store.endall). The display's owner calls it before it takes its
+-- next event, so that a program hears an end before what the next
+-- input sends it. An end is what its program has to know, where a
 -- pointer's move is not: one that did not go, its program's queue being
 -- full, is kept and told at the next call. One whose surface its program
 -- deleted since has nothing left to tell.

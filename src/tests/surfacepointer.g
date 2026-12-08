@@ -8,12 +8,18 @@
 -- It checks each pointer message but a move, each key, each scroll and
 -- each end it is told against the script's, in order, and ends at the
 -- last of them. When it hears a surface ended it deletes it, and it
--- puts a second surface when it hears key 48 pressed.
--- run: surfacepointer: a client heard the wheel scroll its surface's list over a deeper list of its tile, nothing of the pointer, the wheel or a key beside the surface, the surface ended by a press there and nothing of that button, a second button's press and release, a key held since before a surface through it, and Escape end one
+-- puts two surfaces when it hears key 48 pressed, the second of which
+-- ends the first.
+-- run: surfacepointer: a client heard the wheel scroll its surface's list over a deeper list of its tile, nothing of the pointer, the wheel or a key beside the surface, the surface ended by a press there and nothing of that button, a second button's press and release, a key held since before a surface through it, Escape end one, and after a press that ended one its end and then the next press, on what was under it
 type Heard = rec what int, node int, v int
 
 global wants buffer 32 Heard = buffer 32 Heard
 global seen int = 0
+
+-- Key 48 was heard: the surfaces are put before the next present, all
+-- of them in the ring before the compositor reads it, which it does
+-- when it hears a present.
+global opens bool = false
 
 const ENTER int = 1
 const LEAVE int = 2
@@ -37,11 +43,18 @@ fn want what int, node int, v int = { push wants Heard { what, node, v } }
 -- nobody's. The frame without the surface has the pointer on the box.
 -- 1600: the right button is the box's. 1700: the left button's release
 -- is nobody's still. 1800: the right button's is the box's.
--- 1900: key 48 goes to the box, which puts a second surface: the
--- pointer leaves the box as it shows. 2200: the key's release goes to
+-- 1900: key 48 goes to the box, which puts a surface and another that
+-- ends it, which it is told when its records are read, with no input:
+-- the pointer leaves the box as the other shows. 2200: the key's release goes to
 -- the box all the same. 2300 to 2350: a key pressed now is nobody's.
 -- 2400: Escape ends the surface, and the pointer is on the box again.
--- 2700: a key goes to the box.
+-- 2700: a key goes to the box. 3000: key 48 again, and the same.
+-- 3400, six lines the compositor reads together: a move beside the
+-- surface, which nobody hears; the left button there ends the surface
+-- and is nobody's, down and up, and the pointer is on the box again; it
+-- goes to where the surface is still on screen, over the tile's list,
+-- and the button is that list's box's. The end is told before what
+-- came after the press that made it.
 fn script = {
   want ENTER 12 30
   want SCROLLED 11 (-50)
@@ -51,12 +64,23 @@ fn script = {
   want DOWN 1 3
   want UP 1 3
   want KEYDOWN 1 48
+  want ENDED 30 0
   want LEAVE 1 0
   want KEYUP 1 48
   want ENDED 20 0
   want ENTER 1 150
   want KEYDOWN 1 30
   want KEYUP 1 30
+  want KEYDOWN 1 48
+  want ENDED 30 0
+  want LEAVE 1 0
+  want KEYUP 1 48
+  want ENDED 20 0
+  want ENTER 1 151
+  want LEAVE 1 0
+  want ENTER 6 50
+  want DOWN 6 1
+  want UP 6 1
 }
 
 fn main = {
@@ -79,6 +103,12 @@ fn main = {
   scene.put bytes scene.Node { id = 11, parent = 10, kind = scene.Group, w = 200, h = 200, contenth = 600, flags = scene.NODE_SCROLL } ""
   scene.put bytes scene.Node { id = 12, parent = 11, kind = scene.Box, w = 200, h = 600, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
   loop {
+    if opens then {
+      opens = false
+      scene.put bytes scene.Node { id = 30, kind = scene.Surface, x = 10, y = 400, w = 20, h = 20 } ""
+      scene.put bytes scene.Node { id = 20, kind = scene.Surface, x = 420, y = 20, w = 200, h = 200 } ""
+      scene.put bytes scene.Node { id = 21, parent = 20, kind = scene.Box, w = 200, h = 200, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
+    }
     try send out (encode scene.Up { kind = scene.MsgPresent })
     loop {
       let m = try recv inbox
@@ -109,10 +139,7 @@ fn main = {
           let k = try decode scene.Key m
           if k.value == scene.KeyDown then heard KEYDOWN (int k.node) (int k.code)
           if k.value == scene.KeyUp then heard KEYUP (int k.node) (int k.code)
-          if k.value == scene.KeyDown && k.code == 48 then {
-            scene.put bytes scene.Node { id = 20, kind = scene.Surface, x = 420, y = 20, w = 200, h = 200 } ""
-            scene.put bytes scene.Node { id = 21, parent = 20, kind = scene.Box, w = 200, h = 200, color = 0x3C003C0000000000, flags = scene.NODE_INPUT } ""
-          }
+          if k.value == scene.KeyDown && k.code == 48 then opens = true
         }
       }
     }
@@ -130,7 +157,7 @@ fn heard what int, node int, v int = {
   }
   seen = seen + 1
   if seen == wants.len then {
-    print "surfacepointer: a client heard the wheel scroll its surface's list over a deeper list of its tile, nothing of the pointer, the wheel or a key beside the surface, the surface ended by a press there and nothing of that button, a second button's press and release, a key held since before a surface through it, and Escape end one\n"
+    print "surfacepointer: a client heard the wheel scroll its surface's list over a deeper list of its tile, nothing of the pointer, the wheel or a key beside the surface, the surface ended by a press there and nothing of that button, a second button's press and release, a key held since before a surface through it, Escape end one, and after a press that ended one its end and then the next press, on what was under it\n"
     exit 0
   }
 }

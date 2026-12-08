@@ -117,6 +117,9 @@
  * ended still; deleted and put, it is a new one. An ENDED may cross a
  * delete and a put of its id: it then names the new surface, which is
  * not ended. One its client's queue has no room for is sent when it has.
+ * An input that ended a surface has its ENDED sent before anything of
+ * the input after it, so a client hears an end and a press in the order
+ * a person made them.
  * While the frame on screen shows a surface that is open still, the
  * pointer and the keys are the chain's: a press outside every surface
  * ends them all and goes to no client, nor does its release; the
