@@ -50,6 +50,7 @@ const BLUE u64 = 0x3C003B3334CD2800
 
 const RED u64 = 0x3C00280030003A00
 const HALFBLUE u64 = 0x38003B3334CD2800
+const HALFRED u64 = 0x3800280030003A00
 
 -- The page shown, and whether the Motion page's things are moved.
 global page int = 0
@@ -57,9 +58,9 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 8
+const PAGES int = 9
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else "Menus"
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else "Scopes"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -114,7 +115,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else menus ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else scopes ()
     }
   }
 }
@@ -568,4 +569,84 @@ fn choose n int = {
   moreopen = false
   edgeopen = false
   std.ui.again ()
+}
+
+-- ---- Scopes ----
+
+-- The Scopes page: whether its card is faded.
+global dimmed bool = false
+
+-- A red square and a blue one over its right half, in a box that is
+-- faded by fade, with said under them.
+fn pair red u64, blue u64, fade f32, said str = {
+  use std.ui
+  ui.box ui.Box { gap = 6, across = ui.Center } {
+    ui.box ui.Box { row = true, gap = -24, fade = fade } {
+      ui.rect ui.Box { w = 48, h = 48, color = red, radius = 6 }
+      ui.rect ui.Box { w = 48, h = 48, color = blue, radius = 6 }
+    }
+    ui.text said GREY
+  }
+}
+
+-- Scopes (docs/ui_plan.md 3.5): a box's fade takes of the box and of
+-- what is in it as of one thing, so the square behind does not show
+-- through the one in front where a fade is over both, as it does where
+-- each is at half; two that are apart are each faded, which looks the
+-- same and needs no picture of the two. A card fades by its curve. And
+-- a box that clips or scrolls, clips to its round corners, one inside
+-- another to both.
+fn scopes = {
+  use std.ui
+  heading "A fade, of what overlaps as of one thing"
+  swatches {
+    pair HALFRED HALFBLUE 0 "Each at half"
+    pair RED BLUE 0.5 "Faded by half"
+    pair HALFRED HALFBLUE 0.5 "Each at half, faded by half"
+    ui.box ui.Box { gap = 6, across = ui.Center } {
+      ui.box ui.Box { row = true, gap = 8, fade = 0.5 } {
+        ui.rect ui.Box { w = 32, h = 48, color = RED, radius = 6 }
+        ui.rect ui.Box { w = 32, h = 48, color = BLUE, radius = 6 }
+      }
+      ui.text "Apart, faded by half" GREY
+    }
+  }
+  heading "A fade by a curve"
+  ui.box ui.Box { row = true, gap = 16, across = ui.Center } {
+    if button 500 (if dimmed then "Show" else "Fade") then {
+      dimmed = !dimmed
+      ui.again ()
+    }
+    ui.box ui.Box { row = true, h = 40, padx = 12, gap = 8, across = ui.Center, color = BUBBLE, radius = 6, fade = (if dimmed then 0.8 else 0), curve = std.scene.EaseOut, duration = 300 } {
+      ui.icon ui.icons.Circle false
+      ui.text "A card that fades as one" INK
+    }
+  }
+  heading "A clip with round corners"
+  swatches {
+    ui.box ui.Box { gap = 6, across = ui.Center } {
+      ui.box ui.Box { w = 96, h = 64, radius = 16, clip = true, color = BUBBLE } {
+        ui.rect ui.Box { w = ui.FILL, h = 16, color = RED }
+        ui.rect ui.Box { w = ui.FILL, h = 32 }
+        ui.rect ui.Box { w = ui.FILL, h = 16, color = BLUE }
+      }
+      ui.text "A box that clips" GREY
+    }
+    ui.box ui.Box { gap = 6, across = ui.Center } {
+      ui.box ui.Box { w = 96, h = 64, radius = 16, scroll = true, color = BUBBLE } {
+        for i in 0..8 {
+          ui.rect ui.Box { w = ui.FILL, h = 16, color = (if i % 2 == 0 then STRIPE else RULE) }
+        }
+      }
+      ui.text "One that scrolls" GREY
+    }
+    ui.box ui.Box { gap = 6, across = ui.Center } {
+      ui.box ui.Box { w = 96, h = 64, radius = 32, clip = true, color = BUBBLE, pad = 8 } {
+        ui.box ui.Box { w = ui.FILL, h = ui.FILL, radius = 12, clip = true } {
+          ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = BLUE }
+        }
+      }
+      ui.text "One inside another" GREY
+    }
+  }
 }

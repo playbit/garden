@@ -37,7 +37,11 @@ of that row beside it, a click there chooses and closes both, a click
 on another page's name with a menu open ends the menu and the page
 stays, a menu wider than the room to its button's right ends four
 units inside the display's edge, and a click on the other button ends
-it and opens nothing. Then the first
+it and opens nothing; and Scopes, whose three faded boxes the tree has
+as groups with an opacity of a half and whose four clips as groups with
+their radii: a click on Fade fades the card to a fifth by its curve,
+and a click on Show brings it back, after which the frame must be the
+one before it faded. Then the first
 page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -167,7 +171,24 @@ PAGES = [
     ("click", "Menus", "menus"), ("click", "Open a menu", "menu"), ("key", ESCAPE, "menu escaped"), ("click", "Open a menu", "menu again"),
     ("click", "More", "menu more"), ("click", "Fifth", "menu chosen"), ("click", "Open a menu", None), ("click", "Boxes", "menu left"),
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
+    ("click", "Scopes", None), ("point", "Fade", "scopes"), ("click", "Fade", "scopes faded"), ("click", "Show", "scopes shown"),
 ]
+
+# At each frame of the Scopes page: the opacities of the tree's groups that have one, in its order.
+OPACITIES = {"scopes": ["0.5", "0.5", "0.5"], "scopes faded": ["0.5", "0.5", "0.5", "0.2"], "scopes shown": ["0.5", "0.5", "0.5"]}
+# The radii of the page's groups that clip: a box that clips, one that scrolls, and one inside another.
+CLIPS = ["16", "16", "32", "12"]
+GROUP = re.compile(r"^\s*cell/\d+/node/\d+ group at [^\n]*$", re.M)
+
+
+def scopes(name, said):
+    """What the tree must say at the frame `said` of the Scopes page."""
+    tree = garden("tree", "-n", name).stdout
+    groups = GROUP.findall(tree)
+    opacities = [m[1] for g in groups for m in [re.search(r" opacity ([\d.]+)", g)] if m]
+    clips = [m[1] for g in groups for m in [re.search(r" radius ([\d.]+)", g)] if m]
+    if opacities != OPACITIES[said] or clips != CLIPS:
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree's groups have the opacities {opacities} and the radii {clips}, not {OPACITIES[said]} and {CLIPS}:\n{tree[-2500:]}")
 
 # How many surfaces the tree has at each frame of the Menus page.
 SURFACES = {"menus": 0, "menu": 1, "menu escaped": 0, "menu again": 1, "menu more": 2, "menu chosen": 0, "menu left": 0, "menu edge": 1, "menu other": 0}
@@ -316,6 +337,8 @@ def boot(out):
                 sys.exit(f"ui-gallery: FAILED: a click on the button counted {counts(name)[0]}")
             if said in SURFACES:
                 menus(name, said, int(FRAME.findall(text)[-1][1]))
+            if said in OPACITIES:
+                scopes(name, said)
             if said == "states clicked" and exits(name) == left:
                 sys.exit("ui-gallery: FAILED: the gallery's cell did not leave for sv through a press and a click: the count says nothing of a hover")
             if said is not None:
@@ -371,6 +394,8 @@ def main():
         sys.exit("ui-gallery: FAILED: the pointer back on the button is not the frame it was there, or the row's hover drew nothing")
     if frame["menu"] != frame["menu again"] or frame["menu"] == frame["menu escaped"] or frame["menu again"] == frame["menu more"]:
         sys.exit("ui-gallery: FAILED: a menu opened again is not the frame it first was, or a menu drew nothing")
+    if frame["scopes"] != frame["scopes shown"] or frame["scopes"] == frame["scopes faded"]:
+        sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
     if frame["kept"] == frame["kept changed"]:
         sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
     if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):

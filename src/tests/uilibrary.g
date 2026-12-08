@@ -32,6 +32,46 @@
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
 
+-- The put of the GROUP whose id is id, in the last description's
+-- records.
+fn grouped id u32 -> std.scene.Node = {
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].id == id then return records[i].n
+  }
+  panic "uilibrary: FAILED: no group of that id was put\n"
+}
+
+-- A box that fades has a group of its own, with the opacity that is
+-- left as its color's alpha, over its box and what is in it; one that
+-- does not has none. A box that clips has its corners on its clip, and
+-- one that scrolls on its scroll group, under the group that fades. A
+-- fade that changes is one put, of that group.
+fn fades = {
+  use std.scene
+  mode = 42
+  odd = false
+  frame ()
+  let faded = (colored 60).parent
+  let half = grouped faded
+  assert half.flags == scene.NODE_OPACITY && half.color == 0x3800000000000000 && half.w == 0 && half.h == 0 && half.radii[0] == 0 && (colored 61).parent == (colored 60).parent
+  assert (colored 62).parent == half.parent && (colored 63).parent == half.parent
+  let clip = grouped (colored 64).parent
+  assert clip.flags == scene.NODE_OPACITY && clip.color == 0x3A00000000000000 && clip.w == 100 && clip.h == 40 && (colored 65).parent == (colored 64).parent
+  assert clip.radii[0] == 0 && clip.radii[1] == 0 && clip.radii[2] == 8 && clip.radii[3] == 8
+  let gone = grouped (colored 66).parent
+  let scrolled = grouped (colored 67).parent
+  assert gone.flags == scene.NODE_OPACITY && gone.color == 0 && gone.w == 0 && gone.radii[0] == 0
+  assert scrolled.parent == (colored 66).parent && scrolled.flags == scene.NODE_SCROLL && scrolled.color == 0 && scrolled.w == 100 && scrolled.radii[0] == 6 && scrolled.radii[3] == 6
+  let square = grouped (colored 69).parent
+  assert square.flags == 0 && square.radii[0] == 0 && square.radii[2] == 0 && (colored 68).parent == half.parent
+  frame ()
+  assert count == 0
+  odd = true
+  frame ()
+  assert count == 1 && !records[0].remove && records[0].id == faded && records[0].n.kind == scene.Group && records[0].n.color == 0x3A00000000000000 && records[0].n.flags == scene.NODE_OPACITY
+  print "uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners, a scroll's under the group that fades; and another fade was one put\n"
+}
+
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
 -- reaches the ids the box that went out had.
@@ -100,6 +140,7 @@ fn main = {
   manymenus ()
   lifts ()
   fifth ()
+  fades ()
 }
 
 -- A description of the window, its records kept.
@@ -431,6 +472,20 @@ fn more = {
     if odd then {
       ui.key 5
       ui.rect ui.Box { w = 1, h = 1, color = 91 }
+    }
+  } else if mode == 42 then {
+    ui.box ui.Box { w = 100, pad = 4, color = 60, fade = (if odd then 0.25 else 0.5) } {
+      ui.rect ui.Box { w = 10, h = 10, color = 61 }
+    }
+    ui.box ui.Box { w = 100, pad = 4, color = 62 } { ui.rect ui.Box { w = 10, h = 10, color = 63 } }
+    ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, square = ui.TOP, color = 64, fade = 0.25 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 65 }
+    }
+    ui.box ui.Box { w = 100, h = 40, scroll = true, radius = 6, color = 66, fade = 1 } {
+      ui.rect ui.Box { w = 10, h = 100, color = 67 }
+    }
+    ui.box ui.Box { w = 100, h = 40, clip = true, color = 68 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 69 }
     }
   } else if mode == 23 then {
     ui.text "a label that stays" INK
