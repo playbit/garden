@@ -7,7 +7,7 @@
 -- run: scene: a frame has no room for a group's picture: drawn without
 -- run: scenescopes: a group that takes input and one that scrolls were not picked in their own cut corners, 64 things apart under a group at a half had no picture and a 65th gave them one, a fade inside a fade left a quarter, a shadow's reach was in its group's picture, and a group clipped to nothing took no rounded clip
 -- run: scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, nor had a group at a half under one at none, which under one at a half had one, nor one at a half over one at none or two groups under it, whose picture for two other boxes was no wider for a box under the group at none, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade
--- run: scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, whose rows kept the corners they had, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's
+-- run: scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, whose rows kept the corners they had, a picture whose group is itself inside two clips in it losing those two's corners, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's
 -- run: scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box <n> millionths, and a node a put gave another parent was there at once
 -- run: scenescopes: a group that does not clip, of no height or of no width, had no rounded clip, and its box was picked, while a spring had its width under zero in <n> frames, and the box of one that clips was picked in none of the <n> its width was under zero in
 -- run: scenescopes: a group at no opacity inside two rounded clips kept its picture and its corners for the pointer, a group at a half after it had its own, a rounded group inside two kept its picture under a group at none, where a box over that picture gave a group at a half around both none, and over one, where its picture showed nothing and gave such a group none either, and around the picture of another such group at none, and an opacity with no picture was put once on a picture that has one in it and once on the picture after
@@ -226,6 +226,18 @@ fn edges = {
   placed 1 70
   assert frame.scopen == 8 && frame.scopes[7].used && frame.scopes[7].outer.round / 256 == 1 && store.pick frame 2.5 2.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
   assert frame.rows[frame.rows.len - 1].clip.round == store.SCENES + 2 && frame.rows[frame.rows.len - 4].clip.round == frame.scopes[7].outer.round
+  let _ = store.delete 2 105
+  let _ = store.delete 2 104
+  let _ = store.delete 2 103
+  assert putin 2 scene.Node { id = 103, parent = 101, kind = scene.Group, order = 1, w = 100, h = 100, radii = scene.round 30 }
+  assert putin 2 scene.Node { id = 104, parent = 103, kind = scene.Group, w = 100, h = 100, radii = scene.round 1 }
+  assert putin 2 scene.Node { id = 105, parent = 104, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  placed 1 71
+  let inner = frame.rows.len - 1
+  assert frame.scopen == 8 && frame.scopes[7].used && frame.scopes[7].forced && frame.rows[inner].clip.round == store.SCENES + 4 && frame.scopes[7].outer.round == store.SCENES + 1 + 256 && store.pick frame 7.5 7.5 (-1) == inner
+  for id in 1..22 { let _ = store.delete 2 (u32 id) }
+  placed 1 72
+  assert frame.scopen == 2 && frame.scopes[1].used && frame.scopes[1].forced && frame.scopes[0].outer.round == store.SCENES + 1 + 256 && frame.scopes[1].outer.round == store.SCENES + 3 + (store.SCENES + 2) * 256 && store.pick frame 7.5 7.5 (-1) == 3 && store.pick frame 50.5 50.5 (-1) == frame.rows.len - 1
   cleared ()
   assert putin 4 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
   assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
@@ -260,7 +272,7 @@ fn edges = {
   store.mounts[3] = store.Mount { 4, 4 }
   placed 4 10
   assert frame.scopen == 8 && store.pick frame 3.5 3.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0 && frame.rows[frame.rows.len - 1].clip.round % 256 == 1
-  print "scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, whose rows kept the corners they had, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's\n"
+  print "scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, whose rows kept the corners they had, a picture whose group is itself inside two clips in it losing those two's corners, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's\n"
   cleared ()
   for i in 0..20 {
     assert putin 1 scene.Node { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = 0x3B80000000000000 }
