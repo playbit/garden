@@ -2050,19 +2050,19 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- until it is deleted, and the kit knows of none it has no node for
 -- (heldmenus). What is under such a surface goes with it, a menu's menu
 -- and a cell's picture in a menu too, and has no delete of its own,
--- which the scene would refuse. Every such
--- node's id is free again here, an exit's and those of what is under
--- it marked (leaving), and the table of keys is made anew from the
--- nodes left.
+-- which the scene would refuse; nor has a node that goes under a node
+-- that stays when this sweep deletes a node over that one (taken).
+-- Every such node's id is free again here, an exit's and those of what
+-- is under it marked (leaving), and the table of keys is made anew from
+-- the nodes left.
 fn sweep send (fn bool, u32, scene.Node) = {
   for pass in 0..2 {
     for id in 1..sent.len {
       if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then continue
       let top = topgone id
-      let exits = sent[top].outx != 0 || sent[top].outy != 0
-      let picture = top != id && exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface) && !insurface id top
-      if picture != (pass == 0) || top != id && !picture then continue
-      let goes = picture || !exits
+      let goes = deleting id
+      let picture = goes && top != id
+      if picture != (pass == 0) || top != id && !picture || taken top then continue
       if goes then deletes = deletes + 1 else {
         sent[id].n.x = sent[id].n.x + sent[id].outx
         sent[id].n.y = sent[id].n.y + sent[id].outy
@@ -2117,21 +2117,32 @@ fn insurface id int, top int -> bool = {
   false
 }
 
--- The nodes over node id, which stays, that would go: this sweep leaves
--- them, as nodes that stay, up to the first that stays. A sweep before
--- the puts finds a node that stays where the scene still has it, under
--- what it was under, and a delete of a node over it would take it and
--- what is under it, the nodes that go there too, whose own deletes the
--- scene would then refuse. The sweep after the puts, by when what stays
--- is where it now belongs, deletes what was left here.
-fn spare id int = {
+-- Whether this sweep writes a delete for node id, were nothing over it
+-- deleted: it goes, and is the highest of the nodes that go with it,
+-- unless that one goes out by a motion; or it is a cell's picture or a
+-- surface under one that does.
+fn deleting id int -> bool = {
+  if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then return false
+  let top = topgone id
+  let exits = sent[top].outx != 0 || sent[top].outy != 0
+  if top == id then return !exits
+  exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface) && !insurface id top
+}
+
+-- Whether this sweep deletes a node over node id, however far over it
+-- and whatever is between: the scene's delete takes node id with it.
+-- Only a sweep before the puts finds one over a node that stays, or
+-- over a node that goes under one that stays: by the sweep after them
+-- every node that stays is under nodes that stay.
+fn taken id int -> bool = {
   var a = int sent[id].n.parent
   var steps = 0
-  while a != 0 && steps < 64 && sent[a].stamp != stamp {
-    sent[a].stamp = stamp
+  while a != 0 && steps < 64 {
+    if deleting a then return true
     a = int sent[a].n.parent
     steps = steps + 1
   }
+  false
 }
 
 -- ---- A frame ----
@@ -2166,10 +2177,12 @@ fn again = {
 -- surfaces the scene still holds are more than the scene takes. Those
 -- go first, and the
 -- description's nodes are named once more, the ones named already by
--- their keys. A group that goes takes what the compositor holds under it,
+-- their keys. A node that goes takes what the compositor holds under it,
 -- and here it goes before this description's puts, which would have
--- moved out what stays: so a node that stays and was under one is put
--- again, whether its record changed or not.
+-- moved out what stays: so a node that stays and was under one, however
+-- far, is put again as one the scene has not, whether its record
+-- changed or not, and comes in by its motion again if it has one; and a
+-- node that goes under such a one has no delete of its own (taken).
 -- An element that went while the pointer was on it or held it is not
 -- hovered or held when it comes back: no message says so of a node
 -- that is gone. A press that went while the button held it ends there,
@@ -2249,7 +2262,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   for i in 0..count { emit i }
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     for id in 1..sent.len {
-      if sent[id].live && sent[id].stamp == stamp && sent[id].shown then spare id
+      if sent[id].live && sent[id].stamp == stamp && sent[id].shown && taken id then sent[id].shown = false
     }
     sweep { remove id n => write remove id n "" }
     stamp = stamp + 1
@@ -2485,10 +2498,13 @@ global inputn int = 0
 global saidinputs bool = false
 
 -- An input that came, put after those that wait when there are n free
--- slots for it, past the one a kept down holds for its up and those
--- only an end takes, and the window due; else lost, and the log says so.
+-- slots for it, and the window due; else lost, and the log says so. The
+-- buttons and the keys have their 128 slots, less the one a kept down
+-- holds for its up, and the ends theirs: neither takes the other's.
 fn enqueue i Input, n int = {
-  let room = if i.kind == EndedInput then INPUTS - inputn else INPUTS - scene.SURFACES - inputn - (if down != 0 then 1 else 0)
+  var ends = 0
+  for q in 0..inputn { if inputs[q].kind == EndedInput then ends = ends + 1 }
+  let room = if i.kind == EndedInput then scene.SURFACES - ends else INPUTS - scene.SURFACES - (inputn - ends) - (if down != 0 then 1 else 0)
   if room >= n then {
     inputs[inputn] = i
     inputn = inputn + 1
