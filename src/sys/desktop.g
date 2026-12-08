@@ -703,7 +703,7 @@ fn rebar = {
   }
   let held = if barheld && grab.bar != 0 && samegroup grab barsat then grab.bar else 0
   let hot = if target.bar != 0 && samegroup target barsat then target.bar else 0
-  if held == 0 && hot == 0 && !onbars (host.pick pointerx pointery 0) && !onbars (host.pick pointerx pointery 1) then {
+  if held == 0 && hot == 0 && !onbars (chained (host.pick pointerx pointery 0)) && !onbars (chained (host.pick pointerx pointery 1)) then {
     unbar ()
     return
   }
@@ -1195,7 +1195,8 @@ fn routingheader f ref std.scene.host.Snapshot -> std.scene.host.TreeHeader = {
   let none = host.Hit { slot = -1 }
   let keys = if host.onscreen f focus.slot then focus else none
   let held = if host.onscreen f grab.slot then grab else none
-  let over = if held.slot >= 0 then held else if f.cursor then host.pickframe f f.px f.py (-1) else none
+  let under = if f.cursor then host.pickframe f f.px f.py (-1) else none
+  let over = if held.slot >= 0 then held else if host.chainin f && !under.above then none else under
   host.TreeHeader { w = f.w, h = f.h, tiles = f.tiles, clients = f.clients, pointerx = f.px, pointery = f.py, cursorshown = (if f.cursor then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = host.cellof over, undernode = over.node, focuscell = host.cellof keys, focusnode = keys.node, grabcell = host.cellof held, grabnode = held.node }
 }
 

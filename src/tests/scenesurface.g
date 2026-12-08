@@ -133,7 +133,11 @@ fn main = {
   assert !desktop.chainkey (pressed 31 2) && !desktop.chainkey (pressed 31 0)
   store.nends = 0
   let ended = store.endings
+  let onx = f.rows[f.above].tree.visx + 1
+  let ony = f.rows[f.above].tree.visy + 1
+  assert (host.pickframe host.snapshots[1] onx ony (-1)).above
   store.endall ()
+  assert !host.chain () && !(host.pickframe host.snapshots[1] onx ony (-1)).above
   assert store.nends == 1 && store.ends[0].slot == 1 && store.ends[0].id == 7 && store.endings == ended + 1
   store.endall ()
   assert store.nends == 1 && store.endings == ended + 1

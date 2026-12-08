@@ -117,14 +117,15 @@
  * ended still; deleted and put, it is a new one. An ENDED may cross a
  * delete and a put of its id: it then names the new surface, which is
  * not ended. One its client's queue has no room for is sent when it has.
- * While the frame on screen shows a surface the pointer and the keys are
- * the chain's: a press outside every surface ends them all and goes to
- * no client, nor does its release; the pointer's moves and the wheel
- * reach only what is on a surface, and the wheel scrolls a group of the
- * surface it is over and no other; a key pressed goes to no client, nor
- * do its repeats and its release, and Escape ends them all. A button
- * held since before a surface showed keeps the pointer until it is up,
- * and a key held since then goes on to its client (docs/m5.md 4). */
+ * While the frame on screen shows a surface that is open still, the
+ * pointer and the keys are the chain's: a press outside every surface
+ * ends them all and goes to no client, nor does its release; the
+ * pointer's moves and the wheel reach only what is on a surface, and the
+ * wheel scrolls a group of the surface it is over and no other; a key
+ * pressed goes to no client, nor do its repeats and its release, and
+ * Escape ends them all. A button held since before a surface showed
+ * keeps the pointer until it is up, and a key held since then goes on to
+ * its client (docs/m5.md 4). */
 #define SCENE_NODE_SURFACE 7
 struct scene_placement {
     uint32_t id;

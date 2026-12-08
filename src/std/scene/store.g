@@ -276,6 +276,14 @@ fn isended k int, id u32 -> bool = {
   nodes[i].used && nodes[i].n.kind == Surface && nodes[i].ended
 }
 
+-- Whether node id of scene k is a surface that is open: there, and not
+-- ended.
+fn isopen k int, id u32 -> bool = {
+  if id == 0 || int id > NODES then return false
+  let i = node k id
+  nodes[i].used && nodes[i].n.kind == Surface && !nodes[i].ended
+}
+
 -- Whether node id of scene k is an ended surface or under one.
 fn underended k int, id u32 -> bool = {
   var a = id
@@ -1845,15 +1853,31 @@ fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i
 -- A row inside a rounded clip is not at a point the clip's corners cut
 -- off, and neither is the CELL node whose clip it is: there a pick
 -- finds what the scene has behind the node.
+-- The rows of a surface that is open no more, ended or deleted since
+-- the frame was made, are nothing's: an ended surface takes nothing,
+-- from when it is ended and not from the frame without it. A tile's
+-- row pays one comparison for the surfaces' rules: the walk is what a
+-- pointer's move costs (docs/measurements/ui-menus.md).
 fn pick f ref Frame, x f32, y f32, axis int -> int = {
   var best = -1
   var layer = -1
+  let above = f.above
+  var head = f.drawn
+  var gone = false
   var j = f.drawn
   while j > 0 {
     j = j - 1
+    if j + 1 >= above then {
+      if layer >= 0 && f.rows[j + 1].tree.node.kind == Surface then break
+      if j >= above && j < head then {
+        head = j
+        while head > above && f.rows[head].tree.node.kind != Surface { head = head - 1 }
+        gone = !isopen f.rows[head].slot f.rows[head].tree.node.id
+      }
+      if j >= above && gone then continue
+    }
     let row = ref f.rows[j]
     let t = ref row.tree
-    if layer >= 0 && f.rows[j + 1].tree.node.kind == Surface then break
     if x < t.visx || y < t.visy || x >= t.visx + t.visw || y >= t.visy + t.vish then continue
     if row.clip.round != 0 && !inround f.rounds[row.clip.round - 1] x y then continue
     if row.embed || layer >= 0 && row.slot != layer then break

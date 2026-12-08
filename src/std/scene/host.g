@@ -740,9 +740,19 @@ fn placedhit f ref Snapshot, i int -> Hit = {
   Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet, int r.tree.bar, i >= f.frame.above }
 }
 
--- Whether the frame on screen shows a surface: a chain is open, and the
--- pointer and the keys are its (cell/scene.h, "Surfaces").
-fn chain -> bool = snapshots[visible].frame.above < snapshots[visible].frame.drawn
+-- Whether frame f shows a surface that is open still: one ended or
+-- deleted since the frame was made is no chain's.
+fn chainin f ref Snapshot -> bool = {
+  for i in f.frame.above..f.frame.drawn {
+    let r = ref f.frame.rows[i]
+    if r.tree.node.kind == Surface && store.isopen r.slot r.tree.node.id then return true
+  }
+  false
+}
+
+-- Whether the frame on screen shows an open surface: a chain is open,
+-- and the pointer and the keys are its (cell/scene.h, "Surfaces").
+fn chain -> bool = chainin snapshots[visible]
 
 -- The programs whose surfaces the store ended are told, once each
 -- surface, and a frame is due without them. A host calls this once it
