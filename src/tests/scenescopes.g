@@ -6,7 +6,7 @@
 -- run: scene: a frame has no room for a group's rounded clip: drawn without
 -- run: scene: a frame has no room for a group's picture: drawn without
 -- run: scenescopes: a group that takes input and one that scrolls were not picked in their own cut corners, 64 things apart under a group at a half had no picture and a 65th gave them one, a fade inside a fade left a quarter, a shadow's reach was in its group's picture, and a group clipped to nothing took no rounded clip
--- run: scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade
+-- run: scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, nor had a group at a half under one at none, which under one at a half had one, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade
 -- run: scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's
 -- run: scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box <n> millionths, and a node a put gave another parent was there at once
 -- run: scenescopes: a group that does not clip had no rounded clip, and its box was picked, while a spring had its width under zero in <n> frames
@@ -82,7 +82,8 @@ fn eight k int, first int = {
 -- at two pixels a unit, and at one and a half and at three, where both
 -- edges round to one whole number, none: a picture no pixel wide is
 -- a texture the device refuses. A group at opacity 0 shows nothing and
--- has no picture either. A picture at one and a half pixels a unit
+-- has no picture either, nor has a group under it, whatever its own
+-- opacity. A picture at one and a half pixels a unit
 -- is from the pixel its first unit is in to the one its last is in. A
 -- surface under a group with an opacity is
 -- not under that opacity (cell/scene.h, "Scopes"): its rows come after
@@ -107,6 +108,16 @@ fn slivers = {
   placed 1 43
   assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[1].fade == 1 && frame.rows[2].fade == 1
   cleared ()
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Box, w = 30, h = 30, color = WHITE }
+  assert putin 1 scene.Node { id = 4, parent = 2, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
+  placed 1 46
+  assert frame.scopen == 0 && frame.targetbytes == 0 && frame.rows[2].fade == 1 && frame.rows[3].fade == 1
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  placed 1 47
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].fade == 0.75
+  cleared ()
   assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
   assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 30, h = 30, color = WHITE }
   assert putin 1 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 30, h = 30, color = WHITE }
@@ -120,7 +131,7 @@ fn slivers = {
   assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].end <= frame.above && frame.rows.len > frame.above
   for j in frame.above..frame.rows.len { assert frame.rows[j].fade == 0 }
   assert frame.rows[frame.rows.len - 1].tree.node.id == 5
-  print "scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade\n"
+  print "scenescopes: a picture that would be no pixel wide at one and a half and at three pixels a unit was none, where at two it was one pixel, a group at no opacity over two boxes that overlap had no picture, nor had a group at a half under one at none, which under one at a half had one, one at one and a half pixels a unit was 61 pixels for 40 units from 3.3 units in, and a surface under a group at a half was placed after the group's rows at no fade\n"
 }
 
 -- What the store does where nothing needs to be drawn to say it, in
