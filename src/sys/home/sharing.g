@@ -93,8 +93,11 @@ fn confirmed = {
   std.ui.again ()
 }
 
+-- A paste takes the place of what the field held, and is checked as
+-- Enter in it would be.
 fn paste text str = if phase == Entry && signin.pasting then {
   signin.pasting = false
+  std.ui.selectall (ref field)
   signin.insert (ref field) text true
   std.ui.ask (ref field)
 }
@@ -165,6 +168,7 @@ fn answer a real.Ask, result int, text str, err str = {
   } else if a.kind == real.AskPreview && phase == Checking then {
     if result != 0 then {
       phase = Entry
+      wantkeys = true
       note (if err.len > 0 then err else "This hash does not identify a runnable function.")
     } else {
       localprogram = text.len > 0
@@ -252,6 +256,7 @@ fn view = {
         if field.copied then clip.publish ui.fieldtext[0..ui.fieldlen]
         if submit then validate ui.fieldtext[0..ui.fieldlen]
       } else {
+        ui.park (ref field)
         if name.len > 0 then ui.para name look.BLACK
         if root.len == 64 then ui.para (look.sourcehash root) look.GREY
       }

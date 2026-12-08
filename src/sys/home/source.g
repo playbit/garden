@@ -100,6 +100,7 @@ fn threadcolumn = {
   if n > 0 then {
     let focused = onconcluded
     look.row 9000 0 focused (concluded && !onconcluded) { p =>
+      if p.held || p.clicked then ui.letgo ()
       if p.clicked then pickconcluded ()
       if focused && bringrow then {
         ui.reveal ()
@@ -136,6 +137,7 @@ fn threadrow t int, here bool = {
   let focused = mine && depth == 0
   look.row (t + 1) 0 focused (mine && depth > 0) { p =>
     use std.ui
+    if p.held || p.clicked then ui.letgo ()
     if p.clicked then {
       pickthread t
       choose PageSource
@@ -409,6 +411,7 @@ fn entryrow level int, e int = {
   let onpath = level < depth - 1 && path[level] == e
   look.row (e + 1) 0 focused onpath { p =>
     use std.ui
+    if p.held || p.clicked then ui.letgo ()
     if p.clicked then selectnode level e
     ui.icon (look.kindicon data.entries[e].kind) focused
     ui.text data.entries[e].name (look.ink focused)

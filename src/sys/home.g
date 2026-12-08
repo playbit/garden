@@ -662,8 +662,12 @@ global menu bool = false
 
 -- The composer's text, and whether the chip of what is selected was
 -- taken off it.
-global draft std.ui.Field = std.ui.Field { }
+-- The composer's field, and the most bytes of a message: what, with
+-- the chip's words before it, a thread's text keeps whole
+-- (sys.home.data.say).
+const DRAFT int = 256
 
+global draft std.ui.Field = std.ui.Field { limit = DRAFT }
 global nochip bool = false
 
 -- The rows of the sidebar that are closed, by key: Data, Instances, a

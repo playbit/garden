@@ -15,12 +15,15 @@ global key std.ui.Field = std.ui.Field { limit = 2 * std.account.DUAL_BYTES }
 
 -- The field that has the keys, or had them last, is the key's; the
 -- field that takes them at the next description, 1 the email's and 2
--- the key's; and the text a sign-in waits for, the same way.
+-- the key's; the text a sign-in waits for, the same way; and whether
+-- the paste that waits for the clipboard was typed in the key's field,
+-- which it goes into whatever has the keys when it comes.
 global second bool = false
 
 global wish int = 0
 global asking int = 0
 global pasting bool = false
+global pastesecond bool = false
 global name buffer 254 byte = buffer 254 byte
 global needsupdate bool
 
@@ -83,6 +86,7 @@ fn unavailable = {
   pending = false
   committing = false
   error = Offline
+  wish = 2
   std.ui.again ()
 }
 
@@ -210,6 +214,7 @@ fn reply packet str = {
       pending = false
       error = Refused
       second = true
+      wish = 2
     } else if packet[0] == account.INCOMPATIBLE then {
       pending = false
       error = Incompatible
@@ -382,29 +387,31 @@ fn entry id int, f ref std.ui.Field, hint str, secret bool = {
     if ui.latin.field id f ui.Box { w = ui.FILL, h = 26, padx = 7, pady = 5, color = look.WHITE, radius = look.ROUND - 1 } look.BLACK hint look.GREY (ui.latin.medium ()) (if secret then std.scene.FIELD_SECRET else 0) then heard secret
   }
   if f.keyed then second = secret
-  if f.pasted && available && !pending then clip.requestpaste f.ticket
+  if f.pasted && available && !pending then {
+    pastesecond = secret
+    clip.requestpaste f.ticket
+  }
   if f.copied then clip.publish ui.fieldtext[0..ui.fieldlen]
 }
 
--- The keys the fields leave: Escape closes the dialog, Tab gives the
--- other field the keys, and Enter, which a field that has the keys
--- takes as its submit, signs in or out when none has them.
+-- The keys the fields leave: Escape closes the dialog, and Enter,
+-- which a field that has the keys takes as its submit, signs in or out
+-- when none has them, once however many wait. Tab is the scene's,
+-- between the two fields. The keys read while none has them are taken
+-- out, so that a description run again does not read them twice.
 fn view = {
   use std.ui
   for i in 0..ui.keyn {
-    let code = ui.keycodes[i]
-    if code == ui.KEY_ESC then {
+    if ui.keycodes[i] == ui.KEY_ESC then {
       cancel ()
       return
     }
-    if code == ui.KEY_ENTER then {
-      if !needsupdate then submit ()
-    } else if code == ui.KEY_TAB && !pending && editing () then {
-      pasting = false
-      wish = if second then 1 else 2
-      second = !second
-    }
   }
+  let n = ui.keys ()
+  var entered = false
+  for i in 0..n { if ui.keycodes[i] == ui.KEY_ENTER then entered = true }
+  ui.used n
+  if entered && !needsupdate then submit ()
   ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
     ui.box ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE, radius = look.CARDROUND } {
       if name.len > 0 then ui.para name look.BLACK else if editing () then {

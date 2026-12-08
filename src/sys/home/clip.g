@@ -1,4 +1,5 @@
--- The field accepting a paste keeps its request number until it loses focus.
+-- A paste goes into the field its key was typed in, which keeps the
+-- request's number until the clipboard has answered or a sign-in starts.
 -- Enumeration never asks a provider for an unselected format.
 global available bool
 
@@ -113,7 +114,7 @@ fn reply out ref std.clipboard.Link, packet str = {
     pasteid = next ()
     signin.pasting = chosen && clipboard.emit out clipboard.Head { op = clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
   } else if h.item == item && h.format == format && h.op == clipboard.DATA then {
-    let limit = if composer != 0 then std.scene.FIELD_MAX else 254
+    let limit = if composer != 0 then DRAFT else 254
     if body.len > limit - received.len then signin.pasting = false else for b in body {
       push received b
     }
@@ -121,7 +122,7 @@ fn reply out ref std.clipboard.Link, packet str = {
     if composer != 0 then {
       if composer == draft.id && draft.keyed && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current then std.ui.paste (ref draft) received
     } else if signin.dialog && !signin.pending && signin.editing () then {
-      if signin.second then signin.insert (ref signin.key) received true else signin.insert (ref signin.email) received false
+      if signin.pastesecond then signin.insert (ref signin.key) received true else signin.insert (ref signin.email) received false
       signin.error = signin.Clear
     } else sharing.paste received
     signin.pasting = false
