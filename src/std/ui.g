@@ -131,7 +131,8 @@
 -- to when one no longer does, in units from its place: it goes out by
 -- itself, the scene taking it when it is there, and its key is free at
 -- once, so a box shown again while it goes comes in anew; clip, to the
--- box's edge and its round corners; scroll, along the box's axis by
+-- box's edge and its round corners, which cut everything in it but an
+-- emoji, cut at the edge alone; scroll, along the box's axis by
 -- the wheel, which the compositor does and the kit keeps, clipped so
 -- too; fade, how much of the box and of what is in it is taken away,
 -- 0 to 1, as of one thing (cell/scene.h, "Scopes"), by the box's curve
@@ -219,9 +220,9 @@
 -- lines after it are empty; a list of 16,777,216 units, 699,050 rows of 24,
 -- past which its last rows are not shown; something inside 32 clip,
 -- scroll, moving or fading boxes and presses with looks, one in the
--- other, a box that moves, fades or has looks and also scrolls, or
--- clips with a shadow or round corners, counting twice, which the
--- compositor's scene is not deep enough for,
+-- other, a box that moves, fades or has looks and also clips or
+-- scrolls counting twice, which the compositor's scene is not deep
+-- enough for,
 -- and more than 64 lists, either of which ends the program; 128 button
 -- downs, ups and keys waiting for descriptions, past which what comes
 -- is lost, a down kept only with room for its up. Nothing says when
@@ -281,7 +282,8 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- with a colour or a border is a BOX node, its corners radius round; a
 -- box that clips or scrolls holds its children in a GROUP, which a
 -- scroll box scrolls along its axis by the wheel, and which clips to
--- the box's round corners. fade takes that much of the box and of what
+-- the box's round corners, an emoji to its edge alone (cell/scene.h,
+-- "Scopes"). fade takes that much of the box and of what
 -- is in it away, 0 for nothing to 1 for all of it, as of one thing:
 -- what overlaps in it does not show through itself (cell/scene.h,
 -- "Scopes"). A box that has a curve fades by it. What is faded takes
@@ -1853,14 +1855,12 @@ fn emit i int = {
   let own = moves || (els[i].scoped || els[i].b.fade > 0) && !empty
   let shadowed = els[i].b.shadow > 0 && els[i].b.shadowcolor != 0
   let boxed = els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0
-  let round = radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0
-  let apart = els[i].b.scroll || grouped && (shadowed || round && boxed)
   var under = parent
   var ox = f32 x
   var oy = f32 y
   if own then {
     if els[i].depth + 1 >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll, moving and fading boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
-    let g = if apart then shell i parent x y else group i parent x y ww hh true
+    let g = shell i parent x y
     if g == 0 then {
       els[i].hidden = true
       return
@@ -1888,12 +1888,12 @@ fn emit i int = {
     let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
     let _ = queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
   }
-  if !grouped || own && !apart then return
+  if !grouped then return
   if empty then {
     els[i].hidden = true
     return
   }
-  let g = if own then group i under 0 0 ww hh false else group i parent x y ww hh false
+  let g = if own then group i under 0 0 ww hh else group i parent x y ww hh
   if g == 0 then els[i].hidden = true
 }
 
@@ -1925,15 +1925,17 @@ fn fades i int, n ref scene.Node = if els[i].b.fade > 0 then {
   n.color = half (1 - els[i].b.fade) << 48
 }
 
--- The group of a box that scrolls, or clips and has a shadow or round
--- corners, and also moves, fades or shows states, under parent at x, y:
--- the box's own, the one that moves and fades, with where the box comes
--- in from and goes out to, and whose states what is under it shows. The
--- box's shadow, its own BOX and its clip or scroll group go under it,
--- so that what scrolls is the content and not the box, and its clip
--- cuts neither its shadow nor its own BOX, whose round corners a clip
--- of the same corners would thin twice. Its id, or 0 when none was
--- free.
+-- The group of a box that moves, fades or shows states, under parent
+-- at x, y: the box's own, the one that moves and fades, with where the
+-- box comes in from and goes out to, and whose states what is under it
+-- shows. The box's shadow, its own BOX, a cell's picture and, when the
+-- box clips or scrolls, the group that does (group) go under it, so
+-- that what scrolls is the content and not the box, and its clip cuts
+-- neither its shadow nor its own BOX or picture, whose round corners
+-- a clip of the same corners would thin twice. It is the same node
+-- whatever the box looks like and whether it clips: a box that is
+-- given a fill, a corner or a clip does not come in anew. Its id, or
+-- 0 when none was free.
 fn shell i int, parent u32, x i32, y i32 -> u32 = {
   let g = claim (mix els[i].key 4) els[i].key
   if g == 0 then return 0
@@ -1965,26 +1967,16 @@ fn motion i int, n ref scene.Node = {
   if n.curve == scene.Spring then n.bounce = els[i].b.bounce
 }
 
--- Box i's GROUP under parent at x, y, which its children go under: its
--- clip, ww by hh with the box's corners, when the box clips or scrolls,
--- with a scroll box's content and offset; and for a box with a curve
--- the node that moves, which takes what is in the box with it, with
--- where it comes in from and goes out to, the one that fades, and the
--- one whose states what is under it shows, when moves says this group
--- is the box's own. The group's id, or 0 when
--- none was free.
-fn group i int, parent u32, x i32, y i32, ww int, hh int, moves bool -> u32 = {
+-- Box i's clip or scroll GROUP under parent at x, y, which its
+-- children go under: ww by hh, neither 0, with the box's corners, and
+-- a scroll box's content and offset. A clip goes to the size and the
+-- corners a later description gives it by the box's curve, as the
+-- box's BOX does; a scroll group has no curve, which would move where
+-- it is scrolled to as well. The group's id, or 0 when none was free.
+fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
   let g = claim (mix els[i].key 2) els[i].key
   if g == 0 then return 0
-  let grouped = els[i].b.clip || els[i].b.scroll
-  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y }
-  if grouped then {
-    n.w = f32 ww
-    n.h = f32 hh
-    if ww != 0 && hh != 0 then n.radii = corners i
-  }
-  if moves && els[i].scoped then n.flags = scene.NODE_STATES
-  if moves then fades i (ref n)
+  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh, radii = corners i }
   if els[i].b.scroll then {
     n.flags = n.flags | scene.NODE_SCROLL
     let content = extent i
@@ -2007,9 +1999,8 @@ fn group i int, parent u32, x i32, y i32, ww int, hh int, moves bool -> u32 = {
   let l = if els[i].b.scroll then listof i else -1
   if l >= 0 && lists[l].wish > 0 then n.scrolly = clampf (-f32 (toshow (lists[l].wish - 1) lists[l].rowh lists[l].pad (int (-n.scrolly)) hh)) (f32 (min 0 (hh - extent i))) 0
   let first = !sent[int g].shown
-  let curved = moves && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
-  if curved then motion i (ref n)
-  if queue g n 0 0 && curved then presence i
+  if !els[i].b.scroll && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0 then motion i (ref n)
+  let _ = queue g n 0 0
   if l >= 0 then {
     sent[int g].rowh = lists[l].rowh
     sent[int g].rows = lists[l].rows

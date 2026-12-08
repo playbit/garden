@@ -32,6 +32,7 @@
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
 -- run: uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was
+-- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size, and a fill given to a box that comes in was one put and taken one delete
 
 -- The put of the GROUP whose id is id, in the last description's
 -- records.
@@ -44,13 +45,13 @@ fn grouped id u32 -> std.scene.Node = {
 
 -- A box that fades has a group of its own, with the opacity that is
 -- left as its color's alpha, over its box and what is in it; one that
--- does not has none. A box that clips at round corners has them on its
--- clip, and one that scrolls on its scroll group, each under the group
--- that fades, which the box's own BOX is under and no clip cuts. A
--- press with a look that fades says both on its one group, whether it
--- clips or scrolls. A fade that changes is one put, of that group; one
--- that goes to nothing takes the group away and puts what was under it
--- where the group was, each with the curve it has.
+-- does not has none. A box that clips has its corners on its clip, and
+-- one that scrolls on its scroll group, each under the group that
+-- fades, which the box's own BOX is under and no clip cuts. A press
+-- with a look that fades says both on its one group, which a clip or
+-- a scroll group of it is under. A fade that changes is one put, of
+-- that group; one that goes to nothing takes the group away and puts
+-- what was under it where the group was, each with the curve it has.
 fn fades = {
   use std.scene
   mode = 42
@@ -75,8 +76,10 @@ fn fades = {
   let plain = grouped (colored 70).parent
   let clipped = grouped (colored 71).parent
   let scrolling = grouped (colored 72).parent
-  assert plain.flags == both && plain.color == 0x3800000000000000 && plain.w == 0 && clipped.flags == both && clipped.color == 0x3800000000000000 && clipped.w == 100
+  assert plain.flags == both && plain.color == 0x3800000000000000 && plain.w == 0 && clipped.flags == both && clipped.color == 0x3800000000000000 && clipped.w == 0
   assert scrolling.flags == both && scrolling.color == 0x3800000000000000 && scrolling.w == 0
+  let inner = within (colored 71).parent
+  assert inner.flags == 0 && inner.color == 0 && inner.w == 100 && inner.h == 20 && (within (colored 72).parent).flags == scene.NODE_SCROLL
   let leaves = (colored 73).parent
   let under = (grouped leaves).parent
   let mover = (colored 74).parent
@@ -93,6 +96,64 @@ fn fades = {
   assert count == 3 && deleted && (colored 73).parent == under && (grouped mover).parent == under && (grouped mover).curve == scene.EaseOut && (grouped mover).duration == 300
   nofade = false
   print "uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was\n"
+}
+
+-- The group of its own that a box has when it moves, fades or has
+-- looks is one node and its clip another under it, whatever the box
+-- looks like. A box with no fill that clips at round corners and
+-- fades has the corners on its clip and the opacity on its own group.
+-- A cell's picture that fades is under the group that fades and under
+-- no clip of its own corners. A box with a curve that clips has the
+-- curve on its clip too, which goes to a new size as its BOX does and
+-- comes in with the box, having no place of its own to come in from.
+-- Such a box that says where it comes in from is given a fill by one
+-- put, the BOX's, and loses it by one delete: its own group is the
+-- one it had, and nothing comes in or goes out again.
+fn shells = {
+  use std.scene
+  mode = 43
+  odd = false
+  nofade = false
+  frame ()
+  let clip = grouped (colored 75).parent
+  let own = grouped clip.parent
+  assert clip.flags == 0 && clip.w == 100 && clip.h == 40 && clip.radii[0] == 5 && clip.radii[3] == 5 && clip.curve == scene.NoCurve
+  assert own.flags == scene.NODE_OPACITY && own.color == 0x3800000000000000 && own.w == 0 && own.radii[0] == 0
+  var cell = scene.Node { kind = scene.Group }
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == scene.Cell then cell = records[i].n
+  }
+  let over = grouped cell.parent
+  assert cell.kind == scene.Cell && cell.radii[0] == 6 && over.flags == scene.NODE_OPACITY && over.w == 0 && over.radii[0] == 0 && (within cell.parent).radii[0] == 6
+  let comes = grouped (colored 77).parent
+  let mover = comes.parent
+  assert comes.radii[0] == 8 && comes.curve == scene.EaseOut && comes.duration == 300 && comes.x == 0 && comes.y == 0
+  assert (grouped mover).curve == scene.EaseOut && (grouped mover).w == 0
+  let grows = grouped (colored 79).parent
+  assert grows.h == 40 && grows.curve == scene.EaseOut && grows.duration == 300 && grows.parent == (colored 76).parent && (colored 76).curve == scene.EaseOut
+  frame ()
+  assert count == 0
+  odd = true
+  frame ()
+  assert count == 1 && !records[0].remove && records[0].n.kind == scene.Box && records[0].n.color == 78 && records[0].n.parent == mover
+  odd = false
+  frame ()
+  assert count == 1 && records[0].remove
+  nofade = true
+  frame ()
+  assert count == 2 && (colored 76).h == 100 && (colored 76).curve == scene.EaseOut
+  let grown = within (colored 76).parent
+  assert grown.h == 100 && grown.curve == scene.EaseOut && grown.duration == 300 && grown.radii[0] == 8
+  nofade = false
+  print "uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size, and a fill given to a box that comes in was one put and taken one delete\n"
+}
+
+-- The group a description put under node p.
+fn within p u32 -> std.scene.Node = {
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].n.parent == p then return records[i].n
+  }
+  panic "uilibrary: FAILED: no group was put under that node\n"
 }
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
@@ -165,6 +226,7 @@ fn main = {
   lifts ()
   fifth ()
   fades ()
+  shells ()
 }
 
 -- A description of the window, its records kept.
@@ -516,6 +578,17 @@ fn more = {
     let _ = ui.press 72 ui.Box { w = 100, h = 20, scroll = true, color = 72, hover = 99, fade = 0.5 } { _ => }
     ui.box ui.Box { w = 100, pad = 4, color = 73, fade = (if nofade then 0 else 0.5) } {
       ui.rect ui.Box { w = 10, h = 10, color = 74, curve = scene.EaseOut, duration = 300 }
+    }
+  } else if mode == 43 then {
+    ui.box ui.Box { w = 100, h = 40, clip = true, radius = 5, fade = 0.5 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 75 }
+    }
+    ui.show 7 false ui.Box { w = 20, h = 20, clip = true, radius = 6, fade = 0.5 }
+    ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, color = (if odd then 78 else 0), curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 77 }
+    }
+    ui.box ui.Box { w = 100, h = (if nofade then 100 else 40), clip = true, radius = 8, color = 76, curve = scene.EaseOut, duration = 300 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 79 }
     }
   } else if mode == 23 then {
     ui.text "a label that stays" INK

@@ -557,7 +557,8 @@ has the keys without a click.
 
 **Scene nodes.** A box with a colour or a border is a BOX, its corners
 `radius` round; a box that clips or scrolls is a GROUP holding its
-content, which it clips at those corners; a box with a `fade` is a
+content, which it clips at those corners, an emoji at its edge alone;
+a box with a `fade` is a
 GROUP with an opacity over its BOX and its content, which the
 compositor shows as one thing less that much (cell/scene.h, "Scopes");
 text is GLYPH_RUN nodes, a row's shaped glyphs in as many as
@@ -569,7 +570,8 @@ Nodes are flat under the nearest group, at
 places relative to it, their order the order of the calls, so the scene
 is never deeper than the boxes that clip, scroll, move or fade and the
 presses that have looks nest, one that moves, fades or has looks and
-also scrolls, or clips with a shadow or round corners, being two levels
+also clips or scrolls being two levels: the group that is the box's
+own, and under it, beside the box's BOX, the one that clips
 (`SCENE_DEPTH_MAX` is 32).
 Only a pressable's BOX asks for input, so a press on its label lands on
 it, and it asks quietly (`SCENE_NODE_QUIET`) unless the press watches
