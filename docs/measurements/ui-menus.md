@@ -192,7 +192,7 @@ The same.
 
 ## `tests/hello`
 
-24.0 µs a synchronous round trip and 27 ns a batched op, one boot
+23.5 µs a synchronous round trip and 27 ns a batched op, one boot
 under the evening's load, where [the README's rows](README.md) have 22
 to 25 µs and 26 to 29 ns. The change does not touch `sv` or the cell
 runtime.
@@ -201,17 +201,17 @@ runtime.
 
 | Bytes | Before | After |
 |---|---:|---:|
-| Home's types, declarations and functions in C | 11,690,139 | 11,952,531 |
-| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 11,077,510 |
-| Home's binary | 971,660 | 989,652 |
-| The gallery's types, declarations and functions in C | 1,639,458 | 1,778,998 |
-| The gallery's binary | 322,452 | 350,988 |
-| The compositor's types, declarations and functions in C | 8,942,042 | 9,093,365 |
-| The compositor's binary | 757,708 | 770,852 |
+| Home's types, declarations and functions in C | 11,690,139 | 11,922,407 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 11,049,260 |
+| Home's binary | 971,660 | 989,076 |
+| The gallery's types, declarations and functions in C | 1,639,458 | 1,776,150 |
+| The gallery's binary | 322,452 | 351,580 |
+| The compositor's types, declarations and functions in C | 8,942,042 | 9,076,756 |
+| The compositor's binary | 757,708 | 772,676 |
 
 Home is its display's owner, so the store, the host and the pointer's
-handling are compiled into it with the kit: 253,074 bytes of
-functions for surfaces, shadows and menus, with 2.55 million left.
+handling are compiled into it with the kit: 224,824 bytes of
+functions for surfaces, shadows and menus, with 2.58 million left.
 The telling of ended surfaces sends, and what sends is compiled into
 each place that calls it: the display's owner tells in one place, in
 its turn, before it takes each event. Telling where the chain is
@@ -222,9 +222,11 @@ record as well as after the turn, as review round 3's fix first did,
 24,892 bytes more of Home's functions. That round's fixes are 20,630
 bytes of them as they stand, 16,890 the kit's: a menu's end queued
 with the inputs, and the sweep's rule for what is in a surface. Round
-4's, a sweep that leaves what is over a node that stays and an end's
-own room among the inputs, are 2,903 bytes fewer than what they
-replace.
+4's, a sweep that left what is over a node that stays and an end's own
+room among the inputs, were 2,903 bytes fewer than what they replaced.
+Round 5's, a sweep before the puts that deletes all that goes and has
+what stays under it put with the rest, with one rule for both sweeps,
+are 28,250 bytes fewer again.
 
 ## The tab
 
