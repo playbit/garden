@@ -377,7 +377,7 @@ cases it has to reach.
 | Focus | One field of a host has the keyboard. It moves by a press on a field, by Tab and Shift-Tab among the program's fields in view that a press could reach, in the order of their nodes, so not to one under a dialog, and by the program's request. A key held when the keys move types nothing into the field that has them next. A node shows a look for it (3.9) | The same |
 | Clipboard | Plain text through the paste tickets the scene already carries: the program redeems a ticket and inserts, and is told a copy's or a cut's text | A second flavor with runs |
 | Secret | A flag, of a field of one line: drawn as dots, no undo, no copy, and no text in the inspector's tree | The same |
-| Limits | A length the field takes nothing past, and one line. 65,536 bytes and 4,096 rows a field, 8 fields a client, and 262,144 bytes of text worked over by the field records of one present, past which they are refused: an edit shapes the text it is in | The run table has a limit too |
+| Limits | A length the field takes nothing past, and one line. 65,536 bytes and 4,096 rows a field, 8 fields a client, and 1,048,576 bytes of text worked over by the field puts and records of one present, past which they are refused: an edit shapes the text it is in | The run table has a limit too |
 
 Left for a caller, each a row of the first design that nothing built
 needs yet:

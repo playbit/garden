@@ -132,13 +132,36 @@ least and the most of the three boots.
 
 An edit shapes the text it is in: a line's whole row twice, to keep
 its caret in view, and a paragraph once for each of an EDIT's two
-pieces. A record is 48 bytes and a client's ring holds 21,800 of
-them, so before the fix one present could keep the compositor from
-every other program and from the person for 25 minutes. After it a
-present's FIELD records are taken until they had 262,144 bytes of
-text worked over (`SCENE_FIELD_WORK`: a record counts its field's
-text, its own bytes and what was shaped for it) and refused from
-there: two of the edits above, 70 ms, at the worst.
+pieces. A put of a field's node that gives it another width lays all
+of its text out again: 34 ms for the line and 18 ms for either field
+of many rows. An EDIT's record is 48 bytes and a put's 208, and a
+client's ring holds 21,800 of the first or 5,000 of the second, so
+before the fix one present could keep the compositor from every other
+program and from the person for 25 minutes.
+
+After it the compositor counts the bytes of text it shapes for a
+present's FIELD puts and records, and for each record a 256th of its
+field's text besides, for the bytes an edit moves. Past 1,048,576
+(`SCENE_FIELD_WORK`) the present's next FIELD put or record is
+refused. That is what laying out and showing all eight of a client's
+fields at their longest shapes, so the cost of the worst present a
+ring can bring is that of the largest one a program may mean. One
+present until its first refusal, `host.applied` on the engine alone,
+three boots, the load 3.4 to 3.6:
+
+| One present of | Taken | ms |
+|---|---:|---:|
+| EDITs of a byte in a line of 65,000 bytes | 9 | 322–329 |
+| Puts of that line at another width each | 9 | 315–328 |
+| EDITs at the start of 60,000 bytes in lines of 16 | 3,987 | 225–228 |
+
+The last shapes 32 bytes an edit and moves 60,000: 57 µs each, which
+the 256th counts as 234 bytes of shaping, 63 µs at the first row's
+rate. Without that term the ring's 21,800 would all be taken, 1.2 s.
+
+A third of a second is still long for a display, and a client may
+present again at once. The bound scales with the longest text and the
+count of fields, which the plan's first open question is about.
 
 Not bounded by this: what fields cost a frame that shows them. A line
 is shaped whole at each draw, about 20 ms for one of 64 KiB, and a

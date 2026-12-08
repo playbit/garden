@@ -758,9 +758,10 @@ meanwhile, and keeps what was typed inside what it replaces. A second
 `replace` before the next read is moved past the first as well: a
 program that means the text its own edit made asks for it again
 (`std.ui.ask`). The scene takes a present's changes to fields until
-they had a quarter of a megabyte of text worked over, which no window
-here comes near, and refuses the rest: the kit ends a program the
-scene refused with a line. Home's
+they had a megabyte of text worked over, which no window here comes
+near, and refuses the rest: the kit ends a program the scene refused
+with a line. Home's own changes reach the scene without a ring and
+are not counted. Home's
 composer is a field of many lines, at most six rows high and 256
 bytes, that Enter sends and empties.
 
