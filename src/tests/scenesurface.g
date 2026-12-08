@@ -20,6 +20,9 @@
 -- and ended again meanwhile; one whose surface was deleted since is
 -- told to nobody. A frame is asked for once for what was ended. A list
 -- of ends that is full of surfaces deleted since has room for the next.
+-- An ended surface takes nothing of the pointer in the frame that still
+-- shows it, and that frame is no chain. A scene's surfaces are counted
+-- through deletes, a put as another kind and back, and a scene's end.
 -- A scene that goes takes what was to be told of it.
 fn main = {
   use std.scene.store std.scene std.scene.host sys.desktop
@@ -182,7 +185,20 @@ fn main = {
   store.endall ()
   assert store.nends == 1 && store.ends[0].slot == 1 && store.ends[0].id == 8
   store.clearnodes 1
-  assert store.nends == 0
+  assert store.nends == 0 && store.surfaces 1 == 0
+  for id in 1..5 {
+    assert store.put 1 scene.Node { id = u32 id, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  }
+  assert store.surfaces 1 == 4 && store.put 1 scene.Node { id = 5, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == scene.BadFull
+  assert store.put 1 scene.Node { id = 2, kind = scene.Group, w = 9, h = 9 } "" 0 ok == ok && store.surfaces 1 == 3
+  assert store.put 1 scene.Node { id = 5, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok && store.surfaces 1 == 4
+  assert store.put 1 scene.Node { id = 2, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == scene.BadFull
+  assert store.delete 1 3 && store.put 1 scene.Node { id = 2, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok && store.surfaces 1 == 4
+  assert store.isopen 1 2 && !store.isopen 1 1 && !store.isopen 1 4 && !store.isopen 1 5 && !store.isopen 1 3
+  store.clearnodes 1
+  assert store.surfaces 1 == 0 && store.put 1 scene.Node { id = 4, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok && store.surfaces 1 == 1
+  store.clearnodes 1
+  store.nends = 0
   print "scenesurface: a surface was placed over everything, kept on the display and out of its parent's clip; a new one ended the others but those it is in; an ended one stayed away until it was put anew; a fifth was refused; a key pressed while one showed was the compositor's until it was up\n"
 }
 

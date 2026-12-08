@@ -238,13 +238,40 @@ global nends int = 0
 -- frame without what was ended.
 global endings int = 0
 
+-- The surfaces of every scene by id, four a scene from k * SURFACES,
+-- 0 for none, so that a new surface's put walks these and not every
+-- node. Only a put writes one (surfaced). An entry whose node was
+-- deleted since, or put as another kind, names no surface (surfaceat)
+-- until that id is a surface again.
+global surfaceids arr 28 u32 = arr 28 u32
+
+-- The node entry e of the surfaces names, -1 for none.
+fn surfaceat e int -> int = {
+  let id = surfaceids[e]
+  if id == 0 then return -1
+  let i = node (e / SURFACES) id
+  if nodes[i].used && nodes[i].n.kind == Surface then i else -1
+}
+
 -- How many surfaces scene k holds, the ended ones too.
 fn surfaces k int -> int = {
   var n = 0
-  for j in 0..NODES {
-    if nodes[k * NODES + j].used && nodes[k * NODES + j].n.kind == Surface then n = n + 1
-  }
+  for j in 0..SURFACES { if surfaceat (k * SURFACES + j) >= 0 then n = n + 1 }
   n
+}
+
+-- Node id of scene k, put as a surface, is among the scene's surfaces:
+-- in the entry that had its id, else in one that names none, which put
+-- found there to be (BadFull).
+fn surfaced k int, id u32 = {
+  for j in 0..SURFACES { if surfaceids[k * SURFACES + j] == id then return }
+  for j in 0..SURFACES {
+    if surfaceat (k * SURFACES + j) < 0 then {
+      surfaceids[k * SURFACES + j] = id
+      return
+    }
+  }
+  panic "scene: FAILED: a fifth surface in a scene\n"
 }
 
 -- Node o, a surface, is ended: nothing of it or under it is placed from
@@ -299,17 +326,19 @@ fn underended k int, id u32 -> bool = {
 -- not above it in its tree: one chain of surfaces is open at a time, a
 -- menu and the menus it opened.
 fn endothers k int, id u32 = {
-  for o in 0..nodes.len {
-    if !nodes[o].used || nodes[o].n.kind != Surface || nodes[o].ended then continue
-    if o / NODES == k && inside k nodes[o].n.id id then continue
+  for e in 0..surfaceids.len {
+    let o = surfaceat e
+    if o < 0 || nodes[o].ended then continue
+    if e / SURFACES == k && inside k nodes[o].n.id id then continue
     endsurface o
   }
 }
 
 -- Every surface that is open ended.
 fn endall = {
-  for o in 0..nodes.len {
-    if nodes[o].used && nodes[o].n.kind == Surface && !nodes[o].ended then endsurface o
+  for e in 0..surfaceids.len {
+    let o = surfaceat e
+    if o >= 0 && !nodes[o].ended then endsurface o
   }
 }
 
@@ -415,6 +444,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   nodes[i].used = true
   link k r.id
   if r.kind == Surface && !same then {
+    surfaced k r.id
     if underended k r.parent then endsurface i else endothers k r.id
   }
   if scrolled && r.flags & NODE_SCROLL == 0 then { let _ = barof i }
