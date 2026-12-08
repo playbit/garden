@@ -99,16 +99,15 @@
  * after every tile, from the surface's place, which is its parent's origin
  * and scroll and its own x, y, as any node's: the group it hangs from is
  * its parent. Only the display clips it: no group around it, not its
- * client's tile, nor a CELL node's size and corners; and no group around
- * it fades it (below, "Scopes"). w x h, neither zero,
- * is the rectangle the compositor keeps on the display: a surface that
- * would pass an edge is moved to be SCENE_SURFACE_EDGE inside it, the
- * left and the top edge first when it is longer than the display. What is
- * under it is not clipped to the rectangle, so a shadow may lie around
- * it. The rectangle takes the pointer as a node that says INPUT does,
- * behind the nodes under it that say so. A surface under a surface is
- * drawn after it: a menu's menu. flags is zero. A client has
- * SCENE_SURFACES_MAX at most.
+ * client's tile, nor a CELL node's size and corners; and no group around it
+ * fades it (below, "Scopes"). w x h, neither zero, is the rectangle the
+ * compositor keeps on the display: a surface that would pass an edge is
+ * moved to be SCENE_SURFACE_EDGE inside it, the left and the top edge first
+ * when it is longer than the display. What is under it is not clipped to
+ * the rectangle, so a shadow may lie around it. The rectangle takes the
+ * pointer as a node that says INPUT does, behind the nodes under it that
+ * say so. A surface under a surface is drawn after it: a menu's menu. flags
+ * is zero. A client has SCENE_SURFACES_MAX at most.
  *
  * Surfaces. One chain of them is open on a display: a new surface ends
  * every surface, any client's, that it is not under. An ended surface is
@@ -246,23 +245,22 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * and the nearer of the two. The glyphs of a COLOR_FONT are cut by a
  * rounded clip's rectangle and not by its corners. */
 
-/* Motion. A put of a node that is already there moves each thing of it
- * the put changes, by the put's curve: its position, its size, its
- * scroll, its radii, and its two colors, which move premultiplied.
- * Whatever the put leaves as it was goes on as it was going. Time is the
- * display's ticks: a tick's number decides what a frame shows, so a
- * frame that came late skips what it missed and stretches nothing. A put
- * to what is moving starts from where it is, and a spring from how fast
- * it is going too. What has come to rest is at the put's value, to the
- * bit, and a scene at rest draws no frame. A new node, and CURVE_NONE,
- * are there at once, and so is the position of a node a put gives
- * another parent: where it was under the one is no place under the
- * other. A motion carries no number past twice
+/* Motion. A put of a node that is already there moves each thing of it the
+ * put changes, by the put's curve: its position, its size, its scroll, its
+ * radii, and its two colors, which move premultiplied. Whatever the put
+ * leaves as it was goes on as it was going. Time is the display's ticks: a
+ * tick's number decides what a frame shows, so a frame that came late skips
+ * what it missed and stretches nothing. A put to what is moving starts from
+ * where it is, and a spring from how fast it is going too. What has come to
+ * rest is at the put's value, to the bit, and a scene at rest draws no
+ * frame. A new node, and CURVE_NONE, are there at once, and so is the
+ * position of a node a put gives another parent: where it was under the one
+ * is no place under the other. A motion carries no number past twice
  * SCENE_UNIT_MAX: it is held there. A group clips while neither of its
- * sizes is zero, so one that a motion takes to nothing clips nothing
- * from the tick its size is there, and shows what is in it whole. A
- * group that closes and is to go (SCENE_NODE_EXIT) goes at that tick
- * when its size is the last of its motions to rest.
+ * sizes is zero, so one that a motion takes to nothing clips nothing from
+ * the tick its size is there, and shows what is in it whole. A group that
+ * closes and is to go (SCENE_NODE_EXIT) goes at that tick when its size is
+ * the last of its motions to rest.
  *
  * The cubic curves are CSS's, by their two control points. A spring is
  * given by its duration, the period it would swing with were nothing
