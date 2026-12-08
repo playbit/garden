@@ -27,6 +27,12 @@ const DIMCHROME u64 = 0x36663C003C003C00
 -- A selected row on the chrome, and the thread menu's ground.
 const SELCHROME u64 = 0x3C002DD02DD02DD0
 
+-- White at 80% opacity: a thread of the menu that is not the current
+-- one. The line between the menu's threads and what is under them.
+const FAINTCHROME u64 = 0x3A663C003C003C00
+
+const MENURULE u64 = 0x3C001DBD1DBD1DBD
+
 -- A person's bubble and the composer's box; an agent's bubble, its card
 -- and the composer's chip.
 const LIGHTGREY u64 = 0x3C00362F362F362F

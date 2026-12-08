@@ -112,7 +112,8 @@
 -- its inside across it); pad on every side, padx and pady added to it;
 -- gap between children; along and across, Start, Center or End; color,
 -- straight linear P3 RGBA16Float (std.scene.Node), 0 for none; radius, its
--- corners', in units; border and bordercolor, a band that wide inside its
+-- corners', in units, but those of square, TOP or BOTTOM, which stay
+-- square; border and bordercolor, a band that wide inside its
 -- edge, over its colour; minw, maxw, minh and maxh, which its size stays
 -- within whichever way it got it, 0 for none: of the children that share
 -- what a parent has left, those whose even share is past a maximum or
@@ -254,6 +255,11 @@ const HUG int = 0
 
 const FILL int = -1
 
+-- The corners a box's square names: the two at its top, or at its bottom.
+const TOP u32 = 3
+
+const BOTTOM u32 = 12
+
 fn fill weight int -> int = -weight
 
 -- Where children go in a box, along its axis and across it.
@@ -300,7 +306,8 @@ type Box = rec
   overlay bool,
   shadow int,
   shadowy int,
-  shadowcolor u64
+  shadowcolor u64,
+  square u32
 
 -- What happened to a pressable since the last description: whether the
 -- pointer is on it, which only one whose box says watch is told;
@@ -1748,7 +1755,8 @@ fn emit i int = {
     x = 0
     y = 0
   }
-  let radii = scene.round (f32 els[i].b.radius)
+  var radii = scene.round (f32 els[i].b.radius)
+  for c in 0..4 { if els[i].b.square & u32 1 << u32 c != 0 then radii[c] = 0 }
   let bordered = els[i].b.border > 0 && els[i].b.bordercolor != 0
   let grouped = els[i].b.clip || els[i].b.scroll
   let empty = grouped && (ww == 0 || hh == 0)

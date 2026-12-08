@@ -1,24 +1,18 @@
 -- sys.home.panel: the thread panel (docs/home.md 2 and 3), on the dark
--- chrome: the menu's list of threads at its top while the top bar's
--- thread is pressed; the current thread's conversation; and the composer,
--- with the chip of what is selected above the field.
+-- chrome: the current thread's conversation, and the composer, with the
+-- chip of what is selected above the field.
 
 global weight int = std.ui.latin.MEDIUM
 global coord int
 
 -- The panel, w wide: what is in it is laid out for any w of 280 or more.
--- Its parts are keyed, since the menu's list and the refusal's line come
--- and go before the others: the conversation keeps where it was scrolled
--- to, and the composer's field the keys, whichever of them are there.
+-- Its parts are keyed, since the refusal's line comes and goes before
+-- the composer, whose field keeps the keys.
 fn view w int = {
   use std.ui
   coord = std.text.variation.coord weight
   data.wantthreads ()
   ui.box ui.Box { w = w, h = ui.FILL, color = look.CHROME } {
-    if menu then {
-      ui.key 1
-      threads w
-    }
     ui.key 2
     conversation (w - 32)
     ui.key 3
@@ -356,63 +350,6 @@ fn card m int, wide int = {
 fn refused = if data.refusal.len > 0 then {
   use std.ui
   ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.refusal look.ONCHROME }
-}
-
--- ---- The menu of threads ----
-
--- The list the top bar's thread opens, at the panel's top, from 5 right
--- of its left edge to 32 from its right, on the selected row's grey:
--- the open threads, then Review changes, which shows the current
--- thread's page. Taller than half the window, the threads scroll. main,
--- stable, New thread and the archived threads are the browser's. The
--- open threads' changes are asked for, for their dots.
-fn threads w int = {
-  use std.ui
-  var n = 0
-  for t in 0..data.threads.len {
-    if data.threads[t].state == data.Open then {
-      data.wantchanges t
-      n = n + 1
-    }
-  }
-  ui.box ui.Box { row = true, w = ui.FILL } {
-    ui.rect ui.Box { w = 5 }
-    ui.box ui.Box { w = look.max 0 (w - 37), pady = 4, color = look.SELCHROME, radius = look.CARDROUND } {
-      if n > 0 then {
-        ui.box ui.Box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true } {
-          for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
-        }
-        ui.rule look.CHROME
-      }
-      ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
-        if p.clicked then {
-          menu = false
-          choose PageSource
-        }
-        ui.rect ui.Box { w = 8 + 2 * look.ICON + 2 * MENUGAP }
-        ui.text "Review changes" look.ONCHROME
-      }
-    }
-  }
-}
-
--- A row of the menu's list, and what parts its icons and its name.
-const MENUROW int = 28
-
-const MENUGAP int = 6
-
--- Open thread t in the menu's list: a check mark before the current one,
--- its icon, its name, cut where it does not fit, and a dot when it has
--- changes. A press makes it current.
-fn threadrow t int = {
-  use std.ui
-  ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
-    if p.clicked then pickthread t
-    if t == current then ui.icon ui.icons.Checkmark true else look.blank ()
-    ui.icon ui.icons.Things true
-    ui.cut data.threads[t].name look.ONCHROME ui.Start
-    if data.changecount t > 0 then look.dot true else look.blank ()
-  }
 }
 
 -- ---- The composer ----

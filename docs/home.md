@@ -66,7 +66,7 @@ the compositor draws no other face.
   is: the current thread's name and the namespaces and the node, or a
   cell's machine and label and its id dim, or Data, Instances or a
   machine; the thread slot, from the panel's left edge, the current
-  thread's icon and name, which opens and closes the menu of threads
+  thread's icon and name, which opens the menu of threads under it
   and is drawn as its head while it is open; and the panel's toggle. While
   the panel is collapsed the slot sits before the toggle and brings
   the panel back with the menu open.
@@ -159,11 +159,12 @@ the compositor draws no other face.
     on screen but where Home shows it; one that Home's Run started is
     also given the keys, when its picture is shown (section 5).
 - **The thread panel**, on the dark chrome at the window's right. The
-  thread slot of the top bar opens the menu, a list at the panel's
-  top: the open threads, the current one checked and one with changes
-  dotted, then Review changes, which shows the current thread's page;
-  `main`, `stable`, New thread and the archived threads are the
-  browser's. Under it is the thread's conversation, a person's messages
+  thread slot of the top bar opens the menu, a list under the slot and
+  over the panel (`std.ui.menu`): the open threads, the current one
+  checked and one with changes dotted, then Review changes, which
+  shows the current thread's page; `main`, `stable`, New thread and
+  the archived threads are the browser's. A press outside the menu or
+  Escape closes it. In the panel is the thread's conversation, a person's messages
   at the right and an agent's at the left, notes between them in grey,
   and at the foot the composer. What is selected on the left rides on
   the next message as context, shown as a chip in the composer. The
@@ -505,6 +506,24 @@ costs that program no turn (a program that owns its display, as Home
 does, is woken to draw the cursor, and no longer describes its window
 for it). A press whose box says `watch` is told, and its `Press` says
 `hovered`: the cell page names the tool the pointer is on that way.
+
+**Menus and shadows.** `std.ui.menu k (ref open) box { ... }` is a box
+over everything on screen while `open` is true: a surface of the scene
+(cell/scene.h, "Surfaces"), which no group clips and the compositor
+keeps on the display. It hangs from the box whose block it is described
+in, under that box's left end and as wide as it when its width is
+`FILL`, or beside it for a menu described in a menu, and takes no room
+there. Its look is its box's and its rows are presses like any other;
+the program that reads a row's click sets `open` false. The compositor
+closes it: at a press outside it, which goes to nobody, at Escape, and
+when another menu opens, any program's. The kit then sets `open` false
+and describes the window once more. While a menu shows, nothing else
+hears the pointer or the keys. A box's `shadow` is its shape in
+`shadowcolor` behind it, spread by a Gaussian of that standard
+deviation in units and `shadowy` units lower: a second box with a
+blur, which the compositor draws from the Gaussian's integral with no
+texture. `square`, `TOP` or `BOTTOM`, keeps those corners of a box
+square, as where a menu meets the button it hangs from.
 
 **A frame.** The program's loop is two lines: while `std.ui.due ()` says
 something changed and the last frame is on screen, `std.ui.frame` runs the

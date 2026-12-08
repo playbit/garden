@@ -22,7 +22,7 @@
 -- run: uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's
 -- run: ui: more than 65536 bytes of text in a description: the rest is cut
 -- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept
--- run: uilibrary: a menu was a surface under its anchor that took no room in its column, its shadow a blurred box behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow
+-- run: uilibrary: a menu was a surface under its anchor that took no room in its column, its top corners square as asked, its shadow a blurred box of that shape behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -185,7 +185,7 @@ fn more = {
     ui.box ui.Box { w = 300, pad = 10, gap = 5 } {
       ui.rect ui.Box { w = 10, h = 2, color = (if menuopen then 53 else 54) }
       ui.box ui.Box { w = 120, h = 24, color = 40 } {
-        ui.menu 1 (ref menuopen) ui.Box { w = ui.FILL, pady = 4, color = 42, radius = 6, shadow = 10, shadowy = 4, shadowcolor = 43 } {
+        ui.menu 1 (ref menuopen) ui.Box { w = ui.FILL, pady = 4, color = 42, radius = 6, square = ui.TOP, shadow = 10, shadowy = 4, shadowcolor = 43 } {
           ui.rect ui.Box { w = ui.FILL, h = 28, color = 44 }
           ui.box ui.Box { w = ui.FILL, h = 28, color = 45 } {
             ui.menu 2 (ref inner) ui.Box { w = 90, pady = 4, color = 46 } {
@@ -929,8 +929,9 @@ fn floats = {
   let shadow = colored 43
   let own = colored 42
   assert count == 6 && (colored 53).w == 10 && menu.parent == anchor.parent && menu.x == anchor.x && menu.y == anchor.y + 24 && menu.w == 120 && menu.h == 64
-  assert shadow.parent == menu.id && shadow.blur == 10 && shadow.x == 0 && shadow.y == 4 && shadow.w == 120 && shadow.h == 64 && shadow.radii[0] == 6
+  assert shadow.parent == menu.id && shadow.blur == 10 && shadow.x == 0 && shadow.y == 4 && shadow.w == 120 && shadow.h == 64 && shadow.radii[0] == 0 && shadow.radii[2] == 6
   assert own.parent == menu.id && own.x == 0 && own.y == 0 && own.blur == 0 && (colored 45).y == 32 && store.surfaces 0 == 1
+  assert own.radii[0] == 0 && own.radii[1] == 0 && own.radii[2] == 6 && own.radii[3] == 6
   inner = true
   frame ()
   let beside = surface 0
@@ -982,5 +983,5 @@ fn floats = {
   above = 4
   frame ()
   assert count == 1 && (colored 51).blur == 12
-  print "uilibrary: a menu was a surface under its anchor that took no room in its column, its shadow a blurred box behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow\n"
+  print "uilibrary: a menu was a surface under its anchor that took no room in its column, its top corners square as asked, its shadow a blurred box of that shape behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow\n"
 }
