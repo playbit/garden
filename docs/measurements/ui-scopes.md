@@ -117,7 +117,9 @@ of 100 rects is 109 thousand instructions more than the 100, and the
 eight pictures of two about 60 thousand each over an empty frame. The
 difference would be the look through the group's first 64 draws for
 two that overlap, 2,016 pairs when none does; it was not taken apart
-either. A picture is about 640 bytes of the ring.
+either. The one picture is 624 bytes of the ring more than its 100
+rects, and the eight are 8,848, which is 770 each more than a frame
+of their 16 rects.
 
 From tick to present the run medians were 0.9, 1.4, 3.1, 1.0, 3.75
 and 1.2 ms before and 1.1, 1.75, 3.8, 1.2, 4.55 and 1.4 after, and
@@ -259,6 +261,49 @@ the 64th, against 64 each.
 Home's functions in C are 11,185,047 bytes, 21,678 more, the
 compositor's binary 802,500, the gallery's 369,468 and Home's as make
 builds it 999,988.
+
+## After the second review
+
+The second round's fixes are small in the store: a scope takes no
+picture where the picture would be no pixel wide or high, or where its
+opacity is 0, and a rail reads its group's radius as it is shown. In
+the kit a box's own group, the one that moves, fades and shows states,
+is no longer also its clip: the clip is a group under it. A
+description that names no curve, fade or look has the nodes it had,
+and `tests.uidemo` sends the 1,999 records it sent.
+
+The first round had changed the kit, and the table of 2,000 elements
+above is of `3a8ce61f`, before it. The second review read the all-new
+reconcile higher at `dcd1616f` than at the base in six boots of six,
+705 and 790 µs. So `tests.uidemo` again: the base (`406a49f1`), the
+head that review read (`dcd1616f`) and this round's tree, each beside
+this round's compositor, nine rounds, turn and turn about, with the
+one-minute load between 2.6 and 4.6 and nobody at the keyboard.
+Medians, then the least and the most. Microseconds.
+
+| | Build | Layout | Reconcile | Whole |
+|---|---:|---:|---:|---:|
+| All new, base | 3,807 | 43 | 754 (698–844) | 4,626 (4,352–4,812) |
+| All new, `dcd1616f` | 3,744 | 42 | 772 (695–949) | 4,578 (4,254–4,954) |
+| All new, this round | 3,844 | 43 | 743 (671–785) | 4,662 (4,189–5,380) |
+| The same, mean of 10, base | 311 | 40 | 369 (357–397) | 721 (701–770) |
+| The same, mean of 10, `dcd1616f` | 314 | 41 | 378 (369–395) | 727 (719–764) |
+| The same, mean of 10, this round | 307 | 40 | 375 (359–408) | 724 (689–786) |
+| One changed, mean of 10, base | 421 | 56 | 551 (380–612) | 1,029 (760–1,165) |
+| One changed, mean of 10, `dcd1616f` | 480 | 64 | 626 (413–692) | 1,170 (793–1,293) |
+| One changed, mean of 10, this round | 440 | 59 | 582 (379–756) | 1,081 (749–1,397) |
+
+Not told apart: nine rounds do not repeat the six. One changed spreads
+over 230 to 380 µs in each build, more than its medians differ by, and
+why a mean of ten descriptions spreads so was not looked into.
+
+Home's functions in C are 11,181,385 bytes, 3,662 fewer than before
+the round, the compositor's binary 802,532, the gallery's 369,388 and
+Home's as make builds it 999,668.
+
+`tests/scenebench` and the tab's instructions were not run again: the
+round changes nothing a frame without a group pays, and of a frame
+with one only whether an empty or an unseen picture is made.
 
 ## Not measured
 
