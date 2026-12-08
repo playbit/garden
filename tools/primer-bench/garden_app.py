@@ -297,7 +297,11 @@ def unquoted(s):
     return re.sub(r"\\(u\{([0-9a-f]+)\}|.)", lambda m: chr(int(m.group(2), 16)) if m.group(2) else letters.get(m.group(1), m.group(1)), s)
 
 
-TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ (?:text|glyph-run) at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$')
+# A text node's line of the tree: its visible rectangle and its text. The
+# head is matched word for word and the text is all that is after the
+# line's first quote, so nothing a cell wrote in the text is read as the
+# node's rectangle.
+TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ (?:text|glyph-run) at \S+(?: \S+)? visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+)[^"]*"(.*)"$')
 
 
 def find_text(nodes, text):

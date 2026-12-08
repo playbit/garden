@@ -45,6 +45,13 @@ def code(source):
     return "\n".join(out)
 
 
+# A text node's line of the tree: its visible rectangle and its text. The
+# head is matched word for word and the text is all that is after the
+# line's first quote, so nothing a cell wrote in the text is read as the
+# node's rectangle.
+TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ (?:text|glyph-run) at \S+(?: \S+)? visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+)[^"]*"(.*)"$')
+
+
 def unquoted(s):
     """A node's text as its cell put it: the tree's escapes undone (docs/m6.md 6)."""
     letters = {"n": "\n", "t": "\t", "r": "\r"}
@@ -68,7 +75,7 @@ class Check:
     def texts(self):
         out = []
         for n in self.run.tree():
-            m = re.search(r' (?:text|glyph-run) at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$', n)
+            m = TEXTNODE.match(n)
             if m:
                 out.append((unquoted(m.group(5)), *(float(m.group(i)) for i in range(1, 5))))
         return out
