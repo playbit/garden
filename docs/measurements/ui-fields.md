@@ -8,7 +8,9 @@ both. A review's fixes followed, `8ff5728b` to `f88361b9`: the engine's
 tables ("A typed character, and a draw", "The pointer in a long row")
 and the sizes are of those, and the other series were not taken again.
 A second review's followed those ("A program's edit, and what one
-present may cost").
+present may cost"), and a third's, `dc05783f` to `5b3f7d84`, which
+that section's second table and "A text that took the square of its
+length" are of.
 
 ## The machines
 
@@ -140,32 +142,125 @@ before the fix one present could keep the compositor from every other
 program and from the person for 25 minutes.
 
 After it the compositor counts the bytes of text it shapes for a
-present's FIELD puts and records, and for each record a 256th of its
-field's text besides, for the bytes an edit moves. Past 1,048,576
-(`SCENE_FIELD_WORK`) the present's next FIELD put or record is
-refused. That is what laying out and showing all eight of a client's
-fields at their longest shapes, so the cost of the worst present a
-ring can bring is that of the largest one a program may mean. One
-present until its first refusal, `host.applied` on the engine alone,
-three boots, the load 3.4 to 3.6:
+present's FIELD puts and records, a secret's text as it counts over it
+for its dots, and for each record a 256th of its field's text besides,
+for the bytes an edit moves. Past 1,048,576 (`SCENE_FIELD_WORK`) the
+present's next FIELD put or record is refused. That is what laying out
+and showing all eight of a client's fields at their longest shapes, so
+the cost of the worst present a ring can bring is that of the largest
+one a program may mean.
 
-| One present of | Taken | ms |
+`./run.sh incognito=1 _build/tests/fieldflood.g.bin`, the engine as
+it is at `5b3f7d84`: one present's puts or records through
+`host.applied`, with no display, until the first is refused. Three boots, the load 3.2 to 3.3;
+the counts and the bytes are the same in each, the milliseconds the
+least and the most of the three.
+
+| One present of | Taken | Bytes worked over | ms |
+|---|---:|---:|---:|
+| EDITs of a byte in a line of 65,000 bytes of words | 9 | 1,172,007 | 340–366 |
+| Puts of that line at another width each | 9 | 1,169,802 | 341–358 |
+| The same EDITs where the line is `}]` again and again | 9 | 1,172,367 | 2,113–2,129 |
+| The same where it is `->`, each a ligature | 9 | 1,172,367 | 630–643 |
+| The same where it is a letter under 32,499 combining marks | 9 | 1,172,349 | 337–353 |
+| The same where it is a secret | 9 | 1,172,007 | 9.7–10.0 |
+| A secret line's text all selected (FOCUS) | 9 | 1,172,079 | 9.0–9.3 |
+| EDITs of a byte in one paragraph of 65,000 bytes of words | 17 | 1,109,114 | 344–355 |
+| The same where the paragraph is `}]` | 17 | 1,109,454 | 2,057–2,060 |
+| EDITs at the start of 60,000 bytes in lines of 16 | 3,987 | 1,048,581 | 229–237 |
+| INSERTs of a byte into a field at its limit, a ring's 21,800 | 21,800 | 0 | 0.9 |
+
+A byte costs 0.29 to 0.31 µs to shape where the text is words and
+1.8 µs where it is the two brackets, which a search of every text
+that repeats one or two ASCII characters found the costliest (a
+scratch program, in the pull request): a chained lookup has many
+rules for a bracket. So the bound is a third of a second of words and
+two seconds of the worst text. A secret's dots are counted as another
+field's shaping and cost a thirtieth of it. The lines of 16 shape 29
+bytes an edit and move 60,000: 58 µs each, which the 256th counts as
+234 bytes of shaping. Without that term the ring's 21,800 would all
+be taken, 1.2 s. An INSERT into a field at its limit does nothing,
+as a key typed there does.
+
+The put or record that passes the bound is done whole. The most one
+does is an EDIT moved around eight runs put into its range since the
+revision it names (`amend`): ten changes, each of which lays out a
+paragraph, and all of the text again where it has a field's 4,096
+rows. One such EDIT, of nine bytes that 8,000 were put in after each
+of eight times, by itself:
+
+| The runs | Bytes worked over | ms |
 |---|---:|---:|
-| EDITs of a byte in a line of 65,000 bytes | 9 | 322–329 |
-| Puts of that line at another width each | 9 | 315–328 |
-| EDITs at the start of 60,000 bytes in lines of 16 | 3,987 | 225–228 |
+| `a` again and again, 4,096 rows | 1,280,324 | 334–338 |
+| `}]` again and again | 640,287 | 905–921 |
 
-The last shapes 32 bytes an edit and moves 60,000: 57 µs each, which
-the 256th counts as 234 bytes of shaping, 63 µs at the first row's
-rate. Without that term the ring's 21,800 would all be taken, 1.2 s.
+So one present has the compositor work over 2,359,296 bytes and a
+record's 256th at the most, the bound and twenty of a field's longest
+text, and the worst two measured come to three seconds together: a
+line of brackets, and then such an EDIT.
 
-A third of a second is still long for a display, and a client may
-present again at once. The bound scales with the longest text and the
-count of fields, which the plan's first open question is about.
+Not bounded by this:
 
-Not bounded by this: what fields cost a frame that shows them. A line
-is shaped whole at each draw, about 20 ms for one of 64 KiB, and a
-client may have eight in view.
+- What a refused or dropped record costs. A record the scene refuses
+  is a message to its client, and one it drops is a line on the log,
+  as for a record of any kind. A ring of 21,839 FIELD records for a
+  node that is no field, sent by a client beside the compositor (a
+  scratch program, in the pull request), kept its frame 0.82 and
+  0.83 s in two boots, 38 µs a refusal; the 200 dropped EDITs at the
+  end of `tests.fieldflood` are 52 to 64 µs each. The records after a
+  present's bound are refused one by one at that price.
+- What fields cost a frame that shows them. A line is shaped whole at
+  each draw, about 20 ms for one of 64 KiB of words and six times that
+  for brackets, and a client may have eight in view.
+
+Two seconds is long for a display, and a client may present again at
+once. The bound scales with the longest text and the count of fields,
+which the plan's first open question is about. A line is shaped twice
+to keep its caret in view (`reveal`): once would halve what a line's
+edit and put cost, and the bound.
+
+## A text that took the square of its length
+
+The third review found that one letter under 32,767 combining marks,
+a field's 65,535 bytes, took 16 s to put into a line, which shapes it
+twice, and half of that at every draw of the field: each mark walked
+back over the marks before it to the letter (`std.text.position`). A search for more of the kind found two: a
+ligature moved every glyph after it (`std.text.substitute`), and a
+cluster's marks were put in canonical order by insertion
+(`std.text.latin`). Each is the time of its length now: a lookup walks
+its glyphs once for all its marks, the glyphs that joined a ligature
+are taken out once a lookup, and a run of more than 32 marks is left
+in the order written, which is what HarfBuzz does with one.
+
+`std.text.shape` of 65,535 bytes or the most whole units under that,
+at `92d8c35f` and at `5b3f7d84`, a scratch program in the pull
+request. Two boots each, turn and turn about, the load 3.2 to 3.4.
+Milliseconds, the two boots:
+
+| The text | Before | After |
+|---|---:|---:|
+| Words | 20.1, 21.2 | 19.9, 21.2 |
+| A letter under acutes | 7,716, 7,765 | 17.6, 19.1 |
+| A letter under acutes and dots below in turn | 1,902, 1,934 | 13.7, 14.0 |
+| `->` again and again | 1,511, 1,563 | 36.6, 38.2 |
+| `<-` again and again | 1,528, 1,532 | 41.6, 42.2 |
+| `-` again and again, no ligature | 72.1, 73.1 | 72.7, 79.5 |
+
+Each doubling of the length was four times the time before and is
+twice now, for 38 texts of the kinds that could be otherwise: marks,
+ligatures, joiners, variation selectors, regional indicators, a
+virama's conjuncts. The glyphs are the same: 30,060 pseudo-random
+texts of an alphabet of all of these, 813,478 glyphs, fold to one
+number before and after, where five planted faults change it or
+fail; and `tests/text_shape.py` holds Garden's glyphs to HarfBuzz
+15.2.0's for its 38 cases and four more, among them 32 marks in
+turn, ordered, and 33, left as written, where the order before
+differed from HarfBuzz's. `tests.text` shapes the marks and the
+arrows and holds their times under 2 s and 0.5 s: 14 ms and 36 ms.
+
+A field's other costs are as they were (`tests.fieldbench`, one
+boot): a character typed in a paragraph of 600 bytes 0.2 ms, in one
+of 64 KiB 20.3 to 20.6 ms, and a press in a row of 64 KiB 58 to 62 ms.
 
 ## What a program is told
 

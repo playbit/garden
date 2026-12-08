@@ -601,7 +601,7 @@ so the keys stay in a dialog that is open.
 `std.ui.selectall` gives a field the keys with all of its text
 selected, so that what is put in next replaces it. While a field has
 them the program is sent only the keys the field has no use for:
-Escape, Tab where the window shows no other field, a chord it does not
+Escape, Tab where the window shows no other field in reach, a chord it does not
 know, and a paste's chord with its ticket. Such a key takes a turn of
 the program: what is typed before the program acted on it is the
 field's still. While none has them the keys are the
@@ -702,6 +702,9 @@ own, which the controls above the composer change from 100 to 900 in
 steps of 100. It starts at the design's 500.
 The bundled Inter face is its optical size 14 and covers printable
 ASCII, printable Latin-1 and the combining acute. Canonically equivalent scalars can use those glyphs.
+A run of more than 32 combining marks is left in the order it was
+written in, as HarfBuzz leaves one, and a text is shaped in the time
+of its length whatever it is.
 The kit shapes each supported emoji grapheme with the pinned Noto Color Emoji
 face, including flags, keycaps, modifiers and joiner sequences. A text
 presentation selector keeps the grapheme in Inter. An emoji selector or
@@ -751,7 +754,8 @@ shows no caret. Copy, cut and paste are the program's to finish: the
 field's `copied` says that this description has its selection in
 `fieldtext`, for the program's clipboard, and `pasted` that a paste's
 key was typed in it, with the key's ticket, which the program redeems
-and puts in with `std.ui.paste`, as the person's own edit. A text the
+and puts in with `std.ui.paste`, as the person's own edit, which goes
+in as far as the field has room for it. A text the
 program puts in for itself is `std.ui.replace`, against the text as it
 last read it: the compositor moves it past what the person typed
 meanwhile, and keeps what was typed inside what it replaces. A second
