@@ -112,13 +112,16 @@
  * Surfaces. One chain of them is open on a display: a new surface ends
  * every surface, any client's, that it is not under. An ended surface is
  * drawn no more, nor what is under it, and takes nothing; its client is
- * told (SCENE_MSG_ENDED) and deletes it. Put again it is ended still;
- * deleted and put, it is a new one. An ENDED may cross a delete and a
- * put of its id: it then names the new surface, which is not ended.
+ * told (SCENE_MSG_ENDED), once, and deletes it. A surface put under an
+ * ended one is ended as it is put, and ends nothing. Put again it is
+ * ended still; deleted and put, it is a new one. An ENDED may cross a
+ * delete and a put of its id: it then names the new surface, which is
+ * not ended. One its client's queue has no room for is sent when it has.
  * While the frame on screen shows a surface the pointer and the keys are
  * the chain's: a press outside every surface ends them all and goes to
  * no client, nor does its release; the pointer's moves and the wheel
- * reach only what is on a surface; a key pressed goes to no client, nor
+ * reach only what is on a surface, and the wheel scrolls a group of the
+ * surface it is over and no other; a key pressed goes to no client, nor
  * do its repeats and its release, and Escape ends them all. A button
  * held since before a surface showed keeps the pointer until it is up,
  * and a key held since then goes on to its client (docs/m5.md 4). */

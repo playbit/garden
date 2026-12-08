@@ -480,7 +480,6 @@ fn receive c ref PeerCaps, w ref Fwd = {
       return
     }
     drain c k
-    tellends c
     if k == home then embeds c
     if !clients[k].dropped then {
       clients[k].presented = true
@@ -746,15 +745,37 @@ fn placedhit f ref Snapshot, i int -> Hit = {
 fn chain -> bool = snapshots[visible].frame.above < snapshots[visible].frame.drawn
 
 -- The programs whose surfaces the store ended are told, once each
--- surface. After every drain of a ring, where a new surface ends others,
--- and after a host ends them all (store.endall).
+-- surface, and a frame is due without them. A host calls this once it
+-- took what was there to take: a ring's drain, where a new surface ends
+-- others, a scene's own puts, and an input record that ended them all
+-- (store.endall). An end is what its program has to know, where a
+-- pointer's move is not: one that did not go, its program's queue being
+-- full, is kept and told at the next call. One whose surface its program
+-- deleted since has nothing left to tell.
 fn tellends c ref PeerCaps = {
+  if store.endings != toldendings then {
+    toldendings = store.endings
+    dirty = true
+  }
+  var kept = 0
   for e in 0..store.nends {
     let k = store.ends[e].slot
-    if clients[k].used && !clients[k].gone && !clients[k].dropped then tell c k (encode Ended { kind = MsgEnded, node = store.ends[e].id }) "a surface's end"
+    let id = store.ends[e].id
+    if !clients[k].used || clients[k].gone || clients[k].dropped || !store.isended k id then continue
+    var went = true
+    if let t = c.txs[k] then {
+      went = send t (encode Ended { kind = MsgEnded, node = id })
+      c.txs[k] = Some t
+    }
+    if went then continue
+    store.ends[kept] = store.ends[e]
+    kept = kept + 1
   }
-  store.nends = 0
+  store.nends = kept
 }
+
+-- store.endings as tellends last saw it.
+global toldendings int = 0
 
 -- Resolve the origin of a retained target even when it no longer wins
 -- the hit test. If the node was removed, its last placement supplies

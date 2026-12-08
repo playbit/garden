@@ -15,6 +15,11 @@
 -- it is a new one, which ends the other.
 -- Four surfaces a scene, the ended ones too.
 -- A surface of another scene ends them all; and a host ends every one.
+-- An end that did not go, its program's queue being full, is kept and
+-- goes at the next telling, once though the surface was deleted, put
+-- and ended again meanwhile; one whose surface was deleted since is
+-- told to nobody. A frame is asked for once for what was ended. A list
+-- of ends that is full of surfaces deleted since has room for the next.
 -- A scene that goes takes what was to be told of it.
 fn main = {
   use std.scene.store std.scene std.scene.host sys.desktop
@@ -60,6 +65,17 @@ fn main = {
   let out = host.pickframe host.snapshots[1] 20 20 (-1)
   assert first.node == 11 && first.above && second.node == 10 && second.above && out.node == 1 && !out.above
   assert (desktop.chained first).node == 11 && (desktop.chained out).slot < 0
+  assert store.put 0 scene.Node { id = 3, kind = scene.Group, order = 2, w = 200, h = 200 } "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 4, parent = 3, kind = scene.Group, w = 200, h = 200 } "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 5, parent = 4, kind = scene.Group, w = 200, h = 200 } "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 6, parent = 5, kind = scene.Group, w = 200, h = 200, flags = scene.NODE_SCROLL, contentw = 200, contenth = 900 } "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 13, parent = 10, kind = scene.Group, order = 2, w = 80, h = 40, flags = scene.NODE_SCROLL, contentw = 80, contenth = 400 } "" 0 ok == ok
+  host.compose 1 1 0 0 false 1 1 1 false
+  let wheeled = host.pickframe host.snapshots[1] 70 85 0
+  let beside = host.pickframe host.snapshots[1] 20 20 0
+  assert wheeled.node == 13 && wheeled.above && beside.node == 6 && !beside.above && (desktop.chained beside).slot < 0
+  assert store.delete 0 3 && store.delete 0 13
+  host.compose 1 1 0 0 false 1 1 1 false
   var far = menu
   far.x = 190
   far.y = 180
@@ -83,6 +99,12 @@ fn main = {
   assert store.nends == 2 && store.ends[0].slot == 0 && store.ends[0].id == 10 && store.ends[1].id == 20 && store.surfaces 0 == 3
   host.compose 1 1 0 0 false 1 1 1 false
   assert f.rows.len == 3 && f.rows[2].tree.node.id == 30 && host.chain ()
+  store.nends = 0
+  assert store.put 0 scene.Node { id = 22, parent = 20, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  assert store.nends == 1 && store.ends[0].id == 22 && store.isended 0 22 && !store.isended 0 30 && store.surfaces 0 == 4
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert f.rows.len == 3 && f.rows[2].tree.node.id == 30 && host.chain ()
+  assert store.delete 0 22 && !store.isended 0 22 && store.surfaces 0 == 3
   store.nends = 0
   assert store.put 0 menu "" 0 ok == ok
   host.compose 1 1 0 0 false 1 1 1 false
@@ -110,15 +132,60 @@ fn main = {
   assert !before && desktop.chainkey (pressed 30 1) && desktop.chainkey (pressed 30 2) && desktop.chainkey (pressed 1 1) && desktop.chainkey (pressed 33 1) && !desktop.chainkey (pressed 800 1)
   assert !desktop.chainkey (pressed 31 2) && !desktop.chainkey (pressed 31 0)
   store.nends = 0
-  assert store.endall () && store.nends == 1 && store.ends[0].slot == 1 && store.ends[0].id == 7 && !store.endall ()
+  let ended = store.endings
+  store.endall ()
+  assert store.nends == 1 && store.ends[0].slot == 1 && store.ends[0].id == 7 && store.endings == ended + 1
+  store.endall ()
+  assert store.nends == 1 && store.endings == ended + 1
   host.compose 1 1 0 0 false 1 1 1 false
   assert !host.chain () && f.above == f.drawn
   assert desktop.chainkey (pressed 30 2) && desktop.chainkey (pressed 30 0) && !desktop.chainkey (pressed 30 0) && !desktop.chainkey (pressed 30 1)
   assert desktop.chainkey (pressed 1 0) && !desktop.chainkey (pressed 1 1) && !desktop.chainkey (pressed 1 0)
   assert !desktop.chainkey (pressed 33 1) && !desktop.chainkey (pressed 33 0)
+  let fwdtx, _ = channel host.Fwd
+  var peers = host.PeerCaps { fwdtx = fwdtx }
+  peers.txs[1] = Some (deaf ())
+  host.dirty = false
+  host.tellends peers
+  assert host.dirty && store.nends == 1
+  host.dirty = false
+  host.tellends peers
+  assert !host.dirty && store.nends == 1
+  assert store.delete 1 7 && store.put 1 scene.Node { id = 7, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  store.endall ()
+  assert store.nends == 1
+  let tx, rx = channel scene.Msg 2
+  peers.txs[1] = Some tx
+  host.tellends peers
+  assert host.dirty && store.nends == 0
+  let heard = try decode scene.Ended (try recv rx)
+  assert heard.kind == scene.MsgEnded && heard.node == 7 && select {
+    recv rx _ => false
+    default => true
+  }
+  assert store.put 1 scene.Node { id = 8, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  store.endall ()
+  assert store.nends == 1 && store.ends[0].id == 8
+  assert store.delete 1 8
+  host.tellends peers
+  assert store.nends == 0 && select {
+    recv rx _ => false
+    default => true
+  }
+  assert store.put 1 scene.Node { id = 8, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  for e in 0..store.ends.len { store.ends[e] = store.End { 0, u32 (200 + e) } }
+  store.nends = store.ends.len
+  store.endall ()
+  assert store.nends == 1 && store.ends[0].slot == 1 && store.ends[0].id == 8
   store.clearnodes 1
   assert store.nends == 0
   print "scenesurface: a surface was placed over everything, kept on the display and out of its parent's clip; a new one ended the others but those it is in; an ended one stayed away until it was put anew; a fifth was refused; a key pressed while one showed was the compositor's until it was up\n"
+}
+
+-- A program's Channel that takes nothing: its reader is gone.
+fn deaf -> wchan std.scene.Msg = {
+  let tx, _ = channel std.scene.Msg 2
+  tx
 }
 
 -- Key code as the input port says it: value 1 pressed, 2 repeated, 0 up.

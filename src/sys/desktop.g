@@ -142,6 +142,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
     let slept = g.window.asleep
     waitgpu c g
     turn c
+    host.tellends c.peers
     var rest = false
     if window && slept != g.window.asleep then {
       ready = false
@@ -403,6 +404,13 @@ global rawy int = 0
 global scaledown u32 = 0
 
 global buttonsheld u32 = 0
+
+-- The buttons whose press the grab was told of, a bit a button: the
+-- release of one goes to the grab only then, and a new grab begins with
+-- none. A press that fell on nothing, that ended a chain and went to
+-- nobody, or whose grab went with its client, is released to nobody,
+-- whatever a second button took hold of meanwhile.
+global buttonstold u32 = 0
 
 -- The display's scale: halves of a pixel to a unit, HALVES_MIN to
 -- HALVES_MAX, which Command with = or - steps (scalekey). It starts at
@@ -777,9 +785,9 @@ fn pointerhit -> std.scene.host.Hit = {
 -- Hit h as an open chain leaves it: none when it is no surface's.
 fn chained h std.scene.host.Hit -> std.scene.host.Hit = if std.scene.host.chain () && !h.above then std.scene.host.Hit { slot = -1 } else h
 
--- The chain is ended: a frame is due without it, and its programs are
--- told once, after the record (oninput), as of a scroll.
-fn endchain = { if std.scene.store.endall () then std.scene.host.dirty = true }
+-- The chain is ended. Its programs are told, and a frame asked for
+-- without it, once the turn took what was there (std.scene.host.tellends).
+fn endchain = std.scene.store.endall ()
 
 -- The keys that were pressed while a chain was open, a bit a code: the
 -- compositor's until they are up.
@@ -934,11 +942,9 @@ fn modifier code u32, down bool = {
 fn oninput c ref Caps, r InputRecord = {
   input c r
   scrolltell c
-  std.scene.host.tellends c.peers
 }
 
--- oninput's record, but for telling a client of a scroll and the
--- programs of the surfaces the record ended.
+-- oninput's record, but for telling a client of a scroll.
 fn input c ref Caps, r InputRecord = {
   use std.scene.host std.scene
   lastinput = r.time
@@ -962,6 +968,7 @@ fn input c ref Caps, r InputRecord = {
       buttonsheld = buttonsheld | u32 1 << r.code
       let free = grab.slot < 0
       if free then {
+        buttonstold = 0
         grab = host.pick pointerx pointery (-1)
         if host.chain () && !grab.above then {
           grab = host.Hit { slot = -1 }
@@ -978,13 +985,15 @@ fn input c ref Caps, r InputRecord = {
         barheld = true
         barpress ()
       }
+      if grab.slot >= 0 then buttonstold = buttonstold | u32 1 << r.code
       pointer c grab scene.PointerDown r.code 0 r.time
       restate ()
       rebar ()
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
       if r.code == scene.BUTTON_LEFT then barheld = false
-      pointer c grab scene.PointerUp r.code 0 r.time
+      if buttonstold & u32 1 << r.code != 0 then pointer c grab scene.PointerUp r.code 0 r.time
+      buttonstold = buttonstold & (0xFFFFFFFF ^ u32 1 << r.code)
       if buttonsheld == 0 then {
         grab = host.Hit { slot = -1 }
         repoint c (pointerhit ()) r.time false

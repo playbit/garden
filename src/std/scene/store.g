@@ -225,12 +225,18 @@ fn freesubtree k int, id u32 = {
 -- scene and the node's id.
 type End = rec slot int, id u32
 
--- The surfaces ended and not yet told of, oldest first: room for every
--- surface of every scene once. One ended while it is full is told to
--- nobody, and is ended all the same.
+-- The surfaces ended and not yet told of, oldest first, each once. A
+-- host takes out what it told (std.scene.host.tellends). Room for every
+-- surface of every scene: when it is full, the entries whose surface was
+-- deleted since go (endsurface), and what is left names surfaces that
+-- are there, four a scene.
 global ends arr 28 End = arr 28 End
 
 global nends int = 0
+
+-- How many times a surface was ended: a host that sees it move owes a
+-- frame without what was ended.
+global endings int = 0
 
 -- How many surfaces scene k holds, the ended ones too.
 fn surfaces k int -> int = {
@@ -245,10 +251,40 @@ fn surfaces k int -> int = {
 -- now on, until its program deletes it.
 fn endsurface o int = {
   nodes[o].ended = true
-  if nends < ends.len then {
-    ends[nends] = End { o / NODES, nodes[o].n.id }
-    nends = nends + 1
+  endings = endings + 1
+  for e in 0..nends { if ends[e].slot == o / NODES && ends[e].id == nodes[o].n.id then return }
+  if nends == ends.len then {
+    var kept = 0
+    for e in 0..nends {
+      if isended ends[e].slot ends[e].id then {
+        ends[kept] = ends[e]
+        kept = kept + 1
+      }
+    }
+    nends = kept
   }
+  if nends == ends.len then panic "scene: FAILED: more ended surfaces than the scenes hold\n"
+  ends[nends] = End { o / NODES, nodes[o].n.id }
+  nends = nends + 1
+}
+
+-- Whether node id of scene k is a surface that is ended: what an entry
+-- of ends still has to tell. One deleted since, or put anew, is not.
+fn isended k int, id u32 -> bool = {
+  if id == 0 || int id > NODES then return false
+  let i = node k id
+  nodes[i].used && nodes[i].n.kind == Surface && nodes[i].ended
+}
+
+-- Whether node id of scene k is an ended surface or under one.
+fn underended k int, id u32 -> bool = {
+  var a = id
+  for _ in 0..DEPTH_MAX + 1 {
+    if a == 0 then return false
+    if isended k a then return true
+    a = nodes[node k a].n.parent
+  }
+  false
 }
 
 -- Surface id, new to scene k, ends every surface of every scene that is
@@ -262,16 +298,11 @@ fn endothers k int, id u32 = {
   }
 }
 
--- Every surface that is open ended: true when one was.
-fn endall -> bool = {
-  var some = false
+-- Every surface that is open ended.
+fn endall = {
   for o in 0..nodes.len {
-    if nodes[o].used && nodes[o].n.kind == Surface && !nodes[o].ended then {
-      endsurface o
-      some = true
-    }
+    if nodes[o].used && nodes[o].n.kind == Surface && !nodes[o].ended then endsurface o
   }
-  some
 }
 
 -- The resource scene k named by that hash, or -1.
@@ -375,7 +406,9 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if r.textsize != 0 then nodes[i].text = payload
   nodes[i].used = true
   link k r.id
-  if r.kind == Surface && !same then endothers k r.id
+  if r.kind == Surface && !same then {
+    if underended k r.parent then endsurface i else endothers k r.id
+  }
   if scrolled && r.flags & NODE_SCROLL == 0 then { let _ = barof i }
   if same then move i was (look i r) r.curve r.duration r.bounce
   if nodes[i].moving || r.flags & NODE_EXIT != 0 then lively[k] = true
@@ -1805,6 +1838,10 @@ fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i
 -- topmost row that takes input, else the scroll group a wheel on that
 -- axis moves, 0 for y.
 -- Prefer the deepest eligible group within the layer. Reverse order breaks ties.
+-- A layer is a scene's rows, and for a wheel on a surface that
+-- surface's alone: a surface's rows begin with its own, and the walk
+-- ends under that one. A group of its program's tile under the surface,
+-- or of the surface it hangs from, is not what the wheel is over.
 -- A row inside a rounded clip is not at a point the clip's corners cut
 -- off, and neither is the CELL node whose clip it is: there a pick
 -- finds what the scene has behind the node.
@@ -1816,6 +1853,7 @@ fn pick f ref Frame, x f32, y f32, axis int -> int = {
     j = j - 1
     let row = ref f.rows[j]
     let t = ref row.tree
+    if layer >= 0 && f.rows[j + 1].tree.node.kind == Surface then break
     if x < t.visx || y < t.visy || x >= t.visx + t.visw || y >= t.visy + t.vish then continue
     if row.clip.round != 0 && !inround f.rounds[row.clip.round - 1] x y then continue
     if row.embed || layer >= 0 && row.slot != layer then break
