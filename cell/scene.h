@@ -262,10 +262,14 @@
  * field's whole text where it is one row or its width or look is
  * another and the paragraphs an edit is in where it is MULTI; the
  * text it stepped over a grapheme at a time, a secret's for its dots
- * and, after each change an edit makes, the paragraph before each end
+ * and, after each change an edit makes, the grapheme before each end
  * of the selection that is beside a byte that is not ASCII, to bring
  * that end to a grapheme's edge; and for each record a 256th of its
- * field's text and of its own bytes, which it moves. A text with
+ * field's text and of its own bytes, which it moves. Where the
+ * selection is, a client does not know: in text of letters that is a
+ * few bytes of difference a change, and it is more only where the
+ * client's text has a grapheme that is long, or a run of regional
+ * indicators, which pair from the run's start. A text with
  * nothing to shape, empty lines, is laid out with nothing counted,
  * and the ring's 5,000 puts of one are a tenth of a second. The one
  * that passes the bound is done whole, and the most one does is an

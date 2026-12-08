@@ -197,9 +197,11 @@ fn paraend e int, i int -> int = {
 -- The position a grapheme after i, and the one a grapheme before it.
 -- A grapheme ends at a line feed (std.text.nextstop), so the one after
 -- is found without the paragraph's end; the one before is found from
--- the paragraph's start, a walk of what is before it. The bytes either
--- steps over are work over the text (work): a grapheme is as long as
--- its marks are many, and the walk to the one before as its paragraph.
+-- the nearest edge before i that is one whatever is before it
+-- (std.text.prevstop): a code point or two back in text of letters,
+-- and as far as a grapheme or a run of regional indicators is long.
+-- The bytes either steps over are work over the text (work): a
+-- grapheme is as long as its marks are many.
 fn nextat e int, i int -> int = {
   if i >= fields[e].len then return fields[e].len
   let n = if text[e * TEXT + i] == 10 then 1 else std.text.nextstop text[e * TEXT + i..e * TEXT + fields[e].len] 0
@@ -210,9 +212,9 @@ fn nextat e int, i int -> int = {
 fn prevat e int, i int -> int = {
   if i <= 0 then return 0
   if text[e * TEXT + i - 1] == 10 then return i - 1
-  let p = parastart e i
-  work = work + (i - p)
-  p + std.text.prevstop text[e * TEXT + p..e * TEXT + i] (i - p)
+  let p, began = std.text.prevstop text[e * TEXT..e * TEXT + i] i
+  work = work + (i - began)
+  p
 }
 
 -- Whether the code point at byte b of field e, n bytes of it, is part

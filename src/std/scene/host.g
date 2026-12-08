@@ -586,9 +586,12 @@ fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
 -- shapes the text it is in, so a ring of them is minutes of this cell
 -- with no bound. The bytes shaped are counted where they are shaped,
 -- and those stepped over a grapheme at a time where they are stepped
--- over (field.nextat, field.prevat): a secret's for its dots, and a
--- paragraph's to bring an end of the selection to a grapheme's edge
--- after an edit, wherever in the text the edit was. A record counts a
+-- over (field.nextat, field.prevat): a secret's for its dots, and the
+-- grapheme's before an end of the selection, to bring that end to an
+-- edge after an edit, wherever in the text the edit was. That is a
+-- few bytes in text of letters, wherever the selection is, which no
+-- program knows; it is more only where a grapheme of the text is long,
+-- or a run of regional indicators. A record counts a
 -- 256th of its field's text and its own besides, for the bytes it
 -- moves, moving one being about that much of shaping one
 -- (docs/measurements/ui-fields.md). The put or record that passes the

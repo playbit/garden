@@ -71,7 +71,8 @@ fn main = {
   assert end == 3 && next == 3 && rowend == 4 && rownext == 4
   wrapgrapheme ()
   let discretionary = "x­́"
-  assert discretionary.len == 5 && text.prevstop discretionary 5 == 3 && text.nextstop discretionary 1 == 3
+  let prior, _ = text.prevstop discretionary 5
+  assert discretionary.len == 5 && prior == 3 && text.nextstop discretionary 1 == 3
 }
 
 -- Replicate the last narrow line under the scene host and probe its four

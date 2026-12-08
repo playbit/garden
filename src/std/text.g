@@ -137,6 +137,12 @@ fn fontinit = {
   posplan = opentype.plan inter.FONT[positioning.off..positioning.off + positioning.len] 0x454E4720 pos
 }
 
+-- Whether a Hangul jamo or syllable of class g joins the one of class
+-- prev before it (UAX #29, GB6 to GB8).
+fn hangul prev u32, g u32 -> bool = {
+  prev == unicode.L && (g == unicode.L || g == unicode.V || g == unicode.LV || g == unicode.LVT) || (prev == unicode.LV || prev == unicode.V) && (g == unicode.V || g == unicode.T) || (prev == unicode.LVT || prev == unicode.T) && g == unicode.T
+}
+
 -- One extended grapheme, from a known boundary (Unicode 16, UAX #29).
 fn nextstop s str, index int -> int = {
   if index >= s.len then return s.len
@@ -155,8 +161,7 @@ fn nextstop s str, index int -> int = {
     let g = unicode.grapheme c f
     let ic = f >> 15 & 3
     if g == unicode.CONTROL then break
-    let hangul = prev == unicode.L && (g == unicode.L || g == unicode.V || g == unicode.LV || g == unicode.LVT) || (prev == unicode.LV || prev == unicode.V) && (g == unicode.V || g == unicode.T) || (prev == unicode.LVT || prev == unicode.T) && g == unicode.T
-    if !hangul && g != unicode.EXTEND && g != unicode.ZWJ && g != unicode.SPACING && prev != unicode.PREPEND && !(indic == 2 && ic == 1) && !(joined && f & unicode.PICTOGRAPH != 0) && !(odd && g == unicode.RI) then break
+    if !hangul prev g && g != unicode.EXTEND && g != unicode.ZWJ && g != unicode.SPACING && prev != unicode.PREPEND && !(indic == 2 && ic == 1) && !(joined && f & unicode.PICTOGRAPH != 0) && !(odd && g == unicode.RI) then break
     joined = pict && g == unicode.ZWJ
     pict = f & unicode.PICTOGRAPH != 0 || pict && g == unicode.EXTEND
     if ic == 1 then indic = 1 else if ic == 2 && indic != 0 then indic = 2 else if ic != 3 then indic = 0
@@ -167,14 +172,64 @@ fn nextstop s str, index int -> int = {
   b
 }
 
-fn prevstop s str, index int -> int = {
-  var b = 0
+-- Where the code point of s that ends at b starts, -1 where none ends
+-- there: s is not UTF-8 before b.
+fn pointbefore s str, b int -> int = {
+  var k = b - 1
+  while k > 0 && b - k < 4 && s[k] & 0xC0 == 0x80 { k = k - 1 }
+  let cp, n = codepoint s k
+  if cp == 0xFFFFFFFF || k + n != b then -1 else k
+}
+
+-- Whether a grapheme ends between the code point of s at d and the next
+-- one, at b, whatever is before d: one of the two is a control, or no
+-- rule joins the two and none that reads further back could. Those are
+-- a pictograph after a joiner, a regional indicator after another, and
+-- an Indic consonant after a linker or a mark of its conjunct: false
+-- for them, though a grapheme may end there (nextstop).
+fn settled s str, d int, b int -> bool = {
+  let p, _ = codepoint s d
+  let c, _ = codepoint s b
+  let pf = unicode.properties p
+  let f = unicode.properties c
+  let prev = unicode.grapheme p pf
+  let g = unicode.grapheme c f
+  if prev == unicode.CONTROL || g == unicode.CONTROL then return p != 13 || c != 10
+  if g == unicode.EXTEND || g == unicode.ZWJ || g == unicode.SPACING || prev == unicode.PREPEND then return false
+  if prev == unicode.ZWJ && f & unicode.PICTOGRAPH != 0 || prev == unicode.RI && g == unicode.RI then return false
+  let conjunct = pf >> 15 & 3
+  if f >> 15 & 3 == 1 && (conjunct == 2 || conjunct == 3) then return false
+  !hangul prev g
+}
+
+-- The grapheme's edge before index, and where the walk to it began:
+-- the nearest edge before index that is one whatever is before it
+-- (settled), looked for a code point at a time back from index, and
+-- the text's start where there is none or the text is not UTF-8 on the
+-- way. The graphemes from there are stepped over to the last before
+-- index. In text of letters that is a code point or two; it is as far
+-- as a grapheme is long, as a run of regional indicators is, which
+-- pair from its start, and at the most the text.
+fn prevstop s str, index int -> int, int = {
+  if index <= 0 then return 0, 0
+  var began = pointbefore s index
+  while began > 0 {
+    let d = pointbefore s began
+    if d < 0 then {
+      began = 0
+      break
+    }
+    if settled s d began then break
+    began = d
+  }
+  if began < 0 then began = 0
+  var b = began
   while b < index {
     let next = nextstop s b
-    if next >= index then return b
+    if next >= index then return b, began
     b = next
   }
-  b
+  b, began
 }
 
 fn shape s str, coord int -> Run = {

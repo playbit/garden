@@ -9,8 +9,9 @@
 -- line has the same done, and all of it selected again and again. A
 -- field of many rows holds one paragraph of words, then 3,750 lines of
 -- 16 bytes; then its last byte is edited while its selection starts
--- after 60,000 bytes that are not ASCII, and 60,000 empty lines are
--- put at another width, which shapes nothing. Then one EDIT is made
+-- after 60,000 bytes of letters that are not ASCII, and then after one
+-- letter under as many bytes of marks, and 60,000 empty lines are put
+-- at another width, which shapes nothing. Then one EDIT is made
 -- around eight runs of 8,000 bytes put in since the revision it names,
 -- which is the most one record has worked over, in letters, in
 -- brackets and in a letter that is not ASCII, each at a width where
@@ -148,17 +149,19 @@ fn islands name str, unit str, w f32 = {
 }
 
 -- A field of many rows whose selection starts after a paragraph of
--- 60,000 bytes of unit, which is not ASCII, and ends at the text's
--- end, a line later: the last byte becomes an x again and again. Each
--- change brings the selection's start to a grapheme's edge, a walk of
--- that paragraph, which nothing of the edit is in.
-fn far name str, unit str = {
+-- first and then 60,000 bytes of unit, which is not ASCII, and ends at
+-- the text's end, a line later: the last byte becomes an x again and
+-- again. Each change brings the selection's start to a grapheme's
+-- edge, a walk of the grapheme before it, which nothing of the edit
+-- is in: two bytes where unit is a letter, and the paragraph where it
+-- is a mark on first.
+fn far name str, first str, unit str = {
   use std.scene std.scene.field
   let n = fieldnode 3 scene.FIELD_MULTI
   let _ = fill "" "\ny" 2
   let e = fresh n 2
   assert record scene.FieldDone { id = 3, verb = scene.FieldFocus, start = scene.FIELD_ALL } "" == scene.NoReason
-  let len = fill "" unit 60000
+  let len = fill first unit 60000
   assert field.set e 0 0 sample[0..len] && field.fields[e].anchor == len && field.fields[e].head == len + 2
   edits name 3 e (len + 1) (len + 2)
 }
@@ -191,7 +194,8 @@ fn main = {
   len = fill "" "aaaaaaaaaaaaaaa\n" 60000
   e = fresh many len
   edits "3,750 lines of 16 bytes" 3 e 0 1
-  far "a selection from after 60,000 bytes of e acute" "é"
+  far "a selection from after 60,000 bytes of e acute" "" "é"
+  far "a selection from after a letter under marks, 59,999 bytes" "a" "́"
   len = fill "" "\n" 60000
   e = fresh many len
   puts "60,000 empty lines" many

@@ -3094,7 +3094,8 @@ fn grab = { grabbing = true }
 -- says, a part of a field's text, or a refusal, which ends the cell: a
 -- bug of the kit's, or a description that had the scene work over more
 -- field text than it takes of one present (std.scene.FIELD_WORK), which
--- eight edits or puts of a line of 64 KiB do not come to and ten do.
+-- eight edits or puts of a line of 64 KiB of words do not come to and
+-- ten do.
 fn handle m scene.Msg = {
   if let kind = scene.kind m then {
     if kind == scene.MsgFrame then {

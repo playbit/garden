@@ -101,6 +101,7 @@ fn main = {
   text.mask custom atlas 1 mask
   assert mask[0] == 0 && mask[1] == 255
   print "text: advances, ink, byte offsets, fallback and coverage passed\n"
+  stops ()
   long ()
 }
 
@@ -208,6 +209,114 @@ fn maxoutline = {
   desc.size = desc.size + u64 (outline.WIDTH * 4)
   assert store.resourcecheck desc == scene.BadKind
   print "text: maximal outline " prepared.end " words, " rows " rows admitted; one row larger refused\n"
+}
+
+-- What stops's texts are made of, as hex with a space between: a
+-- letter, one with an acute, an acute, a joiner, a face, a regional
+-- indicator, a Devanagari consonant, its linker, a nukta and a vowel
+-- sign, a sign that is prepended, three Hangul jamo and two syllables,
+-- a line feed, a carriage return, a soft hyphen, and three bytes that
+-- are not UTF-8 alone and may be with what follows.
+const UNITS str = "61 C3A9 CC81 E2808D F09F9880 F09F87B8 E0A495 E0A58D E0A4BC E0A4BE D880 E18480 E185A1 E186A8 EAB080 EAB081 0A 0D C2AD FF 80 E2"
+
+const KINDS int = 22
+
+fn nib c byte -> int = if c >= 65 then int c - 55 else int c - 48
+
+-- Unit pick of UNITS written at byte n of runs: where the next goes.
+fn unit pick int, n int -> int = {
+  var p = 0
+  for _ in 0..pick {
+    while UNITS[p] != 32 { p = p + 1 }
+    p = p + 1
+  }
+  var end = n
+  while p + 1 < UNITS.len && UNITS[p] != 32 {
+    runs[end] = byte (nib UNITS[p] * 16 + nib UNITS[p + 1])
+    end = end + 1
+    p = p + 2
+  }
+  end
+}
+
+-- The grapheme's edge before each byte of runs[0..n], as prevstop
+-- finds it from near that byte, is the one a walk from the text's
+-- start finds: how many of them it began further back than the code
+-- point before the byte.
+fn stopped n int -> int = {
+  var far = 0
+  for index in 1..n + 1 {
+    var want = 0
+    while true {
+      let next = std.text.nextstop runs[0..n] want
+      if next >= index then break
+      want = next
+    }
+    let got, began = std.text.prevstop runs[0..n] index
+    assert got == want && began <= got
+    if began < std.text.pointbefore runs[0..n] index then far = far + 1
+  }
+  far
+}
+
+-- The grapheme before a byte is looked for from near it, in every text
+-- of one to three of UNITS, every text of four of the eight that join
+-- (the letter and the acute to the nukta), and 3,000 of four to ten
+-- taken as a fixed sequence has them, and is the one a walk from the
+-- start finds; from the code point before in 60,000 bytes of letters,
+-- and from the text's start where a grapheme or a run of regional
+-- indicators is all of it.
+fn stops = {
+  var texts = 0
+  var bytes = 0
+  var far = 0
+  for a in 0..KINDS {
+    for b in 0..KINDS + 1 {
+      for c in 0..KINDS + 1 {
+        if b == KINDS && c != KINDS then continue
+        var n = unit a 0
+        if b < KINDS then n = unit b n
+        if c < KINDS then n = unit c n
+        far = far + stopped n
+        texts = texts + 1
+        bytes = bytes + n
+      }
+    }
+  }
+  for t in 0..4096 {
+    var n = 0
+    var rest = t
+    for _ in 0..4 {
+      n = unit (if rest % 8 == 0 then 0 else rest % 8 + 1) n
+      rest = rest / 8
+    }
+    far = far + stopped n
+    texts = texts + 1
+    bytes = bytes + n
+  }
+  var seed = u64 20261208
+  for _ in 0..3000 {
+    seed = (seed * 48271 + 12345) % 2147483647
+    var n = 0
+    for _ in 0..4 + int (seed >> 4) % 7 {
+      seed = (seed * 48271 + 12345) % 2147483647
+      n = unit (int (seed >> 4) % KINDS) n
+    }
+    far = far + stopped n
+    texts = texts + 1
+    bytes = bytes + n
+  }
+  for i in 0..30000 { let _ = unit 1 (2 * i) }
+  let letter, near = std.text.prevstop runs[0..60000] 30000
+  assert letter == 29998 && near == 29998
+  runs[0] = 97
+  for i in 0..30000 { let _ = unit 2 (1 + 2 * i) }
+  let marked, whole = std.text.prevstop runs[0..60001] 60001
+  assert marked == 0 && whole == 0
+  for i in 0..15000 { let _ = unit 5 (4 * i) }
+  let pair, run = std.text.prevstop runs[0..60000] 60000
+  assert pair == 59992 && run == 0
+  print "text: the grapheme before each of " bytes " bytes of " texts " texts, found from near the byte, is the one a walk from the text's start finds, " far " of them from further back than a code point\n"
 }
 
 -- Byte i of long text kind: 0 a letter under acutes, 1 arrows, each a
