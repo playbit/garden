@@ -1246,12 +1246,15 @@ fn fieldhot id u64 -> bool = {
 -- Field f's text kept though this description shows nothing of it: its
 -- node stays in the scene, under the root and out of sight, and it has
 -- the keys no more. A field described where nothing of it shows is
--- parked too.
+-- parked too. A kept block that parks a field is described again the
+-- next time: put back as it stood, it would park nothing, and the
+-- field would go.
 fn park f ref Field = {
   let t = fieldat f.id
   if t < 0 then return
   fieldtab[t].seen = describing
   fieldtab[t].parked = describing
+  if memoat >= 0 then memohot = true
   if focus == f.id then letgo ()
 }
 
@@ -1291,7 +1294,9 @@ fn freefields = {
 -- id, or the next part of a text asked of the node that said it. The
 -- bytes of each are fieldbytes[off..off + len]. A part asked for has
 -- the last of FIELDOUTS to itself: the scene tells a program one text
--- at a time, and one that asks for no next part hears no other.
+-- at a time, and one that asks for no next part hears no other. typed
+-- is that the bytes are characters the person typed (fieldkeys), which
+-- the next one joins.
 type FieldOut = rec
   id u64,
   node u32,
@@ -1300,7 +1305,8 @@ type FieldOut = rec
   start u32,
   end u32,
   off int,
-  len int
+  len int,
+  typed bool
 
 const FIELDOUTS int = 32
 
@@ -1341,6 +1347,28 @@ fn fieldout i int -> scene.FieldDone = {
     return scene.FieldDone { id = node, verb = o.verb, revision = o.revision, start = o.start, end = o.end, size = u32 o.len }
   }
   scene.FieldDone { id = 0, verb = scene.FieldBlur }
+}
+
+-- Character c, typed before the scene said the field with the keys has
+-- them, put into that field: with the characters typed just before it
+-- where they are the last change, so that what a description's keys
+-- typed is one change however many they were, and one step to undo.
+fn typed c byte = {
+  if nfieldouts > 0 && nfieldbytes < fieldbytes.len then {
+    if let o = fieldouts[nfieldouts - 1] then {
+      if o.typed && o.id == focus && o.off + o.len == nfieldbytes then {
+        fieldbytes[nfieldbytes] = c
+        nfieldbytes = nfieldbytes + 1
+        var q = o
+        q.len = o.len + 1
+        fieldouts[nfieldouts - 1] = Some q
+        return
+      }
+    }
+  }
+  onebyte[0] = c
+  fieldop FieldOut { id = focus, verb = scene.FieldInsert, typed = true } onebyte[0..1]
+  onebyte[0] = 0
 }
 
 -- The changes went, and their bytes are erased.
@@ -1509,11 +1537,7 @@ fn fieldkeys = {
     if !mine then { } else if code == KEY_ESC then letgo () else if mods == scene.MOD_META && code == KEY_V then {
       pastefor = focus
       pasteticket = keygestures[q]
-    } else if !confirmed && c != 0 then {
-      onebyte[0] = c
-      fieldop FieldOut { id = focus, verb = scene.FieldInsert } onebyte[0..1]
-      onebyte[0] = 0
-    } else mine = false
+    } else if !confirmed && c != 0 then typed c else mine = false
     if mine then continue
     keycodes[left] = code
     keymods[left] = mods
@@ -1575,7 +1599,6 @@ global keyn int = 0
 -- The kernel's KEY_* codes the kit and its programs read.
 const KEY_ESC u32 = 1
 
-const KEY_TAB u32 = 15
 const KEY_ENTER u32 = 28
 const KEY_V u32 = 47
 const KEY_UP u32 = 103
@@ -2200,8 +2223,8 @@ fn kept j int, p int -> int = {
 -- a box's shadow, a BOX with a blur behind its own; a box's BOX when it
 -- has a colour or a border, is
 -- pressable or names a look, and its GROUP when it clips or scrolls,
--- which its children go under; a text's GLYPH_RUN nodes, the first of a row saying the row, and
--- its caret; an icon's BOX, which its image fills. Each under the nearest
+-- which its children go under; a text's GLYPH_RUN nodes, the first of a row saying the row;
+-- a field's FIELD, whose text and caret the scene draws; an icon's BOX, which its image fills. Each under the nearest
 -- group of an ancestor, placed
 -- from that group's origin, in the order of the calls.
 -- A node under d groups is d + 1 deep in the scene, which is at most
@@ -2725,6 +2748,8 @@ fn again = {
 -- a release with no click put after the inputs that wait, so that its
 -- button's up, which the compositor sends to the node it pressed, is no
 -- click even when the same press is back under that node's id.
+-- A flush reads what the scene says, and a part of a text read
+-- there asks for the next: a change more, sent here too.
 fn frame w ref Window, body (fn) = {
   describe { body () }
   if let r = w.remote then {
@@ -2736,11 +2761,13 @@ fn frame w ref Window, body (fn) = {
       }
     }
     for i in 0..nstates { while !scene.trystate r.bytes stateouts[i] { flush w } }
-    for i in 0..nfieldouts {
+    var i = 0
+    while i < nfieldouts {
       let d = fieldout i
       while d.id != 0 && !scene.tryfield r.bytes d fieldbytes[fieldoffs[i]..fieldoffs[i] + int d.size] {
         flush w
       }
+      i = i + 1
     }
     fieldssent ()
     w.remote = Some r

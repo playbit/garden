@@ -442,11 +442,13 @@ fn emit i int, parent u32, x0 i32, y i32 = {
 -- whole of it the field's to press, with the field's text in color at
 -- the weight coord inside its padding and, while it is empty, hint in
 -- hintcolor. flags are the scene's (std.scene.FIELD_MULTI and the
--- others). A field of one line is a line high in its padding, and one
+-- others); a secret field is of one line, and the scene refuses one of
+-- many. A field of one line is a line high in its padding, and one
 -- of many lines as high as its rows, no less than the box's minh and no
 -- more than its maxh, unless the box says a height. True when this
 -- description reads the field's text submitted (std.ui.fieldread).
 fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, coord int, flags u32 -> bool = {
+  if flags & scene.FIELD_SECRET != 0 && flags & scene.FIELD_MULTI != 0 then panic "ui: FAILED: a secret field is of one line\n"
   let t = fieldfor f
   var bb = boxstyle
   bb.clip = false
