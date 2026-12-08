@@ -84,7 +84,11 @@ def run(host, native):
 
     visible = r' visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) color '
     def label(instance, text):
-        return find(instance, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "' + re.escape(text) + '"')
+        return find(instance, r'(?:text|glyph-run|field) at [^\n]*?' + visible + r'\w+(?: scroll \S+)? "' + re.escape(text) + '"')
+
+    def secret(instance, count):
+        """A secret field that holds this many bytes: the tree has its length and none of its text."""
+        return find(instance, r'field at [^\n]*?' + visible + rf'\w+(?: scroll \S+)? {count} bytes? (?:caret \d+|selection \d+\.\.\d+) \[[a-z ]*secret[a-z ]*\]')
 
     def click(instance, text):
         x, y = label(instance, text)
@@ -105,7 +109,7 @@ def run(host, native):
             number, digit = divmod(number, 58)
             digits = ALPHABET[digit] + digits
         paste(instance, "a" + digits)
-        label(instance, "*" * 23)
+        secret(instance, 23)
         click(instance, "Sign in")
 
     def play(shot):

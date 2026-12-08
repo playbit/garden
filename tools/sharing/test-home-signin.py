@@ -159,16 +159,27 @@ def run(host, native, network, public_account, dual):
         return s
 
     def label(text, last=False, timeout=18, starts=False):
-        """Where Home drew this text, or a line that starts with it."""
+        """Where Home drew this text, or a line that starts with it, or the field that holds it."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            matches = re.findall(r'(?:text|glyph-run) at \S+.* visible (-?[\d.]+),(-?[\d.]+) .* "' + re.escape(text) + ('' if starts else '"'), tree())
+            matches = re.findall(r'(?:text|glyph-run|field) at \S+.* visible (-?[\d.]+),(-?[\d.]+) .* "' + re.escape(text) + ('' if starts else '"'), tree())
             if matches:
                 return tuple(round(float(v)) for v in matches[-1 if last else 0])
             time.sleep(.08)
         failure = private / "last-tree.txt"
         failure.write_text(tree())
         raise RuntimeError(f"Home did not draw the expected label; tree in {failure}")
+
+    def secret(count, timeout=18):
+        """Wait until a secret field holds this many bytes: the tree has its length and none of its text."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if re.search(rf"field at [^\n]* {count} bytes? (?:caret \d+|selection \d+\.\.\d+) \[[a-z ]*secret[a-z ]*\]", tree()):
+                return
+            time.sleep(.08)
+        failure = private / "last-tree.txt"
+        failure.write_text(tree())
+        raise RuntimeError(f"no secret field of Home's holds {count} bytes; tree in {failure}")
 
     def click(text, last=False):
         x, y = label(text, last)
@@ -209,7 +220,7 @@ def run(host, native, network, public_account, dual):
             paste(entered)
         else:
             paste(entered + ("\n" if len(entered) == 136 else "\r\n"))
-        label("*" * len(entered))
+        secret(len(entered))
 
     def submit_held(deadline=None):
         seen = private / "hold-email.seen"
@@ -253,7 +264,7 @@ def run(host, native, network, public_account, dual):
             adapter.wait_log(name, route, seconds=60)
             click("Account key")
             paste(keys["alice"])
-            label("*" * len(keys["alice"]))
+            secret(len(keys["alice"]))
             key(28)
             if public_account:
                 # SignedIn closes the form. Opening the same header button then offers Sign out.
@@ -328,7 +339,7 @@ def run(host, native, network, public_account, dual):
             form("alice")
         else:
             paste(keys["alice"])
-            label("*" * len(keys["alice"]))
+            secret(len(keys["alice"]))
         # A profile record while the relay holds the proof has the AP client
         # read the vault again. The attempt's key must still be there after.
         (private / "hold-email").touch()

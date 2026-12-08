@@ -108,7 +108,7 @@ def run(host):
         while time.monotonic() < deadline:
             tree = cli("tree")
             assert typed not in tree, "account key in the scene"
-            found = re.findall(r'(?:text|glyph-run) at (-?[\d.]+),(-?[\d.]+).* visible .* "' + re.escape(text) + '"', tree)
+            found = re.findall(r'(?:text|glyph-run|field) at (-?[\d.]+),(-?[\d.]+).* visible .* "' + re.escape(text) + '"', tree)
             if found:
                 return tuple(round(float(v)) for v in found[0])
             time.sleep(.1)
@@ -130,7 +130,11 @@ def run(host):
         press(strokes("alice@example.invalid"))
         label("alice@example.invalid")
         press([f"key {TAB} down", f"key {TAB} up"] + strokes(typed))
-        label("*" * 23)
+        # A secret field's row of the tree has its length and none of its text.
+        deadline = time.monotonic() + 30
+        while not re.search(r"field at [^\n]* 23 bytes? (?:caret \d+|selection \d+\.\.\d+) \[[a-z ]*secret[a-z ]*\]", cli("tree")):
+            assert time.monotonic() < deadline, "Home's account key field does not hold the 23 bytes typed"
+            time.sleep(.1)
         cli("input", f"key {ENTER} down", f"key {ENTER} up")
         label("alice")
         print("A restarted Home deposited the typed key with the vault and signed in", flush=True)
