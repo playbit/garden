@@ -212,7 +212,7 @@ fn maxoutline = {
 
 -- A text of one letter under 32,767 marks and one of 32,767 arrows,
 -- each a ligature, are shaped in the time of their length: either was
--- the square of it, 16 s and 1.5 s, when each mark walked back to its
+-- the square of it, 7.7 s and 1.5 s, when each mark walked back to its
 -- letter and each ligature moved every glyph after it.
 fn long = {
   for i in 0..runs.len { runs[i] = if i == 0 then 97 else if i % 2 == 1 then 0xCC else 0x81 }

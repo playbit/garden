@@ -58,10 +58,10 @@ fn attach defs str, d str, p int, cov int, gs view Positioned, index int, base i
 -- lookup sees and, for a mark on a base (kind 4), that is no mark
 -- itself; a zero width joiner between them leaves it unattached. A
 -- lookup's subtables are of one kind, so one walk over the glyphs
--- finds it for every mark of a lookup: seen is how far the walk is, base
--- the glyph found so far, -1 for none, and run the advances from it up
--- to seen. A walk back from each mark was the square of a run of marks:
--- 16 s for 32,768 of them on one letter.
+-- finds it for every mark of a lookup: seen is how far the walk is,
+-- base the glyph found so far, -1 for none, and run the advances from
+-- it up to seen. A walk back from each mark was the square of a run
+-- of marks: 7.7 s for 32,767 of them on one letter.
 fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned, coord int = {
   for lookup in plan.lookups {
     var seen = 0
