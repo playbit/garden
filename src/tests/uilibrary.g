@@ -22,6 +22,7 @@
 -- run: uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's
 -- run: ui: more than 65536 bytes of text in a description: the rest is cut
 -- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept
+-- run: uilibrary: a menu was a surface under its anchor that took no room in its column, its shadow a blurred box behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -53,6 +54,8 @@ global above int = 0
 global crowd int = 0
 global label buffer 256 byte = buffer 256 byte
 global before int = 0
+global menuopen bool = false
+global inner bool = false
 
 const INK u64 = 0x3C00000000000000
 
@@ -71,6 +74,7 @@ fn main = {
   finds ()
   looks ()
   reshapes ()
+  floats ()
 }
 
 -- A description of the window, its records kept.
@@ -176,8 +180,37 @@ fn view = {
 
 -- The views of the cases a review found.
 fn more = {
-  use std.ui
-  if mode == 23 then {
+  use std.ui std.scene
+  if mode == 27 then {
+    ui.box ui.Box { w = 300, pad = 10, gap = 5 } {
+      ui.rect ui.Box { w = 10, h = 2, color = (if menuopen then 53 else 54) }
+      ui.box ui.Box { w = 120, h = 24, color = 40 } {
+        ui.menu 1 (ref menuopen) ui.Box { w = ui.FILL, pady = 4, color = 42, radius = 6, shadow = 10, shadowy = 4, shadowcolor = 43 } {
+          ui.rect ui.Box { w = ui.FILL, h = 28, color = 44 }
+          ui.box ui.Box { w = ui.FILL, h = 28, color = 45 } {
+            ui.menu 2 (ref inner) ui.Box { w = 90, pady = 4, color = 46 } {
+              ui.rect ui.Box { w = ui.FILL, h = 28, color = 47 }
+            }
+          }
+        }
+      }
+      ui.rect ui.Box { w = 120, h = 24, color = 41 }
+    }
+  } else if mode == 28 then {
+    ui.memo 3 version ui.Box { w = 200 } {
+      runs = runs + 1
+      ui.box ui.Box { w = 120, gap = 7, color = 40 } {
+        ui.rect ui.Box { w = 10, h = 10, color = 48 }
+        ui.menu 1 (ref menuopen) ui.Box { w = 150, color = 42 } {
+          ui.rect ui.Box { w = ui.FILL, h = 28, color = 44 }
+        }
+      }
+    }
+  } else if mode == 29 then {
+    ui.box ui.Box { w = 100, h = 50, color = 50, clip = true, curve = scene.Linear, duration = 200, shadow = 8 + above, shadowcolor = 51 } {
+      ui.rect ui.Box { w = 200, h = 10, color = 52 }
+    }
+  } else if mode == 23 then {
     ui.text "a label that stays" INK
     ui.text label[0..label.len] INK
   } else if mode == 24 then {
@@ -254,14 +287,14 @@ fn more = {
   } else if mode == 4 then {
     ui.box ui.Box { w = 100, h = room } {
       ui.rect ui.Box { w = 10, h = 10 }
-      ui.box ui.Box { w = 100, h = ui.FILL, scroll = true, color = 5, curve = std.scene.Linear, duration = 200 } {
+      ui.box ui.Box { w = 100, h = ui.FILL, scroll = true, color = 5, curve = scene.Linear, duration = 200 } {
         ui.rect ui.Box { w = 10, h = 300, color = 6 }
       }
     }
   } else if mode == 5 then {
     if shown then {
       ui.key 1
-      ui.box ui.Box { w = 100, h = 60, color = 21, curve = std.scene.Linear, duration = 200, exity = 40 } {
+      ui.box ui.Box { w = 100, h = 60, color = 21, curve = scene.Linear, duration = 200, exity = 40 } {
         ui.box ui.Box { w = 50, h = 30, clip = true } {
           for i in 0..3 { ui.rect ui.Box { w = 10, h = 10, color = u64 (22 + i) } }
         }
@@ -849,4 +882,105 @@ fn reshapes = {
   frame ()
   assert runs == 3 && saying 19 == 1 && saying 24 == 1
   print "uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept\n"
+}
+
+-- The put of the nth SURFACE in the last description's records.
+fn surface nth int -> std.scene.Node = {
+  var seen = 0
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Surface then {
+      if seen == nth then return records[i].n
+      seen = seen + 1
+    }
+  }
+  panic "uilibrary: FAILED: no such surface was put\n"
+}
+
+-- Whether the last description's records delete node id.
+fn deleted id u32 -> bool = {
+  for i in 0..count { if records[i].remove && records[i].id == id then return true }
+  false
+}
+
+-- The compositor says surface id was ended.
+fn ends id u32 = std.ui.handle (encode std.scene.Ended { kind = std.scene.MsgEnded, node = id })
+
+-- Menus and shadows (std.ui, "Menus"). A menu is a surface under its
+-- anchor's left end, as wide as the anchor when it asks to fill, as
+-- high as what is in it, its shadow a box with a blur behind its own;
+-- the column the anchor is in is laid out as if the menu were not
+-- there, and so is the anchor, which leaves no gap for it. A menu described in a menu is beside its anchor, its first
+-- row level with it. One the compositor ended is not described again,
+-- its nodes go and its open is false, also for what the program said
+-- of it before the menu, and an ENDED that names no surface changes
+-- nothing. A menu opened again is a surface anew. A
+-- kept block that holds an ended menu is described anew. And a box
+-- that clips, moves and has a shadow keeps the shadow out of its clip,
+-- and a shadow whose blur alone changed is put again.
+fn floats = {
+  use std.scene.store std.scene
+  mode = 27
+  frame ()
+  let anchor = colored 40
+  assert store.surfaces 0 == 0
+  menuopen = true
+  frame ()
+  let menu = surface 0
+  let shadow = colored 43
+  let own = colored 42
+  assert count == 6 && (colored 53).w == 10 && menu.parent == anchor.parent && menu.x == anchor.x && menu.y == anchor.y + 24 && menu.w == 120 && menu.h == 64
+  assert shadow.parent == menu.id && shadow.blur == 10 && shadow.x == 0 && shadow.y == 4 && shadow.w == 120 && shadow.h == 64 && shadow.radii[0] == 6
+  assert own.parent == menu.id && own.x == 0 && own.y == 0 && own.blur == 0 && (colored 45).y == 32 && store.surfaces 0 == 1
+  inner = true
+  frame ()
+  let beside = surface 0
+  assert count == 3 && beside.parent == menu.id && beside.x == 120 && beside.y == 28 && beside.w == 90 && beside.h == 36 && store.surfaces 0 == 2
+  ends own.id
+  frame ()
+  assert count == 0 && menuopen && inner
+  ends beside.id
+  frame ()
+  assert !inner && menuopen && count == 1 && deleted beside.id && store.surfaces 0 == 1
+  frame ()
+  assert count == 0 && !inner
+  inner = true
+  frame ()
+  assert count == 3 && (surface 0).x == 120 && store.surfaces 0 == 2
+  ends menu.id
+  frame ()
+  assert !menuopen && deleted menu.id && store.surfaces 0 == 0 && (colored 54).w == 10
+  frame ()
+  assert count == 0 && !menuopen
+  mode = 28
+  version = 50
+  runs = 0
+  inner = false
+  menuopen = true
+  frame ()
+  let kept = surface 0
+  assert (colored 40).h == 10 && kept.y == (colored 40).y + 10
+  frame ()
+  frame ()
+  assert runs == 1 && count == 0 && kept.w == 150 && kept.h == 28
+  ends kept.id
+  frame ()
+  assert runs == 2 && !menuopen && deleted kept.id && store.surfaces 0 == 0
+  frame ()
+  assert runs == 2 && count == 0
+  mode = 29
+  above = 0
+  frame ()
+  let cast = colored 51
+  let box = colored 50
+  var clip = scene.Node { kind = scene.Group }
+  var moving = scene.Node { kind = scene.Group }
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == scene.Group && records[i].id == cast.parent then moving = records[i].n
+    if !records[i].remove && records[i].n.kind == scene.Group && records[i].n.parent == cast.parent then clip = records[i].n
+  }
+  assert cast.blur == 8 && cast.parent == box.parent && moving.w == 0 && moving.h == 0 && moving.curve == scene.Linear && clip.w == 100 && clip.h == 50 && (colored 52).parent == clip.id
+  above = 4
+  frame ()
+  assert count == 1 && (colored 51).blur == 12
+  print "uilibrary: a menu was a surface under its anchor that took no room in its column, its shadow a blurred box behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow\n"
 }

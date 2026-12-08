@@ -57,9 +57,9 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 7
+const PAGES int = 8
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else "States"
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else "Menus"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -85,6 +85,17 @@ global clicks int = 0
 
 global describes int = 0
 
+-- The Menus page: which of its menus are open, the first one's menu of
+-- its own too, and the row chosen last, 0 for none yet.
+global menuopen bool = false
+
+global moreopen bool = false
+global edgeopen bool = false
+global chosen int = 0
+
+-- A shadow's black, at about a third.
+const SHADE u64 = 0x359A000000000000
+
 -- The window: the chrome, a title and the pages' names on it, of which a
 -- click shows one, and that page on a card.
 fn screen = {
@@ -103,7 +114,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else states ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else menus ()
     }
   }
 }
@@ -468,4 +479,93 @@ fn states = {
     ui.text (number describes) INK
     ui.text "descriptions of this page" GREY
   }
+}
+
+-- Menus (docs/ui_plan.md 3.9): a box's shadow, the Gaussian of its shape,
+-- by its blur and how far down it lies; and menus, each a box on a
+-- surface of the scene that hangs from the button that opens it, over
+-- everything and out of every clip. A press outside one, Escape, or
+-- another menu ends it, which the compositor does and tells: the page
+-- only says which are open. The first has a menu of its own on its last
+-- row, to that row's right. The second hangs from a button at the
+-- window's right edge and is wider than what is left there: the
+-- compositor keeps it on the display.
+fn menus = {
+  use std.ui
+  heading "Shadows"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 56, pady = 8 } {
+    for i in 0..5 {
+      let blur = if i == 0 then 1 else if i == 1 then 2 else if i == 2 then 4 else if i == 3 then 8 else 16
+      ui.key i
+      swatch ui.Box { w = 64, h = 64, color = CARD, radius = 12, shadow = blur, shadowcolor = INK } (number blur)
+    }
+    ui.key 5
+    swatch ui.Box { w = 64, h = 64, color = CARD, radius = 12, shadow = 8, shadowy = 6, shadowcolor = SHADE } "8, 6 down"
+    ui.key 6
+    swatch ui.Box { w = 64, h = 64, color = CARD, radius = 32, shadow = 8, shadowy = 6, shadowcolor = SHADE } "disc"
+    ui.key 7
+    swatch ui.Box { w = 64, h = 64, color = BLUE, shadow = 12, shadowcolor = BLUE } "glow"
+  }
+  heading "Menus"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
+    let p = ui.press 500 ui.Box { row = true, h = 24, padx = 12, across = ui.Center, color = (if menuopen then DARK else INK), hover = DARK, radius = 3 } { _ =>
+      ui.text "Open a menu" CARD
+      ui.menu 1 (ref menuopen) ui.Box { w = 200, pady = 4, color = SELECTED, radius = 6, shadow = 10, shadowy = 4, shadowcolor = SHADE } {
+        for i in 0..3 {
+          if item (510 + i) (if i == 0 then "First" else if i == 1 then "Second" else "Third") then choose (i + 1)
+        }
+        ui.box ui.Box { w = ui.FILL, pady = 4 } { ui.rule CHROME }
+        let more = ui.press 520 ui.Box { row = true, w = ui.FILL, h = 28, padx = 8, across = ui.Center, radius = 3, hover = DARK } { _ =>
+          ui.text "More" ONCHROME
+          ui.menu 2 (ref moreopen) ui.Box { w = 160, pady = 4, color = SELECTED, radius = 6, shadow = 10, shadowy = 4, shadowcolor = SHADE } {
+            for i in 0..2 {
+              if item (530 + i) (if i == 0 then "Fourth" else "Fifth") then choose (i + 4)
+            }
+          }
+        }
+        if more.clicked then {
+          moreopen = true
+          ui.again ()
+        }
+      }
+    }
+    if p.clicked then {
+      menuopen = true
+      moreopen = false
+      ui.again ()
+    }
+    ui.box ui.Box { row = true, gap = 6 } {
+      ui.text "chosen:" GREY
+      ui.text (if chosen == 0 then "none" else if chosen == 1 then "First" else if chosen == 2 then "Second" else if chosen == 3 then "Third" else if chosen == 4 then "Fourth" else if chosen == 5 then "Fifth" else "Wide") INK
+    }
+    ui.rect ui.Box { w = ui.FILL }
+    let edge = ui.press 501 ui.Box { row = true, h = 24, padx = 12, across = ui.Center, color = (if edgeopen then DARK else INK), hover = DARK, radius = 3 } { _ =>
+      ui.text "At the edge" CARD
+      ui.menu 3 (ref edgeopen) ui.Box { w = 320, pady = 4, color = SELECTED, radius = 6, shadow = 10, shadowy = 4, shadowcolor = SHADE } {
+        if item 540 "Wider than the room to its right" then choose 6
+      }
+    }
+    if edge.clicked then {
+      edgeopen = true
+      ui.again ()
+    }
+  }
+}
+
+-- A row of a menu that says said, keyed k: true when clicked.
+fn item k int, said str -> bool = {
+  use std.ui
+  let p = ui.press k ui.Box { row = true, w = ui.FILL, h = 28, padx = 8, across = ui.Center, radius = 3, hover = DARK } {
+    ui.text said ONCHROME
+  }
+  p.clicked
+}
+
+-- Row n of a menu was chosen: every menu closes.
+fn choose n int = {
+  chosen = n
+  menuopen = false
+  moreopen = false
+  edgeopen = false
+  std.ui.again ()
 }
