@@ -74,7 +74,6 @@ fn proceed = {
   } else if (author || !localprogram) && hasaccount && signin.name.len == 0 then {
     phase = SigningIn
     signin.dialog = true
-    signin.second = false
     signin.wish = 1
     std.ui.letgo ()
     std.ui.again ()

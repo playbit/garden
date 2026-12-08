@@ -13,14 +13,12 @@ global committing bool = false
 global email std.ui.Field = std.ui.Field { limit = 254 }
 global key std.ui.Field = std.ui.Field { limit = 2 * std.account.DUAL_BYTES }
 
--- The field that has the keys, or had them last, is the key's; the
--- field that takes them at the next description, 1 the email's and 2
--- the key's; the text a sign-in waits for, the same way; and whether
--- the paste that waits for the clipboard was typed in the key's field,
--- which it goes into whatever has the keys when it comes.
-global second bool = false
-
+-- The field that takes the keys at the next description, 1 the
+-- email's and 2 the key's; the text a sign-in waits for, the same way;
+-- and whether the paste that waits for the clipboard was typed in the
+-- key's field, which it goes into whatever has the keys when it comes.
 global wish int = 0
+
 global asking int = 0
 global pasting bool = false
 global pastesecond bool = false
@@ -213,7 +211,6 @@ fn reply packet str = {
     } else if packet[0] == account.REFUSED then {
       pending = false
       error = Refused
-      second = true
       wish = 2
     } else if packet[0] == account.INCOMPATIBLE then {
       pending = false
@@ -367,7 +364,6 @@ fn control = {
   }
   if pressed then {
     dialog = true
-    second = false
     wish = 1
     ui.letgo ()
     ui.again ()
@@ -386,7 +382,6 @@ fn entry id int, f ref std.ui.Field, hint str, secret bool = {
   ui.box ui.Box { w = ui.FILL, h = 28, pad = 1, color = (if f.keyed then look.BLACK else look.LIGHTGREY), radius = look.ROUND } {
     if ui.latin.field id f ui.Box { w = ui.FILL, h = 26, padx = 7, pady = 5, color = look.WHITE, radius = look.ROUND - 1 } look.BLACK hint look.GREY (ui.latin.medium ()) (if secret then std.scene.FIELD_SECRET else 0) then heard secret
   }
-  if f.keyed then second = secret
   if f.pasted && available && !pending then {
     pastesecond = secret
     clip.requestpaste f.ticket
@@ -394,7 +389,9 @@ fn entry id int, f ref std.ui.Field, hint str, secret bool = {
   if f.copied then clip.publish ui.fieldtext[0..ui.fieldlen]
 }
 
--- The keys the fields leave: Escape closes the dialog, and Enter,
+-- The keys the fields leave: Escape closes the dialog, unless a
+-- sign-in is past where it can be taken back (cancel), when the dialog
+-- stays as it is; and Enter,
 -- which a field that has the keys takes as its submit, signs in or out
 -- when none has them, once however many wait. Tab is the scene's,
 -- between the two fields. The keys read while none has them are taken
@@ -404,7 +401,7 @@ fn view = {
   for i in 0..ui.keyn {
     if ui.keycodes[i] == ui.KEY_ESC then {
       cancel ()
-      return
+      if !dialog then return
     }
   }
   let n = ui.keys ()
