@@ -106,6 +106,11 @@ int64_t cell_node_put(const struct scene_node* n) {
     if (n->text_size > SCENE_TEXT_MAX) {
         return SYS_E_INVALID;
     }
+    /* A field's client is told its text in messages longer than a reply
+     * (SCENE_MSG_TEXT), which this runtime has no reader for. */
+    if (n->kind == SCENE_NODE_FIELD) {
+        return SYS_E_INVALID;
+    }
     if (n->kind == SCENE_NODE_GLYPH_RUN) {
         if (n->said_size >= n->text_size
             || (n->text_size - n->said_size) % sizeof(struct scene_placement) != 0)

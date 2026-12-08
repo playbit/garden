@@ -154,14 +154,19 @@
  * SCENE_FIELD_TEXT_MAX. flags is zero. A client has SCENE_FIELDS_MAX at
  * most: one more is refused with SCENE_REASON_FULL.
  *
- * The text is UTF-8 with no control character but the tab and, in a
- * MULTI field, the line feed. It is the node's while the node is a
- * field: a put of the node keeps it and lays it out by the node's new
- * numbers, and a delete, or a put of the node as another kind, erases
- * it. A MULTI field wraps at its width and its rows scroll under the
- * wheel; any other is one row that scrolls to its caret. A SECRET field
- * shows a dot for each grapheme, keeps no step to undo and says nothing
- * of its text to the inspector.
+ * The text is UTF-8 with no control character of either block but the
+ * tab and, in a MULTI field, the line feed, and with neither the line
+ * nor the paragraph separator (U+2028, U+2029). It is the node's while
+ * the node is a field: a put of the node keeps it and lays it out by
+ * the node's new numbers, and a delete, or a put of the node as another
+ * kind, erases it. A MULTI field wraps at its width and its rows scroll
+ * under the wheel, before a group around it does; any other is one row
+ * that scrolls to its caret. MULTI is the field's for as long as its
+ * node is one: a put that changes it is refused (KIND). A field has
+ * 4,096 rows at most: of a text that wraps to more, the last row holds
+ * the rest. A SECRET field shows a dot for each grapheme, keeps no step
+ * to undo, is one word to the moves and presses that go by words, and
+ * says nothing of its text to the inspector.
  *
  * The keys. A press on a field gives its client the keys, as a press on
  * a SCENE_NODE_INPUT node does, and chooses the field; a press on
@@ -176,10 +181,17 @@
  * in a row takes the word and a third all of it, and a drag selects.
  * Enter is a submit in a field of one row, and a line feed in a MULTI
  * field unless it says ENTER, where Enter is a submit and Shift-Enter
- * the line feed; Command-Enter is a submit in any. What a field has no
- * use for goes on to the client as a KEY message whose node is the
- * field: Tab, Escape, a chord it does not know, and the chord of a
- * paste, with its ticket, for the client to redeem and INSERT.
+ * the line feed; Command-Enter is a submit in any. A submit, a copy
+ * and a cut are their key's press, and no repeat of it. Tab moves the
+ * keys to the client's next field that the frame has some of in view,
+ * in the order of the tree, and Shift-Tab to the one before, around
+ * from the last to the first. What a field has no use for goes on to
+ * the client as a KEY message whose node is the field, with its
+ * repeats and its release: Tab when no other field is in view, Escape,
+ * a chord it does not know, and the chord of a paste, with its ticket,
+ * for the client to redeem and INSERT. What the client does about such
+ * a key takes a turn of its: a key pressed before its records arrive
+ * is the chosen field's still.
  *
  * What the client hears. SCENE_MSG_FIELD when a field of its gets or
  * loses the keys, when its text becomes empty or stops being, and when
@@ -188,7 +200,8 @@
  * text, and at a copy or a cut, with its selection: the clipboard is
  * the client's to write. A text comes in parts of SCENE_TEXT_PART_MAX
  * bytes at most, the first unasked and each one after it when the
- * client asks (SCENE_FIELD_READ). A client is told one text at a time:
+ * client asks (SCENE_FIELD_READ); its serial counts the client's own
+ * texts. A client is told one text at a time:
  * a submit that comes before the last part of another went waits, and
  * takes what its field holds then; a copy or a cut is dropped. A TAKE
  * field is emptied as its submit takes the text, so that what is typed
@@ -200,18 +213,25 @@
  * and its bytes. A field's revision counts its edits, and the messages
  * say it: an EDIT names the revision its client read, and the
  * compositor moves it past the edits made since, so that a client that
- * rewrites what it read does not undo what the person typed meanwhile.
+ * rewrites what it read does not undo what the person typed meanwhile:
+ * what was put inside the EDIT's range since stays, the range's bytes
+ * around it go, and the EDIT's bytes go in where the range starts.
  * A record is refused for what its client could have known: a node
  * that is no field of its or a part that no text has (ID), a revision
- * the field never had (NUMBER), an EDIT's bytes that are not text the
- * field holds or a size past the record (TEXT), a verb that is none
- * (KIND). What it could not know is dropped with a line on the log: an
- * EDIT against a revision older than the last 32 edits or one the
- * field has no room for, and an INSERT, whose bytes are a clipboard's,
- * that is not text the field holds or is more than it has room for.
+ * the field never had or a word its verb does not read that is not
+ * zero (NUMBER), an EDIT's bytes that are not text the field holds or
+ * a size past the record (TEXT), a verb that is none (KIND). What it
+ * could not know is dropped with a line on the log: an EDIT against a
+ * revision older than the last 32 edits, one whose range was put into
+ * in more than 8 places since, or one the field has no room for, and
+ * an INSERT, whose bytes are a clipboard's, that is not text the field
+ * holds or is more than it has room for. An INSERT is a step the
+ * person undoes in the field that has the keys, and no step in any
+ * other.
  *
- * The compositor erases a field's text when the field goes, a text it
- * told when its last part went, and the bytes of a record once used. */
+ * The compositor erases a field's text and the steps that undo it when
+ * the field goes, a text it told when its last part went or its client
+ * did, and the bytes of a record once used. */
 #define SCENE_NODE_FIELD   8
 #define SCENE_FIELD_MULTI  0x1 /* wraps at its width and takes line feeds */
 #define SCENE_FIELD_ENTER  0x2 /* MULTI: Enter is a submit, Shift-Enter a line feed */
@@ -522,14 +542,14 @@ struct scene_state {    /* 40 bytes */
 #define SCENE_FIELD_READ   6 /* the part from start of the text whose serial is revision */
 #define SCENE_FIELD_ALL    1
 
-struct scene_field_op { /* 24 bytes, then size bytes */
+struct scene_field_op { /* 24 bytes, then size bytes; a word its verb does not read is zero */
     uint32_t id;        /* the node, a field of the client's; READ: any */
     uint32_t verb;      /* SCENE_FIELD_EDIT to SCENE_FIELD_READ */
     uint32_t revision;  /* EDIT: the revision start and end are of. READ: the text's serial */
     uint32_t start;     /* EDIT: the first byte. FOCUS: 0 or SCENE_FIELD_ALL. READ: the */
                         /* part's offset, where the part before it ended */
     uint32_t end;       /* EDIT: one past the last byte */
-    uint32_t size;      /* EDIT, INSERT: the bytes that follow; else zero */
+    uint32_t size;      /* EDIT, INSERT: the bytes that follow */
 };
 
 struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
@@ -749,8 +769,8 @@ struct scene_msg_refused {
 
 /* What the compositor sends back, as cell_scene_event hands it over. */
 union scene_reply {
-    uint32_t kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER, _KEY, _SCROLLED, _ENDED, _FIELD, */
-                   /* _TEXT, or, to a client that follows its tile's size, an unasked _INFO */
+    uint32_t kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER, _KEY, _SCROLLED, _ENDED, or, */
+                   /* to a client that follows its tile's size, an unasked _INFO */
     struct scene_msg_info     info;
     struct scene_msg_frame    frame;
     struct scene_msg_refused  refused;
@@ -758,8 +778,6 @@ union scene_reply {
     struct scene_msg_key      key;
     struct scene_msg_scrolled scrolled;
     struct scene_msg_ended    ended;
-    struct scene_msg_field    field;
-    struct scene_msg_text     text;
 };
 
 /* cell_scene_open, once, with the boot info: the ring made and sent, the
@@ -767,7 +785,8 @@ union scene_reply {
  * when the cell has no Channel to a compositor. cell_node_put: the record,
  * with text_size payload bytes following it in RAM for TEXT or GLYPH_RUN, into
  * the ring; its sequence number, or SYS_E_FULL when the ring is full,
- * which a present and a wait for its frame cure. cell_node_delete: the
+ * which a present and a wait for its frame cure, or SYS_E_INVALID for a
+ * FIELD, whose messages this runtime does not read. cell_node_delete: the
  * same for a delete. cell_present: the doorbell. cell_next: a FRAME for
  * the next frame, whatever it holds (SCENE_MSG_NEXT). cell_resource_put: the
  * bytes in a Memory object of their own, hashed into r->hash, sent with
