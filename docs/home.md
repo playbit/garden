@@ -509,8 +509,8 @@ for it). A press whose box says `watch` is told, and its `Press` says
 
 **Menus and shadows.** `std.ui.menu k (ref open) box { ... }` is a box
 over everything on screen while `open` is true: a surface of the scene
-(cell/scene.h, "Surfaces"), which no group clips and the compositor
-keeps on the display. It hangs from the box whose block it is described
+(cell/scene.h, "Surfaces"), which no group clips or fades and the
+compositor keeps on the display. It hangs from the box whose block it is described
 in, under that box's left end and as wide as it when its width is
 `FILL`, or beside it for a menu described in a menu, and takes no room
 there. Its look is its box's and its rows are presses like any other;
@@ -567,8 +567,10 @@ round, known by the cell and not by its place, so that a picture that
 moves is one node.
 Nodes are flat under the nearest group, at
 places relative to it, their order the order of the calls, so the scene
-is never deeper than the boxes that clip, scroll or move and the
-presses that have looks nest (`SCENE_DEPTH_MAX` is 32).
+is never deeper than the boxes that clip, scroll, move or fade and the
+presses that have looks nest, one that moves, fades or has looks and
+also scrolls, or clips with a shadow or round corners, being two levels
+(`SCENE_DEPTH_MAX` is 32).
 Only a pressable's BOX asks for input, so a press on its label lands on
 it, and it asks quietly (`SCENE_NODE_QUIET`) unless the press watches
 the pointer. A node whose record did not change is not sent again, and a node

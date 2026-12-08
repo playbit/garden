@@ -28,10 +28,9 @@ The steps of section 4 are what is not. Namespace names are proposals.
 | Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 192 bytes, in float units | `cell/scene.h` |
 | Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
-| Clip | Rectangles, which the walk trims each quad to, and a CELL node's rounded corners, a number in the instance | m7.md decision 29 |
+| Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
 | Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.paint` |
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
-| Not drawn | Shadows, group opacity, a group's rounded clip | home.md 5 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
 | Structure | Three layers (3.1): the painter, the scenes with their resources and walk, and the host with its clients and protocol. A cell's scenes are named by index and share one table of resources | `std.paint`, `std.scene.store`, `std.scene.host` |
@@ -166,8 +165,9 @@ integer pixels to `f32` for the reason that matters here: a slow-moving
 disc stepped by whole pixels. Floats also let a host scale a scene. The
 record changed shape once, under the ring magic `RIN3`: a node is 192
 bytes, of which five words are spare and zero. A spring's bounce took the
-seventh and what a glyph run says the sixth. The steps below name the
-rest: a box's blur, a group's opacity, an effect's id and seed. A field a
+seventh and what a glyph run says the sixth. A box's blur took the
+fifth, and a group's opacity none: it is its color's alpha. The steps
+below name an effect's id and seed for the rest. A field a
 node's kind does not name is refused unless it is zero, so a client that
 never knew a field never set it.
 
@@ -252,11 +252,15 @@ flowchart TB
 ```
 
 The decision is made on the frame's rows before anything is sent
-(`std.scene.store.closescope`). A frame has 16 rounded clips and 8
-targets of 64 MiB together, each kept from frame to frame while its
-group's size stays within 64 pixels. A group past those is drawn with
-a square clip, or with its opacity on each draw, and the log says so
-once. A frame with no isolated scope makes no target and no extra pass.
+(`std.scene.store.closescope`). A frame has 16 rounded clips for its
+groups, a CELL node's apart from them, and 8 targets of 64 MiB
+together, each kept from frame to frame while its group's size stays
+within 64 pixels. They are every scene's, first come in the order the
+nodes are drawn. A group past them is drawn with a square clip, or with
+its opacity on each draw, or cut by the two clips around it and not by
+its own corners, and the log says each once. What a program draws
+stays inside its CELL node's corners whatever the frame is short of. A
+frame with no isolated scope makes no target and no extra pass.
 [What a frame with scopes costs](measurements/ui-scopes.md)
 
 ### 3.6 The canvas
