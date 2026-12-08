@@ -2196,10 +2196,11 @@ const FIELD_SHOWN int = 4096
 -- Where the next piece of the field being drawn starts: the row of its
 -- text, -1 before its first piece, and which of that row's glyphs in
 -- view, or the dot, -1 when the row is not begun. fieldglyphs are the
--- fieldn glyphs of that row in view, fieldcaret the caret's x on it in
--- 64ths of a unit, -1 for none, and fieldx, fieldy the origin a
--- piece's placements are placed from. The row's shaped run is not kept
--- between pieces: a run a global holds is copied to it at each
+-- fieldn glyphs of that row in view, and of a secret's row fieldn is
+-- its dots, counted once for its pieces; fieldcaret is the caret's x
+-- on it in 64ths of a unit, -1 for none, and fieldx, fieldy the origin
+-- a piece's placements are placed from. The row's shaped run is not
+-- kept between pieces: a run a global holds is copied to it at each
 -- assignment and never given back (docs/lang.md 3).
 global fieldrow int = -1
 
@@ -2255,23 +2256,21 @@ fn fieldpiece r ref Placed, dim u32, chunk view byte -> int, bool = {
       fieldglyphs[fieldn] = Shown { u32 gl.id, i32 x, i32 (-field.to64 e gl.dy), gl.emoji }
       fieldn = fieldn + 1
     }
+    if f.flags & FIELD_SECRET != 0 then fieldn = field.graphemes e (int field.rows[e * field.ROWS + row].start) (int field.rows[e * field.ROWS + row].end)
     fieldcaret = field.caret e row (ref run)
     fieldat = 0
   }
   var filled = 0
   var drawn = 0
-  var whole = false
   if f.flags & FIELD_SECRET != 0 then {
     let d = float f.em64 * 3.0 / 512.0
-    let count = field.graphemes e (int field.rows[e * field.ROWS + row].start) (int field.rows[e * field.ROWS + row].end)
-    while fieldat < count && drawn < FIELD_CHUNK / PLACEMENT {
+    while fieldat < fieldn && drawn < FIELD_CHUNK / PLACEMENT {
       let x = left + float (field.to64 e (field.DOT * fieldat + field.DOT / 2)) / 64.0 - d / 2.0
       fieldat = fieldat + 1
       if x + d < float k.x0 || x > float k.x1 then continue
       paint.box k paint.Box { f32 x, f32 (top + float f.line / 2.0 - d / 2.0), f32 d, f32 d, round (f32 (d / 2.0)), 0, 0, 0 } ink dim
       drawn = drawn + 1
     }
-    whole = fieldat >= count
   } else {
     while fieldat < fieldn && filled < FIELD_CHUNK {
       let gl = fieldglyphs[fieldat]
@@ -2281,9 +2280,8 @@ fn fieldpiece r ref Placed, dim u32, chunk view byte -> int, bool = {
       store chunk filled Placement { gl.id, gl.x, gl.y }
       filled = filled + PLACEMENT
     }
-    whole = fieldat >= fieldn
   }
-  if whole then {
+  if fieldat >= fieldn then {
     if fieldcaret >= 0 then paint.box k paint.Box { snap (f32 (left + float fieldcaret / 64.0)) 1, f32 top, 1, f32 f.line, arr 4 f32, 0, 0, 0 } ink dim
     fieldrow = row + 1
     fieldat = -1
