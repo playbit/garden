@@ -22,6 +22,11 @@ while the one-minute load was under 5. Other sessions held it between
 tell before from after and do not compare with that entry's, and
 [the README's row](README.md) keeps its figures.
 
+The series are of `88f26953`. The review's fixes after it give the
+compositor one comparison more a turn, for the ends it has to tell,
+and are in the round shadows' series alone, but for two that came
+after it and run at a press and at a full list of ends.
+
 ## `tests/scenebench` on the Mac
 
 Four compositors beside `tests/scenebench`, six rounds, turn and turn
@@ -52,26 +57,42 @@ read 146 and 121 ns before in the two series and 137 and 124 after.
 ## A shadow
 
 `tests/scenebench` has a sixth scene: its 100 boxes of 40 × 40 once
-more, each seen through a Gaussian of 8 units. A shadow is drawn as
-far as three and a half of its blur's deviations past its box, so each
-of these covers nearly six times the pixels its box did. Beside the
-two after builds, the same six rounds:
+more, each seen through a Gaussian of 8 units, its corners round by 8,
+as a menu casts one. A shadow is drawn as far as three and a half of
+its blur's deviations past its box, so each of these covers nearly six
+times the pixels its box did, and the hundred about as many as the
+display has. A pixel of one is in reach of 1.7 corners on average and
+of all four in a tenth of them, and a corner in reach is two integrals
+of up to fifteen points. The same scene with square corners, which
+take no integral, is the bench as `88f26953` had it. Both beside this
+change's compositor, as it is and with the draw-alone probe, six
+rounds, turn and turn about, the one-minute load between 2.8 and 3.2:
 
 | µs | Draw alone | With the read back |
 |---|---:|---:|
-| 100 rects | 257 (230–288) | 4,196 (3,247–4,261) |
-| 100 shadows of blur 8 | 218 (189–263) | 4,243 (3,690–4,388) |
+| 100 rects, the twelve boots of each | 288 (225–309) | 4,042 (3,176–4,300) |
+| 100 shadows, square corners | 250 (179–265) | 3,240 (2,502–4,064) |
+| 100 shadows, corners of 8 | 234 (117–260) | 5,025 (3,611–5,197) |
 
 **A shadow costs the compositor what a box does**: one instance, no
-texture and no pass of its own. What its pixels cost the GPU does not
-show beside the read back here.
+texture and no pass of its own. **Its round corners cost the GPU.**
+The read back waits for the frame, and there a frame of the round
+shadows took 0.9 ms more than the rects of its own boot (the median of
+six differences, 0.06 to 1.2), where the square ones took 0.7 ms less
+than theirs (five of six less). A boot's least composite was 1.7 to
+1.8 ms for the square shadows in five boots of six, and 2.5 to 4.2 for
+the round ones. So about a millisecond of the M5 Max's GPU for a
+display's worth of round shadow. The gallery's menu, 200 wide with a
+blur of 10, casts a twentieth of that.
 
-In the tab, three runs: a frame of the 100 shadows is 13,440 bytes of
-the GPU ring, as the 100 rects' is, the compositor runs 392 thousand
-instructions for it where the rects take 395, and from tick to present
-the run medians are 1.0 to 1.1 ms where the rects' are 1.2 to 1.3. The
-shadows are the last scene and the rects the second, so the tab's
-figures say no more than that a frame of shadows is not slower.
+In the tab, three runs of the round shadows: a frame of the 100 is
+13,440 bytes of the GPU ring, as the 100 rects' is, the compositor
+runs 386 thousand instructions for it where the rects take 401, and
+from tick to present the run medians are 1.1 to 1.2 ms where the
+rects' are 1.4 to 1.5. Neither figure waits for the GPU to finish the
+frame, and the shadows are the last scene and the rects the second, so
+the tab says what the Mac's draw alone says, that the compositor's
+work is a box's, and nothing of what the corners cost a GPU.
 
 `tests.canvas` holds twelve shadows to the Gaussian's integral summed
 numerically, on Metal and in Chromium alike: within 0.00054 of full
@@ -120,21 +141,23 @@ runtime.
 
 | Bytes | Before | After |
 |---|---:|---:|
-| Home's types, declarations and functions in C | 11,690,139 | 11,914,561 |
-| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 11,041,415 |
-| Home's binary | 971,660 | 980,476 |
-| The gallery's types, declarations and functions in C | 1,639,458 | 1,756,630 |
-| The gallery's binary | 322,452 | 347,468 |
-| The compositor's types, declarations and functions in C | 8,942,042 | 9,080,512 |
-| The compositor's binary | 757,708 | 778,916 |
+| Home's types, declarations and functions in C | 11,690,139 | 11,915,167 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 11,042,044 |
+| Home's binary | 971,660 | 986,164 |
+| The gallery's types, declarations and functions in C | 1,639,458 | 1,767,572 |
+| The gallery's binary | 322,452 | 349,244 |
+| The compositor's types, declarations and functions in C | 8,942,042 | 9,065,543 |
+| The compositor's binary | 757,708 | 770,396 |
 
 Home is its display's owner, so the store, the host and the pointer's
-handling are compiled into it with the kit: 216,979 bytes of
+handling are compiled into it with the kit: 217,608 bytes of
 functions for surfaces, shadows and menus, with 2.6 million left.
 The telling of ended surfaces sends, and what sends is compiled into
-each place that calls it: an input record's handler tells once, after
-the record, as it does of a scroll. Telling where the chain is ended,
-at a press and at Escape, was 48,000 bytes more of Home.
+each place that calls it: the display's owner tells once, after each
+turn of its loop. Telling where the chain is ended, at a press and at
+Escape, was 48,000 bytes more of Home, and telling after a present
+and after an input record, as `88f26953` did, 8,848 bytes more of the
+compositor's binary.
 
 ## The tab
 
@@ -151,8 +174,10 @@ one more branch of its fragment shader.
   in one mode or the other: not the screen's lock, which both of this
   evening's series had.
 - A window on the Mac, as for the entries before this one.
-- A shadow's pixels on the GPU: large blurs over large boxes, many to
-  a frame, on a window's surface and on a slower GPU than the M5's.
+- A round shadow's pixels on a slower GPU than the M5 Max's, on a
+  window's surface, and at large blurs over large boxes. Its corners
+  are the cost (above), and fewer points for a blur that is large
+  beside its radius were not tried.
 - A pointer's move and a key while a chain shows. Each asks once
   whether the frame on screen has a surface, a comparison of two
   counts.

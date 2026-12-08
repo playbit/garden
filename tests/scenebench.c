@@ -1,7 +1,7 @@
 /* tests/scenebench: the compositor's numbers (docs/m4.md 7, acceptance 10
  * and 11). Beside the compositor it shows six scenes in turn, twenty
  * frames each: nothing, 100 boxes, 1,000 boxes, a box painted with an
- * image the size of its tile, 50 lines of text, 100 shadows; the frame messages say what each
+ * image the size of its tile, 50 lines of text, 100 round shadows; the frame messages say what each
  * composite cost, and the clock before each present against the frame's shown time says how long a
  * present takes to reach the screen. It also times 1,000 puts into the ring. With tests/hello
  * beside it as a busy cell, or two of them, the same numbers under load:
@@ -86,8 +86,9 @@ static void put(const struct scene_node* n) {
 }
 
 /* count boxes of 40 x 40 spread over the tile, every other one half
- * transparent, each seen through a Gaussian of blur units, a shadow, or
- * for 0 the box itself. */
+ * transparent, each seen through a Gaussian of blur units with its
+ * corners round by as much, a shadow as a menu casts one, or for 0 the
+ * box itself. */
 static void boxes(uint32_t count, float blur) {
     for (uint32_t i = 0; i < count; i++) {
         struct scene_node n;
@@ -98,6 +99,9 @@ static void boxes(uint32_t count, float blur) {
         n.h = 40;
         n.color = i % 2 == 0 ? bench_color(i) : 0x380432D932D932D9ULL;
         n.blur = blur;
+        for (uint32_t c = 0; c < 4; c++) {
+            n.radii[c] = blur;
+        }
         put(&n);
     }
 }
@@ -236,8 +240,9 @@ void cell_main(const struct sys_boot_info* boot) {
             fail("NODE_DELETE of a line");
         }
     }
-    /* 6. Scene 2's boxes as shadows: each fills what its Gaussian reaches. */
+    /* 6. Scene 2's boxes as shadows: each fills what its Gaussian reaches,
+     * and its corners take the painter's integral over a corner's notch. */
     boxes(100, 8);
-    measure("100 shadows of blur 8");
+    measure("100 shadows of blur 8, corners of 8");
     SAY("scenebench: done\n");
 }
