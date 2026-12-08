@@ -1057,10 +1057,12 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if flags & 4 != 0 { f.append("dim") }
         return f
     }
-    // A group's opacity, the alpha of its color, where it says it has one (SCENE_NODE_OPACITY).
+    // A group's opacity, the alpha of its color, where it says it has one (SCENE_NODE_OPACITY), as the
+    // compositor takes it: above 1, an infinity too, is 1, and under 0 or no number is 0.
     var opacityText: String {
         if kind != 1 || flags & 0x40 == 0 { return "" }
-        return " opacity \(units(Float(Float16(bitPattern: UInt16(truncatingIfNeeded: color >> 48)))))"
+        let alpha = Float(Float16(bitPattern: UInt16(truncatingIfNeeded: color >> 48)))
+        return " opacity \(units(alpha > 0 ? min(alpha, 1) : 0))"
     }
     var radiusText: String {
         if radii.allSatisfy({ $0 == 0 }) { return "" }
