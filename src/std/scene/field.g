@@ -197,17 +197,21 @@ fn paraend e int, i int -> int = {
 -- The position a grapheme after i, and the one a grapheme before it.
 -- A grapheme ends at a line feed (std.text.nextstop), so the one after
 -- is found without the paragraph's end; the one before is found from
--- the paragraph's start, a walk of what is before it.
+-- the paragraph's start, a walk of what is before it. The bytes either
+-- steps over are work over the text (work): a grapheme is as long as
+-- its marks are many, and the walk to the one before as its paragraph.
 fn nextat e int, i int -> int = {
   if i >= fields[e].len then return fields[e].len
-  if text[e * TEXT + i] == 10 then return i + 1
-  i + std.text.nextstop text[e * TEXT + i..e * TEXT + fields[e].len] 0
+  let n = if text[e * TEXT + i] == 10 then 1 else std.text.nextstop text[e * TEXT + i..e * TEXT + fields[e].len] 0
+  work = work + n
+  i + n
 }
 
 fn prevat e int, i int -> int = {
   if i <= 0 then return 0
   if text[e * TEXT + i - 1] == 10 then return i - 1
   let p = parastart e i
+  work = work + (i - p)
   p + std.text.prevstop text[e * TEXT + p..e * TEXT + i] (i - p)
 }
 
@@ -323,12 +327,15 @@ global face std.text.noto.Face = std.text.noto.Face { }
 global faced bool = false
 global sent arr 7 bool = arr 7 bool
 
--- The bytes of text shaped for the fields, and counted over for a
--- secret's dots (graphemes), since whoever counts last set it to 0:
--- what an edit costs is the text it has shaped, a single line's whole
--- text and a multi-line field's paragraph, and what a put that changes
--- a field's room costs is all of its text. A client's puts and records
--- are taken by that count (std.scene.host.applied).
+-- The bytes of text shaped for the fields, and stepped over a grapheme
+-- at a time (nextat, prevat), which is how a secret's dots are counted
+-- and how a position is brought to a grapheme's edge (snap), since
+-- whoever counts last set it to 0: what an edit costs is the text it
+-- has shaped, a single line's whole text and a multi-line field's
+-- paragraph, with the paragraphs its selection's ends are in where
+-- those are walked, and what a put that changes a field's room costs
+-- is all of its text. A client's puts and records are taken by that
+-- count (std.scene.host.applied).
 global work int = 0
 
 -- A run of the text s at field e's weight, with the colour font's
@@ -846,9 +853,8 @@ const STUB int = 256
 
 -- How many graphemes bytes a..b of field e are. A secret's dots are
 -- placed by this count where another field's text is shaped, and it is
--- work over the text as that is (work).
+-- work over the text as that is (nextat).
 fn graphemes e int, a int, b int -> int = {
-  work = work + (b - a)
   var n = 0
   var p = a
   while p < b {
@@ -1239,9 +1245,10 @@ fn key e int, code u32, mods u32, time u64 -> int = {
 -- one text. It is a step of its own where the steps are the field's,
 -- or the field has the keys; in any other field it is no step, and the
 -- steps stay whose they are: a program's INSERT into a field of its
--- own does not forget what a person typed into another's. False when
--- the field does not take it, which is text it does not hold, and
--- nothing changed. The bytes are erased from where they were gathered.
+-- own does not forget what a person typed into another's. False, and
+-- nothing changed, when s is not text the field holds, whatever of it
+-- the field has room for. The bytes are erased from where they were
+-- gathered.
 fn paste e int, s str, time u64 -> bool = {
   let f = ref fields[e]
   if s.len > TEXT then return false
@@ -1250,6 +1257,10 @@ fn paste e int, s str, time u64 -> bool = {
     if s[i] == 13 || s[i] == 10 && f.flags & MULTI == 0 then continue
     pasted[n] = s[i]
     n = n + 1
+  }
+  if !holds e pasted[0..n] then {
+    erasebytes pasted[0..n]
+    return false
   }
   let lo = least f.anchor f.head
   let hi = most f.anchor f.head
