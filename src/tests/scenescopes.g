@@ -4,10 +4,10 @@
 -- target of binary16, whose pixels are read back as they are.
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenescopes.g.bin
 -- run: scenescopes: two half-opaque boxes that overlap under a half-opaque group were one picture at half, and two that do not were each drawn at half with no picture
--- run: scenescopes: a group's rounded clip cut its corners, one inside another cut what the other left, and one inside two was a picture that all three cut, for the pointer too
+-- run: scenescopes: a group's rounded clip cut its corners, its radii of 1000 cut to half its side, one inside another cut what the other left, and one inside two was a picture that all three cut, for the pointer too
 -- run: scenescopes: a frame with no such group made no target, and an opacity on a box, a group's color beyond its alpha and the radii of a group that does not clip were refused
 -- run: scenescopes: at two pixels a unit the group's picture began at its own pixel and was drawn where the group is
--- run: scenescopes: a group at a half with a box over another, inside a rounded clip, was cut by the clip once: every pixel within <n> ten-thousandths of a box at a half there, <n> of them on its edge
+-- run: scenescopes: a group at a half with a box over another, inside a rounded clip, and one that clips to its own corners too, were cut by each clip once: every pixel within <n> ten-thousandths of a box at a half there, <n> of them on an edge
 -- run: scenescopes: an opacity a put gave a group by a curve came from none by way of three quarters to a half, and one a put took went back the same way
 global frame std.scene.store.Frame
 
@@ -63,8 +63,8 @@ fn before step int = {
     assert put scene.Node { id = 5, parent = 4, kind = scene.Box, x = 4, y = 4, w = 10, h = 10, color = OPAQUE | RED }
     assert put scene.Node { id = 6, parent = 4, kind = scene.Box, x = 20, y = 4, w = 10, h = 10, color = OPAQUE | BLUE }
   } else if step == 1 then {
-    assert put scene.Node { id = 7, kind = scene.Group, y = 40, w = 20, h = 20, radii = scene.round 10 }
-    assert put scene.Node { id = 8, parent = 7, kind = scene.Box, w = 20, h = 20, color = WHITE }
+    assert put scene.Node { id = 7, kind = scene.Group, y = 40, w = 20, h = 20, radii = scene.round 1000 }
+    assert put scene.Node { id = 8, parent = 7, kind = scene.Box, w = 20, h = 20, color = WHITE, flags = scene.NODE_INPUT }
     assert put scene.Node { id = 9, kind = scene.Group, x = 32, y = 40, w = 20, h = 20, radii = scene.round 10 }
     assert put scene.Node { id = 10, parent = 9, kind = scene.Group, y = 4, w = 12, h = 12, radii = scene.round 3 }
     assert put scene.Node { id = 11, parent = 10, kind = scene.Box, w = 12, h = 12, color = WHITE, flags = scene.NODE_INPUT }
@@ -88,8 +88,15 @@ fn before step int = {
     assert put scene.Node { id = 4, parent = 2, kind = scene.Box, order = 1, x = 4, y = 4, w = 12, h = 12, color = WHITE }
     assert put scene.Node { id = 5, kind = scene.Group, x = 48.5, y = 8.5, w = 20, h = 20, radii = scene.round 10 }
     assert put scene.Node { id = 6, parent = 5, kind = scene.Box, w = 20, h = 20, color = HALF | WHITE & 0x0000FFFFFFFFFFFF }
+    assert put scene.Node { id = 7, kind = scene.Group, x = 8.5, y = 36.5, w = 20, h = 20, radii = scene.round 10 }
+    assert put scene.Node { id = 8, parent = 7, kind = scene.Group, w = 20, h = 20, radii = scene.round 6, flags = scene.NODE_OPACITY, color = HALF }
+    assert put scene.Node { id = 9, parent = 8, kind = scene.Box, w = 20, h = 20, color = WHITE }
+    assert put scene.Node { id = 10, parent = 8, kind = scene.Box, order = 1, x = 4, y = 4, w = 12, h = 12, color = WHITE }
+    assert put scene.Node { id = 11, kind = scene.Group, x = 48.5, y = 36.5, w = 20, h = 20, radii = scene.round 10 }
+    assert put scene.Node { id = 12, parent = 11, kind = scene.Group, w = 20, h = 20, radii = scene.round 6 }
+    assert put scene.Node { id = 13, parent = 12, kind = scene.Box, w = 20, h = 20, color = HALF | WHITE & 0x0000FFFFFFFFFFFF }
   } else if step == 5 then {
-    for id in 1..7 { let _ = store.delete 0 (u32 id) }
+    for id in 1..14 { let _ = store.delete 0 (u32 id) }
     assert put scene.Node { id = 1, kind = scene.Group }
     assert put scene.Node { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 24, h = 24, color = OPAQUE | RED }
     assert put scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 16, y = 16, w = 24, h = 24, color = OPAQUE | BLUE }
@@ -113,11 +120,12 @@ fn after step int = {
   } else if step == 1 then {
     assert frame.scopen == 2 && frame.scopes[1].forced && frame.scopes[1].used && store.targets[1].w == 64 && frame.roundn == 6
     assert pixel 0 40 == 0 && pixel 10 50 == WHITE && alpha 1 45 > 0 && alpha 1 45 < 1
+    assert store.pick frame 10.5 50.5 (-1) >= 0 && store.pick frame 0.5 40.5 (-1) < 0 && frame.rounds[0].radii[0] == 10
     assert alpha 32 46 < 0.5 && alpha 43 44 < 0.5 && pixel 37 50 == WHITE
     assert alpha 64 46 < 0.5 && alpha 75 44 < 0.5 && pixel 69 50 == WHITE
     assert store.pick frame 37.5 50.5 (-1) >= 0 && store.pick frame 43.5 44.5 (-1) < 0 && store.pick frame 32.5 46.5 (-1) < 0
     assert store.pick frame 69.5 50.5 (-1) >= 0 && store.pick frame 65.5 44.5 (-1) < 0 && alpha 65 44 < 0.5
-    print "scenescopes: a group's rounded clip cut its corners, one inside another cut what the other left, and one inside two was a picture that all three cut, for the pointer too\n"
+    print "scenescopes: a group's rounded clip cut its corners, its radii of 1000 cut to half its side, one inside another cut what the other left, and one inside two was a picture that all three cut, for the pointer too\n"
   } else if step == 2 then {
     assert frame.scopen == 0 && store.targets[0].w == 0 && store.targets[1].w == 0 && pixel 8 8 == 0x3800000000003800
     assert !put scene.Node { id = 3, kind = scene.Box, w = 4, h = 4, flags = scene.NODE_OPACITY, color = HALF }
@@ -131,10 +139,10 @@ fn after step int = {
     assert pixel 27 10 == 0 && pixel 28 8 == 0x3400000000003400 && pixel 45 25 == 0x3600340000003000 && pixel 63 43 == 0x3400340000000000 && pixel 64 43 == 0 && pixel 70 50 == 0
     print "scenescopes: at two pixels a unit the group's picture began at its own pixel and was drawn where the group is\n"
   } else if step == 4 then {
-    assert frame.scopen == 1 && frame.scopes[0].used && !frame.scopes[0].forced && frame.roundn == 2
+    assert frame.scopen == 2 && frame.scopes[0].used && !frame.scopes[0].forced && frame.scopes[1].used && !frame.scopes[1].forced && frame.roundn == 6
     var edge = 0
     var worst = float 0
-    for y in 6..31 {
+    for y in 6..59 {
       for x in 6..31 {
         let a = alpha x y
         let d = a - alpha (x + 40) y
@@ -143,8 +151,8 @@ fn after step int = {
         if a > 0.05 && a < 0.45 then edge = edge + 1
       }
     }
-    assert edge >= 16 && worst < 0.004 && alpha 18 18 == 0.5 && pixel 7 7 == 0
-    print "scenescopes: a group at a half with a box over another, inside a rounded clip, was cut by the clip once: every pixel within " (int (worst * 10000)) " ten-thousandths of a box at a half there, " edge " of them on its edge\n"
+    assert edge >= 32 && worst < 0.004 && alpha 18 18 == 0.5 && alpha 18 46 == 0.5 && pixel 7 7 == 0 && pixel 7 35 == 0
+    print "scenescopes: a group at a half with a box over another, inside a rounded clip, and one that clips to its own corners too, were cut by each clip once: every pixel within " (int (worst * 10000)) " ten-thousandths of a box at a half there, " edge " of them on an edge\n"
   } else if step == 5 then {
     assert frame.scopen == 0 && pixel 8 8 == OPAQUE | RED
   } else if step == 6 || step == 8 then {
