@@ -224,12 +224,12 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * clip is inside two others. Any other group's opacity is multiplied
  * into each thing under it and its rounded clip into each thing's
  * coverage, and a frame with no group of the first two kinds has no
- * such texture and no pass for one. A frame
- * has 16 rounded clips at most, the CELL nodes' among them, and 8 such
- * textures of 64 MiB together. A group past those is drawn with a
- * square clip, or with its opacity on each thing under it, and the
- * compositor's log says so once. The glyphs of a COLOR_FONT are cut by
- * a rounded clip's rectangle and not by its corners. */
+ * such texture and no pass for one. A frame has 16 rounded clips at
+ * most, the CELL nodes' among them, and 8 such textures of 64 MiB
+ * together. A group past those is drawn with a square clip, or with
+ * its opacity on each thing under it, and the compositor's log says so
+ * once. The glyphs of a COLOR_FONT are cut by a rounded clip's
+ * rectangle and not by its corners. */
 
 /* Motion. A put of a node that is already there moves each thing of it
  * the put changes, by the put's curve: its position, its size, its
