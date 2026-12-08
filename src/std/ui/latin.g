@@ -51,7 +51,6 @@ type Cached = rec
   key u64,
   stamp int,
   shaped int,
-  scroll int,
   run std.text.Run
 
 -- The shaped lines of the last description and of this one: a line is
@@ -414,24 +413,8 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     return
   }
   let r = ref lines[els[i].off].run
-  let me = els[i].key
   let high = els[i].lineheight
-  var x = x0
-  var caret = 0
-  lines[els[i].off].scroll = 0
-  if els[i].caret > 0 then {
-    caret = pixel (std.text.caretx r (els[i].caret - 1))
-    let p = els[i].parent
-    let room = els[p].w - 2 * padw p
-    lines[els[i].off].scroll = max 0 (caret + 1 - room)
-    x = x - i32 lines[els[i].off].scroll
-    let anchor = pixel (std.text.caretx r els[i].anchor)
-    if anchor != caret then {
-      let lo = min anchor caret
-      let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 lo), y = f32 y, w = f32 (max caret anchor - lo), h = f32 high, color = 0x3C003B0039003500 }
-      let _ = queue (claim (mix me 2) me) n 0 0
-    }
-  }
+  let x = x0
   var s = 0
   var row = 0
   while s < r.glyphs.len {
@@ -453,125 +436,44 @@ fn emit i int, parent u32, x0 i32, y i32 = {
     row = row + 1
     s = next
   }
-  if els[i].caret > 0 then {
-    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 caret), y = f32 y, w = 1, h = f32 high, color = els[i].color }
-    let _ = queue (claim (mix me 3) me) n 0 0
-  }
 }
 
--- Replace the selected range atomically. A paste must fit, be valid UTF-8
--- and be a single line. Keys and paste keep both endpoints on graphemes.
--- An insertion or deletion may join a new base to a following mark.
-fn insert f ref Field, s str -> bool = {
-  let lo = min f.anchor f.caret
-  let hi = max f.anchor f.caret
-  let length = f.len - (hi - lo) + s.len
-  if length > f.text.len then return false
-  var b = 0
-  while b < s.len {
-    let cp, n = std.text.codepoint s b
-    if cp == 0xFFFFFFFF || cp < 32 || cp == 127 || cp == 0x85 || cp == 0x2028 || cp == 0x2029 then return false
-    b = b + n
-  }
-  if length > f.len then {
-    var j = f.len
-    while j > hi {
-      j = j - 1
-      f.text[j + length - f.len] = f.text[j]
-    }
-  } else for j in hi..f.len {
-    f.text[j + length - f.len] = f.text[j]
-  }
-  for j in 0..s.len { f.text[lo + j] = s[j] }
-  f.len = length
-  f.caret = 0
-  while f.caret < lo + s.len { f.caret = std.text.nextstop f.text[0..f.len] f.caret }
-  f.anchor = f.caret
-  true
-}
-
--- The keys that came, applied to f up to an Enter, as std.ui.edit: true
--- there, and the keys after it wait for f's next description.
-fn edit f ref Field, paste (fn u32) -> bool = {
-  for q in 0..keyn {
-    let code = keycodes[q]
-    let mods = keymods[q]
-    if code == KEY_ESC then {
-      used (q + 1)
-      letgo ()
-      if keyn > 0 then again ()
-      return false
-    }
-    if code == KEY_ENTER then {
-      used (q + 1)
-      waiting = keyn > 0
-      return true
-    }
-    if mods == scene.MOD_META && code == 47 then paste keygestures[q] else if code == KEY_BACKSPACE || code == KEY_DELETE then {
-      if f.anchor == f.caret then f.anchor = if code == KEY_BACKSPACE then std.text.prevstop f.text[0..f.len] f.caret else std.text.nextstop f.text[0..f.len] f.caret
-      assert insert f ""
-    } else if code == KEY_LEFT || code == KEY_RIGHT || code == KEY_HOME || code == KEY_END then {
-      let extend = mods & scene.MOD_SHIFT != 0
-      if code == KEY_HOME then f.caret = 0 else if code == KEY_END then f.caret = f.len else if !extend && f.anchor != f.caret then {
-        f.caret = if code == KEY_LEFT then min f.anchor f.caret else max f.anchor f.caret
-      } else if code == KEY_LEFT then f.caret = std.text.prevstop f.text[0..f.len] f.caret else f.caret = std.text.nextstop f.text[0..f.len] f.caret
-      if !extend then f.anchor = f.caret
-    } else {
-      let c = character code mods
-      if c != 0 then { let _ = insert f (encode c) }
-    }
-  }
-  keyn = 0
-  false
-}
-
-global pressed u64
-global pressx int
-
--- How far the line of the press owner was scrolled to reveal its caret
--- when it was last shown, which a press on it adds to its x as it comes
--- (std.ui.pointer): a press read after another moved the caret, and the
--- scroll with it, still lands on the character the person saw.
-fn scrolled owner u64 -> int = {
-  for j in 0..lines.len {
-    if lines[j].stamp == generation && lines[j].key == mix owner 1 then return lines[j].scroll
-  }
-  0
-}
-
--- Hit-test the last displayed run at pressx, box-local and with the
--- horizontal scroll the field had when it was pressed (scrolled).
-fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, coord int, paste (fn u32) -> bool = {
+-- A field with key k, f's (std.ui.Field): a box as boxstyle says, the
+-- whole of it the field's to press, with the field's text in color at
+-- the weight coord inside its padding and, while it is empty, hint in
+-- hintcolor. flags are the scene's (std.scene.FIELD_MULTI and the
+-- others). A field of one line is a line high in its padding, and one
+-- of many lines as high as its rows, no less than the box's minh and no
+-- more than its maxh, unless the box says a height. True when this
+-- description reads the field's text submitted (std.ui.fieldread).
+fn field k int, f ref Field, boxstyle Box, color u64, hint str, hintcolor u64, coord int, flags u32 -> bool = {
+  let t = fieldfor f
   var bb = boxstyle
-  bb.clip = true
-  let p = ui.pressed k bb
-  if sunk > 0 then {
+  bb.clip = false
+  bb.scroll = false
+  bb.row = false
+  bb.along = Start
+  bb.across = Start
+  if bb.h == 0 then {
+    let rows = if t >= 0 && flags & scene.FIELD_MULTI != 0 then max 1 (fieldtab[t].high / LINE) else 1
+    bb.h = rows * LINE + 2 * (bb.pad + bb.pady)
+    if bb.maxh > 0 then bb.h = min bb.h bb.maxh
+    bb.h = max bb.h bb.minh
+  }
+  bb.minh = 0
+  bb.maxh = 0
+  key k
+  enter bb
+  if sunk > 0 || t < 0 then {
+    if t >= 0 then fieldtab[t].parked = describing
     leave ()
     return false
   }
-  let owner = els[current].key
-  if grabbing || p.held || p.clicked then {
-    focus = owner
-    grabbing = false
-  }
-  if pressed == owner then {
-    for j in 0..lines.len {
-      let old = ref lines[j]
-      if old.stamp != generation - 1 || old.key != mix owner 1 || !identical old.run.source f.text[0..f.len] then continue
-      f.caret = std.text.hitbyte old.run ((pressx - padw current) * 64 * std.text.face.units / SIZE64)
-      f.anchor = f.caret
-      break
-    }
-    pressed = 0
-  }
-  let mine = focus == owner
-  var submitted = false
-  if mine then submitted = edit f { ticket => paste ticket }
-  let i = if f.len == 0 then line hint hintcolor NOWRAP coord else line f.text[0..f.len] color NOWRAP coord
-  if mine && i >= 0 then {
-    els[i].caret = f.caret + 1
-    els[i].anchor = f.anchor
-  }
+  els[current].fieldid = f.id
+  els[current].fieldflags = flags
+  els[current].coord = coord
+  els[current].color = color
+  if hint.len > 0 then { let _ = line hint hintcolor NOWRAP coord }
   leave ()
-  submitted
+  fieldread f t
 }

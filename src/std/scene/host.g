@@ -260,7 +260,8 @@ type Client = rec
 -- pointer's coming. With bar not 0 the hit is the scene's own bar of
 -- that node, a scroll group, along the axis bar is one more than, and
 -- ox, oy the origin of the band along the group's edge that takes the
--- pointer for it. above is whether the node is a surface or under one.
+-- pointer for it. above is whether the node is a surface or under one,
+-- and field whether it is a field.
 type Hit = rec
   slot int,
   node u32,
@@ -271,7 +272,8 @@ type Hit = rec
   uy f32,
   quiet bool,
   bar int,
-  above bool
+  above bool,
+  field bool
 
 global mode Mode = Mode { }
 
@@ -415,6 +417,7 @@ fn gone c ref PeerCaps, k int = {
   revoked[k] = true
   store.clearnodes k
   clients[k].hasring = false
+  transfers[k] = Transfer { }
   c.txs[k] = None
   c.fw[k] = None
   c.stops[k] = None
@@ -570,6 +573,8 @@ fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
 -- was not taken. A function of its own, which sends nothing, so that
 -- apply has one refusal to send: a function that sends is compiled
 -- into each place that calls it.
+-- The ring is the client's to write still: the bytes are checked
+-- and used as they are in a copy of them here.
 fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason = {
   if r.kind == u32 NodePut then {
     if size < NODE_BYTES then return BadText
@@ -588,8 +593,209 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
     if let st = decode State v[off..off + STATE_BYTES] then return store.state k st
     return BadKind
   }
+  if r.kind == u32 FieldOp then {
+    if size < FIELD_BYTES then return BadText
+    if let d = decode FieldDone v[off..off + FIELD_BYTES] then {
+      let n = int d.size
+      if n > field.TEXT || FIELD_BYTES + n > size then return BadText
+      for i in 0..n { given[i] = v[off + FIELD_BYTES + i] }
+      let reason = fielddone k d given[0..n]
+      erasebytes given[0..n]
+      return reason
+    }
+    return BadKind
+  }
   if r.kind == u32 Pad then return NoReason
   BadKind
+}
+
+global given arr 65536 byte = arr 65536 byte
+
+-- ---- Fields (cell/scene.h, "Fields") ----
+
+-- A text a client is told in parts: what a submit took of a field of
+-- its, all of the field's text, or a copy or a cut its selection, kept
+-- here as it was then, in taken from k * field.TEXT. owed is that the
+-- part at offset is to be sent: the first unasked, each one after it
+-- when the client asks (FieldRead). A client has one at a time: it is
+-- live until its last part went.
+type Transfer = rec
+  live bool,
+  owed bool,
+  node u32,
+  what u32,
+  serial u32,
+  revision u32,
+  total int,
+  offset int
+
+global transfers arr 7 Transfer = arr 7 Transfer
+global taken arr 458752 byte = arr 458752 byte
+global serial u32 = 0
+
+-- Something of the fields did not go, its program's queue being full:
+-- tried again once a turn (tellfields).
+global fieldskept bool = false
+
+-- Client k is told text of its field e: what is TEXT_SUBMIT for all of
+-- it, which a field that says TAKE is emptied of, TEXT_COPY for its
+-- selection, and TEXT_CUT for its selection, taken out of it as a step
+-- of the person's. While the client has not read the text before this
+-- one to its end, a submit waits for that, and takes what the field
+-- holds then (fieldtold); a copy or a cut is dropped with a line, and
+-- false.
+fn take k int, e int, what u32, time u64 -> bool = {
+  let f = ref field.fields[e]
+  if transfers[k].live then {
+    if what == TEXT_SUBMIT then f.asked = true else print "compositor: cell " clients[k].cell ": a copy from field " f.node " dropped: the text before it is not read yet\n"
+    return what == TEXT_SUBMIT
+  }
+  let whole = what == TEXT_SUBMIT
+  let lo = if whole then 0 else field.least f.anchor f.head
+  let hi = if whole then f.len else field.most f.anchor f.head
+  for i in lo..hi { taken[k * field.TEXT + i - lo] = field.text[e * field.TEXT + i] }
+  if whole && f.flags & field.TAKE != 0 then field.empty e
+  if what == TEXT_CUT then { let _ = field.delete e f.head time }
+  serial = serial + 1
+  transfers[k] = Transfer { live = true, owed = true, node = f.node, what = what, serial = serial, revision = f.revision, total = hi - lo }
+  field.owed = true
+  true
+}
+
+-- What record d of client k's ring, and its bytes s, does to a field of
+-- the client's (FieldVerb): NoReason, or why the record is refused. A
+-- record is refused for what its program could have known was wrong: a
+-- node that is no field of its, a part of a text it is not being told,
+-- a revision its field never had, bytes a field does not hold. What it
+-- could not know is no refusal, and is dropped with a line: an edit
+-- against a revision too old to follow, or one the field has no room
+-- for.
+fn fielddone k int, d FieldDone, s str -> RefusalReason = {
+  if d.verb == FieldRead then {
+    let t = ref transfers[k]
+    if !t.live || t.owed || t.serial != d.revision || int d.start != t.offset then return BadId
+    t.owed = true
+    field.owed = true
+    return NoReason
+  }
+  let e = field.of k d.id
+  if e < 0 then return BadId
+  let f = ref field.fields[e]
+  if !hidden k then dirty = true
+  if d.verb == FieldBlur then {
+    if field.chosen[k] - 1 == e then {
+      field.blur e
+      field.chosen[k] = 0
+      field.owed = true
+    }
+    return NoReason
+  }
+  if d.verb == FieldEdit then {
+    if d.revision > f.revision then return BadNumber
+    if !field.holds e s then return BadText
+    if !field.amend e d.revision (int d.start) (int d.end) s then print "compositor: cell " clients[k].cell ": an edit of field " d.id " dropped: its revision is too old to follow, or the field has no room\n"
+    return NoReason
+  }
+  if d.verb == FieldInsert then {
+    if !field.paste e s 0 then print "compositor: cell " clients[k].cell ": text for field " d.id " dropped: not text the field holds, or more than it has room for\n"
+    return NoReason
+  }
+  if d.verb == FieldFocus then {
+    let had = field.chosen[k] - 1
+    if had >= 0 && had != e then field.blur had
+    field.chosen[k] = e + 1
+    if d.start == FIELD_ALL then field.selectall e
+    field.owed = true
+    return NoReason
+  }
+  if d.verb == FieldSubmit then {
+    let _ = take k e TEXT_SUBMIT 0
+    return NoReason
+  }
+  BadKind
+}
+
+-- Whether client k is owed message j of its fields: 0 is the part of a
+-- text it is being told, and j from 1 that field j - 1 of its is
+-- another than it was told: it has the keys or not, text or none, or
+-- another number of rows.
+fn fieldowes k int, j int -> bool = {
+  if j == 0 then return transfers[k].live && transfers[k].owed
+  let e = k * field.FIELDS + j - 1
+  let f = ref field.fields[e]
+  f.used && (f.saidkeys != (field.keyed () == e) || f.saidfull != (f.len > 0) || f.saidrows != f.rows)
+}
+
+-- That message.
+fn fieldmsg k int, j int -> arr byte = {
+  if j == 0 then {
+    let t = ref transfers[k]
+    let n = min TEXT_PART (t.total - t.offset)
+    var m = arr 3872 byte
+    store m 0 TextSaid { kind = MsgText, node = t.node, what = t.what, serial = t.serial, revision = t.revision, total = u32 t.total, offset = u32 t.offset, size = u32 n }
+    for b in 0..n { m[TEXT_BYTES + b] = taken[k * field.TEXT + t.offset + b] }
+    return copy m[0..TEXT_BYTES + n]
+  }
+  let e = k * field.FIELDS + j - 1
+  let f = ref field.fields[e]
+  encode FieldSaid { kind = MsgField, node = f.node, revision = f.revision, len = u32 f.len, height = f32 (field.height e), flags = (if field.keyed () == e then FIELD_KEYS else 0) }
+}
+
+-- That message went. A text's last part has the text erased here, and
+-- lets a submit that waited for it take its field's text, for the next
+-- call to tell.
+fn fieldtold k int, j int = {
+  if j == 0 then {
+    let t = ref transfers[k]
+    t.offset = t.offset + min TEXT_PART (t.total - t.offset)
+    t.owed = false
+    if t.offset < t.total then return
+    t.live = false
+    erasebytes taken[k * field.TEXT..k * field.TEXT + t.total]
+    for i in 0..field.FIELDS {
+      let e = k * field.FIELDS + i
+      if !field.fields[e].used || !field.fields[e].asked then continue
+      field.fields[e].asked = false
+      let _ = take k e TEXT_SUBMIT 0
+      dirty = true
+      break
+    }
+    return
+  }
+  let e = k * field.FIELDS + j - 1
+  let f = ref field.fields[e]
+  f.saidkeys = field.keyed () == e
+  f.saidfull = f.len > 0
+  f.saidrows = f.rows
+}
+
+-- The programs are told what they are owed of their fields (fieldowes),
+-- a text's part before what its field became, and after a text's last
+-- part the first of a submit's that waited for it. A host calls this where
+-- it calls tellends, when field.owed says something may be owed or for
+-- what did not go before: a message that did not go, its program's
+-- queue being full, is kept and tried at the next call.
+fn tellfields c ref PeerCaps = {
+  field.owed = false
+  fieldskept = false
+  for i in 0..CLIENTS * (field.FIELDS + 1) {
+    let k = i / (field.FIELDS + 1)
+    let j = i % (field.FIELDS + 1)
+    if !clients[k].used || clients[k].gone || clients[k].dropped then continue
+    var parts = 0
+    while fieldowes k j && parts <= field.FIELDS {
+      parts = if j == 0 then parts + 1 else field.FIELDS + 1
+      var went = false
+      if let t = c.txs[k] then {
+        went = send t (fieldmsg k j)
+        c.txs[k] = Some t
+      }
+      if went then fieldtold k j else {
+        fieldskept = true
+        break
+      }
+    }
+  }
 }
 
 -- The node a hit names, when it is still that node and the hit is not
@@ -737,7 +943,7 @@ fn pickframe f ref Snapshot, x f32, y f32, axis int -> Hit = {
 -- Row i of frame f as a hit.
 fn placedhit f ref Snapshot, i int -> Hit = {
   let r = ref f.frame.rows[i]
-  Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet, int r.tree.bar, i >= f.frame.above }
+  Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet, int r.tree.bar, i >= f.frame.above, r.tree.node.kind == Field }
 }
 
 -- Whether frame f shows a surface that is open still: one ended or

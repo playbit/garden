@@ -42,10 +42,10 @@
 --                                    std.ui.paint in it gave its box; it is run all the
 --                                    same while a press holds something in it, or the
 --                                    pointer is on a press in it that watches it, or a
---                                    field in it has the keys or is to
---                                    take them (std.ui.grab), when keys wait, when a
---                                    list asked for rows or a scrolled list in it has
---                                    lost its node
+--                                    field in it has the keys, is to take them
+--                                    (std.ui.grab) or has something to say, when keys
+--                                    wait, when a list asked for rows or a scrolled
+--                                    list in it has lost its node
 --     std.ui.rule color u64              a line one unit thick across the box it is in
 --     std.ui.text s str, color u64       a line of text, as wide as it is long
 --     std.ui.title s str, color u64      the same in the weight of a title
@@ -79,14 +79,31 @@
 --                                    press: how it looks while the pointer is on that
 --                                    press and while a button holds it, 0 for as it
 --                                    is: a text in that colour, an icon its other one
---     std.ui.field k int, f ref std.ui.Field, b std.ui.Box, color u64 -> bool   true at an Enter;
---                                    the keys after it wait for the next description
+--     std.ui.field k int, f ref std.ui.Field, b std.ui.Box, color u64 -> bool   a line of
+--                                    text the person edits; true when this description
+--                                    reads it submitted, by Enter in it or by
+--                                    std.ui.ask: std.ui.fieldtext[0..std.ui.fieldlen]
+--                                    is the text then
 --     std.ui.hinted k, f, b, color, hint str, hintcolor u64 -> bool
 --                                    a field that shows hint while it is empty
+--     std.ui.latin.field k, f, b, color, hint, hintcolor, coord int, flags u32 -> bool
+--                                    one at the weight coord with the scene's flags:
+--                                    std.scene.FIELD_MULTI for lines that wrap, as
+--                                    many as its box's maxh has room for, FIELD_ENTER
+--                                    for Enter to submit those too, FIELD_SECRET for
+--                                    dots, FIELD_TAKE for a submit to empty it
+--     std.ui.park (ref f)                field f's text kept though this description
+--                                    shows nothing of it
+--     std.ui.paste (ref f) s str         s in place of f's selection, as the person's
+--                                    own edit
+--     std.ui.ask (ref f)                 f's text asked for: a description after this
+--                                    reads it submitted
+--     std.ui.replace (ref f) start int, end int, s str   bytes start..end of f's text,
+--                                    as the program last read it, become s
 --     std.ui.grab ()                     the next field described takes the keys
 --     std.ui.letgo ()                    no field has the keys: they are the program's
 --     std.ui.keys () -> int              how many keys came since the last description,
---                                    or waited after a field's Enter or behind a
+--                                    or waited behind a
 --                                    press, at most KEYS (64) a description, the
 --                                    rest waiting for the next, that are the
 --                                    program's: std.ui.keycodes[i] (the
@@ -95,8 +112,8 @@
 --                                    std.ui.character code, mods -> byte is a key's
 --                                    character, 0 for none
 --     std.ui.used n int                  the first n of them read: taken out, so that a
---                                    field that takes the keys now (std.ui.grab) edits
---                                    those after them
+--                                    field that takes the keys now (std.ui.grab) has
+--                                    the characters after them
 --     std.ui.reveal ()                   the box whose block this is brought into view
 --                                    in every scroll box it is in, once, when this
 --                                    description is sent
@@ -137,7 +154,8 @@
 -- and pressed, for a press and for a box in one, the colour it has
 -- while the pointer is on the press, or on anything in it, and while a
 -- button holds it or something in it, 0 for its own; named in no
--- press they are nothing. The scene shows these states (cell/scene.h,
+-- press they are nothing; keyed, for a field's box, the colour it has
+-- while the field has the keys. The scene shows these states (cell/scene.h,
 -- "States") and goes from one look to the other by the box's curve: a
 -- press that names one, or has a box, a text or an icon in it that
 -- does (std.ui.states), is a group of its own in the scene. A press hears
@@ -148,9 +166,11 @@
 -- in shadowcolor behind it, blurred by a Gaussian of that standard
 -- deviation in units and shadowy units lower, which the box's own clip
 -- does not cut.
--- std.ui.Press says hovered, for a press that watches, held and clicked; std.ui.Field is the program's
--- line of text, its bytes in text[0..len], its caret and where its selection
--- starts. An element is
+-- std.ui.Press says hovered, for a press that watches, held and clicked; std.ui.Field is what
+-- the program keeps of a field, whose text the scene holds: which field
+-- it is, whether it has text (full) and the keys (keyed), the ticket of
+-- a paste typed in it, and whether this description reads its
+-- selection copied (copied). An element is
 -- known from one description to the next by its key: its place among its
 -- siblings, or the k of std.ui.key, std.ui.press or std.ui.field, mixed with its
 -- parent's. A list keys its rows, so that a row keeps its nodes when
@@ -173,13 +193,26 @@
 -- which leaves the block and not the function it is in: a return from
 -- the function out of a block (return x from f) would leave the box
 -- entered, and ends the program.
--- The field last pressed has the keys,
--- or the one std.ui.grab gave them; a press on anything else leaves them
--- where they are. std.ui.letgo takes them from the field, and so does Escape
--- typed in it; while no field has them, the keys are the program's to
+-- A field is the scene's (cell/scene.h, "Fields"): the compositor holds
+-- its text, shows it with its caret and selection, and edits it at the
+-- keys, the pointer and the wheel, so that a character typed costs its
+-- program nothing. The program hears when a field gets or loses the
+-- keys, when its text is none or some and when its rows are more or
+-- fewer, and has its text when it is submitted, copied or cut. The
+-- field last pressed has the keys, or the one std.ui.grab gave them; a
+-- press on anything else in the window leaves them with it, and
+-- std.ui.letgo and Escape typed in it take them from it. While a field has the keys the
+-- program is sent only the keys the field has no use for; while none
+-- has them, all keys are the program's to
 -- read in its description, by std.ui.keys, and to take out by std.ui.used as it
 -- reads them, so that a description again does not read them twice;
--- what it leaves goes with the description. A scroll box keeps the
+-- what it leaves goes with the description. A character typed before
+-- the scene knew of a std.ui.grab comes here and is put into the field
+-- after it: it may land after one typed later, in the frame between.
+-- A new Field record is a new, empty field, and its text is there while
+-- a description has the field, shown or parked (std.ui.park): a field
+-- no description has loses its text. A window has at most 8 fields,
+-- each of at most 65,536 bytes. A scroll box keeps the
 -- offset the wheel gave it; std.ui.reveal moves it, in each scroll box
 -- around the box it is called in, as little as shows that box whole,
 -- or its start when it is longer than the scroll box; a scroll box
@@ -188,11 +221,11 @@
 -- background asks for input, under everything in it: the compositor
 -- sends a window its keys once a button was pressed on a node of its
 -- that asks, so a field types after the first press anywhere in
--- the window, not before. A field is one line: text longer than it is
--- wide moves left to keep the caret in view. An Enter ends the line: the
--- field edits up to it and is true, and the keys after it wait for the
--- field's next description, run again or at the next frame, so that a
--- program sees every Enter however fast the keys come.
+-- the window, not before. A field of one line moves its text left to
+-- keep the caret in view; Enter in it submits. Each submit is one true,
+-- in the order they came, a description reading one text: the texts
+-- after it wait for the next, run again or at the next frame, so that
+-- a program sees every Enter however fast the keys come.
 -- After a frame std.ui.records, std.ui.puts and std.ui.deletes say what it sent, and
 -- std.ui.buildticks, std.ui.layoutticks and std.ui.reconcileticks what it took.
 --
@@ -301,6 +334,7 @@ type Box = rec
   exity int,
   hover u64,
   pressed u64,
+  keyed u64,
   watch bool,
   clip bool,
   scroll bool,
@@ -319,14 +353,23 @@ type Box = rec
 -- description reads is on it, the clicks after that one waiting.
 type Press = rec hovered bool, held bool, clicked bool
 
--- A line of text a field edits, which the program keeps: its bytes, its
--- length, the caret's place in it and where its selection starts
--- (anchor), the caret's own place when nothing is selected.
+-- What a program keeps of a field (cell/scene.h, "Fields"): which one
+-- it is, 0 until a description has it, so that a new record is a new,
+-- empty field; and what the description that had it last read: whether
+-- it has text and whether it has the keys; that a paste's key was
+-- typed in it, and the key's ticket for the program to redeem, 0 when
+-- the key came with none; and that its selection was copied or cut,
+-- which is fieldtext then, for the program's clipboard. limit is the
+-- program's to say: the most bytes the field holds, 0 for the scene's
+-- most.
 type Field = rec
-  text arr 256 byte,
-  len int,
-  caret int,
-  anchor int
+  id u64,
+  full bool,
+  keyed bool,
+  pasted bool,
+  ticket u32,
+  copied bool,
+  limit int
 
 -- The window's handles: the two ends of its Channel to the compositor and
 -- the ring of node records, mapped.
@@ -352,8 +395,9 @@ type El = rec
   wrap bool,
   lineheight int,
   cut bool,
-  caret int,
-  anchor int,
+  fieldid u64,
+  fieldflags u32,
+  coord int,
   color u64,
   icon icons.Icon,
   white bool,
@@ -485,11 +529,11 @@ fn enter b Box = {
   }
   els[i].b = b
   current = i
-  if b.hover != 0 || b.pressed != 0 then looker i
+  if b.hover != 0 || b.pressed != 0 || b.keyed != 0 then looker i
 }
 
 -- The elements of this description that name a look for a state, a
--- box its hover or pressed fill, a text or an icon by std.ui.states:
+-- box its hover, pressed or keyed fill, a text or an icon by std.ui.states:
 -- what scopes goes through, so that a description that names none
 -- pays nothing for them. Each once: an element is named by the call
 -- that made it or by std.ui.states calls right after it.
@@ -505,12 +549,17 @@ fn looker i int = {
 
 -- Each element that names a look has the press it is, or is in, show
 -- states (scoped): the scene's group for them is that press's (emit).
--- One in no press names a look nothing would show, and has none. Once
+-- One in no press names a look nothing would show, and has none. A
+-- field's box that names a keyed fill shows states itself, and any
+-- other box names one for nothing. Once
 -- a description, before its nodes are made, so that it is the same
 -- for what a block described and what a kept block put back.
 fn scopes = {
   for q in 0..nlookers {
     let i = lookers[q]
+    if els[i].b.keyed != 0 then {
+      if els[i].fieldid != 0 then els[i].scoped = true else els[i].b.keyed = 0
+    }
     if els[i].b.hover == 0 && els[i].b.pressed == 0 then continue
     var a = i
     while a > 0 && !els[a].press { a = els[a].parent }
@@ -772,7 +821,8 @@ global relist bool = false
 -- when that changes, or a hash of it. The block is run all the same
 -- when the pointer is on a press in it that watches it (Box's watch),
 -- or a press or a click is on one in it, or a field in it has the
--- keys, or was at the description before; when keys wait to be read;
+-- keys, a text to read or something new the scene said of it, or had
+-- at the description before; when keys wait to be read;
 -- when a list asked for rows, or a list in it that was scrolled has no
 -- node in the scene any more; and when the description has no room
 -- left for its text, or an element before it that the program gave the
@@ -799,14 +849,15 @@ fn recall k int, version u64, b Box -> bool = {
   let me = els[current].key
   var m = -1
   for i in 0..MEMOS { if memos[i].key == me && memos[i].stamp == describing - 1 then m = i }
-  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist || grabbing then return false
+  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || relist || grabbing then return false
   let e = memos[m]
   if count + e.n > ELEMENTS || nlists + e.rowsn > LISTS then return false
   let half = (describing + 1) % 2 * ELEMENTS
   var bytes = 0
   for i in 0..e.n {
     let c = ref keptels[half + e.first + i]
-    if c.press && (c.key == hover || c.key == held || c.key == click || c.key == down || c.key == focus) then return false
+    if c.press && (c.key == hover || c.key == held || c.key == click || c.key == down) then return false
+    if c.fieldid != 0 && fieldhot c.fieldid then return false
     if c.key == revealkey && revealkey != 0 then return false
     if c.floats then { for q in 0..nended { if endedkeys[q] == c.key then return false } }
     if c.kind == TextElement then {
@@ -825,7 +876,11 @@ fn recall k int, version u64, b Box -> bool = {
     c.parent = if c.parent < 0 then current else count + i - c.parent
     els[count + i] = c
     if c.kind == TextElement then latin.keep (count + i)
-    if c.b.hover != 0 || c.b.pressed != 0 then looker (count + i)
+    if c.fieldid != 0 then {
+      let t = fieldat c.fieldid
+      if t >= 0 then fieldtab[t].seen = describing
+    }
+    if c.b.hover != 0 || c.b.pressed != 0 || c.b.keyed != 0 then looker (count + i)
   }
   for l in 0..e.rowsn {
     var r = keptlists[(describing + 1) % 2 * LISTS + e.rowsat + l]
@@ -1005,7 +1060,7 @@ fn pressed k int, b Box -> Press = {
   if sunk > 0 then return Press { }
   els[current].press = true
   let me = els[current].key
-  if hover == me || held == me || click == me || focus == me then memohot = true
+  if hover == me || held == me || click == me then memohot = true
   Press { hovered = hover == me, held = held == me, clicked = click == me }
 }
 
@@ -1032,9 +1087,7 @@ fn pressed k int, b Box -> Press = {
 -- A description shows four menus, the scene's count of surfaces
 -- (cell/scene.h, SCENE_SURFACES_MAX): a fifth, in the order of the
 -- calls, is not shown, its open as the program left it, and the log
--- says so. When the description's nodes had to be named twice (frame)
--- the one not shown may be a new menu before the others, and stays so
--- until the window is next described. A menu whose anchor scrolls hangs from the anchor's place
+-- says so. A menu whose anchor scrolls hangs from the anchor's place
 -- and not from what scrolls in it: from the group the anchor is in, or
 -- from the anchor's own surface when the anchor is a menu. A menu that
 -- closes goes at once: the exit of its box (exitx, exity) is not
@@ -1098,16 +1151,398 @@ global lostmenus int = 0
 global renaming bool = false
 global saidmenus int = 0
 
--- A field with key k editing f, its text in color: a pressable box that
--- clips, the text and, while it has the keys, the caret. The keys that
--- came since the last description edit f first, up to an Enter: true
--- there, and the keys after it wait for the field's next description,
--- run again or at the next frame, so that each Enter is one true.
+-- ---- Fields (cell/scene.h, "Fields") ----
+
+-- A field with key k, f's, its text in color: one line in a box as b
+-- says, the whole box the field's to press. True when this description
+-- reads its text submitted, by Enter in it or by ask: fieldtext is the
+-- text then.
 fn field k int, f ref Field, b Box, color u64 -> bool = hinted k f b color "" color
 
--- A field that shows hint in hintcolor while it is empty, true at each
--- Enter as field is. A press on it gives it the keys, and so does grab.
-fn hinted k int, f ref Field, b Box, color u64, hint str, hintcolor u64 -> bool = latin.field k f b color hint hintcolor (latin.medium ()) { _ => }
+-- A field that shows hint in hintcolor while it is empty, true as field
+-- is.
+fn hinted k int, f ref Field, b Box, color u64, hint str, hintcolor u64 -> bool = latin.field k f b color hint hintcolor (latin.medium ()) 0
+
+-- How many fields a window has at most, shown or parked: what a scene
+-- holds (cell/scene.h, SCENE_FIELDS_MAX). One past them is not shown,
+-- and the log says so.
+const FIELDS int = 8
+
+-- What the kit knows of a field: whose it is, a Field's id, 0 for a
+-- free entry; its node in the scene, 0 while it has none; whether it
+-- has text and how high its rows are, as the scene last said; the
+-- revision of its text as the program last read it; the description
+-- that last had it and the one that last parked it; news, that the
+-- scene said something of it no description has read; and the most
+-- bytes it holds, as its program says.
+type Fielded = rec
+  id u64,
+  node u32,
+  full bool,
+  high int,
+  told u32,
+  seen int,
+  parked int,
+  news bool,
+  limit int
+
+global fieldtab arr 8 Fielded = arr 8 Fielded
+global nextfield u64 = 0
+global saidfields bool = false
+
+-- A field's node is known by its record's id, whatever box it is in, so
+-- that it keeps its node, and with it its text, when its box moves.
+const FIELDKEY u64 = 0x4649454C44
+
+-- Where a parked field's node is: under the root, this far left of it.
+const PARKED f32 = -1048576.0
+
+-- The colour behind a field's selection.
+const SELECTED u64 = 0x3C003B0039003500
+
+-- The entry of the field with this id, -1 for none.
+fn fieldat id u64 -> int = {
+  for t in 0..FIELDS { if id != 0 && fieldtab[t].id == id then return t }
+  -1
+}
+
+-- Field f's entry, made when it has none, and this description's: -1
+-- when the window has FIELDS fields already.
+fn fieldfor f ref Field -> int = {
+  if f.id == 0 then {
+    nextfield = nextfield + 1
+    f.id = nextfield
+  }
+  var t = fieldat f.id
+  if t < 0 then {
+    for q in 0..FIELDS { if t < 0 && fieldtab[q].id == 0 then t = q }
+    if t < 0 then {
+      if !saidfields then print "ui: more than 8 fields in a window: the rest are not shown\n"
+      saidfields = true
+      return -1
+    }
+    fieldtab[t] = Fielded { id = f.id }
+  }
+  fieldtab[t].seen = describing
+  fieldtab[t].limit = f.limit
+  t
+}
+
+-- Whether the field with this id has something for a description to
+-- read: the keys, a paste's ticket, something the scene said, or the
+-- oldest text that waits.
+fn fieldhot id u64 -> bool = {
+  let t = fieldat id
+  focus == id || pastefor == id || t >= 0 && fieldtab[t].news || ntexts > 0 && load u64 texts 0 == id
+}
+
+-- Field f's text kept though this description shows nothing of it: its
+-- node stays in the scene, under the root and out of sight, and it has
+-- the keys no more. A field described where nothing of it shows is
+-- parked too.
+fn park f ref Field = {
+  let t = fieldat f.id
+  if t < 0 then return
+  fieldtab[t].seen = describing
+  fieldtab[t].parked = describing
+  if focus == f.id then letgo ()
+}
+
+-- The fields this description parked and did not show, each put as it
+-- was last sent, but under the root at PARKED: for changes, after it
+-- named the description's nodes.
+fn parkfields = {
+  for t in 0..FIELDS {
+    let e = ref fieldtab[t]
+    let id = int e.node
+    if e.id == 0 || e.parked != describing || id == 0 || !sent[id].live || sent[id].stamp == stamp || sent[id].key != mix FIELDKEY e.id then continue
+    var n = sent[id].n
+    n.parent = 0
+    n.x = PARKED
+    n.y = 0
+    let _ = queue (claim sent[id].key 0) n 0 0
+  }
+}
+
+-- The entries of fields that have no node and that this description
+-- did not have are free again: for changes, after its sweep.
+fn freefields = {
+  for t in 0..FIELDS {
+    let e = ref fieldtab[t]
+    let id = int e.node
+    if e.id == 0 then continue
+    if id != 0 && (!sent[id].live || sent[id].key != mix FIELDKEY e.id) then e.node = 0
+    if e.node == 0 && e.seen != describing then {
+      if focus == e.id then focus = 0
+      fieldtab[t] = Fielded { }
+    }
+  }
+}
+
+-- What the program does to its fields, which whoever sends a
+-- description's nodes sends after them (fieldout): to a field by its
+-- id, or the next part of a text asked of the node that said it. The
+-- bytes of each are fieldbytes[off..off + len]. A part asked for has
+-- the last of FIELDOUTS to itself: the scene tells a program one text
+-- at a time, and one that asks for no next part hears no other.
+type FieldOut = rec
+  id u64,
+  node u32,
+  verb scene.FieldVerb,
+  revision u32,
+  start u32,
+  end u32,
+  off int,
+  len int
+
+const FIELDOUTS int = 32
+
+global fieldouts arr 32 opt FieldOut = arr 32 opt FieldOut
+global fieldoffs arr 32 int = arr 32 int
+global nfieldouts int = 0
+global fieldbytes arr 131072 byte = arr 131072 byte
+global nfieldbytes int = 0
+global saidfieldouts bool = false
+
+fn fieldop o FieldOut, s str = {
+  let most = if o.verb == scene.FieldRead then FIELDOUTS else FIELDOUTS - 1
+  if nfieldouts >= most || nfieldbytes + s.len > fieldbytes.len || s.len > scene.FIELD_MAX then {
+    if !saidfieldouts then print "ui: more than 31 changes to fields, or 131072 bytes of them, wait for a frame, or one is of more than 65536 bytes: lost\n"
+    saidfieldouts = true
+    return
+  }
+  for i in 0..s.len { fieldbytes[nfieldbytes + i] = s[i] }
+  var q = o
+  q.off = nfieldbytes
+  q.len = s.len
+  fieldouts[nfieldouts] = Some q
+  fieldoffs[nfieldouts] = nfieldbytes
+  nfieldouts = nfieldouts + 1
+  nfieldbytes = nfieldbytes + s.len
+  changed = true
+}
+
+-- Change i's record for the scene: of node 0, which whoever sends
+-- leaves out, when its field has no node.
+fn fieldout i int -> scene.FieldDone = {
+  if let o = fieldouts[i] then {
+    var node = o.node
+    if o.id != 0 then {
+      let t = fieldat o.id
+      node = if t < 0 then 0 else fieldtab[t].node
+    }
+    return scene.FieldDone { id = node, verb = o.verb, revision = o.revision, start = o.start, end = o.end, size = u32 o.len }
+  }
+  scene.FieldDone { id = 0, verb = scene.FieldBlur }
+}
+
+-- The changes went, and their bytes are erased.
+fn fieldssent = {
+  erasebytes fieldbytes[0..nfieldbytes]
+  nfieldouts = 0
+  nfieldbytes = 0
+  saidfieldouts = false
+}
+
+-- s in place of field f's selection, as the person's own edit: what a
+-- paste gives. Nothing for a field no description has had.
+fn paste f ref Field, s str = if f.id != 0 then fieldop FieldOut { id = f.id, verb = scene.FieldInsert } s
+
+-- Field f's text asked for, as its submit chord asks: a description
+-- after this reads it submitted.
+fn ask f ref Field = if f.id != 0 then fieldop FieldOut { id = f.id, verb = scene.FieldSubmit } ""
+
+-- Bytes start..end of field f's text as the program last read it
+-- become s, moved past what the person typed since; at 0, 0, s goes
+-- before the text whatever came since.
+fn replace f ref Field, start int, end int, s str = {
+  let t = fieldat f.id
+  if t >= 0 then fieldop FieldOut { id = f.id, verb = scene.FieldEdit, revision = fieldtab[t].told, start = u32 start, end = u32 end } s
+}
+
+-- The texts the scene told that no description has read, the oldest
+-- first: each the id of its field, what it is (scene.TEXT_SUBMIT and
+-- the others), its field's revision and its length, TEXTHEAD bytes,
+-- then its bytes. ntexts whole ones are the first textsn bytes; the one
+-- being told in parts is after them, partial bytes of it here so far,
+-- -1 for none, and skipping is that it has no field or no room and is
+-- read to its end for nothing. headage is how many descriptions the
+-- oldest has waited: one no description's field reads goes after four.
+const TEXTS int = 131072
+
+const TEXTHEAD int = 24
+
+global texts arr 131072 byte = arr 131072 byte
+global textsn int = 0
+global ntexts int = 0
+global partial int = -1
+global skipping bool = false
+global headage int = 0
+
+-- The text a description read from a field, submitted, copied or cut:
+-- fieldtext[0..fieldlen], until a description reads another. tookat is
+-- the description that read it: each reads one.
+global fieldtext arr 65536 byte = arr 65536 byte
+
+global fieldlen int = 0
+global tookat int = 0
+
+-- The text read is erased: for a program that read a secret.
+fn forget = {
+  erasebytes fieldtext[0..fieldlen]
+  fieldlen = 0
+}
+
+-- The oldest text taken out of texts, the one in parts moving up with
+-- the rest, and where the last of them were erased.
+fn droptext = {
+  let n = TEXTHEAD + int (load u32 texts 16)
+  let end = textsn + (if partial >= 0 && !skipping then TEXTHEAD + partial else 0)
+  for i in n..end { texts[i - n] = texts[i] }
+  erasebytes texts[end - n..end]
+  textsn = textsn - n
+  ntexts = ntexts - 1
+  headage = 0
+}
+
+-- A part of a text the scene tells (scene.TextSaid), kept until the
+-- text is whole, and the part after it asked for.
+fn textsaid m scene.Msg = {
+  if m.len < scene.TEXT_BYTES then return
+  let t = try decode scene.TextSaid m[0..scene.TEXT_BYTES]
+  let n = int t.size
+  let total = int t.total
+  if m.len != scene.TEXT_BYTES + n || int t.offset + n > total then return
+  if t.offset == 0 then {
+    var id = u64 0
+    for q in 0..FIELDS {
+      if fieldtab[q].id != 0 && fieldtab[q].node == t.node then id = fieldtab[q].id
+    }
+    skipping = id == 0 || total > fieldtext.len || textsn + TEXTHEAD + total > TEXTS
+    if skipping && id != 0 then print "ui: a field's text of " total " bytes has no room here: lost\n"
+    partial = 0
+    if !skipping then {
+      store texts textsn id
+      store texts (textsn + 8) t.what
+      store texts (textsn + 12) t.revision
+      store texts (textsn + 16) (u32 total)
+    }
+  }
+  if partial != int t.offset then return
+  if !skipping then {
+    for i in 0..n { texts[textsn + TEXTHEAD + partial + i] = m[scene.TEXT_BYTES + i] }
+  }
+  partial = partial + n
+  if partial < total then {
+    fieldop FieldOut { node = t.node, verb = scene.FieldRead, revision = t.serial, start = u32 partial } ""
+    return
+  }
+  partial = -1
+  if skipping then return
+  textsn = textsn + TEXTHEAD + total
+  ntexts = ntexts + 1
+  changed = true
+}
+
+-- What the scene says of a field (scene.FieldSaid): whether it has
+-- text, how high its rows are and whether it has the keys, for the
+-- next description. The field the scene says has the keys has them
+-- here; one that lost them has them here no more, unless the program
+-- gave it them since (grab) and the scene has not said so yet.
+fn fieldsaid f scene.FieldSaid = {
+  for t in 0..FIELDS {
+    let e = ref fieldtab[t]
+    if e.id == 0 || e.node != f.node then continue
+    e.full = f.len > 0
+    e.high = int f.height
+    e.news = true
+    if f.flags & scene.FIELD_KEYS != 0 then {
+      focus = e.id
+      confirmed = true
+    } else if focus == e.id && confirmed then focus = 0
+    changed = true
+  }
+}
+
+-- The scene has said that the field that has the keys here has them:
+-- until then the characters typed come here (fieldkeys). The field a
+-- paste's key was typed in, and the key's ticket, until that field's
+-- description says it.
+global confirmed bool = false
+
+global pastefor u64 = 0
+global pasteticket u32 = 0
+global onebyte arr 1 byte = arr 1 byte
+
+-- The keys that wait, read for the field that has the keys, at its
+-- description: Escape takes the keys from it, and those after it are
+-- the program's; a paste's key is the field's to say, with its ticket;
+-- and until the scene has said the field has the keys, a character,
+-- which the scene sent here before it knew, is put into the field. The
+-- rest are left for the program: the scene sent them on because the
+-- field has no use for them.
+fn fieldkeys = {
+  var left = 0
+  for q in 0..keyn {
+    let code = keycodes[q]
+    let mods = keymods[q]
+    let c = character code mods
+    var mine = focus != 0
+    if !mine then { } else if code == KEY_ESC then letgo () else if mods == scene.MOD_META && code == KEY_V then {
+      pastefor = focus
+      pasteticket = keygestures[q]
+    } else if !confirmed && c != 0 then {
+      onebyte[0] = c
+      fieldop FieldOut { id = focus, verb = scene.FieldInsert } onebyte[0..1]
+    } else mine = false
+    if mine then continue
+    keycodes[left] = code
+    keymods[left] = mods
+    keygestures[left] = keygestures[q]
+    left = left + 1
+  }
+  keyn = left
+}
+
+-- Field f read by this description, its entry t: the keys it takes
+-- (grab), what the scene last said of it, the paste typed in it, and
+-- its text when the oldest that waits is its and this description has
+-- read none: true for one submitted.
+fn fieldread f ref Field, t int -> bool = {
+  let e = ref fieldtab[t]
+  e.news = false
+  if grabbing then {
+    grabbing = false
+    if focus != f.id then {
+      focus = f.id
+      confirmed = false
+      fieldop FieldOut { id = f.id, verb = scene.FieldFocus } ""
+    }
+  }
+  if focus == f.id then fieldkeys ()
+  f.full = e.full
+  f.keyed = focus == f.id
+  f.pasted = false
+  f.ticket = 0
+  f.copied = false
+  if pastefor == f.id then {
+    f.pasted = true
+    f.ticket = pasteticket
+    pastefor = 0
+  }
+  var submitted = false
+  if ntexts > 0 && tookat != describing && load u64 texts 0 == f.id then {
+    let what = load u32 texts 8
+    e.told = load u32 texts 12
+    fieldlen = int (load u32 texts 16)
+    for i in 0..fieldlen { fieldtext[i] = texts[TEXTHEAD + i] }
+    droptext ()
+    tookat = describing
+    if what == scene.TEXT_SUBMIT then submitted = true else f.copied = true
+  }
+  if f.keyed || submitted || f.copied || f.pasted then memohot = true
+  submitted
+}
 
 -- ---- Keys ----
 
@@ -1118,34 +1553,29 @@ global keymods arr 64 u32 = arr 64 u32
 global keygestures arr 64 u32 = arr 64 u32
 global keyn int = 0
 
--- A field stopped at an Enter in this description with keys after it:
--- they are kept for its next description, which is then due.
-global waiting bool = false
-
--- The kernel's KEY_* codes a field reads, and the arrows up and down,
--- which a program reads.
+-- The kernel's KEY_* codes the kit and its programs read.
 const KEY_ESC u32 = 1
 
-const KEY_BACKSPACE u32 = 14
+const KEY_TAB u32 = 15
 const KEY_ENTER u32 = 28
-const KEY_HOME u32 = 102
+const KEY_V u32 = 47
 const KEY_UP u32 = 103
 const KEY_LEFT u32 = 105
 const KEY_RIGHT u32 = 106
-const KEY_END u32 = 107
 const KEY_DOWN u32 = 108
-const KEY_DELETE u32 = 111
 
 -- The number of keys that came since the last description, or waited
--- after a field's Enter or behind a press, at most KEYS a description and
--- the rest waiting for the next, and are the program's, keycodes[0..n] and
--- keymods[0..n]: all of them while no field has the keys and none is
--- about to take them (grab), else none.
+-- behind a press, at most KEYS a description and the rest waiting for
+-- the next, and are the program's, keycodes[0..n] and keymods[0..n]:
+-- all of them while no field has the keys and none is about to take
+-- them (grab), else none. What a field that has the keys leaves of
+-- them is in keycodes[0..keyn] after its description, for a program
+-- that reads keys beside its fields.
 fn keys -> int = if focus == 0 && !grabbing then keyn else 0
 
 -- The first n of the keys taken out: the program read them. A field that
--- takes the keys in this description (grab) edits those after them, and
--- a description again does not read them twice.
+-- takes the keys in this description (grab) has the characters after
+-- them, and a description again does not read them twice.
 fn used n int = {
   let k = min n keyn
   for q in k..keyn {
@@ -1156,12 +1586,11 @@ fn used n int = {
   keyn = keyn - k
 }
 
--- No field has the keys: they are the program's (keys), those an Enter
--- left in this description too.
+-- No field has the keys: they are the program's (keys).
 fn letgo = {
+  if focus != 0 then fieldop FieldOut { id = focus, verb = scene.FieldBlur } ""
   focus = 0
   grabbing = false
-  waiting = false
 }
 
 -- The character of a key on a US keyboard, shifted when SHIFT is held: the
@@ -1583,9 +2012,9 @@ fn sametext i int, bytes str -> bool = {
 -- The nodes of this description, in the order of the calls, before
 -- their orders are given and they are compared: the node's id, its record
 -- and where its payload is in the description's (payload); where it comes in from and goes out to;
--- and how it looks in its states (want): hovered and pressed the
--- colour, 0 for as it is, or for an icon (flip) its other one, whose
--- row of the atlas is flipy.
+-- and how it looks in its states (want): hovered, pressed and keyed
+-- the colour, 0 for as it is, or for an icon hovered or pressed (flip)
+-- its other one, whose row of the atlas is flipy.
 type Out = rec
   id u32,
   n scene.Node,
@@ -1597,38 +2026,41 @@ type Out = rec
   outy f32,
   hover u64,
   pressed u64,
+  keyed u64,
   flip bool,
   flipy f32
 
 global outs buffer 4096 Out = buffer 4096 Out
 global nout int = 0
 
--- The look last sent for a node in a state, at twice its id for hovered
--- and one more for pressed: the fields of cell/scene.h's struct
--- scene_state, 0 for none, and the colour or the source.
+-- The look last sent for a node in a state, at three times its id for
+-- hovered, one more for pressed and two more for keyed: the fields of
+-- cell/scene.h's struct scene_state, 0 for none, and the colour or the
+-- source.
 type Look = rec fields u32, color u64, source arr 4 f32
 
-global looks arr 8194 Look = arr 8194 Look
+global looks arr 12291 Look = arr 12291 Look
 
 -- The node of element i queued last shows the element's states, when
--- it names any: a box its hover and pressed fills, a text's nodes its
--- inks, an icon its other one.
+-- it names any: a box its hover, pressed and keyed fills, a text's
+-- nodes its inks, an icon its other one.
 fn want i int = {
   let o = ref outs[nout - 1]
   o.hover = els[i].b.hover
   o.pressed = els[i].b.pressed
+  o.keyed = els[i].b.keyed
   if els[i].kind == IconElement && (o.hover != 0 || o.pressed != 0) then {
     o.flip = true
     o.flipy = f32 (icons.srcy (int (u32 els[i].icon)) (!els[i].white))
   }
 }
 
--- The look node j of this description is to have in state s, 0 hovered
--- and 1 pressed.
+-- The look node j of this description is to have in state s, 0 hovered,
+-- 1 pressed and 2 keyed.
 fn lookfor j int, s int -> Look = {
-  let color = if s == 0 then outs[j].hover else outs[j].pressed
+  let color = if s == 0 then outs[j].hover else if s == 1 then outs[j].pressed else outs[j].keyed
   if color == 0 then return Look { }
-  if !outs[j].flip then return Look { fields = scene.STATE_COLOR, color = color }
+  if !outs[j].flip || s == 2 then return Look { fields = scene.STATE_COLOR, color = color }
   var l = Look { fields = scene.STATE_SOURCE, source = outs[j].n.source }
   l.source[1] = outs[j].flipy
   l
@@ -1642,9 +2074,10 @@ fn samelook a Look, b Look -> bool = {
 
 -- The states' records this description sends, for the caller of
 -- changes to write after the nodes' own (frame): a node's look in each
--- state where it is not the one last sent, hovered and pressed
--- (cell/scene.h, "States"), none taking one back. Two a node at most.
-global stateouts arr 8192 scene.State = arr 8192 scene.State
+-- state where it is not the one last sent, hovered, pressed and
+-- focused (cell/scene.h, "States"), none taking one back. Three a node
+-- at most.
+global stateouts arr 12288 scene.State = arr 12288 scene.State
 
 global nstates int = 0
 
@@ -1658,16 +2091,15 @@ fn restyle = {
   styled = false
   for j in 0..nout {
     let id = int outs[j].id
-    let named = outs[j].hover != 0 || outs[j].pressed != 0
+    let named = outs[j].hover != 0 || outs[j].pressed != 0 || outs[j].keyed != 0
     if !sent[id].shown || sent[id].n.kind != outs[j].n.kind then {
-      looks[2 * id] = Look { }
-      looks[2 * id + 1] = Look { }
+      for st in 0..3 { looks[3 * id + st] = Look { } }
     }
     if !named && !sent[id].styled then continue
-    for st in 0..2 {
+    for st in 0..3 {
       let wanted = lookfor j st
-      if !samelook wanted looks[2 * id + st] then {
-        looks[2 * id + st] = wanted
+      if !samelook wanted looks[3 * id + st] then {
+        looks[3 * id + st] = wanted
         stateouts[nstates] = scene.State { id = outs[j].id, state = u32 (st + 1), fields = wanted.fields, color = wanted.color, source = wanted.source }
         nstates = nstates + 1
       }
@@ -1770,7 +2202,10 @@ fn emit i int = {
   els[i].gy = gy
   els[i].depth = if p < 0 then 0 else els[p].depth
   els[i].hidden = p >= 0 && els[p].hidden
-  if els[i].hidden then return
+  if els[i].hidden then {
+    parkhidden i
+    return
+  }
   if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll and moving boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
   let kind = els[i].kind
   if kind == TextElement then {
@@ -1860,7 +2295,7 @@ fn emit i int = {
     if moves then motion i (ref n)
     let _ = queue (claim (mix me 6) me) n 0 0
   }
-  if els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0 then {
+  if els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0 || els[i].b.keyed != 0 then {
     let flags = if !els[i].press then 0 else if els[i].b.watch then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
     if bordered then {
@@ -1874,6 +2309,24 @@ fn emit i int = {
     let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
     let _ = queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
   }
+  if els[i].fieldid != 0 then {
+    let t = fieldat els[i].fieldid
+    let padx = padw i
+    let pady = padh i
+    var id = u32 0
+    if t >= 0 && ww > 2 * padx && hh > 2 * pady && els[i].depth + 1 < scene.DEPTH_MAX then id = claim (mix FIELDKEY els[i].fieldid) me
+    if !queue id scene.Node { kind = scene.Field, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, color = els[i].color, bordercolor = SELECTED, em = latin.EM, weight = u32 (els[i].coord + std.text.variation.ONE), field = els[i].fieldflags, limit = (if t >= 0 then u32 fieldtab[t].limit else 0), line = f32 latin.LINE, padx = u16 padx, pady = u16 pady, resource = (if latin.emoji.cmap.len > 0 then std.text.noto.name () else arr 32 byte) } 0 0 then {
+      els[i].hidden = true
+      parkhidden i
+      return
+    }
+    fieldtab[t].node = id
+    els[i].node = id
+    els[i].gx = els[i].x + padx
+    els[i].gy = els[i].y + pady
+    els[i].depth = els[i].depth + 1
+    return
+  }
   if !grouped || own && !apart then return
   if empty then {
     els[i].hidden = true
@@ -1881,6 +2334,13 @@ fn emit i int = {
   }
   let g = if own then group i under 0 0 ww hh false else group i parent x y ww hh false
   if g == 0 then els[i].hidden = true
+}
+
+-- Element i is not shown: a field it is keeps its node, parked.
+fn parkhidden i int = {
+  if els[i].fieldid == 0 then return
+  let t = fieldat els[i].fieldid
+  if t >= 0 then fieldtab[t].parked = describing
 }
 
 -- The group of a box that scrolls, or clips and has a shadow, and also
@@ -2134,8 +2594,7 @@ fn swept = {
   for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp then {
       sent[id] = Sent { n = scene.Node { kind = scene.Group } }
-      looks[2 * id] = Look { }
-      looks[2 * id + 1] = Look { }
+      for st in 0..3 { looks[3 * id + st] = Look { } }
       free[(freehead + freecount) % NODES] = u16 id
       freecount = freecount + 1
     }
@@ -2217,10 +2676,11 @@ fn again = {
 -- window's size; again in it describes it once more, up to four times,
 -- and an again in the fourth makes the next frame due, as presses or
 -- keys that wait do.
--- The keys the description leaves go with it, unless a field stopped at
--- an Enter before them: they wait for the next frame, which is due.
+-- The keys the description leaves go with it, and a field's text that
+-- waits behind the one it read makes the next frame due.
 -- The description laid out, its nodes compared with what the compositor
--- holds and what differs sent, then a present.
+-- holds and what differs sent, what the program did to its fields after
+-- them, then a present.
 -- No id was free for a node while nodes of the last description that
 -- are not in this one still held theirs, or its new menus and the
 -- surfaces the scene still holds are more than the scene takes. Those
@@ -2229,9 +2689,7 @@ fn again = {
 -- their keys, and of its menus first the ones whose surfaces that left
 -- in the scene, so that the puts make no surface more than the scene
 -- takes: a new menu that had no id before may be the one not shown,
--- whichever comes first, and nothing makes the next description due,
--- which shows the menus by the calls' order again. A node that goes
--- takes what the compositor holds under it,
+-- whichever comes first. A node that goes takes what the compositor holds under it,
 -- and here it goes before this description's puts, which would have
 -- moved out what stays: so what stays under a node that goes is moved
 -- out from under it first (lifted), and nothing of it is made anew: a
@@ -2256,6 +2714,13 @@ fn frame w ref Window, body (fn) = {
       }
     }
     for i in 0..nstates { while !scene.trystate r.bytes stateouts[i] { flush w } }
+    for i in 0..nfieldouts {
+      let d = fieldout i
+      while d.id != 0 && !scene.tryfield r.bytes d fieldbytes[fieldoffs[i]..fieldoffs[i] + int d.size] {
+        flush w
+      }
+    }
+    fieldssent ()
     w.remote = Some r
   } else panic "ui: a remote frame needs a ring"
   present w
@@ -2275,7 +2740,7 @@ fn describe body (fn) = {
     if current != 0 || sunk != 0 then panic "ui: FAILED: a box not left at the end of a description: a block of it returned from the function it is in\n"
     if !redo then break
   }
-  changed = waiting || redo || inputn > 0
+  changed = redo || inputn > 0 || ntexts > 0
   relist = false
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   saidlost = lost > 0
@@ -2285,7 +2750,7 @@ fn describe body (fn) = {
   saidlong = cutrows > 0
   let t1 = cpuTicks ()
   layout ()
-  if !waiting then keyn = 0
+  keyn = 0
   buildticks = t1 - t0
   layoutticks = cpuTicks () - t1
 }
@@ -2298,8 +2763,9 @@ fn describe body (fn) = {
 -- at its place with its own, in one present (cell/scene.h, "Motion").
 -- One write of the caller's block serves all four, since a block is
 -- inlined where it is called. The nodes' looks in their states are not
--- written here: the caller writes stateouts after the nodes, which a
--- state's record needs there (frame).
+-- written here, nor what the program did to its fields: the caller
+-- writes stateouts and then fieldouts after the nodes, which their
+-- records need there (frame).
 fn changes write (fn bool, u32, scene.Node, str) = {
   let started = cpuTicks ()
   stamp = stamp + 1
@@ -2316,6 +2782,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   newmenus = 0
   lostmenus = 0
   for i in 0..count { emit i }
+  parkfields ()
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     sweep true { remove id n bytes => write remove id n bytes }
     stamp = stamp + 1
@@ -2328,6 +2795,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     renaming = true
     for i in 0..count { emit i }
     renaming = false
+    parkfields ()
   }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
@@ -2370,6 +2838,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     }
   }
   sweep false { remove id n bytes => write remove id n bytes }
+  freefields ()
   heldmenus = nmenus
   var later = 0
   for q in 0..inputn {
@@ -2405,7 +2874,10 @@ fn begin = {
   said = -1
   memoat = -1
   redo = false
-  waiting = false
+  if ntexts > 0 then {
+    headage = headage + 1
+    if headage > 4 then droptext ()
+  }
   count = 1
   sunk = 0
   lost = 0
@@ -2422,8 +2894,8 @@ fn begin = {
 -- end, that and the ends next to it (endedkeys); else the keys up to
 -- the button's next, at most KEYS, the rest waiting. A description reads
 -- a press or keys, not both: the keys after a press are read once its
--- description has given the keys to the field it is on, so that keys go
--- where the presses before them gave them. And one that read an end
+-- description has read the press, so that keys go where the presses
+-- before them gave them. And one that read an end
 -- reads nothing after it: what a click after the end opens is a menu
 -- anew, of the description after the one that let the ended one go.
 fn readinputs = {
@@ -2440,11 +2912,7 @@ fn readinputs = {
     while reading && take < inputn && (inputs[take].kind == PressInput || inputs[take].kind == ReleaseInput) {
       let i = inputs[take]
       take = take + 1
-      if i.kind == PressInput then {
-        held = i.owner
-        latin.pressed = i.owner
-        latin.pressx = int i.x
-      } else {
+      if i.kind == PressInput then held = i.owner else {
         held = 0
         click = i.owner
         reading = false
@@ -2525,17 +2993,14 @@ global down u64 = 0
 type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3
 
 -- What no description has read yet: a key; the left button down on a
--- press, owner its key and x where, in the text the press shows as it
--- was shown, scrolled (latin.scrolled); the button up, owner the
--- press's key when it is a click, else 0; or a menu the compositor
--- ended, owner its key.
+-- press, owner its key; the button up, owner the press's key when it
+-- is a click, else 0; or a menu the compositor ended, owner its key.
 type Input = rec
   kind InputKind,
   owner u64,
   code u32,
   mods u32,
-  gesture u32,
-  x i32
+  gesture u32
 
 -- The inputs that wait for descriptions, in the order they came
 -- (readinputs). 128 of the buttons and the keys: two input writes of
@@ -2574,8 +3039,9 @@ fn enqueue i Input, n int = {
 fn grab = { grabbing = true }
 
 -- A message from the compositor: a frame shown, the tile's new size, the
--- pointer, a key, a scroll group moved, a menu ended, or a refusal,
--- which is a bug of the kit's and ends the cell.
+-- pointer, a key, a scroll group moved, a menu ended, what a field
+-- says, a part of a field's text, or a refusal, which is a bug of the
+-- kit's and ends the cell.
 fn handle m scene.Msg = {
   if let kind = scene.kind m then {
     if kind == scene.MsgFrame then {
@@ -2604,7 +3070,7 @@ fn handle m scene.Msg = {
     } else if kind == scene.MsgEnded then {
       let id = int (try decode scene.Ended m).node
       if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface then enqueue Input { kind = EndedInput, owner = sent[id].owner } 1
-    } else if kind == scene.MsgRefused then {
+    } else if kind == scene.MsgField then fieldsaid (try decode scene.FieldSaid m) else if kind == scene.MsgText then textsaid m else if kind == scene.MsgRefused then {
       let r = try decode scene.Refused m
       print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
       panic "ui: FAILED: a refusal\n"
@@ -2635,7 +3101,7 @@ fn pointer p scene.Pointer = {
     changed = true
   } else if p.what == scene.PointerDown && left then {
     let before = inputn
-    enqueue Input { kind = PressInput, owner = owner, x = i32 p.x + i32 (latin.scrolled owner) } 2
+    enqueue Input { kind = PressInput, owner = owner } 2
     if inputn > before then down = owner
   } else if p.what == scene.PointerUp && left && down != 0 then {
     let inside = p.x >= 0 && p.y >= 0 && p.x < sent[id].n.w && p.y < sent[id].n.h

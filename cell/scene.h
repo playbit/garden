@@ -60,6 +60,11 @@
 /* How far inside the display's edges the compositor keeps a surface, in
  * units: a menu at an edge is still seen to end. */
 #define SCENE_SURFACE_EDGE 4.0f
+/* A client's text fields at once, and the most bytes one holds: the
+ * compositor keeps every field's text, 3.5 MiB for seven clients' at
+ * these, and a prompt with a pasted log fits one. */
+#define SCENE_FIELDS_MAX     8
+#define SCENE_FIELD_TEXT_MAX 65536
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -132,6 +137,86 @@
  * keeps the pointer until it is up, and a key held since then goes on to
  * its client (docs/m5.md 4). */
 #define SCENE_NODE_SURFACE 7
+/* Fields. A FIELD is text that the compositor holds, draws and edits: a
+ * key pressed while the field has the keys is applied and drawn in the
+ * compositor's turn, with no turn of the field's client. The node is
+ * the rectangle w x h, all of it the field's to press. Its text starts
+ * pad_x in and pad_y down and is drawn in color, in rows `line` units
+ * high, at the em and the weight a GLYPH_RUN says them by, clipped to
+ * the rectangle; border_color is what is behind a selection.
+ * resource is zero, or the name of the COLOR_FONT resource whose
+ * glyphs the field draws for the text that font has, among its other
+ * glyphs: the one colour font the compositor has shaping tables for
+ * (src/std/text/noto.g), which it reads from the client's own bytes of
+ * it, since they hashed to that name. A name the client did not send,
+ * or any other resource's, is refused with SCENE_REASON_RESOURCE.
+ * field is SCENE_FIELD_* and limit the most bytes of text, 0 for
+ * SCENE_FIELD_TEXT_MAX. flags is zero. A client has SCENE_FIELDS_MAX at
+ * most: one more is refused with SCENE_REASON_FULL.
+ *
+ * The text is UTF-8 with no control character but the tab and, in a
+ * MULTI field, the line feed. It is the node's while the node is a
+ * field: a put of the node keeps it and lays it out by the node's new
+ * numbers, and a delete, or a put of the node as another kind, erases
+ * it. A MULTI field wraps at its width and its rows scroll under the
+ * wheel; any other is one row that scrolls to its caret. A SECRET field
+ * shows a dot for each grapheme, keeps no step to undo and says nothing
+ * of its text to the inspector.
+ *
+ * The keys. A press on a field gives its client the keys, as a press on
+ * a SCENE_NODE_INPUT node does, and chooses the field; a press on
+ * any other node leaves the client's chosen field as it was, and the
+ * client says when none is to have them (SCENE_FIELD_BLUR). While the
+ * client has the keys, a key pressed is its chosen field's: the
+ * characters of a US keyboard, the moves by grapheme, word, row and
+ * text with and without Shift, the deletions, select all, undo and redo
+ * (the list is in src/std/scene/field.g, at `key`). The client hears
+ * nothing of such a key, nor of its repeats and its release, and
+ * nothing of the pointer on a field: a press puts the caret, a second
+ * in a row takes the word and a third all of it, and a drag selects.
+ * Enter is a submit in a field of one row, and a line feed in a MULTI
+ * field unless it says ENTER, where Enter is a submit and Shift-Enter
+ * the line feed; Command-Enter is a submit in any. What a field has no
+ * use for goes on to the client as a KEY message whose node is the
+ * field: Tab, Escape, a chord it does not know, and the chord of a
+ * paste, with its ticket, for the client to redeem and INSERT.
+ *
+ * What the client hears. SCENE_MSG_FIELD when a field of its gets or
+ * loses the keys, when its text becomes empty or stops being, and when
+ * the height of its rows changes: never for a character that changes
+ * none of those. SCENE_MSG_TEXT at a submit, with all of the field's
+ * text, and at a copy or a cut, with its selection: the clipboard is
+ * the client's to write. A text comes in parts of SCENE_TEXT_PART_MAX
+ * bytes at most, the first unasked and each one after it when the
+ * client asks (SCENE_FIELD_READ). A client is told one text at a time:
+ * a submit that comes before the last part of another went waits, and
+ * takes what its field holds then; a copy or a cut is dropped. A TAKE
+ * field is emptied as its submit takes the text, so that what is typed
+ * after it is the next text's. Both messages are sent after the input
+ * that caused them, once a turn of the compositor, and one a full queue
+ * has no room for is kept and sent later.
+ *
+ * What the client does is a SCENE_RECORD_FIELD, a struct scene_field_op
+ * and its bytes. A field's revision counts its edits, and the messages
+ * say it: an EDIT names the revision its client read, and the
+ * compositor moves it past the edits made since, so that a client that
+ * rewrites what it read does not undo what the person typed meanwhile.
+ * A record is refused for what its client could have known: a node
+ * that is no field of its or a part that no text has (ID), a revision
+ * the field never had (NUMBER), an EDIT's bytes that are not text the
+ * field holds or a size past the record (TEXT), a verb that is none
+ * (KIND). What it could not know is dropped with a line on the log: an
+ * EDIT against a revision older than the last 32 edits or one the
+ * field has no room for, and an INSERT, whose bytes are a clipboard's,
+ * that is not text the field holds or is more than it has room for.
+ *
+ * The compositor erases a field's text when the field goes, a text it
+ * told when its last part went, and the bytes of a record once used. */
+#define SCENE_NODE_FIELD   8
+#define SCENE_FIELD_MULTI  0x1 /* wraps at its width and takes line feeds */
+#define SCENE_FIELD_ENTER  0x2 /* MULTI: Enter is a submit, Shift-Enter a line feed */
+#define SCENE_FIELD_SECRET 0x4 /* a dot a grapheme, no undo, no text to the inspector */
+#define SCENE_FIELD_TAKE   0x8 /* a submit empties it */
 struct scene_placement {
     uint32_t id;
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
@@ -268,12 +353,16 @@ struct scene_node {              /* 192 bytes, then text_size bytes: UTF-8, or g
     uint32_t duration_ms;  /* with a curve: how long the motion takes; else zero */
     uint32_t text_size;    /* TEXT or GLYPH_RUN payload bytes, 0..SCENE_TEXT_MAX */
     uint32_t cell;         /* CELL: the cell whose client it shows */
-    uint8_t  resource[32]; /* IMAGE paint, text font, outline or glyph run: the hash; else zero */
+    uint8_t  resource[32]; /* IMAGE paint, text font, outline, glyph run, or a FIELD's colour font:
+                            * the hash; else zero */
     float    bounce;       /* CURVE_SPRING: -SCENE_BOUNCE_MAX to SCENE_BOUNCE_MAX; else zero */
     uint32_t said_size;    /* glyph run: the payload's last bytes, the UTF-8 it shows; else zero */
     float    blur;         /* box, COLOR paint, no border: its Gaussian's standard deviation; */
                            /* 0 for a box with an edge */
-    uint32_t reserved[4];  /* zero: what docs/ui_plan.md's later steps name */
+    uint32_t field;        /* FIELD: SCENE_FIELD_*; else zero */
+    uint32_t limit; /* FIELD: the most bytes of text, 0 for SCENE_FIELD_TEXT_MAX; else zero */
+    float    line;  /* FIELD: a row's height in units, 1..1024; else zero */
+    uint16_t pad_x, pad_y; /* FIELD: how far in from the box its text is; else zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
@@ -301,7 +390,8 @@ struct scene_tree_header { /* 128 bytes */
     uint32_t buttons;                /* a bit per SYS_BUTTON_* held */
     uint32_t modifiers;              /* SCENE_MOD_* */
     uint32_t under_cell, under_node; /* the node under the pointer; node 0 for none */
-    uint32_t focus_cell, focus_node; /* where keys go */
+    uint32_t focus_cell, focus_node; /* where keys go: the client's chosen FIELD, else the node a
+                                        press gave them to */
     uint32_t grab_cell, grab_node;   /* held by a button */
     uint32_t write_us;               /* what this write took, the records and the trailer */
     uint8_t  pad[48];
@@ -313,12 +403,17 @@ struct scene_tree_node {   /* 504 bytes */
     float    x, y;         /* the node's origin on the display */
     float    vis_x, vis_y; /* what the clip leaves visible of it; 0 by 0 for nothing */
     float    vis_w, vis_h;
-    uint32_t depth; /* 0 for a child of the client's root */
-    float    scroll_x,
-        scroll_y; /* GROUP: its scroll as the frame drew it, the wheel's and the motion's */
+    uint32_t depth;              /* 0 for a child of the client's root */
+    float    scroll_x, scroll_y; /* GROUP: its scroll as the frame drew it, the wheel's and the
+                                  * motion's. FIELD: its text's scroll */
     uint32_t bar; /* 0: a client's node. 1, 2: the scene's own, a part of the scrollbar
                    * of the group node.id along y, x: a BOX as the scene drew it */
-    struct scene_node node; /* as the client put it; payload: text_size bytes in text */
+    /* As the client put it; payload: text_size bytes in text. A FIELD's
+     * text_size and said_size are the compositor's: text is the length
+     * of the field's text, its selection's anchor and its caret, three
+     * uint32_t in bytes, then the first said_size bytes of the text,
+     * whole characters, and none of a SECRET field's. */
+    struct scene_node node;
     uint8_t           text[SCENE_TEXT_MAX];
     uint64_t          incarnation; /* dynamic CLIENT from init, zero for a boot client */
 };
@@ -363,21 +458,27 @@ struct scene_ring {
 #define SCENE_RECORD_NODE_DELETE 2 /* a uint32_t id: the node and its subtree go */
 #define SCENE_RECORD_PAD         3 /* nothing: fills the ring to its end */
 #define SCENE_RECORD_NODE_STATE  4 /* a struct scene_state: how a node looks in a state */
+#define SCENE_RECORD_FIELD       5 /* a struct scene_field_op and its bytes: "Fields" */
 
 /* States. A node that takes input is hovered while the pointer is on it,
  * and pressed while a button that went down on it is held; while one is
  * held, the node it went down on is the one hovered, wherever the
- * pointer is, and no other is. The node, and what is under it, may each
+ * pointer is, and no other is. A FIELD is focused while it has the
+ * keys: while it is its client's chosen one and the keys are that
+ * client's ("Fields"). The node, and what is under it, may each
  * say how they look then: a state's record names the fields it has in
  * place of the node's own, and the scene shows those while the state
- * lasts, pressed before hovered. When the pointer or a button changes
+ * lasts, pressed before focused and focused before hovered. When the
+ * pointer, a button or the keys change
  * a node's state it goes from one look to the other by the node's own
  * curve (Motion), an image's source at once, and the client is told
  * nothing of it. A group that says SCENE_NODE_STATES is
- * hovered while the pointer is on a node in it, however deep, and
- * pressed while a button holds one, and everything under it, down to
+ * hovered while the pointer is on a node in it, however deep,
+ * pressed while a button holds one and focused while a field in it has
+ * the keys, and everything under it, down to
  * the next such group, shows the group's states: a button's label
- * beside its box. A node under no such group shows its own. A node is
+ * beside its box, a field's box around its text. A node under no such
+ * group shows its own. A node is
  * in a state by where it is in the tree now: one put or moved under
  * such a group is in its states from then, and one moved out no longer.
  * Its own put takes it to the look it has there by the put's curve, as
@@ -392,20 +493,43 @@ struct scene_ring {
  * source the node's image no longer holds, after a put gave it another,
  * is not shown. What the record's fields do not name is zero. A record
  * with no fields takes that state's look back, and a node's delete, or
- * a put of it as another kind, takes both. */
+ * a put of it as another kind, takes them all. */
 #define SCENE_STATE_HOVER 1
 #define SCENE_STATE_PRESS 2
+#define SCENE_STATE_FOCUS 3
 /* What a state has in place of the node's own. */
 #define SCENE_STATE_COLOR  0x1 /* color */
 #define SCENE_STATE_SOURCE 0x2 /* an IMAGE paint's source */
 
 struct scene_state {    /* 40 bytes */
     uint32_t id;        /* the node, which is there */
-    uint32_t state;     /* SCENE_STATE_HOVER or SCENE_STATE_PRESS */
+    uint32_t state;     /* SCENE_STATE_HOVER, SCENE_STATE_PRESS or SCENE_STATE_FOCUS */
     uint32_t fields;    /* SCENE_STATE_COLOR, SCENE_STATE_SOURCE: which follow; 0 for none */
     uint32_t reserved;  /* zero */
     uint64_t color;     /* as a node's */
     float    source[4]; /* as a node's */
+};
+
+/* What a client does to a field of its ("Fields"). */
+#define SCENE_FIELD_EDIT 1   /* bytes start..end of the text as it was at revision become */
+                             /* the bytes; with end 0, the bytes go before the text */
+#define SCENE_FIELD_INSERT 2 /* the bytes in place of the selection, as the person's own */
+                             /* edit, which undoes: a paste */
+#define SCENE_FIELD_FOCUS 3  /* the field is its client's chosen one, with all of its */
+                             /* text selected when start is SCENE_FIELD_ALL */
+#define SCENE_FIELD_BLUR   4 /* it is chosen no more, if it was */
+#define SCENE_FIELD_SUBMIT 5 /* as its submit's key */
+#define SCENE_FIELD_READ   6 /* the part from start of the text whose serial is revision */
+#define SCENE_FIELD_ALL    1
+
+struct scene_field_op { /* 24 bytes, then size bytes */
+    uint32_t id;        /* the node, a field of the client's; READ: any */
+    uint32_t verb;      /* SCENE_FIELD_EDIT to SCENE_FIELD_READ */
+    uint32_t revision;  /* EDIT: the revision start and end are of. READ: the text's serial */
+    uint32_t start;     /* EDIT: the first byte. FOCUS: 0 or SCENE_FIELD_ALL. READ: the */
+                        /* part's offset, where the part before it ended */
+    uint32_t end;       /* EDIT: one past the last byte */
+    uint32_t size;      /* EDIT, INSERT: the bytes that follow; else zero */
 };
 
 struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
@@ -462,6 +586,8 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_NEXT 11
 #define SCENE_MSG_ENDED \
     12 /* compositor to client: a surface of its was ended (SCENE_NODE_SURFACE) */
+#define SCENE_MSG_FIELD 13 /* compositor to client: a field of its is another ("Fields") */
+#define SCENE_MSG_TEXT  14 /* compositor to client: a part of a field's text ("Fields") */
 
 /* What a client sends the compositor, each kind in one layout, so that a
  * compositor in the language receives them as one record (docs/lang.md 3,
@@ -557,6 +683,35 @@ struct scene_msg_ended { /* 8 bytes */
     uint32_t node;       /* the surface */
 };
 
+#define SCENE_FIELD_KEYS 1 /* the field has the keys */
+
+struct scene_msg_field { /* 24 bytes */
+    uint32_t kind;       /* SCENE_MSG_FIELD */
+    uint32_t node;       /* the field */
+    uint32_t revision;   /* its text's */
+    uint32_t len;        /* its text's bytes */
+    float    height;     /* its rows', in units */
+    uint32_t flags;      /* SCENE_FIELD_KEYS, or 0 */
+};
+
+#define SCENE_TEXT_SUBMIT 1 /* all of the field's text, at its submit */
+#define SCENE_TEXT_COPY   2 /* its selection */
+#define SCENE_TEXT_CUT    3 /* its selection, which it has no more */
+/* The most bytes of text one message carries: with the record it is
+ * within SYS_MSG_MAX. */
+#define SCENE_TEXT_PART_MAX 3840
+
+struct scene_msg_text { /* 32 bytes, then size bytes */
+    uint32_t kind;      /* SCENE_MSG_TEXT */
+    uint32_t node;      /* the field */
+    uint32_t what;      /* SCENE_TEXT_* */
+    uint32_t serial;    /* the text's, which a READ for its next part names */
+    uint32_t revision;  /* the field's when the text was taken */
+    uint32_t total;     /* the text's bytes */
+    uint32_t offset;    /* this part's place in it */
+    uint32_t size;      /* this part's bytes: the text is whole at offset + size == total */
+};
+
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
 #define SCENE_REFUSED_RESOURCE 2 /* seq is 0; the bytes did not hash to the name */
 #define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made; a RING */
@@ -594,8 +749,8 @@ struct scene_msg_refused {
 
 /* What the compositor sends back, as cell_scene_event hands it over. */
 union scene_reply {
-    uint32_t kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER, _KEY, _SCROLLED, _ENDED, or, */
-                   /* to a client that follows its tile's size, an unasked _INFO     */
+    uint32_t kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER, _KEY, _SCROLLED, _ENDED, _FIELD, */
+                   /* _TEXT, or, to a client that follows its tile's size, an unasked _INFO */
     struct scene_msg_info     info;
     struct scene_msg_frame    frame;
     struct scene_msg_refused  refused;
@@ -603,6 +758,8 @@ union scene_reply {
     struct scene_msg_key      key;
     struct scene_msg_scrolled scrolled;
     struct scene_msg_ended    ended;
+    struct scene_msg_field    field;
+    struct scene_msg_text     text;
 };
 
 /* cell_scene_open, once, with the boot info: the ring made and sent, the
@@ -640,6 +797,9 @@ char cell_key_char(uint32_t code, uint32_t modifiers);
 
 _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(offsetof(struct scene_node, blur) == 172, "a node's blur is at 172");
+_Static_assert(offsetof(struct scene_node, field) == 176, "a node's field flags are at 176");
+_Static_assert(offsetof(struct scene_node, pad_y) == 190, "a node's last field is at 190");
+_Static_assert(sizeof(struct scene_field_op) == 24, "a field's record is 24 bytes");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
@@ -652,6 +812,11 @@ _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
 _Static_assert(sizeof(struct scene_msg_ended) == 8, "an ended message is 8 bytes");
+_Static_assert(sizeof(struct scene_msg_field) == 24, "a field message is 24 bytes");
+_Static_assert(sizeof(struct scene_msg_text) == 32, "a text message's record is 32 bytes");
+_Static_assert(
+    sizeof(struct scene_msg_text) + SCENE_TEXT_PART_MAX <= SYS_MSG_MAX,
+    "a text's part fits a message");
 _Static_assert(sizeof(struct scene_tree_header) == 128, "the tree's header is 128 bytes");
 _Static_assert(sizeof(struct scene_tree_node) == 504, "a tree record is 504 bytes");
 _Static_assert(

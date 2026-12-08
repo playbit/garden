@@ -49,6 +49,10 @@ const DARK u64 = 0x3C00340034003400
 const BLUE u64 = 0x3C003B3334CD2800
 
 const RED u64 = 0x3C00280030003A00
+
+-- A field's box while its field has the keys.
+const KEYED u64 = 0x3C003B9A3A6639C3
+
 const HALFBLUE u64 = 0x38003B3334CD2800
 
 -- The page shown, and whether the Motion page's things are moved.
@@ -57,9 +61,9 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 8
+const PAGES int = 9
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else "Menus"
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else "Fields"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -114,7 +118,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else menus ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else fields ()
     }
   }
 }
@@ -568,4 +572,90 @@ fn choose n int = {
   moreopen = false
   edgeopen = false
   std.ui.again ()
+}
+
+-- ---- Fields ----
+
+-- The Fields page's three fields, what the gallery keeps of what a field
+-- copied or cut, which is its own clipboard, the note last sent, that
+-- the line's text was asked for to be put back in capitals, and that
+-- the field of many lines takes the keys at its next description.
+global line std.ui.Field = std.ui.Field { }
+
+global secret std.ui.Field = std.ui.Field { limit = 32 }
+global note std.ui.Field = std.ui.Field { }
+global clip buffer 256 byte = buffer 256 byte
+global sent buffer 256 byte = buffer 256 byte
+global capitals bool = false
+global tonote bool = false
+
+-- The first 256 bytes of the text a field's description read, in b.
+fn keep b ref buffer 256 byte = {
+  trim b
+  for i in 0..std.ui.fieldlen { if i < 256 then push b std.ui.fieldtext[i] }
+}
+
+-- What a field says of itself: whether it has text, and the keys.
+fn says f ref std.ui.Field = {
+  std.ui.text (if f.full then "has text" else "empty") GREY
+  if f.keyed then std.ui.text "has the keys" INK
+}
+
+-- Fields (std.ui, "Fields"; cell/scene.h, "Fields"): the scene edits
+-- them, and the program hears of a field only where it starts or stops
+-- being empty, its rows change or it takes or loses the keys. A line,
+-- whose text a button asks for and puts back in capitals where the
+-- person left it, moved past what was typed meanwhile; a copy or a cut
+-- in it goes to the gallery's own clipboard, which a paste's key and a
+-- button put in, and a press on either leaves the keys where they
+-- are; a secret line of at most 32 bytes, shown as dots; and
+-- a field of many lines that grows to six rows and gives its text away
+-- at Enter, as a composer does, with a button that gives it the keys.
+fn fields = {
+  use std.ui std.scene
+  heading "A line"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
+    if ui.hinted 1 (ref line) ui.Box { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4, curve = scene.EaseOut, duration = 150 } INK "Type here" GREY && capitals then {
+      capitals = false
+      var upper = buffer 256 byte
+      for i in 0..ui.fieldlen {
+        let b = ui.fieldtext[i]
+        if i < 256 then push upper (if b >= 97 && b <= 122 then b - 32 else b)
+      }
+      if ui.fieldlen <= 256 then ui.replace (ref line) 0 ui.fieldlen upper
+    }
+    if line.copied then keep (ref clip)
+    if line.pasted then ui.paste (ref line) clip
+    if button 600 "Capitals" then {
+      capitals = true
+      ui.ask (ref line)
+    }
+    if button 601 "Paste" then ui.paste (ref line) clip
+    says (ref line)
+  }
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 6 } {
+    ui.text "copied:" GREY
+    ui.cut clip INK ui.Start
+  }
+  heading "A secret"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
+    let _ = ui.latin.field 2 (ref secret) ui.Box { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4 } INK "At most 32 bytes" GREY (ui.latin.medium ()) scene.FIELD_SECRET
+    says (ref secret)
+  }
+  heading "Many lines"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Start } {
+    if tonote then {
+      ui.grab ()
+      tonote = false
+    }
+    if ui.latin.field 3 (ref note) ui.Box { w = 320, minh = 40, maxh = 118, padx = 8, pady = 11, color = STRIPE, keyed = KEYED, radius = 8 } INK "Write a note. Enter sends it." GREY (ui.latin.medium ()) (scene.FIELD_MULTI | scene.FIELD_ENTER | scene.FIELD_TAKE) then keep (ref sent)
+    if note.copied then keep (ref clip)
+    if note.pasted then ui.paste (ref note) clip
+    if button 602 "Give it the keys" then {
+      tonote = true
+      ui.again ()
+    }
+    says (ref note)
+  }
+  if sent.len > 0 then bubble sent
 }

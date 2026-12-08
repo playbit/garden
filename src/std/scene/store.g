@@ -95,8 +95,8 @@ fn clearnodes k int = {
   roots[k] = 0
   lively[k] = false
   barsdrop k
-  pointed[2 * k] = Pointed { }
-  pointed[2 * k + 1] = Pointed { }
+  field.clear k
+  for s in 0..3 { pointed[3 * k + s] = Pointed { } }
   var kept = 0
   for e in 0..nends {
     if ends[e].slot != k then {
@@ -202,13 +202,15 @@ fn freesubtree k int, id u32 = {
   stack[0] = u16 id
   while sp != 0 {
     sp = sp - 1
-    let i = node k (u32 stack[sp])
+    let here = u32 stack[sp]
+    let i = node k here
     var ch = u32 nodes[i].firstchild
     while ch != 0 {
       stack[sp] = u16 ch
       sp = sp + 1
       ch = u32 nodes[node k ch].nextsibling
     }
+    if nodes[i].n.kind == Field then field.drop (field.of k here)
     nodes[i].used = false
     nodes[i].firstchild = 0
     nodes[i].nextsibling = 0
@@ -417,6 +419,17 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   }
   if r.flags & NODE_SCROLL != 0 && (r.kind != Group || r.w == 0 || r.h == 0) then return BadKind
   if r.kind == Surface && (r.flags != 0 || r.w == 0 || r.h == 0) then return BadKind
+  if r.kind == Field then {
+    if r.flags != 0 || r.line < 1 || r.line > 1024 || int r.limit > FIELD_MAX then return BadKind
+    if r.w < f32 (2 * int r.padx + 1) || r.h < f32 (2 * int r.pady + 1) then return BadNumber
+    if r.field & (0xFFFFFFFF ^ (FIELD_MULTI | FIELD_ENTER | FIELD_SECRET | FIELD_TAKE)) != 0 then return BadKind
+    if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource
+    if !samename r.resource (arr 32 byte) then {
+      let ri = resourceof k r.resource
+      if ri < 0 || resources[ri].r.kind != u32 ColorFontResource || !samename r.resource (text.noto.name ()) then return BadResource
+      resource = ri + 1
+    }
+  }
   if r.parent == r.id || r.parent != 0 && nodeof k r.parent < 0 then return BadParent
   if r.parent != 0 && nodes[node k r.parent].n.kind == Cell then return BadParent
   var steps = 0
@@ -431,6 +444,9 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if depthof k r.parent + below > DEPTH_MAX then return BadParent
   let same = nodes[i].used && nodes[i].n.kind == r.kind
   if r.kind == Surface && !same && surfaces k >= SURFACES then return BadFull
+  let entry = if r.kind == Field then field.make k r.id else -1
+  if r.kind == Field && entry < 0 then return BadFull
+  if nodes[i].used && nodes[i].n.kind == Field && !same then field.drop (field.of k r.id)
   if nodes[i].used then unlink k r.id
   var was = arr 18 f32
   if same then was = look i nodes[i].n else {
@@ -454,6 +470,10 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     if underended k r.parent then endsurface i else endothers k r.id
   }
   if scrolled && r.flags & NODE_SCROLL == 0 then { let _ = barof i }
+  if entry >= 0 then {
+    text.fontinit ()
+    field.style entry r.field (int r.limit) (int r.weight - text.variation.ONE) (int (r.em * 64)) (int (r.line + 0.5)) (int (r.w * 64) - 128 * int r.padx) (int r.h - 2 * int r.pady) (int r.padx) (int r.pady) (resource != 0)
+  }
   if same then move i was (look i r) r.curve r.duration r.bounce
   if nodes[i].moving || r.flags & NODE_EXIT != 0 then lively[k] = true
   NoReason
@@ -473,7 +493,7 @@ fn extent v f32 -> bool = v >= 0 && v <= UNIT_MAX
 -- Whether every number of a node's is one it may carry.
 fn numbers r scene.Node -> bool = {
   if !position r.x || !position r.y || !extent r.w || !extent r.h || !position r.scrollx || !position r.scrolly then return false
-  if !extent r.contentw || !extent r.contenth || !extent r.border || !extent r.em || !extent r.blur then return false
+  if !extent r.contentw || !extent r.contenth || !extent r.border || !extent r.em || !extent r.blur || !extent r.line then return false
   if !(r.bounce >= -BOUNCE_MAX && r.bounce <= BOUNCE_MAX) then return false
   for i in 0..4 { if !extent r.radii[i] || !position r.source[i] then return false }
   true
@@ -487,18 +507,19 @@ fn numbers r scene.Node -> bool = {
 fn plain r scene.Node -> bool = {
   let box = r.kind == Box
   let image = box && r.paint == ImagePaint
-  for i in 0..4 { if r.reserved[i] != 0 then return false }
+  let field = r.kind == Field
+  if !field && (r.field != 0 || r.limit != 0 || r.line != 0 || r.padx != 0 || r.pady != 0) then return false
   if r.blur != 0 && (!box || image || r.border != 0 || r.bordercolor != 0) then return false
   if r.kind != GlyphRun && r.saidsize != 0 then return false
   for i in 0..4 {
     if !image && r.source[i] != 0 then return false
     if !box && r.kind != Cell && r.radii[i] != 0 then return false
   }
-  if !box && (r.bordercolor != 0 || r.border != 0 || r.paint != ColorPaint) then return false
+  if !box && (r.bordercolor != 0 && !field || r.border != 0 || r.paint != ColorPaint) then return false
   if (r.kind == Group || r.kind == Cell || r.kind == Surface || image) && r.color != 0 then return false
   if r.kind != Group && (r.scrollx != 0 || r.scrolly != 0) then return false
   if r.flags & NODE_SCROLL == 0 && (r.contentw != 0 || r.contenth != 0) then return false
-  if r.kind != GlyphRun && (r.em != 0 || r.weight != 0) then return false
+  if r.kind != GlyphRun && !field && (r.em != 0 || r.weight != 0) then return false
   if r.kind == Text && (r.w != 0 || r.h != 0) then return false
   if r.curve == NoCurve && r.duration != 0 || r.curve != Spring && r.bounce != 0 then return false
   if r.kind == Group || r.kind == Cell || r.kind == Surface || box && !image then {
@@ -639,6 +660,7 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
       if v >> 48 > 0x3C00 then store o (i * 8) (clampalpha v)
     }
   }
+  if r.kind == u32 ColorFontResource && samename hash (text.noto.name ()) then field.faces[k] = text.noto.open o[0..int r.size]
   if held >= 0 then {
     resources[held].sent[k] = true
     return Admit { Shared, held, ticks }
@@ -665,6 +687,7 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
 -- Scene k has resource i no more; with no sender left the resource is
 -- no more.
 fn unsend i int, k int = {
+  if resources[i].r.kind == u32 ColorFontResource && samename resources[i].r.hash (text.noto.name ()) then field.faces[k] = text.noto.Face { }
   resources[i].sent[k] = false
   var any = false
   for j in 0..SCENES { if resources[i].sent[j] then any = true }
@@ -980,7 +1003,7 @@ fn within v float, lim float -> float = if !(v >= -lim) then -lim else if v > li
 -- the put places it. The colors at rest are
 -- where was has them and not where they last moved to: a node's look
 -- changes with the tree and the pointer with no motion of its own
--- (statesof), and the next motion starts from what is on screen.
+-- (instate), and the next motion starts from what is on screen.
 fn move i int, was arr 18 f32, to arr 18 f32, curve Curve, duration u32, bounce f32 = {
   let unit = float period / 1000000000
   for g in 0..TRACKS {
@@ -1014,18 +1037,19 @@ fn move i int, was arr 18 f32, to arr 18 f32, curve Curve, duration u32, bounce 
 
 -- How a node looks in a state (cell/scene.h, struct scene_state): which
 -- of its color and its image's source the state has in place of the
--- node's own. A node has two, at twice its index and one more: hovered
--- and pressed.
+-- node's own. A node has three, at three times its index and the state
+-- less one more: hovered, pressed and focused.
 type Style = rec fields u32, color u64, source arr 4 f32
 
-global styles arr 57344 Style = arr 57344 Style
+global styles arr 86016 Style = arr 86016 Style
 
--- The node of a scene the pointer is on, and the one a button holds,
--- as a host last said (point): its id and its lifetime, id 0 for none.
--- At twice the scene and one more.
+-- The node of a scene the pointer is on, the one a button holds, and
+-- the field that has the keys, as a host last said (point, keyed): its
+-- id and its lifetime, id 0 for none. At three times the scene and the
+-- state less one more.
 type Pointed = rec id u32, lifetime u64
 
-global pointed arr 14 Pointed = arr 14 Pointed
+global pointed arr 21 Pointed = arr 21 Pointed
 
 -- The node p names in scene k while it is still that node, else 0.
 fn live k int, p Pointed -> u32 = {
@@ -1060,25 +1084,26 @@ fn inside k int, top u32, id u32 -> bool = {
   false
 }
 
--- The states node i is in now, STATE_HOVER and STATE_PRESS: those of
--- the node whose states it shows, which is hovered while the node the
--- pointer is on is it or under it, and pressed while the node a button
--- holds is. They are not kept: they are by the tree as it is, so a node
+-- Whether node i is in state s now, STATE_HOVER, STATE_PRESS or
+-- STATE_FOCUS, by the node whose states it shows: hovered while the
+-- node the pointer is on is that one or under it, pressed while the
+-- node a button holds is, and focused while the field that has the
+-- keys is. A state is not kept: it is by the tree as it is, so a node
 -- put, moved or deleted since needs nothing done.
-fn statesof i int -> u32 = {
+fn instate i int, s u32 -> bool = {
   let k = i / NODES
-  if pointed[2 * k].id == 0 && pointed[2 * k + 1].id == 0 then return 0
-  let g = ownerof k nodes[i].n.id
-  (if inside k g (live k pointed[2 * k]) then STATE_HOVER else 0) | (if inside k g (live k pointed[2 * k + 1]) then STATE_PRESS else 0)
+  let p = live k pointed[3 * k + int s - 1]
+  p != 0 && inside k (ownerof k nodes[i].n.id) p
 }
 
--- The style node i shows now: the pressed one before the hovered, of
--- the states it is in and has a look for, or -1.
+-- The style node i shows now: the pressed one before the focused, and
+-- that before the hovered, of the states it is in and has a look for,
+-- or -1.
 fn looking i int -> int = {
   if !nodes[i].styled then return -1
-  let bits = statesof i
-  if bits & STATE_PRESS != 0 && styles[2 * i + 1].fields != 0 then return 2 * i + 1
-  if bits & STATE_HOVER != 0 && styles[2 * i].fields != 0 then return 2 * i
+  if styles[3 * i + 1].fields != 0 && instate i STATE_PRESS then return 3 * i + 1
+  if styles[3 * i + 2].fields != 0 && instate i STATE_FOCUS then return 3 * i + 2
+  if styles[3 * i].fields != 0 && instate i STATE_HOVER then return 3 * i
   -1
 }
 
@@ -1099,16 +1124,15 @@ fn colored r scene.Node -> bool = r.kind != Group && r.kind != Cell && r.kind !=
 -- in.
 fn look i int, r scene.Node -> arr 18 f32 = lookas (looking i) r
 
--- Node i has no look for either state.
+-- Node i has no look for any state.
 fn unstyle i int = {
   if !nodes[i].styled then return
-  styles[2 * i] = Style { }
-  styles[2 * i + 1] = Style { }
+  for s in 0..3 { styles[3 * i + s] = Style { } }
   nodes[i].styled = false
 }
 
--- A state's record for scene k: how its node looks hovered or pressed,
--- or with no fields no look for that state. A color is for a node that
+-- A state's record for scene k: how its node looks hovered, pressed or
+-- focused, or with no fields no look for that state. A color is for a node that
 -- has one of its own, and a source for a box an image fills, a
 -- rectangle of that image; what the record does not name is zero. The
 -- node goes to the look by its own curve when it is in the state now.
@@ -1116,7 +1140,7 @@ fn unstyle i int = {
 fn state k int, r State -> RefusalReason = {
   let i = nodeof k r.id
   if i < 0 then return BadId
-  if r.state != STATE_HOVER && r.state != STATE_PRESS || r.reserved != 0 then return BadKind
+  if r.state < STATE_HOVER || r.state > STATE_FOCUS || r.reserved != 0 then return BadKind
   if r.fields & (0xFFFFFFFF ^ (STATE_COLOR | STATE_SOURCE)) != 0 then return BadKind
   let n = nodes[i].n
   let image = n.kind == Box && n.paint == ImagePaint
@@ -1132,8 +1156,8 @@ fn state k int, r State -> RefusalReason = {
   var st = Style { fields = r.fields }
   if r.fields & STATE_COLOR != 0 then st.color = clampalpha r.color
   if r.fields & STATE_SOURCE != 0 then st.source = r.source
-  styles[2 * i + int r.state - 1] = st
-  nodes[i].styled = styles[2 * i].fields != 0 || styles[2 * i + 1].fields != 0
+  styles[3 * i + int r.state - 1] = st
+  nodes[i].styled = styles[3 * i].fields != 0 || styles[3 * i + 1].fields != 0 || styles[3 * i + 2].fields != 0
   move i was (look i n) n.curve n.duration n.bounce
   if nodes[i].moving then lively[k] = true
   NoReason
@@ -1149,13 +1173,28 @@ fn state k int, r State -> RefusalReason = {
 fn point k int, hover u32, press u32 -> bool = {
   let h = named k hover
   let p = named k press
-  if h.id == pointed[2 * k].id && h.lifetime == pointed[2 * k].lifetime && p.id == pointed[2 * k + 1].id && p.lifetime == pointed[2 * k + 1].lifetime then return false
+  if h.id == pointed[3 * k].id && h.lifetime == pointed[3 * k].lifetime && p.id == pointed[3 * k + 1].id && p.lifetime == pointed[3 * k + 1].lifetime then return false
   var turned = arr 136 u32
-  var n = owners k (live k pointed[2 * k]) h.id (ref turned) 0
-  n = owners k (live k pointed[2 * k + 1]) p.id (ref turned) n
+  var n = owners k (live k pointed[3 * k]) h.id (ref turned) 0
+  n = owners k (live k pointed[3 * k + 1]) p.id (ref turned) n
   for j in 0..n { let _ = own k turned[j] false }
-  pointed[2 * k] = h
-  pointed[2 * k + 1] = p
+  pointed[3 * k] = h
+  pointed[3 * k + 1] = p
+  var seen = false
+  for j in 0..n { if own k turned[j] true then seen = true }
+  seen
+}
+
+-- Field focus of scene k has the keys, 0 for none: a host says so when
+-- that changed, and the nodes whose states it changes go to their
+-- looks as at point. True when a node looks other than it did.
+fn keyed k int, focus u32 -> bool = {
+  let f = named k focus
+  if f.id == pointed[3 * k + 2].id && f.lifetime == pointed[3 * k + 2].lifetime then return false
+  var turned = arr 136 u32
+  let n = owners k (live k pointed[3 * k + 2]) f.id (ref turned) 0
+  for j in 0..n { let _ = own k turned[j] false }
+  pointed[3 * k + 2] = f
   var seen = false
   for j in 0..n { if own k turned[j] true then seen = true }
   seen
@@ -1175,8 +1214,8 @@ fn named k int, id u32 -> Pointed = {
 -- pointer is now.
 fn repoint k int, id u32, under bool = {
   for which in 0..2 {
-    let p = live k pointed[2 * k + which]
-    if p != 0 && (p == id || under && inside k id p) then pointed[2 * k + which] = named k nodes[node k id].n.parent
+    let p = live k pointed[3 * k + which]
+    if p != 0 && (p == id || under && inside k id p) then pointed[3 * k + which] = named k nodes[node k id].n.parent
   }
 }
 
@@ -1832,11 +1871,13 @@ fn walk f ref Frame, region u32 = {
       tr.vish = vis.y1 - vis.y0
     }
     for t in 0..int nodes[i].n.textsize { tr.text[t] = nodes[i].text[t] }
+    let entry = if nodes[i].n.kind == Field then field.of e.slot (u32 e.id) else -1
+    if entry >= 0 then fieldrecord tr entry
     let mount = nodes[i].n.kind == Cell && mounted e.slot (u32 e.id) >= 0
     let scroll = tr.node.flags & NODE_SCROLL != 0
     let sx = if scroll && tr.node.contentw > tr.node.w then f.rows.len + 1 else e.scrollx
     let sy = if scroll && tr.node.contenth > tr.node.h then f.rows.len + 1 else e.scrolly
-    push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = e.k, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
+    push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = e.k, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0 || entry >= 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
     var next = e
     next.id = nodes[i].nextsibling
     walks[sp] = next
@@ -1849,6 +1890,10 @@ fn walk f ref Frame, region u32 = {
         sp = sp + 1
       }
       walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float nodes[i].cur[SX], oy = py + float nodes[i].cur[SY], k = cl, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim }
+      sp = sp + 1
+    }
+    if entry >= 0 && field.fields[entry].len == 0 then {
+      walks[sp] = Walk { scrollx = e.scrollx, scrolly = e.scrolly, id = nodes[i].firstchild, ox = px + float nodes[i].n.padx, oy = py + float nodes[i].n.pady, k = paint.clipto e.k x y w h, depth = e.depth + 1, slot = e.slot, quiet = e.quiet, dim = e.dim }
       sp = sp + 1
     }
     if nodes[i].n.kind == Cell then {
@@ -1869,6 +1914,24 @@ fn walk f ref Frame, region u32 = {
       }
     }
   }
+}
+
+-- Field entry's record for the inspector: where its text's length, its
+-- selection's anchor and its head are, a u32 each, as the record's
+-- payload, and after them what it says: its text's first bytes, whole
+-- code points, and none of a secret field's. Its scroll is the record's.
+fn fieldrecord tr ref TreeNode, entry int = {
+  let f = ref field.fields[entry]
+  store tr.text 0 (u32 f.len)
+  store tr.text 4 (u32 f.anchor)
+  store tr.text 8 (u32 f.head)
+  var n = if f.flags & FIELD_SECRET != 0 then 0 else if f.len < TEXT_MAX - 12 then f.len else TEXT_MAX - 12
+  while n > 0 && n < f.len && field.text[entry * field.TEXT + n] & 0xC0 == 0x80 { n = n - 1 }
+  for t in 0..n { tr.text[12 + t] = field.text[entry * field.TEXT + t] }
+  tr.node.textsize = u32 (12 + n)
+  tr.node.saidsize = u32 n
+  tr.scrollx = f32 (float f.scrollx / 64.0)
+  tr.scrolly = f32 f.scrolly
 }
 
 -- ---- The hit test (docs/m5.md 4) ----
@@ -2030,34 +2093,150 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- for as much of them as the buffer holds, from the textures sync made
 -- for frame f.id. It returns before the last part, so that the caller
 -- draws what it adds over the rows and then calls std.paint.part.
+-- One place draws colour glyphs, a run's and a field's piece of
+-- them, from chunk: what draws them is compiled into each place
+-- that calls it, and is large.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
   paint.begin g s f.rounds[0..f.roundn]
+  var chunk = arr FIELD_CHUNK byte
   for i in 0..f.drawn {
     let r = ref f.rows[i]
     let n = ref r.tree.node
-    let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
-    if !paint.room most then paint.part g view
+    let fielded = n.kind == Field && r.tree.vish != 0
+    let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else if fielded then FIELD_MOST else 1
     let dim = if r.dim then paint.FLAG_DIM else u32 0
-    if n.kind == Box then {
-      let b = paint.Box { r.x, r.y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
-      if n.paint == ImagePaint then paint.image r.clip b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else paint.box r.clip b (clampalpha n.color) dim
-    } else if n.kind == Outline && r.tree.vish != 0 then {
-      paint.contour r.clip r.x r.y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
-    } else if n.kind == GlyphRun && r.tree.vish != 0 then {
-      let k = paint.clipto r.clip r.x r.y n.w n.h
-      let placements = r.tree.text[0..int (n.textsize - n.saidsize)]
-      if r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource k r.x r.y n.em (clampalpha n.color) placements dim view else paint.glyphs.run g k r.x r.y n.em n.weight (clampalpha n.color) placements dim view
-    } else if n.kind == Text && r.tree.vish != 0 then {
-      let face = f.faces[r.resource]
-      let bytes = r.tree.text[0..int n.textsize]
-      var pen = 0
-      var offset = 0
-      while offset < bytes.len && r.x + f32 pen < r.clip.x1 {
-        let glyph, next = text.place face bytes offset pen
-        paint.glyph r.clip r.x (r.y + f32 face.baseline) face glyph (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
-        pen = pen + face.cellw
-        offset = next
+    fieldrow = -1
+    var more = true
+    while more {
+      more = false
+      if !paint.room most then paint.part g view
+      if n.kind == Box then {
+        let b = paint.Box { r.x, r.y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
+        if n.paint == ImagePaint then paint.image r.clip b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else paint.box r.clip b (clampalpha n.color) dim
+      } else if n.kind == Outline && r.tree.vish != 0 then {
+        paint.contour r.clip r.x r.y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
+      } else if (n.kind == GlyphRun || fielded) && r.tree.vish != 0 then {
+        let k = paint.clipto r.clip r.x r.y n.w n.h
+        var filled = 0
+        if fielded then {
+          let bytes, left = fieldpiece r dim chunk
+          filled = bytes
+          more = left
+        }
+        let x = if fielded then fieldx else r.x
+        let y = if fielded then fieldy else r.y
+        let colour = if fielded then filled > 0 && fieldcolor else r.resource >= 0
+        if colour && !fielded then {
+          filled = int (n.textsize - n.saidsize)
+          for b in 0..filled { chunk[b] = r.tree.text[b] }
+        }
+        if colour then paint.emoji.draw g fonts r.resource n.resource k x y n.em (clampalpha n.color) chunk[0..filled] dim view else if !fielded || filled > 0 then paint.glyphs.run g k x y n.em n.weight (clampalpha n.color) (if fielded then chunk[0..filled] else r.tree.text[0..int (n.textsize - n.saidsize)]) dim view
+      } else if n.kind == Text && r.tree.vish != 0 then {
+        let face = f.faces[r.resource]
+        let bytes = r.tree.text[0..int n.textsize]
+        var pen = 0
+        var offset = 0
+        while offset < bytes.len && r.x + f32 pen < r.clip.x1 {
+          let glyph, next = text.place face bytes offset pen
+          paint.glyph r.clip r.x (r.y + f32 face.baseline) face glyph (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
+          pen = pen + face.cellw
+          offset = next
+        }
       }
     }
   }
+}
+
+-- A field is drawn a piece at a time (fieldpiece), so that it is drawn
+-- by the draws every row is drawn by: a piece is at most FIELD_CHUNK
+-- bytes of placements, 64 glyphs, or as many dots, with the selection's
+-- box before them and the caret after: FIELD_MOST draws.
+const FIELD_CHUNK int = 768
+
+const FIELD_MOST int = 66
+
+-- Where the next piece of the field being drawn starts: the row of its
+-- text, -1 before its first piece, and the glyph of that row's run, or
+-- the dot, -1 when the row is not begun. fieldrun is that row shaped,
+-- and fieldx, fieldy the origin a piece's placements are placed from.
+global fieldrow int = -1
+
+global fieldat int = -1
+global fieldrun text.Run = text.Run { }
+global fieldcolor bool = false
+global fieldx f32 = 0
+global fieldy f32 = 0
+
+-- The next piece of the field of a frame's row r, drawn but for its
+-- glyphs: how many bytes of chunk are their placements, for the one
+-- who draws glyph runs, and whether a piece is left. A row of the
+-- field's text that shows is the selection's part behind its glyphs,
+-- its glyphs, a secret field's graphemes as dots, and the caret of the
+-- field that has the keys, the caret and the selection's sides each at
+-- the whole unit nearest. The colour font's glyphs are pieces of their
+-- own (fieldcolor), for the one who draws a colour glyph run. The field
+-- is drawn as it is now, which may be later than the frame, and each
+-- row it shows is shaped: nothing of a field's glyphs is kept from one
+-- frame to the next.
+fn fieldpiece r ref Placed, dim u32, chunk view byte -> int, bool = {
+  let n = ref r.tree.node
+  let e = field.of r.slot n.id
+  if e < 0 then return 0, false
+  let f = ref field.fields[e]
+  let first, last = field.shows e
+  if fieldrow < first then {
+    fieldrow = first
+    fieldat = -1
+  }
+  if fieldrow >= last then return 0, false
+  let row = fieldrow
+  let k = paint.clipto r.clip r.x r.y n.w n.h
+  let ink = clampalpha n.color
+  let left = float r.x + float f.padx - float f.scrollx / 64.0
+  let top = float r.y + float (f.pady + row * f.line - f.scrolly)
+  fieldx = f32 left
+  fieldy = f32 (top + float (field.baseline e) / 64.0)
+  if fieldat < 0 then {
+    fieldrun = field.rowrun e row
+    let x0, x1 = field.selected e row (ref fieldrun)
+    let s0 = snap (f32 (left + float x0 / 64.0)) 1
+    let s1 = snap (f32 (left + float x1 / 64.0)) 1
+    if s1 > s0 then paint.box k paint.Box { s0, f32 top, s1 - s0, f32 f.line, arr 4 f32, 0, 0, 0 } (clampalpha n.bordercolor) dim
+    fieldat = 0
+  }
+  var filled = 0
+  var drawn = 0
+  var whole = false
+  if f.flags & FIELD_SECRET != 0 then {
+    let d = float f.em64 * 3.0 / 512.0
+    let count = field.graphemes e (int field.rows[e * field.ROWS + row].start) (int field.rows[e * field.ROWS + row].end)
+    while fieldat < count && drawn < FIELD_CHUNK / PLACEMENT {
+      let x = left + float (field.to64 e (field.DOT * fieldat + field.DOT / 2)) / 64.0 - d / 2.0
+      fieldat = fieldat + 1
+      if x + d < float k.x0 || x > float k.x1 then continue
+      paint.box k paint.Box { f32 x, f32 (top + float f.line / 2.0 - d / 2.0), f32 d, f32 d, round (f32 (d / 2.0)), 0, 0, 0 } ink dim
+      drawn = drawn + 1
+    }
+    whole = fieldat >= count
+  } else {
+    while fieldat < fieldrun.glyphs.len && filled < FIELD_CHUNK {
+      let gl = fieldrun.glyphs[fieldat]
+      if filled > 0 && gl.emoji != fieldcolor then break
+      fieldat = fieldat + 1
+      let x = field.to64 e (gl.pen + gl.dx)
+      if x - f.scrollx > f.room + f.em64 || x - f.scrollx < -2 * f.em64 then continue
+      if gl.emoji && (r.resource < 0 || gl.id > 65535 || colorbases[r.resource][gl.id / 8] & byte 1 << byte (gl.id % 8) == 0) then continue
+      fieldcolor = gl.emoji
+      store chunk filled Placement { u32 gl.id, i32 x, i32 (-field.to64 e gl.dy) }
+      filled = filled + PLACEMENT
+    }
+    whole = fieldat >= fieldrun.glyphs.len
+  }
+  if whole then {
+    let crow, cx = field.caret e
+    if row == crow then paint.box k paint.Box { snap (f32 (left + float cx / 64.0)) 1, f32 top, 1, f32 f.line, arr 4 f32, 0, 0, 0 } ink dim
+    fieldrow = row + 1
+    fieldat = -1
+  }
+  filled, fieldrow < last
 }

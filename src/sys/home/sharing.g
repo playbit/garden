@@ -11,6 +11,7 @@ global generation int
 global statusowed bool
 global polling bool
 global field std.ui.Field = std.ui.Field { }
+global wantkeys bool = false
 global root buffer 64 byte = buffer 64 byte
 global name buffer 592 byte = buffer 592 byte
 global message buffer 512 byte = buffer 512 byte
@@ -56,6 +57,7 @@ fn ask kind real.RequestKind -> bool = {
 fn addbutton = if look.button 99999 "Add by hash..." false then {
   start false
   phase = Entry
+  wantkeys = true
   if !real.queue real.AskInstalled generation "" "" "" then note "Installed programs could not be read."
 }
 
@@ -73,6 +75,7 @@ fn proceed = {
     phase = SigningIn
     signin.dialog = true
     signin.second = false
+    signin.wish = 1
     std.ui.letgo ()
     std.ui.again ()
   } else confirmed ()
@@ -92,16 +95,17 @@ fn confirmed = {
 
 fn paste text str = if phase == Entry && signin.pasting then {
   signin.pasting = false
-  field = std.ui.Field { }
   signin.insert (ref field) text true
-  validate ()
+  std.ui.ask (ref field)
 }
 
-fn validate = {
+-- The hash field's text, which came because Enter was typed in it, the
+-- Review button asked for it or a paste did.
+fn validate text str = {
   signin.pasting = false
   trim root
   trim name
-  if let hash = look.parsehash field.text[0..field.len] then root = hash else {
+  if let hash = look.parsehash text then root = hash else {
     note "Enter the full base58 source hash."
     std.ui.again ()
     return
@@ -239,26 +243,14 @@ fn view = {
     ui.box ui.Box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND } {
       ui.text (if author then "Share program" else "Add by hash") look.BLACK
       if phase == Entry then {
-        var submit = false
-        let n = ui.keyn
-        ui.keyn = 0
-        for i in 0..n {
-          let code = ui.keycodes[i]
-          let mods = ui.keymods[i]
-          if code == 47 && mods == std.scene.MOD_META then {
-            clip.requestpaste ui.keygestures[i]
-          } else {
-            signin.pasting = false
-            ui.keycodes[0] = code
-            ui.keymods[0] = mods
-            ui.keyn = 1
-            if ui.latin.edit (ref field) { _ => } then submit = true
-          }
+        if wantkeys then {
+          ui.grab ()
+          wantkeys = false
         }
-        ui.box ui.Box { w = ui.FILL, pad = 8, color = look.LIGHTGREY, clip = true, radius = look.ROUND } {
-          if field.len == 0 then ui.text "Paste a source hash (Command-V)" look.GREY else ui.para field.text[0..field.len] look.BLACK
-        }
-        if submit then validate ()
+        let submit = ui.hinted 1 (ref field) ui.Box { w = ui.FILL, pad = 8, color = look.LIGHTGREY, radius = look.ROUND } look.BLACK "Paste a source hash (Command-V)" look.GREY
+        if field.pasted then clip.requestpaste field.ticket
+        if field.copied then clip.publish ui.fieldtext[0..ui.fieldlen]
+        if submit then validate ui.fieldtext[0..ui.fieldlen]
       } else {
         if name.len > 0 then ui.para name look.BLACK
         if root.len == 64 then ui.para (look.sourcehash root) look.GREY
@@ -275,7 +267,7 @@ fn view = {
         if phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
           if look.button 753 "Cancel" false then close ()
         } else if look.button 757 "Close" false then close ()
-        if phase == Entry && look.button 754 "Review" true then validate ()
+        if phase == Entry && look.button 754 "Review" true then ui.ask (ref field)
         if phase == Confirm && look.button 755 "Add" true then proceed ()
         if (phase == Failed || phase == Fetching) && look.button 756 "Retry" true then {
           polling = false

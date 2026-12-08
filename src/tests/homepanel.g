@@ -3,10 +3,9 @@
 -- Fewer lines fit beside the installed-program rows of the sharing dialog.
 -- Line-heavy and face-switch-heavy bubbles draw on different budgets.
 fn main = {
-  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing std.ui.latin sys.home.signin
-  use std.scene std.text
+  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing sys.home.signin std.ui.latin
   var name = arr 32 byte
-  ui.start scene.Info { kind = scene.MsgInfo, w = 1280, h = 800 } name
+  ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 1280, h = 800 } name
   data.begin ()
   push data.threads data.Thread { state = data.Open }
   home.selected = home.PageCell
@@ -48,7 +47,7 @@ fn main = {
   assert ui.lost == 0
   print "homepanel: full history preserved all 32 installed-program rows\n"
   sharing.phase = sharing.Closed
-  latin.emoji = text.noto.open home.NOTO_EMOJI
+  latin.emoji = std.text.noto.open home.NOTO_EMOJI
   assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245 (latin.medium ())).nodes == 1
   push data.threads data.Thread { state = data.Open }
   assert data.post 1 data.Agent 0 "Agent" message[0..1900]
@@ -72,12 +71,10 @@ fn main = {
   }
   for _ in 0..4 { assert data.post 2 data.Note 0 "" note }
   home.current = 2
-  for i in 0..256 { home.draft.text[i] = 97 }
-  home.draft.len = 256
   ui.describe { panel.view 280 }
   ui.changes { _ _ _ _ => }
-  assert panel.draftpackets () == 14 && ui.nout > 3920 && ui.lost == 0 && ui.dropped == 0
-  print "homepanel: four 980-line notes and the filled composer fit\n"
+  assert ui.nout > 3920 && fields () == 1 && ui.lost == 0 && ui.dropped == 0
+  print "homepanel: four 980-line notes and the composer's field fit\n"
   for _ in 0..20 {
     push note 120
     push note 10
@@ -95,25 +92,9 @@ fn main = {
     }
   }
   ui.changes { _ _ _ _ => }
-  let a = u32 (text.shape "a" (latin.medium ())).glyphs[0].id
-  var packets = 0
-  var glyphs = 0
-  for i in 0..ui.nout {
-    let out = ref ui.outs[i]
-    if out.n.kind != scene.GlyphRun then continue
-    var draft = true
-    let placed = (out.len - int out.n.saidsize) / scene.PLACEMENT
-    for p in 0..placed {
-      if load u32 latin.placements (out.off + p * scene.PLACEMENT) != a then draft = false
-    }
-    if draft then {
-      packets = packets + 1
-      glyphs = glyphs + placed
-    }
-  }
-  print "homepanel: diagnostic frame used " ui.nout " nodes, dropped " ui.dropped " and emitted " packets " draft packets\n"
-  assert ui.nout > 3100 && ui.lost == 0 && ui.dropped == 0 && packets == panel.draftpackets () && glyphs == 256
-  print "homepanel: 100 diagnostic lines, three 1000-line notes and all " packets " composer packets fit\n"
+  print "homepanel: diagnostic frame used " ui.nout " nodes and dropped " ui.dropped "\n"
+  assert ui.nout > 3100 && fields () == 1 && ui.lost == 0 && ui.dropped == 0
+  print "homepanel: 100 diagnostic lines, three 1000-line notes and the composer's field fit\n"
   trim note
   for _ in 0..890 {
     push note 120
@@ -137,12 +118,19 @@ fn main = {
     }
   }
   ui.changes { _ _ _ _ => }
-  let x = u32 (text.shape "x" (latin.medium ())).glyphs[0].id
+  let x = u32 (std.text.shape "x" (latin.medium ())).glyphs[0].id
   var lines = 0
   for i in 0..ui.nout {
     let out = ref ui.outs[i]
-    if out.n.kind == scene.GlyphRun && out.len - int out.n.saidsize == scene.PLACEMENT && load u32 latin.placements out.off == x then lines = lines + 1
+    if out.n.kind == std.scene.GlyphRun && out.len - int out.n.saidsize == std.scene.PLACEMENT && load u32 latin.placements out.off == x then lines = lines + 1
   }
   assert lines == 3560 && ui.dropped == 0 && ui.lost == 0
   print "homepanel: 100 fitting signatures and all four 890-line notes fit in " ui.nout " nodes\n"
+}
+
+-- How many text fields the last description put.
+fn fields -> int = {
+  var n = 0
+  for i in 0..std.ui.nout { if std.ui.outs[i].n.kind == std.scene.Field then n = n + 1 }
+  n
 }

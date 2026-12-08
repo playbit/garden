@@ -315,6 +315,8 @@ fn waitgpu c ref Caps, g ref std.wgpu.Gpu = select {
 -- hears an end before what the next input sends it (cell/scene.h,
 -- "Surfaces"), and here alone, since what sends is compiled into each
 -- place that tells; an end that did not go is tried again once a turn.
+-- What an event made of a field that its program is to hear is told
+-- the same way (std.scene.host.tellfields).
 fn turn c ref Caps = {
   var more = true
   var told = false
@@ -323,7 +325,16 @@ fn turn c ref Caps = {
     more = false
     var any = true
     while any {
-      if !told || std.scene.store.endings != std.scene.host.toldendings then std.scene.host.tellends c.peers
+      use std.scene.field std.scene.host
+      let keys = keyscene ()
+      if keys != field.keyscene then {
+        field.keyscene = keys
+        field.owed = true
+        host.dirty = true
+      }
+      if !told || std.scene.store.endings != host.toldendings then host.tellends c.peers
+      if field.owed then refocus ()
+      if field.owed || !told && host.fieldskept then host.tellfields c.peers
       told = true
       select {
         recv c.shown f => onframe c f
@@ -816,6 +827,136 @@ fn chainkey r InputRecord -> bool = {
   true
 }
 
+-- ---- Fields (cell/scene.h, "Fields") ----
+
+-- The field of hit h, when the hit is of one that is there still: its
+-- entry, or -1.
+fn fieldof h std.scene.host.Hit -> int = if h.slot >= 0 && h.field && std.scene.host.hitnode h >= 0 then std.scene.field.of h.slot h.node else -1
+
+-- The scene whose chosen field has the keys: the focus's, while its
+-- client is on screen. Said to the fields before the programs are told
+-- of them (turn).
+fn keyscene -> int = if std.scene.host.onscreen std.scene.host.snapshots[std.scene.host.visible] focus.slot then focus.slot else -1
+
+-- A press on a field chooses it; one on any other node leaves its
+-- client's chosen field as it was, since the client says when none has
+-- the keys (FieldBlur). The left button on a field is the field's: a caret
+-- where it came, the word at the second press in a row and all at the
+-- third, a press counting with the one before it when it comes within
+-- CLICK_NS of it and CLICK_SLOP pixels on each axis.
+fn fieldpress r InputRecord = {
+  use std.scene.field std.scene
+  let k = grab.slot
+  let had = field.chosen[k] - 1
+  let e = fieldof grab
+  if e >= 0 && had != e then {
+    if had >= 0 then field.blur had
+    field.chosen[k] = e + 1
+    field.owed = true
+    scene.host.dirty = true
+  }
+  if e < 0 || r.code != scene.BUTTON_LEFT then return
+  let near = rawx - clickx <= CLICK_SLOP && clickx - rawx <= CLICK_SLOP && rawy - clicky <= CLICK_SLOP && clicky - rawy <= CLICK_SLOP
+  clicks = if clicked == e && near && r.time - clickat < CLICK_NS then clicks + 1 else 1
+  clicked = e
+  clickat = r.time
+  clickx = rawx
+  clicky = rawy
+  fielddrag = true
+  field.press e (int (localx grab * 64)) (int (localy grab)) clicks (modifiers & scene.MOD_SHIFT != 0)
+  scene.host.dirty = true
+}
+
+const CLICK_NS u64 = 500000000
+const CLICK_SLOP int = 5
+
+global clicks int = 0
+global clicked int = -1
+global clickat u64 = 0
+global clickx int = 0
+global clicky int = 0
+
+-- Whether the left button holds a field: the pointer's moves select.
+global fielddrag bool = false
+
+-- What the wheel moved a field by and its rows have not: they move by
+-- whole units.
+global fieldwheel f32 = 0
+
+-- The keys that were pressed while a field took them, a bit a code: the
+-- field's until they are up.
+global fieldkeys arr 12 u64 = arr 12 u64
+
+-- The node a key message names: the chosen field of the client that
+-- has the keys, or with none what a press gave them to.
+fn keynode -> u32 = {
+  let e = std.scene.field.chosen[focus.slot] - 1
+  if e >= 0 then std.scene.field.fields[e].node else focus.node
+}
+
+-- The pointer moved while the left button holds a field: its selection
+-- follows.
+fn fielddragged = {
+  if !fielddrag then return
+  let e = fieldof grab
+  if e >= 0 then std.scene.field.drag e (int (localx grab * 64)) (int (localy grab))
+}
+
+-- The left button is up: no bar and no field is held by it.
+fn fieldreleased = {
+  barheld = false
+  if fielddrag then std.scene.field.release ()
+  fielddrag = false
+}
+
+-- True when the wheel, moved by delta units along axis, was over a
+-- field, hit h: the rows of a field of more lines than it shows move,
+-- and its program hears nothing of the wheel.
+fn fieldwheeled h std.scene.host.Hit, axis u32, delta f32 -> bool = {
+  let e = fieldof h
+  if e < 0 then return false
+  if axis != 0 then return true
+  fieldwheel = fieldwheel - delta
+  let whole = int fieldwheel
+  fieldwheel = fieldwheel - f32 whole
+  if std.scene.field.wheel e whole then std.scene.host.dirty = true
+  true
+}
+
+-- True when key record r is the field's that has the keys, the chosen
+-- field of the client that has them: the field applies it, and its
+-- program hears nothing of it, nor of its repeats and its release. A
+-- key the field does not take (std.scene.field.key) goes on to the
+-- program, a paste's with its ticket; a submit, a copy and a cut begin
+-- the text's telling.
+fn fieldkey r InputRecord -> bool = {
+  use std.scene.field std.scene
+  let e = field.chosen[focus.slot] - 1
+  if r.code >= 768 then return false
+  let w = int r.code / 64
+  let bit = u64 1 << u64 (r.code % 64)
+  if r.value == 0 then {
+    if fieldkeys[w] & bit == 0 then return false
+    fieldkeys[w] = fieldkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
+    return true
+  }
+  let did = if e >= 0 then field.key e r.code modifiers r.time else field.PASS
+  if did == field.PASS || did == field.PASTE then {
+    fieldkeys[w] = fieldkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
+    return false
+  }
+  fieldkeys[w] = fieldkeys[w] | bit
+  if did == field.SUBMIT || did == field.COPY || did == field.CUT then {
+    let what = if did == field.SUBMIT then scene.TEXT_SUBMIT else if did == field.COPY then scene.TEXT_COPY else scene.TEXT_CUT
+    let _ = scene.host.take focus.slot e what r.time
+  }
+  if did != field.QUIET then {
+    scene.host.dirty = true
+    if inputdirtyns == 0 then inputdirtyns = r.time
+  }
+  true
+}
+
 fn repoint c ref Caps, h std.scene.host.Hit, time u64, motion bool = {
   let changed = !samehit h target
   if changed then {
@@ -866,6 +1007,17 @@ fn pointat k int = {
   let h = if hovered.slot == k && host.hitnode hovered >= 0 then hovered.node else 0
   let p = if pressed.slot == k && host.hitnode pressed >= 0 then pressed.node else 0
   if std.scene.store.point k h p then host.dirty = true
+}
+
+-- Each scene is told which field of its has the keys, none for a scene
+-- whose client has them not (std.scene.store.keyed): what has a look
+-- for focus goes to it, and no client hears of it.
+fn refocus = {
+  for k in 0..std.scene.host.CLIENTS {
+    use std.scene.field
+    let e = if field.keyscene == k then field.chosen[k] - 1 else -1
+    if std.scene.store.keyed k (if e >= 0 then field.fields[e].node else 0) then std.scene.host.dirty = true
+  }
 }
 
 -- Command with = (and so +, its shift) raises the display's scale a
@@ -931,7 +1083,7 @@ fn localx h std.scene.host.Hit -> f32 = f32 rawx * h.ux - h.ox
 fn localy h std.scene.host.Hit -> f32 = f32 rawy * h.uy - h.oy
 
 fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, button u32, value f32, time u64 = {
-  if h.slot < 0 || h.bar != 0 then return
+  if h.slot < 0 || h.bar != 0 || h.field then return
   tellinput c h.slot (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = h.node, button = button, x = localx h, y = localy h, value = value, buttons = buttonsheld, time = time })
 }
 
@@ -964,6 +1116,7 @@ fn input c ref Caps, r InputRecord = {
     host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
     if barheld then bardrag ()
+    fielddragged ()
     repoint c (pointerhit ()) r.time true
     return
   }
@@ -986,6 +1139,7 @@ fn input c ref Caps, r InputRecord = {
         focus = grab
         grantafter = -1
         keyswanted = false
+        fieldpress r
       }
       if free && grab.bar != 0 && r.code == scene.BUTTON_LEFT then {
         barheld = true
@@ -997,7 +1151,7 @@ fn input c ref Caps, r InputRecord = {
       rebar ()
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
-      if r.code == scene.BUTTON_LEFT then barheld = false
+      if r.code == scene.BUTTON_LEFT then fieldreleased ()
       if buttonstold & u32 1 << r.code != 0 then pointer c grab scene.PointerUp r.code 0 r.time
       buttonstold = buttonstold & (0xFFFFFFFF ^ u32 1 << r.code)
       if buttonsheld == 0 then {
@@ -1018,6 +1172,7 @@ fn input c ref Caps, r InputRecord = {
       return
     }
     let h = if grab.slot >= 0 then grab else chained (host.pick pointerx pointery (-1))
+    if fieldwheeled h r.code moved then return
     pointer c h scene.PointerWheel r.code moved r.time
     return
   }
@@ -1031,8 +1186,9 @@ fn input c ref Caps, r InputRecord = {
       return
     }
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
+    if fieldkey r then return
     let action = if r.value == 0 then scene.KeyUp else if r.value == 1 then scene.KeyDown else scene.KeyRepeat
-    tellinput c focus.slot (encode scene.Key { kind = scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time })
+    tellinput c focus.slot (encode scene.Key { kind = scene.MsgKey, node = keynode (), code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time })
     return
   }
   host.fail "an input record of no kind"
@@ -1203,7 +1359,7 @@ fn routingheader f ref std.scene.host.Snapshot -> std.scene.host.TreeHeader = {
   let held = if host.onscreen f grab.slot then grab else none
   let under = if f.cursor then host.pickframe f f.px f.py (-1) else none
   let over = if held.slot >= 0 then held else if host.chainin f && !under.above then none else under
-  host.TreeHeader { w = f.w, h = f.h, tiles = f.tiles, clients = f.clients, pointerx = f.px, pointery = f.py, cursorshown = (if f.cursor then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = host.cellof over, undernode = over.node, focuscell = host.cellof keys, focusnode = keys.node, grabcell = host.cellof held, grabnode = held.node }
+  host.TreeHeader { w = f.w, h = f.h, tiles = f.tiles, clients = f.clients, pointerx = f.px, pointery = f.py, cursorshown = (if f.cursor then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = host.cellof over, undernode = over.node, focuscell = host.cellof keys, focusnode = (if keys.slot >= 0 then keynode () else 0), grabcell = host.cellof held, grabnode = held.node }
 }
 
 -- The scene into the tree object (cell/scene.h, the tree): the frame
@@ -1258,10 +1414,16 @@ fn localcommand c ref Caps, m std.scene.Msg = {
   use std.scene.host std.scene
   let cmd = try decode scene.Up m
   if cmd.kind == scene.MsgPresent then {
-    std.ui.changes { remove id n bytes =>
-      if remove then assert scene.store.delete 0 id else assert scene.store.put 0 n bytes 0 (host.cellcheck 0 n) == scene.NoReason
+    use std.ui std.scene.store
+    ui.changes { remove id n bytes =>
+      if remove then assert store.delete 0 id else assert store.put 0 n bytes 0 (host.cellcheck 0 n) == scene.NoReason
     }
-    for i in 0..std.ui.nstates { assert scene.store.state 0 std.ui.stateouts[i] == scene.NoReason }
+    for i in 0..ui.nstates { assert store.state 0 ui.stateouts[i] == scene.NoReason }
+    for i in 0..ui.nfieldouts {
+      let d = ui.fieldout i
+      if d.id != 0 then assert host.fielddone 0 d ui.fieldbytes[ui.fieldoffs[i]..ui.fieldoffs[i] + int d.size] == scene.NoReason
+    }
+    ui.fieldssent ()
     host.embeds c.peers
     routes ()
     host.clients[0].presented = true

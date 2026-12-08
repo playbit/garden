@@ -140,7 +140,6 @@ fn shownfrom t int, panelwidth int -> int = {
   let remaining = 6 + 18 + 18
   var elements = ui.ELEMENTS - ui.count - remaining
   var nodes = ui.NODES - chromenodes () - remaining
-  if draft.len > 0 && !data.concluded t then nodes = nodes - draftpackets ()
   if data.activity[t].len > 0 then nodes = nodes - (textcost data.activity[t] panelwidth (ui.latin.medium ())).nodes - (textcost data.agent panelwidth (ui.latin.medium ())).nodes
   if data.refusal.len > 0 then nodes = nodes - (textcost data.refusal panelwidth (ui.latin.medium ())).nodes
   if sharing.phase == sharing.Entry then {
@@ -182,15 +181,13 @@ fn chromenodes -> int = {
     if e.kind == ui.BoxElement then {
       if e.b.color != 0 || e.press then nodes = nodes + 1
       if e.shows then nodes = nodes + 1
-      if e.b.clip || e.b.scroll then nodes = nodes + 1
+      if e.b.clip || e.b.scroll || e.fieldid != 0 then nodes = nodes + 1
     } else if e.kind == ui.TextElement then {
       if (e.wrap || e.cut) && !measured then {
         ui.widths true
         measured = true
       }
       nodes = nodes + elementpackets i
-      if e.caret > 0 then nodes = nodes + 1
-      if e.caret > 0 && e.caret - 1 != e.anchor then nodes = nodes + 1
     } else nodes = nodes + 1
   }
   nodes
@@ -229,24 +226,6 @@ fn packets r ref std.text.Run, start int, end int -> int = {
     told = upto
   }
   n
-}
-
--- The composer draws one unwrapped line. Cache its face and payload packet
--- count across unchanged frames, as we cache the message costs below.
-global countedtext buffer 256 byte
-
-global countedcoord int
-global countedpackets int
-
-fn draftpackets -> int = {
-  let s = draft.text[0..draft.len]
-  if countedcoord == coord && std.ui.latin.identical s countedtext then return countedpackets
-  trim countedtext
-  for b in s { push countedtext b }
-  countedcoord = coord
-  var run = std.ui.latin.shaperun s coord
-  countedpackets = packets (ref run) 0 run.glyphs.len
-  countedpackets
 }
 
 -- What text costs drawn as paragraphs width wide at the weight coord: an
@@ -346,7 +325,7 @@ fn card m int, wide int = {
 }
 
 -- Over the composer, why the last message was not kept, when it was
--- not: the store is full. The draft stays in the field.
+-- not: the store is full. The draft is put back in the field.
 fn refused = if data.refusal.len > 0 then {
   use std.ui
   ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.refusal look.ONCHROME }
@@ -356,19 +335,21 @@ fn refused = if data.refusal.len > 0 then {
 
 -- A light grey box 16 from the panel's sides and 12 from its bottom: in
 -- it the chip of what is selected, a node or a cell, which rides on the
--- next message, and its cross that takes it off; then the field. Enter
--- appends what it holds to the current thread, which on main starts one.
+-- next message, and its cross that takes it off; then the field, the
+-- scene's (cell/scene.h, "Fields"), which grows with its rows up to
+-- six. Enter takes what it holds and appends it to the current thread,
+-- which on main starts one; Shift and Enter is a line feed.
 -- The composer has the keys once it is pressed, or once a character is
 -- typed while the browser has them (sys.home.source).
 -- What the chip shows goes before the message's words, by its full
 -- name: it is what "this" in them means, and an agent reads the
 -- message and not the screen. On a concluded thread, which no agent
--- answers, a line says so in its place and the composer lets go of the
--- keys; the draft is kept for the thread written in next.
+-- answers, a line says so in its place and the field is parked: the
+-- draft is kept for the thread written in next.
 fn composer = {
   use std.ui
   if data.concluded current then {
-    if ui.focus != 0 then ui.letgo ()
+    ui.park (ref draft)
     ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } {
       ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
     }
@@ -389,11 +370,11 @@ fn composer = {
         }
       }
       if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
-      let submit = ui.latin.field 1 (ref draft) ui.Box { w = ui.FILL, h = 40, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { ticket =>
-        clip.draftpaste ticket
-      }
+      let submit = ui.latin.field 1 (ref draft) ui.Box { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord (std.scene.FIELD_MULTI | std.scene.FIELD_ENTER | std.scene.FIELD_TAKE)
+      if draft.pasted then clip.draftpaste draft.ticket
+      if draft.copied then clip.publish ui.fieldtext[0..ui.fieldlen]
       if submit then {
-        if draft.len > 0 then {
+        if ui.fieldlen > 0 then {
           var about = buffer 512 byte
           if !nochip && selected == PageNode then {
             let full = data.fullname path[depth - 1]
@@ -407,13 +388,12 @@ fn composer = {
             data.addtext (ref about) data.cells[data.cellindex selcell].label
             data.addtext (ref about) ": "
           }
-          let q = data.say current draft.text[0..draft.len] about
+          let q = data.say current ui.fieldtext[0..ui.fieldlen] about
           if q >= 0 then {
             current = q
-            draft = ui.Field { }
             nochip = true
             menu = false
-          }
+          } else ui.replace (ref draft) 0 0 ui.fieldtext[0..ui.fieldlen]
         }
         ui.again ()
       }

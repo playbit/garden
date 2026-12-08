@@ -194,7 +194,7 @@ fn screen = {
   let mw = look.max 0 (ui.winw - sw - pw)
   panelshown = pw > 0
   if !panelshown then {
-    ui.letgo ()
+    ui.park (ref draft)
     menu = false
   }
   ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {

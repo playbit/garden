@@ -1,4 +1,7 @@
--- Home owns the two editing buffers until submission. The private AP Channel
+-- The email and the key are the scene's fields (cell/scene.h, "Fields"),
+-- in Home's own cell, the key's a secret one: Home asks for the email's
+-- text and then the key's when the person signs in, and has the key
+-- out of its field and its own copy erased once it is read. The private AP Channel
 -- is carried separately from the gateway and thread traffic. The account key
 -- goes to the vault alone, on Home's control Channel, and the AP client
 -- hears the email and the slot it was deposited under (docs/vault.md).
@@ -7,9 +10,16 @@ global dialog bool = false
 global available bool = false
 global pending bool = false
 global committing bool = false
-global email std.ui.Field = std.ui.Field { }
-global key std.ui.Field = std.ui.Field { }
+global email std.ui.Field = std.ui.Field { limit = 254 }
+global key std.ui.Field = std.ui.Field { limit = 2 * std.account.DUAL_BYTES }
+
+-- The field that has the keys, or had them last, is the key's; the
+-- field that takes them at the next description, 1 the email's and 2
+-- the key's; and the text a sign-in waits for, the same way.
 global second bool = false
+
+global wish int = 0
+global asking int = 0
 global pasting bool = false
 global name buffer 254 byte = buffer 254 byte
 global needsupdate bool
@@ -54,10 +64,11 @@ fn wipe = {
 
 fn close = {
   use std.ui
-  email = ui.Field { }
-  erasebytes key.text
-  key = ui.Field { }
+  email = ui.Field { limit = 254 }
+  key = ui.Field { limit = 2 * std.account.DUAL_BYTES }
   wipe ()
+  wish = 0
+  asking = 0
   pending = false
   committing = false
   pasting = false
@@ -247,19 +258,41 @@ fn submit = {
     ui.again ()
     return
   }
-  if key.len != 23 && key.len != 2 * std.account.DUAL_BYTES || email.len == 0 || email.len > 254 then {
+  if !email.full || !key.full then {
     error = Missing
     ui.again ()
     return
   }
+  asking = 1
+  ui.ask (ref email)
+  ui.again ()
+}
+
+-- A field's text came, the key's when second: the one the sign-in
+-- waits for goes on with it; any other is a submit typed in a field,
+-- which starts a sign-in as the button does.
+fn heard second bool = {
+  if asking == 1 && !second then heardemail () else if asking == 2 && second then heardkey () else {
+    let idle = asking == 0
+    std.ui.forget ()
+    if idle && !needsupdate then submit ()
+  }
+}
+
+-- The email's text, which the sign-in asked for: without the spaces
+-- around it and in lower case it is the address, when it has an at
+-- sign and no space, and the key's text is asked for.
+fn heardemail = {
+  use std.ui
+  asking = 0
   var start = 0
-  var end = email.len
-  while start < end && email.text[start] == 32 { start = start + 1 }
-  while end > start && email.text[end - 1] == 32 { end = end - 1 }
+  var end = ui.fieldlen
+  while start < end && ui.fieldtext[start] == 32 { start = start + 1 }
+  while end > start && ui.fieldtext[end - 1] == 32 { end = end - 1 }
   var hasat = false
   for i in start..end {
-    if email.text[i] == 64 then hasat = true
-    if email.text[i] <= 32 then {
+    if ui.fieldtext[i] == 64 then hasat = true
+    if ui.fieldtext[i] <= 32 then {
       hasat = false
       break
     }
@@ -271,22 +304,40 @@ fn submit = {
   }
   trim address
   for i in start..end {
-    let b = email.text[i]
+    let b = ui.fieldtext[i]
     push address (if b >= 65 && b <= 90 then b + 32 else b)
   }
+  asking = 2
+  ui.ask (ref key)
+}
+
+-- The key's text, asked for after the email's. One of neither length a
+-- key has stays in its field to be corrected. Any other is read, taken
+-- out of its field and erased here, whether it is a key or not.
+fn heardkey = {
+  use std.ui
+  asking = 0
+  let n = ui.fieldlen
+  if n != 23 && n != 2 * std.account.DUAL_BYTES then {
+    ui.forget ()
+    error = Missing
+    ui.again ()
+    return
+  }
   wipe ()
-  let valid = readkey key.text[0..key.len] (ref secret)
-  erasebytes key.text
-  key = ui.Field { }
+  let valid = readkey ui.fieldtext[0..n] (ref secret)
+  ui.replace (ref key) 0 n ""
+  ui.forget ()
   if valid then {
     slot = 1
     error = Clear
     pending = true
+    ui.letgo ()
     deposit ()
   } else {
     wipe ()
     error = Refused
-    second = true
+    wish = 2
   }
   ui.again ()
 }
@@ -312,39 +363,35 @@ fn control = {
   if pressed then {
     dialog = true
     second = false
+    wish = 1
     ui.letgo ()
     ui.again ()
   }
 }
 
+-- A field of the dialog in its frame, black while it has the keys: it
+-- takes them when it is wished to, a paste's key typed in it asks the
+-- clipboard, and its text, when it came, goes to the sign-in.
 fn entry id int, f ref std.ui.Field, hint str, secret bool = {
   use std.ui
-  let focus = second == secret
-  let p = ui.press id ui.Box { w = ui.FILL, h = 28, pad = 1, color = (if focus then look.BLACK else look.LIGHTGREY), radius = look.ROUND } {
-    ui.box ui.Box { w = ui.FILL, h = ui.FILL, padx = 7, along = ui.Center, color = look.WHITE, clip = true, radius = look.ROUND - 1 } {
-      if f.len == 0 then ui.text hint look.GREY else if secret then {
-        var mask = buffer 256 byte
-        for _ in 0..f.len { push mask 42 }
-        ui.text mask look.BLACK
-      } else ui.text f.text[0..f.len] look.BLACK
-      if focus && !pending && ui.sunk == 0 then {
-        ui.els[ui.count - 1].caret = f.caret + 1
-        ui.els[ui.count - 1].anchor = f.anchor
-      }
-    }
+  if wish == (if secret then 2 else 1) then {
+    ui.grab ()
+    wish = 0
   }
-  if !pending && p.clicked && !focus then {
-    pasting = false
-    second = secret
-    ui.again ()
+  ui.box ui.Box { w = ui.FILL, h = 28, pad = 1, color = (if f.keyed then look.BLACK else look.LIGHTGREY), radius = look.ROUND } {
+    if ui.latin.field id f ui.Box { w = ui.FILL, h = 26, padx = 7, pady = 5, color = look.WHITE, radius = look.ROUND - 1 } look.BLACK hint look.GREY (ui.latin.medium ()) (if secret then std.scene.FIELD_SECRET else 0) then heard secret
   }
+  if f.keyed then second = secret
+  if f.pasted && available && !pending then clip.requestpaste f.ticket
+  if f.copied then clip.publish ui.fieldtext[0..ui.fieldlen]
 }
 
+-- The keys the fields leave: Escape closes the dialog, Tab gives the
+-- other field the keys, and Enter, which a field that has the keys
+-- takes as its submit, signs in or out when none has them.
 fn view = {
   use std.ui
-  let n = ui.keyn
-  ui.keyn = 0
-  for i in 0..n {
+  for i in 0..ui.keyn {
     let code = ui.keycodes[i]
     if code == ui.KEY_ESC then {
       cancel ()
@@ -352,24 +399,10 @@ fn view = {
     }
     if code == ui.KEY_ENTER then {
       if !needsupdate then submit ()
-    } else if !pending && editing () then {
-      if available && code == 47 && ui.keymods[i] == std.scene.MOD_META then {
-        clip.requestpaste ui.keygestures[i]
-      } else if code == 15 then {
-        pasting = false
-        second = !second
-      } else {
-        pasting = false
-        ui.keycodes[0] = code
-        ui.keymods[0] = ui.keymods[i]
-        ui.keyn = 1
-        if second then {
-          let _ = ui.latin.edit (ref key) { _ => }
-        } else {
-          let _ = ui.latin.edit (ref email) { _ => }
-        }
-        error = Clear
-      }
+    } else if code == ui.KEY_TAB && !pending && editing () then {
+      pasting = false
+      wish = if second then 1 else 2
+      second = !second
     }
   }
   ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
@@ -410,7 +443,6 @@ fn insert f ref std.ui.Field, pasted str, ascii bool = {
     if end > 0 && pasted[end - 1] == 13 then end = end - 1
   }
   let text = pasted[0..end]
-  if text.len > 256 - f.len then return
   var pos = 0
   while pos < text.len {
     let lead = text[pos]
@@ -426,5 +458,5 @@ fn insert f ref std.ui.Field, pasted str, ascii bool = {
       pos = pos + n
     }
   }
-  let _ = std.ui.latin.insert f text
+  std.ui.paste f text
 }

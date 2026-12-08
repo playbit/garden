@@ -6,7 +6,6 @@ global copyhash bool
 global wantpaste bool
 global composer u64
 global thread int
-global requested std.ui.Field
 global gesture u32
 global sequence u32
 global pasteid u32
@@ -15,7 +14,7 @@ global offer u64
 global chosen bool
 global item u16
 global format u16
-global received buffer 256 byte
+global received buffer 65536 byte
 
 fn requestpaste ticket u32 = {
   composer = 0
@@ -26,9 +25,20 @@ fn requestpaste ticket u32 = {
 
 fn draftpaste ticket u32 = {
   requestpaste ticket
-  composer = std.ui.focus
+  composer = draft.id
   thread = current
-  requested = draft
+}
+
+-- A field's selection, copied or cut, goes to the clipboard at the
+-- next pump: the scene says what it was and the program publishes it.
+global copytext buffer 65536 byte
+
+global wantcopy bool
+
+fn publish text str = {
+  trim copytext
+  for b in text { push copytext b }
+  wantcopy = true
 }
 
 fn next -> u32 = {
@@ -49,25 +59,31 @@ fn copied ok bool = {
 }
 
 fn pump out ref std.clipboard.Link = {
+  use std.clipboard
   if !signin.pasting || wantpaste then {
     erasebytes received[0..received.len]
     trim received
   }
   if offer != 0 && (!signin.pasting || wantpaste) then {
-    let _ = std.clipboard.emit out std.clipboard.Head { op = std.clipboard.RELEASE, offer = offer } ""
+    let _ = clipboard.emit out clipboard.Head { op = clipboard.RELEASE, offer = offer } ""
     offer = 0
   }
   if copyhash then {
     copyhash = false
     copyid = next ()
-    if !available || !std.clipboard.publishtext out copyid (look.sourcehash sharing.root) then copied false
+    if !available || !clipboard.publishtext out copyid (look.sourcehash sharing.root) then copied false
+  }
+  if wantcopy then {
+    wantcopy = false
+    let _ = available && clipboard.publishtext out (next ()) copytext
+    trim copytext
   }
   if wantpaste then {
     wantpaste = false
     pasteid = next ()
     chosen = false
     offer = 0
-    if !available || !std.clipboard.paste out pasteid gesture then {
+    if !available || !clipboard.paste out pasteid gesture then {
       signin.pasting = false
       if sharing.phase == sharing.Entry then sharing.note "Clipboard unavailable. Type the source hash."
     }
@@ -97,15 +113,13 @@ fn reply out ref std.clipboard.Link, packet str = {
     pasteid = next ()
     signin.pasting = chosen && clipboard.emit out clipboard.Head { op = clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
   } else if h.item == item && h.format == format && h.op == clipboard.DATA then {
-    let limit = if composer != 0 then draft.text.len else 254
+    let limit = if composer != 0 then std.scene.FIELD_MAX else 254
     if body.len > limit - received.len then signin.pasting = false else for b in body {
       push received b
     }
   } else if h.item == item && h.format == format && h.op == clipboard.END_DATA then {
     if composer != 0 then {
-      if composer == std.ui.focus && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current && requested.caret == draft.caret && requested.anchor == draft.anchor && data.same requested.text[0..requested.len] draft.text[0..draft.len] then {
-        let _ = std.ui.latin.insert (ref draft) received
-      }
+      if composer == draft.id && draft.keyed && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current then std.ui.paste (ref draft) received
     } else if signin.dialog && !signin.pending && signin.editing () then {
       if signin.second then signin.insert (ref signin.key) received true else signin.insert (ref signin.email) received false
       signin.error = signin.Clear

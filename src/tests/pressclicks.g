@@ -5,56 +5,42 @@
 -- description, run again or at the next frame. A program that describes
 -- again on a click takes all three in one frame; one that does not takes
 -- one a frame, and the kit asks for the next while clicks wait. The keys
--- that come between the presses keep their place: a field a press gives
--- the keys edits those typed after the button went down on it and before
--- the next press, and a key typed before any press is not the pressed
--- field's, whether the press is released or still held. 70 keys before
--- one description are 70, in two descriptions of KEYS. A click that waits
+-- that come between the presses keep their place: a description reads
+-- the keys up to the next press, and the click after them comes with a
+-- later one. 70 keys before one description are 70, in two descriptions
+-- of KEYS. A click that waits
 -- is read by its press's key after the clicks before it took effect:
 -- rows keyed by std.ui.key, each with a press that deletes it, lose the
 -- two clicked. 63 clicks, a key and one more click fill the 128 inputs
 -- but for the last click's up: its down is lost, with a line on the log,
 -- so that no press is left held. A press whose button goes for a frame
 -- and comes back before the button's up ends where it went: no click.
--- In a field scrolled to its caret, two clicks before one description,
--- at its left edge and then at its right, put the caret where one click
--- at the right edge does: the second lands on the text as shown, not as
--- the first click scrolled it. 127 keys and a click leave no press
--- held either. No compositor:
+-- 127 keys and a click leave no press held either. Who has the keys,
+-- and what a key does to a field, is the scene's (tests.scenefield,
+-- tests.fieldclient, tests.uifields). No compositor:
 -- ./run.sh incognito=1 _build/tests/pressclicks.g.bin
 -- run: pressclicks: next frame: 1 click, due true
 -- run: pressclicks: next frame: 2 clicks, due true
 -- run: pressclicks: next frame: 3 clicks, due false
 -- run: pressclicks: described again: 3 clicks, due false
--- run: pressclicks: clicks on A and B, then x: A "" B "x"
--- run: pressclicks: a click on A, x, a click on B: A "x" B ""
--- run: pressclicks: x, then a click on A: A "" B ""
--- run: pressclicks: A has the keys, then a press on B, x, its release: A "" B "x"
--- run: pressclicks: a click on A, x, a press on B held: A "x" B ""
--- run: pressclicks: A has the keys, then 70 x: A has 70
+-- run: pressclicks: x, a click, x x: 1 key with no click, then the click, then 2 keys
+-- run: pressclicks: 70 x: 64 keys in one description, 6 in the next
 -- run: pressclicks: rows 10 20 30 40 keyed by value, deletes on rows 0 and 1: 30 40
 -- run: pressclicks: a press whose button goes and comes back before its up: 0 clicks, held false
--- run: pressclicks: a scrolled field, clicks at its left and right edges: caret 68, one click at the right edge 68
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
 -- run: pressclicks: 63 clicks, x, a click: 63 clicked, held false, due false
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
 -- run: pressclicks: 127 keys, then a click: held false, due false
 
 global button u32
-global fielda u32
-global fieldb u32
 global clicks int
 global redescribe bool
-global a std.ui.Field
-global b std.ui.Field
+global keys int
 global rowsmode bool
 global rows arr 4 int
 global rown int
 global rowpress arr 4 u32
 global hidebutton bool
-global scrollmode bool
-global rich std.ui.Field
-global latinfield u32
 
 const KEY_X u32 = 45
 
@@ -63,7 +49,7 @@ fn main = {
   var name = arr 32 byte
   ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 400, h = 100 } name
   frame ()
-  assert button != 0 && fielda != 0 && fieldb != 0
+  assert button != 0
   for _ in 0..3 { click button }
   frame ()
   print "pressclicks: next frame: " clicks " click, due " ui.changed "\n"
@@ -81,11 +67,10 @@ fn main = {
   print "pressclicks: described again: " clicks " clicks, due " ui.changed "\n"
   assert clicks == 3 && !ui.changed
   redescribe = false
-  fields ()
+  order ()
   deleterows ()
   frame ()
   vanishing ()
-  scrolledfield ()
   frame ()
   clicks = 0
   for _ in 0..63 { click button }
@@ -101,55 +86,30 @@ fn main = {
   assert ui.held == 0 && !ui.changed
 }
 
--- Two fields and a key, before one description, in three orders; a key
--- while a press is held, released and not; and more keys than KEYS.
-fn fields = {
-  use std.ui.latin std.scene
-  restart ()
-  click fielda
-  click fieldb
+-- A key, a click and two keys before one description: the key alone,
+-- then the click, then the two keys, each in a description of its own.
+-- And more keys than KEYS.
+fn order = {
+  use std.ui
+  clicks = 0
   key KEY_X
-  settle ()
-  say "clicks on A and B, then x"
-  assert latin.identical a.text[0..a.len] "" && latin.identical b.text[0..b.len] "x"
-  restart ()
-  click fielda
+  click button
   key KEY_X
-  click fieldb
-  settle ()
-  say "a click on A, x, a click on B"
-  assert latin.identical a.text[0..a.len] "x" && latin.identical b.text[0..b.len] ""
-  restart ()
   key KEY_X
-  click fielda
-  settle ()
-  say "x, then a click on A"
-  assert latin.identical a.text[0..a.len] "" && latin.identical b.text[0..b.len] ""
-  restart ()
-  click fielda
-  settle ()
-  pointer fieldb scene.PointerDown
-  key KEY_X
-  pointer fieldb scene.PointerUp
-  settle ()
-  say "A has the keys, then a press on B, x, its release"
-  assert latin.identical a.text[0..a.len] "" && latin.identical b.text[0..b.len] "x"
-  restart ()
-  click fielda
-  key KEY_X
-  pointer fieldb scene.PointerDown
-  settle ()
-  say "a click on A, x, a press on B held"
-  assert latin.identical a.text[0..a.len] "x" && latin.identical b.text[0..b.len] ""
-  pointer fieldb scene.PointerUp
-  settle ()
-  restart ()
-  click fielda
-  settle ()
+  frame ()
+  assert keys == 1 && clicks == 0 && ui.changed
+  frame ()
+  assert keys == 0 && clicks == 1 && ui.changed
+  frame ()
+  assert keys == 2 && clicks == 1 && !ui.changed
+  print "pressclicks: x, a click, x x: 1 key with no click, then the click, then 2 keys\n"
   for _ in 0..70 { key KEY_X }
-  settle ()
-  print "pressclicks: A has the keys, then 70 x: A has " a.len "\n"
-  assert a.len == 70
+  frame ()
+  let first = keys
+  assert ui.changed
+  frame ()
+  print "pressclicks: 70 x: " first " keys in one description, " keys " in the next\n"
+  assert first == ui.KEYS && keys == 70 - ui.KEYS && !ui.changed
 }
 
 -- The button down, read; the button gone for a frame and back, under
@@ -167,58 +127,6 @@ fn vanishing = {
   settle ()
   print "pressclicks: a press whose button goes and comes back before its up: " clicks " clicks, held " (std.ui.held != 0) "\n"
   assert clicks == 0 && std.ui.held == 0
-}
-
--- A field of a line longer than it, its caret at the end, so that
--- it is scrolled: one click at its right edge, and then a click at its
--- left edge and one at its right before one description. The field shows
--- the line's last characters, so a click at its right edge lands among
--- them, not near the start as it would without the scroll.
-fn scrolledfield = {
-  scrollmode = true
-  rich = std.ui.Field { }
-  for c in LONG {
-    rich.text[rich.len] = c
-    rich.len = rich.len + 1
-  }
-  ending ()
-  std.ui.grab ()
-  frame ()
-  frame ()
-  clickat latinfield RIGHT
-  settle ()
-  let want = rich.caret
-  ending ()
-  frame ()
-  clickat latinfield LEFT
-  clickat latinfield RIGHT
-  settle ()
-  print "pressclicks: a scrolled field, clicks at its left and right edges: caret " rich.caret ", one click at the right edge " want "\n"
-  assert rich.caret == want && want > rich.len - 20 && want < rich.len
-  scrollmode = false
-  std.ui.letgo ()
-}
-
-fn ending = {
-  rich.caret = rich.len
-  rich.anchor = rich.len
-}
-
-const LONG str = "the quick brown fox jumps over the lazy dog, and then it naps all day"
-const LEFT f32 = 4
-const RIGHT f32 = 110
-
-fn clickat node u32, x f32 = {
-  use std.scene std.ui
-  ui.handle (encode scene.Pointer { kind = scene.MsgPointer, what = scene.PointerDown, node = node, button = scene.BUTTON_LEFT, x = x, y = 4 })
-  ui.handle (encode scene.Pointer { kind = scene.MsgPointer, what = scene.PointerUp, node = node, button = scene.BUTTON_LEFT, x = x, y = 4 })
-}
-
--- Both fields empty, and neither has the keys.
-fn restart = {
-  std.ui.letgo ()
-  a = std.ui.Field { }
-  b = std.ui.Field { }
 }
 
 -- Four rows keyed by their value, each with a press that deletes it:
@@ -243,8 +151,6 @@ fn deleterows = {
 -- Descriptions until none is due, at most eight.
 fn settle = { for _ in 0..8 { if std.ui.changed then frame () } }
 
-fn say order str = print "pressclicks: " order ": A \"" a.text[0..a.len] "\" B \"" b.text[0..b.len] "\"\n"
-
 -- A press and a release on a node, as the compositor sends them.
 fn click node u32 = {
   pointer node std.scene.PointerDown
@@ -254,38 +160,28 @@ fn click node u32 = {
 fn pointer node u32, what std.scene.PointerAction = std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = node, button = std.scene.BUTTON_LEFT, x = 4, y = 4 })
 fn key code u32 = std.ui.handle (encode std.scene.Key { kind = std.scene.MsgKey, code = code, value = std.scene.KeyDown })
 
--- A description of the window, and what it sent worked out: the nodes of
--- the button and the fields are the boxes as wide as each, and a row's
--- press is the box as wide as DELETE at its row's place.
+-- A description of the window, and what it sent worked out: the button's
+-- node is the box as wide as it, and a row's press is the box as wide
+-- as DELETE at its row's place.
 fn frame = {
   std.ui.describe { view () }
   std.ui.changes { remove id n _ =>
-    use std.scene
-    if !remove && n.kind == scene.Box && n.w == f32 WIDTH then button = id
-    if !remove && n.kind == scene.Box && n.w == f32 AWIDTH then fielda = id
-    if !remove && n.kind == scene.Box && n.w == f32 BWIDTH then fieldb = id
-    if !remove && n.kind == scene.Box && n.w == f32 LWIDTH then latinfield = id
-    if !remove && n.kind == scene.Box && n.w == f32 DELETE && n.y >= 0 && int n.y / ROWH < 4 then rowpress[int n.y / ROWH] = id
+    if !remove && n.kind == std.scene.Box && n.w == f32 WIDTH then button = id
+    if !remove && n.kind == std.scene.Box && n.w == f32 DELETE && n.y >= 0 && int n.y / ROWH < 4 then rowpress[int n.y / ROWH] = id
   }
 }
 
 const WIDTH u32 = 100
-const AWIDTH u32 = 150
-const BWIDTH u32 = 160
-const LWIDTH u32 = 120
 const DELETE u32 = 40
 const ROWH int = 24
-const INK u64 = 0x3C00000000000000
 
--- The button, and on a click one more counted; the two fields. Or the
+-- The button, and on a click one more counted, and the keys this
+-- description reads counted. Or the
 -- rows, each a box keyed by its value with a press that deletes its row
 -- and describes the window again, as a click that changes state does.
 fn view = {
   use std.ui
-  if scrollmode then {
-    let _ = ui.field 4 (ref rich) ui.Box { w = int LWIDTH, h = 24 } INK
-    return
-  }
+  keys = ui.keyn
   if rowsmode then {
     var gone = -1
     for i in 0..rown {
@@ -303,8 +199,6 @@ fn view = {
   }
   var p = ui.Press { }
   if !hidebutton then { p = ui.press 1 ui.Box { w = int WIDTH, h = 24 } { } }
-  let _ = ui.field 2 (ref a) ui.Box { w = int AWIDTH, h = 24 } INK
-  let _ = ui.field 3 (ref b) ui.Box { w = int BWIDTH, h = 24 } INK
   if !p.clicked then return
   clicks = clicks + 1
   if redescribe then ui.again ()

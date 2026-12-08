@@ -236,8 +236,8 @@ static void refusals(const struct scene_resource* disc) {
     node(&n, 7, 0, 9);
     expect_refusal("an unknown kind", &n, SCENE_REASON_KIND);
     node(&n, 7, 0, SCENE_NODE_BOX);
-    n.reserved[0] = 1;
-    expect_refusal("a nonzero reserved node word", &n, SCENE_REASON_KIND);
+    n.limit = 1;
+    expect_refusal("a field's word on a node that is no field", &n, SCENE_REASON_KIND);
     node(&n, 7, 0, SCENE_NODE_BOX);
     n.said_size = 1;
     expect_refusal("text said by a node that is no glyph run", &n, SCENE_REASON_KIND);

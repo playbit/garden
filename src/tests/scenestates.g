@@ -10,8 +10,9 @@
 -- run: scenestates: a row hovered through a button keeps its hover when the button goes, a motion starts from the color on screen, and a put that moves a node into or out of a hovered group takes it to its look there by its curve
 -- run: scenestates: an image's box shows its state's source while the image holds it, and no color a state gave it as a box of one
 -- run: scenestates: a box under a group that takes input quietly is quiet, and one that takes input itself is not
--- run: scenestates: eleven records that are not states' were refused, each for its reason
+-- run: scenestates: twelve records that are not states' were refused, each for its reason
 -- run: scenestates: 3800 nodes with a look, 31 groups deep: the pointer onto one in <n> us, onto the next in <n> us, and a frame's reading of their looks in <n> us
+-- run: scenestates: a field that has the keys is focused with the group it is in, pressed shows before focused and focused before hovered, and a field that goes is focused no more
 -- run: scenestates: a scene emptied keeps no look for the next
 fn main = {
   std.scene.store.make 0
@@ -24,6 +25,7 @@ fn main = {
   quiets ()
   refuses ()
   many ()
+  focuses ()
   clears ()
 }
 
@@ -360,7 +362,8 @@ fn many = {
 fn refuses = {
   use std.scene std.scene.store
   assert store.state 0 scene.State { id = 99, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = B } == scene.BadId
-  assert store.state 0 scene.State { id = 11, state = 3, fields = scene.STATE_COLOR, color = B } == scene.BadKind
+  assert store.state 0 scene.State { id = 11, state = 4, fields = scene.STATE_COLOR, color = B } == scene.BadKind
+  assert store.state 0 scene.State { id = 11, state = 0, fields = scene.STATE_COLOR, color = B } == scene.BadKind
   assert store.state 0 scene.State { id = 11, state = scene.STATE_HOVER, fields = 4 } == scene.BadKind
   assert store.state 0 scene.State { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, reserved = 1 } == scene.BadKind
   assert store.state 0 scene.State { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = 0x3C007C0000000000 } == scene.BadColor
@@ -376,7 +379,45 @@ fn refuses = {
   var scope = box 21 0 80
   scope.flags = scene.NODE_STATES
   assert store.put 0 scope "" 0 scene.NoReason == scene.BadKind
-  print "scenestates: eleven records that are not states' were refused, each for its reason\n"
+  print "scenestates: twelve records that are not states' were refused, each for its reason\n"
+}
+
+-- A group that says STATES over a box and a field: while the field has
+-- the keys, as a host says (keyed), the box shows its look for focus,
+-- and the field its own; pressed shows before focused and focused
+-- before hovered; a box outside the group shows nothing of it; the
+-- same field said again changes nothing; and when the field goes, what
+-- showed its focus shows it no more, with nothing said.
+fn focuses = {
+  use std.scene.store std.scene
+  put scene.Node { id = 4000, kind = scene.Group, flags = scene.NODE_STATES }
+  var fill = box 4001 4000 0
+  fill.flags = scene.NODE_INPUT
+  put fill
+  let field = scene.Node { id = 4002, parent = 4000, kind = scene.Field, w = 100, h = 24, color = A, em = 14, weight = 16384, line = 16 }
+  put field
+  put (box 4003 0 40)
+  look 4001 scene.STATE_HOVER B
+  look 4001 scene.STATE_FOCUS C
+  look 4001 scene.STATE_PRESS D
+  look 4002 scene.STATE_FOCUS B
+  look 4003 scene.STATE_FOCUS C
+  store.advance 0 400
+  assert color 4001 == A && color 4002 == A
+  assert store.keyed 0 4002
+  assert color 4001 == C && color 4002 == B && color 4003 == A
+  assert !store.keyed 0 4002
+  assert !store.point 0 4001 0 && color 4001 == C
+  assert store.point 0 4001 4001 && color 4001 == D
+  assert store.point 0 0 0 && color 4001 == C
+  assert store.keyed 0 0 && color 4001 == A && color 4002 == A
+  assert store.point 0 4001 0 && color 4001 == B
+  assert store.keyed 0 4002 && color 4001 == C
+  assert store.delete 0 4002
+  assert color 4001 == B
+  assert !store.keyed 0 0
+  assert store.point 0 0 0 && color 4001 == A
+  print "scenestates: a field that has the keys is focused with the group it is in, pressed shows before focused and focused before hovered, and a field that goes is focused no more\n"
 }
 
 -- A scene emptied, as a host empties a client's that is gone: the next

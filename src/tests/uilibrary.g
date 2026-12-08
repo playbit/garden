@@ -1421,7 +1421,7 @@ fn lifts = {
   let tail = scroller ()
   let bornlook = life look.id
   let borntail = life tail.id
-  assert store.styles[2 * store.nodeof 0 look.id].fields == scene.STATE_COLOR && tail.scrolly == -150
+  assert store.styles[3 * store.nodeof 0 look.id].fields == scene.STATE_COLOR && tail.scrolly == -150
   ui.handle (encode scene.Scrolled { kind = scene.MsgScrolled, node = tail.id, scrolly = -20 })
   frame ()
   inner = false
@@ -1431,7 +1431,7 @@ fn lifts = {
   frame ()
   styled ()
   assert store.surfaces 0 == 2 && life look.id == bornlook && life tail.id == borntail
-  assert store.styles[2 * store.nodeof 0 look.id].fields == 0 && (scroller ()).scrolly == -20 && ui.sent[int tail.id].n.scrolly == -20
+  assert store.styles[3 * store.nodeof 0 look.id].fields == 0 && (scroller ()).scrolly == -20 && ui.sent[int tail.id].n.scrolly == -20
   print "uilibrary: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move two nodes past the ids showed all but two, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to\n"
 }
 

@@ -22,7 +22,7 @@ type Msg = arr byte
 -- The messages of cell/scene.h, as they cross the boot channel: the
 -- leading word says which.
 
-type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12
+type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgField#13 | MsgText#14
 
 fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 
@@ -111,6 +111,47 @@ type Scrolled = rec
 -- struct scene_msg_ended: it shows nothing of the node from now on.
 type Ended = rec kind MessageKind, node u32
 
+-- A field of the client's is another (cell/scene.h, "Fields"), struct
+-- scene_msg_field: whether it has the keys, how many bytes its text is
+-- and how high its rows are, at revision. Sent when it gets or loses
+-- the keys, when its text becomes empty or stops being, and when its
+-- rows' height changes: never for a character typed that changes none
+-- of those.
+type FieldSaid = rec
+  kind MessageKind,
+  node u32,
+  revision u32,
+  len u32,
+  height f32,
+  flags u32
+
+const FIELD_KEYS u32 = 1
+
+-- Text of a field of the client's, struct scene_msg_text, and size
+-- bytes of it after the record: a part of the total bytes that a
+-- submit took (the field's whole text) or that a copy or a cut names
+-- (its selection), from offset. The first part comes unasked; the
+-- program asks for each part after it (FieldRead), and has the text
+-- when offset and size reach total.
+type TextSaid = rec
+  kind MessageKind,
+  node u32,
+  what u32,
+  serial u32,
+  revision u32,
+  total u32,
+  offset u32,
+  size u32
+
+const TEXT_SUBMIT u32 = 1
+const TEXT_COPY u32 = 2
+const TEXT_CUT u32 = 3
+const TEXT_BYTES int = 32
+
+-- The most bytes of text one message carries: a message is at most
+-- SYS_MSG_MAX, 4000.
+const TEXT_PART int = 3840
+
 type RefusalReason = enum#u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9 | BadColor#10 | BadNumber#11
 type RefusalKind = enum#u32 RefusedRecord#1 | RefusedResource#2 | RefusedRing#3 | RefusedKeys#4
 
@@ -140,7 +181,32 @@ type Ring = rec
   head u64,
   pad arr 48 byte
 
-type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4
+type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4 | FieldOp#5
+
+-- What a program does to a field of its own (cell/scene.h, "Fields"),
+-- struct scene_field_op, and size bytes after it for an edit or an
+-- insertion. FieldEdit: bytes start..end of the text as it was at
+-- revision become the bytes, moved past the edits made since.
+-- FieldInsert: the bytes in place of the selection, as the person's
+-- own edit: a paste. FieldFocus: the field has the keys when its
+-- program has, all of its text selected when start is FIELD_ALL.
+-- FieldBlur: the field has them no more, if it had: the program's own
+-- window has them then, and a field the person chose since keeps them.
+-- FieldSubmit: as the field's submit chord. FieldRead: the part from
+-- start of the text whose first part said serial, here in revision.
+type FieldVerb = enum#u32 FieldEdit#1 | FieldInsert#2 | FieldFocus#3 | FieldBlur#4 | FieldSubmit#5 | FieldRead#6
+
+type FieldDone = rec
+  id u32,
+  verb FieldVerb,
+  revision u32,
+  start u32,
+  end u32,
+  size u32
+
+const FIELD_BYTES int = 24
+const FIELD_ALL u32 = 1
+
 type Record = rec size u32, kind RecordKind, seq u64
 
 -- The node kinds of cell/scene.h. A Box is a rectangle with four corner
@@ -148,7 +214,23 @@ type Record = rec size u32, kind RecordKind, seq u64
 -- client's tree at the node's size and is available only to the home.
 -- A Surface's children are drawn over everything, from where it is in
 -- its parent, kept on the display: a menu (cell/scene.h, "Surfaces").
-type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRun#6 | Surface#7
+-- A Field is text the scene holds, draws and edits at the keys
+-- (cell/scene.h, "Fields").
+type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRun#6 | Surface#7 | Field#8
+
+-- A field's flags, a node's field: MULTI has it wrap and take line
+-- feeds; ENTER has Enter submit a MULTI field, where it is a line feed
+-- else; SECRET has it show a dot a grapheme and say nothing of its text
+-- to the inspector; TAKE has a submit empty it. And the most bytes a
+-- field holds, which a node's limit may lower. A node's padx and pady
+-- are how far in from its box, across and down, its text is: the whole
+-- box is the field's to press.
+const FIELD_MULTI u32 = 1
+
+const FIELD_ENTER u32 = 2
+const FIELD_SECRET u32 = 4
+const FIELD_TAKE u32 = 8
+const FIELD_MAX int = 65536
 
 -- How many surfaces a scene holds, and how near a display's edge the
 -- compositor leaves one (cell/scene.h).
@@ -201,6 +283,7 @@ type State = rec
 
 const STATE_HOVER u32 = 1
 const STATE_PRESS u32 = 2
+const STATE_FOCUS u32 = 3
 const STATE_COLOR u32 = 1
 const STATE_SOURCE u32 = 2
 const STATE_BYTES int = 40
@@ -251,7 +334,11 @@ type Node = rec
   bounce f32,
   saidsize u32,
   blur f32,
-  reserved arr 4 u32
+  field u32,
+  limit u32,
+  line f32,
+  padx u16,
+  pady u16
 
 -- The same radius at each corner of a box.
 fn round r f32 -> arr 4 f32 = {
@@ -295,6 +382,22 @@ fn trydelete ring view byte, id u32 -> bool = {
   store ring (RING_HEADER + pos) Record { 32, NodeDelete, seq }
   store ring (RING_HEADER + pos + 16) id
   publish ring pos 4
+  true
+}
+
+-- A record of what a program does to a field, and its bytes, whose
+-- count the record says; false, and nothing written, when the ring has
+-- no room, as tryput.
+fn tryfield ring view byte, f FieldDone, text str -> bool = {
+  let body = FIELD_BYTES + text.len
+  let pos = reserve ring body
+  if pos < 0 then return false
+  seq = seq + 1
+  let size = (16 + body + 15) / 16 * 16
+  store ring (RING_HEADER + pos) Record { u32 size, FieldOp, seq }
+  store ring (RING_HEADER + pos + 16) FieldDone { f.id, f.verb, f.revision, f.start, f.end, u32 text.len }
+  for k in 0..text.len { ring[RING_HEADER + pos + 16 + FIELD_BYTES + k] = text[k] }
+  publish ring pos body
   true
 }
 
