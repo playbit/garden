@@ -1021,7 +1021,7 @@ func units(_ v: Float) -> String {
     return s == "-0" ? "0" : s
 }
 
-let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run", "surface"]
+let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run", "surface", "field"]
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
@@ -1046,6 +1046,9 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
     let text: String // a text node's string, or what a glyph run says: empty for one that says nothing
     let glyphs: [String] // a glyph run's placements: each glyph's ID and baseline origin in 26.6 units
+    let field: UInt32 // a field's SCENE_FIELD_*: 1 multi, 2 enter, 4 secret, 8 take
+    let length: Int // a field's text in bytes, of which text is the first
+    let anchor: Int, caret: Int // a field's selection, in bytes: one place when they are equal
     var kindName: String {
         if bar != 0 { return bar == 1 ? "scrollbar" : "scrollbar-x" }
         return Int(kind) < nodeKinds.count ? nodeKinds[Int(kind)] : "kind \(kind)"
@@ -1055,6 +1058,10 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if flags & 1 != 0 { f.append("input") }
         if flags & 2 != 0 { f.append("scroll") }
         if flags & 4 != 0 { f.append("dim") }
+        if field & 1 != 0 { f.append("multi") }
+        if field & 2 != 0 { f.append("enter") }
+        if field & 4 != 0 { f.append("secret") }
+        if field & 8 != 0 { f.append("take") }
         return f
     }
     var radiusText: String {
@@ -1093,21 +1100,31 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         return out + "\""
     }
     // A glyph run is the text it says, as the UI kit's first run of a row says the row, or else how many
-    // glyphs it has; with withGlyphs, each run's glyphs and where they are, before what it says.
+    // glyphs it has; with withGlyphs, each run's glyphs and where they are, before what it says. A field
+    // is the text it holds, or the first of it and how much more there is, then its length and its caret
+    // or selection in bytes; a secret field's text is not in the tree.
     func line(glyphs withGlyphs: Bool) -> String {
         var line = String(repeating: "  ", count: Int(depth)) + "cell/\(cell)/node/\(id) \(kindName) at \(units(x)),\(units(y))"
         if w != 0 || h != 0 { line += " \(units(w))x\(units(h))" }
         line += visW != 0 && visH != 0 ? " visible \(units(visX)),\(units(visY)) \(units(visW))x\(units(visH))"
             : shown ? " not visible" : " not shown"
-        if (kind == 2 && paint == 0) || kind == 3 || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
+        if (kind == 2 && paint == 0) || kind == 3 || kind == 5 || kind == 6 || kind == 8 { line += " color \(String(format: "%016llx", color))" }
         if kind == 2 && paint == 1 { line += " image" }
         if kind == 2 || kind == 4 { line += radiusText }
         if kind == 2 && border != 0 { line += " border \(units(border)) \(String(format: "%016llx", borderColor))" }
         if kind == 2 && blur != 0 { line += " blur \(units(blur))" }
-        if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(units(scrollX)),\(units(scrollY))" }
+        if (kind == 1 || kind == 8) && (scrollX != 0 || scrollY != 0) { line += " scroll \(units(scrollX)),\(units(scrollY))" }
         if kind == 6 && withGlyphs { line += " " + glyphs.joined(separator: " ") }
         if kind == 3 || (kind == 6 && !text.isEmpty) { line += " " + quoted }
         if kind == 6 && text.isEmpty && !withGlyphs { line += " \(glyphs.count) glyph\(glyphs.count == 1 ? "" : "s")" }
+        if kind == 8 {
+            if field & 4 == 0 {
+                line += " " + quoted
+                if length > text.utf8.count { line += " and \(length - text.utf8.count) more" }
+            }
+            line += " \(length) byte\(length == 1 ? "" : "s")"
+            line += anchor == caret ? " caret \(caret)" : " selection \(anchor)..\(caret)"
+        }
         if kind == 4 { line += " shows cell \(shows)" }
         if !flagNames.isEmpty { line += " [" + flagNames.joined(separator: " ") + "]" }
         return line
@@ -1129,14 +1146,23 @@ struct Tree {
 func treeNode(_ p: [UInt8]) throws -> TreeNode {
     guard p.count == 504 else { throw Failure("unsupported tree node of \(p.count) bytes (expected 504)") }
     // struct scene_node at 48: id 0, kind 8, x 16, y 20, w 24, h 28, radii 32, color 48, border_color 56,
-    // border 64, paint 68, flags 112, text_size 124, cell 128, said_size 168, blur 172
+    // border 64, paint 68, flags 112, text_size 124, cell 128, said_size 168, blur 172, field 176
     let n = 48
     let kind = u32(p[(n + 8)..<(n + 12)])
     let textSize = Int(u32(p[(n + 124)..<(n + 128)]))
     let saidSize = Int(u32(p[(n + 168)..<(n + 172)]))
     let description: String
     var glyphs: [String] = []
-    if kind == 6 {
+    var length = 0, anchor = 0, caret = 0
+    if kind == 8 {
+        // The text's length, the selection's anchor and its caret, then the first said_size bytes of it.
+        guard textSize >= 12, textSize <= 256, saidSize == textSize - 12 else { throw Failure("invalid field size") }
+        length = Int(u32(p[240..<244]))
+        anchor = Int(u32(p[244..<248]))
+        caret = Int(u32(p[248..<252]))
+        guard saidSize <= length, anchor <= length, caret <= length else { throw Failure("invalid field text") }
+        description = String(decoding: p[252..<(240 + textSize)], as: UTF8.self)
+    } else if kind == 6 {
         guard textSize <= 256, saidSize < textSize, (textSize - saidSize) % 12 == 0 else { throw Failure("invalid glyph-run size") }
         // The placements, then the said_size bytes the run says (cell/scene.h).
         glyphs = stride(from: 240, to: 240 + textSize - saidSize, by: 12).map { i in
@@ -1155,7 +1181,7 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
                     color: u64(p[(n + 48)..<(n + 56)]), borderColor: u64(p[(n + 56)..<(n + 64)]),
                     border: f32(p[(n + 64)..<(n + 68)]), blur: f32(p[(n + 172)..<(n + 176)]), paint: u32(p[(n + 68)..<(n + 72)]),
                     flags: u32(p[(n + 112)..<(n + 116)]), shows: u32(p[(n + 128)..<(n + 132)]), text: description,
-                    glyphs: glyphs)
+                    glyphs: glyphs, field: kind == 8 ? u32(p[(n + 176)..<(n + 180)]) : 0, length: length, anchor: anchor, caret: caret)
 }
 
 func tree(_ c: Connection) throws -> Tree {
