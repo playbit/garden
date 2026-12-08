@@ -164,7 +164,7 @@ the compositor draws no other face.
   checked and one with changes dotted, then Review changes, which
   shows the current thread's page; `main`, `stable`, New thread and
   the archived threads are the browser's. A press outside the menu or
-  Escape closes it. In the panel is the thread's conversation, a person's messages
+  Escape closes it, and so does the panel when it hides. In the panel is the thread's conversation, a person's messages
   at the right and an agent's at the left, notes between them in grey,
   and at the foot the composer. What is selected on the left rides on
   the next message as context, shown as a chip in the composer. The
@@ -655,7 +655,8 @@ gives them to no one, or to the next client in that cell's slot.
 design's one size: an em of 13.75 units on a line 16 high, the baseline
 5 under the line's middle, Medium (500) for text (`std.ui.text`, `para`,
 `cut`) and SemiBold (600) for a title (`std.ui.title`, `cuttitle`):
-Home's top bar and its thread menu are titles. The program
+the names in Home's top bar and in its thread menu are titles, and a
+cell's id after the breadcrumb is text. The program
 shapes its text itself (`std.ui.latin` over `std.text.shape`) and sends
 glyph runs: the kit draws no other text. `std.ui.wide` says how wide a
 line will be, and `widetitle` a title, for a box sized by what it will

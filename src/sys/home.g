@@ -193,7 +193,10 @@ fn screen = {
   let sw = if sidefits then wants else 0
   let mw = look.max 0 (ui.winw - sw - pw)
   panelshown = pw > 0
-  if !panelshown then ui.letgo ()
+  if !panelshown then {
+    ui.letgo ()
+    menu = false
+  }
   ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
     topbar sw mw pw
     ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
@@ -651,7 +654,8 @@ global path arr 8 int = arr 8 int
 global depth int = 0
 
 -- The current thread, an index of data.threads, and whether its menu is
--- open under the top bar's slot.
+-- open under the top bar's slot. A panel that hides closes it: the menu
+-- is the panel's, and does not come back with it.
 global current int = data.MAIN
 
 global menu bool = false
