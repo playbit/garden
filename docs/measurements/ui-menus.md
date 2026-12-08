@@ -25,7 +25,9 @@ tell before from after and do not compare with that entry's, and
 The series are of `88f26953`. The review's fixes after it give the
 compositor one comparison more a turn, for the ends it has to tell,
 and are in the round shadows' series alone, but for two that came
-after it and run at a press and at a full list of ends.
+after it and run at a press and at a full list of ends. The second
+round's fixes run at a pick and at a surface's put (both below) and
+are in no series of a frame's time; the C's sizes are with them.
 
 ## `tests/scenebench` on the Mac
 
@@ -99,6 +101,58 @@ numerically, on Metal and in Chromium alike: within 0.00054 of full
 coverage for a blur of a pixel or more, 0.00215 for half a pixel and
 0.01381 for a quarter.
 
+## A surface's put
+
+The review's second round found that a new surface's put walked the
+node table twice, its scene's 4,096 to count the scene's surfaces and
+all seven scenes' 28,672 to end the others. The store now keeps the
+surfaces' ids, four a scene, and walks those. A G test that calls the
+store directly, seven scenes made with three ended surfaces in each:
+200 puts and deletes of a surface, then of a group, three rounds a
+boot, two boots a build, turn and turn about, the one-minute load
+between 5 and 7.
+
+| µs for 200 puts and deletes | A surface | A group |
+|---|---:|---:|
+| `dd240b99` | 7,960–8,351 | 24–25 |
+| After | 37–39 | 24–25 |
+
+Two of the six rounds after read 59 and 85 with the group's own at 34
+and 49: the load's. So a surface's put and delete went from 40 µs to
+0.2 µs, where a group's is 0.12. A menu paid the 40 µs once. A ring
+full of such puts, which holds about 4,300 pairs, would have held the
+display's owner about 170 ms in one drain, by that arithmetic and not
+by a run.
+
+## A wheel's pick over 1,000 rows
+
+`tests.scenebars` times what a pointer's move costs while a bar shows:
+two picks for a wheel, one an axis, over a frame of 1,000 boxes in one
+group, the mean of 100. The surfaces' rules were three tests a row in
+that walk by the review's second round: the wheel's end under a
+surface's own row, and the rows of a surface that is open no more.
+They are now behind one comparison a row, since only a row of a
+surface or the one before the first meets them. Five boots a build,
+turn and turn about, nanoseconds for the two picks:
+
+| | Median | Least and most |
+|---|---:|---:|
+| Before, `a738c2fb` | 995 | 932–1,398 |
+| `dd240b99` | 1,927 | 1,902–2,076 |
+| Round 2's rule for an ended surface, as first written | 3,842 | 3,769–4,390 |
+| After | 1,206 | 1,134–1,210 |
+
+So a row costs a pick 0.6 ns where it cost 0.5 before surfaces, and
+`dd240b99` had it at 1.0. [The scrollbars' entry](ui-scrollbars.md)
+read 0.9 to 1.0 µs for the same line, which is 1.1 to 1.2 now. A
+frame's time has none of this: a pick runs at a pointer's move, a
+press and the wheel.
+
+In the tab the line reads 33,246 ns, the same in four runs, where the
+scrollbars' entry read 18 to 21 µs. How much of that is this change's
+is not taken apart: the tab's binaries come of the whole web build,
+and the builds between were not made for it.
+
 ## A description of 2,000 elements
 
 `tests.uidemo`, as in [the library's entry](ui-library.md): six boots
@@ -141,16 +195,16 @@ runtime.
 
 | Bytes | Before | After |
 |---|---:|---:|
-| Home's types, declarations and functions in C | 11,690,139 | 11,915,167 |
-| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 11,042,044 |
-| Home's binary | 971,660 | 986,164 |
-| The gallery's types, declarations and functions in C | 1,639,458 | 1,767,572 |
-| The gallery's binary | 322,452 | 349,244 |
-| The compositor's types, declarations and functions in C | 8,942,042 | 9,065,543 |
-| The compositor's binary | 757,708 | 770,396 |
+| Home's types, declarations and functions in C | 11,690,139 | 11,933,750 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 11,059,783 |
+| Home's binary | 971,660 | 987,012 |
+| The gallery's types, declarations and functions in C | 1,639,458 | 1,771,660 |
+| The gallery's binary | 322,452 | 349,724 |
+| The compositor's types, declarations and functions in C | 8,942,042 | 9,081,560 |
+| The compositor's binary | 757,708 | 772,420 |
 
 Home is its display's owner, so the store, the host and the pointer's
-handling are compiled into it with the kit: 217,608 bytes of
+handling are compiled into it with the kit: 235,347 bytes of
 functions for surfaces, shadows and menus, with 2.6 million left.
 The telling of ended surfaces sends, and what sends is compiled into
 each place that calls it: the display's owner tells once, after each
@@ -179,6 +233,7 @@ one more branch of its fragment shader.
   are the cost (above), and fewer points for a blur that is large
   beside its radius were not tried.
 - A pointer's move and a key while a chain shows. Each asks once
-  whether the frame on screen has a surface, a comparison of two
-  counts.
+  whether the frame on screen has a surface that is open still: a
+  comparison of two counts when it shows none, a walk of the surfaces'
+  rows when it shows one.
 - A frame with a menu open. It is a tile's rows and a few more.
