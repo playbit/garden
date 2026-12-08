@@ -368,16 +368,16 @@ cases it has to reach.
 | Things in the text | None | An attachment is one replacement character whose box is a node the program owns: an image, a mention, a chip |
 | Shaping | `std.text` runs in the scene's cell, on the faces it has. The rows that show are shaped at each draw. Text that is only shown still arrives shaped | The same |
 | Lines | One line, or many with wrap. A field has a box and scrolls inside it. The scene tells the height of its rows, and `std.ui` grows the box to a maximum | The same |
-| Selection | One, as an anchor and a head with an affinity. A press, a word at the second, all at the third, and a drag by each | A list of selections |
+| Selection | One, as an anchor and a head with an affinity. A press, a word at the second, all at the third, and a drag by grapheme and by word, to the edge nearest the pointer | A list of selections |
 | Keys | A fixed set: movement and deletion by grapheme, word, row and text, select all, cut, copy, paste, undo, redo, and the Emacs keys macOS has | The same |
-| The program's keys | A rule and two flags, not a list a field declares: Enter submits a line and, with `ENTER`, a field of many; Command-Enter submits any; Tab, Escape and every chord the field has no use for are sent on as keys. No round trip decides | Formatting chords are sent on the same way and answered with runs |
+| The program's keys | A rule and two flags, not a list a field declares: Enter submits a line and, with `ENTER`, a field of many; Command-Enter submits any; Escape, every chord the field has no use for, and Tab where the program has no other field in view are sent on as keys. No round trip decides, but a key sent on takes a turn of the program, and what is typed before the program acted is the field's still | Formatting chords are sent on the same way and answered with runs |
 | Changes | The program is told no edit and `std.ui` keeps no copy. It hears FIELD when the field gets or loses the keys, when it becomes empty or stops being, and when its rows' height changes, and has the text in TEXT messages at a submit, a copy or a cut. A submit may take the text (`TAKE`), so that what is typed after it is the next text's | A program that restyles asks for the text, or CHANGED comes back with the runs |
-| Setting | The program sends an edit of a byte range with the revision it read. The scene moves it past edits it made since and applies it, so an edit from elsewhere never loses a race with typing. One older than the last 32 edits is dropped with a line on the log | Runs are set the same way |
-| Undo | In the scene, for the field that has the keys, grouped by word and by pauses in typing of 350 ms. A step is an edit, not a copy of the text. A program's edit forgets the steps, and so does the keys' going to another field. A secret field keeps none | A step holds runs too |
-| Focus | One field of a host has the keyboard. It moves by a press on a field and by the program's request. A node shows a look for it (3.9) | The same |
+| Setting | The program sends an edit of a byte range with the revision it read. The scene moves it past edits it made since, keeps what they put inside its range, and applies it, so an edit from elsewhere never loses a race with typing. One older than the last 32 edits, or whose range was typed into in more than eight places, is dropped with a line on the log | Runs are set the same way |
+| Undo | In the scene, for the field that has the keys, grouped by word and by pauses in typing of 350 ms: 64 steps and 128 KiB of them, the oldest going first. A step is an edit, not a copy of the text. A program's edit of that field forgets the steps, and so does the keys' going to another field. A secret field keeps none | A step holds runs too |
+| Focus | One field of a host has the keyboard. It moves by a press on a field, by Tab and Shift-Tab among the program's fields in view, in the order of their nodes, and by the program's request. A node shows a look for it (3.9) | The same |
 | Clipboard | Plain text through the paste tickets the scene already carries: the program redeems a ticket and inserts, and is told a copy's or a cut's text | A second flavor with runs |
 | Secret | A flag: drawn as dots, no undo, no copy, and no text in the inspector's tree | The same |
-| Limits | A length the field takes nothing past, and one line. 65,536 bytes a field, 8 fields a client | The run table has a limit too |
+| Limits | A length the field takes nothing past, and one line. 65,536 bytes and 4,096 rows a field, 8 fields a client | The run table has a limit too |
 
 Left for a caller, each a row of the first design that nothing built
 needs yet:
@@ -394,13 +394,18 @@ needs yet:
 - **Proposals**: a field that asks before each edit.
 - **Composition**: no host sends composed text.
 - **A caret anchor**: a node placed at the caret or at a range.
-- **Tab between fields** in node order, a set of characters a field
-  takes, undo of the person's edits moved past a program's, and the
-  caret's blink, which needs a clock the scene does not have while it
-  rests.
+- **A set of characters** a field takes, undo of the person's edits
+  moved past a program's, and the caret's blink, which needs a clock
+  the scene does not have while it rests.
+- **Declared keys.** Tab moves between fields in the scene. Any other
+  key a program acts on, Escape or a chord, reaches it a turn later,
+  and what is typed in between is the field's: a field that says
+  which keys end its turn would close that.
 - **A row cache.** A draw shapes the rows that show, 75 µs for eight,
   and a typed character lays out its paragraph again: 0.2 ms in
-  paragraphs of 600 bytes, 21 ms in one paragraph of 64 KiB
+  paragraphs of 600 bytes, 21 ms in one paragraph of 64 KiB. The
+  pointer on one row costs that row's length too: a press shapes it
+  three times, 15 ms in a row of 16 KiB
   ([measured](measurements/ui-fields.md)).
 
 The keys, the selection's shape and the timings are Archipelago's text

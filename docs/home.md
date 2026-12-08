@@ -462,8 +462,9 @@ stand in its place, laid out and compared afresh, so nothing of theirs
 is sent. `version` is the program's word for everything the block
 reads. The block is run all the same while a press holds something in
 it, or the pointer is on a press in it that watches it, or a field in
-it has the keys or is to take them,
-when keys wait to be read, when a list asked for rows or a scrolled
+it has the keys, is to take them, or has something for its description
+to read (a paste's key, a text, or what the scene said of it since the
+last), when keys wait to be read, when a list asked for rows or a scrolled
 list in it has lost its node, and when it holds rich text, which is
 shaped anew at each description. A block at
 whose end the description had run out of room for text or elements is
@@ -590,10 +591,18 @@ selection and edits it at the keys, the pointer and the wheel, so a
 character typed costs the program no turn. One field has the keys: the
 one that was last pressed, or the one the program gave them
 (`std.ui.grab`); a press on anything else leaves them where they are.
-`std.ui.letgo` takes them from the field, and Escape typed in it does
-too. While a field has them the program is sent only the keys the
-field has no use for: Tab, Escape, a chord it does not know, and a
-paste's chord with its ticket. While none has them the keys are the
+`std.ui.letgo` takes them from the field, Escape typed in it does
+too, and so does a description that parks the field or leaves its box
+no room for it. Tab moves them to the window's next field in view and
+Shift with Tab to the one before, around from the last to the first:
+the scene does that at the key, in the order of the fields' nodes.
+`std.ui.selectall` gives a field the keys with all of its text
+selected, so that what is put in next replaces it. While a field has
+them the program is sent only the keys the field has no use for:
+Escape, Tab where the window shows no other field, a chord it does not
+know, and a paste's chord with its ticket. Such a key takes a turn of
+the program: what is typed before the program acted on it is the
+field's still. While none has them the keys are the
 program's: its description reads the ones that came since the last,
 up to the next press, which a description reads alone, and at most 64
 (`KEYS`), the rest waiting for the next description (`std.ui.keys`,
@@ -613,7 +622,9 @@ box of a field of many lines is as high as its rows): never a
 character that changes none of those. It has the text when it is
 submitted, by Enter or by `std.ui.ask`: the field's call is true in
 the description that reads it, and the text is
-`std.ui.fieldtext[0..std.ui.fieldlen]` there. Each submit is one
+`std.ui.fieldtext[0..std.ui.fieldlen]` there, until the next text read
+or `std.ui.forget`, which erases it, for a program that read a secret.
+Each submit is one
 true, in the order they came, a description reading one text and the
 texts after it waiting for the next, run again or at the next frame,
 so that a program sees every Enter however fast the keys come. Presses
@@ -664,10 +675,11 @@ gives that client the keys, as a press in Home's own parts gives them
 back. Home asks for them where no press says it: an app its Run started
 is given them as its page is shown, so that a game hears the keyboard
 without a click, unless the main area has no room for its picture
-beside the card, where the compositor would give it no key, and no
-field of Home's has them then, so the composer shows no caret (after a
-press in the picture it still does: Home is not told of that press);
-and they are taken back when the picture shown is
+beside the card, where the compositor would give it no key. A field
+shows its caret only while its program has the keys, and the scene
+tells the program when that changes: so the composer shows none while
+the picture's cell has them, after a press in the picture too. They
+are taken back when the picture shown is
 shown no more, the main area gone elsewhere or the cell paused or
 ended, and when the cell given them is gone, since the compositor then
 gives them to no one, or to the next client in that cell's slot.
@@ -726,8 +738,9 @@ marks the font cannot draw; with Alt they step by word, with Command
 to the row's and the text's ends, and Shift extends the selection.
 The two characters of an arrow ligature have separate caret stops. A
 press puts the caret at the nearest stop, a second press in a row
-takes the word, a third all of it, and a drag selects. Undo and redo
-are the field's, typing a step for each word. A field with a selection
+takes the word, a third all of it, and a drag selects to the stop
+nearest the pointer. Undo and redo are the field's, typing a step for
+each word, 64 steps at most. A field with a selection
 shows no caret. Copy, cut and paste are the program's to finish: the
 field's `copied` says that this description has its selection in
 `fieldtext`, for the program's clipboard, and `pasted` that a paste's
@@ -735,8 +748,9 @@ key was typed in it, with the key's ticket, which the program redeems
 and puts in with `std.ui.paste`, as the person's own edit. A text the
 program puts in for itself is `std.ui.replace`, against the text as it
 last read it: the compositor moves it past what the person typed
-meanwhile. Home's composer is a field of many lines, at most six rows
-high, that Enter sends and empties.
+meanwhile, and keeps what was typed inside what it replaces. Home's
+composer is a field of many lines, at most six rows high and 256
+bytes, that Enter sends and empties.
 
 ```mermaid
 flowchart LR

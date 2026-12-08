@@ -10,7 +10,7 @@ one test-suite cleanup and a GPU shaping experiment.
 | Path | Contract and checks |
 |---|---|
 | Outlines and icons | G prepares closed quadratic contours and indexed bands once. The coverage shader draws glyphs and UI icons at multiple sizes. [World-space text](running.md#world-space-text-and-depth) · [UI asset test](../src/tests/uiassets.g) |
-| Shaping and editing | The client shapes a whole run before splitting it into scene records. Glyph IDs, advances, offsets and UTF-8 clusters drive wrapping, hit testing and grapheme editing. [Shaper](../src/std/text.g) · [Home acceptance](../tests/home-latin.py) |
+| Shaping and editing | The client shapes a whole run of text it shows before splitting it into scene records. A text field's text is the compositor's, which shapes its rows with the same shaper at each draw. Glyph IDs, advances, offsets and UTF-8 clusters drive wrapping in both, and hit testing and grapheme editing in a field. [Shaper](../src/std/text.g) · [A field's engine](../src/std/scene/field.g) · [Home acceptance](../tests/home-latin.py) |
 | Variable weight | Inter supports weights 100–900 with optical size fixed at 14. Shaping and painting use the same normalized weight. Prepared outlines are keyed by face, weight and glyph. [Variable text fixture](running.md#animated-variable-text) |
 | Color emoji | The renderer prepares visible glyphs on demand. The full-face suite checks all 4,012 base glyphs of the pinned Noto face against HarfBuzz/Cairo at two sizes. [Full-face suite](../tests/noto/README.md) |
 
