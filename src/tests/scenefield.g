@@ -44,7 +44,8 @@ fn typed e int, s str, t u64, gap u64 -> u64 = {
 -- What a draw asks: the rows that show, the selection's part of each
 -- with a stub for a selected line feed, and the caret of the field
 -- that has the keys.
--- A secret field's positions are its dots'.
+-- A secret field's positions are its dots', its selection is neither
+-- copied nor cut, and what is typed into it is no step to undo.
 -- A program's edit made against an earlier revision is moved past
 -- what was typed since: a clear of what it read leaves the rest, an
 -- insertion goes where its place went, a range inside what an edit
@@ -180,6 +181,10 @@ fn main = {
   assert s >= 0 && field.set s 0 0 "abc"
   var none0 = field.rowrun s 0
   assert none0.glyphs.len == 0 && field.x64 s 0 (ref none0) 3 == field.to64 s (3 * field.DOT) && field.x64 s 0 (ref none0) 0 == 0
+  let _ = typed s "xy" 0 0
+  assert field.fields[s].len == 5 && field.key s field.KEY_A field.META 0 == field.CHANGED && sel s 0 5
+  assert field.key s field.KEY_C field.META 0 == field.QUIET && field.key s field.KEY_X field.META 0 == field.QUIET
+  assert field.key s field.KEY_Z field.META 0 == field.QUIET && field.fields[s].len == 5
   let g = field.make 0 10
   field.style g 0 0 (variation.coord 500) 880 16 (400 * 64) 16 0 0 false
   assert g >= 0 && field.set g 0 0 "hello"
