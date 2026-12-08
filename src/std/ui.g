@@ -1480,11 +1480,6 @@ global deletes int = 0
 global dropped int = 0
 global saiddropped int = 0
 
--- Whether no naming of this description's nodes follows the one under
--- way (emit): a description is named twice when a sweep has to come
--- before its puts (frame).
-global final bool = true
-
 -- What the last description took, in ticks: the program's calls, the
 -- layout, and the comparison and the records.
 global buildticks int = 0
@@ -1744,11 +1739,7 @@ fn kept j int, p int -> int = {
 -- A node under d groups is d + 1 deep in the scene, which is at most
 -- std.scene.DEPTH_MAX deep: the compositor refuses a deeper one.
 -- A box that clips to nothing, or whose group has no id, shows nothing
--- of what is in it: its children are not let out under its parent. In a
--- naming that another follows (final) what is in a box with no id is
--- still named, and nothing of that naming is sent: the box may have an
--- id in the next, after the sweep between them, which takes only what
--- no naming names.
+-- of what is in it: its children are not let out under its parent.
 fn emit i int = {
   let p = els[i].parent
   var parent = if p < 0 then u32 0 else els[p].node
@@ -1807,7 +1798,7 @@ fn emit i int = {
       y = i32 (els[i].y - (if q < 0 then 0 else els[q].gy))
     }
     let s = claim (mix me 5) me
-    if s == 0 && final then {
+    if s == 0 then {
       els[i].hidden = true
       return
     }
@@ -1837,15 +1828,13 @@ fn emit i int = {
   if own then {
     if els[i].depth + 1 >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll and moving boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
     let g = if apart then shell i parent x y else group i parent x y ww hh true
-    if g == 0 && final then {
+    if g == 0 then {
       els[i].hidden = true
       return
     }
-    if g != 0 then {
-      under = g
-      ox = 0
-      oy = 0
-    }
+    under = g
+    ox = 0
+    oy = 0
   }
   if shadowed then {
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy + f32 els[i].b.shadowy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.shadowcolor, blur = f32 els[i].b.shadow }
@@ -1872,7 +1861,7 @@ fn emit i int = {
     return
   }
   let g = if own then group i under 0 0 ww hh false else group i parent x y ww hh false
-  if g == 0 then els[i].hidden = final
+  if g == 0 then els[i].hidden = true
 }
 
 -- The group of a box that scrolls, or clips and has a shadow, and also
@@ -2222,7 +2211,10 @@ fn again = {
 -- and here it goes before this description's puts, which would have
 -- moved out what stays: so what stays under a node that goes is moved
 -- out from under it first (lifted), and nothing of it is made anew: a
--- box keeps where it was scrolled to and a node its looks.
+-- box keeps where it was scrolled to and a node its looks. What is in a
+-- box that had no id for a node of its own in the first naming is not
+-- named there (emit): it goes with the rest and is made anew, which
+-- leaves the box's node the ids it needs.
 -- An element that went while the pointer was on it or held it is not
 -- hovered or held when it comes back: no message says so of a node
 -- that is gone. A press that went while the button held it ends there,
@@ -2299,7 +2291,6 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   nmenus = 0
   newmenus = 0
   lostmenus = 0
-  final = false
   for i in 0..count { emit i }
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     sweep true { remove id n bytes => write remove id n bytes }
@@ -2310,7 +2301,6 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     nmenus = 0
     newmenus = 0
     lostmenus = 0
-    final = true
     for i in 0..count { emit i }
   }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"

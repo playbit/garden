@@ -27,7 +27,8 @@
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
 -- run: uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, one under a box that went out by a motion went at once with the menu and the cell's picture in it by one delete, and a click after a menu's end opened it anew where one before it was its row's, an end that came behind 127 waiting inputs and a button down closed its menu and left the button's release its slot, as four keys after it did, which were lost, a sweep before the puts deleted a group over a node that stays, which was first put under the root and was not made anew, with a delete of its own for what went under it, and a menu that became a plain box of its key gave up its surface before a fifth menu's was put
--- run: uilibrary: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move kept what was in it though neither of its groups had an id at first, as did one that became a menu, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to
+-- run: ui: 2 nodes of the description are not shown: the compositor holds 4096 a client
+-- run: uilibrary: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move two nodes past the ids showed all but two, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -69,7 +70,6 @@ global firstmenu int = 0
 global menus int = 0
 global plain bool = false
 global wrap bool = false
-global float bool = false
 global odd bool = false
 
 -- The surface a description's first record is to be followed by the
@@ -125,13 +125,6 @@ fn agrees = {
     if !ui.sent[id].live || !ui.sent[id].shown || ui.sent[id].n.paint == std.scene.ImagePaint then continue
     let i = std.scene.store.nodeof 0 (u32 id)
     if i < 0 || std.scene.store.nodes[i].n.parent != ui.sent[id].n.parent then panic "uilibrary: FAILED: the scene has not a node the kit holds, or has it under another node\n"
-  }
-}
-
--- Mode 39's crowd: two nodes each.
-fn crowded = {
-  for i in 0..crowd {
-    std.ui.rect std.ui.Box { w = 1, h = 1, color = u64 (1000 + i), shadow = 1, shadowcolor = 7 }
   }
 }
 
@@ -392,12 +385,10 @@ fn more = {
         if !inner then ui.rect ui.Box { w = 10, h = 10, color = 86 }
       }
     }
-    if float then {
-      ui.menu 4 (ref opens[0]) ui.Box { w = 1, h = 1 } { crowded () }
-    } else {
-      ui.key 4
-      ui.box ui.Box { w = 1, h = 1, scroll = wrap, curve = (if wrap then scene.Linear else scene.NoCurve), duration = 200 } {
-        crowded ()
+    ui.key 4
+    ui.box ui.Box { w = 1, h = 1, scroll = wrap, curve = (if wrap then scene.Linear else scene.NoCurve), duration = 200 } {
+      for i in 0..crowd {
+        ui.rect ui.Box { w = 1, h = 1, color = u64 (1000 + i), shadow = 1, shadowcolor = 7 }
       }
     }
     if odd then {
@@ -1359,15 +1350,16 @@ fn manymenus = {
   print "uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, one under a box that went out by a motion went at once with the menu and the cell's picture in it by one delete, and a click after a menu's end opened it anew where one before it was its row's, an end that came behind 127 waiting inputs and a button down closed its menu and left the button's release its slot, as four keys after it did, which were lost, a sweep before the puts deleted a group over a node that stays, which was first put under the root and was not made anew, with a delete of its own for what went under it, and a menu that became a plain box of its key gave up its surface before a fifth menu's was put\n"
 }
 
--- A sweep before the puts takes nothing that stays (std.ui, lifted and
--- final): the ids all taken, and more surfaces than the scene takes.
+-- A sweep before the puts takes nothing that stays under a node that
+-- goes (std.ui, lifted): the ids all taken, and more surfaces than the
+-- scene takes. And a description two nodes past the ids shows all but
+-- two.
 fn lifts = {
   use std.scene.store std.ui std.scene
   mode = 39
   shown = true
   inner = false
   wrap = false
-  float = false
   odd = false
   crowd = 0
   frame ()
@@ -1378,8 +1370,6 @@ fn lifts = {
   odd = (ui.NODES - kept ()) % 2 == 1
   crowd = (ui.NODES - kept ()) / 2
   frame ()
-  let first = colored 1000
-  let bornfirst = life first.id
   assert ui.dropped == 0 && kept () == ui.NODES
   shown = false
   frame ()
@@ -1389,20 +1379,15 @@ fn lifts = {
   assert deleted goes.id && life under.id == born
   inner = false
   wrap = true
-  crowd = crowd - 1
   frame ()
-  assert ui.dropped == 0 && kept () == ui.NODES && life first.id == bornfirst && ui.sent[int first.id].n.parent == (scroller ()).id
-  opens[0] = true
-  float = true
+  let nodes, _ = held 0
+  assert ui.dropped == 2 && kept () == ui.NODES && nodes == ui.NODES && life under.id == born
   frame ()
-  assert ui.dropped == 0 && store.surfaces 0 == 1 && life first.id == bornfirst && (colored 1000).parent == 0 && ui.sent[int first.id].n.parent == (surface 0).id
-  opens[0] = false
-  float = false
+  assert ui.dropped == 2 && kept () == ui.NODES && count == 0
   wrap = false
   crowd = 0
   odd = false
   frame ()
-  assert store.surfaces 0 == 0
   mode = 40
   inner = true
   plain = false
@@ -1426,7 +1411,7 @@ fn lifts = {
   styled ()
   assert store.surfaces 0 == 2 && life look.id == bornlook && life tail.id == borntail
   assert store.styles[2 * store.nodeof 0 look.id].fields == 0 && (scroller ()).scrolly == -20 && ui.sent[int tail.id].n.scrolly == -20
-  print "uilibrary: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move kept what was in it though neither of its groups had an id at first, as did one that became a menu, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to\n"
+  print "uilibrary: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move two nodes past the ids showed all but two, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to\n"
 }
 
 -- Menus and shadows (std.ui, "Menus"). A menu is a surface under its
