@@ -234,22 +234,13 @@ fn appendlatin s str, start int, end int, coord int, out ref buffer Positioned, 
 -- Inter has no LigCaretList. Divide its advance between the graphemes
 -- that contributed to a substitution. Attached marks share the base stop.
 fn caretx r ref Run, index int -> int = {
-  let x, _ = caretfrom r 0 index
-  x
-}
-
--- caretx, looked for from glyph first, which starts a cluster at or
--- before index: the x, and the glyph the cluster index is in starts
--- at, for whoever asks next about an index no earlier. A walk of a
--- run's positions in order is then one walk of its glyphs.
-fn caretfrom r ref Run, first int, index int -> int, int = {
-  var i = first
+  var i = 0
   while i < r.glyphs.len {
     let g = r.glyphs[i]
     var j = i + 1
     while j < r.glyphs.len && r.glyphs[j].cluster == g.cluster { j = j + 1 }
     let end = if j == r.glyphs.len then r.source.len else r.glyphs[j].cluster
-    if index <= g.cluster then return g.pen, i
+    if index <= g.cluster then return g.pen
     if index < end then {
       var b = g.cluster
       var stops = 0
@@ -263,26 +254,72 @@ fn caretfrom r ref Run, first int, index int -> int, int = {
         }
       }
       let right = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
-      if stops == 0 then return g.pen, i
-      return g.pen + (right - g.pen) * before / stops, i
+      if stops == 0 then return g.pen
+      return g.pen + (right - g.pen) * before / stops
     }
     i = j
   }
-  r.advance, i
+  r.advance
 }
 
--- The grapheme edge of run r nearest x, as a byte of its source: one
--- walk of the run.
+-- The grapheme edge of run r nearest x, as a byte of its source: the
+-- edges from the run's start, each at the x caretx gives it, until one
+-- is past x. It is one walk of the run's glyphs and three of its text
+-- however many graphemes a cluster holds: i..j are the glyphs of the
+-- cluster the walk is in, whose stops are counted once, when an edge
+-- first falls inside it, and seen..end is what of it the edges have
+-- not come to, with before the stops they have passed.
 fn hitbyte r ref Run, x int -> int = {
   var b = 0
-  var cursor = 0
   var left = caretx r 0
+  var i = 0
+  var j = 0
+  var end = 0
+  var stops = -1
+  var seen = 0
+  var before = 0
   while b < r.source.len {
     let next = nextstop r.source b
-    let right, glyph = caretfrom r cursor next
+    var right = r.advance
+    while i < r.glyphs.len {
+      if j == i then {
+        j = i + 1
+        while j < r.glyphs.len && r.glyphs[j].cluster == r.glyphs[i].cluster { j = j + 1 }
+        end = if j == r.glyphs.len then r.source.len else r.glyphs[j].cluster
+        stops = -1
+      }
+      let g = r.glyphs[i]
+      if next <= g.cluster then {
+        right = g.pen
+        break
+      }
+      if next < end then {
+        if stops < 0 then {
+          stops = 0
+          seen = g.cluster
+          while seen < end {
+            let cp, _ = codepoint r.source seen
+            seen = nextstop r.source seen
+            if unicode.properties cp & unicode.IGNORABLE == 0 then stops = stops + 1
+          }
+          seen = g.cluster
+          before = 0
+        }
+        while seen < end {
+          let cp, _ = codepoint r.source seen
+          let stop = nextstop r.source seen
+          if stop > next then break
+          if unicode.properties cp & unicode.IGNORABLE == 0 then before = before + 1
+          seen = stop
+        }
+        let after = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
+        right = if stops == 0 then g.pen else g.pen + (after - g.pen) * before / stops
+        break
+      }
+      i = j
+    }
     if 2 * x < left + right then return b
     left = right
-    cursor = glyph
     b = next
   }
   b
