@@ -289,6 +289,18 @@ fn recordfinish key str -> int
 -- key, 0 for an empty one, or a negative error.
 fn recordpublish key str -> int
 
+-- A capability for another cell to map the record with the 32-byte key
+-- through, with READ and TRANSFER alone, after the record's size, which is
+-- negative for a record kept as extents. With no capability, a negative
+-- error.
+fn recordgrant key str -> int, opt cap Space
+
+-- Maps the record that space names, as recordgrant gave it with size: its
+-- bytes from byte 64 on, read-only, loaded as they are read and shared with
+-- every cell that maps them. They stay mapped until the cell ends, and the
+-- call takes the capability. 0 and the bytes, or a negative error and none.
+fn recordmap space cap Space, size int -> int, str
+
 -- The SHA-256 of bytes.
 fn sha256 bytes str -> arr 32 byte
 

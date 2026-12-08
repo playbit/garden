@@ -276,6 +276,7 @@ def main():
                 print(full.group())
             elif marker.startswith("reopened"):
                 assert refused and f"{marker} at {refused}" in log
+                assert "multi-block map complete" in log
             print(marker, flush=True)
             subprocess.run([BUILD / "storeverify", disk], check=True)
             if marker == "durable after seal":

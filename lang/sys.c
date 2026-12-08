@@ -87,6 +87,8 @@ static const struct builtin builtins[] = {
     { "recordhashstep", "int, str, int, int, view byte -> int", SB_NONE },
     { "recordfinish", "str -> int", SB_NONE },
     { "recordpublish", "str -> int", SB_NONE },
+    { "recordgrant", "str -> int, opt cap Space", SB_NONE },
+    { "recordmap", "cap Space, int -> int, str", SB_NONE },
     { "sha256", "str -> arr 32 byte", SB_NONE }, /* lib/sha256.c: the content address */
     /* conversions (lang.md 2): a scalar's name is the checked conversion to it */
     { "int", "", SB_CONV },

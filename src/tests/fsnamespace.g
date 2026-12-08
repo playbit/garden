@@ -142,8 +142,8 @@ fn run root ref std.fs.Root, s ref std.fs.Session = {
   let art = fs.openat s parent "art" fs.READ (fs.any ())
   assert art.status == fs.Ok && !fs.hasblob art.info
   fsclient.reads s art.file ""
-  let empty = fs.mapping s art.file
-  assert empty.status == fs.Missing
+  let empty, _, _ = fs.mapping s art.file
+  assert empty == fs.Missing
   release s art.file
   let old = fs.list s parent
   assert old.status == fs.Ok

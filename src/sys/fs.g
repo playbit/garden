@@ -457,6 +457,21 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
   fs.Reply { info = saved.info }
 }
 
+-- A whole body is the client's to map: a capability to the record's own
+-- Space, with the size that names its placement, and no byte read here.
+fn mapbody info std.fs.FileInfo -> std.fs.Reply = {
+  use std.fs
+  let n = load int info.descriptor 8
+  if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
+  if n == 0 then return fs.Reply { info = info }
+  let size, space = recordgrant info.blob
+  if let body = space then {
+    if size != n + blobs.HEADER && size != -(n + blobs.HEADER) then return fs.Reply { status = fs.Damaged }
+    return fs.Reply { info = info, count = size, space = Some body }
+  }
+  fs.Reply { status = status (blobs.failure size) }
+}
+
 -- Every read fills this scratch before the same worker copies it into
 -- its own Memory. There is no suspension point between those operations.
 global mapchunk arr blobs.CHUNK byte
@@ -791,6 +806,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
       let checked = verifybody i info.blob gate grant
       if checked != fs.Ok then return fs.Reply { status = checked }
     }
+    if q.op == fs.MAP && q.offset == 0 && q.count == 0 then return mapbody info
     if q.op == fs.MAP then return mapbytes owner info q.offset q.count
   }
   if q.op != fs.GET && q.op != fs.PUT then return fs.Reply { status = fs.Invalid }
@@ -874,7 +890,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
-        if port.payload then reply = mapbytes owner info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
+        if port.payload && request.offset == 0 && request.count == 0 then reply = mapbody info else if port.payload then reply = mapbytes owner info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
       }
       if keeper.owner != 0 && !authorized owner then {
         keeper.retired = true

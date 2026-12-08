@@ -245,6 +245,11 @@ uint64_t cell_space_reserve(int64_t handle, uint64_t count);
 int64_t  cell_space_map_at(
     int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info);
 void cell_space_unmap(int64_t handle);
+/* count slots at va, of a run reserved for the handle from and with no
+ * block in them, are the handle to's from here on: one run for a record
+ * whose extents are spaces of their own, side by side (cell/record.c,
+ * cell_record_map). */
+void cell_space_hand(uint64_t va, uint64_t count, int64_t from, int64_t to);
 /* The same mapping at the committed revision (docs/kvr.md 2): read-only
  * whatever the handle's rights and pinned there; SYS_EVENT_REVISION on
  * the completion queue says when the space committed a newer one, which
@@ -337,6 +342,24 @@ int64_t cell_record_hash_step(
     uint8_t*       state,
     int64_t        state_size);
 int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags);
+/* A retained record handed to another cell to map, with no copy made.
+ * cell_record_grant: a capability to the Space of the record the 32-byte
+ * key names, with READ and TRANSFER alone, and at size the index entry's
+ * size, negative for an extent manifest; or a negative error. It is the
+ * caller's to send. cell_record_map, in the cell that received it: the
+ * record's bytes from byte 64 on (RECORD_PREFIX, where a blob's payload
+ * starts) in one run of slots, read-only and live, so that sv loads a
+ * block at its first touch and every cell that maps it shares the unit
+ * (cell/sys.h, SYS_OP_SPACE_MAP); their address at bytes, and how many
+ * they are. The mapping lasts until the cell ends: the call takes the
+ * capability, and holds an extent's beside it. SYS_E_FULL when the cell has no run of
+ * slots that long, SYS_E_BOUNDS for a size with no byte past the prefix,
+ * SYS_E_IO for a manifest that cannot be read, KV_E_NOTFOUND for a record
+ * with a hole, an extent never written, and KV_E_FORMAT for a Space that
+ * is not the record size says; the capability is dropped then, with
+ * nothing left mapped. */
+int64_t cell_record_grant(const uint8_t* key, int64_t key_size, int64_t* size);
+int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes);
 void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store */
 /* The sync Channel (docs/kvr.md 5, cell/sync.h): with a replicator in the
  * Garden, batches of another Garden's entries arrive on it, and the

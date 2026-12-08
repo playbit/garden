@@ -721,6 +721,20 @@ delivery retires that session and releases its handles. Reconnect through the
 root and use `recover` for a close, move, copy or delete whose reply was lost. A payload-only caller
 can obtain a fresh grant from its issuer.
 
+`tests.fsmap` times two cells that each pin and map one 36,174,296-byte
+file whole and read 256 KiB of it. A disk's first boot writes the file and
+ends. Each later boot prints the time of every step.
+
+```sh
+truncate -s 1G _build/fsmap.img
+words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/fsmap.g.bin /apps/init.bin"
+boot="console=hvc0 driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/fsmap.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/fsmap.img
+```
+
+[Mapping a whole body](file_system.md#mapping-a-whole-body) · [Measured](measurements/blob-map.md)
+
 Provision disjoint File ID ranges for each writable replica of one filesystem.
 Keep its allocation ledger on the host outside guest disks, backups used for
 restore and writable clones. For example, provision the first replica once

@@ -61,15 +61,12 @@ fn reads who str, bytes str = {
 fn second grant std.fs.Session, done wchan bool, held rchan bool = {
   var s = grant
   var t = monotime ()
-  var reply = std.fs.mappayload s
-  assert reply.status == std.fs.Ok && load int reply.info.descriptor 8 == SIZE
-  if let memory = reply.memory then {
-    let bytes = try map memory
-    print "fsmap: second mapped in " (since t) " us\n"
-    reads "second" bytes[0..SIZE]
-    try send done true
-    let _ = recv held
-  } else panic "expected the body"
+  let mapped, info, bytes = std.fs.mappayload s
+  assert mapped == std.fs.Ok && load int info.descriptor 8 == SIZE
+  print "fsmap: second mapped in " (since t) " us\n"
+  reads "second" bytes
+  try send done true
+  let _ = recv held
 }
 
 fn measure root ref std.fs.Root, blob std.fs.Digest = {
@@ -81,23 +78,20 @@ fn measure root ref std.fs.Root, blob std.fs.Digest = {
   var s = try pinned
   print "fsmap: first pinned in " (since t) " us\n"
   t = monotime ()
-  var reply = fs.mappayload s
-  assert reply.status == fs.Ok && load int reply.info.descriptor 8 == SIZE
-  if let memory = reply.memory then {
-    let bytes = try map memory
-    print "fsmap: first mapped in " (since t) " us\n"
-    reads "first" bytes[0..SIZE]
-    t = monotime ()
-    let again, other = fs.pin root blob
-    assert again == fs.Ok
-    print "fsmap: second pinned in " (since t) " us\n"
-    let notify, done = channel bool 1
-    let release, held = channel bool 1
-    let _ = try spawn cell second (try other) notify held
-    assert try recv done
-    print "fsmap: both cells hold the body\n"
-    try send release true
-  } else panic "expected the body"
+  let mapped, info, bytes = fs.mappayload s
+  assert mapped == fs.Ok && load int info.descriptor 8 == SIZE
+  print "fsmap: first mapped in " (since t) " us\n"
+  reads "first" bytes
+  t = monotime ()
+  let again, other = fs.pin root blob
+  assert again == fs.Ok
+  print "fsmap: second pinned in " (since t) " us\n"
+  let notify, done = channel bool 1
+  let release, held = channel bool 1
+  let _ = try spawn cell second (try other) notify held
+  assert try recv done
+  print "fsmap: both cells hold the body\n"
+  try send release true
 }
 
 fn main = {

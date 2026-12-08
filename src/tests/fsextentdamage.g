@@ -9,11 +9,8 @@ fn main = {
   let status, grant = fs.pin root old.info.blob
   assert status == fs.Ok
   var session = try grant
-  var reply = fs.mappayload session
-  assert reply.status == fs.Ok
-  if let mem = reply.memory then {
-    let bytes = try map mem
-    assert sys.fs.blobs.same (sha256 bytes[0..fsextents.OLD]) old.info.descriptor[32..64]
-  } else panic "missing pin"
+  let mapped, _, bytes = fs.mappayload session
+  assert mapped == fs.Ok && bytes.len == fsextents.OLD
+  assert sys.fs.blobs.same (sha256 bytes) old.info.descriptor[32..64]
   print "fs: damaged extent rejected and historical pin intact\n"
 }

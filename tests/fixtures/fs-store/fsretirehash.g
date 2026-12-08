@@ -47,7 +47,7 @@ fn iteratorread op int = {
   retire 5 file op next.file
 }
 
--- Map an already verified file, retire the session during its copy, then
+-- Retain an open file, retire the session while its body hashes, then
 -- release the lease on the final worker notice.
 fn sessionlease = {
   use sys.fs sys.fs.membership.journal
@@ -62,10 +62,10 @@ fn sessionlease = {
   try send client std.fs.Request { op = std.fs.OPEN, path = "note", mode = std.fs.READ }
   let opened = try recv replies
   assert opened.status == std.fs.Ok
-  try send client std.fs.Request { op = std.fs.MAP, file = opened.file }
+  try send client std.fs.Request { op = std.fs.RETAIN, file = opened.file }
   yield ()
   select {
-    recv replies _ => panic "whole-file map finished without yielding"
+    recv replies _ => panic "retention finished without yielding"
     default => { }
   }
   fs.leases[0].bound = true
@@ -74,7 +74,6 @@ fn sessionlease = {
   assert fs.leases[0].owner == 1 && fs.leases[0].phase == fs.Retired && !fs.authorized 1
   var refused = try recv replies
   assert refused.status == std.fs.Denied
-  if let _ = refused.memory then panic "retired map returned a Memory"
   let slot = try recv done
   assert slot == 0 && fs.finish table slot == 0 && fs.leases[0].owner == 0
   drop client

@@ -86,12 +86,9 @@ fn loader grant std.fs.Session, done wchan bool = {
   var s = grant
   assert (fs.open s "note" fs.READ (fs.any ())).status == fs.Denied
   assert (fs.recover s (id 1)).status == fs.Denied
-  var reply = fs.mappayload s
-  assert reply.status == fs.Ok
-  if let memory = reply.memory then {
-    let bytes = try map memory
-    try send done (sys.fs.blobs.same bytes[0..3] "old")
-  } else panic "missing payload memory"
+  let mapped, _, bytes = fs.mappayload s
+  assert mapped == fs.Ok
+  try send done (sys.fs.blobs.same bytes "old")
 }
 
 fn abandon grant std.fs.Session, ready wchan std.fs.Token = {
@@ -105,10 +102,8 @@ fn revisions root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
   let old = save s "note" "old" 1
   let reader = opened s "note" fs.READ (fs.any ())
-  var mapping = fs.mapping s reader
-  assert mapping.status == fs.Ok
-  if let memory = mapping.memory then {
-    let mapped = try map memory
+  let held, _, mapped = fs.mapping s reader
+  if held == fs.Ok then {
     var writerport = connected root
     let writer = opened (ref writerport) "note" fs.WRITE old.revision
     put (ref writerport) writer 0 "n"
@@ -138,7 +133,7 @@ fn revisions root ref std.fs.Root, s ref std.fs.Session = {
     body s "note" "new"
     reads s reader "old"
     reads s between "old"
-    assert sys.fs.blobs.same mapped[0..3] "old"
+    assert sys.fs.blobs.same mapped "old"
     let status, pinned = fs.pin root old.blob
     assert status == fs.Ok
     let grant = try pinned
@@ -153,7 +148,7 @@ fn revisions root ref std.fs.Root, s ref std.fs.Session = {
     assert replay.status == fs.Ok && sys.fs.blobs.same replay.info.blob fresh.blob
     let current = save s "note" "new" 9
     assert current.revision.serial > after.revision.serial
-  } else panic "missing old memory"
+  } else panic "missing old body"
   print "fs: pinned readers, mapped old, new binding and isolated payload loader\n"
 }
 
@@ -197,6 +192,10 @@ fn races s ref std.fs.Session = {
 -- Each reboot or disconnected clone gets a fresh allocation interval.
 -- A unique name and request number make the second birth in a lineage observable.
 -- Reuse session slots after the child exits.
+-- Across the service's restart this cell holds the note mapped whole, the
+-- store's own blocks, which no service holds for it, and a range of it, a
+-- Memory the old service made. That Memory keeps the old service's slot
+-- taken, so the replacement waits for another.
 fn main = {
   use std.fs sys.fs.blobs
   let channelroot, _ = endpoint fs.Attach
@@ -252,9 +251,11 @@ fn main = {
   }
   body (ref s) "note" "new"
   let live = opened (ref s) "note" fs.READ (fs.any ())
-  var snapshot = fs.mapping (ref s) live
-  if let memory = snapshot.memory then {
-    let bytes = try map memory
+  let held, _, bytes = fs.mapping (ref s) live
+  var window = fs.maprange (ref s) live 0 3
+  assert held == fs.Ok && window.status == fs.Ok && window.count == 3
+  if let range = window.memory then {
+    let copied = try map range
     let pending = opened (ref s) "note" fs.WRITE (fs.any ())
     put (ref s) pending 0 "partial"
     print "fs: waiting for service restart\n"
@@ -265,7 +266,7 @@ fn main = {
     reads (ref reopened) later "new"
     var old = fs.recover (ref reopened) (id 1)
     assert old.status == fs.Ok && blobs.same old.info.descriptor[32..64] (sha256 "old")
-    assert blobs.same bytes[0..3] "new"
-  } else panic "expected a mapping across restart"
+    assert blobs.same bytes "new" && blobs.same copied[0..3] "new"
+  } else panic "expected a range across restart"
   print "fs: replacement service reopened new, abandoned stage gone, power cut ready\n"
 }

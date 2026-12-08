@@ -528,6 +528,58 @@ flowchart LR
     E -->|abandoned| D[Recovery retires owner and extents]
 ```
 
+### Mapping a whole body
+
+`std.fs.mapping` and `std.fs.mappayload` give a cell the whole body of a
+pinned revision as read-only bytes. Nothing is copied and no byte of the
+body is read to do it. The filesystem answers with a capability to the
+Space its record store keeps the blob in, holding READ and TRANSFER
+alone, and the record's size. The client's runtime maps that Space into
+its own windows (`recordmap`). A body kept as 16 MiB extents takes one run
+of windows with each extent's blocks after the last's, so the bytes are
+contiguous in either placement.
+
+```mermaid
+sequenceDiagram
+    participant C as Client cell
+    participant F as sys.fs
+    participant S as sv
+    C->>F: MAP, the whole body
+    F->>S: open the record's Space, clone it with READ and TRANSFER
+    F-->>C: reply with the capability and the record's size
+    C->>S: map the Space's blocks, live and read-only
+    Note over C,S: nothing is loaded yet
+    C->>S: first read of a block faults
+    S->>S: load 2 MiB from the store, check its hash, keep it in the block pool
+    S-->>C: the read continues
+    Note over C,S: a second cell that maps the body reads the same unit
+```
+
+sv loads a 2 MiB block the first time a cell reads it and keeps it in the
+block pool, where every cell that maps the body reads the same unit. The
+units are charged to no cell. A clean unit can be evicted when the pool is
+full and is loaded again at the next read. A mapping therefore costs the
+same for any size of body, and a read costs 2 MiB of the pool for each
+block it touches.
+[Measured with a 36 MB body](measurements/blob-map.md)
+
+The bytes stay mapped until the cell ends, and the runtime holds the
+capabilities for that long. The store keeps every sealed blob today. A
+Space it retires keeps the mappings of its open handles until they close.
+A mapped read ends the cell where a block fails its hash or the pool has
+no unit to load it into.
+
+The map answers `Full` when the cell has no free run of windows as long
+as the body, and `Invalid` for a body with a part that was never written,
+which has no block to map. `read` and `maprange` serve such a body, and
+answer `Damaged` for a block that fails its hash.
+
+Two debts are named here. The unit is the store's 2 MiB block, so a
+reader that takes a few bytes from many places loads far more than it
+reads. And a cell cannot give a mapping back before it ends: a body's
+windows, of the 2,048 a cell has, are its own until then. Mapping by page
+and an unmap each wait for a caller that needs them.
+
 ### Remote retention
 
 The AP stages authenticated uploads on private disk or streams

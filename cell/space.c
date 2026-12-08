@@ -138,6 +138,17 @@ void* cell_space_map(int64_t handle, uint64_t first, uint64_t count) {
     return (void*)(uintptr_t)va;
 }
 
+void cell_space_hand(uint64_t va, uint64_t count, int64_t from, int64_t to) {
+    cell_assert(from > 0 && to > 0 && from != to && count != 0);
+    cell_assert(va >= SYS_SPACE_VA && va % SYS_BLOCK_SIZE == 0);
+    uint64_t s0 = (va - SYS_SPACE_VA) / SYS_BLOCK_SIZE;
+    cell_assert(s0 < SYS_SPACE_SLOTS && count <= SYS_SPACE_SLOTS - s0);
+    for (uint64_t i = 0; i < count; i++) { /* Bound: the slots */
+        cell_assert(slot_handle[s0 + i] == from && slot_mapped[s0 + i] == 0);
+        slot_handle[s0 + i] = to;
+    }
+}
+
 /* Every block the handle has in the slots unmapped, every slot of its
  * freed, a reserved slot with no block among them; the handle stays. */
 static int release_slots(int64_t handle) {

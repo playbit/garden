@@ -72,7 +72,23 @@ fn readlarge id std.fs.Digest -> bool = {
     off = off + n
   }
   print "blobs: multi-block read complete\n"
+  mapped id
   true
+}
+
+-- The same record in place: its two blocks in this cell's windows, with no
+-- copy, through the capability another cell would be sent.
+fn mapped id std.fs.Digest = {
+  let size, space = recordgrant id
+  assert size == sys.fs.blobs.HEADER + LARGE
+  let code, bytes = recordmap (try space) size
+  assert code == 0 && bytes.len == LARGE
+  for i in 0..LARGE / 4099 { assert bytes[i * 4099] == byte (i * 4099 % 251) }
+  assert bytes[LARGE - 1] == byte ((LARGE - 1) % 251)
+  let absent, nothing = recordgrant (sha256 "no such record")
+  assert absent == -66
+  if let _ = nothing then panic "a capability for an absent record"
+  print "blobs: multi-block map complete\n"
 }
 
 -- Exercise both sides of the first manifest block and an absent index
@@ -93,6 +109,10 @@ fn manifest created bool = {
   assert recordread key (boundary - 1) word == last + 1 && blobs.same word "ab"
   assert recordread key (last - 1) word == last + 1 && word[0] == 0 && word[1] == 122
   assert recordread key (boundary + 131072 * blobs.EXTENT) word == last + 1 && word[0] == 0 && word[1] == 0
+  let size, space = recordgrant key
+  assert size == -(last + 1)
+  let code, bytes = recordmap (try space) size
+  assert code == -5 && bytes.len == 0
 }
 
 fn limits pinned ref sys.fs.blobs.Pin = {

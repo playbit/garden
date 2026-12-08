@@ -89,7 +89,8 @@ type Reply = rec
   parent int,
   count int,
   data arr CHUNK byte,
-  memory opt cap Memory
+  memory opt cap Memory,
+  space opt cap Space
 
 -- A call takes both endpoints until it has the matching reply.
 type Session = rec tx opt wchan Request, rx opt rchan Reply, busy bool
@@ -277,7 +278,24 @@ fn writememory s ref Session, file Token, offset int, memory cap Memory, count i
 fn info s ref Session, file Token -> Result = result (call s Request { op = INFO, file = file })
 fn close s ref Session, file Token, flags int, request RequestId -> Result = result (call s Request { op = CLOSE, file = file, mode = flags, request = request })
 fn recover s ref Session, request RequestId -> Result = result (call s Request { op = RECOVER, request = request })
-fn mapping s ref Session, file Token -> Reply = call s Request { op = MAP, file = file }
+
+-- The whole body of a pinned file, mapped read-only with no copy made: the
+-- store's own blocks, loaded as they are read and shared with every cell
+-- that maps them. The bytes stay mapped until the cell ends. Full means the
+-- body does not fit the cell's free windows, Invalid that a part of it was
+-- never written and has no block to map, and Damaged that its record cannot
+-- be read. Read such a body with read or maprange. A damaged block of a
+-- mapped body ends the cell where it is read.
+fn mapping s ref Session, file Token -> Status, FileInfo, str = {
+  var r = call s Request { op = MAP, file = file }
+  if r.status != Ok then return r.status, r.info, ""
+  if let space = r.space then {
+    let code, bytes = recordmap space r.count
+    if code == 0 then return Ok, r.info, bytes
+    return (if code == -5 then Full else if code == -66 then Invalid else Damaged), r.info, ""
+  }
+  return Ok, r.info, ""
+}
 
 -- A page-rounded Memory window on the pinned body. Count is the number
 -- of valid bytes. At EOF the count is zero and there is no Memory gift.
@@ -286,7 +304,7 @@ fn maprange s ref Session, file Token, offset int, count int -> Reply = {
   call s Request { op = MAP, file = file, offset = offset, count = count }
 }
 
-fn mappayload s ref Session -> Reply = mapping s Token { }
+fn mappayload s ref Session -> Status, FileInfo, str = mapping s Token { }
 
 -- Canonical unencrypted blob descriptor, independent of its local placement.
 type Digest = arr 32 byte

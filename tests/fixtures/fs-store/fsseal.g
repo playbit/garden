@@ -32,7 +32,22 @@ fn main = {
   }
   print "fs: concurrent closes preserved file IDs and receipts\n"
   checkopens root observer
+  checkmap observer
   checkconflicts root observer
+}
+
+-- The large body's first 64 extents were never written and have no block to
+-- map. A read serves the body in ranges.
+fn checkmap observer ref std.fs.Session = {
+  use std.fs
+  let large = fsclient.opened observer "large" fs.READ (fs.any ())
+  let refused, _, bytes = fs.mapping observer large
+  assert refused == fs.Invalid && bytes.len == 0
+  var last = arr 1 byte
+  let status, count = fs.read observer large 1073741824 last
+  assert status == fs.Ok && count == 1 && sys.fs.blobs.same last "x"
+  assert (fs.close observer large 0 (fsclient.noid ())).status == fs.Ok
+  print "fs: sparse body refused at the map and read in ranges\n"
 }
 
 -- The reply to a cheap request must arrive while the large OPEN still hashes.
