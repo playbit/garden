@@ -1032,7 +1032,9 @@ fn pressed k int, b Box -> Press = {
 -- A description shows four menus, the scene's count of surfaces
 -- (cell/scene.h, SCENE_SURFACES_MAX): a fifth, in the order of the
 -- calls, is not shown, its open as the program left it, and the log
--- says so. A menu whose anchor scrolls hangs from the anchor's place
+-- says so. When the description's nodes had to be named twice (frame)
+-- the one not shown may be a new menu before the others, and stays so
+-- until the window is next described. A menu whose anchor scrolls hangs from the anchor's place
 -- and not from what scrolls in it: from the group the anchor is in, or
 -- from the anchor's own surface when the anchor is a menu. A menu that
 -- closes goes at once: the exit of its box (exitx, exity) is not
@@ -2227,7 +2229,9 @@ fn again = {
 -- their keys, and of its menus first the ones whose surfaces that left
 -- in the scene, so that the puts make no surface more than the scene
 -- takes: a new menu that had no id before may be the one not shown,
--- whichever comes first. A node that goes takes what the compositor holds under it,
+-- whichever comes first, and nothing makes the next description due,
+-- which shows the menus by the calls' order again. A node that goes
+-- takes what the compositor holds under it,
 -- and here it goes before this description's puts, which would have
 -- moved out what stays: so what stays under a node that goes is moved
 -- out from under it first (lifted), and nothing of it is made anew: a
