@@ -305,7 +305,7 @@ fn topbar sw int, mw int, pw int = {
       ui.box ui.Box { row = true, w = sw, h = ui.FILL, across = ui.Center } {
         if toggler 1 false then flipside ()
         ui.box ui.Box { w = ui.FILL } {
-          if data.live then signin.control () else ui.cut "Anne's Garden" look.ONCHROME ui.Start
+          if data.live then signin.control () else ui.cuttitle "Anne's Garden" look.ONCHROME ui.Start
         }
         arrows ()
         ui.rect ui.Box { w = 24 }
@@ -489,7 +489,7 @@ fn crumbs room int = {
       id = look.num "" selcell
     } else if selected == PageData then crumb (ref t) "Data" false else if selected == PageInstances then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
     let idw = if id.len > 0 then look.wide id + look.GAP else 0
-    ui.box ui.Box { maxw = look.max 1 (room - idw) } { ui.cut t look.ONCHROME ui.Start }
+    ui.box ui.Box { maxw = look.max 1 (room - idw) } { ui.cuttitle t look.ONCHROME ui.Start }
     if id.len > 0 then ui.text id look.DIMCHROME
   }
 }
@@ -549,7 +549,7 @@ fn slot w int = {
     first {
       ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) true
     }
-    ui.box ui.Box { w = ui.FILL } { ui.cut th.name look.ONCHROME ui.Start }
+    ui.box ui.Box { w = ui.FILL } { ui.cuttitle th.name look.ONCHROME ui.Start }
     if open then ui.icon ui.icons.Minus true
     if panelshown then {
       ui.menu 1 (ref menu) ui.Box { w = ui.FILL } {
@@ -607,7 +607,7 @@ fn threads = {
         choose PageSource
       }
       first { look.blank () }
-      ui.text "Review changes" look.ONCHROME
+      ui.title "Review changes" look.ONCHROME
     }
   }
 }
@@ -621,14 +621,14 @@ fn threadrow t int = {
     if p.clicked then pickthread t
     first { if t == current then ui.icon ui.icons.Checkmark true else look.blank () }
     ui.icon ui.icons.ThingsFilled true
-    ui.cut data.threads[t].name (if t == current then look.ONCHROME else look.FAINTCHROME) ui.Start
+    ui.cuttitle data.threads[t].name (if t == current then look.ONCHROME else look.FAINTCHROME) ui.Start
     if data.changecount t > 0 then look.dot true
   }
 }
 
 -- The slot's width while the panel is collapsed: its icon and the
 -- thread's name, at most SLOTNAME wide.
-fn slotw -> int = 16 + look.ICON + 6 + look.min SLOTNAME (look.wide data.threads[current].name)
+fn slotw -> int = 16 + look.ICON + 6 + look.min SLOTNAME (look.widetitle data.threads[current].name)
 
 const SLOTNAME int = 280
 

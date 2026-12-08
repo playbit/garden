@@ -54,7 +54,9 @@
 --     std.ui.cut s str, color u64, along Alignment   a line of text as wide as its parent leaves
 --                                    (FILL), cut with "..." when longer, placed
 --                                    along it at Start, Center or End
+--     std.ui.cuttitle s str, color u64, along Alignment   the same in the weight of a title
 --     std.ui.wide s str -> int           how wide text s is, in units
+--     std.ui.widetitle s str -> int      how wide it is in the weight of a title
 --     std.ui.icon i std.ui.icons.Icon, white bool      icon std.ui.icons.<NAME>, black or white
 --     std.ui.show c u32, dim bool, b std.ui.Box   a box with no children that shows the
 --                                    picture of the client of cell c, which the
@@ -923,8 +925,14 @@ fn paraheight s str, color u64, lineheight int = {
 -- A line of text in color as wide as its parent leaves it, FILL, cut with
 -- "..." where it is longer, and placed along that width at Start, Center
 -- or End where it is not.
-fn cut s str, color u64, along Alignment = {
-  let i = latin.line s color NOWRAP (latin.medium ())
+fn cut s str, color u64, along Alignment = cutat s color along (latin.medium ())
+
+-- A cut line (cut) in the weight of a title.
+fn cuttitle s str, color u64, along Alignment = cutat s color along (latin.semibold ())
+
+-- A cut line (cut) at the weight coord.
+fn cutat s str, color u64, along Alignment, coord int = {
+  let i = latin.line s color NOWRAP coord
   if i < 0 then return
   els[i].cut = true
   els[i].b.w = FILL
@@ -935,6 +943,9 @@ fn cut s str, color u64, along Alignment = {
 -- sizes a box by what it will say. It shapes s, so a program keeps
 -- what it asks often.
 fn wide s str -> int = latin.width s (latin.medium ())
+
+-- How wide text s is as a line in the weight of a title, in units.
+fn widetitle s str -> int = latin.width s (latin.semibold ())
 
 -- Icon i of std.ui.icons, black, or white when white is set.
 fn icon i icons.Icon, white bool = {

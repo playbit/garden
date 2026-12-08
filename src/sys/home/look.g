@@ -161,23 +161,30 @@ fn note s str = {
   ui.box ui.Box { row = true, w = ui.FILL, along = ui.Center } { ui.text s GREY }
 }
 
--- How wide text s is in units (std.ui.wide), kept for the last four
--- texts asked of at most 256 bytes: the top bar asks the same names at
--- every description, and shaping them each time would cost.
-type Wide = rec text buffer 256 byte, w int
+-- How wide text s is in units (std.ui.wide), or in the weight of a
+-- title (std.ui.widetitle), kept for the last four texts asked of at
+-- most 256 bytes: the top bar asks the same names at every description,
+-- and shaping them each time would cost.
+type Wide = rec text buffer 256 byte, w int, title bool
 
 global wides arr 4 Wide
 global nextwide int
 
-fn wide s str -> int = {
-  for i in 0..4 { if wides[i].w > 0 && data.same wides[i].text s then return wides[i].w }
-  let w = std.ui.wide s
+fn wide s str -> int = widein s false
+fn widetitle s str -> int = widein s true
+
+fn widein s str, title bool -> int = {
+  for i in 0..4 {
+    if wides[i].w > 0 && wides[i].title == title && data.same wides[i].text s then return wides[i].w
+  }
+  let w = if title then std.ui.widetitle s else std.ui.wide s
   if s.len > 256 then return w
   let k = nextwide
   nextwide = (nextwide + 1) % 4
   wides[k].text = buffer 256 byte
   data.addsummary (ref wides[k].text) s
   wides[k].w = w
+  wides[k].title = title
   w
 }
 

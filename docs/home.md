@@ -651,10 +651,12 @@ gives them to no one, or to the next client in that cell's slot.
 **Text.** All of the kit's text is upright Inter Variable at the
 design's one size: an em of 13.75 units on a line 16 high, the baseline
 5 under the line's middle, Medium (500) for text (`std.ui.text`, `para`,
-`cut`) and SemiBold (600) for a title (`std.ui.title`). The program
+`cut`) and SemiBold (600) for a title (`std.ui.title`, `cuttitle`):
+Home's top bar and its thread menu are titles. The program
 shapes its text itself (`std.ui.latin` over `std.text.shape`) and sends
 glyph runs: the kit draws no other text. `std.ui.wide` says how wide a
-line will be, for a box sized by what it will say.
+line will be, and `widetitle` a title, for a box sized by what it will
+say.
 The thread panel's conversation and composer have a weight of their
 own, which the controls above the composer change from 100 to 900 in
 steps of 100. It starts at the design's 500.
