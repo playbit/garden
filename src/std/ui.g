@@ -1480,6 +1480,11 @@ global deletes int = 0
 global dropped int = 0
 global saiddropped int = 0
 
+-- Whether no naming of this description's nodes follows the one under
+-- way (emit): a description is named twice when a sweep has to come
+-- before its puts (frame).
+global final bool = true
+
 -- What the last description took, in ticks: the program's calls, the
 -- layout, and the comparison and the records.
 global buildticks int = 0
@@ -1739,7 +1744,11 @@ fn kept j int, p int -> int = {
 -- A node under d groups is d + 1 deep in the scene, which is at most
 -- std.scene.DEPTH_MAX deep: the compositor refuses a deeper one.
 -- A box that clips to nothing, or whose group has no id, shows nothing
--- of what is in it: its children are not let out under its parent.
+-- of what is in it: its children are not let out under its parent. In a
+-- naming that another follows (final) what is in a box with no id is
+-- still named, and nothing of that naming is sent: the box may have an
+-- id in the next, after the sweep between them, which takes only what
+-- no naming names.
 fn emit i int = {
   let p = els[i].parent
   var parent = if p < 0 then u32 0 else els[p].node
@@ -1798,7 +1807,7 @@ fn emit i int = {
       y = i32 (els[i].y - (if q < 0 then 0 else els[q].gy))
     }
     let s = claim (mix me 5) me
-    if s == 0 then {
+    if s == 0 && final then {
       els[i].hidden = true
       return
     }
@@ -1828,13 +1837,15 @@ fn emit i int = {
   if own then {
     if els[i].depth + 1 >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll and moving boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
     let g = if apart then shell i parent x y else group i parent x y ww hh true
-    if g == 0 then {
+    if g == 0 && final then {
       els[i].hidden = true
       return
     }
-    under = g
-    ox = 0
-    oy = 0
+    if g != 0 then {
+      under = g
+      ox = 0
+      oy = 0
+    }
   }
   if shadowed then {
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy + f32 els[i].b.shadowy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.shadowcolor, blur = f32 els[i].b.shadow }
@@ -1861,7 +1872,7 @@ fn emit i int = {
     return
   }
   let g = if own then group i under 0 0 ww hh false else group i parent x y ww hh false
-  if g == 0 then els[i].hidden = true
+  if g == 0 then els[i].hidden = final
 }
 
 -- The group of a box that scrolls, or clips and has a shadow, and also
@@ -2050,28 +2061,62 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- until it is deleted, and the kit knows of none it has no node for
 -- (heldmenus). What is under such a surface goes with it, a menu's menu
 -- and a cell's picture in a menu too, and has no delete of its own,
--- which the scene would refuse; nor has a node that goes under a node
--- that stays when this sweep deletes a node over that one (taken).
--- Every such node's id is free again here, an exit's and those of what
--- is under it marked (leaving), and the table of keys is made anew from
--- the nodes left.
-fn sweep send (fn bool, u32, scene.Node) = {
-  for pass in 0..2 {
+-- which the scene would refuse. No node that stays is under one that
+-- goes when a node goes here: the puts moved it, and a sweep that
+-- comes before them (lifts) first puts each such node under the root,
+-- as it was last sent but for that (lifted). What a pass writes for a
+-- node is sweeps' to say, and what the nodes that went leave is
+-- swept's: a function that is given a block is compiled where it is
+-- called, the block in it, so what is written here is compiled twice
+-- for each caller of changes, and those two once.
+fn sweep lifts bool, send (fn bool, u32, scene.Node, str) = {
+  for pass in (if lifts then -1 else 0)..2 {
     for id in 1..sent.len {
-      if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then continue
-      let top = topgone id
-      let goes = deleting id
-      let picture = goes && top != id
-      if picture != (pass == 0) || top != id && !picture || taken top then continue
-      if goes then deletes = deletes + 1 else {
-        sent[id].n.x = sent[id].n.x + sent[id].outx
-        sent[id].n.y = sent[id].n.y + sent[id].outy
-        sent[id].n.flags = sent[id].n.flags | scene.NODE_EXIT
-        puts = puts + 1
-      }
-      send goes (u32 id) sent[id].n
+      let does = sweeps pass id
+      if does != NoRecord then send (does == DeleteRecord) (u32 id) sent[id].n (if does == PutRecord then lasttext id else "")
     }
   }
+  swept ()
+}
+
+-- What a pass of sweep writes for a node.
+type Swept = enum#u32 NoRecord#0 | DeleteRecord#1 | PutRecord#2
+
+-- What pass of a sweep writes for node id, whose record is made ready
+-- for it here: pass -1 the put under the root of a node that stays
+-- under one that goes (lifted); pass 0 the delete of a cell's picture
+-- or a surface under a node that goes out by a motion; pass 1 the
+-- delete of a node that goes, or its put where it goes out to.
+fn sweeps pass int, id int -> Swept = {
+  if pass < 0 then {
+    if !lifted id then return NoRecord
+    sent[id].n.parent = 0
+    puts = puts + 1
+    return PutRecord
+  }
+  if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then return NoRecord
+  let top = topgone id
+  let goes = deleting id
+  let picture = goes && top != id
+  if picture != (pass == 0) || top != id && !picture then return NoRecord
+  if goes then {
+    deletes = deletes + 1
+    return DeleteRecord
+  }
+  sent[id].n.x = sent[id].n.x + sent[id].outx
+  sent[id].n.y = sent[id].n.y + sent[id].outy
+  sent[id].n.flags = sent[id].n.flags | scene.NODE_EXIT
+  puts = puts + 1
+  PutRecord
+}
+
+-- Node id's payload as it was last sent.
+fn lasttext id int -> str = senttext[(id - 1) * 256..(id - 1) * 256 + int sent[id].n.textsize]
+
+-- After a sweep's records: the id of every node that went is free
+-- again, an exit's and those of what is under it marked (leaving), and
+-- the table of keys is made anew from the nodes left.
+fn swept = {
   for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp && sent[id].shown then {
       let top = topgone id
@@ -2117,10 +2162,9 @@ fn insurface id int, top int -> bool = {
   false
 }
 
--- Whether this sweep writes a delete for node id, were nothing over it
--- deleted: it goes, and is the highest of the nodes that go with it,
--- unless that one goes out by a motion; or it is a cell's picture or a
--- surface under one that does.
+-- Whether this sweep writes a delete for node id: it goes, and is the
+-- highest of the nodes that go with it, unless that one goes out by a
+-- motion; or it is a cell's picture or a surface under one that does.
 fn deleting id int -> bool = {
   if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then return false
   let top = topgone id
@@ -2129,36 +2173,17 @@ fn deleting id int -> bool = {
   exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface) && !insurface id top
 }
 
--- Whether this sweep deletes a node over node id, however far over it
--- and whatever is between: the scene's delete takes node id with it,
--- and node id has no delete of its own. Only a sweep before the puts
--- finds one over a node that goes under one that stays: by the sweep
--- after them every node that stays is under nodes that stay.
-fn taken id int -> bool = {
-  var a = int sent[id].n.parent
-  var steps = 0
-  while a != 0 && steps < 64 {
-    if deleting a then return true
-    a = int sent[a].n.parent
-    steps = steps + 1
-  }
-  false
-}
-
--- Whether a node over node id goes in this sweep, however far over it
--- and whatever is between: by a delete, which takes node id with it,
--- or out by a motion, which takes it when the motion rests or when the
--- id of the node that goes out, free from this sweep on, is another
--- node's. A sweep before the puts finds such nodes over ones that stay.
-fn covered id int -> bool = {
-  var a = int sent[id].n.parent
-  var steps = 0
-  while a != 0 && steps < 64 {
-    if sent[a].live && sent[a].stamp != stamp then return true
-    a = int sent[a].n.parent
-    steps = steps + 1
-  }
-  false
+-- Whether the scene has node id, which this description named, under
+-- a node that goes: its parent there is of no element of this
+-- description. A sweep that comes before the puts first puts such a
+-- node under the root, as it was last sent but for that, with what is
+-- under it: what goes then takes nothing that stays, by its delete, by
+-- its motion's rest, or when its id, free from that sweep on, is put
+-- as another node. The node's own put, with the rest, has it where
+-- this description has it.
+fn lifted id int -> bool = {
+  let p = int sent[id].n.parent
+  sent[id].live && sent[id].stamp == stamp && sent[id].shown && p != 0 && sent[p].live && sent[p].stamp != stamp
 }
 
 -- ---- A frame ----
@@ -2194,14 +2219,10 @@ fn again = {
 -- go first, and the
 -- description's nodes are named once more, the ones named already by
 -- their keys. A node that goes takes what the compositor holds under it,
--- at its delete, or for one that goes out by a motion when that rests
--- or when its id, free from then on, is put as another node. Here it
--- goes before this description's puts, which would have moved out what
--- stays: so a node that stays and was under one, however far (covered),
--- is put again as one the scene has not, whether its record changed or
--- not, and comes in by its motion again if it has one; and a node that
--- goes under one that stays under a deleted one has no delete of its
--- own (taken).
+-- and here it goes before this description's puts, which would have
+-- moved out what stays: so what stays under a node that goes is moved
+-- out from under it first (lifted), and nothing of it is made anew: a
+-- box keeps where it was scrolled to and a node its looks.
 -- An element that went while the pointer was on it or held it is not
 -- hovered or held when it comes back: no message says so of a node
 -- that is gone. A press that went while the button held it ends there,
@@ -2278,12 +2299,10 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   nmenus = 0
   newmenus = 0
   lostmenus = 0
+  final = false
   for i in 0..count { emit i }
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
-    for id in 1..sent.len {
-      if sent[id].live && sent[id].stamp == stamp && sent[id].shown && covered id then sent[id].shown = false
-    }
-    sweep { remove id n => write remove id n "" }
+    sweep true { remove id n bytes => write remove id n bytes }
     stamp = stamp + 1
     nout = 0
     dropped = 0
@@ -2291,6 +2310,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     nmenus = 0
     newmenus = 0
     lostmenus = 0
+    final = true
     for i in 0..count { emit i }
   }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
@@ -2333,7 +2353,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
       }
     }
   }
-  sweep { remove id n => write remove id n "" }
+  sweep false { remove id n bytes => write remove id n bytes }
   heldmenus = nmenus
   var later = 0
   for q in 0..inputn {
