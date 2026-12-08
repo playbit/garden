@@ -6,10 +6,11 @@
 -- ./run.sh incognito=1 _build/tests/scenefield.g.bin
 -- run: scenefield: edits, words, keys, undo by words and pauses, a limit, rows that wrap, the moves up and down, the pointer's caret, word and drag, what a draw asks, and a program's edit moved past later ones passed
 -- run: scenefield: a field that names the colour font had a flag as one glyph of it, one stop wide, and without the name none
--- run: compositor: cell 0: an edit of field 1 dropped: its revision is too old to follow, or the field has no room
+-- run: scenefield: a drag went to the nearest edge and ended where its text became another, a refused edit kept what could be done again, 64 steps and their bytes were kept with the oldest gone first, text put into a field without the keys was no step, a caret left inside a grapheme went to its end, a program's edit kept the text in view, a text of more rows than a field has was laid out with the rest on its last, controls and line separators were no text, a secret field was one word and forgot its steps, what a program replaced kept what was typed into it since, and Tab went by the frame's order
+-- run: compositor: cell 0: an edit of field 1 dropped: its revision is too old to follow, its range was typed into in too many places since, or the field has no room
 -- run: compositor: cell 0: text for field 1 dropped: not text the field holds, or more than it has room for
 -- run: compositor: cell 0: a copy from field 1 dropped: the text before it is not read yet
--- run: scenefield: a field's node was refused for a flag, a row of no height, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line
+-- run: scenefield: a field's node was refused for a flag, a row of no height, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many, and a text was counted for its client alone and erased when the client went
 fn said e int, s str -> bool = {
   use std.scene.field
   if field.fields[e].len != s.len then return false
@@ -163,16 +164,16 @@ fn main = {
   var r4 = field.rowrun m 1
   let a4, b4 = field.selected m 1 (ref r4)
   assert b4 <= a4
-  let none, _ = field.caret m
-  assert none < 0
-  f.anchor = 6
-  f.head = 6
-  let other, _ = field.caret m
   field.chosen[m / field.FIELDS] = m + 1
   field.keyscene = m / field.FIELDS
-  let row, x64 = field.caret m
+  assert field.caret m 0 (ref r3) < 0 && field.caret m 1 (ref r4) < 0
+  f.anchor = 6
+  f.head = 6
   field.keyscene = -1
-  assert other < 0 && row == 2 && x64 == b2
+  assert field.caret m 2 (ref r2) < 0
+  field.keyscene = m / field.FIELDS
+  assert field.caret m 2 (ref r2) == b2 && field.caret m 0 (ref r3) < 0
+  field.keyscene = -1
   f.scrolly = 20
   let first1, end1 = field.shows m
   assert first1 == 1 && end1 == 3
@@ -204,20 +205,25 @@ fn main = {
   assert field.of 1 3 < 0
   print "scenefield: edits, words, keys, undo by words and pauses, a limit, rows that wrap, the moves up and down, the pointer's caret, word and drag, what a draw asks, and a program's edit moved past later ones passed\n"
   colour ()
+  mended ()
   rules ()
 }
 
 resource NOTO_EMOJI "sys/noto-emoji.ttf" = v1 "b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c" 5038236
 
 -- A field whose node names the colour font (style's color) shapes with
--- that font's tables too, as the host has them for its scene
--- (field.faces): "a", the flag of two regional indicators, "b" is three
--- glyphs, the flag one of the colour font and as wide as that font's
--- glyphs are, the caret passes it in one step, and Backspace takes it
--- whole. Without the name the same text has no glyph of that font.
+-- that font's tables too, once the scene's program sent the font
+-- (field.face, field.sent): "a", the flag of two regional indicators,
+-- "b" is three glyphs, the flag one of the colour font and as wide as
+-- that font's glyphs are, the caret passes it in one step, and
+-- Backspace takes it whole. Without the name the same text has no glyph
+-- of that font, and with it none while its program has not sent the
+-- font.
 fn colour = {
-  use std.scene.field std.text.noto std.text
-  field.faces[0] = noto.open NOTO_EMOJI
+  use std.scene.field std.text std.text.noto
+  field.face = noto.open NOTO_EMOJI
+  field.faced = true
+  field.sent[0] = true
   let c = field.make 0 12
   field.style c 0 0 (text.variation.coord 500) 880 16 (400 * 64) 16 0 0 true
   var s = buffer byte
@@ -239,9 +245,204 @@ fn colour = {
   field.style c 0 0 (text.variation.coord 500) 880 16 (400 * 64) 16 0 0 false
   let plain = field.rowrun c 0
   for g in plain.glyphs { assert !g.emoji }
-  field.faces[0] = noto.Face { }
+  field.sent[0] = false
+  field.style c 0 0 (text.variation.coord 500) 880 16 (400 * 64) 16 0 0 true
+  let unsent = field.rowrun c 0
+  for g in unsent.glyphs { assert !g.emoji }
   field.clear 0
   print "scenefield: a field that names the colour font had a flag as one glyph of it, one stop wide, and without the name none\n"
+}
+
+-- What became of the first review of the engine, each with what holds
+-- now. A drag goes to the edge nearest the pointer, so a wobble selects
+-- nothing; after a third press all stays selected; a press under a
+-- single line's row is on that row; a drag is of the field its press
+-- was on, and ends when that field's text becomes another.
+-- A paste the field does not take leaves the steps that can be done
+-- again; nothing pasted is no step; text put into a field that has
+-- neither the keys nor the steps is no step and leaves them.
+-- STEPS steps are kept and UNDO bytes of them, the oldest going first,
+-- and a typed character joins its step though the bytes were full.
+-- A field that becomes SECRET forgets its steps, is one word, and what
+-- held its bytes for a moment is erased.
+-- A caret an edit left inside a grapheme goes to its end.
+-- A typed line scrolls to its caret, and a program's edit keeps the
+-- text in view; the wheel moves a multi-line field's rows to their
+-- ends and no further.
+-- A text of more rows than ROWS has them all, the last holding the
+-- rest, and takes an edit.
+-- Controls of the second block and the line separators are no text.
+-- A program's edit against an earlier revision keeps what was put
+-- inside its range since, in up to ISLANDS places.
+-- Tab's order is the frame's.
+fn mended = {
+  use std.scene.field
+  let coord = std.text.variation.coord 500
+  let ms = u64 1000000
+  let a = field.make 2 1
+  let f = ref field.fields[a]
+  field.style a 0 0 coord 880 16 (200 * 64) 16 0 4 false
+  field.chosen[2] = a + 1
+  field.keyscene = 2
+  assert field.paste a "abcdef" 0 && said a "abcdef" && field.steps == 1 && field.undoof == a && field.pasted[0] == 0
+  let x1 = field.to64 a (field.xat a 0 1)
+  let x2 = field.to64 a (field.xat a 0 2)
+  let x3 = field.to64 a (field.xat a 0 3)
+  field.press a (x2 + 1) 6 1 false
+  assert sel a 2 2
+  field.drag a (x2 + (x3 - x2) / 4) 6
+  assert sel a 2 2
+  field.drag a (x3 - (x3 - x2) / 4) 6
+  assert sel a 2 3
+  field.drag a (x1 + 1) 6
+  assert sel a 2 1
+  field.release ()
+  field.press a x2 22 1 false
+  assert sel a 2 2
+  field.release ()
+  field.press a x2 6 3 false
+  assert sel a 0 6
+  field.drag a x1 6
+  assert sel a 0 6
+  field.release ()
+  let b = field.make 2 2
+  field.style b 0 0 coord 880 16 (200 * 64) 16 0 0 false
+  field.press a (field.to64 a (field.xat a 0 6) + 64) 6 1 false
+  assert sel a 6 6 && field.dragging == 1 && field.dragof == a
+  field.drag b 0 2
+  assert sel b 0 0 && sel a 6 6 && field.undone[0] == 97 && field.reach == 6
+  assert field.set a 0 6 "x" && field.dragging == 0 && sel a 1 1 && field.steps == 0 && field.undone[0] == 0 && field.reach == 0
+  field.drag a 0 6
+  assert sel a 1 1 && field.text[a * field.TEXT + 1] == 0 && field.text[a * field.TEXT + 5] == 0 && field.scratch[0] == 0
+  field.release ()
+  field.style a 0 8 coord 880 16 (200 * 64) 16 0 4 false
+  assert field.paste a "ab" 0 && field.paste a "cd" 0 && said a "xabcd" && field.steps == 2
+  assert field.undoes a false && said a "xab" && field.done == 1 && field.steps == 2
+  assert !field.paste a "0123456789" 0 && field.steps == 2 && field.undoes a true && said a "xabcd"
+  assert field.paste a "" 0 && field.paste a "\r" 0 && field.steps == 2 && field.done == 2
+  let o = field.make 3 1
+  field.style o 0 0 coord 880 16 (200 * 64) 16 0 0 false
+  assert field.paste o "zz" 0 && said o "zz" && sel o 2 2 && field.undoof == a && field.steps == 2
+  field.style a 0 0 coord 880 16 (200 * 64) 16 0 4 false
+  for _ in 0..70 { assert field.paste a "ab" 0 }
+  assert field.steps == field.STEPS && field.done == field.STEPS && f.len == 145
+  for _ in 0..field.STEPS { assert field.undoes a false }
+  assert !field.undoes a false && f.len == 145 - 2 * field.STEPS
+  var big = buffer byte
+  for i in 0..65000 { push big (byte (97 + i % 26)) }
+  field.selectall a
+  assert field.paste a big[0..65000] 0 && f.len == 65000 && field.steps == 1
+  field.selectall a
+  assert field.paste a big[0..1000] 0 && f.len == 1000 && field.steps == 2
+  var t = 1000 * ms
+  for _ in 0..10 { t = typed a "xxxxxxxxxx" t (10 * ms) }
+  assert f.len == 1100 && field.steps == 2 && field.undo[1].typed && field.undo[1].put == 100 && field.one[0] == 0
+  assert field.undoes a false && f.len == 1000 && field.undoes a false && f.len == 65000 && field.text[a * field.TEXT + 64999] == 122 && !field.undoes a false
+  assert field.undoes a true && field.steps == 2 && field.reach > 66000 && field.undone[0] == 97
+  field.style a field.SECRET 0 coord 880 16 (200 * 64) 16 0 4 false
+  assert field.steps == 0 && field.reach == 0 && field.undone[0] == 0 && field.undone[66000] == 0 && !field.undoes a false
+  assert field.set a 0 f.len "one two" && field.wordend a 0 == 7 && field.wordstart a 7 == 0
+  let w0, w1 = field.wordat a 5
+  assert w0 == 0 && w1 == 7
+  field.press a 64 6 2 false
+  assert sel a 0 7
+  field.release ()
+  let x = field.make 2 3
+  field.style x 0 0 coord 880 16 (200 * 64) 16 0 0 false
+  var mark = arr 2 byte
+  mark[0] = 0xCC
+  mark[1] = 0x81
+  assert field.set x 0 0 mark && sel x 2 2 && field.key x field.KEY_HOME 0 0 == field.CHANGED && sel x 0 0
+  let _ = typed x "a" 0 0
+  assert sel x 3 3 && field.set x 0 3 "" && field.set x 0 0 mark
+  field.move x 0 false
+  assert sel x 0 0 && field.set x 0 0 "b" && sel x 3 3
+  let g = field.make 2 4
+  field.style g 0 0 coord 880 16 (40 * 64) 16 0 0 false
+  let _ = typed g "abcdefghijklmnopqrstuvwxyz" 0 0
+  let wide = field.to64 g (field.xat g 0 26)
+  assert wide > 40 * 64 && field.fields[g].scrollx == wide + 64 - 40 * 64
+  assert field.key g field.KEY_HOME 0 0 == field.CHANGED && field.fields[g].scrollx == 0 && field.key g field.KEY_END 0 0 == field.CHANGED && field.fields[g].scrollx == wide + 64 - 40 * 64
+  assert field.set g 0 26 "ab" && field.fields[g].scrollx == 0
+  let m = field.make 2 5
+  field.style m field.MULTI 0 coord 880 16 (60 * 64) 48 0 0 false
+  assert field.paste m "0\n1\n2\n3\n4\n5\n6\n7\n8\n9" 0 && field.fields[m].rows == 10 && field.fields[m].scrolly == 112
+  assert !field.wheels m true && field.wheels m false && !field.wheel m 16 && field.wheel m (-1000) && field.fields[m].scrolly == 0
+  assert field.wheels m true && !field.wheels m false && field.wheel m 40 && field.fields[m].scrolly == 40 && !field.wheels g true && !field.wheels g false
+  assert field.wheel m 1000 && field.fields[m].scrolly == 112 && field.set m 0 field.fields[m].len "x" && field.fields[m].rows == 1 && field.fields[m].scrolly == 0
+  let w = field.make 2 6
+  let wf = ref field.fields[w]
+  field.style w field.MULTI 0 coord 880 16 (400 * 64) 48 0 0 false
+  var words = buffer byte
+  for i in 0..65000 { push words (if i % 3 == 2 then 32 else 97) }
+  assert field.set w 0 0 words[0..65000] && wf.rows > 500 && wf.rows < field.ROWS
+  field.style w field.MULTI 0 coord 880 16 (20 * 64) 48 0 0 false
+  assert wf.rows == field.ROWS && int field.rows[w * field.ROWS].start == 0 && int field.rows[w * field.ROWS + field.ROWS - 1].end == 65000
+  for i in 0..field.ROWS - 1 {
+    let gap = int field.rows[w * field.ROWS + i + 1].start - int field.rows[w * field.ROWS + i].end
+    assert gap == 0 || gap == 1
+  }
+  assert field.set w 65000 65000 "b" && wf.rows == field.ROWS && int field.rows[w * field.ROWS + field.ROWS - 1].end == 65001
+  assert field.set w 0 0 "b" && wf.len == 65002 && wf.rows == field.ROWS && int field.rows[w * field.ROWS + field.ROWS - 1].end == 65002
+  var c1 = arr 2 byte
+  c1[0] = 0xC2
+  c1[1] = 0x80
+  assert !field.holds a c1
+  c1[1] = 0x9B
+  assert !field.holds a c1
+  c1[1] = 0xA0
+  assert field.holds a c1
+  var sep = arr 3 byte
+  sep[0] = 0xE2
+  sep[1] = 0x80
+  sep[2] = 0xA8
+  assert !field.holds m sep
+  sep[2] = 0xA9
+  assert !field.holds m sep
+  var ctl = arr 1 byte
+  ctl[0] = 9
+  assert field.holds a ctl
+  ctl[0] = 127
+  assert !field.holds a ctl
+  ctl[0] = 10
+  assert !field.holds a ctl && field.holds m ctl
+  let y = field.make 2 7
+  field.style y 0 0 coord 880 16 (400 * 64) 16 0 0 false
+  assert field.set y 0 0 "hello world"
+  var read = field.fields[y].revision
+  assert field.set y 2 2 "X" && field.set y 3 3 "Y" && field.amend y read 0 5 "bye" && said y "byeXY world"
+  read = field.fields[y].revision
+  assert field.set y 0 0 "<" && field.set y 4 4 ">" && field.amend y read 0 3 "Q" && said y "Q<>XY world"
+  read = field.fields[y].revision
+  assert field.set y 1 1 "zz" && field.set y 1 3 "" && field.amend y read 0 3 "" && said y "XY world"
+  assert field.set y 0 field.fields[y].len "0123456789abcdefghij"
+  read = field.fields[y].revision
+  for i in 0..8 { assert field.set y (18 - 2 * i) (18 - 2 * i) "X" }
+  assert field.amend y read 0 20 "!" && said y "!XXXXXXXX"
+  assert field.set y 0 field.fields[y].len "0123456789abcdefghij"
+  read = field.fields[y].revision
+  for i in 0..9 { assert field.set y (18 - 2 * i) (18 - 2 * i) "X" }
+  assert !field.amend y read 0 20 "!" && field.fields[y].len == 29
+  field.frame = 7
+  field.fields[a].shown = 7
+  field.fields[a].order = 5
+  field.fields[b].shown = 7
+  field.fields[b].order = 9
+  field.fields[x].shown = 7
+  field.fields[x].order = 2
+  field.fields[o].shown = 7
+  field.fields[o].order = 6
+  assert field.tab a false == b && field.tab b false == x && field.tab x false == a && field.tab a true == x && field.tab x true == b && field.tab b true == a
+  field.fields[b].shown = 6
+  assert field.tab a false == x && field.tab x true == a
+  field.fields[x].shown = 6
+  assert field.tab a false < 0 && field.tab o false < 0
+  field.frame = 0
+  field.keyscene = -1
+  field.clear 2
+  field.clear 3
+  assert field.chosen[2] == 0 && field.undoof < 0
+  print "scenefield: a drag went to the nearest edge and ended where its text became another, a refused edit kept what could be done again, 64 steps and their bytes were kept with the oldest gone first, text put into a field without the keys was no step, a caret left inside a grapheme went to its end, a program's edit kept the text in view, a text of more rows than a field has was laid out with the rest on its last, controls and line separators were no text, a secret field was one word and forgot its steps, what a program replaced kept what was typed into it since, and Tab went by the frame's order\n"
 }
 
 -- A field's node as a client may put it.
@@ -265,7 +466,7 @@ fn op verb std.scene.FieldVerb, revision u32, start u32, end u32, s str -> std.s
 -- The records.
 -- The keys, and a text's telling.
 fn rules = {
-  use std.scene std.scene.field std.scene.store std.scene.host
+  use std.scene std.scene.field std.scene.host std.scene.store
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
   store.setperiod host.mode.period
   host.clients[0] = host.Client { used = true, gen = 1 }
@@ -307,6 +508,8 @@ fn rules = {
   n.x = 50
   n.limit = 8
   assert put n == scene.NoReason && field.of 0 1 == e && said e "abc" && field.fields[e].limit == 8
+  n.field = scene.FIELD_MULTI
+  assert put n == scene.BadKind && said e "abc" && field.fields[e].flags & field.MULTI == 0
   var box = scene.Node { id = 2, kind = scene.Box, w = 10, h = 10 }
   let two = field.of 0 2
   assert two >= 0 && field.paste two "gone" 0 && put box == scene.NoReason && field.of 0 2 < 0 && field.text[two * field.TEXT] == 0
@@ -319,6 +522,9 @@ fn rules = {
   assert done scene.FieldDone { id = 1, verb = scene.FieldInsert } "" (scene.FIELD_BYTES - 4) == scene.BadText
   assert op scene.FieldRead 0 0 0 "" == scene.BadId
   assert op scene.FieldEdit (field.fields[e].revision + 1) 0 0 "x" == scene.BadNumber
+  assert op scene.FieldFocus 1 0 0 "" == scene.BadNumber && op scene.FieldFocus 0 7 0 "" == scene.BadNumber && op scene.FieldBlur 0 1 0 "" == scene.BadNumber && op scene.FieldSubmit 0 0 1 "" == scene.BadNumber
+  assert op scene.FieldInsert 1 0 0 "x" == scene.BadNumber && op scene.FieldInsert 0 1 0 "x" == scene.BadNumber && op scene.FieldRead 0 0 1 "" == scene.BadNumber
+  assert done scene.FieldDone { id = 1, verb = scene.FieldFocus, size = 1 } "x" (scene.FIELD_BYTES + 1) == scene.BadNumber && said e "abc" && field.chosen[0] == 0
   var bad = arr 2 byte
   bad[0] = 0xC3
   bad[1] = 0x28
@@ -339,5 +545,16 @@ fn rules = {
   assert t.live && t.owed && t.node == 1 && t.what == scene.TEXT_SUBMIT && t.total == 8 && said e "aBc12345"
   assert op scene.FieldRead t.serial 0 0 "" == scene.BadId
   assert !host.take 0 e scene.TEXT_COPY 0 && host.take 0 e scene.TEXT_SUBMIT 0 && field.fields[e].asked
-  print "scenefield: a field's node was refused for a flag, a row of no height, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line\n"
+  assert host.taken[0] == 97 && host.taken[7] == 53
+  host.untake 0
+  assert !host.transfers[0].live && host.taken[0] == 0 && host.taken[7] == 0
+  assert host.take 0 e scene.TEXT_COPY 0 && host.transfers[0].serial == 1 && host.transfers[0].total == 0
+  host.fieldtold 0 0
+  assert host.transfers[0].live && host.transfers[0].serial == 2 && host.transfers[0].total == 8 && !field.fields[e].asked
+  let far = field.make 1 1
+  assert far == field.FIELDS && host.take 1 far scene.TEXT_SUBMIT 0 && host.transfers[1].serial == 1 && host.transfers[0].serial == 2
+  host.untake 1
+  host.untake 0
+  field.clear 1
+  print "scenefield: a field's node was refused for a flag, a row of no height, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many, and a text was counted for its client alone and erased when the client went\n"
 }

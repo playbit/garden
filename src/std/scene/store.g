@@ -443,6 +443,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   let below = if nodes[i].used then heightof k r.id else 1
   if depthof k r.parent + below > DEPTH_MAX then return BadParent
   let same = nodes[i].used && nodes[i].n.kind == r.kind
+  if r.kind == Field && same && (nodes[i].n.field ^ r.field) & FIELD_MULTI != 0 then return BadKind
   if r.kind == Surface && !same && surfaces k >= SURFACES then return BadFull
   let entry = if r.kind == Field then field.make k r.id else -1
   if r.kind == Field && entry < 0 then return BadFull
@@ -660,7 +661,11 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
       if v >> 48 > 0x3C00 then store o (i * 8) (clampalpha v)
     }
   }
-  if r.kind == u32 ColorFontResource && samename hash (text.noto.name ()) then field.faces[k] = text.noto.open o[0..int r.size]
+  if r.kind == u32 ColorFontResource && samename hash (text.noto.name ()) then {
+    if !field.faced then field.face = text.noto.open o[0..int r.size]
+    field.faced = true
+    field.sent[k] = true
+  }
   if held >= 0 then {
     resources[held].sent[k] = true
     return Admit { Shared, held, ticks }
@@ -687,7 +692,7 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
 -- Scene k has resource i no more; with no sender left the resource is
 -- no more.
 fn unsend i int, k int = {
-  if resources[i].r.kind == u32 ColorFontResource && samename resources[i].r.hash (text.noto.name ()) then field.faces[k] = text.noto.Face { }
+  if resources[i].r.kind == u32 ColorFontResource && samename resources[i].r.hash (text.noto.name ()) then field.sent[k] = false
   resources[i].sent[k] = false
   var any = false
   for j in 0..SCENES { if resources[i].sent[j] then any = true }
@@ -1873,6 +1878,10 @@ fn walk f ref Frame, region u32 = {
     for t in 0..int nodes[i].n.textsize { tr.text[t] = nodes[i].text[t] }
     let entry = if nodes[i].n.kind == Field then field.of e.slot (u32 e.id) else -1
     if entry >= 0 then fieldrecord tr entry
+    if entry >= 0 && tr.vish != 0 then {
+      field.fields[entry].shown = field.frame
+      field.fields[entry].order = f.rows.len
+    }
     let mount = nodes[i].n.kind == Cell && mounted e.slot (u32 e.id) >= 0
     let scroll = tr.node.flags & NODE_SCROLL != 0
     let sx = if scroll && tr.node.contentw > tr.node.w then f.rows.len + 1 else e.scrollx
@@ -2155,14 +2164,32 @@ const FIELD_CHUNK int = 768
 
 const FIELD_MOST int = 66
 
+-- A glyph of the row being drawn that is in view: its id, where it is
+-- from the row's origin in 64ths of a unit, and whether it is the
+-- colour font's. FIELD_SHOWN of them a row at most, which is more than
+-- a display's width has room for at the smallest em.
+type Shown = rec
+  id u32,
+  x i32,
+  y i32,
+  emoji bool
+
+const FIELD_SHOWN int = 4096
+
 -- Where the next piece of the field being drawn starts: the row of its
--- text, -1 before its first piece, and the glyph of that row's run, or
--- the dot, -1 when the row is not begun. fieldrun is that row shaped,
--- and fieldx, fieldy the origin a piece's placements are placed from.
+-- text, -1 before its first piece, and which of that row's glyphs in
+-- view, or the dot, -1 when the row is not begun. fieldglyphs are the
+-- fieldn glyphs of that row in view, fieldcaret the caret's x on it in
+-- 64ths of a unit, -1 for none, and fieldx, fieldy the origin a
+-- piece's placements are placed from. The row's shaped run is not kept
+-- between pieces: a run a global holds is copied to it at each
+-- assignment and never given back (docs/lang.md 3).
 global fieldrow int = -1
 
 global fieldat int = -1
-global fieldrun text.Run = text.Run { }
+global fieldglyphs arr 4096 Shown = arr 4096 Shown
+global fieldn int = 0
+global fieldcaret int = -1
 global fieldcolor bool = false
 global fieldx f32 = 0
 global fieldy f32 = 0
@@ -2176,8 +2203,8 @@ global fieldy f32 = 0
 -- the whole unit nearest. The colour font's glyphs are pieces of their
 -- own (fieldcolor), for the one who draws a colour glyph run. The field
 -- is drawn as it is now, which may be later than the frame, and each
--- row it shows is shaped: nothing of a field's glyphs is kept from one
--- frame to the next.
+-- row it shows is shaped once, at its first piece: nothing of a field's
+-- glyphs is kept from one frame to the next.
 fn fieldpiece r ref Placed, dim u32, chunk view byte -> int, bool = {
   let n = ref r.tree.node
   let e = field.of r.slot n.id
@@ -2197,11 +2224,21 @@ fn fieldpiece r ref Placed, dim u32, chunk view byte -> int, bool = {
   fieldx = f32 left
   fieldy = f32 (top + float (field.baseline e) / 64.0)
   if fieldat < 0 then {
-    fieldrun = field.rowrun e row
-    let x0, x1 = field.selected e row (ref fieldrun)
+    var run = field.rowrun e row
+    let x0, x1 = field.selected e row (ref run)
     let s0 = snap (f32 (left + float x0 / 64.0)) 1
     let s1 = snap (f32 (left + float x1 / 64.0)) 1
     if s1 > s0 then paint.box k paint.Box { s0, f32 top, s1 - s0, f32 f.line, arr 4 f32, 0, 0, 0 } (clampalpha n.bordercolor) dim
+    fieldn = 0
+    for g in 0..run.glyphs.len {
+      let gl = run.glyphs[g]
+      let x = field.to64 e (gl.pen + gl.dx)
+      if x - f.scrollx > f.room + f.em64 || x - f.scrollx < -2 * f.em64 || fieldn == FIELD_SHOWN then continue
+      if gl.emoji && (r.resource < 0 || gl.id > 65535 || colorbases[r.resource][gl.id / 8] & byte 1 << byte (gl.id % 8) == 0) then continue
+      fieldglyphs[fieldn] = Shown { u32 gl.id, i32 x, i32 (-field.to64 e gl.dy), gl.emoji }
+      fieldn = fieldn + 1
+    }
+    fieldcaret = field.caret e row (ref run)
     fieldat = 0
   }
   var filled = 0
@@ -2219,22 +2256,18 @@ fn fieldpiece r ref Placed, dim u32, chunk view byte -> int, bool = {
     }
     whole = fieldat >= count
   } else {
-    while fieldat < fieldrun.glyphs.len && filled < FIELD_CHUNK {
-      let gl = fieldrun.glyphs[fieldat]
+    while fieldat < fieldn && filled < FIELD_CHUNK {
+      let gl = fieldglyphs[fieldat]
       if filled > 0 && gl.emoji != fieldcolor then break
       fieldat = fieldat + 1
-      let x = field.to64 e (gl.pen + gl.dx)
-      if x - f.scrollx > f.room + f.em64 || x - f.scrollx < -2 * f.em64 then continue
-      if gl.emoji && (r.resource < 0 || gl.id > 65535 || colorbases[r.resource][gl.id / 8] & byte 1 << byte (gl.id % 8) == 0) then continue
       fieldcolor = gl.emoji
-      store chunk filled Placement { u32 gl.id, i32 x, i32 (-field.to64 e gl.dy) }
+      store chunk filled Placement { gl.id, gl.x, gl.y }
       filled = filled + PLACEMENT
     }
-    whole = fieldat >= fieldrun.glyphs.len
+    whole = fieldat >= fieldn
   }
   if whole then {
-    let crow, cx = field.caret e
-    if row == crow then paint.box k paint.Box { snap (f32 (left + float cx / 64.0)) 1, f32 top, 1, f32 f.line, arr 4 f32, 0, 0, 0 } ink dim
+    if fieldcaret >= 0 then paint.box k paint.Box { snap (f32 (left + float fieldcaret / 64.0)) 1, f32 top, 1, f32 f.line, arr 4 f32, 0, 0, 0 } ink dim
     fieldrow = row + 1
     fieldat = -1
   }

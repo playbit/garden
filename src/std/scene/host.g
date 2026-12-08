@@ -417,7 +417,7 @@ fn gone c ref PeerCaps, k int = {
   revoked[k] = true
   store.clearnodes k
   clients[k].hasring = false
-  transfers[k] = Transfer { }
+  untake k
   c.txs[k] = None
   c.fw[k] = None
   c.stops[k] = None
@@ -557,6 +557,7 @@ fn dropclient c ref PeerCaps, k int = {
   clients[k].dropped = true
   revoked[k] = true
   store.clearnodes k
+  untake k
   dirty = true
   embeds c
 }
@@ -618,7 +619,8 @@ global given arr 65536 byte = arr 65536 byte
 -- here as it was then, in taken from k * field.TEXT. owed is that the
 -- part at offset is to be sent: the first unasked, each one after it
 -- when the client asks (FieldRead). A client has one at a time: it is
--- live until its last part went.
+-- live until its last part went. serial counts the client's own texts,
+-- so that it says nothing of another's.
 type Transfer = rec
   live bool,
   owed bool,
@@ -631,7 +633,6 @@ type Transfer = rec
 
 global transfers arr 7 Transfer = arr 7 Transfer
 global taken arr 458752 byte = arr 458752 byte
-global serial u32 = 0
 
 -- Something of the fields did not go, its program's queue being full:
 -- tried again once a turn (tellfields).
@@ -656,21 +657,30 @@ fn take k int, e int, what u32, time u64 -> bool = {
   for i in lo..hi { taken[k * field.TEXT + i - lo] = field.text[e * field.TEXT + i] }
   if whole && f.flags & field.TAKE != 0 then field.empty e
   if what == TEXT_CUT then { let _ = field.delete e f.head time }
-  serial = serial + 1
-  transfers[k] = Transfer { live = true, owed = true, node = f.node, what = what, serial = serial, revision = f.revision, total = hi - lo }
+  transfers[k] = Transfer { live = true, owed = true, node = f.node, what = what, serial = transfers[k].serial + 1, revision = f.revision, total = hi - lo }
   field.owed = true
   true
+}
+
+-- Client k is told no text: the one it was being told is erased.
+fn untake k int = {
+  erasebytes taken[k * field.TEXT..k * field.TEXT + transfers[k].total]
+  transfers[k] = Transfer { }
 }
 
 -- What record d of client k's ring, and its bytes s, does to a field of
 -- the client's (FieldVerb): NoReason, or why the record is refused. A
 -- record is refused for what its program could have known was wrong: a
 -- node that is no field of its, a part of a text it is not being told,
--- a revision its field never had, bytes a field does not hold. What it
--- could not know is no refusal, and is dropped with a line: an edit
--- against a revision too old to follow, or one the field has no room
--- for.
+-- a revision its field never had, bytes a field does not hold, a word
+-- its verb does not read that is not zero. What it could not know is no
+-- refusal, and is dropped with a line: an edit against a revision too
+-- old to follow, or one the field has no room for.
 fn fielddone k int, d FieldDone, s str -> RefusalReason = {
+  let ranged = d.verb == FieldEdit
+  let counted = ranged || d.verb == FieldRead
+  let most = if counted then 0xFFFFFFFF else if d.verb == FieldFocus then FIELD_ALL else 0
+  if !counted && d.revision != 0 || d.start > most || !ranged && d.end != 0 || !ranged && d.verb != FieldInsert && d.size != 0 then return BadNumber
   if d.verb == FieldRead then {
     let t = ref transfers[k]
     if !t.live || t.owed || t.serial != d.revision || int d.start != t.offset then return BadId
@@ -693,7 +703,7 @@ fn fielddone k int, d FieldDone, s str -> RefusalReason = {
   if d.verb == FieldEdit then {
     if d.revision > f.revision then return BadNumber
     if !field.holds e s then return BadText
-    if !field.amend e d.revision (int d.start) (int d.end) s then print "compositor: cell " clients[k].cell ": an edit of field " d.id " dropped: its revision is too old to follow, or the field has no room\n"
+    if !field.amend e d.revision (int d.start) (int d.end) s then print "compositor: cell " clients[k].cell ": an edit of field " d.id " dropped: its revision is too old to follow, its range was typed into in too many places since, or the field has no room\n"
     return NoReason
   }
   if d.verb == FieldInsert then {
@@ -1057,6 +1067,7 @@ global visible int = 0
 -- since the last one is told of this one, and no other.
 fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy f32, inspect bool = {
   let s = id % 2
+  field.frame = field.frame + 1
   store.open snapshots[s].frame id scale ux uy
   snapshots[s].w = mode.w
   snapshots[s].h = mode.h

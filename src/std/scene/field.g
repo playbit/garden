@@ -12,6 +12,7 @@
 --     style e ...               the node's numbers, laid out anew if the width is another
 --     key e code mods time      a key, applied: what the host has to do about it
 --     press e x y clicks shift  a press at a place of the field, then drag e x y
+--     tab e back                the scene's next field that shows, for the keys
 --     paste e s time            the person's text in place of the selection
 --     set e lo hi s             a program's edit: bytes lo..hi become s; amend, the same against an earlier revision
 --     shows, rowrun, selected   what a draw needs of it: the rows that show, a row's glyphs, the selection's part of a row
@@ -72,7 +73,9 @@ type Row = rec start u32, end u32
 -- saidkeys, saidfull and saidrows are what its program was last told
 -- of it by whoever tells: whether it had the keys, whether it had text,
 -- and its rows; asked, that a submit of it waits for the text its
--- program is being told to end.
+-- program is being told to end. shown is the last frame that had some
+-- of it in view, by the count of frames (frame), and order where it
+-- was among that frame's rows: what Tab goes by.
 type Field = rec
   used bool,
   node u32,
@@ -98,15 +101,18 @@ type Field = rec
   saidfull bool,
   saidrows int,
   asked bool,
-  color bool
+  color bool,
+  shown u64,
+  order int
 
 global fields arr 56 Field = arr 56 Field
 global text arr 3670016 byte = arr 3670016 byte
 global rows arr 229376 Row = arr 229376 Row
 
 -- What an edit's paragraphs become before the edit is made, and their
--- rows, from the paragraphs' start: an edit that would take more than
--- ROWS rows is refused with nothing changed.
+-- rows, from the paragraphs' start. Both are erased once the rows are
+-- made: a field's text is nowhere but in the field and in the steps
+-- that undo it.
 global scratch arr 65536 byte = arr 65536 byte
 
 global fresh arr 4096 Row = arr 4096 Row
@@ -150,6 +156,7 @@ fn drop e int = {
     forget ()
     undoof = -1
   }
+  if dragof == e then dragging = 0
   erasebytes text[e * TEXT..e * TEXT + fields[e].len]
   if chosen[e / FIELDS] == e + 1 then {
     chosen[e / FIELDS] = 0
@@ -180,11 +187,13 @@ fn paraend e int, i int -> int = {
 }
 
 -- The position a grapheme after i, and the one a grapheme before it.
+-- A grapheme ends at a line feed (std.text.nextstop), so the one after
+-- is found without the paragraph's end; the one before is found from
+-- the paragraph's start, a walk of what is before it.
 fn nextat e int, i int -> int = {
   if i >= fields[e].len then return fields[e].len
   if text[e * TEXT + i] == 10 then return i + 1
-  let q = paraend e i
-  i + std.text.nextstop text[e * TEXT + i..e * TEXT + q] 0
+  i + std.text.nextstop text[e * TEXT + i..e * TEXT + fields[e].len] 0
 }
 
 fn prevat e int, i int -> int = {
@@ -208,61 +217,107 @@ fn wordy cp u32 -> bool = {
 
 -- Whether the grapheme at position i of field e is of a word: wordy, or
 -- an apostrophe or a full stop with a wordy code point on both sides.
-fn inword e int, i int -> bool = {
+-- before is where the grapheme before it starts, -1 for none and -2
+-- for not known, which is then found: a walk says it, so that a row of
+-- full stops is not a walk of the row for each.
+fn inword e int, i int, before int -> bool = {
   let f = ref fields[e]
   if i < 0 || i >= f.len then return false
   let cp, n = std.text.codepoint text[e * TEXT..e * TEXT + f.len] i
   if wordy cp then return true
   if cp != 39 && cp != 46 && cp != 0x2019 then return false
-  if i == 0 || i + n >= f.len then return false
+  if i == 0 || i + n >= f.len || before == -1 then return false
   let after, _ = std.text.codepoint text[e * TEXT..e * TEXT + f.len] (i + n)
-  let b = prevat e i
-  let before, _ = std.text.codepoint text[e * TEXT..e * TEXT + f.len] b
-  wordy after && wordy before
+  let b = if before >= 0 then before else prevat e i
+  let last, _ = std.text.codepoint text[e * TEXT..e * TEXT + f.len] b
+  wordy after && wordy last
 }
 
 -- The end of the word that ends first after i, the text's end for none:
--- what is between is passed over.
+-- what is between is passed over. A secret field's text is one word,
+-- so that no move says where its words are.
 fn wordend e int, i int -> int = {
+  if fields[e].flags & SECRET != 0 then return fields[e].len
   var p = i
-  while p < fields[e].len && !inword e p { p = nextat e p }
-  while p < fields[e].len && inword e p { p = nextat e p }
+  var before = -2
+  while p < fields[e].len && !inword e p before {
+    before = p
+    p = nextat e p
+  }
+  while p < fields[e].len && inword e p before {
+    before = p
+    p = nextat e p
+  }
   p
+}
+
+-- The start of the last word that starts at p0 or after it and before
+-- stop in field e, p0 being a paragraph's start, -1 for none; and,
+-- when on is asked, where that word ends, the paragraph's end at most.
+-- One walk of the paragraph forward: the grapheme before a position is
+-- found from the paragraph's start, so a walk back would be a walk of
+-- the paragraph for each of its steps.
+fn lastword e int, p0 int, stop int, on bool -> int, int = {
+  let f = ref fields[e]
+  var q = p0
+  var before = -1
+  var was = false
+  var start = -1
+  while q < f.len && text[e * TEXT + q] != 10 && (q < stop || on && was) {
+    let w = inword e q before
+    if w && !was && q < stop then start = q
+    was = w
+    if q >= stop && !w then return start, q
+    before = q
+    q = nextat e q
+  }
+  start, q
 }
 
 -- The start of the word that starts last before i, 0 for none.
 fn wordstart e int, i int -> int = {
-  var p = i
-  while p > 0 && !inword e (prevat e p) { p = prevat e p }
-  while p > 0 && inword e (prevat e p) { p = prevat e p }
-  p
+  if fields[e].flags & SECRET != 0 then return 0
+  var stop = i
+  while stop > 0 {
+    let p0 = parastart e stop
+    let a, _ = lastword e p0 stop false
+    if a >= 0 then return a
+    if p0 == 0 then return 0
+    stop = p0 - 1
+  }
+  0
 }
 
 -- The word position i of field e is in, or after: its start and its
 -- end; where i is in none, the one grapheme at i.
 fn wordat e int, i int -> int, int = {
-  if !inword e i then {
+  if fields[e].flags & SECRET != 0 then return 0, fields[e].len
+  if !inword e i (-2) then {
     let n = nextat e i
     return i, n
   }
-  var a = i
-  while a > 0 && inword e (prevat e a) { a = prevat e a }
-  var b = i
-  while b < fields[e].len && inword e b { b = nextat e b }
+  let a, b = lastword e (parastart e i) (nextat e i) true
   a, b
 }
 
 -- ---- Rows ----
 
 -- The shaping tables of the colour font (std.text.noto, the one face
--- it shapes) for each scene whose program sent that font, in that
--- program's own bytes of it, which hashed to its name (store.admit):
--- so the scene reads no table a program made up.
-global faces arr 7 std.text.noto.Face = arr 7 std.text.noto.Face
+-- it shapes), from the bytes of the first program that sent that font,
+-- which hashed to its name (store.admit): so the scene reads no table
+-- a program made up. One copy, made once and kept: a face a global
+-- holds is copied to it at each assignment and never given back
+-- (docs/lang.md 3), and every program's bytes of that name are the
+-- same. sent says each scene whose program has sent the font, whose
+-- fields alone are shaped with it.
+global face std.text.noto.Face = std.text.noto.Face { }
+
+global faced bool = false
+global sent arr 7 bool = arr 7 bool
 
 -- A run of the text s at field e's weight, with the colour font's
 -- glyphs for what it has when the field's node names it.
-fn shaped e int, s str -> std.text.Run = if fields[e].color then std.text.mixed s fields[e].coord (ref faces[e / FIELDS]) else std.text.shape s fields[e].coord
+fn shaped e int, s str -> std.text.Run = if fields[e].color && sent[e / FIELDS] then std.text.mixed s fields[e].coord (ref face) else std.text.shape s fields[e].coord
 
 -- Where the row that starts at glyph first of run r ends when the room
 -- is field e's, and where the next starts: as std.ui.latin.wrap, a row
@@ -342,7 +397,8 @@ fn rowof e int, i int, before bool -> int = {
 
 -- Field e's rows made anew, all of them: its width or its text's shape
 -- is another. More rows than a field has are not made: the last row
--- then runs to the text's end.
+-- then runs to the text's end, line feeds and all, and shows what one
+-- row shows of it.
 fn layout e int = {
   let f = ref fields[e]
   for i in 0..f.len { scratch[i] = text[e * TEXT + i] }
@@ -351,6 +407,7 @@ fn layout e int = {
     n = fresh.len
     fresh[n - 1].end = u32 f.len
   }
+  erasebytes scratch[0..f.len]
   for i in 0..n { rows[e * ROWS + i] = fresh[i] }
   f.rows = n
   owed = true
@@ -358,13 +415,15 @@ fn layout e int = {
 
 -- ---- Edits ----
 
--- Whether s is text a field holds: UTF-8, no control but the line feed
--- of a multi-line field and the tab.
+-- Whether s is text a field holds: UTF-8, no control of either block
+-- but the line feed of a multi-line field and the tab, and neither of
+-- the two separators that end a line where a line feed is not meant
+-- (U+2028, U+2029).
 fn holds e int, s str -> bool = {
   var b = 0
   while b < s.len {
     let cp, n = std.text.codepoint s b
-    if cp == 0xFFFFFFFF || cp == 127 || cp == 0x85 || cp == 0x2028 || cp == 0x2029 then return false
+    if cp == 0xFFFFFFFF || cp >= 127 && cp < 160 || cp == 0x2028 || cp == 0x2029 then return false
     if cp < 32 && cp != 9 && (cp != 10 || fields[e].flags & MULTI == 0) then return false
     b = b + n
   }
@@ -385,18 +444,30 @@ type Made = rec
 
 global made arr 1792 Made = arr 1792 Made
 
+-- Whether field e takes s for its bytes lo..hi: s is text the field
+-- holds, the text stays within the field's limit, and the field has
+-- not had every edit a revision counts.
+fn takes e int, lo int, hi int, s str -> bool = {
+  let f = ref fields[e]
+  let length = f.len - (hi - lo) + s.len
+  length <= f.limit && length <= TEXT && f.revision != 0xFFFFFFFF && holds e s
+}
+
 -- Bytes lo..hi of field e become s, and its rows follow: false, and
--- nothing changed, when s is not text the field holds, the text would
--- pass the field's limit, or its rows the rows a field has, or the
--- field has had every edit a revision counts. lo and hi are positions.
--- The selection is left to the caller, which knows what the edit was.
--- What a shorter text leaves after its end is erased, and a secret
--- field's paragraph where it was laid out.
+-- nothing changed, when the field does not take it (takes). lo and hi
+-- are positions. The selection is left to the caller, which knows what
+-- the edit was; a drag of the field ends, its press's positions being
+-- of the text as it was. The paragraphs the edit is in are laid out
+-- anew, and all of the text when its rows are as many as a field has,
+-- or would be: the last row then holds the rest (layout). What a
+-- shorter text leaves after its end is erased, and the paragraphs
+-- where they were laid out.
 fn splice e int, lo int, hi int, s str -> bool = {
   let f = ref fields[e]
   assert lo >= 0 && lo <= hi && hi <= f.len
   let length = f.len - (hi - lo) + s.len
-  if length > f.limit || length > TEXT || !holds e s || f.revision == 0xFFFFFFFF then return false
+  if !takes e lo hi s then return false
+  if dragof == e then dragging = 0
   let p0 = parastart e lo
   let oldend = paraend e hi
   let delta = s.len - (hi - lo)
@@ -408,7 +479,7 @@ fn splice e int, lo int, hi int, s str -> bool = {
   let r0 = rowof e p0 false
   let r1 = rowof e oldend true
   let kept = f.rows - (r1 + 1)
-  if count < 0 || r0 + count + kept > ROWS then return false
+  let whole = f.rows == ROWS || count < 0 || r0 + count + kept >= ROWS
   if delta > 0 then {
     var j = f.len
     while j > hi {
@@ -420,8 +491,14 @@ fn splice e int, lo int, hi int, s str -> bool = {
   }
   for j in 0..s.len { text[e * TEXT + lo + j] = s[j] }
   if delta < 0 then erasebytes text[e * TEXT + length..e * TEXT + f.len]
-  if f.flags & SECRET != 0 then erasebytes scratch[0..n]
+  erasebytes scratch[0..n]
   f.len = length
+  f.revision = f.revision + 1
+  made[e * LOG + int f.revision % LOG] = Made { f.revision, u32 lo, u32 (hi - lo), u32 s.len }
+  if whole then {
+    layout e
+    return true
+  }
   let shift = r0 + count - (r1 + 1)
   if shift > 0 then {
     var j = f.rows
@@ -438,10 +515,19 @@ fn splice e int, lo int, hi int, s str -> bool = {
     rows[e * ROWS + r0 + j] = Row { u32 (int fresh[j].start + p0), u32 (int fresh[j].end + p0) }
   }
   f.rows = r0 + count + kept
-  f.revision = f.revision + 1
-  made[e * LOG + int f.revision % LOG] = Made { f.revision, u32 lo, u32 (hi - lo), u32 s.len }
   owed = true
   true
+}
+
+-- Position p of field e, or the first edge of a grapheme after it
+-- where an edit left it inside one: what was put in before a mark
+-- joins it. Two ASCII bytes have an edge between them, a field having
+-- no carriage return.
+fn snap e int, p int -> int = {
+  let f = ref fields[e]
+  if p <= 0 || p >= f.len then return p
+  if text[e * TEXT + p] < 128 && text[e * TEXT + p - 1] < 128 then return p
+  nextat e (prevat e p)
 }
 
 -- ---- Undo ----
@@ -453,7 +539,8 @@ fn splice e int, lo int, hi int, s str -> bool = {
 -- them are there and done of those are in the text: the ones after
 -- were undone and are what a redo does again. A step the bytes have no
 -- room for takes the oldest steps' room; one larger than all of it is
--- not kept, and no step is then.
+-- not kept, and no step is then. reach is how far undone has been
+-- written since it was last erased: forgetting the steps erases them.
 type Step = rec
   pos int,
   out int,
@@ -473,6 +560,7 @@ global undo arr 64 Step = arr 64 Step
 global undone arr 131072 byte = arr 131072 byte
 global steps int = 0
 global done int = 0
+global reach int = 0
 
 -- When the last typed character came, by the key's clock, and whether
 -- it was a space: typing is one step while it goes on within GROUP
@@ -483,8 +571,10 @@ global typedat u64 = 0
 global typedspace bool = false
 global typing bool = false
 
--- No step is kept.
+-- No step is kept, and the bytes of those that were are erased.
 fn forget = {
+  erasebytes undone[0..reach]
+  reach = 0
   steps = 0
   done = 0
   typing = false
@@ -502,13 +592,16 @@ fn own e int = {
 fn settle = { typing = false }
 
 -- Field e's selection, which is the person's, replaced by s, as a step
--- that undoes: false when the field does not take it (splice). typed
--- is a character of a key, which joins the step being typed. A SECRET
--- field keeps no step: its text is nowhere but in the field.
--- The removed bytes are read before the text moves.
--- Room: the oldest steps go while the bytes or the steps are short.
+-- that undoes: false, and nothing changed, the steps neither, when the
+-- field does not take it (takes). typed is a character of a key, which
+-- joins the step being typed. A SECRET field keeps no step: its text is
+-- nowhere but in the field. The removed bytes are read before the text
+-- moves. Room: the oldest steps go while the bytes or the steps are
+-- short, all but the one a typed character joins. The caret is after
+-- what was put in, at a grapheme's edge (snap).
 fn edit e int, lo int, hi int, s str, typed bool, time u64 -> bool = {
   let f = ref fields[e]
+  if !takes e lo hi s then return false
   let anchor0 = f.anchor
   let head0 = f.head
   let out = hi - lo
@@ -520,13 +613,14 @@ fn edit e int, lo int, hi int, s str, typed bool, time u64 -> bool = {
     let word = typedspace && s.len > 0 && s[0] != 32 && s[0] != 10
     join = last.typed && last.pos + last.put == lo && !late && !word
   }
-  let need = out + s.len
+  let need = if join then s.len else out + s.len
+  let stay = if join then 1 else 0
   steps = done
   var top = if steps == 0 then 0 else undo[steps - 1].off + undo[steps - 1].out + undo[steps - 1].put
-  var keep = need <= UNDO && f.flags & SECRET == 0
-  if keep && !join then {
+  var keep = f.flags & SECRET == 0
+  if keep then {
     var gone = 0
-    while gone < steps && (top - (if gone == 0 then 0 else undo[gone].off) + need > UNDO || steps - gone == STEPS) {
+    while gone < steps - stay && (top - (if gone == 0 then 0 else undo[gone].off) + need > UNDO || !join && steps - gone == STEPS) {
       gone = gone + 1
     }
     if gone > 0 then {
@@ -540,12 +634,13 @@ fn edit e int, lo int, hi int, s str, typed bool, time u64 -> bool = {
       done = steps
       top = top - base
     }
+    keep = top + need <= UNDO
   }
-  if join && top + s.len > UNDO then keep = false
   if keep && !join then { for b in 0..out { undone[top + b] = text[e * TEXT + lo + b] } }
-  if !splice e lo hi s then return false
-  f.anchor = lo + s.len
-  f.head = lo + s.len
+  let went = splice e lo hi s
+  assert went
+  f.anchor = snap e (lo + s.len)
+  f.head = f.anchor
   f.upstream = false
   f.goal = -1
   if !keep then {
@@ -564,6 +659,7 @@ fn edit e int, lo int, hi int, s str, typed bool, time u64 -> bool = {
     steps = steps + 1
     done = steps
   }
+  reach = most reach (top + need)
   typing = typed
   if typed then {
     typedat = time
@@ -599,8 +695,11 @@ fn undoes e int, again bool -> bool = {
 }
 
 -- An edit that is not the person's: the program's, of bytes lo..hi of
--- field e. The selection's ends move with the text they are in, and the
--- undo steps are forgotten: they say where the person's edits were.
+-- field e. The selection's ends move with the text they are in, to a
+-- grapheme's edge (snap), and the undo steps are forgotten: they say
+-- where the person's edits were. The text is kept in view: a single
+-- line's caret, and a multi-line field's rows no further up than its
+-- last.
 fn set e int, lo int, hi int, s str -> bool = {
   let f = ref fields[e]
   if !splice e lo hi s then return false
@@ -608,21 +707,34 @@ fn set e int, lo int, hi int, s str -> bool = {
   let delta = s.len - (hi - lo)
   if f.anchor >= hi then f.anchor = f.anchor + delta else if f.anchor > lo then f.anchor = lo + s.len
   if f.head >= hi then f.head = f.head + delta else if f.head > lo then f.head = lo + s.len
+  f.anchor = snap e f.anchor
+  f.head = snap e f.head
   f.upstream = false
   f.goal = -1
+  if f.flags & MULTI == 0 then reveal e else f.scrolly = most 0 (least f.scrolly (f.rows * f.line - f.high))
   true
 }
 
+-- What was put into a stale range since it was read, at most: an edit
+-- with more is not made (amend).
+const ISLANDS int = 8
+
+global islands arr 8 Row = arr 8 Row
+
 -- The program's edit of field e, made against its text as it was at
 -- revision: bytes lo..hi of that text become s. The range is moved past
--- every edit made since, so that what a person typed meanwhile stays:
--- an end at or before an edit stays, one after what the edit took out
--- moves by what the edit put in over that, and one inside what it took
--- out goes to the edit's place, the range's start after what was put in
--- and its end before. False, and nothing changed, when the revision is
--- not one the field had or is more than LOG edits old, when the range
--- is not on code points of the text, and when set refuses. A range at
--- the text's start is there whatever came since, however old.
+-- every edit made since: an end at or before an edit stays, one after
+-- what the edit took out moves by what the edit put in over that, and
+-- one inside what it took out goes to the edit's place, the range's
+-- start after what was put in and its end before. What an edit since
+-- put inside the range stays, so that what a person typed meanwhile is
+-- not undone: the range's bytes around it go, and s goes in where the
+-- range starts. False, and nothing changed, when the revision is not
+-- one the field had or is more than LOG edits old, when more than
+-- ISLANDS runs of bytes were put inside the range since, when the range
+-- is not on code points of the text, and when the field does not take
+-- it (takes). A range at the text's start is there whatever came
+-- since, however old.
 fn amend e int, revision u32, lo int, hi int, s str -> bool = {
   let f = ref fields[e]
   if revision > f.revision || lo < 0 || hi < lo then return false
@@ -630,19 +742,57 @@ fn amend e int, revision u32, lo int, hi int, s str -> bool = {
   if int (f.revision - revision) > LOG then return false
   var a = lo
   var b = hi
+  var n = 0
   for i in 0..int (f.revision - revision) {
     let m = made[e * LOG + (int revision + 1 + i) % LOG]
     if int m.revision != int revision + 1 + i then return false
     let p = int m.pos
     let o = int m.out
-    let n = int m.put
-    a = if a <= p then a else if a >= p + o then a + n - o else p + n
-    b = if b <= p then b else if b >= p + o then b + n - o else p
+    let put = int m.put
+    a = if a <= p then a else if a >= p + o then a + put - o else p + put
+    b = if b <= p then b else if b >= p + o then b + put - o else p
     if b < a then b = a
+    var kept = 0
+    var x0 = p
+    var x1 = p + put
+    for j in 0..n {
+      var x = int islands[j].start
+      var y = int islands[j].end
+      x = if x <= p then x else if x >= p + o then x + put - o else p
+      y = if y <= p then y else if y >= p + o then y + put - o else p
+      if put > 0 && a <= p && p + put <= b && x <= x1 && y >= x0 then {
+        x0 = least x0 x
+        x1 = most x1 y
+      } else if y > x then {
+        islands[kept] = Row { u32 x, u32 y }
+        kept = kept + 1
+      }
+    }
+    n = kept
+    if put > 0 && a <= p && p + put <= b then {
+      if n == ISLANDS then return false
+      islands[n] = Row { u32 x0, u32 x1 }
+      n = n + 1
+    }
   }
   if b > f.len then return false
   if a < f.len && text[e * TEXT + a] & 0xC0 == 0x80 || b < f.len && text[e * TEXT + b] & 0xC0 == 0x80 then return false
-  set e a b s
+  var inside = 0
+  for j in 0..n { inside = inside + int islands[j].end - int islands[j].start }
+  let length = f.len - (b - a - inside) + s.len
+  if length > f.limit || length > TEXT || !holds e s || f.revision >= 0xFFFFFFFF - u32 (ISLANDS + 2) then return false
+  var end = b
+  while n > 0 {
+    var last = 0
+    for j in 0..n { if islands[j].start > islands[last].start then last = j }
+    if end > int islands[last].end then { let _ = set e (int islands[last].end) end "" }
+    end = int islands[last].start
+    islands[last] = islands[n - 1]
+    n = n - 1
+  }
+  if end > a then { let _ = set e a end "" }
+  if s.len > 0 then { let _ = set e a a s }
+  true
 }
 
 -- ---- Where things are ----
@@ -732,10 +882,12 @@ fn height e int -> int = fields[e].rows * fields[e].line
 -- how far that room is in from the node's box on each side, across and
 -- down, in units, and color, whether it names the colour font. Its rows
 -- are made anew when what they depend on is another, and its head shown
--- when its rows or its room are.
+-- when its rows or its room are. A field that becomes a secret keeps no
+-- step of what it was.
 fn style e int, flags u32, limit int, coord int, em64 int, line int, room int, high int, padx int, pady int, color bool = {
   let f = ref fields[e]
   let again = f.flags != flags || f.coord != coord || f.em64 != em64 || f.room != room || f.color != color
+  if flags & SECRET != 0 && f.flags & SECRET == 0 && undoof == e then forget ()
   f.color = color
   let moved = again || f.high != high || f.line != most 1 line
   f.flags = flags
@@ -749,6 +901,14 @@ fn style e int, flags u32, limit int, coord int, em64 int, line int, room int, h
   f.pady = pady
   if again then layout e
   if moved then reveal e
+}
+
+-- Whether the wheel moved down, or up, over field e would move its
+-- rows: a multi-line field's that is not at that end of them.
+fn wheels e int, down bool -> bool = {
+  let f = ref fields[e]
+  if f.flags & MULTI == 0 then return false
+  if down then f.scrolly < f.rows * f.line - f.high else f.scrolly > 0
 }
 
 -- The wheel over field e, by dy units down: a multi-line field's rows
@@ -1020,15 +1180,21 @@ fn key e int, code u32, mods u32, time u64 -> int = {
   one[0] = ch
   let lo = least f.anchor f.head
   let hi = most f.anchor f.head
-  if !edit e lo hi one[0..1] true time then return QUIET
+  let went = edit e lo hi one[0..1] true time
+  one[0] = 0
+  if !went then return QUIET
   reveal e
   CHANGED
 }
 
--- The person's text s in place of field e's selection, a step of its
--- own: a paste. A single-line field drops the line feeds and carriage
--- returns of s, a multi-line field the carriage returns. False when
--- the field does not take it, and nothing changed.
+-- The person's text s in place of field e's selection: a paste. A
+-- single-line field drops the line feeds and carriage returns of s, a
+-- multi-line field the carriage returns. It is a step of its own where
+-- the steps are the field's, or the field has the keys; in any other
+-- field it is no step, and the steps stay whose they are: a program's
+-- INSERT into a field of its own does not forget what a person typed
+-- into another's. False when the field does not take it, and nothing
+-- changed. The bytes are erased from where they were gathered.
 fn paste e int, s str, time u64 -> bool = {
   let f = ref fields[e]
   if s.len > TEXT then return false
@@ -1038,11 +1204,23 @@ fn paste e int, s str, time u64 -> bool = {
     pasted[n] = s[i]
     n = n + 1
   }
-  settle ()
-  let went = edit e (least f.anchor f.head) (most f.anchor f.head) pasted[0..n] false time
-  if f.flags & SECRET != 0 then erasebytes pasted[0..n]
+  let lo = least f.anchor f.head
+  let hi = most f.anchor f.head
+  if n == 0 && lo == hi then return true
+  var went = false
+  if undoof == e || keyed () == e then {
+    settle ()
+    went = edit e lo hi pasted[0..n] false time
+    settle ()
+  } else if splice e lo hi pasted[0..n] then {
+    went = true
+    f.anchor = snap e (lo + n)
+    f.head = f.anchor
+    f.upstream = false
+    f.goal = -1
+  }
+  erasebytes pasted[0..n]
   if !went then return false
-  settle ()
   reveal e
   true
 }
@@ -1052,22 +1230,26 @@ global pasted arr 65536 byte = arr 65536 byte
 -- ---- The pointer ----
 
 -- What a drag selects by, which the press that began it says: 1 a
--- grapheme, 2 a word, 3 all; and the selection that press made.
+-- grapheme, 2 a word, 3 all; the selection that press made; and the
+-- field it was on. 0 when no press is held, and from when the field's
+-- text became another (splice): the press's positions were of the text
+-- as it was.
 global dragging int = 0
 
+global dragof int = -1
 global drag0 int = 0
 global drag1 int = 0
 
 -- The row and the position of the point x in 64ths of a unit, y in
 -- units, of field e's box, padding and all: the row y is on, the first
 -- above them and the last below; the position nearest, the text's end
--- below the last row; and the position of the grapheme the point is
--- on, -1 for none.
+-- below a multi-line field's last row; and the position of the
+-- grapheme the point is on, -1 for none.
 fn point e int, x int, y int -> int, int, int = {
   let f = ref fields[e]
   let top = y - f.pady + f.scrolly
   let r = if top < 0 then 0 else least (f.rows - 1) (top / f.line)
-  if top >= f.rows * f.line then return r, f.len, -1
+  if f.flags & MULTI != 0 && top >= f.rows * f.line then return r, f.len, -1
   let p, under = hit e r (tofont e (x - f.padx * 64 + f.scrollx))
   r, p, under
 }
@@ -1081,7 +1263,7 @@ fn wordunder e int, r int, p int, under int -> int, int = {
     return a, b
   }
   let a = wordstart e p
-  if a < int rows[e * ROWS + r].start || !inword e a then return p, p
+  if a < int rows[e * ROWS + r].start || !inword e a (-2) then return p, p
   let b = wordend e a
   a, least b p
 }
@@ -1109,6 +1291,7 @@ fn press e int, x int, y int, clicks int, shift bool = {
     f.upstream = r + 1 < f.rows && int rows[e * ROWS + r].end == p && int rows[e * ROWS + r + 1].start == p
   }
   dragging = least 3 (most 1 clicks)
+  dragof = e
   drag0 = least f.anchor f.head
   drag1 = most f.anchor f.head
   if clicks == 1 && shift then {
@@ -1119,26 +1302,20 @@ fn press e int, x int, y int, clicks int, shift bool = {
 }
 
 -- The pointer moved to x, y of field e's box with the press's button
--- held: the selection from the press's to what is under the pointer
--- now, a grapheme, a word or the paragraph.
+-- held: the selection from the press's to the edge nearest the pointer,
+-- so that a hand that moves by less than half a glyph selects nothing;
+-- after a second press, to the word under the pointer. After a third
+-- all of it stays selected.
 fn drag e int, x int, y int = {
   let f = ref fields[e]
-  if dragging == 0 then return
+  if dragging == 0 || dragging == 3 || dragof != e then return
   let r, p, under = point e x y
   var a = p
   var b = p
-  if dragging == 1 then {
-    if under >= 0 then {
-      a = under
-      b = nextat e under
-    }
-  } else if dragging == 2 then {
+  if dragging == 2 then {
     let wa, wb = wordunder e r p under
     a = wa
     b = wb
-  } else {
-    a = parastart e p
-    b = least f.len (paraend e p + 1)
   }
   if b >= drag1 then {
     f.anchor = drag0
@@ -1189,6 +1366,29 @@ global keyscene int = -1
 
 -- The field that has the keys, whose caret is drawn: -1 for none.
 fn keyed -> int = if keyscene >= 0 then chosen[keyscene] - 1 else -1
+
+-- The frames composed, which who composes counts: a field that has
+-- some of it in view of a frame is marked with the count (shown).
+global frame u64 = 0
+
+-- The field of e's scene that Tab moves the keys to from e, back for
+-- Shift-Tab: the next of the scene's fields in view of the last frame,
+-- in the order the frame has them, which is their nodes' in the tree,
+-- around from the last to the first; -1 when no other is in view, and
+-- Tab is the program's.
+fn tab e int, back bool -> int = {
+  let k = e / FIELDS
+  var best = -1
+  var edge = -1
+  for j in 0..FIELDS {
+    let o = k * FIELDS + j
+    if o == e || !fields[o].used || fields[o].shown != frame then continue
+    let after = fields[o].order > fields[e].order
+    if after != back && (best < 0 || fields[o].order < fields[best].order != back) then best = o
+    if after == back && (edge < 0 || fields[o].order < fields[edge].order != back) then edge = o
+  }
+  if best >= 0 then best else edge
+}
 
 -- All of field e's text selected, the head at its end.
 fn selectall e int = {
@@ -1246,13 +1446,12 @@ fn selected e int, r int, run ref std.text.Run -> int, int = {
   x0, x1
 }
 
--- Where field e's caret is: its row and its x in 64ths of a unit from
--- where the row's text starts; the row is -1 when the field has a
--- selection or not the keys, and shows no caret.
-fn caret e int -> int, int = {
+-- Where field e's caret is on row r, whose run is run: its x in 64ths
+-- of a unit from where the row's text starts, -1 when the caret is not
+-- on that row, or the field has a selection or not the keys and shows
+-- no caret.
+fn caret e int, r int, run ref std.text.Run -> int = {
   let f = ref fields[e]
-  if keyed () != e || f.anchor != f.head then return -1, 0
-  let r = headrow e
-  var run = rowrun e r
-  r, x64 e r (ref run) f.head
+  if keyed () != e || f.anchor != f.head || headrow e != r then return -1
+  x64 e r run f.head
 }

@@ -56,6 +56,7 @@ fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan 
       var m = try recv fwd
       host.receive peers m
       host.tellends peers
+      if field.owed || host.fieldskept then host.tellfields peers
       if host.dirty then {
         let next = store.composited + 1
         store.sync g peers.res fonts (next % 2)
