@@ -337,7 +337,8 @@ in the scene's cell.
 ### 3.9 What the scene does without the program
 
 The rule is the browser's: what a document declares, the engine does.
-Motion is so by 3.4. Three more follow it, and text fields do not.
+Motion is so by 3.4. Three more follow it, a fourth is decided, and
+text fields do not.
 
 **States.** A node may carry a second style for hover, for press and for
 focus. The scene switches between them with the node's motion and tells
@@ -371,6 +372,13 @@ docs/m5.md 4). The content is nodes.
 
 Archipelago's menus on macOS are child windows of this kind.
 
+**A selection of shown text** is the scene's as well, decided and not
+built: a label or a message that a flag says is selectable is selected
+by a drag and copied with no turn of the program, and a system action,
+reading aloud or a dictionary's lookup, takes the text from the scene.
+It needs a node flag and, for each glyph of a run, the byte it stands
+for: a change to the protocol.
+
 **Text fields are the program's**, in the kit. A browser's rule holds
 for what a document declares and the engine then owns. A field's text
 is not that: it is in the program's memory before the field shows it
@@ -403,13 +411,13 @@ has to reach.
 | Keys | A fixed set: movement and deletion by grapheme, word, row and document, select all, cut, copy, paste, undo, redo, and the Emacs keys macOS has | The same |
 | The program's keys | Enter submits a line, and in a field of many lines either breaks the line or submits, as the field says, with Cmd-Enter and Shift-Enter the other. Tab moves the keys to the next field and Escape lets them go. The call says what happened; the program acts on it in the same turn | Formatting chords are the program's to read |
 | Changes | None to tell: the text is the program's, and the call returns whether it was submitted. A program that filters or completes rewrites its text after the call | The same |
-| Setting | The program writes its bytes and the length. The kit sees at the next description that the text is not what it left: the rows are laid out anew, the selection is kept within the text and the undo steps are forgotten | Runs are set the same way |
-| Undo | In the kit, for the field that has the keys, grouped by pauses in typing of 350 ms. A step is an edit, the bytes it took out and put in, not a copy of the text. A program with its own undo reads those chords before the field does | A step holds runs too |
+| Setting | The program writes its bytes and the length and says that it did by the field's version, a number it changes, as `memo`'s is. `std.ui.set` does the three. The kit reads no text to see whether it changed: at another version the rows are laid out anew, the selection is kept within the text and the field's undo steps undo nothing. Next, when a caller wants it: a set that tells the range it changed, the text's common start and end left out, so that an append lays out its own paragraphs and the selection and the steps move with the text | Runs are set the same way |
+| Undo | In the kit: one list of steps for the window's fields, each step its field's. An undo in a field takes out that field's last step, whichever field had the keys or was edited since. Typing is grouped by pauses of 350 ms. A step is an edit, the bytes it took out and put in, not a copy of the text. A program with its own undo reads those chords before the field does | A step holds runs too |
 | Focus | One field of a window has the keys. It moves by a press, by Tab in the order the fields are described, and by the program's request | The same |
 | Clipboard | The program's: the field hands it the text of a copy or a cut and the ticket of a paste, and the program puts in what the clipboard answers | A second flavor with runs |
-| Composition | The kit would hold the marked range and draw it underlined. **Guess:** nothing reaches it yet, since the Mac runner sends key codes and no composed text. The host's port is its own work | The same |
+| Composition | Composed text is an event of its own, apart from the keys. Garden's own input method and text replacement send it on hardware, and a host sends it where Garden runs under one. The kit holds the marked range and draws it underlined until the text is decided. A key's record carries the text its key made and the logical key, a host's to decide where there is one and a system key map's where there is none, and chords match the logical key. None of it is built: a key's record is the kernel's key code and the modifiers (`cell/scene.h`), and the field reads characters from a US table. Each host's port is its own work | The same |
 | Secret | A flag: drawn as dots, nothing of it shaped or said to the scene, so it is in no inspector's tree, and no undo step is kept of it. A picture shows the dots | The same |
-| Limits | The length of the program's array, to 64 KiB a field, and 4,096 rows. **Guess** at both numbers. Control characters are refused, a line feed too in a field of one line | The run table has a limit too |
+| Limits | The length of the program's array, to 64 KiB a field, and 4,096 rows. At that size a key is tens of microseconds in text of paragraphs and a frame and more in one paragraph of all of it ([measured](measurements/ui-fields.md)), so the numbers stand until open question 1 is answered. Control characters are refused, a line feed too in a field of one line | The run table has a limit too |
 | Caret anchor | The kit knows the caret's box and a range's, where a menu is hung for a completion list or floating tools. Not built until one is wanted | A range anchor serves a link's popover |
 
 The keys, the selection's shape and the timings are Archipelago's text
@@ -418,7 +426,9 @@ editor's, where they were worked out.
 **What a key costs.** A key in a field is a turn of the program: the
 kit edits the bytes, lays out the paragraph the edit is in and
 describes the window, of which the kept blocks and the rows out of
-view are not run (3.11).
+view are not run (3.11). [Measured](measurements/ui-fields.md): 24 to
+38 µs of editing in 64 KiB of short paragraphs, and 19 ms where the
+64 KiB are one paragraph.
 
 **Collaborative editing** is not in version 1. With the text in the
 program there is no second copy to keep in step: an edit from
@@ -504,19 +514,34 @@ and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 5 | Plain text fields in the kit (3.10) | They have a gallery page and a scripted input test. Home's composer and its dialogs use them, and the one-line editing the kit began with is gone |
 | 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
 | 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 5, 7 and 8 come next, in any order.
+Steps 7 and 8 come next, in either order.
 
 ## 5) Left out, by name
 
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
   Rich text comes after the first apps are written on the library.
-- **The input method's port** from the host to the scene.
+- **Composed text and a key's own text** (3.10, "Composition"): the
+  event, Garden's input method and text replacement, and each host's
+  port.
+- **Selecting shown text** (3.9).
+- **Text on device pixels.** A baseline, a box's bounds and the x where
+  a line's run starts are to be rounded to device pixels, always, and
+  the glyphs' places within the line left as they are. The kit puts
+  them on whole units today, which is that at a whole scale and at
+  rest only.
+- **A large field laid out in slices.** A field's rows are laid out
+  whole when its text is set. Rasmus's proposal is the paragraphs in
+  view at once, an estimate for the rest, and the rest from a queue a
+  few a frame or by a worker, a scrollbar settling as they come.
+- **Undo among several people, and changes of focus as undo steps.** A
+  person's undo should take out that person's own edit and leave what
+  another typed since. The steps are edits and say whose field they
+  are of, which is what both need.
 - **Gradients.** Playbit Engine's linear, radial, conic and mesh
   gradients are the model. They are paints and fit 3.3 when the design
   asks.
@@ -562,6 +587,17 @@ Decided by Rasmus on 2026-12-07:
 
 Decided by Rasmus on 2026-12-08:
 
+- A program says that it wrote a field's text, by a version as
+  `memo`'s is, and a setter does that for it (3.10, "Setting").
+- Undo outlives focus (3.10, "Undo").
+- Composed text is an event of its own. Garden has its own input method
+  and text replacement on hardware and takes a host's where it runs
+  under one. A key carries the text it made, as Playbit Engine's
+  keyboard event does (3.10, "Composition").
+- Shown text is selectable where a flag says so, and the scene holds
+  that selection (3.9).
+- Baselines, bounds and the x where a line starts are on device pixels,
+  always, and the glyphs within a line are not (5).
 - Text editing lives in the program, in the kit, and not in the scene:
   the text a field shows is in the program's memory already and is the
   result of the program's work (3.9, 3.10).
@@ -569,7 +605,8 @@ Decided by Rasmus on 2026-12-08:
 Open:
 
 1. **Where a field ends and a canvas begins** (3.10): the size a field
-   holds and lays out whole.
+   holds and lays out whole. Built to 64 KiB and 4,096 rows, where one
+   paragraph of 64 KiB costs a key more than a frame.
 2. **Nested functions in G** (3.11).
 3. **A second GPU Channel for one cell** (3.1), so a program and its
    worker both draw.

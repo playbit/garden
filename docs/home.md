@@ -590,8 +590,11 @@ box's offset, and KEY messages into characters by a table of the US
 layout (the compositor sends key codes; a held key repeats, and the kit
 takes a repeat as a press). One element has the keys: the field that was last pressed,
 or the one the program gave them (`std.ui.grab`); a press on anything else
-leaves them where they are. `std.ui.letgo` takes them from the field, and
-Escape typed in it does too. While no field has them the keys are the
+leaves them where they are. Tab typed in a field gives them to the field
+described next, the first after the last, and Shift-Tab to the one
+before. `std.ui.letgo` takes them from the field, and
+Escape typed in it does too, and a field that is described no more has
+let them go. While no field has them the keys are the
 program's: its description reads the ones that came since the last,
 up to the next press, which a description reads alone, and at most 64
 (`KEYS`), the rest waiting for the next description, and any a field
@@ -601,11 +604,11 @@ keys in the same description edits only the rest, and a description
 run again does not read them twice. The compositor sends a client its
 keys once a button was pressed on a node of its that asks for input,
 and the window's own background is one, under everything else: so keys
-arrive after the first press anywhere in the window, and not before. A field is one line, and text longer than
-it is wide moves left to keep the caret in view. An Enter ends the line:
+arrive after the first press anywhere in the window, and not before. A submit, Enter in a field of one line, ends what a
+description reads:
 the field edits up to it and is true, and the keys that came after it
 wait for the field's next description, run again or at the next frame,
-so that a program sees every Enter however fast the keys come. Presses
+so that a program sees every submit however fast the keys come. Presses
 wait the same way, a press being the button down on a pressable (held)
 and its release (clicked): a description reads one, so that a press is
 clicked once for each click however many came before it. A description
@@ -695,12 +698,46 @@ placements, and the rest are placements alone (docs/m4.md 5), so the
 inspector's tree reads the screen as lines of text. A row of more than
 244 bytes is said by its first nodes, 244 bytes each. A line cut to its
 box ends in three dots: the face has no ellipsis.
-A field (`std.ui.field`, `hinted`) edits one line of at most 256 bytes,
-which the program keeps (`std.ui.Field`). A paste containing a line or paragraph
-separator leaves the field and its selection intact. Arrow keys and deletion
-step by Unicode extended grapheme boundaries, including flags, joiner sequences
-and combining marks the font cannot draw. The two characters of an arrow ligature have separate caret stops. Shift extends
-the selection. A pointer press chooses the nearest stop.
+**Fields.** A field (`std.ui.field`, `hinted`, `std.ui.latin.field`)
+edits text that is the program's: bytes in an array of its own, at
+most 65,536 (`std.ui.edit.TEXT`), and beside them a record
+(`std.ui.Field`) with the length, the selection and a version. The kit
+reads no text to see whether the program changed it: a program that
+writes the text gives the version another value, and `std.ui.set` does
+the three. The editing is the kit's (`std.ui.edit`): the scene knows
+no field, only the glyph runs, the selection's box and the caret that a
+field's description comes to.
+
+A field is one line, scrolled left and right to keep its caret in
+view, or many (`FIELD_MULTI`): wrapped at its width, 4,096 rows at
+most, as high as its box says or as its rows within the box's `minh`
+and `maxh`, and a list of its rows that the scene scrolls. Enter
+submits a field of one line. In one of many lines it breaks the line
+and Cmd-Enter submits, or, with `FIELD_ENTER`, Enter submits and
+Shift-Enter breaks the line, as Home's composer does. A secret
+(`FIELD_SECRET`) is drawn as dots: nothing of it is shaped or said to
+the scene, it is not copied or cut, and no step that undoes it is
+kept.
+
+The keys are the Mac's, as `std.ui.edit.key` lists them: a grapheme,
+a word, a row and the whole text by the arrows with Alt and Cmd, Shift
+to extend the selection, the deletes of each, Cmd-A, and Cmd-Z and
+Cmd-Shift-Z over one list of steps for the window's fields. Arrow keys
+and deletion step by Unicode extended grapheme boundaries, including
+flags, joiner sequences and combining marks the font cannot draw, and
+the two characters of an arrow ligature have separate caret stops. A
+press puts the caret at the nearest stop, the second in a row takes
+the word and the third all, and the pointer moved with the button held
+selects from there. A selection is drawn as its box, with no caret,
+and a field without the keys shows neither.
+
+Copy, cut and paste are the program's to do: `std.ui.latin.field`
+hands its block the chord, the key's gesture and the text selected,
+and a cut takes the text out only when the block says it took it, so a
+program with no clipboard loses nothing. A paste's text goes in when
+the clipboard answers (`std.ui.paste`): a field of one line takes it
+without its line feeds, any field as much as it has room for, and none
+of it when it is not text a field holds (`std.ui.edit.holds`).
 
 ```mermaid
 flowchart LR
