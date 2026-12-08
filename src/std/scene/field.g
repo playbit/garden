@@ -323,11 +323,12 @@ global face std.text.noto.Face = std.text.noto.Face { }
 global faced bool = false
 global sent arr 7 bool = arr 7 bool
 
--- The bytes of text shaped for the fields since whoever counts last
--- set it to 0: what an edit costs is the text it has shaped, a single
--- line's whole text and a multi-line field's paragraph, and what a
--- put that changes a field's room costs is all of its text. A client's
--- puts and records are taken by that count (std.scene.host.applied).
+-- The bytes of text shaped for the fields, and counted over for a
+-- secret's dots (graphemes), since whoever counts last set it to 0:
+-- what an edit costs is the text it has shaped, a single line's whole
+-- text and a multi-line field's paragraph, and what a put that changes
+-- a field's room costs is all of its text. A client's puts and records
+-- are taken by that count (std.scene.host.applied).
 global work int = 0
 
 -- A run of the text s at field e's weight, with the colour font's
@@ -843,8 +844,11 @@ const DOT int = 1152
 
 const STUB int = 256
 
--- How many graphemes bytes a..b of field e are.
+-- How many graphemes bytes a..b of field e are. A secret's dots are
+-- placed by this count where another field's text is shaped, and it is
+-- work over the text as that is (work).
 fn graphemes e int, a int, b int -> int = {
+  work = work + (b - a)
   var n = 0
   var p = a
   while p < b {
@@ -1228,12 +1232,16 @@ fn key e int, code u32, mods u32, time u64 -> int = {
 
 -- The person's text s in place of field e's selection: a paste. A
 -- single-line field drops the line feeds and carriage returns of s, a
--- multi-line field the carriage returns. It is a step of its own where
--- the steps are the field's, or the field has the keys; in any other
--- field it is no step, and the steps stay whose they are: a program's
--- INSERT into a field of its own does not forget what a person typed
--- into another's. False when the field does not take it, and nothing
--- changed. The bytes are erased from where they were gathered.
+-- multi-line field the carriage returns. A text longer than the field
+-- has room for goes in as far as it fits, to a code point, and nothing
+-- changes when none of it does: what a person types at a field's limit
+-- does nothing either, and the characters typed in one turn come as
+-- one text. It is a step of its own where the steps are the field's,
+-- or the field has the keys; in any other field it is no step, and the
+-- steps stay whose they are: a program's INSERT into a field of its
+-- own does not forget what a person typed into another's. False when
+-- the field does not take it, which is text it does not hold, and
+-- nothing changed. The bytes are erased from where they were gathered.
 fn paste e int, s str, time u64 -> bool = {
   let f = ref fields[e]
   if s.len > TEXT then return false
@@ -1245,15 +1253,20 @@ fn paste e int, s str, time u64 -> bool = {
   }
   let lo = least f.anchor f.head
   let hi = most f.anchor f.head
-  if n == 0 && lo == hi then return true
+  var fits = least n (most 0 (f.limit - (f.len - (hi - lo))))
+  while fits > 0 && fits < n && pasted[fits] & 0xC0 == 0x80 { fits = fits - 1 }
+  if fits == 0 && (lo == hi || n > 0) then {
+    erasebytes pasted[0..n]
+    return true
+  }
   var went = false
   if undoof == e || keyed () == e then {
     settle ()
-    went = edit e lo hi pasted[0..n] false time
+    went = edit e lo hi pasted[0..fits] false time
     settle ()
-  } else if splice e lo hi pasted[0..n] then {
+  } else if splice e lo hi pasted[0..fits] then {
     went = true
-    f.anchor = snap e (lo + n)
+    f.anchor = snap e (lo + fits)
     f.head = f.anchor
     f.upstream = false
     f.goal = -1

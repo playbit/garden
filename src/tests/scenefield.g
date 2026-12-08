@@ -93,7 +93,7 @@ fn main = {
   assert field.key e field.KEY_Z (field.META | field.SHIFT) t == field.CHANGED && said e "one "
   assert !field.edit e 0 0 "a\nb" false 0 && field.paste e "x\r\ny" t && said e "one xy"
   field.style e 0 8 (variation.coord 500) 880 16 (200 * 64) 16 0 0 false
-  assert !field.paste e "abc" t && said e "one xy" && field.paste e "ab" t && said e "one xyab"
+  assert field.paste e "abc" t && said e "one xyab" && field.paste e "c" t && said e "one xyab"
   field.style e 0 0 (variation.coord 500) 880 16 (200 * 64) 16 0 0 false
   assert field.key e field.KEY_A field.META t == field.CHANGED && field.paste e "x⃗" t && said e "x⃗" && sel e 4 4
   assert field.key e field.KEY_LEFT 0 t == field.CHANGED && sel e 0 0 && field.key e field.KEY_DELETE 0 t == field.CHANGED && said e ""
@@ -318,7 +318,7 @@ fn mended = {
   field.style a 0 8 coord 880 16 (200 * 64) 16 0 4 false
   assert field.paste a "ab" 0 && field.paste a "cd" 0 && said a "xabcd" && field.steps == 2
   assert field.undoes a false && said a "xab" && field.done == 1 && field.steps == 2
-  assert !field.paste a "0123456789" 0 && field.steps == 2 && field.undoes a true && said a "xabcd"
+  assert !field.paste a "0\0" 0 && field.steps == 2 && field.undoes a true && said a "xabcd"
   assert field.paste a "" 0 && field.paste a "\r" 0 && field.steps == 2 && field.done == 2
   let o = field.make 3 1
   field.style o 0 0 coord 880 16 (200 * 64) 16 0 0 false
@@ -435,13 +435,21 @@ fn mended = {
   assert !field.set y 0 1 "x" && !field.amend y read 0 2 "zz" && field.set y 9 10 "" && field.amend y read 0 2 "" && said y "2345678"
   assert !field.set y 0 0 "x" && field.set y 0 2 "" && field.set y 0 1 "x" && said y "x5678" && !field.set y 0 0 "x"
   for i in 0..long.len { long[i] = 97 }
-  assert !field.paste y long 0 && said y "x5678" && field.pasted[0] == 0
+  assert !field.paste y long 0 && field.paste y long[0..65536] 0 && said y "x5678" && field.pasted[0] == 0
+  field.fields[y].anchor = 1
+  field.fields[y].head = 3
+  assert field.paste y "aé" 0 && said y "xa78" && sel y 2 2 && field.pasted[0] == 0 && field.pasted[2] == 0
+  assert field.paste y "éé" 0 && said y "xa78" && sel y 2 2 && field.pasted[0] == 0
+  assert field.paste y "bc" 0 && said y "xab78" && sel y 3 3
+  field.fields[y].anchor = 0
+  assert field.paste y "wxyz" 0 && said y "wxy78" && field.paste y "" 0 && said y "wxy78"
   field.style y 0 0 coord 880 16 (400 * 64) 16 0 0 false
   let y1 = field.to64 y (field.xat y 0 1)
   field.press y (y1 + 1) 6 1 false
   assert field.dragging != 0 && field.dragof == y
   field.drop y
   assert field.dragging == 0 && field.text[y * field.TEXT] == 0 && field.of 2 7 < 0
+  assert field.frame == 0 && field.fields[b].shown == 0 && field.tab a false < 0 && field.tab a true < 0
   field.frame = 7
   field.fields[a].shown = 7
   field.fields[a].order = 5
@@ -655,7 +663,7 @@ fn rules = {
   assert done scene.FieldDone { id = 1, verb = scene.FieldInsert, size = 8 } "12345678" (scene.FIELD_BYTES + 7) == scene.BadText
   assert done scene.FieldDone { id = 1, verb = scene.FieldInsert } "" (scene.FIELD_BYTES - 4) == scene.BadText
   assert op scene.FieldRead 0 0 0 "" == scene.BadId
-  assert op scene.FieldEdit (field.fields[e].revision + 1) 0 0 "x" == scene.BadNumber
+  assert op scene.FieldEdit (field.fields[e].revision + 1) 0 0 "x" == scene.BadNumber && op scene.FieldEdit field.fields[e].revision 2 1 "x" == scene.BadNumber && op scene.FieldEdit field.fields[e].revision 1 0 "x" == scene.BadNumber && said e "abc"
   assert op scene.FieldFocus 1 0 0 "" == scene.BadNumber && op scene.FieldFocus 0 7 0 "" == scene.BadNumber && op scene.FieldBlur 0 1 0 "" == scene.BadNumber && op scene.FieldSubmit 0 0 1 "" == scene.BadNumber
   assert op scene.FieldInsert 1 0 0 "x" == scene.BadNumber && op scene.FieldInsert 0 1 0 "x" == scene.BadNumber && op scene.FieldRead 0 0 1 "" == scene.BadNumber
   assert done scene.FieldDone { id = 1, verb = scene.FieldFocus, size = 1 } "x" (scene.FIELD_BYTES + 1) == scene.BadNumber && said e "abc" && field.chosen[0] == 0
@@ -667,8 +675,8 @@ fn rules = {
   assert op scene.FieldEdit was 1 2 "B" == scene.NoReason && said e "aBc"
   for _ in 0..field.LOG + 1 { assert field.set e 0 1 "a" }
   assert op scene.FieldEdit was 1 2 "X" == scene.NoReason && said e "aBc"
-  assert op scene.FieldInsert 0 0 0 "123456" == scene.NoReason && said e "aBc"
-  assert op scene.FieldInsert 0 0 0 "12345" == scene.NoReason && said e "aBc12345"
+  assert op scene.FieldInsert 0 0 0 "123456" == scene.NoReason && said e "aBc12345"
+  assert op scene.FieldInsert 0 0 0 "6" == scene.NoReason && said e "aBc12345"
   assert op scene.FieldFocus 0 scene.FIELD_ALL 0 "" == scene.NoReason && field.chosen[0] - 1 == e && sel e 0 8
   let three = field.of 0 3
   assert done scene.FieldDone { id = 3, verb = scene.FieldBlur } "" scene.FIELD_BYTES == scene.NoReason && field.chosen[0] - 1 == e
@@ -721,6 +729,27 @@ fn rules = {
   assert puts >= 8 && puts <= 10 && field.work > scene.FIELD_WORK
   field.work = 0
   assert putmore wide == scene.NoReason
+  wide.field = scene.FIELD_SECRET
+  field.work = 0
+  puts = 0
+  while puts < 40 && putmore wide == scene.NoReason {
+    puts = puts + 1
+    wide.w = if puts % 2 == 0 then 120 else 110
+  }
+  assert puts >= 8 && puts <= 10 && field.work > scene.FIELD_WORK
+  field.work = 0
+  puts = 0
+  var spent = false
+  while puts < 40 && !spent {
+    let d = scene.FieldDone { id = 4, verb = scene.FieldEdit, revision = field.fields[four].revision, end = 1, size = 1 }
+    if more d "b" (scene.FIELD_BYTES + 1) == scene.NoReason then puts = puts + 1 else spent = true
+  }
+  assert puts >= 1 && puts <= 10 && field.work > scene.FIELD_WORK
+  let all = scene.FieldDone { id = 4, verb = scene.FieldFocus, start = scene.FIELD_ALL }
+  field.work = 0
+  puts = 0
+  while puts < 40 && more all "" scene.FIELD_BYTES == scene.NoReason { puts = puts + 1 }
+  assert puts >= 1 && puts <= 10 && field.work > scene.FIELD_WORK
   assert store.delete 0 4 && field.text[four * field.TEXT] == 0
   var lines = fieldnode 4
   lines.field = scene.FIELD_MULTI
@@ -739,10 +768,19 @@ fn rules = {
   }
   assert moved > 1000 && moved < 8000 && field.work > scene.FIELD_WORK && field.fields[short].rows == 3751
   assert store.delete 0 4
+  lines.w = 100
+  assert put lines == scene.NoReason && field.set (field.of 0 4) 0 0 "012345678"
+  let isles = field.of 0 4
+  let before = field.fields[isles].revision
+  for i in 0..8 { assert field.set isles (8 - i) (8 - i) long[0..8000] }
+  let around = scene.FieldDone { id = 4, verb = scene.FieldEdit, revision = before, end = 9, size = 1 }
+  assert done around "#" (scene.FIELD_BYTES + 1) == scene.NoReason && field.fields[isles].len == 64001 && field.fields[isles].rows == field.ROWS
+  assert field.work > scene.FIELD_WORK && field.work <= (field.ISLANDS + 2) * 2 * field.TEXT
+  assert store.delete 0 4
   let far = field.make 1 1
   assert far == field.FIELDS && host.take 1 far scene.TEXT_SUBMIT 0 && host.transfers[1].serial == 1 && host.transfers[0].serial == 3
   host.untake 1
   host.untake 0
   field.clear 1
-  print "scenefield: a field's node was refused for a flag, a row of no height or too much, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many and was no secret of many, a text was counted for its client alone and erased when its last part went and when the client did, a cut took its selection from a text past its limit, and the records and puts of one present were refused once they had a megabyte of text worked over, which eight puts of the longest text are not and a ring of edits to short lines is, and the display owner's own were not counted\n"
+  print "scenefield: a field's node was refused for a flag, a row of no height or too much, a limit past the most, padding its box has no room for, an em and a weight no glyph run has, a colour font its program did not send, and a ninth field; a put of a field kept its text and a node that was one no more lost it; a record was refused for a node that is no field, a part no text has, a revision the field never had, bytes that are no text and a size past the record's, and an edit too old, text past the limit and a copy before the last was read were dropped with a line; a word a verb does not read was refused, a field stayed of one line or of many and was no secret of many, a text was counted for its client alone and erased when its last part went and when the client did, a cut took its selection from a text past its limit, and the records and puts of one present were refused once they had a megabyte of text worked over, which eight puts of the longest text are not and a ring of edits to short lines is, a secret's dots counted as another field's shapes, one edit around eight runs typed since worked over no more than twenty of a field's most, and the display owner's own were not counted\n"
 }

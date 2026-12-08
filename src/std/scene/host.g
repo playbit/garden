@@ -584,12 +584,15 @@ fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
 -- worked over (field.work, which drainring sets to 0): a put that
 -- changes a field's room or look lays its text out again, and an edit
 -- shapes the text it is in, so a ring of them is minutes of this cell
--- with no bound. The bytes shaped are counted where they are shaped; a
--- record counts a 256th of its field's text and its own besides, for
--- the bytes it moves, moving one being about that much of shaping one
--- (docs/measurements/ui-fields.md). The bound is on what a ring
--- brings: the display owner's own puts and records come another way
--- (sys.desktop.localcommand) and are not counted.
+-- with no bound. The bytes shaped are counted where they are shaped,
+-- and a secret's where they are counted over for its dots; a record
+-- counts a 256th of its field's text and its own besides, for the
+-- bytes it moves, moving one being about that much of shaping one
+-- (docs/measurements/ui-fields.md). The put or record that passes the
+-- bound is done whole: at the most an edit of field.ISLANDS + 2
+-- changes, each laying out twice a field's most. The bound is on what
+-- a ring brings: the display owner's own puts and records come
+-- another way (sys.desktop.localcommand) and are not counted.
 fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason = {
   if r.kind == u32 NodePut then {
     if size < NODE_BYTES then return BadText
@@ -692,15 +695,17 @@ fn untake k int = {
 -- the client's (FieldVerb): NoReason, or why the record is refused. A
 -- record is refused for what its program could have known was wrong: a
 -- node that is no field of its, a part of a text it is not being told,
--- a revision its field never had, bytes a field does not hold, a word
--- its verb does not read that is not zero. What it could not know is
--- no refusal, and is dropped with a line: an edit against a revision
--- too old to follow, or one the field has no room for.
+-- a revision its field never had, an edit's end before its start,
+-- bytes a field does not hold, a word its verb does not read that is
+-- not zero. What it could not know is no refusal, and is dropped with
+-- a line: an edit against a revision too old to follow, one whose
+-- range is not on the text's code points, or one the field has no
+-- room for.
 fn fielddone k int, d FieldDone, s str -> RefusalReason = {
   let ranged = d.verb == FieldEdit
   let counted = ranged || d.verb == FieldRead
   let most = if counted then 0xFFFFFFFF else if d.verb == FieldFocus then FIELD_ALL else 0
-  if !counted && d.revision != 0 || d.start > most || !ranged && d.end != 0 || !ranged && d.verb != FieldInsert && d.size != 0 then return BadNumber
+  if !counted && d.revision != 0 || d.start > most || !ranged && d.end != 0 || ranged && d.end < d.start || !ranged && d.verb != FieldInsert && d.size != 0 then return BadNumber
   if d.verb == FieldRead then {
     let t = ref transfers[k]
     if !t.live || t.owed || t.serial != d.revision || int d.start != t.offset then return BadId
@@ -723,11 +728,11 @@ fn fielddone k int, d FieldDone, s str -> RefusalReason = {
   if d.verb == FieldEdit then {
     if d.revision > f.revision then return BadNumber
     if !field.holds e s then return BadText
-    if !field.amend e d.revision (int d.start) (int d.end) s then print "compositor: cell " clients[k].cell ": an edit of field " d.id " dropped: its revision is too old to follow, its range was typed into in too many places since, or the field has no room\n"
+    if !field.amend e d.revision (int d.start) (int d.end) s then print "compositor: cell " clients[k].cell ": an edit of field " d.id " dropped: its revision is too old to follow, its range was typed into in too many places since or is not on the text's code points, or the field has no room\n"
     return NoReason
   }
   if d.verb == FieldInsert then {
-    if !field.paste e s 0 then print "compositor: cell " clients[k].cell ": text for field " d.id " dropped: not text the field holds, or more than it has room for\n"
+    if !field.paste e s 0 then print "compositor: cell " clients[k].cell ": text for field " d.id " dropped: not text the field holds\n"
     return NoReason
   }
   if d.verb == FieldFocus then {

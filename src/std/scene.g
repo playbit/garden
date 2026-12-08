@@ -187,13 +187,14 @@ type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4 | Fiel
 -- struct scene_field_op, and size bytes after it for an edit or an
 -- insertion. FieldEdit: bytes start..end of the text as it was at
 -- revision become the bytes, moved past the edits made since.
--- FieldInsert: the bytes in place of the selection, as the person's
--- own edit: a paste. FieldFocus: the field has the keys when its
--- program has, all of its text selected when start is FIELD_ALL.
--- FieldBlur: the field has them no more, if it had: the program's own
--- window has them then, and a field the person chose since keeps them.
--- FieldSubmit: as the field's submit chord. FieldRead: the part from
--- start of the text whose first part said serial, here in revision.
+-- FieldInsert: the bytes in place of the selection, as far as the
+-- field has room for them, as the person's own edit: a paste.
+-- FieldFocus: the field has the keys when its program has, all of its
+-- text selected when start is FIELD_ALL. FieldBlur: the field has them
+-- no more, if it had: the program's own window has them then, and a
+-- field the person chose since keeps them. FieldSubmit: as the field's
+-- submit chord. FieldRead: the part from start of the text whose first
+-- part said serial, here in revision.
 type FieldVerb = enum#u32 FieldEdit#1 | FieldInsert#2 | FieldFocus#3 | FieldBlur#4 | FieldSubmit#5 | FieldRead#6
 
 type FieldDone = rec
@@ -231,7 +232,8 @@ type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRu
 -- showing all eight of a client's fields at their longest shapes, so
 -- that no put of them is refused for the others. An edit shapes the
 -- text it is in, and a put its field's text when its room is another:
--- a ring holds 21,800 edits and 5,000 puts.
+-- a ring holds 21,800 edits and 5,000 puts. The one that passes the
+-- bound is done whole.
 const FIELD_MULTI u32 = 1
 
 const FIELD_ENTER u32 = 2
