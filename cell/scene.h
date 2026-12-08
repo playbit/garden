@@ -240,7 +240,9 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * to what is moving starts from where it is, and a spring from how fast
  * it is going too. What has come to rest is at the put's value, to the
  * bit, and a scene at rest draws no frame. A new node, and CURVE_NONE,
- * are there at once. A motion carries no number past twice
+ * are there at once, and so is the position of a node a put gives
+ * another parent: where it was under the one is no place under the
+ * other. A motion carries no number past twice
  * SCENE_UNIT_MAX: it is held there. A group clips while neither of its
  * sizes is zero, so one that a motion takes to nothing clips nothing
  * from the tick its size is there, and shows what is in it whole. A

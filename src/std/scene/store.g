@@ -430,6 +430,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   let below = if nodes[i].used then heightof k r.id else 1
   if depthof k r.parent + below > DEPTH_MAX then return BadParent
   let same = nodes[i].used && nodes[i].n.kind == r.kind
+  let elsewhere = same && nodes[i].n.parent != r.parent
   if r.kind == Surface && !same && surfaces k >= SURFACES then return BadFull
   if nodes[i].used then unlink k r.id
   var was = arr 18 f32
@@ -454,7 +455,17 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     if underended k r.parent then endsurface i else endothers k r.id
   }
   if scrolled && r.flags & NODE_SCROLL == 0 then { let _ = barof i }
-  if same then move i was (look i r) r.curve r.duration r.bounce
+  if same then {
+    let to = look i r
+    if elsewhere then {
+      was[0] = to[0]
+      was[1] = to[1]
+      nodes[i].cur[0] = to[0]
+      nodes[i].cur[1] = to[1]
+      nodes[i].tracks[0] = Track { }
+    }
+    move i was to r.curve r.duration r.bounce
+  }
   if nodes[i].moving || r.flags & NODE_EXIT != 0 then lively[k] = true
   NoReason
 }
@@ -984,7 +995,9 @@ fn within v float, lim float -> float = if !(v >= -lim) then -lim else if v > li
 -- nothing changed goes on as it was going. A put of a node that is
 -- there, of its kind, is this by the record's curve, from the look the
 -- node had where it was in the tree to the one the record has where
--- the put places it. The colors at rest are
+-- the put places it. A put that gives it another parent has its
+-- position there at once (put), for where it was under the one is no
+-- place under the other, and moves the rest. The colors at rest are
 -- where was has them and not where they last moved to: a node's look
 -- changes with the tree and the pointer with no motion of its own
 -- (statesof), and the next motion starts from what is on screen.
