@@ -595,7 +595,9 @@ one that was last pressed, or the one the program gave them
 too, and so does a description that parks the field or leaves its box
 no room for it. Tab moves them to the window's next field in view and
 Shift with Tab to the one before, around from the last to the first:
-the scene does that at the key, in the order of the fields' nodes.
+the scene does that at the key, in the order of the fields' nodes,
+and passes over a field that an overlay's backdrop or a menu covers,
+so the keys stay in a dialog that is open.
 `std.ui.selectall` gives a field the keys with all of its text
 selected, so that what is put in next replaces it. While a field has
 them the program is sent only the keys the field has no use for:
@@ -609,7 +611,8 @@ up to the next press, which a description reads alone, and at most 64
 the codes and modifiers in `std.ui.keycodes` and `std.ui.keymods`),
 and takes out what it read (`std.ui.used`), so that a description run
 again does not read them twice. A field that takes the keys in that
-description has the characters left after them put into it: what was
+description has the characters left after them put into it, as one
+change however many they are: what was
 typed before the scene knew of the grab, which may land after a
 character typed in the frame between. The compositor sends a client
 its keys once a button was pressed on a node of its that asks for
@@ -732,7 +735,10 @@ that what is typed after an Enter is the next text's. A field's text
 is there while a description has the field, shown or parked
 (`std.ui.park`, for a field in a part of the window not shown now); a
 field no description has loses its text, and a new `Field` record is a
-new, empty field. Arrow keys and deletion step by Unicode extended
+new, empty field. A kept block (`std.ui.memo`) that parks a field is
+described every time, since one put back as it stood would park
+nothing. A secret field is of one line.
+Arrow keys and deletion step by Unicode extended
 grapheme boundaries, including flags, joiner sequences and combining
 marks the font cannot draw; with Alt they step by word, with Command
 to the row's and the text's ends, and Shift extends the selection.
@@ -748,7 +754,13 @@ key was typed in it, with the key's ticket, which the program redeems
 and puts in with `std.ui.paste`, as the person's own edit. A text the
 program puts in for itself is `std.ui.replace`, against the text as it
 last read it: the compositor moves it past what the person typed
-meanwhile, and keeps what was typed inside what it replaces. Home's
+meanwhile, and keeps what was typed inside what it replaces. A second
+`replace` before the next read is moved past the first as well: a
+program that means the text its own edit made asks for it again
+(`std.ui.ask`). The scene takes a present's changes to fields until
+they had a quarter of a megabyte of text worked over, which no window
+here comes near, and refuses the rest: the kit ends a program the
+scene refused with a line. Home's
 composer is a field of many lines, at most six rows high and 256
 bytes, that Enter sends and empties.
 

@@ -7,6 +7,8 @@ is a node the compositor holds, draws and edits
 both. A review's fixes followed, `8ff5728b` to `f88361b9`: the engine's
 tables ("A typed character, and a draw", "The pointer in a long row")
 and the sizes are of those, and the other series were not taken again.
+A second review's followed those ("A program's edit, and what one
+present may cost").
 
 ## The machines
 
@@ -110,6 +112,37 @@ the reveal, which a row cache would do
 display for 300 frames while a box beside it changes colour: the
 compositor's composites averaged 6 ms, where a draw shapes the row
 whole.
+
+## A program's edit, and what one present may cost
+
+A program's EDIT of one byte to another near the end of a field's
+65,000 bytes, and its INSERT of a byte there, made on the engine alone
+with no scene and no display: a line of one row, and a field of many
+rows whose text is one paragraph. Before is `36b31ef4`; after is the
+second review's fix, which shows an edit once where it was shown once
+for each of its two pieces. Three boots each, turn and turn about, the
+load between 3.2 and 3.4. Milliseconds, the mean of 20 in a boot, the
+least and the most of the three boots.
+
+| | Before | After |
+|---|---:|---:|
+| One line: an EDIT | 70.4–70.9 | 35.1–35.9 |
+| One line: an INSERT | 34.9–35.5 | 34.6–35.5 |
+| Many rows, one paragraph: an EDIT | 36.5–37.1 | 37.0–37.3 |
+
+An edit shapes the text it is in: a line's whole row twice, to keep
+its caret in view, and a paragraph once for each of an EDIT's two
+pieces. A record is 48 bytes and a client's ring holds 21,800 of
+them, so before the fix one present could keep the compositor from
+every other program and from the person for 25 minutes. After it a
+present's FIELD records are taken until they had 262,144 bytes of
+text worked over (`SCENE_FIELD_WORK`: a record counts its field's
+text, its own bytes and what was shaped for it) and refused from
+there: two of the edits above, 70 ms, at the worst.
+
+Not bounded by this: what fields cost a frame that shows them. A line
+is shaped whole at each draw, about 20 ms for one of 64 KiB, and a
+client may have eight in view.
 
 ## What a program is told
 

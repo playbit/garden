@@ -374,10 +374,10 @@ cases it has to reach.
 | Changes | The program is told no edit and `std.ui` keeps no copy. It hears FIELD when the field gets or loses the keys, when it becomes empty or stops being, and when its rows' height changes, and has the text in TEXT messages at a submit, a copy or a cut. A submit may take the text (`TAKE`), so that what is typed after it is the next text's | A program that restyles asks for the text, or CHANGED comes back with the runs |
 | Setting | The program sends an edit of a byte range with the revision it read. The scene moves it past edits it made since, keeps what they put inside its range, and applies it, so an edit from elsewhere never loses a race with typing. One older than the last 32 edits, or whose range was typed into in more than eight places, is dropped with a line on the log | Runs are set the same way |
 | Undo | In the scene, for the field that has the keys, grouped by word and by pauses in typing of 350 ms: 64 steps and 128 KiB of them, the oldest going first. A step is an edit, not a copy of the text. A program's edit of that field forgets the steps, and so does the keys' going to another field. A secret field keeps none | A step holds runs too |
-| Focus | One field of a host has the keyboard. It moves by a press on a field, by Tab and Shift-Tab among the program's fields in view, in the order of their nodes, and by the program's request. A node shows a look for it (3.9) | The same |
+| Focus | One field of a host has the keyboard. It moves by a press on a field, by Tab and Shift-Tab among the program's fields in view that a press could reach, in the order of their nodes, so not to one under a dialog, and by the program's request. A key held when the keys move types nothing into the field that has them next. A node shows a look for it (3.9) | The same |
 | Clipboard | Plain text through the paste tickets the scene already carries: the program redeems a ticket and inserts, and is told a copy's or a cut's text | A second flavor with runs |
-| Secret | A flag: drawn as dots, no undo, no copy, and no text in the inspector's tree | The same |
-| Limits | A length the field takes nothing past, and one line. 65,536 bytes and 4,096 rows a field, 8 fields a client | The run table has a limit too |
+| Secret | A flag, of a field of one line: drawn as dots, no undo, no copy, and no text in the inspector's tree | The same |
+| Limits | A length the field takes nothing past, and one line. 65,536 bytes and 4,096 rows a field, 8 fields a client, and 262,144 bytes of text worked over by the field records of one present, past which they are refused: an edit shapes the text it is in | The run table has a limit too |
 
 Left for a caller, each a row of the first design that nothing built
 needs yet:
