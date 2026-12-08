@@ -236,16 +236,17 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * The limits are a frame's, for every scene it shows, taken in the
  * order the nodes are drawn: 16 rounded clips for groups, and 8 such
  * textures of 64 MiB together. A group past the clips is drawn with a
- * square clip, and one past the textures with its opacity on each
- * thing under it, or, where its rounded clip is inside two others, cut
- * by those two and by its own rectangle, not its corners: so is a group
- * whose rounded clip is inside two others and under which nothing
- * draws, for the pointer. The compositor's log says each once. A CELL
- * node's rounded clip is not among the 16, and what its scene draws is
- * inside its corners whatever the frame is short of: one inside two
- * rounded clips that is past the textures is cut by its own corners
- * and the nearer of the two. The glyphs of a COLOR_FONT are cut by a
- * rounded clip's rectangle and not by its corners. */
+ * square clip, and one past the textures with its opacity on each thing
+ * under it, or, where its rounded clip is inside two others, cut by
+ * those two and by its own rectangle, not its corners, and what is
+ * under it by those two and not by the corners of a group it is in
+ * there: so is a group whose rounded clip is inside two others and
+ * under which nothing draws, for the pointer. The compositor's log says
+ * each once. A CELL node's rounded clip is not among the 16, and what
+ * its scene draws is inside its corners whatever the frame is short of:
+ * one inside two rounded clips that is past the textures is cut by its
+ * own corners and the nearer of the two. The glyphs of a COLOR_FONT are
+ * cut by a rounded clip's rectangle and not by its corners. */
 
 /* Motion. A put of a node that is already there moves each thing of it the
  * put changes, by the put's curve: its position, its size, its scroll, its
