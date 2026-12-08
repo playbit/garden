@@ -3,7 +3,7 @@
 -- thumb by the group's sizes and its scroll, the rows a frame has of
 -- them and where, what a pick finds on them, and how they go.
 --   ./run.sh incognito=1 _build/tests/scenebars.g.bin
--- run: scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls
+-- run: scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by what the corner's radius is more than 8
 -- run: scenebars: a frame has a bar's rows after what is in its group and before what comes next, a pick on the band along the edge finds the bar and the wheel there its group, and the thumb is wide with a rail under the pointer
 -- run: scenebars: a bar goes over a fifth of a second from the tick after it is told to, shows at once when shown again, and is gone with its node, with its group's scrolling and with a scene no frame has
 -- run: scenebars: where both axes have a bar the band along an edge is as long as the rail under the pointer, and the corner past it is neither's
@@ -43,9 +43,11 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- either axis, under the pointer or not, so the corner is kept exactly
 -- where the content is longer both ways. A rail shorter than the least
 -- thumb, beside the corner, is all thumb, and a thumb is never longer
--- than its rail where a pixel is not a unit.
+-- than its rail where a pixel is not a unit. A group with corners
+-- round by 16 has its rail end 8 further in at each, thin or wide, and
+-- one with corners round by 6 as one with none.
 fn geometry = {
-  use std.scene.store
+  use std.scene.store std.scene
   let i = group 336 0 1008 0
   var r = store.rail i 0 false 1
   assert r.start == 4 && r.span == 328 && r.thumb == 109 && r.place == 4 && r.more == 672 && r.thick == 8
@@ -87,7 +89,15 @@ fn geometry = {
   let _ = group 32.5 300 300 (-267.5)
   r = store.rail i 0 false 1.25
   assert r.span == 13.5 && r.thumb == 13.5 && r.place == 4
-  print "scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls\n"
+  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 16, flags = scene.NODE_SCROLL, contenth = 1008 }
+  r = store.rail i 0 false 1
+  assert r.start == 12 && r.span == 312 && r.place == 12
+  r = store.rail i 0 true 1
+  assert r.start == 9 && r.span == 318
+  put scene.Node { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 6, flags = scene.NODE_SCROLL, contenth = 1008 }
+  r = store.rail i 0 false 1
+  assert r.start == 4 && r.span == 328
+  print "scenebars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by what the corner's radius is more than 8\n"
 }
 
 -- How many places of the store's table hold a group's bars.

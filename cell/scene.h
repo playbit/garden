@@ -206,7 +206,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * each is cut to half the shorter side, as a box's, and in a corner the
  * radii cut off the pointer reaches what is behind the group. The radii
  * move with a put's curve, as a box's do. A group that does not clip
- * has none: its radii are zero.
+ * has none: its radii are zero. A group's scroll bars end short of its
+ * round corners.
  *
  * A group that says SCENE_NODE_OPACITY has an opacity, the alpha of its
  * color, whose other three numbers are zero; a group that does not say
