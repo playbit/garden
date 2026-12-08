@@ -25,7 +25,7 @@
 -- run: uilibrary: a menu was a surface under its anchor that took no room in its column, its top corners square as asked, its shadow a blurred box of that shape behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
--- run: uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place, one ended while a description was sent was closed by the next, and one under a box that went out by a motion went at once
+-- run: uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, and one under a box that went out by a motion went at once
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -267,6 +267,15 @@ fn more = {
       ui.rect ui.Box { w = 10, h = 300 + above, color = 80 }
       ui.menu 1 (ref menuopen) ui.Box { w = 100, color = 42 } {
         ui.rect ui.Box { w = ui.FILL, h = 20, color = 44 }
+      }
+    }
+  } else if mode == 34 then {
+    ui.box ui.Box { w = 120, h = 24, color = 40 } {
+      ui.menu 1 (ref menuopen) ui.Box { w = 100, h = 60, color = 42, scroll = true } {
+        ui.rect ui.Box { w = ui.FILL, h = 200, color = 44 }
+        ui.menu 2 (ref inner) ui.Box { w = 90, color = 46 } {
+          ui.rect ui.Box { w = ui.FILL, h = 28, color = 47 }
+        }
       }
     }
   } else if mode == 33 then {
@@ -1035,6 +1044,33 @@ fn manymenus = {
   assert !menuopen && deleted hangs.id && store.surfaces 0 == 0
   frame ()
   assert count == 0
+  menuopen = true
+  frame ()
+  let closes = surface 0
+  menuopen = false
+  endduring = closes.id
+  frame ()
+  assert endduring == 0 && deleted closes.id && store.surfaces 0 == 0
+  menuopen = true
+  frame ()
+  assert menuopen && store.surfaces 0 == 1
+  frame ()
+  assert menuopen && count == 0
+  menuopen = false
+  frame ()
+  mode = 34
+  menuopen = true
+  inner = false
+  frame ()
+  let outside = surface 0
+  inner = true
+  frame ()
+  let inside = surface 0
+  assert inside.parent == outside.id && inside.x == 100 && inside.y == 0 && !store.isended 0 outside.id && store.surfaces 0 == 2
+  menuopen = false
+  inner = false
+  frame ()
+  assert store.surfaces 0 == 0
   mode = 33
   shown = true
   menuopen = true
@@ -1048,7 +1084,7 @@ fn manymenus = {
   }
   assert exits == 1 && deleted leaves.id && records[0].remove && records[0].id == leaves.id && store.surfaces 0 == 0
   menuopen = false
-  print "uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place, one ended while a description was sent was closed by the next, and one under a box that went out by a motion went at once\n"
+  print "uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place and one in a menu that scrolls from that menu's surface, one ended while a description was sent was closed by the next and one ended while its own close was sent closed nothing, and one under a box that went out by a motion went at once\n"
 }
 
 -- Menus and shadows (std.ui, "Menus"). A menu is a surface under its

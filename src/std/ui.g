@@ -1030,7 +1030,10 @@ fn pressed k int, b Box -> Press = {
 -- (cell/scene.h, SCENE_SURFACES_MAX): a fifth, in the order of the
 -- calls, is not shown, its open as the program left it, and the log
 -- says so. A menu whose anchor scrolls hangs from the anchor's place
--- and not from what scrolls in it.
+-- and not from what scrolls in it: from the group the anchor is in, or
+-- from the anchor's own surface when the anchor is a menu. A menu that
+-- closes goes at once: the exit of its box (exitx, exity) is not
+-- played.
 fn menu k int, open ref bool, b Box, body (fn) = {
   if sunk > 0 then return
   if ended k then {
@@ -1781,7 +1784,11 @@ fn emit i int = {
       els[i].hidden = true
       return
     }
-    if els[p].b.scroll then {
+    if els[p].b.scroll && els[p].floats then {
+      parent = find (mix els[p].key 5)
+      x = i32 (els[i].x - els[p].x)
+      y = i32 (els[i].y - els[p].y)
+    } else if els[p].b.scroll then {
       let q = els[p].parent
       parent = if q < 0 then u32 0 else els[q].node
       x = i32 (els[i].x - (if q < 0 then 0 else els[q].gx))
@@ -2275,8 +2282,14 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   }
   sweep { remove id n => write remove id n "" }
   heldmenus = nmenus
-  for e in endedread..nended { endedkeys[e - endedread] = endedkeys[e] }
-  nended = nended - endedread
+  var later = 0
+  for e in endedread..nended {
+    if find (mix endedkeys[e] 5) != 0 then {
+      endedkeys[later] = endedkeys[e]
+      later = later + 1
+    }
+  }
+  nended = later
   endedread = 0
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
   if held != 0 && find (mix held 1) == 0 then held = 0
