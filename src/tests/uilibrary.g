@@ -23,6 +23,9 @@
 -- run: ui: more than 65536 bytes of text in a description: the rest is cut
 -- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept
 -- run: uilibrary: a menu was a surface under its anchor that took no room in its column, its top corners square as asked, its shadow a blurred box of that shape behind it, a menu in it beside its row; one the compositor ended went with its nodes and its open, a kept block that held it described anew; and a clip did not cut its own box's shadow
+-- run: ui: more than 4 menus in a description: the last 1 are not shown
+-- run: ui: more than 4 menus in a description: the last 1 are not shown
+-- run: uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place, one ended while a description was sent was closed by the next, and one under a box that went out by a motion went at once
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -56,6 +59,13 @@ global label buffer 256 byte = buffer 256 byte
 global before int = 0
 global menuopen bool = false
 global inner bool = false
+global levels int = 0
+global anchorkey int = 0
+
+-- The surface a description's first record is to be followed by the
+-- end of, as a full ring has the kit hear a message while it writes
+-- (frame), or 0.
+global endduring u32 = 0
 
 const INK u64 = 0x3C00000000000000
 
@@ -75,6 +85,7 @@ fn main = {
   looks ()
   reshapes ()
   floats ()
+  manymenus ()
 }
 
 -- A description of the window, its records kept.
@@ -85,6 +96,11 @@ fn frame = {
     if count == records.len then push records Sent { remove, id, n } else records[count] = Sent { remove, id, n }
     count = count + 1
     taken remove id n payload
+    if endduring != 0 then {
+      let ended = endduring
+      endduring = 0
+      ends ended
+    }
   }
 }
 
@@ -209,6 +225,58 @@ fn more = {
   } else if mode == 29 then {
     ui.box ui.Box { w = 100, h = 50, color = 50, clip = true, curve = scene.Linear, duration = 200, shadow = 8 + above, shadowcolor = 51 } {
       ui.rect ui.Box { w = 200, h = 10, color = 52 }
+    }
+  } else if mode == 30 then {
+    ui.box ui.Box { w = 300, gap = 5 } {
+      for i in 0..5 {
+        ui.box ui.Box { w = 120, h = 24, color = u64 (70 + i) } {
+          ui.menu 1 (ref menuopen) ui.Box { w = ui.FILL, color = 42 } {
+            ui.rect ui.Box { w = ui.FILL, h = 28, color = 44 }
+          }
+        }
+      }
+    }
+  } else if mode == 31 then {
+    ui.key anchorkey
+    ui.box ui.Box { w = 120, h = 24, color = 40 } {
+      ui.menu 1 (ref menuopen) ui.Box { w = 90, color = 42 } {
+        ui.box ui.Box { w = ui.FILL, h = 28, color = 44 } {
+          ui.menu 2 (ref menuopen) ui.Box { w = 90, color = 42 } {
+            ui.box ui.Box { w = ui.FILL, h = 28, color = 44 } {
+              ui.menu 3 (ref menuopen) ui.Box { w = 90, color = 42 } {
+                ui.box ui.Box { w = ui.FILL, h = 28, color = 44 } {
+                  if levels > 3 then {
+                    ui.menu 4 (ref menuopen) ui.Box { w = 90, color = 42 } {
+                      ui.box ui.Box { w = ui.FILL, h = 28, color = 44 } {
+                        ui.menu 5 (ref menuopen) ui.Box { w = 90, color = 42 } {
+                          ui.rect ui.Box { w = ui.FILL, h = 28, color = 44 }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  } else if mode == 32 then {
+    ui.rect ui.Box { w = 10, h = 7, color = 78 }
+    ui.box ui.Box { w = 200, h = 100, color = 79, scroll = true } {
+      ui.rect ui.Box { w = 10, h = 300 + above, color = 80 }
+      ui.menu 1 (ref menuopen) ui.Box { w = 100, color = 42 } {
+        ui.rect ui.Box { w = ui.FILL, h = 20, color = 44 }
+      }
+    }
+  } else if mode == 33 then {
+    if shown then {
+      ui.key 1
+      ui.box ui.Box { w = 100, h = 30, color = 81, curve = scene.Linear, duration = 200, exity = 40 } {
+        ui.menu 1 (ref menuopen) ui.Box { w = 80, color = 42 } {
+          ui.rect ui.Box { w = ui.FILL, h = 20, color = 44 }
+        }
+      }
     }
   } else if mode == 23 then {
     ui.text "a label that stays" INK
@@ -904,6 +972,84 @@ fn deleted id u32 -> bool = {
 
 -- The compositor says surface id was ended.
 fn ends id u32 = std.ui.handle (encode std.scene.Ended { kind = std.scene.MsgEnded, node = id })
+
+-- How many surfaces the last description's records put.
+fn surfacesput -> int = {
+  var n = 0
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Surface then n = n + 1
+  }
+  n
+}
+
+-- Menus at the scene's count of surfaces (std.ui, "Menus"), each record
+-- taken by the scene, which refuses a fifth surface. Five menus at once
+-- are four surfaces, and so are five deep; the log says which is not
+-- shown. Three deep under an anchor whose key changed are three new
+-- surfaces after the old ones' deletes, where the old and the new
+-- together are more than the scene takes. A menu whose anchor scrolls
+-- hangs from the group the anchor is in, at the anchor's bottom. One
+-- the compositor ended while a description's records were written is
+-- read by the next description. And a menu under a box that went out
+-- by a motion went at once.
+fn manymenus = {
+  use std.scene.store std.scene
+  mode = 30
+  menuopen = true
+  frame ()
+  assert surfacesput () == 4 && store.surfaces 0 == 4
+  frame ()
+  assert count == 0
+  menuopen = false
+  frame ()
+  assert store.surfaces 0 == 0
+  mode = 31
+  levels = 5
+  menuopen = true
+  frame ()
+  assert surfacesput () == 4 && store.surfaces 0 == 4
+  levels = 3
+  frame ()
+  assert surfacesput () == 0 && store.surfaces 0 == 3
+  anchorkey = 1
+  frame ()
+  assert records[0].remove && surfacesput () == 3 && store.surfaces 0 == 3
+  menuopen = false
+  frame ()
+  assert store.surfaces 0 == 0
+  mode = 32
+  above = 0
+  menuopen = true
+  frame ()
+  var scroll = scene.Node { kind = scene.Group }
+  for i in 0..count {
+    if !records[i].remove && records[i].n.flags & scene.NODE_SCROLL != 0 then scroll = records[i].n
+  }
+  let hangs = surface 0
+  assert scroll.id != 0 && scroll.h == 100 && hangs.parent == scroll.parent && hangs.x == scroll.x && hangs.y == scroll.y + 100 && hangs.w == 100
+  above = 1
+  endduring = hangs.id
+  frame ()
+  assert count > 0 && endduring == 0 && menuopen && store.surfaces 0 == 1
+  frame ()
+  assert !menuopen && deleted hangs.id && store.surfaces 0 == 0
+  frame ()
+  assert count == 0
+  mode = 33
+  shown = true
+  menuopen = true
+  frame ()
+  let leaves = surface 0
+  shown = false
+  frame ()
+  var exits = 0
+  for i in 0..count {
+    if !records[i].remove && records[i].n.flags & scene.NODE_EXIT != 0 then exits = exits + 1
+  }
+  assert exits == 1 && deleted leaves.id && records[0].remove && records[0].id == leaves.id && store.surfaces 0 == 0
+  menuopen = false
+  print "uilibrary: five menus at once and five deep were four surfaces, three deep under an anchor whose key changed went before the three that came, a menu under a box that scrolls hung from the box's place, one ended while a description was sent was closed by the next, and one under a box that went out by a motion went at once\n"
+}
 
 -- Menus and shadows (std.ui, "Menus"). A menu is a surface under its
 -- anchor's left end, as wide as the anchor when it asks to fill, as

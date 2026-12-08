@@ -518,7 +518,10 @@ the program that reads a row's click sets `open` false. The compositor
 closes it: at a press outside it, which goes to nobody, at Escape, and
 when another menu opens, any program's. The kit then sets `open` false
 and describes the window once more. While a menu shows, nothing else
-hears the pointer or the keys. A box's `shadow` is its shape in
+hears the pointer or the keys. A description shows four menus, the
+scene's count of surfaces: a fifth is not shown, and the log says so. A
+menu whose anchor scrolls stays at the anchor's edge, and one whose
+anchor leaves by a motion goes at once. A box's `shadow` is its shape in
 `shadowcolor` behind it, spread by a Gaussian of that standard
 deviation in units and `shadowy` units lower: a second box with a
 blur, which the compositor draws from the Gaussian's integral with no

@@ -1026,6 +1026,11 @@ fn pressed k int, b Box -> Press = {
 -- call. A menu in a menu that is not open is not described, and its
 -- open stays as the program left it. A row of it is a press like any
 -- other, and the program that reads its click sets open false.
+-- A description shows four menus, the scene's count of surfaces
+-- (cell/scene.h, SCENE_SURFACES_MAX): a fifth, in the order of the
+-- calls, is not shown, its open as the program left it, and the log
+-- says so. A menu whose anchor scrolls hangs from the anchor's place
+-- and not from what scrolls in it.
 fn menu k int, open ref bool, b Box, body (fn) = {
   if sunk > 0 then return
   if ended k then {
@@ -1057,12 +1062,29 @@ fn float = {
   els[p].kids = els[p].kids - 1
 }
 
--- The menus the compositor ended since the last description was sent,
--- by their elements' keys: each is described no more in this one, so
+-- The menus the compositor ended that no description has read yet, by
+-- their elements' keys: each is described no more in the next one, so
 -- that its surface goes with it, and a menu opened again is a new one.
-global endedkeys arr 4 u64 = arr 4 u64
+-- endedread of them the description that is being sent read (describe),
+-- and those go when it is sent (changes): one that came while its
+-- records were written, the ring being full (flush), is the next
+-- description's. Eight: the scene's four surfaces read, and four that
+-- came in their place.
+global endedkeys arr 8 u64 = arr 8 u64
 
 global nended int = 0
+global endedread int = 0
+
+-- The surfaces the scene holds of the last description, and of this
+-- one's menus how many have a surface and how many of those are new to
+-- the scene. A menu past scene.SURFACES is not shown: lostmenus counts
+-- them, and saidmenus is the count the log last said.
+global heldmenus int = 0
+
+global nmenus int = 0
+global newmenus int = 0
+global lostmenus int = 0
+global saidmenus int = 0
 
 -- A field with key k editing f, its text in color: a pressable box that
 -- clips, the text and, while it has the keys, the caret. The keys that
@@ -1698,7 +1720,9 @@ fn kept j int, p int -> int = {
   if sent[id].shown && int sent[id].n.parent == p then int sent[id].n.order else 0
 }
 
--- Element i's nodes: a menu's SURFACE, which the rest of it goes under;
+-- Element i's nodes: a menu's SURFACE, which the rest of it goes under,
+-- itself under its anchor's group, or, when that scrolls, under the
+-- group the anchor is in;
 -- a box's shadow, a BOX with a blur behind its own; a box's BOX when it
 -- has a colour or a border, is
 -- pressable or names a look, and its GROUP when it clips or scrolls,
@@ -1752,11 +1776,24 @@ fn emit i int = {
       els[i].hidden = true
       return
     }
+    if nmenus == scene.SURFACES then {
+      lostmenus = lostmenus + 1
+      els[i].hidden = true
+      return
+    }
+    if els[p].b.scroll then {
+      let q = els[p].parent
+      parent = if q < 0 then u32 0 else els[q].node
+      x = i32 (els[i].x - (if q < 0 then 0 else els[q].gx))
+      y = i32 (els[i].y - (if q < 0 then 0 else els[q].gy))
+    }
     let s = claim (mix me 5) me
     if s == 0 then {
       els[i].hidden = true
       return
     }
+    nmenus = nmenus + 1
+    if !sent[int s].shown then newmenus = newmenus + 1
     let _ = queue s scene.Node { kind = scene.Surface, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh } 0 0
     els[i].depth = els[i].depth + 1
     els[i].node = s
@@ -1999,7 +2036,9 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- program sleeps. A cell's picture under it goes at once, and before
 -- the box's put, which the scene may act on before it has the delete:
 -- a cell has one picture, and the box may be shown again before it has
--- gone. Every such
+-- gone. So does a menu's surface under it: the scene counts a surface
+-- until it is deleted, and the kit knows of none it has no node for
+-- (heldmenus). Every such
 -- node's id is free again here, an exit's and those of what is under
 -- it marked (leaving), and the table of keys is made anew from the
 -- nodes left.
@@ -2009,7 +2048,7 @@ fn sweep send (fn bool, u32, scene.Node) = {
       if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then continue
       let top = topgone id
       let exits = sent[top].outx != 0 || sent[top].outy != 0
-      let picture = top != id && exits && sent[id].n.kind == scene.Cell
+      let picture = top != id && exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface)
       if picture != (pass == 0) || top != id && !picture then continue
       let goes = picture || !exits
       if goes then deletes = deletes + 1 else {
@@ -2094,7 +2133,9 @@ fn again = {
 -- The description laid out, its nodes compared with what the compositor
 -- holds and what differs sent, then a present.
 -- No id was free for a node while nodes of the last description that
--- are not in this one still held theirs. Those go first, and the
+-- are not in this one still held theirs, or its new menus and the
+-- surfaces the scene still holds are more than the scene takes. Those
+-- go first, and the
 -- description's nodes are named once more, the ones named already by
 -- their keys. A group that goes takes what the compositor holds under it,
 -- and here it goes before this description's puts, which would have
@@ -2129,6 +2170,7 @@ fn present w ref Window = {
 
 fn describe body (fn) = {
   var t0 = cpuTicks ()
+  endedread = nended
   for _ in 0..4 {
     begin ()
     t0 = cpuTicks ()
@@ -2173,8 +2215,11 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   if revealkey != 0 then { for i in 0..count { if els[i].key == revealkey then revealing = i } }
   latin.placed = 0
   scopes ()
+  nmenus = 0
+  newmenus = 0
+  lostmenus = 0
   for i in 0..count { emit i }
-  if dropped > 0 then {
+  if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     for id in 1..sent.len {
       if sent[id].live && sent[id].stamp == stamp && sent[id].shown && covered id then sent[id].shown = false
     }
@@ -2183,10 +2228,15 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     nout = 0
     dropped = 0
     latin.placed = 0
+    nmenus = 0
+    newmenus = 0
+    lostmenus = 0
     for i in 0..count { emit i }
   }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
+  if lostmenus > 0 && lostmenus != saidmenus then print "ui: more than 4 menus in a description: the last " lostmenus " are not shown\n"
+  saidmenus = lostmenus
   revealkey = 0
   revealing = -1
   rowkey = 0
@@ -2224,7 +2274,10 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     }
   }
   sweep { remove id n => write remove id n "" }
-  nended = 0
+  heldmenus = nmenus
+  for e in endedread..nended { endedkeys[e - endedread] = endedkeys[e] }
+  nended = nended - endedread
+  endedread = 0
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
   if held != 0 && find (mix held 1) == 0 then held = 0
   if down != 0 && find (mix down 1) == 0 then {
