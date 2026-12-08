@@ -71,9 +71,10 @@
  * their longest shapes, 2 * SCENE_FIELDS_MAX * SCENE_FIELD_TEXT_MAX, so
  * that no put of them is refused for the others. An edit shapes the
  * text it is in and a put that gives a field another width all of its
- * text, the longest in about 20 ms (docs/measurements/ui-fields.md),
- * and a ring holds 21,800 edits or 5,000 puts: unbounded, one present
- * could keep the display from everyone for minutes. */
+ * text, a byte in 0.3 to 1.8 microseconds by what the text is
+ * (docs/measurements/ui-fields.md), and a ring holds 21,800 edits or
+ * 5,000 puts: unbounded, one present could keep the display from
+ * everyone for an hour. */
 #define SCENE_FIELD_WORK 1048576
 
 /* ---- The home ---------------------------------------------------------------
@@ -251,23 +252,30 @@
  * EDIT made reads it again (SUBMIT).
  * A record is refused for what its client could have known: a node
  * that is no field of its or a part that no text has (ID), a revision
- * the field never had or a word its verb does not read that is not
- * zero (NUMBER), an EDIT's bytes that are not text the field holds or
- * a size past the record (TEXT), a verb that is none (KIND), and a
- * record but a READ, as a FIELD's put, after those of its present that
- * had the compositor work over SCENE_FIELD_WORK bytes of text (FULL).
- * That is the text the compositor shaped for the present's FIELD puts
- * and records, a field's whole text where it is one row or its width
- * or look is another and the paragraphs an edit is in where it is
- * MULTI, and for each record a 256th of its field's text and of its
- * own bytes, which it moves. What it
- * could not know is dropped with a line on the log: an EDIT against a
+ * the field never had, an EDIT's end before its start or a word its
+ * verb does not read that is not zero (NUMBER), an EDIT's bytes that
+ * are not text the field holds or a size past the record (TEXT), a
+ * verb that is none (KIND), and a record but a READ, as a FIELD's
+ * put, after those of its present that had the compositor work over
+ * more than SCENE_FIELD_WORK bytes of text (FULL). That is the text
+ * the compositor shaped for the present's FIELD puts and records, a
+ * field's whole text where it is one row or its width or look is
+ * another and the paragraphs an edit is in where it is MULTI, a
+ * secret's text as it is counted over for its dots, and for each
+ * record a 256th of its field's text and of its own bytes, which it
+ * moves. The one that passes the bound is done whole, and the most
+ * one does is an EDIT moved around eight runs put in since, ten
+ * changes that lay out 2 * SCENE_FIELD_TEXT_MAX each: a present has
+ * SCENE_FIELD_WORK and that worked over at the most. What it could
+ * not know is dropped with a line on the log: an EDIT against a
  * revision older than the last 32 edits, one whose range was put into
- * in more than 8 places since, or one the field has no room for, and
- * an INSERT, whose bytes are a clipboard's, that is not text the field
- * holds or is more than it has room for. An INSERT is a step the
- * person undoes in the field that has the keys, and no step in any
- * other.
+ * in more than 8 places since, one whose range ends past the text or
+ * inside a code point of it, or one the field has no room for, and an
+ * INSERT, whose bytes are a clipboard's, that is not text the field
+ * holds. An INSERT longer than the field has room for goes in as far
+ * as it fits, to a code point, and one into a field at its limit does
+ * nothing. An INSERT is a step the person undoes in the field that
+ * has the keys, and no step in any other.
  *
  * The compositor erases a field's text and the steps that undo it when
  * the field goes, a text it told when its last part went or its client
