@@ -2035,14 +2035,16 @@ fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
 -- thing, or when it holds more than 64 things, taken to overlap, and
 -- not when its opacity is 0, or that of a group around it whose scope
 -- is still open (hidden: one the walk has not left has no end yet),
--- which shows nothing. Else
--- the opacity is put on each row in it, and on the picture of each
--- such group, and it is a scope no more. So is a scope whose picture
--- would be no pixel wide or high: the bounds are not empty in units,
--- and at a scale that is no power of two their two edges can round to
--- one pixel's. A scope the frame has no
--- picture for is drawn so too, and the log says so; when the frame has
--- none left at all, the rows are read only as far as says that.
+-- which shows nothing. A row or a picture that a group at opacity 0
+-- in it left nothing of is none of the things, but for the scope of a
+-- rounded clip inside two others, whose picture cuts the pointer
+-- whatever shows. Else the opacity is put on each row in it, and on
+-- the picture of each such group, and it is a scope no more. So is a
+-- scope whose picture would be no pixel wide or high: the bounds are
+-- not empty in units, and at a scale that is no power of two their two
+-- edges can round to one pixel's. A scope the frame has no picture for
+-- is drawn so too, and the log says so; when the frame has none left
+-- at all, the rows are read only as far as says that.
 -- A scope that ends without a picture and was one for its rounded clip
 -- leaves its rows no clip the frame cannot draw: they are cut by the
 -- two clips its picture would have been drawn inside and not by the
@@ -2068,16 +2070,19 @@ fn closescope f ref Frame, s int = {
   var j = sc.first
   while j < sc.end && !(used == TARGETS && n != 0 && (sc.forced || overlap)) {
     var d = paint.Clip { }
+    var gone = f32 0
     if t < f.scopen && f.scopes[t].first == j then {
       let held = f.scopes[t]
       d = paint.Clip { f32 held.px / f.scale, f32 held.py / f.scale, f32 (held.px + held.pw) / f.scale, f32 (held.py + held.ph) / f.scale, 0 }
+      gone = held.fade
       j = held.end
       while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
     } else {
       d = drawnof (ref f.rows[j]) f.scale
+      gone = f.rows[j].fade
       j = j + 1
     }
-    if d.x1 <= d.x0 || d.y1 <= d.y0 then continue
+    if d.x1 <= d.x0 || d.y1 <= d.y0 || gone >= 1 && !sc.forced then continue
     if n == 0 then b = d else b = paint.Clip { paint.low b.x0 d.x0, paint.low b.y0 d.y0, paint.high b.x1 d.x1, paint.high b.y1 d.y1, 0 }
     if !overlap then for q in 0..n {
       if d.x0 < rects[q].x1 && rects[q].x0 < d.x1 && d.y0 < rects[q].y1 && rects[q].y0 < d.y1 then overlap = true

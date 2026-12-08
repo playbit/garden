@@ -227,11 +227,12 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * picture needs it: for a group whose opacity is under 1 and not 0, and
  * that is under no group whose opacity is 0, when two of the things
  * under it that draw overlap, or when they are more than 64, which are
- * taken to, and for a group whose rounded clip is inside two others, as
- * it does what a CELL node with radii shows inside two. Any other
- * group's opacity is multiplied into each thing under it and its
- * rounded clip into each thing's coverage, and a frame with no group of
- * the first two kinds has no such texture and no pass for one.
+ * taken to, what is under a group at 0 there being none of them; and
+ * for a group whose rounded clip is inside two others, as it does what
+ * a CELL node with radii shows inside two. Any other group's opacity is
+ * multiplied into each thing under it and its rounded clip into each
+ * thing's coverage, and a frame with no group of the first two kinds
+ * has no such texture and no pass for one.
  *
  * The limits are a frame's, for every scene it shows, taken in the
  * order the nodes are drawn: 16 rounded clips for groups, and 8 such
