@@ -116,10 +116,12 @@
  * ended one is ended as it is put, and ends nothing. Put again it is
  * ended still; deleted and put, it is a new one. An ENDED may cross a
  * delete and a put of its id: it then names the new surface, which is
- * not ended. One its client's queue has no room for is sent when it has.
- * An input that ended a surface has its ENDED sent before anything of
- * the input after it, so a client hears an end and a press in the order
- * a person made them.
+ * not ended. An input that ended a surface has its ENDED sent before
+ * anything of the input after it, so a client hears an end and a press
+ * in the order a person made them. But for an ENDED its client's queue
+ * had no room for: that one is kept, and tried again each time the
+ * compositor next has something to do, after the first thing it does
+ * then, which may be an input's own message to that client.
  * While the frame on screen shows a surface that is open still, the
  * pointer and the keys are the chain's: a press outside every surface
  * ends them all and goes to no client, nor does its release; the
