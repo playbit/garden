@@ -21,7 +21,7 @@
 -- run: ui: more than 4096 elements in a description: the last 1 are not shown
 -- run: uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's
 -- run: ui: more than 65536 bytes of text in a description: the rest is cut
--- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, and one the text left has no room for was described anew into all of it
+-- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, and one whose line a press of its key took was described anew beside it
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -196,6 +196,12 @@ fn more = {
       runs = runs + 1
       ui.text long[0..20000] INK
       ui.text long[0..20000] INK
+    }
+  } else if mode == 26 then {
+    if before > 0 then ui.press 7 ui.Box { } { ui.text "the press says this" INK }
+    ui.memo 7 version ui.Box { } {
+      runs = runs + 1
+      ui.text "the kept block says this" INK
     }
   } else if mode == 22 then {
     ui.states 77 0
@@ -784,7 +790,10 @@ fn saying n int -> int = {
 -- by the lines they had, also three under one key, two of them alike.
 -- And a kept block that the text before it leaves no room for is
 -- described anew with all the room there is: its first line whole and
--- its second cut, 30,000 + 20,000 + 15,536 bytes.
+-- its second cut, 30,000 + 20,000 + 15,536 bytes. A press that a
+-- program gave a kept block's key, described before it for the first
+-- time, takes the line the block's text had: the block is described
+-- anew and its text has a line of its own, and is kept from then on.
 fn reshapes = {
   use std.ui.latin
   mode = 23
@@ -813,5 +822,17 @@ fn reshapes = {
   before = 30000
   frame ()
   assert runs == 2 && latin.textcut && saying 30000 == 1 && saying 20000 == 1 && saying 15536 == 1
-  print "uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, and one the text left has no room for was described anew into all of it\n"
+  mode = 26
+  version = 42
+  runs = 0
+  before = 0
+  frame ()
+  frame ()
+  assert runs == 1 && saying 24 == 1
+  before = 1
+  frame ()
+  assert runs == 2 && saying 19 == 1 && saying 24 == 1
+  frame ()
+  assert runs == 2 && saying 19 == 1 && saying 24 == 1
+  print "uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, and one whose line a press of its key took was described anew beside it\n"
 }

@@ -697,10 +697,10 @@ const MEMOS int = 64
 -- A kept block: its box's key, the version it was described at, and
 -- where its children are in the half of keptels that the description
 -- stamp wrote, with the lists among them in the same half of keptlists.
--- A text among them keeps its shaped line by its key (std.ui.latin.keep);
--- hot when something
--- in it was hovered, held, clicked or had the keys, so that it is
--- described once more when that ends.
+-- A text among them keeps its shaped line by the slot it had
+-- (std.ui.latin.keep); hot when something in it was hovered, held,
+-- clicked or had the keys, so that it is described once more when that
+-- ends.
 type Memo = rec
   key u64,
   version u64,
@@ -751,10 +751,12 @@ global relist bool = false
 -- when that changes, or a hash of it. The block is run all the same
 -- when the pointer is on a press in it that watches it (Box's watch),
 -- or a press or a click is on one in it, or a field in it has the
--- keys, or was at the description before; when
--- keys wait to be read; and when a list asked for rows, or a list in it
--- that was scrolled has no node in the scene any more. A kept block in
--- a kept block is part of it.
+-- keys, or was at the description before; when keys wait to be read;
+-- when a list asked for rows, or a list in it that was scrolled has no
+-- node in the scene any more; and when the description has no room
+-- left for its text, or an element before it that the program gave the
+-- same key took a line of its text. A kept block in a kept block is
+-- part of it.
 fn memo k int, version u64, b Box, body (fn) = {
   if !recall k version b then {
     body ()
@@ -785,7 +787,10 @@ fn recall k int, version u64, b Box -> bool = {
     let c = ref keptels[half + e.first + i]
     if c.press && (c.key == hover || c.key == held || c.key == click || c.key == down || c.key == focus) then return false
     if c.key == revealkey && revealkey != 0 then return false
-    if c.kind == TextElement then bytes = bytes + latin.keptbytes c.off
+    if c.kind == TextElement then {
+      if latin.taken c.off then return false
+      bytes = bytes + latin.keptbytes c.off
+    }
   }
   if bytes > latin.TEXTMAX - latin.said then return false
   for l in 0..e.rowsn {

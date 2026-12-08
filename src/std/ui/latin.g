@@ -156,8 +156,9 @@ fn shaperun s str, coord int -> std.text.Run = if emoji.cmap.len > 0 then std.te
 
 -- A line of text s in ink at the weight coord: an element as wide as
 -- the line, or, with a limit, limit where that is less, which wraps it;
--- its index, -1 when the description has no room. A key two elements
--- of one description share is a line each, shaped at each description.
+-- its index, -1 when the description has no room. Two elements of one
+-- description that share a key and say the same share a line; two that
+-- differ have a line each, which each finds again while the order holds.
 -- Past TEXTMAX bytes in the description the line is cut at a character.
 fn line all str, ink u64, limit int, coord int -> int = {
   let i = add TextElement
@@ -202,6 +203,11 @@ fn wide i int -> int = if els[i].b.w > 0 then els[i].b.w else across lines[els[i
 -- line an element of that description had is one begin kept.
 fn now off int -> int = if moved.len == 0 then off else moved[off]
 
+-- Whether the line that had slot off at the last description is one of
+-- this description's already: an element of the same key came first and
+-- took it, and may have shaped it to say something else.
+fn taken off int -> bool = lines[now off].stamp == generation
+
 -- How many bytes the line that had slot off at the last description
 -- says: what keeping its element takes of the description's text.
 fn keptbytes off int -> int = lines[now off].run.source.len
@@ -209,7 +215,8 @@ fn keptbytes off int -> int = lines[now off].run.source.len
 -- A kept block's text element i, put back as it was: its line, which it
 -- knows by the slot it had at the last description, is one of this
 -- description's too. The caller has seen that the description has room
--- for the block's text (keptbytes).
+-- for the block's text (keptbytes) and that no element before the block
+-- took the line (taken).
 fn keep i int = {
   let slot = now els[i].off
   said = said + lines[slot].run.source.len
