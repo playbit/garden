@@ -260,13 +260,19 @@
  * more than SCENE_FIELD_WORK bytes of text (FULL). That is the text
  * the compositor shaped for the present's FIELD puts and records, a
  * field's whole text where it is one row or its width or look is
- * another and the paragraphs an edit is in where it is MULTI, a
- * secret's text as it is counted over for its dots, and for each
- * record a 256th of its field's text and of its own bytes, which it
- * moves. The one that passes the bound is done whole, and the most
- * one does is an EDIT moved around eight runs put in since, ten
- * changes that lay out 2 * SCENE_FIELD_TEXT_MAX each: a present has
- * SCENE_FIELD_WORK and that worked over at the most. What it could
+ * another and the paragraphs an edit is in where it is MULTI; the
+ * text it stepped over a grapheme at a time, a secret's for its dots
+ * and, after each change an edit makes, the paragraph before each end
+ * of the selection that is beside a byte that is not ASCII, to bring
+ * that end to a grapheme's edge; and for each record a 256th of its
+ * field's text and of its own bytes, which it moves. A text with
+ * nothing to shape, empty lines, is laid out with nothing counted,
+ * and the ring's 5,000 puts of one are a tenth of a second. The one
+ * that passes the bound is done whole, and the most one does is an
+ * EDIT moved around eight runs put in since, ten changes that each
+ * lay out 2 * SCENE_FIELD_TEXT_MAX and step over as much for each end
+ * of the selection: a present has SCENE_FIELD_WORK and that worked
+ * over at the most. What it could
  * not know is dropped with a line on the log: an EDIT against a
  * revision older than the last 32 edits, one whose range was put into
  * in more than 8 places since, one whose range ends past the text or
@@ -581,8 +587,8 @@ struct scene_state {    /* 40 bytes */
 /* What a client does to a field of its ("Fields"). */
 #define SCENE_FIELD_EDIT 1   /* bytes start..end of the text as it was at revision become */
                              /* the bytes; with end 0, the bytes go before the text */
-#define SCENE_FIELD_INSERT 2 /* the bytes in place of the selection, as the person's own */
-                             /* edit, which undoes: a paste */
+#define SCENE_FIELD_INSERT 2 /* the bytes in place of the selection, as far as the field */
+                             /* has room, as the person's own edit, which undoes: a paste */
 #define SCENE_FIELD_FOCUS 3  /* the field is its client's chosen one, with all of its */
                              /* text selected when start is SCENE_FIELD_ALL */
 #define SCENE_FIELD_BLUR   4 /* it is chosen no more, if it was */
