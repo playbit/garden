@@ -4,7 +4,9 @@ The last part of step 5 of [the UI system](../ui_plan.md): a text field
 is a node the compositor holds, draws and edits
 ([the protocol](../m4.md), "Fields"). Before is Garden `406a49f1`,
 [the menus](ui-menus.md). After is `2fde36d5`. The same compiler built
-both.
+both. A review's fixes followed, `8ff5728b` to `f88361b9`: the engine's
+tables ("A typed character, and a draw", "The pointer in a long row")
+and the sizes are of those, and the other series were not taken again.
 
 ## The machines
 
@@ -30,12 +32,12 @@ six boots, then the least and the most.
 
 | The text | Rows | Put in whole | Typed at the end | Typed in the middle | A draw's 8 rows, 245 glyphs |
 |---|---:|---:|---:|---:|---:|
-| 4 KiB, paragraphs of 600 bytes | 131 | 1,797 (1,770–1,929) | 161 (157–165) | 193 (188–207) | 79 (74–81) |
-| 16 KiB, paragraphs of 600 bytes | 526 | 5,375 (5,073–5,534) | 51 (48–52) | 203 (196–207) | 76 (75–80) |
-| 64 KiB, paragraphs of 600 bytes | 2,099 | 21,515 (21,173–22,101) | 9 (9–9) | 213 (200–216) | 77 (72–78) |
-| 4 KiB, one paragraph | 130 | 1,512 (1,364–1,728) | 1,316 (1,274–1,341) | 1,316 (1,282–1,342) | 75 (72–78) |
-| 16 KiB, one paragraph | 517 | 6,049 (5,524–6,411) | 5,223 (5,123–5,280) | 5,209 (5,129–5,353) | 75 (72–78) |
-| 64 KiB, one paragraph | 2,067 | 24,041 (22,963–24,768) | 20,836 (20,449–21,017) | 20,974 (20,666–21,170) | 78 (73–80) |
+| 4 KiB, paragraphs of 600 bytes | 131 | 1,744 (1,672–1,881) | 156 (153–171) | 195 (188–203) | 77 (73–80) |
+| 16 KiB, paragraphs of 600 bytes | 526 | 5,215 (5,166–5,538) | 49 (48–52) | 198 (189–212) | 73 (71–78) |
+| 64 KiB, paragraphs of 600 bytes | 2,099 | 21,026 (20,556–22,754) | 9 (9–9) | 205 (200–215) | 74 (72–78) |
+| 4 KiB, one paragraph | 130 | 1,481 (1,406–1,569) | 1,285 (1,247–1,346) | 1,282 (1,269–1,306) | 74 (71–75) |
+| 16 KiB, one paragraph | 517 | 5,946 (5,789–6,229) | 5,199 (5,052–5,340) | 5,189 (4,973–5,217) | 74 (71–79) |
+| 64 KiB, one paragraph | 2,067 | 24,283 (23,237–25,457) | 20,573 (20,146–20,999) | 20,781 (20,401–20,970) | 76 (72–86) |
 
 A typed character lays out its paragraph again and no other, so its
 cost is the paragraph's length and not the text's: 0.2 ms in a
@@ -43,9 +45,9 @@ paragraph of 600 bytes whatever is around it, and 0.32 µs a byte of
 the paragraph, 21 ms in one of 64 KiB, which is more than a frame.
 The end of a text in short paragraphs is a short last paragraph: 9 µs
 where it holds a few bytes. A draw shapes the rows that show and
-nothing else, 75 to 80 µs for eight rows whatever the text's size;
+nothing else, 73 to 77 µs for eight rows whatever the text's size;
 nothing of a row is kept from one draw to the next. Putting a text in
-whole is 0.33 to 0.44 µs a byte.
+whole is 0.32 to 0.43 µs a byte.
 
 This is the number for where a field ends and a canvas begins
 ([the plan's](../ui_plan.md) open question 1). A composer, a note and
@@ -55,6 +57,59 @@ as one line of tens of kilobytes is past a frame a key. What would
 move that: laying out from the row the edit is in and stopping where
 the rows come out as they were, which makes a keystroke the cost of a
 row or two.
+
+## The pointer in a long row
+
+The same program, then: a field of one line holds one row of 1, 4, 16
+and 64 KiB, of words of five letters and of one word, and is given a
+press in its middle, a move of the pointer with the button held, a
+second press there, which selects a word, and Alt-Left. Before is
+`4f04ec05`, the fields as the review met them, three boots; after is
+`8ff5728b`, six; turn and turn about, the load between 2.6 and 3.6.
+Microseconds, the median, then the least and the most.
+
+| One row of words | A press | A move, button held | A second press | A word back |
+|---|---:|---:|---:|---:|
+| 1 KiB, before | 1,825 (1,794–1,913) | 1,835 (1,819–1,878) | 1,819 (1,807–1,857) | 791 (772–860) |
+| 1 KiB, after | 960 (929–990) | 944 (914–960) | 968 (941–984) | 638 (621–659) |
+| 4 KiB, before | 17,408 (16,849–17,436) | 17,390 (16,611–17,740) | 17,498 (16,840–18,162) | 2,957 (2,936–2,998) |
+| 4 KiB, after | 3,813 (3,718–4,064) | 3,782 (3,673–3,899) | 3,842 (3,763–4,005) | 2,516 (2,484–2,618) |
+| 16 KiB, before | 230,250 (225,576–234,182) | 231,510 (231,049–235,694) | 238,023 (230,030–241,200) | 11,039 (10,890–11,250) |
+| 16 KiB, after | 15,175 (14,982–15,835) | 14,963 (14,744–15,593) | 15,225 (14,941–15,586) | 10,148 (10,035–10,356) |
+| 64 KiB, before | 3,539,238 (3,526,063–3,806,423) | 3,577,609 (3,543,897–3,684,268) | 3,561,975 (3,559,655–3,730,584) | 45,427 (44,700–45,454) |
+| 64 KiB, after | 58,750 (57,587–62,673) | 60,170 (57,666–60,841) | 60,516 (57,905–64,785) | 40,302 (38,807–41,516) |
+
+| One row of one word | A press | A move, button held | A second press | A word back |
+|---|---:|---:|---:|---:|
+| 1 KiB, before | 1,743 (1,707–1,772) | 1,747 (1,715–1,768) | 9,349 (9,172–9,630) | 8,370 (8,367–8,722) |
+| 1 KiB, after | 866 (845–885) | 863 (844–885) | 874 (857–900) | 575 (564–596) |
+| 4 KiB, before | 16,734 (16,634–17,279) | 16,750 (16,660–17,351) | 140,067 (137,542–140,607) | 126,071 (126,046–127,279) |
+| 4 KiB, after | 3,408 (3,321–3,551) | 3,415 (3,310–3,526) | 3,464 (3,381–3,601) | 2,289 (2,232–2,372) |
+| 16 KiB, before | 228,634 (226,138–229,962) | 231,394 (228,980–246,877) | 2,211,712 (2,202,143–2,218,802) | 1,997,195 (1,994,577–2,009,968) |
+| 16 KiB, after | 13,817 (13,447–14,104) | 13,914 (13,573–14,304) | 13,973 (13,754–14,347) | 9,362 (8,846–9,724) |
+| 64 KiB, before | 3,520,859 (3,495,048–3,534,474) | 3,544,788 (3,498,359–3,553,547) | 35,393,146 (34,922,439–35,486,790) | 31,623,518 (31,553,128–31,890,504) |
+| 64 KiB, after | 55,058 (52,276–56,335) | 54,103 (52,838–55,444) | 54,457 (53,283–56,116) | 36,320 (35,700–37,948) |
+
+Before, the byte under the pointer was found by walking the row's
+glyphs for each glyph, and a word's edge by walking from the
+paragraph's start for each grapheme: a press went by the square of
+its row's length, 3.5 s in a row of 64 KiB, and a second press in one
+word of that length 35 s, with the compositor answering nothing
+meanwhile. After, each is one walk, and what is left is the shaping:
+a press shapes its row three times, for the byte under it and for the
+two places its reveal asks of, 0.9 µs a byte of the row, and a word's
+move twice, 0.6 µs a byte. A row of 16 KiB is a frame's time a press,
+and one of 64 KiB four frames'. A row of a field of many rows is as
+wide as its field, some 30 bytes here, and none of this is met there.
+
+What would move it: keeping the row's shaped run from the press to
+the reveal, which a row cache would do
+([the plan](../ui_plan.md), 3.10, left out).
+
+`tests.fieldclient` keeps a line of 4,096 bytes in a field on the
+display for 300 frames while a box beside it changes colour: the
+compositor's composites averaged 6 ms, where a draw shapes the row
+whole.
 
 ## What a program is told
 
@@ -133,17 +188,17 @@ change does not touch `sv` or the cell runtime.
 
 | Bytes | Before | After |
 |---|---:|---:|
-| Home's types, declarations and functions in C | 11,674,104 | 12,139,511 |
-| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,809,128 | 11,243,428 |
-| Home's binary | 975,348 | 1,015,588 |
-| The gallery's types, declarations and functions in C | 1,745,115 | 1,857,044 |
-| The gallery's binary | 347,916 | 373,380 |
-| The compositor's types, declarations and functions in C | 8,936,186 | 9,444,640 |
-| The compositor's binary | 773,916 | 877,756 |
-| The compositor's zeroed data | 75,850,000 | 84,711,232 |
-| Home's zeroed data | 84,074,352 | 92,343,424 |
+| Home's types, declarations and functions in C | 11,674,104 | 12,198,245 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,809,128 | 11,299,799 |
+| Home's binary | 975,348 | 1,022,812 |
+| The gallery's types, declarations and functions in C | 1,745,115 | 1,858,458 |
+| The gallery's binary | 347,916 | 373,636 |
+| The compositor's types, declarations and functions in C | 8,936,186 | 9,505,428 |
+| The compositor's binary | 773,916 | 886,252 |
+| The compositor's zeroed data | 75,850,000 | 84,777,760 |
+| Home's zeroed data | 84,074,352 | 92,409,968 |
 
-Home's functions are 434,300 bytes more, with 2.39 million left. The
+Home's functions are 490,671 bytes more, with 2.33 million left. The
 engine, its drawing and its telling are new in the display's owner,
 and the kit's own editing, which they replace, was smaller: it edited
 one line. A function that is given a block or that sends is compiled
