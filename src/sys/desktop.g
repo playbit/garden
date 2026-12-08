@@ -777,11 +777,9 @@ fn pointerhit -> std.scene.host.Hit = {
 -- Hit h as an open chain leaves it: none when it is no surface's.
 fn chained h std.scene.host.Hit -> std.scene.host.Hit = if std.scene.host.chain () && !h.above then std.scene.host.Hit { slot = -1 } else h
 
--- The chain is ended, and its programs told.
-fn endchain c ref Caps = {
-  if std.scene.store.endall () then std.scene.host.dirty = true
-  std.scene.host.tellends c.peers
-}
+-- The chain is ended: a frame is due without it, and its programs are
+-- told once, after the record (oninput), as of a scroll.
+fn endchain = { if std.scene.store.endall () then std.scene.host.dirty = true }
 
 -- The keys that were pressed while a chain was open, a bit a code: the
 -- compositor's until they are up.
@@ -936,9 +934,11 @@ fn modifier code u32, down bool = {
 fn oninput c ref Caps, r InputRecord = {
   input c r
   scrolltell c
+  std.scene.host.tellends c.peers
 }
 
--- oninput's record, but for telling a client of a scroll.
+-- oninput's record, but for telling a client of a scroll and the
+-- programs of the surfaces the record ended.
 fn input c ref Caps, r InputRecord = {
   use std.scene.host std.scene
   lastinput = r.time
@@ -965,7 +965,7 @@ fn input c ref Caps, r InputRecord = {
         grab = host.pick pointerx pointery (-1)
         if host.chain () && !grab.above then {
           grab = host.Hit { slot = -1 }
-          endchain c
+          endchain ()
         }
         repoint c grab r.time false
       }
@@ -1012,7 +1012,7 @@ fn input c ref Caps, r InputRecord = {
     if treeheld && modifiers != before then host.dirty = true
     if scalekey c r then return
     if chainkey r then {
-      if r.value == 1 && r.code == KEY_ESC then endchain c
+      if r.value == 1 && r.code == KEY_ESC then endchain ()
       return
     }
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
