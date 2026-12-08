@@ -702,12 +702,13 @@ fn untake k int = {
 -- the client's (FieldVerb): NoReason, or why the record is refused. A
 -- record is refused for what its program could have known was wrong: a
 -- node that is no field of its, a part of a text it is not being told,
--- a revision its field never had, an edit's end before its start,
--- bytes a field does not hold, a word its verb does not read that is
--- not zero. What it could not know is no refusal, and is dropped with
--- a line: an edit against a revision too old to follow, one whose
--- range is not on the text's code points, or one the field has no
--- room for.
+-- a revision its field never had, an edit's end before its start, an
+-- edit's bytes that a field does not hold, a word its verb does not
+-- read that is not zero. What it could not know is no refusal, and is
+-- dropped with a line: an edit against a revision too old to follow,
+-- one whose range is not on the text's code points, or one the field
+-- has no room for, and an insert, whose bytes are a clipboard's, that
+-- is not text the field holds.
 fn fielddone k int, d FieldDone, s str -> RefusalReason = {
   let ranged = d.verb == FieldEdit
   let counted = ranged || d.verb == FieldRead
