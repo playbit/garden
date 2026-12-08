@@ -4,7 +4,10 @@
 glyph runs ([the UI system](../ui_plan.md), section 6), where it was a
 bitmap face the scene drew from TEXT nodes, a cell a character. Before
 is Garden `97a7c244`, [scrollbars](ui-scrollbars.md). After is this
-change. The same compiler built both.
+change as it was first reviewed, `29616e20`: what the review changed
+after it, a check or two at each description and less than a kilobyte
+of Home's binary and of the gallery's, was not measured again. The
+same compiler built both.
 
 **The owner's turn is the same, and the frame's other side is not.**
 The display's owner takes as long to draw a frame of Home in Inter as
