@@ -3,12 +3,18 @@
 -- std.scene.store, placed into a frame, drawn with std.paint onto a
 -- target of binary16, whose pixels are read back as they are.
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenescopes.g.bin
+-- run: scene: a frame has no room for a group's rounded clip: drawn without
+-- run: scene: a frame has no room for a group's picture: drawn without
+-- run: scenescopes: a group that takes input and one that scrolls were not picked in their own cut corners, 64 things apart under a group at a half had no picture and a 65th gave them one, a fade inside a fade left a quarter, a shadow's reach was in its group's picture, and a group clipped to nothing took no rounded clip
+-- run: scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's
+-- run: scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box <n> millionths, and a node a put gave another parent was there at once
 -- run: scenescopes: two half-opaque boxes that overlap under a half-opaque group were one picture at half, and two that do not were each drawn at half with no picture
 -- run: scenescopes: a group's rounded clip cut its corners, its radii of 1000 cut to half its side, one inside another cut what the other left, and one inside two was a picture that all three cut, for the pointer too
 -- run: scenescopes: a frame with no such group made no target, and an opacity on a box, a group's color beyond its alpha and the radii of a group that does not clip were refused
 -- run: scenescopes: at two pixels a unit the group's picture began at its own pixel and was drawn where the group is
 -- run: scenescopes: a group at a half with a box over another, inside a rounded clip, and one that clips to its own corners too, were cut by each clip once: every pixel within <n> ten-thousandths of a box at a half there, <n> of them on an edge
 -- run: scenescopes: an opacity a put gave a group by a curve came from none by way of three quarters to a half, and one a put took went back the same way
+-- run: scenescopes: a picture that grew past its target's side had a larger one, a group with a picture inside one with a picture was drawn at a quarter, and of nine groups that each need a picture the ninth was drawn with its opacity on each box
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -28,6 +34,165 @@ fn pixel x int, y int -> u64 = load u64 px[0..65536] (y * 1024 + x * 8)
 
 fn alpha x int, y int -> float = std.scene.store.unhalf (pixel x y >> 48)
 fn put n std.scene.Node -> bool = std.scene.store.put 0 n "" 0 std.scene.NoReason == std.scene.NoReason
+fn putin k int, n std.scene.Node -> bool = std.scene.store.put k n "" 0 std.scene.NoReason == std.scene.NoReason
+
+-- Scene k placed as frame id, which nothing draws.
+fn placed k int, id int = {
+  use std.scene.store
+  store.open frame id 1 1 1
+  store.advance k (u64 id)
+  store.place frame k std.paint.Clip { 0, 0, 400, 400, 0 } 0
+  frame.drawn = frame.rows.len
+}
+
+-- Scenes 1 to 4 with nothing in them, and none of them shown by
+-- another.
+fn cleared = {
+  for k in 1..5 {
+    use std.scene.store
+    store.mounts[k] = store.Mount { }
+    for id in 1..120 { let _ = store.delete k (u32 id) }
+  }
+}
+
+-- Eight groups at a half in scene k, ids from first, each over two
+-- boxes that overlap: the eight pictures a frame has.
+fn eight k int, first int = {
+  for q in 0..8 {
+    use std.scene
+    let g = u32 (first + q * 3)
+    assert putin k scene.Node { id = g, kind = scene.Group, order = u32 q, x = f32 (10 + q * 8), y = 60, flags = scene.NODE_OPACITY, color = HALF }
+    assert putin k scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 4, h = 4, color = WHITE }
+    assert putin k scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, w = 4, h = 4, color = WHITE }
+  }
+}
+
+-- What the store does where nothing needs to be drawn to say it, in
+-- scenes 1 to 4: 1 and 4 a display owner's, 2 and 3 scenes it shows.
+fn edges = {
+  use std.scene std.scene.store
+  for k in 1..5 { store.make k }
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 20, h = 20, radii = scene.round 10, flags = scene.NODE_INPUT }
+  assert putin 1 scene.Node { id = 2, kind = scene.Group, x = 40, w = 20, h = 20, radii = scene.round 10, flags = scene.NODE_SCROLL, contenth = 300 }
+  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Box, w = 20, h = 300, color = WHITE }
+  placed 1 1
+  assert store.pick frame 0.5 0.5 (-1) < 0 && store.pick frame 10.5 10.5 (-1) == 0 && store.pick frame 40.5 0.5 0 < 0 && store.pick frame 50.5 10.5 0 == 1
+  cleared ()
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  for i in 0..64 {
+    assert putin 1 scene.Node { id = u32 (i + 2), parent = 1, kind = scene.Box, order = u32 i, x = f32 (i % 16 * 4), y = f32 (i / 16 * 4), w = 3, h = 3, color = WHITE }
+  }
+  placed 1 2
+  assert frame.scopen == 0 && frame.rows[1].fade == 0.5 && frame.rows[64].fade == 0.5
+  assert putin 1 scene.Node { id = 66, parent = 1, kind = scene.Box, order = 64, y = 40, w = 3, h = 3, color = WHITE }
+  placed 1 3
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.rows[1].fade == 0
+  cleared ()
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 3, parent = 2, kind = scene.Box, w = 8, h = 8, color = WHITE }
+  assert putin 1 scene.Node { id = 4, kind = scene.Group, order = 1, x = 40, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 5, parent = 4, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 6, parent = 5, kind = scene.Box, w = 8, h = 8, color = WHITE }
+  assert putin 1 scene.Node { id = 7, parent = 5, kind = scene.Box, order = 1, x = 4, w = 8, h = 8, color = WHITE }
+  assert putin 1 scene.Node { id = 8, kind = scene.Group, order = 2, y = 100, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 9, parent = 8, kind = scene.Box, x = 60, w = 10, h = 10, color = WHITE, blur = 4 }
+  assert putin 1 scene.Node { id = 10, parent = 8, kind = scene.Box, order = 1, x = 60, w = 10, h = 10, color = WHITE }
+  assert putin 1 scene.Node { id = 11, kind = scene.Group, order = 3, x = 5000, w = 20, h = 20, radii = scene.round 4 }
+  placed 1 4
+  assert frame.rows[2].fade == 0.75 && frame.scopen == 2 && frame.scopes[0].used && frame.scopes[0].fade == 0.75 && frame.scopes[0].px == 40 && frame.scopes[0].pw == 12
+  assert frame.scopes[1].used && frame.scopes[1].px == store.under (float (60 - std.paint.REACH * 4 - 1)) && frame.scopes[1].px < 56 && frame.grouprounds == 0
+  print "scenescopes: a group that takes input and one that scrolls were not picked in their own cut corners, 64 things apart under a group at a half had no picture and a 65th gave them one, a fade inside a fade left a quarter, a shadow's reach was in its group's picture, and a group clipped to nothing took no rounded clip\n"
+  cleared ()
+  assert putin 1 scene.Node { id = 1, kind = scene.Cell, w = 100, h = 100, radii = scene.round 20, cell = 12 }
+  assert putin 1 scene.Node { id = 2, kind = scene.Cell, order = 1, x = 100, w = 100, h = 100, radii = scene.round 20, cell = 13 }
+  for i in 0..17 {
+    assert putin 2 scene.Node { id = u32 (i + 1), kind = scene.Group, order = u32 i, w = 10, h = 10, radii = scene.round 2 }
+  }
+  assert putin 3 scene.Node { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  store.mounts[2] = store.Mount { 1, 1 }
+  store.mounts[3] = store.Mount { 1, 2 }
+  placed 1 5
+  assert frame.grouprounds == 16 && frame.cellrounds == 2 && store.pick frame 101.5 1.5 (-1) < 0 && store.pick frame 150.5 50.5 (-1) >= 0
+  for i in 0..17 { let _ = store.delete 2 (u32 (i + 1)) }
+  store.mounts[3] = store.Mount { }
+  let _ = store.delete 1 2
+  assert putin 2 scene.Node { id = 100, kind = scene.Group, order = 9, w = 100, h = 100, radii = scene.round 1 }
+  assert putin 2 scene.Node { id = 101, parent = 100, kind = scene.Group, w = 100, h = 100, radii = scene.round 1, flags = scene.NODE_INPUT }
+  assert putin 2 scene.Node { id = 102, parent = 101, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  placed 1 6
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].forced && store.pick frame 2.5 2.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
+  eight 2 1
+  placed 1 7
+  assert frame.scopen == 8 && store.pick frame 2.5 2.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0 && frame.rows[frame.rows.len - 1].clip.round / 256 == 1
+  for id in 22..25 { let _ = store.delete 2 (u32 id) }
+  assert putin 2 scene.Node { id = 103, parent = 101, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 2 scene.Node { id = 104, parent = 103, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  assert putin 2 scene.Node { id = 105, parent = 103, kind = scene.Box, order = 1, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  placed 1 70
+  assert frame.scopen == 8 && frame.scopes[7].used && frame.scopes[7].outer.round / 256 == 1 && store.pick frame 2.5 2.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
+  cleared ()
+  assert putin 4 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
+  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 scene.Node { id = 3, parent = 2, kind = scene.Group, w = 100, h = 100, radii = scene.round 2, flags = scene.NODE_INPUT }
+  assert putin 4 scene.Node { id = 4, parent = 3, kind = scene.Box, w = 100, h = 100, flags = scene.NODE_INPUT }
+  placed 4 8
+  assert frame.scopen == 0 && store.pick frame 3.5 3.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
+  cleared ()
+  assert putin 4 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
+  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 30 }
+  assert putin 4 scene.Node { id = 3, parent = 2, kind = scene.Cell, w = 100, h = 100, radii = scene.round 1, cell = 12 }
+  assert putin 3 scene.Node { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  store.mounts[3] = store.Mount { 4, 3 }
+  placed 4 9
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].forced && store.pick frame 3.5 3.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
+  cleared ()
+  eight 4 50
+  assert putin 4 scene.Node { id = 1, kind = scene.Group, order = 9, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 scene.Node { id = 3, parent = 2, kind = scene.Cell, w = 100, h = 100, radii = scene.round 30, cell = 12 }
+  assert putin 3 scene.Node { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  store.mounts[3] = store.Mount { 4, 3 }
+  placed 4 90
+  assert frame.scopen == 8 && store.pick frame 3.5 3.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0 && frame.rows[frame.rows.len - 1].clip.round % 256 == 1 && frame.rows[frame.rows.len - 1].clip.round / 256 > 7
+  cleared ()
+  eight 4 50
+  assert putin 4 scene.Node { id = 1, kind = scene.Group, order = 9, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 scene.Node { id = 3, parent = 2, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 4 scene.Node { id = 4, parent = 3, kind = scene.Cell, w = 100, h = 100, radii = scene.round 30, cell = 12 }
+  assert putin 3 scene.Node { id = 1, kind = scene.Box, w = 100, h = 100, color = WHITE, flags = scene.NODE_INPUT }
+  store.mounts[3] = store.Mount { 4, 4 }
+  placed 4 10
+  assert frame.scopen == 8 && store.pick frame 3.5 3.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0 && frame.rows[frame.rows.len - 1].clip.round % 256 == 1
+  print "scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's\n"
+  cleared ()
+  for i in 0..20 {
+    assert putin 1 scene.Node { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = 0x3B80000000000000 }
+  }
+  assert putin 1 scene.Node { id = 21, parent = 20, kind = scene.Cell, w = 100, h = 100, cell = 12 }
+  for i in 0..31 {
+    assert putin 2 scene.Node { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = 0x3B80000000000000 }
+  }
+  assert putin 2 scene.Node { id = 32, parent = 31, kind = scene.Box, w = 10, h = 10, color = WHITE }
+  store.mounts[2] = store.Mount { 1, 21 }
+  placed 1 11
+  let left = int ((1.0 - float frame.rows[frame.rows.len - 1].fade) * 1000000.0)
+  assert frame.scopen == 0 && left > 37100 && left < 37300
+  cleared ()
+  assert putin 4 scene.Node { id = 1, kind = scene.Group, x = 50, y = 50 }
+  assert putin 4 scene.Node { id = 2, kind = scene.Box, order = 1, x = 80, y = 80, w = 10, h = 10, color = WHITE }
+  placed 4 12
+  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Box, x = 30, y = 30, w = 10, h = 10, color = WHITE, curve = scene.Linear, duration = 1000 }
+  placed 4 13
+  assert frame.rows[1].x == 80 && frame.rows[1].y == 80
+  assert putin 4 scene.Node { id = 2, parent = 1, kind = scene.Box, x = 40, y = 30, w = 10, h = 10, color = WHITE, curve = scene.Linear, duration = 1000 }
+  placed 4 14
+  placed 4 44
+  assert frame.rows[1].x > 84 && frame.rows[1].x < 86
+  cleared ()
+  print "scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box " left " millionths, and a node a put gave another parent was there at once\n"
+}
 
 -- The scene placed and drawn as frame id at the display's tick and at
 -- scale pixels a unit, and read back.
@@ -45,7 +210,7 @@ fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
 -- The frames the test shows, one after another: main draws each from
 -- one place, since what draws a frame is compiled into every place
 -- that calls it, and is large.
-const STEPS int = 10
+const STEPS int = 14
 
 -- The display's tick of frame step, and its pixels a unit.
 fn tick step int -> u64 = if step < 5 then u64 (step + 1) else if step == 5 then 100 else if step == 6 then 130 else if step == 7 then 162 else if step == 8 then 192 else 224
@@ -106,6 +271,22 @@ fn before step int = {
   } else if step == 8 then {
     assert put scene.Node { id = 1, kind = scene.Group, curve = scene.Linear, duration = 1000 }
     store.advance 0 163
+  } else if step == 10 then {
+    assert put scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  } else if step == 11 then {
+    assert put scene.Node { id = 2, parent = 1, kind = scene.Box, x = 4, y = 4, w = 90, h = 24, color = OPAQUE | RED }
+  } else if step == 12 then {
+    assert put scene.Node { id = 4, parent = 1, kind = scene.Group, order = 2, x = 50, y = 30, flags = scene.NODE_OPACITY, color = HALF }
+    assert put scene.Node { id = 5, parent = 4, kind = scene.Box, w = 12, h = 12, color = WHITE }
+    assert put scene.Node { id = 6, parent = 4, kind = scene.Box, order = 1, x = 8, y = 8, w = 12, h = 12, color = WHITE }
+  } else if step == 13 then {
+    for id in 1..7 { let _ = store.delete 0 (u32 id) }
+    for q in 0..9 {
+      let g = u32 (q * 3 + 1)
+      assert put scene.Node { id = g, kind = scene.Group, order = u32 q, x = f32 (2 + q * 12), y = 4, flags = scene.NODE_OPACITY, color = HALF }
+      assert put scene.Node { id = g + 1, parent = g, kind = scene.Box, w = 6, h = 6, color = OPAQUE | RED }
+      assert put scene.Node { id = g + 2, parent = g, kind = scene.Box, order = 1, x = 2, y = 2, w = 6, h = 6, color = OPAQUE | RED }
+    }
   }
 }
 
@@ -118,9 +299,9 @@ fn after step int = {
     assert pixel 72 8 == 0x3800000000003800 && pixel 88 8 == 0x3800380000000000
     print "scenescopes: two half-opaque boxes that overlap under a half-opaque group were one picture at half, and two that do not were each drawn at half with no picture\n"
   } else if step == 1 then {
-    assert frame.scopen == 2 && frame.scopes[1].forced && frame.scopes[1].used && store.targets[1].w == 64 && frame.roundn == 6
+    assert frame.scopen == 2 && frame.scopes[1].forced && frame.scopes[1].used && store.targets[1].w == 64 && frame.grouprounds == 6
     assert pixel 0 40 == 0 && pixel 10 50 == WHITE && alpha 1 45 > 0 && alpha 1 45 < 1
-    assert store.pick frame 10.5 50.5 (-1) >= 0 && store.pick frame 0.5 40.5 (-1) < 0 && frame.rounds[0].radii[0] == 10
+    assert store.pick frame 10.5 50.5 (-1) >= 0 && store.pick frame 0.5 40.5 (-1) < 0 && frame.rounds[store.SCENES].radii[0] == 10
     assert alpha 32 46 < 0.5 && alpha 43 44 < 0.5 && pixel 37 50 == WHITE
     assert alpha 64 46 < 0.5 && alpha 75 44 < 0.5 && pixel 69 50 == WHITE
     assert store.pick frame 37.5 50.5 (-1) >= 0 && store.pick frame 43.5 44.5 (-1) < 0 && store.pick frame 32.5 46.5 (-1) < 0
@@ -139,7 +320,7 @@ fn after step int = {
     assert pixel 27 10 == 0 && pixel 28 8 == 0x3400000000003400 && pixel 45 25 == 0x3600340000003000 && pixel 63 43 == 0x3400340000000000 && pixel 64 43 == 0 && pixel 70 50 == 0
     print "scenescopes: at two pixels a unit the group's picture began at its own pixel and was drawn where the group is\n"
   } else if step == 4 then {
-    assert frame.scopen == 2 && frame.scopes[0].used && !frame.scopes[0].forced && frame.scopes[1].used && !frame.scopes[1].forced && frame.roundn == 6
+    assert frame.scopen == 2 && frame.scopes[0].used && !frame.scopes[0].forced && frame.scopes[1].used && !frame.scopes[1].forced && frame.grouprounds == 6
     var edge = 0
     var worst = float 0
     for y in 6..59 {
@@ -159,9 +340,25 @@ fn after step int = {
     assert frame.scopen == 1 && alpha 8 8 > 0.74 && alpha 8 8 < 0.76
   } else if step == 7 then {
     assert frame.scopen == 1 && pixel 8 8 == 0x3800000000003800 && pixel 20 20 == 0x3800380000000000
-  } else {
+  } else if step == 9 then {
     assert frame.scopen == 0 && store.targets[0].w == 0 && pixel 8 8 == OPAQUE | RED
     print "scenescopes: an opacity a put gave a group by a curve came from none by way of three quarters to a half, and one a put took went back the same way\n"
+  } else if step == 10 then {
+    assert frame.scopen == 1 && store.targets[0].w == 64 && pixel 8 8 == 0x3800000000003800
+  } else if step == 11 then {
+    assert frame.scopen == 1 && frame.scopes[0].pw == 90 && store.targets[0].w == 128 && store.targets[0].h == 64 && pixel 90 8 == 0x3800000000003800 && pixel 20 20 == 0x3800380000000000 && pixel 95 8 == 0
+  } else if step == 12 then {
+    assert frame.scopen == 2 && frame.scopes[0].used && frame.scopes[1].used && store.targets[1].w == 64
+    assert pixel 52 32 == 0x3400340034003400 && pixel 60 40 == 0x3400340034003400 && pixel 68 48 == 0x3400340034003400 && pixel 90 8 == 0x3800000000003800 && pixel 72 45 == 0
+  } else {
+    var used = 0
+    for q in 0..frame.scopen { if frame.scopes[q].used then used = used + 1 }
+    assert frame.scopen == 8 && used == 8 && store.targets[7].w == 64
+    for q in 0..8 {
+      assert pixel (5 + q * 12) 7 == 0x3800000000003800 && pixel (3 + q * 12) 5 == 0x3800000000003800
+    }
+    assert pixel 99 5 == 0x3800000000003800 && alpha 101 7 > 0.74 && alpha 101 7 < 0.76
+    print "scenescopes: a picture that grew past its target's side had a larger one, a group with a picture inside one with a picture was drawn at a quarter, and of nine groups that each need a picture the ninth was drawn with its opacity on each box\n"
   }
 }
 
@@ -177,6 +374,7 @@ fn main = {
     var objects = arr 1 store.Objects
     var fonts = paint.emoji.Fonts { }
     store.sync g objects[0] fonts 1
+    edges ()
     for step in 0..STEPS {
       before step
       shows g fonts target (step + 1) (tick step) (scale step)

@@ -99,7 +99,8 @@
  * after every tile, from the surface's place, which is its parent's origin
  * and scroll and its own x, y, as any node's: the group it hangs from is
  * its parent. Only the display clips it: no group around it, not its
- * client's tile, nor a CELL node's size and corners. w x h, neither zero,
+ * client's tile, nor a CELL node's size and corners; and no group around
+ * it fades it (below, "Scopes"). w x h, neither zero,
  * is the rectangle the compositor keeps on the display: a surface that
  * would pass an edge is moved to be SCENE_SURFACE_EDGE inside it, the
  * left and the top edge first when it is longer than the display. What is
@@ -204,33 +205,46 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  *
  * A group that clips, w and h both nonzero, clips to its radii too:
  * each is cut to half the shorter side, as a box's, and in a corner the
- * radii cut off the pointer reaches what is behind the group. The radii
- * move with a put's curve, as a box's do. A group that does not clip
- * has none: its radii are zero. A group's scroll bars end short of its
- * round corners.
+ * radii cut off the pointer reaches what is behind the group, as a
+ * wheel does over a group that scrolls. The radii move with a put's
+ * curve, as a box's do. A group that does not clip has none: its radii
+ * are zero. A group's scroll bars end short of its round corners.
  *
  * A group that says SCENE_NODE_OPACITY has an opacity, the alpha of its
  * color, whose other three numbers are zero; a group that does not say
- * so has no color. What is under the group is shown as one thing at
- * that opacity: a node that covers another under the group covers it as
- * it does at full opacity, and neither shows through the other, as each
- * would were its own color's alpha lowered. The opacity moves with a
- * put's curve, as a color does. It changes nothing of the input: a
- * group at opacity 0 takes the pointer as it does at 1.
+ * so has no color. What is under the group, less a SURFACE and what is
+ * under that, is shown as one thing at that opacity: a node that covers
+ * another under the group covers it as it does at full opacity, and
+ * neither shows through the other, as each would were its own color's
+ * alpha lowered. A GLYPH_RUN is one thing of these: where two glyphs of
+ * one run overlap they show through each other, as they do when the
+ * run's own ink has an alpha. The opacity moves with a put's curve, as
+ * a color does. It changes nothing of the input: a group at opacity 0
+ * takes the pointer as it does at 1.
  *
  * What it costs. The compositor draws what is under a group onto a
  * texture of its own, and that texture in its place, only where the
  * picture needs it: for a group whose opacity is under 1 when two of
  * the things under it that draw overlap, and for a group whose rounded
- * clip is inside two others. Any other group's opacity is multiplied
- * into each thing under it and its rounded clip into each thing's
- * coverage, and a frame with no group of the first two kinds has no
- * such texture and no pass for one. A frame has 16 rounded clips at
- * most, the CELL nodes' among them, and 8 such textures of 64 MiB
- * together. A group past those is drawn with a square clip, or with
- * its opacity on each thing under it, and the compositor's log says so
- * once. The glyphs of a COLOR_FONT are cut by a rounded clip's
- * rectangle and not by its corners. */
+ * clip is inside two others, as it does what a CELL node with radii
+ * shows inside two. Any other group's opacity is multiplied into each
+ * thing under it and its rounded clip into each thing's coverage, and a
+ * frame with no group of the first two kinds has no such texture and no
+ * pass for one.
+ *
+ * The limits are a frame's, for every scene it shows, taken in the
+ * order the nodes are drawn: 16 rounded clips for groups, and 8 such
+ * textures of 64 MiB together. A group past the clips is drawn with a
+ * square clip, and one past the textures with its opacity on each
+ * thing under it, or, where its rounded clip is inside two others, cut
+ * by those two and by its own rectangle, not its corners: so is a group
+ * whose rounded clip is inside two others and under which nothing
+ * draws, for the pointer. The compositor's log says each once. A CELL
+ * node's rounded clip is not among the 16, and what its scene draws is
+ * inside its corners whatever the frame is short of: one inside two
+ * rounded clips that is past the textures is cut by its own corners
+ * and the nearer of the two. The glyphs of a COLOR_FONT are cut by a
+ * rounded clip's rectangle and not by its corners. */
 
 /* Motion. A put of a node that is already there moves each thing of it
  * the put changes, by the put's curve: its position, its size, its
@@ -290,7 +304,8 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
                            /* glyph run: bounds; cell: the tile; surface: what is kept */
                            /* on the display */
     float    radii[4];     /* box, cell, group: the corners' radii, from the top left clockwise */
-    uint64_t color;        /* box: a COLOR paint's fill; text, outline, glyph run: the ink */
+    uint64_t color;        /* box: a COLOR paint's fill; text, outline, glyph run: the ink; */
+                           /* group: with SCENE_NODE_OPACITY, its opacity as the alpha */
     uint64_t border_color; /* box: its border's */
     float    border;       /* box: the border's width; 0 for none */
     uint32_t paint;        /* box: SCENE_PAINT_* */

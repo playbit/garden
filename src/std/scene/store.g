@@ -1671,12 +1671,13 @@ type Placed = rec
   fade f32
 
 -- A group whose content a frame draws as one picture (cell/scene.h,
--- "Scopes"): the rows of what is in it, first up to end; the clip its
--- picture is drawn inside, the group's parent's, and the clip of what
--- is in it; how much of it the group's opacity takes away; whether it
--- is one because its rounded clip is inside another; and, once the
--- walk has left it, whether it has a picture (used) and the picture's
--- first pixel in the frame and its size in pixels.
+-- "Scopes"): its rows, the group's own and those of what is in it,
+-- first up to end; the clip its picture is drawn inside, the group's
+-- parent's, and the clip of what is in it; how much of it the group's
+-- opacity takes away; whether it is one because its rounded clip, or
+-- that of the CELL node it is of, is inside two others (forced); and,
+-- once the walk has left it, whether it has a picture (used) and the
+-- picture's first pixel in the frame and its size in pixels.
 type Scope = rec
   first int,
   end int,
@@ -1699,6 +1700,12 @@ const TARGETS int = 8
 const TARGET_BYTES int = 67108864
 const TARGET_SIDE int = 64
 
+-- How many rounded clips a frame has for its groups. A CELL node's is
+-- not among them: each scene is shown by one CELL node at most, and a
+-- frame has a rounded clip for each, the first SCENES of its rounds,
+-- so that no program's groups take a tile's corners from it.
+const GROUP_ROUNDS int = 16
+
 -- Frame id frozen: the scenes' nodes where their motions have them, in
 -- the order they are drawn, each with its place, its clip and the
 -- rounded clip it is inside; drawn rows of them are drawn, any after
@@ -1709,6 +1716,11 @@ const TARGET_SIDE int = 64
 -- the scale is by then; faces are the font resources' cells. It has
 -- room for a row of every node of every scene and, past those, for the
 -- bars' rows (placebars): three an axis, two axes, of BARS groups, 48.
+-- rounds are its rounded clips, the CELL nodes' and then the groups',
+-- roundn of them up to the last one taken. scopes has room for every
+-- group or CELL node the walk can be inside at once, DEPTH_MAX of the
+-- display owner's scene and DEPTH_MAX of one it shows, and for the
+-- TARGETS it has left that have a picture.
 type Frame = rec
   id int,
   rows buffer 28720 Placed,
@@ -1718,9 +1730,11 @@ type Frame = rec
   ux f32,
   uy f32,
   faces arr 192 text.Face,
-  rounds arr 16 paint.Round,
+  rounds arr 23 paint.Round,
   roundn int,
-  scopes arr 48 Scope,
+  cellrounds int,
+  grouprounds int,
+  scopes arr 72 Scope,
   scopen int,
   targetbytes int
 
@@ -1731,6 +1745,9 @@ fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
   f.ux = ux
   f.uy = uy
   f.roundn = 0
+  f.cellrounds = 0
+  f.grouprounds = 0
+  for c in 0..SCENES { f.rounds[c] = paint.Round { } }
   f.scopen = 0
   f.targetbytes = 0
   f.above = 0
@@ -1789,8 +1806,10 @@ type Walk = rec
 -- scroll group whose bars show, the bars to place after what is in it
 -- (bar is one more than its index) and, for a group that may need a
 -- picture, the entry that ends its scope after those (close is one more
--- than the scope's index), per level.
-global walks arr 136 Walk = arr 136 Walk
+-- than the scope's index), per level: a sibling and a scope's end for
+-- each of the 2 * DEPTH_MAX levels the walk can be inside, the display
+-- owner's scene and one it shows, the bars of BARS groups, and a child.
+global walks arr 144 Walk = arr 144 Walk
 
 -- Scene k into frame f's rows after those placed, from the origin of
 -- clip, which is what is visible of it, each row's tree record in
@@ -1917,15 +1936,21 @@ fn walk f ref Frame, region u32 = {
       let most = paint.low w h / 2
       for c in 0..4 { if radii[c] > most then radii[c] = most }
       let rounded = (radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0) && cl.x1 > cl.x0 && cl.y1 > cl.y0
-      if rounded && f.roundn < f.rounds.len then {
-        f.rounds[f.roundn] = paint.Round { x, y, x + w, y + h, radii }
-        f.roundn = f.roundn + 1
-        cl.round = if e.k.round != 0 && e.k.round < 256 then f.roundn + e.k.round * 256 else f.roundn
-      } else if rounded then unserved "a rounded clip"
+      var own = 0
+      if rounded && f.grouprounds < GROUP_ROUNDS then {
+        f.grouprounds = f.grouprounds + 1
+        own = SCENES + f.grouprounds
+        f.rounds[own - 1] = paint.Round { x, y, x + w, y + h, radii }
+        f.roundn = own
+      } else if rounded then unserved 1 "a group's rounded clip"
       let gone = if tr.node.flags & NODE_OPACITY != 0 then f32 (1.0 - unhalf (clampalpha tr.node.color >> 48)) else 0
-      let nested = cl.round != e.k.round && e.k.round >= 256
-      if (gone > 0 || nested) && f.scopen < f.scopes.len then {
-        f.scopes[f.scopen] = Scope { first = f.rows.len, outer = e.k, inner = cl, fade = gone, forced = nested }
+      let third = own != 0 && e.k.round >= 256
+      let room = f.scopen < f.scopes.len
+      if (gone > 0 || third) && !room then unserved 4 "a group's scope"
+      if own != 0 && (room || !third) then cl.round = roundsof e.k.round own
+      f.rows[f.rows.len - 1].clip.round = cl.round
+      if (gone > 0 || third) && room then {
+        f.scopes[f.scopen] = Scope { first = f.rows.len - 1, outer = e.k, inner = cl, fade = gone, forced = third }
         f.scopen = f.scopen + 1
         walks[sp] = Walk { close = f.scopen }
         sp = sp + 1
@@ -1944,12 +1969,22 @@ fn walk f ref Frame, region u32 = {
         var radii = tr.node.radii
         let most = paint.low w h / 2
         for c in 0..4 { if radii[c] > most then radii[c] = most }
-        if (radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0) && f.roundn < f.rounds.len then {
-          f.rounds[f.roundn] = paint.Round { x, y, x + w, y + h, radii }
-          f.roundn = f.roundn + 1
-          cl.round = if e.k.round != 0 && e.k.round < 256 then f.roundn + e.k.round * 256 else f.roundn
+        let rounded = radii[0] != 0 || radii[1] != 0 || radii[2] != 0 || radii[3] != 0
+        var third = false
+        if rounded && f.cellrounds < SCENES then {
+          f.cellrounds = f.cellrounds + 1
+          f.rounds[f.cellrounds - 1] = paint.Round { x, y, x + w, y + h, radii }
+          if f.roundn < f.cellrounds then f.roundn = f.cellrounds
+          third = e.k.round >= 256
+          cl.round = roundsof e.k.round f.cellrounds
           f.rows[f.rows.len - 1].clip.round = cl.round
-        }
+        } else if rounded then unserved 2 "a CELL node's rounded clip"
+        if third && f.scopen < f.scopes.len then {
+          f.scopes[f.scopen] = Scope { first = f.rows.len - 1, outer = e.k, inner = cl, forced = true }
+          f.scopen = f.scopen + 1
+          walks[sp] = Walk { close = f.scopen }
+          sp = sp + 1
+        } else if third then unserved 4 "a CELL node's scope"
         walks[sp] = Walk { id = roots[s], ox = px, oy = py, k = cl, depth = e.depth + 1, slot = s, dim = e.dim || nodes[i].n.flags & NODE_DIM != 0 }
         sp = sp + 1
       }
@@ -1957,15 +1992,23 @@ fn walk f ref Frame, region u32 = {
   }
 }
 
--- What a frame could not give a group, said once until a frame gives
--- every group what it asks: a rounded clip past the frame's ROUNDS, or
--- a picture past TARGETS or TARGET_BYTES. Such a group is drawn with a
--- square clip, or with its opacity on each thing in it.
-global short bool = false
+-- The clips of what is inside rounded clip own, itself inside those
+-- round names (std.paint.Clip): both for one, and own alone for two,
+-- when a scope draws what is inside own as a picture inside those two.
+fn roundsof round int, own int -> int = if round != 0 && round < 256 then own + round * 256 else own
 
-fn unserved what str = {
-  if !short then print "scene: a frame has no room for " what " of a group: drawn without\n"
-  short = true
+-- What a frame could not give a group or a CELL node, each kind of
+-- lack said once in the compositor's life (kind is its bit): a rounded
+-- clip past GROUP_ROUNDS, a picture past TARGETS or TARGET_BYTES, or a
+-- scope past the frame's. Such a group is drawn with a square clip, or
+-- with its opacity on each thing in it; one whose rounded clip is
+-- inside two others is cut by those two and not by its own corners
+-- (closescope).
+global lacked u32 = 0
+
+fn unserved kind u32, what str = {
+  if lacked & kind == 0 then print "scene: a frame has no room for " what ": drawn without\n"
+  lacked = lacked | kind
 }
 
 -- What row r of a frame draws, as a rectangle in units inside its clip:
@@ -1985,22 +2028,33 @@ fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
 
 -- The walk has left the group of scope s of frame f: what the rows in
 -- it draw says whether the group needs a picture. One whose rounded
--- clip is inside another does. One with an opacity does when two of
+-- clip is inside two others does. One with an opacity does when two of
 -- the things in it overlap, a group in it that has a picture being one
--- thing, and past 64 things taken to: else the
--- opacity is put on each row in it, and on the picture of each such
--- group, and it is a scope no more. A scope the frame has no picture
--- for is drawn so too, and the log says so.
+-- thing, or when it holds more than 64 things, taken to overlap. Else
+-- the opacity is put on each row in it, and on the picture of each
+-- such group, and it is a scope no more. A scope the frame has no
+-- picture for is drawn so too, and the log says so; when the frame has
+-- none left at all, the rows are read only as far as says that.
+-- A scope that ends without a picture and was one for its rounded clip
+-- leaves its rows no clip the frame cannot draw: they are cut by the
+-- two clips its picture would have been drawn inside and not by the
+-- group's own, and so is the picture of a group in it. A CELL node in
+-- it, or whose scope it is, and the rows of the scene the node shows
+-- keep that node's clip, with the nearer of the two: what a program
+-- draws is inside its CELL node's corners whatever the frame is short
+-- of.
 fn closescope f ref Frame, s int = {
   var sc = f.scopes[s]
   sc.end = f.rows.len
+  var used = 0
+  for q in 0..f.scopen { if f.scopes[q].used then used = used + 1 }
   var rects = arr 64 paint.Clip
   var n = 0
   var overlap = false
   var b = paint.Clip { }
   var t = s + 1
   var j = sc.first
-  while j < sc.end {
+  while j < sc.end && !(used == TARGETS && n != 0 && (sc.forced || overlap)) {
     var d = paint.Clip { }
     if t < f.scopen && f.scopes[t].first == j then {
       let held = f.scopes[t]
@@ -2013,7 +2067,7 @@ fn closescope f ref Frame, s int = {
     }
     if d.x1 <= d.x0 || d.y1 <= d.y0 then continue
     if n == 0 then b = d else b = paint.Clip { paint.low b.x0 d.x0, paint.low b.y0 d.y0, paint.high b.x1 d.x1, paint.high b.y1 d.y1, 0 }
-    for q in 0..(if n < 64 then n else 64) {
+    if !overlap then for q in 0..n {
       if d.x0 < rects[q].x1 && rects[q].x0 < d.x1 && d.y0 < rects[q].y1 && rects[q].y0 < d.y1 then overlap = true
     }
     if n < 64 then rects[n] = d else overlap = true
@@ -2027,25 +2081,30 @@ fn closescope f ref Frame, s int = {
     sc.pw = -under (-float (b.x1 * f.scale)) - sc.px
     sc.ph = -under (-float (b.y1 * f.scale)) - sc.py
     let bytes = side sc.pw * side sc.ph * 8
-    var used = 0
-    for q in 0..f.scopen { if f.scopes[q].used then used = used + 1 }
     if used < TARGETS && f.targetbytes + bytes <= TARGET_BYTES then {
       f.targetbytes = f.targetbytes + bytes
       sc.used = true
       f.scopes[s] = sc
       return
     }
-    unserved "a picture"
+    unserved 8 "a group's picture"
   }
+  let home = f.rows[sc.first].slot
+  var shown = 0
   t = s + 1
   j = sc.first
-  while j < sc.end && sc.fade > 0 {
+  while j < sc.end && (sc.fade > 0 || sc.forced) {
+    if f.rows[j].embed then shown = if f.rows[j].clip.round % 256 <= SCENES then f.rows[j].clip.round % 256 else 0
+    let apart = (f.rows[j].embed || f.rows[j].slot != home) && shown != 0
+    let round = if !sc.forced then -1 else if apart then shown + sc.outer.round % 256 * 256 else sc.outer.round
     if t < f.scopen && f.scopes[t].first == j then {
       f.scopes[t].fade = fades f.scopes[t].fade sc.fade
+      if round >= 0 then f.scopes[t].outer.round = round
       j = f.scopes[t].end
       while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
     } else {
       f.rows[j].fade = fades f.rows[j].fade sc.fade
+      if round >= 0 then f.rows[j].clip.round = round
       j = j + 1
     }
   }
@@ -2089,10 +2148,12 @@ fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i
 -- ends under that one. A group of its program's tile under the surface,
 -- or of the surface it hangs from, is not what the wheel is over.
 -- A row inside a rounded clip is not at a point the clip's corners cut
--- off, and neither is the CELL node whose clip it is: there a pick
--- finds what the scene has behind the node. A row names two such clips
--- at most: those a third is inside are the clips its group's picture
--- is drawn inside (Scope), and cut the row as they cut the picture.
+-- off, and neither is the group or the CELL node whose clip it is:
+-- there a pick finds what the scene has behind the node. A row names
+-- two such clips at most: those a third is inside are the clips its
+-- group's picture is drawn inside (Scope), and cut the row as they cut
+-- the picture; a group that has no picture left its rows those two in
+-- place of its own (closescope).
 -- The rows of a surface that is open no more, ended or deleted since
 -- the frame was made, are nothing's: an ended surface takes nothing,
 -- from when it is ended and not from the frame without it. A frame
