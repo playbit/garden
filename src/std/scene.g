@@ -228,7 +228,7 @@ type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRu
 -- field is not SECRET and MULTI both. FIELD_WORK is the bytes of field
 -- text one present's FIELD records may have the scene work over before
 -- one more is refused (BadFull): four times the longest text, since an
--- edit shapes the text it is in and a ring holds 20,000 records.
+-- edit shapes the text it is in and a ring holds 21,800 edits.
 const FIELD_MULTI u32 = 1
 
 const FIELD_ENTER u32 = 2

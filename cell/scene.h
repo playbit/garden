@@ -69,7 +69,7 @@
  * compositor work over before one more of them is refused ("Fields"):
  * four times the longest text. An edit shapes the text it is in, the
  * longest in about 20 ms (docs/measurements/ui-fields.md), and a ring
- * holds 20,000 records: unbounded, one present could keep the display
+ * holds 21,800 edits: unbounded, one present could keep the display
  * from everyone for minutes. */
 #define SCENE_FIELD_WORK 262144
 
