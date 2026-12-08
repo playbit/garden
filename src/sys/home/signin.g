@@ -416,6 +416,9 @@ fn view = {
         ui.rect ui.Box { h = 18 }
         entry 1 (ref email) "Email" false
         entry 2 (ref key) "Account key" true
+      } else {
+        ui.park (ref email)
+        ui.park (ref key)
       }
       if needsupdate then ui.para UPDATENOTICE look.BLACK
       match error {
