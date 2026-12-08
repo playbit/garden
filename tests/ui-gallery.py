@@ -37,8 +37,16 @@ of that row beside it, a click there chooses and closes both, a click
 on another page's name with a menu open ends the menu and the page
 stays, a menu wider than the room to its button's right ends four
 units inside the display's edge, and a click on the other button ends
-it and opens nothing. Then the first
-page again, and the display's scale is
+it and opens nothing; and Fields, whose text the compositor holds and
+the tree says: a press on the line gives it the keys, its first
+character is one the page hears of, and the two after it are in the
+field while the gallery's cell does not once leave for sv; a button
+has the text back in capitals, a copy of all of it is the page's, and
+the other button puts that in after it; a secret line has its length
+in the tree and none of its text; the box of the field that has the
+keys, and no other's, has its look for that; and a field of many rows is as high
+as its two rows at Shift with Enter and is emptied into the page at
+Enter. Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
 once. The last frame the display showed at each is the one that counts:
@@ -55,10 +63,16 @@ import time
 import uuid
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from edr import png  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
 META, MINUS, EQUAL, ESCAPE = 125, 12, 13, 1
+SHIFT, ENTER, RIGHT = 42, 28, 106
+# The keys of the letters the Fields page types.
+A, B, C, H, I, O, X, Y, Z = 30, 48, 46, 35, 23, 24, 45, 21, 44
 # From the scale a boot starts at, 1: down to a half, then up to four.
 # The frame at each scale so reached counts, the boot's first at 1 not.
 STEPS = [MINUS] + [EQUAL] * 7
@@ -167,7 +181,27 @@ PAGES = [
     ("click", "Menus", "menus"), ("click", "Open a menu", "menu"), ("key", ESCAPE, "menu escaped"), ("click", "Open a menu", "menu again"),
     ("click", "More", "menu more"), ("click", "Fifth", "menu chosen"), ("click", "Open a menu", None), ("click", "Boxes", "menu left"),
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
+    ("click", "Fields", "fields"), ("click", "Type here", None), ("type", [A], "field a"), ("type", [B, C], "field typed"),
+    ("click", "Capitals", "field capitals"), ("type", [(META, A), (META, C), RIGHT], None), ("click", "Paste", "field pasted"),
+    ("click", "At most 32 bytes", None), ("type", [X, Y, Z], "field secret"),
+    ("click", "Write a note. Enter sends it.", None), ("type", [H, I, (SHIFT, ENTER), Y, O], "field rows"), ("type", [ENTER], "field sent"),
 ]
+
+# A field's line of the tree: its height, its text if the tree has it, its length, its caret or selection, and its flags.
+FIELDAT = re.compile(r"field at ([\d.]+),([\d.]+) ([\d.]+)x[\d.]+ ", re.M)
+FIELD = re.compile(r"field at \S+ [\d.]+x([\d.]+) visible [^\n]*? (?:(\".*\") )?(\d+) bytes? (?:caret (\d+)|selection (\d+)\.\.(\d+))(?: \[([a-z ]*)\])?$", re.M)
+# At each frame of the Fields page, the page's three fields in its order: the text the tree has, None for none of it, the
+# length in bytes and the caret.
+FIELDS = {
+    "fields": [('""', 0, 0), (None, 0, 0), ('""', 0, 0)],
+    "field a": [('"a"', 1, 1), (None, 0, 0), ('""', 0, 0)],
+    "field typed": [('"abc"', 3, 3), (None, 0, 0), ('""', 0, 0)],
+    "field capitals": [('"ABC"', 3, 3), (None, 0, 0), ('""', 0, 0)],
+    "field pasted": [('"ABCABC"', 6, 6), (None, 0, 0), ('""', 0, 0)],
+    "field secret": [('"ABCABC"', 6, 6), (None, 3, 3), ('""', 0, 0)],
+    "field rows": [('"ABCABC"', 6, 6), (None, 3, 3), ('"hi\\nyo"', 5, 5)],
+    "field sent": [('"ABCABC"', 6, 6), (None, 3, 3), ('""', 0, 0)],
+}
 
 # How many surfaces the tree has at each frame of the Menus page.
 SURFACES = {"menus": 0, "menu": 1, "menu escaped": 0, "menu again": 1, "menu more": 2, "menu chosen": 0, "menu left": 0, "menu edge": 1, "menu other": 0}
@@ -239,6 +273,40 @@ def menus(name, said, width):
         sys.exit(f"ui-gallery: FAILED: a press on another page's name with a menu open left the Menus page:\n{tree[-1500:]}")
 
 
+# The gallery's field of many rows: its least height, which is more than
+# one row and what is around it, a row's height, and what is above and
+# below the rows together.
+NOTE_LEAST, NOTE_ROW, NOTE_PAD = 40, 16, 22
+
+
+def fields(name, said, frame):
+    """What the tree must say at the frame `said` of the Fields page, and what the display's frame, that number, shows of the keys. Return the height of the field of many rows."""
+    tree = garden("tree", "-n", name).stdout
+    found = [(m[2], int(m[3]), int(m[4]) if m[4] else None) for m in FIELD.finditer(tree)]
+    if found != FIELDS[said]:
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree's fields are {found}, not {FIELDS[said]}:\n{tree[-1500:]}")
+    flags = [(m[7] or "").split() for m in FIELD.finditer(tree)]
+    if "secret" not in flags[1] or "secret" in flags[0] + flags[2] or not {"multi", "enter", "take"} <= set(flags[2]):
+        sys.exit(f"ui-gallery: FAILED: the fields' flags in the tree are {flags}")
+    keyed = {"fields": 0, "field secret": 2, "field rows": 3, "field sent": 3}.get(said, 1)
+    says = re.findall(r'glyph-run at [^\n]*"(has the keys|has text|empty)"$', tree, re.M)
+    want = []
+    for i, (text, length, _) in enumerate(FIELDS[said]):
+        want += ["has text" if length else "empty"] + (["has the keys"] if keyed == i + 1 else [])
+    if says != want:
+        sys.exit(f"ui-gallery: FAILED: at {said} the page says {says} of its fields, not {want}")
+    # A field's box has its keyed fill while the field has the keys, and no other has: the scene's look for focus.
+    pixel_at = png(BUILD / "frames" / f"{frame}.png")
+    fills = [pixel_at(round(float(m[1]) + float(m[3])) - 10, round(float(m[2])) + 4) for m in FIELDAT.finditer(tree)]
+    if len(fills) != 3 or [fill != fills[keyed % 3] for fill in fills] != [keyed == i + 1 for i in range(3)]:
+        sys.exit(f"ui-gallery: FAILED: at {said} the fields' boxes are filled {fills}: the one that has the keys, {keyed or 'none'}, is to look so and no other")
+    if said == "field pasted" and len(re.findall(r'glyph-run at [^\n]*"ABC"$', tree, re.M)) != 1:
+        sys.exit(f"ui-gallery: FAILED: the page does not say what the line copied:\n{tree[-1500:]}")
+    if said == "field sent" and [len(re.findall(r'glyph-run at [^\n]*"' + row + '"$', tree, re.M)) for row in ("hi", "yo")] != [1, 1]:
+        sys.exit(f"ui-gallery: FAILED: the page does not show the note that was sent, a row a line:\n{tree[-1500:]}")
+    return float(list(FIELD.finditer(tree))[2][1])
+
+
 def exits(name):
     """How often the gallery's cell has left for sv, which it does at least once a turn it takes."""
     cells = garden("cells", "-n", name).stdout
@@ -286,6 +354,10 @@ def boot(out):
                     sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, {along} along its rail, and the list scrolled {scrolled(name)} from {was}, not {low:.1f} to {high:.1f}")
             elif what == "key":
                 garden("input", "-n", name, f"key {label} down", f"key {label} up")
+            elif what == "type":
+                for key in label:
+                    held, code = key if isinstance(key, tuple) else (None, key)
+                    garden("input", "-n", name, *([f"key {held} down"] if held else []), f"key {code} down", f"key {code} up", *([f"key {held} up"] if held else []))
             elif what in ("down", "up"):
                 if what == "down":
                     point(name, label, False)
@@ -316,6 +388,18 @@ def boot(out):
                 sys.exit(f"ui-gallery: FAILED: a click on the button counted {counts(name)[0]}")
             if said in SURFACES:
                 menus(name, said, int(FRAME.findall(text)[-1][1]))
+            if said in FIELDS:
+                high = fields(name, said, FRAME.findall(text)[-1][0])
+                if said == "field a":
+                    left, low = exits(name), high
+                if said == "field typed" and exits(name) != left:
+                    sys.exit(f"ui-gallery: FAILED: the gallery's cell left for sv {exits(name) - left} times while two characters were typed into its field")
+                if said == "field a" and low != NOTE_LEAST:
+                    sys.exit(f"ui-gallery: FAILED: the field of many rows is {low} high with no text, not its least height, {NOTE_LEAST}")
+                if said == "field rows" and high != 2 * NOTE_ROW + NOTE_PAD:
+                    sys.exit(f"ui-gallery: FAILED: the field of many rows is {high} high with two rows, not {2 * NOTE_ROW + NOTE_PAD}: two rows of {NOTE_ROW} and {NOTE_PAD} around them")
+                if said == "field sent" and high != low:
+                    sys.exit(f"ui-gallery: FAILED: the field of many rows is {high} high after it was sent, not the {low} it was")
             if said == "states clicked" and exits(name) == left:
                 sys.exit("ui-gallery: FAILED: the gallery's cell did not leave for sv through a press and a click: the count says nothing of a hover")
             if said is not None:
@@ -371,6 +455,8 @@ def main():
         sys.exit("ui-gallery: FAILED: the pointer back on the button is not the frame it was there, or the row's hover drew nothing")
     if frame["menu"] != frame["menu again"] or frame["menu"] == frame["menu escaped"] or frame["menu again"] == frame["menu more"]:
         sys.exit("ui-gallery: FAILED: a menu opened again is not the frame it first was, or a menu drew nothing")
+    if len({frame[said] for said in FIELDS}) != len(FIELDS):
+        sys.exit("ui-gallery: FAILED: two frames of the Fields page are the same: something typed, put in or sent drew nothing")
     if frame["kept"] == frame["kept changed"]:
         sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
     if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):
