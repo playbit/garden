@@ -65,6 +65,13 @@
  * these, and a prompt with a pasted log fits one. */
 #define SCENE_FIELDS_MAX     8
 #define SCENE_FIELD_TEXT_MAX 65536
+/* The bytes of field text the FIELD records of one present may have the
+ * compositor work over before one more of them is refused ("Fields"):
+ * four times the longest text. An edit shapes the text it is in, the
+ * longest in about 20 ms (docs/measurements/ui-fields.md), and a ring
+ * holds 20,000 records: unbounded, one present could keep the display
+ * from everyone for minutes. */
+#define SCENE_FIELD_WORK 262144
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -152,14 +159,23 @@
  * or any other resource's, is refused with SCENE_REASON_RESOURCE.
  * field is SCENE_FIELD_* and limit the most bytes of text, 0 for
  * SCENE_FIELD_TEXT_MAX. flags is zero. A client has SCENE_FIELDS_MAX at
- * most: one more is refused with SCENE_REASON_FULL.
+ * most: one more is refused with SCENE_REASON_FULL. A put is refused
+ * with SCENE_REASON_NUMBER when the rectangle has no room for text
+ * inside its padding, w under 2 * pad_x + 1 or h under 2 * pad_y + 1,
+ * when line is not 1 to 1024, and when limit is past
+ * SCENE_FIELD_TEXT_MAX; with SCENE_REASON_SOURCE for an em or a weight
+ * a GLYPH_RUN could not say; and with SCENE_REASON_KIND for a field
+ * bit that is none, and for SECRET with MULTI: rows that wrap by the
+ * glyphs would show how wide a secret's words are.
  *
  * The text is UTF-8 with no control character of either block but the
  * tab and, in a MULTI field, the line feed, and with neither the line
  * nor the paragraph separator (U+2028, U+2029). It is the node's while
  * the node is a field: a put of the node keeps it and lays it out by
  * the node's new numbers, and a delete, or a put of the node as another
- * kind, erases it. A MULTI field wraps at its width and its rows scroll
+ * kind, erases it. A text longer than a limit put after it stays, and
+ * takes only edits that put nothing in until it is within the limit.
+ * A MULTI field wraps at its width and its rows scroll
  * under the wheel, before a group around it does; any other is one row
  * that scrolls to its caret. MULTI is the field's for as long as its
  * node is one: a put that changes it is refused (KIND). A field has
@@ -176,18 +192,25 @@
  * characters of a US keyboard, the moves by grapheme, word, row and
  * text with and without Shift, the deletions, select all, undo and redo
  * (the list is in src/std/scene/field.g, at `key`). The client hears
- * nothing of such a key, nor of its repeats and its release, and
+ * nothing of such a key, nor of its repeats and its release, whatever
+ * has the keys by then: a repeat is applied while the field the key
+ * was pressed in has the keys, and dropped once it has not. It hears
  * nothing of the pointer on a field: a press puts the caret, a second
  * in a row takes the word and a third all of it, and a drag selects.
  * Enter is a submit in a field of one row, and a line feed in a MULTI
  * field unless it says ENTER, where Enter is a submit and Shift-Enter
  * the line feed; Command-Enter is a submit in any. A submit, a copy
  * and a cut are their key's press, and no repeat of it. Tab moves the
- * keys to the client's next field that the frame has some of in view,
- * in the order of the tree, and Shift-Tab to the one before, around
- * from the last to the first. What a field has no use for goes on to
- * the client as a KEY message whose node is the field, with its
- * repeats and its release: Tab when no other field is in view, Escape,
+ * keys to the client's next field that the frame has some of in view
+ * and that a press could reach, in the order of the tree, and
+ * Shift-Tab to the one before, around from the last to the first. A
+ * press could reach a field when one at the middle of what the frame
+ * shows of it would be the field's: not one that a node with
+ * SCENE_NODE_INPUT, another client's tile or a surface is over there,
+ * so Tab does not leave a dialog for what the dialog covers. What a
+ * field has no use for goes on to the client as a KEY message whose
+ * node is the field, with its repeats and its release: Tab when no
+ * other field is in view and in reach, Escape,
  * a chord it does not know, and the chord of a paste, with its ticket,
  * for the client to redeem and INSERT. What the client does about such
  * a key takes a turn of its: a key pressed before its records arrive
@@ -216,11 +239,21 @@
  * rewrites what it read does not undo what the person typed meanwhile:
  * what was put inside the EDIT's range since stays, the range's bytes
  * around it go, and the EDIT's bytes go in where the range starts.
+ * The edits made since are all of them, the client's own earlier EDITs
+ * too: an EDIT makes one revision or several, and no message says
+ * which, so a client that edits twice against one revision has the
+ * second moved past the first, and one that means the text its first
+ * EDIT made reads it again (SUBMIT).
  * A record is refused for what its client could have known: a node
  * that is no field of its or a part that no text has (ID), a revision
  * the field never had or a word its verb does not read that is not
  * zero (NUMBER), an EDIT's bytes that are not text the field holds or
- * a size past the record (TEXT), a verb that is none (KIND). What it
+ * a size past the record (TEXT), a verb that is none (KIND), and a
+ * record after those of its present that had the compositor work over
+ * SCENE_FIELD_WORK bytes of text (FULL): each record but a READ counts
+ * its field's text and its own bytes, and the text the compositor
+ * shaped for it, which is a field's whole text where it is one row and
+ * the paragraphs an edit is in where it is MULTI. What it
  * could not know is dropped with a line on the log: an EDIT against a
  * revision older than the last 32 edits, one whose range was put into
  * in more than 8 places since, or one the field has no room for, and
@@ -747,23 +780,32 @@ struct scene_msg_refused {
     uint32_t reserved;
 };
 
-#define SCENE_REASON_ID     1   /* id 0, or past SCENE_NODE_MAX */
+#define SCENE_REASON_ID 1       /* id 0, or past SCENE_NODE_MAX; a FIELD record's node that is */
+                                /* no field of the client's, or a part no text has       */
 #define SCENE_REASON_PARENT 2   /* not a node of the client, a cycle, too deep, a CELL node, */
                                 /* or a CELL node over children                          */
-#define SCENE_REASON_KIND 3     /* an unknown kind, flag, paint or curve; a field set that the */
-                                /* node's kind does not name                             */
+#define SCENE_REASON_KIND 3     /* an unknown kind, flag, paint, curve or verb; a field set   */
+                                /* that the node's kind does not name; a FIELD that is   */
+                                /* SECRET and MULTI, or whose MULTI is another           */
 #define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
-#define SCENE_REASON_TEXT 5   /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
-#define SCENE_REASON_HASH 6   /* the resource's bytes do not hash to its name */
-#define SCENE_REASON_FULL 7   /* no room for one more resource, or for its bytes (SIZE_MAX); a */
-                              /* surface more than SCENE_SURFACES_MAX */
-#define SCENE_REASON_SOURCE 8 /* an IMAGE paint's source is empty or outside the image; a glyph */
-                              /* run's em, weight or a glyph of it is not the font's       */
-#define SCENE_REASON_CELL 9   /* a CELL node from a client that is no home, of the home's own */
-                              /* cell, or of a cell another node of the home's shows   */
-#define SCENE_REASON_COLOR  10 /* non-finite RGB in a node or image */
-#define SCENE_REASON_NUMBER 11 /* a position or size that is not finite or is past       */
-                               /* SCENE_UNIT_MAX; a size, radius or width below zero     */
+#define SCENE_REASON_TEXT     5 /* text past SCENE_TEXT_MAX, or a size that does not fit the */
+                                /* record; an EDIT's bytes that are not text its field holds */
+#define SCENE_REASON_HASH 6     /* the resource's bytes do not hash to its name */
+#define SCENE_REASON_FULL 7     /* no room for one more resource, or for its bytes (SIZE_MAX); a */
+                                /* surface more than SCENE_SURFACES_MAX; a field more    */
+                                /* than SCENE_FIELDS_MAX; a FIELD record past its        */
+                                /* present's SCENE_FIELD_WORK                             */
+#define SCENE_REASON_SOURCE 8   /* an IMAGE paint's source is empty or outside the image; a glyph */
+                                /* run's or a field's em or weight, or a glyph of a run, */
+                                /* is not the font's                                     */
+#define SCENE_REASON_CELL 9     /* a CELL node from a client that is no home, of the home's own */
+                                /* cell, or of a cell another node of the home's shows   */
+#define SCENE_REASON_COLOR  10  /* non-finite RGB in a node or image */
+#define SCENE_REASON_NUMBER 11  /* a position or size that is not finite or is past       */
+                                /* SCENE_UNIT_MAX; a size, radius or width below zero; a  */
+                                /* FIELD with no room inside its padding, or a line or a  */
+                                /* limit past theirs; a FIELD record's revision the field */
+                                /* never had, or a word its verb does not read            */
 
 /* ---- The client library (cell/scene.c) ------------------------------------- */
 
