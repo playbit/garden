@@ -26,7 +26,11 @@ fn append marks ref buffer Mark, cp u32 = {
 
 -- A run of more marks than this keeps the order it was written in:
 -- ordering it is the square of its length, and HarfBuzz leaves a run
--- past the same number as it is.
+-- past the same number as it is. HarfBuzz counts in a run the marks
+-- that a letter before it is made of where the face has them apart
+-- (the acute of an e with one), and this counts the marks written: a
+-- run of exactly this many after such a letter is ordered here and
+-- left as written there.
 const REORDER int = 32
 
 -- Stable canonical order within the cluster. Class zero starts a new

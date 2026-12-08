@@ -38,7 +38,7 @@ fn prepare d str, layout opentype.Plan, plan ref Plan = {
 -- What a glyph that joined a ligature is marked invisible as until its
 -- lookup has gone over every glyph, when all of them are taken out at
 -- once (apply): taking each out as it joined moved every glyph after
--- it, the square of a text of ligatures, 1.5 s for 32,768 arrows. No
+-- it, the square of a text of ligatures, 1.5 s for 32,767 arrows. No
 -- code point is this, and whatever looks past an invisible glyph looks
 -- past it.
 const GONE u32 = 0xFFFFFFFF
