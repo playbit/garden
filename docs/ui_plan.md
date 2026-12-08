@@ -334,17 +334,21 @@ its text and owns the caret, the selection, an input method's
 composition, undo and redo. One field of a host has the keyboard, and
 the scene is where that is known. Section 3.10 defines it.
 
-**Surfaces and menus.** A surface is a scene's root placed by a host: a
-client's tile, or a mounted cell. A surface may have **child surfaces**:
-further roots of the same client, drawn above everything, anchored to a
-node of the parent, free of its tile, ended with it and included in a
-picture of it. A host has one menu chain open at a time, as macOS does:
-opening one ends another, and a press outside or Escape ends it. The
-host owns that rule, the placement and the pointer's grab. The content
-is nodes.
+**Surfaces and menus.** A client's scene is placed by a host: in its
+tile, or in the box of a mounted cell. A **surface** is a node of that
+scene whose subtree the host draws above everything, from where the
+node is in the tree: its parent is what it is anchored to. It is free
+of its client's tile and of every clip but the display's, kept on the
+display, gone with its parent and drawn wherever its client is. A host
+has one chain of surfaces open at a time, as macOS has one menu chain:
+opening one ends every surface it is not under, and a press outside or
+Escape ends them all. The host owns that rule, the placement and what
+the pointer and the keys do meanwhile (docs/m4.md 4, "Surfaces", and
+docs/m5.md 4). The content is nodes.
 
-- `std.ui` offers a menu in Garden's style, built on a child surface.
-- A program that is its own OS uses child surfaces directly.
+- `std.ui.menu` is a menu on a surface, under the box that opens it or
+  beside its row for a menu in a menu. Its look is its box's.
+- A program that is its own OS puts surfaces directly.
 
 Archipelago's menus on macOS are child windows of this kind.
 
@@ -369,12 +373,12 @@ reach.
 | Setting | The program sends the same operations with the revision they were made against. The scene moves them past edits it made since and applies them, so an edit from elsewhere never loses a race with typing. Replacing the whole text is refused when stale | Runs are set the same way |
 | Proposals | A field may ask that each edit be proposed and wait for an answer, for a custom input method or a filter no limit expresses. That is slower by a round trip | The same |
 | Undo | In the scene, per field, grouped by pauses in typing of 350 ms. A step is operations, not a copy of the text, and undoing applies their inverse moved past what came since. An operation says whether it is the person's or from elsewhere, and only the person's are undone. A program with its own undo declares those chords and sends operations | A step holds runs too |
-| Focus | One field of a host has the keyboard. It moves by a press, by Tab in node order, by the program's request, and to a child surface that asks | The same |
+| Focus | One field of a host has the keyboard. It moves by a press, by Tab in node order, by the program's request, and to a surface that asks | The same |
 | Clipboard | Plain text through the paste tickets the scene already carries | A second flavor with runs |
 | Composition | The scene holds the marked range and draws it underlined. **Guess:** nothing reaches it yet, since the Mac runner sends key codes and no composed text. The host's port is its own work | The same |
 | Secret | A flag: drawn as dots, left out of the inspector's tree and of pictures | The same |
 | Limits | A length the scene refuses past, one line, a set of characters. 64 KiB a field. **Guess** at the number | The run table has a limit too |
-| Caret anchor | A node or child surface placed at the caret or at a range's box, for completion lists and floating tools | A range anchor serves a link's popover |
+| Caret anchor | A node or surface placed at the caret or at a range's box, for completion lists and floating tools | A range anchor serves a link's popover |
 
 The keys, the selection's shape and the timings are Archipelago's text
 editor's, where they were worked out.
@@ -457,7 +461,7 @@ step's caller. Home follows its design in Figma, the file home.md names.
 
 | Step | Change | Done when |
 |---|---|---|
-| 5 | The rest of the scene's own behaviour (3.9), one at a time: child surfaces and menus with a box's shadow, plain text fields (3.10) with the state for focus | Each has a gallery page and a scripted input test. A typed character costs the program no turn. A shadow's samples match the Gaussian integral. Home's composer and thread menu use them, and `std.ui`'s own editing is gone |
+| 5 | The rest of the scene's own behaviour (3.9): plain text fields (3.10) with the state for focus | They have a gallery page and a scripted input test. A typed character costs the program no turn. Home's composer uses them, and `std.ui`'s own editing is gone |
 | 6 | Scopes (3.5): group opacity and rounded clip | Two overlapping half-opaque children under a half-opaque group give the composite's pixel. A frame without such a group makes no target |
 | 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
 | 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |
@@ -497,7 +501,7 @@ Decided by Rasmus on 2026-12-06:
 - A frame that holds only motion tells no client. Frames on request.
 - A fixed effect catalog for now. A canvas with a 2D producer and a
   WebGPU producer (3.6).
-- Menus are the host's, on child surfaces. Text editing, hover states
+- Menus are the host's, on surfaces. Text editing, hover states
   and transitions live in the scene, as a browser's do (3.9).
 - Text fields as 3.10 has them. Rich text comes after the first apps.
   Collaborative editing comes later.
