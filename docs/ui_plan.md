@@ -244,9 +244,9 @@ corners' radii, and shows them at its opacity as one thing
 ```mermaid
 flowchart TB
   G["group with an opacity or a rounded clip"] --> Q{"needs a target?"}
-  Q -- "opacity 1, or what it draws<br/>does not overlap" --> I["inline: the opacity multiplies<br/>each draw"]
+  Q -- "opacity 1 or 0, under a group at 0,<br/>or what it draws does not overlap" --> I["inline: the opacity multiplies<br/>each draw"]
   Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
-  Q -- "opacity below 1 and<br/>two draws overlap" --> T["what is under it into a<br/>target of the frame's format"]
+  Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws overlap<br/>or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]
   Q -- "rounded clip inside<br/>two others" --> T
   T --> K["one texture paint in its place,<br/>at the group's opacity"]
 ```
@@ -258,9 +258,11 @@ together, each kept from frame to frame while its group's size stays
 within 64 pixels. They are every scene's, first come in the order the
 nodes are drawn. A group past them is drawn with a square clip, or with
 its opacity on each draw, or cut by the two clips around it and not by
-its own corners, and the log says each once. What a program draws
-stays inside its CELL node's corners whatever the frame is short of. A
-frame with no isolated scope makes no target and no extra pass.
+its own corners nor those of a group in it, but for what a group in it
+draws onto a target of its own, and the log says each once. What a
+program draws stays inside its CELL node's corners whatever the frame
+is short of. A frame with no isolated scope makes no target and no
+extra pass.
 [What a frame with scopes costs](measurements/ui-scopes.md)
 
 ### 3.6 The canvas
