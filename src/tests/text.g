@@ -331,55 +331,66 @@ fn longbyte kind int, i int, n int -> byte = {
   if kind == 2 && i % 4 == 0 then 0xA3 else 0x81
 }
 
--- The least of three times, in microseconds, that the first n bytes of
--- long text kind take to shape, or, where hit is said, that the byte
--- under an x in the last quarter of its shaped width takes to find.
+-- The microseconds that the first n bytes of long text kind take to
+-- shape, or, where hit is said, that the byte under an x in the last
+-- quarter of its shaped width takes to find.
 fn longtime kind int, n int, hit bool -> int = {
   for i in 0..n { runs[i] = longbyte kind i n }
-  var least = 0
-  for round in 0..3 {
-    var t0 = cpuTicks ()
-    var r = std.text.shape runs[0..n] 0
-    var found = r.glyphs.len
-    if hit then {
-      t0 = cpuTicks ()
-      found = std.text.hitbyte r (r.advance * 3 / 4)
-    }
-    let us = (cpuTicks () - t0) * 1000000 / cpuHz ()
-    if found >= 0 && (round == 0 || us < least) then least = us
+  var t0 = cpuTicks ()
+  var r = std.text.shape runs[0..n] 0
+  var found = r.glyphs.len
+  if hit then {
+    t0 = cpuTicks ()
+    found = std.text.hitbyte r (r.advance * 3 / 4)
   }
-  least
+  let us = (cpuTicks () - t0) * 1000000 / cpuHz ()
+  assert found >= 0
+  us
+}
+
+-- The least of three times of long text kind at few bytes and at many,
+-- the two timed in turn, so that a host that slows for a while slows
+-- both.
+fn longpair kind int, few int, many int, hit bool -> int, int = {
+  var short = 0
+  var whole = 0
+  for round in 0..3 {
+    let a = longtime kind few hit
+    let b = longtime kind many hit
+    if round == 0 || a < short then short = a
+    if round == 0 || b < whole then whole = b
+  }
+  short, whole
 }
 
 -- A long text is shaped, and the byte under a press on it found, in
--- the time of its length: twice the text takes no more than three
--- times as long, where the square of it would take four. A letter
+-- the time of its length: four times the text takes no more than six
+-- times as long, where the square of it would take sixteen. A letter
 -- under 32,767 marks took 7.7 s, when each mark walked back to its
--- letter, as many arrows 1.5 s, when each ligature moved every glyph
--- after it, two marks in turn 1.9 s, when a run of marks was ordered
--- whatever its length, and a press on a ligature across 32,766 soft
--- hyphens 43 s, when each grapheme of a cluster walked the cluster:
--- that one is timed at 8 and 16 KiB, where it was 0.7 and 2.7 s, and
--- then once at its longest.
+-- letter, and under an acute and a dot below in turn 1.9 s by that
+-- walk; as many arrows 1.5 s, when each ligature moved every glyph
+-- after it; a run of marks ordered whatever its length was 71 ms of
+-- the two marks in turn, a square under a time of the text's length,
+-- which a quarter against the whole shows where a half did by little;
+-- and a press on a ligature across 32,766 soft hyphens 43 s, when each
+-- grapheme of a cluster walked the cluster: that one is held at 4 and
+-- 16 KiB, where the longer took 2.7 s, and then timed once at its
+-- longest, which is held to nothing.
 fn long = {
   use std.text
-  let marks0 = longtime 0 32767 false
-  let marks = longtime 0 65535 false
+  let marks0, marks = longpair 0 16383 65535 false
   var r = text.shape runs[0..65535] 0
   assert r.glyphs.len == 32767 && r.glyphs[32766].cluster == 0 && r.glyphs[32766].dy > r.glyphs[32765].dy && r.advance == r.glyphs[0].advance
-  let arrows0 = longtime 1 32766 false
-  let arrows = longtime 1 65534 false
+  let arrows0, arrows = longpair 1 16382 65534 false
   r = text.shape runs[0..65534] 0
   assert r.glyphs.len == 32767 && r.glyphs[32766].cluster == 65532 && r.glyphs[1].id == r.glyphs[32766].id
-  let pairs0 = longtime 2 32765 false
-  let pairs = longtime 2 65533 false
-  let hit0 = longtime 3 8192 true
-  let hit1 = longtime 3 16384 true
-  assert marks <= 3 * marks0 && arrows <= 3 * arrows0 && pairs <= 3 * pairs0 && hit1 <= 3 * hit0
+  let pairs0, pairs = longpair 2 16381 65533 false
+  let hit0, hit1 = longpair 3 4096 16384 true
+  assert marks <= 6 * marks0 && arrows <= 6 * arrows0 && pairs <= 6 * pairs0 && hit1 <= 6 * hit0
   let hit = longtime 3 65534 true
   r = text.shape runs[0..65534] 0
   assert r.glyphs.len == 32767 && r.glyphs[32766].cluster == 0 && text.hitbyte r (r.advance * 3 / 4) == 65533 && text.hitbyte r (r.advance / 4) == 0
-  print "text: 64 KiB of marks on a letter shaped in " (marks / 1000) " ms, of arrows in " (arrows / 1000) " ms and of two marks in turn in " (pairs / 1000) " ms, and a press on a ligature across 32,766 soft hyphens found in " (hit / 1000) " ms, each in no more than three times what half of it takes\n"
+  print "text: 64 KiB of marks on a letter shaped in " (marks / 1000) " ms, of arrows in " (arrows / 1000) " ms and of two marks in turn in " (pairs / 1000) " ms, and a press on a ligature across 8,191 soft hyphens found in " hit1 " us, each in no more than six times what a quarter of it takes; a press on one across 32,766 found in " (hit / 1000) " ms\n"
 }
 
 global runs arr 65535 byte = arr 65535 byte
