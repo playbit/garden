@@ -217,14 +217,16 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * neither shows through the other, as each would were its own color's
  * alpha lowered. A GLYPH_RUN is one thing of these: where two glyphs of
  * one run overlap they show through each other, as they do when the
- * run's own ink has an alpha. The opacity moves with a put's curve, as
+ * run's own ink has an alpha, unless the group is drawn onto a texture
+ * (below), where they do not. The opacity moves with a put's curve, as
  * a color does. It changes nothing of the input: a group at opacity 0
  * takes the pointer as it does at 1.
  *
  * What it costs. The compositor draws what is under a group onto a
  * texture of its own, and that texture in its place, only where the
- * picture needs it: for a group whose opacity is under 1 when two of
- * the things under it that draw overlap, and for a group whose rounded
+ * picture needs it: for a group whose opacity is under 1 and not 0
+ * when two of the things under it that draw overlap, or when they are
+ * more than 64, which are taken to, and for a group whose rounded
  * clip is inside two others, as it does what a CELL node with radii
  * shows inside two. Any other group's opacity is multiplied into each
  * thing under it and its rounded clip into each thing's coverage, and a
