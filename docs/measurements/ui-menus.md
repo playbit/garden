@@ -201,17 +201,17 @@ runtime.
 
 | Bytes | Before | After |
 |---|---:|---:|
-| Home's types, declarations and functions in C | 11,690,139 | 11,669,666 |
-| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 10,804,864 |
-| Home's binary | 971,660 | 975,460 |
-| The gallery's types, declarations and functions in C | 1,639,458 | 1,742,457 |
-| The gallery's binary | 322,452 | 347,404 |
-| The compositor's types, declarations and functions in C | 8,942,042 | 8,932,487 |
-| The compositor's binary | 757,708 | 771,460 |
+| Home's types, declarations and functions in C | 11,690,139 | 11,674,104 |
+| Its functions, of the 13,631,488 the compiler allows (lang/emit.h) | 10,824,436 | 10,809,128 |
+| Home's binary | 971,660 | 975,348 |
+| The gallery's types, declarations and functions in C | 1,639,458 | 1,745,115 |
+| The gallery's binary | 322,452 | 347,916 |
+| The compositor's types, declarations and functions in C | 8,942,042 | 8,936,186 |
+| The compositor's binary | 757,708 | 773,916 |
 
 Home is its display's owner, so the store, the host and the pointer's
-handling are compiled into it with the kit. Its functions are 19,572
-bytes fewer than before, with 2.83 million left: surfaces, shadows and
+handling are compiled into it with the kit. Its functions are 15,308
+bytes fewer than before, with 2.82 million left: surfaces, shadows and
 menus were 226,410 bytes of them at review round 6's head, and round 7
 took 245,982 out of the kit's sweep (below).
 The telling of ended surfaces sends, and what sends is compiled into
@@ -238,8 +238,10 @@ is given a block, so it is compiled into `changes` twice, and
 `changes` into each of its callers, four in Home: eight copies. With
 what a sweep writes for a node, and what the nodes that went leave,
 in functions of their own (`sweeps`, `swept`), each compiled once,
-Home's functions are 245,982 bytes fewer than at round 6's head, the
-compositor's C 145,963 and the gallery's 35,293.
+Home's functions were 245,982 bytes fewer than at round 6's head, the
+compositor's C 145,963 and the gallery's 35,293. Round 9's, that a
+menu the scene holds keeps its place when a description's nodes are
+named a second time, is 4,264 bytes of Home's functions.
 
 ## The tab
 
