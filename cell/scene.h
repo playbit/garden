@@ -65,13 +65,16 @@
  * these, and a prompt with a pasted log fits one. */
 #define SCENE_FIELDS_MAX     8
 #define SCENE_FIELD_TEXT_MAX 65536
-/* The bytes of field text the FIELD records of one present may have the
- * compositor work over before one more of them is refused ("Fields"):
- * four times the longest text. An edit shapes the text it is in, the
- * longest in about 20 ms (docs/measurements/ui-fields.md), and a ring
- * holds 21,800 edits: unbounded, one present could keep the display
- * from everyone for minutes. */
-#define SCENE_FIELD_WORK 262144
+/* The bytes of field text the FIELD puts and records of one present may
+ * have the compositor work over before one more of them is refused
+ * ("Fields"): what laying out and showing all of a client's fields at
+ * their longest shapes, 2 * SCENE_FIELDS_MAX * SCENE_FIELD_TEXT_MAX, so
+ * that no put of them is refused for the others. An edit shapes the
+ * text it is in and a put that gives a field another width all of its
+ * text, the longest in about 20 ms (docs/measurements/ui-fields.md),
+ * and a ring holds 21,800 edits or 5,000 puts: unbounded, one present
+ * could keep the display from everyone for minutes. */
+#define SCENE_FIELD_WORK 1048576
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -166,7 +169,9 @@
  * SCENE_FIELD_TEXT_MAX; with SCENE_REASON_SOURCE for an em or a weight
  * a GLYPH_RUN could not say; and with SCENE_REASON_KIND for a field
  * bit that is none, and for SECRET with MULTI: rows that wrap by the
- * glyphs would show how wide a secret's words are.
+ * glyphs would show how wide a secret's words are. And with
+ * SCENE_REASON_FULL once its present had SCENE_FIELD_WORK bytes of
+ * field text worked over (the records, below).
  *
  * The text is UTF-8 with no control character of either block but the
  * tab and, in a MULTI field, the line feed, and with neither the line
@@ -249,11 +254,13 @@
  * the field never had or a word its verb does not read that is not
  * zero (NUMBER), an EDIT's bytes that are not text the field holds or
  * a size past the record (TEXT), a verb that is none (KIND), and a
- * record after those of its present that had the compositor work over
- * SCENE_FIELD_WORK bytes of text (FULL): each record but a READ counts
- * its field's text and its own bytes, and the text the compositor
- * shaped for it, which is a field's whole text where it is one row and
- * the paragraphs an edit is in where it is MULTI. What it
+ * record but a READ, as a FIELD's put, after those of its present that
+ * had the compositor work over SCENE_FIELD_WORK bytes of text (FULL).
+ * That is the text the compositor shaped for the present's FIELD puts
+ * and records, a field's whole text where it is one row or its width
+ * or look is another and the paragraphs an edit is in where it is
+ * MULTI, and for each record a 256th of its field's text and of its
+ * own bytes, which it moves. What it
  * could not know is dropped with a line on the log: an EDIT against a
  * revision older than the last 32 edits, one whose range was put into
  * in more than 8 places since, or one the field has no room for, and
@@ -793,8 +800,8 @@ struct scene_msg_refused {
 #define SCENE_REASON_HASH 6     /* the resource's bytes do not hash to its name */
 #define SCENE_REASON_FULL 7     /* no room for one more resource, or for its bytes (SIZE_MAX); a */
                                 /* surface more than SCENE_SURFACES_MAX; a field more    */
-                                /* than SCENE_FIELDS_MAX; a FIELD record past its        */
-                                /* present's SCENE_FIELD_WORK                             */
+                                /* than SCENE_FIELDS_MAX; a FIELD's put or record past   */
+                                /* its present's SCENE_FIELD_WORK                        */
 #define SCENE_REASON_SOURCE 8   /* an IMAGE paint's source is empty or outside the image; a glyph */
                                 /* run's or a field's em or weight, or a glyph of a run, */
                                 /* is not the font's                                     */
