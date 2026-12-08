@@ -25,8 +25,12 @@ had 563 to 608 µs and after 268 to 617, where the states' sitting had
 209 to 251. What runs without a pause (Home's first frame,
 `tests/hello`) was as before. So `scenebench` below says only that the
 two builds are not told apart, and [the README's row](README.md) keeps
-the states' figures. The series is to be taken again behind a locked
-screen and this section and that table replaced.
+the states' figures.
+
+**The screen's lock is not what decides the mode.** The series was
+taken again that evening with the screen locked (below) and its times
+were the slower mode's again. What puts a sitting in one mode or the
+other is not known.
 
 ## A pointer's move while bars show
 
@@ -69,6 +73,24 @@ asks once a tick whether a bar of its is going. A put of a node, which
 the change does not touch, read 106 and 108 ns before in the two
 series and 99 and 124 after.
 
+### Again, with the screen locked
+
+The same four compositors and six rounds in the evening of the same
+day, the screen locked, the Mac on its charger and nobody at it for
+over an hour, the one-minute load 2.5 to 4.0:
+
+| Scene | Draw alone, before | Draw alone, after | With the read back, before | After |
+|---|---:|---:|---:|---:|
+| An empty frame | 12 (12–15) | 16 (12–17) | 3,181 (2,876–3,321) | 3,260 (2,795–3,366) |
+| 100 rects | 254 (225–299) | 280 (197–297) | 3,856 (3,074–4,325) | 4,126 (2,495–4,352) |
+| 1,000 rects | 552 (393–570) | 506 (471–538) | 4,235 (3,454–4,424) | 4,200 (2,693–4,380) |
+| A full-tile image | 222 (120–264) | 206 (168–234) | 3,956 (3,183–4,029) | 3,876 (3,737–4,036) |
+| 50 lines of 48 glyphs | 642 (418–666) | 573 (444–614) | 4,166 (3,559–4,666) | 4,686 (3,901–4,787) |
+
+Not told apart again, and the slower mode again: the states' sitting
+drew 1,000 rects in 209 to 251 µs. Home's first frame beside them was
+696 ms (695–705) before and 701 (645–705) after, six boots each.
+
 ## Home's first frame
 
 Home booted as the display's owner, the time from the launch to
@@ -103,8 +125,8 @@ thumb at the list's right edge. The step adds no command of the GPU.
 
 ## Not measured
 
-- **A locked screen's series**, which is what the entries before this
-  one are (above).
+- **A sitting in the faster mode**, which is what the entries before
+  this one are (above), and what decides the mode.
 - A window on the Mac, as for the entries before this one.
 - A wheel's frames over a list with its bar. The bar is up to three
   rows more of a frame, each a box.
