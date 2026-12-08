@@ -260,7 +260,7 @@ type Client = rec
 -- pointer's coming. With bar not 0 the hit is the scene's own bar of
 -- that node, a scroll group, along the axis bar is one more than, and
 -- ox, oy the origin of the band along the group's edge that takes the
--- pointer for it.
+-- pointer for it. above is whether the node is a surface or under one.
 type Hit = rec
   slot int,
   node u32,
@@ -270,7 +270,8 @@ type Hit = rec
   ux f32,
   uy f32,
   quiet bool,
-  bar int
+  bar int,
+  above bool
 
 global mode Mode = Mode { }
 
@@ -479,6 +480,7 @@ fn receive c ref PeerCaps, w ref Fwd = {
       return
     }
     drain c k
+    tellends c
     if k == home then embeds c
     if !clients[k].dropped then {
       clients[k].presented = true
@@ -729,14 +731,30 @@ fn onscreen f ref Snapshot, k int -> bool = k >= 0 && f.showing[k] && f.ack[k].g
 -- that client is on screen.
 fn pickframe f ref Snapshot, x f32, y f32, axis int -> Hit = {
   let best = store.pick f.frame x y axis
-  if best >= 0 then {
-    let r = ref f.frame.rows[best]
-    if onscreen f r.slot then return placedhit f r
-  }
+  if best >= 0 then { if onscreen f f.frame.rows[best].slot then return placedhit f best }
   Hit { slot = -1 }
 }
 
-fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet, int r.tree.bar }
+-- Row i of frame f as a hit.
+fn placedhit f ref Snapshot, i int -> Hit = {
+  let r = ref f.frame.rows[i]
+  Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet, int r.tree.bar, i >= f.frame.above }
+}
+
+-- Whether the frame on screen shows a surface: a chain is open, and the
+-- pointer and the keys are its (cell/scene.h, "Surfaces").
+fn chain -> bool = snapshots[visible].frame.above < snapshots[visible].frame.drawn
+
+-- The programs whose surfaces the store ended are told, once each
+-- surface. After every drain of a ring, where a new surface ends others,
+-- and after a host ends them all (store.endall).
+fn tellends c ref PeerCaps = {
+  for e in 0..store.nends {
+    let k = store.ends[e].slot
+    if clients[k].used && !clients[k].gone && !clients[k].dropped then tell c k (encode Ended { kind = MsgEnded, node = store.ends[e].id }) "a surface's end"
+  }
+  store.nends = 0
+}
 
 -- Resolve the origin of a retained target even when it no longer wins
 -- the hit test. If the node was removed, its last placement supplies
@@ -744,7 +762,7 @@ fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.no
 fn relocate f ref Snapshot, h Hit -> Hit = {
   for i in 0..f.frame.drawn {
     let r = ref f.frame.rows[i]
-    if r.slot == h.slot && r.tree.node.id == h.node && r.lifetime == h.lifetime && int r.tree.bar == h.bar then return placedhit f r
+    if r.slot == h.slot && r.tree.node.id == h.node && r.lifetime == h.lifetime && int r.tree.bar == h.bar then return placedhit f i
   }
   h
 }
@@ -790,7 +808,8 @@ global snapshots arr 2 Snapshot
 global visible int = 0
 
 -- Frame id frozen (store.Frame): every tiled client's scene placed in
--- its tile, and under a CELL node of the home's the client it shows;
+-- its tile, and under a CELL node of the home's the client it shows,
+-- then the surfaces they hold, over them all on the whole display;
 -- then, for the inspector, a client the home does not show. tick is
 -- the display's tick the frame is shown at, where the scenes' motions
 -- are advanced to; scale is the display's pixels to a unit; px, py the
@@ -811,9 +830,14 @@ fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy 
     if tiled k || store.mounts[k].node != 0 then store.advance k tick else store.barsdrop k
   }
   for k in 0..CLIENTS { if tiled k then store.place snapshots[s].frame k (tileof k) (u32 (rank k)) }
+  snapshots[s].frame.above = snapshots[s].frame.rows.len
+  store.above snapshots[s].frame paint.Clip { 0, 0, f32 mode.w, f32 mode.h, 0 }
   snapshots[s].frame.drawn = snapshots[s].frame.rows.len
   for k in 0..CLIENTS {
-    if inspect && clients[k].used && !clients[k].gone && !clients[k].dropped && hidden k then store.place snapshots[s].frame k paint.Clip { } TREE_NO_TILE
+    if inspect && clients[k].used && !clients[k].gone && !clients[k].dropped && hidden k then {
+      store.place snapshots[s].frame k paint.Clip { } TREE_NO_TILE
+      store.above snapshots[s].frame paint.Clip { }
+    }
     snapshots[s].showing[k] = clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
     let answers = clients[k].presented || clients[k].asked
     snapshots[s].ack[k] = Ack { clients[k].gen, clients[k].tail, answers, clients[k].presented }

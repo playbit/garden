@@ -1021,7 +1021,7 @@ func units(_ v: Float) -> String {
     return s == "-0" ? "0" : s
 }
 
-let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run"]
+let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run", "surface"]
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
@@ -1040,6 +1040,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let color: UInt64
     let borderColor: UInt64
     let border: Float
+    let blur: Float // box: its Gaussian's standard deviation, a shadow's; 0 for a box with an edge
     let paint: UInt32 // box: SCENE_PAINT_*: 0 color, 1 image
     let flags: UInt32
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
@@ -1102,6 +1103,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if kind == 2 && paint == 1 { line += " image" }
         if kind == 2 || kind == 4 { line += radiusText }
         if kind == 2 && border != 0 { line += " border \(units(border)) \(String(format: "%016llx", borderColor))" }
+        if kind == 2 && blur != 0 { line += " blur \(units(blur))" }
         if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(units(scrollX)),\(units(scrollY))" }
         if kind == 6 && withGlyphs { line += " " + glyphs.joined(separator: " ") }
         if kind == 3 || (kind == 6 && !text.isEmpty) { line += " " + quoted }
@@ -1127,7 +1129,7 @@ struct Tree {
 func treeNode(_ p: [UInt8]) throws -> TreeNode {
     guard p.count == 504 else { throw Failure("unsupported tree node of \(p.count) bytes (expected 504)") }
     // struct scene_node at 48: id 0, kind 8, x 16, y 20, w 24, h 28, radii 32, color 48, border_color 56,
-    // border 64, paint 68, flags 112, text_size 124, cell 128, said_size 168
+    // border 64, paint 68, flags 112, text_size 124, cell 128, said_size 168, blur 172
     let n = 48
     let kind = u32(p[(n + 8)..<(n + 12)])
     let textSize = Int(u32(p[(n + 124)..<(n + 128)]))
@@ -1151,7 +1153,7 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
                     scrollX: f32(p[36..<40]), scrollY: f32(p[40..<44]), bar: u32(p[44..<48]),
                     radii: (0..<4).map { f32(p[(n + 32 + 4 * $0)..<(n + 36 + 4 * $0)]) },
                     color: u64(p[(n + 48)..<(n + 56)]), borderColor: u64(p[(n + 56)..<(n + 64)]),
-                    border: f32(p[(n + 64)..<(n + 68)]), paint: u32(p[(n + 68)..<(n + 72)]),
+                    border: f32(p[(n + 64)..<(n + 68)]), blur: f32(p[(n + 172)..<(n + 176)]), paint: u32(p[(n + 68)..<(n + 72)]),
                     flags: u32(p[(n + 112)..<(n + 116)]), shows: u32(p[(n + 128)..<(n + 132)]), text: description,
                     glyphs: glyphs)
 }

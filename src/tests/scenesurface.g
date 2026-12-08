@@ -1,0 +1,125 @@
+-- run: scenesurface: a surface was placed over everything, kept on the display and out of its parent's clip; a new one ended the others but those it is in; an ended one stayed away until it was put anew; a fifth was refused; a key pressed while one showed was the compositor's until it was up
+-- Surfaces in the scene store and host (cell/scene.h, "Surfaces"), with
+-- no display: what a put takes, where a frame places a surface and what
+-- a pick finds there, which surfaces a new one ends and who is to be
+-- told, that an ended one is placed again only once it is deleted and
+-- put anew, and which keys are the compositor's for an open chain.
+-- A surface, a row of its that asks for input and one that does not:
+-- there the surface takes the pointer itself.
+-- Kept on the display: past the far edges, before the near ones, and
+-- one longer than the display from the near end.
+-- A surface in the surface is placed after it, and ends nothing.
+-- Another surface that is in neither ends both, oldest first, and they
+-- are placed no more, nor what is under them.
+-- Put again it is the same surface, ended still; deleted and put anew
+-- it is a new one, which ends the other.
+-- Four surfaces a scene, the ended ones too.
+-- A surface of another scene ends them all; and a host ends every one.
+-- A scene that goes takes what was to be told of it.
+fn main = {
+  use std.scene.store std.scene std.scene.host sys.desktop
+  host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
+  store.setperiod host.mode.period
+  host.clients[0] = host.Client { used = true, gen = 1 }
+  store.stamps[0] = store.Stamp { gen = 1 }
+  store.make 0
+  host.visible = 1
+  let ok = scene.NoReason
+  assert store.put 0 scene.Node { id = 1, kind = scene.Box, w = 200, h = 200, flags = scene.NODE_INPUT } "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 2, kind = scene.Group, order = 1, x = 50, y = 60, w = 20, h = 20 } "" 0 ok == ok
+  let menu = scene.Node { id = 10, parent = 2, kind = scene.Surface, x = 10, y = 20, w = 80, h = 40 }
+  var bad = menu
+  bad.flags = scene.NODE_INPUT
+  assert store.put 0 bad "" 0 ok == scene.BadKind
+  bad = menu
+  bad.w = 0
+  assert store.put 0 bad "" 0 ok == scene.BadKind
+  bad = menu
+  bad.color = 0x3C00000000000000
+  assert store.put 0 bad "" 0 ok == scene.BadKind
+  bad = menu
+  bad.blur = 2
+  assert store.put 0 bad "" 0 ok == scene.BadKind
+  assert store.surfaces 0 == 0 && store.nends == 0
+  host.compose 1 1 0 0 false 1 1 1 false
+  let f = ref host.snapshots[1].frame
+  assert f.rows.len == 2 && f.above == 2 && f.drawn == 2 && !host.chain ()
+  let under = host.pickframe host.snapshots[1] 70 85 (-1)
+  assert under.node == 1 && !under.above && (desktop.chained under).slot == 0
+  let before = desktop.chainkey (pressed 31 1)
+  assert store.put 0 menu "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 11, parent = 10, kind = scene.Box, w = 80, h = 20, color = 0x3C00000000000000, flags = scene.NODE_INPUT } "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 12, parent = 10, kind = scene.Box, order = 1, y = 20, w = 80, h = 20, color = 0x3C00000000000000 } "" 0 ok == ok
+  assert store.surfaces 0 == 1 && store.nends == 0
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert f.rows.len == 5 && f.above == 2 && f.drawn == 5 && host.chain ()
+  assert f.rows[2].tree.node.id == 10 && f.rows[2].tree.x == 60 && f.rows[2].tree.y == 80 && f.rows[2].tree.visw == 80 && f.rows[2].tree.vish == 40
+  assert f.rows[3].tree.node.id == 11 && f.rows[4].tree.node.id == 12 && f.rows[4].tree.y == 100 && f.rows[4].tree.visw == 80
+  let first = host.pickframe host.snapshots[1] 70 85 (-1)
+  let second = host.pickframe host.snapshots[1] 139 119 (-1)
+  let out = host.pickframe host.snapshots[1] 20 20 (-1)
+  assert first.node == 11 && first.above && second.node == 10 && second.above && out.node == 1 && !out.above
+  assert (desktop.chained first).node == 11 && (desktop.chained out).slot < 0
+  var far = menu
+  far.x = 190
+  far.y = 180
+  assert store.put 0 far "" 0 ok == ok
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert f.rows[2].tree.x == 116 && f.rows[2].tree.y == 156 && f.rows[3].tree.x == 116 && f.rows[4].tree.y == 176 && store.nends == 0
+  far.x = -500
+  far.y = -500
+  far.w = 300
+  assert store.put 0 far "" 0 ok == ok
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert f.rows[2].tree.x == 4 && f.rows[2].tree.y == 4 && f.rows[2].tree.visw == 196
+  assert store.put 0 menu "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 20, parent = 10, kind = scene.Surface, x = 80, w = 50, h = 50 } "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 21, parent = 20, kind = scene.Box, w = 50, h = 50, color = 0x3C00000000000000 } "" 0 ok == ok
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert store.nends == 0 && f.rows.len == 7 && f.above == 2 && f.rows[5].tree.node.id == 20 && f.rows[5].tree.x == 140 && f.rows[5].tree.y == 80 && f.rows[6].tree.node.id == 21
+  let inner = host.pickframe host.snapshots[1] 150 125 (-1)
+  assert inner.node == 20 && inner.above
+  assert store.put 0 scene.Node { id = 30, kind = scene.Surface, order = 2, x = 5, y = 5, w = 30, h = 30 } "" 0 ok == ok
+  assert store.nends == 2 && store.ends[0].slot == 0 && store.ends[0].id == 10 && store.ends[1].id == 20 && store.surfaces 0 == 3
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert f.rows.len == 3 && f.rows[2].tree.node.id == 30 && host.chain ()
+  store.nends = 0
+  assert store.put 0 menu "" 0 ok == ok
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert f.rows.len == 3 && store.nends == 0
+  assert store.delete 0 10 && store.surfaces 0 == 1
+  assert store.put 0 menu "" 0 ok == ok
+  assert store.nends == 1 && store.ends[0].id == 30
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert f.rows.len == 3 && f.rows[2].tree.node.id == 10
+  assert store.put 0 scene.Node { id = 40, parent = 10, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  assert store.put 0 scene.Node { id = 41, parent = 40, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  assert store.surfaces 0 == 4 && store.nends == 1
+  assert store.put 0 scene.Node { id = 42, parent = 41, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == scene.BadFull
+  assert store.nodeof 0 42 < 0 && store.nends == 1
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert f.rows.len == 5 && f.rows[3].tree.node.id == 40 && f.rows[4].tree.node.id == 41
+  host.clients[1] = host.Client { used = true, gen = 1 }
+  store.stamps[1] = store.Stamp { gen = 1 }
+  store.make 1
+  store.nends = 0
+  assert store.put 1 scene.Node { id = 7, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
+  assert store.nends == 3 && store.ends[0].id == 10 && store.ends[1].id == 40 && store.ends[2].id == 41
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert host.chain () && f.drawn - f.above == 1 && f.rows[f.above].slot == 1
+  assert !before && desktop.chainkey (pressed 30 1) && desktop.chainkey (pressed 30 2) && desktop.chainkey (pressed 1 1) && desktop.chainkey (pressed 33 1) && !desktop.chainkey (pressed 800 1)
+  assert !desktop.chainkey (pressed 31 2) && !desktop.chainkey (pressed 31 0)
+  store.nends = 0
+  assert store.endall () && store.nends == 1 && store.ends[0].slot == 1 && store.ends[0].id == 7 && !store.endall ()
+  host.compose 1 1 0 0 false 1 1 1 false
+  assert !host.chain () && f.above == f.drawn
+  assert desktop.chainkey (pressed 30 2) && desktop.chainkey (pressed 30 0) && !desktop.chainkey (pressed 30 0) && !desktop.chainkey (pressed 30 1)
+  assert desktop.chainkey (pressed 1 0) && !desktop.chainkey (pressed 1 1) && !desktop.chainkey (pressed 1 0)
+  assert !desktop.chainkey (pressed 33 1) && !desktop.chainkey (pressed 33 0)
+  store.clearnodes 1
+  assert store.nends == 0
+  print "scenesurface: a surface was placed over everything, kept on the display and out of its parent's clip; a new one ended the others but those it is in; an ended one stayed away until it was put anew; a fifth was refused; a key pressed while one showed was the compositor's until it was up\n"
+}
+
+-- Key code as the input port says it: value 1 pressed, 2 repeated, 0 up.
+fn pressed code u32, value i32 -> sys.InputRecord = sys.InputRecord { kind = sys.Key, code = code, value = value }

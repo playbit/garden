@@ -46,6 +46,7 @@ type Node = rec
   used bool,
   moving bool,
   styled bool,
+  ended bool,
   was i32,
   cur arr 18 f32,
   began arr 18 f32,
@@ -96,6 +97,14 @@ fn clearnodes k int = {
   barsdrop k
   pointed[2 * k] = Pointed { }
   pointed[2 * k + 1] = Pointed { }
+  var kept = 0
+  for e in 0..nends {
+    if ends[e].slot != k then {
+      ends[kept] = ends[e]
+      kept = kept + 1
+    }
+  }
+  nends = kept
   for i in 0..NODES {
     unstyle (k * NODES + i)
     nodes[k * NODES + i] = Node { n = scene.Node { kind = Group } }
@@ -210,6 +219,61 @@ fn freesubtree k int, id u32 = {
   }
 }
 
+-- ---- Surfaces (cell/scene.h, "Surfaces") ----
+
+-- A surface the store ended, for whoever tells its scene's program: the
+-- scene and the node's id.
+type End = rec slot int, id u32
+
+-- The surfaces ended and not yet told of, oldest first: room for every
+-- surface of every scene once. One ended while it is full is told to
+-- nobody, and is ended all the same.
+global ends arr 28 End = arr 28 End
+
+global nends int = 0
+
+-- How many surfaces scene k holds, the ended ones too.
+fn surfaces k int -> int = {
+  var n = 0
+  for j in 0..NODES {
+    if nodes[k * NODES + j].used && nodes[k * NODES + j].n.kind == Surface then n = n + 1
+  }
+  n
+}
+
+-- Node o, a surface, is ended: nothing of it or under it is placed from
+-- now on, until its program deletes it.
+fn endsurface o int = {
+  nodes[o].ended = true
+  if nends < ends.len then {
+    ends[nends] = End { o / NODES, nodes[o].n.id }
+    nends = nends + 1
+  }
+}
+
+-- Surface id, new to scene k, ends every surface of every scene that is
+-- not above it in its tree: one chain of surfaces is open at a time, a
+-- menu and the menus it opened.
+fn endothers k int, id u32 = {
+  for o in 0..nodes.len {
+    if !nodes[o].used || nodes[o].n.kind != Surface || nodes[o].ended then continue
+    if o / NODES == k && inside k nodes[o].n.id id then continue
+    endsurface o
+  }
+}
+
+-- Every surface that is open ended: true when one was.
+fn endall -> bool = {
+  var some = false
+  for o in 0..nodes.len {
+    if nodes[o].used && nodes[o].n.kind == Surface && !nodes[o].ended then {
+      endsurface o
+      some = true
+    }
+  }
+  some
+}
+
 -- The resource scene k named by that hash, or -1.
 fn resourceof k int, hash arr 32 byte -> int = {
   for i in 0..resourcecount {
@@ -278,6 +342,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     }
   }
   if r.flags & NODE_SCROLL != 0 && (r.kind != Group || r.w == 0 || r.h == 0) then return BadKind
+  if r.kind == Surface && (r.flags != 0 || r.w == 0 || r.h == 0) then return BadKind
   if r.parent == r.id || r.parent != 0 && nodeof k r.parent < 0 then return BadParent
   if r.parent != 0 && nodes[node k r.parent].n.kind == Cell then return BadParent
   var steps = 0
@@ -290,8 +355,9 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   let i = node k r.id
   let below = if nodes[i].used then heightof k r.id else 1
   if depthof k r.parent + below > DEPTH_MAX then return BadParent
-  if nodes[i].used then unlink k r.id
   let same = nodes[i].used && nodes[i].n.kind == r.kind
+  if r.kind == Surface && !same && surfaces k >= SURFACES then return BadFull
+  if nodes[i].used then unlink k r.id
   var was = arr 18 f32
   if same then was = look i nodes[i].n else {
     if nodes[i].used then repoint k r.id false
@@ -299,6 +365,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     nodes[i].cur = pose r
     nodes[i].tracks = arr 5 Track
     nodes[i].moving = false
+    nodes[i].ended = false
     lastlifetime = lastlifetime + 1
     nodes[i].lifetime = lastlifetime
   }
@@ -308,6 +375,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if r.textsize != 0 then nodes[i].text = payload
   nodes[i].used = true
   link k r.id
+  if r.kind == Surface && !same then endothers k r.id
   if scrolled && r.flags & NODE_SCROLL == 0 then { let _ = barof i }
   if same then move i was (look i r) r.curve r.duration r.bounce
   if nodes[i].moving || r.flags & NODE_EXIT != 0 then lively[k] = true
@@ -328,7 +396,7 @@ fn extent v f32 -> bool = v >= 0 && v <= UNIT_MAX
 -- Whether every number of a node's is one it may carry.
 fn numbers r scene.Node -> bool = {
   if !position r.x || !position r.y || !extent r.w || !extent r.h || !position r.scrollx || !position r.scrolly then return false
-  if !extent r.contentw || !extent r.contenth || !extent r.border || !extent r.em then return false
+  if !extent r.contentw || !extent r.contenth || !extent r.border || !extent r.em || !extent r.blur then return false
   if !(r.bounce >= -BOUNCE_MAX && r.bounce <= BOUNCE_MAX) then return false
   for i in 0..4 { if !extent r.radii[i] || !position r.source[i] then return false }
   true
@@ -342,20 +410,21 @@ fn numbers r scene.Node -> bool = {
 fn plain r scene.Node -> bool = {
   let box = r.kind == Box
   let image = box && r.paint == ImagePaint
-  for i in 0..5 { if r.reserved[i] != 0 then return false }
+  for i in 0..4 { if r.reserved[i] != 0 then return false }
+  if r.blur != 0 && (!box || image || r.border != 0 || r.bordercolor != 0) then return false
   if r.kind != GlyphRun && r.saidsize != 0 then return false
   for i in 0..4 {
     if !image && r.source[i] != 0 then return false
     if !box && r.kind != Cell && r.radii[i] != 0 then return false
   }
   if !box && (r.bordercolor != 0 || r.border != 0 || r.paint != ColorPaint) then return false
-  if (r.kind == Group || r.kind == Cell || image) && r.color != 0 then return false
+  if (r.kind == Group || r.kind == Cell || r.kind == Surface || image) && r.color != 0 then return false
   if r.kind != Group && (r.scrollx != 0 || r.scrolly != 0) then return false
   if r.flags & NODE_SCROLL == 0 && (r.contentw != 0 || r.contenth != 0) then return false
   if r.kind != GlyphRun && (r.em != 0 || r.weight != 0) then return false
   if r.kind == Text && (r.w != 0 || r.h != 0) then return false
   if r.curve == NoCurve && r.duration != 0 || r.curve != Spring && r.bounce != 0 then return false
-  if r.kind == Group || r.kind == Cell || box && !image then {
+  if r.kind == Group || r.kind == Cell || r.kind == Surface || box && !image then {
     for i in 0..32 { if r.resource[i] != 0 then return false }
   }
   r.kind == Cell || r.cell == 0
@@ -947,7 +1016,7 @@ fn lookas st int, r scene.Node -> arr 18 f32 = {
 -- Whether record r is of a node with a color of its own, which a
 -- state's may stand for: not a group's, a cell's or a box's that an
 -- image fills.
-fn colored r scene.Node -> bool = r.kind != Group && r.kind != Cell && !(r.kind == Box && r.paint == ImagePaint)
+fn colored r scene.Node -> bool = r.kind != Group && r.kind != Cell && r.kind != Surface && !(r.kind == Box && r.paint == ImagePaint)
 
 -- The 18 numbers node i shows at rest with record r, in the look it is
 -- in.
@@ -1499,7 +1568,8 @@ type Placed = rec
 -- Frame id frozen: the scenes' nodes where their motions have them, in
 -- the order they are drawn, each with its place, its clip and the
 -- rounded clip it is inside; drawn rows of them are drawn, any after
--- are only for the inspector. scale is the target's pixels to a unit,
+-- are only for the inspector, and those from above on are the open
+-- surfaces' (a host sets both). scale is the target's pixels to a unit,
 -- and ux, uy how many units a pixel of the input's own is each way, by
 -- which a point of it is found in this frame once it is shown, whatever
 -- the scale is by then; faces are the font resources' cells. It has
@@ -1509,6 +1579,7 @@ type Frame = rec
   id int,
   rows buffer 28720 Placed,
   drawn int,
+  above int,
   scale f32,
   ux f32,
   uy f32,
@@ -1523,6 +1594,8 @@ fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
   f.ux = ux
   f.uy = uy
   f.roundn = 0
+  f.above = 0
+  ndeferred = 0
   trim f.rows
   stillmoving = 0
   for i in 0..resourcecount {
@@ -1582,8 +1655,70 @@ global walks arr 100 Walk = arr 100 Walk
 -- region; under a CELL node, the scene it shows, a level deeper, as the
 -- frame draws it.
 fn place f ref Frame, k int, clip paint.Clip, region u32 = {
-  var sp = 1
   walks[0] = Walk { id = roots[k], ox = float clip.x0, oy = float clip.y0, k = clip, slot = k }
+  walk f region
+}
+
+-- A surface the walk met, to be placed after everything else (above):
+-- the walk as it stood at the surface's node, and its rows' region.
+type Deferred = rec met Walk, region u32
+
+-- The surfaces the walks of this frame met and above has not placed
+-- yet. One chain is open at a time (endothers), in one scene, so they
+-- are a scene's at most.
+global deferred arr 4 Deferred = arr 4 Deferred
+
+global ndeferred int = 0
+
+-- Where a surface that asks for v, size long, is along an axis of the
+-- display from lo to hi: there, or as near as leaves it SURFACE_EDGE
+-- inside each end, the near end first when it is longer than that.
+fn kept v f32, size f32, lo f32, hi f32 -> f32 = {
+  var p = v
+  if p + size > hi - SURFACE_EDGE then p = hi - SURFACE_EDGE - size
+  if p < lo + SURFACE_EDGE then p = lo + SURFACE_EDGE
+  p
+}
+
+-- The surfaces the frame's walks met since the last call, placed after
+-- every row there is, so over them: each from its place in its parent,
+-- kept on the display (kept), its own row the rectangle it asked to
+-- have kept, then its children, which the display alone clips. The
+-- surface's own row takes the pointer over that rectangle, as a node
+-- that asks for input does, behind its children that ask. One that a
+-- surface holds is placed after it, over it.
+fn above f ref Frame, display paint.Clip = {
+  var d = 0
+  while d < ndeferred {
+    let e = deferred[d].met
+    let region = deferred[d].region
+    d = d + 1
+    let i = node e.slot (u32 e.id)
+    let w = nodes[i].cur[2]
+    let h = nodes[i].cur[3]
+    let x = kept (f32 (e.ox + float nodes[i].cur[0])) w display.x0 display.x1
+    let y = kept (f32 (e.oy + float nodes[i].cur[1])) h display.y0 display.y1
+    var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, node = nodes[i].n }
+    if nodes[i].moving then tr.node = shown i
+    let vis = paint.clipto display x y w h
+    if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
+      tr.visx = vis.x0
+      tr.visy = vis.y0
+      tr.visw = vis.x1 - vis.x0
+      tr.vish = vis.y1 - vis.y0
+    }
+    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = display, resource = -1, input = true, dim = e.dim }
+    walks[0] = Walk { id = nodes[i].firstchild, ox = float x, oy = float y, k = display, depth = e.depth + 1, slot = e.slot, dim = e.dim }
+    walk f region
+  }
+  ndeferred = 0
+}
+
+-- The walk from walks[0] into frame f's rows, each row's tree record in
+-- region. A surface is left for above, with what is under it, and an
+-- ended one is left out.
+fn walk f ref Frame, region u32 = {
+  var sp = 1
   while sp != 0 {
     sp = sp - 1
     let e = walks[sp]
@@ -1593,6 +1728,17 @@ fn place f ref Frame, k int, clip paint.Clip, region u32 = {
     }
     if e.id == 0 then continue
     let i = node e.slot (u32 e.id)
+    if nodes[i].n.kind == Surface then {
+      var next = e
+      next.id = nodes[i].nextsibling
+      walks[sp] = next
+      sp = sp + 1
+      if !nodes[i].ended && ndeferred < deferred.len then {
+        deferred[ndeferred] = Deferred { e, region }
+        ndeferred = ndeferred + 1
+      }
+      continue
+    }
     let px = e.ox + float nodes[i].cur[0]
     let py = e.oy + float nodes[i].cur[1]
     let x = f32 px
@@ -1794,7 +1940,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     if !paint.room most then paint.part g view
     let dim = if r.dim then paint.FLAG_DIM else u32 0
     if n.kind == Box then {
-      let b = paint.Box { r.x, r.y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, 0 }
+      let b = paint.Box { r.x, r.y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
       if n.paint == ImagePaint then paint.image r.clip b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else paint.box r.clip b (clampalpha n.color) dim
     } else if n.kind == Outline && r.tree.vish != 0 then {
       paint.contour r.clip r.x r.y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim

@@ -759,9 +759,49 @@ fn samehit a std.scene.host.Hit, b std.scene.host.Hit -> bool = a.slot == b.slot
 fn pointerhit -> std.scene.host.Hit = {
   if grab.slot >= 0 then return grab
   let t0 = cpuTicks ()
-  let h = std.scene.host.pick pointerx pointery (-1)
+  let h = chained (std.scene.host.pick pointerx pointery (-1))
   add hitus (std.scene.host.us (cpuTicks () - t0))
   h
+}
+
+-- ---- Surfaces (cell/scene.h, "Surfaces") ----
+
+-- While the frame on screen shows a surface, a chain is open, and the
+-- pointer and the keys are the chain's: a node that is no surface's
+-- hears nothing of the pointer over it or of the wheel, a press on one
+-- ends the chain and goes to nobody, its release too, and a key pressed
+-- is the compositor's, which ends the chain at Escape. A grab taken
+-- before the chain showed keeps the pointer until its buttons are up,
+-- and a key pressed before it goes on to its program, its release too.
+
+-- Hit h as an open chain leaves it: none when it is no surface's.
+fn chained h std.scene.host.Hit -> std.scene.host.Hit = if std.scene.host.chain () && !h.above then std.scene.host.Hit { slot = -1 } else h
+
+-- The chain is ended, and its programs told.
+fn endchain c ref Caps = {
+  if std.scene.store.endall () then std.scene.host.dirty = true
+  std.scene.host.tellends c.peers
+}
+
+-- The keys that were pressed while a chain was open, a bit a code: the
+-- compositor's until they are up.
+global chainkeys arr 12 u64 = arr 12 u64
+
+const KEY_ESC u32 = 1
+
+-- True when key record r is the compositor's for a chain: a key
+-- pressed while one is open, and its repeats and its release, whether
+-- the chain is open still or not.
+fn chainkey r InputRecord -> bool = {
+  if r.code >= 768 then return false
+  let w = int r.code / 64
+  let bit = u64 1 << u64 (r.code % 64)
+  if r.value == 1 then {
+    if std.scene.host.chain () then chainkeys[w] = chainkeys[w] | bit else chainkeys[w] = chainkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
+  }
+  if chainkeys[w] & bit == 0 then return false
+  if r.value == 0 then chainkeys[w] = chainkeys[w] & (0xFFFFFFFFFFFFFFFF ^ bit)
+  true
 }
 
 fn repoint c ref Caps, h std.scene.host.Hit, time u64, motion bool = {
@@ -923,6 +963,10 @@ fn input c ref Caps, r InputRecord = {
       let free = grab.slot < 0
       if free then {
         grab = host.pick pointerx pointery (-1)
+        if host.chain () && !grab.above then {
+          grab = host.Hit { slot = -1 }
+          endchain c
+        }
         repoint c grab r.time false
       }
       if grab.slot >= 0 && grab.bar == 0 then {
@@ -952,13 +996,13 @@ fn input c ref Caps, r InputRecord = {
     if r.code > 1 then host.fail "a wheel of no axis"
     let moved = wheelunits r.value
     if moved == 0 then return
-    let sc = host.pick pointerx pointery (int r.code)
+    let sc = chained (host.pick pointerx pointery (int r.code))
     if sc.slot >= 0 then {
       wheel sc r.code moved
       if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
       return
     }
-    let h = if grab.slot >= 0 then grab else host.pick pointerx pointery (-1)
+    let h = if grab.slot >= 0 then grab else chained (host.pick pointerx pointery (-1))
     pointer c h scene.PointerWheel r.code moved r.time
     return
   }
@@ -967,6 +1011,10 @@ fn input c ref Caps, r InputRecord = {
     modifier r.code (r.value != 0)
     if treeheld && modifiers != before then host.dirty = true
     if scalekey c r then return
+    if chainkey r then {
+      if r.value == 1 && r.code == KEY_ESC then endchain c
+      return
+    }
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
     let action = if r.value == 0 then scene.KeyUp else if r.value == 1 then scene.KeyDown else scene.KeyRepeat
     tellinput c focus.slot (encode scene.Key { kind = scene.MsgKey, node = focus.node, code = r.code, value = action, modifiers = modifiers, gesture = r.gesture, time = r.time })
