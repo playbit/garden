@@ -6,12 +6,13 @@
 -- shapes and wraps every paragraph; a character typed at its end and
 -- one typed in its middle, each of which shapes its paragraph anew and
 -- moves the rows after it; and the rows a draw shapes, the ones that
--- show. Then a field of one line holds 1, 4, 16 and 64 KiB, of words
--- and then of one word, its end in view: a press there, the pointer
--- moved with the button held, a second press, which takes a word, and
--- the caret moved a word back from the end, each of which shapes the
--- row and walks it. No display and no GPU: the times are the cell's
--- own.
+-- show. Then a field of one line holds 1, 4, 16 and 64 KiB, of words,
+-- then of one word, then of the right parenthesis, which costs the
+-- most of any character to shape, its end in view: a press there, the
+-- pointer moved with the button held, a second press, which takes a
+-- word, and the caret moved a word back from the end, each of which
+-- shapes the row and walks it. No display and no GPU: the times are
+-- the cell's own.
 --   ./run.sh incognito=1 _build/tests/fieldbench.g.bin
 -- run: fieldbench: done
 global sample arr 65536 byte = arr 65536 byte
@@ -78,8 +79,9 @@ fn main = {
   field.style l 0 0 (std.text.variation.coord 500) 880 16 (224 * 64) 16 0 0 false
   field.chosen[0] = l + 1
   field.own l
-  for solid in 0..2 {
+  for solid in 0..3 {
     if solid == 1 then { for i in 0..sample.len { sample[i] = byte (97 + i % 26) } }
+    if solid == 2 then { for i in 0..sample.len { sample[i] = 41 } }
     var n = 1024
     while n <= 65536 {
       let size = n - 1
@@ -110,7 +112,7 @@ fn main = {
         assert field.key l field.KEY_LEFT field.ALT 0 == field.CHANGED
         wordns = wordns + since t6
       }
-      print "fieldbench: one row of " size " bytes, " (if solid == 0 then "words" else "one word") ": a press " (pressns / rounds / 1000) " us, the pointer moved with the button held " (dragns / rounds / 1000) " us, a second press " (secondns / rounds / 1000) " us, a word back " (wordns / rounds / 1000) " us\n"
+      print "fieldbench: one row of " size " bytes, " (if solid == 0 then "words" else if solid == 1 then "one word" else "right parentheses") ": a press " (pressns / rounds / 1000) " us, the pointer moved with the button held " (dragns / rounds / 1000) " us, a second press " (secondns / rounds / 1000) " us, a word back " (wordns / rounds / 1000) " us\n"
       n = n * 4
     }
   }
