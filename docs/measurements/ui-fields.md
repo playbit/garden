@@ -130,7 +130,28 @@ pull request:
 A cluster's stops are counted once now. The byte found is the same
 for 1,224,984 hits of 20,040 pseudo-random texts, against the edges
 taken one at a time (a scratch program, in the pull request), and
-`tests.text` holds a press at 16 KiB to three times one at 8.
+`tests.text` holds a press at 16 KiB to six times one at 4.
+
+The rows above are of words. The fifth review timed 34 things a
+person does to a field at 64 KiB of fifteen texts and found none that
+goes by more than its row's length, and one text that costs six times
+what words do: the right parenthesis, 1.76 µs a byte to shape, where
+a chained lookup tries its rules at every glyph. The same four on one
+row of `)`, three boots, the load 4.1 to 4.3, where the row of 64 KiB
+of words was 61 to 66 ms a press. Milliseconds, the least and the
+most:
+
+| One row of `)` | A press | A move, button held | A second press | A word back |
+|---|---:|---:|---:|---:|
+| 1 KiB | 5.6–5.8 | 5.6–5.8 | 5.6–5.8 | 3.7–3.9 |
+| 4 KiB | 22.5–22.6 | 22.7–22.8 | 22.7–22.8 | 15.0–15.1 |
+| 16 KiB | 91–93 | 90–92 | 90–92 | 61 |
+| 64 KiB | 354–379 | 363–372 | 361–376 | 243–249 |
+
+A press on a line of 64 KiB of brackets is a third of a second, and a
+key in it a quarter (the reviewer's programs: 234 to 248 ms a move, a
+deletion or a typed character, 470 to 499 ms for Home and End, which
+move and reveal). It is the same shaping, three times a press.
 
 `tests.fieldclient` keeps a line of 4,096 bytes in a field on the
 display for 300 frames while a box beside it changes colour: the
@@ -175,26 +196,26 @@ the cost of the worst present a ring can bring is that of the largest
 one a program may mean.
 
 `./run.sh incognito=1 _build/tests/fieldflood.g.bin`, the engine as
-it is at `07e2d672`: one present's puts or records through
+it is after the fifth review: one present's puts or records through
 `host.applied`, with no display, until the first is refused. Three
-boots, the load 3.7 to 3.9, the first of them beside a build; the
-counts and the bytes are the same in each, the milliseconds the
-least and the most of the three.
+boots, the load 4.1 to 4.3; the counts and the bytes are the same in
+each, the milliseconds the least and the most of the three.
 
 | One present of | Taken | Bytes worked over | ms |
 |---|---:|---:|---:|
-| EDITs of a byte in a line of 65,000 bytes of words | 9 | 1,172,007 | 341–359 |
-| Puts of that line at another width each | 9 | 1,169,802 | 336–399 |
-| The same EDITs where the line is `}]` again and again | 9 | 1,172,367 | 2,124–2,496 |
-| The same where it is `->`, each a ligature | 9 | 1,172,367 | 640–655 |
-| The same where it is a letter under 32,499 combining marks | 9 | 1,172,349 | 335–340 |
-| The same where it is a secret | 9 | 1,172,007 | 10.0–10.5 |
-| A secret line's text all selected (FOCUS) | 9 | 1,172,079 | 9.1–9.3 |
-| EDITs of a byte in one paragraph of 65,000 bytes of words | 17 | 1,109,114 | 332–344 |
-| The same where the paragraph is `}]` | 17 | 1,109,454 | 2,001–2,043 |
-| EDITs at the start of 60,000 bytes in lines of 16 | 3,987 | 1,048,581 | 239–242 |
-| EDITs of a text's last byte, its selection starting after 60,000 bytes of `é` a line before | 9 | 1,082,151 | 26–28 |
-| Puts at another width of 60,000 empty lines, a ring's 5,000 | 5,000 | 0 | 98–101 |
+| EDITs of a byte in a line of 65,000 bytes of words | 9 | 1,172,007 | 337–344 |
+| Puts of that line at another width each | 9 | 1,169,802 | 332–342 |
+| The same EDITs where the line is `}]` again and again | 9 | 1,172,367 | 2,100–2,132 |
+| The same where it is `->`, each a ligature | 9 | 1,172,367 | 624–643 |
+| The same where it is a letter under 32,499 combining marks | 9 | 1,172,349 | 328–345 |
+| The same where it is a secret | 9 | 1,172,007 | 9.6–10.4 |
+| A secret line's text all selected (FOCUS) | 9 | 1,172,079 | 9.0–9.4 |
+| EDITs of a byte in one paragraph of 65,000 bytes of words | 17 | 1,109,114 | 334–340 |
+| The same where the paragraph is `}]` | 17 | 1,109,454 | 1,988–1,999 |
+| EDITs at the start of 60,000 bytes in lines of 16 | 3,987 | 1,048,581 | 230–247 |
+| EDITs of a text's last byte, its selection starting after 60,000 bytes of `é` a line before | 4,316 | 1,048,788 | 2.9–3.0 |
+| The same where the line before is one letter under 59,998 bytes of marks | 5 | 1,201,155 | 27.6–29.5 |
+| Puts at another width of 60,000 empty lines, a ring's 5,000 | 5,000 | 0 | 97–101 |
 | INSERTs of a byte into a field at its limit, a ring's 21,800 | 21,800 | 0 | 1.0–1.1 |
 
 A byte costs 0.29 to 0.31 µs to shape where the text is words and
@@ -209,16 +230,33 @@ bytes an edit and move 60,000: 58 µs each, which the 256th counts as
 be taken, 1.2 s. An INSERT into a field at its limit does nothing,
 as a key typed there does.
 
-The row of the selection after `é` is what the fourth review found.
-Each change an edit makes brings both ends of the selection to a
-grapheme's edge, and an end beside a byte that is not ASCII is
-brought there by a walk from its paragraph's start, wherever the
-change was. Nothing counted the walk: at `cae2e003` that present was
-4,463 EDITs taken and 12.2 s to the first refusal, 235 bytes counted
-for each and 120,000 stepped over, and through a compositor a client's
-frame came 13.7 s after its present (the reviewer's programs). The
-steps are counted as shaping is now, a byte for a byte. One costs
-about 33 ns, so a present of nothing else is 35 ms.
+The two rows of a selection far from the edit are what the fourth and
+the fifth review found. Each change an edit makes brings both ends of
+the selection to a grapheme's edge, and an end beside a byte that is
+not ASCII is brought there by a walk to it, wherever the change was.
+The walk was from the paragraph's start and nothing counted it: at
+`cae2e003` the present after `é` was 4,463 EDITs taken and 12.2 s to
+the first refusal, 235 bytes counted for each and 120,000 stepped
+over, and through a compositor a client's frame came 13.7 s after its
+present (the reviewer's programs). The fourth review's fix counted the
+steps as shaping is counted, a byte for a byte: 9 EDITs and 26 to 28
+ms. That made what a present is refused at depend on where the
+person's caret is, which no program knows: lines appended after a
+paragraph of 20,000 bytes of Cyrillic were refused at the 28th with
+the caret at that paragraph's end and at the 3,400th where the
+paragraph was ASCII, and an EDIT in a line of 65,536 bytes of `é` at
+the sixth with the caret in its middle and the ninth with it at the
+end (the fifth reviewer's programs); the kit ends a program that is
+refused. The walk is now from the nearest edge before the end that is
+one whatever is before it (`std.text.prevstop`), a code point or two
+back in text of letters, and the present after `é` is 4,316 EDITs of
+little but the 256th's count, 3 ms. It is as far as a grapheme is
+long, or a run of regional indicators, which pair from the run's
+start: after one letter under 59,998 bytes of marks each change steps
+back over the grapheme and forward again, the fifth EDIT passes the
+bound, and a byte stepped over costs 24 ns. `tests.text` holds the
+edge found from near a byte to the one a walk from the text's start
+finds, for each byte of 18,250 texts.
 
 A text with nothing to shape is laid out with nothing counted: empty
 lines, of which a ring's 5,000 puts are a tenth of a second.
@@ -234,19 +272,23 @@ the 4,096 rows:
 
 | The runs | Bytes worked over | ms |
 |---|---:|---:|
-| `a` again and again | 1,280,324 | 338–354 |
-| `}]` again and again | 1,280,324 | 1,770–1,790 |
-| `é` again and again, the caret in the middle of them | 1,920,418 | 224–232 |
+| `a` again and again | 1,280,324 | 331–341 |
+| `}]` again and again | 1,280,324 | 1,752–1,813 |
+| `é` again and again, the caret in the middle of them | 1,280,404 | 205–208 |
 
 The entry had the brackets at 640,287 bytes and 0.9 s, in a field
 wide enough that the paragraph had 4,001 rows and was laid out once
 a change: the fourth review measured it at its worst. So one present
 has the compositor shape 2,359,296 bytes and a record's 256th at the
 most, the bound and twenty of a field's longest text, and step over
-forty more of it, two for each end of the selection at each of the
-ten changes, at a fifth to a fiftieth of what shaping one costs. The
-worst two measured come to four seconds together: a line of brackets,
-and then such an EDIT.
+forty more of it where a grapheme is as long as the text, two for
+each end of the selection at each of the ten changes, at a twelfth to
+a seventy-fifth of what shaping one costs. The worst two measured
+come to four seconds together: a line of brackets, and then such an
+EDIT. The fifth review ran them as one present: 3.0 s in one field,
+15 records and 2,217,626 bytes to the first refusal, and 3.6 s across
+two, 11 records and 2,327,886 bytes (its programs, in the pull
+request).
 
 Not bounded by this:
 
@@ -256,8 +298,11 @@ Not bounded by this:
   node that is no field, sent by a client beside the compositor (a
   scratch program, in the pull request), kept its frame 0.82 and
   0.83 s in two boots, 38 µs a refusal; the 200 dropped EDITs at the
-  end of `tests.fieldflood` are 52 to 68 µs each. The records after a
-  present's bound are refused one by one at that price.
+  end of `tests.fieldflood` are 52 to 63 µs each, and a ring's 21,800
+  INSERTs of a byte that is no text into a short field, each dropped
+  with its line and none of it counted, were 1.28 s (the fifth
+  reviewer's program). The records after a present's bound are
+  refused one by one at that price.
 - What fields cost a frame that shows them. A line is shaped whole at
   each draw, about 20 ms for one of 64 KiB of words and six times that
   for brackets, and a client may have eight in view.
@@ -309,8 +354,15 @@ differed from HarfBuzz's. One case differs still, and the fourth
 review found it: HarfBuzz counts in a run the marks a precomposed
 letter before it is made of, so 32 marks after an `é` are left as
 written there and ordered here. `tests.text` shapes the marks, the
-arrows and the two marks in turn at half their length and whole, and
-holds the whole to three times the half: 12, 33 and 12 ms whole.
+arrows and the two marks in turn at a quarter of their length and
+whole, each timed three times in turn with the other, and holds the
+whole to six times the quarter, where a square is sixteen: 12, 32 and
+12 ms whole, 3.6 to 4.1 times the quarter in five boots. The fourth
+review's half against the whole, held to three, caught the mark
+order's square by little, 3.05 to 3.53 (the fifth reviewer's runs):
+that square alone was 65 to 76 ms of the two marks in turn, whose
+1.9 s was the walk back. With the order as it was the quarter is a
+tenth of the whole.
 
 A field's other costs are as they were (`tests.fieldbench`, one
 boot): a character typed in a paragraph of 600 bytes 0.2 ms, in one

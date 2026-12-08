@@ -551,7 +551,9 @@ Open:
 1. **Where a field ends and a canvas begins** (3.10): the size a field
    holds. It is built at 65,536 bytes, where a typed character costs
    0.2 ms in paragraphs of 600 bytes and 21 ms in one paragraph of that
-   size ([measured](measurements/ui-fields.md)).
+   size, and a press on one line of that size 59 ms where it is words
+   and 0.35 s where it is brackets
+   ([measured](measurements/ui-fields.md)).
 2. **Nested functions in G** (3.11).
 3. **A second GPU Channel for one cell** (3.1), so a program and its
    worker both draw.
