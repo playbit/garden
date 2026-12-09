@@ -55,13 +55,12 @@
 #define SAY(s) cell_write(s, sizeof s - 1)
 /* The credits this cell keeps out on the Channel of a client it made at
  * another's word (event): the notes of that client's it can be given
- * before its turn comes. One is enough to hear the Channel close. With
- * one, though, a client's second note waits for this cell's next
- * doorbell, and what it says of the client's queue goes to vzrun a turn
- * later: a draw with its read back took 397 us where it takes 369 with
- * eight (docs/measurements/ui-gpu-stream.md). Half of SYS_CQ_ENTRIES, the
- * most a cell may have out on an endpoint. */
-#define MINT_CREDITS 8u
+ * before its turn comes. One is enough to hear the Channel close, and
+ * more bought nothing: with the credit asked again at each turn's end
+ * (renew), a draw with its read back took as long with one, two and
+ * eight, each inside the others' spread
+ * (docs/measurements/ui-gpu-stream.md). */
+#define MINT_CREDITS 1u
 _Static_assert(MINT_CREDITS >= 1 && MINT_CREDITS <= SYS_CQ_ENTRIES, "a pull sv takes");
 _Static_assert(GPU_STREAMS_MAX < SYS_CQ_ENTRIES, "a turn's pulls and a mint's fit one doorbell");
 

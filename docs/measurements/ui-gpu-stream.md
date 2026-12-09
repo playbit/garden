@@ -11,10 +11,9 @@ compositor has a stream. After is this change.
 
 [The baselines'](ui-baseline.md#the-machines) Mac: the M5 Max, no
 window, the memory Display at 1280 × 800. It was shared: the
-one-minute load was between 2.7 and 3.5 through the series below, and
-between 4.4 and 7.0 through an earlier one that is named where it is
-used. A figure is the median of eight boots, then the least and the
-most, in microseconds.
+one-minute load was between 4.0 and 6.4 through the series below. A
+figure is the median of eight boots, then the least and the most, in
+microseconds.
 
 ## The ask and the stream
 
@@ -22,14 +21,14 @@ most, in microseconds.
 
 | | |
 |---|---:|
-| The ask, answered with the stream's two ends | 159 (151 to 210) |
-| A second ask, which the compositor refuses itself | 36 (22 to 40) |
-| The stream's queues, an adapter and a device | 9,067 (8,725 to 12,532) |
-| A texture of 64 × 32 cleared and read back, the first time | 5,351 (5,259 to 5,734) |
-| The least of five | 287 (263 to 300) |
-| The gallery's image, 256 × 160, drawn by its shader and read back, the first time | 1,328 (1,241 to 1,481) |
-| The least of four | 369 (344 to 380) |
-| The same image filled by the program | 40 (37 to 41) |
+| The ask, answered with the stream's two ends | 165 (149 to 198) |
+| A second ask, which the compositor refuses itself | 35 (21 to 45) |
+| The stream's queues, an adapter and a device | 9,484 (8,433 to 10,260) |
+| A texture of 64 × 32 cleared and read back, the first time | 5,192 (5,080 to 5,342) |
+| The least of five | 274 (265 to 286) |
+| The gallery's image, 256 × 160, drawn by its shader and read back, the first time | 1,343 (1,190 to 1,489) |
+| The least of four | 360 (347 to 401) |
+| The same image filled by the program | 38 (37 to 40) |
 
 The ask is three messages and a Channel made: the client's to the
 compositor, the compositor's note to the `gpu` cell, and the grant from
@@ -42,7 +41,7 @@ What follows the ask is what `std.wgpu.connect` and a device take. It
 was not compared with a client that init named.
 
 The gallery's image costs nine times its fill when the GPU draws it,
-369 µs against 40. A picture that small and that simple is there to
+360 µs against 38. A picture that small and that simple is there to
 show the path. What an image costs after its read back is in
 [the images' entry](ui-images.md): a millisecond a mebibyte.
 
@@ -51,28 +50,28 @@ show the path. What an image costs after its read back is in
 Init says when a client it named is gone. Of a client made at another's
 word nobody says so, and a cell that stands on a Channel is not told
 that it closed ([mailbox.md](../mailbox.md), 4). So the `gpu` cell takes
-such a client's notes by credit. Four `gpu` cells beside the same
-`tests.gpuask`, turn and turn about: one that stands on the Channel,
-which never hears the close and never ends, and ones that keep one, two
-and eight credits out.
+such a client's notes by credit, and asks for a credit again, with a
+doorbell, at the end of each turn that took a note. Four `gpu` cells
+beside the same `tests.gpuask`, turn and turn about, in the boots of the
+series above: one that stands on the Channel, which never hears the
+close and never ends, and ones that keep one, two and eight credits out.
 
 | The `gpu` cell | The clear and its read back, least | The gallery's image, least |
 |---|---:|---:|
-| Stands, and hears no close | 284 (267 to 294) | 347 (325 to 382) |
-| One credit | 284 (257 to 301) | 397 (391 to 403) |
-| Two credits | 286 (259 to 315) | 381 (338 to 448) |
-| Eight credits, as it is | 287 (263 to 300) | 369 (344 to 380) |
+| Stands, and hears no close | 287 (263 to 295) | 355 (331 to 376) |
+| One credit, as it is | 274 (265 to 286) | 360 (347 to 401) |
+| Two credits | 273 (238 to 283) | 366 (335 to 387) |
+| Eight credits | 275 (263 to 305) | 352 (334 to 393) |
 
-With one credit the image's draw took 50 µs more, in every boot. The
-earlier series, at the higher load, had 408 (378 to 447) against 368
-(332 to 454) for one credit and none. The clear shows nothing either
-way. The likely reason is that a client's second note waits for the
-`gpu` cell's next doorbell, where a cell that stands has it in its
-completion queue at once, so that what the note says of the client's
-queue reaches the host a turn later. It was not measured apart.
+Nothing separates them: each is inside the others' spread. So the cell
+keeps one credit out, which is what hearing the close takes.
 
-Eight credits leave 22 µs, inside the boots' spread. They were not
-looked into.
+The doorbell is what makes one enough. A `gpu` cell that asked for the
+credit again without one, so that the request waited for the cell's
+next call, was measured in an earlier series: with one credit the
+image's draw took 397 (391 to 403) against 347 (325 to 382) for a cell
+that stands, 50 µs more in every boot, since the client's next note
+waited for that call too.
 
 ## In the browser tab
 
@@ -122,8 +121,8 @@ change touches nothing that `sv` or `tests/hello` is built from.
 
 - The same work on a stream of a client init named, beside a minted
   one.
-- What the 22 µs with eight credits are, and the one credit's 50 apart
-  from the rest of a turn.
+- A client that sends several notes inside one turn of the `gpu`
+  cell, where more credits than one could tell.
 - A series in the browser tab: its figures are one boot's.
 - The `gpu` cell with every place held by a client that draws.
 - The ask from a program that draws its window meanwhile: the kit's
