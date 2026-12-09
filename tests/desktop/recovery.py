@@ -107,7 +107,7 @@ def exercise(private, name, direct, mode):
             if error.output.strip() == "garden: sv refused: -5":
                 return []
             raise
-        return re.findall(rf'cell/{cell}/node/\d+ text at .*?visible (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) \S+ .*?"{word}"',
+        return re.findall(rf'cell/{cell}/node/\d+ (?:text|glyph-run) at .*?visible (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) \S+ .*?"{word}"',
                           tree)
 
     def show_demo(home, client):

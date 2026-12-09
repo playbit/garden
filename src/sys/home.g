@@ -43,13 +43,11 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   var gateway = try recv boot
   if let tx = gateway.send then if let rx = gateway.recv then h.gateway = Some std.gateway.Gateway { tx, rx }
   if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"
-  let font = ui.font.asset ()
   let icons = ui.icons.asset ()
-  let fontname = font.desc.hash
   let iconname = icons.desc.hash
-  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, font, icons, ui.font.color NOTO_EMOJI }) commands
+  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, icons, ui.font.color NOTO_EMOJI }) commands
   try send out (encode scene.Up { kind = scene.MsgInfo })
-  ui.start (try decode scene.Info (try recv inbox)) fontname iconname
+  ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }
   let app = spawn coro desktop h w
   assert await app
@@ -195,7 +193,10 @@ fn screen = {
   let sw = if sidefits then wants else 0
   let mw = look.max 0 (ui.winw - sw - pw)
   panelshown = pw > 0
-  if !panelshown then ui.letgo ()
+  if !panelshown then {
+    ui.letgo ()
+    menu = false
+  }
   ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
     topbar sw mw pw
     ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL } {
@@ -307,7 +308,7 @@ fn topbar sw int, mw int, pw int = {
       ui.box ui.Box { row = true, w = sw, h = ui.FILL, across = ui.Center } {
         if toggler 1 false then flipside ()
         ui.box ui.Box { w = ui.FILL } {
-          if data.live then signin.control () else ui.cut "Anne's Garden" look.ONCHROME ui.Start
+          if data.live then signin.control () else ui.cuttitle "Anne's Garden" look.ONCHROME ui.Start
         }
         arrows ()
         ui.rect ui.Box { w = 24 }
@@ -490,10 +491,8 @@ fn crumbs room int = {
       } else crumb (ref t) "Cell" false
       id = look.num "" selcell
     } else if selected == PageData then crumb (ref t) "Data" false else if selected == PageInstances then crumb (ref t) "Instances" false else if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
-    let idw = if id.len > 0 then id.len * std.text.departure.CELLW + look.GAP else 0
-    ui.box ui.Box { w = look.max 0 (look.min (t.len * std.text.departure.CELLW) (room - idw)) } {
-      ui.cut t look.ONCHROME ui.Start
-    }
+    let idw = if id.len > 0 then look.wide id + look.GAP else 0
+    ui.box ui.Box { maxw = look.max 1 (room - idw) } { ui.cuttitle t look.ONCHROME ui.Start }
     if id.len > 0 then ui.text id look.DIMCHROME
   }
 }
@@ -508,10 +507,10 @@ fn crumb t ref buffer 256 byte, s str, dots bool = {
   }
 }
 
--- The current thread's icon and name, which flips the thread menu, from
+-- The current thread's icon and name, which opens the thread menu, from
 -- 5 right of the panel's left edge to 32 from the window's right, drawn
--- as the menu's head while the menu is open; then the panel's toggle at
--- the far right. While the panel is collapsed the slot is right-aligned
+-- as the menu's head while the menu is open, with the menu under it;
+-- then the panel's toggle at the far right. While the panel is collapsed the slot is right-aligned
 -- before the toggle, room wide, which is its name's width where the
 -- window has that, and pressed it brings the panel back with the menu
 -- open.
@@ -540,7 +539,9 @@ fn threadslot pw int, room int = {
 fn slot w int = {
   use std.ui
   let th = data.threads[current]
-  ui.press 3 ui.Box { row = true, w = w, h = 28, padx = 8, gap = 6, across = ui.Center, radius = look.ROUND } { p =>
+  let open = menu && panelshown
+  let head = if open then ui.Box { row = true, w = w, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, color = look.SELCHROME, radius = look.CARDROUND, square = ui.BOTTOM } else ui.Box { row = true, w = w, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND }
+  ui.press 3 head { p =>
     if p.clicked then {
       if panelshown then menu = !menu else if panelfits && !panelopen then {
         panelopen = true
@@ -548,17 +549,89 @@ fn slot w int = {
       }
       ui.again ()
     }
-    let open = menu && panelshown
-    if open then ui.paint look.SELCHROME
-    ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) true
-    ui.box ui.Box { w = ui.FILL } { ui.cut th.name look.ONCHROME ui.Start }
+    first {
+      ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) true
+    }
+    ui.box ui.Box { w = ui.FILL } { ui.cuttitle th.name look.ONCHROME ui.Start }
     if open then ui.icon ui.icons.Minus true
+    if panelshown then {
+      ui.menu 1 (ref menu) ui.Box { w = ui.FILL } {
+        ui.rect ui.Box { h = 2 }
+        threads ()
+      }
+    }
+  }
+}
+
+-- ---- The menu of threads ----
+
+-- A row of the slot and of its menu, and what parts its icons and its
+-- name. A row is padded 6, and its first icon is 2 further in.
+const MENUROW int = 28
+
+const MENUGAP int = 6
+
+fn first body (fn) = {
+  use std.ui
+  ui.box ui.Box { row = true } {
+    ui.rect ui.Box { w = 2 }
+    body ()
+  }
+}
+
+-- The list the slot opens, a menu (std.ui.menu) under it and as wide,
+-- 2 below it, on the selected row's grey with its lower corners round:
+-- the open threads, then Review changes, which shows the current
+-- thread's page. Taller than half the window, the threads scroll. main,
+-- stable, New thread and the archived threads are the browser's. The
+-- open threads' changes are asked for, for their dots.
+fn threads = {
+  use std.ui
+  var n = 0
+  for t in 0..data.threads.len {
+    if data.threads[t].state == data.Open then {
+      data.wantchanges t
+      n = n + 1
+    }
+  }
+  ui.box ui.Box { w = ui.FILL, pady = 4, color = look.SELCHROME, radius = look.CARDROUND, square = ui.TOP } {
+    if n > 0 then {
+      ui.box ui.Box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true } {
+        for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
+      }
+      ui.box ui.Box { w = ui.FILL, h = 10 } {
+        ui.rect ui.Box { h = 4 }
+        ui.rect ui.Box { w = ui.FILL, h = 2, color = look.MENURULE }
+      }
+    }
+    ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
+      if p.clicked then {
+        menu = false
+        choose PageSource
+      }
+      first { look.blank () }
+      ui.title "Review changes" look.ONCHROME
+    }
+  }
+}
+
+-- Open thread t in the menu's list: a check mark before the current one,
+-- its icon, its name, fainter for the others and cut where it does not
+-- fit, and a dot when it has changes. A press makes it current.
+fn threadrow t int = {
+  use std.ui
+  ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
+    if p.clicked then pickthread t
+    first { if t == current then ui.icon ui.icons.Checkmark true else look.blank () }
+    ui.icon ui.icons.ThingsFilled true
+    ui.cuttitle data.threads[t].name (if t == current then look.ONCHROME else look.FAINTCHROME) ui.Start
+    if data.changecount t > 0 then look.dot true
   }
 }
 
 -- The slot's width while the panel is collapsed: its icon and the
 -- thread's name, at most SLOTNAME wide.
-fn slotw -> int = 16 + look.ICON + 6 + look.min SLOTNAME (data.threads[current].name.len * std.text.departure.CELLW)
+fn slotw -> int = 16 + look.ICON + 6 + look.min SLOTNAME (look.widetitle data.threads[current].name)
 
 const SLOTNAME int = 280
 
@@ -581,14 +654,15 @@ global path arr 8 int = arr 8 int
 global depth int = 0
 
 -- The current thread, an index of data.threads, and whether its menu is
--- open in the panel.
+-- open under the top bar's slot. A panel that hides closes it: the menu
+-- is the panel's, and does not come back with it.
 global current int = data.MAIN
 
 global menu bool = false
 
 -- The composer's text, and whether the chip of what is selected was
 -- taken off it.
-global draft std.ui.latin.Field = std.ui.latin.Field { }
+global draft std.ui.Field = std.ui.Field { }
 
 global nochip bool = false
 

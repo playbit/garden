@@ -1,8 +1,8 @@
--- tests.fieldenter: an Enter ends a field's line (std.ui.edit and
--- std.ui.latin.edit). "a", Enter, "b", Enter, come as KEY messages before
--- one description, are two submits, of "a" and then of "b", in each of the
--- kit's fields: the field edits up to an Enter and is true there, and the
--- keys after it wait for its next description. A program that describes
+-- tests.fieldenter: an Enter ends a field's line (std.ui.latin.edit).
+-- "a", Enter, "b", Enter, come as KEY messages before one description,
+-- are two submits, of "a" and then of "b", in the kit's field: the
+-- field edits up to an Enter and is true there, and the keys after it
+-- wait for its next description. A program that describes
 -- again on a submit takes four lines in one frame, the most passes a
 -- description has, and the next frame is due to show the fourth; one that
 -- does not takes the second line at the next frame, which the kit asks
@@ -12,11 +12,8 @@
 -- run: fieldenter: std.ui.field, next frame: 2 submits "a b "
 -- run: fieldenter: std.ui.field, described again: 4 submits "a b c d ", due true
 -- run: fieldenter: std.ui.field, then "e" in the field, due false
--- run: fieldenter: std.ui.latin.field ... the same four lines
 
 global plain std.ui.Field
-global rich std.ui.latin.Field
-global richmode bool
 global redescribe bool
 global lines buffer byte
 global submits int
@@ -29,14 +26,11 @@ const KEY_E u32 = 18
 
 fn main = {
   var name = arr 32 byte
-  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 400, h = 100 } name name
+  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 400, h = 100 } name
   check "std.ui.field"
-  richmode = true
-  check "std.ui.latin.field"
 }
 
--- The cases, for the field richmode picks. grab gives it the keys
--- as a press on it would.
+-- The cases. grab gives the field the keys as a press on it would.
 fn check name str = {
   use std.ui
   ui.grab ()
@@ -60,14 +54,13 @@ fn check name str = {
   assert submits == 4 && ui.latin.identical lines[0..lines.len] "a b c d " && ui.keyn == 0 && ui.changed
   key KEY_E
   frame ()
-  let left = if richmode then rich.text[0..rich.len] else plain.text[0..plain.len]
+  let left = plain.text[0..plain.len]
   print "fieldenter: " name ", then \"" left "\" in the field, due " ui.changed "\n"
   assert submits == 4 && ui.latin.identical left "e" && ui.keyn == 0 && !ui.changed
 }
 
 fn restart = {
   plain = std.ui.Field { }
-  rich = std.ui.latin.Field { }
   redescribe = false
   lines = buffer byte
   submits = 0
@@ -91,11 +84,9 @@ fn frame = {
 fn view = {
   use std.ui
   let b = ui.Box { w = 200, h = 24 }
-  let submit = if richmode then ui.latin.field 2 (ref rich) b 0x3C00000000000000 "" 0 0 { _ => } else ui.field 1 (ref plain) b 0x3C00000000000000
-  if !submit then return
-  if richmode then keep rich.text[0..rich.len] else keep plain.text[0..plain.len]
+  if !ui.field 1 (ref plain) b 0x3C00000000000000 then return
+  keep plain.text[0..plain.len]
   plain = ui.Field { }
-  rich = ui.latin.Field { }
   if redescribe then ui.again ()
 }
 

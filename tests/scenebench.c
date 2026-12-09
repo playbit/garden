@@ -1,11 +1,10 @@
 /* tests/scenebench: the compositor's numbers (docs/m4.md 7, acceptance 10
- * and 11). Beside the compositor it shows five scenes in turn, twenty
+ * and 11). Beside the compositor it shows six scenes in turn, twenty
  * frames each: nothing, 100 boxes, 1,000 boxes, a box painted with an
- * image the size of its tile, 50 lines of text; the frame messages say what each composite
- * cost, and the clock before each present against the frame's shown
- * time says how long a present takes to reach the screen. It also times
- * 1,000 puts into the ring. With tests/hello beside it as a busy cell, or
- * two of them, the same numbers under load:
+ * image the size of its tile, 50 lines of text, 100 round shadows; the frame messages say what each
+ * composite cost, and the clock before each present against the frame's shown time says how long a
+ * present takes to reach the screen. It also times 1,000 puts into the ring. With tests/hello
+ * beside it as a busy cell, or two of them, the same numbers under load:
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/scenebench.bin
  * _build/apps/gpu.bin
  *   ./run.sh compositor=0 gpu=3 _build/apps/compositor.g.bin _build/tests/scenebench.bin
@@ -86,8 +85,11 @@ static void put(const struct scene_node* n) {
     }
 }
 
-/* count boxes of 40 x 40 spread over the tile, every other one half transparent. */
-static void boxes(uint32_t count) {
+/* count boxes of 40 x 40 spread over the tile, every other one half
+ * transparent, each seen through a Gaussian of blur units with its
+ * corners round by as much, a shadow as a menu casts one, or for 0 the
+ * box itself. */
+static void boxes(uint32_t count, float blur) {
     for (uint32_t i = 0; i < count; i++) {
         struct scene_node n;
         node(&n, 100 + i, SCENE_NODE_BOX);
@@ -96,6 +98,10 @@ static void boxes(uint32_t count) {
         n.w = 40;
         n.h = 40;
         n.color = i % 2 == 0 ? bench_color(i) : 0x380432D932D932D9ULL;
+        n.blur = blur;
+        for (uint32_t c = 0; c < 4; c++) {
+            n.radii[c] = blur;
+        }
         put(&n);
     }
 }
@@ -143,15 +149,15 @@ void cell_main(const struct sys_boot_info* boot) {
     measure("an empty frame");
     /* 2 and 3. Boxes, with the time of their puts: the first thousand
      * touch the ring's pages, the second thousand are the number. */
-    boxes(100);
+    boxes(100, 0);
     measure("100 rects");
     clear_boxes(100);
     uint64_t t0 = cell_ticks();
-    boxes(BOX_MAX);
+    boxes(BOX_MAX, 0);
     uint64_t t1 = cell_ticks();
     clear_boxes(BOX_MAX);
     uint64_t t2 = cell_ticks();
-    boxes(BOX_MAX);
+    boxes(BOX_MAX, 0);
     uint64_t t3 = cell_ticks();
     SAY("scenebench: NODE_PUT: ");
     put_u64((t3 - t2) * 1000000000 / cell_ticks_per_second() / BOX_MAX);
@@ -229,5 +235,14 @@ void cell_main(const struct sys_boot_info* boot) {
         put(&line.n);
     }
     measure("50 lines of 48 glyphs");
+    for (uint32_t i = 0; i < LINES; i++) {
+        if (cell_node_delete(1000 + i) <= 0) {
+            fail("NODE_DELETE of a line");
+        }
+    }
+    /* 6. Scene 2's boxes as shadows: each fills what its Gaussian reaches,
+     * and its corners take the painter's integral over a corner's notch. */
+    boxes(100, 8);
+    measure("100 shadows of blur 8, corners of 8");
     SAY("scenebench: done\n");
 }

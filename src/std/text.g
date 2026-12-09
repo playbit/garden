@@ -8,8 +8,6 @@ type Face = rec
   first u32,
   count u32
 
-fn bundled -> Face = Face { departure.CELLW, departure.CELLH, departure.BASELINE, 32, 95 }
-
 type Glyph = rec
   id u32,
   x int,

@@ -1,6 +1,6 @@
 -- Reconcile real kit descriptions and inspect the same scene bytes that
 -- Home's local display and a remote compositor consume.
-global field std.ui.latin.Field
+global field std.ui.Field
 
 global width int = 600
 global index int
@@ -10,12 +10,14 @@ fn describe = {
   std.ui.changes { _ _ _ _ => }
 }
 
--- Placement 21 (the mark on x) goes into the second 256-byte payload.
--- Reflow the same line without splitting the base and mark.
+-- The line is two packets: the first says the line and has room for
+-- 19 of its glyphs beside it, and the second is the rest of them and
+-- says nothing. Reflow the same line without splitting the base and
+-- mark.
 fn main = {
   use std.ui std.ui.latin std.scene std.text
   var name = arr 32 byte
-  ui.start scene.Info { kind = scene.MsgInfo, w = 600, h = 100 } name name
+  ui.start scene.Info { kind = scene.MsgInfo, w = 600, h = 100 } name
   assert latin.insert (ref field) "iiiiiiiiiiiiiiiiiiiix́->"
   describe ()
   assert latin.shapes == 1
@@ -27,13 +29,17 @@ fn main = {
     if o.n.kind != scene.GlyphRun then continue
     packets = packets + 1
     let payload = ui.payload o
-    for k in 0..payload.len / scene.PLACEMENT {
+    let glyphs = payload.len - int o.n.saidsize
+    assert int o.n.saidsize == (if packets == 1 then field.len else 0)
+    for b in glyphs..payload.len { assert payload[b] == field.text[b - glyphs] }
+    if packets == 1 then assert glyphs == 19 * scene.PLACEMENT
+    for k in 0..glyphs / scene.PLACEMENT {
       let p = k * scene.PLACEMENT
       let g = try decode scene.Placement payload[p..p + scene.PLACEMENT]
       let unsplit = run.glyphs[j]
       assert int g.id == unsplit.id
       assert int o.n.x * 64 + int g.x == latin.fixed (unsplit.pen + unsplit.dx)
-      assert int o.n.y * 64 + int g.y == latin.BASELINE * 64 - latin.fixed unsplit.dy
+      assert int o.n.y * 64 + int g.y == (latin.LINE / 2 + latin.RISE) * 64 - latin.fixed unsplit.dy
       j = j + 1
     }
   }
@@ -45,12 +51,12 @@ fn main = {
   describe ()
   let after = ui.els[index].w
   let last = ref ui.outs[ui.nout - 1]
-  assert after > before && ui.puts == 1 && latin.shapes == 2
+  assert after > before && ui.puts == 2 && latin.shapes == 2
   assert int last.n.x + int last.n.w == after
-  print "latinfield: " j " glyphs in two matching payloads; unchanged: 1 shape, 0 records; edited: 2 shapes, 1 put; width " before " -> " after "\n"
+  print "latinfield: " j " glyphs in two matching payloads; unchanged: 1 shape, 0 records; edited: 2 shapes, 2 puts; width " before " -> " after "\n"
   width = 36
   describe ()
-  assert latin.shapes == 2 && ui.els[index].h > latin.HEIGHT
+  assert latin.shapes == 2 && ui.els[index].h > latin.LINE
   print "latinfield: reflow " ui.els[index].w "x" ui.els[index].h " reused the edited run\n"
   hitbounds ()
   editboundaries ()
@@ -62,7 +68,7 @@ fn main = {
   let rowend, rownext = latin.wrap spaced next 14
   assert end == 3 && next == 3 && rowend == 4 && rownext == 4
   wrapgrapheme ()
-  var discretionary = latin.Field { }
+  var discretionary = ui.Field { }
   assert latin.insert (ref discretionary) "x­́"
   discretionary.anchor = text.prevstop discretionary.text[0..discretionary.len] discretionary.caret
   assert discretionary.anchor == 3 && text.nextstop discretionary.text[0..discretionary.len] 1 == 3
@@ -102,6 +108,12 @@ fn hitbounds = {
   assert (host.pickframe frame 10 19.75 (-1)).slot < 0
   assert (host.pickframe frame 10 bottom (-1)).slot < 0
   assert scene.store.put 0 n bytes 1 scene.NoReason == scene.BadText
+  let says = n.saidsize
+  n.saidsize = says + 1
+  assert says > 0 && scene.store.put 0 n bytes 0 scene.NoReason == scene.BadText
+  n.saidsize = n.textsize
+  assert scene.store.put 0 n bytes 0 scene.NoReason == scene.BadText
+  n.saidsize = says
   assert scene.store.put 0 n supplied 0 scene.NoReason == scene.BadSource
   let stored = ref scene.store.nodes[scene.store.node 0 n.id]
   for j in 0..bytes.len { assert stored.text[j] == bytes[j] }
@@ -110,14 +122,14 @@ fn hitbounds = {
   n.weight = o.n.weight
   n.resource[0] = n.resource[0] ^ 1
   assert scene.store.put 0 n bytes 0 scene.NoReason == scene.BadResource
-  print "latinfield: final row " (int n.w) "x" (int n.h) ", four hit edges and malformed placement refusals passed\n"
+  print "latinfield: final row " (int n.w) "x" (int n.h) ", four hit edges and malformed placement and said-size refusals passed\n"
 }
 
 -- A missing combining glyph still belongs to its Latin base. Rejected
 -- multiline pastes preserve the selection and the original UTF-8.
 fn editboundaries = {
   use std.ui.latin
-  var f = latin.Field { }
+  var f = std.ui.Field { }
   assert latin.insert (ref f) "x⃗"
   assert std.text.nextstop f.text[0..f.len] 0 == 4
   f.anchor = std.text.prevstop f.text[0..f.len] f.caret

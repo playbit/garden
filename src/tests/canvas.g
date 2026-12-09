@@ -10,6 +10,7 @@ fn main = std.wgpu.runsurface { g surface =>
   magnifier g
   weights g
   boxes g
+  shadows g
   var pixel = arr 8 byte
   store pixel 0 (u64 0x3C00000000004000)
   let red = paint.picture g 1 1 wgpu.FORMAT_RGBA16FLOAT pixel
@@ -691,6 +692,197 @@ fn boxes g ref std.wgpu.Gpu = {
   assert load u64 pixels (768 * 4 + 4 * 8) == WHITE
   print "canvas: a source narrower than a texel read that texel, not the next\n"
   paint.release g atlas
+  wgpu.buffer.release g buf
+  wgpu.textureview.release g view
+  wgpu.texture.release g target
+}
+
+-- ---- Shadows ----
+
+-- The normal curve at each 256th up to 6.25, and the part of it below
+-- each: the first by its formula, the second by Simpson's rule from the
+-- middle, which is good to a part in 10 to the 15th a step.
+global curve arr 1601 float = arr 1601 float
+
+global below arr 1601 float = arr 1601 float
+
+fn bell z float -> float = std.math.exp (-z * z / 2) * 0.3989422804014327
+
+fn tabulate = {
+  below[0] = 0.5
+  for i in 0..1601 {
+    let a = float i / 256
+    curve[i] = bell a
+    if i < 1600 then below[i + 1] = below[i] + (bell a + 4 * bell (a + 0.001953125) + bell (a + 0.00390625)) / 1536
+  }
+}
+
+-- The part of the normal curve below z: the table's nearest entry and
+-- two terms of the curve's series from there, good to a part in 10 to
+-- the 9th.
+fn under z float -> float = {
+  let a = if z < 0 then -z else z
+  if a >= 6.25 then return if z < 0 then float 0 else 1
+  let i = std.math.nearest (a * 256)
+  let d = a - float i / 256
+  let v = below[i] + d * curve[i] * (1 - float i / 256 * d / 2)
+  if z < 0 then 1 - v else v
+}
+
+-- The integral of under from far below up to z.
+fn heap z float -> float = z * under z + bell z
+
+-- How much of the pixel row py a half plane above a, blurred by sigma,
+-- covers: the mean over the row's height of what is under a there.
+fn rows a float, py int, sigma float -> float = sigma * (heap ((a - float py) / sigma) - heap ((a - float py - 1) / sigma))
+
+-- What the pixel at px, py reads of a white shape seen through a
+-- Gaussian of sigma pixels: the Gaussian's integral over the shape, in
+-- its mean over the pixel, by slices 128 to a pixel across the shape,
+-- each a column whose top and bottom the shape's edges are.
+fn shade s ref Shape, sigma float, px int, py int -> float = {
+  let lo = if float px - 6 * sigma > s.x0 then float px - 6 * sigma else s.x0
+  let hi = if float px + 1 + 6 * sigma < s.x1 then float px + 1 + 6 * sigma else s.x1
+  if hi <= lo then return 0
+  let n = int ((hi - lo) * 128) + 1
+  let step = (hi - lo) / float n
+  var sum = float 0
+  var top = float 0
+  var bottom = float 0
+  var part = float 0
+  for k in 0..n {
+    let x = lo + (float k + 0.5) * step
+    let t, b = edges s x
+    if k == 0 || t != top || b != bottom then {
+      top = t
+      bottom = b
+      part = rows b py sigma - rows t py sigma
+    }
+    sum = sum + (under ((float px + 1 - x) / sigma) - under ((float px - x) / sigma)) * part
+  }
+  sum * step
+}
+
+-- The largest difference between a white box b with a blur, drawn at
+-- scale inside clip, and the Gaussian's integral, over one pixel in
+-- seven of those the clip leaves; and what the alpha of all the
+-- target's pixels adds up to. A pixel outside the clip must be clear.
+fn shadow g ref std.wgpu.Gpu, target std.wgpu.Texture, view std.wgpu.TextureView, buf std.wgpu.Buffer, b std.paint.Box, clip std.paint.Clip, scale f32 -> float, float = {
+  use std.paint
+  var pixels = arr 49152 byte
+  var none = arr 1 paint.Round
+  paint.begin g paint.Screen { 96, 64, scale } none[0..0]
+  paint.box clip b WHITE 0
+  paint.part g view
+  snapshot g target buf pixels
+  var s = shape b (float scale)
+  let sigma = float b.blur * float scale
+  var most = float 0
+  var sum = float 0
+  for y in 0..64 {
+    for x in 0..96 {
+      let a = alphaat pixels x y
+      sum = sum + a
+      let inside = float x >= float clip.x0 * float scale && float (x + 1) <= float clip.x1 * float scale && float y >= float clip.y0 * float scale && float (y + 1) <= float clip.y1 * float scale
+      if !inside then {
+        if a != 0 then panic "canvas: a shadow outside its clip"
+      } else if (x * 3 + y * 5) % 7 == 0 then {
+        let d = a - shade (ref s) sigma x y
+        if d > most then most = d
+        if -d > most then most = -d
+      }
+    }
+  }
+  most, sum
+}
+
+-- A box's blur (docs/ui_plan.md 3.3): the box seen through a Gaussian
+-- whose standard deviation is the blur, with no texture. What a pixel
+-- reads is within SHADOW of the Gaussian's integral over the shape, in
+-- its mean over the pixel, for a blur of a pixel or more: square and
+-- round corners, four different radii, a disc, a menu's two round
+-- corners at two pixels to a unit, a box smaller than its blur, corners
+-- far larger than it, and the nearly level top of a disc 900 pixels
+-- across. A blur of half a pixel is within HALF and one of a quarter
+-- within FAINT, since the shader takes the pixel's own width for a
+-- Gaussian's. The alpha of a whole shadow adds up to its box's area, a
+-- clip cuts it at the clip's edge, and its fill is the fill's own color
+-- and alpha.
+const SHADOW float = 0.002
+
+const HALF float = 0.004
+const FAINT float = 0.015625
+
+fn shadows g ref std.wgpu.Gpu = {
+  use std.paint std.wgpu
+  tabulate ()
+  let extent = wgpu.Extent3D { 96, 64, 1 }
+  let target = wgpu.device.createtexture g paint.renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  let view = wgpu.texture.createview g target
+  let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
+  var boxes = arr 12 paint.Box
+  var scales = arr 12 f32
+  boxes[0] = paint.Box { x = 30, y = 20, w = 36, h = 24, blur = 4 }
+  boxes[1] = paint.Box { x = 30.3, y = 20.6, w = 36, h = 24, blur = 4 }
+  for i in 0..4 { boxes[1].radii[i] = 8 }
+  boxes[2] = paint.Box { x = 14.25, y = 9.5, w = 20, h = 13, blur = 2 }
+  boxes[2].radii[2] = 6
+  boxes[2].radii[3] = 6
+  boxes[3] = paint.Box { x = 20, y = 14, w = 24, h = 14, blur = 1.5 }
+  boxes[3].radii[0] = 1
+  boxes[3].radii[1] = 2.5
+  boxes[3].radii[2] = 4
+  boxes[3].radii[3] = 7
+  boxes[4] = paint.Box { x = 34, y = 18, w = 28, h = 28, blur = 4 }
+  for i in 0..4 { boxes[4].radii[i] = 14 }
+  boxes[5] = paint.Box { x = 10.1, y = 8.3, w = 20, h = 12, blur = 0.25 }
+  for i in 0..4 { boxes[5].radii[i] = 3 }
+  boxes[6] = paint.Box { x = 44, y = 28, w = 6, h = 4, blur = 5 }
+  for i in 0..4 { boxes[6].radii[i] = 2 }
+  boxes[7] = paint.Box { x = 8, y = 5, w = 30, h = 20, blur = 0.5 }
+  for i in 0..4 { boxes[7].radii[i] = 10 }
+  boxes[8] = paint.Box { x = 30.3, y = 20.6, w = 36, h = 24, blur = 1 }
+  for i in 0..4 { boxes[8].radii[i] = 8 }
+  boxes[9] = paint.Box { x = 30.3, y = 20.6, w = 36, h = 24, blur = 0.25 }
+  for i in 0..4 { boxes[9].radii[i] = 8 }
+  boxes[10] = paint.Box { x = -400, y = 10.3, w = 900, h = 900, blur = 1 }
+  for i in 0..4 { boxes[10].radii[i] = 450 }
+  boxes[11] = boxes[10]
+  boxes[11].blur = 0.5
+  for c in 0..12 { scales[c] = 1 }
+  scales[2] = 2
+  scales[3] = 1.5
+  scales[5] = 2
+  scales[7] = 2
+  let all = paint.Clip { 0, 0, 96, 64, 0 }
+  var worst = arr 3 float
+  for c in 0..12 {
+    let off, sum = shadow g target view buf boxes[c] all scales[c]
+    var s = shape boxes[c] (float scales[c])
+    var area = (s.x1 - s.x0) * (s.y1 - s.y0)
+    for i in 0..4 { area = area - s.radii[i] * s.radii[i] * (1 - std.math.PI / 4) }
+    let sigma = boxes[c].blur * scales[c]
+    let class = if sigma >= 1 then 0 else if sigma >= 0.5 then 1 else 2
+    if off > worst[class] then worst[class] = off
+    let whole = c < 10
+    if off >= (if class == 0 then SHADOW else if class == 1 then HALF else FAINT) || whole && (sum - area > area * 0.001 || area - sum > area * 0.001) then {
+      print "canvas: shadow " c ", a blur of " (int (sigma * 100)) " hundredths of a pixel: off the Gaussian by " (int (off * 100000)) " hundred-thousandths, alpha " (int (sum * 100)) " of the box's " (int (area * 100)) " hundredths\n"
+      panic "canvas: a shadow that is not the Gaussian's integral"
+    }
+  }
+  let cut = paint.Clip { 20, 10, 50, 32, 0 }
+  let off, _ = shadow g target view buf boxes[1] cut 1
+  assert off < SHADOW
+  var pixels = arr 49152 byte
+  var none = arr 1 paint.Round
+  paint.begin g paint.Screen { 96, 64, 1 } none[0..0]
+  paint.box all boxes[0] 0x3400000000003C00 0
+  paint.part g view
+  snapshot g target buf pixels
+  let middle = load u64 pixels (768 * 32 + 48 * 8)
+  let far = load u64 pixels (768 * 32 + 8 * 8)
+  assert middle >> 48 > 0x33F0 && middle >> 48 <= 0x3400 && middle & 0xFFFF > 0x33F0 && middle & 0xFFFF <= 0x3400 && middle >> 16 & 0xFFFFFFFF == 0 && far == 0
+  print "canvas: 12 shadows within " (int (worst[0] * 100000)) " hundred-thousandths of the Gaussian's integral for a blur of a pixel or more, " (int (worst[1] * 100000)) " for half a pixel and " (int (worst[2] * 100000)) " for a quarter; a clip cut one, and one of a quarter red was a quarter red\n"
   wgpu.buffer.release g buf
   wgpu.textureview.release g view
   wgpu.texture.release g target

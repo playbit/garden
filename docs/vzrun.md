@@ -610,7 +610,7 @@ none, whatever the Finder shows for it.
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 16 GiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
 | `sdk/` | what a program is built with: `tools/build-app.sh`, its record, the cell runtime's objects, its linker script and the headers a program's C includes, half a megabyte |
-| `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and Departure Mono’s OFL for the glyphs in the Home binary and the disk’s source graph (`src/std/text/departure.g`) |
+| `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and the notices for the fonts and Unicode data in the Home binary and the disk’s source graph: Inter’s and Noto Color Emoji’s OFL and the Unicode licence |
 
 - **The disk** is a store whose boot space holds a root, current and
   good (docs/store.md, "The boot space"): this build's `sv` and init,

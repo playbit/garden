@@ -46,6 +46,7 @@ type Node = rec
   used bool,
   moving bool,
   styled bool,
+  ended bool,
   was i32,
   cur arr 18 f32,
   began arr 18 f32,
@@ -77,7 +78,8 @@ global composited int = 0
 -- a scene at rest costs a frame nothing (advance).
 global lively arr 7 bool
 
--- The nodes the last frame left still moving.
+-- The nodes the last frame left still moving, and one more for each
+-- scene a bar of which is still going.
 global stillmoving int = 0
 
 fn node k int, id u32 -> int = k * NODES + int id - 1
@@ -92,8 +94,17 @@ fn make k int = {
 fn clearnodes k int = {
   roots[k] = 0
   lively[k] = false
+  barsdrop k
   pointed[2 * k] = Pointed { }
   pointed[2 * k + 1] = Pointed { }
+  var kept = 0
+  for e in 0..nends {
+    if ends[e].slot != k then {
+      ends[kept] = ends[e]
+      kept = kept + 1
+    }
+  }
+  nends = kept
   for i in 0..NODES {
     unstyle (k * NODES + i)
     nodes[k * NODES + i] = Node { n = scene.Node { kind = Group } }
@@ -208,6 +219,135 @@ fn freesubtree k int, id u32 = {
   }
 }
 
+-- ---- Surfaces (cell/scene.h, "Surfaces") ----
+
+-- A surface the store ended, for whoever tells its scene's program: the
+-- scene and the node's id.
+type End = rec slot int, id u32
+
+-- The surfaces ended and not yet told of, oldest first, each once. A
+-- host takes out what it told (std.scene.host.tellends). Room for every
+-- surface of every scene: when it is full, the entries whose surface was
+-- deleted since go (endsurface), and what is left names surfaces that
+-- are there, four a scene.
+global ends arr 28 End = arr 28 End
+
+global nends int = 0
+
+-- How many times a surface was ended: a host that sees it move owes a
+-- frame without what was ended.
+global endings int = 0
+
+-- The surfaces of every scene by id, four a scene from k * SURFACES,
+-- 0 for none, so that a new surface's put walks these and not every
+-- node. Only a put writes one (surfaced). An entry whose node was
+-- deleted since, or put as another kind, names no surface (surfaceat)
+-- until that id is a surface again.
+global surfaceids arr 28 u32 = arr 28 u32
+
+-- The node entry e of the surfaces names, -1 for none.
+fn surfaceat e int -> int = {
+  let id = surfaceids[e]
+  if id == 0 then return -1
+  let i = node (e / SURFACES) id
+  if nodes[i].used && nodes[i].n.kind == Surface then i else -1
+}
+
+-- How many surfaces scene k holds, the ended ones too.
+fn surfaces k int -> int = {
+  var n = 0
+  for j in 0..SURFACES { if surfaceat (k * SURFACES + j) >= 0 then n = n + 1 }
+  n
+}
+
+-- Node id of scene k, put as a surface, is among the scene's surfaces:
+-- in the entry that had its id, else in one that names none, which put
+-- found there to be (BadFull).
+fn surfaced k int, id u32 = {
+  for j in 0..SURFACES { if surfaceids[k * SURFACES + j] == id then return }
+  for j in 0..SURFACES {
+    if surfaceat (k * SURFACES + j) < 0 then {
+      surfaceids[k * SURFACES + j] = id
+      return
+    }
+  }
+  panic "scene: FAILED: a fifth surface in a scene\n"
+}
+
+-- Node o, a surface, is ended: nothing of it or under it is placed from
+-- now on, until its program deletes it.
+fn endsurface o int = {
+  nodes[o].ended = true
+  endings = endings + 1
+  for e in 0..nends { if ends[e].slot == o / NODES && ends[e].id == nodes[o].n.id then return }
+  if nends == ends.len then {
+    var kept = 0
+    for e in 0..nends {
+      if isended ends[e].slot ends[e].id then {
+        ends[kept] = ends[e]
+        kept = kept + 1
+      }
+    }
+    nends = kept
+  }
+  if nends == ends.len then panic "scene: FAILED: more ended surfaces than the scenes hold\n"
+  ends[nends] = End { o / NODES, nodes[o].n.id }
+  nends = nends + 1
+}
+
+-- Whether node id of scene k is a surface that is ended: what an entry
+-- of ends still has to tell. One deleted since, or put anew, is not.
+fn isended k int, id u32 -> bool = {
+  if id == 0 || int id > NODES then return false
+  let i = node k id
+  nodes[i].used && nodes[i].n.kind == Surface && nodes[i].ended
+}
+
+-- Whether node id of scene k is a surface that is open: there, and not
+-- ended.
+fn isopen k int, id u32 -> bool = {
+  if id == 0 || int id > NODES then return false
+  let i = node k id
+  nodes[i].used && nodes[i].n.kind == Surface && !nodes[i].ended
+}
+
+-- Whether row r of a frame is the row of a surface that is open still:
+-- the node the frame placed, by its lifetime, and not ended. A surface
+-- deleted since and put anew under its id is another, which no row of
+-- that frame is.
+fn openrow r ref Placed -> bool = r.tree.node.kind == Surface && isopen r.slot r.tree.node.id && nodes[node r.slot r.tree.node.id].lifetime == r.lifetime
+
+-- Whether node id of scene k is an ended surface or under one.
+fn underended k int, id u32 -> bool = {
+  var a = id
+  for _ in 0..DEPTH_MAX + 1 {
+    if a == 0 then return false
+    if isended k a then return true
+    a = nodes[node k a].n.parent
+  }
+  false
+}
+
+-- Surface id, new to scene k, ends every surface of every scene that is
+-- not above it in its tree: one chain of surfaces is open at a time, a
+-- menu and the menus it opened.
+fn endothers k int, id u32 = {
+  for e in 0..surfaceids.len {
+    let o = surfaceat e
+    if o < 0 || nodes[o].ended then continue
+    if e / SURFACES == k && inside k nodes[o].n.id id then continue
+    endsurface o
+  }
+}
+
+-- Every surface that is open ended.
+fn endall = {
+  for e in 0..surfaceids.len {
+    let o = surfaceat e
+    if o >= 0 && !nodes[o].ended then endsurface o
+  }
+}
+
 -- The resource scene k named by that hash, or -1.
 fn resourceof k int, hash arr 32 byte -> int = {
   for i in 0..resourcecount {
@@ -266,8 +406,8 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
       resource = ri + 1
     }
     if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource
-    if r.textsize == 0 || int r.textsize % PLACEMENT != 0 then return BadText
-    for j in 0..int r.textsize / PLACEMENT {
+    if r.saidsize >= r.textsize || int (r.textsize - r.saidsize) % PLACEMENT != 0 then return BadText
+    for j in 0..int (r.textsize - r.saidsize) / PLACEMENT {
       let p = j * PLACEMENT
       let glyph = try decode Placement payload[p..p + PLACEMENT]
       if color then {
@@ -276,6 +416,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     }
   }
   if r.flags & NODE_SCROLL != 0 && (r.kind != Group || r.w == 0 || r.h == 0) then return BadKind
+  if r.kind == Surface && (r.flags != 0 || r.w == 0 || r.h == 0) then return BadKind
   if r.parent == r.id || r.parent != 0 && nodeof k r.parent < 0 then return BadParent
   if r.parent != 0 && nodes[node k r.parent].n.kind == Cell then return BadParent
   var steps = 0
@@ -288,8 +429,9 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   let i = node k r.id
   let below = if nodes[i].used then heightof k r.id else 1
   if depthof k r.parent + below > DEPTH_MAX then return BadParent
-  if nodes[i].used then unlink k r.id
   let same = nodes[i].used && nodes[i].n.kind == r.kind
+  if r.kind == Surface && !same && surfaces k >= SURFACES then return BadFull
+  if nodes[i].used then unlink k r.id
   var was = arr 18 f32
   if same then was = look i nodes[i].n else {
     if nodes[i].used then repoint k r.id false
@@ -297,14 +439,21 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     nodes[i].cur = pose r
     nodes[i].tracks = arr 5 Track
     nodes[i].moving = false
+    nodes[i].ended = false
     lastlifetime = lastlifetime + 1
     nodes[i].lifetime = lastlifetime
   }
+  let scrolled = nodes[i].used && nodes[i].n.flags & NODE_SCROLL != 0
   nodes[i].n = r
   nodes[i].resource = u16 resource
   if r.textsize != 0 then nodes[i].text = payload
   nodes[i].used = true
   link k r.id
+  if r.kind == Surface && !same then {
+    surfaced k r.id
+    if underended k r.parent then endsurface i else endothers k r.id
+  }
+  if scrolled && r.flags & NODE_SCROLL == 0 then { let _ = barof i }
   if same then move i was (look i r) r.curve r.duration r.bounce
   if nodes[i].moving || r.flags & NODE_EXIT != 0 then lively[k] = true
   NoReason
@@ -324,7 +473,7 @@ fn extent v f32 -> bool = v >= 0 && v <= UNIT_MAX
 -- Whether every number of a node's is one it may carry.
 fn numbers r scene.Node -> bool = {
   if !position r.x || !position r.y || !extent r.w || !extent r.h || !position r.scrollx || !position r.scrolly then return false
-  if !extent r.contentw || !extent r.contenth || !extent r.border || !extent r.em then return false
+  if !extent r.contentw || !extent r.contenth || !extent r.border || !extent r.em || !extent r.blur then return false
   if !(r.bounce >= -BOUNCE_MAX && r.bounce <= BOUNCE_MAX) then return false
   for i in 0..4 { if !extent r.radii[i] || !position r.source[i] then return false }
   true
@@ -338,19 +487,21 @@ fn numbers r scene.Node -> bool = {
 fn plain r scene.Node -> bool = {
   let box = r.kind == Box
   let image = box && r.paint == ImagePaint
-  for i in 0..6 { if r.reserved[i] != 0 then return false }
+  for i in 0..4 { if r.reserved[i] != 0 then return false }
+  if r.blur != 0 && (!box || image || r.border != 0 || r.bordercolor != 0) then return false
+  if r.kind != GlyphRun && r.saidsize != 0 then return false
   for i in 0..4 {
     if !image && r.source[i] != 0 then return false
     if !box && r.kind != Cell && r.radii[i] != 0 then return false
   }
   if !box && (r.bordercolor != 0 || r.border != 0 || r.paint != ColorPaint) then return false
-  if (r.kind == Group || r.kind == Cell || image) && r.color != 0 then return false
+  if (r.kind == Group || r.kind == Cell || r.kind == Surface || image) && r.color != 0 then return false
   if r.kind != Group && (r.scrollx != 0 || r.scrolly != 0) then return false
   if r.flags & NODE_SCROLL == 0 && (r.contentw != 0 || r.contenth != 0) then return false
   if r.kind != GlyphRun && (r.em != 0 || r.weight != 0) then return false
   if r.kind == Text && (r.w != 0 || r.h != 0) then return false
   if r.curve == NoCurve && r.duration != 0 || r.curve != Spring && r.bounce != 0 then return false
-  if r.kind == Group || r.kind == Cell || box && !image then {
+  if r.kind == Group || r.kind == Cell || r.kind == Surface || box && !image then {
     for i in 0..32 { if r.resource[i] != 0 then return false }
   }
   r.kind == Cell || r.cell == 0
@@ -361,6 +512,7 @@ fn delete k int, id u32 -> bool = {
   repoint k id true
   unlink k id
   freesubtree k id
+  for b in 0..BARS { if bars[b].used && bars[b].i / NODES == k then { let _ = barof bars[b].i } }
   true
 }
 
@@ -941,7 +1093,7 @@ fn lookas st int, r scene.Node -> arr 18 f32 = {
 -- Whether record r is of a node with a color of its own, which a
 -- state's may stand for: not a group's, a cell's or a box's that an
 -- image fills.
-fn colored r scene.Node -> bool = r.kind != Group && r.kind != Cell && !(r.kind == Box && r.paint == ImagePaint)
+fn colored r scene.Node -> bool = r.kind != Group && r.kind != Cell && r.kind != Surface && !(r.kind == Box && r.paint == ImagePaint)
 
 -- The 18 numbers node i shows at rest with record r, in the look it is
 -- in.
@@ -1129,7 +1281,8 @@ fn turn i int, apply bool -> bool = {
 fn advance k int, tick u64 = {
   now[k] = float tick
   if !lively[k] then return
-  lively[k] = false
+  lively[k] = barsgo k
+  if lively[k] then stillmoving = stillmoving + 1
   let unit = float period / 1000000000
   for j in 0..NODES {
     let i = k * NODES + j
@@ -1201,6 +1354,7 @@ fn setperiod ns u64 = {
       nodes[i].tracks[g].settle = tr.settle * ratio
     }
   }
+  for b in 0..BARS { if bars[b].used then bars[b].since = last - (last - bars[b].since) * ratio }
   for k in 0..SCENES { now[k] = last - (last - now[k]) * ratio }
 }
 
@@ -1212,6 +1366,242 @@ fn since tick float, start float -> float = if tick > start then tick - start el
 fn scrollto i int, axis int, v f32 = {
   nodes[i].cur[if axis == 0 then SY else SX] = v
   nodes[i].tracks[2] = Track { }
+}
+
+-- ---- Scrollbars ----
+
+-- A scroll group's bars are the scene's own (cell/scene.h,
+-- "Scrollbars"): a thumb over the content along the far edge of each
+-- axis the content is longer than the clip on. The numbers are units.
+-- The thumb's middle line is BAR_CENTER in from the edge, and it is
+-- BAR_THIN thick, BAR_WIDE while the pointer is on the bar or drags it,
+-- a pill. Its rail starts as far in from the clip's start as the thumb
+-- is from the edge, so that its end cap sits in the corner as it does
+-- against the edge, and ends so too, or BAR_CORNER before the far edge
+-- where the other axis has a bar, which leaves the corner to neither.
+-- It is at least BAR_MIN long, or as long as a rail shorter than that.
+-- BAR_STRIP is the band along the edge
+-- that takes the pointer while a bar shows, and BAR_FADE the seconds a
+-- bar takes to go. A group has bars only when it is two bands or more
+-- wide and high, so that a band is half of it or less each way: what
+-- is in a thin row takes its presses.
+const BAR_CENTER f32 = 8
+
+const BAR_THIN f32 = 8
+const BAR_WIDE f32 = 14
+const BAR_MIN f32 = 24
+const BAR_CORNER f32 = 15
+const BAR_STRIP f32 = 16
+const BAR_FADE float = 0.2
+
+-- A scroll group whose bars show or are going: the node, by its index
+-- and its lifetime; whether it shows, else the tick it began to go at,
+-- which is the tick before its scene's next when pending; and, while
+-- it shows, the axis, one more than it, 0 for none, the pointer is on a
+-- bar of and the one it drags, which a host says (barpoint).
+type Bar = rec
+  used bool,
+  i int,
+  lifetime u64,
+  on bool,
+  pending bool,
+  since float,
+  hot int,
+  held int
+
+-- As many groups as show bars at once: the one the pointer is on, and
+-- those still going that it left.
+const BARS int = 8
+
+global bars arr 8 Bar = arr 8 Bar
+
+-- Which of bars is node i's, a scroll group that is still that node,
+-- or -1: the bars of one that is not are forgotten here, and a put that
+-- has a group scroll no more or be another kind of node, and a delete,
+-- ask for that, so that every bar in the table is a live group's.
+fn barof i int -> int = {
+  for b in 0..BARS {
+    if bars[b].used && bars[b].i == i then {
+      if nodes[i].used && nodes[i].lifetime == bars[b].lifetime && nodes[i].n.flags & NODE_SCROLL != 0 then return b
+      bars[b] = Bar { }
+    }
+  }
+  -1
+}
+
+-- Node i's bars show from now on: a host says so when the wheel
+-- scrolled it or the pointer came onto a bar of it that was going. With
+-- every place taken, the one that has gone furthest gives its own; a
+-- host has one group's bars show at a time, so that is one told to go.
+fn barshow i int = {
+  var b = barof i
+  if b < 0 then {
+    var least = float 2
+    for j in 0..BARS {
+      let l = if bars[j].used then barlevel j else float (-1)
+      if l < least then {
+        least = l
+        b = j
+      }
+    }
+    bars[b] = Bar { used = true, i = i, lifetime = nodes[i].lifetime }
+  }
+  bars[b].on = true
+  bars[b].pending = false
+}
+
+-- Node i's bars go, the pointer on none of them and dragging none,
+-- over BAR_FADE from its scene's next tick, as a motion put since the
+-- last frame starts a tick before the next: a host says so when the
+-- pointer left the group.
+fn barhide i int = {
+  let b = barof i
+  if b < 0 || !bars[b].on then return
+  bars[b].on = false
+  bars[b].pending = true
+  bars[b].hot = 0
+  bars[b].held = 0
+  lively[i / NODES] = true
+}
+
+-- Scene k is in no frame: its bars are forgotten, so that none of them
+-- is there, still to go, when it is in one again.
+fn barsdrop k int = {
+  for b in 0..BARS { if bars[b].used && bars[b].i / NODES == k then bars[b] = Bar { } }
+}
+
+-- The pointer is on the bar of node i, whose bars show, along the axis
+-- hot is one more than, and drags the one held is one more than, 0 for
+-- none. True when that is news, so that a frame is due.
+fn barpoint i int, hot int, held int -> bool = {
+  let b = barof i
+  if b < 0 || !bars[b].on || bars[b].hot == hot && bars[b].held == held then return false
+  bars[b].hot = hot
+  bars[b].held = held
+  true
+}
+
+-- How much of itself bar b shows, 1 to 0: all while it shows, then
+-- less by the tick, evenly.
+fn barlevel b int -> float = {
+  if bars[b].on || bars[b].pending then return 1
+  let gone = since now[bars[b].i / NODES] bars[b].since * (float period / 1000000000) / BAR_FADE
+  if gone >= 1 then 0 else 1 - gone
+}
+
+-- Scene k's bars that are going: those gone are forgotten, and true
+-- while one still goes, so that the scene is advanced to its next tick.
+fn barsgo k int -> bool = {
+  var going = false
+  for b in 0..BARS {
+    if !bars[b].used || bars[b].i / NODES != k || barof bars[b].i < 0 then continue
+    if bars[b].pending then {
+      bars[b].pending = false
+      bars[b].since = now[k] - 1
+    }
+    if barlevel b <= 0 then bars[b] = Bar { } else if !bars[b].on then going = true
+  }
+  going
+}
+
+-- A bar's rail along an axis of a scroll group, in the group's own
+-- units from its origin: where it starts (start) and how long it is
+-- (span), 0 for no bar; the thumb's place (place) and length (thumb); how
+-- thick the thumb is (thick); and how far the content scrolls (more).
+-- A group less than two bands, 2 * BAR_STRIP, wide or high has no bar
+-- on either axis, wide or thin: a band along an edge is half of the
+-- group at most each way, and a rail is no shorter than the least
+-- thumb or, where the corner leaves it shorter, all thumb. So the two
+-- axes' bars are there or not by the content alone.
+type Rail = rec
+  start f32,
+  span f32,
+  place f32,
+  thumb f32,
+  thick f32,
+  more f32
+
+-- The rail of node i, a scroll group, along axis, 0 for y, with the
+-- thumb wide or thin, its place and length whole pixels of a target of
+-- scale pixels to a unit. The thumb is as much of the rail as the clip
+-- is of the content, and as far along it as the scroll is along what
+-- it may go, never longer than the rail; where the rail's ends are
+-- between pixels the thumb's are within half a pixel of them. A span
+-- of 0 is no bar: nothing to scroll, or a group less than two bands
+-- wide or high. The other axis has a bar, and the corner is kept for
+-- it, when the content is longer that way too.
+fn rail i int, axis int, wide bool, scale f32 -> Rail = {
+  let view = if axis == 0 then nodes[i].cur[3] else nodes[i].cur[2]
+  let other = if axis == 0 then nodes[i].cur[2] else nodes[i].cur[3]
+  let content = if axis == 0 then nodes[i].n.contenth else nodes[i].n.contentw
+  let across = if axis == 0 then nodes[i].n.contentw else nodes[i].n.contenth
+  let more = content - view
+  let thick = if wide then BAR_WIDE else BAR_THIN
+  let start = BAR_CENTER - thick / 2
+  if !(more > 0) || !(view >= 2 * BAR_STRIP) || !(other >= 2 * BAR_STRIP) || !(scale > 0) then return Rail { }
+  let both = across > other
+  let len = view - start - (if both then BAR_CORNER else start)
+  let share = len * view / content
+  let thumb = paint.low len (snap (paint.high BAR_MIN share) scale)
+  let done = paint.low 1 (paint.high 0 (-nodes[i].cur[if axis == 0 then SY else SX] / more))
+  Rail { start = start, span = len, place = snap (start + done * (len - thumb)) scale, thumb = thumb, thick = thick, more = more }
+}
+
+-- v units as the nearest whole pixel of a target of scale pixels to a
+-- unit, in units.
+fn snap v f32, scale f32 -> f32 = f32 (int (v * scale + 0.5)) / scale
+
+-- The rows of the bars of the scroll group that walk entry e is for,
+-- into frame f after what is in the group: for each axis that has a
+-- bar, the band that takes the pointer, which draws nothing, as long as
+-- the edge or, where the other axis has a bar, as the rail drawn under
+-- the pointer; while the pointer is on that bar or drags it, its rail,
+-- under a thumb that is wide; and the thumb. Each is a BOX with the group's id, which the tree's
+-- record says is a bar's. They are there while the bars go too.
+fn placebars f ref Frame, e Walk = {
+  let i = e.bar - 1
+  let b = barof i
+  if b < 0 then return
+  let level = barlevel b
+  if !(level > 0) then return
+  let w = nodes[i].cur[2]
+  let h = nodes[i].cur[3]
+  for axis in 0..2 {
+    let wide = bars[b].hot == axis + 1 || bars[b].held == axis + 1
+    let r = rail i axis wide f.scale
+    if !(r.span > 0) then continue
+    let both = (rail i (1 - axis) wide f.scale).span > 0
+    let long = (if axis == 0 then h else w) - (if both then BAR_CORNER - 1 else 0)
+    let far = if axis == 0 then w else h
+    let edge = far - BAR_CENTER - r.thick / 2
+    barrow f e axis (far - BAR_STRIP) 0 BAR_STRIP long 0 0 0 true
+    if wide then barrow f e axis (edge - 1) (r.start - 1) (r.thick + 2) (r.span + 2) (tohalf (0.4 * level) << 48 | 0x351935193519) 0 0 false
+    let ink = if bars[b].held == axis + 1 then 0.9 else if wide then 0.7 else 0.6
+    barrow f e axis edge r.place r.thick r.thumb (tohalf (ink * level) << 48) (tohalf ((if wide then 0.07 else 0.3) * level) << 48 | 0x3C003C003C00) 1 false
+  }
+}
+
+-- One row of a bar along axis: a BOX across units from the group's
+-- origin across the axis and along units along it, thick by long, a
+-- pill when it has a color, with a border when it has one.
+fn barrow f ref Frame, e Walk, axis int, across f32, along f32, thick f32, long f32, color u64, bordercolor u64, border f32, input bool = {
+  let i = e.bar - 1
+  let x = f32 e.ox + (if axis == 0 then across else along)
+  let y = f32 e.oy + (if axis == 0 then along else across)
+  let w = if axis == 0 then thick else long
+  let h = if axis == 0 then long else thick
+  let round = if color != 0 then thick / 2 else 0
+  var n = scene.Node { id = nodes[i].n.id, kind = Box, parent = nodes[i].n.id, w = w, h = h, color = color, bordercolor = bordercolor, border = border }
+  for c in 0..4 { n.radii[c] = round }
+  var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = e.region, x = x, y = y, depth = u32 e.depth, bar = u32 (axis + 1), node = n }
+  let vis = paint.clipto e.k x y w h
+  if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
+    tr.visx = vis.x0
+    tr.visy = vis.y0
+    tr.visw = vis.x1 - vis.x0
+    tr.vish = vis.y1 - vis.y0
+  }
+  push f.rows Placed { scrollx = e.scrollx, scrolly = e.scrolly, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = e.k, resource = -1, input = input, dim = e.dim }
 }
 
 -- ---- The frame ----
@@ -1231,7 +1621,7 @@ type TreeNode = rec
   depth u32,
   scrollx f32,
   scrolly f32,
-  reserved u32,
+  bar u32,
   node scene.Node,
   text arr 256 byte,
   incarnation u64
@@ -1255,14 +1645,18 @@ type Placed = rec
 -- Frame id frozen: the scenes' nodes where their motions have them, in
 -- the order they are drawn, each with its place, its clip and the
 -- rounded clip it is inside; drawn rows of them are drawn, any after
--- are only for the inspector. scale is the target's pixels to a unit,
+-- are only for the inspector, and those from above on are the open
+-- surfaces' (a host sets both). scale is the target's pixels to a unit,
 -- and ux, uy how many units a pixel of the input's own is each way, by
 -- which a point of it is found in this frame once it is shown, whatever
--- the scale is by then; faces are the font resources' cells.
+-- the scale is by then; faces are the font resources' cells. It has
+-- room for a row of every node of every scene and, past those, for the
+-- bars' rows (placebars): three an axis, two axes, of BARS groups, 48.
 type Frame = rec
   id int,
-  rows buffer 28672 Placed,
+  rows buffer 28720 Placed,
   drawn int,
+  above int,
   scale f32,
   ux f32,
   uy f32,
@@ -1277,6 +1671,8 @@ fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
   f.ux = ux
   f.uy = uy
   f.roundn = 0
+  f.above = 0
+  ndeferred = 0
   trim f.rows
   stillmoving = 0
   for i in 0..resourcecount {
@@ -1322,23 +1718,104 @@ type Walk = rec
   quiet bool,
   depth int,
   slot int,
-  dim bool
+  dim bool,
+  bar int,
+  region u32
 
--- The walks' stack: a node's next sibling and its first child per level.
-global walks arr 68 Walk = arr 68 Walk
+-- The walks' stack: a node's next sibling, its first child and, for a
+-- scroll group whose bars show, the bars to place after what is in it
+-- (bar is one more than its index), per level.
+global walks arr 100 Walk = arr 100 Walk
 
 -- Scene k into frame f's rows after those placed, from the origin of
 -- clip, which is what is visible of it, each row's tree record in
 -- region; under a CELL node, the scene it shows, a level deeper, as the
 -- frame draws it.
 fn place f ref Frame, k int, clip paint.Clip, region u32 = {
-  var sp = 1
   walks[0] = Walk { id = roots[k], ox = float clip.x0, oy = float clip.y0, k = clip, slot = k }
+  walk f region
+}
+
+-- A surface the walk met, to be placed after everything else (above):
+-- the walk as it stood at the surface's node, and its rows' region.
+type Deferred = rec met Walk, region u32
+
+-- The surfaces the walks of this frame met and above has not placed
+-- yet. One chain is open at a time (endothers), in one scene, so they
+-- are a scene's at most.
+global deferred arr 4 Deferred = arr 4 Deferred
+
+global ndeferred int = 0
+
+-- Where a surface that asks for v, size long, is along an axis of the
+-- display from lo to hi: there, or as near as leaves it SURFACE_EDGE
+-- inside each end, the near end first when it is longer than that.
+fn kept v f32, size f32, lo f32, hi f32 -> f32 = {
+  var p = v
+  if p + size > hi - SURFACE_EDGE then p = hi - SURFACE_EDGE - size
+  if p < lo + SURFACE_EDGE then p = lo + SURFACE_EDGE
+  p
+}
+
+-- The surfaces the frame's walks met since the last call, placed after
+-- every row there is, so over them: each from its place in its parent,
+-- kept on the display (kept), its own row the rectangle it asked to
+-- have kept, then its children, which the display alone clips. The
+-- surface's own row takes the pointer over that rectangle, as a node
+-- that asks for input does, behind its children that ask. One that a
+-- surface holds is placed after it, over it.
+fn above f ref Frame, display paint.Clip = {
+  var d = 0
+  while d < ndeferred {
+    let e = deferred[d].met
+    let region = deferred[d].region
+    d = d + 1
+    let i = node e.slot (u32 e.id)
+    let w = nodes[i].cur[2]
+    let h = nodes[i].cur[3]
+    let x = kept (f32 (e.ox + float nodes[i].cur[0])) w display.x0 display.x1
+    let y = kept (f32 (e.oy + float nodes[i].cur[1])) h display.y0 display.y1
+    var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, node = nodes[i].n }
+    if nodes[i].moving then tr.node = shown i
+    let vis = paint.clipto display x y w h
+    if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
+      tr.visx = vis.x0
+      tr.visy = vis.y0
+      tr.visw = vis.x1 - vis.x0
+      tr.vish = vis.y1 - vis.y0
+    }
+    push f.rows Placed { tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = display, resource = -1, input = true, dim = e.dim }
+    walks[0] = Walk { id = nodes[i].firstchild, ox = float x, oy = float y, k = display, depth = e.depth + 1, slot = e.slot, dim = e.dim }
+    walk f region
+  }
+  ndeferred = 0
+}
+
+-- The walk from walks[0] into frame f's rows, each row's tree record in
+-- region. A surface is left for above, with what is under it, and an
+-- ended one is left out.
+fn walk f ref Frame, region u32 = {
+  var sp = 1
   while sp != 0 {
     sp = sp - 1
     let e = walks[sp]
+    if e.bar != 0 then {
+      placebars f e
+      continue
+    }
     if e.id == 0 then continue
     let i = node e.slot (u32 e.id)
+    if nodes[i].n.kind == Surface then {
+      var next = e
+      next.id = nodes[i].nextsibling
+      walks[sp] = next
+      sp = sp + 1
+      if !nodes[i].ended && ndeferred < deferred.len then {
+        deferred[ndeferred] = Deferred { e, region }
+        ndeferred = ndeferred + 1
+      }
+      continue
+    }
     let px = e.ox + float nodes[i].cur[0]
     let py = e.oy + float nodes[i].cur[1]
     let x = f32 px
@@ -1367,6 +1844,10 @@ fn place f ref Frame, k int, clip paint.Clip, region u32 = {
     if nodes[i].n.kind == Group then {
       var cl = e.k
       if w != 0 && h != 0 then cl = paint.clipto cl x y w h
+      if scroll && barof i >= 0 then {
+        walks[sp] = Walk { bar = i + 1, ox = px, oy = py, k = cl, scrollx = sx, scrolly = sy, depth = e.depth + 1, slot = e.slot, dim = e.dim, region = region }
+        sp = sp + 1
+      }
       walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float nodes[i].cur[SX], oy = py + float nodes[i].cur[SY], k = cl, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim }
       sp = sp + 1
     }
@@ -1401,15 +1882,37 @@ fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i
 -- topmost row that takes input, else the scroll group a wheel on that
 -- axis moves, 0 for y.
 -- Prefer the deepest eligible group within the layer. Reverse order breaks ties.
+-- A layer is a scene's rows, and for a wheel on a surface that
+-- surface's alone: a surface's rows begin with its own, and the walk
+-- ends under that one. A group of its program's tile under the surface,
+-- or of the surface it hangs from, is not what the wheel is over.
 -- A row inside a rounded clip is not at a point the clip's corners cut
 -- off, and neither is the CELL node whose clip it is: there a pick
 -- finds what the scene has behind the node.
+-- The rows of a surface that is open no more, ended or deleted since
+-- the frame was made, are nothing's: an ended surface takes nothing,
+-- from when it is ended and not from the frame without it. A frame
+-- whose above nobody set has no surfaces' rows, whatever it says. A tile's
+-- row pays one comparison for the surfaces' rules: the walk is what a
+-- pointer's move costs (docs/measurements/ui-menus.md).
 fn pick f ref Frame, x f32, y f32, axis int -> int = {
   var best = -1
   var layer = -1
+  let above = f.above
+  var head = f.drawn
+  var gone = false
   var j = f.drawn
   while j > 0 {
     j = j - 1
+    if j + 1 >= above then {
+      if layer >= 0 && f.rows[j + 1].tree.node.kind == Surface then break
+      if j >= above && j < head then {
+        head = j
+        while head > above && f.rows[head].tree.node.kind != Surface { head = head - 1 }
+        gone = f.rows[head].tree.node.kind == Surface && !openrow f.rows[head]
+      }
+      if j >= above && gone then continue
+    }
     let row = ref f.rows[j]
     let t = ref row.tree
     if x < t.visx || y < t.visy || x >= t.visx + t.visw || y >= t.visy + t.vish then continue
@@ -1532,17 +2035,17 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
   for i in 0..f.drawn {
     let r = ref f.rows[i]
     let n = ref r.tree.node
-    let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int n.textsize / PLACEMENT else 1
+    let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
     if !paint.room most then paint.part g view
     let dim = if r.dim then paint.FLAG_DIM else u32 0
     if n.kind == Box then {
-      let b = paint.Box { r.x, r.y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border }
+      let b = paint.Box { r.x, r.y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
       if n.paint == ImagePaint then paint.image r.clip b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else paint.box r.clip b (clampalpha n.color) dim
     } else if n.kind == Outline && r.tree.vish != 0 then {
       paint.contour r.clip r.x r.y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
     } else if n.kind == GlyphRun && r.tree.vish != 0 then {
       let k = paint.clipto r.clip r.x r.y n.w n.h
-      let placements = r.tree.text[0..int n.textsize]
+      let placements = r.tree.text[0..int (n.textsize - n.saidsize)]
       if r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource k r.x r.y n.em (clampalpha n.color) placements dim view else paint.glyphs.run g k r.x r.y n.em n.weight (clampalpha n.color) placements dim view
     } else if n.kind == Text && r.tree.vish != 0 then {
       let face = f.faces[r.resource]
