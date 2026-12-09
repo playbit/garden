@@ -3,7 +3,7 @@
 //
 // A shot is a rectangle of the frame the Display's holder presented last,
 // read through the gateway: sv copies the rows out of the Display's
-// buffer in one INSPECT, so every row is of one frame, and the gateway
+// buffer in one INSTANCE_INSPECT, so every row is of one frame, and the gateway
 // hands them over a record at a time (cell/agent.h, AGENT_SHOT and
 // AGENT_ROWS). The compositor publishes a premultiplied, linear Display P3
 // RGBA16Float snapshot at one pixel per scene unit. A memory Display

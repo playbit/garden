@@ -94,7 +94,7 @@ static struct {
     int64_t         selection, control, grant;
     uint64_t        generation, pair, pair_account_generation, id[2];
 } account;
-/* INSPECT's buffer: a page of 256 spaces or of 341 capabilities. */
+/* INSTANCE_INSPECT's buffer: a page of 256 spaces or of 341 capabilities. */
 static uint8_t inspect_buf[16384];
 /* The owner path (docs/kvr.md 5): each cell's sync Channel from its OWNER
  * message, the Memory object the batches ride in, and the pull going
@@ -362,7 +362,7 @@ static int tree_root(const struct store* s, uint8_t out[32]) {
 /* A space joins the table, with a snapshot of its block 0 for the
  * REVISION events, and is looked at only once the watch is in place: a
  * commit before the watch shows here, one after it as a REVISION, and
- * none is lost between an INSPECT and the watch. A tree store, or a
+ * none is lost between an INSTANCE_INSPECT and the watch. A tree store, or a
  * space watched until it becomes one. */
 static void store_add(const uint64_t id[2]) {
     uint32_t i = 0;
@@ -402,7 +402,7 @@ static void store_add(const uint64_t id[2]) {
     }
 }
 
-/* INSPECT of what into inspect_buf: the records' count. which is the
+/* INSTANCE_INSPECT of what into inspect_buf: the records' count. which is the
  * index to start from for SPACES, the cell for CAPS: this cell's or an
  * owner's, which sv knows; from the slot to start from for CAPS, 0 for
  * SPACES. */
@@ -415,7 +415,7 @@ static int64_t inspect(uint64_t what, uint64_t which, uint64_t from) {
         what,
         which,
         from);
-    EXPECT(n >= 0, "INSPECT of the spaces or of a cell's capabilities");
+    EXPECT(n >= 0, "INSTANCE_INSPECT of the spaces or of a cell's capabilities");
     return n;
 }
 

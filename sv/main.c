@@ -20,7 +20,7 @@
  * makes it mount that virtio-fs share at /garden first, it mounts devtmpfs
  * on /dev and opens the store at /dev/vda, and every way out powers the
  * machine off: the result of a run is what was printed. With no binary it
- * boots a root out of the boot space (sv/boot.h), and a HALT with
+ * boots a root out of the boot space (sv/boot.h), and an INSTANCE_HALT with
  * RESTART, or the end of a root's init booted from current, executes sv
  * again with no binary instead of powering off. Run as a normal process it
  * exits with the first non-zero cell exit code, or 0.
@@ -1520,7 +1520,7 @@ static int64_t spawn_name(const struct cell* parent, uint64_t entry, const char*
     uint64_t t = 0;
     if (word != NULL) {
         tail[t++] = '.';
-        while (word[t - 1] != 0) { /* Bound: op_cell_fork checked its NUL within the word */
+        while (word[t - 1] != 0) { /* Bound: its op checked the NUL within the word */
             tail[t] = word[t - 1];
             t++;
         }
@@ -1889,7 +1889,7 @@ static void init_ended(int64_t code) {
  * the bare form, and what was owed goes with the queue's messages. Init's
  * own end is the run's in the same hold of the lock (init_ended, or the
  * "all cells exited" of sv_cell_stopped when it was the last cell), and a
- * HALT is init's word, so what is owed then is owed to nobody; a cell
+ * INSTANCE_HALT is init's word, so what is owed then is owed to nobody; a cell
  * whose exit is owed neither runs nor waits, so the rules of
  * sv_cell_stopped count it as any cell that ended. exits_report says at
  * the end of a run whether any was owed, and how many init was never told. */
@@ -1924,7 +1924,7 @@ static void exits_owed_check(uint32_t marked) {
 
 /* Among the reports at the end of a run, when an exit was owed in it: how
  * many were, the most at once, and how many of them never reached init's
- * queue: those still owed when the run ended, by a HALT or as any run
+ * queue: those still owed when the run ended, by an INSTANCE_HALT or as any run
  * ends, and those that went with a queue closed for receivers, init's own
  * end included. Of the owed alone: an end after init closed its endpoint
  * is told to nobody (sv_cell_exited) and counted nowhere. A run the

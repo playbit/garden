@@ -160,7 +160,7 @@ static struct sys_inspect_cell counter_record(void) {
         SYS_INSPECT_CELLS,
         0,
         0);
-    EXPECT(n > 0, "INSPECT of the cells");
+    EXPECT(n > 0, "INSTANCE_INSPECT of the cells");
     struct sys_inspect_cell found;
     uint32_t                seen = 0;
     for (int64_t i = 0; i < n; i++) {

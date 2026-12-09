@@ -1258,19 +1258,19 @@ static void roles(void) {
     }
 }
 
-/* The names the system cells run under: init's own, from INSPECT while it
+/* The names the system cells run under: init's own, from INSTANCE_INSPECT while it
  * is the only cell, and the role cells' binaries'. A label names a heap and
  * a default store, and theirs hold what the system runs on, init's the
  * binary cache itself: a START under one of them is refused (system_label). */
 #define SYSTEM_NAMES (2 + ROLES) /* init's own, the roles', a root's home's */
 static char system_names[SYSTEM_NAMES][SYS_BOOT_PATH_MAX];
-/* INSPECT's buffer at boot: init's own record, and room for a second
+/* INSTANCE_INSPECT's buffer at boot: init's own record, and room for a second
  * that must not be there. */
 static struct sys_inspect_cell inspect_cells[2];
 static uint32_t                self_index; /* init's own, from that record */
 static int                     self_known; /* self_look ran: self_index is init's */
 
-/* Init's own index and name, from INSPECT while it is the only cell:
+/* Init's own index and name, from INSTANCE_INSPECT while it is the only cell:
  * before anything asks sv about init's own table (objects_held), which a
  * root's binaries do before the roles are known (root_binaries). */
 static void self_look(void) {
@@ -1283,7 +1283,7 @@ static void self_look(void) {
         0,
         0);
     if (n != 1) { /* init alone runs */
-        fail("INSPECT of the cells at boot");
+        fail("INSTANCE_INSPECT of the cells at boot");
     }
     self_index = inspect_cells[0].index;
     self_known = 1;
@@ -1308,7 +1308,7 @@ static void system_labels(void) {
     }
 }
 
-/* Init's name as INSPECT gives it fills its field when the name is that
+/* Init's name as INSTANCE_INSPECT gives it fills its field when the name is that
  * long or longer: init cannot see the rest, so a label that begins with
  * those bytes is refused. Every other name is whole, and compared exactly. */
 static int system_label(const char* name) {
@@ -2218,7 +2218,7 @@ static void start_quic(void) {
 }
 
 /* An eager Home can already have queued its first cell-list request.
- * The gateway may serve it once every boot or recovery client is visible to INSPECT. */
+ * The gateway may serve it once every boot or recovery client is visible to INSTANCE_INSPECT. */
 static void connect_home(void) {
     if (gateway_home != 0) {
         tell_or_fail(to_gateway, SYS_BOOT_CLIENT, home_cell, 0, NULL, gateway_home);
@@ -3245,7 +3245,7 @@ static void adopt_transfer(int64_t cap) {
     transfer = p;
 }
 
-/* INSPECT's buffer for a page of init's own table; and for each object of
+/* INSTANCE_INSPECT's buffer for a page of init's own table; and for each object of
  * the pool what objects_held found: the object its capability names, how
  * many capabilities name that object, how many of those are init's, and
  * whether anyone but init holds it. */
@@ -3256,7 +3256,7 @@ static struct {
     uint32_t own;
 } binary_caps[OBJECTS_MAX];
 
-/* One walk of init's own table, a page of INSPECT at a time: each binary
+/* One walk of init's own table, a page of INSTANCE_INSPECT at a time: each binary
  * object's own record noted, its object and how many hold it, or with
  * count_own each record that names such an object counted as init's. 0,
  * or sv's error. */
@@ -5146,7 +5146,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     if (kind == INIT_HALT) {
         commit_if_dirty();
         hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, 0, 0, 0, 0, 0);
-        fail("HALT returned");
+        fail("INSTANCE_HALT returned");
     }
     if (kind == INIT_STOP || kind == INIT_PAUSE || kind == INIT_RESUME) {
         int64_t r = INIT_E_ROLE;
@@ -5193,7 +5193,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
                 reply(q.kind, 0, NULL, 0);
                 SAY("init: a root is current: the run restarts\n");
                 hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, SYS_HALT_RESTART, 0, 0, 0, 0);
-                fail("HALT returned");
+                fail("INSTANCE_HALT returned");
             }
             break;
         case INIT_GOOD:  result = good(); break;

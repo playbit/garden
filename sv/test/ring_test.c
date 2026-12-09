@@ -230,7 +230,7 @@ void sv_init_dead(void) {
     fail("sv_init_dead with no init", 0);
 }
 
-/* HALT ends the run from inside an op: back to run, which ends the world. */
+/* INSTANCE_HALT ends the run from inside an op: back to run, which ends the world. */
 _Noreturn void sv_halt(int again) {
     (void)again;
     longjmp(m.halted, 1);
@@ -1216,8 +1216,8 @@ static uint64_t input_records(struct cell* c, uint64_t* count) {
 
 enum { OP_UNKNOWN = 255 };
 /* The ops a task picks from, the common ones more often. EXIT, PANIC and
- * HALT end a cell or the run, and are a NOP but for one draw in eight, or
- * for HALT in 64 (make_op). */
+ * INSTANCE_HALT end a cell or the run, and are a NOP but for one draw in eight, or
+ * for INSTANCE_HALT in 64 (make_op). */
 static const uint8_t ops[] = {
     SYS_OP_NOP,
     SYS_OP_WRITE,
@@ -1887,7 +1887,7 @@ static void world_end(void) {
     host_refuse = 0;
     m.writes = 0;
     m.thread = NO_THREAD;
-    m.entering = false; /* a HALT may have come in a turn that went on to a task */
+    m.entering = false; /* an INSTANCE_HALT may have come in a turn that went on to a task */
     memset(m.task, 0, sizeof m.task);
     for (uint32_t i = 0; i < CELLS; i++)
         (void)sv_cell_stop(i);

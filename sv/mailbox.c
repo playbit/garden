@@ -773,8 +773,8 @@ static void revision_event(struct cell* c, struct sys_event* e) {
     k->revision_next = 0;
 }
 
-/* The Cell object CELL_FORK made for c, which names c's slot and incarnation
- * for as long as c->cell_object names it (cap_release, fresh_state). */
+/* The Cell object CELL_FORK or CELL_SPAWN made for c, which names c's slot and
+ * incarnation for as long as c->cell_object names it (cap_release, fresh_state). */
 static struct object* cell_object_of(const struct cell* c) {
     struct object* o = object_at(c->cell_object);
     if (o->kind != SYS_OBJ_CELL || o->cell != c->index || o->incarnation != c->incarnation) {

@@ -192,12 +192,12 @@ share.
 The table is walked no more where `sv` asks of another cell: whether it
 holds the Display, the Input or the Instance is its count, and the
 replicator's look at whether another holds a space compares the space's
-count of capabilities with its own. A page of INSPECT CELLS, the walk of
+count of capabilities with its own. A page of INSTANCE_INSPECT CELLS, the walk of
 every cell's table for the Instance before, took 64 to 108 µs beside
 eight cells of 65,000 capabilities each, through `garden cells`: what
 the review timed beside 24 small tables, 0.1 to 0.2 ms, where it timed
 5 to 23 ms beside 24 full ones, for a page's cost is now its records'
-and no table's. A page of INSPECT CAPS still
+and no table's. A page of INSTANCE_INSPECT CAPS still
 walks the slots of the table it lists, free ones too, from where it
 starts until its buffer is full.
 

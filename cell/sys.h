@@ -268,8 +268,8 @@
     6 /* the instance: this running Garden. READ is the inspector, WRITE changes */
       /* what runs (docs/m6.md 1)                                                */
 #define SYS_OBJ_CELL \
-    7 /* a cell CELL_FORK started: WRITE and TRANSFER, whose drop ends the cell    */
-      /* (docs/mailbox.md 6)                                                       */
+    7 /* a cell CELL_FORK or CELL_SPAWN made: WRITE and TRANSFER, whose drop ends  */
+      /* the cell (docs/mailbox.md 6)                                              */
 
 #define SYS_OBJ_CLIPBOARD 8 /* host clipboard bridge offered to the root */
 
