@@ -1727,8 +1727,10 @@ const GROUP_ROUNDS int = 16
 -- it has left that stay: the TARGETS that have a picture, and each
 -- rounded clip inside two others in which nothing shows, which is one
 -- of the frame's 23 rounded clips. The most a frame needs is 91
--- (tests.scenescopes, crowded): the two clips around such a clip are
--- of the 23, and a home shows six scenes.
+-- (tests.scenescopes, crowded): a home shows six scenes, so 22 of
+-- the clips can be taken; the two around such a clip are of them;
+-- and the walk is inside 64 scopes only through a CELL node that is
+-- one more of them. So 19 stay beside the 64 and the 8 pictures.
 type Frame = rec
   id int,
   rows buffer 28720 Placed,
