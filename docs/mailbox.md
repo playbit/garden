@@ -198,7 +198,11 @@ sequenceDiagram
   leaves for another reason, a first store to a space window among them,
   so a send or a pull pushed long before its `WAIT` is still the
   `WAIT`'s. A pull pushed before the two (`cell_msg_recv`, section 4)
-  goes out with them. What it saves is in
+  goes out with them. A pull pushed between the two with
+  `SYS_RECV_IF_SENT` is made when that send completes, at once or as
+  its TAKEN or CLOSED is owed, section 4: a sender that receives next
+  asks for its answer in the same exit, and its credit is out from when
+  it would have reached its receive, not before. What it saves is in
   docs/measurements/send-wait-one-doorbell.md and hand-off.md: the exits
   of a round trip halve, and `sv` hands the thread of a cell that ends a
   doorbell so to the one cell the doorbell woke (docs/m3.md 2, the
@@ -276,7 +280,27 @@ sequenceDiagram
   order across every endpoint the cell holds.
 - **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
   to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the slot's flags
-  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint.
+  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint;
+  `SYS_RECV_IF_SENT`, with b = 1, ties the pull to the latest `MSG_SEND`
+  before it in the same doorbell that no such `MSG_RECV` followed yet:
+  the pull is made now when that send completed at once (or has
+  completed since), and is left on its message when it is pending, made
+  as its TAKEN or CLOSED is owed, so that the event is on the CQ ahead of
+  any message the pull lets in, unless the handle has left the cell (a
+  later capability that took its value is pulled on only if it is to the
+  same endpoint) or
+  its credits are at the bound by then; behind a refused send, or none,
+  the op does nothing. A `WAIT` between the two that parks does not part
+  them: the drain that resumes is the same doorbell's. The slot is
+  checked as any `MSG_RECV`'s first,
+  its handle, rights and credits with this one within the bound. Its
+  result is 0 when the pull is not made now, and else any `MSG_RECV`'s
+  (0 again when a message that waited used the credit, so the result
+  does not tell whether the pull was made: it is made behind a send
+  whose result is 0, and by the time a pending send's TAKEN or CLOSED
+  is on the CQ), and
+  standing or counted the cell stays as it was until the pull is made
+  (the two flags together are `SYS_E_INVALID`).
   The first `MSG_RECV` a cell makes on an endpoint turns it from standing
   to counted on that endpoint, for good: until it holds no capability on
   the endpoint, after which a capability it gets again starts it standing
@@ -651,6 +675,7 @@ and CLOSED.
 | `SYS_OP_STARTED` | 28 | section 6 |
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
 | `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
+| `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_MSG_CAPS` | 8 | section 5 |
 | `SYS_MSG_MAX` | 4000 | a page less the 96-byte header |
 | `SYS_SENDS_PENDING_MAX` | 128 | section 3 |
@@ -757,7 +782,9 @@ flowchart TB
 - **`cell/cell.h`, `cell/hcall.c`:** `cell_channel_create(depth,
   rights0, rights1, &h1)`; `cell_msg_send(endpoint, payload, size,
   handles, count, flags)`; `cell_msg_send_wait` with the same
-  arguments, that send and a `cell_wait` in one doorbell (section 3);
+  arguments, that send and a `cell_wait` in one doorbell (section 3),
+  and `cell_msg_send_pull_wait` with `cell_msg_send_attached`'s and a
+  pull between the two with `SYS_RECV_IF_SENT`;
   `cell_msg_recv(endpoint, credits)`, which
   pushes the `MSG_RECV` with `hcall_push` and lets the next `cell_wait`
   flush it; `cell_cap_clone(handle, rights)`; `cell_spawn(entry, payload,
@@ -778,6 +805,12 @@ flowchart TB
   on every endpoint it receives from, from a `MSG_RECV` with
   `SYS_RECV_CANCEL` when its runtime first sees the capability, and
   pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
+  a send whose next step is a `recv` (lang.md 4) goes out with that
+  receive's credit, made by sv when the send completes, now or as its
+  TAKEN or CLOSED is owed (the record counts a pending one's only once
+  that event comes, so that another receiver that parks meanwhile asks
+  for its own), and its WAIT, `cell_msg_send_pull_wait`, when nothing else in the cell would
+  run or ring first;
   `for v in rx` ends on CLOSED; `spawn cell f args` is `SPAWN` with the
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`

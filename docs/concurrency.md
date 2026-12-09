@@ -33,7 +33,7 @@ pipelines, which is also where it belongs on a Raspberry Pi.
 ## 2) What a cell is, so that it can move
 
 A cell has fixed Garden addresses and capabilities. Its launcher seals the
-process with two pipe descriptors for the supervisor protocol. Linux owns
+process with a seccomp filter whose listener carries the supervisor protocol. Linux owns
 the task's registers, signal context and active mappings. The following
 state would be needed to resume the cell elsewhere. Live task migration
 is unimplemented.
@@ -50,7 +50,7 @@ is unimplemented.
 still arrive afterward. A consistent snapshot would need both confirmation
 that the task is stopped and a point where supervisor deliveries are held.
 
-**Invariant.** App resources are named Garden objects. The pipe descriptors
+**Invariant.** App resources are named Garden objects. The seccomp listener
 and the Linux task identity belong to the execution backend. A destination
 would recreate them locally and restore the app's objects by id.
 

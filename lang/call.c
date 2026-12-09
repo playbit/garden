@@ -225,22 +225,34 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
         check_error(ck, 8, "Type", "expected %s, got a block", type_str(ck, ps, buf));
         return;
     }
-    /* What is bound so far is the context a literal takes its type from. */
-    uint32_t t = check_expr(ck, arg, ck->types[ps].has_var ? 0 : ps, 0, &pl);
+    /* What is bound so far is the context a literal takes its type from;
+     * a slice T, which that leaves out, reads a range (check_index). */
+    uint32_t context = ck->types[ps].has_var ? 0 : ps;
+    uint32_t t = check_expr(ck, arg, context, ck->types[ps].kind == TY_SLICE ? X_READ : 0, &pl);
     ck->conflict = 0;
     if (!type_unify(ck, pat, t, bindings, pl.is_place)) {
         unify_error(ck, pat, t, bindings);
         return;
     }
-    /* An argument referenced implicitly at a ref parameter is written
-     * through it (lang.md 2: "References are read-write"), so it must be
-     * writable. */
-    if (ck->types[ps].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR && !pl.writable)
+    /* An argument referenced implicitly at a ref parameter, or at an opt
+     * ref one as its Some, is written through it (lang.md 2: "References
+     * are read-write"), so it must be writable. */
+    uint32_t pr = ps;
+    if (ck->types[ps].kind == TY_OPT && ck->types[t].kind != TY_OPT) {
+        pr = ck->types[ps].a;
+    }
+    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR && !pl.writable)
     {
         immutable_error(ck, &pl);
     }
-    if (ck->types[ps].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR) {
+    if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR) {
         field_write(ck, &pl);
+    }
+    /* An array or a buffer lent at a view parameter is written through it:
+     * check_expr asked that of a parameter without variables, and this asks
+     * it of one with them, view T, as unification filled it. */
+    if (ck->types[ps].has_var) {
+        view_lent(ck, type_subst(ck, pat, bindings), t, &pl);
     }
 }
 
@@ -1045,7 +1057,7 @@ static uint32_t call_builtin(
                 return TY_UNIT;
             }
             for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
-                uint32_t t = check_expr(ck, a, 0, 0, NULL);
+                uint32_t t = check_expr(ck, a, 0, X_READ, NULL);
                 if (t != TY_ERR && !is_printable(ck, t)) {
                     check_error(ck, 8, "Type", "cannot print %s", type_str(ck, t, buf));
                 }
@@ -1640,7 +1652,9 @@ static int cons_field(
     }
     uint32_t pat = field_pattern(ck, g, f);
     uint32_t want = type_subst(ck, pat, bindings);
-    uint32_t t = check_expr(ck, value, ck->types[want].has_var ? 0 : want, 0, &pl);
+    uint32_t context = ck->types[want].has_var ? 0 : want;
+    uint32_t read = ck->types[want].kind == TY_SLICE ? X_READ : 0; /* as check_arg */
+    uint32_t t = check_expr(ck, value, context, read, &pl);
     ck->conflict = 0;
     if (!type_unify(ck, pat, t, bindings, 0) && !const_string(ck, flags, t, want)) {
         uint32_t saved_var_def = ck->var_def;
@@ -1648,6 +1662,9 @@ static int cons_field(
         unify_error(ck, pat, t, bindings);
         ck->var_def = saved_var_def;
         return 0;
+    }
+    if (ck->types[want].has_var) {
+        view_lent(ck, type_subst(ck, pat, bindings), t, &pl); /* as check_arg */
     }
     return 1;
 }
