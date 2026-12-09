@@ -224,114 +224,54 @@ Run `python3 tests/source-import.py` to export the bundled graph, add a personal
 copy of Hello, and import it over multiple records. The test interrupts a transfer and
 interleaves two CLI imports before commit and before export. It also swaps two
 namespaces and runs their callers to check that each reaches its original function.
+`gmake test-mirror-root-macos` exercises host writeback after renaming the
+locked directory.
 
 A boot with binaries is a test run. On a store with a staged root,
 `_build/garden boot` boots current and `system=<root>` selects a slot by
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
 fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary-cache-boot-and-the-way-back).
 
-### Local G source resources
+### Programs with blob constants
 
-Run `python3 tests/source-resource.py` after `gmake`. It imports the gradient
-shader into a disposable named instance, compares checked slots, edits the
-WGSL, and exports saved revisions after a filesystem pause, resume, remount
-and reboot. It also boots the same disk with a different grant and with the
-grant omitted. The SDK can build a program with no reachable resources in
-either case. `gmake test-mirror-root-macos` exercises host writeback and
-rollback after renaming the locked directory.
-
-The same suite drops a real file-close reply, moves and deletes the file,
-reuses its name, and reboots before rebinding. It compares FileRefs,
-descriptor IDs, raw bytes, lengths and program hashes. It also drops the
-source reply, publishes a later edit and retries the earlier request.
-On a cloned disk a test filesystem interrupts the final pin handoff for a
-completed save and an abandoned save. At restart the test filesystem closes
-the first session during the grant query and withholds the replacement’s
-grant reply. While the client reads `src sessions`, Source times out that
-query and renews again. The next grant first returns `Unavailable`. The
-filesystem transfers the completed save’s pin and drops its reply. It
-withholds the abandoned save’s release before applying it. Graph reads
-continue through both timeouts. Source retries each receipt with its original
-ID. A final reboot has no handoff to repeat.
-
-For an editor save, use a fresh 32-digit lowercase hexadecimal ID encoding
-the 16 bytes of the filesystem request ID (two nonzero little-endian u64s).
-With the mirror session open, the commands below write one file and update
-its selected declarations. File contents come from standard input.
+`lang blob` prints the Blob ID of a file's bytes on the host.
+`garden blob put` stores the bytes in the running instance as a public
+blob and prints the same id. `garden blob read` writes a blob's bytes to
+standard output. Write the id into a constant such as
+`const GRADIENT str = blob "<id>"`. [Blob constants](lang.md#blobs)
 
 ```sh
-id=11000000000000006500000000000000
-garden src binding mirror gradient.GRADIENT
-garden src save mirror "$id" gradient.GRADIENT < shaders/day.wgsl
-garden src rebind mirror "$id"
-```
-
-`binding` prints `filesystemHex/FileID descriptorSHA256 rawSHA256 length`.
-Pass the first field to `garden src users mirror file <FileRef>`, or the
-third to `garden src users mirror digest <rawSHA256>`. `save-intent`
-records the selection for an editor issuing its own `fs.SYNC_SAVE` close.
-`save-file` prepares and closes. If interrupted before close, repeat it
-with the original arguments and input. It opens the journaled FileRef at
-the expected revision. `rebind` applies the saved revision.
-After a conflict, `garden src saves mirror` lists requests needing work.
-Retry after reconciling the declarations, or use
-`garden src abandon mirror <request-id>` to keep just the file save.
-An import accepts an optional request ID. Repeat the same import with that
-ID to supply bytes for a close interrupted before publication. An explicit
-import ID uses the working-tree grant even for G-only input. Reusing the ID
-for a different tree fails. A successful source replay returns the recorded
-root. The CLI's subsequent conditional commit checks both this root and
-the receipt's private proof generation. A later change to either preserves
-the newer working tree and reports the conflict.
-
-On a development boot, include `source=<cell>`, `fs=<cell>` and
-`sourceassets=<File ID>` to grant the source service a working subtree.
-Use the filesystem's assigned `fsids=` range for new files. The mirror
-imports the asset files named in G declarations and writes a pin for each
-selected revision. A resource filename is non-hidden UTF-8 with a suffix
-other than `.g`. Each parent directory must be a G namespace name, starting
-with a lowercase ASCII letter and containing only lowercase letters, digits
-and underscores. The mirror accepts up to eight directory levels of at most 64 bytes
-per name. Directories used only for resources count toward the language
-reader's namespace limit. On a case-insensitive host, existing G filenames
-and namespace directories must match the requested spelling. For example,
-`shaders/day.wgsl` is a valid mirror path.
-A successful export installs the resource leaf with its declared spelling.
-The 8 MiB import limit includes the canonical G source with its bound
-resource declarations, each distinct raw file, and their framed paths.
-The source cell checks this size against the staged bytes before it creates
-or replaces any file in the Garden working tree.
-A G source link can point to a regular file inside the resource mirror.
-Import checks the resolved path before committing. Raw resource paths use
-regular files and directories without symlinks.
-Init restores the same grant when the filesystem service restarts while
-the source role is running.
-
-```sh
-_build/garden src import <directory>
+_build/lang blob shaders/day.wgsl
+_build/garden blob put shaders/day.wgsl
+_build/garden blob read <id> > day.wgsl
 _build/lang assets <directory> <program>
-_build/garden src export <commit> <directory>
 ```
 
-The slot listing shows slot number, full definition name, raw SHA-256 and
-byte length. Run `python3 tests/resource-start.py` on a Mac with a visible
+The slot listing shows each slot's number and Blob ID. A source mirror
+holds G files alone, so import and export carry the constant and never the
+blob's bytes. On a development boot, include `source=<cell>` and
+`fs=<cell>` so that the source service reaches the filesystem's public
+blobs. A blob of the system image's catalog needs neither.
+[Storing, launch and sharing](file_system.md#blob-constants-in-g)
+
+Run `python3 tests/resource-start.py` on a Mac with a visible
 display for the launch acceptance test. Leave each gradient window visible
-until it exits. The test overlays `tests/fixtures/source-resource/` on a copy
-of `src/` and imports the resulting tree. Its `gradient.main` passes the
-checked shader to `tests.gpugradient.render`. Both `garden build` (SDK) and
-`garden src build` (in-instance compiler) produce an executable that can
-run on the provisioning instance with the same grant. Each render measures
-1,200 frames and exits zero. The test saves a shader with different colors
-through the editor protocol and renders the rebound revision. It also runs
-a cached older revision after deleting its authoring file, restarts the
-filesystem, boots cold, exercises a resource-bearing filesystem client and
-a named child on a stored-root boot, and checks refusals before a global
-initializer.
+until it exits. The test puts the gradient shader, and its `gradient.main`
+passes the blob constant to `tests.gpugradient.render`. `garden build`
+(SDK) and `garden src build` (in-instance compiler) produce the same
+executable. It renders that executable and one built after a put of a
+revised shader. Each render measures 1,200 frames and exits zero. The test
+also checks tampered manifests and a program whose blob the instance lacks,
+which starts after a put with no rebuild. It restarts the filesystem, boots
+cold, starts a named child and a filesystem client on a stored-root boot,
+and checks refusals before a global initializer without a filesystem and on
+a bare run.
 
 Run `python3 tests/resource-launch.py` to exercise launches
-from the SDK, in-instance compiler and binary cache with the full Noto font.
+from the SDK, in-instance compiler, binary cache and program catalog with
+the full Noto font, an empty blob and a 3-byte blob.
 
-### Install a resource-bearing program offline
+### Install a program with blob constants offline
 
 Build the native image and set `GARDEN_AP_FIXTURE` to the Go test peer.
 Supply a local IPv4 address reachable from both Garden guests.
@@ -343,17 +283,17 @@ OPENSSL="$(brew --prefix openssl@3)/bin/openssl" \
     python3 tools/sharing/test-resource-offline.py --host "$(ipconfig getifaddr en0)" --offscreen
 ```
 
-The two guests sign in to separate disposable accounts. Sharing and uploads use one AP connection per guest. The owner creates a
-private filesystem and imports a shader with a unique path and contents. The
+The two guests sign in to separate disposable accounts. Sharing and uploads use one AP connection per guest. The owner puts
+a shader with unique contents and imports a program that names it. The
 other guest receives only the program hash and joins its relay room. The
 test checks that Add received zero objects and bytes, the HTTP/3 origin is
 empty, and the relay capture and the recipient's stopped disk omit the
-shader marker, path, byte digest and blob locator.
+shader marker and Blob ID.
 
 The owner runs `garden src publish HASH --export-public`. The recipient
 installs the program and verifies the shader bytes from the HTTP/3 origin.
-A second program uses the same shader, an empty file and a 1,048,536-byte
-file. For an interrupted download, the test origin advertises the full length,
+A second program uses the same shader, an empty blob and a 1,048,536-byte
+blob. For an interrupted download, the test origin advertises the full length,
 sends 16 KiB and closes the response. The test checks missing and corrupt
 bodies too, then retries the installation after a reboot.
 
@@ -361,7 +301,7 @@ With the owner, relay and origin stopped, the recipient builds and runs
 from its own disk. It drops a shared program pin and collects cached objects
 while another program still holds the shader. A running cell waits for
 input while the test drops the remaining pins and collects again. On input
-the cell reads and hashes both the shader and the large file.
+the cell reads and hashes both the shader and the large blob.
 
 For the GPU check, omit `--offscreen` on a Mac with a visible display.
 The guest renders 1,200 frames from the installed shader. To save a picture,
@@ -494,7 +434,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vaultbench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`, `snaproots`. The C test `spawnbinding` exercises the snapshot Space and supervisor refusals. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
-| G program spawn | Build `tests.progreader.main` and `tests.progspawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has resource slots, init enrolls its public resources. Resource-free runs keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/progreader.g.bin _build/tests/progspawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
+| G program spawn | Build `tests.progreader.main` and `tests.progspawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has blob slots, init enrolls its blobs from the public catalog. Runs without blob slots keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/progreader.g.bin _build/tests/progspawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
 | The UI library, drawn | `python3 tests/ui-gallery.py` boots `sys.ui_gallery` twice, opens its Motion page, moves it and moves it back, goes through the library's pages (sizes, a drawer that comes in and goes out, a chip that leaves, a list scrolled a hundred rows and back with its scrollbar shown, widened under the pointer and dragged, kept blocks, a button and a row hovered and pressed while the page's count of descriptions stands, a menu opened, ended with Escape, its row's menu opened beside it and a row of that chosen, a menu ended by another page's press, one at the window's edge kept on the display, and the Scopes page with a card faded and shown again, its groups' opacities read from the tree), steps the display's scale from a half to four, and compares each frame's hash between the boots; `--out DIR` keeps the frames. `./run.sh incognito=1 _build/tests/uilibrary.g.bin` reads the kit's own records with no compositor: shares within a minimum and a maximum, the rows a list describes, how often a kept block is described, the puts of a box that comes in, moves and goes out, menus at the scene's four surfaces, and the groups of boxes that fade. `./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenescopes.g.bin` draws groups with an opacity and with rounded clips in its own cell and reads the pixels back: a picture only where two draws overlap or a rounded clip is inside two others, what each of a frame's limits leaves, and that a tile's corners hold whatever a frame is short of. `./run.sh incognito=1 _build/tests/scenestates.g.bin` puts a hovered and a pressed node through the scene's store: the look by the node's curve, pressed before hovered, a group's nodes together, what a tree's change does to them, and the records it refuses. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/quietpair.input _build/apps/compositor.g.bin _build/tests/quietpair.g.bin _build/apps/gpu.bin` has a box turn quiet and loud under a scripted pointer and checks that it hears the pointer go exactly when it heard it come. `./run.sh incognito=1 _build/tests/scenesurface.g.bin` puts surfaces through the scene's store and host: where a frame places one and what a pick and a wheel find there, which surfaces a new one ends, one put under an ended one, the fifth refused, an end kept until its program's queue takes it, and the keys that are the compositor's while one shows. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/surfacepointer.input _build/apps/compositor.g.bin _build/tests/surfacepointer.g.bin _build/apps/gpu.bin` has a client check what it hears of a scripted pointer and keys around its surfaces: the wheel scrolling a surface's list over a deeper list of its tile, nothing beside the surface, a press there ending it with nothing of that button heard whatever is pressed next, a key held through a surface, and Escape. `./run.sh incognito=1 _build/tests/scenebars.g.bin` holds a scroll group's bar: its rail and thumb by the group's sizes and scroll, its rows in a frame and what a pick finds on them, its going, and a frame of seven full scenes with eight groups' bars. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/barpointer.input _build/apps/compositor.g.bin _build/tests/barpointer.g.bin _build/apps/gpu.bin` has a client check what it hears of a scripted pointer around its lists' bars: nothing on a bar, a scroll by a press beside the thumb and by its drag while the left button holds it, a bar pressed as it goes, and a list's bar that stays while the pointer is on a list inside it. `./run.sh incognito=1 _build/tests/scenemotion.g.bin` holds a spring and the cubic curves to their equations at every tick, with a retarget, a late frame, rest, an exit and a colour; `./run.sh incognito=1 _build/tests/math.g.bin` checks the functions under them. `python3 tests/scene-motion.py` checks that a motion costs its client no turn and that the Display rests when it does. `./run.sh gpu=0 _build/apps/gpu.bin _build/tests/canvas.g.bin` checks a box's coverage against the pixel's area at each scale. `python3 tests/scene-modes.py`, after `tools/build-app.sh` of `tests.scenemodes.central.main`, `.worker.main` and `.inprogram.main`, runs one scene through the compositor, a worker cell and the program's own cell and compares the frame's hash. [Gallery](../src/sys/ui_gallery.g) · [The kit's rules](../src/tests/uilibrary.g) · [Scopes](../src/tests/scenescopes.g) · [Painter checks](../src/tests/canvas.g) · [The scene three ways](../src/tests/scenemodes.g) |
 

@@ -702,9 +702,6 @@ static void give_init(
         sv_die("fspeer= and vault=: a filesystem pair has no vault");
     if (pairing)
         give_fs_option(b1, pairing, SYS_BOOT_FS_PEER);
-    const char* assets = env_value(envp, "sourceassets=");
-    if (assets)
-        give_fs_option(b1, assets, SYS_BOOT_SOURCE_ASSETS);
     const char* payload = env_value(envp, "fspayload=");
     if (payload && (root ? boot_root_role("fsclient=", 9) : env_value(envp, "fsclient=") != NULL))
         give_fs_option(b1, payload, SYS_BOOT_FS_PAYLOAD);

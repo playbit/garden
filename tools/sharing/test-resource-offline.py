@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install a resource-bearing source hash and run its gradient on an isolated recipient."""
+"""Install a source hash whose program has blob constants and run its gradient on an isolated recipient."""
 import argparse
 from contextlib import ExitStack
 import hashlib
@@ -8,8 +8,8 @@ import os
 from pathlib import Path
 import secrets
 import shutil
-import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -26,11 +26,16 @@ pong = adapter.pong
 repo, build = pong.REPO, pong.BUILD
 blob = module(repo / "tests/blob-transfer.py")
 vault = module(Path(__file__).with_name("test-vault.py"))
+sys.path.insert(0, str(repo / "tools"))
+from blobid import base58, blob_id  # noqa: E402
 
 
 def locator(data):
-    descriptor = struct.pack("<8sQQQ32s", b"GRDNBLB1", len(data), 0, 0, hashlib.sha256(data).digest())
-    return hashlib.sha256(descriptor).hexdigest()
+    return blob_id(data).hex()
+
+
+def ident(data):
+    return base58(blob_id(data))
 
 
 def state(instance, root, wanted, timeout=120):
@@ -77,22 +82,26 @@ def run_pair(host, private, evidence, offscreen, author, friend):
     (tree / "tests").mkdir()
     for program in ("framebuffer.g", "gpugradient.g"):
         shutil.copy2(repo / "src/tests" / program, tree / "tests" / program)
-    shutil.copytree(fixture, tree, dirs_exist_ok=True)
-    original = tree / "shaders/day.wgsl"
-    shader_path = f"shaders/private-{author}.wgsl"
+    for name in ("gradient.g", "plain.g"):
+        shutil.copy2(fixture / name, tree / name)
+    original = fixture / "shaders/day.wgsl"
     marker = ("private WGSL " + secrets.token_hex(16)).encode()
     shader = original.read_bytes() + b"\n// " + marker + b"\n"
-    (tree / shader_path).write_bytes(shader)
-    original.unlink()
+    # The author puts each blob from a file outside the source tree.
+    blobs = private / "blobs"
+    blobs.mkdir()
+    (blobs / "shader.wgsl").write_bytes(shader)
     gradient = tree / "gradient.g"
-    gradient.write_text(gradient.read_text().replace("shaders/day.wgsl", shader_path))
+    gradient.write_text(gradient.read_text().replace(ident(original.read_bytes()), ident(shader)))
+    assert ident(shader) in gradient.read_text()
     shader_hash = hashlib.sha256(shader).hexdigest()
-    assert bytes.fromhex(shader_hash) not in (build / "system-assets").read_bytes()
+    assert blob_id(shader) not in (build / "system-assets").read_bytes()
     large = hashlib.shake_256(b"Garden offline install").digest(1048536)
     for name, data in [("empty", b""), ("large", large), ("unused", b"never shared")]:
-        (tree / name).write_bytes(data)
+        (blobs / name).write_bytes(data)
     (tree / "bodies.g").write_text(
-        'resource EMPTY "empty"\nresource LARGE "large"\nresource UNUSED "unused"\n'
+        f'const EMPTY str = blob "{ident(b"")}"\nconst LARGE str = blob "{ident(large)}"\n'
+        f'const UNUSED str = blob "{ident(b"never shared")}"\n'
         'fn main = {\n  assert EMPTY.len == 0\n  assert LARGE.len == 1048536\n'
         '  let largehash = sha256 LARGE\n  let shaderhash = sha256 gradient.GRADIENT\n'
         + ''.join(f'  assert {name}[{i}] == {b}\n'
@@ -110,7 +119,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
         '    if event.kind == sys.Key && event.code == 42 && event.value == 1 then {\n'
         '      bodies.main ()\n      exit 0\n    }\n  }\n  assert false\n}\n')
 
-    def boot(name, online=True, fs="fs.g.bin", program=None, display=False, stale_grant=False):
+    def boot(name, online=True, fs="fs.g.bin", program=None, display=False):
         cells = ["gateway.bin", "source.bin"]
         roles = ["service=0", "gateway=0", "source=1", "buildport=0"]
         if fs:
@@ -125,10 +134,6 @@ def run_pair(host, private, evidence, offscreen, author, friend):
             cells += ["vault.g.bin"]
         if fs == "fscreate.g.bin":
             roles += ["fsids=45000-45999"]
-        elif name == author and fs:
-            roles += ["sourceassets=1", "fsids=45000-45400"]
-        if stale_grant:
-            roles += ["sourceassets=999999"]
         if display:
             roles += ["display=640x400", "background=1", f"gpu={len(cells)}"]
             cells += ["gpu.bin"]
@@ -157,7 +162,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
 
     def add(root, wanted):
         if wanted == "failed":
-            miss = ("fs: public asset cache miss " + locator(large)).encode()
+            miss = ("fs: public blob cache miss " + locator(large)).encode()
             count = adapter.count_log(friend, miss)
         pong.src(friend, "add", root)
         if wanted == "failed":
@@ -189,6 +194,10 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 halt(author)
                 boot(author)
                 profile(author, "alice", False)
+                for name in ("shader.wgsl", "empty", "large", "unused"):
+                    data = (blobs / name).read_bytes()
+                    put = pong.garden("blob", author, "put", blobs / name).stdout.strip()
+                    assert put == ident(data), (name, put)
                 pong.src(author, "import", tree)
                 first = pong.src(author, "hash", "main", "gradient.main").split()[0]
                 extra = pong.src(author, "hash", "main", "bodies.main").split()[0]
@@ -216,7 +225,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 halt(friend)
                 sends = room_sends()
                 assert sends and all(len(f) == 75 and f[33:49] == bytes(16) for f in sends), "unexpected offer"
-                hidden = [marker, shader_path.encode()]
+                hidden = [marker, ident(shader).encode()]
                 for digest in (shader_hash, locator(shader)):
                     raw = bytes.fromhex(digest)
                     hidden.extend((raw, digest.encode(), blob.blob_key(raw).encode()))
@@ -232,7 +241,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 control = b"GRDNSTOR"
                 assert vault.scan(build / (friend + ".store.img"), [control, *hidden]) == {control}
                 print("Hash-only recipient received zero objects and zero bytes. Relay and recipient disk "
-                      "contained no shader marker, path, digest or locator.", flush=True)
+                      "contained no shader marker, digest or Blob ID.", flush=True)
                 publish(first)
                 descriptor = public / blob.blob_key(bytes.fromhex(locator(shader)))
                 record = public / blob.blob_key(bytes.fromhex(shader_hash))
@@ -243,9 +252,9 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 profile(friend, "bob", False)
                 add(first, "installed")
                 log = (build / f"{friend}.console").read_text()
-                assert "public asset cache miss " + locator(shader) in log
-                assert f"verified public asset {len(shader)} bytes {shader_hash}" in log
-                print(f"cache miss {locator(shader)}, verified {len(shader)} bytes {shader_hash}", flush=True)
+                assert "public blob cache miss " + locator(shader) in log
+                assert f"verified public blob {len(shader)} bytes {locator(shader)}" in log
+                print(f"cache miss and verified {len(shader)} bytes of {ident(shader)}", flush=True)
                 publish(extra)
                 published = {blob.blob_key(digest) for body in (shader, b"", large)
                              for digest in (bytes.fromhex(locator(body)), hashlib.sha256(body).digest())}
@@ -288,15 +297,15 @@ def run_pair(host, private, evidence, offscreen, author, friend):
             image = (path / "program.g.bin").read_bytes()
             emitted = subprocess.check_output([build / "lang", "build", path / "src", name])
             slots = subprocess.check_output([build / "lang", "assets", path / "src", name], text=True)
-            assert len(slots.splitlines()) == (3 if root == extra else 1) and "UNUSED" not in slots
+            assert len(slots.splitlines()) == (3 if root == extra else 1) and ident(b"never shared") not in slots
             assert payload not in image and payload not in emitted
             if root == extra:
                 assert len(image) < len(large) and len(emitted) < len(large)
             print(f"{name} source {root}, executable {hashlib.sha256(image).hexdigest()}, "
                   f"{len(image)} executable bytes, {len(emitted)} C bytes", flush=True)
         halt(friend)
-        # A missing private subtree must not revoke this disk's public receipts.
-        boot(friend, online=False, stale_grant=True)
+        # Another offline boot keeps this disk's public receipts.
+        boot(friend, online=False)
         assert "exited with 0" in pong.garden("run", friend, "-w", "15", extra).stdout
         pong.src(friend, "drop", extra)
         pong.src(friend, "collect")

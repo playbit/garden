@@ -470,7 +470,7 @@ and reseals the revision for the destination, preserving its content times.
 
 The current local store keeps every sealed blob. A store that reclaims
 space must keep blobs needed by a live entry, a dormant alias body, a
-pinned reader or mapping, a retained G source asset, an outstanding upload,
+pinned reader or mapping, a blob constant of an installed program, an outstanding upload,
 or a retained edit needed for merge or recovery. Deletion removes
 a namespace reference.
 Global retention has its own contract. Local eviction requires a verified
@@ -542,209 +542,93 @@ A signed-out Garden with the read base can fetch and verify both objects
 after the publisher and AP stop.
 [Protocol, limits and durability](../ap/protocol.md#retained-blobs)
 
-### G source assets and `resource`
+### Blob constants in G
 
-The G declaration `resource GRADIENT "shaders/day.wgsl"` binds
-`GRADIENT` to the exact saved WGSL bytes. At launch the loader maps those
-bytes as a read-only `slice byte` for the lifetime of the cell. The program
-can pass that slice to `createshadermodule`. A PNG supplies its encoded
-bytes too. Decoding and preparing GPU resources belong to consumers.
-G treats `resource` as a keyword only when it introduces a top-level
-resource declaration. Elsewhere it is an ordinary identifier.
-[G resources](lang.md#resources) · [Gradient shader](../tests/fixtures/source-resource/shaders/day.wgsl)
+The G constant `const GRADIENT str = blob "<Blob ID>"` names a public blob
+by its Blob ID in base58. At launch the loader maps the blob's bytes as a
+read-only `str` for the lifetime of the cell. The program can pass
+it to `createshadermodule`. A PNG supplies its encoded bytes too.
+Decoding and preparing GPU resources belong to consumers.
+[G blobs](lang.md#blobs)
 
 | What is being named? | What to keep and who uses it |
 | --- | --- |
-| The author's file | The declaration keeps a logical asset name. In the editable workspace the source service binds it under an explicit root grant and records the stable `FileRef` and selected `BlobId`. Home can show the filename, type and preview within the editor's authority. |
-| The file revision | `fs` returns its immutable descriptor and a pin in a single snapshot lookup. An editor can retain that exact revision across a rename, replacement or deletion. A bodyless file has no revision to bind. A sealed zero-byte file yields an empty slice. |
-| The bytes the program uses | The checked source definition binds the logical name to the SHA-256 and length of the **raw payload bytes**. A different timestamp or encryption envelope can change the descriptor ID while leaving these bytes identical. The source and launch records retain a verified way to obtain those bytes. |
+| The bytes | The constant holds the Blob ID of a public descriptor, whose two times are zero. The descriptor carries the byte length and the SHA-256 of the **raw payload bytes**, so the id follows from the bytes alone. The same bytes in any file give the same id. |
+| The author's file | Nothing. The source holds no path, `FileRef`, timestamp or grant, and nothing looks a name up at launch. A person or an agent picks a file, gets its id from `lang blob <file>` or `garden blob put <file>`, and writes the constant. |
+| A private file | A private file with the same bytes is not a public blob. Knowing an id makes no private payload readable. A put makes the public copy from bytes its caller can already read. |
 
-Resolve the authoring path relative to the working tree's granted asset
-root using section 3, including alias authorization. From that one read
-view, `fs` supplies the selected revision, raw payload digest, byte length
-and corresponding pin. For encrypted files this requires authorized
-access to the plaintext. Computing or caching its digest must never make
-a private payload readable to anyone who merely knows that digest.
-A source mirror can
-round-trip a real `.wgsl` or `.png` file at that relative name. Compile
-and run a committed or installed revision using its recorded bindings.
-A recipient can build the same program without the author's filesystem;
-a local file of the same name cannot substitute for a missing payload.
-The logical name is visible in shared source. Keep private file references,
-filesystem keys and local provenance out of the public closure.
-[Source identity](source.md#sharing-source-by-hash) · [Source mirror](source.md#7-the-mirror)
+**Storing and reading.** `garden blob put <file>` sends a file's bytes to
+the instance's source cell and prints their Blob ID. Source asks `sys.fs`
+to keep them with `SHARE_PUT` (38). The filesystem checks the bytes against
+the id, retains them and marks the blob public on this instance. It uploads
+nothing. A repeated put of the same bytes gives the same id.
+A public blob is at most `MAP_MAX`, 536,870,848 bytes, what the filesystem
+maps whole: a put, an export and a fetch refuse a longer one, a fetch before
+it asks for the body. Memory bounds a blob sooner. A put gathers the bytes in
+the source cell and copies them once more to hand them over, and a start
+copies a program's blobs into one Memory there, so what bounds both is that
+cell's share of memory beside its compiler tables: with the default 2 GiB of
+guest memory a 6 MiB blob is kept and starts a program, and an 8 MiB put is
+refused. The filesystem's one transfer worker keeps a whole put before it
+takes its next request.
+`garden blob read <id>` writes a blob's bytes to standard output. Source
+finds a blob by id in the system image's public catalog, else among the
+filesystem's public blobs. The MCP tool `garden_blob` offers both
+operations. `lang blob <file>` prints the same id on the host without an
+instance. [Descriptor and public mark](store.md#private-records-and-local-blobs)
 
-**Local binding.** The instance source service binds and exports resources in
-the `mirror` working tree. The source graph retains the raw byte identity.
-Its private working-tree record locates the filesystem pin across reboot.
-[Run the local WGSL example](running.md#local-g-source-resources)
-
-**Executable resources.** The compiler lists reachable resources in full-name
-order. The executable records their SHA-256 digests and lengths. Its footer
-binds the program code identity and each ordered logical path, so renaming
-a resource preserves the G code hash but yields a distinct binary. When the
-SDK or in-instance compiler builds the program, the
-source cell checks this manifest and records the executable hash with the
-logical paths in its private store. This lets a later start by binary hash
-recover the original bindings. Init asks the source cell for the exact
-payloads. Source reads each retained revision through its working-subtree
-grant. If Source attaches during membership recovery, it can request public
-receipts while it waits. Once the configured File ID becomes accessible,
-the same session can use its private subtree. If sign-out retired a bound
-session, Source's next private lookup receives `Stale`. It obtains the
-configured subtree from init and retries the lookup once. Init verifies the immutable
-mapping against the executable before starting the cell. G exposes each slot
-as a slice before global initializers run. A named spawn uses its enrolled
-program's mapping. A same-binary spawn
-inherits the parent's mapping. Keep the filesystem and its boot dependencies
-free of resources that need that service. The system image may distribute
-a public catalog of immutable files. Init can satisfy an entire manifest
-from that catalog at cold boot, including before the filesystem exists.
-Source can also bind and export those exact public bytes. An ordinary
-mirror import on a system without a working-tree grant can bind files
-whose bytes match the public catalog. Supplying an explicit import request
-ID selects the editor save protocol and requires its filesystem grant. The public
-catalog is built from the explicit `SYSTEM_ASSETS` list in the Makefile.
-Before it, the build checks each bound `resource` line of `src/` against
-its file: one edited without its line stops the build, with the line to
-write. [The check](../tools/check-resources.py)
+**Executable blobs.** The compiler lists the distinct ids of the blob
+constants a program reaches in bytewise order, one slot each. The
+executable records the ids.
+[Manifest layout](source-build.md#executables-with-blob-constants)
+At start init looks each id up in the public catalog. The system image
+distributes that catalog of immutable blobs, built from the explicit
+`SYSTEM_ASSETS` list in the Makefile. Init can satisfy an entire manifest
+from it at cold boot, including before the filesystem exists. Keep the
+filesystem and its boot dependencies to blobs of the catalog. When the
+catalog lacks a slot, init sends the program's slot ids to the source cell
+in one message. Source
+finds each blob in the catalog or maps it from the filesystem's public
+blobs with `SHARE_MAP` (37). It returns one frozen Memory object: a
+little-endian u64 length for each slot, then each slot's bytes in slot
+order. Init recomputes every slot's Blob ID from its bytes before starting
+the cell. G exposes each slot as a slice before global initializers run.
+A named spawn uses its enrolled program's mapping. A same-binary spawn
+inherits the parent's mapping. Init gives Source its own filesystem
+session for the public blob operations, which need no root grant.
 [Source and build responsibilities](source-build.md) · [G startup](lang.md#handles)
 
 ```mermaid
 flowchart LR
-    E["Home or mirror import"] -->|logical name and root grant| S["source cell"]
-    S -->|bind file revision and pin bytes| F["fs cell"]
-    S -->|checked program and asset slots| I["init"]
-    I -->|resolve enrolled executable hash| S
-    F -->|retained revisions| S
-    S -->|immutable payload mapping| I
-    I -->|start with populated slots| C["G cell"]
+    P["garden blob put"] -->|file bytes| S["source cell"]
+    S -->|SHARE_PUT: retain and mark public| F["fs cell"]
+    I["init"] -->|a program's slot ids| S
+    S -->|SHARE_MAP by Blob ID| F
+    S -->|frozen Memory: lengths, then bytes| I
+    I -->|check each id, start with populated slots| C["G cell"]
 ```
-
-**Save and Used by.** `refs(scope, blob_id)` answers which files represent
-a blob. The source service separately derives which source nodes in an
-authorized working tree use a `FileRef`, and which use particular bytes.
-It can scan forward bindings initially. Other file formats can expose
-uses through explicit references understood by their owner. `fs` treats
-their payloads as bytes. If day and night shaders happen to be identical,
-an edit to day rebinds day's users by logical file identity. Renaming the
-file preserves that identity. Replacing its path with a fresh File ID
-requires an explicit rebind. Home and mirror import use the same source
-operation. Earlier commits and installed programs keep their exact bytes.
-
-#### Saving a file and rebinding its dependents
-
-An integrated editor save has **two publication points**. First `fs`
-publishes the file. Then source updates all selected dependents in one
-transaction on the chosen working tree. Between them, a file reader can
-see the new shader and a program can still run with its old, pinned bytes.
-If Anne changes the source head, the author's shader edit still deserves
-to be saved. A source conflict leaves the file save intact.
-
-Each cell owns its store and can use Garden's multi-space `COMMIT` inside
-that boundary. One call publishes all dirty blocks of the spaces for which
-its caller presents write handles. Sharing those handles would give one
-cell authority to publish unrelated edits in the other's store. Keeping
-both service views atomic would also require each cell to withhold its
-new in-memory root until the joint decision. The two-publication design
-needs only an immutable revision and a conditional source update.
-[Commit contract](../cell/sys.h) · [KV transactions](kv.md) ·
-[Garden engineering principles](../AGENTS.md#27-a-few-simple-composable-parts)
-
-1. **Remember the edit.** Before sending the publishing close, the editor
-   durably records a fresh save request ID, the intended working tree and
-   expected head, and the selected declarations with their prior bindings.
-   Home and mirror import follow the same protocol.
-2. **Save the file.** On a successful `SYNC` close, `fs` records a receipt
-   with the file publication and retains its revision for this request.
-   The receipt identifies the written `FileRef`, exact descriptor `BlobId`,
-   verified raw digest and byte length. The editor can recover the same
-   receipt under its grant by request ID after a lost reply or restart,
-   even if another writer has replaced or deleted the file. A definitive
-   close failure ends the edit without a source update. An unknown outcome
-   stays pending until `fs` confirms whether that request published.
-3. **Rebind the selection.** Source verifies the retained revision under
-   the caller's authority, acquires the pins needed by the new source
-   closure, and conditionally publishes all selected bindings against the
-   expected head. Record success for the save request in the same durable
-   source transaction. Replaying a successful request returns its outcome,
-   even if the head has since advanced. Request IDs, receipts and private
-   file references stay out of the public program identity.
-4. **Retry a pending rebind.** Show “File saved. Source update pending.”
-   Resume from the receipt. If the head moved, read the new head and check
-   the original selection by declaration and prior binding. If all still
-   match, retry against that head, preserving unrelated edits. If a selected
-   declaration was removed or retargeted, keep the update pending for the
-   editor to reconcile or discard. Every attempt uses the saved descriptor,
-   digest and length. Reopening the path or asking for the current blob of
-   the same File ID could silently pick up a later save. Recheck authority
-   on retry. Once completion or explicit abandonment is durable, release
-   the pending pin. A successful rebind leaves the source closure's pin in
-   place. Discarding the pending update never rolls back the file.
-
-On the local instance, source owns the editor journal in its private
-session map. The working head is the root of the `mirror` session on
-`main`. A later source commit advances the ref through the ordinary commit
-operation. Each save uses `SYNC_SAVE`, a synchronous body close that pins
-the request. `VERIFY_SAVE` (32) checks the published descriptor and
-payload through the current grant. A durable source success transfers
-the pin with `COMPLETE_SAVE` (34). Abandonment uses `RELEASE_SAVE` (33).
-An editor with its own writer can prepare the source intent and issue
-that close itself. For an existing declaration, the editor reads by FileRef.
-`std.fs.writebyref` issues a conditional `LOOKUP` with mode `WRITE`, the
-filesystem ID, File ID and expected revision. It returns a writer for the
-physical file under the current grant. After reboot, repeating `save-file`
-with the original input reissues that close if its receipt is missing. A concurrent body or alias
-change can refuse the close. A replacement at the old name is untouched.
-Mirror import stages its proposed namespace tree
-after canonical size and path checks. If several files change, it keeps
-each close ID under the same intent and publishes one working root. Paths
-that resolve to the same FileRef share one close. Conflicting bytes for
-that FileRef fail preparation before publication.
-[Public operations and guest test](running.md#local-g-source-resources)
-
-```mermaid
-sequenceDiagram
-    participant E as Editor
-    participant S as Source
-    participant F as Filesystem
-    E->>S: Persist selection, prior bindings and expected root
-    E->>F: SYNC_SAVE with request ID
-    E->>S: Rebind request
-    S->>F: Verify pinned receipt under current grant
-    S->>S: Compare selection and commit root, proofs and success
-    S->>F: Transfer request pins to source
-    S-->>E: Return recorded working root
-```
-
-For example, save shader B, then save C to the same File ID before B's
-source update can run. Retrying B can bind only B. If C has already
-rebound the same declaration, its changed binding requires reconciliation.
 
 #### Sharing and retention
 
-Include the reachable asset inventory with a
-shared program. A manifest supplies a blob locator for each byte identity
-under the applicable sharing policy. The raw digest alone grants no access
-to decrypted bytes. Publishing source with a private asset requires an
-authorized export of the bytes for the intended audience, or a recipient
-with independent access to the protected payload. Fail before promising
-a share or install that cannot be completed. Never publish a plaintext
-asset as a side effect of hashing private source dependencies. Publishing
-a binding also discloses its logical name, length and byte digest. The
-digest allows someone with a candidate file to test whether it matches.
+A shared program carries the inventory of the blobs it reaches: their
+Blob IDs in bytewise order. The Blob ID is also the public blob locator.
+Publishing source with a blob constant discloses its id, which allows
+someone with a candidate file to test whether it matches. A put keeps the
+bytes on the instance. A recipient needs an export of each blob or its own
+copy of the same bytes. Fail before promising a share or install that
+cannot be completed.
 
 For the public retained provider, the operator authorizes the audience with
-`garden src publish HASH --export-public`. Anyone who knows the public
-blob locator can fetch that export. The provider authenticates uploads.
-Init gives Source its own filesystem session. A session without an author
-grant can request public assets and reopen retained public bytes.
+`garden src publish HASH --export-public`. Source exports each blob of the
+program with `SHARE_EXPORT` (35), which retains and marks it as a put does
+and uploads it to the provider. Anyone who knows the Blob ID can fetch
+that export. The provider authenticates uploads.
 
-Source pack v2 carries each reachable raw digest and length. The recipient
-reconstructs the closure, checks the inventory, and asks `sys.fs` to retain
-the matching blobs. The filesystem verifies the descriptor, extent and raw
-SHA-256 before issuing a durable receipt. Source then commits the installed
-flag and all its asset roots together. Interruption may leave verified bytes
+Source pack v2 carries each reachable Blob ID. The recipient reconstructs
+the closure, checks the inventory, and asks `sys.fs` with `SHARE_FETCH` (36)
+to retain each blob, fetching what it lacks from the provider. The
+filesystem verifies the descriptor, extent and raw SHA-256 before issuing a
+durable receipt. Source then commits the installed flag. Interruption may leave verified bytes
 in the filesystem cache. Existing installations keep their roots, and a
 retry reuses verified records. Dropping a program releases its Source roots.
 The retained record store currently keeps sealed records. Live mappings
@@ -840,10 +724,20 @@ read-only through `setinfo`.
    `SYNC | DISCARD`, or publishing flags on readers before consuming the
    handle. A definitive publication conflict or prepublication failure
    consumes the writer with no change. A lost reply requires checking the
-   publication's request identity on retry. For an integrated editor save,
-   recover the retained revision from that same close result as specified
-   in [Saving a file and rebinding its dependents](#saving-a-file-and-rebinding-its-dependents).
+   publication's request identity on retry.
    A failed durability barrier cannot be reported as a successful durable close.
+
+A `SYNC_SAVE` close is a synchronous body close that also pins the
+published revision for its request ID. Its receipt identifies the written
+`FileRef`, exact descriptor `BlobId`, verified raw digest and byte length.
+The caller can recover the same receipt under its grant by request ID after
+a lost reply or restart, even if another writer has replaced or deleted the
+file. `VERIFY_SAVE` (32) checks the published descriptor and payload
+through the current grant. `COMPLETE_SAVE` (34) marks the request completed
+and keeps its pin. `RELEASE_SAVE` (33) releases it. `std.fs.writebyref`
+issues a conditional `LOOKUP` with mode `WRITE`, the filesystem ID, File ID
+and expected revision. It returns a writer for the physical file under the
+current grant.
 
 A logical append reads a pinned revision, stages its bytes plus the suffix,
 and publishes against that revision token. After a conflict the caller

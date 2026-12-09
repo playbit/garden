@@ -1,4 +1,4 @@
-resource GRADIENT "shaders/day.wgsl"
+const GRADIENT str = blob "6aAimRq5oNMUt6HeD2aSKv3iuccuhE2jVBnhsfn37naE"
 
 type Shader = rec resource str
 

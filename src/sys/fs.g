@@ -869,7 +869,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       for b in request.path { push prefix b }
       continue
     }
-    if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_MAP then {
+    if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_PUT then {
       reply = shared.call provider request
     } else if port.payload && request.op != fs.MAP || source && port.scope == 0 then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)

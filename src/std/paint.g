@@ -53,7 +53,7 @@
 -- Gaussian's integral summed numerically it is within 0.00054 of full
 -- coverage for a blur of a pixel or more, 0.00215 for half a pixel and
 -- 0.01381 for a quarter (tests.canvas).
-resource SHADER "std/paint.wgsl" = v1 "f6e8812704c37ffb3caf98f8503093f9315f424a295610bef31028611fbf5620" 8872
+const SHADER str = blob "G65twtYCb5MN7swtv82dyk9vgcfp88YqFLa2jifb8xn6"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec

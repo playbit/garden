@@ -22,6 +22,7 @@ The server's instructions, given at `initialize`, are the fuller text: read them
 - `garden_boot` opens Garden when it is not running; `garden_apps` lists the apps there are, what each is, and whether it is built. Read it before you write one: what was asked for may exist.
 - Read source by name, not by file: `garden_src` with `list main <namespace>`, `show main <definition>`, `find main <name>`.
 - Write in a session, never on main: on a thread's ref, branch it (`merge thread-<n> main`), `open thread-<n> thread-<n>-work`, `put` a definition or a few at a time, `check`, then `commit`. Without a thread, `open main <session>`.
+- Give a program a file's bytes, a font or a shader, with a blob constant: `garden_blob` `put` with the file's `path` keeps the bytes in Garden and gives their id, which you write as `const NAME str = blob "<id>"`; `read` writes a blob's bytes back to a file.
 - Build and run in one call: `garden_run` with the program, for example `rsms.pong.main`, `where` the session or ref, and `client` true for a program that draws. It gives the cell.
 - Look and give input: `garden_tree` says what is on screen and where, first; `garden_screenshot` when how it looks is the question; `garden_input` to click and type; `garden_console` for its lines; `garden_stop` when done.
 - Say in Home's thread what was done: `garden_threads`, `garden_thread_read`, `garden_thread_say`.

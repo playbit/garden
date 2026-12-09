@@ -41,6 +41,7 @@ const COMPLETE_SAVE int = 34
 const SHARE_EXPORT int = 35
 const SHARE_FETCH int = 36
 const SHARE_MAP int = 37
+const SHARE_PUT int = 38
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256

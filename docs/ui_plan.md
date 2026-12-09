@@ -314,9 +314,9 @@ and until which tick, and a declared cost per pixel.
 - An effect that draws nothing is not drawn, and one that does not
   animate does not keep the display ticking.
 - A pipeline is built the first time its entry is drawn.
-- An entry's WGSL is a file that its definition names as a `resource`,
-  as the painter's is ([paint.wgsl](../src/std/paint.wgsl)), and no
-  string in G. The image carries it among its system assets.
+- An entry's WGSL is a file whose bytes its definition names by a blob
+  constant, as the painter's is ([paint.wgsl](../src/std/paint.wgsl)),
+  and no string in G. The image carries it among its system assets.
 
 A shader a client wrote is not in this plan. Rune's element shaders are
 the model if that changes.

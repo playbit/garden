@@ -22,15 +22,14 @@ static void refs_list(const struct checker* ck, uint32_t n, ref_fn* fn, void* ar
 /* Calls fn with the definition each reference of the subtree at n refers
  * to, in the order written. Every a, b and c of a node is a node or a list
  * of nodes or 0 (lang/ast.h) but a field's b, the token of the name its
- * view is "in", and a resource's binding index. A resource's literal path
- * and a definition's comments, d, name no definitions. A call of a builtin the prelude declares is
- * a reference to its declaration here, though its name refers to no definition (lang/names.c
- * declare): a reader of the call is shown what the builtin is. */
+ * view is "in". A definition's comments, d, name no definitions. A call of a builtin the prelude
+ * declares is a reference to its declaration here, though its name refers to no definition
+ * (lang/names.c declare): a reader of the call is shown what the builtin is. */
 static void refs_node(const struct checker* ck, uint32_t n, ref_fn* fn, void* arg) {
     const struct unit* u = ck->u;
     const struct node* e = &u->nodes[n];
-    if (e->kind == N_USE || e->kind == N_RESOURCE)
-        return; /* neither contains a reference to a definition */
+    if (e->kind == N_USE)
+        return; /* it contains no reference to a definition */
     if (u->ref_ns[n] != 0) {
         fn(arg, u->tok_def[e->tok]);
     }
