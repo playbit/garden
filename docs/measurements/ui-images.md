@@ -17,6 +17,11 @@ least composite of a boot, as
 [the scopes' entry](ui-scopes.md#the-machines) has it and for its
 reason: the median of the boots' leasts, then the least and the most.
 
+The series and the frames of `tests.imagechurn` ran before the review
+of this change, whose answers touched no line of the store, the host
+or the painter. The read back, the tab, the sizes and `tests/hello`
+ran after it.
+
 ## The scenes there were
 
 Four compositors beside `tests/scenebench`, 30 rounds, turn and turn
@@ -90,13 +95,13 @@ compositor takes 32, a client's 64 MiB, and refuses the next.
 texture with its own device and reads it back into a Memory object
 (its `pixels`: a copy to a buffer, a map, and the bytes in the
 answer), five times, then hashes the bytes as `send` does.
-Microseconds, two boots.
+Microseconds, three boots.
 
 | | 512 × 512, 1 MiB | 2560 × 1600, 15.6 MiB |
 |---|---:|---:|
-| The read back, the first | 1,265 and 1,429 | 7,944 and 7,966 |
-| The read back, the least of five | 410 and 389 | 3,229 and 3,191 |
-| The program's hash, the least of five | 326 and 330 | 5,106 and 5,120 |
+| The read back, the first | 1,190, 1,377 and 1,409 | 8,199, 6,827 and 7,215 |
+| The read back, the least of five | 374, 381 and 423 | 3,179, 3,202 and 3,350 |
+| The program's hash, the least of five | 326, 326 and 340 | 5,108, 5,110 and 5,334 |
 
 [The plan](../ui_plan.md) guessed 0.6 ms for a mebibyte and 9 to 20 ms
 for a full window of 2560 by 1600, from
@@ -107,13 +112,13 @@ again by the compositor and uploaded once:
 
 | | 512 × 512 | 2560 × 1600 |
 |---|---:|---:|
-| Read back, least | 410 | 3,229 |
-| The program's hash | 326 | 5,106 |
+| Read back, least | 374 | 3,179 |
+| The program's hash | 326 | 5,108 |
 | The compositor's hash, least | 545 | 5,227 |
 | The upload | 130 | 2,010 |
-| Together | 1,411 | 15,572 |
+| Together | 1,375 | 15,524 |
 
-A mebibyte is 1.4 ms and a window 15.6 ms, about a millisecond a
+A mebibyte is 1.4 ms and a window 15.5 ms, about a millisecond a
 mebibyte, of which the two hashes are three fifths. A window's worth
 is a whole frame at 60 a second, so an image read back is for a small
 canvas that is sent when it changes. The copy on the GPU and the
@@ -131,12 +136,12 @@ draw alone. Microseconds.
 
 | | 512 × 512 | 2560 × 1600 |
 |---|---:|---:|
-| Read back, least of five | 1,333 | 25,925 |
+| Read back, least of five | 1,334 | 26,130 |
 | The program's hash | 6,357 | 99,328 |
 | The compositor's hash | 6,357 | 99,335 |
-| A new image's frame, least | 984 | 18,040 |
+| A new image's frame, least | 984 | 18,561 |
 | The image it had | 150 | 150 |
-| Together | 14,881 | 242,478 |
+| Together | 14,882 | 243,204 |
 
 A hash is 6.4 ms a mebibyte there, 19 times the Mac's, and the two are
 six sevenths of what an image costs: 15 ms for a mebibyte, a quarter
@@ -152,11 +157,11 @@ Bytes of C, then of the binary:
 
 | Program | C before | C after | Binary before | After |
 |---|---:|---:|---:|---:|
-| Home | 12,581,477 | 12,650,380 | 1,540,852 | 1,543,284 |
-| The compositor | 9,480,169 | 9,552,432 | 798,052 | 802,676 |
-| The gallery | 2,350,536 | 2,382,831 | 457,652 | 464,516 |
+| Home | 12,581,477 | 12,654,689 | 1,540,852 | 1,543,972 |
+| The compositor | 9,480,169 | 9,556,743 | 798,052 | 803,364 |
+| The gallery | 2,350,536 | 2,387,245 | 457,652 | 465,260 |
 
-Home's C is 981,108 bytes under what the compiler ends a program at
+Home's C is 976,799 bytes under what the compiler ends a program at
 (`EMIT_CODE_MAX`, 13,631,488). A program of the kit has 196,608 bytes
 more of static data, 16 for each of its 12,288 elements, the 4,096 of
 a description and the 8,192 kept: the size in pixels of the image
@@ -168,8 +173,8 @@ is both, 198,272.
 
 ## `tests/hello`
 
-Four boots of the build at this change's code: 1,141, 1,145, 1,147 and
-1,167 ns a round trip, 5 ns a batched op.
+Three boots of the build at this change's code: 1,136, 1,137 and
+1,146 ns a round trip, 5 to 6 ns a batched op.
 [The README's row](README.md) is 1,115 to 1,202 ns and 5 to 6 ns.
 The change touches nothing that `sv`, the cell runtime or
 `tests/hello` is built from.

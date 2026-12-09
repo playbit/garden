@@ -315,10 +315,10 @@ one device for all streams gives sharing for nothing and gives up
 isolation between them, and a copy per frame on the GPU keeps it.
 
 The read back is measured: on the Mac 0.4 ms for 1 MiB and 3.2 ms for
-a full 2560 by 1600 window at the least, 1.3 and 7.9 ms the first
-time. The hash an image is named by costs more than that, 0.33 ms a
-mebibyte in the program and again in the compositor, which checks it,
-and 6.4 ms a mebibyte in the browser tab.
+a full 2560 by 1600 window at the least, 1.2 to 1.4 and 6.8 to 8.2 ms
+the first time. The hash an image is named by costs more than that,
+0.33 ms a mebibyte in the program and again in the compositor, which
+checks it, and 6.4 ms a mebibyte in the browser tab.
 [What an image costs](measurements/ui-images.md)
 
 A program that is a compositor's client has no GPU stream to draw
