@@ -180,6 +180,8 @@ int64_t clipboard_send(
     }
     m->pending = 1;
     c->pending++;
+    c->send_waits = m;
+    c->send_waits_seq = m->seq;
     deferred++;
     return (int64_t)m->seq;
 }

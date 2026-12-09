@@ -319,8 +319,12 @@ static void inspect_list(
 
 /* The compositor's tree (cell/scene.h): a whole snapshot is one whose
  * frame is the same in the header before, in the trailer, and in the
- * header after; three tries, then SYS_E_FULL. A frame of zero on every
- * try is a compositor that has not drawn yet: an empty tree. */
+ * header after; three tries, then SYS_E_FULL. The tries are microseconds
+ * apart and a write is tens to hundreds, so a write under way outlasts
+ * them: the agent asks again (host/macos/cli/port.swift, tree). A frame
+ * of zero on every try is a compositor that has not drawn yet, an empty
+ * tree, only with the display's width zero too, the header as init
+ * cleared it; with a width it is a write under way. */
 static void tree_reply(void) {
     struct agent_done d = { .type = AGENT_TREE, .reserved = 0, .result = SYS_E_INVALID };
     if (tree == NULL) {
@@ -349,7 +353,7 @@ static void tree_reply(void) {
             d.result = h->count;
         }
     }
-    if (unwritten == 3) {
+    if (unwritten == 3 && h->w == 0) {
         memset(h, 0, sizeof *h);
         d.result = 0;
     }

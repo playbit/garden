@@ -551,7 +551,7 @@ can pass that slice to `createshadermodule`. A PNG supplies its encoded
 bytes too. Decoding and preparing GPU resources belong to consumers.
 G treats `resource` as a keyword only when it introduces a top-level
 resource declaration. Elsewhere it is an ordinary identifier.
-[G sequence types](lang.md#types) · [Gradient shader](../tests/fixtures/source-resource/shaders/day.wgsl)
+[G resources](lang.md#resources) · [Gradient shader](../tests/fixtures/source-resource/shaders/day.wgsl)
 
 | What is being named? | What to keep and who uses it |
 | --- | --- |
