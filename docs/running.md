@@ -441,9 +441,9 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vaultbench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
 | The llm cell's wiring | Boot `llmprobe` as `llm=` beside Home. It prints init's grants and holds their ends, with no model in the store. [Run recipe](../src/tests/llmprobe.g) |
 | The llm cell's device | `./run.sh gpu=0 _build/apps/gpu.bin _build/tests/wgpulimits.g.bin` asks for the adapter's limits and `subgroups`, writes a 1 GiB storage buffer with `writebuffer`, timed, and sums each MiB with `subgroupAdd` over one binding of the whole buffer. Add `wgpu=null` to check the encodings without a GPU, at the 128 MiB the default limits allow. [Run recipe and expected output](../src/tests/wgpulimits.g) |
-| The llm cell's model | Boot `llmgguf` as the payload-granted client of a store that holds the model's blob. It parses the GGUF's header from the blob and prints what `tools/qwen4/gguf-dump.py` prints from the file. [Run recipe](#a-file-of-the-macs-in-the-filesystem) |
-| The llm cell's tokenizer | Boot `llmtok` in the same place. It builds `sys.llm.tok` from the blob's vocabulary, makes each text of its corpus tokens with control tokens off and on, puts the pieces back together and renders the corpus's conversations with `sys.llm.chat`; `tools/qwen4/tokcheck.py` prints the same lines from `q4 tok`. [Run recipe](#a-file-of-the-macs-in-the-filesystem) |
-| The llm cell's engine | Boot `llmengine` as `llm=` beside `fs=` and `gpu=` on that store. It loads the model on the GPU and compares its greedy ids on three prompts with q4's. `llmask` in Home's place asks `sys.llm` three questions and prints the answers. [Run recipe](#a-file-of-the-macs-in-the-filesystem) |
+| The llm cell's model | Boot `llmgguf` as the payload-granted client of a store that holds the model's blob. It parses the GGUF's header from the blob and prints what `tools/qwen4/gguf-dump.py` prints from the file. [Run recipe](#a-models-gguf-in-a-store) |
+| The llm cell's tokenizer | Boot `llmtok` in the same place. It builds `sys.llm.tok` from the blob's vocabulary, makes each text of its corpus tokens with control tokens off and on, puts the pieces back together and renders the corpus's conversations with `sys.llm.chat`; `tools/qwen4/tokcheck.py` prints the same lines from `q4 tok`. [Run recipe](#a-models-gguf-in-a-store) |
+| The llm cell's engine | Boot `llmengine` as `llm=` beside `fs=` and `gpu=` on that store. It loads the model on the GPU and compares its greedy ids on three prompts with q4's. `llmask` in Home's place asks `sys.llm` three questions and prints the answers. [Run recipe](#a-models-gguf-in-a-store) |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `growlost`, `rootgrow`, `rootlimit`, `spawncount`, `snaproots`. The C test `spawnbinding` exercises the snapshot Space and supervisor refusals. Run `userold`, `user`, then `userbad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chainwide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G program spawn | Build `tests.progreader.main` and `tests.progspawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has blob slots, init enrolls its blobs from the public catalog. Runs without blob slots keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/progreader.g.bin _build/tests/progspawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong boot type. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G timings and UI | `mapbench`, `linkbench`, `slicebench`, `spawnbench`, `wgpubench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `uiassets` or `uidemo` as a compositor client. [Kit recipe and expected output](../src/tests/uidemo.g) |
@@ -838,36 +838,24 @@ A two-boot record test checks the adoption length and retries recovery after
 mapping windows become available. The quota guest checks that repeated discards
 leave the archive KV frontier and transaction number unchanged.
 
-### A file of the Mac's in the filesystem
+### A model's GGUF in a store
 
-`garden fs put` seals a file of the Mac's into a named instance's
-filesystem through the gateway, both content times zero, so that its Blob
-ID depends on its bytes alone ([Files](m6.md#3-the-gateway)). Give the
-instance a store large enough at its first boot and File IDs for the new
-file and its directory. An incognito instance throws the seal away.
+`garden blob put` puts a file of the Mac's into a named instance's store
+as a public blob, a piece at a time through the source cell, and prints
+its Blob ID in base58, which follows from the bytes alone
+([Storing and reading](file_system.md#blob-constants-in-g)). Give the
+instance a store large enough at its first boot: the 33.5 GB model takes
+about 3.5 minutes. An incognito instance throws the blob away.
 
 ```sh
-_build/garden boot -n llmstore offscreen=1 service=0 store=64 fs=0 gateway=1 fsids=1000-1999 \
-  _build/apps/fs.g.bin _build/apps/gateway.bin
-_build/garden fs put -n llmstore <file> models/<name>.gguf
+_build/garden boot -n llmstore offscreen=1 service=0 store=64 fs=0 gateway=1 source=2 \
+  _build/apps/fs.g.bin _build/apps/gateway.bin _build/apps/source.bin
+_build/garden blob put -n llmstore <file>
 _build/garden halt -n llmstore
 ```
 
-The put prints the Blob ID and fails unless the instance sealed the
-file's length and SHA-256. To read the blob back in a cell, boot the same
-store with `tests.fsblobread` as the payload-granted client and compare
-its last line with the Mac's:
-
-```sh
-_build/garden boot -n llmstore offscreen=1 service=0 fs=0 gateway=1 fsclient=2 fspayload=<Blob ID> \
-  _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/fsblobread.g.bin
-python3 tools/fs-ranges.py <file>
-```
-
-The grant checks the blob's descriptor and the store each block where it
-is read. The client maps the blob in 2 MiB ranges and prints the descriptor's length,
-payload SHA-256 and times, the rates, and the SHA-256 of the ranges'
-SHA-256s, which `tools/fs-ranges.py` prints for the file.
+`fspayload=` below takes the Blob ID in 64 hexadecimal digits;
+[the llm plan](llm_plan.md) gives the model's in both spellings.
 
 For a model's GGUF, `tests.llmgguf` in the same place reads the file's
 header from the blob as the llm cell will, with `sys.llm.blob` and
@@ -877,7 +865,7 @@ only the `time:` line differs. After the cell's exit, about 28 s, diff
 them:
 
 ```sh
-_build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 fsclient=2 fspayload=<Blob ID> \
+_build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 fsclient=2 fspayload=<the Blob ID in hex> \
   _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmgguf.g.bin
 _build/garden console -n llmstore -l 2000 | tr -d '\r' | sed -n 's/^  //p' \
   | grep -E '^(gguf: |key |tensor |lookup )' | diff - <(python3 tools/qwen4/gguf-dump.py <file>)
@@ -895,7 +883,7 @@ with `tools/qwen4/build.sh`) and checks the conversations against
 exit, about 30 s, diff them:
 
 ```sh
-_build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 fsclient=2 fspayload=<Blob ID> \
+_build/garden boot -n llmstore offscreen=1 incognito=1 service=0 fs=0 gateway=1 fsclient=2 fspayload=<the Blob ID in hex> \
   _build/apps/fs.g.bin _build/apps/gateway.bin _build/tests/llmtok.g.bin
 _build/garden console -n llmstore -l 2000 | tr -d '\r' | sed -n 's/^  //p' \
   | grep -E '^(vocab: |control |special |piece |encode |back |chat )' \

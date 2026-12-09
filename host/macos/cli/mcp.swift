@@ -42,8 +42,8 @@ var booted: Set<String> = [] // the instances this server booted: halted when it
 // where required), and what names a file or a directory of the Mac is
 // refused, whatever the harness allows: garden_src's import and export,
 // garden_blob, garden_input's file, garden_screenshot's save, and the tools that read
-// binaries or files from the Mac, garden_push, garden_load, garden_stage,
-// garden_boot and garden_fs_put (graphRefusal). It serves one instance, the one -n names
+// binaries from the Mac, garden_push, garden_load, garden_stage and
+// garden_boot (graphRefusal). It serves one instance, the one -n names
 // ("garden" without), and refuses a call that names another.
 var graphOnly = false
 var servedInstance: String? = nil
@@ -289,15 +289,6 @@ let tools: [Tool] = [
                       "ram": prop("number", "the share of memory of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2: their RAM, the Memory objects they make and their capability tables together; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended and past which a Memory object is refused, so a program with a large stack or a large object needs it; the machine's memory is asked all the same"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["hash", "label"], readOnly: false),
-    Tool(name: "garden_fs_put",
-         description: "Seal a file of the Mac's into the instance's filesystem, sys.fs, at a path: a new file, its missing directories "
-             + "made, with both content times zero, so that its Blob ID depends on its bytes alone and is the same in every instance "
-             + "that puts the same file. The instance's line needs fs= beside gateway=, and a fsids= range for the new file's IDs. "
-             + "The result is the Blob ID and the payload's SHA-256, which is checked against the file's, and the rates. The bytes "
-             + "go a MiB a record, and the seal hashes the whole file again, so a file of GiB takes minutes.",
-         properties: ["file": prop("string", "the file on the Mac, " + pathsAre),
-                      "path": prop("string", "where in the filesystem, 1 to 2,048 bytes, components between slashes: models/qwen.gguf")],
-         required: ["file", "path"], readOnly: false),
     Tool(name: "garden_binaries",
          description: "The binary cache: each binary's hash, size, the pins that name it and how many running cells were started from "
              + "it, then each pin's name and hash.",
@@ -546,8 +537,8 @@ func graphRefusal(_ name: String, _ a: Arguments) throws -> String? {
         if try a.string("file") != nil { return "garden_input's file is a file of the Mac, and \(why): give the events" }
     case "garden_screenshot":
         if try a.string("save") != nil { return "garden_screenshot's save writes a file of the Mac, and \(why): take the picture without it" }
-    case "garden_push", "garden_load", "garden_stage", "garden_boot", "garden_fs_put":
-        return "\(name) reads binaries, a script or a file from the Mac's files, and \(why): build and start a program with garden_run"
+    case "garden_push", "garden_load", "garden_stage", "garden_boot":
+        return "\(name) reads binaries or a script from the Mac's files, and \(why): build and start a program with garden_run"
     default: break
     }
     return nil
@@ -1190,12 +1181,6 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let r = try push(try connection(try a.instance), binary: binary)
         return ToolResult(lines: [r.line], structured: ["hash": r.hash, "bytes": r.bytes, "stored": r.stored, "us": Int(r.us)])
-    case "garden_fs_put":
-        guard let file = try a.string("file") else { throw RPCError(-32602, "file: the file on the Mac") }
-        guard let path = try a.string("path") else { throw RPCError(-32602, "path: where in the filesystem") }
-        let r = try fsPut(try connection(try a.instance), file: file, path: path)
-        return ToolResult(lines: r.lines, structured: ["blob": r.blob, "sha256": r.sha256, "bytes": Int(r.bytes), "file": Int(r.file),
-                                                      "write_ms": Int(r.writeUs / 1000), "seal_ms": Int(r.sealUs / 1000)])
     case "garden_start":
         let c = try connection(try a.instance)
         guard let hash = try a.string("hash") else { throw RPCError(-32602, "hash: a digest or full program name") }

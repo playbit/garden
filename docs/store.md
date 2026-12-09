@@ -787,9 +787,8 @@ change independently of this canonical descriptor in a later version.
 The empty, three-byte, timestamp-only change and multi-block
 [fixtures](../tests/blob-v1.json) give the complete descriptors and IDs.
 
-For a public blob, both descriptor times are zero, as they are for a file
-closed with `TIMELESS` ([close](file_system.md#publication)), so its Blob
-ID follows from the payload alone. A local put and a public export each record
+For a public blob, both descriptor times are zero, so its Blob ID follows
+from the payload alone. A local put and a public export each record
 the eight bytes `GRDNSHR1` under SHA-256 of `GRDNSHR1` followed by the
 32-byte descriptor ID after verifying the blob. A private file with the
 same bytes supplies no public receipt. Source separately owns the program

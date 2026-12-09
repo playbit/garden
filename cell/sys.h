@@ -1216,13 +1216,6 @@
 #define SYS_BOOT_BLOB_READ  27 /* anonymous browser object reader, duplex Channel for fs */
 #define SYS_BOOT_AP_SETUP   28 /* init to gateway: SEND-only development provisioning Channel */
 #define SYS_BOOT_FS_CONSENT 29 /* operator-selected invitation action and expected account */
-/* FS, init to the gateway on a line or root that names fs=: SEND alone on
- * the filesystem's root (src/std/fs.g, Root), untagged. The gateway
- * attaches a session of its own there at the filesystem's root for each
- * file the agent port puts (cell/agent.h, AGENT_FS_OPEN): the Mac's
- * operator writes anywhere in the filesystem, and no other cell gets the
- * root through the gateway. */
-#define SYS_BOOT_FS         31
 #define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
 #define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
 #define SYS_BOOT_GPU_CELL   17

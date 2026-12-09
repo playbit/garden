@@ -446,12 +446,7 @@ payload reference, creation time and modification time. A revision can
 reference shared immutable payload bytes. Equal payloads with different
 times have distinct descriptor IDs. A new file's first ordinary write sets
 both times at seal. A replacement carries forward its previous blob's
-creation time and records the new modification time. A close with
-`TIMELESS` seals both times zero instead, as a public export does, so that
-the Blob ID depends on the bytes alone: any Garden that seals the same
-bytes so, a model's weights say, has the same Blob ID for them, and a second
-such seal reuses the retained blob. A signed or private mount refuses
-`TIMELESS`, since its statements bind the times. A copy within the same
+creation time and records the new modification time. A copy within the same
 encoding domain can share the descriptor and both times. Names, moves,
 file type and alias edits leave blob timestamps alone. These are content
 timestamps. File identity and birth are namespace facts. Clock readings
@@ -864,10 +859,8 @@ read-only through `setinfo`.
 4. `close(file, 0)` releases the handle and publishes a writer without
    waiting for a durability barrier. `SYNC` on a publishing handle waits
    until the required bytes and namespace survive a restart. `DISCARD`
-   releases staged changes and provisional ancestors. `TIMELESS`, alone or
-   with `SYNC`, seals a content writer's body with zero content times
-   (section 2). Reject unknown flags, `SYNC | DISCARD`, `TIMELESS` without
-   a body, or publishing flags on readers before consuming the
+   releases staged changes and provisional ancestors. Reject unknown flags,
+   `SYNC | DISCARD`, or publishing flags on readers before consuming the
    handle. A definitive publication conflict or prepublication failure
    consumes the writer with no change. A lost reply requires checking the
    publication's request identity on retry.

@@ -10,10 +10,11 @@
 -- it has, asks wait, and once it has failed, each is answered Failed with
 -- why.
 
--- The model's blob in Garden's filesystem: its Blob ID, the GGUF of
--- Qwen4-35B-A3B with the G LoRA (tools/qwen4) sealed with zero times,
--- which this cell asks init for a session of.
-const BLOB str = "d149276e8e8e4d5f96d7407d930b46d4e5a1e800d71b1b7fb601c53326f7bc24"
+-- The model's blob: its Blob ID, the GGUF of Qwen4-35B-A3B with the G
+-- LoRA (tools/qwen4), a public blob put with garden blob put, which this
+-- cell asks init for a session of. A blob constant would map it at the
+-- cell's start, which its 33.5 GB does not fit (docs/llm_plan.md).
+const BLOB str = "F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK"
 
 -- Asks a client may have out (LLM_ASKS_MAX), a conversation's bytes at
 -- most (LLM_CONVERSATION_MAX) and its messages (LLM_MESSAGES_MAX).
@@ -262,7 +263,9 @@ fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, asktx wchan Model
 -- The model's blob opened and its header and tokenizer read: "", or why
 -- not.
 fn prepare asktx wchan ModelAsk, askrx rchan std.fs.Session -> str = {
-  if !send asktx ModelAsk { blob = unhex BLOB } then return "init took no ask for the model"
+  let named, id = std.base58.decode32 BLOB
+  if !named then return "the model's Blob ID is not the base58 of 32 bytes"
+  if !send asktx ModelAsk { blob = id } then return "init took no ask for the model"
   let s = if let x = recv askrx then x else return "init gave no session of the model's blob"
   let t0 = monotime ()
   let status = blob.open s
@@ -393,12 +396,3 @@ fn finish j ref Job, status std.llm.Status, why str, prompttokens int, tokens in
   let _ = send j.out (done outs[j.place].client fields why)
   outs[j.place] = Out { }
 }
-
--- 64 hex digits as 32 bytes.
-fn unhex s str -> arr 32 byte = {
-  var b = arr 32 byte
-  for i in 0..32 { b[i] = byte (16 * nibble s[2 * i] + nibble s[2 * i + 1]) }
-  b
-}
-
-fn nibble c byte -> int = if c >= 97 then int c - 87 else int c - 48

@@ -49,7 +49,9 @@ fn main = {
   }
   let asks = if let x = held.asktx then x else return fail "no model's Channel"
   let answers = if let x = held.askrx then x else return fail "no model's Channel"
-  if !send asks llm.ModelAsk { blob = llm.unhex llm.BLOB } then fail "init took no ask"
+  let named, id = std.base58.decode32 llm.BLOB
+  if !named then fail "the model's Blob ID is not base58"
+  if !send asks llm.ModelAsk { blob = id } then fail "init took no ask"
   let s = try recv answers
   let t0 = monotime ()
   let status = llm.blob.open s

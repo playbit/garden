@@ -1664,20 +1664,6 @@ static void start_gateway(void) {
         tell_or_fail(to_gateway, SYS_BOOT_TREE, gateway, 0, NULL, tree_read);
     }
     tell_or_fail(to_gateway, SYS_BOOT_INIT, gateway, 0, NULL, theirs);
-    /* The filesystem's root, SEND alone, for the agent port's puts
-     * (cell/sys.h, SYS_BOOT_FS): a root and not a session, so that a put
-     * reaches sys.fs after init restarts it on the same root. */
-    if (fs_root != 0) {
-        struct sys_boot_message     m = { .kind = SYS_BOOT_FS, .cell = (uint32_t)gateway };
-        const struct sys_attachment grant = {
-            (uint64_t)cell_cap_clone(fs_root, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER),
-            SYS_RIGHT_SEND,
-            SYS_CAP_MOVE
-        };
-        if ((int64_t)grant.handle < 0
-            || cell_msg_send_attached(to_gateway, &m, sizeof m, &grant, 1, 0) < 0)
-            fail("the gateway's filesystem root");
-    }
     if (ap_setup && ap_client) {
         int64_t writer = cell_channel_create(
             SYS_CHANNEL_DEPTH,

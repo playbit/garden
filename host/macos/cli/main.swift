@@ -23,7 +23,6 @@
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import <directory> | export [<where>] <directory>
-//   garden fs put [-n <name>] <file> <path>
 //   garden try [-n <name>] [offscreen=1|background=1] <root>
 //   garden activate [-n <name>] <root>
 //   garden cells|spaces [-n <name>]
@@ -60,11 +59,10 @@
 // the instance's source graph, which its source cell holds: the
 // operations of lang graph <store> (lang/cmdgraph.c), its words, its
 // output and its exit status, and the mirror's import and export of a
-// directory (docs/source.md 6 and 7; source.swift). fs put seals a file of
-// the Mac's into the instance's filesystem (fs.swift).
+// directory (docs/source.md 6 and 7; source.swift).
 import Foundation
 
-let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|activate|good|src|blob|fs|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|activate|good|src|blob|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
 
 // A direct boot can report that it never handed the instance to macOS.
 // Once open is running, the VM can outlive both open and this command.
@@ -566,16 +564,6 @@ do {
             try withConnection(instance) { c in say(try blobPutFile(c, rest[1]).id) }
         } else {
             try withConnection(instance) { c in try blobRead(c, rest[1]) { FileHandle.standardOutput.write(Data($0)) } }
-        }
-    case "fs":
-        // garden fs put <file> <path>: the file sealed at the path, with zero
-        // times, its Blob ID the same in every instance (fs.swift).
-        guard rest.count == 3, rest[0] == "put" else { throw Failure("garden fs put <file> <path>") }
-        try withConnection(instance) { c in
-            let r = try fsPut(c, file: rest[1], path: rest[2]) { done, total, us in
-                say("garden: \(done >> 30) of \(total >> 30) GiB, \(done / max(us, 1)) MB/s")
-            }
-            for line in r.lines { say("garden: " + line) }
         }
     case "thread": try threadCommand(instance, author: author)
     case "roots":

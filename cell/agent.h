@@ -157,25 +157,6 @@ struct agent_header {
 #define AGENT_AP_SELECT  34
 #define AGENT_AP_RESTART (-200)
 
-/* A file of the Mac's into the instance's filesystem, sys.fs on a line or
- * root with fs= (docs/m6.md 3, "Files"): the port's alone, a home's refused
- * as any record it may not send (apps/gateway.c, home_may). One put at a
- * time: an OPEN, the file's bytes in order as WRITEs, then a CLOSE. The
- * gateway writes through a session of its own on the filesystem's root
- * (cell/sys.h, SYS_BOOT_FS), which an OPEN attaches and the put's end
- * drops; a refused request ends the put, its draft discarded, and so does
- * an OPEN while a put is open. A DONE's result is 0, a std.fs Status above
- * 0 (src/std/fs.g: 2 Invalid, 4 Full, 9 Occupied...) or a negative
- * SYS_E_*: SYS_E_INVALID with no fs= or no put open, SYS_E_CLOSED when
- * sys.fs ended in the request. */
-#define AGENT_FS_OPEN 35       /* the path, 1 to AGENT_FS_PATH_MAX bytes: a new file there, */
-                               /* WRITE|EXCLUSIVE, its missing directories made: DONE */
-#define AGENT_FS_WRITE 36      /* 1 to AGENT_RECORD_MAX bytes, the file's next: DONE */
-#define AGENT_FS_CLOSE 37      /* no payload: the file sealed SYNC|TIMELESS, both its times zero, */
-                               /* so that its Blob ID depends on its bytes alone: FS_SEALED, */
-                               /* then DONE; sys.fs hashes the whole file first */
-#define AGENT_FS_PATH_MAX 2048 /* std.fs.PART: a path in one of std.fs's frames */
-
 /* The cell a STOP, a PAUSE or a RESUME acts on as a record showed it: its
  * index and its incarnation, the CELL's (struct sys_inspect_cell), so that
  * a cell that started in the slot since is refused, SYS_E_INVALID. The
@@ -229,17 +210,6 @@ struct agent_target {
 #define AGENT_RUN_OUTCOME   124  /* a RAN as the port sent it, struct agent_ran and its text: */
                                  /* what became of the run of that id; one owed at most, the */
                                  /* latest */
-
-/* What an FS_CLOSE published, before its DONE. */
-#define AGENT_FS_SEALED 127 /* a struct agent_fs_sealed */
-
-struct agent_fs_sealed {
-    int64_t file;           /* its File ID */
-    uint8_t blob[32];       /* its Blob ID: the SHA-256 of the descriptor */
-    uint8_t descriptor[64]; /* GRDNBLB1, the length, created 0, modified 0, the payload's */
-                            /* SHA-256 (docs/store.md, "descriptor v1") */
-};
-_Static_assert(sizeof(struct agent_fs_sealed) == 104, "an FS_SEALED is 104 bytes");
 
 /* What the gateway sends the port unasked beside EXITED: a RUN of the
  * home's, its id set (above, AGENT_RUN). */
