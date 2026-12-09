@@ -62,7 +62,7 @@ fn sessionlease = {
   fs.leases[0].bound = true
   journal.current.pinned = true
   fs.sweep table custody
-  assert fs.leases[0].owner == 1 && fs.leases[0].phase == fs.Retired && !fs.authorized 1
+  assert fs.leases[0].owner == 1 && fs.leases[0].retired && !fs.authorized 1
   var refused = try recv replies
   assert refused.status == std.fs.Denied
   let slot = try recv done

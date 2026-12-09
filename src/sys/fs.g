@@ -499,7 +499,7 @@ fn mapbytes owner int, info std.fs.FileInfo, offset int, count int -> std.fs.Rep
       p = end
       if p < size && p % fs.WINDOW == 0 then {
         yield ()
-        if lease >= 0 && leases[lease].phase == Retired then return fs.Reply { status = fs.Denied }
+        if lease >= 0 && leases[lease].retired then return fs.Reply { status = fs.Denied }
       }
     }
     return fs.Reply { info = info, count = (if count == 0 then 0 else size), memory = Some (clone mem) }
@@ -884,7 +884,7 @@ fn initialize m ref Mount = {
 type Lease = rec
   owner int,
   bound bool,
-  phase HashState,
+  retired bool,
   selection std.fs.Digest
 
 global leases arr SESSIONS Lease
@@ -896,7 +896,7 @@ fn leaseindex owner int -> int = {
 
 fn authorized owner int -> bool = {
   let i = leaseindex owner
-  i >= 0 && leases[i].phase != Retired
+  i >= 0 && !leases[i].retired
 }
 
 type Sessions = rec
@@ -927,8 +927,8 @@ fn sweep table ref Sessions, custody ref membership.journal.Custody = {
   }
   for i in 0..SESSIONS {
     let lease = leases[i]
-    if !lease.bound || lease.phase == Retired || live && blobs.same lease.selection custody.subject.stamp.selection then continue
-    leases[i].phase = Retired
+    if !lease.bound || lease.retired || live && blobs.same lease.selection custody.subject.stamp.selection then continue
+    leases[i].retired = true
     releasehandles lease.owner
     table.workers[i] = None
   }
