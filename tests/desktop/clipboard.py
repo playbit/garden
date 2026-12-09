@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read the session clipboard before and after an offscreen compositor fault."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import uuid
@@ -69,7 +70,9 @@ def exercise(private, name):
         records = cell_records(name)
         slow = next(v[0] for k, v in records.items() if k.endswith("/clipboardslow.g.bin"))
         cli("pause", str(slow))
-        cli("load", "_build/tests/clipboardslow.g.bin", "clipboard")
+        # A start replaces the cell at its label, so the second reader gets its own.
+        pushed = cli("push", "_build/tests/clipboardslow.g.bin", capture=True).stdout
+        cli("start", re.search(r"garden: (\w+),", pushed).group(1), "second-reader", "clipboard")
         marker("clipboard-slow: all 32 formats and both byte streams matched")
         cli("resume", str(slow))
         marker("clipboard-slow: all 32 formats and both byte streams matched", count=2)
