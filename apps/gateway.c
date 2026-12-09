@@ -17,8 +17,9 @@
  * in init's object, and a SOURCE's answers in the source cell's, each made
  * once and mapped once per side for the run (cell/init.h, cell/source.h).
  * The gateway takes the port's
- * messages by pull (docs/mailbox.md 4), one credit at a time and only
- * from its main loop, so that while a request waits for init's reply the
+ * messages by pull (docs/mailbox.md 4), only from its main loop and never
+ * past the end of the record it is assembling (port_pulls), so that while
+ * a request waits for init's reply the
  * port's bytes wait in the port's queue, under sv's pause, as they did
  * when the gateway called CELL_START itself. The port is a
  * byte stream, so records are reassembled from the messages they arrive
@@ -56,8 +57,13 @@ static uint8_t shot[sizeof(struct sys_inspect_display) + AGENT_SHOT_MAX]
     __attribute__((aligned(8)));
 static struct agent_shot kept_shot; /* rect.h is zero when no shot is available */
 static uint8_t           buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
-static uint8_t           message[SYS_MSG_MAX]; /* the port's message being fed */
-static uint8_t*          transfer;    /* the gateway's object for a PUSH's binary and a SOURCE's */
+/* The pulls out at once for the port's messages, at most: a doorbell then
+ * brings as many as wait, where one pull brings one
+ * (docs/measurements/port-pulls.md). The completion queue's entries, which
+ * is sv's bound on an endpoint's credits (docs/mailbox.md 4). */
+#define PORT_PULLS SYS_CQ_ENTRIES
+static uint8_t  message[PORT_PULLS * SYS_MSG_MAX]; /* the port's bytes being fed */
+static uint8_t* transfer;             /* the gateway's object for a PUSH's binary and a SOURCE's */
                                       /* text, WRITE, made at the first */
 static int64_t        transfer_mem;   /* its handle */
 static int            transfer_sent;  /* its READ clone went with a PUSH */
@@ -76,7 +82,7 @@ _Static_assert(AGENT_RECORD_MAX <= INIT_TRANSFER_SIZE, "a PUSH's binary fits the
 static uint8_t  standing[SYS_CQ_ENTRIES * SYS_MSG_MAX];
 static uint32_t standing_len;
 static int      standing_wanted; /* AGENT came: take what stood behind it */
-static int      credit;          /* a pull of one message is out */
+static uint32_t credit;          /* the pulls out for the port's messages */
 static uint64_t have;            /* bytes of the record being assembled */
 static uint64_t skip;            /* bytes of a refused payload still to drop */
 static uint64_t records_taken;
@@ -373,19 +379,19 @@ static void boot_message(const struct sys_event* e);
 static int  home_event(const struct sys_event* e);
 static void thread_relay(const struct agent_header* h, const uint8_t* payload);
 
-/* The port's message that came while a request was served: on the credit
- * the main loop gave, while the request was the home's, or on the credit a
- * thread request's relay gave (thread_relay). Held, and fed by the main
- * loop. */
-static uint8_t  port_held[SYS_MSG_MAX];
+/* The port's messages that came while a request was served: on the
+ * credits the main loop gave, while the request was the home's, or on the
+ * credit a thread request's relay gave (thread_relay). Held in the order
+ * they came, the port being a byte stream, and fed by the main loop. */
+static uint8_t  port_held[PORT_PULLS * SYS_MSG_MAX];
 static uint32_t port_held_size;
 static int      port_holds;
 
 /* An event that comes while a request waits for init or the source cell
- * and is not that request's: the home's (home_event), or the port's one
- * message, held: a credit is out for it while the request is the home's,
- * and after a thread request's relay, which gives one and may end with it
- * out. 1 when e is one. */
+ * and is not that request's: the home's (home_event), or a message of the
+ * port's, held: credits are out for them while the request is the home's,
+ * and one after a thread request's relay, which gives it and may end with
+ * it out. 1 when e is one. */
 static int aside(const struct sys_event* e) {
     if (home_event(e)) {
         return 1;
@@ -393,13 +399,13 @@ static int aside(const struct sys_event* e) {
     if (port == 0 || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port) {
         return 0;
     }
-    if (port_holds) {
-        fail("bug: a second message from the port on one credit");
+    if (credit == 0 || e->size > sizeof port_held - port_held_size) {
+        fail("bug: a message from the port that no credit was given for");
     }
-    memcpy(port_held, e->payload, e->size);
-    port_held_size = e->size;
+    memcpy(port_held + port_held_size, e->payload, e->size);
+    port_held_size += e->size;
     port_holds = 1;
-    credit = 0; /* the pull is spent */
+    credit--; /* a pull is spent */
     return 1;
 }
 
@@ -1469,6 +1475,24 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
     }
 }
 
+/* How many of the port's messages the main loop pulls at once: as many as
+ * are sure to hold nothing but the rest of the record being assembled, or
+ * of the refused payload being dropped, each message being SYS_MSG_MAX
+ * bytes at most; one when no record's size is known, as before a header.
+ * So no record ends, and no request is served, while a pull is still out:
+ * a request waits for init, the source cell or the home with none out for
+ * the port but the one a thread request's relay gives (thread_relay), and
+ * what the port's client sends next stays in the port's queue. */
+static uint32_t port_pulls(void) {
+    const struct agent_header* h = (const struct agent_header*)buf;
+    uint64_t                   left = skip;
+    if (left == 0 && have >= sizeof *h) {
+        left = sizeof *h + h->size - have;
+    }
+    uint64_t n = left / SYS_MSG_MAX;
+    return n > PORT_PULLS ? PORT_PULLS : n == 0 ? 1 : (uint32_t)n;
+}
+
 /* n bytes from the port: into the record being assembled, or dropped as
  * the rest of a refused payload; every whole record is served. */
 static void feed(const uint8_t* p, uint64_t n) {
@@ -2062,7 +2086,7 @@ static void thread_relay(const struct agent_header* h, const uint8_t* payload) {
             cell_msg_recv(home_recv, 1);
             home_credit = 1;
         }
-        if (port != 0 && !credit) {
+        if (port != 0 && credit == 0) {
             cell_msg_recv(port, 1); /* to hear the port's client give the request up */
             credit = 1;
         }
@@ -2230,15 +2254,17 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     for (;;) { /* Bound: HALT ends the run */
         home_turn();
-        if (port_holds) { /* it came while home_turn served the home */
+        if (port_holds) {                /* they came while home_turn served the home */
+            uint32_t n = port_held_size; /* a copy: a thread request's relay holds the next */
             port_holds = 0;
-            memcpy(message, port_held, port_held_size);
-            feed(message, port_held_size);
+            port_held_size = 0;
+            memcpy(message, port_held, n);
+            feed(message, n);
             continue;
         }
-        if (port != 0 && !credit) {
-            cell_msg_recv(port, 1); /* ready for the port's next message, pushed with the wait */
-            credit = 1;
+        if (port != 0 && credit == 0) {
+            credit = port_pulls(); /* ready for the port's next messages, pushed with the wait */
+            cell_msg_recv(port, credit);
         }
         const struct sys_event* e = home_next();
         if (e == NULL) {
@@ -2259,7 +2285,10 @@ void cell_main(const struct sys_boot_info* boot) {
                 take_standing();
             }
         } else if (port != 0 && e->endpoint == (uint64_t)port) {
-            credit = 0;           /* the pull is spent: nothing more from the port until the next */
+            if (credit == 0) {
+                fail("bug: a message from the port that no credit was given for");
+            }
+            credit--;             /* a pull is spent: nothing more from the port than the rest */
             uint32_t n = e->size; /* a copy: a request to init waits for events after this one */
             memcpy(message, e->payload, n);
             cell_event_done();
