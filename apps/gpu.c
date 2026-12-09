@@ -318,8 +318,12 @@ static int make_queues(struct client* c) {
  * SEND and a RECV capability; this cell's end takes the highest free
  * place, so that a client init names later still finds the place of its
  * cell's index (client_place); the other end goes in a grant on reply.
- * With every place held, or nothing to make the Channel from, the grant
- * says so and carries nothing. reply is dropped either way: the one
+ * The last free place is not taken: it is kept for a client init names.
+ * A desktop's next compositor is named while the place of the one
+ * before it, and the streams of that one's clients, are still closing,
+ * and with every place theirs it would be refused. With no place to
+ * take, or nothing to make the Channel from, the grant says so and
+ * carries nothing. reply is dropped either way: the one
  * message is all it is for. A grant that did not go, its receiver gone
  * or its queue full, leaves nothing made. A TAKEN for one that is
  * pending names no handle, reply having left this cell's table
@@ -331,10 +335,15 @@ static void mint(int64_t reply) {
     int64_t          far = -1;
     int64_t          near = -1;
     int64_t          made[4] = { -1, -1, -1, -1 }; /* this cell's SEND and RECV, the other end's */
-    for (uint32_t k = GPU_STREAMS_MAX; k > 0 && c == NULL; k--) {
+    uint32_t         free = 0;
+    for (uint32_t k = GPU_STREAMS_MAX; k > 0; k--) {
         if (!clients[k - 1].used) {
-            c = &clients[k - 1];
+            c = free == 0 ? &clients[k - 1] : c;
+            free++;
         }
+    }
+    if (free < 2) {
+        c = NULL; /* the last is init's to give */
     }
     if (c != NULL) {
         near = cell_channel_create(0, both, both, &far);
@@ -378,7 +387,8 @@ static void mint(int64_t reply) {
         }
     }
     if (c == NULL) {
-        SAY("gpu: a stream for a vouched cell refused: every stream is occupied\n");
+        SAY("gpu: a stream for a vouched cell refused: no place but the one kept for a client init "
+            "names\n");
     } else {
         SAY("gpu: a stream for a vouched cell was not made\n");
     }

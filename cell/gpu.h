@@ -544,9 +544,12 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * cell is a client as any: it asks for its queues and opens its stream.
  * Its stream ends when it closes its end, and its place is free once the
  * host has echoed the close. It cannot vouch for another: a GPU_NOTE_MINT
- * of its own is no note. So the streams one cell can have made are the
- * places that are free, GPU_STREAMS_MAX less the clients there are, and
- * it is the voucher's to say who gets one and how many. */
+ * of its own is no note. The last free place is never given at a
+ * client's word: it is kept for a client init names, as a desktop's next
+ * compositor is while the last one's place still closes. So the streams
+ * one cell can have made are the places that are free but one,
+ * GPU_STREAMS_MAX less the clients there are and less that one, and it
+ * is the voucher's to say who gets one and how many. */
 #define GPU_NOTE_QUEUE 1   /* from a client: its queues, please. From the gpu cell,   */
                            /* with two capabilities: the client's queue, READ and    */
                            /* WRITE, and the gpu cell's, READ; stream is its number,  */

@@ -5,8 +5,9 @@
  * As a client init named it vouches, each time with a Channel of its own
  * for the answer, and takes the ends it is granted itself:
  *   - with the answer's Channel closed before the ask, nothing is made;
- *   - it asks until it is refused: GPU_STREAMS_MAX - 1 streams, every
- *     place but its own, and the refusal carries nothing;
+ *   - it asks until it is refused: GPU_STREAMS_MAX - 2 streams, every
+ *     place but its own and the one kept for a client init names, and
+ *     the refusal carries nothing;
  *   - the first is a client as any: it asks for its queues and is told
  *     its stream, the highest number;
  *   - the second vouches in turn: it is refused with GPU_GONE_PROTOCOL
@@ -27,7 +28,7 @@
 
 #define SAY(s)  cell_write(s, sizeof s - 1)
 #define ASKS    2000u /* a millisecond apart: far longer than an echo of vzrun's takes */
-#define MINTS   (GPU_STREAMS_MAX - 1)
+#define MINTS   (GPU_STREAMS_MAX - 2)
 #define NOTES   300u /* rounds: a note of each client's in each */
 #define NOTES_S 5u   /* for a round's notes to be taken, which takes microseconds */
 
@@ -221,7 +222,7 @@ void cell_main(const struct sys_boot_info* boot) {
         n++;
     }
     if (n != MINTS || ask(&over)) {
-        fail("the streams one client can have made are not every place but its own");
+        fail("the streams one client can have made are not every place but its own and one");
     }
     uint32_t first = queues(&made[0]);
     if (first != GPU_STREAMS_MAX) {
