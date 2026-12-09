@@ -13,7 +13,7 @@
 -- A draw at the end of the list bytes[0..end]: where the list ends
 -- now, or -1 and nothing written when bytes, or a list
 -- (std.scene.LIST_MAX), has no room for it. placements are a glyph
--- run's, with what they say after them when n.saidsize says so.
+-- run's, and alone: a draw says nothing (n.saidsize is zero).
 fn add bytes view byte, end int, n Node, placements str -> int = {
   let size = (NODE_BYTES + placements.len + 15) / 16 * 16
   if end + size > bytes.len || end + size > LIST_MAX then return -1
@@ -40,12 +40,12 @@ fn draw g ref wgpu.Gpu, k paint.Clip, x f32, y f32, draws str, dim u32, onto wgp
     if let n = decode Node draws[off..off + NODE_BYTES] then {
       let run = off + NODE_BYTES
       let size = (NODE_BYTES + int n.textsize + 15) / 16 * 16
-      if off + size > draws.len || n.saidsize > n.textsize then return
+      if off + size > draws.len || n.saidsize != 0 then return
       if n.kind == Box then {
         if !paint.room 1 then paint.part g onto
         paint.box k paint.Box { x + n.x, y + n.y, n.w, n.h, n.radii, store.clampalpha n.bordercolor, n.border, n.blur } (store.clampalpha n.color) dim
       } else if n.kind == GlyphRun then {
-        let count = int (n.textsize - n.saidsize) / PLACEMENT
+        let count = int n.textsize / PLACEMENT
         if !paint.room count then paint.part g onto
         paint.glyphs.run g (paint.clipto k (x + n.x) (y + n.y) n.w n.h) (x + n.x) (y + n.y) n.em n.weight (store.clampalpha n.color) draws[run..run + count * PLACEMENT] dim onto
       }

@@ -302,6 +302,11 @@ fn trydelete ring view byte, id u32 -> bool = {
   true
 }
 
+-- The largest position or size a node may carry, each way (cell/scene.h,
+-- SCENE_UNIT_MAX): past it a binary32 no longer tells one unit from the
+-- next, and within it no sum of a walk leaves what a float holds exactly.
+const UNIT_MAX f32 = 16777216
+
 -- A canvas's display list at most, and its header in a record
 -- (cell/scene.h, SCENE_LIST_MAX, struct scene_list).
 const LIST_MAX int = 262144

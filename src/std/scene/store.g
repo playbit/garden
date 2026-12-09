@@ -479,13 +479,8 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   NoReason
 }
 
--- The largest position or size a node may carry, each way (cell/scene.h,
--- SCENE_UNIT_MAX): past it a binary32 no longer tells one unit from the
--- next, and within it no sum of a walk leaves what a float holds exactly.
-const UNIT_MAX f32 = 16777216
-
--- A position, and a size: finite, within UNIT_MAX, and a size not below
--- zero. A NaN is neither, comparing false.
+-- A position, and a size: finite, within std.scene.UNIT_MAX, and a size
+-- not below zero. A NaN is neither, comparing false.
 fn position v f32 -> bool = v >= -UNIT_MAX && v <= UNIT_MAX
 
 fn extent v f32 -> bool = v >= 0 && v <= UNIT_MAX
@@ -531,17 +526,19 @@ fn plain r scene.Node -> bool = {
 
 -- ---- Display lists (cell/scene.h, "Display lists") ----
 
--- The bytes of a scene's lists in all, and of one list (cell/scene.h,
--- SCENE_LISTS_SIZE, SCENE_LIST_MAX).
+-- The bytes of a scene's lists in all (cell/scene.h,
+-- SCENE_LISTS_SIZE).
 const LISTS int = 1048576
-
-const LIST_MAX int = 262144
 
 -- The lists of a scene's canvases, one after another in bytes up to
 -- end, each where its node says, and how many of those bytes are a
 -- canvas's still, live: a list that was replaced, or whose canvas
--- went, stays where it was until the room is wanted (pack).
-type Lists = rec bytes arr 1048576 byte, end int, live int
+-- went, stays where it was until the room is wanted (pack). The room
+-- is twice what the lists may be: a pack leaves at least LISTS bytes
+-- of it, so the megabyte is copied once for a megabyte of lists put,
+-- whatever their sizes, and no client makes each of its records cost
+-- one.
+type Lists = rec bytes arr 2097152 byte, end int, live int
 
 global lists arr 7 Lists
 
@@ -578,7 +575,9 @@ fn pack k int = {
 -- Whether incoming[0..size] is a display list, and how many draws it
 -- has: NoReason, or why it is none. A draw is a BOX of a COLOR paint or
 -- a GLYPH_RUN of the bundled face, a node's record by every check a
--- put makes of one, with no id, parent, order, flag or motion.
+-- put makes of one, with no id, parent, order, flag or motion; a run
+-- is placements alone and says nothing, a draw being in no record of
+-- the tree.
 fn listcheck size int -> RefusalReason, int = {
   var off = 0
   var count = 0
@@ -598,8 +597,8 @@ fn listcheck size int -> RefusalReason, int = {
         text.fontinit ()
         if !samename r.resource text.fontname then return BadResource, 0
         if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource, 0
-        if r.saidsize >= r.textsize || int (r.textsize - r.saidsize) % PLACEMENT != 0 then return BadText, 0
-        for j in 0..int (r.textsize - r.saidsize) / PLACEMENT {
+        if r.saidsize != 0 || r.textsize == 0 || int r.textsize % PLACEMENT != 0 then return BadText, 0
+        for j in 0..int r.textsize / PLACEMENT {
           if load u32 incoming (run + j * PLACEMENT) >= u32 text.inter.GLYPHS then return BadSource, 0
         }
       }
@@ -624,7 +623,7 @@ fn list k int, id u32, v slice byte, start int, size int -> RefusalReason = {
   if reason != NoReason then return reason
   if lists[k].live - nodes[i].listlen + size > LISTS then return BadFull
   unlist i
-  if lists[k].end + size > LISTS then pack k
+  if lists[k].end + size > lists[k].bytes.len then pack k
   let to = lists[k].end
   for t in 0..size { lists[k].bytes[to + t] = incoming[t] }
   lists[k].end = to + size
@@ -2142,7 +2141,12 @@ fn unserved kind u32, what str = {
 }
 
 -- How many draws the canvas of row r has now: none when its node is
--- that canvas no more.
+-- that canvas no more. A frame is placed for the lists its canvases
+-- have then, and drawn with the ones they have when it is drawn. They
+-- are the same but for a frame drawn again after a list came, which
+-- is a picture of a display that sleeps (sys.desktop): its canvas has
+-- the new draws with what the placing made of the old, whether a group
+-- over it is one picture and how far that reaches. **Debt.**
 fn drawsof r ref Placed -> int = {
   let i = node r.slot r.tree.node.id
   if nodes[i].used && nodes[i].lifetime == r.lifetime && nodes[i].n.kind == Canvas then nodes[i].listn else 0

@@ -6,8 +6,8 @@
 -- through std.scene.list, for the same pixels; and the same draws put
 -- as nodes under a group with the canvas's box, for the same pixels.
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenelist.g.bin
--- run: scenelist: a list for no node and for a box, of half a draw, past a list's size, of a group, a canvas, a draw with an id, a parent, an order, a flag or a curve, an image, a scroll, a number and a color that are none, a box with text, a run cut short of its placements, and a run of another face, of no size, of no glyph and of a glyph the face has not, was refused, and the canvas kept its two draws; a canvas with a color was no node
--- run: scenelist: four canvases had 1365 draws each once another's list went, a fifth had room for one draw and not for two, and the lists were whole after they were packed twice; a canvas put as a box had none, and one put elsewhere kept its own
+-- run: scenelist: a list for no node and for a box, of half a draw, past a list's size, of a group, a canvas, a draw with an id, a parent, an order, a flag or a curve, an image, a scroll, a number and a color that are none, a box with text, a run cut short of its placements, and a run of another face, of no size, of no glyph, of a glyph the face has not and one that says something, was refused, and the canvas kept its two draws; a canvas with a color was no node
+-- run: scenelist: four canvases had 1365 draws each once another's list went, a fifth had room for one draw and not for two, and the lists were whole after 12000 lists of one draw beside the four packed them twice; a canvas put as a box had none, one put elsewhere kept its own, and a scene that ended left the next its room
 -- run: scenelist: a canvas showed its list cut to its box, <n> pixels inked, the list drawn by std.paint in this program was the same pixels, and so were its draws put as nodes under a group with that box
 -- run: scenelist: a canvas put elsewhere showed the list it had there, pixel for pixel
 -- run: scenelist: a canvas of two draws that overlap under a group at a half was one picture at a half, and one of a single draw under a canvas with no list was drawn at a half with no picture
@@ -164,20 +164,33 @@ fn refusals = {
   let none = encode scene.Placement { u32 text.inter.GLYPHS, 0, 0 }
   for b in none { push past b }
   assert alone run past[0..past.len] == scene.BadSource
+  var saying = buffer 32 byte
+  for b in one { push saying b }
+  for b in one { push saying b }
+  assert alone run saying[0..saying.len] == scene.NoReason && store.nodes[c].listn == 1
+  bad = run
+  bad.saidsize = 16
+  assert alone bad saying[0..saying.len] == scene.BadText
+  end = 0
+  add box ""
+  add box ""
+  assert give 1 == scene.NoReason
   assert store.nodes[c].listn == 2 && store.lists[0].live == 384 && (drawof 1 1).w == 10
-  print "scenelist: a list for no node and for a box, of half a draw, past a list's size, of a group, a canvas, a draw with an id, a parent, an order, a flag or a curve, an image, a scroll, a number and a color that are none, a box with text, a run cut short of its placements, and a run of another face, of no size, of no glyph and of a glyph the face has not, was refused, and the canvas kept its two draws; a canvas with a color was no node\n"
+  print "scenelist: a list for no node and for a box, of half a draw, past a list's size, of a group, a canvas, a draw with an id, a parent, an order, a flag or a curve, an image, a scroll, a number and a color that are none, a box with text, a run cut short of its placements, and a run of another face, of no size, of no glyph, of a glyph the face has not and one that says something, was refused, and the canvas kept its two draws; a canvas with a color was no node\n"
 }
 
 -- The room a scene's lists have (cell/scene.h, SCENE_LISTS_SIZE):
 -- with canvas 1's two draws kept, three canvases have the longest
--- list and the fourth is refused; with canvas 1 gone it is taken,
--- where the lists are first packed, since the bytes of a list that
--- went stay until the room is wanted: the 976 of the three lists
--- canvas 1 was given. A list is whole after that,
--- and after a second packing, which a shorter list in place of the
--- first canvas's makes room for. A canvas put as another kind has no
--- list; one put again as a canvas has the one it had; and a scene
--- with no canvas has no byte of a list.
+-- list and the fourth is refused; with canvas 1 gone it is taken. The
+-- bytes of a list that went stay until the room is wanted: the 1,584 of
+-- the five lists canvas 1 was given. The room is twice what the
+-- lists may be, so the lists are packed once for a megabyte of lists
+-- put: 12,000 lists of one draw for a canvas beside four that have
+-- the longest pack them twice, not 12,000 times, and each list is
+-- whole after. A canvas put as another kind has no list; one put
+-- again as a canvas has the one it had; a scene with no canvas has no
+-- byte of a list; and a scene that ended leaves its room whole to the
+-- next.
 fn rooms = {
   use std.scene.store std.scene
   for q in 0..5 {
@@ -190,14 +203,26 @@ fn rooms = {
     if q < 3 then assert give (u32 (10 + q)) == scene.NoReason
   }
   assert give 13 == scene.BadFull && store.nodes[store.nodeof 0 13].listn == 0
-  assert store.delete 0 1 && store.lists[0].live == 3 * LONGEST && store.lists[0].end == 3 * LONGEST + 976
-  assert give 13 == scene.NoReason && store.lists[0].end == 4 * LONGEST && store.lists[0].live == 4 * LONGEST
+  assert store.delete 0 1 && store.lists[0].live == 3 * LONGEST && store.lists[0].end == 3 * LONGEST + 1584
+  assert give 13 == scene.NoReason && store.lists[0].end == 4 * LONGEST + 1584 && store.lists[0].live == 4 * LONGEST
   assert (drawof 10 0).w == 1 && (drawof 12 700).w == 3 && (drawof 12 700).x == 20 && (drawof 12 700).y == 17 && (drawof 13 1364).w == 4
   dots 2 9
   assert give 14 == scene.BadFull
   dots 1 9
-  assert give 14 == scene.NoReason && store.lists[0].end == 4 * LONGEST + 192
-  assert give 10 == scene.NoReason && store.lists[0].live == 3 * LONGEST + 384 && store.lists[0].end == 3 * LONGEST + 384
+  assert give 14 == scene.NoReason && store.lists[0].end == 4 * LONGEST + 1584 + 192
+  var packs = 0
+  var last = store.lists[0].end
+  for _ in 0..12000 {
+    assert give 14 == scene.NoReason
+    if store.lists[0].end < last then packs = packs + 1
+    last = store.lists[0].end
+  }
+  if packs != 2 then {
+    print "scenelist: 12000 lists of one draw beside four of the longest packed the scene's lists " packs " times\n"
+    panic "scenelist: FAILED: a scene's lists were not packed once for a megabyte of lists\n"
+  }
+  assert store.lists[0].live == 4 * LONGEST + 192
+  assert give 10 == scene.NoReason && store.lists[0].live == 3 * LONGEST + 384
   assert (drawof 10 0).w == 9 && (drawof 11 0).w == 2 && (drawof 11 1364).x == 4 && (drawof 12 700).w == 3 && (drawof 13 1364).w == 4 && (drawof 14 0).w == 9
   assert put scene.Node { id = 11, kind = scene.Box, order = 3, w = 40, h = 35 }
   assert store.nodes[store.nodeof 0 11].listlen == 0 && store.lists[0].live == 2 * LONGEST + 384
@@ -205,7 +230,18 @@ fn rooms = {
   assert store.nodes[store.nodeof 0 12].listn == 1365 && (drawof 12 700).w == 3
   for id in 2..15 { let _ = store.delete 0 (u32 id) }
   assert store.lists[0].live == 0
-  print "scenelist: four canvases had 1365 draws each once another's list went, a fifth had room for one draw and not for two, and the lists were whole after they were packed twice; a canvas put as a box had none, and one put elsewhere kept its own\n"
+  assert put scene.Node { id = 2, kind = scene.Canvas, w = 40, h = 35 }
+  dots 1365 1
+  assert give 2 == scene.NoReason && store.lists[0].live == LONGEST
+  store.clearnodes 0
+  assert store.lists[0].live == 0 && store.lists[0].end == 0
+  for q in 0..4 {
+    assert put scene.Node { id = u32 (2 + q), kind = scene.Canvas, order = u32 q, w = 40, h = 35 }
+    assert give (u32 (2 + q)) == scene.NoReason
+  }
+  assert store.lists[0].live == 4 * LONGEST && store.lists[0].end == 4 * LONGEST
+  store.clearnodes 0
+  print "scenelist: four canvases had 1365 draws each once another's list went, a fifth had room for one draw and not for two, and the lists were whole after 12000 lists of one draw beside the four packed them twice; a canvas put as a box had none, one put elsewhere kept its own, and a scene that ended left the next its room\n"
 }
 
 -- The list of the first frames: a red box with round corners, a white

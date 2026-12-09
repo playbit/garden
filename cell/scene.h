@@ -503,15 +503,16 @@ struct scene_state {    /* 40 bytes */
  * the fields a node of its kind has and those it may carry: its x, y
  * are from the canvas's origin, and its id, parent, order, flags, curve
  * and duration_ms are zero, as every field its kind does not name is.
- * The compositor keeps a copy: the record's bytes are the client's
+ * A run is placements alone: its said_size is zero, a draw being in no
+ * record of the tree. The compositor keeps a copy: the record's bytes are the client's
  * again once it has read them. An empty list, size 0, is no draws. A
  * canvas's delete, or a put of it as another kind, takes its list.
  *
  * A list that is refused leaves the canvas the list it had. The reason
  * is ID for a list of no node; KIND for a node that is no canvas, and
  * for a draw that is no box of a COLOR paint and no glyph run; TEXT for
- * a list past SCENE_LIST_MAX or one that is no whole number of draws;
- * FULL for one that takes the client's lists past SCENE_LISTS_SIZE; and
+ * a list past SCENE_LIST_MAX, one that is no whole number of draws, or
+ * a run that says something; FULL for one that takes the client's lists past SCENE_LISTS_SIZE; and
  * what a node of a draw's fields would be refused with. */
 struct scene_list { /* 8 bytes, then size bytes of draws */
     uint32_t id;    /* the node, which is there and a CANVAS */
@@ -688,10 +689,12 @@ struct scene_msg_refused {
 #define SCENE_REASON_KIND 3     /* an unknown kind, flag, paint or curve; a field set that the */
                                 /* node's kind does not name                             */
 #define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
-#define SCENE_REASON_TEXT 5   /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
+#define SCENE_REASON_TEXT 5   /* text past SCENE_TEXT_MAX, or a size that does not fit the record; */
+                              /* a list past SCENE_LIST_MAX or of no whole number of draws */
 #define SCENE_REASON_HASH 6   /* the resource's bytes do not hash to its name */
 #define SCENE_REASON_FULL 7   /* no room for one more resource, or for its bytes (SIZE_MAX); a */
-                              /* surface more than SCENE_SURFACES_MAX */
+                              /* surface more than SCENE_SURFACES_MAX; a list that takes the  */
+                              /* client's past SCENE_LISTS_SIZE */
 #define SCENE_REASON_SOURCE 8 /* an IMAGE paint's source is empty or outside the image; a glyph */
                               /* run's em, weight or a glyph of it is not the font's       */
 #define SCENE_REASON_CELL 9   /* a CELL node from a client that is no home, of the home's own */
