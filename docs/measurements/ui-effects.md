@@ -157,14 +157,15 @@ Bytes of C, then of the binary:
 
 | Program | C before | C after | Binary before | After |
 |---|---:|---:|---:|---:|
-| Home | 12,466,990 | 12,554,330 | 1,527,932 | 1,535,132 |
-| The compositor | 9,365,522 | 9,454,111 | 789,340 | 794,068 |
-| The gallery | 2,324,050 | 2,349,670 | 448,892 | 457,532 |
+| Home | 12,466,990 | 12,564,122 | 1,527,932 | 1,536,268 |
+| The compositor | 9,365,522 | 9,463,450 | 789,340 | 797,108 |
+| The gallery | 2,324,050 | 2,350,219 | 448,892 | 457,580 |
 
-Home's C is 1,077,158 bytes under what the compiler ends a program at
+Home's C is 1,067,366 bytes under what the compiler ends a program at
 (`EMIT_CODE_MAX`, 13,631,488). A program that draws has 12,416 bytes
 more of static data, 12,336 for the compositor: a pipeline for each of
-a batch's 3,072 instances. The gallery's is what it was, 15,838,128.
+a batch's 3,072 instances. A program of the kit has 512 more, eight
+for each of its 64 kept blocks: the gallery's is 15,838,640.
 
 ## `tests/hello`
 
