@@ -13,6 +13,7 @@
 -- run: scenefx: a shimmering run of two glyphs was its color's run times the wave at each of <n> inked pixels, and so it was between boxes of a color and one that shimmers
 -- run: scenefx: a wave half as long, of which a length passes in twice the time, had its band a quarter as far on and half as wide, and the next band a length after it
 -- run: scenefx: a wave whose length passes in 64.64 ticks passed in 65: the same pixels 65 ticks on, and others 64 on; one whose length passes in an eighth of a tick passed in one
+-- run: scenefx: of what still moved an effect was counted apart: one of one for a box that shimmers, two of two for two, and one of two for one that moves by a curve
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -245,10 +246,10 @@ fn run shaded bool, order u32 = {
   assert scene.store.put 0 n places[0..places.len] 0 scene.NoReason == scene.NoReason
 }
 
-const STEPS int = 23
+const STEPS int = 24
 
 -- The display's tick of frame step, and its pixels a unit.
-fn tick step int -> u64 = if step == 2 || step == 6 then 52 else if step == 3 then 4 else if step == 4 then 84 else if step == 14 then 10 else if step == 19 then 24 else if step == 21 then 85 else if step == 22 then 84 else if step >= 16 && step < 20 then 35 else 20
+fn tick step int -> u64 = if step == 2 || step == 6 then 52 else if step == 3 then 4 else if step == 4 then 84 else if step == 14 then 10 else if step == 19 then 24 else if step == 21 then 85 else if step == 22 then 84 else if step == 23 then 90 else if step >= 16 && step < 20 then 35 else 20
 
 fn scale step int -> f32 = if step == 14 then 2 else 1
 
@@ -334,6 +335,13 @@ fn before step int = {
     var n = box 1 0
     n.source = numbers 1.01 128 (f32 LOW) (f32 HIGH)
     assert put n
+  } else if step == 23 then {
+    var n = box 1 0
+    n.source = numbers 1.01 128 (f32 LOW) (f32 HIGH)
+    n.x = 24
+    n.curve = scene.Linear
+    n.duration = 2000
+    assert put n
   }
 }
 
@@ -384,11 +392,11 @@ fn after step int = {
     assert near (alpha 8 12) 1 && near (alpha 9 12) 1 && near (alpha 70 12) 1 && near (alpha 71 12) 1 && near (alpha 40 9) 1
     assert store.stillmoving == 0
   } else if step == 9 then {
-    assert near (alpha 40 12) 0 && store.stillmoving == 0
+    assert near (alpha 40 12) 0 && store.stillmoving == 0 && store.effects == 0
   } else if step == 10 then {
-    assert asmid () && store.stillmoving == 1
+    assert asmid () && store.stillmoving == 1 && store.effects == 1
   } else if step == 11 then {
-    assert store.stillmoving == 2 && near (alpha 40 12) 0.98828125 && near (alpha 40 40) 0.98828125 && near (alpha 56 40) 0.61328125 && near (alpha 72 40) LOW
+    assert store.stillmoving == 2 && store.effects == 2 && near (alpha 40 12) 0.98828125 && near (alpha 40 40) 0.98828125 && near (alpha 56 40) 0.61328125 && near (alpha 72 40) LOW
   } else if step == 12 then {
     assert near (alpha 40 12) 0 && store.stillmoving == 0
     print "scenefx: a shimmer kept the display ticking while it showed, one for each that did, two boxes showing one band where it is, and not with bands as what is between them, with a color of no alpha inside a border that showed, out of the frame's clip or under a group at no opacity\n"
@@ -423,6 +431,9 @@ fn after step int = {
   } else if step == 21 then assert asmid () else if step == 22 then {
     assert !asmid ()
     print "scenefx: a wave whose length passes in 64.64 ticks passed in 65: the same pixels 65 ticks on, and others 64 on; one whose length passes in an eighth of a tick passed in one\n"
+  } else if step == 23 then {
+    assert store.stillmoving == 2 && store.effects == 1
+    print "scenefx: of what still moved an effect was counted apart: one of one for a box that shimmers, two of two for two, and one of two for one that moves by a curve\n"
   }
 }
 
