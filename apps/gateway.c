@@ -19,8 +19,8 @@
  * The gateway takes the port's
  * messages by pull (docs/mailbox.md 4), only from its main loop and never
  * past the end of the record it is assembling (port_pulls), so that while
- * a request waits for init's reply the
- * port's bytes wait in the port's queue, under sv's pause, as they did
+ * a request of the port's waits for init's reply the
+ * port's next bytes wait in the port's queue, under sv's pause, as they did
  * when the gateway called CELL_START itself. The port is a
  * byte stream, so records are reassembled from the messages they arrive
  * in, and a record too long to hold is skipped after its ERROR. Nothing
@@ -1479,10 +1479,13 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
  * are sure to hold nothing but the rest of the record being assembled, or
  * of the refused payload being dropped, each message being SYS_MSG_MAX
  * bytes at most; one when no record's size is known, as before a header.
- * So no record ends, and no request is served, while a pull is still out:
- * a request waits for init, the source cell or the home with none out for
- * the port but the one a thread request's relay gives (thread_relay), and
- * what the port's client sends next stays in the port's queue. */
+ * So the record cannot end before the last of them, and no request of the
+ * port's is served while one of these pulls is out: it waits for init, the
+ * source cell or the home with none out for the port but the one a thread
+ * request's relay gives (thread_relay), and what the port's client sends
+ * next stays in the port's queue. A request of the home's may be served
+ * with them out: their messages, the same record's, are held meanwhile
+ * (aside). */
 static uint32_t port_pulls(void) {
     const struct agent_header* h = (const struct agent_header*)buf;
     uint64_t                   left = skip;

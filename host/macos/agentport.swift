@@ -189,7 +189,8 @@ struct AgentTurn {
     var rowsEnd: UInt64 = 0 // a ROWS's first row and its count, added
 }
 
-// A Unix stream socket of the agent port holds a whole record: macOS gives
+// A Unix stream socket of the agent port holds a record's payload each way,
+// AGENT_RECORD_MAX bytes: macOS gives
 // one 8 KiB each way (net.local.stream.sendspace), and a record of a MiB
 // then crosses in 128 pieces, a wake of the reader for each
 // (docs/measurements/port-pulls.md). False when the socket refuses.
