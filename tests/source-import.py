@@ -184,6 +184,15 @@ def main():
             garden("src", "export", "main", exported)
             assert (exported / "local/demo.g").read_bytes() == personal.read_bytes()
             assert "fn main" in garden("src", "show", "main", "local.demo.main")
+            # On a case-insensitive volume an entry spelled otherwise is the
+            # person's: an export refuses to write through it.
+            clash = Path(temp) / "clash"
+            (clash / "LOCAL").mkdir(parents=True)
+            if (clash / "local").exists():
+                r = subprocess.run([BUILD / "garden", "src", "-n", name, "export", "main", clash], cwd=ROOT,
+                                   capture_output=True, text=True, timeout=120)
+                assert r.returncode and "different spelling" in r.stdout + r.stderr, r
+                assert [p.name for p in clash.iterdir()] == ["LOCAL"] and not any((clash / "LOCAL").iterdir())
 
             before = garden("src", "diff", "main", "mirror")
             total = RECORD_TEXT + 1
