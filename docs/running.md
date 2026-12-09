@@ -1158,10 +1158,11 @@ A move that carries different bytes under B1's body stamp is refused when
 its assigning statement is present. If B1 arrives after the successor close
 has been journaled, the disk retains B1 and restores the completed earlier
 head at generation 2. The ordinary client reports a damaged successor.
-In both delivery orders a Source session opens while waiting and queries its
-File ID 2 grant again on the same channel after the missing member arrives.
-Its first private write returns `Conflict` while the close waits. A damaged
-close also conflicts with a private write.
+In both delivery orders a root session opens while the close waits. Its
+private write returns `Conflict` and it stays open while the missing member
+arrives. On that channel File ID 2 then opens when the close completes, and
+a lookup answers `Damaged` when the close is damaged. A File ID 2 grant
+attached after the member arrives is admitted, or refused with `Damaged`.
 A consistent successor that still lacks A2 keeps current access unavailable
 across reboot, then installs generation 3 when A2 arrives.
 

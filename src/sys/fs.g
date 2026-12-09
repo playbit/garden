@@ -603,7 +603,8 @@ fn writable owner int, q ref std.fs.Request -> bool = {
 fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs membership.journal
   if epocharchive.fence != fs.Ok then {
-    if q.op == fs.OPEN || q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
+    if q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode != 0 then fs.Invalid else epocharchive.fence) }
+    if q.op == fs.OPEN then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
     if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
     if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT || q.op == fs.GRANT_INFO || q.op == fs.RETAIN then return fs.Reply { status = epocharchive.fence }
   }
@@ -816,7 +817,8 @@ fn releasehandles owner int = {
   }
 }
 
--- The source cell's session carries only the public share operations.
+-- The source cell's session carries only the public share operations. It
+-- attaches with scope 0 and no payload, and any other attach is Invalid.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
   use std.fs membership.journal
   var provider = dest
@@ -826,7 +828,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     provider.out = Some work
   }
   var port = a
-  var ready = mounted
+  var ready = if source && (port.scope != 0 || port.payload) then fs.Invalid else mounted
   var info = fs.FileInfo { }
   var scope = -1
   if ready == fs.Ok && !source then ready = journal.check keeper port.scope port.payload false
@@ -837,7 +839,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     info = fs.FileInfo { blob = port.blob, descriptor = pin.descriptor }
   }
   var prefix = buffer fs.PART byte
-  let admission = if source then mounted else ready
+  let admission = ready
   if !port.acknowledge || send port.tx fs.Reply { status = admission } && admission == fs.Ok then for var request in port.rx {
     var reply = fs.Reply { status = ready }
     if prefix.len != 0 then {

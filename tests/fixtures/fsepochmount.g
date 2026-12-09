@@ -243,8 +243,6 @@ fn finishwitness known bool = {
   if epocharchive.fence != fs.Ok then assert (fs.open (ref root) "child" fs.WRITE (fs.any ())).status == fs.Conflict
   let before = fs.call (ref root) fs.Request { op = fs.GRANT_INFO }
   assert before.status == epocharchive.fence
-  root = fs.Session { }
-  assert try recv retired == 1 && try await worker == 0
   let missing = if known then births 0 1 (epochs.genesis ()) else event 1
   assert deliver missing == fs.Ok
   assert deliver missing == fs.Ok
@@ -253,6 +251,9 @@ fn finishwitness known bool = {
   assert sys.fs.history.len == 2 && epocharchive.records.len == (if known then 5 else 6) && sys.fs.projection.check ()
   let row = publication.rows[sys.fs.resolver.rowof publication.rows (publication.file 2)]
   assert blobs.same row.name "report" && blobs.same row.fields.body.bytes (epochs.descriptor "draft")
+  assert (fs.lookup (ref root) 2).status == (if known then fs.Ok else fs.Damaged)
+  root = fs.Session { }
+  assert try recv retired == 1 && try await worker == 0
   let tx2, requests2 = channel fs.Request 1
   let answers2, rx2 = channel fs.Reply 1
   let port2 = fs.Attach { rx = requests2, tx = answers2, scope = 2, acknowledge = true }
