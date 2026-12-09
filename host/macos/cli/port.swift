@@ -1506,6 +1506,7 @@ func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult 
         let (records, result) = try request(c, AGENT_PUSH, le64(UInt64(bytes.count)) + le64(UInt64(at)) + bytes[at..<end])
         switch result {
         case INIT_E_TOOBIG: throw tooBig(binary, bytes.count)
+        case SYS_E_FULL where bytes.count > 256 * 2_097_152: throw Failure("\(binary): \(bytes.count) bytes, which the cache has no room to store: it commits a binary at once, 536,870,912 bytes at the most (docs/store.md, \"The binary cache\")")
         case SYS_E_FULL: throw Failure("the binary cache is at its cap with nothing to collect, or the store has no room for the bytes, so \(binary) has no room: garden unpin binaries, then garden collect")
         case SYS_E_INVALID: throw Failure("the push was refused (-1): a piece init does not take, as when another push began before this one ended, or " + collectionRefused)
         case ..<0: throw Failure("the push was refused: \(result)")
