@@ -365,10 +365,11 @@ The supervisor checks only
 that the Memory is the image's catalog or frozen, and at least as large as
 a table of the program's slots. The cell's
 runtime tells a table from the catalog by its magic. It opens each bound
-object with `SYS_OP_ASSET_OPEN`, maps a Space's record or the catalog, and
-finds a catalog slot by its id. A malformed table or a missing slot ends
-the cell with `SYS_E_BOUNDS`, a writable mapping with `SYS_E_RIGHTS`, and a
-record that cannot be mapped with the error of the map.
+object with `SYS_OP_ASSET_OPEN`, maps the catalog at the start and a
+Space's record at the cell's first read of that slot, and finds a catalog
+slot by its id. A malformed table or a missing slot ends the cell with
+`SYS_E_BOUNDS`, a writable mapping with `SYS_E_RIGHTS`, and a record that
+cannot be mapped with the error of the map, at that first read.
 Ordinary function spawns
 inherit their executable's blob Memory. A direct start moves the table's
 allocation charge from init to the target slot after
@@ -381,5 +382,6 @@ Gateway starts and filesystem recovery retry pending entries. Gateway controls
 can be served while a recovery lookup waits for the filesystem. If an ordinary
 boot-line program lacks its blobs, init records a failing exit status
 and continues to start the other programs. G installs every slice before
-evaluating globals. An image without blob slots skips the exchange entirely.
+evaluating globals, a store blob's to be mapped at its first read. An
+image without blob slots skips the exchange entirely.
 [Filesystem launch sequence](file_system.md#blob-constants-in-g) · [Run the fixture](running.md#programs-with-blob-constants)

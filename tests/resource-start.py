@@ -115,6 +115,46 @@ def main():
         success("run", "heavy.main", (tree / ".base").read_text().strip())
         wait_log("heavy: 60 blobs read")
 
+    def spawned_readers(temp, base):
+        # A cell maps a store blob at its first read, so a cell a program
+        # spawns pays its spawner's slot only for the blobs it reads. 16
+        # blobs of 16 MiB and a byte, two extents each, whose ids a cell
+        # keeps in a Memory object of the slot for each blob it maps: 8
+        # cells alive at once, each reading both ends of one, fit, where
+        # mapping all 16 at each cell's start took 8 times 17 objects.
+        tree = temp / "spread"
+        tree.mkdir()
+        (tree / ".base").write_text(base + "\n")
+        size = (16 << 20) + 1
+        ids = []
+        for i in range(16):
+            payload = temp / "payload"
+            with payload.open("wb") as f:
+                f.write(bytes([i]))
+                f.truncate(size - 1)
+                f.seek(size - 1)
+                f.write(bytes([255 - i]))
+            ids.append(put(payload))
+        payload.unlink()
+        readers = range(0, 16, 2)
+        (tree / "spread.g").write_text(
+            ''.join(f'const B{i} str = blob "{blob}"\n' for i, blob in enumerate(ids))
+            + 'fn main = {\n  let done, results = channel int 8\n  let opener, gate = channel int 8\n'
+            + ''.join(f'  let _ = try spawn cell reader {i} (clone gate) (clone done)\n' for i in readers)
+            + '  drop gate\n  drop done\n  for _ in 0..8 { try send opener 1 }\n  drop opener\n'
+            + '  var sum = 0\n  for v in results { sum = sum + v }\n'
+            + f'  assert sum == {sum(i + 256 * (255 - i) for i in readers)}\n'
+            + '  print "spread: 8 cells read a blob each of 16\\n"\n}\n'
+            + 'fn reader slot int, gate rchan int, done wchan int = {\n'
+            + '  assert try recv gate == 1\n  try send done (ends slot)\n}\n'
+            + 'fn ends slot int -> int = {\n'
+            + ''.join(f'  if slot == {i} then {{ return int B{i}[0] + 256 * int B{i}[{size - 1}] }}\n'
+                      for i in range(16))
+            + '  return -1\n}\n')
+        garden("src", "import", tree)
+        success("run", "spread.main", (tree / ".base").read_text().strip())
+        wait_log("spread: 8 cells read a blob each of 16")
+
     def large_blob(temp, base):
         # A blob constant past half a GiB, more than one Memory may hold and
         # what a whole copy once bounded: put in pieces, read back in ranges,
@@ -347,6 +387,7 @@ def main():
             # A build of the old revision still emits its manifest.
             assert sdk("gradient.main", first).read_bytes() == original_sdk
             many_blobs(temp, second)
+            spawned_readers(temp, second)
             large_blob(temp, second)
             absent, refusal_probe = catalog_refusal(temp, second)
             garden("halt")
@@ -421,7 +462,7 @@ def main():
             render(sdk_render, "SDK and in-instance build")
             render(revised_render, "Revised shader")
             print("Blob put and read, checked slots, tampered manifests, a missing blob put late, "
-                  "filesystem restart, 60 mapped blobs, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
+                  "filesystem restart, 60 mapped blobs, 8 spawned readers of 16 blobs, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, capture_output=True, timeout=120)
         (BUILD / (name + ".store.img")).unlink(missing_ok=True)

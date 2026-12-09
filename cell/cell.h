@@ -71,14 +71,19 @@ const void* cell_mem_frozen(int64_t handle, struct sys_mem_info* info);
  * bytes and their length, read-only and mapped until the cell ends, found
  * through assets, the Memory sv gave the cell at its start (struct
  * sys_boot_info): the image's catalog, or a blob table whose objects the
- * cell opens, a store record's Space mapped with no copy (cell_record_map).
- * The cell exits with the error when a slot cannot be mapped. */
+ * cell opens. A slot the table places in a store record is NULL here, and
+ * cell_blob_map maps it when the cell first reads it, the record's Space
+ * with no copy (cell_record_map): its extents are objects of the cell's
+ * slot (cell/sys.h, SYS_ASSETS_MAX), which a cell that does not read it
+ * does not pay. The cell exits with the error when a slot cannot be
+ * mapped. */
 void cell_blobs(
     uint64_t                     assets,
     const struct sys_asset_slot* slots,
     uint32_t                     count,
     const uint8_t**              bytes,
     uint64_t*                    length);
+void cell_blob_map(uint32_t slot, const uint8_t** bytes, uint64_t* length);
 
 /* The Display (docs/m4.md 2; cell/window.c), held by the cell that
  * compositor= names, which finds it as the capability in the first message

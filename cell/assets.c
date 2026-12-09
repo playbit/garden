@@ -1,7 +1,17 @@
-/* A program's blob constants at its start (docs/lang.md, "Slots"): where
- * the bytes of each slot are, read-only, with no copy made. */
+/* A program's blob constants (docs/lang.md, "Slots"): where the bytes of
+ * each slot are, read-only, with no copy made. A store blob is mapped when
+ * the cell first reads it, so that a cell pays its slot's objects for the
+ * blobs it reads alone. */
 #include "cell/assets.h"
 #include "cell/cell.h"
+
+/* The blob table cell_blobs read, for cell_blob_map: the cell's handle to
+ * it and its places, frozen for the cell's life. */
+static struct {
+    uint64_t       handle;
+    const uint8_t* places;
+    uint32_t       count;
+} table_kept;
 
 /* The catalog in the Memory handle, mapped read-only, or the cell exits. */
 static void catalog_map(int64_t handle, struct cell_asset_catalog* catalog) {
@@ -39,31 +49,44 @@ void cell_blobs(
             bytes[i] = catalog_blob(&catalog, slots[i].blob, &length[i]);
         return;
     }
+    table_kept.handle = assets;
+    table_kept.places = places;
+    table_kept.count = count;
     uint64_t mapped = CELL_ASSET_EMPTY;    /* the bound object catalog is of */
     for (uint32_t i = 0; i < count; i++) { /* Bound: SYS_ASSETS_MAX */
         struct cell_asset_place place;
         __builtin_memcpy(&place, places + i * sizeof place, sizeof place);
-        if (!place.record && place.object == CELL_ASSET_EMPTY) {
+        if (place.record) { /* a store blob: cell_blob_map, at its first read */
+            bytes[i] = NULL;
+            length[i] = 0;
+            continue;
+        }
+        if (place.object == CELL_ASSET_EMPTY) {
             bytes[i] = table;
             length[i] = 0;
             continue;
         }
-        if (!place.record && place.object == mapped) {
-            bytes[i] = catalog_blob(&catalog, slots[i].blob, &length[i]);
-            continue;
-        }
-        int64_t object = hcall(SYS_OP_ASSET_OPEN, assets, place.object, 0, 0, 0, 0);
-        if (object < 0)
-            cell_exit(object);
-        if (place.record) {
-            int64_t n = cell_record_map(object, place.record, &bytes[i]);
-            if (n < 0)
-                cell_exit(n);
-            length[i] = (uint64_t)n;
-        } else {
+        if (place.object != mapped) {
+            int64_t object = hcall(SYS_OP_ASSET_OPEN, assets, place.object, 0, 0, 0, 0);
+            if (object < 0)
+                cell_exit(object);
             catalog_map(object, &catalog);
             mapped = place.object;
-            bytes[i] = catalog_blob(&catalog, slots[i].blob, &length[i]);
         }
+        bytes[i] = catalog_blob(&catalog, slots[i].blob, &length[i]);
     }
+}
+
+void cell_blob_map(uint32_t slot, const uint8_t** bytes, uint64_t* length) {
+    cell_assert(table_kept.places && slot < table_kept.count);
+    struct cell_asset_place place;
+    __builtin_memcpy(&place, table_kept.places + slot * sizeof place, sizeof place);
+    cell_assert(place.record != 0);
+    int64_t object = hcall(SYS_OP_ASSET_OPEN, table_kept.handle, place.object, 0, 0, 0, 0);
+    if (object < 0)
+        cell_exit(object);
+    int64_t n = cell_record_map(object, place.record, bytes);
+    if (n < 0)
+        cell_exit(n);
+    *length = (uint64_t)n;
 }
