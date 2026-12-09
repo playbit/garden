@@ -112,6 +112,7 @@ void cell_main(const struct sys_boot_info* boot) {
             "stream");
     }
     cell_msg_recv(answer, 2);
+    cell_ring_doorbell(); /* a pull is pushed, and next rings nothing */
     struct gpu_grant        g;
     const struct sys_event* e = next(answer, ANSWER_S);
     if (e == NULL || e->kind != SYS_EVENT_MESSAGE || e->size != sizeof g) {
