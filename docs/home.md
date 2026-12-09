@@ -729,7 +729,10 @@ the two characters of an arrow ligature have separate caret stops. A
 press puts the caret at the nearest stop, the second in a row takes
 the word and the third all, and the pointer moved with the button held
 selects from there. A selection is drawn as its box, with no caret,
-and a field without the keys shows neither.
+and a field without the keys shows neither. To hear that drag a field
+hears every move of the pointer over it, held or not, each a turn of
+its program's in which nothing is described: the scene tells a node
+all of the pointer's moves or none (`SCENE_NODE_QUIET`).
 
 Copy, cut and paste are the program's to do: `std.ui.latin.field`
 hands its block the chord, the key's gesture and the text selected,

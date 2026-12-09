@@ -43,7 +43,8 @@ their radii: a click on Fade fades the card to a fifth by its curve,
 and a click on Show brings it back, after which the frame must be the
 one before it faded; and Fields, whose texts the tree has as glyph runs
 and whose two counts of bytes as numbers: a click on the line gives it
-the keys and five letters typed are its text, a click on Capitals has
+the keys, which it keeps when the pointer goes on to the page's name,
+and five letters typed are its text, a click on Capitals has
 the program write them in capitals, Command with A and with C put them
 on the page's own clipboard, which it shows, End and a click on Paste
 put them in again after the caret, three letters typed into the secret
@@ -248,9 +249,9 @@ PAGES = [
     ("click", "More", "menu more"), ("click", "Fifth", "menu chosen"), ("click", "Open a menu", None), ("click", "Boxes", "menu left"),
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
     ("click", "Scopes", None), ("point", "Fade", "scopes"), ("click", "Fade", "scopes faded"), ("click", "Show", "scopes shown"),
-    ("click", "Fields", "fields"), ("click", "Type here", None), ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
+    ("click", "Fields", "fields"), ("into", "Type here", None), ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
     ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
-    ("click", "At most 32 bytes", None), ("type", "abc", "fields secret"),
+    ("into", "At most 32 bytes", None), ("type", "abc", "fields secret"),
     ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"),
 ]
 
@@ -422,6 +423,12 @@ def boot(out):
                     garden("input", "-n", name, f"key {LETTERS[letter]} down", f"key {LETTERS[letter]} up")
             elif what == "chord":
                 garden("input", "-n", name, *[f"key {code} down" for code in label], *[f"key {code} up" for code in reversed(label)])
+            elif what == "into":
+                # A field hears every move of the pointer over it, since a drag in it selects, so its program takes a
+                # turn for the move the display is asked with (rest). The pointer goes on to the page's name, which
+                # hears none; the field keeps the keys.
+                point(name, label, True)
+                point(name, "Fields", False)
             elif what in ("down", "up"):
                 if what == "down":
                     point(name, label, False)
