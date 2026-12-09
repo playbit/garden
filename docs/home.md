@@ -548,6 +548,12 @@ paragraph and boxes side by side show its bands where they are. A
 shadow, a border, an icon, an outline, an emoji and a canvas in the
 block are as they are outside it. A kept block in it is kept with the
 shimmer it was described with, so its version says whether it waits.
+**Debt:** while a shimmer shows the compositor draws a frame at every
+tick, each as soon as the last was shown, so what a person does then is
+on the screen a frame later than at rest: a pointer move 10.6 ms later
+in the mean on the memory Display at 60 frames a second
+([measured](measurements/ui-effects.md#a-pointer-move-while-a-shimmer-shows)).
+A motion costs the same while it runs.
 [The gallery's Effects page](../src/sys/ui_gallery.g)
 
 **Motion.** A box with a `curve` (and a duration, and for a spring a

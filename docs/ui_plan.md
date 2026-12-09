@@ -346,7 +346,8 @@ run's own would cross each row at its own place and pace.
 `std.ui.shimmer` is the kit's block for it, with Home's lines that wait
 for an agent as its callers.
 [The catalog](../src/std/fx.g) ·
-[Its pixels, and when a display ticks](../src/tests/scenefx.g)
+[Its pixels, and when a display ticks](../src/tests/scenefx.g) ·
+[What a shimmer costs](measurements/ui-effects.md)
 
 Left for the entry that needs it: the tick an effect ends at, which a
 shimmer has not; a cost per pixel, which nothing reads yet; an
