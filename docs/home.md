@@ -435,16 +435,19 @@ ring is of `scene`.
   wrap to the width it is given, or be cut with three dots where it is
   longer than its box.
 - `icon`: one image of the icon atlas.
-- `show`: a box with no children that shows another client's picture,
-  the client of a cell, which the compositor draws there at the box's
-  size, that client's tile, dimmed (grey, at half its brightness) when
-  asked, as for a paused cell. Only a home may show one, and one box a
-  cell: Home has the whole display, and another client is on screen
-  only where Home shows it (docs/m4.md 1, "The forest").
+- `outline`: a closed path of lines and quadratic curves that the
+  program prepared, in one ink (`std.ui.vector`).
 - `canvas`: a rectangle of a fixed size that a block draws in freely
   (below, "Canvases").
 - `image`: pixels of the program's own at the size it is given
   (below, "Images").
+
+A box with no children can show another client's picture instead
+(`std.ui.show`): the client of a cell, which the compositor draws there
+at the box's size, that client's tile, dimmed (grey, at half its
+brightness) when asked, as for a paused cell. Only a home may show one,
+and one box a cell: Home has the whole display, and another client is
+on screen only where Home shows it (docs/m4.md 1, "Placement").
 
 **Sizes.** Each axis of an element is `fixed n`, `hug` (its content's
 size) or `fill` (a share of what the parent has left). A box may name
@@ -546,7 +549,7 @@ frame: the next description draws it again.
 [The kit's rules for a canvas](../src/tests/uicanvas.g)
 
 **What waits shimmers.** `std.ui.shimmer { ... }` describes its block
-with the scene's shimmer for a paint (docs/m4.md 4): each text's glyphs
+with the scene's shimmer for a paint (docs/m4.md 5.2): each text's glyphs
 of Inter and each box's fill in it is its colour at four tenths of its
 alpha, with bands of all of it that go from left to right, 240 units
 wide and a second and a half apart. The scene keeps the time and draws
@@ -917,20 +920,31 @@ it.
 
 [The gallery's Images page](../src/sys/ui_gallery.g)
 
-An image drawn with the program's own GPU device is to be read back
-and sent as any other. The compositor's device and the program's share
-no texture (docs/ui_plan.md 3.6), so each image so shown costs its
-program the read back and a hash, and the compositor a hash and an
-upload: about a millisecond a mebibyte together, which is for a small
-canvas shown when it changes and not for a frame a tick.
+An image drawn with the program's own GPU device is read back and
+sent as any other. The program asks the compositor for a GPU stream
+(`std.ui.image.gpu`, before its first frame, once in its life), runs
+it beside its window (`std.wgpu.connect`), renders into a texture
+(`drawn`) and reads it back (`pixels`) into the Memory object it
+sends. The compositor's device and the program's share no texture
+(docs/ui_plan.md 3.6), so each image so shown costs its program the
+read back and a hash, and the compositor a hash and an upload: about a
+millisecond a mebibyte together, which is for a small canvas shown
+when it changes and not for a frame a tick.
 [What an image costs](measurements/ui-images.md) ·
-[The read back](../src/tests/readback.g)
+[The read back](../src/tests/readback.g) ·
+[A client that asks for its stream](../src/tests/gpuask.g)
 
-**Debt:** a client of a compositor has no GPU stream: init gives the
-`gpu` cell's Channel to the display's owner alone. Until one has, the
-read back is a test's, which is the `gpu` cell's client and has no
-compositor. The kit has no function for it, and the gallery's image
-is filled by the CPU.
+- **The stream runs in a coroutine of its own.** A description is not
+  made inside the block a GPU stream runs, since a block shrinks no
+  global (docs/lang.md, `E022`) and a description does. The gallery's
+  painter is a coroutine that takes a number and answers with the
+  image it sent.
+- **With no stream the program fills the pixels itself.** The answer
+  says why there is none: the compositor has no `gpu` cell to ask, as
+  a worker's host has none, or every stream is taken.
+
+**Debt:** the ask waits for its answer with the window's messages
+unread, so it comes before the first frame.
 
 **Debt:** each image a program makes in a new Memory object, and
 each the compositor is sent, spends addresses that `sv` does not give
@@ -1124,9 +1138,10 @@ the ref name from the thread number (section 3).
 
 ## 8) Trying it
 
-`tools/build-app.sh sys.home.main` builds Home. Its line is at the top
-of `src/sys/home.g`: the desktop with `home=<cell>`, a gateway and a
-source cell, whose graph `garden src import src` fills. `garden shot`
+`tools/build-app.sh sys.home.main` builds Home. Its line is in
+[the run guide](running.md#choose-a-run): the desktop with
+`home=<cell>`, a gateway and a source cell, whose graph
+`garden src import src` fills. `garden shot`
 gives the picture and `garden input -f tests/home-live.input` walks the
 screens; with no gateway on the line Home shows the sample, which
 `tests/home.input` walks. The shipping checks also exercised the layout

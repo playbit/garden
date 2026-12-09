@@ -1,12 +1,11 @@
 # The scene: a UI system for Garden
 
-Garden's scene protocol draws boxes, outlines and text, and eases a
-node's position. This plan turns it into a UI system: shapes with round
-corners, strokes and shadows, spring motion, group opacity,
-a free drawing canvas, effects, menus and text fields, with the program
-asleep while any of it moves. The scene becomes a library that a
-compositor runs for many programs and a program can run for itself. The
-client library, `std.ui`, is rebuilt on it.
+Garden's scene is a UI system: shapes with round corners, strokes and
+shadows, spring motion, group opacity, a free drawing canvas, effects,
+menus, text fields and images, with the program asleep while any of it
+moves. The scene is a library that a compositor runs for many programs
+and a program can run for itself. The client library, `std.ui`, is
+built on it. This is its design, and the plan of what is left.
 
 The model for paint and motion is [Rune](https://github.com/anomalyco/rune),
 read at `e9233e3` on 2026-11-28 and at `aeba0986` on 2026-12-06. The
@@ -14,9 +13,9 @@ model for the canvas is Playbit Engine's, and for the behaviour of text
 editing, scrolling and menus Archipelago's desktop UI.
 
 Lines marked **Guess** are not checked against code or a measurement.
-Section 6 lists what Rasmus decided on 2026-12-06 and what is open.
-The record, the box and the gallery's first page are built (3.2, 3.3).
-The steps of section 4 are what is not. Namespace names are proposals.
+Section 6 lists what Rasmus decided and what is open. Section 4 has
+the steps that are left; what the others built is described here as it
+is.
 
 [Scene protocol](m4.md) · [Compositor on the GPU](m7.md#7-stage-b-the-compositor) ·
 [Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md)
@@ -25,11 +24,11 @@ The steps of section 4 are what is not. Namespace names are proposals.
 
 | Part | Today | Source |
 |---|---|---|
-| Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 192 bytes, in float units | `cell/scene.h` |
+| Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN, SURFACE, CANVAS. A record is 192 bytes, in float units | `cell/scene.h` |
 | Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
 | Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
-| Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.paint` |
+| Renderer | One pipeline of the painter's own, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. An effect has a pipeline of its own, built when it is first drawn (3.7). Glyph runs and emoji have their own paths | `std.paint`, `std.fx` |
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
@@ -131,9 +130,9 @@ The worker has its program's GPU Channel. The `gpu` cell knows a client
 by its own end of the Channel and has one stream a Channel, so the
 program gives the GPU up, both ends before it used either. That is
 enough for a program that leaves all drawing to its worker. For both to
-draw, the `gpu` cell needs a note that mints a second Channel under the
-same cell: about 100 lines in `apps/gpu.c`, `cell/gpu.h` and `std.wgpu`
-by a spike's estimate, with no change to `sv` or init (open question 3).
+draw, the program would ask the `gpu` cell for a second Channel with
+the note a compositor vouches for its client with (3.6,
+`GPU_NOTE_MINT`). No program does, and none is run.
 
 A worker cannot hold the Display. init lends it to the cell it started
 in the display owner's place, and a send of it to another cell is
@@ -321,11 +320,16 @@ the first time. The hash an image is named by costs more than that,
 checks it, and 6.4 ms a mebibyte in the browser tab.
 [What an image costs](measurements/ui-images.md)
 
-A program that is a compositor's client has no GPU stream to draw
-with: init gives the `gpu` cell's Channel to the display's owner
-alone. Until it has, the read back is a test's and no function of the
-kit's (open question 3), and the gallery's image is filled by the
-CPU.
+A program that is a compositor's client asks the compositor for a GPU
+stream of its own (`SCENE_MSG_GPU`, `std.ui.image.gpu`). Init gives the
+`gpu` cell's Channel to the display's owner alone, so the compositor
+vouches for its client to the `gpu` cell, which makes the stream and
+answers the client (docs/m7.md 4, "A stream at a client's word"). The
+answer brings a Channel's two ends, which a client's inbox of bytes
+cannot take, so the ask brings the channel its answer comes on:
+`sendraw` gives a channel's sending handle for that (docs/lang.md 2).
+The gallery's image is drawn by a shader on such a stream and read
+back, to the bytes its own fill makes, which it falls back to.
 
 ### 3.7 Effects
 
@@ -563,11 +567,12 @@ and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 9 | Canvas with a WebGPU surface | The gallery's image is drawn with the gallery's own GPU device and read back, which waits for a client's GPU stream (open question 3). Shared textures follow open question 4 |
+| 9 | Canvas with a WebGPU surface | The gallery's image is drawn with the gallery's own GPU device and read back. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Step 9 has its images, their release and the read back. What is left
-of it waits for an answer, and step 10 for a caller.
+Step 9 is done to its read back: images, their release, and the
+gallery's image drawn with its own GPU device. Shared textures wait
+for an answer (open question 4), and step 10 for a caller.
 
 ## 5) Left out, by name
 
@@ -650,6 +655,13 @@ Decided by Rasmus on 2026-12-08:
   the text a field shows is in the program's memory already and is the
   result of the program's work (3.9, 3.10).
 
+Decided by Rasmus on 2026-12-09:
+
+- A compositor's client gets a GPU stream of its own from the `gpu`
+  cell, which mints one at the compositor's word. The language changes
+  first, so that the ask can bring the channel its answer comes on
+  (3.6).
+
 Open:
 
 1. **Where a field ends and a canvas begins** (3.10): the size a field
@@ -657,8 +669,8 @@ Open:
    paragraph of 64 KiB costs a key more than a frame.
 2. **Nested functions in G** (3.11).
 3. **A second GPU Channel for one cell** (3.1), so a program and its
-   worker both draw, and a GPU Channel for a compositor's client at
-   all (3.6), so it draws an image with a device of its own.
+   worker both draw. The `gpu` cell's note for it is there (3.6) and
+   has no such caller.
 4. **Texture sharing** for a WebGPU canvas (3.6): who may attach whose
    canvas, the fence's order across streams, RGBA16Float IOSurfaces, and
    whether Dawn's wire passes the native features. None of it is run.
