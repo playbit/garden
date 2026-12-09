@@ -11,8 +11,12 @@ The same compiler built both.
 [The baselines'](ui-baseline.md#the-machines) Mac: the M5 Max, no
 window, the memory Display at 1280 × 800. It was shared: the one-minute
 load was between 3.0 and 5.0 at a boot's start. A program's own figures
-below are the least of three boots, each boot's the least of eight. The
-series has the least composite of a boot, as
+below are the least of three boots, each boot's the least of eight.
+They were taken again at the head the review's fixes left, at a load of
+7.3 to 7.4. The kit checks each draw's numbers now: a canvas all new
+was 107 µs and is 109, with new data 105 and 106. The series is of the
+first head, whose loop over a frame's rows this head has. It has the
+least composite of a boot, as
 [the scopes' entry](ui-scopes.md#the-machines) has it and for its
 reason.
 
@@ -28,15 +32,15 @@ scene's ring.
 | | One canvas | 1,000 elements |
 |---|---:|---:|
 | Nodes in the scene | 1 | 1,000 |
-| All new | 107 µs, 192,240 bytes | 1,935 µs, 208,000 bytes |
-| New data | 105 µs, 192,032 bytes | 3,026 µs, 208,000 bytes |
-| Nothing changed | 1 µs, none | 305 µs, none |
+| All new | 109 µs, 192,240 bytes | 1,856 µs, 208,000 bytes |
+| New data | 106 µs, 192,032 bytes | 3,025 µs, 208,000 bytes |
+| Nothing changed | 1 µs, none | 293 µs, none |
 
 The canvas's block is run when its version changes and at no other
 description, so a description that changes nothing costs a canvas the
 one comparison, and the elements a description and a comparison of
 each. With new data the canvas is its block and one copy of the list,
-29 times less than the elements.
+28 times less than the elements.
 
 **The bytes are no fewer**, and that is the debt the plan names: a draw
 is a node's record, 192 bytes, of which a box uses a third. A list of
@@ -53,8 +57,8 @@ in a boot, three boots; microseconds.
 
 | | As a list | As nodes |
 |---|---:|---:|
-| Checked and kept, or put | 64 | 1,489 |
-| A frame placed and drawn | 98 | 103 |
+| Checked and kept, or put | 65 | 1,490 |
+| A frame placed and drawn | 103 | 100 |
 
 The store takes a list in one pass over its bytes: each draw is checked
 as a put of that node is, and none is given a place in the tree, a
@@ -127,9 +131,10 @@ share was 210, which is why the room is no more than 1.25 MiB.
 
 ## `tests/hello`
 
-Three boots of the build at this head, at a load of 3.0 to 3.3: 1,132,
-1,139 and 1,128 ns a round trip, 5 ns a batched op. In the whole suite,
-at a load of 10.2: 1,220 ns and 6 ns. [The README's row](README.md) is
+Three boots of the build at this head, at a load of 7.3 to 7.4: 1,102,
+1,104 and 1,105 ns a round trip, 5 ns a batched op. In the whole suite:
+1,136 ns and 5 ns. At the first head they were 1,132, 1,139 and 1,128
+ns at a load of 3.0 to 3.3. [The README's row](README.md) is
 1,115 to 1,202 ns and 5 to 6 ns. The change touches nothing that `sv`,
 the cell runtime or `tests/hello` is built from.
 
@@ -139,7 +144,7 @@ the cell runtime or `tests/hello` is built from.
   149: `scenelist`, `uicanvas` and `listrecord` exit 0), and its frames
   are the Mac's; no series ran in it.
 - What of the static data is ever written. A scene that has no canvas
-  writes none of its megabyte.
+  writes none of its room.
 - A list near its 256 KiB on a display, a window's surface, or the Pi.
 - Text on a canvas beside text as nodes: the chart's five labels are
   shaped by the program at each drawing, and nothing here times that.
