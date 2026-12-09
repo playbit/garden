@@ -96,9 +96,9 @@ keeps its figures.
 
 | | Before | After |
 |---|---:|---:|
-| Home's binary, bytes | 1,454,476 | 1,513,308 |
-| Its C, whole, where its functions may be 13,631,488 (lang/emit.h) | 11,983,881 | 12,318,500 |
-| The gallery's binary, bytes | 369,556 | 433,324 |
+| Home's binary, bytes | 1,454,476 | 1,513,372 |
+| Its C, whole, where its functions may be 13,631,488 (lang/emit.h) | 11,983,881 | 12,319,122 |
+| The gallery's binary, bytes | 369,556 | 433,372 |
 
 Before is the branch's base, main's shaders as files among them, which
 took the shaders' text out of each binary. Each binary is the one
