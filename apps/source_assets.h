@@ -245,18 +245,22 @@ static int verify_local_assets(const struct share_assets* assets) {
 
 /* fs's request q with the n bytes as a gifted READ Memory: 1, or 0. */
 static int fs_give(struct fs_message* q, const uint8_t* bytes, uint64_t n, struct fs_result* r) {
-    int64_t mem = cell_mem_create(cell_asset_memory_size(n));
-    if (mem < 0)
-        return 0;
-    uint8_t* dest = cell_mem_map(mem, NULL);
+    int64_t  mem = cell_mem_create(cell_asset_memory_size(n));
+    uint8_t* dest = mem < 0 ? NULL : cell_mem_map(mem, NULL);
     int64_t  gift = 0;
     if (dest) {
         memcpy(dest, bytes, n);
         gift = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
     }
-    cell_assert(cell_cap_drop(mem) == 0);
-    if (gift <= 0)
+    if (mem >= 0)
+        cell_assert(cell_cap_drop(mem) == 0);
+    if (gift <= 0) {
+        out_printf(
+            graph.err,
+            "source: no room to hand the file system %llu bytes\n",
+            (unsigned long long)n);
         return 0;
+    }
     q->count = (int64_t)n;
     q->memory.tag = 1;
     int ok = fs_exchange(q, r, NULL, &gift);
@@ -356,7 +360,7 @@ static int blob_put(const uint8_t* bytes, uint32_t n) {
         struct fs_result  r;
         memcpy(q.data, id, 32);
         if (!ensure_asset_session() || !fs_give(&q, bytes, n, &r) || r.status) {
-            out_printf(graph.err, "source: the file system did not keep the blob of %u bytes\n", n);
+            out_printf(graph.err, "source: the blob of %u bytes was not kept\n", n);
             return 2;
         }
     }

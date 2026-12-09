@@ -171,8 +171,13 @@ enum share_result share_walk(
         struct share_asset* a = &inv->assets.entries[j];
         if (j < inv->assets.count && !memcmp(a->id, id, 32))
             continue;
-        if (inv->assets.count == BLOBS_MAX)
+        if (inv->assets.count == BLOBS_MAX) {
+            out_printf(
+                g->err,
+                "source: the program and those it names reach more than %u blobs\n",
+                BLOBS_MAX);
             return SHARE_ERROR;
+        }
         memmove(a + 1, a, (inv->assets.count - j) * sizeof *a);
         inv->assets.count++;
         memcpy(a->id, id, 32);

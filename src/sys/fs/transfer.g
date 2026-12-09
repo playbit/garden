@@ -214,7 +214,8 @@ fn finishdraft size int, created int, modified int, expected str, live (fn -> bo
   blobs.install verified.pin true
 }
 
--- A public blob: its descriptor's two times are zero.
+-- A public blob: its descriptor's two times are zero, and it is at most
+-- what a map gives whole.
 fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = fetchlive port id base true {
   true
 }
@@ -247,7 +248,7 @@ fn fetch port wchan Open, id std.fs.Digest, base str, public bool, live (fn -> b
   let size = load int d 8
   if size < 0 then return blobs.Integrity
   if size > blobs.CAPACITY - blobs.HEADER then return blobs.Full
-  if public && (load int d 16 != 0 || load int d 24 != 0) then return blobs.Integrity
+  if public && (size > MAP_MAX || load int d 16 != 0 || load int d 24 != 0) then return blobs.Integrity
   let digest = try decode std.fs.Digest d[32..64]
   if !live () then return blobs.Unavailable
   var data = object port digest size meta.base
