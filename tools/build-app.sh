@@ -197,13 +197,15 @@ if [ -z "$sdk" ]; then
   # the catalog in the image (Makefile, SYSTEM_ASSETS). After one of its
   # files changed, a program that names the new id starts only on an image
   # the whole build made since, which also checks that a constant holds the
-  # id. The image is make's initramfs, or the web target's garden.cpio, and
-  # not the catalog, which a build that failed later may have written. With
-  # neither there is no image yet to be behind.
-  for image in "$b/initramfs.cpio" "$b/garden.cpio"; do
-    [ -f "$image" ] || continue
-    newer="$(find $SYSTEM_ASSETS -newer "$image" 2> /dev/null | head -n 1)"
-    [ -z "$newer" ] || die "$newer changed since make built the image, $image: run make, the whole build, which checks that a constant holds the file's id and builds the image again"
+  # id. Both the catalog and the image it is packed into must be newer: a
+  # build that failed later may have written the catalog alone, and
+  # host/web/mkcpio.sh packs the web image from the catalog there is. The
+  # image is make's initramfs, or the web target's garden.cpio. With none of
+  # them there is no image yet to be behind.
+  for made in "$b/system-assets" "$b/initramfs.cpio" "$b/garden.cpio"; do
+    [ -f "$made" ] || continue
+    newer="$(find $SYSTEM_ASSETS -newer "$made" 2> /dev/null | head -n 1)"
+    [ -z "$newer" ] || die "$newer changed after make wrote $made: run make, the whole build, which checks that a constant holds the file's id and builds the catalog and the image again"
   done
 else
   # By itself. The tree and the directory are made whole paths before the

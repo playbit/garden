@@ -718,7 +718,7 @@ $(B)/system-assets.ok: $(SRC_TREE) tools/blobid.py Makefile | $(FORMAT_G)
 	@mkdir -p $(@D)
 	@set -- $(filter src/%,$(SYSTEM_ASSETS)); ids=$$(python3 tools/blobid.py "$$@") || exit 1; \
 	for id in $$ids; do \
-	  grep -rqE --include='*.g' -e "blob[[:space:]]+\"$$id\"" src || { \
+	  grep -rqE --include='*.g' -e "=[[:space:]]*blob[[:space:]]*\"$$id\"" src || { \
 	    echo "Makefile: $$1: no constant in src/ is blob \"$$id\", the id of its bytes, and init would refuse each program that names another id for it than the image's catalog" >&2; \
 	    exit 1; \
 	  }; \
