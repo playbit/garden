@@ -13,7 +13,7 @@
 -- run: uicanvas: a chart of 1000 marks as elements: 1000 nodes, <n> us and <n> bytes all new, <n> us and <n> bytes with new data, <n> us when nothing changed
 -- run: uicanvas: a canvas new in a description that was sent in two passes, for want of ids, had its list by the second, and nothing more was due
 -- run: uicanvas: a canvas whose key was a box's came back where four others took a description's room, and had its list from the next; one after four canvases, and after 64, that have no node and took a description's room had its list from the next, which ran no block but its own, and nothing more was due
--- run: uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later
+-- run: uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later; and where a description that ran twice had another version for each of eight by its second run, and so no list for six descriptions, the one after them had its own at the seventh
 const INK u64 = 0x3C00000000000000
 
 -- What the window shows: 0 one canvas, 1 five, 2 one in a kept block, 3
@@ -603,15 +603,14 @@ fn sized w f32 -> int = {
 }
 
 -- A canvas that found no room in a description is drawn at the next,
--- which draws those that wait and no other. One whose key was a
--- canvas's, then a box's, comes back as a canvas in a description
--- where four others have a new version and take its room: its node
--- has no list, the next description is due and runs its block. One
--- that shows after canvases that have no node, in a box that clips to
--- no height, whose blocks take a description's room, the bytes of
--- four lists or all 64 lists: the next description runs its block and
--- none of theirs, and nothing more is due. A description in which
--- none waits runs theirs again.
+-- which draws from it on. One whose key was a canvas's, then a box's,
+-- comes back as a canvas in a description where four others have a new
+-- version and take its room: its node has no list, the next description
+-- is due and runs its block. One that shows after canvases that have no
+-- node, in a box that clips to no height, whose blocks take a
+-- description's room, the bytes of four lists or all 64 lists: the next
+-- description runs its block and none of theirs, and nothing more is
+-- due. A description in which none waits runs theirs again.
 fn waits = {
   use std.scene.store std.ui
   mode = 5
@@ -675,7 +674,14 @@ fn waits = {
 -- description, then the one more: where the first of the two waited,
 -- the next description draws the second and the one after them; where
 -- the second waited, the next draws from its place, the first is before
--- it and has its list a description later.
+-- it and has its list a description later. And a description that runs
+-- twice (again) with another version for each of the eight by its
+-- second run, the room spent in its first: six descriptions give none
+-- of the eight a list, since the four each drew were of the version
+-- before, and the place moves on by one of them all the same. The
+-- seventh draws the last two and the one after them, whose version
+-- stays, with room left in its second run for one of the two at its new
+-- version.
 fn turns = {
   use std.scene.store std.ui
   mode = 5
@@ -730,7 +736,18 @@ fn turns = {
   }
   mode = 5
   frame ()
-  print "uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later\n"
+  runs[0] = 0
+  mode = 14
+  for d in 0..7 {
+    twice = true
+    bump = true
+    frame ()
+    assert lists == (if d < 6 then 0 else 2) && ui.redraw && runs[0] == (if d < 6 then 0 else 1)
+  }
+  assert store.nodes[sized 20].listn == 1
+  mode = 5
+  frame ()
+  print "uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later; and where a description that ran twice had another version for each of eight by its second run, and so no list for six descriptions, the one after them had its own at the seventh\n"
 }
 
 fn main = {
