@@ -869,12 +869,15 @@ global saiddrawlost bool = false
 global redraw bool = false
 
 -- The canvases the last changes found with a node and no list of their
--- version (listfor), by their keys, DRAWS at most, and how many. While
--- there are any a description draws those alone: one that found no
--- room is drawn at the next, whatever else has a new version by then
--- or draws for no node.
+-- version (listfor), by their keys, and how many: DRAWS at most, and
+-- of more those whose nodes were given a list longest ago (owedat,
+-- Sent's drawn), one never given any first. While there are any a
+-- description draws those alone: one that found no room is drawn at
+-- the next or, where more wait than a description draws, in its turn,
+-- whatever else has a new version by then or draws for no node.
 global owed arr 64 u64
 
+global owedat arr 64 u32
 global nowed int = 0
 global unkept bool = false
 
@@ -899,19 +902,19 @@ global saidfull bool = false
 --
 -- A list is std.scene.LIST_MAX bytes: a draw past that is not drawn,
 -- and the log says so. A description draws DRAWS canvases anew, with
--- room for the longest list each in DRAWBYTES together: one past
--- either keeps the list it had and is drawn at the next description,
--- which is then due, keeps no block and draws the canvases that wait
--- and no other (owed), so that while more than a description's room
--- have a new version at every description they are drawn in turn. A
--- scene keeps 1 MiB of its canvases' lists (cell/scene.h,
--- SCENE_LISTS_SIZE), those of canvases that are going out by a motion
--- among them until they are gone: the compositor refuses a list past
--- that, the canvas shows the one it had until its next version, and
--- the log says so once. A canvas that has no node, in a box that clips
--- to nothing, is drawn at each description in which no canvas waits,
--- and its list goes nowhere: what is hidden the layout says, after the
--- block was run.
+-- room for the longest list each in DRAWBYTES together: one past either
+-- keeps the list it had and is drawn at the next description, which is
+-- then due, keeps no block and draws the canvases that wait and no
+-- other, those drawn longest ago first (owed): however many have a new
+-- version at every description, each is drawn in its turn and one whose
+-- version stays is drawn once. A scene keeps 1 MiB of its canvases'
+-- lists (cell/scene.h, SCENE_LISTS_SIZE), those of canvases that are
+-- going out by a motion among them until they are gone: the compositor
+-- refuses a list past that, the canvas shows the one it had until its
+-- next version, and the log says so once. A canvas that has no node, in
+-- a box that clips to nothing, is drawn at each description in which no
+-- canvas waits, and its list goes nowhere: what is hidden the layout
+-- says, after the block was run.
 fn canvas k int, w int, h int, version u64, body (fn) = {
   key k
   let i = add CanvasElement
@@ -952,7 +955,8 @@ fn owes key u64 -> bool = {
 -- in whichever run of its block, goes to that node. With none drawn, a
 -- node that has no list of the canvas's version makes the next
 -- description due, which keeps no block, and the canvas is one of
--- those it draws (owed).
+-- those it draws (owed): with DRAWS that wait already, in the place of
+-- the one of them drawn last, if that was after this one.
 fn listfor i int, id u32 = {
   for j in 0..ndrawn {
     if drawns[j].key == els[i].key && drawns[j].version == els[i].version then {
@@ -960,14 +964,18 @@ fn listfor i int, id u32 = {
       return
     }
   }
-  if !haslist id els[i].version then {
-    redraw = true
-    changed = true
-    if nowed < DRAWS then {
-      owed[nowed] = els[i].key
-      nowed = nowed + 1
-    }
-  }
+  if haslist id els[i].version then return
+  redraw = true
+  changed = true
+  let last = sent[int id].drawn
+  var j = nowed
+  if nowed == DRAWS then {
+    j = 0
+    for k in 1..DRAWS { if owedat[k] > owedat[j] then j = k }
+    if last >= owedat[j] then return
+  } else nowed = nowed + 1
+  owed[j] = els[i].key
+  owedat[j] = last
 }
 
 -- The record just written to the ring is a list's (frame).
@@ -1722,7 +1730,10 @@ const SLOTS int = 8192
 
 -- What was last sent for node id: the node's key, the element it is of,
 -- the record and, at (id - 1) * 256 in senttext, its text. stamp is the
--- description that last named it; one older at its end goes.
+-- description that last named it; one older at its end goes. Of a
+-- canvas's node, whether the scene has a list for it, the version it
+-- was drawn with, and the description that drew it, by the low 32 bits
+-- of its stamp: 0 for none yet.
 type Sent = rec
   live bool,
   shown bool,
@@ -1740,6 +1751,7 @@ type Sent = rec
   rowpad int,
   drags bool,
   listed bool,
+  drawn u32,
   version u64
 
 global sent buffer 4097 Sent = buffer 4097 Sent
@@ -2689,6 +2701,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     if d.id == 0 then continue
     sent[int d.id].listed = true
     sent[int d.id].version = d.version
+    sent[int d.id].drawn = u32 (stamp % 4294967296)
     drawns[listing] = d
     listing = listing + 1
   }

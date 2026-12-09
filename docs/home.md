@@ -498,13 +498,13 @@ A description's canvases draw into 1 MiB of the kit's, 64 of them at
 most, a list 256 KiB or 1,365 boxes. A canvas the description had no
 room for keeps the list it had and is drawn at the next, which the kit
 asks for, which keeps no block and which draws the canvases that wait
-and no other: those past a description's room are drawn in turn. The
-draws past a list's size are
-not drawn, and the log says so once. A scene keeps 1 MiB of its
-canvases' lists, those of canvases that are going out by a motion
-among them until they are gone. A list past that is refused: the
-canvas shows what it had until its next version, the log says so
-once, and the program goes on.
+and no other, those drawn longest ago first: however many have a new
+version at every description, each is drawn in its turn, and one whose
+version stays is drawn once. The draws past a list's size are not drawn,
+and the log says so once. A scene keeps 1 MiB of its canvases' lists,
+those of canvases that are going out by a motion among them until they
+are gone. A list past that is refused: the canvas shows what it had
+until its next version, the log says so once, and the program goes on.
 
 **Debt:** a canvas in a box that clips it to nothing has no node, so
 its block is run at every description in which no canvas waits, what
