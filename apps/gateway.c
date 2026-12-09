@@ -19,10 +19,11 @@
  * The gateway takes the port's
  * messages by pull (docs/mailbox.md 4), never past the end of the record
  * it is assembling (port_pulls) but for the one pull by which a thread
- * request's relay hears its client give the request up (thread_relay), so
- * that while any other request of the port's waits for init's reply the
- * port's next bytes wait in the port's queue, under sv's pause, as they did
- * when the gateway called CELL_START itself. The port is a
+ * request's relay hears its client give the request up, which the relay
+ * may end with out (thread_relay). So while a request of the port's waits
+ * for init's reply the port's next bytes wait in the port's queue, under
+ * sv's pause, as they did when the gateway called CELL_START itself, or
+ * one message of them is held on that pull (aside). The port is a
  * byte stream, so records are reassembled from the messages they arrive
  * in, and a record too long to hold is skipped after its ERROR. Nothing
  * on the port is trusted: every size is checked. A root's home is a
@@ -1554,7 +1555,7 @@ static void feed(const uint8_t* p, uint64_t n) {
  * request whole before it takes another, from either, and while it does,
  * the other's waits in its own queue, the port's bytes in the port's, or
  * held when a pull was out for them (aside), the home's messages in the
- * Channel with no credit out. The home has
+ * Channel, or stashed when a pull was out for them (home_event). The home has
  * one request in service at most: its next is taken only once every
  * message of the answer before it was sent, into the Channel's buffer or
  * pending behind it, and its requests wait in the Channel's buffer
