@@ -271,7 +271,7 @@ let tools: [Tool] = [
     Tool(name: "garden_push",
          description: "Put a binary into the instance's binary cache, which init keeps in its store across boots, named by the "
              + "SHA-256 of its bytes: the result is the hash, 64 hexadecimal digits, and whether it was stored or the cache held it "
-             + "already. A binary may be as large as the RAM a cell may start with, 1,071,644,672 bytes.",
+             + "already. A binary goes in pieces and may be as large as 536,870,912 bytes, what the cache commits at once.",
          properties: ["binary": prop("string", "the binary, " + pathsAre)], required: ["binary"], readOnly: false),
     Tool(name: "garden_start",
          description: "Start a program by the hash garden_apps lists, its full name at main, or a binary's byte hash. "

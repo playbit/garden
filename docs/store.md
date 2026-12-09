@@ -1560,7 +1560,7 @@ refuse. A pin may name a hash the cache does not hold. A binary's entry,
 |---|---|---|---|
 | 0 | 4 | version | 3 |
 | 4 | 4 | flags | zero |
-| 8 | 8 | size | the binary's bytes, 1 to 1,071,644,672: the RAM a cell may start with, 511 blocks (`INIT_CACHE_BINARY_MAX`) |
+| 8 | 8 | size | the binary's bytes, 1 to 1,071,644,672: the RAM a cell may start with, 511 blocks (`INIT_BINARY_MAX`) |
 | 16 | 16 | space | the id of the Space that holds the bytes, not zero |
 
 The Space is `PRIVATE`, owned by the store's own space, and as many

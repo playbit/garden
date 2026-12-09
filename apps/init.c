@@ -48,6 +48,7 @@
 #include "cell/gpu.h"
 #include "cell/quic.h"
 #include "cell/source.h"
+#include "cell/build.h"
 #include "cell/build_cache.h"
 #include "apps/fs_wire.h"
 
@@ -2414,7 +2415,7 @@ static void wire(void) {
 struct binary_entry {
     uint32_t version;  /* ENTRY_VERSION */
     uint32_t flags;    /* 0 */
-    uint64_t size;     /* the binary's bytes, 1 to INIT_CACHE_BINARY_MAX */
+    uint64_t size;     /* the binary's bytes, 1 to INIT_BINARY_MAX */
     uint64_t space[2]; /* the id of the Space they are in, from its byte 0 */
 };
 #define ENTRY_VERSION 3
@@ -2546,8 +2547,8 @@ static int64_t entry_read(const uint8_t* value, int64_t len, struct binary_entry
         return KV_E_CORRUPT;
     }
     memcpy(e, value, sizeof *e);
-    if (e->version != ENTRY_VERSION || e->flags != 0 || e->size == 0
-        || e->size > INIT_CACHE_BINARY_MAX || (e->space[0] | e->space[1]) == 0)
+    if (e->version != ENTRY_VERSION || e->flags != 0 || e->size == 0 || e->size > INIT_BINARY_MAX
+        || (e->space[0] | e->space[1]) == 0)
     {
         return KV_E_CORRUPT;
     }
@@ -3528,7 +3529,7 @@ static int64_t binary_read(
     struct sha256 sum;
     int64_t       r = 0;
     sha256_init(&sum);
-    for (uint64_t b = 0; b < blocks && r == 0; b++) { /* Bound: INIT_CACHE_BINARY_MAX */
+    for (uint64_t b = 0; b < blocks && r == 0; b++) { /* Bound: INIT_BINARY_MAX */
         struct sys_space_info info;
         uint64_t              va = cell_space_reserve(h, 1);
         uint64_t              from = b * SYS_BLOCK_SIZE;
@@ -3582,8 +3583,7 @@ static int64_t object_copy(int64_t o, uint32_t rights) {
     if (writer < 0) {
         return writer;
     }
-    for (uint64_t at = 0; at < objects[o].size;
-         at += sizeof chunk) { /* Bound: INIT_CACHE_BINARY_MAX */
+    for (uint64_t at = 0; at < objects[o].size; at += sizeof chunk) { /* Bound: INIT_BINARY_MAX */
         uint64_t left = objects[o].size - at;
         int64_t  n = (int64_t)(left < sizeof chunk ? left : sizeof chunk);
         if (!cell_mem_copy(objects[o].mem, (int64_t)at, chunk, n, SYS_RIGHT_READ)
@@ -3705,11 +3705,11 @@ static void draft_drop(struct draft* d) {
 }
 
 /* Draft d of size bytes begun, the one before it dropped: 0, SYS_E_INVALID
- * for no byte, INIT_E_TOOBIG past INIT_CACHE_BINARY_MAX, room's refusal,
+ * for no byte, INIT_E_TOOBIG past INIT_BINARY_MAX, room's refusal,
  * SYS_E_FULL when init has no run of slots that long, or sv's error. */
 static int64_t draft_begin(struct draft* d, uint64_t size) {
     draft_drop(d);
-    if (size == 0 || size > INIT_CACHE_BINARY_MAX) {
+    if (size == 0 || size > INIT_BINARY_MAX) {
         return size == 0 ? SYS_E_INVALID : INIT_E_TOOBIG;
     }
     int64_t r = room(size);
@@ -3930,7 +3930,7 @@ finished:
     uint32_t n = metadata_size(&built.meta);
     if (!n)
         return INIT_E_BUILD;
-    if (built.meta.size > INIT_BINARY_MAX)
+    if (built.meta.size > BUILD_BINARY_MAX)
         return INIT_E_TOOBIG; /* more than a build's result carries */
     if (memcmp(&q.identity, &built.identity, sizeof q.identity)
         || memcmp(built.meta.supervisor, no_supervisor, 32))

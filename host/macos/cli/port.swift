@@ -46,8 +46,8 @@ var portWaitedNs: UInt64 = 0
 func portNow() -> UInt64 { DispatchTime.now().uptimeNanoseconds - portWaitedNs }
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
-let BINARY_MAX = 1_048_576 - 16 // INIT_BINARY_MAX (cell/init.h): the largest binary a build gives
-let CACHE_BINARY_MAX = 511 * 2_097_152 // INIT_CACHE_BINARY_MAX (cell/init.h): the RAM a cell may start with
+let BINARY_MAX = 1_048_576 - 16 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
+let CACHE_BINARY_MAX = 511 * 2_097_152 // INIT_BINARY_MAX (cell/init.h): the RAM a cell may start with
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34

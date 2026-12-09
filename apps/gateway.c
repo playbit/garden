@@ -65,7 +65,7 @@ static uint8_t           buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
  * is sv's bound on an endpoint's credits (docs/mailbox.md 4). */
 #define PORT_PULLS SYS_CQ_ENTRIES
 static uint8_t  message[PORT_PULLS * SYS_MSG_MAX]; /* the port's bytes being fed */
-static uint8_t* transfer;             /* the gateway's object for a PUSH's binary and a SOURCE's */
+static uint8_t* transfer;             /* the gateway's object for a PUSH's piece and a SOURCE's */
                                       /* text, WRITE, made at the first */
 static int64_t        transfer_mem;   /* its handle */
 static int            transfer_sent;  /* its READ clone went with a PUSH */
@@ -76,7 +76,7 @@ static int            source_ended;   /* its EXITED came: the Channel is dropped
 static int source_transfer;           /* the transfer object's READ clone went to the source cell */
 static const uint8_t* source_answers; /* the source cell's reply object, READ, from its first */
                                       /* answer */
-_Static_assert(AGENT_RECORD_MAX <= INIT_TRANSFER_SIZE, "a PUSH's binary fits the transfer object");
+_Static_assert(AGENT_RECORD_MAX <= INIT_TRANSFER_SIZE, "a PUSH's piece fits the transfer object");
 /* The port's messages sv delivered between AGENT's arrival and the pull
  * that counts the gateway there, while it stood (docs/mailbox.md 4): all
  * of them were on the completion queue at once, so the queue's size bounds
