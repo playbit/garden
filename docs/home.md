@@ -114,11 +114,12 @@ the compositor draws no other face.
     prose, then a definition's text, the names in it links (a name as
     written, with its namespaces, is a link when it is the end of
     exactly one of the definitions it refers to), laid out by
-    lang's formatter for the columns the page has, and asked for again
+    lang's formatter for the columns the page has, as many as it holds
+    letters of the alphabet's average width, and asked for again
     when that number changes (`show` at a width, docs/lang.md 2,
-    "Reading"); a line still longer than the page, a long string the
-    formatter cannot break, goes on in rows under it, indented four
-    columns past its own indent and broken at a space; a namespace
+    "Reading"); a line still longer than the page, as text in a
+    proportional face can be, goes on in rows under it, indented 24
+    units past its own indent and broken at a space; a namespace
     lists its definitions in their order. Comments and code use a 16dp
     line height. An **inspector** 320 wide at its right, or under it
     where the main area is narrower than 640,
@@ -419,8 +420,9 @@ ring is of `scene`.
   that scrolls is the compositor's scroll group: the wheel moves it with
   no round trip to Home, and the scene draws its scrollbar and takes the
   thumb's drags (docs/m5.md 4).
-- `text`: a run of text in the kit's font and a colour. It may wrap to
-  the width it is given, one scene node a line.
+- `text`: a line of text in a colour, Inter (below, "Text"). It may
+  wrap to the width it is given, or be cut with three dots where it is
+  longer than its box.
 - `icon`: one image of the icon atlas.
 - `show`: a box with no children that shows another client's picture,
   the client of a cell, which the compositor draws there at the box's
@@ -529,7 +531,8 @@ has the keys without a click.
 
 **Scene nodes.** A box with a colour or a border is a BOX, its corners
 `radius` round; a box that clips or scrolls is a GROUP holding its
-content; text is a TEXT node a line; an icon is a BOX that its image
+content; text is GLYPH_RUN nodes, a row's shaped glyphs in as many as
+their records need; an icon is a BOX that its image
 fills; a cell's picture is a CELL node, its corners the box's radius
 round, known by the cell and not by its place, so that a picture that
 moves is one node.
@@ -626,12 +629,19 @@ shown no more, the main area gone elsewhere or the cell paused or
 ended, and when the cell given them is gone, since the compositor then
 gives them to no one, or to the next client in that cell's slot.
 
-**Text.** The composer and thread messages use upright Inter at 14 units.
-The controls above the composer change its weight and the conversation’s
-weight from 100 to 900 in steps of 100. Home starts at 400 and shapes
-each Latin span left-to-right at optical size 14. The bundled Inter face covers printable
+**Text.** All of the kit's text is upright Inter Variable at the
+design's one size: an em of 13.75 units on a line 16 high, the baseline
+5 under the line's middle, Medium (500) for text (`std.ui.text`, `para`,
+`cut`) and SemiBold (600) for a title (`std.ui.title`). The program
+shapes its text itself (`std.ui.latin` over `std.text.shape`) and sends
+glyph runs: the kit draws no other text. `std.ui.wide` says how wide a
+line will be, for a box sized by what it will say.
+The thread panel's conversation and composer have a weight of their
+own, which the controls above the composer change from 100 to 900 in
+steps of 100. It starts at the design's 500.
+The bundled Inter face is its optical size 14 and covers printable
 ASCII, printable Latin-1 and the combining acute. Canonically equivalent scalars can use those glyphs.
-Home shapes each supported emoji grapheme with the pinned Noto Color Emoji
+The kit shapes each supported emoji grapheme with the pinned Noto Color Emoji
 face, including flags, keycaps, modifiers and joiner sequences. A text
 presentation selector keeps the grapheme in Inter. An emoji selector or
 default emoji presentation selects Noto when the face supports the sequence.
@@ -642,7 +652,14 @@ space. Other missing glyphs use Inter’s missing-character outline. The run
 keeps glyph IDs, advances and offsets in font units, and UTF-8 byte clusters.
 The kit reuses the run while its source, element key and normalized weight
 match. Resizing a paragraph rewraps that run at spaces or cluster boundaries.
-The composer accepts a single line. A paste containing a line or paragraph
+A row goes to the scene as GLYPH_RUN nodes, one face each and 256 bytes
+of payload at most. The first of a row says the row's text after its
+placements, and the rest are placements alone (docs/m4.md 5), so the
+inspector's tree reads the screen as lines of text. A row of more than
+244 bytes is said by its first nodes, 244 bytes each. A line cut to its
+box ends in three dots: the face has no ellipsis.
+A field (`std.ui.field`, `hinted`) edits one line of at most 256 bytes,
+which the program keeps (`std.ui.Field`). A paste containing a line or paragraph
 separator leaves the field and its selection intact. Arrow keys and deletion
 step by Unicode extended grapheme boundaries, including flags, joiner sequences
 and combining marks the font cannot draw. The two characters of an arrow ligature have separate caret stops. Shift extends
@@ -651,10 +668,10 @@ the selection. A pointer press chooses the nearest stop.
 ```mermaid
 flowchart LR
     weight["Weight → normalized Inter coordinate"] --> run
-    source["UTF-8 in Home"] --> run["Inter and Noto glyphs with byte clusters"]
+    source["UTF-8 in the program"] --> run["Inter and Noto glyphs with byte clusters"]
     run --> edit["Pointer, caret and selection"]
     run --> wrap["Wrap by advance"]
-    wrap --> packet["GlyphRun nodes by face, with 26.6 origins"]
+    wrap --> packet["GlyphRun nodes by face, with 26.6 origins, the first of a row with its text"]
     packet --> draw["Desktop draws glyph at that coordinate"]
     weight --> geometry["Glyph outlines cached by face, coordinate and ID"]
     geometry --> draw
@@ -662,9 +679,6 @@ flowchart LR
     miss --> color["Paints and curves cached by font hash and glyph ID"]
     color --> draw
 ```
-
-Labels and fixed-column controls use the 11-unit Departure Mono atlas.
-Their widths and fallback characters come from `std.text.departure`.
 
 **Icons.** The 16-unit icons of the design in one atlas image, drawn 4
 pixels to a unit (`tools/ui-assets/`), each a BOX of 16 units whose
@@ -674,8 +688,9 @@ to 4.
 
 **Limits.** The compositor's: 4096 nodes a client, 256 bytes a text
 node, a ring of 1 MiB, a scene 32 deep. The kit's: 4096 elements and
-262,144 bytes of text a description. Past the elements or the nodes
-what was described last is not shown, and the log says so; a
+65,536 bytes of text a description. Past the elements or the nodes
+what was described last is not shown, past the bytes of text the rest
+is cut, and the log says so; a
 description never ends the program for its length. What is described
 last in Home is the thread panel. A column's rows are a list, which
 describes the rows in view however many the namespace has; a page's
@@ -862,7 +877,7 @@ screens; with no gateway on the line Home shows the sample, which
 at 2560 by 1600 logical units at half scale and at scales 3 and 4 on
 the 1280-wide display, where the sides collapse. [Home implementation and acceptance runs](https://playbit.garden/historical/pr248.md)
 
-`tests.uiassets` draws the glyphs and icons, an unhinted 11-unit “Open”
+`tests.uiassets` draws the printable ASCII characters and the icons, an unhinted 11-unit “Open”
 label, and the scalable magnifier in two sizes and inks. A kit client can
 prepare a closed line/quadratic path with `std.ui.vector.send`, then pass
 its resource name, width, height and ink to `std.ui.vector.draw` inside
@@ -897,7 +912,7 @@ answers the threads and runs what Run asks for.
 6. Share shows and copies the complete base58 source hash. Add by hash
    shows that same value before confirmation and beside each installed pin.
 7. Home reaches the system through the gateway, by a Channel from init.
-8. Departure Mono labels use an atlas. The composer and messages use Inter outlines.
+8. All text is Inter outlines, shaped in the program at the design's one size.
 9. The conversation is Garden's data and an existing harness answers
    it.
 10. Home describes its window by calls each time it changes, and the

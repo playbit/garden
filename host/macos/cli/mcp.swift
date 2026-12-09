@@ -458,7 +458,9 @@ let tools: [Tool] = [
              + "the display, its size, the part the clip leaves visible, in units (a whole number, or one with up to two decimals), "
              + "the color of a box, text, outline or glyph-run node as 16 hex digits (AAAABBBBGGGGRRRR, binary16 linear Display P3), "
              + "\"image\" for a box an image fills, a box's or cell's corner radius (radius r, or radii from the top left clockwise), "
-             + "a box's border (its width and color), a text's string, a glyph-run's IDs and baseline origins in 26.6 units, "
+             + "a box's border (its width and color), a text's string, the text a glyph-run says (the UI kit's first run of a row says the row, "
+             + "a row of more than 244 bytes going on in the run after; a run that says nothing is how many glyphs it has; either "
+             + "between quotes, a quote, a backslash, a control character, a line separator and a character that shows nothing in it escaped with a backslash, as \\u{200b} where it has no letter), "
              + "and its flags (input, scroll, dim). A node is as its client put it; the positions are the compositor's.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_screenshot",
@@ -1352,8 +1354,8 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     case "garden_tree":
         let t = try tree(try connection(try a.instance))
         var structured = treeHeaderJSON(t.header)
-        structured["records"] = t.lines
-        return ToolResult(lines: t.lines, structured: structured)
+        structured["records"] = t.lines()
+        return ToolResult(lines: t.lines(), structured: structured)
     case "garden_screenshot":
         let scale = try a.int("scale") ?? 1
         if scale < 1 || scale > 8 { throw RPCError(-32602, "scale: 1 to 8") }
@@ -1448,7 +1450,7 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
     do {
         switch parts[1] {
         case "console": text = consoleTail(try Instance(name), 200).joined(separator: "\n")
-        case "tree": text = (try tree(try connection(name))).lines.joined(separator: "\n")
+        case "tree": text = (try tree(try connection(name))).lines().joined(separator: "\n")
         default: throw RPCError(-32002, "no resource at \(uri): garden://<instance>/console or /tree")
         }
     } catch let e as Failure {

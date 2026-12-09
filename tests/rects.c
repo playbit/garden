@@ -218,6 +218,9 @@ static void refusals(const struct scene_resource* disc) {
     node(&n, 7, 0, SCENE_NODE_BOX);
     n.reserved[0] = 1;
     expect_refusal("a nonzero reserved node word", &n, SCENE_REASON_KIND);
+    node(&n, 7, 0, SCENE_NODE_BOX);
+    n.said_size = 1;
+    expect_refusal("text said by a node that is no glyph run", &n, SCENE_REASON_KIND);
     node(&n, 7, 0, SCENE_NODE_TEXT);
     n.radii[0] = 4;
     expect_refusal(
@@ -258,6 +261,7 @@ static void refusals(const struct scene_resource* disc) {
     struct {
         struct scene_node      node;
         struct scene_placement glyph;
+        uint8_t                said[4];
     } run = { 0 };
     node(&run.node, 9, 0, SCENE_NODE_GLYPH_RUN);
     run.node.text_size = sizeof run.glyph - 1;
@@ -265,7 +269,24 @@ static void refusals(const struct scene_resource* disc) {
         fail("partial glyph placement was not refused by the library");
     }
     run.node.text_size = sizeof run.glyph;
+    run.node.said_size = 1;
+    if (cell_node_put(&run.node) != SYS_E_INVALID) {
+        fail("said text that leaves a partial glyph placement was not refused by the library");
+    }
+    run.node.said_size = sizeof run.glyph;
+    if (cell_node_put(&run.node) != SYS_E_INVALID) {
+        fail("a glyph run of said text and no glyph was not refused by the library");
+    }
+    run.node.said_size = 0;
     expect_refusal("a glyph run naming an unknown face", &run.node, SCENE_REASON_RESOURCE);
+    /* A run that says two bytes after its glyph: the library takes it, and the compositor reads
+     * it as far as the face it names, which is what it refuses. */
+    run.node.text_size = sizeof run.glyph + 2;
+    run.node.said_size = 2;
+    run.said[0] = 'H';
+    run.said[1] = 'i';
+    expect_refusal(
+        "a glyph run that says text, naming an unknown face", &run.node, SCENE_REASON_RESOURCE);
     /* A font where an image is wanted: the font is taken, the node is not. */
     struct scene_resource font;
     memset(&font, 0, sizeof font);

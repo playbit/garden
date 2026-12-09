@@ -25,7 +25,8 @@
 //   garden src [-n <name>] import <directory> | export [<where>] <directory>
 //   garden try [-n <name>] [offscreen=1|background=1] <root>
 //   garden activate [-n <name>] <root>
-//   garden cells|spaces|tree [-n <name>]
+//   garden cells|spaces [-n <name>]
+//   garden tree [-n <name>] [glyphs]
 //   garden caps [-n <name>] <cell>
 //   garden instances
 //   garden halt [-n <name>]
@@ -572,7 +573,9 @@ do {
             say("garden: \(list.count) spaces")
         }
     case "tree":
-        try withConnection(instance) { c in for line in try tree(c).lines { say(line) } }
+        // glyphs: each glyph run's glyph IDs and baseline origins too, for a check of shaping.
+        if !rest.isEmpty && rest != ["glyphs"] { fail("garden tree [-n <name>] [glyphs]") }
+        try withConnection(instance) { c in for line in try tree(c).lines(glyphs: !rest.isEmpty) { say(line) } }
     case "shot", "pixels":
         // Save the scene or a crop as an SDR PNG or linear P3 TIFF.
         // garden pixels prints a small SDR rectangle as a character per pixel.

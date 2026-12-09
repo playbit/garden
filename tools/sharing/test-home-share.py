@@ -84,7 +84,7 @@ def run(host, native):
 
     visible = r' visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) color '
     def label(instance, text):
-        return find(instance, r'text at [^\n]*?' + visible + r'\w+ "' + re.escape(text) + '"')
+        return find(instance, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "' + re.escape(text) + '"')
 
     def click(instance, text):
         x, y = label(instance, text)
@@ -111,7 +111,7 @@ def run(host, native):
     def play(shot):
         x, y = find(friend, r'node/10 box at [^\n]*?' + visible + r'3c002f5b2e352d55', timeout=120)
         cli(friend, "input", f"move {x} {y}", "down left", "up left")
-        find(friend, r'text at [^\n]*?' + visible + r'\w+ "clicked: 10 at \+\d+ ms"', timeout=3)
+        find(friend, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "clicked: 10 at \+\d+ ms"', timeout=3)
         tree = cli(friend, "tree")
         assert f"color {colour.lower()}" in tree
         assert f'"source-{short_hash}"' in tree
@@ -154,7 +154,7 @@ def run(host, native):
         pong.src(author, "put", "later", "tests.clicker", text="const ON u64 = 0x3C00000000000000\n")
         pong.src(author, "commit", "later", "Change the author branch again")
         signin(author, "alice")
-        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online')
+        find(author, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online')
         share_hash = base58(bytes.fromhex(root))
         short_hash = share_hash[:6] + "..."
         label(author, share_hash)
@@ -223,11 +223,11 @@ def run(host, native):
         end = time.monotonic() + 90
         while len(retired.read_text().splitlines()) < 3 and time.monotonic() < end:
             time.sleep(.25)
-        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied\. Unable to serve')
+        find(author, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "Hash copied\. Unable to serve')
         assert retired.read_text().splitlines() == ["denied"] * 3
         retired.unlink()
         click(author, "Retry")
-        find(author, r'text at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online', timeout=30)
+        find(author, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online', timeout=30)
         print("Home reported publisher admission failure and recovered on Retry", flush=True)
         halt(author)
         halt(friend)

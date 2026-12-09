@@ -89,6 +89,15 @@ struct scene_placement {
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
 };
 _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
+/* A glyph run may say what is shown there: the last said_size bytes of its
+ * payload, after one placement or more, are text in UTF-8. The scene
+ * neither draws nor reads them. The inspector's tree gives them
+ * (docs/m6.md 6), so that what is on screen can be read as text where the
+ * program shaped it. The text is the program's to choose: its own glyphs',
+ * or its row's, said by the row's first runs with those after saying
+ * nothing, as the UI kit does, so that a row one run can say reads as one
+ * line. No one checks the bytes: whoever shows them quotes them. A program
+ * says of a secret what it shows of it. */
 
 /* A box's paint: what fills it. */
 #define SCENE_PAINT_COLOR 0 /* color */
@@ -185,7 +194,8 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  *
  * A field that a node's kind does not name below is zero, as a number: a
  * binary32's negative zero is zero. */
-struct scene_node {              /* 192 bytes, then text_size bytes of UTF-8 or glyph placements */
+struct scene_node {              /* 192 bytes, then text_size bytes: UTF-8, or glyph placements */
+                                 /* and the said_size bytes they say */
     uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
     uint32_t parent;             /* 0 the root, or a node of this client */
     uint32_t kind;               /* SCENE_NODE_* */
@@ -211,7 +221,8 @@ struct scene_node {              /* 192 bytes, then text_size bytes of UTF-8 or 
     uint32_t cell;         /* CELL: the cell whose client it shows */
     uint8_t  resource[32]; /* IMAGE paint, text font, outline or glyph run: the hash; else zero */
     float    bounce;       /* CURVE_SPRING: -SCENE_BOUNCE_MAX to SCENE_BOUNCE_MAX; else zero */
-    uint32_t reserved[6];  /* zero: what docs/ui_plan.md's later steps name */
+    uint32_t said_size;    /* glyph run: the payload's last bytes, the UTF-8 it shows; else zero */
+    uint32_t reserved[5];  /* zero: what docs/ui_plan.md's later steps name */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------

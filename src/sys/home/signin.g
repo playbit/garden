@@ -292,12 +292,15 @@ fn submit = {
 }
 
 fn title -> str = if needsupdate then "Update Garden" else name[0..name.len]
-fn width -> int = if name.len == 0 then 16 + 7 * std.text.departure.CELLW else look.min 96 (std.ui.textcells (title ()) * std.text.departure.CELLW)
+fn width -> int = if name.len == 0 then 16 + look.wide (label ()) else look.min 96 (look.wide (title ()))
+
+-- The control's button while no one is signed in.
+fn label -> str = if error == Unconfirmed then "Account" else "Sign in"
 
 fn control = {
   use std.ui
   var pressed = false
-  if name.len == 0 then pressed = look.darkbutton 740 (if error == Unconfirmed then "Account" else "Sign in") false else {
+  if name.len == 0 then pressed = look.darkbutton 740 (label ()) false else {
     let p = ui.press 740 ui.Box { w = width (), h = look.ROW, along = ui.Center } {
       ui.cut (title ()) look.WHITE ui.Start
     }
@@ -321,7 +324,10 @@ fn entry id int, f ref std.ui.Field, hint str, secret bool = {
         for _ in 0..f.len { push mask 42 }
         ui.text mask look.BLACK
       } else ui.text f.text[0..f.len] look.BLACK
-      if focus && !pending && ui.sunk == 0 then ui.els[ui.count - 1].caret = ui.textcells f.text[0..f.caret] + 1
+      if focus && !pending && ui.sunk == 0 then {
+        ui.els[ui.count - 1].caret = f.caret + 1
+        ui.els[ui.count - 1].anchor = f.anchor
+      }
     }
   }
   if !pending && p.clicked && !focus then {
@@ -354,7 +360,11 @@ fn view = {
         ui.keycodes[0] = code
         ui.keymods[0] = ui.keymods[i]
         ui.keyn = 1
-        if second then { let _ = ui.edit key } else { let _ = ui.edit email }
+        if second then {
+          let _ = ui.latin.edit (ref key) { _ => }
+        } else {
+          let _ = ui.latin.edit (ref email) { _ => }
+        }
         error = Clear
       }
     }
@@ -382,7 +392,7 @@ fn view = {
       }
       ui.box ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
         if !committing && !depositing && !resetting && look.button 3 "Cancel" true then cancel ()
-        if pending then ui.text (if name.len == 0 || retrydeposit () then "Signing in…" else "Signing out…") look.BLACK else if error == Locked then {
+        if pending then ui.text (if name.len == 0 || retrydeposit () then "Signing in..." else "Signing out...") look.BLACK else if error == Locked then {
           if look.button 4 "Reset vault" true then reset ()
         } else if error != Unconfirmed && error != Incompatible && look.button 4 (if retrydeposit () then "Retry sign-in" else if name.len == 0 then "Sign in" else "Sign out") true then submit ()
       }
@@ -413,14 +423,5 @@ fn insert f ref std.ui.Field, pasted str, ascii bool = {
       pos = pos + n
     }
   }
-  var i = f.len
-  while i > f.caret {
-    i = i - 1
-    f.text[i + text.len] = f.text[i]
-  }
-  for b in text {
-    f.text[f.caret] = b
-    f.caret = f.caret + 1
-  }
-  f.len = f.len + text.len
+  let _ = std.ui.latin.insert f text
 }

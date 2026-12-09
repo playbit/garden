@@ -268,8 +268,8 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
       resource = ri + 1
     }
     if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource
-    if r.textsize == 0 || int r.textsize % PLACEMENT != 0 then return BadText
-    for j in 0..int r.textsize / PLACEMENT {
+    if r.saidsize >= r.textsize || int (r.textsize - r.saidsize) % PLACEMENT != 0 then return BadText
+    for j in 0..int (r.textsize - r.saidsize) / PLACEMENT {
       let p = j * PLACEMENT
       let glyph = try decode Placement payload[p..p + PLACEMENT]
       if color then {
@@ -342,7 +342,8 @@ fn numbers r scene.Node -> bool = {
 fn plain r scene.Node -> bool = {
   let box = r.kind == Box
   let image = box && r.paint == ImagePaint
-  for i in 0..6 { if r.reserved[i] != 0 then return false }
+  for i in 0..5 { if r.reserved[i] != 0 then return false }
+  if r.kind != GlyphRun && r.saidsize != 0 then return false
   for i in 0..4 {
     if !image && r.source[i] != 0 then return false
     if !box && r.kind != Cell && r.radii[i] != 0 then return false
@@ -1789,7 +1790,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
   for i in 0..f.drawn {
     let r = ref f.rows[i]
     let n = ref r.tree.node
-    let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int n.textsize / PLACEMENT else 1
+    let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
     if !paint.room most then paint.part g view
     let dim = if r.dim then paint.FLAG_DIM else u32 0
     if n.kind == Box then {
@@ -1799,7 +1800,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       paint.contour r.clip r.x r.y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
     } else if n.kind == GlyphRun && r.tree.vish != 0 then {
       let k = paint.clipto r.clip r.x r.y n.w n.h
-      let placements = r.tree.text[0..int n.textsize]
+      let placements = r.tree.text[0..int (n.textsize - n.saidsize)]
       if r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource k r.x r.y n.em (clampalpha n.color) placements dim view else paint.glyphs.run g k r.x r.y n.em n.weight (clampalpha n.color) placements dim view
     } else if n.kind == Text && r.tree.vish != 0 then {
       let face = f.faces[r.resource]

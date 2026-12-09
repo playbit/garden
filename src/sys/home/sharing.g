@@ -252,7 +252,7 @@ fn view = {
             ui.keycodes[0] = code
             ui.keymods[0] = mods
             ui.keyn = 1
-            if ui.edit (ref field) then submit = true
+            if ui.latin.edit (ref field) { _ => } then submit = true
           }
         }
         ui.box ui.Box { w = ui.FILL, pad = 8, color = look.LIGHTGREY, clip = true, radius = look.ROUND } {

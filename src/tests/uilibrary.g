@@ -9,9 +9,9 @@
 -- run: uilibrary: a box came in by two puts, moved with what is in it by one, went out by one put with EXIT and no delete, and its id's next node was put and deleted first
 -- run: uilibrary: a box that moves and scrolls keeps its own box out of what scrolls, and with no height sends nothing the scene refuses
 -- run: uilibrary: a cell's picture in a box that went out went at once, and after other nodes took its ids the scene holds the kit's <n> nodes and no other
--- run: ui: more than 262144 bytes of text in a description: the rest is cut
+-- run: ui: more than 65536 bytes of text in a description: the rest is cut
 -- run: uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys
--- run: ui: more than 262144 bytes of text in a description: the rest is cut
+-- run: ui: more than 65536 bytes of text in a description: the rest is cut
 -- run: ui: more than 4096 elements in a description: the last 4 are not shown
 -- run: ui: 71 nodes of the description are not shown: the compositor holds 4096 a client
 -- run: uilibrary: a kept block was described again after a description that cut its text and one that left elements of it out, and its list asked for rows after one whose nodes the scene did not all hold and one that gave it no height
@@ -20,6 +20,8 @@
 -- run: uilibrary: a press's looks went as four states' records after its nodes, then none, then the one that changed and one taken back
 -- run: ui: more than 4096 elements in a description: the last 1 are not shown
 -- run: uilibrary: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's
+-- run: ui: more than 65536 bytes of text in a description: the rest is cut
+-- run: uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -49,12 +51,14 @@ global version u64 = 0
 global shown bool = false
 global above int = 0
 global crowd int = 0
+global label buffer 256 byte = buffer 256 byte
+global before int = 0
 
 const INK u64 = 0x3C00000000000000
 
 fn main = {
   var name = arr 32 byte
-  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 800, h = 400 } name name
+  std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 800, h = 400 } name
   std.scene.store.make 0
   shares ()
   lists ()
@@ -66,30 +70,31 @@ fn main = {
   fits ()
   finds ()
   looks ()
+  reshapes ()
 }
 
 -- A description of the window, its records kept.
 fn frame = {
   count = 0
   std.ui.describe { view () }
-  std.ui.changes { remove id n _ =>
+  std.ui.changes { remove id n payload =>
     if count == records.len then push records Sent { remove, id, n } else records[count] = Sent { remove, id, n }
     count = count + 1
-    taken remove id n
+    taken remove id n payload
   }
 }
 
--- A record as the scene takes it: every node but a text's and an
--- icon's, which want a font and an image the test has not sent, goes
--- into scene 0 of std.scene.store,
--- the compositor's own, which must take it. So a record a compositor
--- would refuse, which ends a program, fails here.
-fn taken remove bool, id u32, n std.scene.Node = {
+-- A record as the scene takes it: every node but an icon's, which
+-- wants an image the test has not sent, goes into scene 0 of
+-- std.scene.store, the compositor's own, which must take it, a text's
+-- with its glyphs. So a record a compositor would refuse, which ends a
+-- program, fails here.
+fn taken remove bool, id u32, n std.scene.Node, payload str = {
   use std.scene
-  if n.kind == scene.Text || n.paint == scene.ImagePaint then return
+  if n.paint == scene.ImagePaint then return
   if remove then {
     if !scene.store.delete 0 id then panic "uilibrary: FAILED: the scene has no node to delete\n"
-  } else if scene.store.put 0 n "" 0 scene.NoReason != scene.NoReason then panic "uilibrary: FAILED: the scene refused a record\n"
+  } else if scene.store.put 0 n payload 0 scene.NoReason != scene.NoReason then panic "uilibrary: FAILED: the scene refused a record\n"
 }
 
 -- How many nodes scene 0 holds, and how many of them show cell c.
@@ -106,13 +111,10 @@ fn held c u32 -> int, int = {
   nodes, cells
 }
 
--- How many nodes the kit holds that are not a text's.
+-- How many nodes the kit holds.
 fn kept -> int = {
-  use std.ui
   var n = 0
-  for id in 1..ui.sent.len {
-    if ui.sent[id].live && ui.sent[id].shown && ui.sent[id].n.kind != std.scene.Text then n = n + 1
-  }
+  for id in 1..std.ui.sent.len { if std.ui.sent[id].live && std.ui.sent[id].shown then n = n + 1 }
   n
 }
 
@@ -175,7 +177,34 @@ fn view = {
 -- The views of the cases a review found.
 fn more = {
   use std.ui
-  if mode == 22 then {
+  if mode == 23 then {
+    ui.text "a label that stays" INK
+    ui.text label[0..label.len] INK
+  } else if mode == 24 then {
+    ui.memo 50 version ui.Box { } {
+      runs = runs + 1
+      ui.key 5
+      ui.text "AAAA" INK
+      ui.key 5
+      ui.text "AAAA" INK
+      ui.key 5
+      ui.text "BBBBBBBB" INK
+    }
+  } else if mode == 25 then {
+    if before > 0 then ui.text long[0..before] INK
+    ui.memo 51 version ui.Box { } {
+      runs = runs + 1
+      ui.text long[0..20000] INK
+      ui.text long[0..20000] INK
+    }
+  } else if mode == 26 then {
+    if before == 1 then ui.press 7 ui.Box { } { ui.text "the press says this" INK }
+    if before == 2 then ui.press 7 ui.Box { } { ui.text "the kept block says this" INK }
+    ui.memo 7 version ui.Box { } {
+      runs = runs + 1
+      ui.text "the kept block says this" INK
+    }
+  } else if mode == 22 then {
     ui.states 77 0
     ui.press 43 ui.Box { w = 60, h = 20, color = 60 } {
       ui.memo 44 version ui.Box { } {
@@ -560,8 +589,9 @@ fn stands = {
 }
 
 -- A block is not kept where the description ran out of room in it,
--- and is described again in the next: one whose text was cut at the
--- pool's end, and one that had no room for its last elements. A list
+-- and is described again in the next: one whose text was cut past
+-- what a description may say, and one that had no room for its last
+-- elements. A list
 -- in a block that was kept while the list had no node, in a
 -- description past the scene's nodes or under a box that left it no
 -- height, is still a list when it gets one: it is described at its
@@ -742,4 +772,81 @@ fn groups -> int = {
     if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].n.flags & std.scene.NODE_STATES != 0 then n = n + 1
   }
   n
+}
+
+-- How many lines of the description just made say n bytes.
+fn saying n int -> int = {
+  use std.ui.latin
+  var found = 0
+  for j in 0..latin.lines.len {
+    if latin.lines[j].stamp == latin.generation && latin.lines[j].run.source.len == n then found = found + 1
+  }
+  found
+}
+
+-- The kit's shaped lines (std.ui.latin). A label of 200 glyphs that
+-- says another text at each of 4,000 descriptions, with nothing else
+-- changing, is shaped anew in its line each time: 51 MiB of glyphs,
+-- which the kit gives back as it goes. A kept block's texts come back
+-- by the lines they had, also three under one key, two of them alike.
+-- And a kept block that the text before it leaves no room for is
+-- described anew with all the room there is: its first line whole and
+-- its second cut, 30,000 + 20,000 + 15,536 bytes. A press that a
+-- program gave a kept block's key, described before it for the first
+-- time, takes the line the block's text had: the block is described
+-- anew and its text has a line of its own, and is kept from then on.
+-- A press that says what the block says shares its line and the block
+-- stays kept, until the press says something else.
+fn reshapes = {
+  use std.ui.latin
+  mode = 23
+  for _ in 0..200 { push label 97 }
+  for round in 0..4000 {
+    label[round % 200] = byte (97 + round % 26)
+    label[(round + 7) % 200] = byte (65 + round % 26)
+    frame ()
+    assert (round == 0 || latin.lines.len == 2) && latin.stale < latin.STALE + 201
+  }
+  mode = 24
+  version = 40
+  runs = 0
+  frame ()
+  frame ()
+  assert runs == 1 && count == 0
+  frame ()
+  assert runs == 1 && count == 0
+  mode = 25
+  version = 41
+  runs = 0
+  before = 0
+  frame ()
+  frame ()
+  assert runs == 1 && saying 20000 == 2
+  before = 30000
+  frame ()
+  assert runs == 2 && latin.textcut && saying 30000 == 1 && saying 20000 == 1 && saying 15536 == 1
+  mode = 26
+  version = 42
+  runs = 0
+  before = 0
+  frame ()
+  frame ()
+  assert runs == 1 && saying 24 == 1
+  before = 1
+  frame ()
+  assert runs == 2 && saying 19 == 1 && saying 24 == 1
+  frame ()
+  assert runs == 2 && saying 19 == 1 && saying 24 == 1
+  before = 0
+  frame ()
+  frame ()
+  assert runs == 2 && saying 24 == 1 && latin.lines.len == 1
+  before = 2
+  frame ()
+  frame ()
+  assert runs == 2 && saying 24 == 1 && latin.lines.len == 1
+  before = 1
+  frame ()
+  assert runs == 3 && saying 19 == 1 && saying 24 == 1
+  print "uilibrary: a label shaped anew 4000 times left its cell its memory, a kept block's three texts of one key came back each its own, one the text left has no room for was described anew into all of it, one whose line a press of its key took was described anew beside it, and one a press of its key said the same as stayed kept\n"
 }

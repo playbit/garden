@@ -291,7 +291,17 @@ def status(text, cell):
     return m.group(1)
 
 
-TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ text at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$')
+def unquoted(s):
+    """A node's text as its cell put it: the tree's escapes undone (docs/m6.md 6)."""
+    letters = {"n": "\n", "t": "\t", "r": "\r"}
+    return re.sub(r"\\(u\{([0-9a-f]+)\}|.)", lambda m: chr(int(m.group(2), 16)) if m.group(2) else letters.get(m.group(1), m.group(1)), s)
+
+
+# A text node's line of the tree: its visible rectangle and its text. The
+# head is matched word for word and the text is all that is after the
+# line's first quote, so nothing a cell wrote in the text is read as the
+# node's rectangle.
+TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ (?:text|glyph-run) at \S+(?: \S+)? visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+)[^"]*"(.*)"$')
 
 
 def find_text(nodes, text):
@@ -300,7 +310,7 @@ def find_text(nodes, text):
         m = TEXTNODE.match(n)
         if not m:
             continue
-        s = m.group(5)
+        s = unquoted(m.group(5))
         if s == text and exact is None:
             exact = m
         if text in s and part is None:

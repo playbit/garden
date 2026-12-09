@@ -8,7 +8,7 @@
 --
 -- The window and its loop:
 --
---     std.ui.window () -> std.ui.Window      once: the ring, the tile's size, font and icons sent
+--     std.ui.window () -> std.ui.Window      once: the ring, the tile's size, the icons sent
 --     std.ui.windowon out wchan std.scene.Msg, inbox rchan std.scene.Msg -> std.ui.Window
 --                                    the same on a Channel to the compositor handed to
 --                                    the program, in place of the boot endpoint: a
@@ -45,15 +45,16 @@
 --                                    field in it has the keys or is to
 --                                    take them (std.ui.grab), when keys wait, when a
 --                                    list asked for rows or a scrolled list in it has
---                                    lost its node, and when it holds rich text
---                                    (std.ui.latin)
+--                                    lost its node
 --     std.ui.rule color u64              a line one unit thick across the box it is in
 --     std.ui.text s str, color u64       a line of text, as wide as it is long
+--     std.ui.title s str, color u64      the same in the weight of a title
 --     std.ui.para s str, color u64       text wrapped to the width it is given (FILL)
 --     std.ui.paraheight s str, color u64, lineheight int   the same with a given line height
 --     std.ui.cut s str, color u64, along Alignment   a line of text as wide as its parent leaves
 --                                    (FILL), cut with "..." when longer, placed
 --                                    along it at Start, Center or End
+--     std.ui.wide s str -> int           how wide text s is, in units
 --     std.ui.icon i std.ui.icons.Icon, white bool      icon std.ui.icons.<NAME>, black or white
 --     std.ui.show c u32, dim bool, b std.ui.Box   a box with no children that shows the
 --                                    picture of the client of cell c, which the
@@ -137,7 +138,8 @@
 -- pointer comes and goes, so that its Press says hovered: for a
 -- program that does something of its own then.
 -- std.ui.Press says hovered, for a press that watches, held and clicked; std.ui.Field is the program's
--- line of text, its bytes in text[0..len] and its caret. An element is
+-- line of text, its bytes in text[0..len], its caret and where its selection
+-- starts. An element is
 -- known from one description to the next by its key: its place among its
 -- siblings, or the k of std.ui.key, std.ui.press or std.ui.field, mixed with its
 -- parent's. A list keys its rows, so that a row keeps its nodes when
@@ -183,18 +185,21 @@
 -- After a frame std.ui.records, std.ui.puts and std.ui.deletes say what it sent, and
 -- std.ui.buildticks, std.ui.layoutticks and std.ui.reconcileticks what it took.
 --
--- The font has the characters 32 to 126 (std.ui.font). Any other character
--- of a text is shown as one of them: a curly quote as a straight one, a
--- dash as "-", an ellipsis as ".", the rest as "?", so that a text is as
--- wide as it has characters whatever it holds.
+-- Text is Inter Variable at 13.75 units, the design's one size, in its
+-- Medium weight, a title's SemiBold, on lines 16 units high unless a
+-- paragraph says its own (std.ui.latin, which shapes it; the scene has
+-- the face). The face has Latin and Latin-1: a character it lacks is
+-- shown as its missing-glyph box. A text is shaped once and kept by its
+-- element's key while it is described and says the same.
 --
 -- The limits, each said on the log when a description passes it: 4,096
 -- elements a description and 4,096 scene nodes, the compositor's for a
 -- client, past either of which what was described last is not shown
 -- (std.ui.dropped counts those nodes, and std.ui.count is the elements so far,
 -- for a program that describes lists of any length and leaves room for
--- what it describes after them); 262,144 bytes of text a description,
--- past which text is cut; a list of 16,777,216 units, 699,050 rows of 24,
+-- what it describes after them); 65,536 bytes of text a description,
+-- about what those nodes can show, past which a line is cut and the
+-- lines after it are empty; a list of 16,777,216 units, 699,050 rows of 24,
 -- past which its last rows are not shown; something inside 32 clip,
 -- scroll or moving boxes and presses with looks, one in the other, a
 -- box that scrolls and moves or has looks counting twice, which the
@@ -202,9 +207,8 @@
 -- and more than 64 lists, either of which ends the program; 128 button
 -- downs, ups and keys waiting for descriptions, past which what comes
 -- is lost, a down kept only with room for its up. Nothing says when
--- the kept blocks pass 64, or the 4,096 elements and 262,144 bytes of
--- text they hold between them: a block past them is described at each
--- description. A clip or scroll box laid out with no width or no
+-- the kept blocks pass 64, or the 4,096 elements they hold between
+-- them: a block past them is described at each description. A clip or scroll box laid out with no width or no
 -- height shows nothing of what is in it, and does not move.
 --
 --     fn main = {
@@ -296,8 +300,13 @@ type Box = rec
 type Press = rec hovered bool, held bool, clicked bool
 
 -- A line of text a field edits, which the program keeps: its bytes, its
--- length and the caret's place in it.
-type Field = rec text arr 256 byte, len int, caret int
+-- length, the caret's place in it and where its selection starts
+-- (anchor), the caret's own place when nothing is selected.
+type Field = rec
+  text arr 256 byte,
+  len int,
+  caret int,
+  anchor int
 
 -- The window's handles: the two ends of its Channel to the compositor and
 -- the ring of node records, mapped.
@@ -306,9 +315,8 @@ type Window = rec out wchan scene.Msg, inbox rchan scene.Msg, remote opt Ring
 type Ring = rec ring cap Memory, bytes view byte in ring
 
 const ELEMENTS int = 4096
-const POOL int = 262144
 
-type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | LatinElement#5
+type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the
@@ -321,7 +329,6 @@ type El = rec
   b Box,
   press bool,
   off int,
-  len int,
   wrap bool,
   lineheight int,
   cut bool,
@@ -371,21 +378,15 @@ global current int = 0
 -- Past ELEMENTS a description goes on with nothing added: sunk counts the
 -- boxes opened there, so that each close still meets its open; lost
 -- counts what was not added, and saidlost is whether the log said so of
--- the last description.
+-- the last description. saidcut is whether it said that its text was
+-- cut (std.ui.latin.TEXTMAX).
 global sunk int = 0
 
 global lost int = 0
 global saidlost bool = false
+global saidcut bool = false
 global haskey bool = false
 global nextkey u64 = 0
-global pool arr 262144 byte = arr 262144 byte
-global pooltop int = 0
-
--- Whether this description's text passed the pool, and whether the log
--- said so of the last one.
-global poolcut bool = false
-
-global saidpool bool = false
 global winw int = 0
 global winh int = 0
 
@@ -393,7 +394,6 @@ global winh int = 0
 -- a home's show must not name.
 global mycell int = -1
 
-global fontname arr 32 byte = arr 32 byte
 global iconname arr 32 byte = arr 32 byte
 
 -- The key of the next element, mixed with its parent's in place of its
@@ -423,7 +423,7 @@ fn add kind ElementKind -> int = {
   els[p].kids = els[p].kids + 1
   let k = if haskey then mix els[p].key (nextkey ^ 0x8000000000000000) else mix els[p].key (u64 els[p].kids)
   haskey = false
-  els[count] = El { kind = kind, parent = p, key = k, lineheight = std.text.departure.CELLH }
+  els[count] = El { kind = kind, parent = p, key = k, lineheight = latin.LINE }
   count = count + 1
   count - 1
 }
@@ -690,17 +690,17 @@ fn rowsend last int, rowh int = {
 
 -- ---- Kept blocks ----
 
--- How many kept blocks a description may have, and the elements and
--- the bytes of text they hold between them. A kept block past the 64th
--- is described at each description, as one that holds rich text is.
+-- How many kept blocks a description may have. A kept block past the
+-- 64th is described at each description.
 const MEMOS int = 64
 
 -- A kept block: its box's key, the version it was described at, and
 -- where its children are in the half of keptels that the description
--- stamp wrote, with their text in the same half of kepttext and the
--- lists among them in the same half of keptlists; hot when something
--- in it was hovered, held, clicked or had the keys, so that it is
--- described once more when that ends.
+-- stamp wrote, with the lists among them in the same half of keptlists.
+-- A text among them keeps its shaped line by the slot it had
+-- (std.ui.latin.keep); hot when something in it was hovered, held,
+-- clicked or had the keys, so that it is described once more when that
+-- ends.
 type Memo = rec
   key u64,
   version u64,
@@ -716,9 +716,7 @@ type Memo = rec
 
 global memos arr 64 Memo = arr 64 Memo
 global keptels arr 8192 El = arr 8192 El
-global kepttext arr 524288 byte = arr 524288 byte
 global kepttop int = 0
-global kepttexttop int = 0
 
 -- The lists in kept blocks, in two halves as keptels: each as the
 -- description had it (lists), its element as how far after the block's
@@ -753,11 +751,12 @@ global relist bool = false
 -- when that changes, or a hash of it. The block is run all the same
 -- when the pointer is on a press in it that watches it (Box's watch),
 -- or a press or a click is on one in it, or a field in it has the
--- keys, or was at the description before; when
--- keys wait to be read; when a list asked for rows, or a list in it
--- that was scrolled has no node in the scene any more; and when it
--- holds rich text (std.ui.latin), which is shaped anew each
--- description. A kept block in a kept block is part of it.
+-- keys, or was at the description before; when keys wait to be read;
+-- when a list asked for rows, or a list in it that was scrolled has no
+-- node in the scene any more; and when the description has no room
+-- left for its text, or an element before it that the program gave the
+-- same key shaped a line of its text to say something else. A kept
+-- block in a kept block is part of it.
 fn memo k int, version u64, b Box, body (fn) = {
   if !recall k version b then {
     body ()
@@ -783,11 +782,17 @@ fn recall k int, version u64, b Box -> bool = {
   let e = memos[m]
   if count + e.n > ELEMENTS || nlists + e.rowsn > LISTS then return false
   let half = (describing + 1) % 2 * ELEMENTS
+  var bytes = 0
   for i in 0..e.n {
     let c = ref keptels[half + e.first + i]
     if c.press && (c.key == hover || c.key == held || c.key == click || c.key == down || c.key == focus) then return false
     if c.key == revealkey && revealkey != 0 then return false
+    if c.kind == TextElement then {
+      if latin.taken c.off then return false
+      bytes = bytes + latin.keptbytes c.off
+    }
   }
+  if bytes > latin.TEXTMAX - latin.said then return false
   for l in 0..e.rowsn {
     let r = keptlists[(describing + 1) % 2 * LISTS + e.rowsat + l]
     let g = int (find (mix keptels[half + e.first + r.el].key 2))
@@ -796,16 +801,8 @@ fn recall k int, version u64, b Box -> bool = {
   for i in 0..e.n {
     var c = keptels[half + e.first + i]
     c.parent = if c.parent < 0 then current else count + i - c.parent
-    if c.len > 0 then {
-      let all = textof c
-      let room = min all (POOL - pooltop)
-      if room < all then poolcut = true
-      for j in 0..room { pool[pooltop + j] = kepttext[(describing + 1) % 2 * POOL + c.off + j] }
-      c.off = pooltop
-      c.len = min c.len room
-      pooltop = pooltop + room
-    }
     els[count + i] = c
+    if c.kind == TextElement then latin.keep (count + i)
     if c.b.hover != 0 || c.b.pressed != 0 then looker (count + i)
   }
   for l in 0..e.rowsn {
@@ -826,19 +823,13 @@ fn recall k int, version u64, b Box -> bool = {
   true
 }
 
--- The bytes of a kept element's text: its own, and for a line cut to its
--- width the three dots that cut wrote after it. Where the pool had no
--- room for the dots, which cuts no text, the block is not kept either
--- (retain).
-fn textof c El -> int = if c.cut then c.len + 3 else c.len
-
 -- The children described since recall, kept for the next description
 -- under the box's key and version, and the box left. Their parents are
 -- kept as how far before each its parent is, the box's own children
--- as -1, their text beside them, and the lists among them. A block
--- at whose end the description's text or its elements had run out is
--- not kept: what it holds may be cut short, and the next description
--- may have the room.
+-- as -1, and the lists among them. A block at whose end the
+-- description's elements had run out or its text had been cut is not
+-- kept: what it holds may be cut short, and the next description may
+-- have the room.
 fn retain version u64 = {
   if sunk > 0 || memoat != current then {
     leave ()
@@ -846,8 +837,7 @@ fn retain version u64 = {
   }
   let me = els[current].key
   let n = count - memofrom
-  var keepable = kepttop + n <= ELEMENTS && !poolcut && lost == 0
-  for i in memofrom..count { if els[i].kind == LatinElement then keepable = false }
+  let keepable = kepttop + n <= ELEMENTS && lost == 0 && !latin.textcut
   var m = -1
   for i in 0..MEMOS {
     if memos[i].key == me then m = i
@@ -855,19 +845,10 @@ fn retain version u64 = {
   }
   if m >= 0 && keepable then {
     let half = describing % 2 * ELEMENTS
-    let text = describing % 2 * POOL
     let first = kepttop
     for i in memofrom..count {
       var c = els[i]
       c.parent = if c.parent == current then -1 else i - c.parent
-      if c.len > 0 then {
-        let all = textof c
-        if all > POOL - kepttexttop || c.off + all > pooltop then keepable = false
-        let room = min (min all (POOL - kepttexttop)) (pooltop - c.off)
-        for j in 0..room { kepttext[text + kepttexttop + j] = pool[c.off + j] }
-        c.off = kepttexttop
-        kepttexttop = kepttexttop + room
-      }
       keptels[half + kepttop] = c
       kepttop = kepttop + 1
     }
@@ -880,105 +861,60 @@ fn retain version u64 = {
         keptliststop = keptliststop + 1
       }
     }
-    memos[m] = if keepable then Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, rowsat = rowsat, rowsn = keptliststop - rowsat, hot = memohot, painted = memopaint, paint = els[current].b.color } else Memo { }
+    memos[m] = Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, rowsat = rowsat, rowsn = keptliststop - rowsat, hot = memohot, painted = memopaint, paint = els[current].b.color }
   } else if m >= 0 && memos[m].key == me then memos[m] = Memo { }
   memoat = -1
   leave ()
 }
 
--- A line of text in color, as wide as it is long; a "\n" in it starts
--- another.
-fn text s str, color u64 = {
-  let i = add TextElement
-  if i < 0 then return
-  intern i s
-  els[i].color = color
-}
+-- A line of text in color, as wide as it is long.
+fn text s str, color u64 = { let _ = latin.line s color NOWRAP (latin.medium ()) }
+
+-- A line of text in color in the weight of a title.
+fn title s str, color u64 = { let _ = latin.line s color NOWRAP (latin.semibold ()) }
 
 -- A paragraph: text as wide as its parent lets it be, wrapped at spaces
 -- to that width, a word longer than a line broken where the line ends.
-fn para s str, color u64 = paraheight s color std.text.departure.CELLH
+-- A "\n" in it starts another line.
+fn para s str, color u64 = paraheight s color latin.LINE
 
--- A paragraph with each line at least as tall as the font cell.
+-- A paragraph with each line lineheight high, at least a line's own.
 fn paraheight s str, color u64, lineheight int = {
-  let i = add TextElement
-  if i < 0 then return
-  intern i s
-  els[i].color = color
-  els[i].wrap = true
-  els[i].lineheight = max std.text.departure.CELLH lineheight
-  els[i].b.w = FILL
+  var start = 0
+  var many = false
+  for j in 0..s.len { if s[j] == 10 then many = true }
+  if many then enter Box { w = FILL }
+  for j in 0..s.len + 1 {
+    if j == s.len || s[j] == 10 then {
+      if j == start && many then rect Box { h = max latin.LINE lineheight } else {
+        let i = latin.line s[start..j] color NOWRAP (latin.medium ())
+        if i >= 0 then {
+          els[i].wrap = true
+          els[i].lineheight = max latin.LINE lineheight
+          els[i].b.w = FILL
+        }
+      }
+      start = j + 1
+    }
+  }
+  if many then leave ()
 }
 
 -- A line of text in color as wide as its parent leaves it, FILL, cut with
 -- "..." where it is longer, and placed along that width at Start, Center
 -- or End where it is not.
 fn cut s str, color u64, along Alignment = {
-  let i = add TextElement
+  let i = latin.line s color NOWRAP (latin.medium ())
   if i < 0 then return
-  intern i s
-  if pooltop + 3 <= POOL then {
-    for k in 0..3 { pool[pooltop + k] = 46 }
-    pooltop = pooltop + 3
-  }
-  els[i].color = color
   els[i].cut = true
   els[i].b.w = FILL
   els[i].b.along = along
 }
 
--- The text's characters into the pool, a byte each, as many as it has
--- room for: the font's own as they are, and a character of UTF-8 that is
--- not the font's as the one of the font that stands for it (fold), so
--- that a byte of the pool is a cell on screen, which every measure of a
--- text counts on.
--- A sequence of UTF-8: its lead byte says how long it is, and each
--- byte after it has the top bits 10; one cut short, or a byte that
--- leads nothing, is a "?".
-fn intern i int, s str = {
-  els[i].off = pooltop
-  let written, consumed = foldtext s pool[pooltop..POOL]
-  pooltop = pooltop + written
-  els[i].len = written
-  if consumed < s.len then poolcut = true
-}
-
--- Fold UTF-8 into Departure cells, returning cells written and input bytes consumed.
-fn foldtext s str, out view byte -> int, int = {
-  var k = 0
-  var w = 0
-  while k < s.len && w < out.len {
-    let c = s[k]
-    if c < 128 then {
-      out[w] = c
-      k = k + 1
-    } else {
-      let n = if c >= 240 then 4 else if c >= 224 then 3 else if c >= 192 then 2 else 1
-      let lead = if n == 4 then u32 7 else if n == 3 then u32 15 else u32 31
-      var cp = u32 c & lead
-      var j = 1
-      while j < n && k + j < s.len && s[k + j] & 192 == 128 {
-        cp = cp << 6 | u32 s[k + j] & 63
-        j = j + 1
-      }
-      out[w] = if n > 1 && j == n then fold (int cp) else 63
-      k = k + j
-    }
-    w = w + 1
-  }
-  w, k
-}
-
--- The font's character that stands for code point cp, which it lacks.
-fn fold cp int -> byte = {
-  if cp == 0x2018 || cp == 0x2019 then return 39
-  if cp == 0x201C || cp == 0x201D then return 34
-  if cp == 0x2010 || cp == 0x2011 || cp == 0x2012 || cp == 0x2013 || cp == 0x2014 || cp == 0x2212 then return 45
-  if cp == 0x2026 then return 46
-  if cp == 0x00A0 then return 32
-  if cp == 0x2022 || cp == 0x00B7 then return 42
-  63
-}
+-- How wide text s is as a line of text, in units: for a program that
+-- sizes a box by what it will say. It shapes s, so a program keeps
+-- what it asks often.
+fn wide s str -> int = latin.width s (latin.medium ())
 
 -- Icon i of std.ui.icons, black, or white when white is set.
 fn icon i icons.Icon, white bool = {
@@ -1051,25 +987,7 @@ fn field k int, f ref Field, b Box, color u64 -> bool = hinted k f b color "" co
 
 -- A field that shows hint in hintcolor while it is empty, true at each
 -- Enter as field is. A press on it gives it the keys, and so does grab.
-fn hinted k int, f ref Field, b Box, color u64, hint str, hintcolor u64 -> bool = {
-  var bb = b
-  bb.clip = true
-  let p = pressed k bb
-  if sunk > 0 then {
-    leave ()
-    return false
-  }
-  if grabbing || p.held || p.clicked then {
-    focus = els[current].key
-    grabbing = false
-  }
-  let mine = focus == els[current].key
-  let submit = if mine then edit f else false
-  if f.len == 0 && hint.len > 0 then text hint hintcolor else text f.text[0..f.len] color
-  if mine && els[count - 1].kind == TextElement then els[count - 1].caret = textcells f.text[0..f.caret] + 1
-  leave ()
-  submit
-}
+fn hinted k int, f ref Field, b Box, color u64, hint str, hintcolor u64 -> bool = latin.field k f b color hint hintcolor (latin.medium ()) { _ => }
 
 -- ---- Keys ----
 
@@ -1124,68 +1042,6 @@ fn letgo = {
   focus = 0
   grabbing = false
   waiting = false
-}
-
--- A UTF-8 scalar occupies one display cell in the kit’s font (intern).
-fn textcells text str -> int = {
-  var n = 0
-  for b in text { if b & 192 != 128 then n = n + 1 }
-  n
-}
-
--- The keys that came, applied to f up to an Enter: true there, and the
--- keys after it wait for f's next description (waiting). At Escape the
--- field lets go of the keys, and those after it are the program's, in a
--- description again.
-fn edit f ref Field -> bool = {
-  for q in 0..keyn {
-    let code = keycodes[q]
-    if code == KEY_ESC then {
-      used (q + 1)
-      letgo ()
-      if keyn > 0 then again ()
-      return false
-    }
-    if code == KEY_ENTER then {
-      used (q + 1)
-      waiting = keyn > 0
-      return true
-    }
-    if code == KEY_LEFT || code == KEY_BACKSPACE then {
-      let end = f.caret
-      if end > 0 then {
-        f.caret = end - 1
-        while f.caret > 0 && f.text[f.caret] & 192 == 128 { f.caret = f.caret - 1 }
-        if code == KEY_BACKSPACE then {
-          for j in end..f.len { f.text[f.caret + j - end] = f.text[j] }
-          f.len = f.len - (end - f.caret)
-        }
-      }
-    } else if code == KEY_RIGHT || code == KEY_DELETE then {
-      if f.caret < f.len then {
-        var end = f.caret + 1
-        while end < f.len && f.text[end] & 192 == 128 { end = end + 1 }
-        if code == KEY_RIGHT then f.caret = end else {
-          for j in end..f.len { f.text[f.caret + j - end] = f.text[j] }
-          f.len = f.len - (end - f.caret)
-        }
-      }
-    } else if code == KEY_HOME then f.caret = 0 else if code == KEY_END then f.caret = f.len else {
-      let c = character code keymods[q]
-      if c != 0 && f.len < 256 then {
-        var j = f.len
-        while j > f.caret {
-          f.text[j] = f.text[j - 1]
-          j = j - 1
-        }
-        f.text[f.caret] = c
-        f.len = f.len + 1
-        f.caret = f.caret + 1
-      }
-    }
-  }
-  keyn = 0
-  false
 }
 
 -- The character of a key on a US keyboard, shifted when SHIFT is held: the
@@ -1262,7 +1118,7 @@ fn widths provisional bool = {
 
 fn hugw i int = {
   let kind = els[i].kind
-  if kind == TextElement then els[i].hw = textwidth i else if kind == IconElement then els[i].hw = icons.SIZE else {
+  if kind == TextElement then els[i].hw = latin.wide i else if kind == IconElement then els[i].hw = icons.SIZE else {
     let inner = if els[i].b.row then els[i].cw + gaps i else els[i].cw
     els[i].hw = bound (base els[i].b.w (inner + 2 * padw i)) els[i].b.minw els[i].b.maxw
   }
@@ -1373,7 +1229,7 @@ fn bounded j int, share int, wide bool -> int = if wide then bound share els[j].
 
 fn hugh i int = {
   let kind = els[i].kind
-  if kind == LatinElement then els[i].hh = latin.height i else if kind == TextElement then els[i].hh = textlines i * els[i].lineheight else if kind == IconElement then els[i].hh = icons.SIZE else {
+  if kind == TextElement then els[i].hh = latin.height i else if kind == IconElement then els[i].hh = icons.SIZE else {
     let inner = if els[i].b.row then els[i].ch else els[i].ch + gaps i
     els[i].hh = bound (base els[i].b.h (inner + 2 * padh i)) els[i].b.minh els[i].b.maxh
   }
@@ -1451,52 +1307,6 @@ fn extent i int -> int = {
 -- ---- Text ----
 
 const NOWRAP int = 1073741824
-
-fn columns i int -> int = if els[i].wrap then max 1 (els[i].w / std.text.departure.CELLW) else NOWRAP
-
-fn textwidth i int -> int = {
-  var widest = 0
-  var s = els[i].off
-  let e = s + els[i].len
-  while s < e {
-    let end, next = breakline pool s e NOWRAP
-    widest = max widest (end - s)
-    s = next
-  }
-  widest * std.text.departure.CELLW
-}
-
-fn textlines i int -> int = {
-  let cols = columns i
-  var n = 0
-  var s = els[i].off
-  let e = s + els[i].len
-  while s < e {
-    let _, next = breakline pool s e cols
-    n = n + 1
-    s = next
-  }
-  max 1 n
-}
-
--- The line of the pool's text that starts at s, the text ending at e, in
--- lines of cols: where its bytes end, and where the next line starts.
--- A "\n" ends a line; else the last space that leaves the line within
--- cols, or, with none, cols bytes of a word too long for the line.
--- A line that fits exactly consumes its following delimiter. Otherwise a
--- newline at the boundary can send the last word to a spurious extra row.
-fn breakline cells str, s int, e int, cols int -> int, int = {
-  let lim = min e (s + cols)
-  for i in s..lim { if cells[i] == 10 then return i, i + 1 }
-  if e - s <= cols then return e, e
-  if cells[s + cols] == 32 || cells[s + cols] == 10 then return s + cols, s + cols + 1
-  var j = s + cols - 1
-  while j > s {
-    if cells[j] == 32 then return j, j + 1
-    j = j - 1
-  }
-  s + cols, s + cols
-}
 
 -- ---- Reconciliation: the scene's nodes ----
 
@@ -1602,7 +1412,7 @@ fn claim k u64, owner u64 -> u32 = {
   id
 }
 
--- Node id as n, its text the pool's len bytes from off: a record when it
+-- Node id as n with its payload bytes: a record when it
 -- differs from what was last sent.
 fn update id u32, n scene.Node, bytes str -> bool = {
   let len = bytes.len
@@ -1623,7 +1433,7 @@ fn same a scene.Node, b scene.Node -> bool = {
   if a.kind != b.kind || a.parent != b.parent || a.order != b.order || a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h then return false
   if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags then return false
   if a.scrollx != b.scrollx || a.scrolly != b.scrolly || a.contentw != b.contentw || a.contenth != b.contenth then return false
-  if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.cell != b.cell then return false
+  if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.cell != b.cell then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
   a.kind != scene.Outline && a.kind != scene.GlyphRun || scene.samename a.resource b.resource
 }
@@ -1635,7 +1445,7 @@ fn sametext i int, bytes str -> bool = {
 
 -- The nodes of this description, in the order of the calls, before
 -- their orders are given and they are compared: the node's id, its record
--- and its text in the pool; where it comes in from and goes out to;
+-- and where its payload is in the description's (payload); where it comes in from and goes out to;
 -- and how it looks in its states (want): hovered and pressed the
 -- colour, 0 for as it is, or for an icon (flip) its other one, whose
 -- row of the atlas is flipy.
@@ -1798,7 +1608,7 @@ fn kept j int, p int -> int = {
 
 -- Element i's nodes: a box's BOX when it has a colour or a border, is
 -- pressable or names a look, and its GROUP when it clips or scrolls,
--- which its children go under; a text's TEXT nodes, one a line, at most 256 bytes each, and
+-- which its children go under; a text's GLYPH_RUN nodes, the first of a row saying the row, and
 -- its caret; an icon's BOX, which its image fills. Each under the nearest
 -- group of an ancestor, placed
 -- from that group's origin, in the order of the calls.
@@ -1822,7 +1632,7 @@ fn emit i int = {
   if els[i].hidden then return
   if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll and moving boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
   let kind = els[i].kind
-  if kind == LatinElement then {
+  if kind == TextElement then {
     latin.emit i parent x y
     return
   }
@@ -1839,14 +1649,6 @@ fn emit i int = {
     n.source[2] = f32 icons.PX
     n.source[3] = f32 icons.PX
     if queue (claim (mix me 1) me) n 0 0 then want i
-    return
-  }
-  if kind == TextElement && els[i].cut then {
-    emitcut i parent x y
-    return
-  }
-  if kind == TextElement then {
-    emittext i parent x y
     return
   }
   let ww = max 0 els[i].w
@@ -2067,67 +1869,6 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
   off
 }
 
--- A cut label's visible bytes, alignment offset and trailing ellipsis.
-fn cutparts i int -> int, int, bool = {
-  let room = max 0 (els[i].w / std.text.departure.CELLW)
-  let len = els[i].len
-  let fits = len <= room
-  let n = min 256 (if fits then len else max 0 (room - 3))
-  let shift = if fits then (els[i].w - len * std.text.departure.CELLW) * int (u32 els[i].b.along) / 2 else 0
-  n, shift, !fits && room >= 3 && els[i].off + len + 3 <= pooltop
-}
-
-fn emitcut i int, parent u32, x i32, y i32 = {
-  let me = els[i].key
-  let n, shift, ellipsis = cutparts i
-  let node = scene.Node { kind = scene.Text, parent = parent, x = f32 (x + i32 shift), y = f32 y, color = els[i].color, resource = fontname }
-  if n > 0 && queue (claim (mix me 16) me) node els[i].off n then want i
-  if !ellipsis then return
-  var dots = node
-  dots.x = f32 (x + i32 (n * std.text.departure.CELLW))
-  if queue (claim (mix me 17) me) dots (els[i].off + els[i].len) 3 then want i
-}
-
--- A text's nodes. The text of a field that has the keys carries its
--- caret: when the caret is past the field's width the line starts that
--- many cells to the left, so that the caret, and what is typed, stay in
--- view.
-fn emittext i int, parent u32, x0 i32, y i32 = {
-  use std.text.departure
-  let me = els[i].key
-  var x = x0
-  if els[i].caret > 0 then {
-    let p = els[i].parent
-    let room = els[p].w - 2 * padw p
-    let past = (els[i].caret - 1) * departure.CELLW + 1 - room
-    if past > 0 then x = x0 - i32 ((past + departure.CELLW - 1) / departure.CELLW * departure.CELLW)
-  }
-  let cols = columns i
-  let lineheight = els[i].lineheight
-  let top = y + i32 ((lineheight - departure.CELLH) / 2)
-  var s = els[i].off
-  let e = s + els[i].len
-  var line = 0
-  while s < e {
-    let end, next = breakline pool s e cols
-    var c = s
-    var piece = 0
-    while c < end {
-      let n = min 256 (end - c)
-      let node = scene.Node { kind = scene.Text, parent = parent, x = f32 (x + i32 ((c - s) * departure.CELLW)), y = f32 (top + i32 (line * lineheight)), color = els[i].color, resource = fontname }
-      if queue (claim (mix me (u64 (16 + line * 64 + piece))) me) node c n then want i
-      c = c + n
-      piece = piece + 1
-    }
-    line = line + 1
-    s = next
-  }
-  if els[i].caret > 0 then {
-    let n = scene.Node { kind = scene.Box, parent = parent, x = f32 (x + i32 ((els[i].caret - 1) * departure.CELLW)), y = f32 y, w = 1, h = f32 departure.CELLH, color = els[i].color }
-    let _ = queue (claim (mix me 3) me) n 0 0
-  }
-}
-
 -- The nodes no element named in this description go: a delete each,
 -- but for those under a node that goes too, which go with it. A box's
 -- own group that says where it goes out to (Box's exitx, exity) is put
@@ -2277,8 +2018,8 @@ fn describe body (fn) = {
   relist = false
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   saidlost = lost > 0
-  if poolcut && !saidpool then print "ui: more than 262144 bytes of text in a description: the rest is cut\n"
-  saidpool = poolcut
+  if latin.textcut && !saidcut then print "ui: more than 65536 bytes of text in a description: the rest is cut\n"
+  saidcut = latin.textcut
   if cutrows > 0 && !saidlong then print "ui: a list of more than 16777216 units: its last " cutrows " rows are not shown\n"
   saidlong = cutrows > 0
   let t1 = cpuTicks ()
@@ -2371,7 +2112,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   reconcileticks = cpuTicks () - started
 }
 
-fn payload o ref Out -> str = if o.n.kind == scene.GlyphRun then latin.placements[o.off..o.off + o.len] else pool[o.off..o.off + o.len]
+fn payload o ref Out -> str = latin.placements[o.off..o.off + o.len]
 
 -- A new description: the root, the window's size, open; what it reads
 -- of the inputs that wait (readinputs).
@@ -2382,7 +2123,6 @@ fn begin = {
   wantrow = -1
   cutrows = 0
   kepttop = 0
-  kepttexttop = 0
   keptliststop = 0
   nlookers = 0
   said = -1
@@ -2392,8 +2132,6 @@ fn begin = {
   count = 1
   sunk = 0
   lost = 0
-  pooltop = 0
-  poolcut = false
   current = 0
   haskey = false
   els[0] = El { kind = BoxElement, parent = -1, key = 1, press = true, b = Box { w = max 1 winw, h = max 1 winh } }
@@ -2450,7 +2188,7 @@ fn window -> Window = {
 
 -- The window on a Channel to the compositor that the program was handed,
 -- out and inbox its two ends: the ring made and sent, the tile's size
--- asked, the font and the icons sent. Ends the cell when there is no
+-- asked, the icons sent. Ends the cell when there is no
 -- compositor at the other end.
 fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
   let ring = try memcreate scene.RING_SIZE
@@ -2460,15 +2198,14 @@ fn windowon out wchan scene.Msg, inbox rchan scene.Msg -> Window = {
   try send out (encode scene.Up { kind = scene.MsgInfo })
   let info = try decode scene.Info (try recv inbox)
   if info.kind != scene.MsgInfo then panic "ui: FAILED: opening the scene: run beside the compositor, as its client\n"
-  start info (font.send (clone out)) (icons.send (clone out))
+  start info (icons.send (clone out))
   Window { out = out, inbox = inbox, remote = Some Ring { ring, bytes } }
 }
 
-fn start info scene.Info, font arr 32 byte, icons arr 32 byte = {
+fn start info scene.Info, icons arr 32 byte = {
   winw = int info.w
   winh = int info.h
   mycell = int info.cell
-  fontname = font
   iconname = icons
   if sent.len == 0 then push sent Sent { n = scene.Node { kind = scene.Group } }
   freehead = 0

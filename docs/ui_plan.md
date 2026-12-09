@@ -165,10 +165,11 @@ pointer's messages. Playbit Engine moved its canvas commands from
 integer pixels to `f32` for the reason that matters here: a slow-moving
 disc stepped by whole pixels. Floats also let a host scale a scene. The
 record changed shape once, under the ring magic `RIN3`: a node is 192
-bytes, of which six words are spare and zero. A spring's bounce took the
-seventh. The steps below name the rest: a box's blur, a group's opacity,
-an effect's id and seed. A field a node's kind does not name is refused
-unless it is zero, so a client that never knew a field never set it.
+bytes, of which five words are spare and zero. A spring's bounce took the
+seventh and what a glyph run says the sixth. The steps below name the
+rest: a box's blur, a group's opacity, an effect's id and seed. A field a
+node's kind does not name is refused unless it is zero, so a client that
+never knew a field never set it.
 
 An instance is 128 bytes, so a part of `std.paint`'s 393,216 staged
 bytes holds 3,072 instances in place of 6,144.
@@ -411,8 +412,11 @@ give that API structure ([the kit](home.md#5-the-kit-stdui)):
   `std.ui.list`. Its rows are one height. Rows of their own heights, a
   conversation's, are still described whole.
 - A keyed block whose version did not change is not run, and its nodes
-  stay: `std.ui.memo`. It holds no rich text yet, which the kit shapes
-  anew at each description, so a conversation's bubbles are not kept.
+  stay: `std.ui.memo`. A text in it keeps its shaped line.
+- Text is Inter Variable at the design's one size, shaped in the
+  program and sent as glyph runs: a line is shaped once and kept by
+  its element's key while it says the same
+  ([the kit](home.md#5-the-kit-stdui), "Text").
 - A box with a curve is a group of its own in the scene and moves with
   what is in it. It says where it comes in from and goes out to, and
   the scene takes it when it has gone (3.4). **Debt:** a box shown
@@ -505,6 +509,15 @@ Decided by Rasmus on 2026-12-06:
 - The design is Home's in Figma. A gallery program is built, and it is
   `sys.ui_gallery`.
 - This plan is a project of its own.
+
+Decided by Rasmus on 2026-12-07:
+
+- The kit's text is Inter Variable, as Home's design has it. The
+  pixel-font labels the kit began with are gone.
+- A glyph run says text in its payload, after its placements, a word
+  of the node record saying how many bytes (`said_size`, docs/m4.md
+  5): the inspector's tree reads what is on screen as text. The kit's
+  first run of a row says the row.
 
 Open:
 

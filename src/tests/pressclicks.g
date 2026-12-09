@@ -53,7 +53,7 @@ global rown int
 global rowpress arr 4 u32
 global hidebutton bool
 global scrollmode bool
-global rich std.ui.latin.Field
+global rich std.ui.Field
 global latinfield u32
 
 const KEY_X u32 = 45
@@ -61,7 +61,7 @@ const KEY_X u32 = 45
 fn main = {
   use std.ui
   var name = arr 32 byte
-  ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 400, h = 100 } name name
+  ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 400, h = 100 } name
   frame ()
   assert button != 0 && fielda != 0 && fieldb != 0
   for _ in 0..3 { click button }
@@ -169,14 +169,14 @@ fn vanishing = {
   assert clicks == 0 && std.ui.held == 0
 }
 
--- A latin field of a line longer than it, its caret at the end, so that
+-- A field of a line longer than it, its caret at the end, so that
 -- it is scrolled: one click at its right edge, and then a click at its
 -- left edge and one at its right before one description. The field shows
 -- the line's last characters, so a click at its right edge lands among
 -- them, not near the start as it would without the scroll.
 fn scrolledfield = {
   scrollmode = true
-  rich = std.ui.latin.Field { }
+  rich = std.ui.Field { }
   for c in LONG {
     rich.text[rich.len] = c
     rich.len = rich.len + 1
@@ -283,7 +283,7 @@ const INK u64 = 0x3C00000000000000
 fn view = {
   use std.ui
   if scrollmode then {
-    let _ = ui.latin.field 4 (ref rich) ui.Box { w = int LWIDTH, h = 24 } INK "" 0 0 { _ => }
+    let _ = ui.field 4 (ref rich) ui.Box { w = int LWIDTH, h = 24 } INK
     return
   }
   if rowsmode then {

@@ -83,7 +83,7 @@ fn kindicon kind data.EntryKind -> std.ui.icons.Icon = if kind == data.Namespace
 fn title s str, n int = {
   use std.ui
   ui.box ui.Box { row = true, h = ROW, gap = GAP, across = ui.Center } {
-    ui.text s BLACK
+    ui.title s BLACK
     if n >= 0 then ui.text (num "" n) GREY
   }
 }
@@ -155,13 +155,24 @@ fn note s str = {
   ui.box ui.Box { row = true, w = ui.FILL, along = ui.Center } { ui.text s GREY }
 }
 
--- The cells s takes when drawn: the kit draws a character of several
--- bytes in one cell, so the bytes that go on in a character, 128 to 191,
--- are not counted (bubble counts a line the same way).
-fn cells s str -> int = {
-  var n = 0
-  for c in s { if c < 128 || c >= 192 then n = n + 1 }
-  n
+-- How wide text s is in units (std.ui.wide), kept for the last four
+-- texts asked of at most 256 bytes: the top bar asks the same names at
+-- every description, and shaping them each time would cost.
+type Wide = rec text buffer 256 byte, w int
+
+global wides arr 4 Wide
+global nextwide int
+
+fn wide s str -> int = {
+  for i in 0..4 { if wides[i].w > 0 && data.same wides[i].text s then return wides[i].w }
+  let w = std.ui.wide s
+  if s.len > 256 then return w
+  let k = nextwide
+  nextwide = (nextwide + 1) % 4
+  wides[k].text = buffer 256 byte
+  data.addsummary (ref wides[k].text) s
+  wides[k].w = w
+  w
 }
 
 fn min a int, b int -> int = if a < b then a else b

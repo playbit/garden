@@ -1,5 +1,9 @@
 -- CPU layout and mask readback in a cell with only its boot console.
 -- Overlong A, a surrogate and a value past U+10FFFF each fall back byte by byte.
+-- The fixed-cell cases lay out on a face of code points 32 to 126 in
+-- cells of 3 by 4, the baseline under row 2, its ink one pixel of A at
+-- row 0, column 1 and one of ! at row 2, column 1; a cell's pixel at
+-- row y, column x is at ((y * 95 + id) * 3 + x) * 4.
 fn main = {
   use std.text
   shaped "AV" "AV"
@@ -41,18 +45,18 @@ fn main = {
   outlines ()
   fontoutlines ()
   maxoutline ()
-  var pixels = arr 37240 byte
-  pixels[3] = 73
-  text.departure.atlas pixels
-  let face = text.bundled ()
+  let face = text.Face { 3, 4, 3, 32, 95 }
+  var pixels = arr 4560 byte
+  pixels[((0 * 95 + 33) * 3 + 1) * 4 + 3] = 255
+  pixels[((2 * 95 + 1) * 3 + 1) * 4 + 3] = 255
   var glyphs = arr 12 text.Glyph
   let empty = text.layout face pixels "" glyphs
   assert empty.advance == 0 && empty.count == 0 && empty.right == 0
   let spaces = text.layout face pixels "  " glyphs
-  assert spaces.advance == 14 && spaces.right == 0
+  assert spaces.advance == 6 && spaces.right == 0
   let line = text.layout face pixels "A!" glyphs
-  assert line.advance == 14 && line.count == 2 && line.top < 0 && line.right > 7
-  assert glyphs[0].id == 33 && glyphs[1].x == 7 && glyphs[1].offset == 1 && glyphs[1].y == -11
+  assert line.advance == 6 && line.count == 2 && line.left == 1 && line.top == -3 && line.right == 5 && line.bottom == 0
+  assert glyphs[0].id == 33 && glyphs[1].x == 3 && glyphs[1].offset == 1 && glyphs[1].y == -3
   var atlas = arr 16 byte
   atlas[3] = 128
   atlas[15] = 255
@@ -79,7 +83,7 @@ fn main = {
   shaped "malformed" bad
   shaped "truncated" encoded
   let invalid = text.layout face pixels bad glyphs
-  assert invalid.count == 10 && invalid.advance == 70
+  assert invalid.count == 10 && invalid.advance == 30
   for i in 0..9 { assert glyphs[i].offset == i && glyphs[i].id == face.count - 1 }
   assert glyphs[9].offset == 9 && glyphs[9].id == 33
   bad[6] = 0x8F

@@ -6,7 +6,7 @@ global copyhash bool
 global wantpaste bool
 global composer u64
 global thread int
-global requested std.ui.latin.Field
+global requested std.ui.Field
 global gesture u32
 global sequence u32
 global pasteid u32
