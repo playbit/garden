@@ -711,10 +711,12 @@ endif
 # A program names each blob by its id, and init starts it only with the
 # bytes of that id. So a blob constant in src/ holds the id of each file of
 # the catalog in src/, or init refuses each program that names an older id
-# for the file. The definition, of a str or a slice byte, is matched from
-# the start of its line, as the formatter writes it, so that no comment
-# counts; another spacing is refused. Only in the files the compiler reads,
-# whose names and directories' names do not begin with a dot. Checked before
+# for the file. The definition, its type written str or slice byte, is
+# matched from the start of its line, as the formatter writes it, so that no
+# comment counts; another spacing, or an alias for the type, is refused. Only
+# in the files the compiler reads, whose names and directories' names do not
+# begin with a dot: grep takes the last of its rules that matches a name, so
+# the excludes stay after the include. Checked before
 # the catalog is written, after each change in src/ and by test-host, which
 # CI runs. After the formatter, which rewrites a file in place. The web
 # target's shader has its own check, above.
