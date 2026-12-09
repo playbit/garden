@@ -220,7 +220,8 @@ fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = 
   blobs.Ok, id
 }
 
--- A cached carrier's ID binds its zero times, exact size and raw digest.
+-- Hash the blob's whole payload and require the expected descriptor. A
+-- cached carrier's ID binds its zero times, exact size and raw digest.
 fn local expected ref blobs.Pin -> blobs.Result = locallive expected { true }
 
 fn locallive expected ref blobs.Pin, live (fn -> bool) -> blobs.Result = {

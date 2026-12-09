@@ -507,13 +507,13 @@ ranges. The complete raw digest was checked when the blob was sealed,
 imported or fetched. It is checked again before a durable retention
 receipt, and where a public blob is read without a file handle. The
 store checks each 2 MiB block against its hash where it is read, and a
-block that fails answers `Damaged`. `std.fs.read` copies
-small ranges. `std.fs.maprange`
-returns up to 2 MiB of a pinned body in one Memory object and reports
-the exact byte count at EOF. Long-lived readers can use `memread` on each
-reply without consuming mapping addresses. A caller can reuse a 2 MiB input window with
-`std.fs.writememory`. `sys.fs.blobs` retains its 64 KiB sequential append
-and range interfaces, and reads flat records created by earlier versions.
+block that fails answers `Damaged`. `std.fs.read` copies small ranges.
+`std.fs.maprange` returns up to 2 MiB of a pinned body in one Memory
+object and reports the exact byte count at EOF. Long-lived readers can
+use `memread` on each reply without consuming mapping addresses. A
+caller can reuse a 2 MiB input window with `std.fs.writememory`.
+`sys.fs.blobs` retains its 64 KiB sequential append and range
+interfaces, and reads flat records created by earlier versions.
 [Descriptor and local placement](store.md#private-records-and-local-blobs)
 
 ```mermaid
