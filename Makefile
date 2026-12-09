@@ -713,7 +713,9 @@ sv-reachable:
 
 # Immutable, public blobs distributed with the system. The source cell serves
 # the others from the file system's public blobs.
-SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon-root-ca-4.der
+SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon-root-ca-4.der \
+    src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl src/std/paint/emoji-resolve.wgsl \
+    src/std/outline/gpu.wgsl src/std/text/colr.wgsl
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
