@@ -132,5 +132,5 @@ the cell runtime or `tests/hello` is built from.
 - What of the static data is ever written. A scene that has no canvas
   writes none of its megabyte.
 - A list near its 256 KiB on a display, a window's surface, or the Pi.
-- Text on a canvas beside text as nodes: the chart's four labels are
+- Text on a canvas beside text as nodes: the chart's five labels are
   shaped by the program at each drawing, and nothing here times that.

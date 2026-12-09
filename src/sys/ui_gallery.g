@@ -628,7 +628,8 @@ fn chart seed int = {
 -- nodes: the canvas is one node, and they are its display list, which
 -- the scene paints. The block is run when the canvas's version is not
 -- what it was drawn with, here the number of its data, so moving the
--- chart draws nothing anew.
+-- chart draws nothing anew: Move puts a spacer before the box the
+-- chart is in, and that box goes to its new place by its curve.
 fn charts = {
   use std.ui
   heading "A chart, drawn on a canvas"
@@ -645,10 +646,13 @@ fn charts = {
     ui.text (number chartdrawn) INK
     ui.text (if chartdrawn == 1 then "time" else "times") GREY
   }
-  ui.box ui.Box { padx = (if chartaside then 120 else 0), curve = std.scene.EaseOut, duration = 300 } {
-    ui.canvas 610 560 220 (u64 chartdata) {
-      chartdrawn = chartdrawn + 1
-      chart chartdata
+  ui.box ui.Box { row = true } {
+    ui.rect ui.Box { w = (if chartaside then 120 else 0) }
+    ui.box ui.Box { curve = std.scene.EaseOut, duration = 300 } {
+      ui.canvas 610 560 220 (u64 chartdata) {
+        chartdrawn = chartdrawn + 1
+        chart chartdata
+      }
     }
   }
 }
