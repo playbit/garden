@@ -478,7 +478,7 @@ fn mapbody info std.fs.FileInfo -> std.fs.Reply = {
 -- its own Memory. There is no suspension point between those operations.
 global mapchunk arr blobs.CHUNK byte
 
-fn mapbytes owner int, info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
+fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
   use std.fs
   let n = load int info.descriptor 8
   if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
@@ -489,7 +489,6 @@ fn mapbytes owner int, info std.fs.FileInfo, offset int, count int -> std.fs.Rep
   let pages = if size == 0 then 1 else (size + 4095) / 4096
   if let mem = memcreate (pages * 4096) then {
     var pin = blobs.Pin { info.blob, info.descriptor }
-    let lease = leaseindex owner
     var p = 0
     while p < size {
       let end = if size - p > blobs.CHUNK then p + blobs.CHUNK else size
@@ -497,10 +496,7 @@ fn mapbytes owner int, info std.fs.FileInfo, offset int, count int -> std.fs.Rep
       if read != blobs.Ok then return fs.Reply { status = status read }
       if !memwrite mem p mapchunk[0..end - p] then return fs.Reply { status = fs.Full }
       p = end
-      if p < size && p % fs.WINDOW == 0 then {
-        yield ()
-        if lease >= 0 && leases[lease].retired then return fs.Reply { status = fs.Denied }
-      }
+      if p < size && p % fs.WINDOW == 0 then yield ()
     }
     return fs.Reply { info = info, count = (if count == 0 then 0 else size), memory = Some (clone mem) }
   }
@@ -767,7 +763,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
       if checked != fs.Ok then return fs.Reply { status = checked }
     }
     if q.op == fs.MAP && q.offset == 0 && q.count == 0 then return mapbody info
-    if q.op == fs.MAP then return mapbytes owner info q.offset q.count
+    if q.op == fs.MAP then return mapbytes info q.offset q.count
   }
   if q.op != fs.GET && q.op != fs.PUT then return fs.Reply { status = fs.Invalid }
   if q.offset < 0 || q.count < 0 then return fs.Reply { status = fs.Invalid }
@@ -850,7 +846,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     } else if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
-        if port.payload && request.offset == 0 && request.count == 0 then reply = mapbody info else if port.payload then reply = mapbytes owner info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
+        if port.payload && request.offset == 0 && request.count == 0 then reply = mapbody info else if port.payload then reply = mapbytes info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
       }
       if keeper.owner != 0 && !authorized owner then {
         keeper.retired = true

@@ -145,7 +145,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   var public = blobs.same descriptor[0..8] "GRDNBLB1" && length >= 0 && length <= MAP_MAX
   for i in 16..32 { if descriptor[i] != 0 then public = false }
   if !public then return fs.Reply { status = fs.Damaged }
-  if q.op == fs.SHARE_MAP then return mapbytes 0 fs.FileInfo { blob = id, descriptor = descriptor } 0 0
+  if q.op == fs.SHARE_MAP then return mapbytes fs.FileInfo { blob = id, descriptor = descriptor } 0 0
   if !cached then {
     let kept = assets.marker receipt "GRDNSHR1"
     if kept != fs.Ok then return fs.Reply { status = kept }
