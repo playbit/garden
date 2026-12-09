@@ -179,6 +179,8 @@ fn shownfrom t int, panelwidth int -> int = {
 -- The scene nodes of what has been described so far: the main view, the
 -- top bar and whatever of the panel came before the conversation. An
 -- inspector diagnostic is one text element but can take many packets.
+-- A secret's dots are all counted, though the kit puts only those in
+-- view: which those are the layout says, after the description.
 fn chromenodes -> int = {
   use std.ui
   var nodes = 0

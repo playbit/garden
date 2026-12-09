@@ -155,6 +155,7 @@ fn kept packet str = {
         wipe ()
         pending = false
         error = Unkept
+        wish = 2
       } else unavailable ()
     } else if reply.status == vault.Full then {
       depositing = false

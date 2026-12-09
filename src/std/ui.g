@@ -291,7 +291,9 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- is in it away, 0 for nothing to 1 for all of it, as of one thing:
 -- what overlaps in it does not show through itself (cell/scene.h,
 -- "Scopes"). A box that has a curve fades by it. What is faded takes
--- the pointer as it did.
+-- the pointer as it did. keyed is the colour of a field's box while
+-- the field has the keys, in place of color, as hover and pressed are
+-- a pressable's looks; on a box that is no field's it is nothing.
 type Box = rec
   row bool,
   w int,
@@ -373,7 +375,7 @@ type Field = rec
 -- of those, one whose Enter submits and whose Shift-Enter breaks the
 -- line, where Enter breaks it and Cmd-Enter submits; and a secret,
 -- drawn as dots, of which nothing is shaped or said to the scene and
--- no undo step kept.
+-- no undo step kept. A secret is one line.
 const FIELD_MULTI u32 = 1
 
 const FIELD_ENTER u32 = 2
@@ -831,7 +833,9 @@ global relist bool = false
 -- when that changes, or a hash of it. The block is run all the same
 -- when the pointer is on a press in it that watches it (Box's watch),
 -- or a press or a click is on one in it, or a field in it has the
--- keys, or was at the description before; when keys wait to be read;
+-- keys, or was at the description before, or is one of many lines,
+-- whose rows are for a room the layout says after it; when keys wait
+-- to be read;
 -- when a list asked for rows, or a list in it that was scrolled has no
 -- node in the scene any more; and when the description has no room
 -- left for its text, or an element before it that the program gave the
@@ -2471,6 +2475,9 @@ fn again = {
 -- keys that wait do.
 -- The keys the description leaves go with it, unless a field stopped at
 -- an Enter before them: they wait for the next frame, which is due.
+-- A description whose layout gives a field another room than it was
+-- described with is run once more, with that room and without the
+-- keys the first run left, which the program has read (latin.field).
 -- The description laid out, its nodes compared with what the compositor
 -- holds and what differs sent, then a present.
 -- No id was free for a node while nodes of the last description that
@@ -2552,7 +2559,7 @@ fn describe body (fn) = {
       if edit.roomed wrapids[q] (els[wraps[q]].w - 2 * padw wraps[q]) then rewrap = true
     }
     if !rewrap then break
-    if pass == 1 then changed = true
+    if pass == 1 then changed = true else if !waiting then keyn = 0
   }
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
   if drawlost && !saiddrawlost then print "ui: more than 262144 bytes of draws on a canvas: the rest are not drawn\n"

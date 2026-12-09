@@ -13,6 +13,7 @@
 -- run: uifields: a copy and a cut gave the program the chord, the key's gesture and the text selected, a cut then taking it out, and a paste the gesture alone; a cut in a field with no clipboard took nothing out; a paste in the field's block went in before the keys after it; one outside any description went into a field without the keys and made the window due; and a secret gave nothing
 -- run: uifields: a field was a box that takes the pointer and a clip with its row in it, its hint while empty, a caret in the field's colour or a selection only with the keys, each change the fewest puts; a secret was dots and said nothing, in its keyed colour while it had the keys
 -- run: uifields: a field of many lines was as high as its rows between 40 and 80, wrapped at the room its box left, was laid out anew in the same frame when the box became narrower and for a text as long that its program set or wrote, and scrolled to its caret
+-- run: uifields: a field of many lines was as high as a key left its rows in that key's frame, six of them were each laid out for their own room, one in a kept block too, and no description was due after; a line was scrolled to its caret in the frame it was first described and in the one its box became wider; and a description run once more for a room gave the program its keys once
 -- run: uifields: a text the program set or wrote with another version was the one shown and undid nothing, its own selection was shown and brought to graphemes' edges, a length past its array was the array's, a set of too much was refused, and a line was scrolled to the caret its program put and back for a shorter text
 -- run: uifields: what was typed into a field was undone there, and done again, after another field had the keys and was typed into, and a field that lost the keys ended the step being typed
 -- run: uifields: a press on a field gave it the keys and put its caret, the pointer moved with the button held selected, a second press in time took a word and a third all, and a press, a move and a release before one description selected the same
@@ -29,6 +30,10 @@ global c std.ui.Field = std.ui.Field { flags = std.ui.FIELD_SECRET }
 global ctext arr 32 byte = arr 32 byte
 global n std.ui.Field = std.ui.Field { flags = std.ui.FIELD_MULTI }
 global ntext arr 1024 byte = arr 1024 byte
+global e std.ui.Field = std.ui.Field { }
+global etext arr 64 byte = arr 64 byte
+global notes arr 5 std.ui.Field = arr 5 std.ui.Field
+global pages arr 320 byte = arr 320 byte
 global lines buffer 256 byte = buffer 256 byte
 global board buffer 64 byte = buffer 64 byte
 global kept buffer 64 byte = buffer 64 byte
@@ -37,13 +42,20 @@ global heard buffer 1024 byte = buffer 1024 byte
 -- What the view does: which field takes the keys at the next
 -- description (1 to 4), whether the first field is described, whether
 -- the second has a hint, whether a submit sets the text and describes
--- again, and how wide the field of many lines is.
+-- again, and how wide the field of many lines is. Whether five more
+-- fields of many lines are described, the last in a kept block, and a
+-- line more of its own width; and whether the program leaves the keys
+-- it read where they are.
 global grabs int = 0
 
 global hide bool = false
 global hinting bool = false
 global redescribe bool = false
 global nwide int = 200
+global many bool = false
+global extra bool = false
+global ewide int = 60
+global leaves bool = false
 
 -- What the view saw: the button's clicks, each field's submits, the
 -- keys that were the program's, and the clipboard chords with what
@@ -86,6 +98,7 @@ fn main = {
   clipboard ()
   nodes ()
   grows ()
+  rooms ()
   writes ()
   steps ()
   pointer ()
@@ -100,7 +113,7 @@ fn view = {
   if k > 0 then {
     read = read + k
     lastread = ui.keycodes[k - 1]
-    ui.used k
+    if !leaves then ui.used k
   }
   let p = ui.press 9 ui.Box { w = 50, h = 20, color = 9 } { _ => }
   if p.clicked then clicks = clicks + 1
@@ -140,6 +153,20 @@ fn view = {
     push lines 32
     nsubmits = nsubmits + 1
     let _ = ui.set (ref n) ntext ""
+  }
+  if many then {
+    ui.box ui.Box { row = true, gap = 2 } {
+      for i in 0..4 {
+        let _ = ui.field (10 + i) (ref notes[i]) pages[i * 64..i * 64 + 64] ui.Box { w = 70, minh = 24, padx = 4, pady = 4, color = u64 (30 + i) } INK
+      }
+      ui.memo 20 1 ui.Box { w = 70 } {
+        let _ = ui.field 14 (ref notes[4]) pages[256..320] ui.Box { w = ui.FILL, minh = 24, padx = 4, pady = 4, color = 34 } INK
+      }
+    }
+  }
+  if extra then {
+    take 5
+    let _ = ui.field 5 (ref e) etext ui.Box { w = ewide, h = 24, padx = 4, color = 15 } INK
   }
 }
 
@@ -189,6 +216,10 @@ fn fresh = {
   hinting = false
   redescribe = false
   nwide = 200
+  many = false
+  extra = false
+  ewide = 60
+  leaves = false
   clicks = 0
   submits = 0
   bsubmits = 0
@@ -693,6 +724,71 @@ fn grows = {
   assert joined == 4 && (boxof 14).h == 72 && hears (scrollof (clipof (boxof 14)).id).id 3 "gggg hhhh" INK
   fresh ()
   print "uifields: a field of many lines was as high as its rows between 40 and 80, wrapped at the room its box left, was laid out anew in the same frame when the box became narrower and for a text as long that its program set or wrote, and scrolled to its caret\n"
+}
+
+-- The room a field is described for is the one the layout gave it, in
+-- the description that shows it. A field of many lines that hugs its
+-- rows is as high as the keys of a description left them, in that
+-- description. More fields of many lines than have their rows kept are
+-- each laid out for their own room, one in a kept block too, and the
+-- descriptions come to an end. A line first described with the keys
+-- and a text wider than its box is scrolled to its caret, and so is
+-- one whose box became another width. The description run once more
+-- for a room does not give the program the keys it read a second
+-- time.
+fn rooms = {
+  use std.ui
+  let _ = ui.set (ref n) ntext "1\n2"
+  grabs = 4
+  frame ()
+  assert (boxof 14).h == 40
+  key ui.KEY_ENTER 0
+  frame ()
+  assert n.len == 4 && (boxof 14).h == 56 && (scrollof (clipof (boxof 14)).id).contenth == 48
+  key ui.KEY_BACKSPACE 0
+  frame ()
+  assert n.len == 3 && (boxof 14).h == 40
+  fresh ()
+  for i in 0..5 {
+    notes[i] = ui.Field { flags = ui.FIELD_MULTI }
+    let _ = ui.set (ref notes[i]) pages[i * 64..i * 64 + 64] "aaaa bbbb cccc dddd"
+  }
+  many = true
+  ui.again ()
+  frame ()
+  assert !ui.changed
+  for round in 0..2 {
+    for i in 0..5 {
+      let rows, room = rowsof (ref notes[i]) pages[i * 64..i * 64 + 64]
+      if rows != 4 || room != 62 || (boxof (u64 (30 + i))).h != 72 then {
+        print "uifields: field " i " of five has " rows " rows for a room of " room " in a box " (int (boxof (u64 (30 + i))).h) " high, round " round "\n"
+        panic "uifields: FAILED: a field of many lines beside four others was not laid out for its room\n"
+      }
+    }
+    ui.again ()
+    frame ()
+    assert !ui.changed
+  }
+  fresh ()
+  let _ = ui.set (ref e) etext "aaaa bbbb cccc dddd eeee"
+  extra = true
+  grabs = 5
+  frame ()
+  let _, first = boxes (clipof (boxof 15)).id 1 16
+  assert has 15 && e.scrollx > 0 && int first.x <= 60 && int first.x >= 50 && !ui.changed
+  ewide = 120
+  ui.again ()
+  frame ()
+  let _, wider = boxes (clipof (boxof 15)).id 1 16
+  assert (boxof 15).w == 120 && e.scrollx > 0 && int wider.x <= 120 && int wider.x >= 110 && !ui.changed
+  fresh ()
+  leaves = true
+  key KEY_A 0
+  nwide = 80
+  frame ()
+  assert read == 1 && (boxof 14).w == 80
+  fresh ()
+  print "uifields: a field of many lines was as high as a key left its rows in that key's frame, six of them were each laid out for their own room, one in a kept block too, and no description was due after; a line was scrolled to its caret in the frame it was first described and in the one its box became wider; and a description run once more for a room gave the program its keys once\n"
 }
 
 -- The program's own writes between descriptions. A text it set

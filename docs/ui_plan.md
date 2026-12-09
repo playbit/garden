@@ -437,9 +437,9 @@ editor's, where they were worked out.
 **What a key costs.** A key in a field is a turn of the program: the
 kit edits the bytes, lays out the paragraph the edit is in and
 describes the window, of which the kept blocks and the rows out of
-view are not run (3.11). [Measured](measurements/ui-fields.md): 24 to
-38 µs of editing in 64 KiB of short paragraphs, and 19 ms where the
-64 KiB are one paragraph.
+view are not run (3.11). [Measured](measurements/ui-fields.md): 23 to
+40 µs of editing in 64 KiB of short paragraphs, and 18 to 19 ms where
+the 64 KiB are one paragraph.
 
 **Collaborative editing** is not in version 1. With the text in the
 program there is no second copy to keep in step: an edit from

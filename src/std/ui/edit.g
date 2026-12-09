@@ -8,12 +8,12 @@
 -- One field is worked on at a time, ed, between bind and unbind, and
 -- the functions take its text as a view:
 --
---     bind f t coord room         field f, its text t, is the one worked on
+--     bind f t coord              field f, its text t, is the one worked on
 --     key t code mods time        a key, applied: what the caller has to do about it
 --     press t x y clicks, drag    a press at a place of the field, and the pointer moved with it held
 --     paste t s time              the person's text in place of the selection
 --     rowof, xat, hit             where things are, for what draws the rows
---     unbind f t                  the field's record is what ed came to
+--     unbind f                    the field's record is what ed came to
 --
 -- A position is a byte offset on a grapheme's edge. The selection is an
 -- anchor and a head, the caret where they are equal. A row is what one
@@ -27,17 +27,20 @@
 -- many such fields have their rows kept: those in view, a composer and
 -- an editor beside it. A fifth described takes the rows of the one
 -- described longest ago, and both are then laid out at each
--- description.
+-- description. WANTS is of how many fields the room is known (roomed):
+-- those the layout can be asked about in one description.
 const TEXT int = 65536
 
 const ROWS int = 4096
 const KEPT int = 4
+const WANTS int = 8
 
 -- What a field is, std.ui.Field's flags: MULTI has many lines, wrapped
 -- at its width, where a field has one; ENTER, of a MULTI field, has
 -- Enter submit and Shift-Enter break the line, where Enter breaks it
 -- and Cmd-Enter submits; SECRET is drawn as dots, nothing of it shaped
--- or said, and keeps no undo step.
+-- or said, and keeps no undo step. A secret is one line: bind ends a
+-- program whose field is both MULTI and SECRET.
 const MULTI u32 = 1
 
 const ENTER u32 = 2
@@ -115,10 +118,17 @@ type Laid = rec
   len int,
   room int,
   coord int,
-  rows int,
-  want int
+  rows int
 
 global laid arr 4 Laid = arr 4 Laid
+
+-- The room the layout last gave a field, in units, by the field's id,
+-- and the description that told it last: of WANTS fields, the one told
+-- longest ago making way for another. Apart from the rows kept, so
+-- that a field whose rows made way is still laid out for its room.
+type Want = rec id u64, room int, stamp int
+
+global wants arr 8 Want = arr 8 Want
 global nextid u64 = 0
 
 -- An em and a line's height: the kit's one size (std.ui.latin).
@@ -358,6 +368,12 @@ fn wraps t view byte = {
 
 -- ---- Edits ----
 
+-- How many edits were made here, to any field's text, a key's, a
+-- paste's and an undo's alike: a program that waits for an answer
+-- about a field, a clipboard's, knows by it that no text is another
+-- than it was when it asked (its own writes it knows).
+global edits int = 0
+
 -- Whether s is text a field holds: UTF-8, no control of either block
 -- but the line feed of a multi-line field and the tab, and neither of
 -- the two separators that end a line where a line feed is not meant
@@ -388,14 +404,16 @@ fn takes lo int, hi int, s str -> bool = {
 -- the edit was; a drag of the field ends, its press's positions being
 -- of the text as it was. The paragraphs the edit is in are laid out
 -- anew, and all of the text when its rows are as many as a field has,
--- or would be: the last row then holds the rest (layout). What a
--- shorter text leaves after its end is erased, and the paragraphs
--- where they were laid out.
+-- or would be: the last row then holds the rest (wraps). A field of one
+-- line has one row, all of its text, a line feed its program wrote
+-- into it too. What a shorter text leaves after its end is erased, and
+-- the paragraphs where they were laid out.
 fn splice t view byte, lo int, hi int, s str -> bool = {
   let f = ref ed
   assert lo >= 0 && lo <= hi && hi <= f.len
   let length = f.len - (hi - lo) + s.len
   if !takes lo hi s then return false
+  edits = edits + 1
   if dragof == ed.key then dragging = 0
   let p0 = parastart t lo
   let oldend = paraend t hi
@@ -422,6 +440,10 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   if delta < 0 then erasebytes t[length..f.len]
   erasebytes scratch[0..n]
   f.len = length
+  if f.flags & MULTI == 0 then {
+    rows[ed.base] = Row { 0, u32 length }
+    return true
+  }
   if whole then {
     wraps t
     return true
@@ -445,15 +467,19 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   true
 }
 
--- Position p of the field, a code point's edge, or the first edge of a
--- grapheme after it where an edit left it inside one: what was put in
--- before a mark joins it. Two ASCII bytes have an edge between them, a
--- field having no carriage return.
+-- Position p of the field where it is a grapheme's edge, and the first
+-- such edge after it where it is inside one: where an edit left it
+-- before a mark that joins what was put in, or where a program wrote
+-- it, inside a character's bytes too. Two ASCII bytes have an edge
+-- between them, a field having no carriage return.
 fn snap t view byte, p int -> int = {
   let f = ref ed
   if p <= 0 || p >= f.len then return p
   if t[p] < 128 && t[p - 1] < 128 then return p
-  nextat t (prevat t p)
+  var q = p
+  while q > 0 && p - q < 3 && t[q] & 192 == 128 { q = q - 1 }
+  let e = nextat t (prevat t q)
+  if e < p then nextat t e else e
 }
 
 -- ---- Undo ----
@@ -721,9 +747,6 @@ fn reveal t view byte = {
   if x + 64 > f.scrollx + f.room then f.scrollx = x + 64 - f.room
   f.scrollx = most 0 (least f.scrollx (wide - f.room))
 }
-
--- How high the field's text is, in units: its rows.
-fn height -> int = ed.rows * LINE
 
 -- ---- The selection ----
 
@@ -1013,6 +1036,7 @@ global pasted arr 65536 byte = arr 65536 byte
 global dragging int = 0
 
 global dragof u64 = 0
+global dragversion u64 = 0
 global drag0 int = 0
 global drag1 int = 0
 
@@ -1032,8 +1056,10 @@ fn point t view byte, x int, y int -> int, int, int = {
 
 -- What a drag by words takes at the point: the word the grapheme there
 -- is in, the grapheme where it is in none, and past a row's text the
--- last word of the row.
+-- last word of the row. All of a secret, which is one word wherever
+-- the point is.
 fn wordunder t view byte, r int, p int, under int -> int, int = {
+  if ed.flags & SECRET != 0 then return 0, ed.len
   if under >= 0 then {
     let a, b = wordat t under
     return a, b
@@ -1044,10 +1070,9 @@ fn wordunder t view byte, r int, p int, under int -> int, int = {
   a, least b p
 }
 
--- A press on the field at x, y of its box, the clicks'th in a row, with
--- SHIFT or not: one click is a caret, or with SHIFT the head there; two
--- the word; three all of it.
-fn press t view byte, x int, y int, clicks int, shift bool = {
+-- A press on the field at x, y of its box, the clicks'th in a row: one
+-- click is a caret; two the word; three all of it.
+fn press t view byte, x int, y int, clicks int = {
   let f = ref ed
   let r, p, under = point t x y
   settle ()
@@ -1063,17 +1088,14 @@ fn press t view byte, x int, y int, clicks int, shift bool = {
     f.upstream = false
   } else {
     f.head = p
-    if !shift then f.anchor = p
+    f.anchor = p
     f.upstream = r + 1 < f.rows && int rows[ed.base + r].end == p && int rows[ed.base + r + 1].start == p
   }
   dragging = least 3 (most 1 clicks)
   dragof = ed.key
+  dragversion = ed.version
   drag0 = least f.anchor f.head
   drag1 = most f.anchor f.head
-  if clicks == 1 && shift then {
-    drag0 = f.anchor
-    drag1 = f.anchor
-  }
   reveal t
 }
 
@@ -1081,9 +1103,12 @@ fn press t view byte, x int, y int, clicks int, shift bool = {
 -- held: the selection from the press's to the edge nearest the pointer,
 -- so that a hand that moves by less than half a glyph selects nothing;
 -- after a second press, to the word under the pointer. After a third
--- all of it stays selected.
+-- all of it stays selected. A text its program wrote since the press
+-- (another version) ends the drag, the press's positions being of the
+-- text as it was.
 fn drag t view byte, x int, y int = {
   let f = ref ed
+  if dragof == ed.key && ed.version != dragversion then dragging = 0
   if dragging == 0 || dragging == 3 || dragof != ed.key then return
   let r, p, under = point t x y
   var a = p
@@ -1107,15 +1132,6 @@ fn drag t view byte, x int, y int = {
 
 -- The press's button is up.
 fn release = { dragging = 0 }
-
--- The field lost the keys: the selection is a caret at its head, and what
--- was typed is a step.
-fn blur = {
-  let f = ref ed
-  f.anchor = f.head
-  f.goal = -1
-  settle ()
-}
 
 -- All of the field's text selected, the head at its end.
 fn selectall t view byte = {
@@ -1161,11 +1177,14 @@ fn bind f ref Field, t view byte, coord int = {
   let limit = least t.len TEXT
   let n = most 0 (least f.len limit)
   ed = Editing { key = f.id, flags = f.flags, version = f.version, len = n, limit = limit, anchor = most 0 (least f.anchor n), head = most 0 (least f.caret n), upstream = f.upstream, goal = f.goal - 1, scrollx = f.scrollx, coord = coord }
+  let want = wanted ed.key
+  ed.room = want * 64
   if ed.flags & MULTI == 0 then {
     ed.base = KEPT * ROWS
     ed.rows = 1
     rows[ed.base] = Row { 0, u32 n }
   } else {
+    if ed.flags & SECRET != 0 then panic "ui: FAILED: a field of many lines that is a secret: a secret is one line\n"
     ed.scrollx = 0
     var s = -1
     for k in 0..KEPT { if laid[k].id == ed.key then s = k }
@@ -1175,12 +1194,11 @@ fn bind f ref Field, t view byte, coord int = {
       laid[s] = Laid { id = ed.key }
     }
     ed.base = s * ROWS
-    ed.room = laid[s].want * 64
-    if laid[s].rows == 0 || laid[s].version != ed.version || laid[s].len != n || laid[s].room != laid[s].want || laid[s].coord != coord then {
+    if laid[s].rows == 0 || laid[s].version != ed.version || laid[s].len != n || laid[s].room != want || laid[s].coord != coord then {
       wraps t
       laid[s].version = ed.version
       laid[s].len = n
-      laid[s].room = laid[s].want
+      laid[s].room = want
       laid[s].coord = coord
       laid[s].rows = ed.rows
     } else ed.rows = laid[s].rows
@@ -1208,15 +1226,27 @@ fn unbind f ref Field = {
   bound = false
 }
 
--- The room the layout gave field id's rows, in units: what its next
--- description lays them out for. Whether that is another than they
--- were laid out for.
+-- The room the layout gave field id, in units: what its next
+-- description has for it, its rows laid out for that and a line kept
+-- on its caret within it. Whether that is another than the field was
+-- described with.
 fn roomed id u64, room int -> bool = {
-  for k in 0..KEPT {
-    if laid[k].id == id then {
-      laid[k].want = room
-      return laid[k].room != room
-    }
+  var s = -1
+  for k in 0..WANTS { if wants[k].id == id then s = k }
+  if s < 0 then {
+    s = 0
+    for k in 1..WANTS { if wants[k].stamp < wants[s].stamp then s = k }
+    wants[s] = Want { id = id }
   }
-  false
+  wants[s].stamp = describing
+  let other = wants[s].room != room
+  wants[s].room = room
+  other
+}
+
+-- The room the layout last gave field id (roomed), 0 for one it was
+-- not told of.
+fn wanted id u64 -> int = {
+  for k in 0..WANTS { if wants[k].id == id then return wants[k].room }
+  0
 }
