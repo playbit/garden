@@ -18,7 +18,8 @@ the steps that are left; what the others built is described here as it
 is.
 
 [Scene protocol](m4.md) · [Compositor on the GPU](m7.md#7-stage-b-the-compositor) ·
-[Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md)
+[Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md) ·
+[The text steps](ui_text_plan.md)
 
 ## 1) Where Garden stands
 
@@ -575,6 +576,10 @@ gallery's image drawn with its own GPU device. Shared textures wait
 for an answer (open question 4), and step 10 for a caller.
 
 ## 5) Left out, by name
+
+[The text plan](ui_text_plan.md) has steps for five of these: a key's own
+text, composed text, selecting shown text, text on device pixels and a
+large field laid out in slices.
 
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
   Rich text comes after the first apps are written on the library.
