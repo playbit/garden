@@ -241,8 +241,9 @@ fn finishwitness known bool = {
   assert attach.status == fs.Ok
   var root = fs.Session { Some tx, Some rx, false }
   if epocharchive.fence != fs.Ok then assert (fs.open (ref root) "child" fs.WRITE (fs.any ())).status == fs.Conflict
-  let before = fs.call (ref root) fs.Request { op = fs.GRANT_INFO }
+  let before = fs.lookup (ref root) 1
   assert before.status == epocharchive.fence
+  if before.status == fs.Ok then assert (fs.close (ref root) before.file 0 fs.RequestId { }).status == fs.Ok
   let missing = if known then births 0 1 (epochs.genesis ()) else event 1
   assert deliver missing == fs.Ok
   assert deliver missing == fs.Ok
@@ -263,8 +264,7 @@ fn finishwitness known bool = {
   assert reattach.status == epocharchive.fence
   var report = fs.Session { Some tx2, Some rx2, false }
   if known then {
-    let info = fs.call (ref report) fs.Request { op = fs.GRANT_INFO }
-    assert info.status == fs.Ok && info.info.file == 2 && (fs.lookup (ref report) 2).status == fs.Ok
+    assert (fs.lookup (ref report) 2).status == fs.Ok
     assert (fs.lookup (ref report) 1).status == fs.Missing
   }
   report = fs.Session { }
