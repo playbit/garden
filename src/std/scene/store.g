@@ -2232,10 +2232,20 @@ fn inrounds f ref Frame, round int, x f32, y f32 -> bool = {
   round < 256 || inround f.rounds[round / 256 - 1] x y
 }
 
--- The rounded clips round names less those outer names: what cuts a
--- row drawn onto the picture of a group whose picture is then drawn
--- inside outer's clips, so that no clip cuts a thing twice.
-fn roundsin round int, outer int -> int = if outer == 0 then round else if round == outer then 0 else if round >= 256 && round / 256 == outer then round % 256 else round
+-- The rounded clips round names less those outer names, either of
+-- the one being either of the other: what cuts a row drawn onto the
+-- picture of a group whose picture is then drawn inside outer's clips,
+-- so that no clip cuts a thing twice. A group that lost its picture
+-- gives the pictures in it other clips to be drawn inside than their
+-- rows were placed for (closescope), of which a CELL node's is one the
+-- rows name too.
+fn roundsin round int, outer int -> int = {
+  let a = outer % 256
+  let b = outer / 256
+  let low = if round % 256 == a || round % 256 == b then 0 else round % 256
+  let high = if round / 256 == a || round / 256 == b then 0 else round / 256
+  if low == 0 then high else low + high * 256
+}
 
 -- Whether the point x, y is inside a rounded clip: inside its rectangle
 -- and not in what a corner's arc cuts off.
