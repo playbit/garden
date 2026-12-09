@@ -59,11 +59,14 @@ fn grouped id u32 -> std.scene.Node = {
 -- duration and no curve, or a curve and no duration. One that clips
 -- to nothing, for having no height, has no group of its own for its
 -- fade or for a press's looks, and one with no width has no clip and
--- shows nothing of what is in it. A box with a curve of no duration
--- has no group either. A press that says only where it goes out to
--- comes in by one put. Where a box goes out to is what its last
--- description said, also one that changed nothing else of the box
--- and sent nothing.
+-- shows nothing of what is in it. A box of no width that does not
+-- clip shows what is in it, and has a group for its fade as any has.
+-- A box with a curve of no duration has no group of its own either,
+-- nor has one that clips with a duration and no curve, or a curve and
+-- no duration: its BOX and its clip are where a box's with neither
+-- are. A press that says only where it goes out to comes in by one
+-- put. Where a box goes out to is what its last description said,
+-- also one that changed nothing else of the box and sent nothing.
 fn fades = {
   use std.scene std.ui
   mode = 42
@@ -99,8 +102,10 @@ fn fades = {
   let timed = (colored 117).parent
   assert puts timed == 1 && ui.sent[int timed].outx == 0 && ui.sent[int timed].outy == 0 && (grouped timed).flags == scene.NODE_OPACITY && (grouped timed).curve == scene.NoCurve && (grouped timed).duration == 0
   let trimmed = grouped (colored 121).parent
-  assert trimmed.flags == 0 && trimmed.curve == scene.NoCurve && trimmed.duration == 0 && trimmed.parent == (colored 120).parent
-  assert (grouped (colored 126).parent).curve == scene.NoCurve && (grouped (colored 126).parent).parent == (colored 125).parent
+  assert trimmed.flags == 0 && trimmed.curve == scene.NoCurve && trimmed.duration == 0 && trimmed.parent == (colored 62).parent && (colored 120).parent == (colored 62).parent
+  assert (grouped (colored 126).parent).curve == scene.NoCurve && (grouped (colored 126).parent).parent == (colored 62).parent && (colored 125).parent == (colored 62).parent
+  let thin = grouped (colored 127).parent
+  assert thin.flags == scene.NODE_OPACITY && thin.parent == (colored 124).parent && (colored 127).w == 0 && (colored 128).parent == (colored 127).parent
   let presser = (colored 94).parent
   assert puts presser == 1 && ui.sent[int presser].outx == 40 && ui.sent[int presser].outy == 20 && (grouped presser).flags == scene.NODE_STATES | scene.NODE_OPACITY
   let square = grouped (colored 69).parent
@@ -764,6 +769,9 @@ fn more = {
       ui.rect ui.Box { w = 4, h = 10, color = 124 }
       ui.box ui.Box { w = ui.FILL, h = 10, clip = true, color = 122 } {
         ui.rect ui.Box { w = 4, h = 4, color = 123 }
+      }
+      ui.box ui.Box { w = ui.FILL, h = 10, color = 127, fade = 0.5 } {
+        ui.rect ui.Box { w = 4, h = 4, color = 128 }
       }
     }
   } else if mode == 43 then {
