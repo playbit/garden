@@ -530,18 +530,20 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
 -- into view as one the keys moved is. A field of many lines is a list
 -- of its rows (std.ui.list), which the scene scrolls and which
 -- describes the rows in view; a caret that moved is brought into view.
--- Its rows are laid out for the room the layout last gave it, and a
--- description whose layout gives it another is run once more
--- (std.ui.describe).
+-- Its rows are laid out for the room the layout last gave it, and it
+-- is as high as the keys of this description left its rows. A
+-- description whose layout gives a field of many lines, or a line that
+-- has the keys or is scrolled, another room than it was described
+-- with is run once more (std.ui.describe): of eight such fields in a
+-- description, a ninth having no room known. A kept block
+-- (std.ui.memo) with a field of many lines in it is described at
+-- every description, the field's room being known only after it.
 fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hintcolor u64, coord int, clip (fn int, u32, str -> bool) -> bool = {
   edit.bind f t coord
   let multi = f.flags & FIELD_MULTI != 0
   var bb = boxstyle
   bb.clip = true
-  if multi then {
-    bb.row = false
-    if bb.h == HUG then bb.h = edit.ed.rows * LINE + 2 * (bb.pad + bb.pady)
-  }
+  if multi then bb.row = false
   let p = pressed k bb
   if sunk > 0 then {
     edit.unbind f
@@ -556,14 +558,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   if multi then {
     let g = int (find (mix (mix owner (u64 1 ^ 0x8000000000000000)) 2))
     if g != 0 && sent[g].shown then edit.ed.scrolly = int (-sent[g].n.scrolly)
-    if nwraps < wraps.len then {
-      wraps[nwraps] = me
-      wrapids[nwraps] = f.id
-      nwraps = nwraps + 1
-    }
-  } else {
-    let box = int (find (mix owner 1))
-    if box != 0 && sent[box].shown then edit.ed.room = (int sent[box].n.w - 2 * padw me) * 64
+    if memoat >= 0 then memohot = true
   }
   if grabbing || p.held || p.clicked then {
     if focus != 0 && focus != owner then again ()
@@ -571,7 +566,7 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
     grabbing = false
   }
   if pressin.owner == owner then {
-    edit.press t (int pressin.x * 64) (int pressin.y) pressin.clicks false
+    edit.press t (int pressin.x * 64) (int pressin.y) pressin.clicks
     pressin.owner = 0
   }
   if dragin.owner == owner then {
@@ -626,6 +621,12 @@ fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hin
   let shown = focus == owner
   if !multi && (shown || edit.ed.scrollx > 0) then edit.reveal t
   if shown && bb.keyed != 0 then els[me].b.color = bb.keyed
+  if (multi || shown || edit.ed.scrollx > 0) && nwraps < wraps.len then {
+    wraps[nwraps] = me
+    wrapids[nwraps] = f.id
+    nwraps = nwraps + 1
+  }
+  if multi && boxstyle.h == HUG then els[me].b.h = edit.ed.rows * LINE + 2 * (bb.pad + bb.pady)
   if multi then {
     if edit.ed.moved then rowto (edit.headrow ())
     let high = LINE

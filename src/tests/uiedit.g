@@ -8,17 +8,17 @@
 --   ./run.sh incognito=1 _build/tests/uiedit.g.bin
 -- run: uiedit: a line's keys moved its caret by graphemes, by words and to its ends, Shift moved the head alone, a move with a selection went to its end on that side, and each key came to what the table says
 -- run: uiedit: Backspace and Delete took the selection, whatever was held with them, else a grapheme, a word or the row to its edge, a typed character took the selection's place, and what a shorter text left was erased
--- run: uiedit: a base and its mark, an emoji with its modifier, a family of three and a flag were each one step of the caret and one deletion, a place inside one went to its end, and Inter's arrow kept the place between its two characters
+-- run: uiedit: a base and its mark, an emoji with its modifier, a family of three and a flag were each one step of the caret and one deletion, a place inside one or inside a character's bytes went to its end, and Inter's arrow kept the place between its two characters
 -- run: uiedit: words were letters and digits with an apostrophe or a full stop between them, past ASCII too, an emoji was none, and a place in no word was its one grapheme
 -- run: uiedit: a text as long as its array took no more, typed or pasted, but what fit to a code point; a paste lost its line ends in a line; and controls, separators and what is no UTF-8 were no text
 -- run: uiedit: typing was a step a word and its spaces and a step after a pause, a deletion, a paste and what was typed over a selection each one, redo did again what was undone until an edit, a refused paste kept what could be done again, and a key from before the last one was a step
 -- run: uiedit: an undo in one field took out its own last step and a redo did it again after another field was typed in, typing in one, the other and the first was a step each, and a 65th step took the place of the other field's oldest
--- run: uiedit: a text the program set, or wrote and gave another version, had no step that undoes and its rows laid out anew, its old steps going at the next edit; a set past the array was refused; and an undo after a write that said nothing ended no program
--- run: uiedit: a secret was one word, placed by its dots, not copied or cut, and kept no step, and another field's steps stayed that field's
--- run: uiedit: a press put the caret at the nearest edge, its second took a word and its third all, a drag selected from the press by each, with Shift a press moved the head, and a drag ended where the text became another and was no other field's
+-- run: uiedit: a text the program set, or wrote and gave another version, had no step that undoes and its rows laid out anew, its old steps going at the next edit; a set past the array was refused; a line with a line feed its program wrote stayed one row through an edit, and each edit and undo was counted, a move not; and an undo after a write that said nothing ended no program
+-- run: uiedit: a secret was one word, at a second press past its dots too whatever it begins with, placed by its dots, not copied or cut, and kept no step, and another field's steps stayed that field's
+-- run: uiedit: a press put the caret at the nearest edge, its second took a word and its third all, a drag selected from the press by each, and a drag ended at a text its program wrote and where the text became another and was no other field's
 -- run: uiedit: a line longer than its room scrolled to keep its head in view and no further
 -- run: uiedit: a field of many lines wrapped at its room, went up and down at one x, broke its line or submitted at Enter as it says, kept a caret at the end of a row cut inside a word, took a press by its rows, and said each row's part of a selection
--- run: uiedit: 5000 line feeds were 4096 rows, the last with the rest, through an edit; five fields of many lines were each laid out for their own text, and a room that changed laid one out anew
+-- run: uiedit: 5000 line feeds were 4096 rows, the last with the rest, through an edit; five fields of many lines were each laid out for their own text and, the fifth having taken the first's rows, for their own room, and a room that changed laid one out anew
 -- run: uiedit: a key took the engine <n> ns in a line of 40 bytes, <n> us in the last of 819 paragraphs of 80 bytes and <n> us in the middle one, each less than an eighth of the <n> ms that laying out all of them took; in one paragraph of as many it took <n> ms
 
 -- A line and its text, and another; a line whose array is eight
@@ -276,7 +276,27 @@ fn graphemes = {
   assert p == 2 && under == 2 && q == 2 && before == 1 && end == 4 && none == -1
   assert went text edit.KEY_RIGHT 0 && sel 2 2 && went text edit.KEY_BACKSPACE 0 && says text "a>b" && sel 1 1
   edit.unbind (ref line)
-  print "uiedit: a base and its mark, an emoji with its modifier, a family of three and a flag were each one step of the caret and one deletion, a place inside one went to its end, and Inter's arrow kept the place between its two characters\n"
+  for place in 1..7 {
+    begin (ref line) text "€👍"
+    edit.unbind (ref line)
+    line.caret = place
+    line.anchor = place
+    edit.bind (ref line) text coord
+    let edge = if place <= 3 then 3 else 7
+    if !sel edge edge then {
+      print "uiedit: a caret written at " place " of a text of three bytes and four was bound at " edit.ed.head "\n"
+      panic "uiedit: FAILED: a place inside a character's bytes was not brought to the grapheme's end\n"
+    }
+    edit.unbind (ref line)
+  }
+  begin (ref line) text "€👍"
+  edit.unbind (ref line)
+  line.caret = 2
+  line.anchor = 2
+  edit.bind (ref line) text coord
+  assert went text edit.KEY_BACKSPACE 0 && edit.ed.len == 4 && text[0] == 0xF0 && sel 0 0
+  edit.unbind (ref line)
+  print "uiedit: a base and its mark, an emoji with its modifier, a family of three and a flag were each one step of the caret and one deletion, a place inside one or inside a character's bytes went to its end, and Inter's arrow kept the place between its two characters\n"
 }
 
 -- A word is letters, digits and the low line, with an apostrophe or a
@@ -543,7 +563,17 @@ fn written = {
   let _ = key text edit.KEY_BACKSPACE 0
   let _ = key text edit.KEY_DELETE 0
   edit.unbind (ref line)
-  print "uiedit: a text the program set, or wrote and gave another version, had no step that undoes and its rows laid out anew, its old steps going at the next edit; a set past the array was refused; and an undo after a write that said nothing ended no program\n"
+  begin (ref line) text "ab\ncd"
+  let made = edit.edits
+  assert edit.ed.rows == 1 && went text edit.KEY_BACKSPACE 0 && says text "ab\nc" && edit.edits == made + 1
+  let r0, r1 = row 0
+  assert edit.ed.rows == 1 && r0 == 0 && r1 == 4
+  let _ = typed text "e" 0 0
+  let a, b = row 0
+  assert says text "ab\nce" && a == 0 && b == 5 && edit.edits == made + 2
+  assert went text edit.KEY_LEFT 0 && edit.edits == made + 2 && went text edit.KEY_Z META && says text "ab\nc" && edit.edits == made + 3
+  edit.unbind (ref line)
+  print "uiedit: a text the program set, or wrote and gave another version, had no step that undoes and its rows laid out anew, its old steps going at the next edit; a set past the array was refused; a line with a line feed its program wrote stayed one row through an edit, and each edit and undo was counted, a move not; and an undo after a write that said nothing ended no program\n"
 }
 
 -- A secret is one word, so that no move says where its words are; its
@@ -566,11 +596,21 @@ fn secrets = {
   let q, before = edit.hit dots 0 (edit.tofont (2 * edit.DOT - 40))
   let end, none = edit.hit dots 0 (edit.tofont (9 * edit.DOT))
   assert p == 2 && under == 2 && q == 2 && before == 1 && end == 7 && none == -1
-  edit.press dots (5 * edit.DOT + 20) 4 1 false
+  edit.press dots (5 * edit.DOT + 20) 4 1
   assert sel 5 5
-  edit.press dots (5 * edit.DOT + 20) 4 2 false
+  edit.press dots (5 * edit.DOT + 20) 4 2
   assert sel 0 7
   edit.release ()
+  edit.unbind (ref secret)
+  begin (ref secret) dots "!bc dé"
+  edit.press dots (9 * edit.DOT) 4 2
+  assert sel 0 7
+  edit.drag dots (9 * edit.DOT) 4
+  assert sel 0 7
+  edit.release ()
+  edit.unbind (ref secret)
+  begin (ref secret) dots "abc dé"
+  assert went dots edit.KEY_A META && sel 0 7
   assert key dots edit.KEY_C META == edit.QUIET && key dots edit.KEY_X META == edit.QUIET && key dots edit.KEY_V META == edit.PASTE && says dots "abc dé"
   let _ = typed dots "xy" 0 0
   assert says dots "xy" && edit.steps == 1 && edit.undo[0].key == line.id && key dots edit.KEY_Z META == edit.QUIET && says dots "xy"
@@ -580,7 +620,7 @@ fn secrets = {
   edit.bind (ref line) text coord
   assert went text edit.KEY_Z META && says text "" && went text edit.KEY_Z (META | SHIFT) && says text "kept"
   edit.unbind (ref line)
-  print "uiedit: a secret was one word, placed by its dots, not copied or cut, and kept no step, and another field's steps stayed that field's\n"
+  print "uiedit: a secret was one word, at a second press past its dots too whatever it begins with, placed by its dots, not copied or cut, and kept no step, and another field's steps stayed that field's\n"
 }
 
 -- The pointer. A press puts the caret at the edge nearest it, on the
@@ -598,8 +638,7 @@ fn presses = {
   let x1 = x64 text 1
   let x2 = x64 text 2
   let x3 = x64 text 3
-  let x5 = x64 text 5
-  edit.press text (x2 + 1) 6 1 false
+  edit.press text (x2 + 1) 6 1
   assert sel 2 2 && edit.dragging == 1 && edit.dragof == line.id
   edit.drag text (x2 + (x3 - x2) / 4) 6
   assert sel 2 2
@@ -615,30 +654,25 @@ fn presses = {
   assert edit.dragging == 0
   edit.drag text x1 6
   assert sel 2 6
-  edit.press text x2 220 1 false
+  edit.press text x2 220 1
   assert sel 2 2
   edit.release ()
-  edit.press text (x5 - 1) 6 1 true
-  assert sel 2 5
-  edit.drag text (x1 + 1) 6
-  assert sel 2 1
-  edit.release ()
-  edit.press text x2 6 3 false
+  edit.press text x2 6 3
   assert sel 0 6 && edit.dragging == 3
   edit.drag text x1 6
   assert sel 0 6
   edit.release ()
-  edit.press text x2 6 4 false
+  edit.press text x2 6 4
   assert sel 0 6
   edit.release ()
   edit.ed.padx = 8
   edit.ed.pady = 4
-  edit.press text (8 * 64 + x3 + 1) 10 1 false
+  edit.press text (8 * 64 + x3 + 1) 10 1
   assert sel 3 3
   edit.release ()
   edit.ed.padx = 0
   edit.ed.pady = 0
-  edit.press text (x64 text 6 + 64) 6 1 false
+  edit.press text (x64 text 6 + 64) 6 1
   assert sel 6 6 && edit.dragging == 1
   edit.unbind (ref line)
   begin (ref short) tight "zz"
@@ -650,10 +684,18 @@ fn presses = {
   edit.drag text 0 6
   assert sel 7 7
   edit.release ()
+  edit.press text (x64 text 6 + 64) 6 1
+  assert sel 6 6 && edit.dragging == 1
+  edit.unbind (ref line)
+  begin (ref line) text "€€€"
+  edit.drag text 0 6
+  assert sel 9 9 && edit.dragging == 0
+  edit.unbind (ref line)
+  begin (ref line) text "abcdefx"
   edit.unbind (ref line)
   begin (ref line) text "one two  x"
   let w = x64 text 5
-  edit.press text (w + 1) 6 2 false
+  edit.press text (w + 1) 6 2
   assert sel 4 7 && edit.dragging == 2
   edit.drag text (x64 text 1) 6
   assert sel 7 0
@@ -664,19 +706,19 @@ fn presses = {
   edit.drag text (w + 1) 6
   assert sel 4 7
   edit.release ()
-  edit.press text (x64 text 7 + 1) 6 2 false
+  edit.press text (x64 text 7 + 1) 6 2
   assert sel 7 8
   edit.release ()
-  edit.press text (x64 text 10 + 640) 6 2 false
+  edit.press text (x64 text 10 + 640) 6 2
   assert sel 9 10
   edit.release ()
   edit.unbind (ref line)
   begin (ref line) text "one two "
-  edit.press text (x64 text 8 + 640) 6 2 false
+  edit.press text (x64 text 8 + 640) 6 2
   assert sel 4 7
   edit.release ()
   edit.unbind (ref line)
-  print "uiedit: a press put the caret at the nearest edge, its second took a word and its third all, a drag selected from the press by each, with Shift a press moved the head, and a drag ended where the text became another and was no other field's\n"
+  print "uiedit: a press put the caret at the nearest edge, its second took a word and its third all, a drag selected from the press by each, and a drag ended at a text its program wrote and where the text became another and was no other field's\n"
 }
 
 -- A line longer than its room is scrolled the least that keeps its
@@ -694,7 +736,7 @@ fn scrolls = {
   assert went text edit.KEY_LEFT 0 && edit.ed.scrollx == wide + 64 - room
   assert went text edit.KEY_HOME 0 && edit.ed.scrollx == 0 && went text edit.KEY_RIGHT 0 && edit.ed.scrollx == 0
   assert went text edit.KEY_END 0 && edit.ed.scrollx == wide + 64 - room
-  edit.press text 64 6 1 false
+  edit.press text 64 6 1
   let first = edit.ed.head
   assert first > 15 && first < 26 && x64 text first >= edit.ed.scrollx && edit.ed.scrollx == wide + 64 - room
   edit.release ()
@@ -738,8 +780,8 @@ fn lines = {
   use std.ui.edit std.ui
   roomy (ref note) page 60
   edit.bind (ref note) page coord
-  assert edit.ed.room == 60 * 64 && edit.ed.rows == 1 && edit.height () == 16
-  assert edit.paste page "aaaa bbbb cccc dddd\n\nxy" 0 && edit.ed.rows == 6 && edit.height () == 96 && sel 23 23
+  assert edit.ed.room == 60 * 64 && edit.ed.rows == 1
+  assert edit.paste page "aaaa bbbb cccc dddd\n\nxy" 0 && edit.ed.rows == 6 && sel 23 23
   for r in 0..4 {
     let a, b = row r
     assert a == 5 * r && b == 5 * r + 4
@@ -765,32 +807,29 @@ fn lines = {
   edit.bind (ref note) page coord
   assert edit.ed.rows == 6 && key page edit.KEY_ENTER 0 == edit.SUBMIT && key page edit.KEY_ENTER META == edit.SUBMIT && edit.ed.len == 23
   assert went page edit.KEY_ENTER SHIFT && edit.ed.len == 24 && went page edit.KEY_Z META && edit.ed.len == 23
-  edit.press page (2 * 64) 34 1 false
+  edit.press page (2 * 64) 34 1
   assert sel 10 10
   edit.drag page (2 * 64) 50
   assert sel 10 15
   edit.release ()
-  edit.press page (2 * 64) 2 2 false
+  edit.press page (2 * 64) 2 2
   assert sel 0 4
   edit.drag page (2 * 64) 18
   assert sel 0 9
   edit.drag page (2 * 64) 2
   assert sel 0 4
   edit.release ()
-  edit.press page (2 * 64) 2 3 false
+  edit.press page (2 * 64) 2 3
   assert sel 0 23
   edit.release ()
-  edit.press page (2 * 64) 200 1 false
+  edit.press page (2 * 64) 200 1
   assert sel 23 23
-  edit.press page (2 * 64) 2 1 true
-  assert sel 23 0
-  edit.release ()
-  edit.press page (2 * 64) (0 - 50) 1 false
+  edit.press page (2 * 64) (0 - 50) 1
   assert sel 0 0
   edit.release ()
   edit.ed.scrolly = 32
   edit.ed.pady = 4
-  edit.press page (2 * 64) 6 1 false
+  edit.press page (2 * 64) 6 1
   assert sel 10 10
   edit.release ()
   edit.ed.scrolly = 0
@@ -821,7 +860,7 @@ fn lines = {
   assert edit.ed.upstream && edit.headrow () == 0 && went page edit.KEY_LEFT META && sel 0 0
   assert went page edit.KEY_END 0 && went page edit.KEY_RIGHT 0 && sel (cut + 1) (cut + 1) && !edit.ed.upstream && edit.headrow () == 1
   assert went page edit.KEY_HOME 0 && sel cut cut && !edit.ed.upstream && edit.headrow () == 1
-  edit.press page (60 * 64 + 640) 2 1 false
+  edit.press page (60 * 64 + 640) 2 1
   assert sel cut cut && edit.ed.upstream
   edit.release ()
   assert went page edit.KEY_A META && went page edit.KEY_BACKSPACE 0 && edit.ed.rows == 1
@@ -878,12 +917,35 @@ fn manyrows = {
   edit.bind (ref note) page coord
   assert edit.ed.rows == 4
   edit.unbind (ref note)
-  assert edit.roomed note.id 200 && edit.roomed note.id 200
+  assert edit.roomed note.id 200 && !edit.roomed note.id 200
   edit.bind (ref note) page coord
   assert edit.ed.rows == 1 && edit.ed.room == 200 * 64
   edit.unbind (ref note)
-  assert !edit.roomed note.id 200 && !edit.roomed 987654 10
-  print "uiedit: 5000 line feeds were 4096 rows, the last with the rest, through an edit; five fields of many lines were each laid out for their own text, and a room that changed laid one out anew\n"
+  assert !edit.roomed note.id 200 && edit.wanted 987654 == 0
+  for n in 0..4 {
+    edit.bind (ref notes[n]) pages[n * 256..n * 256 + 256] coord
+    assert went pages[n * 256..n * 256 + 256] edit.KEY_A META && edit.paste pages[n * 256..n * 256 + 256] "aaaa bbbb cccc dddd" 0
+    edit.unbind (ref notes[n])
+    assert edit.roomed notes[n].id 60
+  }
+  assert edit.roomed note.id 60
+  for _ in 0..2 {
+    for n in 0..5 {
+      ui.describing = ui.describing + 1
+      if n < 4 then {
+        edit.bind (ref notes[n]) pages[n * 256..n * 256 + 256] coord
+        assert edit.ed.rows == 4 && edit.ed.room == 60 * 64
+        edit.unbind (ref notes[n])
+        assert !edit.roomed notes[n].id 60
+      } else {
+        edit.bind (ref note) page coord
+        assert edit.ed.rows == 4 && edit.ed.room == 60 * 64
+        edit.unbind (ref note)
+        assert !edit.roomed note.id 60
+      }
+    }
+  }
+  print "uiedit: 5000 line feeds were 4096 rows, the last with the rest, through an edit; five fields of many lines were each laid out for their own text and, the fifth having taken the first's rows, for their own room, and a room that changed laid one out anew\n"
 }
 
 -- The nanoseconds a typed letter takes the engine in the field worked
