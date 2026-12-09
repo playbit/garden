@@ -618,7 +618,11 @@ static int64_t place_blobs(
             continue;
         }
         if (!session) {
-            if (fs == NONE || !blob_fs_root || fs_restarting.deadline) {
+            /* A filesystem not started yet answers nothing: refuse at once,
+             * and the pass after its start asks (wire, restore_fs). */
+            if (fs == NONE || !blob_fs_root || fs_restarting.deadline || !cell_of(fs)
+                || !cell_of(fs)->live)
+            {
                 r = SYS_E_RIGHTS;
                 break;
             }

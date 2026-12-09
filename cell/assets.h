@@ -64,6 +64,7 @@ struct cell_asset_place {
                      /* or with record 0 a catalog that has its id;            */
                      /* CELL_ASSET_EMPTY for a blob of no bytes, in no object  */
 };
+_Static_assert(sizeof(struct cell_asset_place) == 16, "a blob table's place: two 64-bit words");
 /* The least bytes of a Memory of count slots: a blob table's, and a
  * catalog's table is larger. */
 static inline uint64_t cell_asset_least_size(uint32_t count) {

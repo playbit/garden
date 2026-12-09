@@ -366,6 +366,9 @@ static void cap_release(uint32_t object, uint32_t rights) {
             space_discard(space);
         }
         if (o->bound != 0) {
+            if (unbound_count == SYS_ASSET_TABLES_MAX) {
+                sv_die("bug: more blob tables freed than there are lists of bound objects");
+            }
             unbound_list[unbound_count++] = o->bound;
         }
         if (kind == SYS_OBJ_CELL && sv_cell(o->cell)->incarnation == o->incarnation) {

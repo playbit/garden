@@ -1020,8 +1020,9 @@
  * SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables.
  * ASSET_OPEN(a = a blob table's Memory, READ, b = which object, c .. f = 0)
  * = a handle with READ alone to that object, the caller's from here on;
- * SYS_E_INVALID for a Memory with no such object. A cell opens what its
- * start needs of boot->assets, each once. */
+ * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a
+ * handle without READ, SYS_E_FULL with no room for the capability. A cell
+ * opens what its start needs of boot->assets, each once. */
 #define SYS_OP_ASSETS_BIND       42
 #define SYS_OP_ASSET_OPEN        43
 #define SYS_PROGRAM_SIZE_MAX     0x100000u /* runtime publications fit one init cache entry */

@@ -610,8 +610,11 @@ whatever needs one, a seal, a range's Memory, or an open, a read or a map
 of a record it does not have open, until a mapping cell ends. A public
 blob's put, its `SHARE_MAP` and its `SHARE_GRANT` are among them, so a
 program with a blob constant from outside the system image does not start
-then. Each distinct store blob of a started program is one of those
-bodies from the program's start to its end, read or not. Mapping by
+then. Each distinct store blob of a program is one of those bodies,
+read or not, from when init places it: for a started program until its
+last cell ends, and for a program of the boot line or one published by
+name for the rest of the boot, with no cell of it running. Programs that
+name the same blob share its object. Mapping by
 page, an unmap, and a charge that follows the cell that maps each wait
 for a caller that needs them.
 
@@ -709,14 +712,17 @@ flowchart LR
     C -->|ASSET_OPEN each Space, map the store's blocks| V
 ```
 
-Three debts are named here. Init makes one round trip to the filesystem
+Four debts are named here. Init makes one round trip to the filesystem
 for each slot outside the catalog, through its one transfer worker, so a
-start waits behind a put or a fetch in progress. A blob's Space object is
-charged to the filesystem's slot while a started program has it
+start waits behind a put or a fetch in progress, ten seconds a slot at
+most, and is then refused. Each launch's session takes one of the
+filesystem's eight session leases while init asks, and a start is refused
+when none is free. A blob's Space object is
+charged to the filesystem's slot while a program has it
 ([above](#mapping-a-whole-body)), so about a hundred distinct store blobs can
-be in started programs at once. And the supervisor binds at most 96 blob
-tables at a time (`SYS_ASSET_TABLES_MAX`), one for each started or enrolled
-program with a blob outside the catalog.
+be in started, boot-line and published programs at once. And the supervisor
+binds at most 96 blob tables at a time (`SYS_ASSET_TABLES_MAX`), one for
+each started, boot-line or published program with a blob outside the catalog.
 
 #### Sharing and retention
 
