@@ -868,25 +868,19 @@ global saiddrawlost bool = false
 -- that the canvas's is run and draws it.
 global redraw bool = false
 
--- The canvases the last changes found with a node and no list of their
--- version (listfor), by their keys, and how many: those of the oldest
--- turn among them (owedturn), DRAWS at most. While there are any a
--- description draws those alone: one that found no room is drawn at the
--- next or, where more wait than a description draws, in its turn,
--- whatever else has a new version by then or draws for no node.
-global owed arr 64 u64
+-- While canvases wait, each with a node and no list of its version
+-- (listfor), a description draws from a place in its own order on:
+-- canvases before element drawfrom are not drawn. The last changes set
+-- it to the first canvas that waited at or after the place it had
+-- (drawnext, -1 for none), and to the start when none waited further
+-- on. So the canvas there is the first drawn and has room, whatever has
+-- a new version by then or draws for no node before it, and the place
+-- goes through the description and round again while any wait. It is an
+-- element's number and no canvas's name: see canvas for what that
+-- costs.
+global drawfrom int = 0
 
-global owedturn int = 0
-global nowed int = 0
-
--- A description that leaves a canvas waiting begins a turn: this is the
--- number of the last. A node has the turn in which it was given a list,
--- or was first named (Sent's drawn), so of two canvases that wait the
--- one of the older turn has waited through more such descriptions, and
--- the canvases a description leaves waiting are older than the ones it
--- drew.
-global turn int = 0
-
+global drawnext int = -1
 global unkept bool = false
 
 -- The numbers of the last list records sent (std.scene.seq), by which
@@ -912,19 +906,24 @@ global saidfull bool = false
 -- and the log says so. A description draws DRAWS canvases anew, with
 -- room for the longest list each in DRAWBYTES together: one past either
 -- keeps the list it had and is drawn at the next description, which is
--- then due, keeps no block and draws, of the canvases that wait, those
--- of the oldest turn and no other (owed, turn). So one that waits is
--- drawn before any that was drawn since it last was: however many have
--- a new version at every description, whatever their lists' sizes, each
--- is drawn in its turn, and one whose version stays is drawn once. A
--- scene keeps 1 MiB of its canvases' lists (cell/scene.h,
--- SCENE_LISTS_SIZE), those of canvases that are going out by a motion
--- among them until they are gone: the compositor refuses a list past
--- that, the canvas shows the one it had until its next version, and the
--- log says so once. A canvas that has no node, in a box that clips to
--- nothing, is drawn at each description in which no canvas waits, and
--- its list goes nowhere: what is hidden the layout says, after the
--- block was run.
+-- then due, keeps no block and draws from that canvas on, in the
+-- description's order (drawfrom); the one after from where its room
+-- ended, and from the start again when none waits further on. So where
+-- a description's elements keep their places, however many canvases
+-- have a new version at every description and whatever their lists'
+-- sizes, each is drawn in its turn, and one whose version stays is
+-- drawn once. A canvas that is before the place by the next
+-- description, because elements before it went or it moved, waits until
+-- the place has come round, and one that is before it every time waits
+-- as long as that goes on: a canvas now before and now after a room's
+-- worth that are new at every description. A scene keeps 1 MiB of its
+-- canvases' lists (cell/scene.h, SCENE_LISTS_SIZE), those of canvases
+-- that are going out by a motion among them until they are gone: the
+-- compositor refuses a list past that, the canvas shows the one it had
+-- until its next version, and the log says so once. A canvas that has
+-- no node, in a box that clips to nothing, is drawn at each description
+-- that draws from before it, and its list goes nowhere: what is hidden
+-- the layout says, after the block was run.
 fn canvas k int, w int, h int, version u64, body (fn) = {
   key k
   let i = add CanvasElement
@@ -934,7 +933,7 @@ fn canvas k int, w int, h int, version u64, body (fn) = {
   els[i].version = version
   for j in 0..ndrawn { if drawns[j].key == els[i].key && drawns[j].version == version then return }
   if haslist (find (mix els[i].key 1)) version then return
-  if nowed > 0 && !owes els[i].key then return
+  if i < drawfrom then return
   if ndrawn == DRAWS || DRAWBYTES - drawend < scene.LIST_MAX then return
   drawat = ndrawn
   drawns[ndrawn] = Drawn { key = els[i].key, off = drawend, version = version }
@@ -955,18 +954,12 @@ fn haslist id u32, version u64 -> bool = {
   i != 0 && sent[i].shown && sent[i].listed && sent[i].version == version
 }
 
--- Whether the canvas of key waits to be drawn (owed).
-fn owes key u64 -> bool = {
-  for j in 0..nowed { if owed[j] == key then return true }
-  false
-}
-
 -- Canvas element i has node id: the list this description drew for it,
 -- in whichever run of its block, goes to that node. With none drawn, a
 -- node that has no list of the canvas's version makes the next
--- description due, which keeps no block, and the canvas is one of
--- those it draws (owed) unless one of an older turn waits: those of a
--- later turn than this one's wait for it.
+-- description due, which keeps no block; the first such at or after the
+-- place this description drew from is where the next draws from
+-- (drawnext).
 fn listfor i int, id u32 = {
   for j in 0..ndrawn {
     if drawns[j].key == els[i].key && drawns[j].version == els[i].version then {
@@ -977,13 +970,7 @@ fn listfor i int, id u32 = {
   if haslist id els[i].version then return
   redraw = true
   changed = true
-  let age = sent[int id].drawn
-  if nowed > 0 && age > owedturn then return
-  if nowed > 0 && age < owedturn then nowed = 0
-  if nowed == DRAWS then return
-  owedturn = age
-  owed[nowed] = els[i].key
-  nowed = nowed + 1
+  if drawnext < 0 && i >= drawfrom then drawnext = i
 }
 
 -- The record just written to the ring is a list's (frame).
@@ -1738,15 +1725,10 @@ const SLOTS int = 8192
 
 -- What was last sent for node id: the node's key, the element it is of,
 -- the record and, at (id - 1) * 256 in senttext, its text. stamp is the
--- description that last named it; one older at its end goes. Of a
--- canvas's node, whether the scene has a list for it, the version it
--- was drawn with, and the turn in which it was (turn), or in which
--- the node was first named.
+-- description that last named it; one older at its end goes.
 type Sent = rec
   live bool,
   shown bool,
-  drags bool,
-  listed bool,
   stamp int,
   key u64,
   owner u64,
@@ -1759,7 +1741,8 @@ type Sent = rec
   rowfirst int,
   rowlast int,
   rowpad int,
-  drawn int,
+  drags bool,
+  listed bool,
   version u64
 
 global sent buffer 4097 Sent = buffer 4097 Sent
@@ -1844,7 +1827,7 @@ fn claim k u64, owner u64 -> u32 = {
     id = u32 free[freehead]
     freehead = (freehead + 1) % NODES
     freecount = freecount - 1
-    let slot = Sent { live = true, key = key, drawn = turn, n = scene.Node { kind = scene.Group } }
+    let slot = Sent { live = true, key = key, n = scene.Node { kind = scene.Group } }
     if int id == sent.len then push sent slot else sent[int id] = slot
     insert key id
   }
@@ -2686,7 +2669,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   nmenus = 0
   newmenus = 0
   lostmenus = 0
-  nowed = 0
+  drawnext = -1
   for i in 0..count { emit i }
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     sweep true { remove id n bytes => write remove id n bytes }
@@ -2699,18 +2682,16 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     lostmenus = 0
     renaming = true
     for j in 0..ndrawn { drawns[j].id = 0 }
-    nowed = 0
     for i in 0..count { emit i }
     renaming = false
   }
+  drawfrom = max 0 drawnext
   var listing = 0
-  if redraw then turn = turn + 1
   for j in 0..ndrawn {
     let d = drawns[j]
     if d.id == 0 then continue
     sent[int d.id].listed = true
     sent[int d.id].version = d.version
-    sent[int d.id].drawn = turn
     drawns[listing] = d
     listing = listing + 1
   }

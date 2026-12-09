@@ -13,7 +13,7 @@
 -- run: uicanvas: a chart of 1000 marks as elements: 1000 nodes, <n> us and <n> bytes all new, <n> us and <n> bytes with new data, <n> us when nothing changed
 -- run: uicanvas: a canvas new in a description that was sent in two passes, for want of ids, had its list by the second, and nothing more was due
 -- run: uicanvas: a canvas whose key was a box's came back where four others took a description's room, and had its list from the next; one after four canvases, and after 64, that have no node and took a description's room had its list from the next, which ran no block but its own, and nothing more was due
--- run: uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew those of the oldest turn, 64 at most: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited was drawn before a canvas with another key at every description; and of three that waited the two of the older turn were drawn before the one between them
+-- run: uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later
 const INK u64 = 0x3C00000000000000
 
 -- What the window shows: 0 one canvas, 1 five, 2 one in a kept block, 3
@@ -28,12 +28,13 @@ const INK u64 = 0x3C00000000000000
 -- ten rows and after them one whose version stays, 14 eight of 1041
 -- draws and after them one whose version stays, 15 four of 1041 draws,
 -- one of one draw and one whose key is another at each description
--- (fresh), 16 four of 1041 draws and three of one draw, each with a
--- version of its own (vs). Then the version of its canvas, whether the
--- canvas is moved aside, draws more than a list holds, whether the next
--- description asks to be run again, whether there is a sixth canvas,
--- whether the run after one that asked for it has the next version, and
--- whether a box has the canvas's key.
+-- (fresh), 17 the four, two elements of which one is a canvas and the
+-- other a box, the other way about at each description, and one of one
+-- draw. Then the version of its canvas, whether the canvas is moved
+-- aside, draws more than a list holds, whether the next description
+-- asks to be run again, whether there is a sixth canvas, whether the
+-- run after one that asked for it has the next version, and whether a
+-- box has the canvas's key.
 global mode int = 0
 
 global version u64 = 1
@@ -55,7 +56,6 @@ global runs arr 8 int = arr 8 int
 global ran arr 200 int = arr 200 int
 
 global fresh int = 0
-global vs arr 3 u64 = arr 3 u64
 global wide int = 0
 global puts int = 0
 global lists int = 0
@@ -230,18 +230,32 @@ fn view = {
       runs[0] = runs[0] + 1
       draw.box 0 0 5 5 0 195
     }
-    if mode == 15 then { ui.canvas (1000 + fresh) 6 6 1 { draw.box 0 0 2 2 0 196 } }
-  } else if mode == 16 then {
+    if mode == 15 then {
+      ui.canvas (1000 + fresh) 6 6 1 {
+        runs[7] = runs[7] + 1
+        draw.box 0 0 2 2 0 196
+      }
+    }
+  } else if mode == 17 then {
     for q in 0..4 {
       ui.canvas (10 + q) 40 35 version {
         for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 197 }
       }
     }
-    for q in 0..3 {
-      ui.canvas (1 + q) 20 20 vs[q] {
-        runs[q] = runs[q] + 1
-        draw.box 0 0 5 5 0 198
+    for q in 0..2 {
+      if (fresh + q) % 2 == 0 then {
+        ui.canvas (20 + q) 6 6 1 {
+          runs[7] = runs[7] + 1
+          draw.box 0 0 2 2 0 198
+        }
+      } else {
+        ui.key (20 + q)
+        ui.rect ui.Box { w = 6, h = 6, color = 160 }
       }
+    }
+    ui.canvas 1 20 20 version {
+      runs[0] = runs[0] + 1
+      draw.box 0 0 5 5 0 199
     }
   }
 }
@@ -644,24 +658,24 @@ fn waits = {
 
 -- More canvases wait than two descriptions draw: two hundred, each with
 -- a new version at every description, and after them one whose version
--- stays. A description draws, of those that wait, the ones of the
--- oldest turn, 64 at most, so the last has its list at the fourth
--- description, with the eight left of the two hundred; each of the two
--- hundred was drawn by then, and by the eighth each was drawn twice and
--- the one that stays not again. So with lists of which four are a
--- description's room: of eight with a new version at every description
--- and one after them that stays, the last is alone of the oldest turn
--- after the second description and has its list at the third, and the
--- eight are drawn four a description after. And a canvas that waits is
--- not kept waiting by one that is new: with a canvas whose key is
--- another at every description, which is named, finds no room and is
--- gone at the next, one that has a new version beside four that take
--- the room is drawn at the third description, after the four, where it
--- would wait for ever behind each new one. And those of a later turn
--- wait for those of an older, wherever they are in the description: of
--- three canvases that wait after four that took the room, the second
--- drawn in a later turn than the first and the third, a description
--- draws the first and the third and the next the second.
+-- stays. A description draws 64 from where the last ended, so the last
+-- canvas has its list at the fourth description, with the eight left of
+-- the two hundred; each of the two hundred was drawn by then, and by
+-- the eighth each was drawn twice and the one that stays not again. So
+-- with lists of which four are a description's room: of eight with a
+-- new version at every description and one after them that stays, the
+-- last has its list at the third description, which draws from it on,
+-- and the eight are drawn four a description. Four that take the room,
+-- one more that waits and then a canvas whose key is another at every
+-- description: the next description draws from the one that waits on,
+-- so it and the new canvas are drawn and nothing more is due, where a
+-- rule that knew a waiting canvas by its key drew the new one never and
+-- left every description due. And four, then two elements of which one
+-- is a canvas and the other a box, the other way about at each
+-- description, then the one more: where the first of the two waited,
+-- the next description draws the second and the one after them; where
+-- the second waited, the next draws from its place, the first is before
+-- it and has its list a description later.
 fn turns = {
   use std.scene.store std.ui
   mode = 5
@@ -689,48 +703,34 @@ fn turns = {
   }
   assert store.nodes[sized 20].listn == 1
   for q in 0..8 { assert ran[q] >= 3 }
-  mode = 5
-  frame ()
-  runs[0] = 0
-  for q in 0..4 { ran[q] = 0 }
-  mode = 15
-  for _ in 0..3 {
-    fresh = fresh + 1
+  for flip in 0..2 {
+    mode = 5
     frame ()
+    runs[0] = 0
+    runs[7] = 0
+    ran[0] = 0
+    mode = 15 + 2 * flip
+    for round in 0..2 {
+      version = version + 1
+      for d in 0..3 {
+        fresh = fresh + 1
+        frame ()
+        assert runs[0] == round + (if d < 1 then 0 else 1)
+        if flip == 0 then {
+          assert lists == (if d == 0 then 4 else 3 - d) && ui.redraw == (d == 0)
+          assert ran[0] == round + 1 && runs[7] == 2 * round + d
+        } else {
+          assert lists == (if d == 0 then 4 else if d == 1 then 1 + round else 1)
+          assert ui.redraw == (d == 0 || d == 1 && round == 0)
+          assert runs[7] == (if round == 0 then d / 2 else 1 + d)
+        }
+      }
+      assert store.nodes[sized 20].listn == 1
+    }
   }
-  assert runs[0] == 1 && ran[0] == 1 && ran[3] == 1
-  version = version + 1
-  for d in 0..3 {
-    fresh = fresh + 1
-    frame ()
-    assert runs[0] == (if d < 2 then 1 else 2) && ran[0] == (if d < 1 then 1 else 2)
-  }
-  assert ran[3] == 2 && store.nodes[sized 20].listn == 1
   mode = 5
   frame ()
-  for q in 0..3 {
-    runs[q] = 0
-    vs[q] = 1
-  }
-  mode = 16
-  frame ()
-  frame ()
-  assert lists == 3 && runs[0] == 1 && runs[1] == 1 && runs[2] == 1
-  version = version + 1
-  vs[1] = 2
-  frame ()
-  frame ()
-  assert lists == 1 && runs[1] == 2 && !ui.redraw
-  version = version + 1
-  for q in 0..3 { vs[q] = vs[q] + 1 }
-  frame ()
-  frame ()
-  assert lists == 2 && runs[0] == 2 && runs[1] == 2 && runs[2] == 2
-  frame ()
-  assert lists == 1 && runs[1] == 3 && !ui.redraw
-  mode = 5
-  frame ()
-  print "uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew those of the oldest turn, 64 at most: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited was drawn before a canvas with another key at every description; and of three that waited the two of the older turn were drawn before the one between them\n"
+  print "uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later\n"
 }
 
 fn main = {

@@ -497,26 +497,30 @@ describes an element does.
 A description's canvases draw into 1 MiB of the kit's, 64 of them at
 most, a list 256 KiB or 1,365 boxes. A canvas the description had no
 room for keeps the list it had and is drawn at the next, which the kit
-asks for and which keeps no block. A description that leaves a canvas
-waiting begins a turn, and the next draws, of the canvases that wait,
-those of the oldest turn and no other: one that waits is drawn before
-any that was drawn since it last was. So however many have a new version
-at every description, and whatever their lists' sizes, each is drawn in
-its turn, and one whose version stays is drawn once. The draws past a
-list's size are not drawn, and the log says so once. A scene keeps 1 MiB
-of its canvases' lists, those of canvases that are going out by a motion
-among them until they are gone. A list past that is refused: the canvas
-shows what it had until its next version, the log says so once, and the
+asks for and which keeps no block: it draws from that canvas on, in its
+own order, the one after from where its room ended, and from the start
+again when none waits further on. So where a description's elements keep
+their places, however many canvases have a new version at every
+description and whatever their lists' sizes, each is drawn in its turn,
+and one whose version stays is drawn once. The draws past a list's size
+are not drawn, and the log says so once. A scene keeps 1 MiB of its
+canvases' lists, those of canvases that are going out by a motion among
+them until they are gone. A list past that is refused: the canvas shows
+what it had until its next version, the log says so once, and the
 program goes on.
 
 **Debt:** a canvas in a box that clips it to nothing has no node, so its
-block is run at every description in which no canvas waits, what it
+block is run at every description that draws from before it, what it
 draws goes nowhere and it takes of the description's room: a canvas that
 shows after such ones may be drawn a description late. What is hidden
-the layout says, after the block was run. Canvases that wait at once and
-are of different turns are drawn a turn a description, though one
-description had room for them all: three that were each last drawn while
-another waited take three.
+the layout says, after the block was run. Where canvases wait, the kit
+knows where the next description draws from as a place in it and not as
+a canvas: one that is before that place by then, because elements before
+it went or it moved, waits until the place has come round, and one that
+is before it every time waits as long as that goes on, as a canvas does
+that is now before and now after a room's worth of canvases that are new
+at every description. The description in which the place comes to the
+end draws what is left and no more.
 [The gallery's chart](../src/sys/ui_gallery.g) ·
 [The kit's rules for a canvas](../src/tests/uicanvas.g)
 
