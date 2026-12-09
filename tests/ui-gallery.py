@@ -68,6 +68,13 @@ shows an image the gallery drew with its own GPU device, on a stream
 the compositor vouched for, in three boxes, and after Next the
 next one in its place: the tree has the three boxes of an image at
 their sizes, and the display the pixels of the image the page says.
+The Backdrop page's eight boxes the tree has as boxes of a backdrop,
+each with its blur: under the pane blurred the most a row of the
+display's pixels is one color nearly, where a row of the stripes it is
+over, above it, is their four; a click on Fade fades the bar of glass
+to three tenths by its curve, as a group with that opacity, and a click
+on Show brings it back, after which the frame must be the one before it
+faded.
 Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -285,6 +292,7 @@ PAGES = [
     ("click", "Move back", None), ("point", "Move", "canvas back"),
     ("shimmer", "Effects", "effects shimmer"), ("click", "Answer", "effects answered"),
     ("click", "Images", "images"), ("click", "Next", "images next"),
+    ("click", "Backdrop", None), ("point", "Fade", "backdrop"), ("click", "Fade", "backdrop faded"), ("click", "Show", "backdrop shown"),
 ]
 
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
@@ -360,6 +368,39 @@ def images(name, said):
     light = [sum(int(colors[c][i:i + 2], 16) for i in (0, 2, 4)) for c in lines[3][6:]]
     if len(light) != 2 or (light[0] < light[1] - 60) != (made == "1") or (light[1] < light[0] - 60) != (made == "2"):
         sys.exit(f"ui-gallery: FAILED: at {said} the pixels across the last two squares of the image are {lines[3][6:]!r} of {lines[-1]!r}: not image {made}'s")
+
+
+# The Backdrop page: the blur of each of the tree's boxes of a backdrop, in its order, and at each of its frames the
+# opacities of the tree's groups that have one: the bar of glass, faded.
+BLURS = ["2", "8", "24", "64", "8", "8", "8", "6"]
+MISTED = {"backdrop": [], "backdrop faded": ["0.3"], "backdrop shown": []}
+GLASS = re.compile(r" box at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) visible [^\n]*? backdrop ([\d.]+)")
+
+
+def spread(name, x, y, w):
+    """How far apart the lightest and the darkest of w pixels of the display from x, y are: the sum of a pixel's three bytes."""
+    lines = garden("pixels", "-n", name, str(x), str(y), str(w), "1").stdout.splitlines()
+    colors = dict(part.split("=") for part in lines[-1].split())
+    light = [sum(int(colors[c][i:i + 2], 16) for i in (0, 2, 4)) for c in lines[3][6:]]
+    if len(light) != w:
+        sys.exit(f"ui-gallery: FAILED: {w} pixels at {x},{y} were read as {lines}")
+    return max(light) - min(light)
+
+
+def glass(name, said):
+    """What the tree and the display must say at the frame `said` of the Backdrop page."""
+    tree = garden("tree", "-n", name).stdout
+    found = GLASS.findall(tree)
+    opacities = [m[1] for g in GROUP.findall(tree) for m in [re.search(r" opacity ([\d.]+)", g)] if m]
+    if [f[4] for f in found] != BLURS or opacities != MISTED[said]:
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree's boxes of a backdrop have the blurs {[f[4] for f in found]} and its groups the opacities {opacities}, not {BLURS} and {MISTED[said]}:\n{tree[-2500:]}")
+    # The pane blurred by 64 units is over stripes 16 wide, red, white, blue and black (src/sys/ui_gallery.g, stripes),
+    # which begin 16 above it. Half its width, from its middle row, is 64 pixels of a grey to a few parts in 255 a
+    # byte, where the 64 above the pane are the four colors: a white and a black, 765 apart.
+    x, y = round(float(found[3][0])), round(float(found[3][1]))
+    under, above = spread(name, x + 32, y + 32, 64), spread(name, x + 32, y - 10, 64)
+    if under > 48 or above < 700:
+        sys.exit(f"ui-gallery: FAILED: at {said} the pixels under the pane blurred the most are {under} apart and those of the stripes above it {above}, not at most 48 and 765")
 
 
 def canvas(name, said, first):
@@ -606,6 +647,8 @@ def boot(out):
                 scopes(name, said)
             if said in IMAGED:
                 images(name, said)
+            if said in MISTED:
+                glass(name, said)
             if said in FIELDS:
                 fields(name, said)
             if said in DRAWN:
@@ -667,6 +710,8 @@ def main():
         sys.exit("ui-gallery: FAILED: a menu opened again is not the frame it first was, or a menu drew nothing")
     if frame["scopes"] != frame["scopes shown"] or frame["scopes"] == frame["scopes faded"]:
         sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
+    if frame["backdrop"] != frame["backdrop shown"] or frame["backdrop"] == frame["backdrop faded"]:
+        sys.exit("ui-gallery: FAILED: the bar of glass faded and shown again is not the page before it faded, or its fade drew nothing")
     if len({frame[said] for said in FIELDS}) != len(FIELDS):
         sys.exit("ui-gallery: FAILED: two of the Fields page's frames are the same: something typed, written, copied, pasted or sent drew nothing")
     if frame["canvas new"] != frame["canvas back"] or frame["canvas new"] in (frame["canvas"], frame["canvas moved"]):
