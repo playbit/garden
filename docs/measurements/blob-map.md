@@ -114,6 +114,8 @@ all five boots of a build.
 | Second cell's reads: pool units, blocks loaded | no more | no more | no more |
 | Whole boot: blocks loaded from the disk | 81 | 44 | 27 |
 | Memory objects charged to the mapping cells' slot | 0 | 0 | 0 |
+| Objects charged to `sys.fs`'s slot for the mappings, one cell / two | 1 / 2 | 0 / 0 | 0 / 0 |
+| Objects charged to the mapping cells' slot for them | 0 | 2 | 3 |
 
 Before the change each mapping was a Memory object of 36,864 KiB charged
 to `sys.fs`'s slot for as long as the client held it, 73,728 KiB for two
@@ -121,7 +123,7 @@ cells. A slot's share was 214 MiB in these boots, and `sys.fs` held 27 MiB
 of it before any mapping. Each pin and each map also read all 18 blocks
 from the disk, through one unit of the pool at a time.
 
-After it `sys.fs` is charged nothing for a mapping and neither is the
+After it `sys.fs` is charged no memory for a mapping and neither is the
 client. The pool holds one 2 MiB unit for each block that has been read,
 4 MiB after the first cell's 256 KiB and 36 MiB once every block has been
 touched, and both cells read the same units. A unit is charged to no
@@ -133,6 +135,27 @@ The pool's huge units keep their host pages once written, in use or not.
 At the end of a boot the pool held 2,092 KiB of the host's memory before
 the change and 30,764 KiB after it: the 15 huge units these blocks went
 through. That memory is the pool's to load other blocks into.
+
+## Objects
+
+A slot may hold 128 objects (`SYS_OBJECTS_SHARE`). The two object rows
+above are from two further boots of each build on an `sv` that also
+prints each slot's count. Before the change each mapping was one Memory
+object of `sys.fs`'s. After it the three extents are three Space objects
+of the mapping cells' slot, made at the first map and shared by the
+second. In the map alone column one of the three was `sys.fs`'s already,
+left open by the pin's hash. The record's own Space object is `sys.fs`'s.
+It was there from the pin and stayed, so these boots do not show it as a
+cost of the map.
+
+A scratch test did. One spawned cell mapped 128 different 64-byte bodies
+whole and held them, one run. `sys.fs`'s count rose by one for each, to
+128, and the seal of the next file answered `Full`. An open of a mapped
+file still answered `Ok`. Once the mapping cell had ended the count was 0
+and the refused file sealed. The first seal asked as the cell ended was
+still refused. So a body mapped anywhere keeps one object of `sys.fs`'s
+128 until every cell that maps it has ended, where before the change each
+mapping, not each body, kept one for as long as the client held it.
 
 ## What this does not show
 

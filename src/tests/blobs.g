@@ -72,7 +72,6 @@ fn readlarge id std.fs.Digest -> bool = {
     off = off + n
   }
   print "blobs: multi-block read complete\n"
-  mapped id
   true
 }
 
@@ -113,6 +112,30 @@ fn manifest created bool = {
   assert size == -(last + 1)
   let code, bytes = recordmap (try space) size
   assert code == -5 && bytes.len == 0
+}
+
+-- An extent record whose second extent was never written. A map opens and
+-- places the first extent before it meets the hole, so every refusal has
+-- that extent's handle and its 8 windows to give back. A cell that kept
+-- them would have none of its 2,048 windows left by round 256.
+fn gapped created bool = {
+  use sys.fs.blobs
+  let key = sha256 "extent record with a hole"
+  let last = blobs.HEADER + 2 * blobs.EXTENT
+  if created then {
+    assert recordedit 0 blobs.HEADER "a" == 0
+    assert recordedit 0 last "z" == 0
+    assert recordadopt 0 (last + 1) == 0
+    assert recordfinish key >= 0
+  }
+  var first = arr 1 byte
+  assert recordread key blobs.HEADER first == last + 1 && first[0] == 97
+  for _ in 0..300 {
+    let size, space = recordgrant key
+    assert size == -(last + 1)
+    let code, bytes = recordmap (try space) size
+    assert code == -66 && bytes.len == 0
+  }
 }
 
 fn limits pinned ref sys.fs.blobs.Pin = {
@@ -245,6 +268,8 @@ fn main = {
   print "blobs: small read complete\n"
   if readlarge largeid then {
     manifest false
+    gapped false
+    mapped largeid
     let payload = digest "597af32dac9b55da5b5868e0b37323166adc37c2663028a33019efbfdf07c643"
     for attempt in 0..64 {
       let recovery = sha256 (fs.blobinfo 1 0 attempt (sha256 "!"))
@@ -258,6 +283,7 @@ fn main = {
     panic "missing post-exhaustion seal"
   }
   manifest true
+  gapped true
   limits small.pin
   damage ()
   assert blobs.begin 3 == blobs.Ok

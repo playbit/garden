@@ -835,16 +835,18 @@ publication, including a default-mode move to the same binding. A retry that
 returns its saved receipt uses the original publication. A writer spills its 512 KiB inline buffer into private 16 MiB
 extents. Inline reads and writes return at most 256 bytes per request.
 Use `std.fs.writememory` and `std.fs.maprange` for windows up to 2 MiB.
-An empty writer also accepts a whole-body Memory gift at close. Whole-body
-close and map retain their 536,870,848-byte limit. A larger mapping
-returns `Full` and the reader can request ranges on the same pin. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
+An empty writer also accepts a whole-body Memory gift at close, of at
+most 536,870,848 bytes. A whole-body map answers `Full` for a body longer
+than the cell's free windows, and the reader can request ranges on the
+same pin. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
 and pass its revision at open. A competing publication makes close return
 `Conflict`. Use distinct nonzero (client, sequence) pairs for successful
 mutations under the same grant root. Reconnect under that root to recover
 the exact saved revision. The service selects the receipt namespace from
-the granted File ID when admitting the session. A read-only mapping contains
-zero padding to a page boundary. Its descriptor supplies the logical byte length.
+the granted File ID when admitting the session. A range's Memory contains
+zero padding to a page boundary, and its reply supplies the byte count. A
+whole-body mapping has the body's exact length.
 
 ### Multi-extent local blobs
 

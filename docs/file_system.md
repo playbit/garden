@@ -563,10 +563,15 @@ sequenceDiagram
 sv loads a 2 MiB block the first time a cell reads it and keeps it in the
 block pool, where every cell that maps the body reads the same unit. The
 units are charged to no cell. A clean unit can be evicted when the pool is
-full and is loaded again at the next read. A mapping therefore costs the
-same for any size of body, and a read costs 2 MiB of the pool for each
-block it touches.
+full and is loaded again at the next read. A mapping copies and reads
+nothing of the body, whatever its size, and a read costs 2 MiB of the pool
+for each block it touches.
 [Measured with a 36 MB body](measurements/blob-map.md)
+
+A mapping takes objects from two slots' quotas of 128
+(`SYS_OBJECTS_SHARE`): one Space object for the body, charged to the
+filesystem's slot, and one for each 16 MiB extent, charged to the slot
+whose cell first maps it. Cells that map the same body share them.
 
 The bytes stay mapped until the cell ends, and the runtime holds the
 capabilities for that long. The store keeps every sealed blob today. A
@@ -575,15 +580,22 @@ A mapped read ends the cell where a block fails its hash or the pool has
 no unit to load it into.
 
 The map answers `Full` when the cell has no free run of windows as long
-as the body, and `Invalid` for a body with a part that was never written,
-which has no block to map. `read` and `maprange` serve such a body, and
-answer `Damaged` for a block that fails its hash.
+as the body or no object left for an extent, and `Invalid` for a body one
+of whose 16 MiB extents was never written, which has no block to map. A
+part never written inside a written extent reads as zeros. `read` and
+`maprange` serve such a body, and answer `Damaged` for a block that fails
+its hash.
 
-Two debts are named here. The unit is the store's 2 MiB block, so a
+Three debts are named here. The unit is the store's 2 MiB block, so a
 reader that takes a few bytes from many places loads far more than it
-reads. And a cell cannot give a mapping back before it ends: a body's
-windows, of the 2,048 a cell has, are its own until then. Mapping by page
-and an unmap each wait for a caller that needs them.
+reads. A cell cannot give a mapping back before it ends: a body's
+windows, of the 2,048 a cell has, and its objects are held until then.
+And the body's Space object stays charged to the filesystem's slot while
+any cell maps it. With 128 different bodies mapped at once the filesystem
+has no object left: a seal answers `Full`, and so does an open or a read
+that needs a record no cell has mapped, until a mapping cell ends.
+Mapping by page, an unmap, and a charge that follows the cell that maps
+each wait for a caller that needs them.
 
 ### Remote retention
 
