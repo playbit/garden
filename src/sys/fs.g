@@ -603,7 +603,7 @@ fn writable owner int, q ref std.fs.Request -> bool = {
 fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs membership.journal
   if epocharchive.fence != fs.Ok then {
-    if q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode != 0 then fs.Invalid else epocharchive.fence) }
+    if q.op == fs.LOOKUP then return fs.Reply { status = (if q.offset <= 0 || q.mode != 0 then fs.Invalid else epocharchive.fence) }
     if q.op == fs.OPEN then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
     if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
     if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT || q.op == fs.GRANT_INFO || q.op == fs.RETAIN then return fs.Reply { status = epocharchive.fence }
@@ -849,9 +849,9 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       for b in request.path { push prefix b }
       continue
     }
-    if mounted == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_PUT then {
+    if ready == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_PUT then {
       reply = shared.call provider request
-    } else if port.payload && request.op != fs.MAP || source then reply.status = fs.Denied else if ready == fs.Ok then {
+    } else if ready == fs.Ok && source || port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
         if port.payload then reply = mapbytes owner info request.offset request.count else reply = handle owner port.scope scope request prefix keeper

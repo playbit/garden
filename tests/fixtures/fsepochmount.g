@@ -252,6 +252,7 @@ fn finishwitness known bool = {
   let row = publication.rows[sys.fs.resolver.rowof publication.rows (publication.file 2)]
   assert blobs.same row.name "report" && blobs.same row.fields.body.bytes (epochs.descriptor "draft")
   assert (fs.lookup (ref root) 2).status == (if known then fs.Ok else fs.Damaged)
+  if !known then assert (fs.open (ref root) "child" fs.WRITE (fs.any ())).status == fs.Conflict
   root = fs.Session { }
   assert try recv retired == 1 && try await worker == 0
   let tx2, requests2 = channel fs.Request 1

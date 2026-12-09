@@ -1160,8 +1160,9 @@ has been journaled, the disk retains B1 and restores the completed earlier
 head at generation 2. The ordinary client reports a damaged successor.
 In both delivery orders a root session opens while the close waits. Its
 private write returns `Conflict` and it stays open while the missing member
-arrives. On that channel File ID 2 then opens when the close completes, and
-a lookup answers `Damaged` when the close is damaged. A File ID 2 grant
+arrives. On that channel File ID 2 then opens when the close completes.
+When the close is damaged, a lookup answers `Damaged` and a write still
+returns `Conflict`. A File ID 2 grant
 attached after the member arrives is admitted, or refused with `Damaged`.
 A consistent successor that still lacks A2 keeps current access unavailable
 across reboot, then installs generation 3 when A2 arrives.
