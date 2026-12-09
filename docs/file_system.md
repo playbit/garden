@@ -505,15 +505,15 @@ and their descendants, including incomplete or damaged edits.
 A pin or an open checks the descriptor's ID and length before serving
 ranges. The complete raw digest was checked when the blob was sealed,
 imported or fetched. It is checked again before a durable retention
-receipt, and where a public blob or a retained or saved revision is read
-without a file handle. The store checks each 2 MiB block against its hash where it
-is read, and a block that fails answers `Damaged`. `std.fs.read` copies
-small ranges. `std.fs.maprange`
-returns up to 2 MiB of a pinned body in one Memory object and reports
-the exact byte count at EOF. Long-lived readers can use `memread` on each
-reply without consuming mapping addresses. A caller can reuse a 2 MiB input window with
-`std.fs.writememory`. `sys.fs.blobs` retains its 64 KiB sequential append
-and range interfaces, and reads flat records created by earlier versions.
+receipt, and where a public blob is read without a file handle. The
+store checks each 2 MiB block against its hash where it is read, and a
+block that fails answers `Damaged`. `std.fs.read` copies small ranges.
+`std.fs.maprange` returns up to 2 MiB of a pinned body in one Memory
+object and reports the exact byte count at EOF. Long-lived readers can
+use `memread` on each reply without consuming mapping addresses. A
+caller can reuse a 2 MiB input window with `std.fs.writememory`.
+`sys.fs.blobs` retains its 64 KiB sequential append and range
+interfaces, and reads flat records created by earlier versions.
 [Descriptor and local placement](store.md#private-records-and-local-blobs)
 
 ```mermaid
@@ -576,10 +576,10 @@ filesystem's for an extent it read from last and still has open. Cells
 that map the same body share them. Each stays charged where it was made
 until the last cell that maps the body has ended.
 
-`RETAINED_MAP` and `SHARE_MAP` are not this map. Each hashes the whole
-body and answers with a copy of it in one Memory object, of at most
-`MAP_MAX` bytes. The bytes of a [blob constant](#blob-constants-in-g)
-that the system image does not hold reach a program that way.
+`SHARE_MAP` is not this map. It hashes the whole body and answers with a
+copy of it in one Memory object, of at most `MAP_MAX` bytes. The bytes
+of a [blob constant](#blob-constants-in-g) that the system image does
+not hold reach a program that way.
 
 The bytes stay mapped until the cell ends, and the runtime holds the
 capabilities for that long. The store keeps every sealed blob today. A

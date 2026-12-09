@@ -256,12 +256,6 @@ def main():
             assert marker in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", moves], check=True)
         print("Garden fs: move, replacement, scope and observed delete verified")
-        retained = tmp / "retained.img"
-        with retained.open("wb") as file:
-            file.truncate(256 << 20)
-        log = boot(retained, "fsids=8400-8415", program="fsretain")
-        assert "retained revision survived a dangling grant and refused another grant" in log, log[-5000:]
-        subprocess.run([BUILD / "storeverify", retained], check=True)
         backlinks = tmp / "backlinks.img"
         with backlinks.open("wb") as file:
             file.truncate(256 << 20)
