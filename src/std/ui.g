@@ -868,6 +868,14 @@ global saiddrawlost bool = false
 -- that the canvas's is run and draws it.
 global redraw bool = false
 
+-- The canvases the last changes found with a node and no list of their
+-- version (listfor), by their keys, DRAWS at most, and how many. While
+-- there are any a description draws those alone: one that found no
+-- room is drawn at the next, whatever else has a new version by then
+-- or draws for no node.
+global owed arr 64 u64
+
+global nowed int = 0
 global unkept bool = false
 
 -- The numbers of the last list records sent (std.scene.seq), by which
@@ -893,15 +901,17 @@ global saidfull bool = false
 -- and the log says so. A description draws DRAWS canvases anew, with
 -- room for the longest list each in DRAWBYTES together: one past
 -- either keeps the list it had and is drawn at the next description,
--- which is then due and keeps no block, so that while more than that
--- have a new version at every description the ones past them wait. A
+-- which is then due, keeps no block and draws the canvases that wait
+-- and no other (owed), so that while more than a description's room
+-- have a new version at every description they are drawn in turn. A
 -- scene keeps 1 MiB of its canvases' lists (cell/scene.h,
 -- SCENE_LISTS_SIZE), those of canvases that are going out by a motion
 -- among them until they are gone: the compositor refuses a list past
 -- that, the canvas shows the one it had until its next version, and
 -- the log says so once. A canvas that has no node, in a box that clips
--- to nothing, is drawn at each description and its list goes nowhere:
--- what is hidden the layout says, after the block was run.
+-- to nothing, is drawn at each description in which no canvas waits,
+-- and its list goes nowhere: what is hidden the layout says, after the
+-- block was run.
 fn canvas k int, w int, h int, version u64, body (fn) = {
   key k
   let i = add CanvasElement
@@ -911,6 +921,7 @@ fn canvas k int, w int, h int, version u64, body (fn) = {
   els[i].version = version
   for j in 0..ndrawn { if drawns[j].key == els[i].key && drawns[j].version == version then return }
   if haslist (find (mix els[i].key 1)) version then return
+  if nowed > 0 && !owes els[i].key then return
   if ndrawn == DRAWS || DRAWBYTES - drawend < scene.LIST_MAX then return
   drawat = ndrawn
   drawns[ndrawn] = Drawn { key = els[i].key, off = drawend, version = version }
@@ -923,18 +934,25 @@ fn canvas k int, w int, h int, version u64, body (fn) = {
 -- The bytes of the list drawns[i].
 fn drawnbytes i int -> str = drawbytes[drawns[i].off..drawns[i].off + drawns[i].len]
 
--- Whether node id is a canvas the scene has the list of version for:
--- one put as another kind since has none (cell/scene.h, "Display
--- lists").
+-- Whether node id is a canvas the scene has the list of version for.
+-- One sent as another kind since has none (update; cell/scene.h,
+-- "Display lists").
 fn haslist id u32, version u64 -> bool = {
   let i = int id
-  i != 0 && sent[i].shown && sent[i].n.kind == scene.Canvas && sent[i].listed && sent[i].version == version
+  i != 0 && sent[i].shown && sent[i].listed && sent[i].version == version
+}
+
+-- Whether the canvas of key waits to be drawn (owed).
+fn owes key u64 -> bool = {
+  for j in 0..nowed { if owed[j] == key then return true }
+  false
 }
 
 -- Canvas element i has node id: the list this description drew for it,
 -- in whichever run of its block, goes to that node. With none drawn, a
 -- node that has no list of the canvas's version makes the next
--- description due, and it keeps no block.
+-- description due, which keeps no block, and the canvas is one of
+-- those it draws (owed).
 fn listfor i int, id u32 = {
   for j in 0..ndrawn {
     if drawns[j].key == els[i].key && drawns[j].version == els[i].version then {
@@ -945,6 +963,10 @@ fn listfor i int, id u32 = {
   if !haslist id els[i].version then {
     redraw = true
     changed = true
+    if nowed < DRAWS then {
+      owed[nowed] = els[i].key
+      nowed = nowed + 1
+    }
   }
 }
 
@@ -1823,6 +1845,7 @@ fn update id u32, n scene.Node, bytes str -> bool = {
   if sent[i].shown && same sent[i].n m && sametext i bytes then return false
   sent[i].n = m
   sent[i].shown = true
+  if m.kind != scene.Canvas then sent[i].listed = false
   for k in 0..len { senttext[(i - 1) * 256 + k] = bytes[k] }
   puts = puts + 1
   true
@@ -2643,6 +2666,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   nmenus = 0
   newmenus = 0
   lostmenus = 0
+  nowed = 0
   for i in 0..count { emit i }
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     sweep true { remove id n bytes => write remove id n bytes }
@@ -2655,6 +2679,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     lostmenus = 0
     renaming = true
     for j in 0..ndrawn { drawns[j].id = 0 }
+    nowed = 0
     for i in 0..count { emit i }
     renaming = false
   }

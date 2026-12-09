@@ -12,6 +12,7 @@
 -- run: uicanvas: a chart of 1000 marks as a canvas: one node, <n> us and <n> bytes all new, <n> us and <n> bytes with new data, <n> us when nothing changed
 -- run: uicanvas: a chart of 1000 marks as elements: 1000 nodes, <n> us and <n> bytes all new, <n> us and <n> bytes with new data, <n> us when nothing changed
 -- run: uicanvas: a canvas new in a description that was sent in two passes, for want of ids, had its list by the second, and nothing more was due
+-- run: uicanvas: a canvas whose key was a box's came back where four others took a description's room, and had its list from the next; one after four canvases, and after 64, that have no node and took a description's room had its list from the next, which ran no block but its own, and nothing more was due
 const INK u64 = 0x3C00000000000000
 
 -- What the window shows: 0 one canvas, 1 five, 2 one in a kept block,
@@ -19,7 +20,10 @@ const INK u64 = 0x3C00000000000000
 -- boxes that are others at each version, under a canvas after the
 -- first, 7 one in a kept block of its own version, 8 one whose key a
 -- box has while swap is set, 9 one of boxes with numbers a node does
--- not carry, 10 one in a box that moves by a curve. Then the
+-- not carry, 10 one in a box that moves by a curve, 11 four of 1041
+-- draws and after them one whose key a box has while swap is set, 12
+-- four of 1041 draws, or 64 of one draw while many is set, in a box
+-- that clips to no height, and after it one that shows. Then the
 -- version of its canvas, whether the canvas is moved aside, draws more
 -- than a list holds, whether the next description asks to be run
 -- again, whether there is a sixth canvas, whether the run after one
@@ -34,6 +38,7 @@ global twice bool = false
 global sixth bool = false
 global bump bool = false
 global swap bool = false
+global many bool = false
 global nought f32 = 0
 
 -- How many times each canvas's block ran, the width the text drawn
@@ -145,6 +150,40 @@ fn view = {
           draw.box 0 0 5 5 0 180
         }
       }
+    }
+  } else if mode == 11 then {
+    for q in 0..4 {
+      ui.canvas (10 + q) 40 35 version {
+        runs[1 + q] = runs[1 + q] + 1
+        for i in 0..1041 { draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 (u64 (120 + q)) }
+      }
+    }
+    if swap then {
+      ui.key 1
+      ui.rect ui.Box { w = 20, h = 20, color = 160 }
+    } else {
+      ui.canvas 1 20 20 7 {
+        runs[0] = runs[0] + 1
+        draw.box 0 0 5 5 0 161
+      }
+    }
+  } else if mode == 12 then {
+    ui.box ui.Box { h = 30 } {
+      ui.rect ui.Box { h = 30 }
+      ui.box ui.Box { clip = true, w = 50, h = ui.FILL } {
+        for q in 0..(if many then 64 else 4) {
+          ui.canvas (10 + q) 40 35 version {
+            runs[1] = runs[1] + 1
+            for i in 0..(if many then 1 else 1041) {
+              draw.box (f32 (i % 40)) (f32 (i / 40)) 1 1 0 190
+            }
+          }
+        }
+      }
+    }
+    ui.canvas 1 20 20 version {
+      runs[0] = runs[0] + 1
+      draw.box 0 0 5 5 0 191
     }
   }
 }
@@ -479,6 +518,70 @@ fn costs = {
   print "uicanvas: a chart of " MARKS " marks as elements: " added " nodes, " fresh2 " us and " all2 " bytes all new, " changed2 " us and " sent2 " bytes with new data, " idle2 " us when nothing changed\n"
 }
 
+-- The scene's canvas that is w wide: its place among the store's
+-- nodes, or -1.
+fn sized w f32 -> int = {
+  use std.scene.store
+  for i in 0..store.NODES {
+    if store.nodes[i].used && store.nodes[i].n.kind == std.scene.Canvas && store.nodes[i].n.w == w then return i
+  }
+  -1
+}
+
+-- A canvas that found no room in a description is drawn at the next,
+-- which draws those that wait and no other. One whose key was a
+-- canvas's, then a box's, comes back as a canvas in a description
+-- where four others have a new version and take its room: its node
+-- has no list, the next description is due and runs its block. One
+-- that shows after canvases that have no node, in a box that clips to
+-- no height, whose blocks take a description's room, the bytes of
+-- four lists or all 64 lists: the next description runs its block and
+-- none of theirs, and nothing more is due. A description in which
+-- none waits runs theirs again.
+fn waits = {
+  use std.scene.store std.ui
+  mode = 5
+  frame ()
+  for q in 0..8 { runs[q] = 0 }
+  mode = 11
+  version = 1
+  frame ()
+  assert lists == 4 && ui.redraw && runs[0] == 0 && sized 20 >= 0 && store.nodes[sized 20].listn == 0
+  frame ()
+  assert lists == 1 && runs[0] == 1 && !ui.changed && store.nodes[sized 20].listn == 1
+  swap = true
+  frame ()
+  assert lists == 0 && sized 20 < 0
+  swap = false
+  version = 2
+  frame ()
+  assert lists == 4 && runs[0] == 1 && ui.redraw && ui.changed && sized 20 >= 0 && store.nodes[sized 20].listn == 0
+  frame ()
+  assert lists == 1 && runs[0] == 2 && !ui.redraw && !ui.changed && store.nodes[sized 20].listn == 1 && runs[1] == 2
+  frame ()
+  assert lists == 0 && runs[0] == 2 && !ui.changed
+  for way in 0..2 {
+    mode = 5
+    frame ()
+    runs[0] = 0
+    runs[1] = 0
+    many = way == 1
+    let hid = if many then 64 else 4
+    mode = 12
+    version = version + 1
+    frame ()
+    assert runs[1] == hid && runs[0] == 0 && lists == 0 && ui.redraw && ui.changed && canvasat 0 == sized 20 && canvasat 1 < 0
+    frame ()
+    assert runs[1] == hid && runs[0] == 1 && lists == 1 && !ui.redraw && !ui.changed && store.nodes[sized 20].listn == 1
+    frame ()
+    assert runs[1] == 2 * hid && runs[0] == 1 && lists == 0 && !ui.changed
+  }
+  many = false
+  mode = 5
+  frame ()
+  print "uicanvas: a canvas whose key was a box's came back where four others took a description's room, and had its list from the next; one after four canvases, and after 64, that have no node and took a description's room had its list from the next, which ran no block but its own, and nothing more was due\n"
+}
+
 fn main = {
   var name = arr 32 byte
   std.ui.start std.scene.Info { kind = std.scene.MsgInfo, w = 800, h = 400 } name
@@ -489,4 +592,5 @@ fn main = {
   again ()
   costs ()
   swept ()
+  waits ()
 }
