@@ -214,10 +214,14 @@ struct message {
     uint32_t       ncaps;   /* the capabilities moving with it */
     uint32_t       pending; /* 1: its sender waits for TAKEN or CLOSED */
     struct msg_cap caps[SYS_MSG_CAPS];
-    uint32_t       sender; /* the sender's slot; UINT32_MAX for a message of sv's */
+    uint32_t       sender;      /* the sender's slot; UINT32_MAX for a message of sv's */
+    uint32_t       then_object; /* the endpoint then_pull named when it was left here */
     uint64_t       sender_incarnation;
     uint64_t       sender_handle; /* what the sender's TAKEN or CLOSED names */
-    uint8_t        payload[SYS_MSG_MAX];
+    uint64_t       then_pull;     /* a handle of the sender's with RECV that one credit is */
+                                  /* pulled on when the send completes, 0 for none: a */
+                                  /* MSG_RECV with SYS_RECV_IF_SENT behind it (op_msg_recv) */
+    uint8_t payload[SYS_MSG_MAX];
 };
 
 struct queue {
