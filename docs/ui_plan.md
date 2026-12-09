@@ -413,6 +413,11 @@ touches the compositor's turn, against
 Home's first frame on the Mac and the web host. The gallery is every
 step's caller. Home follows its design in Figma, the file home.md names.
 
+Step 0, those baselines, is open. It asked for entries from a quiet
+machine, and the Mac was shared when they were taken: a quiet series
+and a window's are owed. The entry gives the load beside each series
+and says which figures move with it.
+
 | Step | Change | Done when |
 |---|---|---|
 | 1 | Float records and instances. Box with radii, fill and border. The gallery starts. Home's rows, cards, bubbles and the cell picture get the design's corners | Corner coverage matches the analytic value at each display scale. A disc moved a tenth of a unit a tick moves every tick. The scene tests of m7.md 8 pass on the new record. `scenebench` stays within 4 ms, or the budget changes in the open |
