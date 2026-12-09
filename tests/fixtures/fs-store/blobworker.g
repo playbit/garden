@@ -186,7 +186,7 @@ fn run request ref Request -> sys.fs.blobs.Status = {
     return fs.blobs.Ok
   }
   if request.op == FETCH then {
-    if let port = request.objects then return fs.transfer.fetchlive port request.id "" false { true }
+    if let port = request.objects then return (fs.transfer.fetchlive (Some port) request.id "" false (-1) { true }).status
     return fs.blobs.Unavailable
   }
   if let tx = request.tx then if let rx = request.rx then {

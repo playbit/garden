@@ -6,7 +6,7 @@ const SESSIONS int = 8
 const HANDLES int = 16
 const STAGE_BYTES int = 524288
 
--- Whole-body Memory calls retain their existing allocation bound.
+-- A CLOSE that brings a whole body in one Memory takes at most this.
 const MAP_MAX int = 536870848
 
 type Mount = rec
@@ -482,12 +482,10 @@ fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
   use std.fs
   let n = load int info.descriptor 8
   if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
-  if count < 0 || count > fs.WINDOW || offset < 0 || count == 0 && offset != 0 then return fs.Reply { status = fs.Invalid }
-  if count == 0 && n > MAP_MAX then return fs.Reply { status = fs.Full }
-  if count > 0 && offset >= n then return fs.Reply { info = info }
-  let size = if count == 0 || count > n - offset then n - offset else count
-  let pages = if size == 0 then 1 else (size + 4095) / 4096
-  if let mem = memcreate (pages * 4096) then {
+  if count <= 0 || count > fs.WINDOW || offset < 0 then return fs.Reply { status = fs.Invalid }
+  if offset >= n then return fs.Reply { info = info }
+  let size = if count > n - offset then n - offset else count
+  if let mem = memcreate ((size + 4095) / 4096 * 4096) then {
     var pin = blobs.Pin { info.blob, info.descriptor }
     var p = 0
     while p < size {
@@ -496,9 +494,8 @@ fn mapbytes info std.fs.FileInfo, offset int, count int -> std.fs.Reply = {
       if read != blobs.Ok then return fs.Reply { status = status read }
       if !memwrite mem p mapchunk[0..end - p] then return fs.Reply { status = fs.Full }
       p = end
-      if p < size && p % fs.WINDOW == 0 then yield ()
     }
-    return fs.Reply { info = info, count = (if count == 0 then 0 else size), memory = Some (clone mem) }
+    return fs.Reply { info = info, count = size, memory = Some (clone mem) }
   }
   fs.Reply { status = fs.Full }
 }
@@ -842,7 +839,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       continue
     }
     if source then {
-      if ready != fs.Ok then reply.status = ready else if request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_GRANT then reply = shared.call provider request else reply.status = fs.Denied
+      if ready != fs.Ok then reply.status = ready else if request.op == fs.SHARE_MAP || request.op == fs.SHARE_GRANT then reply = shared.read request else if request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_WRITE then reply = shared.call provider request else reply.status = fs.Denied
     } else if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {

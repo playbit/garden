@@ -180,11 +180,19 @@ final class Connection {
 
 // ---- The socket and the records --------------------------------------------
 
-func connectSocket(_ instance: Instance) throws -> Int32? { try connectPath(instance.socketPath) }
+// A connection to an instance's agent socket, holding a record's payload
+// each way, AGENT_RECORD_MAX bytes: macOS gives a Unix stream socket 8 KiB,
+// and a record of a MiB then crosses in 128 pieces, a wake of vzrun's
+// reader for each (docs/measurements/port-pulls.md).
+func connectSocket(_ instance: Instance) throws -> Int32? {
+    try connectPath(instance.socketPath, buffers: Int32(AGENT_RECORD_MAX))
+}
 
 // A connection to a Unix socket at the path: an instance's agent socket, or
 // its peer socket for garden link (docs/kvts.md 5); nil when nothing listens.
-func connectPath(_ path: String) throws -> Int32? {
+// With buffers, the socket holds that many bytes each way, asked for before
+// the connect: a socket whose peer has closed already refuses the option.
+func connectPath(_ path: String, buffers: Int32? = nil) throws -> Int32? {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     if fd < 0 { return nil }
     // Not inherited by a vzrun this process spawns: a copy of the socket in
@@ -198,6 +206,15 @@ func connectPath(_ path: String) throws -> Int32? {
         let e = errno
         close(fd)
         throw Failure("cannot set SO_NOSIGPIPE on a socket: \(String(cString: strerror(e)))")
+    }
+    if var size = buffers {
+        for name in [SO_SNDBUF, SO_RCVBUF] {
+            if setsockopt(fd, SOL_SOCKET, name, &size, socklen_t(MemoryLayout<Int32>.size)) < 0 {
+                let e = errno
+                close(fd)
+                throw Failure("cannot size a socket's buffers: \(String(cString: strerror(e)))")
+            }
+        }
     }
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
@@ -1769,6 +1786,7 @@ let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
 let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20
 let SOURCE_CONTINUE: Int64 = 4
+let SOURCE_BLOB_RANGE = 8 << 20 // the most bytes one BLOB_READ answers (cell/source.h)
 let SOURCE_IMPORT_MAX = 8 << 20 // cell/source.h: the complete framed file stream
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
 let SOURCE_WORD_SIZE = 72 // its session and where: a name of 64 bytes at most, its NUL, rounded to 8

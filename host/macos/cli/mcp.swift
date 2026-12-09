@@ -1265,14 +1265,41 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file") }
         if op == "put" {
             if try a.string("id") != nil { throw RPCError(-32602, "id: read's, not put's") }
-            guard let data = FileManager.default.contents(atPath: path) else { throw Failure("\(path): cannot read the file") }
-            let put = try blobPut(try connection(try a.instance), [UInt8](data))
-            return ToolResult(lines: ["\(put): \(data.count) bytes of \(path)"], structured: ["id": put, "bytes": data.count])
+            if path == "-" { throw RPCError(-32602, "path: a file of the Mac") }
+            let put = try blobPutFile(try connection(try a.instance), path)
+            return ToolResult(lines: ["\(put.id): \(put.bytes) bytes of \(path)"], structured: ["id": put.id, "bytes": put.bytes])
         }
         guard let id = try a.string("id") else { throw RPCError(-32602, "id: the Blob ID, base58") }
-        let bytes = try blobRead(try connection(try a.instance), id)
-        guard FileManager.default.createFile(atPath: path, contents: Data(bytes)) else { throw Failure("\(path): cannot write the file") }
-        return ToolResult(lines: ["\(path): \(bytes.count) bytes of \(id)"], structured: ["bytes": bytes.count])
+        // Into a file of its own beside the destination, which takes the
+        // destination's place once every byte is there and makes the id: a
+        // read that fails leaves what path held. A link is followed, and a
+        // file that is there keeps its mode and must be one this may write.
+        var target = path
+        if let real = realpath(path, nil) {
+            target = String(cString: real)
+            free(real)
+        }
+        let mask = umask(0)
+        umask(mask)
+        var mode = 0o666 & ~mask
+        var info = stat()
+        if stat(target, &info) == 0 {
+            guard info.st_mode & S_IFMT == S_IFREG, access(target, W_OK) == 0 else { throw Failure("\(path): cannot write the file") }
+            mode = info.st_mode & 0o7777
+        }
+        var part = Array((target + ".XXXXXX").utf8CString)
+        let fd = mkstemp(&part)
+        guard fd >= 0 else { throw Failure("\(path): cannot write the file") }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let count: Int
+        do {
+            count = try blobRead(try connection(try a.instance), id) { try file.write(contentsOf: Data($0)) }
+            guard fchmod(fd, mode) == 0, rename(part, target) == 0 else { throw Failure("\(path): cannot write the file") }
+        } catch {
+            unlink(part)
+            throw error
+        }
+        return ToolResult(lines: ["\(path): \(count) bytes of \(id)"], structured: ["bytes": count])
     case "garden_threads":
         let list = try threads(try connection(try a.instance))
         return ToolResult(lines: list.map { $0.line } + ["\(list.count) threads"], structured: ["threads": list.map { $0.json }])

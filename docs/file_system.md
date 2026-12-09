@@ -599,9 +599,10 @@ sequenceDiagram
 `SHARE_GRANT` (39) is this map for a public blob named by its Blob ID. The
 bytes of a [blob constant](#blob-constants-in-g) that the system image
 does not hold reach a program that way. `SHARE_MAP` is not this map. It
-hashes the whole body and answers with a copy of it in one Memory object,
-of at most `MAP_MAX` bytes, for the source cell's `garden blob read` and
-its installation checks.
+answers with a copy of a range of the body, at most 2 MiB, in a Memory
+object, for the source cell's `garden blob read`, or with the descriptor
+alone for a count of zero, for its installation checks. Neither waits
+for a transfer, and neither hashes the body.
 
 The bytes stay mapped until the cell ends, and the runtime holds the
 capabilities for that long. The store keeps every sealed blob today. A
@@ -658,25 +659,36 @@ Decoding and preparing GPU resources belong to consumers.
 | A private file | A private file with the same bytes is not a public blob. Knowing an id makes no private payload readable. A put makes the public copy from bytes its caller can already read. |
 
 **Storing and reading.** `garden blob put <file>` sends a file's bytes to
-the instance's source cell and prints their Blob ID. Source asks `sys.fs`
-to keep them with `SHARE_PUT` (38). The filesystem checks the bytes against
-the id, retains them and marks the blob public on this instance. It uploads
-nothing. A repeated put of the same bytes gives the same id.
-A public blob is at most `MAP_MAX`, 536,870,848 bytes, what the filesystem
-copies whole into one Memory: a put, an export and a fetch refuse a longer
-one, a fetch before it asks for the body. Memory bounds a put sooner. A
-put gathers the bytes in
-the source cell and copies them once more to hand them over, so what bounds
-it is that cell's share of memory beside its compiler tables: with the
-default 2 GiB of guest memory a 6 MiB blob is kept, and an 8 MiB put is
-refused. A start copies no blob, so no cell's memory bounds the blobs a
-program starts with. The filesystem's one transfer worker keeps a whole put
-before it takes its next request.
+the instance's source cell and prints their Blob ID. The bytes go a piece
+at a time, each at most a MiB: the command reads the file once, hashing as
+it sends, Source hands each piece on to `sys.fs` with `SHARE_WRITE` (40),
+and the filesystem writes it into its transfer draft. No cell holds a blob
+whole, so no cell's memory bounds a put: a blob is as large as the store
+has room for. `SHARE_PUT` (38) then seals the draft. The filesystem hashes
+it in steps of 2 MiB, yielding between them, names the record by the Blob
+ID that makes, marks the blob public on this instance and answers the id.
+The command checks that id against its own hash. It uploads nothing, and a
+repeated put of the same bytes gives the same id.
 `garden blob read <id>` writes a blob's bytes to standard output. Source
 finds a blob by id in the system image's public catalog, else among the
-filesystem's public blobs. The MCP tool `garden_blob` offers both
+filesystem's public blobs, and answers at most 8 MiB from the offset the
+command asks at, in ranges of `SHARE_MAP`. The command asks on until an
+answer is short, so it reads at the pace it writes, and checks that the
+bytes make the id. Reading hashes nothing in the instance: the store
+checks each block as it loads it. The MCP tool `garden_blob` offers both
 operations. `lang blob <file>` prints the same id on the host without an
 instance. [Descriptor and public mark](store.md#private-records-and-local-blobs)
+
+One put runs at a time, and it shares the draft with a fetch. A put that
+starts while another put or a fetch has the draft is refused as busy, and
+so is a fetch of a public blob that starts during a put. Each piece and
+the seal carry a number their sender picked for the put, so a piece of a
+put that lost the draft is refused and never lands in another's. A put
+whose pieces stop for ten seconds gives the draft up to whoever asks
+next, and its bytes stay in the draft until then. An interrupted put is
+started over. A seal is given 90 seconds, inside what the agent port
+gives a request. A seal that takes longer keeps its blob, and the command is told that
+the seal was not answered in time.
 
 **Executable blobs.** The compiler lists the distinct ids of the blob
 constants a program reaches in bytewise order, one slot each. The
@@ -715,7 +727,7 @@ Source one for put, read and its installation checks.
 ```mermaid
 flowchart LR
     P["garden blob put"] -->|file bytes| S["source cell"]
-    S -->|SHARE_PUT: retain and mark public| F["fs cell"]
+    S -->|SHARE_WRITE: a piece#59; SHARE_PUT: seal and mark public| F["fs cell"]
     I["init"] -->|SHARE_GRANT by Blob ID| F
     F -->|the record's Space, READ, and its size| I
     I -->|ASSETS_BIND: each Space to the blob table| V["sv"]
@@ -723,18 +735,22 @@ flowchart LR
     C -->|ASSET_OPEN each Space, map the store's blocks| V
 ```
 
-Four debts are named here. Init makes one round trip to the filesystem
-for each slot outside the catalog, through its one transfer worker, so a
-start waits behind a put or a fetch in progress, ten seconds a slot at
-most, and is then refused. Each launch's session takes one of the
-filesystem's eight session leases while init asks, and a start is refused
-when none is free. A grant's capability is one object of the filesystem's
-share until init takes the answer, and one of init's until init has bound
-it and dropped it, one grant at a time ([above](#mapping-a-whole-body)).
-Each object bound to a table is then one object of the share that takes
-the table, with it: the started cell's slot, until the table goes or,
-once that cell has ended, a later start or the catalog takes it, or
-init's for a boot-line or published program, for the boot. While init writes a table, no share pays for its objects; the
+Five debts are named here. One put or fetch runs at a time, so a small
+put waits out a large one: it is refused as busy until that one is sealed.
+A private file whose body must be recovered opens through the same draft
+and the same worker, so while a put has the draft that open is refused as
+full, and a recovery that keeps the worker for ten seconds ends a put
+under way.
+Each launch's session takes one of the filesystem's eight session leases
+while init asks, one round trip for each slot outside the catalog, and a
+start is refused when none is free. A grant's capability is one object of
+the filesystem's share until init takes the answer, and one of init's
+until init has bound it and dropped it, one grant at a time
+([above](#mapping-a-whole-body)). Each object bound to a table is then one
+object of the share that takes the table, with it: the started cell's
+slot, until the table goes or, once that cell has ended, a later start or
+the catalog takes it, or init's for a boot-line or published program, for
+the boot. While init writes a table, no share pays for its objects; the
 supervisor lends the room for one table's, 120. So a program with 120
 store blobs takes 121 of its slot's 128 objects when it starts, and a
 start passes over a free slot without that room. Init's share bounds the
@@ -750,6 +766,12 @@ the supervisor binds at most 96 blob tables at a time
 (`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published
 program with a blob outside the catalog.
 
+A put, a read and a fetch take a blob as large as the store has room for.
+A program maps one of up to about 2 GiB, and one of 1.9 GiB on a guest of
+2 GiB: each 16 MiB extent of a mapped body is an object of the mapping
+cell's slot, which has 128 ([the map's bounds](#mapping-a-whole-body)).
+[Measured](measurements/blob-stream.md)
+
 #### Sharing and retention
 
 A shared program carries the inventory of the blobs it reaches: their
@@ -762,15 +784,17 @@ cannot be completed.
 
 For the public retained provider, the operator authorizes the audience with
 `garden src publish HASH --export-public`. Source exports each blob of the
-program with `SHARE_EXPORT` (35), which retains and marks it as a put does
-and uploads it to the provider. Anyone who knows the Blob ID can fetch
+program with `SHARE_EXPORT` (35), which uploads a public blob the instance
+keeps to the provider. Source first puts a blob the system image's catalog
+holds, as `garden blob put` does. Anyone who knows the Blob ID can fetch
 that export. The provider authenticates uploads.
 
 Source pack v2 carries each reachable Blob ID. The recipient reconstructs
 the closure, checks the inventory, and asks `sys.fs` with `SHARE_FETCH` (36)
 to retain each blob, fetching what it lacks from the provider. The
-filesystem verifies the descriptor, extent and raw SHA-256 before issuing a
-durable receipt. Source then commits the installed flag. Interruption may leave verified bytes
+filesystem verifies the descriptor, extent and raw SHA-256 of a fetched
+blob before issuing a durable receipt, and takes the receipt's word for
+one it already keeps. Source then commits the installed flag. Interruption may leave verified bytes
 in the filesystem cache. Existing installations keep their roots, and a
 retry reuses verified records. Dropping a program releases its Source roots.
 The retained record store currently keeps sealed records. Live mappings

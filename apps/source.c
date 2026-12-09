@@ -990,7 +990,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_DROP] = F_WHERE,
     [SOURCE_PIN_TREE] = F_WHERE,
     [SOURCE_BLOB_PUT] = F_TEXT,
-    [SOURCE_BLOB_READ] = F_WHERE,
+    [SOURCE_BLOB_READ] = F_WHERE | F_TEXT,
 };
 
 static int zero(const void* p, uint32_t n) {
@@ -1018,7 +1018,6 @@ static int request_fields(const struct source_request* q) {
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
         : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE | SOURCE_CHUNK
-        : q->kind == SOURCE_BLOB_PUT                     ? SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                      ? SOURCE_EXPORT_PUBLIC
         : q->kind == SOURCE_EXPORT                       ? SOURCE_EXPORT_TEXT
         : q->kind == SOURCE_COMMIT                       ? SOURCE_IF_ROOT
@@ -1325,8 +1324,8 @@ static void drop_import(void) {
     memset(&incoming, 0, sizeof incoming);
 }
 
-/* A text in parts (SOURCE_CHUNK), an import's or a blob's, of at most max
- * bytes, gathered in incoming: 0 with the whole text there, SOURCE_CONTINUE
+/* An import's text in parts (SOURCE_CHUNK), of at most max bytes, gathered
+ * in incoming: 0 with the whole text there, SOURCE_CONTINUE
  * for the next part, or an error. The caller drops the text once it is used. */
 static int64_t chunk_text(const struct source_request* q, uint32_t max) {
     struct source_import_chunk part;
@@ -1380,18 +1379,6 @@ static int64_t import_files(const struct source_request* q) {
         return result;
     f = (struct files){ incoming.data, incoming.used };
     result = graph_import(&graph, q->session, base, files_load, &f);
-    drop_import();
-    return result;
-}
-
-static int64_t put_blob(const struct source_request* q) {
-    if (!(q->flags & SOURCE_CHUNK))
-        return blob_put(q->text ? (const uint8_t*)transfer : (const uint8_t*)"", q->text);
-    /* A blob is as large as this cell has room to gather. */
-    int64_t result = chunk_text(q, UINT32_MAX);
-    if (result)
-        return result;
-    result = blob_put(incoming.data, incoming.used);
     drop_import();
     return result;
 }
@@ -1472,8 +1459,8 @@ static int64_t run(const struct source_request* q) {
             return 0;
         }
         case SOURCE_APPS:      return graph_apps(g, q->where);
-        case SOURCE_BLOB_PUT:  return put_blob(q);
-        case SOURCE_BLOB_READ: return blob_read(q->where);
+        case SOURCE_BLOB_PUT:  return blob_put((const uint8_t*)transfer, q->text);
+        case SOURCE_BLOB_READ: return blob_read(q->where, (const uint8_t*)transfer, q->text);
     }
     return SYS_E_INVALID;
 }

@@ -125,6 +125,8 @@ what they do.
 | 38 | `PROGRAM_ASSETS` | System, WRITE | a boot catalog binary's image, or binds its blob catalog | |
 | 40 | `PROGRAM_RESOLVE` | — | asks for a program by key; a reply channel when it is not resident | |
 | 41 | `PROGRAM_PUBLISH` | init's System, WRITE | adds a frozen image to the catalog | [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
+| 42 | `ASSETS_BIND` | System, WRITE; a blob table with WRITE and no other capability | appends Spaces and the image's catalog to the table, up to 120; `sv` holds them while it lives, and the share that takes the frozen table pays one object for each | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
+| 43 | `ASSET_OPEN` | a blob table, READ | a READ handle to one of its bound objects | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
 
 ## 3) Errors
 

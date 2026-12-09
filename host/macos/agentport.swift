@@ -189,6 +189,19 @@ struct AgentTurn {
     var rowsEnd: UInt64 = 0 // a ROWS's first row and its count, added
 }
 
+// A Unix stream socket of the agent port holds a record's payload each way,
+// AGENT_RECORD_MAX bytes: macOS gives
+// one 8 KiB each way (net.local.stream.sendspace), and a record of a MiB
+// then crosses in 128 pieces, a wake of the reader for each
+// (docs/measurements/port-pulls.md). False when the socket refuses.
+func agentSocketBuffers(_ fd: Int32) -> Bool {
+    var size = Int32(AGENT_RECORD_MAX)
+    for name in [SO_SNDBUF, SO_RCVBUF] {
+        if setsockopt(fd, SOL_SOCKET, name, &size, socklen_t(MemoryLayout<Int32>.size)) != 0 { return false }
+    }
+    return true
+}
+
 // One open of the guest's agent device. Shutdown wakes partial reads and
 // writes; their FileHandles live until the last user of this stream returns.
 final class AgentStream {
@@ -198,6 +211,7 @@ final class AgentStream {
         if socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) != 0 { fail("cannot create the agent port") }
         for fd in fds {
             if fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 { fail("cannot protect the agent port descriptor") }
+            if !agentSocketBuffers(fd) { fail("cannot size the agent port's buffers") }
         }
         host = FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)
         guest = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
@@ -274,6 +288,10 @@ final class AgentPort {
                 let c = accept(listener, nil, nil)
                 if c < 0 { continue }
                 _ = fcntl(c, F_SETFD, FD_CLOEXEC)
+                if !agentSocketBuffers(c) {
+                    close(c)
+                    continue
+                }
                 lock.lock()
                 if closing || clients.count >= AgentPort.clientsMax {
                     lock.unlock()

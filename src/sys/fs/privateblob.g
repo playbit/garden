@@ -296,8 +296,8 @@ fn openchecked domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, pr
   if got.status == blobs.Unavailable then {
     if let port = provider.out then {
       provider.out = Some (clone port)
-      let fetched = transfer.fetchlive port payload.id base false { live () }
-      if fetched != blobs.Ok then return blobs.Result { status = fetched }
+      let fetched = transfer.fetchlive (Some port) payload.id base false (-1) { live () }
+      if fetched.status != blobs.Ok then return fetched
     } else return got
   } else if got.status != blobs.Ok then return got
   let verified = convert domain bytes[8..40] revision.inner payload false { live () }
