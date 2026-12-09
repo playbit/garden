@@ -79,7 +79,9 @@ static void valid(void) {
     frozen_size = size;
     CHECK(system_assets_open(&c, 1, exact) && !system_assets_open(&c, 1, exact + 1));
     CHECK(!system_assets_open(&c, 1, exact - 1) && !system_assets_open(&c, 1, size + 1));
-    frozen_size = exact - 1; /* a Memory shorter than the length init was told */
+    frozen_size = exact; /* a Memory of exactly the length init was told, and one shorter */
+    CHECK(system_assets_open(&c, 1, exact));
+    frozen_size = exact - 1;
     CHECK(!system_assets_open(&c, 1, exact));
     frozen = NULL;
     frozen_size = size;
