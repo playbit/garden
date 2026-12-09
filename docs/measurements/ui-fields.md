@@ -96,12 +96,15 @@ keeps its figures.
 
 | | Before | After |
 |---|---:|---:|
-| Home's binary, bytes | 1,454,476 | 1,513,364 |
-| Its C, whole, where its functions may be 13,631,488 (lang/emit.h) | 11,983,881 | 12,321,698 |
-| The gallery's binary, bytes | 369,556 | 433,700 |
+| Home's binary, bytes | 1,454,476 | 1,513,308 |
+| Its C, whole, where its functions may be 13,631,488 (lang/emit.h) | 11,983,881 | 12,318,500 |
+| The gallery's binary, bytes | 369,556 | 433,324 |
 
 Before is the branch's base, main's shaders as files among them, which
-took the shaders' text out of each binary.
+took the shaders' text out of each binary. Each binary is the one
+`_build/app-backend` makes of the program's C, as `tools/build-app.sh`
+does. The image's Home is the Makefile's build of the same C and is
+smaller, 1,009,100 bytes after.
 
 ## Not measured
 
