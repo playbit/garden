@@ -810,10 +810,8 @@ none, whatever the Finder shows for it.
   so that no link a person put in the last one is written through, and
   runs the SDK's `build-app.sh` on it, which writes the binary into
   `<profile>/_build/programs/rsms/pong.g.bin`. Builds at a ref, session
-  or commit read only G source, so an unrelated resource needs no
-  filesystem grant. For reachable resources the SDK registers the binary's
-  manifest against that same source tree. Init retrieves the pinned bytes
-  under the source cell's filesystem grant at launch. System cells and tests keep their
+  or commit read only G source. A blob constant's bytes are not read by a
+  build. Init gets them by Blob ID at launch. System cells and tests keep their
   paths under `_build/apps` and `_build/tests`. Two builds never
   share the directory: each takes its lock (`src.lock`) for the export
   and the build, since garden processes run side by side on one

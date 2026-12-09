@@ -694,8 +694,8 @@ Keep the author's Garden online while a friend fetches it.
 
 In the friend's Source browser, choose **Add by hash...** and press
 Command-V. Home decodes the full base58 hash. It offers a local launch
-when Source verifies the closure and every required asset on this instance.
-A missing asset prompts a fetch. Cancel abandons the preview. Add confirms
+when Source verifies the closure and every required blob on this instance.
+A missing blob prompts a fetch. Cancel abandons the preview. Add confirms
 that exact version.
 A cache miss can bring up Playbit sign-in. Home keeps the
 confirmed hash through sign-in and shows the source owner's transfer

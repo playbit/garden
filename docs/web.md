@@ -53,7 +53,7 @@ then `host/web/mkcpio.sh`. It packs the built C cells with source in
 binaries under `_build/web/programs/`. A program of a namespace of one's own is
 then `run=programs/<namespace>/<name>.g`. The packer also writes
 `resource-programs` beside the image. The page uses these executable
-manifest entries to start init when a cell or catalog program needs resources.
+manifest entries to start init when a cell or catalog program has blob slots.
 Run `node tests/web-boot.mjs` to check init selection and blob read-base validation.
 
 ## The target
