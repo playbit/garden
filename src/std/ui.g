@@ -34,6 +34,13 @@
 --     std.ui.rowto i int                 the next list described is scrolled, as little
 --                                    as shows it, to have row i in view, when it is
 --                                    laid out: also a list not shown before
+--     std.ui.canvas k int, w int, h int, version u64 { ... }
+--                                    a rectangle the block draws in freely
+--                                    (std.ui.draw): run when version is not what
+--                                    the canvas was last drawn with
+--     std.ui.shimmer { ... }             what the block describes waits: its text and
+--                                    its boxes' fills shimmer, drawn by the scene
+--                                    while the program sleeps
 --     std.ui.memo k int, version u64, b std.ui.Box { ... }
 --                                    a box whose children are kept: the block is not
 --                                    run again while version is what it was at the
@@ -179,7 +186,7 @@
 -- described show it. A block is left at its end, or by a plain return,
 -- which leaves the block and not the function it is in: a return from
 -- the function out of a block (return x from f) would leave the box
--- entered, and ends the program.
+-- entered, or the shimmer's block, and ends the program.
 -- The field last pressed has the keys,
 -- or the one std.ui.grab gave them; a press on anything else leaves them
 -- where they are. std.ui.letgo takes them from the field, and so does Escape
@@ -287,7 +294,9 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- is in it away, 0 for nothing to 1 for all of it, as of one thing:
 -- what overlaps in it does not show through itself (cell/scene.h,
 -- "Scopes"). A box that has a curve fades by it. What is faded takes
--- the pointer as it did.
+-- the pointer as it did. keyed is the colour of a field's box while
+-- the field has the keys, in place of color, as hover and pressed are
+-- a pressable's looks; on a box that is no field's it is nothing.
 type Box = rec
   row bool,
   w int,
@@ -315,6 +324,7 @@ type Box = rec
   exity int,
   hover u64,
   pressed u64,
+  keyed u64,
   watch bool,
   clip bool,
   scroll bool,
@@ -334,14 +344,45 @@ type Box = rec
 -- description reads is on it, the clicks after that one waiting.
 type Press = rec hovered bool, held bool, clicked bool
 
--- A line of text a field edits, which the program keeps: its bytes, its
--- length, the caret's place in it and where its selection starts
--- (anchor), the caret's own place when nothing is selected.
+-- What a program keeps of a field beside its text, which is bytes in an
+-- array of the program's own that it hands the field with this record
+-- at each description (field). The program's to write: flags, what the
+-- field is (FIELD_MULTI, FIELD_ENTER, FIELD_SECRET), and len, how many
+-- of the array's bytes are its text, with the text, and version, which
+-- says that it did: the kit reads no text to see whether it changed,
+-- so a program that writes the text or len gives version another
+-- value, as memo's is, and set does all three. What the kit kept of
+-- the text as it was, its rows and the steps that undo, is then no
+-- more. The selection is
+-- the kit's and the program's both: caret, where the caret is, and
+-- anchor, where the selection starts, the caret's own place when
+-- nothing is selected; a program that writes them names graphemes'
+-- edges, and the kit moves a place that is not one to the next. The
+-- rest is the kit's: upstream, whether a caret where a row was wrapped
+-- inside a word is at that row's end; goal, the x the moves up and
+-- down began at; scrollx, how far a single line is scrolled; and id,
+-- which field this is, 0 until it is first described. A record made
+-- anew is a new field.
 type Field = rec
-  text arr 256 byte,
+  flags u32,
   len int,
+  version u64,
   caret int,
-  anchor int
+  anchor int,
+  upstream bool,
+  goal int,
+  scrollx int,
+  id u64
+
+-- A field of many lines, wrapped at its width, where a field has one;
+-- of those, one whose Enter submits and whose Shift-Enter breaks the
+-- line, where Enter breaks it and Cmd-Enter submits; and a secret,
+-- drawn as dots, of which nothing is shaped or said to the scene and
+-- no undo step kept. A secret is one line.
+const FIELD_MULTI u32 = 1
+
+const FIELD_ENTER u32 = 2
+const FIELD_SECRET u32 = 4
 
 -- The window's handles: the two ends of its Channel to the compositor and
 -- the ring of node records, mapped.
@@ -351,7 +392,7 @@ type Ring = rec ring cap Memory, bytes view byte in ring
 
 const ELEMENTS int = 4096
 
-type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4
+type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | CanvasElement#5
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the
@@ -367,8 +408,14 @@ type El = rec
   wrap bool,
   lineheight int,
   cut bool,
-  caret int,
-  anchor int,
+  caretx int,
+  caretcolor u64,
+  selx int,
+  selw int,
+  shift int,
+  dots int,
+  drags bool,
+  lit bool,
   color u64,
   icon icons.Icon,
   white bool,
@@ -405,7 +452,8 @@ type El = rec
   shows bool,
   cell u32,
   dim bool,
-  floats bool
+  floats bool,
+  version u64
 
 global els arr 4096 El = arr 4096 El
 global count int = 0
@@ -446,8 +494,11 @@ fn key k int = {
 global said int = -1
 
 -- An element of kind under the box open now: its index, or -1 when the
--- description is full, or inside a box that was not added.
+-- description is full, or inside a box that was not added. The block
+-- of a canvas describes none: it is not run at every description, so
+-- an element of it would come and go with the canvas's version.
 fn add kind ElementKind -> int = {
+  if drawat >= 0 then panic "ui: FAILED: an element in the block of a canvas\n"
   if count == ELEMENTS || sunk > 0 then {
     lost = lost + 1
     haskey = false
@@ -459,7 +510,7 @@ fn add kind ElementKind -> int = {
   els[p].kids = els[p].kids + 1
   let k = if haskey then mix els[p].key (nextkey ^ 0x8000000000000000) else mix els[p].key (u64 els[p].kids)
   haskey = false
-  els[count] = El { kind = kind, parent = p, key = k, lineheight = latin.LINE }
+  els[count] = El { kind = kind, parent = p, key = k, lineheight = latin.LINE, lit = shimmering }
   count = count + 1
   count - 1
 }
@@ -481,6 +532,49 @@ fn box b Box, body (fn) = {
   enter b
   body ()
   leave ()
+}
+
+-- Whether what is described now shimmers (shimmer).
+global shimmering bool = false
+
+-- The kit's shimmer (cell/scene.h, SCENE_EFFECT_SHIMMER): a wave of
+-- SHIMMER_WAVE units of which a length passes in SHIMMER_PERIOD
+-- seconds, a color at SHIMMER_LOW of its alpha between bands and at
+-- all of it at a band's middle. A band is half the wave, 240 units,
+-- and goes 320 units a second: about a line of text wide, a second and
+-- a half from one to the next.
+const SHIMMER_PERIOD f32 = 1.5
+
+const SHIMMER_WAVE f32 = 480
+const SHIMMER_LOW f32 = 0.4
+
+-- What the block describes, shimmering: each text's glyphs of the
+-- bundled face and each box's fill in it is the scene's shimmer of its
+-- color, for what waits. The scene keeps the time and draws the frames:
+-- the program describes the block once and sleeps, and the display
+-- ticks while any of it shows. Every shimmer of a window is one wave,
+-- so the rows of a paragraph and boxes side by side show its bands
+-- where they are. A shadow, a border, an icon, an outline, an emoji
+-- and a canvas are as they are outside the block. A kept block (memo)
+-- is described again when it comes into a shimmer's block or out of
+-- one.
+fn shimmer body (fn) = {
+  let was = shimmering
+  shimmering = true
+  body ()
+  shimmering = was
+}
+
+-- Node n with the kit's shimmer for its paint.
+fn shimmered n scene.Node -> scene.Node = {
+  var s = n
+  s.paint = scene.EffectPaint
+  s.effect = scene.EFFECT_SHIMMER
+  s.source[0] = SHIMMER_PERIOD
+  s.source[1] = SHIMMER_WAVE
+  s.source[2] = SHIMMER_LOW
+  s.source[3] = 1
+  s
 }
 
 -- A box with no children: a spacer, a swatch.
@@ -748,7 +842,8 @@ type Memo = rec
   rowsn int,
   hot bool,
   painted bool,
-  paint u64
+  paint u64,
+  lit bool
 
 global memos arr 64 Memo = arr 64 Memo
 global keptels arr 8192 El = arr 8192 El
@@ -779,6 +874,191 @@ global memohot bool = false
 global memopaint bool = false
 global relist bool = false
 
+-- ---- A canvas ----
+
+-- How many canvases a description draws anew at most, and the bytes
+-- of their lists together: four of the longest list.
+const DRAWS int = 64
+
+const DRAWBYTES int = 1048576
+
+-- A list this description drew: its canvas's key, the node it is for,
+-- once the canvas has one, where the list is in drawbytes, and the
+-- version it was drawn with. A description that is run again (again)
+-- keeps what the runs before drew, so that a canvas is drawn once for
+-- a version, and one in a block the later run kept has the list the
+-- earlier drew. A list of a version its canvas no longer has, the
+-- program having another by the later run, is sent only when none of
+-- the version it has was drawn and its node has none of it (listfor).
+-- After changes, drawns[0..ndrawn] are the lists to send, each after
+-- its node's put (frame).
+type Drawn = rec
+  key u64,
+  id u32,
+  off int,
+  len int,
+  version u64
+
+global drawns arr 64 Drawn
+global ndrawn int = 0
+global drawbytes arr 1048576 byte
+global drawend int = 0
+
+-- The list being drawn, or -1; whether a draw of this description was
+-- past its list's end, and whether the log said so of the last.
+global drawat int = -1
+
+global drawlost bool = false
+global saiddrawlost bool = false
+
+-- A canvas has a node and no list of its version to give it, its
+-- block not run for want of room or because it is in a block that was
+-- kept: the next description is due and keeps no block (unkept), so
+-- that the canvas's is run and draws it.
+global redraw bool = false
+
+-- While canvases wait, each with a node and no list of its version
+-- (listfor), a description draws from a place in its own order on:
+-- canvases before element drawfrom are not drawn. The last changes set
+-- it to the first canvas after the place it had that waited and that
+-- its description had not drawn (drawnext, -1 for none), and to the
+-- start when there was none further on. So the canvas there is the
+-- first that may be drawn and has room, whatever has a new version by
+-- then or draws for no node before it, and the place moves on at every
+-- description that is due, through the description and round again: a
+-- canvas that waits, and whose version and place are the same in each
+-- run of a description, is drawn before the place has been round once.
+-- One that is at the place and waits undrawn all the same had, in the
+-- run that could have drawn it, a version its node has a list of and
+-- another by a later run (again), or was not described there, or was at
+-- a later place there: the place does not stay for it. The place is an
+-- element's number and no canvas's name: see canvas for what that
+-- costs.
+global drawfrom int = 0
+
+global drawnext int = -1
+global unkept bool = false
+
+-- The numbers of the last list records sent (std.scene.seq), by which
+-- a refusal is known to be of a list's, and whether the log said that
+-- the scene had no room for one.
+global listseqs arr 128 u64
+
+global nlistseqs int = 0
+global saidfull bool = false
+
+-- A canvas: a rectangle of w by h that shows what body draws in it
+-- (std.ui.draw), cut to the rectangle. The draws are no elements, and
+-- the scene keeps them as one display list of the canvas's node
+-- (cell/scene.h, SCENE_NODE_CANVAS). version is the program's word for
+-- everything body reads, as std.ui.memo's is: body is run when the
+-- canvas is new or version is not what it was last drawn with, and
+-- the list sent whole; else the scene keeps the list it has, whatever
+-- moved the canvas. A canvas's key is its own in its box: the list
+-- goes by it, and the kit ends a program whose canvas has the key of
+-- an element before it.
+--
+-- A list is std.scene.LIST_MAX bytes: a draw past that is not drawn,
+-- and the log says so. A description draws DRAWS canvases anew, with
+-- room for the longest list each in DRAWBYTES together: one past either
+-- keeps the list it had and is drawn at the next description, which is
+-- then due, keeps no block and draws from that canvas on, in the
+-- description's order (drawfrom); the one after from where its room
+-- ended, and from the start again when none waits further on. So where
+-- a description's elements keep their places, however many canvases
+-- have a new version at every description and whatever their lists'
+-- sizes, each is drawn in its turn, and one whose version stays is
+-- drawn once. A canvas whose version is another by a description's
+-- second run (again), when the first run spent the room, shows what the
+-- first drew, or what it had, and is drawn anew when the place has come
+-- round; one for which that is so at every description is a version
+-- behind for as long, and one that only a later run describes, or
+-- describes at an earlier place than the first, at every description,
+-- is not drawn while the first runs spend the room. A canvas that is
+-- before the place by the next description, because elements before it
+-- went or it moved, waits until the place has come round, and one that
+-- is before it every time waits as long as that goes on: a canvas now
+-- before and now after a room's worth that are new at every
+-- description. A scene keeps 1 MiB of its canvases' lists
+-- (cell/scene.h, SCENE_LISTS_SIZE), those of canvases that are going
+-- out by a motion among them until they are gone: the compositor
+-- refuses a list past that, the canvas shows the one it had until its
+-- next version, and the log says so once. A canvas that has no node, in
+-- a box that clips to nothing, is drawn at each description that draws
+-- from before it, and its list goes nowhere: what is hidden the layout
+-- says, after the block was run. A canvas whose node is made anew by a
+-- description sent in two passes (frame), in a box that gains a group
+-- of its own in a description that runs out of ids, shows nothing until
+-- the next description, which draws it again.
+fn canvas k int, w int, h int, version u64, body (fn) = {
+  key k
+  let i = add CanvasElement
+  if i < 0 then return
+  els[i].b.w = max 0 w
+  els[i].b.h = max 0 h
+  els[i].version = version
+  for j in 0..ndrawn { if drawns[j].key == els[i].key && drawns[j].version == version then return }
+  if haslist (find (mix els[i].key 1)) version then return
+  if i < drawfrom then return
+  if ndrawn == DRAWS || DRAWBYTES - drawend < scene.LIST_MAX then return
+  drawat = ndrawn
+  drawns[ndrawn] = Drawn { key = els[i].key, off = drawend, version = version }
+  ndrawn = ndrawn + 1
+  body ()
+  drawend = drawend + drawns[drawat].len
+  drawat = -1
+}
+
+-- The bytes of the list drawns[i].
+fn drawnbytes i int -> str = drawbytes[drawns[i].off..drawns[i].off + drawns[i].len]
+
+-- Whether node id is a canvas the scene has the list of version for.
+-- One sent as another kind since has none (update; cell/scene.h,
+-- "Display lists").
+fn haslist id u32, version u64 -> bool = {
+  let i = int id
+  i != 0 && sent[i].shown && sent[i].listed && sent[i].version == version
+}
+
+-- Canvas element i has node id: the list this description drew for it
+-- goes to that node, the one of the canvas's version when its block ran
+-- for two. A node that then has no list of the canvas's version makes
+-- the next description due, which keeps no block. Such a canvas that
+-- this description drew all the same, at a version it had before the
+-- description's last run (again), has that list until its own: what a
+-- block drew is not thrown away. One that it did not draw, the first
+-- after the place this description drew from, is where the next draws
+-- from (drawnext).
+fn listfor i int, id u32 = {
+  var had = -1
+  for j in 0..ndrawn {
+    if drawns[j].key == els[i].key then {
+      had = j
+      if drawns[j].version == els[i].version then {
+        drawns[j].id = id
+        return
+      }
+    }
+  }
+  if haslist id els[i].version then return
+  redraw = true
+  changed = true
+  if had >= 0 then drawns[had].id = id else if drawnext < 0 && i > drawfrom then drawnext = i
+}
+
+-- The record just written to the ring is a list's (frame).
+fn listwritten = {
+  listseqs[nlistseqs % listseqs.len] = scene.seq
+  nlistseqs = nlistseqs + 1
+}
+
+-- The scene had no room for a canvas's list, which shows the one it
+-- had: the log says so, once.
+fn listfull = {
+  if !saidfull then print "ui: more than 1048576 bytes of canvases' lists in the scene: a canvas shows the list it had\n"
+  saidfull = true
+}
+
 -- A box with key k whose children are kept: the block describes them,
 -- and is not run again while version is what it was at the description
 -- before, the children it described then standing in its place, laid
@@ -787,12 +1067,16 @@ global relist bool = false
 -- when that changes, or a hash of it. The block is run all the same
 -- when the pointer is on a press in it that watches it (Box's watch),
 -- or a press or a click is on one in it, or a field in it has the
--- keys, or was at the description before; when keys wait to be read;
+-- keys, or was at the description before, or is one of many lines,
+-- whose rows are for a room the layout says after it; when keys wait
+-- to be read;
 -- when a list asked for rows, or a list in it that was scrolled has no
 -- node in the scene any more; and when the description has no room
 -- left for its text, or an element before it that the program gave the
--- same key shaped a line of its text to say something else. A kept
--- block in a kept block is part of it.
+-- same key shaped a line of its text to say something else; and when
+-- a canvas waits to be drawn (redraw); and when the block is in a
+-- shimmer's block and was in none, or the other way about. A kept block
+-- in a kept block is part of it.
 fn memo k int, version u64, b Box, body (fn) = {
   if !recall k version b then {
     body ()
@@ -814,7 +1098,7 @@ fn recall k int, version u64, b Box -> bool = {
   let me = els[current].key
   var m = -1
   for i in 0..MEMOS { if memos[i].key == me && memos[i].stamp == describing - 1 then m = i }
-  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist || grabbing then return false
+  if m < 0 || memos[m].version != version || memos[m].lit != shimmering || memos[m].hot || keyn > 0 || waiting || relist || grabbing || unkept then return false
   let e = memos[m]
   if count + e.n > ELEMENTS || nlists + e.rowsn > LISTS then return false
   let half = (describing + 1) % 2 * ELEMENTS
@@ -898,7 +1182,7 @@ fn retain version u64 = {
         keptliststop = keptliststop + 1
       }
     }
-    memos[m] = Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, rowsat = rowsat, rowsn = keptliststop - rowsat, hot = memohot, painted = memopaint, paint = els[current].b.color }
+    memos[m] = Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, rowsat = rowsat, rowsn = keptliststop - rowsat, hot = memohot, painted = memopaint, paint = els[current].b.color, lit = shimmering }
   } else if m >= 0 && memos[m].key == me then memos[m] = Memo { }
   memoat = -1
   leave ()
@@ -1113,16 +1397,67 @@ global lostmenus int = 0
 global renaming bool = false
 global saidmenus int = 0
 
--- A field with key k editing f, its text in color: a pressable box that
--- clips, the text and, while it has the keys, the caret. The keys that
--- came since the last description edit f first, up to an Enter: true
--- there, and the keys after it wait for the field's next description,
--- run again or at the next frame, so that each Enter is one true.
-fn field k int, f ref Field, b Box, color u64 -> bool = hinted k f b color "" color
+-- A field with key k: f, whose text is the first f.len bytes of t, the
+-- program's own, in color, in a pressable box that clips. The field
+-- edits the text in place, to at most t's length (std.ui.edit has the
+-- keys): the press and the keys that came since the last description
+-- are applied first, up to a submit, and the text drawn is what they
+-- left. True at a submit, Enter in a field of one line: the keys after
+-- it wait for the field's next description, run again or at the next
+-- frame, so that each submit is one true. A field of many lines
+-- (FIELD_MULTI) is as high as b says, or as its rows within b's minh
+-- and maxh, and scrolls.
+fn field k int, f ref Field, t view byte, b Box, color u64 -> bool = hinted k f t b color "" color
 
 -- A field that shows hint in hintcolor while it is empty, true at each
--- Enter as field is. A press on it gives it the keys, and so does grab.
-fn hinted k int, f ref Field, b Box, color u64, hint str, hintcolor u64 -> bool = latin.field k f b color hint hintcolor (latin.medium ()) { _ => }
+-- submit as field is. A press on it gives it the keys, and so does
+-- grab. Its copy, cut and paste chords do nothing, a cut taking
+-- nothing out: latin.field takes what the program does about them.
+fn hinted k int, f ref Field, t view byte, b Box, color u64, hint str, hintcolor u64 -> bool = latin.field k f t b color hint hintcolor (latin.medium ()) { _ _ _ =>
+  false
+}
+
+-- The person's text s put in place of field f's selection, f's text
+-- being t: what a paste gives, when the clipboard has answered. A
+-- field of one line takes it without its line feeds, and any field as
+-- much of it as it has room for. False, and nothing changed, when s is
+-- not text a field holds (std.ui.edit.holds). In the block of a field's
+-- own call it is that field's alone, a clipboard that answers at once;
+-- anywhere else the window is described again (again), the field
+-- having been described with the text as it was.
+fn paste f ref Field, t view byte, s str -> bool = {
+  if edit.bound then {
+    if edit.ed.key != f.id then panic "ui: FAILED: a paste into another field from a field's own block\n"
+    return edit.paste t s 0
+  }
+  edit.bind f t (latin.medium ())
+  let went = edit.paste t s 0
+  edit.unbind f
+  if went then again ()
+  went
+}
+
+-- Field f's text, t, is s from now on, the program's doing: the bytes,
+-- the length, the caret at the text's end with nothing selected, and
+-- another version, by which the kit knows (Field). False, and nothing
+-- changed, when s is longer than t or than a field's text may be
+-- (std.ui.edit.TEXT). The window is described again (again). Not in
+-- the block of a field's own call, where a field is being worked on.
+fn set f ref Field, t view byte, s str -> bool = {
+  if edit.bound then panic "ui: FAILED: a field set from a field's own block\n"
+  if s.len > t.len || s.len > edit.TEXT then return false
+  for i in 0..s.len { t[i] = s[i] }
+  if f.len > s.len then erasebytes t[s.len..min f.len t.len]
+  f.len = s.len
+  f.caret = s.len
+  f.anchor = s.len
+  f.upstream = false
+  f.goal = 0
+  f.scrollx = 0
+  f.version = f.version + 1
+  again ()
+  true
+}
 
 -- ---- Keys ----
 
@@ -1131,6 +1466,7 @@ const KEYS int = 64
 global keycodes arr 64 u32 = arr 64 u32
 global keymods arr 64 u32 = arr 64 u32
 global keygestures arr 64 u32 = arr 64 u32
+global keytimes arr 64 u64 = arr 64 u64
 global keyn int = 0
 
 -- A field stopped at an Enter in this description with keys after it:
@@ -1155,8 +1491,14 @@ const KEY_DELETE u32 = 111
 -- after a field's Enter or behind a press, at most KEYS a description and
 -- the rest waiting for the next, and are the program's, keycodes[0..n] and
 -- keymods[0..n]: all of them while no field has the keys and none is
--- about to take them (grab), else none.
-fn keys -> int = if focus == 0 && !grabbing then keyn else 0
+-- about to take them (grab), else none. A field has the keys while it
+-- is described: when the one that had them was described no more, the
+-- description lets them go and is run again (describe), and the
+-- program reads the keys then. A field with the keys takes all there
+-- are and passes none on: a program reads a chord of its own, one no
+-- field has, from keycodes before its fields' calls, and takes it and
+-- the keys before it out (used).
+fn keys -> int = if focus == 0 && !grabbing && !tolast then keyn else 0
 
 -- The first n of the keys taken out: the program read them. A field that
 -- takes the keys in this description (grab) edits those after them, and
@@ -1167,6 +1509,7 @@ fn used n int = {
     keycodes[q - k] = keycodes[q]
     keymods[q - k] = keymods[q]
     keygestures[q - k] = keygestures[q]
+    keytimes[q - k] = keytimes[q]
   }
   keyn = keyn - k
 }
@@ -1471,7 +1814,10 @@ type Sent = rec
   rows int,
   rowfirst int,
   rowlast int,
-  rowpad int
+  rowpad int,
+  drags bool,
+  listed bool,
+  version u64
 
 global sent buffer 4097 Sent = buffer 4097 Sent
 global senttext arr 1048576 byte = arr 1048576 byte
@@ -1576,6 +1922,7 @@ fn update id u32, n scene.Node, bytes str -> bool = {
   if sent[i].shown && same sent[i].n m && sametext i bytes then return false
   sent[i].n = m
   sent[i].shown = true
+  if m.kind != scene.Canvas then sent[i].listed = false
   for k in 0..len { senttext[(i - 1) * 256 + k] = bytes[k] }
   puts = puts + 1
   true
@@ -1586,6 +1933,7 @@ fn same a scene.Node, b scene.Node -> bool = {
   if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags || a.blur != b.blur then return false
   if a.scrollx != b.scrollx || a.scrolly != b.scrolly || a.contentw != b.contentw || a.contenth != b.contenth then return false
   if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.cell != b.cell then return false
+  if a.effect != b.effect then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
   a.kind != scene.Outline && a.kind != scene.GlyphRun || scene.samename a.resource b.resource
 }
@@ -1792,6 +2140,14 @@ fn emit i int = {
     latin.emit i parent x y
     return
   }
+  if kind == CanvasElement then {
+    let n = scene.Node { kind = scene.Canvas, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h }
+    let first = int (find (mix me 1))
+    if first != 0 && sent[first].stamp == stamp then panic "ui: FAILED: a canvas with the key of an element before it in its box\n"
+    let id = claim (mix me 1) me
+    if queue id n 0 0 then listfor i id
+    return
+  }
   if kind == OutlineElement then {
     let n = scene.Node { kind = scene.Outline, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, color = els[i].color, resource = els[i].resource }
     let _ = queue (claim (mix me 1) me) n 0 0
@@ -1875,14 +2231,17 @@ fn emit i int = {
     let _ = queue (claim (mix me 6) me) n 0 0
   }
   if boxed then {
-    let flags = if !els[i].press then 0 else if els[i].b.watch then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
+    let flags = if !els[i].press then 0 else if els[i].b.watch || els[i].drags then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
+    if els[i].lit then n = shimmered n
     if bordered then {
       n.border = f32 els[i].b.border
       n.bordercolor = els[i].b.bordercolor
     }
     if moves then motion i (ref n)
-    if queue (claim (mix me 1) me) n 0 0 then want i
+    let id = claim (mix me 1) me
+    if queue id n 0 0 then want i
+    if id != 0 then sent[int id].drags = els[i].drags
   }
   if els[i].shows then {
     let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
@@ -2258,6 +2617,9 @@ fn again = {
 -- keys that wait do.
 -- The keys the description leaves go with it, unless a field stopped at
 -- an Enter before them: they wait for the next frame, which is due.
+-- A description whose layout gives a field another room than it was
+-- described with is run once more, with that room and without the
+-- keys the first run left, which the program has read (latin.field).
 -- The description laid out, its nodes compared with what the compositor
 -- holds and what differs sent, then a present.
 -- No id was free for a node while nodes of the last description that
@@ -2295,6 +2657,10 @@ fn frame w ref Window, body (fn) = {
       }
     }
     for i in 0..nstates { while !scene.trystate r.bytes stateouts[i] { flush w } }
+    for i in 0..ndrawn {
+      while !scene.trylist r.bytes drawns[i].id (drawnbytes i) { flush w }
+      listwritten ()
+    }
     w.remote = Some r
   } else panic "ui: a remote frame needs a ring"
   present w
@@ -2307,23 +2673,48 @@ fn present w ref Window = {
 
 fn describe body (fn) = {
   var t0 = cpuTicks ()
-  for _ in 0..4 {
-    begin ()
-    t0 = cpuTicks ()
-    body ()
-    if current != 0 || sunk != 0 then panic "ui: FAILED: a box not left at the end of a description: a block of it returned from the function it is in\n"
-    if !redo then break
+  var t1 = t0
+  unkept = redraw
+  redraw = false
+  ndrawn = 0
+  drawend = 0
+  drawlost = false
+  keysread = false
+  for pass in 0..2 {
+    for _ in 0..4 {
+      begin ()
+      t0 = cpuTicks ()
+      body ()
+      if current != 0 || sunk != 0 || shimmering then panic "ui: FAILED: a box or a shimmer's block not left at the end of a description: a block of it returned from the function it is in\n"
+      if tolast then {
+        tolast = false
+        focus = fieldbefore
+        if fieldbefore != 0 then redo = true
+      } else if focus != 0 && !fieldkeyed then {
+        focus = 0
+        redo = true
+      }
+      if !redo then break
+    }
+    changed = waiting || redo || inputn > 0
+    relist = false
+    t1 = cpuTicks ()
+    layout ()
+    var rewrap = false
+    for q in 0..nwraps {
+      if edit.roomed wrapids[q] (els[wraps[q]].w - 2 * padw wraps[q]) then rewrap = true
+    }
+    if !rewrap then break
+    if pass == 1 then changed = true else if !waiting then keyn = 0
   }
-  changed = waiting || redo || inputn > 0
-  relist = false
   if lost > 0 && !saidlost then print "ui: more than 4096 elements in a description: the last " lost " are not shown\n"
+  if drawlost && !saiddrawlost then print "ui: more than 262144 bytes of draws on a canvas: the rest are not drawn\n"
+  if ndrawn > 0 then saiddrawlost = drawlost
   saidlost = lost > 0
   if latin.textcut && !saidcut then print "ui: more than 65536 bytes of text in a description: the rest is cut\n"
   saidcut = latin.textcut
   if cutrows > 0 && !saidlong then print "ui: a list of more than 16777216 units: its last " cutrows " rows are not shown\n"
   saidlong = cutrows > 0
-  let t1 = cpuTicks ()
-  layout ()
   if !waiting then keyn = 0
   buildticks = t1 - t0
   layoutticks = cpuTicks () - t1
@@ -2354,6 +2745,7 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   nmenus = 0
   newmenus = 0
   lostmenus = 0
+  drawnext = -1
   for i in 0..count { emit i }
   if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
     sweep true { remove id n bytes => write remove id n bytes }
@@ -2365,9 +2757,22 @@ fn changes write (fn bool, u32, scene.Node, str) = {
     newmenus = 0
     lostmenus = 0
     renaming = true
+    for j in 0..ndrawn { drawns[j].id = 0 }
+    drawnext = -1
     for i in 0..count { emit i }
     renaming = false
   }
+  drawfrom = max 0 drawnext
+  var listing = 0
+  for j in 0..ndrawn {
+    let d = drawns[j]
+    if d.id == 0 then continue
+    sent[int d.id].listed = true
+    sent[int d.id].version = d.version
+    drawns[listing] = d
+    listing = listing + 1
+  }
+  ndrawn = listing
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
   if lostmenus > 0 && lostmenus != saidmenus then print "ui: more than 4 menus in a description: the last " lostmenus " are not shown\n"
@@ -2435,6 +2840,7 @@ fn payload o ref Out -> str = latin.placements[o.off..o.off + o.len]
 fn begin = {
   latin.begin ()
   describing = describing + 1
+  drawat = -1
   nlists = 0
   wantrow = -1
   cutrows = 0
@@ -2452,6 +2858,11 @@ fn begin = {
   haskey = false
   els[0] = El { kind = BoxElement, parent = -1, key = 1, press = true, b = Box { w = max 1 winw, h = max 1 winh } }
   click = 0
+  pressin = Input { }
+  dragin = Input { }
+  fieldbefore = 0
+  fieldkeyed = false
+  nwraps = 0
   readinputs ()
 }
 
@@ -2465,6 +2876,10 @@ fn begin = {
 -- where the presses before them gave them. And one that read an end
 -- reads nothing after it: what a click after the end opens is a menu
 -- anew, of the description after the one that let the ended one go.
+-- A frame that read keys reads no press after them, however often its
+-- description is run: the press waits for the next frame, which is
+-- due, and is placed by the scroll the keys left, which a field has of
+-- what was sent (latin.field).
 fn readinputs = {
   if nended > 0 then return
   var take = 0
@@ -2474,15 +2889,17 @@ fn readinputs = {
       nended = nended + 1
       take = take + 1
     }
-  } else if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput then {
+  } else if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput && !keysread then {
     var reading = true
-    while reading && take < inputn && (inputs[take].kind == PressInput || inputs[take].kind == ReleaseInput) {
+    while reading && take < inputn && (inputs[take].kind == PressInput || inputs[take].kind == ReleaseInput || inputs[take].kind == MoveInput) {
       let i = inputs[take]
       take = take + 1
       if i.kind == PressInput then {
         held = i.owner
-        latin.pressed = i.owner
-        latin.pressx = int i.x
+        pressin = i
+      } else if i.kind == MoveInput then {
+        if pressin.owner == i.owner then reading = false else dragin = i
+        if !reading then take = take - 1
       } else {
         held = 0
         click = i.owner
@@ -2494,9 +2911,11 @@ fn readinputs = {
       keycodes[keyn] = inputs[take].code
       keymods[keyn] = inputs[take].mods
       keygestures[keyn] = inputs[take].gesture
+      keytimes[keyn] = inputs[take].time
       keyn = keyn + 1
       take = take + 1
     }
+    if keyn > 0 then keysread = true
   }
   for q in take..inputn { inputs[q - take] = inputs[q] }
   inputn = inputn - take
@@ -2555,26 +2974,57 @@ global click u64 = 0
 global focus u64 = 0
 global grabbing bool = false
 
+-- The press this description read, for the field it is on: where in
+-- the field's box and which in a row of presses; and where the pointer
+-- went with the button held on a field. Each is read once, by its
+-- field, its owner 0 from then. A move that waits behind a press on
+-- the same field is read by the description after the press's, so
+-- that a field has the press before the drag.
+global pressin Input = Input { }
+
+global dragin Input = Input { }
+
+-- The fields of this description, for Tab: the one described before
+-- the one being described, 0 for none; whether the keys go to the last
+-- field described, a Shift-Tab's in the first; whether a field was
+-- described with the keys (describe lets them go when none was); and
+-- whose rows the layout is to say the room of, a field of many lines:
+-- its element and its record's id.
+global fieldbefore u64 = 0
+
+global tolast bool = false
+global fieldkeyed bool = false
+global wraps arr 8 int = arr 8 int
+global wrapids arr 8 u64 = arr 8 u64
+global nwraps int = 0
+
+-- Whether this frame's description read keys (readinputs).
+global keysread bool = false
+
 -- The press the left button holds now, as the compositor said: its
 -- release on it is a click, unless the press's node went before it
 -- (changes ends the press then). held is what descriptions see, read in
 -- order from the inputs (readinputs).
 global down u64 = 0
 
-type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3
+type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3 | MoveInput#4
 
--- What no description has read yet: a key; the left button down on a
--- press, owner its key and x where, in the text the press shows as it
--- was shown, scrolled (latin.scrolled); the button up, owner the
--- press's key when it is a click, else 0; or a menu the compositor
--- ended, owner its key.
+-- What no description has read yet: a key, and its time by the key's
+-- clock; the left button down on a press, owner its key, x and y where
+-- in its box, in units, and clicks how many presses in a row this is,
+-- for a field; the pointer moved to x, y with the button held on a
+-- field, owner its key; the button up, owner the press's key when it
+-- is a click, else 0; or a menu the compositor ended, owner its key.
 type Input = rec
   kind InputKind,
   owner u64,
   code u32,
   mods u32,
   gesture u32,
-  x i32
+  x i32,
+  y i32,
+  clicks int,
+  time u64
 
 -- The inputs that wait for descriptions, in the order they came
 -- (readinputs). 128 of the buttons and the keys: two input writes of
@@ -2596,6 +3046,10 @@ global saidinputs bool = false
 -- buttons and the keys have their 128 slots, less the one a kept down
 -- holds for its up, and the ends theirs: neither takes the other's.
 fn enqueue i Input, n int = {
+  if i.kind == MoveInput && inputn > 0 && inputs[inputn - 1].kind == MoveInput && inputs[inputn - 1].owner == i.owner then {
+    inputs[inputn - 1] = i
+    return
+  }
   var ends = 0
   for q in 0..inputn { if inputs[q].kind == EndedInput then ends = ends + 1 }
   let room = if i.kind == EndedInput then scene.SURFACES - ends else INPUTS - scene.SURFACES - (inputn - ends) - (if down != 0 then 1 else 0)
@@ -2612,9 +3066,13 @@ fn enqueue i Input, n int = {
 -- The next field described takes the keys.
 fn grab = { grabbing = true }
 
+-- Whether the field described last has the keys.
+fn keyed -> bool = focus != 0 && focus == fieldbefore
+
 -- A message from the compositor: a frame shown, the tile's new size, the
--- pointer, a key, a scroll group moved, a menu ended, or a refusal,
--- which is a bug of the kit's and ends the cell.
+-- pointer, a key, a scroll group moved, a menu ended, or a refusal: of
+-- a canvas's list the scene had no room for, which the log says
+-- (listfull); any other is a bug of the kit's and ends the cell.
 fn handle m scene.Msg = {
   if let kind = scene.kind m then {
     if kind == scene.MsgFrame then {
@@ -2629,7 +3087,7 @@ fn handle m scene.Msg = {
       }
     } else if kind == scene.MsgPointer then pointer (try decode scene.Pointer m) else if kind == scene.MsgKey then {
       let k = try decode scene.Key m
-      if k.value != scene.KeyUp then enqueue Input { code = k.code, mods = k.modifiers, gesture = k.gesture } 1
+      if k.value != scene.KeyUp then enqueue Input { code = k.code, mods = k.modifiers, gesture = k.gesture, time = k.time } 1
     } else if kind == scene.MsgScrolled then {
       let s = try decode scene.Scrolled m
       if s.node >= 1 && int s.node < sent.len && sent[int s.node].live then {
@@ -2645,15 +3103,36 @@ fn handle m scene.Msg = {
       if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface then enqueue Input { kind = EndedInput, owner = sent[id].owner } 1
     } else if kind == scene.MsgRefused then {
       let r = try decode scene.Refused m
-      print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
-      panic "ui: FAILED: a refusal\n"
+      var list = false
+      for j in 0..min nlistseqs listseqs.len { if listseqs[j] == r.seq then list = true }
+      if list && r.what == scene.RefusedRecord && r.reason == scene.BadFull then listfull () else {
+        print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"
+        panic "ui: FAILED: a refusal\n"
+      }
     }
   }
 }
 
+-- The last press: on what, when by the pointer's clock, where, and how
+-- many presses in a row it was. A press within CLICKTIME of the one
+-- before, on the same element and no further than CLICKNEAR units
+-- from it, is one more of the row: a field's second press takes a
+-- word and its third all.
+const CLICKTIME u64 = 500000000
+
+const CLICKNEAR f32 = 5
+
+global lastdown u64 = 0
+global lasttime u64 = 0
+global lastx f32 = 0
+global lasty f32 = 0
+global clicks int = 0
+
 -- A pointer message, on the BOX of a pressable: which one it is over,
 -- and the button down and up on it, in order with the keys (Input), a
--- click being a press and a release on it.
+-- click being a press and a release on it. A field hears where the
+-- pointer goes while the button is held on it, and nothing of the
+-- pointer over it otherwise.
 -- Of a node that went since: the button is up all the same.
 fn pointer p scene.Pointer = {
   let id = int p.node
@@ -2666,15 +3145,25 @@ fn pointer p scene.Pointer = {
     return
   }
   let owner = sent[id].owner
-  if p.what == scene.PointerEnter then {
+  if p.what == scene.PointerMove then {
+    if sent[id].drags && down == owner then enqueue Input { kind = MoveInput, owner = owner, x = i32 p.x, y = i32 p.y } 1
+  } else if p.what == scene.PointerEnter then {
+    if sent[id].drags then return
     hover = owner
     changed = true
   } else if p.what == scene.PointerLeave then {
+    if sent[id].drags then return
     if hover == owner then hover = 0
     changed = true
   } else if p.what == scene.PointerDown && left then {
+    let near = p.x - lastx <= CLICKNEAR && lastx - p.x <= CLICKNEAR && p.y - lasty <= CLICKNEAR && lasty - p.y <= CLICKNEAR
+    clicks = if lastdown == owner && p.time - lasttime <= CLICKTIME && near then clicks + 1 else 1
+    lastdown = owner
+    lasttime = p.time
+    lastx = p.x
+    lasty = p.y
     let before = inputn
-    enqueue Input { kind = PressInput, owner = owner, x = i32 p.x + i32 (latin.scrolled owner) } 2
+    enqueue Input { kind = PressInput, owner = owner, x = i32 p.x, y = i32 p.y, clicks = clicks, time = p.time } 2
     if inputn > before then down = owner
   } else if p.what == scene.PointerUp && left && down != 0 then {
     let inside = p.x >= 0 && p.y >= 0 && p.x < sent[id].n.w && p.y < sent[id].n.h

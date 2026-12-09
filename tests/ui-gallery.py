@@ -41,8 +41,30 @@ it and opens nothing; and Scopes, whose three faded boxes the tree has
 as groups with an opacity of a half and whose four clips as groups with
 their radii: a click on Fade fades the card to a fifth by its curve,
 and a click on Show brings it back, after which the frame must be the
-one before it faded. Then the first
-page again, and the display's scale is
+one before it faded; and Fields, whose texts the tree has as glyph runs
+and whose two counts of bytes as numbers: a click on the line gives it
+the keys, which it keeps when the pointer goes on to the page's name,
+and five letters typed are its text, a click on Capitals has
+the program write them in capitals, Command with A and with C put them
+on the page's own clipboard, which it shows, End and a click on Paste
+put them in again after the caret, three letters typed into the secret
+field count as three bytes and are no text of the tree, and a click on
+"Give it the keys" gives them to the field of many lines, where two
+letters and Enter send a note and leave the field empty; and Canvas,
+whose chart the tree has as one canvas and none of its marks or labels:
+the page says the chart was drawn once, a click on New data draws it
+again, and a click on Move moves the canvas 120 units by a curve and
+one on Move back returns it, the page saying both times that the chart
+was drawn twice and the frame after being the one before it moved; and
+Effects, where what waits shimmers: the display shows a frame at every
+tick, each other than the one before it, while the gallery's cell waits
+and takes no turn and its page's count of descriptions stands. A
+wavelength passes in 90 ticks, so the frames are 90 and no more, and
+the same 90 in the second boot: a tick's frame is the same on two runs.
+The tree says the shimmer of the page's disc, its three bars and its
+rows of text and of nothing else. A click on Answer ends the shimmer,
+the tree says it of nothing, and the display rests.
+Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
 once. The last frame the display showed at each is the one that counts:
@@ -58,6 +80,7 @@ one frame, the one it drew last, and shows it, while the gallery's cell
 waits for a message and takes no turn.
 """
 import argparse
+import hashlib
 import re
 import shutil
 import subprocess
@@ -70,6 +93,9 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
 META, MINUS, EQUAL, ESCAPE = 125, 12, 13, 1
+A, C, END, ENTER = 30, 46, 107, 28
+# The key of each letter the Fields page is typed.
+LETTERS = {"a": 30, "b": 48, "c": 46, "e": 18, "h": 35, "i": 23, "l": 38, "o": 24}
 # From the scale a boot starts at, 1: down to a half, then up to four.
 # The frame at each scale so reached counts, the boot's first at 1 not.
 STEPS = [MINUS] + [EQUAL] * 7
@@ -217,6 +243,16 @@ def scrolled(name):
     return -float(found[1]) if found else 0.0
 
 
+def lit(name):
+    """The tree's nodes that say they are of the shimmer, in its order: each one's kind and, for a run that says a text, the text."""
+    return re.findall(r"^\s*cell/\d+/node/\d+ (\S+) at [^\n]* color [0-9a-f]{16} effect shimmer\b[^\n\"]*(?:\"([^\n]*)\")?", garden("tree", "-n", name).stdout, re.M)
+
+
+# What the Effects page describes in its shimmer's block: a line and a paragraph, whose rows the tree says one after another.
+WAITS = ("The agent: reading what you wrote A text that waits shimmers as one, however long. Each of its rows shows the same wave, "
+         "a band at the same place in every row, and the rows are not told apart.")
+
+
 def counts(name):
     """The texts of the tree that are whole numbers, in its order."""
     tree = garden("tree", "-n", name).stdout
@@ -237,7 +273,35 @@ PAGES = [
     ("click", "More", "menu more"), ("click", "Fifth", "menu chosen"), ("click", "Open a menu", None), ("click", "Boxes", "menu left"),
     ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
     ("click", "Scopes", None), ("point", "Fade", "scopes"), ("click", "Fade", "scopes faded"), ("click", "Show", "scopes shown"),
+    ("click", "Fields", "fields"), ("into", "Type here", None), ("type", "hello", "fields typed"), ("click", "Capitals", "fields capitals"),
+    ("chord", (META, A), None), ("chord", (META, C), "fields copied"), ("key", END, None), ("click", "Paste", "fields pasted"),
+    ("into", "At most 32 bytes", None), ("type", "abc", "fields secret"),
+    ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"),
+    ("click", "Canvas", "canvas"), ("click", "New data", None), ("point", "Move", "canvas new"), ("click", "Move", "canvas moved"),
+    ("click", "Move back", None), ("point", "Move", "canvas back"),
+    ("shimmer", "Effects", "effects shimmer"), ("click", "Answer", "effects answered"),
 ]
+
+# At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
+FIELDS = {
+    "fields": ([], ["0", "0"]),
+    "fields typed": (["hello"], ["5", "0"]),
+    "fields capitals": (["HELLO"], ["5", "0"]),
+    "fields copied": (["HELLO", "HELLO"], ["5", "0"]),
+    "fields pasted": (["HELLOHELLO", "HELLO"], ["10", "0"]),
+    "fields secret": (["HELLOHELLO", "HELLO"], ["10", "3"]),
+    "fields sent": (["HELLOHELLO", "HELLO", "hi"], ["10", "3"]),
+}
+GIVEN = re.compile(r"glyph-run at [^\n]*\"(hello|HELLO|HELLOHELLO|abc|hi)\"$", re.M)
+HINT = '"Write a note. Enter sends it."'
+
+
+def fields(name, said):
+    """What the tree must say at the frame `said` of the Fields page: the secret's letters are no text of it, and the field of many lines shows its hint, as it is empty at each."""
+    tree = garden("tree", "-n", name).stdout
+    texts, numbers = GIVEN.findall(tree), counts(name)
+    if [texts, numbers] != list(FIELDS[said]) or HINT not in tree:
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree has the texts {texts} and the counts {numbers}, not {FIELDS[said]}, or no hint in the field of many lines:\n{tree[-2500:]}")
 
 # At each frame of the Scopes page: the opacities of the tree's groups that have one, in its order.
 OPACITIES = {"scopes": ["0.5", "0.5", "0.5"], "scopes faded": ["0.5", "0.5", "0.5", "0.2"], "scopes shown": ["0.5", "0.5", "0.5"]}
@@ -255,6 +319,32 @@ def scopes(name, said):
     if opacities != OPACITIES[said] or clips != CLIPS:
         sys.exit(f"ui-gallery: FAILED: at {said} the tree's groups have the opacities {opacities} and the radii {clips}, not {OPACITIES[said]} and {CLIPS}:\n{tree[-2500:]}")
 
+# At each frame of the Canvas page: how many times the page says its chart was drawn, and how far right of its first place the canvas is.
+DRAWN = {"canvas": ("1", 0), "canvas new": ("2", 0), "canvas moved": ("2", 120), "canvas back": ("2", 0)}
+CANVAS = re.compile(r"^\s*cell/\d+/node/\d+ canvas at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) ", re.M)
+# The frames the display shows at least from a click that moves the Canvas page's canvas to its rest: the move is by a
+# curve of 300 ms (src/sys/ui_gallery.g), 18 ticks of the display's 60 a second, and showed 16 and 17 frames where a
+# put with no curve showed 4, the click's and the question's. Twice those 4: a host that is held up shows fewer of a
+# move's frames, since a motion's length is a time, and a question the display refuses adds one to a put's.
+MOVING = 8
+# Texts the chart draws: its display list's, so none of the tree's.
+MARKS = re.compile(r"glyph-run at [^\n]*\"(50|100|A value|The mean of four)\"$", re.M)
+
+
+def canvas(name, said, first):
+    """What the tree must say at the frame `said` of the Canvas page, whose canvas was first at x `first`; returns the canvas's x."""
+    tree = garden("tree", "-n", name).stdout
+    found = [tuple(float(v) for v in m.groups()) for m in CANVAS.finditer(tree)]
+    drawn, right = DRAWN[said]
+    if len(found) != 1 or found[0][2:] != (560, 220) or counts(name) != [drawn] or MARKS.search(tree) or (first is not None and found[0][0] != first + right):
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree's canvases are {found}, the first at x {first}, and its numbers {counts(name)}, not one of 560x220 {right} to the right and {[drawn]}, or it has a text the chart draws:\n{tree[-2500:]}")
+    # The chart's key begins with a square 8 wide, 34 right of the canvas and 204 down (src/sys/ui_gallery.g, chart): a row
+    # of pixels through it is the page's color and then the square's, which only the canvas's list draws.
+    row = garden("pixels", "-n", name, str(round(found[0][0]) + 28), str(round(found[0][1]) + 208), "14", "1").stdout.splitlines()[3][6:]
+    if len(set(row[:5])) != 1 or len(set(row[7:13])) != 1 or row[0] == row[7]:
+        sys.exit(f"ui-gallery: FAILED: at {said} the canvas does not show the square of its chart's key: the pixels through it are {row!r}")
+    return found[0][0]
+
 # How many surfaces the tree has at each frame of the Menus page.
 SURFACES = {"menus": 0, "menu": 1, "menu escaped": 0, "menu again": 1, "menu more": 2, "menu chosen": 0, "menu left": 0, "menu edge": 1, "menu other": 0}
 SURFACE = re.compile(r"surface at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) ")
@@ -266,6 +356,55 @@ LOOKS = {
     "states button": (DARK, BUBBLE, INK), "states row": (INK, RULE, INK), "states back": (DARK, BUBBLE, INK),
     "states pressed": (INK, INK, WHITE), "states clicked": (DARK, BUBBLE, INK),
 }
+
+
+# The ticks in which a wavelength of the kit's shimmer passes: a second and a half (src/std/ui.g, SHIMMER_PERIOD) of the
+# offscreen display's 60 a second. A frame of the shimmer is a function of its tick in those.
+PHASES = 90
+
+
+def shimmers(name, out):
+    """The Effects page while its shimmer runs: one name for the frames the display shows, the same for the same frames.
+
+    The display must show a frame at every tick it can and each other than the one before it, PHASES of them and no
+    other, however long it is watched: it is watched until it has shown them all and twice as many frames. Through
+    that the gallery's cell must wait and take no turn, and its page say the count of descriptions it said before.
+    The click that opened the page gave the cell turns, so the watch begins again, until the deadline, while the cell
+    is not as it was when the watch began.
+    """
+    deadline = time.monotonic() + 40.0
+    said = "the page had not come"
+    while time.monotonic() < deadline:
+        was, described = gallery(name), counts(name)
+        start = len(FRAME.findall(console(name)))
+        if was is None or was[0] != "waiting" or not described:
+            time.sleep(0.1)
+            continue
+        until = time.monotonic() + 15.0
+        frames = []
+        while time.monotonic() < until and (len(frames) < 2 * PHASES or len({d for _, _, _, d in frames}) < PHASES):
+            time.sleep(0.2)
+            frames = FRAME.findall(console(name))[start:]
+        now = gallery(name)
+        if now != was or counts(name) != described:
+            said = f"the gallery's cell (its state, its exits) was {was} and then {now}, and its page's numbers {described} and then {counts(name)}"
+            continue
+        digests = [d for _, _, _, d in frames]
+        if len(digests) < 2 * PHASES:
+            sys.exit(f"ui-gallery: FAILED: with a shimmer on the page the display showed {len(digests)} frames in 15 seconds: it does not tick while the shimmer shows")
+        if any(a == b for a, b in zip(digests, digests[1:])):
+            sys.exit("ui-gallery: FAILED: two frames in a row of the shimmer are the same: a tick did not move the wave")
+        if len(set(digests)) != PHASES:
+            sys.exit(f"ui-gallery: FAILED: {len(digests)} frames of the shimmer were {len(set(digests))} different ones, not the {PHASES} of a wavelength's ticks")
+        waits = lit(name)
+        kinds = [kind for kind, _ in waits]
+        rows = " ".join(" ".join(text for kind, text in waits if kind == "glyph-run").split())
+        if kinds.count("box") != 4 or len(kinds) != kinds.count("box") + kinds.count("glyph-run") or rows != WAITS:
+            sys.exit(f"ui-gallery: FAILED: the tree says the shimmer of {waits}, not of the page's disc, its three bars and the rows of its line and its paragraph alone")
+        if out is not None:
+            shutil.copy(BUILD / "frames" / f"{frames[-1][0]}.png", out / "gallery-effects-shimmer.png")
+        return hashlib.sha256("".join(sorted(set(digests))).encode()).hexdigest()[:len(digests[0])]
+    sys.exit(f"ui-gallery: FAILED: the Effects page's shimmer did not run with its program asleep: {said}")
 
 
 def looks(name):
@@ -336,7 +475,7 @@ def exits(name):
 
 def boot(out):
     name = "uig" + uuid.uuid4().hex[:6]
-    garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=1000", "compositor=0", "gateway=1", "gpu=2",
+    garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2",
            "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin")
     shown = []
     try:
@@ -381,13 +520,34 @@ def boot(out):
                     sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, {along} along its rail, and the list scrolled {scrolled(name)} from {was}, not {low:.1f} to {high:.1f}")
             elif what == "key":
                 garden("input", "-n", name, f"key {label} down", f"key {label} up")
+            elif what == "type":
+                for letter in label:
+                    garden("input", "-n", name, f"key {LETTERS[letter]} down", f"key {LETTERS[letter]} up")
+            elif what == "chord":
+                garden("input", "-n", name, *[f"key {code} down" for code in label], *[f"key {code} up" for code in reversed(label)])
+            elif what == "into":
+                # A field hears every move of the pointer over it, since a drag in it selects, so its program takes a
+                # turn for the move the display is asked with (rest). The pointer goes on to the page's name, which
+                # hears none; the field keeps the keys.
+                point(name, label, True)
+                point(name, "Fields", False)
             elif what in ("down", "up"):
                 if what == "down":
                     point(name, label, False)
                 garden("input", "-n", name, f"{what} left")
             else:
-                point(name, label, what == "click")
-            text = rest(name, len(FRAME.findall(text)))
+                point(name, label, what in ("click", "shimmer"))
+            if what == "shimmer":
+                # Not asked whether it rests: it must not. The frame the next step rests at is counted from here.
+                shown.append((said, shimmers(name, out)))
+                text = console(name)
+                continue
+            before = len(FRAME.findall(text))
+            text = rest(name, before)
+            if what == "click" and (said == "canvas moved" or label == "Move back") and len(FRAME.findall(text)) - before < MOVING:
+                sys.exit(f"ui-gallery: FAILED: a click on {label} of the Canvas page showed {len(FRAME.findall(text)) - before} frames to its rest, not the {MOVING} or more of a move by its curve")
+            if said == "effects answered" and lit(name):
+                sys.exit(f"ui-gallery: FAILED: the tree says a shimmer of {lit(name)} on a page whose agent answered")
             if said == "list far" and (len(bars(name)) != 2 or bars(name)[-1][2] != 8):
                 sys.exit(f"ui-gallery: FAILED: after the wheel the list's bar is {bars(name)}, not a band and a thumb 8 wide")
             if said == "list bar" and (len(bars(name)) != 3 or bars(name)[-1][2] != 14):
@@ -413,6 +573,10 @@ def boot(out):
                 menus(name, said, int(FRAME.findall(text)[-1][1]))
             if said in OPACITIES:
                 scopes(name, said)
+            if said in FIELDS:
+                fields(name, said)
+            if said in DRAWN:
+                chartx = canvas(name, said, None if said == "canvas" else chartx) - DRAWN[said][1]
             if said == "states clicked" and exits(name) == left:
                 sys.exit("ui-gallery: FAILED: the gallery's cell did not leave for sv through a press and a click: the count says nothing of a hover")
             if said is not None:
@@ -470,13 +634,19 @@ def main():
         sys.exit("ui-gallery: FAILED: a menu opened again is not the frame it first was, or a menu drew nothing")
     if frame["scopes"] != frame["scopes shown"] or frame["scopes"] == frame["scopes faded"]:
         sys.exit("ui-gallery: FAILED: the card faded and shown again is not the page before it faded, or its fade drew nothing")
+    if len({frame[said] for said in FIELDS}) != len(FIELDS):
+        sys.exit("ui-gallery: FAILED: two of the Fields page's frames are the same: something typed, written, copied, pasted or sent drew nothing")
+    if frame["canvas new"] != frame["canvas back"] or frame["canvas new"] in (frame["canvas"], frame["canvas moved"]):
+        sys.exit("ui-gallery: FAILED: the canvas moved and moved back is not the page before it moved, or new data or the move drew nothing")
+    if frame["effects answered"] == frame["canvas back"]:
+        sys.exit("ui-gallery: FAILED: the Effects page with its agent's answer is the Canvas page's frame")
     if frame["kept"] == frame["kept changed"]:
         sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
     if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):
         sys.exit("ui-gallery: FAILED: two scales drew the same frame")
     if not same:
         sys.exit("ui-gallery: FAILED: a frame's hash differs between two boots")
-    print(f"ui-gallery: the Motion page at rest three times, {len(pages)} frames of the library's pages and {len(SCALES)} scales, every frame the same in two boots")
+    print(f"ui-gallery: the Motion page at rest three times, {len(pages) - 1} frames of the library's pages, the {PHASES} frames of a shimmer and {len(SCALES)} scales, every frame the same in two boots")
 
 
 if __name__ == "__main__":

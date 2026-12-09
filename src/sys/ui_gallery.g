@@ -58,9 +58,9 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 9
+const PAGES int = 12
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else "Scopes"
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else if i == 10 then "Canvas" else "Effects"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -115,7 +115,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else scopes ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else if page == 10 then charts () else effects ()
     }
   }
 }
@@ -571,6 +571,142 @@ fn choose n int = {
   std.ui.again ()
 }
 
+-- ---- Canvas ----
+
+-- The Canvas page: which data its chart shows, how many times the
+-- chart was drawn, and whether it is moved aside.
+global chartdata int = 1
+
+global chartdrawn int = 0
+global chartaside bool = false
+
+-- How many values the chart shows.
+const SAMPLES int = 48
+
+-- Value i of data seed, 5 to 100: a walk that a small generator steps.
+fn sample seed int, i int -> int = {
+  var s = seed * 7919 + 17
+  var v = 50
+  for _ in 0..i + 1 {
+    s = (s * 1103515245 + 12345) % 2147483648
+    v = v + s / 65536 % 33 - 16
+    if v < 5 then v = 5
+    if v > 100 then v = 100
+  }
+  v
+}
+
+-- The chart of data seed, 560 by 220: three lines across with what
+-- each stands for, a bar a value, a dot over each bar at the mean of
+-- the four values up to it, and what the bars and dots are.
+fn chart seed int = {
+  use std.ui.draw
+  for q in 0..3 {
+    let y = f32 (190 - q * 80)
+    draw.box 32 y 528 1 0 RULE
+    let _ = draw.text 0 (y - 8) (if q == 0 then "0" else if q == 1 then "50" else "100") GREY
+  }
+  var sum = 0
+  for i in 0..SAMPLES {
+    let v = sample seed i
+    let h = 1.6 * f32 v
+    draw.box (f32 (34 + i * 11)) (190 - h) 8 h 2 BLUE
+    sum = sum + v
+    if i >= 4 then sum = sum - sample seed (i - 4)
+    let n = if i < 4 then i + 1 else 4
+    let mean = f32 sum / f32 n
+    draw.box (f32 (35 + i * 11)) (187 - mean * 1.6) 6 6 3 RED
+  }
+  draw.box 34 204 8 8 2 BLUE
+  let wide = draw.text 48 200 "A value" INK
+  draw.box (f32 (65 + wide)) 205 6 6 3 RED
+  let _ = draw.text (f32 (77 + wide)) 200 "The mean of four" INK
+}
+
+-- Canvas (docs/ui_plan.md 3.6): a rectangle its block draws in freely.
+-- The chart's lines, bars, dots and labels are no elements and no
+-- nodes: the canvas is one node, and they are its display list, which
+-- the scene paints. The block is run when the canvas's version is not
+-- what it was drawn with, here the number of its data, so moving the
+-- chart draws nothing anew: Move puts a spacer before the box the
+-- chart is in, and that box goes to its new place by its curve.
+fn charts = {
+  use std.ui
+  heading "A chart, drawn on a canvas"
+  ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+    if button 600 "New data" then {
+      chartdata = chartdata + 1
+      ui.again ()
+    }
+    if button 601 (if chartaside then "Move back" else "Move") then {
+      chartaside = !chartaside
+      ui.again ()
+    }
+    ui.text "Drawn" GREY
+    ui.text (number chartdrawn) INK
+    ui.text (if chartdrawn == 1 then "time" else "times") GREY
+  }
+  ui.box ui.Box { row = true } {
+    ui.rect ui.Box { w = (if chartaside then 120 else 0) }
+    ui.box ui.Box { curve = std.scene.EaseOut, duration = 300 } {
+      ui.canvas 610 560 220 (u64 chartdata) {
+        chartdrawn = chartdrawn + 1
+        chart chartdata
+      }
+    }
+  }
+}
+
+-- ---- Effects ----
+
+-- The Effects page: whether its agent is still at work, and how many
+-- times the page was described.
+global waiting bool = true
+
+global effectsdescribed int = 0
+
+-- A line of a text not there yet: a grey bar w wide.
+fn bar w int = std.ui.rect std.ui.Box { w = w, h = 10, radius = 5, color = GREY }
+
+-- Effects (docs/ui_plan.md 3.7): what waits shimmers. The scene keeps
+-- the time and draws the frames, so the page is described once and the
+-- program sleeps while the wave goes over it: the count does not grow.
+-- A text of several rows and the bars beside a disc show one wave, a
+-- band where it is on each. With the agent's answer nothing shimmers,
+-- and the display rests.
+fn effects = {
+  use std.ui
+  effectsdescribed = effectsdescribed + 1
+  heading "A shimmer, on what waits"
+  ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+    if button 700 (if waiting then "Answer" else "Wait") then {
+      waiting = !waiting
+      ui.again ()
+    }
+    ui.text "Described" GREY
+    ui.text (number effectsdescribed) INK
+    ui.text (if effectsdescribed == 1 then "time" else "times") GREY
+  }
+  if !waiting then {
+    ui.text "The agent answered." INK
+    return
+  }
+  ui.shimmer {
+    ui.text "The agent: reading what you wrote" INK
+    ui.box ui.Box { w = 440 } {
+      ui.para "A text that waits shimmers as one, however long. Each of its rows shows the same wave, a band at the same place in every row, and the rows are not told apart." GREY
+    }
+    ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+      ui.rect ui.Box { w = 40, h = 40, radius = 20, color = GREY }
+      ui.box ui.Box { gap = 8 } {
+        bar 280
+        bar 360
+        bar 200
+      }
+    }
+  }
+}
+
 -- ---- Scopes ----
 
 -- The Scopes page: whether its card is faded.
@@ -649,4 +785,93 @@ fn scopes = {
       ui.text "One inside another" GREY
     }
   }
+}
+
+-- ---- Fields ----
+
+-- A field's box while its field has the keys.
+const KEYED u64 = 0x3C003B9A3A6639C3
+
+-- The Fields page's three fields, each a record and the text it edits,
+-- which is the gallery's; what the gallery keeps of what a field copied
+-- or cut, which is its own clipboard; the note last sent; and that the
+-- field of many lines takes the keys at its next description.
+global line std.ui.Field = std.ui.Field { }
+
+global linetext arr 256 byte = arr 256 byte
+global secret std.ui.Field = std.ui.Field { flags = std.ui.FIELD_SECRET }
+global secrettext arr 32 byte = arr 32 byte
+global note std.ui.Field = std.ui.Field { flags = std.ui.FIELD_MULTI | std.ui.FIELD_ENTER }
+global notetext arr 1024 byte = arr 1024 byte
+global clip buffer 256 byte = buffer 256 byte
+global sent buffer 1024 byte = buffer 1024 byte
+global tonote bool = false
+
+-- What a field's copy or cut gave, kept as the gallery's clipboard:
+-- false, and nothing kept, when it is more than the clipboard holds,
+-- so that a cut takes out only what a paste can put back.
+fn keep text str -> bool = {
+  if text.len > 256 then return false
+  trim clip
+  for i in 0..text.len { push clip text[i] }
+  true
+}
+
+-- Fields (std.ui, "Fields"): the text a field edits is the program's,
+-- bytes of its own that it hands the field at each description. A
+-- line, which a button puts in capitals where it is, the program
+-- writing its own text and saying so by the field's version; a copy
+-- or a cut in it goes to the gallery's
+-- own clipboard, which a paste's key and a button put in; a secret
+-- line of at most 32 bytes, shown as dots; and a field of many lines
+-- that grows to six rows and gives its text away at Enter, as a
+-- composer does, with a button that gives it the keys.
+fn fields = {
+  use std.ui
+  heading "A line"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
+    let _ = ui.latin.field 1 (ref line) linetext ui.Box { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4, curve = std.scene.EaseOut, duration = 150 } INK "Type here" GREY (ui.latin.medium ()) { what _ text =>
+      if what == ui.edit.PASTE then ui.paste (ref line) linetext clip else keep text
+    }
+    if button 600 "Capitals" then {
+      for i in 0..line.len {
+        if linetext[i] >= 97 && linetext[i] <= 122 then linetext[i] = linetext[i] - 32
+      }
+      line.version = line.version + 1
+      ui.again ()
+    }
+    if button 601 "Paste" then { let _ = ui.paste (ref line) linetext clip }
+    ui.text (number line.len) GREY
+    ui.text "bytes" GREY
+  }
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 6 } {
+    ui.text "copied:" GREY
+    ui.cut clip INK ui.Start
+  }
+  heading "A secret"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
+    let _ = ui.hinted 2 (ref secret) secrettext ui.Box { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4 } INK "At most 32 bytes" GREY
+    ui.text (number secret.len) GREY
+    ui.text "bytes" GREY
+  }
+  heading "Many lines"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Start } {
+    if tonote then {
+      ui.grab ()
+      tonote = false
+    }
+    let submitted = ui.latin.field 3 (ref note) notetext ui.Box { w = 320, minh = 40, maxh = 118, padx = 8, pady = 11, color = STRIPE, keyed = KEYED, radius = 8 } INK "Write a note. Enter sends it." GREY (ui.latin.medium ()) { what _ text =>
+      if what == ui.edit.PASTE then ui.paste (ref note) notetext clip else keep text
+    }
+    if submitted then {
+      trim sent
+      for i in 0..note.len { push sent notetext[i] }
+      let _ = ui.set (ref note) notetext ""
+    }
+    if button 602 "Give it the keys" then {
+      tonote = true
+      ui.again ()
+    }
+  }
+  if sent.len > 0 then bubble sent
 }

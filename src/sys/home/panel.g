@@ -69,11 +69,11 @@ fn conversation room int = {
         if who == data.Person && m > answered then waits = true
         ui.key m
         if m == opening then {
-          if over then note (data.text m) room else if started then note (whence m) room else note (unanswered ()) room
+          if over then note (data.text m) room else if started then note (whence m) room else waiting room
         } else if who == data.Note then note (data.text m) room else if who == data.Card then card m wide else look.bubble (data.text m) (who == data.Person) wide
       }
     }
-    if working then doing t room else if waits && !over && (started || opening < first) then note (unanswered ()) room
+    if working then doing t room else if waits && !over && (started || opening < first) then waiting room
   }
 }
 
@@ -115,20 +115,28 @@ fn whence m int -> buffer 512 byte = {
 
 -- At the foot of thread t's conversation while the agent works in it:
 -- the agent's name, "The agent" when none is named, and what it said it
--- does, wrapped when long.
+-- does, wrapped when long. It shimmers (lit), which is the scene's
+-- motion: Home takes no turn for it.
 fn doing t int, room int = {
   var line = buffer 512 byte
   if data.agent.len > 0 then data.addtext (ref line) data.agent else data.addtext (ref line) "The agent"
   data.addtext (ref line) ": "
   data.addtext (ref line) data.activity[t]
-  note line room
+  lit line room
 }
+
+-- The note that a thread waits (unanswered). It shimmers while an agent
+-- is named in a Home that is live, which is while an answer may come:
+-- the sample names an agent and has none.
+fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()) room else note (unanswered ()) room
 
 -- The first message of thread t's that the conversation shows: the last
 -- SHOWN_MAX of them at most, and no more of their texts than SHOWN_BYTES,
 -- and only as many whole messages as the element and scene budgets can show.
 -- The history notice, activity and refusal take two elements each. The
--- composer needs up to 18 with its weight row and selection chip. Keep
+-- composer needs up to 18 with its weight row, its selection chip and a
+-- field of one row, and what its field takes beyond that is counted
+-- from its text (draftcost). Keep
 -- another 18 for the sign-in dialog, including its error and both buttons,
 -- so opening it doesn't change which messages are shown.
 -- What a message costs is its text's, shaped and wrapped as it is drawn
@@ -140,7 +148,11 @@ fn shownfrom t int, panelwidth int -> int = {
   let remaining = 6 + 18 + 18
   var elements = ui.ELEMENTS - ui.count - remaining
   var nodes = ui.NODES - chromenodes () - remaining
-  if draft.len > 0 && !data.concluded t then nodes = nodes - draftpackets ()
+  if !data.concluded t then {
+    let c = draftcost (panelwidth - 24)
+    elements = elements - c.elements
+    nodes = nodes - c.nodes
+  }
   if data.activity[t].len > 0 then nodes = nodes - (textcost data.activity[t] panelwidth (ui.latin.medium ())).nodes - (textcost data.agent panelwidth (ui.latin.medium ())).nodes
   if data.refusal.len > 0 then nodes = nodes - (textcost data.refusal panelwidth (ui.latin.medium ())).nodes
   if sharing.phase == sharing.Entry then {
@@ -173,6 +185,8 @@ fn shownfrom t int, panelwidth int -> int = {
 -- The scene nodes of what has been described so far: the main view, the
 -- top bar and whatever of the panel came before the conversation. An
 -- inspector diagnostic is one text element but can take many packets.
+-- A secret's dots are all counted, though the kit puts only those in
+-- view: which those are the layout says, after the description.
 fn chromenodes -> int = {
   use std.ui
   var nodes = 0
@@ -188,9 +202,9 @@ fn chromenodes -> int = {
         ui.widths true
         measured = true
       }
-      nodes = nodes + elementpackets i
-      if e.caret > 0 then nodes = nodes + 1
-      if e.caret > 0 && e.caret - 1 != e.anchor then nodes = nodes + 1
+      nodes = nodes + elementpackets i + e.dots
+      if e.caretx > 0 then nodes = nodes + 1
+      if e.selw > 0 then nodes = nodes + 1
     } else nodes = nodes + 1
   }
   nodes
@@ -231,22 +245,48 @@ fn packets r ref std.text.Run, start int, end int -> int = {
   n
 }
 
--- The composer draws one unwrapped line. Cache its face and payload packet
--- count across unchanged frames, as we cache the message costs below.
-global countedtext buffer 256 byte
+-- What the composer's field takes beyond the field of one row that the
+-- composer's share counts (shownfrom), its text wrapped at room, the
+-- field's width inside its padding: for each further row its box and
+-- its line, the list the rows are in and the room that leaves before
+-- and after them; and a packet for each run of one face on a row, the
+-- selection's box on each further row and the list's group. Every row
+-- is counted, though the list describes only those near its view. Kept
+-- while the text, the room and the weight are the same, as the
+-- messages' costs are.
+global countedtext buffer DRAFT byte
 
 global countedcoord int
-global countedpackets int
+global countedroom int
+global counted Cost
 
-fn draftpackets -> int = {
-  let s = draft.text[0..draft.len]
-  if countedcoord == coord && std.ui.latin.identical s countedtext then return countedpackets
+fn draftcost room int -> Cost = {
+  use std.ui.latin
+  let s = drafttext[0..draft.len]
+  if countedcoord == coord && countedroom == room && latin.identical s countedtext then return counted
   trim countedtext
   for b in s { push countedtext b }
   countedcoord = coord
-  var run = std.ui.latin.shaperun s coord
-  countedpackets = packets (ref run) 0 run.glyphs.len
-  countedpackets
+  countedroom = room
+  var rows = 0
+  var nodes = 0
+  var start = 0
+  for i in 0..s.len + 1 {
+    if i == s.len || s[i] == 10 then {
+      var run = latin.shaperun s[start..i] coord
+      if run.glyphs.len == 0 then rows = rows + 1
+      var row = 0
+      while row < run.glyphs.len {
+        let end, next = latin.wrap (ref run) row room
+        nodes = nodes + packets (ref run) row end
+        rows = rows + 1
+        row = next
+      }
+      start = i + 1
+    }
+  }
+  counted = Cost { 2 * rows + 2, nodes + rows }
+  counted
 }
 
 -- What text costs drawn as paragraphs width wide at the weight coord: an
@@ -319,10 +359,18 @@ const SHOWN_BYTES int = 32768
 
 -- A note in the chrome's grey: each of its lines centred, and wrapped
 -- where it is longer than room.
-fn note s str, room int = {
+fn note s str, room int = noted s look.DIMCHROME room
+
+-- A note that waits, shimmering (std.ui.shimmer): white, which the
+-- shimmer draws at four tenths of its alpha between bands, the note's
+-- own grey, and at all of it in a band. So a line that waits is never
+-- fainter than one that does not.
+fn lit s str, room int = std.ui.shimmer { noted s look.ONCHROME room }
+
+fn noted s str, color u64, room int = {
   use std.ui
   ui.box ui.Box { w = ui.FILL, across = ui.Center } {
-    ui.latin.paragraph s look.DIMCHROME room (ui.latin.medium ())
+    ui.latin.paragraph s color room (ui.latin.medium ())
   }
 }
 
@@ -356,19 +404,24 @@ fn refused = if data.refusal.len > 0 then {
 
 -- A light grey box 16 from the panel's sides and 12 from its bottom: in
 -- it the chip of what is selected, a node or a cell, which rides on the
--- next message, and its cross that takes it off; then the field. Enter
--- appends what it holds to the current thread, which on main starts one.
+-- next message, and its cross that takes it off; then the field, of
+-- many lines, which grows with its rows up to six and scrolls past
+-- them. Enter appends what it holds to the current thread, which on
+-- main starts one, and empties it; Shift and Enter is a line feed. Its
+-- paste chord asks the clipboard, which answers later (sys.home.clip),
+-- and its copy and its cut go there.
 -- The composer has the keys once it is pressed, or once a character is
 -- typed while the browser has them (sys.home.source).
 -- What the chip shows goes before the message's words, by its full
 -- name: it is what "this" in them means, and an agent reads the
 -- message and not the screen. On a concluded thread, which no agent
 -- answers, a line says so in its place and the composer lets go of the
--- keys; the draft is kept for the thread written in next.
+-- keys, which a dialog's field keeps while one is open; the draft is
+-- kept for the thread written in next.
 fn composer = {
   use std.ui
   if data.concluded current then {
-    if ui.focus != 0 then ui.letgo ()
+    if ui.focus != 0 && !signin.dialog && sharing.phase == sharing.Closed then ui.letgo ()
     ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } {
       ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
     }
@@ -389,8 +442,9 @@ fn composer = {
         }
       }
       if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
-      let submit = ui.latin.field 1 (ref draft) ui.Box { w = ui.FILL, h = 40, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { ticket =>
-        clip.draftpaste ticket
+      let submit = ui.latin.field 1 (ref draft) drafttext ui.Box { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { what gesture text =>
+        if what == ui.edit.PASTE then clip.draftpaste gesture
+        what != ui.edit.PASTE && clip.publish text
       }
       if submit then {
         if draft.len > 0 then {
@@ -407,10 +461,10 @@ fn composer = {
             data.addtext (ref about) data.cells[data.cellindex selcell].label
             data.addtext (ref about) ": "
           }
-          let q = data.say current draft.text[0..draft.len] about
+          let q = data.say current drafttext[0..draft.len] about
           if q >= 0 then {
             current = q
-            draft = ui.Field { }
+            let _ = ui.set (ref draft) drafttext ""
             nochip = true
             menu = false
           }

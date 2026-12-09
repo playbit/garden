@@ -170,13 +170,11 @@ fn weight(s: Axis, i: u32) -> f32 {
 fn premultiply(c: vec4f) -> vec4f {
     return vec4f(c.rgb * c.a, c.a);
 }
-@fragment
-fn fs(q: Quad) -> @location(0) vec4f {
+fn shaded(q: Quad, fill: vec4f) -> vec4f {
     let kind = q.kind.x & 3u;
     let scale = screen.scale;
     let pos = q.position.xy + screen.origin * scale;
     let unit = pos / scale;
-    let fill = premultiply(vec4f(unpack2x16float(q.colors.x), unpack2x16float(q.colors.y)));
     var v = fill;
     if (kind == 3u) {
         let step = 1.0 / (scale * q.box.zw);
@@ -233,4 +231,11 @@ fn fs(q: Quad) -> @location(0) vec4f {
         v = vec4f(vec3f(grey), v.a);
     }
     return v;
+}
+fn ink(q: Quad) -> vec4f {
+    return premultiply(vec4f(unpack2x16float(q.colors.x), unpack2x16float(q.colors.y)));
+}
+@fragment
+fn fs(q: Quad) -> @location(0) vec4f {
+    return shaded(q, ink(q));
 }

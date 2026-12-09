@@ -33,6 +33,86 @@
 -- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
 -- run: uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was
 -- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in from where its box says
+-- run: uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them, described once more at each and kept between
+
+-- What waits, in mode 44: a line, a paragraph of several rows, a box
+-- with a shadow and a border and a box in it, a box that fades, a box
+-- in a shimmer's block of its own, which waits whatever is around it,
+-- and one after that block, and a kept block of one version with a box
+-- in it.
+fn waits = {
+  use std.ui
+  ui.text "waits here" INK
+  ui.box ui.Box { w = 60 } { ui.para "one two three four five six seven" INK }
+  ui.box ui.Box { w = 40, h = 20, color = 91, shadow = 4, shadowcolor = 92, border = 1, bordercolor = 93 } {
+    ui.rect ui.Box { w = 5, h = 5, color = 94 }
+  }
+  ui.box ui.Box { w = 40, h = 20, color = 95, fade = 0.5 } { }
+  ui.shimmer { ui.rect ui.Box { w = 5, h = 5, color = 97 } }
+  ui.rect ui.Box { w = 5, h = 5, color = 98 }
+  ui.memo 4400 1 ui.Box { } {
+    keptruns = keptruns + 1
+    ui.rect ui.Box { w = 5, h = 5, color = 89 }
+  }
+}
+
+-- How many times the kept block of waits was described.
+global keptruns int = 0
+
+-- Whether n's paint is the kit's shimmer: the catalog's entry with the
+-- kit's numbers and no seed.
+fn shimmered n std.scene.Node -> bool = n.paint == std.scene.EffectPaint && n.effect == std.scene.EFFECT_SHIMMER && n.seed == 0 && n.source[0] == std.ui.SHIMMER_PERIOD && n.source[1] == std.ui.SHIMMER_WAVE && n.source[2] == std.ui.SHIMMER_LOW && n.source[3] == 1
+
+-- Whether n's paint is a color, with nothing of an effect.
+fn unlit n std.scene.Node -> bool = n.paint == std.scene.ColorPaint && n.effect == 0 && n.seed == 0 && n.source[0] == 0 && n.source[1] == 0 && n.source[2] == 0 && n.source[3] == 0
+
+-- How many glyph runs the last description put, how many of those
+-- shimmer, and how many records it deleted a node with.
+fn runsput -> int, int, int = {
+  var runs = 0
+  var wave = 0
+  var gone = 0
+  for i in 0..count {
+    if records[i].remove then gone = gone + 1 else if records[i].n.kind == std.scene.GlyphRun then {
+      runs = runs + 1
+      if shimmered records[i].n then wave = wave + 1 else if !unlit records[i].n then panic "uilibrary: FAILED: a glyph run is neither a color's nor the kit's shimmer\n"
+    }
+  }
+  runs, wave, gone
+}
+
+fn shimmers = {
+  mode = 44
+  lit = true
+  frame ()
+  let runs, wave, _ = runsput ()
+  if runs < 5 || wave != runs - 1 then {
+    print "uilibrary: of " runs " glyph runs put " wave " shimmer\n"
+    panic "uilibrary: FAILED: not every glyph run but one, of five or more, shimmers\n"
+  }
+  assert shimmered (colored 91) && shimmered (colored 94) && shimmered (colored 95) && unlit (colored 92) && unlit (colored 96)
+  assert shimmered (colored 97) && shimmered (colored 98) && shimmered (colored 89)
+  assert (colored 92).blur == 4 && (colored 91).border == 1 && (colored 91).bordercolor == 93
+  let over = grouped (colored 95).parent
+  assert over.paint == std.scene.ColorPaint && over.effect == 0 && over.source[0] == 0
+  let first = keptruns
+  frame ()
+  assert count == 0 && keptruns == first
+  lit = false
+  frame ()
+  let plainruns, none, left = runsput ()
+  assert count == runs - 1 + 5 && plainruns == runs - 1 && none == 0 && left == 0 && keptruns == first + 1
+  assert unlit (colored 91) && unlit (colored 94) && unlit (colored 95) && (colored 91).border == 1
+  assert unlit (colored 98) && unlit (colored 89)
+  frame ()
+  assert count == 0 && keptruns == first + 1
+  lit = true
+  frame ()
+  let again, back, lost = runsput ()
+  assert count == runs - 1 + 5 && again == runs - 1 && back == again && lost == 0 && keptruns == first + 2
+  assert shimmered (colored 91) && shimmered (colored 94) && shimmered (colored 95) && shimmered (colored 89)
+  print "uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them, described once more at each and kept between\n"
+}
 
 -- The put of the GROUP whose id is id, in the last description's
 -- records.
@@ -316,6 +396,7 @@ global again bool = false
 global room int = 10
 global grabs bool = false
 global typed std.ui.Field
+global typedtext arr 64 byte = arr 64 byte
 global listkey int = 5
 global long buffer 131072 byte = buffer 131072 byte
 global hovers u64 = 32
@@ -345,6 +426,9 @@ global clipped bool = false
 global edged bool = false
 global late bool = false
 
+-- Whether mode 44's things are described in a shimmer's block.
+global lit bool = false
+
 -- The surface a description's first record is to be followed by the
 -- end of, as a full ring has the kit hear a message while it writes
 -- (frame), or 0.
@@ -373,6 +457,7 @@ fn main = {
   fifth ()
   fades ()
   shells ()
+  shimmers ()
 }
 
 -- A description of the window, its records kept.
@@ -774,6 +859,10 @@ fn more = {
         ui.rect ui.Box { w = 4, h = 4, color = 128 }
       }
     }
+  } else if mode == 44 then {
+    ui.text "plain" INK
+    if lit then ui.shimmer { waits () } else waits ()
+    ui.rect ui.Box { w = 10, h = 10, color = 96 }
   } else if mode == 43 then {
     ui.box ui.Box { w = 100, h = 40, clip = true, radius = 5, fade = 0.5 } {
       ui.rect ui.Box { w = 10, h = 10, color = 75 }
@@ -921,7 +1010,7 @@ fn more = {
     grabs = false
     ui.memo 1 version ui.Box { w = 200 } {
       runs = runs + 1
-      let _ = ui.field 3 (ref typed) ui.Box { w = 100, h = 20 } INK
+      let _ = ui.field 3 (ref typed) typedtext ui.Box { w = 100, h = 20 } INK
     }
   } else if mode == 11 then {
     ui.list 20 ui.Box { w = 300, h = 240 } 1000 100 { i =>
@@ -1178,7 +1267,10 @@ fn leaves = {
 -- What a kept block stands with: a line cut to its width keeps its
 -- dots and a box its paint, so a description that keeps it sends
 -- nothing; a list in it is asked for rows when the window grows; and a
--- field in it takes the keys a grab gives it.
+-- field in it takes the keys a grab gives it. That description runs
+-- the block twice: for the grab, and once more for the room the field
+-- has, which the layout says the first time it has the keys
+-- (std.ui.edit.roomed).
 fn stands = {
   use std.ui std.scene
   mode = 6
@@ -1215,7 +1307,10 @@ fn stands = {
   assert runs == 1 && ui.focus == 0
   grabs = true
   frame ()
-  assert runs == 2 && ui.focus != 0
+  assert runs == 3 && ui.focus != 0
+  frame ()
+  assert runs == 4 && ui.focus != 0
+  ui.letgo ()
   print "uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys\n"
 }
 

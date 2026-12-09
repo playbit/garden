@@ -86,6 +86,16 @@ def run(host, native):
     def label(instance, text):
         return find(instance, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "' + re.escape(text) + '"')
 
+    def dots(instance, count, timeout=20):
+        """Wait until Home draws a secret of `count` characters as that many dots (std.ui.latin), none of it said."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            snapshot = pong.garden("tree", instance, check=False)
+            if snapshot.returncode == 0 and len(re.findall(r"box at \S+ 5x5 [^\n]*radius 2\.5", snapshot.stdout)) == count:
+                return
+            time.sleep(.05)
+        raise RuntimeError(f"{instance}: Home did not draw the secret's {count} dots")
+
     def click(instance, text):
         x, y = label(instance, text)
         cli(instance, "input", f"move {x} {y}", "down left", "up left")
@@ -105,7 +115,7 @@ def run(host, native):
             number, digit = divmod(number, 58)
             digits = ALPHABET[digit] + digits
         paste(instance, "a" + digits)
-        label(instance, "*" * 23)
+        dots(instance, 23)
         click(instance, "Sign in")
 
     def play(shot):

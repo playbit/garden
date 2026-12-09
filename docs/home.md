@@ -309,9 +309,19 @@ sequenceDiagram
   it when one is named. At the conversation's foot is what the agent
   does there, "`<agent>`: `<activity>`", or, when a person's message
   waits after the agent's last, the first note's words for waiting,
-  unless the first note says them already. A concluded thread waits for
-  nothing: its first note reads as it is kept, "Started thread from
-  `<ref>`", and its foot says no wait.
+  unless the first note says them already. What the agent does shimmers
+  (`std.ui.shimmer`), and so does "Waiting for agent...", while an
+  agent is named in a Home that is live: Home takes no turn for it, and
+  the display ticks while the line shows. The sample names an agent
+  that never answers, and its note stands still. A line that shimmers
+  is white, which the shimmer draws at the notes' grey between its
+  bands, so it is never fainter than a note that does not. **Debt:** a
+  name and an activity stand until Home is told otherwise, so an agent
+  that goes without saying so, its service ended, leaves its line
+  shimmering and the display ticking until Home starts anew: Home does
+  not hear that the agents' side is gone. A concluded
+  thread waits for nothing: its first note reads as it is kept,
+  "Started thread from `<ref>`", and its foot says no wait.
 - A home that does not answer cannot hold the agent port, and one that
   answers without end is cut off (docs/m6.md 3). A name, a summary and
   an author are each one line: Home refuses one with a control
@@ -412,7 +422,7 @@ values, no map type, and strings are slices of bytes. So:
 A program has one window: the kit's state is globals of `std.ui`, as the
 ring is of `scene`.
 
-**Elements.** Four kinds:
+**Elements.** Five kinds:
 
 - `box`: a row or a column of children, which a block describes
   (`std.ui.box b { ... }`; `std.ui.rect b` has none). It has padding, a
@@ -431,6 +441,8 @@ ring is of `scene`.
   asked, as for a paused cell. Only a home may show one, and one box a
   cell: Home has the whole display, and another client is on screen
   only where Home shows it (docs/m4.md 1, "The forest").
+- `canvas`: a rectangle of a fixed size that a block draws in freely
+  (below, "Canvases").
 
 **Sizes.** Each axis of an element is `fixed n`, `hug` (its content's
 size) or `fill` (a share of what the parent has left). A box may name
@@ -472,6 +484,86 @@ have the room. A function's
 code in the source browser is kept, by its text, the count of its
 references, the width it wraps to and the count of elements before it,
 which is where its lines stop.
+
+**Canvases.** `std.ui.canvas k w h version { ... }` is a rectangle of
+`w` by `h` units that its block draws in, with `std.ui.draw.box` and
+`std.ui.draw.text`, each at a place from the canvas's top left corner.
+What it draws is one node and a display list (docs/m4.md 4,
+"Canvases"): a chart of a hundred marks is no hundred elements, is not
+laid out or compared, and is none of the 4096. The block is run when
+`version` is not what the canvas was last drawn with, and when the
+canvas is new or back after it was not shown. It is not run when the
+canvas moves, fades or is described again, since the compositor keeps
+what it drew. `version` is the program's word for everything the block
+reads, as a kept block's is. A draw is a box of a colour with round
+corners or a line of Inter in a colour, and every draw is one the
+scene takes: a box's width, height or radius below nothing is none,
+and a draw with a number or a colour that is none is not drawn. A
+canvas takes no pointer: the box it is in may be a press. Its key is
+its own in its box, since its list goes by it: a canvas with the key
+of an element before it ends the program with a line, as a block that
+describes an element does.
+
+A description's canvases draw into 1 MiB of the kit's, 64 of them at
+most, a list 256 KiB or 1,365 boxes. A canvas the description had no
+room for keeps the list it had and is drawn at the next, which the kit
+asks for and which keeps no block: it draws from that canvas on, in its
+own order, the one after from where its room ended, and from the start
+again when none waits further on. So where a description's elements keep
+their places, however many canvases have a new version at every
+description and whatever their lists' sizes, each is drawn in its turn,
+and one whose version stays is drawn once. A canvas whose version is
+another by the second run of a description (`again`), when the first run
+spent the room, shows what the first drew, or what it had, and is drawn
+anew in its turn; one for which that is so at every description is a
+version behind for as long, and one that only a later run describes, or
+describes at an earlier place than the first, at every description, is
+not drawn while the first runs spend the room. The draws past a list's
+size are not drawn, and the log says so once. A scene keeps 1 MiB of its
+canvases' lists, those of canvases that are going out by a motion among
+them until they are gone. A list past that is refused: the canvas shows
+what it had until its next version, the log says so once, and the
+program goes on.
+
+**Debt:** a canvas in a box that clips it to nothing has no node, so its
+block is run at every description that draws from before it, what it
+draws goes nowhere and it takes of the description's room: a canvas that
+shows after such ones may be drawn a description late. What is hidden
+the layout says, after the block was run. Where canvases wait, the kit
+knows where the next description draws from as a place in it and not as
+a canvas: one that is before that place by then, because elements before
+it went or it moved, waits until the place has come round, and one that
+is before it every time waits as long as that goes on, as a canvas does
+that is now before and now after a room's worth of canvases that are new
+at every description. The description in which the place comes to the
+end draws what is left and no more. A canvas whose node is made anew by
+a description that ran out of node ids and was sent in two, in a box
+that gained a group of its own in that description, shows nothing for a
+frame: the next description draws it again.
+[The gallery's chart](../src/sys/ui_gallery.g) ·
+[The kit's rules for a canvas](../src/tests/uicanvas.g)
+
+**What waits shimmers.** `std.ui.shimmer { ... }` describes its block
+with the scene's shimmer for a paint (docs/m4.md 4): each text's glyphs
+of Inter and each box's fill in it is its colour at four tenths of its
+alpha, with bands of all of it that go from left to right, 240 units
+wide and a second and a half apart. The scene keeps the time and draws
+the frames. The program describes the block once and sleeps, and the
+display ticks for as long as any of it shows and its colour has an
+alpha. Every shimmer of a display is one wave, so the rows of a
+paragraph and boxes side by side show its bands where they are. A
+shadow, a border, an icon, an outline, an emoji and a canvas in the
+block are as they are outside it. A kept block is described again
+when it comes into a shimmer's block or out of one. A block in a
+shimmer's block changes nothing: what is described until the outer
+block's end waits.
+**Debt:** while a shimmer shows the compositor draws a frame at every
+tick, each as soon as the last was shown, so what a person does then is
+on the screen a frame later than at rest: a pointer move 10.6 ms later
+in the mean on the memory Display at 60 frames a second
+([measured](measurements/ui-effects.md#a-pointer-move-while-a-shimmer-shows)).
+A motion costs the same while it runs.
+[The gallery's Effects page](../src/sys/ui_gallery.g)
 
 **Motion.** A box with a `curve` (and a duration, and for a spring a
 bounce) reaches the place, size, corners and colours a later
@@ -565,7 +657,8 @@ text is GLYPH_RUN nodes, a row's shaped glyphs in as many as
 their records need; an icon is a BOX that its image
 fills; a cell's picture is a CELL node, its corners the box's radius
 round, known by the cell and not by its place, so that a picture that
-moves is one node.
+moves is one node; a canvas is a CANVAS node, known by its key, and
+its draws a record beside it.
 Nodes are flat under the nearest group, at
 places relative to it, their order the order of the calls, so the scene
 is never deeper than the boxes that clip, scroll, move or fade and the
@@ -590,8 +683,11 @@ box's offset, and KEY messages into characters by a table of the US
 layout (the compositor sends key codes; a held key repeats, and the kit
 takes a repeat as a press). One element has the keys: the field that was last pressed,
 or the one the program gave them (`std.ui.grab`); a press on anything else
-leaves them where they are. `std.ui.letgo` takes them from the field, and
-Escape typed in it does too. While no field has them the keys are the
+leaves them where they are. Tab typed in a field gives them to the field
+described next, the first after the last, and Shift-Tab to the one
+before. `std.ui.letgo` takes them from the field, and
+Escape typed in it does too, and a field that is described no more has
+let them go. While no field has them the keys are the
 program's: its description reads the ones that came since the last,
 up to the next press, which a description reads alone, and at most 64
 (`KEYS`), the rest waiting for the next description, and any a field
@@ -601,11 +697,11 @@ keys in the same description edits only the rest, and a description
 run again does not read them twice. The compositor sends a client its
 keys once a button was pressed on a node of its that asks for input,
 and the window's own background is one, under everything else: so keys
-arrive after the first press anywhere in the window, and not before. A field is one line, and text longer than
-it is wide moves left to keep the caret in view. An Enter ends the line:
+arrive after the first press anywhere in the window, and not before. A submit, Enter in a field of one line, ends what a
+description reads:
 the field edits up to it and is true, and the keys that came after it
 wait for the field's next description, run again or at the next frame,
-so that a program sees every Enter however fast the keys come. Presses
+so that a program sees every submit however fast the keys come. Presses
 wait the same way, a press being the button down on a pressable (held)
 and its release (clicked): a description reads one, so that a press is
 clicked once for each click however many came before it. A description
@@ -695,12 +791,75 @@ placements, and the rest are placements alone (docs/m4.md 5), so the
 inspector's tree reads the screen as lines of text. A row of more than
 244 bytes is said by its first nodes, 244 bytes each. A line cut to its
 box ends in three dots: the face has no ellipsis.
-A field (`std.ui.field`, `hinted`) edits one line of at most 256 bytes,
-which the program keeps (`std.ui.Field`). A paste containing a line or paragraph
-separator leaves the field and its selection intact. Arrow keys and deletion
-step by Unicode extended grapheme boundaries, including flags, joiner sequences
-and combining marks the font cannot draw. The two characters of an arrow ligature have separate caret stops. Shift extends
-the selection. A pointer press chooses the nearest stop.
+**Fields.** A field (`std.ui.field`, `hinted`, `std.ui.latin.field`)
+edits text that is the program's: bytes in an array of its own, at
+most 65,536 (`std.ui.edit.TEXT`), and beside them a record
+(`std.ui.Field`) with the length, the selection and a version. The kit
+reads no text to see whether the program changed it: a program that
+writes the text gives the version another value, and `std.ui.set` does
+the three. The editing is the kit's (`std.ui.edit`): the scene knows
+no field, only the glyph runs, the selection's box and the caret that a
+field's description comes to.
+
+A field is one line, scrolled left and right to keep its caret in
+view, or many (`FIELD_MULTI`): wrapped at its width, 4,096 rows at
+most, as high as its box says or as its rows within the box's `minh`
+and `maxh`, and a list of its rows that the scene scrolls. Enter
+submits a field of one line. In one of many lines it breaks the line
+and Cmd-Enter submits, or, with `FIELD_ENTER`, Enter submits and
+Shift-Enter breaks the line, as Home's composer does. A secret
+(`FIELD_SECRET`) is one line drawn as dots, those in view: nothing of
+it is shaped or said to the scene, it is not copied or cut, no step
+that undoes it is kept, and a second press takes all of it wherever
+it is.
+
+A field is described for the room the layout gave it. The layout says
+that after the description, so a description whose layout gives a
+field of many lines, or a line that has the keys or is scrolled,
+another room than it was described with is run once more, with that
+room and without the keys the first run read: one frame shows the rows
+of the new width and the line scrolled to its caret. The rooms of eight
+such fields are known in a description. That second run is a field's
+cost when its box changes; the first time a line has the keys or a
+field of many lines is described, and for either again once eight
+other fields were given their rooms since; and for a line whose box
+hugs its text at every key that makes the text wider or narrower: give
+a line a width. A kept block (`std.ui.memo`)
+with a field of many lines in it is described at every description.
+What came in is applied in its order, each press and key to the text
+and the scroll as the ones before it left them: a press that follows a
+key within a frame is placed in the text as the key left it, not as
+the frame before showed it. A frame that read keys reads no press after
+them, so the press waits for the next frame, which has the scroll the
+keys left.
+
+The keys are the Mac's, as `std.ui.edit.key` lists them: a grapheme,
+a word, a row and the whole text by the arrows with Alt and Cmd, Shift
+to extend the selection, the deletes of each, Cmd-A, and Cmd-Z and
+Cmd-Shift-Z over one list of steps for the window's fields. Arrow keys
+and deletion step by Unicode extended grapheme boundaries, including
+flags, joiner sequences and combining marks the font cannot draw, and
+the two characters of an arrow ligature have separate caret stops. A
+press puts the caret at the nearest stop, the second in a row takes
+the word and the third all, and the pointer moved with the button held
+selects from there. A selection is drawn as its box, with no caret,
+and a field without the keys shows neither. To hear that drag a field
+hears every move of the pointer over it, held or not, each a turn of
+its program's in which nothing is described: the scene tells a node
+all of the pointer's moves or none (`SCENE_NODE_QUIET`).
+
+Copy, cut and paste are the program's to do: `std.ui.latin.field`
+hands its block the chord, the key's gesture and the text selected,
+and a cut takes the text out only when the block says it took it, so a
+program with no clipboard loses nothing. A paste's text goes in when
+the clipboard answers (`std.ui.paste`): a field of one line takes it
+without its line feeds, any field as much as it has room for, and none
+of it when it is not text a field holds (`std.ui.edit.holds`). The
+answer comes later, and the kit counts its edits (`std.ui.edit.edits`)
+so that a program can tell that no field's text is another by then:
+Home takes a paste only while the field has the keys, its length, its
+selection and its version are what they were at the chord, and that
+count is.
 
 ```mermaid
 flowchart LR

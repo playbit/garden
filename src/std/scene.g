@@ -140,7 +140,7 @@ type Ring = rec
   head u64,
   pad arr 48 byte
 
-type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4
+type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4 | NodeList#5
 type Record = rec size u32, kind RecordKind, seq u64
 
 -- The node kinds of cell/scene.h. A Box is a rectangle with four corner
@@ -148,7 +148,9 @@ type Record = rec size u32, kind RecordKind, seq u64
 -- client's tree at the node's size and is available only to the home.
 -- A Surface's children are drawn over everything, from where it is in
 -- its parent, kept on the display: a menu (cell/scene.h, "Surfaces").
-type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRun#6 | Surface#7
+-- A Canvas shows the draws of its display list, clipped to its
+-- rectangle (std.scene.list).
+type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRun#6 | Surface#7 | Canvas#8
 
 -- How many surfaces a scene holds, and how near a display's edge the
 -- compositor leaves one (cell/scene.h).
@@ -168,8 +170,18 @@ type Placement = rec id u32, x i32, y i32
 const PLACEMENT int = 12
 
 -- What fills a box: its color, or the part of an image resource that
--- source names, x, y, w, h in the image's pixels.
-type Paint = enum#u32 ColorPaint#0 | ImagePaint#1
+-- source names, x, y, w, h in the image's pixels, or what the effect
+-- that effect names makes of its color, the four numbers of source,
+-- its seed and the scene's time. A glyph run of Inter's is filled with
+-- its color or with an effect.
+type Paint = enum#u32 ColorPaint#0 | ImagePaint#1 | EffectPaint#2
+
+-- The catalog of effects (cell/scene.h, SCENE_EFFECT_*; std.fx). A
+-- shimmer's numbers are the seconds a length of its wave takes to pass,
+-- which it does in the nearest whole number of the display's ticks,
+-- that length in units, and the part of its alpha the color is drawn
+-- at between bands and at a band's middle.
+const EFFECT_SHIMMER u32 = 1
 
 -- A node's flags: INPUT has the node and its subtree take the pointer and
 -- the keys; SCROLL has the wheel scroll a group along an axis its content
@@ -253,7 +265,9 @@ type Node = rec
   bounce f32,
   saidsize u32,
   blur f32,
-  reserved arr 4 u32
+  effect u32,
+  seed u32,
+  reserved arr 2 u32
 
 -- The same radius at each corner, of a box or of a group's clip.
 fn round r f32 -> arr 4 f32 = {
@@ -297,6 +311,35 @@ fn trydelete ring view byte, id u32 -> bool = {
   store ring (RING_HEADER + pos) Record { 32, NodeDelete, seq }
   store ring (RING_HEADER + pos + 16) id
   publish ring pos 4
+  true
+}
+
+-- The largest position or size a node may carry, each way (cell/scene.h,
+-- SCENE_UNIT_MAX): past it a binary32 no longer tells one unit from the
+-- next, and within it no sum of a walk leaves what a float holds exactly.
+const UNIT_MAX f32 = 16777216
+
+-- A canvas's display list at most, and its header in a record
+-- (cell/scene.h, SCENE_LIST_MAX, struct scene_list).
+const LIST_MAX int = 262144
+
+const LIST_BYTES int = 8
+
+type List = rec id u32, size u32
+
+-- A record that gives canvas id the display list draws
+-- (std.scene.list), in place of the one it had; false, and nothing
+-- written, when the ring has no room, as tryput.
+fn trylist ring view byte, id u32, draws str -> bool = {
+  let body = LIST_BYTES + draws.len
+  let pos = reserve ring body
+  if pos < 0 then return false
+  seq = seq + 1
+  let size = (16 + body + 15) / 16 * 16
+  store ring (RING_HEADER + pos) Record { u32 size, NodeList, seq }
+  store ring (RING_HEADER + pos + 16) List { id, u32 draws.len }
+  for k in 0..draws.len { ring[RING_HEADER + pos + 16 + LIST_BYTES + k] = draws[k] }
+  publish ring pos body
   true
 }
 

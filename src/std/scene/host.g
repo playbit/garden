@@ -19,7 +19,9 @@
 -- written by a frame and by nothing else, one writing a frame number,
 -- which is what lets its reader know it read one whole (apps/gateway.c,
 -- tree_reply): so what such a client puts later is in the tree at the
--- next frame drawn.
+-- next frame drawn. While an effect's frames flow that is the next of
+-- them (unseen): it writes the tree and is no change of the pixels, so
+-- the desktop rests through it as through the others.
 fn hidden k int -> bool = home >= 0 && k != home && store.mounts[k].node == 0
 
 -- The tiles may have changed, a client having come or gone, or the
@@ -284,6 +286,12 @@ global seen int = 0
 global gones int = 0
 global resourcecaps int = 0
 global dirty bool = false
+
+-- A client the home does not show presented since whoever draws last
+-- looked (and cleared it): the next frame has rows of its for the
+-- inspector's tree though nothing on the display changed.
+global unseen bool = false
+
 global refusals int = 0
 
 -- Ticks of the cell's counter as microseconds: the whole seconds and the
@@ -484,7 +492,7 @@ fn receive c ref PeerCaps, w ref Fwd = {
     if !clients[k].dropped then {
       clients[k].presented = true
       clients[k].heard = false
-      if !hidden k || !clients[k].listed then dirty = true
+      if !hidden k || !clients[k].listed then dirty = true else unseen = true
       clients[k].listed = true
     }
     return
@@ -586,6 +594,14 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
   if r.kind == u32 NodeState then {
     if size < STATE_BYTES then return BadText
     if let st = decode State v[off..off + STATE_BYTES] then return store.state k st
+    return BadKind
+  }
+  if r.kind == u32 NodeList then {
+    if size < LIST_BYTES then return BadText
+    if let l = decode List v[off..off + LIST_BYTES] then {
+      if int l.size > size - LIST_BYTES then return BadText
+      return store.list k l.id v (off + LIST_BYTES) (int l.size)
+    }
     return BadKind
   }
   if r.kind == u32 Pad then return NoReason

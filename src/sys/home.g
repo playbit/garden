@@ -173,11 +173,19 @@ fn draw w ref std.ui.Window = {
 -- Keep MAINMIN available for the main area. Hide the sidebar first, then the
 -- thread panel. A side that cannot fit ignores its toggle. With no panel,
 -- the browser takes the keys.
+-- A dialog has the keys alone while it is open: the keys that came,
+-- and the keys a Tab in its last field gives the field described next,
+-- are kept from what is under it and handed to it, and no field
+-- described before it is the one a Shift-Tab in its first goes to.
 fn screen = {
   use std.ui
   let modal = signin.dialog || sharing.phase != sharing.Closed
   let buffered = ui.keyn
-  if modal then ui.keyn = 0
+  let grabbed = ui.grabbing
+  if modal then {
+    ui.keyn = 0
+    ui.grabbing = false
+  }
   data.wantthreads ()
   data.landings ()
   reread ()
@@ -194,7 +202,7 @@ fn screen = {
   let mw = look.max 0 (ui.winw - sw - pw)
   panelshown = pw > 0
   if !panelshown then {
-    ui.letgo ()
+    if !modal then ui.letgo ()
     menu = false
   }
   ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
@@ -209,6 +217,8 @@ fn screen = {
   }
   if modal then {
     ui.keyn = buffered
+    ui.grabbing = grabbed
+    ui.fieldbefore = 0
     keywish = HOMEKEYS
     if signin.dialog then signin.view () else sharing.view ()
   } else keys ()
@@ -660,10 +670,15 @@ global current int = data.MAIN
 
 global menu bool = false
 
--- The composer's text, and whether the chip of what is selected was
--- taken off it.
-global draft std.ui.Field = std.ui.Field { }
+-- The most bytes of a message: what, with the chip's words before it,
+-- a thread's text keeps whole (sys.home.data.say).
+const DRAFT int = 256
 
+-- The composer's field, of many lines, whose Enter sends, and its text;
+-- and whether the chip of what is selected was taken off it.
+global draft std.ui.Field = std.ui.Field { flags = std.ui.FIELD_MULTI | std.ui.FIELD_ENTER }
+
+global drafttext arr DRAFT byte = arr DRAFT byte
 global nochip bool = false
 
 -- The rows of the sidebar that are closed, by key: Data, Instances, a

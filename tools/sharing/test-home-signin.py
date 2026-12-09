@@ -25,6 +25,14 @@ pong = adapter.pong
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
+# A dot of a secret field (std.ui.latin): Home draws one for each character of an account key that is in view and says none of it.
+DOT = re.compile(r"box at \S+ 5x5 [^\n]*radius 2\.5")
+# The fewest dots the sign-in dialog's field shows of a secret that is
+# wider than it: the field is 246 units, 7 of them its padding at each
+# side, and a dot takes 8.
+FIT = (246 - 2 * 7) // 8
+
+
 def valid_account_key(text):
     if len(text) != 23:
         return bool(re.fullmatch(r"47414331(?!0{32})[0-9a-f]{128}", text))
@@ -170,6 +178,24 @@ def run(host, native, network, public_account, dual):
         failure.write_text(tree())
         raise RuntimeError(f"Home did not draw the expected label; tree in {failure}")
 
+    def dots(count, timeout=18):
+        """Wait until Home draws a secret of `count` characters: that many
+        dots, or, when its field shows fewer (the kit puts the dots in
+        view, std.ui.latin), no fewer than FIT and the same at two reads.
+        A secret longer than its field is then known to be there, not
+        how long it is."""
+        deadline = time.monotonic() + timeout
+        before = -1
+        while time.monotonic() < deadline:
+            seen = len(DOT.findall(tree()))
+            if seen == count or FIT <= seen < count and seen == before:
+                return
+            before = seen
+            time.sleep(.08)
+        failure = private / "last-tree.txt"
+        failure.write_text(tree())
+        raise RuntimeError(f"Home did not draw the secret's {count} dots; tree in {failure}")
+
     def click(text, last=False):
         x, y = label(text, last)
         cli("input", f"move {x+3} {y+4}", "down left", "up left")
@@ -209,7 +235,7 @@ def run(host, native, network, public_account, dual):
             paste(entered)
         else:
             paste(entered + ("\n" if len(entered) == 136 else "\r\n"))
-        label("*" * len(entered))
+        dots(len(entered))
 
     def submit_held(deadline=None):
         seen = private / "hold-email.seen"
@@ -253,7 +279,7 @@ def run(host, native, network, public_account, dual):
             adapter.wait_log(name, route, seconds=60)
             click("Account key")
             paste(keys["alice"])
-            label("*" * len(keys["alice"]))
+            dots(len(keys["alice"]))
             key(28)
             if public_account:
                 # SignedIn closes the form. Opening the same header button then offers Sign out.
@@ -328,7 +354,7 @@ def run(host, native, network, public_account, dual):
             form("alice")
         else:
             paste(keys["alice"])
-            label("*" * len(keys["alice"]))
+            dots(len(keys["alice"]))
         # A profile record while the relay holds the proof has the AP client
         # read the vault again. The attempt's key must still be there after.
         (private / "hold-email").touch()

@@ -46,7 +46,9 @@ global fieldb u32
 global clicks int
 global redescribe bool
 global a std.ui.Field
+global atext arr 256 byte = arr 256 byte
 global b std.ui.Field
+global btext arr 256 byte = arr 256 byte
 global rowsmode bool
 global rows arr 4 int
 global rown int
@@ -54,6 +56,7 @@ global rowpress arr 4 u32
 global hidebutton bool
 global scrollmode bool
 global rich std.ui.Field
+global richtext arr 256 byte = arr 256 byte
 global latinfield u32
 
 const KEY_X u32 = 45
@@ -111,20 +114,20 @@ fn fields = {
   key KEY_X
   settle ()
   say "clicks on A and B, then x"
-  assert latin.identical a.text[0..a.len] "" && latin.identical b.text[0..b.len] "x"
+  assert latin.identical atext[0..a.len] "" && latin.identical btext[0..b.len] "x"
   restart ()
   click fielda
   key KEY_X
   click fieldb
   settle ()
   say "a click on A, x, a click on B"
-  assert latin.identical a.text[0..a.len] "x" && latin.identical b.text[0..b.len] ""
+  assert latin.identical atext[0..a.len] "x" && latin.identical btext[0..b.len] ""
   restart ()
   key KEY_X
   click fielda
   settle ()
   say "x, then a click on A"
-  assert latin.identical a.text[0..a.len] "" && latin.identical b.text[0..b.len] ""
+  assert latin.identical atext[0..a.len] "" && latin.identical btext[0..b.len] ""
   restart ()
   click fielda
   settle ()
@@ -133,14 +136,14 @@ fn fields = {
   pointer fieldb scene.PointerUp
   settle ()
   say "A has the keys, then a press on B, x, its release"
-  assert latin.identical a.text[0..a.len] "" && latin.identical b.text[0..b.len] "x"
+  assert latin.identical atext[0..a.len] "" && latin.identical btext[0..b.len] "x"
   restart ()
   click fielda
   key KEY_X
   pointer fieldb scene.PointerDown
   settle ()
   say "a click on A, x, a press on B held"
-  assert latin.identical a.text[0..a.len] "x" && latin.identical b.text[0..b.len] ""
+  assert latin.identical atext[0..a.len] "x" && latin.identical btext[0..b.len] ""
   pointer fieldb scene.PointerUp
   settle ()
   restart ()
@@ -178,7 +181,7 @@ fn scrolledfield = {
   scrollmode = true
   rich = std.ui.Field { }
   for c in LONG {
-    rich.text[rich.len] = c
+    richtext[rich.len] = c
     rich.len = rich.len + 1
   }
   ending ()
@@ -243,7 +246,7 @@ fn deleterows = {
 -- Descriptions until none is due, at most eight.
 fn settle = { for _ in 0..8 { if std.ui.changed then frame () } }
 
-fn say order str = print "pressclicks: " order ": A \"" a.text[0..a.len] "\" B \"" b.text[0..b.len] "\"\n"
+fn say order str = print "pressclicks: " order ": A \"" atext[0..a.len] "\" B \"" btext[0..b.len] "\"\n"
 
 -- A press and a release on a node, as the compositor sends them.
 fn click node u32 = {
@@ -283,7 +286,7 @@ const INK u64 = 0x3C00000000000000
 fn view = {
   use std.ui
   if scrollmode then {
-    let _ = ui.field 4 (ref rich) ui.Box { w = int LWIDTH, h = 24 } INK
+    let _ = ui.field 4 (ref rich) richtext ui.Box { w = int LWIDTH, h = 24 } INK
     return
   }
   if rowsmode then {
@@ -303,8 +306,8 @@ fn view = {
   }
   var p = ui.Press { }
   if !hidebutton then { p = ui.press 1 ui.Box { w = int WIDTH, h = 24 } { } }
-  let _ = ui.field 2 (ref a) ui.Box { w = int AWIDTH, h = 24 } INK
-  let _ = ui.field 3 (ref b) ui.Box { w = int BWIDTH, h = 24 } INK
+  let _ = ui.field 2 (ref a) atext ui.Box { w = int AWIDTH, h = 24 } INK
+  let _ = ui.field 3 (ref b) btext ui.Box { w = int BWIDTH, h = 24 } INK
   if !p.clicked then return
   clicks = clicks + 1
   if redescribe then ui.again ()

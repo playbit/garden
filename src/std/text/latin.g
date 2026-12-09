@@ -20,18 +20,41 @@ fn alias cp u32 -> u32 = {
   if mapped != 0 then mapped else cp
 }
 
+fn append marks ref buffer Mark, cp u32 = {
+  push marks Mark { cp, int (unicode.properties cp & 255) }
+}
+
+-- A run of more marks than this keeps the order it was written in:
+-- ordering it is the square of its length, and HarfBuzz leaves a run
+-- past the same number as it is. HarfBuzz counts in a run the marks
+-- that a letter before it is made of where the face has them apart
+-- (the acute of an e with one), and this counts the marks written: a
+-- run of exactly this many after such a letter is ordered here and
+-- left as written there.
+const REORDER int = 32
+
 -- Stable canonical order within the cluster. Class zero starts a new
 -- sequence. Equal classes keep their source order and block composition.
-fn append marks ref buffer Mark, cp u32 = {
-  let rank = int (unicode.properties cp & 255)
-  var j = marks.len
-  push marks Mark { cp, rank }
-  if rank == 0 then return
-  while j > 0 && marks[j - 1].order > rank {
-    marks[j] = marks[j - 1]
-    j = j - 1
+fn reorder marks ref buffer Mark = {
+  var i = 0
+  while i < marks.len {
+    var end = i + 1
+    if marks[i].order != 0 then {
+      while end < marks.len && marks[end].order != 0 { end = end + 1 }
+      if end - i <= REORDER then {
+        for k in i + 1..end {
+          let m = marks[k]
+          var j = k
+          while j > i && marks[j - 1].order > m.order {
+            marks[j] = marks[j - 1]
+            j = j - 1
+          }
+          marks[j] = m
+        }
+      }
+    }
+    i = end
   }
-  marks[j] = Mark { cp, rank }
 }
 
 -- Map one source cluster at a time. Recompose a base with an unblocked
@@ -71,6 +94,7 @@ fn nominal s str, out ref buffer Positioned = {
       b = b + size
       append marks (alias mark)
     }
+    reorder marks
     var previous = 0
     for m in marks {
       if unicode.properties m.cp & unicode.IGNORABLE != 0 then {

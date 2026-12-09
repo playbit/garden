@@ -672,21 +672,27 @@ fn room n int, size int -> bool = {
   false
 }
 
--- A new open thread named from text's first words, at most 32
--- UTF-8 bytes, from branch origin. The caller has seen that there is room.
+-- A new open thread named from the first words of text's first line
+-- that is not empty, at most 32 UTF-8 bytes, from branch origin. The
+-- caller has seen that there is room.
 fn start text str, origin str -> int = {
-  var n = text.len
+  var a = 0
+  while a < text.len && text[a] == 10 { a = a + 1 }
+  var b = a
+  while b < text.len && text[b] != 10 { b = b + 1 }
+  let first = text[a..b]
+  var n = first.len
   if n > 32 then {
     n = 32
-    while n > 0 && text[n] != 32 { n = n - 1 }
+    while n > 0 && first[n] != 32 { n = n - 1 }
     if n == 0 then {
       n = 32
-      while n > 0 && text[n] & 0xC0 == 0x80 { n = n - 1 }
+      while n > 0 && first[n] & 0xC0 == 0x80 { n = n - 1 }
     }
   }
   let t = threads.len
   var th = Thread { state = Open }
-  add (ref th.name) text[0..n]
+  add (ref th.name) first[0..n]
   add (ref th.origin) origin
   push threads th
   shown[t] = Shown { }
