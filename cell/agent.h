@@ -37,8 +37,11 @@ struct agent_header {
 #define AGENT_HALT   8 /* no payload: the gateway answers DONE and the run ends */
 #define AGENT_SPACES 9 /* no payload: a SPACE per space in the store, every page, then DONE */
 /* The binary cache (docs/source.md 9, cell/init.h), each asked of init. */
-#define AGENT_PUSH 10 /* the binary's bytes: a BINARY with its hash and size, then DONE, */
-                      /* 0 stored, 1 held already, or INIT_E_TOOBIG, SYS_E_FULL */
+#define AGENT_PUSH 10 /* a piece of a binary, a struct agent_push and the piece's bytes, the */
+                      /* pieces in order from offset 0: DONE with AGENT_PUSH_MORE for a piece */
+                      /* that is not the last; for the last a BINARY with the binary's hash */
+                      /* and size, then DONE, 0 stored, 1 held already. Or DONE with */
+                      /* SYS_E_INVALID for a piece out of order, INIT_E_TOOBIG, SYS_E_FULL */
 #define AGENT_START \
     11 /* a struct agent_start: STARTED on success, optional SOURCE_ERR on failure, then DONE */
        /* with the cell's index or the negative start error */
@@ -300,6 +303,14 @@ struct agent_pin {
     char    name[248]; /* 1 to 240 bytes, NUL-terminated */
 };
 
+/* A PUSH's piece: a binary longer than a record holds comes in several,
+ * each a record of AGENT_RECORD_MAX bytes at most. */
+struct agent_push {
+    uint64_t total;  /* the binary's bytes, the same in every piece of it */
+    uint64_t offset; /* of this piece's first byte: 0 begins a binary */
+};
+#define AGENT_PUSH_MORE 2 /* a PUSH's DONE for a piece taken that is not the binary's last */
+
 struct agent_binary {
     uint8_t  hash[32];
     uint64_t size;  /* the binary's bytes */
@@ -437,6 +448,7 @@ _Static_assert(sizeof(struct agent_start) == 272, "a START is 272 bytes");
 _Static_assert(
     sizeof(struct agent_target) == 16, "a STOP's, a PAUSE's and a RESUME's target is 16 bytes");
 _Static_assert(sizeof(struct agent_pin) == 280, "a pin is 280 bytes");
+_Static_assert(sizeof(struct agent_push) == 16, "a PUSH's piece begins with 16 bytes");
 _Static_assert(sizeof(struct agent_binary) == 48, "a BINARY is 48 bytes");
 _Static_assert(sizeof(struct agent_stage) == 1088, "a STAGE is 1,088 bytes");
 _Static_assert(sizeof(struct agent_root) == 1288, "a ROOT is 1,288 bytes");
