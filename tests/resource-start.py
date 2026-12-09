@@ -120,7 +120,19 @@ def main():
         with payload.open("rb") as f:
             while chunk := f.read(1 << 20):
                 sha.update(chunk)
-        blob = garden("blob", "put", payload)
+        # One put at a time: a second, tried while this one runs, is refused
+        # as busy and leaves this one whole.
+        small = temp / "small"
+        small.write_bytes(b"second")
+        putting = subprocess.Popen([BUILD / "garden", "blob", "-n", name, "put", payload], cwd=ROOT,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        busy = 0
+        while putting.poll() is None:
+            if "file system's draft" in garden("blob", "put", small, ok=None):
+                busy += 1
+        blob = putting.communicate(timeout=150)[0].strip()
+        assert putting.returncode == 0 and busy > 0, (putting.returncode, blob, busy)
+        assert put(small) == ident(b"second")
         assert blob == base58(hashlib.sha256(
             b"GRDNBLB1" + struct.pack("<QQQ", size, 0, 0) + sha.digest()).digest()), blob
         back = temp / "back"

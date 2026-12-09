@@ -156,17 +156,19 @@ struct source_import_chunk {
 _Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
 
 /* A blob put is its bytes in order, each request a piece: where the piece's
- * bytes go and how long the blob is, then the bytes. Offset zero starts a
+ * bytes go, how long the blob is and a number the sender picks for this
+ * put and repeats in each piece, then the bytes. Offset zero starts a
  * put, and a blob of no bytes is one piece with none. The piece that
  * reaches total seals the blob and answers its id, which the sender checks
  * against its own hash of what it sent. One put runs at a time: SYS_E_BUSY
  * while another has the file system's draft, or when a piece is out of
- * place. */
+ * place or its put lost the draft to another. */
 struct source_blob_part {
     uint64_t offset;
     uint64_t total;
+    uint64_t put;
 };
-_Static_assert(sizeof(struct source_blob_part) == 16, "blob part header");
+_Static_assert(sizeof(struct source_blob_part) == 24, "blob part header");
 /* The most bytes one BLOB_READ answers. A reader asks on from where the
  * last answer ended until one is shorter than this, so it takes a blob at
  * its own pace: the port cuts off a client that leaves 64 MiB unread

@@ -212,17 +212,19 @@ func blobID(length: Int, sha256: [UInt8]) -> String {
 // garden blob put: total bytes, which read hands over in order (at most as
 // many as it is asked for, none only at their end), kept in the instance as
 // a public blob, and their Blob ID in base58, which a blob constant names.
-// The bytes go a piece a request (struct source_blob_part: offset and total,
-// then the bytes), hashed as they go, so a file is read once and never held
-// whole; the id the instance answers is checked against that hash.
+// The bytes go a piece a request (struct source_blob_part: offset, total and
+// a number picked here for this put, then the bytes), hashed as they go, so
+// a file is read once and never held whole; the id the instance answers is
+// checked against that hash.
 func blobPut(_ c: Connection, total: Int, read: (Int) throws -> Data) throws -> String {
     var hash = SHA256()
     var out: [UInt8] = [], err: [UInt8] = []
     var offset = 0
     var status: Int64 = 0
+    let put = UInt64.random(in: 1...UInt64.max)
     repeat { // a blob of no bytes is one piece with none
         var piece = Data()
-        let want = min(total - offset, SOURCE_TEXT_MAX - 16)
+        let want = min(total - offset, SOURCE_TEXT_MAX - 24)
         while piece.count < want {
             let more = try read(want - piece.count)
             if more.isEmpty { throw Failure("the file ended at byte \(offset + piece.count) of the \(total) it had: it changed under the put") }
@@ -230,12 +232,11 @@ func blobPut(_ c: Connection, total: Int, read: (Int) throws -> Data) throws -> 
         }
         hash.update(data: piece)
         var q = SourceRequest(kind: SOURCE_BLOB_PUT)
-        q.text = le64(UInt64(offset)) + le64(UInt64(total)) + piece
+        q.text = le64(UInt64(offset)) + le64(UInt64(total)) + le64(put) + piece
         status = try sourceRequest(c, q, out: { out += $0 }, err: { err += $0 })
         offset += piece.count
         if offset < total && status == 0 { throw Failure("the source cell finished an incomplete put") }
     } while offset < total && status == SOURCE_CONTINUE
-    if status == SYS_E_BUSY && err.isEmpty { throw Failure("another put or a fetch has the file system's draft; retry") }
     try blobStatus(c, "put", status, err)
     let id = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     let sent = blobID(length: total, sha256: Array(hash.finalize()))
@@ -243,23 +244,30 @@ func blobPut(_ c: Connection, total: Int, read: (Int) throws -> Data) throws -> 
     return id
 }
 
-// A file's bytes put (blobPut), - for standard input, which is read whole
-// first for its length. The id and the count of bytes.
+// A file's bytes put (blobPut). Standard input, named -, and a file that
+// cannot seek, a pipe, are read whole first for their length. The id and
+// the count of bytes.
 func blobPutFile(_ c: Connection, _ path: String) throws -> (id: String, bytes: Int) {
-    if path == "-" {
-        let data = FileHandle.standardInput.readDataToEndOfFile()
-        var at = 0
-        let id = try blobPut(c, total: data.count) { n in
-            defer { at += n }
-            return data.subdata(in: at..<min(data.count, at + n))
-        }
-        return (id, data.count)
+    func failed(_ error: Error) -> Failure { Failure("\(path): cannot read the file: \(error.localizedDescription)") }
+    let file: FileHandle
+    if path == "-" { file = FileHandle.standardInput }
+    else if let opened = FileHandle(forReadingAtPath: path) { file = opened }
+    else { throw Failure("\(path): cannot read the file") }
+    defer { if path != "-" { try? file.close() } }
+    if path != "-", let end = try? file.seekToEnd(), (try? file.seek(toOffset: 0)) != nil {
+        let total = Int(end)
+        return (try blobPut(c, total: total) { n in
+            do { return try file.read(upToCount: n) ?? Data() } catch { throw failed(error) }
+        }, total)
     }
-    guard let file = FileHandle(forReadingAtPath: path) else { throw Failure("\(path): cannot read the file") }
-    defer { try? file.close() }
-    let total = Int(try file.seekToEnd())
-    try file.seek(toOffset: 0)
-    return (try blobPut(c, total: total) { n in try file.read(upToCount: n) ?? Data() }, total)
+    let data: Data
+    do { data = try file.readToEnd() ?? Data() } catch { throw failed(error) }
+    var at = 0
+    let id = try blobPut(c, total: data.count) { n in
+        defer { at += n }
+        return data.subdata(in: at..<min(data.count, at + n))
+    }
+    return (id, data.count)
 }
 
 // garden blob read: the bytes of the public blob id names, base58, handed

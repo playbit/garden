@@ -672,7 +672,8 @@ import runs.
 A new transfer can replace an abandoned one. A writer whose offset or
 digest no longer matches must restart its transfer. The 8 MiB framed limit
 covers the compiler’s full source and all namespace paths. A blob put is
-always pieces, each with its offset and the blob's length, and the source
+always pieces, each with its offset, the blob's length and a number its
+sender picked for the put, and the source
 cell holds none of them: it hands each to the file system and answers
 `SOURCE_CONTINUE`, and the piece that reaches the length seals the blob
 ([Storing and reading](file_system.md#blob-constants-in-g)).

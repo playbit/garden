@@ -671,9 +671,14 @@ instance. [Descriptor and public mark](store.md#private-records-and-local-blobs)
 
 One put runs at a time, and it shares the draft with a fetch. A put that
 starts while another put or a fetch has the draft is refused as busy, and
-so is a fetch that starts during a put. A put whose pieces stop for ten
-seconds gives the draft up to whoever asks next. An interrupted put is
-started over.
+so is a fetch of a public blob that starts during a put. Each piece and
+the seal carry a number their sender picked for the put, so a piece of a
+put that lost the draft is refused and never lands in another's. A put
+whose pieces stop for ten seconds gives the draft up to whoever asks
+next, and its bytes stay in the draft until then. An interrupted put is
+started over. A seal is given 110 seconds, inside what the agent port
+gives a request. A seal that takes longer keeps its blob, and the command is told that
+the seal was not answered in time.
 
 **Executable blobs.** The compiler lists the distinct ids of the blob
 constants a program reaches in bytewise order, one slot each. The
@@ -719,8 +724,12 @@ flowchart LR
     C -->|ASSET_OPEN each Space, map the store's blocks| V
 ```
 
-Four debts are named here. One put or fetch runs at a time, so a small
+Five debts are named here. One put or fetch runs at a time, so a small
 put waits out a large one: it is refused as busy until that one is sealed.
+A private file whose body must be recovered opens through the same draft
+and the same worker, so while a put has the draft that open is refused as
+full, and a recovery that keeps the worker for ten seconds ends a put
+under way.
 Each launch's session takes one of the filesystem's eight session leases
 while init asks, one round trip for each slot outside the catalog, and a
 start is refused when none is free. A blob's Space object is

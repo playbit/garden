@@ -14,9 +14,9 @@ struct fs_message {
     int64_t             mode, offset, count;
     struct fs_token     expected, destination;
     uint8_t             filesystem[16];
-    uint64_t            client, number;
-    uint8_t             data[256]; /* SHARE_*: the Blob ID in its first 32 bytes */
-    struct sys_cap_slot memory;    /* SHARE_WRITE: the piece's bytes, READ */
+    uint64_t            client, number; /* SHARE_WRITE, SHARE_PUT: number names the put */
+    uint8_t             data[256];      /* SHARE_*: the Blob ID in its first 32 bytes */
+    struct sys_cap_slot memory;         /* SHARE_WRITE: the piece's bytes, READ */
     uint64_t            path[2];
 };
 struct fs_result {

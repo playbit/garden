@@ -51,6 +51,10 @@ static int asset_event(const struct sys_event* e) {
  * committing the pin and replying before the source broker's 120 s deadline. */
 static uint64_t install_deadline;
 #define FS_WAIT_NS (10 * UINT64_C(1000000000))
+/* A seal hashes the whole draft, so it may take as long as the port gives a
+ * request, 120 s (host/macos/agentport.swift, sourceSeconds), less the time
+ * to answer. A seal that takes longer is not answered; its blob is kept. */
+#define FS_SEAL_WAIT_NS (100 * UINT64_C(1000000000))
 static uint64_t fs_seal_wait; /* a seal's wait beyond FS_WAIT_NS */
 static uint64_t fs_wait_until(void) {
     uint64_t until = build_now() + FS_WAIT_NS + fs_seal_wait;
@@ -183,9 +187,9 @@ static struct {
 } fs_piece_memory;
 
 /* The n bytes, at most FS_PIECE_MAX, as the bytes at offset of the put
- * under way, which a piece at offset zero starts: the file system's status,
+ * tag names, which a piece at offset zero starts: the file system's status,
  * or -1 with the session retired or no room for the piece. */
-static int fs_piece(uint64_t offset, const uint8_t* bytes, uint64_t n) {
+static int fs_piece(uint64_t tag, uint64_t offset, const uint8_t* bytes, uint64_t n) {
     cell_assert(n <= FS_PIECE_MAX);
     if (!fs_piece_memory.data) {
         int64_t mem = cell_mem_create(FS_PIECE_MAX);
@@ -197,9 +201,11 @@ static int fs_piece(uint64_t offset, const uint8_t* bytes, uint64_t n) {
         }
         fs_piece_memory.mem = mem;
     }
-    struct fs_message q = { .op = FSHARE_WRITE, .offset = (int64_t)offset, .count = (int64_t)n };
-    struct fs_result  r;
-    int64_t           gift = 0;
+    struct fs_message q = {
+        .op = FSHARE_WRITE, .offset = (int64_t)offset, .count = (int64_t)n, .number = tag
+    };
+    struct fs_result r;
+    int64_t          gift = 0;
     if (n) {
         memcpy(fs_piece_memory.data, bytes, n);
         gift = cell_cap_clone(fs_piece_memory.mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
@@ -213,14 +219,12 @@ static int fs_piece(uint64_t offset, const uint8_t* bytes, uint64_t n) {
     return ok ? (int)r.status : -1;
 }
 
-/* The put under way, of total bytes, sealed: the file system's status with
- * the Blob ID its bytes make in id, or -1. The file system hashes the whole
- * draft for it, so the wait grows with the blob: a second for each 64 MiB,
- * a twentieth of the rate measured (docs/measurements/blob-stream.md). */
-static int fs_seal(uint64_t total, uint8_t id[32]) {
-    struct fs_message q = { .op = FSHARE_PUT, .count = (int64_t)total };
+/* The put tag names, of total bytes, sealed: the file system's status with
+ * the Blob ID its bytes make in id, or -1. */
+static int fs_seal(uint64_t tag, uint64_t total, uint8_t id[32]) {
+    struct fs_message q = { .op = FSHARE_PUT, .count = (int64_t)total, .number = tag };
     struct fs_result  r;
-    fs_seal_wait = (total >> 26) * UINT64_C(1000000000);
+    fs_seal_wait = FS_SEAL_WAIT_NS;
     int ok = ensure_asset_session() && fs_exchange(&q, &r, NULL, NULL);
     fs_seal_wait = 0;
     if (!ok)
@@ -233,14 +237,14 @@ static int fs_seal(uint64_t total, uint8_t id[32]) {
 /* The n bytes this cell has mapped kept as a public blob: 1 with their Blob
  * ID in id, or 0. */
 static int fs_put(const uint8_t* bytes, uint64_t n, uint8_t id[32]) {
-    uint64_t at = 0;
+    uint64_t at = 0, tag = build_now();
     do { /* Bound: every turn moves at on, and a blob of no bytes is one empty piece */
         uint64_t step = n - at > FS_PIECE_MAX ? FS_PIECE_MAX : n - at;
-        if (fs_piece(at, bytes + at, step) != FS_OK)
+        if (fs_piece(tag, at, bytes + at, step) != FS_OK)
             return 0;
         at += step;
     } while (at < n);
-    return fs_seal(n, id) == FS_OK;
+    return fs_seal(tag, n, id) == FS_OK;
 }
 
 /* The operator names the public audience explicitly. A source hash alone
@@ -291,12 +295,21 @@ static int64_t blob_put(const uint8_t* text, uint32_t size) {
     uint64_t n = size - sizeof part;
     if (part.offset > part.total || n > part.total - part.offset || (n == 0 && part.total != 0))
         return SYS_E_INVALID;
-    int     status = fs_piece(part.offset, text + sizeof part, n);
+    int     status = fs_piece(part.put, part.offset, text + sizeof part, n);
     uint8_t id[32];
     if (status == FS_OK && part.offset + n < part.total)
         return SOURCE_CONTINUE;
-    if (status == FS_OK)
-        status = fs_seal(part.total, id);
+    if (status == FS_OK) {
+        status = fs_seal(part.put, part.total, id);
+        if (status < 0) {
+            out_printf(
+                graph.err,
+                "source: the file system did not answer the seal of %llu bytes in time; "
+                "the blob may be kept\n",
+                (unsigned long long)part.total);
+            return 2;
+        }
+    }
     if (status == FS_BUSY) {
         out_put(graph.err, "source: another put or a fetch has the file system's draft; retry\n");
         return SYS_E_BUSY;

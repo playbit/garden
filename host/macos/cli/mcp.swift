@@ -1270,9 +1270,22 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             return ToolResult(lines: ["\(put.id): \(put.bytes) bytes of \(path)"], structured: ["id": put.id, "bytes": put.bytes])
         }
         guard let id = try a.string("id") else { throw RPCError(-32602, "id: the Blob ID, base58") }
-        guard FileManager.default.createFile(atPath: path, contents: nil), let file = FileHandle(forWritingAtPath: path) else { throw Failure("\(path): cannot write the file") }
-        defer { try? file.close() }
-        let count = try blobRead(try connection(try a.instance), id) { try file.write(contentsOf: Data($0)) }
+        // Into a file beside path, renamed over it once every byte is there and
+        // makes the id, so a read that fails leaves what path held.
+        let part = path + ".part"
+        guard FileManager.default.createFile(atPath: part, contents: nil), let file = FileHandle(forWritingAtPath: part) else { throw Failure("\(path): cannot write the file") }
+        let count: Int
+        do {
+            defer { try? file.close() }
+            count = try blobRead(try connection(try a.instance), id) { try file.write(contentsOf: Data($0)) }
+        } catch {
+            unlink(part)
+            throw error
+        }
+        guard rename(part, path) == 0 else {
+            unlink(part)
+            throw Failure("\(path): cannot write the file")
+        }
         return ToolResult(lines: ["\(path): \(count) bytes of \(id)"], structured: ["bytes": count])
     case "garden_threads":
         let list = try threads(try connection(try a.instance))

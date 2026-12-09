@@ -186,8 +186,13 @@ fn chunk count int, bytes view byte -> arr byte = {
 -- The public transfer worker and private filesystem reads can now fetch
 -- concurrently. Only one operation may own edit slot 17 across a yield, and
 -- a put in pieces owns it between its requests too: from its first piece
--- to its seal, with its position and the time of its last piece here.
-type Putting = rec open bool, pos int, last MonoTime
+-- to its seal, with the tag its client chose for it, its position and the
+-- time of its last piece here.
+type Putting = rec
+  open bool,
+  tag u64,
+  pos int,
+  last MonoTime
 
 global editing bool
 global putting Putting

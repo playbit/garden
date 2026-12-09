@@ -52,7 +52,7 @@ guest. Both had just been put.
 
 No cell holds a blob whole. The source cell keeps one Memory of a MiB for
 the piece in flight, and `sys.fs` the 2 MiB window a file writer's `PUT`
-already used. `sys.fs`'s binary went from 997,164 to 1,010,604 bytes.
+already used. `sys.fs`'s binary went from 997,164 to 1,011,132 bytes.
 
 While a 600 MiB put ran, a program with a blob constant from the store
 started in 13 ms and one with a 5 MiB blob in 2.5 ms, a 5 MiB blob was

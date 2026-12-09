@@ -18,6 +18,7 @@ fn live a ref Assignment -> bool = {
 
 type Operation = rec
   op int,
+  tag u64,
   offset int,
   count int,
   digest std.fs.Digest,
@@ -36,7 +37,7 @@ fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
     client.out = Some (clone port)
     let reply, result = channel fs.Reply 1
     let digest = try decode fs.Digest q.data[0..32]
-    if send port Operation { q.op, q.offset, q.count, digest, q.memory, reply, None } then if let r = recv result then return r
+    if send port Operation { q.op, q.request.number, q.offset, q.count, digest, q.memory, reply, None } then if let r = recv result then return r
   }
   fs.Reply { status = fs.Unavailable }
 }
@@ -164,8 +165,10 @@ fn abandon = {
 
 -- SHARE_WRITE: the q.count bytes of q.memory, at most a WINDOW, are the
 -- bytes at q.offset of the put under way, and a piece at offset zero starts
--- a put. A put is written in order and there is one at a time: Busy while
--- another put or a fetch has the draft, Conflict for a piece out of place.
+-- a put, under the tag in q.tag, which every later piece and the seal
+-- repeat. A put is written in order and there is one at a time: Busy while
+-- another put or a fetch has the draft, Conflict for a piece out of place
+-- or of a put that lost the draft.
 -- A piece that cannot be written ends the put.
 fn piece q ref Operation -> std.fs.Reply = {
   use std.fs
@@ -177,9 +180,9 @@ fn piece q ref Operation -> std.fs.Reply = {
       transfer.release ()
       return fs.Reply { status = status (blobs.failure cleared) }
     }
-    transfer.putting = transfer.Putting { open = true }
+    transfer.putting = transfer.Putting { open = true, tag = q.tag }
   }
-  if !transfer.putting.open || q.offset != transfer.putting.pos then return fs.Reply { status = fs.Conflict }
+  if !transfer.putting.open || q.tag != transfer.putting.tag || q.offset != transfer.putting.pos then return fs.Reply { status = fs.Conflict }
   transfer.putting.last = monotime ()
   if q.count == 0 then return fs.Reply { }
   if q.offset > blobs.CAPACITY - blobs.HEADER - q.count then return fs.Reply { status = fs.Full }
@@ -203,8 +206,8 @@ fn piece q ref Operation -> std.fs.Reply = {
 }
 
 -- A transfer of a public blob. SHARE_WRITE and SHARE_PUT keep the bytes a
--- client has: pieces, and then a seal of the put under way, which must have
--- q.count bytes. The draft is hashed in steps that yield, as a fetched one
+-- client has: pieces, and then a seal of the put under way, which must be
+-- the one q.tag names and have q.count bytes. The draft is hashed in steps that yield, as a fetched one
 -- is, and its record named by the Blob ID that makes, which the reply
 -- carries. SHARE_FETCH gets the blob q.digest names from the provider when
 -- this instance lacks it, and SHARE_EXPORT uploads one it has. The receipt
@@ -216,7 +219,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   var kept = fs.Missing
   var sealing = -1
   if q.op == fs.SHARE_PUT then {
-    if !transfer.putting.open || q.count != transfer.putting.pos then return fs.Reply { status = fs.Conflict }
+    if !transfer.putting.open || q.tag != transfer.putting.tag || q.count != transfer.putting.pos then return fs.Reply { status = fs.Conflict }
     transfer.putting = transfer.Putting { }
     sealing = q.count
   } else {
@@ -226,6 +229,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   }
   if kept == fs.Missing then {
     let got = obtain provider id sealing
+    if got.status == blobs.Busy then return fs.Reply { status = fs.Busy }
     if got.status != blobs.Ok then return fs.Reply { status = status got.status }
     id = got.pin.id
     if sealing >= 0 then kept = receipted (receiptof id)
