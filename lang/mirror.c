@@ -150,7 +150,7 @@ int mirror_export(
         out_put3(g->err, "lang: cannot make the directory ", dir, "\n");
         return 2;
     }
-    int status = graph_export(g, where, kind, export_file, &ex, base, NULL);
+    int status = graph_export(g, where, kind, export_file, &ex, base);
     if (status != 0) {
         return status;
     }

@@ -152,12 +152,18 @@ enum share_result share_walk(
     uint32_t d = names_full(g->ck, name);
     if (!d || g->ck->defs[d].kind != D_FN || run_program(g->ck, g->passes, name, 1, NULL))
         return SHARE_ERROR;
-    /* The walk loaded only this closure: every blob constant in it, a
-     * named program's reached through prog among them, belongs to it. */
+    /* The walk loaded only this closure: every blob constant in it belongs
+     * to it. By how each is written, since the check above judged only the
+     * root program's definitions and a program named through prog has
+     * slots of its own. */
     inv->assets.count = 0;
     for (uint32_t d = 1; d < g->ck->def_count; d++) {
-        uint8_t id[32];
-        if (!const_blob(g->ck, d, id))
+        uint8_t           id[32];
+        const struct def* def = &g->ck->defs[d];
+        if (def->kind != D_CONST || !def->node)
+            continue;
+        const struct node* value = &g->u.nodes[g->u.nodes[def->node].b];
+        if (value->kind != N_BLOB || !blob_id(&g->u, value->tok, id))
             continue;
         uint32_t j = 0;
         while (j < inv->assets.count && memcmp(inv->assets.entries[j].id, id, 32) < 0)

@@ -194,6 +194,8 @@ def main():
             cached = hashlib.sha256(app.read_bytes()).hexdigest()
             candidate = garden("src", "hash", first, "gradient.main").split()[0]
             installed = garden("src", "hash", first, "probe.main").split()[0]
+            # A hash is buildable only once its verified program is installed.
+            assert "no verified installed program" in garden("build", installed, ok=False)
             assert "installed" in garden("src", "add", installed)
             assert "program.g.bin" in garden("build", installed)
             success("run", installed)

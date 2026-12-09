@@ -1441,14 +1441,13 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_LOG:       return graph_log(g, q->where);
         case SOURCE_DIFF:      return graph_diff(g, q->where, q->other);
         case SOURCE_EXPORT:    {
-            uint8_t                base[64];
+            uint8_t                base[32];
             enum graph_export_kind kind =
                 q->flags & SOURCE_EXPORT_TEXT ? GRAPH_EXPORT_SOURCE : GRAPH_EXPORT_MIRROR;
-            int status = graph_export(g, q->where, kind, export_file, NULL, base, base + 32);
+            int status = graph_export(g, q->where, kind, export_file, NULL, base);
             if (status == 0) {
-                uint32_t n = kind == GRAPH_EXPORT_SOURCE ? 64 : 32;
-                record_open(AGENT_SOURCE_BASE, n);
-                record_grow(base, n);
+                record_open(AGENT_SOURCE_BASE, sizeof base);
+                record_grow(base, sizeof base);
                 open_type = 0;
             }
             return status;

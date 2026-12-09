@@ -661,13 +661,14 @@ source_request` of 1,376 bytes (`cell/source.h`), the same bytes in the
 agent port's `AGENT_SOURCE` record and on the Channel: the gateway
 checks its size, its text's length and that its kind is an
 operation's and forwards it, and the source cell checks every field. A text, a put's or a replace-all's, a commit's
-message or an import's files, travels in the gateway's transfer object,
+message, an import's files or a blob put's bytes, travels in the gateway's transfer object,
 which carries a push's binary to init too: at most `SOURCE_TEXT_MAX`,
-1,047,200 bytes per request. A larger mirror sends consecutive pieces,
-each with the offset, total length and SHA-256 of the complete file stream.
-The source cell holds one partial import in a private Memory object. Each
-nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph untouched.
-The final piece must match the digest before the ordinary import runs.
+1,047,200 bytes per request. A larger mirror or blob sends consecutive pieces,
+each with the offset, total length and SHA-256 of the complete byte stream.
+The source cell holds one partial transfer in a private Memory object. Each
+nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph and the file
+system untouched. The final piece must match the digest before the ordinary
+import or put runs.
 A new transfer can replace an abandoned one. A writer whose offset or
 digest no longer matches must restart its transfer. The 8 MiB framed limit
 covers the compiler’s full source and all namespace paths.
@@ -737,6 +738,10 @@ to the port.
   as they come, and the status as the exit status. Every operation but
   `build` is served (G2), and `import` and `export` are the mirror's
   (section 7).
+- **Two requests are not the graph's.** `SOURCE_BLOB_PUT` and
+  `SOURCE_BLOB_READ`, `garden blob put` and `garden blob read`, keep and
+  read a public blob of the instance's file system and touch no session
+  ([Blob constants in G](file_system.md#blob-constants-in-g)).
 
 ## 7) The mirror
 

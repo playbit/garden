@@ -434,6 +434,38 @@ awk 'BEGIN {
 }' > "$OUT/global-locals.g"
 clean global-locals "$OUT/global-locals.g"
 
+# A program reaches at most 120 distinct blobs (lang.md 2, "Blobs"): 120
+# are 120 slots, and one more is E004 when the program is built. The ids
+# are two-byte values after 30 zero bytes.
+blobs_tree() { # <directory> <count>
+  mkdir -p "$1"
+  awk -v n="$2" 'BEGIN {
+    a = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    for (i = 0; i < n; i++)
+      printf "const B%d str = blob \"111111111111111111111111111111%s%s\"\n", i,
+        substr(a, 6 + int(i / 58), 1), substr(a, 1 + i % 58, 1)
+    printf "fn main = {\n  var n = 0\n"
+    for (i = 0; i < n; i++) printf "  n = n + B%d.len\n", i
+    print "  assert n >= 0\n}"
+  }' > "$1/p.g"
+}
+blobs_tree "$OUT/blobs120" 120
+blobs_tree "$OUT/blobs121" 121
+if [ "$("$lang" assets "$OUT/blobs120" p.main 2> /dev/null | wc -l | tr -d ' ')" != 120 ]; then
+  fail blobs120 "expected 120 slots"
+elif ! "$lang" build "$OUT/blobs120" p.main > /dev/null 2>&1; then
+  fail blobs120 "expected a program of 120 blobs to build"
+else
+  passed=$((passed + 1))
+fi
+if "$lang" build "$OUT/blobs121" p.main > /dev/null 2> "$OUT/blobs121.err" \
+  || ! grep -q '^E004 .* Limit more than 120 blobs in a program$' "$OUT/blobs121.err"; then
+  cat "$OUT/blobs121.err" >&2
+  fail blobs121 "expected E004 for a program of 121 blobs"
+else
+  passed=$((passed + 1))
+fi
+
 # The trees: each block of an expect file is a command, its status and its
 # output.
 tree_block() { # <test> <dir> <n> <command line> <status> <expected file>

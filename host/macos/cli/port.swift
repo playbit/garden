@@ -1788,8 +1788,7 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
                 bad = bad ?? "a FILE record whose path is not a relative path of the tree's to a .g file: \(cstring(p[8..<(8 + pathLen)]))"
             }
         case AGENT_SOURCE_BASE:
-            let length = q.kind == SOURCE_EXPORT && q.flags & SOURCE_EXPORT_TEXT != 0 ? 64 : 32
-            if p.count == length { base(p) } else { bad = bad ?? "a BASE record of \(p.count) bytes" }
+            if p.count == 32 { base(p) } else { bad = bad ?? "a BASE record of \(p.count) bytes" }
         case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(p))
         case AGENT_DONE:
             if p.count != 16 || u32(p[0..<4]) != AGENT_SOURCE {

@@ -564,12 +564,12 @@ uint32_t names_full(struct checker* ck, const char* s);
  * is an entry of the prelude and among no names (lang/names.c declare).
  * For what reads a tree entry by entry, never for what a name refers to. */
 uint32_t names_entry(struct checker* ck, uint32_t ns, const char* s, uint32_t len);
-/* A definition's full name, for the compiler's own messages. */
 /* The program's blob slots (lang.md 2, "Blobs"): the distinct ids of the blob
  * constants it reaches, in bytewise order. BLOBS_MAX + 1 when there are more. */
 uint32_t blob_slots(struct checker* ck, uint8_t ids[BLOBS_MAX][32]);
 /* Whether the constant d is a blob, and then its id. */
-int         const_blob(const struct checker* ck, uint32_t d, uint8_t id[32]);
+int const_blob(const struct checker* ck, uint32_t d, uint8_t id[32]);
+/* A definition's full name, for the compiler's own messages. */
 const char* def_str(const struct checker* ck, uint32_t d, char* buf);
 /* strcmp's order of def_str's full names of definitions a and b, without
  * making them: less than, equal to or greater than 0. */

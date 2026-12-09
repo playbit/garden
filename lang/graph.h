@@ -210,6 +210,8 @@ int graph_diff(struct graph* g, const char* a, const char* b);
  * scan of the head's tree writes first when it is not current
  * (docs/source.md 11; lang/index.c). */
 int graph_apps(struct graph* g, const char* ref);
+/* MIRROR is a tree an import can take back (lang/mirror_format.h); SOURCE
+ * is any tree, for a build. */
 enum graph_export_kind { GRAPH_EXPORT_MIRROR, GRAPH_EXPORT_SOURCE };
 /* Every namespace's file of the tree at where through file, and in base
  * the commit it is: a commit's own hash, a session's base, zero for none. */
@@ -219,8 +221,7 @@ int graph_export(
     enum graph_export_kind kind,
     graph_file_fn          file,
     void*                  arg,
-    uint8_t                base[32],
-    uint8_t                tree[32]);
+    uint8_t                base[32]);
 
 /* For the model test: the root namespace's hash at where, and the tree
  * read into g->m, its entries in their order. 0, or 2 said. */

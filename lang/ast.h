@@ -394,8 +394,6 @@ int tree_binary(
     uint32_t     size,
     const char*  path);
 uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path);
-/* Forgets the namespaces from ns_count on and the names from paths_len on,
- * which tree_ns made after the unit had those counts. */
 /* Where the next file's bytes go, and in room how many fit; one byte more
  * may be written there, which is how a reader sees that a file is too
  * large. NULL, said, when the unit has all the files it can. */

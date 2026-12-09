@@ -446,8 +446,8 @@ the code hash of every definition that uses the constant.
 
 | Blob rule | Limit and failure |
 |---|---|
-| Slots | 120 distinct blobs in one program, so that its ids fit one message. More is `E004`. |
-| Bytes | All slots of a program share one read-only mapping. |
+| Slots | 120 distinct blobs in one program, so that its ids fit one message. More is `E004` when the program is built. |
+| Bytes | All slots of a program share one read-only mapping. A blob stored with `garden blob put` is at most 4 MiB. A blob of the system image's catalog may be larger. |
 
 ### Zero values
 

@@ -2138,9 +2138,10 @@ static void connect_home(void) {
     }
 }
 
-/* Introduce an already scoped std.fs.Session. The service receives the
- * Attach on the root. The loader receives just the two session directions. */
-static int64_t fs_scoped_session(int64_t root, int64_t scope, int source) {
+/* Introduce a std.fs.Session: the payload's, pinned to its blob, or the
+ * source cell's for public blobs. The service receives the Attach on the
+ * root. The loader receives just the two session directions. */
+static int64_t fs_session(int64_t root, int source) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
     if (r < 0)
@@ -2149,7 +2150,7 @@ static int64_t fs_scoped_session(int64_t root, int64_t scope, int source) {
         int64_t rx, tx;
         uint8_t pinned, blob[32], pad[7];
         int64_t scope;
-    } attach = { .pinned = !source && !scope, .scope = scope };
+    } attach = { .pinned = !source };
     if (attach.pinned)
         memcpy(attach.blob, fs_payload, sizeof fs_payload);
     int64_t caps[2] = {
@@ -2172,7 +2173,7 @@ static int64_t fs_scoped_session(int64_t root, int64_t scope, int source) {
 
 static int64_t fs_payload_boot(int64_t root) {
     int64_t child, caps[2];
-    int64_t client = fs_scoped_session(root, 0, 0);
+    int64_t client = fs_session(root, 0);
     if (client < 0)
         fail("fs payload session");
     caps[0] = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
@@ -2221,7 +2222,7 @@ static void wire(void) {
         start_binary(fs, 0, boot);
         fs_started = cell_ticks();
         if (source_cell != NONE) {
-            source_asset_session = fs_scoped_session(source_fs_root, 0, 1);
+            source_asset_session = fs_session(source_fs_root, 1);
             if (source_asset_session < 0)
                 fail("source filesystem session");
         }
@@ -4473,7 +4474,7 @@ static int64_t try_restart_fs(uint64_t* inc) {
 /* The private endpoint can only renew the source owner's configured grant.
  * A failed grant delivery leaves the next source operation free to retry. */
 static void renew_source_assets(void) {
-    int64_t session = fs_scoped_session(source_fs_root, 0, 1);
+    int64_t session = fs_session(source_fs_root, 1);
     if (session < 0) {
         SAY("init: source filesystem session unavailable\n");
         return;

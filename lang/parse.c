@@ -999,16 +999,18 @@ static uint32_t parse_global(struct parser* p, uint32_t d) {
     return d;
 }
 
-/* const NAME T = e (lang.md 2, "Definitions"): a named constant. The name
- * is an upper word, since it shares the top-level namespace with types and
- * variants, or a lower word for a unit written as it is spoken, "ms", which
- * is named only after a number (lang.md 2, "Units"); the type and the
- * value are the checker's to judge. */
+/* The Blob ID the string token tok spells in base58 (lang.md 2, "Blobs"):
+ * 1, or 0 when it is not the base58 of 32 bytes. */
 int blob_id(const struct unit* u, uint32_t tok, uint8_t out[32]) {
     const struct tok* t = &u->toks[tok];
     return t->kind == T_STR && t->len >= 2 && base58_decode32(u->src + t->off + 1, t->len - 2, out);
 }
 
+/* const NAME T = e (lang.md 2, "Definitions"): a named constant. The name
+ * is an upper word, since it shares the top-level namespace with types and
+ * variants, or a lower word for a unit written as it is spoken, "ms", which
+ * is named only after a number (lang.md 2, "Units"); the type and the
+ * value are the checker's to judge. */
 static uint32_t parse_const(struct parser* p, uint32_t d) {
     advance(p); /* const */
     if (kind(p) != T_UPPER && kind(p) != T_LOWER) {

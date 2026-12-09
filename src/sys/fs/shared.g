@@ -99,7 +99,7 @@ fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Statu
   if upload then return put pin provider (arr 16 byte)
   if let port = provider.out then {
     provider.out = Some (clone port)
-    return transfer.fetchpublic port pin.id ""
+    return transfer.fetchpublic port pin.id "" ASSET_MAX
   }
   blobs.Unavailable
 }

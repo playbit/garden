@@ -2916,10 +2916,12 @@ static int blob_transfer(const struct share_assets* assets, int publish) {
     return publish;
 }
 static void blob_case(void) {
-    uint8_t     key[32] = { 51 }, root[32], base[64], id[32];
+    uint8_t     key[32] = { 51 }, root[32], base[32], id[32], other_id[32];
     const char* word = "BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF";
+    const char* other = "AvmUQ4BE3LAWMBDcMzjSmEqddYZ4FzDPZM5tJh5DX7mm";
     char        text[512];
     need(base58_decode32(word, (uint32_t)strlen(word), id), "the case's Blob ID");
+    need(base58_decode32(other, (uint32_t)strlen(other), other_id), "the case's second Blob ID");
     garden_new(&kv_a, buf_a, &ga, key, 1);
     expect(graph_open(&ga, "main", "blobs"), 0, "open the blob session");
     int len = snprintf(
@@ -2932,7 +2934,7 @@ static void blob_case(void) {
     expect(graph_put(&ga, "blobs", "app", text, (uint32_t)len, NULL), 0, "two blob constants");
     blob_text_len = 0;
     expect(
-        graph_export(&ga, "blobs", GRAPH_EXPORT_SOURCE, blob_file, NULL, base, base + 32),
+        graph_export(&ga, "blobs", GRAPH_EXPORT_SOURCE, blob_file, NULL, base),
         0,
         "export the blob constants");
     snprintf(text, sizeof text, "const LOGO str = blob \"%s\"\n", word);
@@ -2943,6 +2945,25 @@ static void blob_case(void) {
         share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_OK && closure.assets.count == 1
             && !memcmp(closure.assets.entries[0].id, id, 32),
         "the program's closure names its one blob");
+    /* A program named through prog has slots of its own, and its blobs are
+     * the closure's too. */
+    len = snprintf(
+        text,
+        sizeof text,
+        "const LOGO str = blob \"%s\"\n\nconst THEIRS str = blob \"%s\"\n\n"
+        "fn reader = { let w, _ = endpoint int\n  try send w THEIRS.len }\n\n"
+        "fn main = { let w, _ = channel int\n  let _ = try spawn prog reader w\n"
+        "  assert LOGO.len >= 0 }",
+        word,
+        other);
+    expect(
+        graph_put(&ga, "blobs", "app", text, (uint32_t)len, NULL), 0, "a spawned program's blob");
+    source_hash("blobs", "app.main", root);
+    need(
+        share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_OK && closure.assets.count == 2
+            && !memcmp(closure.assets.entries[0].id, other_id, 32)
+            && !memcmp(closure.assets.entries[1].id, id, 32),
+        "the closure names the blob of a program it spawns");
     ga.transfer_assets = NULL;
 }
 

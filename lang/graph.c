@@ -2793,8 +2793,7 @@ int graph_export(
     enum graph_export_kind kind,
     graph_file_fn          file,
     void*                  arg,
-    uint8_t                base[32],
-    uint8_t                tree[32]) {
+    uint8_t                base[32]) {
     struct where w;
     int          status = graph_begin(g) ? where_tree(g, where, 1, &w) : 2;
     if (status != 0) {
@@ -2802,8 +2801,6 @@ int graph_export(
     }
     if (kind == GRAPH_EXPORT_MIRROR && !graph_mirror_valid(g))
         return graph_end(g, 2);
-    if (tree)
-        memcpy(tree, w.root, 32);
     memcpy(base, w.commit, 32);
     struct unit* u = &g->u;
     for (uint32_t f = 0; f < u->file_count; f++) {

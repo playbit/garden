@@ -321,7 +321,7 @@ func mirrorExport(_ c: Connection, at: String, dir: String, contents: ExportCont
                                        if !seen.insert(Data(path.utf8)).inserted { again = again ?? path }
                                        files.append((path, Array(bytes)))
                                    },
-                                   base: { record in commit = Array(record.prefix(32)) })
+                                   base: { record in commit = record })
     if status != 0 { return status }
     if let path = again { throw Failure("the export of \(at) sent \(path) twice, apart") }
     if !pinned && commit == nil { throw Failure("the export of \(at) ended without its BASE") }

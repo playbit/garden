@@ -97,12 +97,12 @@ enum source_ap_op {
     0x1 /* PUT, PLACE: other names the entry after which; else at the end, or the top */
 #define SOURCE_BASE    0x2  /* IMPORT: base holds the commit the files were exported from */
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
-#define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its file bytes */
+#define SOURCE_CHUNK   0x8  /* IMPORT, BLOB_PUT: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT: commit only while the session's root is the one in base */
 #define SOURCE_EXPORT_PUBLIC                                                                   \
     0x100                       /* PUBLISH: export reachable bytes to the public blob provider \
                                  */
-#define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: SDK build requests only the G source files */
+#define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: for a build, so a tree past the import limit too */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),
  * from a page too narrow to read code on to one wider than a screen. */
@@ -140,10 +140,10 @@ struct source_request {
 /* The longest text in one AGENT_SOURCE record after its request. */
 #define SOURCE_TEXT_MAX (AGENT_RECORD_MAX - sizeof(struct source_request))
 
-/* A larger full-tree import sends consecutive pieces of the same file stream.
- * The digest names all its bytes. Offset zero starts a transfer. Only the
- * verified final piece imports into the session; an unfinished transfer is
- * replaceable and has made no graph change. */
+/* A larger full-tree import or blob put sends consecutive pieces of the same
+ * byte stream. The digest names all its bytes. Offset zero starts a transfer.
+ * Only the verified final piece imports into the session or keeps the blob;
+ * an unfinished transfer is replaceable and has changed nothing. */
 struct source_import_chunk {
     uint32_t offset;
     uint32_t total;
