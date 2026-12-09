@@ -1708,7 +1708,9 @@ struct sys_boot_slot {
      * free for a start when no cell runs in it and its share holds no unit
      * with writes not yet committed and no live cell spawned under it
      * (SYS_DIRTY_SHARE), whose writes the started cell would be charged
-     * with. */
+     * with. SYS_CELL_ANY also passes over a slot whose share lacks room for
+     * the objects that come with the cell, as a blob table's do, which a
+     * fresh slot has. */
     #define SYS_CELL_ANY (~SYS_U64(0))
     /* CELL_START with e = SYS_START_CHECK_IMAGE checks the ordinary start arguments,
      * the direct-entry image on this CPU, its resources and its requested RAM share.

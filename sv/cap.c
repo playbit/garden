@@ -913,8 +913,8 @@ int endpoint_pair_free(uint32_t endpoint, struct share* share) {
 /* The objects bound to each blob table: a list for a Memory, named by the
  * Memory's bound field, for as long as the Memory lives. A list with no
  * object is free. Its objects are one each of the payer's share once a
- * share takes the table (object_bound_pay), and of none while its binder
- * writes it, when sv lends the room for them (object_bind). */
+ * share takes the table (object_bound_adopt), and of none while its
+ * binder writes it, when sv lends the room for them (object_bind). */
 static struct {
     uint32_t count;
     uint32_t payer; /* the slot that pays for the objects, OBJECT_OWNER_SV for none yet */
@@ -991,21 +991,27 @@ uint32_t object_bound_count(uint32_t memory, uint32_t* payer) {
     return bound_lists[o->bound - 1].count;
 }
 
-void object_bound_pay(uint32_t memory, uint32_t owner, struct share* share) {
+void object_bound_adopt(uint32_t memory, struct share* from, uint32_t owner, struct share* to) {
     locked();
-    share_check(owner, share);
+    share_check(owner, to);
     const struct object* o = object_at(memory);
-    if (o->kind != SYS_OBJ_MEMORY || o->bound == 0 || o->writers
-        || bound_lists[o->bound - 1].payer != OBJECT_OWNER_SV)
-    {
-        bug("object_bound_pay of no frozen table's list, or of one paid for");
+    if (o->kind != SYS_OBJ_MEMORY || o->bound == 0 || o->writers || to == NULL) {
+        bug("object_bound_adopt of no frozen table's list");
     }
-    uint32_t count = bound_lists[o->bound - 1].count;
-    if (count > SYS_OBJECTS_SHARE - share->objects) {
-        bug("object_bound_pay of a list the share was not checked for");
+    uint32_t list = o->bound - 1;
+    share_check(bound_lists[list].payer, from);
+    if (from == to) {
+        return;
     }
-    share->objects += count;
-    bound_lists[o->bound - 1].payer = owner;
+    uint32_t count = bound_lists[list].count;
+    if (from != NULL) {
+        share_repay(from, count);
+    }
+    if (count > SYS_OBJECTS_SHARE - to->objects) {
+        bug("object_bound_adopt of a list the share was not checked for");
+    }
+    to->objects += count;
+    bound_lists[list].payer = owner;
 }
 
 uint32_t object_unbind(uint32_t bound, uint32_t* objects, uint32_t* payer) {

@@ -2925,12 +2925,18 @@ static void blob_table_bound(void) {
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 3);
     uint64_t done = give(a, taken, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bind.b }) == 0);
-    uint32_t before = a->share.objects;
-    object_bound_pay(taken, a->charged, cell_share(a));
-    CHECK(a->share.objects == before + 2);
+    uint32_t before = cell_share(a)->objects;
+    object_bound_adopt(taken, NULL, a->charged, cell_share(a));
+    CHECK(cell_share(a)->objects == before + 2);
+    /* and from one share to another, as a start of a table a cell started
+     * with before, now ended, moves its charge */
+    uint32_t b_had = cell_share(b)->objects;
+    object_bound_adopt(taken, cell_share(a), b->charged, cell_share(b));
+    CHECK(cell_share(a)->objects == before && cell_share(b)->objects == b_had + 2);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = done }) == 0); /* audited */
     CHECK(m.objects[taken].kind == 0 && m.objects[space].holds == 1);
-    CHECK(a->share.objects == before - 1); /* the table's own object too */
+    CHECK(cell_share(a)->objects == before - 1); /* the table's own object, a's */
+    CHECK(cell_share(b)->objects == b_had);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = named }) == 0);
     CHECK(m.objects[space].kind == 0);
 }

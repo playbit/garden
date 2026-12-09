@@ -1242,9 +1242,44 @@ static bool slot_share_held(uint32_t i) {
     return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0;
 }
 
+/* The objects that come to a start's slot with the cell: a blob table
+ * charged to a slot, and the objects bound to it (sv/cap.h, object_bind),
+ * from no share or the starter's or the slot of a cell started with it
+ * that has ended, and the heap and store where the starter paid for them,
+ * whose charge follows them (sv/mailbox.c, cell_cap_move). None of them
+ * is on the slot the start takes already: a slot whose share holds the
+ * table's bytes is passed over (slot_share_held). */
+static uint32_t start_objects(uint32_t assets, const struct cap* heap, const struct cap* store) {
+    _Static_assert(
+        SYS_ASSET_OBJECTS_MAX + 3 <= SYS_OBJECTS_SHARE, "a start's objects fit a fresh share");
+    uint32_t objects = (uint32_t)heap->charged + (uint32_t)store->charged;
+    if (cell_asset_charged(assets) != NULL) {
+        uint32_t payer;
+        objects += 1 + object_bound_count(assets - 1, &payer);
+    }
+    return objects;
+}
+
+/* A started cell's blob table and the objects bound to it, those of
+ * start_objects: its slot's from here on. */
+static void start_adopt_assets(struct cell* c, uint32_t assets) {
+    struct object* bundle = cell_asset_charged(assets);
+    if (bundle == NULL) {
+        return;
+    }
+    object_adopt_memory(bundle, &sv_cell(bundle->owner)->share, c->index, &c->share);
+    uint32_t payer;
+    if (object_bound_count(assets - 1, &payer) != 0) {
+        struct share* from = payer == OBJECT_OWNER_SV ? NULL : &sv_cell(payer)->share;
+        object_bound_adopt(assets - 1, from, c->index, &c->share);
+    }
+}
+
 /* The index of a slot for a cell at run time: the lowest one a cell left,
  * or the next never used; for a start, not one whose share holds dirty
- * units, live cells or Memory objects (slot_share_held); SYS_E_FULL when
+ * units, live cells or Memory objects (slot_share_held), nor one without
+ * room for objects more, those that come with the cell (start_objects),
+ * as a fresh slot has; SYS_E_FULL when
  * every slot of the table runs a cell or keeps one whose EXITED init's
  * queue has no room for yet ("The exits owed to init" below), which is
  * done and not free. The lowest: cell/sys.h says so of SYS_CELL_ANY, and
@@ -1257,9 +1292,12 @@ static bool slot_share_held(uint32_t i) {
  * beside 500 slots and 75 us beside 5,000, of the 3 ms a start takes
  * (docs/measurements/cells-table.md): no list of the free slots before a
  * start is that much cheaper. */
-static int64_t free_slot(bool start) {
+static int64_t free_slot(bool start, uint32_t objects) {
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots; one a cell left */
-        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i) && !(start && slot_share_held(i))) {
+        const struct share* share = &sv_cell(i)->share;
+        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i)
+            && !(start && (slot_share_held(i) || objects > SYS_OBJECTS_SHARE - share->objects)))
+        {
             return (int64_t)i;
         }
     }
@@ -1429,7 +1467,8 @@ int64_t sv_cell_start(
     if ((flags & SYS_BINARY_ONE_WRITER)
         && store_writer_refuses(store->object, parent, store, -1, a->name))
         return SYS_E_BUSY;
-    int64_t index = a->slot == SYS_CELL_ANY ? free_slot(true) : named_slot(a->slot);
+    uint32_t moved = start_objects(assets, heap, store);
+    int64_t  index = a->slot == SYS_CELL_ANY ? free_slot(true, moved) : named_slot(a->slot);
     if (index < 0) {
         return index;
     }
@@ -1441,20 +1480,6 @@ int64_t sv_cell_start(
      * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
     uint32_t       named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
     struct object* bundle = cell_asset_charged(assets);
-    /* The objects that come to the slot's share with the cell: the bundle
-     * and the objects bound to it, which no share paid for while it was
-     * written (sv/cap.h, object_bind), and its heap and store where the
-     * starter paid for them, whose charge follows them (sv/mailbox.c,
-     * cell_cap_move). A fresh slot has room for them all. */
-    uint32_t payer;
-    uint32_t bound = bundle ? object_bound_count(assets - 1, &payer) : 0;
-    if (bound != 0 && payer != OBJECT_OWNER_SV) {
-        sv_die("bug: a blob table held once whose objects a share pays for");
-    }
-    _Static_assert(
-        SYS_ASSET_OBJECTS_MAX + 3 <= SYS_OBJECTS_SHARE, "a start's objects fit a fresh share");
-    uint32_t moved =
-        (uint32_t)(bundle != NULL) + bound + (uint32_t)heap->charged + (uint32_t)store->charged;
     if (held && moved > SYS_OBJECTS_SHARE - held->objects)
         return SYS_E_FULL;
     r = start_memory(
@@ -1499,10 +1524,7 @@ int64_t sv_cell_start(
      * between start_memory, which was given this start's, and the cell's
      * first touch (cell_ram_limit). */
     c->share.ram_named = named;
-    if (bundle)
-        object_adopt_memory(bundle, &sv_cell(bundle->owner)->share, c->index, &c->share);
-    if (bound != 0)
-        object_bound_pay(assets - 1, c->index, &c->share);
+    start_adopt_assets(c, assets);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     space_start_move(parent, c, heap, store);
@@ -1689,7 +1711,7 @@ int64_t sv_cell_spawn(
     if (r < 0) {
         return r;
     }
-    int64_t index = free_slot(false);
+    int64_t index = free_slot(false, 0);
     if (index < 0) {
         return index;
     }

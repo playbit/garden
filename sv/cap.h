@@ -475,15 +475,17 @@ void object_free(uint32_t object, struct share* share);
  * held. object_bound: the object at index, or SYS_E_INVALID for a Memory
  * with none there. object_bound_count: how many objects a Memory has
  * bound, and into payer the slot that pays for them, OBJECT_OWNER_SV for
- * none yet. object_bound_pay: a frozen table's objects one each of owner's
- * share from here on, which the caller checked has room. object_unbind,
+ * none yet. object_bound_adopt: a frozen table's objects one each of to,
+ * owner's share, from here on, and no longer of from, the share that paid
+ * for them, NULL for none, as object_adopt_memory moves the table's own
+ * charge; the caller checked to has room. object_unbind,
  * of what a freed Memory's bound field held: its objects into objects,
  * room for SYS_ASSET_OBJECTS_MAX, its payer, and how many; the caller
  * repays the payer's share and releases sv's hold of each. */
 int64_t  object_bind(uint32_t memory, const uint32_t* objects, uint32_t count);
 int64_t  object_bound(uint32_t memory, uint64_t index);
 uint32_t object_bound_count(uint32_t memory, uint32_t* payer);
-void     object_bound_pay(uint32_t memory, uint32_t owner, struct share* share);
+void     object_bound_adopt(uint32_t memory, struct share* from, uint32_t owner, struct share* to);
 uint32_t object_unbind(uint32_t bound, uint32_t* objects, uint32_t* payer);
 /* The same for an endpoint and its peer, both with no holder and empty
  * queues: 1 when they were freed, 0 when the peer is still held. */

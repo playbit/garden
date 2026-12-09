@@ -732,12 +732,18 @@ when none is free. A grant's capability is one object of the filesystem's
 share until init takes the answer, and one of init's until init has bound
 it and dropped it, one grant at a time ([above](#mapping-a-whole-body)).
 Each object bound to a table is then one object of the share that takes
-the table, with it: the started cell's slot, until the table goes with
-the cell, or init's for a boot-line or published program, for the boot.
-While init writes a table, no share pays for its objects; the supervisor
-lends the room for one table's, 120. So a program with 120 store blobs
-starts in a slot of its own with at least five objects to spare, and init's share
-bounds the store blobs of boot-line and published programs. The handle a
+the table, with it: the started cell's slot, until the table goes or a
+later start takes it, or init's for a boot-line or published program, for
+the boot. While init writes a table, no share pays for its objects; the
+supervisor lends the room for one table's, 120. So a program with 120
+store blobs takes 121 of its slot's 128 objects when it starts, and a
+start passes over a free slot without that room. Init's share bounds the
+store blobs of boot-line and published programs, together with init's
+own objects. Init publishes a program when a cell's named spawn asks for
+one outside the catalog, so a cell that spawns programs with many store
+blobs can leave init without the two objects a role restart's Channel
+pair needs, and init then ends the run. This is a debt. Before the charge,
+the same end came through the supervisor's 1,024 objects. The handle a
 cell opens to a bound Space is no slot's, as its heap's is not; a blob
 with 16 MiB extents costs the cell that maps it one object for each. And
 the supervisor binds at most 96 blob tables at a time

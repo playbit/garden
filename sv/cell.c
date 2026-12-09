@@ -1684,14 +1684,14 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
         return SYS_E_BOUNDS;
     if (cell_asset_charged((uint32_t)asset)) {
         /* The table and the objects bound to it are the catalog owner's for
-         * the boot, which no share paid for while it was written. */
+         * the boot: from no share, as while it was written, or from the
+         * slot of a cell started with it that has ended. */
         struct share* target = cell_share(c);
         bool          moves = o->owner != c->charged;
         uint32_t      payer;
         uint32_t      bound = object_bound_count((uint32_t)asset - 1, &payer);
-        if (bound != 0 && payer != OBJECT_OWNER_SV)
-            sv_die("bug: a blob table held once whose objects a share pays for");
-        if ((uint32_t)moves + bound > SYS_OBJECTS_SHARE - target->objects
+        uint32_t      paid = payer != c->charged ? bound : 0;
+        if ((uint32_t)moves + paid > SYS_OBJECTS_SHARE - target->objects
             || (moves
                 && !cell_share_fits(
                     target,
@@ -1700,7 +1700,7 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
             return SYS_E_FULL;
         object_adopt_memory(o, share_of(o->owner), c->charged, target);
         if (bound != 0)
-            object_bound_pay((uint32_t)asset - 1, c->charged, target);
+            object_bound_adopt((uint32_t)asset - 1, share_of(payer), c->charged, target);
     }
     p->assets = (uint32_t)asset;
     object_hold(p->assets - 1, SYS_RIGHT_READ); /* catalog lives for this boot */
