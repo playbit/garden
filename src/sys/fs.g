@@ -887,7 +887,6 @@ type Lease = rec
   owner int,
   bound bool,
   phase HashState,
-  source bool,
   selection std.fs.Digest
 
 global leases arr SESSIONS Lease
@@ -944,7 +943,7 @@ fn sweep table ref Sessions, custody ref membership.journal.Custody = {
     if !lease.bound || lease.phase == Retired || live && blobs.same lease.selection custody.subject.stamp.selection then continue
     leases[i].phase = Retired
     releasehandles lease.owner
-    if !lease.source then table.workers[i] = None
+    table.workers[i] = None
   }
 }
 
@@ -975,7 +974,7 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, a std.fs.At
       keeper.out = Some (clone gate)
       table.gate.out = Some gate
     }
-    leases[slot] = Lease { owner = table.count, source = source }
+    leases[slot] = Lease { owner = table.count }
     table.workers[slot] = Some (spawn coro serve slot table.count a mounted dest keeper source notify)
   } else if a.acknowledge then {
     select {
