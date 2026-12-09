@@ -267,7 +267,7 @@ executable. It renders that executable and one built after a put of a
 revised shader. Each render measures 1,200 frames and exits zero. The test
 also checks tampered manifests and a program whose blob the instance lacks,
 which starts after a put with no rebuild. It starts a program that reads
-120 blobs of 512 KiB where the store keeps them. It restarts the filesystem,
+60 blobs of 512 KiB where the store keeps them. It restarts the filesystem,
 boots cold, starts a named child and a filesystem client on a stored-root
 boot, starts a program with no source cell, and checks refusals before a
 global initializer without a filesystem and on a bare run.
@@ -782,8 +782,8 @@ extents. Inline reads and writes return at most 256 bytes per request.
 Use `std.fs.writememory` and `std.fs.maprange` for windows up to 2 MiB.
 An empty writer also accepts a whole-body Memory gift at close, of at
 most 536,870,848 bytes. A whole-body map answers `Full` when the
-filesystem has no object left for the body or the cell has none for its
-extents' ids, and a cell that cannot open a part of a mapped body ends
+cell or the filesystem has no object left for the body, or the cell none
+for its extents' ids, and a cell that cannot open a part of a mapped body ends
 where it reads it ([the map's bounds](file_system.md#mapping-a-whole-body)).
 The reader can request ranges on the same pin instead. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,

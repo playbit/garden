@@ -221,18 +221,31 @@
 #define SYS_CAP_SLOTS   65536
 #define SYS_OBJECTS_MAX 1024
 /* A slot's share of the table: the objects its cells' ops made (MEM_CREATE
- * one, CHANNEL_CREATE two, SPAWN one and a named spawn's table one, the
- * first capability to a space one) that are not freed yet; an op that
- * would pass it is SYS_E_FULL. An eighth, however many cells there are: the cells of one share do
- * not take the table from the others. Init makes Channels for the cells it wires, each two objects
- * of its own share, so its share is what bounds the cells it wires at once, a SYS_E_FULL it passes
- * on (apps/init.c, INIT_CELLS_MAX). A spawned cell has no share of its own: what it makes is
+ * one, CHANNEL_CREATE two, SPAWN one and a named spawn's table one) that
+ * are not freed yet, and the Space capabilities its cells hold, below; an
+ * op that would pass it is SYS_E_FULL. An eighth, however many cells there are: the cells of one
+ * share do not take the table from the others. Init makes Channels for the cells it wires, each two
+ * objects of its own share, so its share is what bounds the cells it wires at once, a SYS_E_FULL it
+ * passes on (apps/init.c, INIT_CELLS_MAX). A spawned cell has no share of its own: what it makes is
  * charged to the slot its spawner is charged to, for its life, so that a booted or started cell and
  * every cell spawned under it have one share between them, and a program gains nothing by spawning
  * into the slots that are free. A quota and no reservation: the table can still be full when eight
  * slots are at theirs. What sv makes for itself (a cell's binary, its heap's and its binary's
  * store's Space objects, the ports) is charged to no slot; a named spawn's table is the spawner's
- * to have, one a word. */
+ * to have, one a word.
+ * A Space's object is sv's, and what pays for it follows the capabilities to it, not the cell
+ * that first opened it, so that a cell that hands spaces out to be mapped (sys.fs,
+ * docs/file_system.md) is not charged for what its clients hold. Each capability to a space that
+ * a cell's op made (SPACE_CREATE, SPACE_OPEN, CAP_CLONE) or that a cell's message brought is one
+ * object of the share of the cell that holds it, two handles to one space two; one inside a
+ * message is one of the sender's until a cell takes it, so that MSG_SEND and SPAWN are SYS_E_FULL
+ * for a share with no room for one that is lent, or that sv gave the cell and that cost it
+ * nothing (its heap's and store's, a binding, a blob's from ASSET_OPEN), while a moved one takes
+ * its charge along. What a blob table binds (ASSETS_BIND) is one object each of the share that
+ * takes the table, with it: the new slot's at CELL_START, the catalog owner's at PROGRAM_ASSETS
+ * and PROGRAM_PUBLISH; sv lends the room while the binder writes it, for one table's. A cell
+ * whose share has no room takes such a capability as SYS_E_FULL in the handle's place, the
+ * capability released (struct sys_event). */
 #define SYS_OBJECTS_SHARE (SYS_OBJECTS_MAX / 8)
 
 /* A handle names a slot of the cell's table: the index in bits 0..15, the
@@ -654,7 +667,9 @@
                                 /* neither a nor its peer, where the message */
                                 /* lands. result = 0 when the send completed at*/
                                 /* once, the message's seq when it is pending*/
-                                /* (docs/mailbox.md 3), or SYS_E_FULL,       */
+                                /* (docs/mailbox.md 3), or SYS_E_FULL (also  */
+                                /* for a share with no room for the Space    */
+                                /* attachments, SYS_OBJECTS_SHARE),          */
                                 /* SYS_E_CLOSED, SYS_E_RIGHTS, SYS_E_BOUNDS. */
 #define SYS_OP_WAIT 9           /* no args. result = the number of unread    */
                                 /* events on the CQ, at least 1 but for the  */
@@ -697,7 +712,8 @@
                                 /* store's next open. SYS_E_INVALID for no   */
                                 /* such handle, one that is no space's, or   */
                                 /* an owner being deleted; SYS_E_RIGHTS      */
-                                /* without WRITE.                            */
+                                /* without WRITE; SYS_E_FULL with no room in */
+                                /* the cell's share (SYS_OBJECTS_SHARE).     */
 #define SYS_OP_SPACE_OPEN 12    /* a = a handle of the owner, a space; b = id */
                                 /* low, c = id high. result = a handle with  */
                                 /* the owner handle's rights, or             */
@@ -711,7 +727,9 @@
                                 /* by id, READ and WRITE, the boot space     */
                                 /* READ, since it watches every space        */
                                 /* (docs/kvr.md 2); SYS_E_INVALID for anyone */
-                                /* else.                                     */
+                                /* else. SYS_E_FULL with no room in the      */
+                                /* cell's share for the handle, which it     */
+                                /* pays for (SYS_OBJECTS_SHARE).             */
 #define SYS_OP_SPACE_MAP 13     /* a = handle, b = first block, c = count,   */
                                 /* d = IPA of a struct sys_space_info that   */
                                 /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0; */
@@ -907,7 +925,8 @@
                                   /* no mapping. SYS_E_RIGHTS for denied rights,  */
                                   /* SYS_E_FULL if the table cannot grow and has */
                                   /* no free slot (SYS_CAP_SLOTS, docs/mailbox.md */
-                                  /* 5).                                          */
+                                  /* 5), or for a Space if the share has no room  */
+                                  /* for the clone (SYS_OBJECTS_SHARE).           */
 #define SYS_OP_SPAWN 27           /* a = the entry index, b = payload IPA, c =    */
                                   /* its size, d = IPA of sys_attachment[e]       */
                                   /* or 0, e = their count, as MSG_SEND's; f = 0, */
@@ -1009,8 +1028,9 @@
 /* System WRITE, b = boot catalog index. With c = 0, d receives the binary length
  * and the return value is a READ handle to its immutable image. With c = a
  * blob Memory as CELL_START takes one and d = 0, bind it once for named
- * spawns. A frozen Memory's single allocation is charged to the catalog
- * owner for the boot.
+ * spawns. A frozen Memory's single allocation, and one object for each
+ * object bound to it (ASSETS_BIND), are charged to the catalog owner for
+ * the boot.
  * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
  * SPAWN_PROG returns for this entry until a successful bind. */
 #define SYS_OP_PROGRAM_ASSETS 38
@@ -1023,15 +1043,22 @@
 #define SYS_OP_PROGRAM_PUBLISH 41
 /* A blob table's objects (cell/assets.h): what a program's blob constants
  * are read from when they are not all in the image's catalog.
- * ASSETS_BIND(a = System WRITE, b = the frozen Memory of a blob table, READ
- * and DUPLICATE and its only capability, c = IPA of d handles, 1 to
+ * ASSETS_BIND(a = System WRITE, b = the Memory of a blob table being
+ * written, WRITE and its only capability, c = IPA of d handles, 1 to
  * SYS_ASSET_OBJECTS_MAX of them, each a Space with READ or the image's
- * catalog with READ; e = f = 0) binds the objects to the Memory, in that
- * order, once: 0, and sv holds each for as long as the Memory lives. The
- * handles stay the caller's. SYS_E_INVALID for a Memory bound already, a
- * handle that names neither or a list outside RAM, SYS_E_RIGHTS for a
- * Memory that is not frozen and held once or a handle without READ,
- * SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables.
+ * catalog with READ; e = f = 0) binds the objects to the Memory after those
+ * bound to it already, in that order: 0, and sv holds each for as long as
+ * the Memory lives, so that a binder can drop each handle as it binds it
+ * and hold one at a time (SYS_OBJECTS_SHARE). The handles stay the
+ * caller's. Once the Memory is frozen, as CELL_START takes it, its objects
+ * are fixed, and the share that takes it pays one object for each
+ * (SYS_OBJECTS_SHARE); until then none does, and sv lends the room for
+ * SYS_ASSET_OBJECTS_MAX of them across the tables being written.
+ * SYS_E_INVALID for a handle that names neither, a list outside RAM or one
+ * that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS for a Memory
+ * without WRITE, with another capability or sv's own, or a handle without
+ * READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables or past the room
+ * sv lends.
  * ASSET_OPEN(a = a blob table's Memory, READ, b = which object, c .. f = 0)
  * = a handle with READ alone to that object, the caller's from here on;
  * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a
@@ -1391,15 +1418,24 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
      * each, in bytewise order of their ids. Read entries with memcpy: the
      * flat bytes need not be aligned. */
     #define SYS_ASSET_MAGIC "GRNAS02"
-    /* Blob slots per G program. 120 * 32 bytes of ids is within SYS_MSG_MAX. */
-    #define SYS_ASSETS_MAX 120
+    /* Blob slots per G program. A store blob costs the slot a program starts
+     * in two objects (SYS_OBJECTS_SHARE): its Space bound to the program's
+     * blob table, and the extent a cell has open while it reads one of
+     * 16 MiB or less (cell/space.c, cell_space_extents). 60 of them, the
+     * table, the heap and the store take 123 of a slot's 128 with every
+     * blob's extent open. That is for one cell: each cell the program
+     * spawns opens them again as it reads, one object each of its
+     * spawner's slot, and a cell closes the extent it opened first when
+     * the slot has no object for one more, a debt (docs/file_system.md).
+     * 60 * 32 bytes of ids is within SYS_MSG_MAX. */
+    #define SYS_ASSETS_MAX 60
     /* The objects of one blob table: a Space for a slot, and the image's
      * catalog for all the slots it holds. */
     #define SYS_ASSET_OBJECTS_MAX SYS_ASSETS_MAX
     /* The blob tables with objects bound at once: one for each cell init
      * wires (apps/init.c, INIT_CELLS_MAX) and each program of the catalog
      * (SYS_PROGRAMS_MAX), since a table lives as long as the cells started
-     * with it. sv keeps 484 bytes a table, 46 KiB in all. */
+     * with it. sv keeps 248 bytes a table, 23 KiB in all. */
     #define SYS_ASSET_TABLES_MAX 96
 struct sys_asset_slot {
     uint8_t blob[32]; /* Blob ID: SHA-256 of the blob's descriptor, both times zero */
@@ -1412,6 +1448,7 @@ _Static_assert(
     sizeof(struct sys_asset_slot) == 32 && sizeof(struct sys_asset_footer) == 16
         && SYS_ASSETS_MAX * sizeof(struct sys_asset_slot) <= SYS_MSG_MAX,
     "flat image blob layout");
+_Static_assert(2 * SYS_ASSETS_MAX + 3 <= SYS_OBJECTS_SHARE, "a program's store blobs fit its slot");
 
 struct sys_program_key {
     uint8_t code[32], boot[32]; /* semantic code hash and structural boot type hash */
@@ -1695,7 +1732,9 @@ struct sys_boot_slot {
      * free for a start when no cell runs in it and its share holds no unit
      * with writes not yet committed and no live cell spawned under it
      * (SYS_DIRTY_SHARE), whose writes the started cell would be charged
-     * with. */
+     * with. SYS_CELL_ANY also passes over a slot whose share lacks room for
+     * the objects that come with the cell, as a blob table's do, which a
+     * fresh slot has. */
     #define SYS_CELL_ANY (~SYS_U64(0))
     /* CELL_START with e = SYS_START_CHECK_IMAGE checks the ordinary start arguments,
      * the direct-entry image on this CPU, its resources and its requested RAM share.
@@ -1707,7 +1746,8 @@ struct sys_boot_slot {
     #define SYS_CELL_GRANTS 32
 /* A nonzero CELL_START d is the image's blob catalog, which is sv's and
  * charged to no slot, or the sole capability to a frozen blob table, whose
- * allocation is charged to the new slot after admission. */
+ * allocation, and one object for each object bound to it (ASSETS_BIND),
+ * are charged to the new slot after admission. */
 struct sys_cell_start {     /* 328 bytes */
     uint64_t binary;        /* a Memory handle, READ, holding the binary */
     uint64_t size;          /* its bytes */
@@ -1819,17 +1859,20 @@ struct sys_inspect_space { /* 64 bytes */
  * it only to move an unread entry one place toward the newest ("Protocol").
  * The header is 96 bytes (docs/mailbox.md 7). */
 struct sys_event {
-    uint64_t endpoint; /* the cell's handle of the endpoint a message arrived */
-                       /* on, the sender's for TAKEN and CLOSED, the Cell     */
-                       /* capability for STARTED and ENDED, else 0            */
-    uint32_t size;     /* payload bytes, 0..SYS_MSG_MAX */
-    uint32_t kind;     /* SYS_EVENT_*: what the entry is */
-    uint64_t seq;      /* send order across every endpoint of every cell; 0 */
-                       /* for an event that is not a message */
-    uint32_t ncaps;    /* the handles the receiver now holds, in the sender's */
-    uint32_t reserved; /* order; 0 for an event that is not a message        */
-    uint64_t caps[SYS_MSG_CAPS];
-    uint8_t  payload[SYS_MSG_MAX]; /* the sender's bytes */
+    uint64_t endpoint;            /* the cell's handle of the endpoint a message arrived */
+                                  /* on, the sender's for TAKEN and CLOSED, the Cell     */
+                                  /* capability for STARTED and ENDED, else 0            */
+    uint32_t size;                /* payload bytes, 0..SYS_MSG_MAX */
+    uint32_t kind;                /* SYS_EVENT_*: what the entry is */
+    uint64_t seq;                 /* send order across every endpoint of every cell; 0 */
+                                  /* for an event that is not a message */
+    uint32_t ncaps;               /* the handles the receiver now holds, in the sender's */
+    uint32_t reserved;            /* order; 0 for an event that is not a message        */
+    uint64_t caps[SYS_MSG_CAPS];  /* SYS_E_FULL in the place of a Space capability */
+                                  /* the cell's share had no room for, released    */
+                                  /* (SYS_OBJECTS_SHARE): no handle, nothing to    */
+                                  /* drop                                          */
+    uint8_t payload[SYS_MSG_MAX]; /* the sender's bytes */
 };
 
     #define SYS_EVENT_MESSAGE   1 /* a message from a Channel */

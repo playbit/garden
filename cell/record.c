@@ -35,6 +35,8 @@ int64_t record_owner(void) {
 }
 
 int64_t cell_record_mount(int64_t handle) {
+    if (handle < 0)
+        return handle; /* sv refused it the cell: SYS_E_FULL in its place, nothing to close */
     /* Lookup clones a read snapshot of the index. Check that grant before
      * opening or formatting the archive, so a refused mount can be retried. */
     int64_t r = used || mounted ? KV_E_BUSY : cell_cap_clone(handle, SYS_RIGHT_READ);
@@ -443,7 +445,9 @@ static int64_t map_extents(int64_t space, int64_t size, const uint8_t** bytes) {
 }
 
 int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes) {
-    if (space <= 0)
+    if (space < 0)
+        return space; /* sv refused it the cell: SYS_E_FULL in its place, nothing to close */
+    if (space == 0)
         return SYS_E_INVALID;
     int64_t r = SYS_E_BOUNDS;
     if (size > RECORD_PREFIX && size <= RECORD_MAX)

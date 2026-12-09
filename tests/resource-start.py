@@ -85,35 +85,35 @@ def main():
         return files[0]
 
     def many_blobs(temp, base):
-        # Every slot a program may have, each from the store: 120 distinct
-        # 512 KiB blobs, 60 MiB that no cell copies. The program reads the
+        # Every slot a program may have, each from the store: 60 distinct
+        # 512 KiB blobs, 30 MiB that no cell copies. The program reads the
         # first and the last byte of each where the store's blocks are mapped,
-        # then the first blob's again: a cell keeps 64 extents open, so that
-        # one was closed for a later blob's and is opened once more. It holds
-        # 20 Memory objects throughout, so that 120 extents open at once
-        # would pass its slot's 128 objects: it ends unless extents close.
+        # then the first blob's again. It holds 50 Memory objects throughout:
+        # with the 60 objects of its blob table they leave its slot's 128 no
+        # room for 60 extents open at once, so it ends unless its runtime
+        # closes the extent opened first, which the last read opens again.
         tree = temp / "many"
         tree.mkdir()
         (tree / ".base").write_text(base + "\n")
         ids = []
-        for i in range(120):
+        for i in range(60):
             payload = temp / "payload"
             payload.write_bytes(bytes([i]) + bytes(512 * 1024 - 2) + bytes([255 - i]))
             ids.append(put(payload))
         (tree / "heavy.g").write_text(
             ''.join(f'const R{i} str = blob "{blob}"\n' for i, blob in enumerate(ids))
             + 'fn main = {\n'
-            + ''.join(f'  let m{i} = memcreate 4096\n' for i in range(20))
+            + ''.join(f'  let m{i} = memcreate 4096\n' for i in range(50))
             + ''.join(f'  assert R{i}.len == 524288 && int R{i}[0] == {i} && int R{i}[524287] == {255 - i}\n'
-                      for i in range(120))
+                      for i in range(60))
             + '  assert int R0[0] == 0 && int R0[524287] == 255\n'
             + '  var held = 0\n'
-            + ''.join(f'  if let k = m{i} then {{ held = held + 1 + 0 * memsize k }}\n' for i in range(20))
-            + '  assert held == 20\n'
-            + '  print "heavy: 120 blobs read\\n"\n}\n')
+            + ''.join(f'  if let k = m{i} then {{ held = held + 1 + 0 * memsize k }}\n' for i in range(50))
+            + '  assert held == 50\n'
+            + '  print "heavy: 60 blobs read\\n"\n}\n')
         garden("src", "import", tree)
         success("run", "heavy.main", (tree / ".base").read_text().strip())
-        wait_log("heavy: 120 blobs read")
+        wait_log("heavy: 60 blobs read")
 
     def large_blob(temp, base):
         # A blob constant past half a GiB, more than one Memory may hold and
@@ -421,7 +421,7 @@ def main():
             render(sdk_render, "SDK and in-instance build")
             render(revised_render, "Revised shader")
             print("Blob put and read, checked slots, tampered manifests, a missing blob put late, "
-                  "filesystem restart, 120 mapped blobs, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
+                  "filesystem restart, 60 mapped blobs, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, capture_output=True, timeout=120)
         (BUILD / (name + ".store.img")).unlink(missing_ok=True)

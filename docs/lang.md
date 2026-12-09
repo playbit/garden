@@ -455,7 +455,7 @@ the code hash of every definition that uses the constant.
 
 | Blob rule | Limit and failure |
 |---|---|
-| Slots | 120 distinct blobs in one program, so that its ids fit one message. More is `E004` when the program is built. A program shared or installed by hash reaches at most 120 together with the programs it names. |
+| Slots | 60 distinct blobs in one program, so that the objects of its store blobs fit the slot it starts in: one a blob, and one more while a cell has a blob's 16 MiB open. Each cell the program spawns opens them again on that slot as it reads, and a cell with no object left for one more closes the piece it opened first. More is `E004` when the program is built. A program shared or installed by hash reaches at most 60 together with the programs it names. |
 | Bytes | A put and a read take a blob as large as the store has room for, [a piece at a time](file_system.md#blob-constants-in-g). A start copies none and opens none: each blob has a run of addresses as long as it is, in a TiB all of a program's mapped blobs share, and the cell opens 16 MiB of a blob at its first touch. It keeps 64 such pieces open at once, 1 GiB, and closes the one opened longest ago for one more, so a blob larger than the guest's memory [maps](file_system.md#mapping-a-whole-body). |
 
 ### Zero values
