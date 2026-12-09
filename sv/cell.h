@@ -312,7 +312,7 @@ void cell_host_isa(uint64_t hwcap);
 struct program_binary {
     uint32_t           object, blocks, assets; /* assets = one plus frozen object, if installed */
     int32_t            asset_error;            /* last per-entry refusal reported by init */
-    uint64_t           size, asset_table; /* least bytes of a catalog of its slots, 0 for none */
+    uint64_t           size, asset_table; /* least bytes of a Memory of its slots, 0 for none */
     struct sys_program interface;
 };
 void     cell_program_load(const char* path);

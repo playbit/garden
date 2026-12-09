@@ -1,5 +1,5 @@
-/* What a holder of blob bytes checks before a program maps them: the
- * image's catalog of public blobs, and a catalog source made for a program. */
+/* What a holder of blob bytes checks before a program maps them: a blob's
+ * id, and the image's catalog of public blobs. */
 #ifndef CELL_SYSTEM_ASSETS_H
 #define CELL_SYSTEM_ASSETS_H
 #include "cell/cell.h"
@@ -32,24 +32,6 @@ static inline int cell_asset_catalog_true(const struct cell_asset_catalog* catal
     }
     return 1;
 }
-/* Whether size bytes are a catalog of the manifest's blobs and no other:
- * an entry a slot in slot order, each the blob its slot names, then the
- * page's padding. */
-static inline int cell_assets_are(
-    const uint8_t* bytes, uint64_t size, const struct cell_asset_manifest* m) {
-    struct cell_asset_catalog catalog;
-    if (!cell_asset_catalog_read(&catalog, bytes, size) || catalog.count != m->count
-        || size != cell_asset_memory_size(catalog.size))
-        return 0;
-    for (uint32_t i = 0; i < m->count; i++) /* Bound: SYS_ASSETS_MAX */
-        if (__builtin_memcmp(
-                catalog.entries + i * sizeof(struct cell_asset_entry) + sizeof(uint64_t),
-                m->slots + i * sizeof(struct sys_asset_slot),
-                32))
-            return 0;
-    return cell_asset_catalog_true(&catalog);
-}
-
 /* The image's catalog, /system-assets, in the frozen Memory cap: length
  * bytes exactly, every entry the blob its id names. */
 static inline int system_assets_open(struct cell_asset_catalog* out, int64_t cap, uint64_t length) {

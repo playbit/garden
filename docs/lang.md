@@ -424,18 +424,19 @@ of a record constant.
 program reaches in bytewise order, one slot each. Two constants of one
 blob share its slot. `lang assets src <program>` prints each slot's number
 and id. The executable records each slot's id. At start init supplies one
-read-only Memory object, a blob catalog: a count, a length and an id for
-each entry, then the entries' bytes
-([layout](source-build.md#executables-with-blob-constants)). When the
+read-only Memory object
+([layouts](source-build.md#executables-with-blob-constants)). When the
 system image's public catalog, the Makefile's `SYSTEM_ASSETS`, holds every
-slot, the program maps that catalog itself. It is copied for no program
+slot, that Memory is the catalog itself: a count, a length and an id for
+each entry, then the entries' bytes. It is copied for no program
 and charged to none, and the program can read all of it: every blob in it
-is public. Otherwise the source service makes a catalog of the
-program's slots from the image's catalog and the file system's public
-blobs, and init checks every entry's bytes against its id. The runtime
-finds each slot in the catalog by its id and lends it as a slice before
+is public. Otherwise the Memory is a one-page blob table that places each
+slot in the catalog or in the file system's store, and the runtime maps
+each store blob where the store keeps it, read-only: a block of it is
+loaded when the program first reads it, and no blob is copied. The runtime
+lends each slot as a slice before
 any global initializer runs. A writable mapping ends the cell with
-`SYS_E_RIGHTS`, and a malformed catalog or one that lacks a slot with
+`SYS_E_RIGHTS`, and a malformed catalog or table or one that lacks a slot with
 `SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and a
 same-binary spawn inherits its parent's.
 [Executable blobs](file_system.md#blob-constants-in-g)
@@ -455,7 +456,7 @@ the code hash of every definition that uses the constant.
 | Blob rule | Limit and failure |
 |---|---|
 | Slots | 120 distinct blobs in one program, so that its ids fit one message. More is `E004` when the program is built. A program shared or installed by hash reaches at most 120 together with the programs it names. |
-| Bytes | All slots of a program share one read-only mapping. A public blob is at most 536,870,848 bytes, what the file system copies whole into one Memory. [Memory bounds it sooner](file_system.md#blob-constants-in-g). |
+| Bytes | A public blob is at most 536,870,848 bytes, what the file system copies whole into one Memory when it is put. [Memory bounds a put sooner](file_system.md#blob-constants-in-g). A start copies none: what bounds the blobs of one program is its cell's 2,048 mapping windows of 2 MiB. |
 
 ### Zero values
 

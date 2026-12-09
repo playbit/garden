@@ -343,10 +343,10 @@ $(B)/divtest: cell/div.c cell/test/div_test.c $(wildcard cell/*.h lib/*.h) Makef
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
-# The readers of a blob catalog (cell/assets.h, cell/system_assets.h) on
-# the host, under ASan and UBSan: init reads one the source cell made, and
+# The readers of a blob catalog and a blob table (cell/assets.h,
+# cell/system_assets.h, cell/assets.c) on the host, under ASan and UBSan:
 # every G program with a blob reads one at its start.
-$(B)/assetstest: lib/sha256.c cell/test/assets_test.c $(wildcard cell/*.h lib/*.h) Makefile
+$(B)/assetstest: lib/sha256.c cell/assets.c cell/test/assets_test.c $(wildcard cell/*.h lib/*.h) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)

@@ -49,6 +49,7 @@
 #include "cell/quic.h"
 #include "cell/source.h"
 #include "cell/build_cache.h"
+#include "apps/fs_wire.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
@@ -98,7 +99,7 @@ _Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every bina
 
 static int64_t       boot_cap;
 static uint32_t      pending_program_assets;
-static uint32_t      private_program_assets;  /* immutable entries that require source */
+static uint32_t      private_program_assets;  /* entries with a blob the filesystem holds */
 static uint32_t      recovery_program_assets; /* catalog entries still to retry after fs returns */
 static struct binary binaries[SYS_BOOT_BINARIES_MAX];
 static uint32_t      binary_count;
@@ -120,7 +121,7 @@ static uint8_t       fs_payload[32];
 static char          fs_consent[80]; /* immutable local instruction, outside peer traffic */
 static int           fs_pinned;
 static int64_t       source_asset_session, source_asset_updates, fs_root;
-static int64_t       blob_provider, blob_requests, source_fs_root, source_fs_accept;
+static int64_t       blob_provider, blob_requests, blob_fs_root, blob_fs_accept;
 static int64_t       blob_read_port;
 static int64_t       fs_number(const char** cursor);
 static int64_t       clipboard = NONE, clipboard_device, clipboard_admin;
@@ -472,15 +473,45 @@ static struct cell* live_label(const char* name) {
 
 static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]);
 
-/* Service replies have a fresh, depth-one endpoint. Arm the credit only once
- * the request has been sent. A reply or closure already queued is still seen. */
-enum service_reply { ASSET_REPLY, ERASE_REPLY };
-static int64_t await_service(int64_t mine, enum service_reply kind) {
+/* sys.fs's answer to a SHARE_GRANT: the Space a public blob's record is in
+ * and the record's size into *record, 0 and no size for a blob of no
+ * bytes, or the error: SYS_E_RIGHTS for a blob this instance lacks. */
+static int64_t grant_reply(const struct sys_event* e, int64_t* record) {
+    static struct fs_reply reply;
+    int64_t                r = SYS_E_CLOSED;
+    if (e->kind == SYS_EVENT_MESSAGE && e->size >= sizeof reply) {
+        memcpy(&reply, e->payload, sizeof reply);
+        uint32_t status = reply.head.status;
+        r = status == FS_OK      ? 0
+          : status == FS_MISSING ? SYS_E_RIGHTS
+          : status == FS_FULL    ? SYS_E_FULL
+          : status == FS_BUSY
+              ? SYS_E_BUSY
+              : SYS_E_INVALID;
+        if (r == 0 && e->ncaps == 1 && reply.space.tag && reply.count) {
+            *record = reply.count;
+            return (int64_t)e->caps[0];
+        }
+        if (r == 0 && (e->ncaps || reply.count))
+            r = SYS_E_INVALID;
+        *record = 0;
+    }
+    for (uint32_t j = 0; j < e->ncaps; j++)
+        drop((int64_t)e->caps[j]);
+    return r;
+}
+
+/* A service reply on mine: a fresh, depth-one endpoint that this consumes,
+ * or for a grant the file-system session of one launch, the caller's to
+ * drop. Arm the credit only once the request has been sent. A reply or
+ * closure already queued is still seen. */
+enum service_reply { GRANT_REPLY, ERASE_REPLY };
+static int64_t await_service(int64_t mine, enum service_reply kind, int64_t* record) {
     cell_msg_recv(mine, 1);
-    uint64_t deadline = cell_ticks() + (kind == ASSET_REPLY ? 10 : 5) * cell_ticks_per_second();
+    uint64_t deadline = cell_ticks() + (kind == GRANT_REPLY ? 10 : 5) * cell_ticks_per_second();
     for (;;) {
         int64_t canceled = 0;
-        if ((kind == ASSET_REPLY && (fs_restarting.deadline || source_cell == NONE))
+        if ((kind == GRANT_REPLY && (fs_restarting.deadline || fs == NONE))
             || (kind == ERASE_REPLY && !to_vault))
             canceled = SYS_E_CLOSED;
         else if (cell_ticks() >= deadline)
@@ -508,58 +539,36 @@ static int64_t await_service(int64_t mine, enum service_reply kind) {
                 cell_event_remove(i);
                 break;
             }
+            if (kind == GRANT_REPLY) {
+                int64_t r = grant_reply(e, record);
+                cell_event_remove(i);
+                return r;
+            }
             int64_t status = SYS_E_CLOSED;
             if (canceled != SYS_E_CLOSED && e->kind == SYS_EVENT_MESSAGE
                 && e->size == sizeof status)
                 memcpy(&status, e->payload, sizeof status);
-            int64_t r;
-            if (status == 0 && e->ncaps == (uint32_t)(kind == ASSET_REPLY))
-                r = kind == ASSET_REPLY ? (int64_t)e->caps[0] : 0;
-            else {
-                for (uint32_t j = 0; j < e->ncaps; j++)
-                    drop((int64_t)e->caps[j]);
-                r = status < 0 ? status : SYS_E_INVALID;
-            }
+            for (uint32_t j = 0; j < e->ncaps; j++)
+                drop((int64_t)e->caps[j]);
+            int64_t r = status == 0 && !e->ncaps ? 0 : status < 0 ? status : SYS_E_INVALID;
             cell_event_remove(i);
             drop(mine);
             return r;
         }
         if (canceled) {
-            drop(mine);
+            if (kind == ERASE_REPLY)
+                drop(mine);
             return canceled;
         }
         cell_assert(hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) == 0);
     }
 }
 
-/* Each reply endpoint belongs to this one launch. A timeout or service
- * restart cannot deliver stale bytes to a later start. */
-static int64_t request_assets(const struct cell_asset_manifest* m) {
-    if (!source_asset_updates || fs_restarting.deadline || source_cell == NONE
-        || !cell_of(source_cell) || !cell_of(source_cell)->live)
-        return SYS_E_RIGHTS;
-    int64_t mine, reply;
-    int64_t r = pair_of(1, &mine, &reply);
-    if (r < 0)
-        return r;
-    /* The image is mapped outside the RAM a message's payload is read from. */
-    static uint8_t ids[SYS_ASSETS_MAX * sizeof(struct sys_asset_slot)];
-    uint32_t       size = m->count * sizeof(struct sys_asset_slot);
-    memcpy(ids, m->slots, size);
-    r = cell_msg_send(source_asset_updates, ids, size, &reply, 1, SYS_MSG_NOW);
-    if (r < 0) {
-        drop(mine);
-        drop(reply);
-        return r;
-    }
-    return await_service(mine, ASSET_REPLY);
-}
-
 static struct cell_asset_catalog catalog;
 static int64_t                   system_catalog, catalog_size;
 
 /* Whether the image's catalog holds every slot: such a program starts
- * before source and its filesystem. */
+ * before the filesystem. */
 static bool public_assets(const struct cell_asset_manifest* m) {
     for (uint32_t i = 0; i < m->count; i++) { /* Bound: SYS_ASSETS_MAX */
         uint64_t length;
@@ -569,10 +578,112 @@ static bool public_assets(const struct cell_asset_manifest* m) {
     return true;
 }
 
-/* The blob catalog an image is started with, or zero when it names no
- * blob: the image's public one itself when it holds every slot, else one
- * source makes of the slots, whose bytes are checked against the image's
- * ids before any cell maps them. */
+static int64_t fs_session(int64_t root, int source);
+
+/* The Space the public blob id's record is in, sys.fs's answer on session,
+ * and the record's size; 0 for a blob of no bytes. sys.fs vouches for the
+ * blob: init reads none of it, and the store checks each block a cell
+ * reads (docs/file_system.md, "Blob constants in G"). */
+static int64_t grant_blob(int64_t session, const uint8_t id[32], int64_t* record) {
+    static struct fs_message q; /* outside the stack: a message's payload is read from RAM */
+    memset(&q, 0, sizeof q);
+    q.op = FSHARE_GRANT;
+    memcpy(q.data, id, 32);
+    int64_t r = cell_msg_send(session, &q, sizeof q, NULL, 0, SYS_MSG_NOW);
+    return r < 0 ? r : await_service(session, GRANT_REPLY, record);
+}
+
+/* The places of a manifest's slots, and into objects what they name: each
+ * slot in the image's catalog, else in the Space sys.fs grants for it on a
+ * session of this launch alone, so that no late answer reaches another.
+ * How many objects, or the error with none held. */
+static int64_t place_blobs(
+    const struct cell_asset_manifest* m, struct cell_asset_place* places, int64_t* objects) {
+    int64_t  session = 0, r = 0;
+    uint32_t held = 0;
+    uint64_t in_catalog = CELL_ASSET_EMPTY;
+    for (uint32_t i = 0; i < m->count && r >= 0; i++) { /* Bound: SYS_ASSETS_MAX */
+        const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
+        uint64_t       length;
+        places[i] = (struct cell_asset_place){ .object = CELL_ASSET_EMPTY };
+        if (system_catalog && cell_asset(&catalog, id, &length)) {
+            if (in_catalog == CELL_ASSET_EMPTY) {
+                r = cell_cap_clone(system_catalog, SYS_RIGHT_READ);
+                if (r < 0)
+                    break;
+                in_catalog = held;
+                objects[held++] = r;
+            }
+            places[i].object = in_catalog;
+            continue;
+        }
+        if (!session) {
+            if (fs == NONE || !blob_fs_root || fs_restarting.deadline) {
+                r = SYS_E_RIGHTS;
+                break;
+            }
+            r = session = fs_session(blob_fs_root, 1);
+            if (r < 0)
+                break;
+        }
+        r = grant_blob(session, id, &places[i].record);
+        if (r > 0) {
+            places[i].object = held;
+            objects[held++] = r;
+        }
+    }
+    if (session > 0)
+        drop(session);
+    if (r >= 0)
+        return held;
+    for (uint32_t i = 0; i < held; i++) /* Bound: SYS_ASSET_OBJECTS_MAX */
+        drop(objects[i]);
+    return r;
+}
+
+/* A frozen blob table of the manifest's slots (cell/assets.h), its objects
+ * bound: the sole capability to it, as CELL_START takes one. */
+static int64_t blob_table(const struct cell_asset_manifest* m) {
+    static struct cell_asset_place places[SYS_ASSETS_MAX];
+    static int64_t                 objects[SYS_ASSET_OBJECTS_MAX];
+    int64_t                        held = place_blobs(m, places, objects);
+    if (held < 0)
+        return held;
+    uint64_t count = m->count;
+    int64_t  mem = cell_mem_create(cell_asset_memory_size(cell_asset_least_size(m->count)));
+    uint8_t* table = mem < 0 ? NULL : cell_mem_map(mem, NULL);
+    int64_t  r = mem < 0 ? mem : SYS_E_FULL;
+    if (table) {
+        memcpy(table, CELL_ASSET_TABLE_MAGIC, 8);
+        memcpy(table + 8, &count, 8);
+        memcpy(table + 16, places, m->count * sizeof places[0]);
+        r = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    }
+    if (mem >= 0)
+        drop(mem);
+    if (r > 0 && held) {
+        int64_t bound = hcall(
+            SYS_OP_ASSETS_BIND,
+            (uint64_t)system_,
+            (uint64_t)r,
+            (uintptr_t)objects,
+            (uint64_t)held,
+            0,
+            0);
+        if (bound < 0) {
+            drop(r);
+            r = bound;
+        }
+    }
+    for (int64_t i = 0; i < held; i++) /* Bound: SYS_ASSET_OBJECTS_MAX; sv holds each now */
+        drop(objects[i]);
+    return r;
+}
+
+/* The blob Memory an image is started with, or zero when it names no blob:
+ * the image's public catalog itself when it holds every slot, else a blob
+ * table that places each slot, in the catalog or in the file system's
+ * store. No byte of a blob is copied or read here. */
 static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry) {
     struct sys_mem_info        info;
     const uint8_t*             image = cell_mem_map(mem, &info);
@@ -584,14 +695,7 @@ static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry)
     if (public_assets(&m))
         return cell_cap_clone(system_catalog, SYS_RIGHT_READ);
     private_program_assets |= catalog_entry;
-    int64_t grant = request_assets(&m);
-    if (grant < 0)
-        return grant;
-    const uint8_t* bytes = cell_mem_frozen(grant, &info);
-    if (bytes && cell_assets_are(bytes, info.size, &m))
-        return grant;
-    drop(grant);
-    return SYS_E_INVALID;
+    return blob_table(&m);
 }
 
 /* Each catalog entry has its own admission result. Keep attempting later
@@ -807,7 +911,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         pair_or_fail(&o0, &o1);
     }
     /* Public allocations can become available between two boot-line parents.
-     * Private lookups get one pass after source starts, within the boot deadline. */
+     * Private lookups get one pass after the filesystem starts, within the boot deadline. */
     uint32_t public_entries = pending_program_assets & ~private_program_assets;
     if (public_entries)
         catalog_assets(public_entries);
@@ -2117,9 +2221,9 @@ static void connect_home(void) {
     }
 }
 
-/* Introduce a std.fs.Session: the payload's, pinned to its blob, or the
- * source cell's for public blobs. The service receives the Attach on the
- * root. The loader receives just the two session directions. */
+/* Introduce a std.fs.Session: the payload's, pinned to its blob, or one
+ * for public blobs, the source cell's or init's own. The service receives
+ * the Attach on the root. The loader receives just the two session directions. */
 static int64_t fs_session(int64_t root, int source) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
@@ -2190,8 +2294,8 @@ static void wire(void) {
             start_replicator();
     }
     if (fs != NONE) {
-        if (source_cell != NONE)
-            pair_or_fail(&source_fs_root, &source_fs_accept);
+        pair_or_fail(
+            &blob_fs_root, &blob_fs_accept); /* sessions for public blobs: init's, source's */
         if (ap_client)
             pair_or_fail(&blob_provider, &blob_requests);
         pair_or_fail(&fs_root, &fs_accept);
@@ -2201,18 +2305,17 @@ static void wire(void) {
         start_binary(fs, 0, boot);
         fs_started = cell_ticks();
         if (source_cell != NONE) {
-            source_asset_session = fs_session(source_fs_root, 1);
+            source_asset_session = fs_session(blob_fs_root, 1);
             if (source_asset_session < 0)
                 fail("source filesystem session");
         }
+        if (private_program_assets)
+            catalog_assets(pending_program_assets & private_program_assets);
     }
     /* The replicator, fs and source are the bootstrap closure. Other roles
      * may consume resources, including a separate compositor or fsclient. */
-    if (source_cell != NONE) {
+    if (source_cell != NONE)
         start_source();
-        if (source_asset_updates && private_program_assets)
-            catalog_assets(pending_program_assets & private_program_assets);
-    }
     if (fs_client != NONE) {
         int64_t grant =
             fs_pinned
@@ -2684,14 +2787,14 @@ static int64_t fs_boot(void) {
             m.provider.tag = 1;
         }
     }
-    if (r >= 0 && source_fs_accept) {
-        r = cell_cap_clone(source_fs_accept, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+    if (r >= 0 && blob_fs_accept) {
+        r = cell_cap_clone(blob_fs_accept, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         if (r >= 0) {
             caps[n++] = r;
             m.source.tag = 1;
         }
     }
-    if (r >= 0 && blob_read_port && source_fs_accept) {
+    if (r >= 0 && blob_read_port && blob_fs_accept) {
         r = cell_cap_clone(blob_read_port, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         if (r >= 0) {
             caps[n++] = r;
@@ -4453,7 +4556,7 @@ static int64_t try_restart_fs(uint64_t* inc) {
 /* A restarted filesystem gets the source cell a fresh session for public
  * blobs. A failed delivery leaves the next source operation free to retry. */
 static void renew_source_assets(void) {
-    int64_t session = fs_session(source_fs_root, 1);
+    int64_t session = fs_session(blob_fs_root, 1);
     if (session < 0) {
         SAY("init: source filesystem session unavailable\n");
         return;
@@ -4826,7 +4929,7 @@ static int64_t erase_compartment(const char* name) {
         drop(mine);
         return r;
     }
-    return await_service(mine, ERASE_REPLY);
+    return await_service(mine, ERASE_REPLY, NULL);
 }
 
 static int64_t retire_data(const char* name) {
@@ -5295,8 +5398,8 @@ void cell_main(const struct sys_boot_info* boot) {
                 : cell_event_wait();
         if (e) {
             if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
-                request(
-                    e, 0, REQUEST_OUTER); /* release the request before a start waits for source */
+                request(e, 0, REQUEST_OUTER); /* release the request before a start waits for the
+                                                 filesystem */
             } else if (!target_request(e, 0, 1)) {
                 lifecycle(e);
                 cell_event_done();

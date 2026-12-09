@@ -1,10 +1,11 @@
-/* cell/test/assets_test.c: the blob catalog readers of cell/assets.h and
- * cell/system_assets.h on the host, under ASan and UBSan (the Makefile runs
- * it on every build). A catalog is what init is handed by the source cell
- * and what every G program with a blob reads at its start, so the readers
- * are fed a valid catalog, every truncation of it and hostile counts and
- * lengths, each in an allocation of exactly its size, and must refuse or
- * stay inside it. */
+/* cell/test/assets_test.c: the blob catalog and blob table readers of
+ * cell/assets.h and cell/system_assets.h, and cell_blobs of cell/assets.c,
+ * on the host, under ASan and UBSan (the Makefile runs it on every build).
+ * A catalog or a table is what every G program with a blob reads at its
+ * start, so the readers are fed a valid one, every truncation of a catalog
+ * and hostile counts and lengths, each in an allocation of exactly its
+ * size, and must refuse or stay inside it. */
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,49 @@ const void*           cell_mem_frozen(int64_t handle, struct sys_mem_info* info)
     (void)handle;
     *info = (struct sys_mem_info){ .size = frozen_size, .rights = SYS_RIGHT_READ };
     return frozen;
+}
+
+/* What cell_blobs asks of the cell and of sv: the Memory of a handle, the
+ * objects bound to the table, a record's bytes, and the cell's exit. */
+enum { TABLE = 1, OBJECT = 10, RECORD_HEAD = 64 };
+static struct {
+    uint8_t* bytes;
+    uint64_t size;
+    uint32_t rights;
+} memory[OBJECT + 4];
+static int64_t  open_error, map_error; /* what the next open or record map answers, if not 0 */
+static uint32_t opens;
+static jmp_buf  exited;
+static int64_t  exit_code;
+static uint8_t  record_bytes[8];
+void*           cell_mem_map(int64_t handle, struct sys_mem_info* info) {
+    *info = (struct sys_mem_info){ .size = memory[handle].size, .rights = memory[handle].rights };
+    return memory[handle].bytes;
+}
+int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+    CHECK(op == SYS_OP_ASSET_OPEN && a == TABLE && b < 4 && !(c | d | e | f));
+    opens++;
+    return open_error ? open_error : OBJECT + (int64_t)b;
+}
+int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes) {
+    CHECK(space >= OBJECT);
+    if (map_error)
+        return map_error;
+    *bytes = record_bytes;
+    return (size < 0 ? -size : size) - RECORD_HEAD;
+}
+_Noreturn void cell_exit(int64_t code) {
+    exit_code = code;
+    longjmp(exited, 1);
+}
+/* cell_blobs of the table in TABLE: 0 with the slots' places, or the code
+ * the cell exits with. */
+static int64_t blobs(
+    const struct sys_asset_slot* slots, uint32_t count, const uint8_t** bytes, uint64_t* length) {
+    if (setjmp(exited))
+        return exit_code;
+    cell_blobs(TABLE, slots, count, bytes, length);
+    return 0;
 }
 
 enum { ENTRIES = 3 };
@@ -57,10 +101,9 @@ static uint8_t* catalog_make(uint64_t size) {
 }
 
 static void valid(void) {
-    uint64_t                   size = cell_asset_memory_size(exact);
-    uint8_t*                   bytes = catalog_make(size);
-    struct cell_asset_catalog  c;
-    struct cell_asset_manifest m = { .slots = &ids[0][0], .count = ENTRIES };
+    uint64_t                  size = cell_asset_memory_size(exact);
+    uint8_t*                  bytes = catalog_make(size);
+    struct cell_asset_catalog c;
     CHECK(cell_asset_catalog_read(&c, bytes, size) && c.count == ENTRIES && c.size == exact);
     const uint8_t* at = bytes + cell_asset_table_size(ENTRIES);
     for (uint32_t i = 0; i < ENTRIES; i++) {
@@ -71,10 +114,9 @@ static void valid(void) {
     uint8_t  other[32] = { 1 };
     uint64_t length;
     CHECK(!cell_asset(&c, other, &length));
-    CHECK(cell_asset_catalog_true(&c) && cell_assets_are(bytes, size, &m));
+    CHECK(cell_asset_catalog_true(&c));
 
-    /* The image's catalog is its exact bytes; one made for a program is
-     * whole pages and the program's slots, all of them, in slot order. */
+    /* The image's catalog is its exact bytes. */
     frozen = bytes;
     frozen_size = size;
     CHECK(system_assets_open(&c, 1, exact) && !system_assets_open(&c, 1, exact + 1));
@@ -87,23 +129,13 @@ static void valid(void) {
     frozen_size = size;
     CHECK(!system_assets_open(&c, 1, exact));
     frozen = bytes;
-    CHECK(!cell_assets_are(bytes, exact, &m) && !cell_assets_are(bytes, size + SYS_PAGE_SIZE, &m));
-    m.count = ENTRIES - 1;
-    CHECK(!cell_assets_are(bytes, size, &m));
-    uint8_t swapped[ENTRIES][32];
-    memcpy(swapped, ids, sizeof ids);
-    memcpy(swapped[0], ids[1], 32);
-    memcpy(swapped[1], ids[0], 32);
-    m = (struct cell_asset_manifest){ .slots = &swapped[0][0], .count = ENTRIES };
-    CHECK(!cell_assets_are(bytes, size, &m));
 
     /* A changed byte of a blob or of an id is not the blob its id names. */
-    m.slots = &ids[0][0];
     bytes[cell_asset_table_size(ENTRIES)] ^= 1;
-    CHECK(!cell_assets_are(bytes, size, &m) && !system_assets_open(&c, 1, exact));
+    CHECK(!system_assets_open(&c, 1, exact));
     bytes[cell_asset_table_size(ENTRIES)] ^= 1;
     bytes[16 + sizeof(uint64_t)] ^= 1;
-    CHECK(!cell_assets_are(bytes, size, &m) && !system_assets_open(&c, 1, exact));
+    CHECK(!system_assets_open(&c, 1, exact));
     free(bytes);
 }
 
@@ -167,10 +199,105 @@ static void hostile(void) {
     free(empty);
 }
 
+/* A blob table of ENTRIES slots in an allocation of size bytes. */
+static uint8_t* table_make(uint64_t size, uint64_t count, const struct cell_asset_place* places) {
+    uint8_t* bytes = calloc(1, size);
+    memcpy(bytes, CELL_ASSET_TABLE_MAGIC, 8);
+    memcpy(bytes + 8, &count, 8);
+    memcpy(bytes + 16, places, ENTRIES * sizeof places[0]);
+    return bytes;
+}
+
+/* A program's slots at its start: in the image's catalog, or where a blob
+ * table places each, a store record's Space, a bound catalog or nowhere. */
+static void placed(void) {
+    struct sys_asset_slot slots[ENTRIES];
+    const uint8_t*        bytes[ENTRIES];
+    uint64_t              length[ENTRIES];
+    uint64_t              catalog_size = cell_asset_memory_size(exact);
+    uint8_t*              catalog = catalog_make(catalog_size);
+    const uint8_t*        first = catalog + cell_asset_table_size(ENTRIES);
+    memcpy(slots, ids, sizeof ids);
+
+    /* The catalog itself holds every slot. */
+    memory[TABLE].bytes = catalog;
+    memory[TABLE].size = catalog_size;
+    memory[TABLE].rights = SYS_RIGHT_READ;
+    opens = 0;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && !opens);
+    CHECK(bytes[0] == first && length[0] == 5 && length[1] == 0 && length[2] == 4097);
+    CHECK(bytes[2] == first + 5);
+    slots[1].blob[0] ^= 1; /* a slot the catalog lacks */
+    CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_BOUNDS);
+    slots[1].blob[0] ^= 1;
+    memory[TABLE].rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE; /* a Memory someone may write */
+    CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_RIGHTS);
+    memory[TABLE].rights = SYS_RIGHT_READ;
+    memory[TABLE].bytes = NULL; /* and one that does not map */
+    CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_RIGHTS);
+
+    /* A table: slot 0 in the catalog bound as object 1, slot 1 of no bytes,
+     * slot 2 a record of 7 bytes in the Space bound as object 0. */
+    const struct cell_asset_place places[ENTRIES] = {
+        { .record = 0, .object = 1 },
+        { .record = 0, .object = CELL_ASSET_EMPTY },
+        { .record = -(RECORD_HEAD + 7), .object = 0 },
+    };
+    uint64_t least = cell_asset_least_size(ENTRIES);
+    uint8_t* table = table_make(least, ENTRIES, places);
+    memory[TABLE].bytes = table;
+    memory[TABLE].size = least;
+    memory[OBJECT + 1].bytes = catalog;
+    memory[OBJECT + 1].size = catalog_size;
+    memory[OBJECT + 1].rights = SYS_RIGHT_READ;
+    opens = 0;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && opens == 2);
+    CHECK(bytes[0] == first && length[0] == 5 && bytes[1] && length[1] == 0);
+    CHECK(bytes[2] == record_bytes && length[2] == 7);
+    CHECK(cell_asset_places(table, least, ENTRIES) == table + 16);
+    CHECK(!cell_asset_places(table, least - 1, ENTRIES) && !cell_asset_places(table, least, 2));
+    CHECK(!cell_asset_places(table, 15, 0) && !cell_asset_places(catalog, catalog_size, ENTRIES));
+
+    /* What the cell exits with: sv's refusal of an object, the record's
+     * map, a catalog without the slot, a table of another count, a size
+     * that does not hold the places. */
+    open_error = SYS_E_FULL;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_FULL);
+    open_error = 0;
+    map_error = SYS_E_IO;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_IO);
+    map_error = 0;
+    slots[0].blob[0] ^= 1;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_BOUNDS);
+    slots[0].blob[0] ^= 1;
+    memory[OBJECT + 1].rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_RIGHTS);
+    memory[OBJECT + 1].rights = SYS_RIGHT_READ;
+    CHECK(blobs(slots, ENTRIES - 1, bytes, length) == SYS_E_BOUNDS);
+    memory[TABLE].size = least - 1;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == SYS_E_BOUNDS);
+    free(table);
+
+    /* Two slots of one bound catalog open it once. */
+    const struct cell_asset_place twice[ENTRIES] = {
+        { .record = 0, .object = 1 },
+        { .record = 0, .object = 1 },
+        { .record = 0, .object = 1 },
+    };
+    table = table_make(least, ENTRIES, twice);
+    memory[TABLE].bytes = table;
+    memory[TABLE].size = least;
+    opens = 0;
+    CHECK(blobs(slots, ENTRIES, bytes, length) == 0 && opens == 1 && bytes[2] == first + 5);
+    free(table);
+    free(catalog);
+}
+
 int main(void) {
     free(catalog_make(4 * SYS_PAGE_SIZE)); /* the ids and the exact length */
     valid();
     hostile();
+    placed();
     if (failed)
         return 1;
     printf("assets_test: ok\n");

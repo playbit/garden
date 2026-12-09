@@ -1289,6 +1289,8 @@ static const uint8_t ops[] = {
     SYS_OP_PROGRAM_ASSETS,
     SYS_OP_PROGRAM_RESOLVE,
     SYS_OP_PROGRAM_PUBLISH,
+    SYS_OP_ASSETS_BIND,
+    SYS_OP_ASSET_OPEN,
     SYS_OP_EXIT,
     SYS_OP_PANIC,
     SYS_OP_HALT,
@@ -1457,6 +1459,16 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->c = SYS_PAGE_SIZE;
             s->d = out(sizeof(struct sys_program_identity));
             break;
+        case SYS_OP_ASSETS_BIND:
+            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->b = handle(c, SYS_OBJ_MEMORY);
+            s->c = out(2 * sizeof(uint64_t));
+            s->d = b % 3u;
+            break;
+        case SYS_OP_ASSET_OPEN:
+            s->a = handle(c, SYS_OBJ_MEMORY);
+            s->b = b % 4u;
+            break;
         case SYS_OP_CLIPBOARD_OPEN: s->a = handle(c, SYS_OBJ_CLIPBOARD); break;
         case SYS_OP_SPACE_CREATE:
         case SYS_OP_SPACE_OPEN:
@@ -1470,7 +1482,7 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->b = b % 4u;
             break;
         default:
-            s->op = SYS_OP_PROGRAM_PUBLISH + 1u + b;
+            s->op = SYS_OP_ASSET_OPEN + 1u + b;
             s->a = next64();
             s->b = next();
             break;

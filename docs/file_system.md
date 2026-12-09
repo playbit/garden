@@ -576,10 +576,12 @@ filesystem's for an extent it read from last and still has open. Cells
 that map the same body share them. Each stays charged where it was made
 until the last cell that maps the body has ended.
 
-`SHARE_MAP` is not this map. It hashes the whole body and answers with a
-copy of it in one Memory object, of at most `MAP_MAX` bytes. The bytes
-of a [blob constant](#blob-constants-in-g) that the system image does
-not hold reach a program that way.
+`SHARE_GRANT` (39) is this map for a public blob named by its Blob ID. The
+bytes of a [blob constant](#blob-constants-in-g) that the system image
+does not hold reach a program that way. `SHARE_MAP` is not this map. It
+hashes the whole body and answers with a copy of it in one Memory object,
+of at most `MAP_MAX` bytes, for the source cell's `garden blob read` and
+its installation checks.
 
 The bytes stay mapped until the cell ends, and the runtime holds the
 capabilities for that long. The store keeps every sealed blob today. A
@@ -606,8 +608,10 @@ read from before the map, a range's Memory in a client's hands or an open
 draft, the filesystem has no object left. It then answers `Full` to
 whatever needs one, a seal, a range's Memory, or an open, a read or a map
 of a record it does not have open, until a mapping cell ends. A public
-blob's put and its `SHARE_MAP` are among them, so a program with a blob
-constant from outside the system image does not start then. Mapping by
+blob's put, its `SHARE_MAP` and its `SHARE_GRANT` are among them, so a
+program with a blob constant from outside the system image does not start
+then. Each distinct store blob of a started program is one of those
+bodies from the program's start to its end, read or not. Mapping by
 page, an unmap, and a charge that follows the cell that maps each wait
 for a caller that needs them.
 
@@ -647,14 +651,14 @@ the id, retains them and marks the blob public on this instance. It uploads
 nothing. A repeated put of the same bytes gives the same id.
 A public blob is at most `MAP_MAX`, 536,870,848 bytes, what the filesystem
 copies whole into one Memory: a put, an export and a fetch refuse a longer
-one, a fetch before it asks for the body. Memory bounds a blob sooner. A
+one, a fetch before it asks for the body. Memory bounds a put sooner. A
 put gathers the bytes in
-the source cell and copies them once more to hand them over, and a start
-copies a program's blobs into one Memory there, so what bounds both is that
-cell's share of memory beside its compiler tables: with the default 2 GiB of
-guest memory a 6 MiB blob is kept and starts a program, and an 8 MiB put is
-refused. The filesystem's one transfer worker keeps a whole put before it
-takes its next request.
+the source cell and copies them once more to hand them over, so what bounds
+it is that cell's share of memory beside its compiler tables: with the
+default 2 GiB of guest memory a 6 MiB blob is kept, and an 8 MiB put is
+refused. A start copies no blob, so no cell's memory bounds the blobs a
+program starts with. The filesystem's one transfer worker keeps a whole put
+before it takes its next request.
 `garden blob read <id>` writes a blob's bytes to standard output. Source
 finds a blob by id in the system image's public catalog, else among the
 filesystem's public blobs. The MCP tool `garden_blob` offers both
@@ -670,27 +674,49 @@ distributes that catalog of immutable blobs, built from the explicit
 `SYSTEM_ASSETS` list in the Makefile. Init can satisfy an entire manifest
 from it at cold boot, including before the filesystem exists. Such a
 program maps the catalog itself, with no copy. Keep the
-filesystem and its boot dependencies to blobs of the catalog. When the
-catalog lacks a slot, init sends the program's slot ids to the source cell
-in one message. Source
-finds each blob in the catalog or maps it from the filesystem's public
-blobs with `SHARE_MAP` (37). It returns one frozen Memory object: a catalog of the program's slots in
-slot order, in the image catalog's layout. Init recomputes every entry's
-Blob ID from its bytes before starting the cell. G exposes each slot as a slice before global initializers run.
-A named spawn uses its enrolled program's mapping. A same-binary spawn
-inherits the parent's mapping. Init gives Source its own filesystem
-session for the public blob operations, which need no root grant.
+filesystem and its boot dependencies to blobs of the catalog.
+
+When the catalog lacks a slot, init asks the filesystem for each such blob
+with `SHARE_GRANT` (39), on a public-blob session it makes for that one
+launch. The filesystem checks the blob's descriptor against the id and
+that the blob is public. It answers with a READ capability to the Space
+the blob's record is in and the record's size, as a whole-body
+[`map`](#mapping-a-whole-body) does, and with neither for a blob of no bytes.
+It reads none of the body: the body was checked against the descriptor
+when the filesystem kept it. Init reads none either. It writes a blob
+table, one frozen page that places each slot in the image's catalog or in
+a Space, and binds the capabilities to that page in the supervisor
+(`SYS_OP_ASSETS_BIND`), which holds them while the page lives. The
+program's start code opens each one (`SYS_OP_ASSET_OPEN`) and maps it:
+the store's own blocks, read-only, loaded and checked against the store's
+hashes at the first read, shared by every cell that maps the blob and
+copied for none. A program that reads a few bytes of a large blob loads
+the 2 MiB blocks it touches and no more. G exposes each slot as a slice
+before global initializers run. A named spawn uses its enrolled program's
+table. A same-binary spawn inherits the parent's. A session for the
+public blob operations needs no root grant: init makes its own, and gives
+Source one for put, read and its installation checks.
 [Source and build responsibilities](source-build.md) · [G startup](lang.md#handles)
 
 ```mermaid
 flowchart LR
     P["garden blob put"] -->|file bytes| S["source cell"]
     S -->|SHARE_PUT: retain and mark public| F["fs cell"]
-    I["init"] -->|a program's slot ids| S
-    S -->|SHARE_MAP by Blob ID| F
-    S -->|frozen Memory: lengths, then bytes| I
-    I -->|check each id, start with populated slots| C["G cell"]
+    I["init"] -->|SHARE_GRANT by Blob ID| F
+    F -->|the record's Space, READ, and its size| I
+    I -->|ASSETS_BIND: the blob table and its Spaces| V["sv"]
+    I -->|CELL_START with the table| C["G cell"]
+    C -->|ASSET_OPEN each Space, map the store's blocks| V
 ```
+
+Three debts are named here. Init makes one round trip to the filesystem
+for each slot outside the catalog, through its one transfer worker, so a
+start waits behind a put or a fetch in progress. A blob's Space object is
+charged to the filesystem's slot while a started program has it
+([above](#mapping-a-whole-body)), so about a hundred distinct store blobs can
+be in started programs at once. And the supervisor binds at most 96 blob
+tables at a time (`SYS_ASSET_TABLES_MAX`), one for each started or enrolled
+program with a blob outside the catalog.
 
 #### Sharing and retention
 
