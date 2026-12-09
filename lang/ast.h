@@ -201,7 +201,7 @@ struct fmt_rename {
 
 /* A program's blob slots: the distinct ids of the blob constants it reaches.
  * One message from init to source holds them (cell/sys.h, SYS_ASSETS_MAX). */
-#define BLOBS_MAX 120u
+#define BLOBS_MAX 60u
 
 /* One compile: the source, its tokens, its nodes and the rendering, all in
  * one allocation made at start and released at exit. err is where every
