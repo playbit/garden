@@ -475,16 +475,26 @@ const FORMAT_RGBA16FLOAT u32 = 40
 const FORMAT_RGBA8UINT u32 = 25
 const FORMAT_BGRA8UNORM u32 = 27
 
--- GPUBindGroupLayoutEntry with a GPUBufferBindingLayout: binding holds a
--- buffer of the GPUBufferBindingType buffer says, BINDING_, seen by the
--- stages visibility says, the STAGE_ flags added together.
-type BindGroupLayoutEntry = rec binding u32, visibility u64, buffer u32
+-- GPUBindGroupLayoutEntry with a GPUBufferBindingLayout or a
+-- GPUTextureBindingLayout: binding holds a buffer of the
+-- GPUBufferBindingType buffer says, BINDING_, or, buffer 0, a 2D
+-- texture of the GPUTextureSampleType texture says, SAMPLE_, seen by
+-- the stages visibility says, the STAGE_ flags added together.
+type BindGroupLayoutEntry = rec
+  binding u32,
+  visibility u64,
+  buffer u32,
+  texture u32
 
 -- GPUBufferBindingType.
 const BINDING_UNIFORM u32 = 2
 
 const BINDING_STORAGE u32 = 3
 const BINDING_READ_ONLY_STORAGE u32 = 4
+
+-- GPUTextureSampleType: "float", what a texture_2d<f32> a shader loads
+-- or filters is.
+const SAMPLE_FLOAT u32 = 2
 
 -- GPUShaderStage.
 const STAGE_VERTEX u64 = 1

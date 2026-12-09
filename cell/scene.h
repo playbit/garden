@@ -166,11 +166,35 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * line. No one checks the bytes: whoever shows them quotes them. A program
  * says of a secret what it shows of it. */
 
-/* A box's paint: what fills it. */
+/* A box's or a glyph run's paint: what fills it. */
 #define SCENE_PAINT_COLOR 0 /* color */
-/* The part of an image resource that source names, drawn over the box:
- * each pixel of the display takes the mean of the image's it covers. */
+/* A box's. The part of an image resource that source names, drawn over
+ * the box: each pixel of the display takes the mean of the image's it
+ * covers. */
 #define SCENE_PAINT_IMAGE 1
+/* What the effect that effect names makes of color, of the four numbers
+ * of source, of seed and of the scene's time: a box's with no blur, or
+ * that of a glyph run of Inter's. The scene draws it anew at every tick
+ * of its display while the node shows and the effect changes with time,
+ * and tells the client nothing of that. An effect not of the catalog,
+ * and numbers its entry does not take, are refused. */
+#define SCENE_PAINT_EFFECT 2
+
+/* The catalog of effects (docs/ui_plan.md 3.7).
+ *
+ * Bands of light that go from left to right over the display, a wave,
+ * of which a shape shows what falls on it. The shape is filled with
+ * color at source[2] of its alpha, 0 to 1, and at a band's middle at
+ * source[3] of it, in a straight line between over a quarter of a
+ * wavelength either side: half of the wave is band. The wave is
+ * source[1] units long, 1 to 65,536, and one length of it passes a
+ * point in source[0] seconds, 0.125 to 64. Where the bands are is the
+ * display's and the time's and no shape's own: a band's middle is at x
+ * 0 when a period begins by the scene's time, so that every shape of
+ * one period, length and seed shows one wave, the rows of a text among
+ * them. A seed puts a shape's wave seed / 2^32 of a length on. With
+ * source[2] and source[3] the same nothing changes with time. */
+#define SCENE_EFFECT_SHIMMER 1
 
 #define SCENE_NODE_INPUT \
     0x1 /* the node and its subtree take pointer and key events (docs/m5.md 4) */
@@ -338,9 +362,9 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
                            /* group: with SCENE_NODE_OPACITY, its opacity as the alpha */
     uint64_t border_color; /* box: its border's */
     float    border;       /* box: the border's width; 0 for none */
-    uint32_t paint;        /* box: SCENE_PAINT_* */
+    uint32_t paint;        /* box, glyph run: SCENE_PAINT_* */
     float    source[4];    /* IMAGE paint: the part of the image drawn, x, y, w, h */
-                           /* in its pixels */
+                           /* in its pixels; EFFECT paint: the effect's numbers */
     float    scroll_x, scroll_y;   /* group: added to every child's position */
     float    content_w, content_h; /* SCROLL: the content's size */
     float    em;                   /* glyph run: the em's size in units, 1..256 */
@@ -355,7 +379,9 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
     uint32_t said_size;    /* glyph run: the payload's last bytes, the UTF-8 it shows; else zero */
     float    blur;         /* box, COLOR paint, no border: its Gaussian's standard deviation; */
                            /* 0 for a box with an edge */
-    uint32_t reserved[4];  /* zero: what docs/ui_plan.md's later steps name */
+    uint32_t effect;       /* EFFECT paint: SCENE_EFFECT_*; else zero */
+    uint32_t seed;         /* EFFECT paint: what its effect makes of it; else zero */
+    uint32_t reserved[2];  /* zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
@@ -755,6 +781,7 @@ char cell_key_char(uint32_t code, uint32_t modifiers);
 
 _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(offsetof(struct scene_node, blur) == 172, "a node's blur is at 172");
+_Static_assert(offsetof(struct scene_node, effect) == 176, "a node's effect is at 176");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_list) == 8, "a list's header is 8 bytes");

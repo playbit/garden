@@ -83,8 +83,9 @@ global composited int = 0
 -- a scene at rest costs a frame nothing (advance).
 global lively arr 7 bool
 
--- The nodes the last frame left still moving, and one more for each
--- scene a bar of which is still going.
+-- The nodes the last frame left still moving, one more for each scene
+-- a bar of which is still going, and one more for each effect that
+-- changes with time and showed, which draw counts.
 global stillmoving int = 0
 
 fn node k int, id u32 -> int = k * NODES + int id - 1
@@ -375,6 +376,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if r.id == 0 || int r.id > NODES then return BadId
   if !numbers r then return BadNumber
   if !plain r then return BadKind
+  if r.paint == EffectPaint && !fx.valid r.effect r.source then return BadSource
   if r.kind == Cell && cell != NoReason then return cell
   if r.kind == Cell && nodes[node k r.id].used && nodes[node k r.id].firstchild != 0 then return BadParent
   var resource = 0
@@ -410,7 +412,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     if color then {
       let ri = resourceof k r.resource
       if ri < 0 || resources[ri].r.kind != u32 ColorFontResource then return BadResource
-      if r.weight != 0 then return BadSource
+      if r.weight != 0 || r.paint == EffectPaint then return BadSource
       resource = ri + 1
     }
     if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource
@@ -496,21 +498,25 @@ fn numbers r scene.Node -> bool = {
 
 -- Whether every field the node's kind does not name is zero (cell/scene.h,
 -- struct scene_node), a duration without a curve, a bounce without a
--- spring and a resource's name on a node that draws none among them:
--- what a later kind or flag gives
--- a meaning to was never set by a client that did not know it.
+-- spring, a resource's name on a node that draws none, and an effect,
+-- a seed or a source on a node whose paint is none that reads them
+-- among them: what a later kind or flag gives a meaning to was never
+-- set by a client that did not know it. An effect is a box's paint or
+-- a glyph run's.
 fn plain r scene.Node -> bool = {
   let box = r.kind == Box
   let image = box && r.paint == ImagePaint
-  for i in 0..4 { if r.reserved[i] != 0 then return false }
-  if r.blur != 0 && (!box || image || r.border != 0 || r.bordercolor != 0) then return false
+  let shaded = (box || r.kind == GlyphRun) && r.paint == EffectPaint
+  for i in 0..2 { if r.reserved[i] != 0 then return false }
+  if !shaded && (r.effect != 0 || r.seed != 0) then return false
+  if r.blur != 0 && (!box || image || shaded || r.border != 0 || r.bordercolor != 0) then return false
   if r.kind != GlyphRun && r.saidsize != 0 then return false
   for i in 0..4 {
-    if !image && r.source[i] != 0 then return false
+    if !image && !shaded && r.source[i] != 0 then return false
     if !box && r.kind != Cell && r.kind != Group && r.radii[i] != 0 then return false
     if r.kind == Group && (r.w == 0 || r.h == 0) && r.radii[i] != 0 then return false
   }
-  if !box && (r.bordercolor != 0 || r.border != 0 || r.paint != ColorPaint) then return false
+  if !box && (r.bordercolor != 0 || r.border != 0 || r.paint != ColorPaint && !shaded) then return false
   if (r.kind == Cell || r.kind == Surface || r.kind == Canvas || image) && r.color != 0 then return false
   if r.kind == Group && r.color & (if r.flags & NODE_OPACITY != 0 then u64 0x0000FFFFFFFFFFFF else 0xFFFFFFFFFFFFFFFF) != 0 then return false
   if r.kind != Group && (r.scrollx != 0 || r.scrolly != 0) then return false
@@ -576,18 +582,18 @@ fn pack k int = {
 }
 
 -- Whether incoming[0..size] is a display list, and how many draws it
--- has: NoReason, or why it is none. A draw is a BOX of a COLOR paint or
--- a GLYPH_RUN of the bundled face, a node's record by every check a
--- put makes of one, with no id, parent, order, flag or motion; a run
--- is placements alone and says nothing, a draw being in no record of
--- the tree.
+-- has: NoReason, or why it is none. A draw is a BOX or a GLYPH_RUN of
+-- the bundled face, each of a COLOR paint, a node's record by every
+-- check a put makes of one, with no id, parent, order, flag or motion;
+-- a run is placements alone and says nothing, a draw being in no
+-- record of the tree.
 fn listcheck size int -> RefusalReason, int = {
   var off = 0
   var count = 0
   while off < size {
     if size - off < NODE_BYTES then return BadText, 0
     if let r = decode scene.Node incoming[off..off + NODE_BYTES] then {
-      if r.kind != Box && r.kind != GlyphRun || r.kind == Box && r.paint != ColorPaint then return BadKind, 0
+      if r.kind != Box && r.kind != GlyphRun || r.paint != ColorPaint then return BadKind, 0
       if r.id != 0 || r.parent != 0 || r.order != 0 || r.flags != 0 || r.curve != NoCurve then return BadKind, 0
       if !numbers r then return BadNumber, 0
       if !plain r then return BadKind, 0
@@ -2513,6 +2519,14 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- here and is no part of the frame: a frame drawn after its canvas
 -- was given another list shows that one, and one drawn after its
 -- canvas went shows nothing for it (drawsof).
+-- A box or a glyph run of an effect paint is drawn by its entry's
+-- pipeline (std.fx), with what the entry's packer makes of its numbers
+-- at the scene's time, its tick in seconds: the time of the frame is
+-- the store's now, so a frame is drawn at the tick it was placed for.
+-- One whose color has no alpha, or which is faded to nothing, is drawn
+-- as its color. An effect that changes with time and draws inside its
+-- clip is one more of stillmoving, so that whoever draws draws the next
+-- tick too.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
   var pass = f.scopen
   while pass >= 0 {
@@ -2584,6 +2598,12 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       } else i = i + 1
       let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
       if !paint.room most then paint.part g onto
+      let lit = n.paint == EffectPaint && clampalpha n.color >> 48 != 0 && r.fade < 1
+      if lit then {
+        paint.shade (fx.pipeline g n.effect) (fx.pack n.effect n.source n.seed (now[r.slot] * float period / 1000000000.0))
+        let seen = drawnof r f.scale
+        if fx.animates n.effect n.source && seen.x0 < seen.x1 && seen.y0 < seen.y1 then stillmoving = stillmoving + 1
+      }
       if n.kind == Box then {
         let b = paint.Box { x, y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
         if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else paint.box k b (clampalpha n.color) dim
@@ -2608,6 +2628,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           offset = after
         }
       }
+      if lit then paint.shade wgpu.RenderPipeline { } n.source
     }
     paint.fade 0
     if pass >= 0 then paint.part g onto

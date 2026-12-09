@@ -14,17 +14,23 @@
 --     std.paint.part g view                     the last part: the frame is on view
 
 -- The pipeline's two stages. screen is the target's size in pixels, how
--- many pixels a unit of the scene is, and the frame's rounded clips. An instance is rect, the quad on the target in units, x0,
--- y0, x1, y1, already cut to its clip; box, the shape's own x, y, w, h;
--- its corners' radii, from the top left clockwise; colors, the straight
+-- many pixels a unit of the scene is, and the frame's rounded clips. An
+-- instance is rect, the quad on the target in units, x0, y0, x1, y1,
+-- already cut to its clip; box, the shape's own x, y, w, h; its
+-- corners' radii, from the top left clockwise; colors, the straight
 -- RGBA16Float fill and border; params, the border's width and a
--- shadow's blur; source, the
--- texel at the box's origin and how many texels a unit steps; limit, the
--- part of the texture the box may read, x0, y0, x1, y1; and kind, which
--- is the draw (box, image, glyph or outline) with the DIM bit, then the
--- rounded clip the draw is inside, 0 for none. Everything is in units
--- but the texels: the fragment stage multiplies by the scale and finds
--- how much of each pixel a shape covers.
+-- shadow's blur; source, the texel at the box's origin and how many
+-- texels a unit steps, or, of a box or an outline another pipeline
+-- draws, that pipeline's four numbers (shade); limit, the part of the
+-- texture the box may read, x0, y0, x1, y1; and kind, which is the draw
+-- (box, image, glyph or outline) with the DIM bit, then the rounded
+-- clip the draw is inside, 0 for none. Everything is in units but the
+-- texels: the fragment stage multiplies by the scale and finds how
+-- much of each pixel a shape covers.
+--
+-- The fragment stage fs is shaded of the instance's fill, ink: shaded
+-- is the pixel of a shape filled with a premultiplied color, which a
+-- stage of another pipeline (pipeline) finds for itself.
 --
 -- cover is how much of a pixel a box covers, as an area: the part of
 -- the pixel inside the box's rectangle, less, for each corner, what of
@@ -53,7 +59,7 @@
 -- Gaussian's integral summed numerically it is within 0.00054 of full
 -- coverage for a blur of a pixel or more, 0.00215 for half a pixel and
 -- 0.01381 for a quarter (tests.canvas).
-const SHADER str = blob "G65twtYCb5MN7swtv82dyk9vgcfp88YqFLa2jifb8xn6"
+const SHADER str = blob "GCGaPhZfVQsQBLkRv3sQRkYzR7GzsXEFqRkETBDUSEvP"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -121,13 +127,18 @@ const ROUNDS int = 23
 const UNIFORM int = 768
 
 -- The instances staged for the part being drawn, the texture each
--- reads, the frame's screen and origin, and how much is taken from the
--- draws that follow (fade). A part is drawn before the buffer is
--- filled again, and each part after the first loads the target, which
--- keeps the draws' order across parts.
+-- reads and the pipeline that draws it, 0 for the painter's own, the
+-- frame's screen and origin, and of the draws that follow how much is
+-- taken from them (fade) and which pipeline draws them with which four
+-- numbers (shade). A part is drawn before the buffer is filled again,
+-- and each part after the first loads the target, which keeps the
+-- draws' order across parts.
 type Batch = rec
   staged arr 393216 byte,
   groups arr 3072 wgpu.BindGroup,
+  pipes arr 3072 wgpu.RenderPipeline,
+  pipeline wgpu.RenderPipeline,
+  numbers arr 4 f32,
   count int,
   cleared bool,
   screen Screen,
@@ -144,6 +155,7 @@ type Renderer = rec
   queue wgpu.Queue,
   pipeline wgpu.RenderPipeline,
   layout wgpu.BindGroupLayout,
+  plan wgpu.PipelineLayout,
   screen wgpu.Buffer,
   instances wgpu.Buffer,
   sent arr 768 byte,
@@ -167,9 +179,35 @@ type Texture = rec texture wgpu.Texture, view wgpu.TextureView, group wgpu.BindG
 -- with, since a pass needs one bound.
 global blank Texture
 
--- The painter made on the cell's device, for targets of format.
+-- The painter made on the cell's device, for targets of format. Its
+-- layout is written out, the uniform and a texture a shader loads, and
+-- is no pipeline's own: a bind group made with it serves every
+-- pipeline of the painter's (pipeline).
 fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
-  let module = outline.gpu.module g device SHADER
+  var entries = arr 2 wgpu.BindGroupLayoutEntry
+  entries[0] = wgpu.BindGroupLayoutEntry { 0, wgpu.STAGE_VERTEX + wgpu.STAGE_FRAGMENT, wgpu.BINDING_UNIFORM, 0 }
+  entries[1] = wgpu.BindGroupLayoutEntry { 1, wgpu.STAGE_FRAGMENT, 0, wgpu.SAMPLE_FLOAT }
+  var layouts = arr 1 wgpu.BindGroupLayout
+  layouts[0] = wgpu.device.createbindgrouplayout g device entries[0..2]
+  let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 UNIFORM, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
+  renderer = Renderer { format = format, device = device, queue = queue, layout = layouts[0], plan = wgpu.device.createpipelinelayout g device layouts[0..1], screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
+  renderer.pipeline = pipeline g "" "fs"
+  var texel = arr 8 byte
+  blank = picture g 1 1 wgpu.FORMAT_RGBA16FLOAT texel
+}
+
+-- A pipeline of the painter's: its instances, its layout and its
+-- vertex stage, and the fragment stage named entry of its shader with
+-- more after it. The painter's own is fs, with nothing more. Another's
+-- stage, an effect's (std.fx), finds a fill for the pixel and gives it
+-- to the shader's shaded, which makes of it what fs makes of an
+-- instance's color: so every shape, clip, fade and border is that
+-- pipeline's too.
+fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = {
+  var code = buffer byte
+  for c in SHADER { push code c }
+  for c in more { push code c }
+  let module = outline.gpu.module g renderer.device code[0..code.len]
   var buffers = arr 1 wgpu.VertexBufferLayout
   buffers[0] = wgpu.VertexBufferLayout { u64 INSTANCE, wgpu.STEP_INSTANCE, 8 }
   var attributes = arr 8 wgpu.VertexAttribute
@@ -183,13 +221,10 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
   attributes[7] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X4, 112, 7 }
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var targets = arr 1 wgpu.ColorTargetState
-  targets[0] = wgpu.ColorTargetState { format, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } }
-  let pipeline = wgpu.device.createrenderpipeline g device wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] "fs" targets[0..1]
-  let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 UNIFORM, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
+  targets[0] = wgpu.ColorTargetState { renderer.format, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } }
+  let made = wgpu.device.createrenderpipeline g renderer.device wgpu.RenderPipelineDescriptor { layout = renderer.plan, vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] entry targets[0..1]
   wgpu.shadermodule.release g module
-  renderer = Renderer { format = format, device = device, queue = queue, pipeline = pipeline, layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0, screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
-  var texel = arr 8 byte
-  blank = picture g 1 1 wgpu.FORMAT_RGBA16FLOAT texel
+  made
 }
 
 -- A frame onto a target of s, inside the rounded clips rounds, at most
@@ -210,6 +245,8 @@ fn beginat g ref wgpu.Gpu, s Screen, ox f32, oy f32, rounds slice Round = {
   batch.ox = ox
   batch.oy = oy
   batch.fade = 0
+  batch.pipeline = wgpu.RenderPipeline { }
+  for i in 0..4 { batch.numbers[i] = 0 }
   var uniform = arr 768 byte
   store uniform 0 s
   store uniform 16 ox
@@ -227,6 +264,16 @@ fn beginat g ref wgpu.Gpu, s Screen, ox f32, oy f32, rounds slice Round = {
 -- How much is taken from every draw from now on, 0 for nothing and 1
 -- for all of it: what is drawn is multiplied by what is left.
 fn fade v f32 = { batch.fade = v }
+
+-- The pipeline that draws every box and contour from now on, one that
+-- pipeline made, and the four numbers its stage reads as the
+-- instance's source: the zero pipeline, the painter's own, for which
+-- the numbers are nothing. An image and a glyph of a fixed-cell face
+-- read their source for themselves and are the painter's own always.
+fn shade p wgpu.RenderPipeline, numbers arr 4 f32 = {
+  batch.pipeline = p
+  for i in 0..4 { batch.numbers[i] = if p.id == 0 then 0 else numbers[i] }
+}
 
 -- A texture of w by h pixels that a frame is painted onto (beginat, then
 -- part onto its view) and that a later draw reads as an image whose
@@ -311,8 +358,16 @@ fn quad k Clip, x f32, y f32, w f32, h f32, q Instance, group wgpu.BindGroup -> 
   v.h = h
   v.round = u32 k.round
   v.fade = batch.fade
+  let shaded = batch.pipeline.id != 0 && v.kind & 3 == u32 BoxQuad
+  if shaded then {
+    v.srcx = batch.numbers[0]
+    v.srcy = batch.numbers[1]
+    v.stepx = batch.numbers[2]
+    v.stepy = batch.numbers[3]
+  }
   store batch.staged[0..STAGED] (batch.count * INSTANCE) v
   batch.groups[batch.count] = group
+  batch.pipes[batch.count] = if shaded then batch.pipeline else wgpu.RenderPipeline { }
   batch.count = batch.count + 1
   true
 }
@@ -354,8 +409,10 @@ fn contour k Clip, x f32, y f32, box outline.Bounds, ink u64, group wgpu.BindGro
   let m = 1 / batch.screen.scale
   let b = clipto k (x + box.x - m) (y + box.y - m) (box.w + 2 * m) (box.h + 2 * m)
   if b.x0 >= b.x1 || b.y0 >= b.y1 then return
-  store batch.staged[0..STAGED] (batch.count * INSTANCE) Instance { x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, x = x + box.x, y = y + box.y, w = box.w, h = box.h, fill = ink, fade = batch.fade, kind = u32 OutlineQuad | dim, round = u32 k.round }
+  let n = batch.numbers
+  store batch.staged[0..STAGED] (batch.count * INSTANCE) Instance { x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1, x = x + box.x, y = y + box.y, w = box.w, h = box.h, fill = ink, fade = batch.fade, srcx = n[0], srcy = n[1], stepx = n[2], stepy = n[3], kind = u32 OutlineQuad | dim, round = u32 k.round }
   batch.groups[batch.count] = group
+  batch.pipes[batch.count] = batch.pipeline
   batch.count = batch.count + 1
 }
 
@@ -371,16 +428,19 @@ fn part g ref wgpu.Gpu, view wgpu.TextureView = {
   var attachments = arr 1 wgpu.RenderPassColorAttachment
   attachments[0] = wgpu.RenderPassColorAttachment { view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, (if batch.cleared then wgpu.LOAD_LOAD else wgpu.LOAD_CLEAR), wgpu.STORE_STORE }
   let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
-  renderpass.setpipeline g pass renderer.pipeline
   renderpass.setvertexbuffer g pass 0 renderer.instances 0 wgpu.WHOLE_SIZE
+  var with = u32 0
   var i = 0
   while i < batch.count {
     var groupid = batch.groups[i].id
+    let pipe = if batch.pipes[i].id == 0 then renderer.pipeline.id else batch.pipes[i].id
     var j = i + 1
-    while j < batch.count && (batch.groups[j].id == 0 || groupid == 0 || batch.groups[j].id == groupid) {
+    while j < batch.count && batch.pipes[j].id == batch.pipes[i].id && (batch.groups[j].id == 0 || groupid == 0 || batch.groups[j].id == groupid) {
       if groupid == 0 then groupid = batch.groups[j].id
       j = j + 1
     }
+    if pipe != with then renderpass.setpipeline g pass wgpu.RenderPipeline { pipe }
+    with = pipe
     renderpass.setbindgroup g pass 0 (if groupid == 0 then blank.group else wgpu.BindGroup { groupid })
     renderpass.draw g pass 6 (u32 (j - i)) 0 (u32 i)
     i = j
