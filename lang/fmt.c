@@ -889,10 +889,22 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
         }
         case N_CONS:  fmt_cons(f, n, wrap, indent); break;
         case N_BLOCK: fmt_block(f, n, wrap, indent); break;
-        case N_UNARY:
+        case N_UNARY: {
+            /* "--" begins a comment (lang.md 2, "Lexical"), so a minus
+             * before a negation, of a name or of a number, is kept apart
+             * from its minus: "- -x", as "a - -b" is. At this precedence
+             * only a negation begins with a minus: a binary or a range
+             * here is parenthesized, and a number has no sign. */
+            const struct node* a = at(f, e->a);
             put_tok(f, e->tok);
+            if (f->u->toks[e->tok].kind == T_MINUS && a->kind == N_UNARY
+                && f->u->toks[a->tok].kind == T_MINUS)
+            {
+                put_s(f, " ");
+            }
             fmt_expr(f, e->a, P_UNARY, flags, indent);
             break;
+        }
         case N_BINARY: {
             uint32_t tail = tail_set(f, f->u->toks[e->tok].len + 1); /* " op" */
             fmt_expr(f, e->a, prec(f, n), keep, indent);

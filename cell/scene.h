@@ -201,6 +201,9 @@ struct scene_node {              /* 192 bytes, then text_size bytes of UTF-8 or 
  * count records, and the frame number once more right after the last
  * record. A reader takes the header, the records and that trailer; the
  * same frame at both ends is a whole snapshot, else it reads again.
+ * While a write is under way the header's frame is 0 and the rest of the
+ * header is the last whole tree's, written again just before the frame:
+ * a header all zero, as init clears it, is a tree not written yet.
  * Positions are on the display, as the frame drew them: a node's origin
  * after its tile, its ancestors and their scrolls, and its motion. */
 #define SCENE_TREE_NODES_MAX 8192 /* records that fit SCENE_PICTURE with the header and trailer */

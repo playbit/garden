@@ -2302,11 +2302,13 @@ static uint32_t parse_def(struct parser* p) {
 
 /* After an error: to the token after the next ";" that a definition keyword
  * follows, or to the end. Comments on the way are dropped, since a unit
- * with an error is never rendered. */
+ * with an error is never rendered. The next definition starts at depth 0:
+ * a failed one returns from its blocks and brackets without leave(). */
 static void recover(struct parser* p) {
     p->failed = 0;
     p->def = 0;
     p->stmt = 0;
+    p->depth = 0;
     while (kind(p) != T_EOF) {
         if (kind(p) == T_SEMI && starts_def(p, p->pos + 1)) {
             p->pos++;

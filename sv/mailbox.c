@@ -593,9 +593,36 @@ static struct message* oldest_takeable(
     return best;
 }
 
+/* The pull a MSG_RECV with SYS_RECV_IF_SENT left on k's pending send
+ * (op_msg_recv), made as the send completes: one credit on the endpoint
+ * of handle, as the op makes at once behind a send that completed at once,
+ * unless the handle has left k's table or holds RECV no more, or its
+ * record's credits are at their bound. A send may stay pending for as
+ * long as its peer likes, and a handle's value comes back once the table
+ * has gone round its generations (cell/sys.h, SYS_HANDLE): a capability
+ * that took the value since is pulled on only if it is one to the same
+ * endpoint, object, so that no credit goes out on an endpoint the cell
+ * never asked on (sends_forget does as much for the handle a TAKEN
+ * names). The delivery that follows the note finds the credit; the record
+ * moves nowhere, since adding a credit takes no slot. */
+static void pull_after_send(struct cell* k, uint64_t handle, uint32_t object) {
+    struct cap* ep = cap_lookup(&k->caps, handle, SYS_OBJ_CHANNEL);
+    if (ep == NULL || ep->object != object || (ep->rights & SYS_RIGHT_RECV) == 0) {
+        return;
+    }
+    struct receiver* r = cap_receiver(&k->caps, ep);
+    if (r->credit >= SYS_CQ_ENTRIES) {
+        return;
+    }
+    r->counted = 1;
+    r->credit++;
+    r->pull_handle = handle;
+}
+
 /* A send completed, or its message was discarded (docs/mailbox.md 3): the
  * sender, if it is still the cell that sent, is owed the event, which
- * mailbox_deliver puts on its CQ as its notes' turn comes. */
+ * mailbox_deliver puts on its CQ as its notes' turn comes, and the pull
+ * that rode with the send is made (pull_after_send). */
 static void note_push(const struct message* m, uint32_t kind) {
     if (m->sender >= sv_cell_count) {
         return; /* sv's own message: nobody waits for it */
@@ -614,6 +641,9 @@ static void note_push(const struct message* m, uint32_t kind) {
     n->handle = m->sender_handle;
     n->seq = m->seq;
     k->note_count++;
+    if (m->then_pull != 0) {
+        pull_after_send(k, m->then_pull, m->then_object);
+    }
     deliver_and_wake(k);
 }
 
@@ -1237,6 +1267,8 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         }
         m->pending = 1;
         c->pending++;
+        c->send_waits = m;
+        c->send_waits_seq = seq;
         result = (int64_t)seq;
     }
     /* The handles leave after the offer, so that a refusal leaves them
@@ -1253,9 +1285,15 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
  * counted there from now (Decision 5 of docs/mailbox.md 13: standing by
  * default, counted by opt-in, for good); with SYS_RECV_CANCEL and b = 0,
  * its credits cleared. What the credits let it take is delivered now, so
- * that a WAIT in the same doorbell finds it. */
+ * that a WAIT in the same doorbell finds it. With SYS_RECV_IF_SENT, the
+ * pull follows the latest MSG_SEND of this doorbell that no such MSG_RECV
+ * followed yet: made now if the send completed at once (serve_slots,
+ * send_done) or since, left on its message if it is pending, to be made
+ * when the send completes (note_push), and nothing if it was refused or
+ * there is none, once the slot is found well formed, b = 1. */
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
-    if ((s->c | s->d | s->e | s->f) != 0 || (s->flags & ~(uint32_t)SYS_RECV_CANCEL) != 0) {
+    const uint32_t flags = SYS_RECV_CANCEL | SYS_RECV_IF_SENT;
+    if ((s->c | s->d | s->e | s->f) != 0 || (s->flags & ~flags) != 0 || s->flags == flags) {
         return SYS_E_INVALID;
     }
     struct cap* ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
@@ -1281,6 +1319,23 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     }
     if (r->credit + s->b > SYS_CQ_ENTRIES) {
         return SYS_E_INVALID; /* a cell cannot hold more events than its CQ */
+    }
+    if ((s->flags & SYS_RECV_IF_SENT) != 0) {
+        if (s->b != 1) {
+            return SYS_E_INVALID; /* a pending send's message holds one credit's pull */
+        }
+        struct message* m = c->send_waits;
+        int             done = c->send_done;
+        c->send_done = 0;
+        c->send_waits = NULL;
+        if (m != NULL && m->pending && m->seq == c->send_waits_seq) {
+            m->then_pull = s->a; /* its TAKEN or CLOSED makes the pull */
+            m->then_object = ep->object;
+            return 0;
+        }
+        if (!done && m == NULL) {
+            return 0; /* nothing was sent, or the send was refused */
+        }
     }
     /* Closed for receivers and drained at the pull: nothing will ever
      * come (docs/mailbox.md 2), so the credits become the CLOSED event
