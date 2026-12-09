@@ -247,7 +247,7 @@ source files.
 | Boot state | The end of the first GiB contains the guarded native stack, completion queue, boot info and submission ring. |
 | Shared Memory objects | Windows start at `0x0080_0000_0000`. |
 | Data stacks | Sparse, guarded ranges start at 1 TiB. |
-| Persistent heap and spaces | Fixed heap at `0x0000_8000_0000_0000`, with other space mappings starting 1 TiB above it. |
+| Persistent heap and spaces | Fixed heap at `0x0000_8000_0000_0000`, with other space mappings starting 1 TiB above it and a TiB for store records kept as extents starting 2 TiB above it. |
 
 The runtime enters the flat binary at its RAM base with the boot-info address
 in `x0`. Pointers passed to ring operations must name committed cell RAM.

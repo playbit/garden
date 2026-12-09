@@ -3913,11 +3913,11 @@ static int64_t pin_request(const struct init_request* q) {
  * (start_home); a test run's line names it with the same word. */
 #define ROOT_ROLES 14
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=",   "replicator=", "source=",   "gpu=",   "home=",      "quic=",
+    "compositor=", "gateway=",   "replicator=", "source=",   "gpu=",   "home=",       "quic=",
     "gardenap=",   "clipboard=", "fs=",         "fsclient=", "vault=", "storeowner=", "llm="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway",   "replicator", "source",   "gpu",   "home",      "quic",
+    "compositor", "gateway",   "replicator", "source",   "gpu",   "home",       "quic",
     "gardenap",   "clipboard", "fs",         "fsclient", "vault", "storeowner", "llm"
 };
 #define ROLE_COMPOSITOR  0

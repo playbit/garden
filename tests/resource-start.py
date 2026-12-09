@@ -87,7 +87,11 @@ def main():
     def many_blobs(temp, base):
         # Every slot a program may have, each from the store: 60 distinct
         # 512 KiB blobs, 30 MiB that no cell copies. The program reads the
-        # first and the last byte of each where the store's blocks are mapped.
+        # first and the last byte of each where the store's blocks are mapped,
+        # then the first blob's again. It holds 50 Memory objects throughout:
+        # with the 60 objects of its blob table they leave its slot's 128 no
+        # room for 60 extents open at once, so it ends unless its runtime
+        # closes the extent opened first, which the last read opens again.
         tree = temp / "many"
         tree.mkdir()
         (tree / ".base").write_text(base + "\n")
@@ -99,8 +103,13 @@ def main():
         (tree / "heavy.g").write_text(
             ''.join(f'const R{i} str = blob "{blob}"\n' for i, blob in enumerate(ids))
             + 'fn main = {\n'
+            + ''.join(f'  let m{i} = memcreate 4096\n' for i in range(50))
             + ''.join(f'  assert R{i}.len == 524288 && int R{i}[0] == {i} && int R{i}[524287] == {255 - i}\n'
                       for i in range(60))
+            + '  assert int R0[0] == 0 && int R0[524287] == 255\n'
+            + '  var held = 0\n'
+            + ''.join(f'  if let k = m{i} then {{ held = held + 1 + 0 * memsize k }}\n' for i in range(50))
+            + '  assert held == 50\n'
             + '  print "heavy: 60 blobs read\\n"\n}\n')
         garden("src", "import", tree)
         success("run", "heavy.main", (tree / ".base").read_text().strip())
