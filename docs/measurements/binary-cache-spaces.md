@@ -17,7 +17,7 @@ that load makes of it. The comparisons hold because the two builds ran
 turn and turn about.
 
 - **Before**: `main` at f4c0c941: its init, gateway and `garden`.
-- **After**: this change at 25cf5b78. `sv` is the same file in both
+- **After**: this change on that commit. `sv` is the same file in both
   builds, byte for byte, and so is `tests/hello`.
 
 ## A push, and the start that follows it
