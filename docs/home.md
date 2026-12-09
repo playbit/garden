@@ -435,16 +435,19 @@ ring is of `scene`.
   wrap to the width it is given, or be cut with three dots where it is
   longer than its box.
 - `icon`: one image of the icon atlas.
-- `show`: a box with no children that shows another client's picture,
-  the client of a cell, which the compositor draws there at the box's
-  size, that client's tile, dimmed (grey, at half its brightness) when
-  asked, as for a paused cell. Only a home may show one, and one box a
-  cell: Home has the whole display, and another client is on screen
-  only where Home shows it (docs/m4.md 1, "The forest").
+- `outline`: a closed path of lines and quadratic curves that the
+  program prepared, in one ink (`std.ui.vector`).
 - `canvas`: a rectangle of a fixed size that a block draws in freely
   (below, "Canvases").
 - `image`: pixels of the program's own at the size it is given
   (below, "Images").
+
+A box with no children can show another client's picture instead
+(`std.ui.show`): the client of a cell, which the compositor draws there
+at the box's size, that client's tile, dimmed (grey, at half its
+brightness) when asked, as for a paused cell. Only a home may show one,
+and one box a cell: Home has the whole display, and another client is
+on screen only where Home shows it (docs/m4.md 1, "Placement").
 
 **Sizes.** Each axis of an element is `fixed n`, `hug` (its content's
 size) or `fill` (a share of what the parent has left). A box may name
@@ -546,7 +549,7 @@ frame: the next description draws it again.
 [The kit's rules for a canvas](../src/tests/uicanvas.g)
 
 **What waits shimmers.** `std.ui.shimmer { ... }` describes its block
-with the scene's shimmer for a paint (docs/m4.md 4): each text's glyphs
+with the scene's shimmer for a paint (docs/m4.md 5.2): each text's glyphs
 of Inter and each box's fill in it is its colour at four tenths of its
 alpha, with bands of all of it that go from left to right, 240 units
 wide and a second and a half apart. The scene keeps the time and draws
@@ -1124,9 +1127,10 @@ the ref name from the thread number (section 3).
 
 ## 8) Trying it
 
-`tools/build-app.sh sys.home.main` builds Home. Its line is at the top
-of `src/sys/home.g`: the desktop with `home=<cell>`, a gateway and a
-source cell, whose graph `garden src import src` fills. `garden shot`
+`tools/build-app.sh sys.home.main` builds Home. Its line is in
+[the run guide](running.md#choose-a-run): the desktop with
+`home=<cell>`, a gateway and a source cell, whose graph
+`garden src import src` fills. `garden shot`
 gives the picture and `garden input -f tests/home-live.input` walks the
 screens; with no gateway on the line Home shows the sample, which
 `tests/home.input` walks. The shipping checks also exercised the layout
