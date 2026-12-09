@@ -1270,24 +1270,34 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             return ToolResult(lines: ["\(put.id): \(put.bytes) bytes of \(path)"], structured: ["id": put.id, "bytes": put.bytes])
         }
         guard let id = try a.string("id") else { throw RPCError(-32602, "id: the Blob ID, base58") }
-        // The file is opened, and emptied, when the first bytes are here, so a
-        // read that is refused leaves what path held; one that fails later
-        // leaves the file incomplete and says so.
-        var file: FileHandle?
-        func opened() throws -> FileHandle {
-            if let file { return file }
-            let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
-            if fd < 0 { throw Failure("\(path): cannot write the file") }
-            let made = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            file = made
-            return made
+        // Into a file of its own beside the destination, which takes the
+        // destination's place once every byte is there and makes the id: a
+        // read that fails leaves what path held. A link is followed, and a
+        // file that is there keeps its mode and must be one this may write.
+        var target = path
+        if let real = realpath(path, nil) {
+            target = String(cString: real)
+            free(real)
         }
+        let mask = umask(0)
+        umask(mask)
+        var mode = 0o666 & ~mask
+        var info = stat()
+        if stat(target, &info) == 0 {
+            guard info.st_mode & S_IFMT == S_IFREG, access(target, W_OK) == 0 else { throw Failure("\(path): cannot write the file") }
+            mode = info.st_mode & 0o7777
+        }
+        var part = Array((target + ".XXXXXX").utf8CString)
+        let fd = mkstemp(&part)
+        guard fd >= 0 else { throw Failure("\(path): cannot write the file") }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         let count: Int
         do {
-            count = try blobRead(try connection(try a.instance), id) { try opened().write(contentsOf: Data($0)) }
-            _ = try opened() // a blob of no bytes
-        } catch let e as Failure where file != nil {
-            throw Failure("\(e.message); \(path) is incomplete", lost: e.lost)
+            count = try blobRead(try connection(try a.instance), id) { try file.write(contentsOf: Data($0)) }
+            guard fchmod(fd, mode) == 0, rename(part, target) == 0 else { throw Failure("\(path): cannot write the file") }
+        } catch {
+            unlink(part)
+            throw error
         }
         return ToolResult(lines: ["\(path): \(count) bytes of \(id)"], structured: ["bytes": count])
     case "garden_threads":
