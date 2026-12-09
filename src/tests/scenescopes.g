@@ -20,7 +20,7 @@
 -- run: scenescopes: a picture that grew past its target's side had a larger one, a group with a picture inside one with a picture was drawn at a quarter, and of nine groups that each need a picture the ninth was drawn with its opacity on each box
 -- run: scenescopes: a run of two glyphs that overlap under a group at a half was drawn at a half with no picture, three quarters where they overlap, and with a box beside them in a picture, the same <n> pixels inked and none past a half
 -- run: scenescopes: a picture after a picture in a picture, all under a group at a half that has none, was drawn as a picture, a quarter where its two boxes overlap and where they do not
--- run: scenescopes: the picture of a group in a tile inside two rounded clips, and inside three, was the same pixels at the tile's round corner when the frame had no picture left for the tile as when it had one
+-- run: scenescopes: the picture of a group in a tile inside two rounded clips, and inside three, and of one there with round corners of its own, was the same pixels at the tile's round corner when the frame had no picture left for the tile as when it had one
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -472,12 +472,13 @@ fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
 -- The frames the test shows, one after another: main draws each from
 -- one place, since what draws a frame is compiled into every place
 -- that calls it, and is large.
-const STEPS int = 21
+const STEPS int = 23
 
 -- How many pixels the run of steps 14 and 15 inked in the first.
 global inked int = 0
 
--- The alpha of each pixel of the frame before, for steps 18 and 20.
+-- The alpha of each pixel of the frame before, for steps 18, 20 and
+-- 22.
 global kept arr 8192 float
 
 -- Scene 0 with two rounded groups, one in the other, a third in them
@@ -486,8 +487,11 @@ global kept arr 8192 float
 -- In scene 2 a group at a half over two boxes that overlap, at the
 -- node's corner, and pictures - 1 small groups of the same kind beside
 -- it. A frame has eight pictures: with eight in scene 2 the node has
--- none, and a deep one's group has none with seven.
-fn tiled pictures int, deep bool = {
+-- none, and a deep one's group has none with seven. The group at the
+-- node's corner clips at round corners of its own when own: its rows
+-- name its corners and the node's, which a frame that has no picture
+-- for the node cuts its picture by.
+fn tiled pictures int, deep bool, own bool = {
   use std.scene std.scene.store
   cleared ()
   for id in 1..30 { let _ = store.delete 0 (u32 id) }
@@ -496,7 +500,7 @@ fn tiled pictures int, deep bool = {
   if deep then assert put scene.Node { id = 3, parent = 2, kind = scene.Group, w = 120, h = 64, radii = scene.round 2 }
   assert put scene.Node { id = 4, parent = (if deep then 3 else 2), kind = scene.Cell, x = 10, y = 4, w = 100, h = 56, radii = scene.round 20, cell = 12 }
   store.mounts[2] = store.Mount { 0, 4 }
-  assert putin 2 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  if own then assert putin 2 scene.Node { id = 1, kind = scene.Group, w = 50, h = 40, radii = scene.round 12, flags = scene.NODE_OPACITY, color = HALF } else assert putin 2 scene.Node { id = 1, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
   assert putin 2 scene.Node { id = 2, parent = 1, kind = scene.Box, w = 40, h = 40, color = WHITE }
   assert putin 2 scene.Node { id = 3, parent = 1, kind = scene.Box, order = 1, x = 10, w = 40, h = 40, color = WHITE }
   for q in 0..pictures - 1 {
@@ -614,7 +618,7 @@ fn before step int = {
   } else if step == 16 then {
     for id in 1..4 { let _ = store.delete 0 (u32 id) }
     nested 0
-  } else if step >= 17 then tiled (7 + (step - 17) % 2) (step >= 19)
+  } else if step >= 17 then tiled (7 + (step - 17) % 2) (step == 19 || step == 20) (step >= 21)
 }
 
 -- What frame step must have shown.
@@ -690,12 +694,12 @@ fn after step int = {
     assert alpha 61 9 == 0.25 && alpha 56 9 == 0.25 && alpha 66 9 == 0.25 && pixel 52 9 == 0 && pixel 70 9 == 0
     assert alpha 11 9 == 0.25 && alpha 20 20 == 0.25 && pixel 30 9 == 0
     print "scenescopes: a picture after a picture in a picture, all under a group at a half that has none, was drawn as a picture, a quarter where its two boxes overlap and where they do not\n"
-  } else if step == 17 || step == 19 then {
+  } else if step == 17 || step == 19 || step == 21 then {
     var used = 0
     for q in 0..frame.scopen { if frame.scopes[q].used then used = used + 1 }
-    assert used == 8 && alpha 40 20 == 0.5 && alpha 16 9 > 0.33 && alpha 16 9 < 0.4
+    assert used == 8 && alpha 40 20 == 0.5 && alpha 16 9 > 0.33 && alpha 16 9 < 0.4 && alpha 59 43 == (if step == 21 then 0 else 0.5)
     for q in 0..8192 { kept[q] = alpha (q % W) (q / W) }
-  } else if step == 18 || step == 20 then {
+  } else if step == 18 || step == 20 || step == 22 then {
     var used = 0
     for q in 0..frame.scopen { if frame.scopes[q].used then used = used + 1 }
     assert used == 8 && frame.scopen == 8
@@ -708,7 +712,7 @@ fn after step int = {
       }
     }
     assert most < 0.004
-    if step == 20 then print "scenescopes: the picture of a group in a tile inside two rounded clips, and inside three, was the same pixels at the tile's round corner when the frame had no picture left for the tile as when it had one\n"
+    if step == 22 then print "scenescopes: the picture of a group in a tile inside two rounded clips, and inside three, and of one there with round corners of its own, was the same pixels at the tile's round corner when the frame had no picture left for the tile as when it had one\n"
   } else {
     var used = 0
     for q in 0..frame.scopen { if frame.scopes[q].used then used = used + 1 }
