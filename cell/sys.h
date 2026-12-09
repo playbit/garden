@@ -1404,15 +1404,20 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
      * each, in bytewise order of their ids. Read entries with memcpy: the
      * flat bytes need not be aligned. */
     #define SYS_ASSET_MAGIC "GRNAS02"
-    /* Blob slots per G program. 120 * 32 bytes of ids is within SYS_MSG_MAX. */
-    #define SYS_ASSETS_MAX 120
+    /* Blob slots per G program. A store blob costs the slot a program starts
+     * in two objects (SYS_OBJECTS_SHARE): its Space bound to the program's
+     * blob table, and the extent the cell opens to map one of 16 MiB or less
+     * (cell/record.c, map_extents). 60 of them, the table, the heap and the
+     * store take 123 of a slot's 128. 60 * 32 bytes of ids is within
+     * SYS_MSG_MAX. */
+    #define SYS_ASSETS_MAX 60
     /* The objects of one blob table: a Space for a slot, and the image's
      * catalog for all the slots it holds. */
     #define SYS_ASSET_OBJECTS_MAX SYS_ASSETS_MAX
     /* The blob tables with objects bound at once: one for each cell init
      * wires (apps/init.c, INIT_CELLS_MAX) and each program of the catalog
      * (SYS_PROGRAMS_MAX), since a table lives as long as the cells started
-     * with it. sv keeps 484 bytes a table, 46 KiB in all. */
+     * with it. sv keeps 248 bytes a table, 23 KiB in all. */
     #define SYS_ASSET_TABLES_MAX 96
 struct sys_asset_slot {
     uint8_t blob[32]; /* Blob ID: SHA-256 of the blob's descriptor, both times zero */
@@ -1425,6 +1430,7 @@ _Static_assert(
     sizeof(struct sys_asset_slot) == 32 && sizeof(struct sys_asset_footer) == 16
         && SYS_ASSETS_MAX * sizeof(struct sys_asset_slot) <= SYS_MSG_MAX,
     "flat image blob layout");
+_Static_assert(2 * SYS_ASSETS_MAX + 3 <= SYS_OBJECTS_SHARE, "a program's store blobs fit its slot");
 
 struct sys_program_key {
     uint8_t code[32], boot[32]; /* semantic code hash and structural boot type hash */

@@ -751,9 +751,13 @@ object of the share that takes the table, with it: the started cell's
 slot, until the table goes or, once that cell has ended, a later start or
 the catalog takes it, or init's for a boot-line or published program, for
 the boot. While init writes a table, no share pays for its objects; the
-supervisor lends the room for one table's, 120. So a program with 120
-store blobs takes 121 of its slot's 128 objects when it starts, and a
-start passes over a free slot without that room. Init's share bounds the
+supervisor lends the room for one table's, 60. A cell maps a blob through
+its extents, one Space for each 16 MiB, each an object of its slot, so a
+store blob costs the slot a program starts in two objects at least. A
+program has at most 60 store blobs (`SYS_ASSETS_MAX`): with its table,
+heap and store they take 123 of the slot's 128. A start brings the table
+and what is bound to it, and passes over a free slot without room for
+them. Init's share bounds the
 store blobs of boot-line and published programs, together with init's
 own objects. Init publishes a program when a cell's named spawn asks for
 one outside the catalog, so a cell that spawns programs with many store
