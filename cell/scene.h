@@ -60,6 +60,14 @@
 /* How far inside the display's edges the compositor keeps a surface, in
  * units: a menu at an edge is still seen to end. */
 #define SCENE_SURFACE_EDGE 4.0f
+/* A canvas's display list at most, a quarter of the ring: 1,365 boxes, a
+ * chart's marks, in a record the ring takes at any head once the
+ * compositor has read what was before it, with room beside it for the
+ * frame's other records. And the lists of one client's canvases in all,
+ * as much as its ring: what the compositor keeps of each client's draws
+ * beside its nodes. */
+#define SCENE_LIST_MAX   SYS_U64(0x40000)
+#define SCENE_LISTS_SIZE SYS_U64(0x100000)
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -132,6 +140,17 @@
  * keeps the pointer until it is up, and a key held since then goes on to
  * its client (docs/m5.md 4). */
 #define SCENE_NODE_SURFACE 7
+/* CANVAS: a rectangle of w x h that shows what its program draws in it
+ * freely: the draws of its display list, in the list's order, each from
+ * the node's origin, clipped to w x h. The list is the node's, given by
+ * a record of its own (SCENE_RECORD_NODE_LIST) and replaced whole by
+ * the next: a canvas with none draws nothing, and a put of the node
+ * that moves or sizes it keeps the list. A draw has no id, no state and
+ * no motion and takes no input: the canvas takes the pointer by its
+ * rectangle, as a box does, where it says INPUT. A canvas with more
+ * than one draw is taken to draw over itself, so one inside a group
+ * with an opacity is in that group's picture ("Scopes"). */
+#define SCENE_NODE_CANVAS 8
 struct scene_placement {
     uint32_t id;
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
@@ -349,7 +368,8 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
  * header is the last whole tree's, written again just before the frame:
  * a header all zero, as init clears it, is a tree not written yet.
  * Positions are on the display, as the frame drew them: a node's origin
- * after its tile, its ancestors and their scrolls, and its motion. */
+ * after its tile, its ancestors and their scrolls, and its motion. A
+ * canvas is one record, its rectangle: its draws are not in the tree. */
 #define SCENE_TREE_NODES_MAX 8192 /* records that fit SCENE_PICTURE with the header and trailer */
 /* A record's tile for a client the home does not show: it comes after the
  * clients shown, each node not visible, its origin from 0, 0. */
@@ -429,6 +449,7 @@ struct scene_ring {
 #define SCENE_RECORD_NODE_DELETE 2 /* a uint32_t id: the node and its subtree go */
 #define SCENE_RECORD_PAD         3 /* nothing: fills the ring to its end */
 #define SCENE_RECORD_NODE_STATE  4 /* a struct scene_state: how a node looks in a state */
+#define SCENE_RECORD_NODE_LIST   5 /* a struct scene_list and its draws: what a canvas shows */
 
 /* States. A node that takes input is hovered while the pointer is on it,
  * and pressed while a button that went down on it is held; while one is
@@ -472,6 +493,29 @@ struct scene_state {    /* 40 bytes */
     uint32_t reserved;  /* zero */
     uint64_t color;     /* as a node's */
     float    source[4]; /* as a node's */
+};
+
+/* Display lists. A list is draws alone, in order: what a node is without
+ * an id, a parent, an order and a motion (docs/ui_plan.md 3.2). Each is
+ * a struct scene_node and the text_size bytes after it, the two padded
+ * to 16, so a draw is at a multiple of 16 from the list's start. A draw
+ * is a BOX of a COLOR paint, or a GLYPH_RUN of the bundled face, with
+ * the fields a node of its kind has and those it may carry: its x, y
+ * are from the canvas's origin, and its id, parent, order, flags, curve
+ * and duration_ms are zero, as every field its kind does not name is.
+ * The compositor keeps a copy: the record's bytes are the client's
+ * again once it has read them. An empty list, size 0, is no draws. A
+ * canvas's delete, or a put of it as another kind, takes its list.
+ *
+ * A list that is refused leaves the canvas the list it had. The reason
+ * is ID for a list of no node; KIND for a node that is no canvas, and
+ * for a draw that is no box of a COLOR paint and no glyph run; TEXT for
+ * a list past SCENE_LIST_MAX or one that is no whole number of draws;
+ * FULL for one that takes the client's lists past SCENE_LISTS_SIZE; and
+ * what a node of a draw's fields would be refused with. */
+struct scene_list { /* 8 bytes, then size bytes of draws */
+    uint32_t id;    /* the node, which is there and a CANVAS */
+    uint32_t size;  /* the draws' bytes: 0..SCENE_LIST_MAX, a whole number of draws */
 };
 
 struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
@@ -708,6 +752,7 @@ _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(offsetof(struct scene_node, blur) == 172, "a node's blur is at 172");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
+_Static_assert(sizeof(struct scene_list) == 8, "a list's header is 8 bytes");
 _Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
 _Static_assert(

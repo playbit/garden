@@ -12,6 +12,7 @@
 --
 --     std.scene.store.put k record bytes at cell      a node into scene k, or why not
 --     std.scene.store.delete k id                     a node and its subtree out of it
+--     std.scene.store.list k id bytes start size      a canvas's display list, or why not
 --     std.scene.store.admit k resource bytes room     a resource scene k sent into the table
 --     std.scene.store.open f id scale ux uy           frame f begun, empty
 --     std.scene.store.setperiod ns                    the display's period, motions under way kept in time
@@ -36,9 +37,13 @@ const IMAGE_SIDE_MAX u32 = 8192
 -- below): cur, the 18 numbers of it that move as the last frame had
 -- them, which are the record's when it is at rest; and for each track
 -- under way, where its numbers began, how fast they then went in
--- units a second, vel, and the track.
+-- units a second, vel, and the track. A canvas has its display list
+-- among its scene's (lists): where, how many bytes and how many draws.
 type Node = rec
   n scene.Node,
+  listat int,
+  listlen int,
+  listn int,
   lifetime u64,
   firstchild u16,
   nextsibling u16,
@@ -109,6 +114,8 @@ fn clearnodes k int = {
     unstyle (k * NODES + i)
     nodes[k * NODES + i] = Node { n = scene.Node { kind = Group } }
   }
+  lists[k].end = 0
+  lists[k].live = 0
 }
 
 -- ---- The tree ----
@@ -213,6 +220,7 @@ fn freesubtree k int, id u32 = {
     nodes[i].firstchild = 0
     nodes[i].nextsibling = 0
     unstyle i
+    unlist i
     for s in 0..SCENES {
       if mounts[s].scene == k && int mounts[s].node == i - k * NODES + 1 then mounts[s].node = 0
     }
@@ -437,6 +445,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
   if same then was = look i nodes[i].n else {
     if nodes[i].used then repoint k r.id false
     unstyle i
+    unlist i
     nodes[i].cur = pose r
     nodes[i].tracks = arr 5 Track
     nodes[i].moving = false
@@ -507,17 +516,123 @@ fn plain r scene.Node -> bool = {
     if r.kind == Group && (r.w == 0 || r.h == 0) && r.radii[i] != 0 then return false
   }
   if !box && (r.bordercolor != 0 || r.border != 0 || r.paint != ColorPaint) then return false
-  if (r.kind == Cell || r.kind == Surface || image) && r.color != 0 then return false
+  if (r.kind == Cell || r.kind == Surface || r.kind == Canvas || image) && r.color != 0 then return false
   if r.kind == Group && r.color & (if r.flags & NODE_OPACITY != 0 then u64 0x0000FFFFFFFFFFFF else 0xFFFFFFFFFFFFFFFF) != 0 then return false
   if r.kind != Group && (r.scrollx != 0 || r.scrolly != 0) then return false
   if r.flags & NODE_SCROLL == 0 && (r.contentw != 0 || r.contenth != 0) then return false
   if r.kind != GlyphRun && (r.em != 0 || r.weight != 0) then return false
   if r.kind == Text && (r.w != 0 || r.h != 0) then return false
   if r.curve == NoCurve && r.duration != 0 || r.curve != Spring && r.bounce != 0 then return false
-  if r.kind == Group || r.kind == Cell || r.kind == Surface || box && !image then {
+  if r.kind == Group || r.kind == Cell || r.kind == Surface || r.kind == Canvas || box && !image then {
     for i in 0..32 { if r.resource[i] != 0 then return false }
   }
   r.kind == Cell || r.cell == 0
+}
+
+-- ---- Display lists (cell/scene.h, "Display lists") ----
+
+-- The bytes of a scene's lists in all, and of one list (cell/scene.h,
+-- SCENE_LISTS_SIZE, SCENE_LIST_MAX).
+const LISTS int = 1048576
+
+const LIST_MAX int = 262144
+
+-- The lists of a scene's canvases, one after another in bytes up to
+-- end, each where its node says, and how many of those bytes are a
+-- canvas's still, live: a list that was replaced, or whose canvas
+-- went, stays where it was until the room is wanted (pack).
+type Lists = rec bytes arr 1048576 byte, end int, live int
+
+global lists arr 7 Lists
+
+-- A list as it came, read once from bytes that are their sender's to
+-- change and checked here before any of it is kept; and where a
+-- scene's lists are put in order while they are packed.
+global incoming arr 262144 byte
+
+global packing arr 1048576 byte
+
+-- Node i has no list any more.
+fn unlist i int = {
+  lists[i / NODES].live = lists[i / NODES].live - nodes[i].listlen
+  nodes[i].listat = 0
+  nodes[i].listlen = 0
+  nodes[i].listn = 0
+}
+
+-- Scene k's lists moved to the start of its bytes, in the order of
+-- their nodes: what was between them is room again.
+fn pack k int = {
+  var end = 0
+  for i in k * NODES..(k + 1) * NODES {
+    if nodes[i].listlen != 0 then {
+      for t in 0..nodes[i].listlen { packing[end + t] = lists[k].bytes[nodes[i].listat + t] }
+      nodes[i].listat = end
+      end = end + nodes[i].listlen
+    }
+  }
+  for t in 0..end { lists[k].bytes[t] = packing[t] }
+  lists[k].end = end
+}
+
+-- Whether incoming[0..size] is a display list, and how many draws it
+-- has: NoReason, or why it is none. A draw is a BOX of a COLOR paint or
+-- a GLYPH_RUN of the bundled face, a node's record by every check a
+-- put makes of one, with no id, parent, order, flag or motion.
+fn listcheck size int -> RefusalReason, int = {
+  var off = 0
+  var count = 0
+  while off < size {
+    if size - off < NODE_BYTES then return BadText, 0
+    if let r = decode scene.Node incoming[off..off + NODE_BYTES] then {
+      if r.kind != Box && r.kind != GlyphRun || r.kind == Box && r.paint != ColorPaint then return BadKind, 0
+      if r.id != 0 || r.parent != 0 || r.order != 0 || r.flags != 0 || r.curve != NoCurve then return BadKind, 0
+      if !numbers r then return BadNumber, 0
+      if !plain r then return BadKind, 0
+      if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor, 0
+      if int r.textsize > TEXT_MAX || r.kind != GlyphRun && r.textsize != 0 then return BadText, 0
+      let run = off + NODE_BYTES
+      let whole = (NODE_BYTES + int r.textsize + 15) / 16 * 16
+      if whole > size - off then return BadText, 0
+      if r.kind == GlyphRun then {
+        text.fontinit ()
+        if !samename r.resource text.fontname then return BadResource, 0
+        if r.em < 1 || r.em > 256 || r.weight > u32 (2 * text.variation.ONE) then return BadSource, 0
+        if r.saidsize >= r.textsize || int (r.textsize - r.saidsize) % PLACEMENT != 0 then return BadText, 0
+        for j in 0..int (r.textsize - r.saidsize) / PLACEMENT {
+          if load u32 incoming (run + j * PLACEMENT) >= u32 text.inter.GLYPHS then return BadSource, 0
+        }
+      }
+      off = off + whole
+      count = count + 1
+    } else return BadKind, 0
+  }
+  NoReason, count
+}
+
+-- Canvas id of scene k given the display list v[start..start + size] in
+-- place of the one it had: NoReason, or the reason it is refused for,
+-- the canvas keeping the list it had. v is its sender's to change, so
+-- the list is copied once, checked as the copy and kept as it.
+fn list k int, id u32, v slice byte, start int, size int -> RefusalReason = {
+  let i = nodeof k id
+  if i < 0 then return BadId
+  if nodes[i].n.kind != Canvas then return BadKind
+  if size < 0 || size > LIST_MAX || start < 0 || start > v.len - size then return BadText
+  for t in 0..size { incoming[t] = v[start + t] }
+  let reason, count = listcheck size
+  if reason != NoReason then return reason
+  if lists[k].live - nodes[i].listlen + size > LISTS then return BadFull
+  unlist i
+  if lists[k].end + size > LISTS then pack k
+  let to = lists[k].end
+  for t in 0..size { lists[k].bytes[to + t] = incoming[t] }
+  lists[k].end = to + size
+  lists[k].live = lists[k].live + size
+  nodes[i].listat = to
+  nodes[i].listlen = size
+  nodes[i].listn = count
+  NoReason
 }
 
 fn delete k int, id u32 -> bool = {
@@ -1113,7 +1228,7 @@ fn lookas st int, r scene.Node -> arr 18 f32 = {
 -- Whether record r is of a node with a color of its own, which a
 -- state's may stand for: not a group's, a cell's or a box's that an
 -- image fills.
-fn colored r scene.Node -> bool = r.kind != Group && r.kind != Cell && r.kind != Surface && !(r.kind == Box && r.paint == ImagePaint)
+fn colored r scene.Node -> bool = r.kind != Group && r.kind != Cell && r.kind != Surface && r.kind != Canvas && !(r.kind == Box && r.paint == ImagePaint)
 
 -- The 18 numbers node i shows at rest with record r, in the look it is
 -- in.
@@ -2026,12 +2141,19 @@ fn unserved kind u32, what str = {
   lacked = lacked | kind
 }
 
+-- How many draws the canvas of row r has now: none when its node is
+-- that canvas no more.
+fn drawsof r ref Placed -> int = {
+  let i = node r.slot r.tree.node.id
+  if nodes[i].used && nodes[i].lifetime == r.lifetime && nodes[i].n.kind == Canvas then nodes[i].listn else 0
+}
+
 -- What row r of a frame draws, as a rectangle in units inside its clip:
 -- one with nothing in it for a row that draws nothing. A shadow reaches
--- past its box.
+-- past its box, and a canvas draws inside its own.
 fn drawnof r ref Placed, scale f32 -> paint.Clip = {
   let n = ref r.tree.node
-  if n.kind == Group || n.kind == Cell || n.kind == Surface then return paint.Clip { }
+  if n.kind == Group || n.kind == Cell || n.kind == Surface || n.kind == Canvas && drawsof r == 0 then return paint.Clip { }
   if n.kind != Box then return paint.Clip { r.tree.visx, r.tree.visy, r.tree.visx + r.tree.visw, r.tree.visy + r.tree.vish, 0 }
   if n.paint != ImagePaint && clampalpha n.color >> 48 == 0 && (n.blur > 0 || n.border <= 0 || clampalpha n.bordercolor >> 48 == 0) then return paint.Clip { }
   let m = if n.blur > 0 then paint.REACH * n.blur + 1 / scale else 0
@@ -2088,6 +2210,7 @@ fn closescope f ref Frame, s int = {
   while j < sc.end && !(used == TARGETS && n != 0 && (sc.forced || overlap)) {
     var d = paint.Clip { }
     var gone = f32 0
+    var many = false
     if t < f.scopen && f.scopes[t].first == j then {
       let held = f.scopes[t]
       d = paint.Clip { f32 held.px / f.scale, f32 held.py / f.scale, f32 (held.px + held.pw) / f.scale, f32 (held.py + held.ph) / f.scale, 0 }
@@ -2097,9 +2220,11 @@ fn closescope f ref Frame, s int = {
     } else {
       d = drawnof (ref f.rows[j]) f.scale
       gone = f.rows[j].fade
+      many = f.rows[j].tree.node.kind == Canvas && drawsof (ref f.rows[j]) > 1
       j = j + 1
     }
     if d.x1 <= d.x0 || d.y1 <= d.y0 || gone >= 1 then continue
+    if many then overlap = true
     b = if n == 0 then d else paint.Clip { paint.low b.x0 d.x0, paint.low b.y0 d.y0, paint.high b.x1 d.x1, paint.high b.y1 d.y1, 0 }
     if !overlap then for q in 0..n {
       if d.x0 < rects[q].x1 && rects[q].x0 < d.x1 && d.y0 < rects[q].y1 && rects[q].y0 < d.y1 then overlap = true
@@ -2374,6 +2499,13 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- the rounded clips its picture is then drawn inside (roundsin). The
 -- rows of a scope that has no picture are not drawn: nothing shows in
 -- it (closescope). A target a frame has no scope for is given back.
+-- A row draws its node at the row's place. A canvas's row draws the
+-- draws of its list instead, one a turn, from the canvas's origin and
+-- inside its rectangle, each by the lines a node of that kind is
+-- drawn by, and is left when its list is through. The list is read
+-- here and is no part of the frame: a frame drawn after its canvas
+-- was given another list shows that one, and one drawn after its
+-- canvas went shows nothing for it (drawsof).
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
   var pass = f.scopen
   while pass >= 0 {
@@ -2405,6 +2537,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     }
     paint.beginat g screen (f32 px / f.scale) (f32 py / f.scale) f.rounds[0..f.roundn]
     var inner = pass + 1
+    var next = 0
     while i < end {
       if inner < f.scopen && f.scopes[inner].first == i then {
         let sc = f.scopes[inner]
@@ -2420,33 +2553,52 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         continue
       }
       let r = ref f.rows[i]
-      i = i + 1
       paint.fade r.fade
-      let n = ref r.tree.node
-      let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
-      if !paint.room most then paint.part g onto
       let dim = if r.dim then paint.FLAG_DIM else u32 0
       var k = r.clip
       k.round = roundsin k.round outer
+      var n = r.tree.node
+      var x = r.x
+      var y = r.y
+      var listed = -1
+      if n.kind == Canvas then {
+        let c = ref nodes[node r.slot n.id]
+        if r.tree.vish == 0 || drawsof r == 0 || next >= c.listlen then {
+          next = 0
+          i = i + 1
+          continue
+        }
+        k = paint.clipto k r.x r.y n.w n.h
+        listed = c.listat + next + NODE_BYTES
+        n = if let d = decode scene.Node lists[r.slot].bytes[c.listat + next..listed] then d else scene.Node { kind = Group }
+        next = if n.kind == Group then c.listlen else next + (NODE_BYTES + int n.textsize + 15) / 16 * 16
+        x = r.x + n.x
+        y = r.y + n.y
+      } else i = i + 1
+      let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then int (n.textsize - n.saidsize) / PLACEMENT else 1
+      if !paint.room most then paint.part g onto
       if n.kind == Box then {
-        let b = paint.Box { r.x, r.y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
+        let b = paint.Box { x, y, n.w, n.h, n.radii, clampalpha n.bordercolor, n.border, n.blur }
         if n.paint == ImagePaint then paint.image k b paint.Source { n.source[0], n.source[1], n.source[2], n.source[3] } groups[f.id % 2][r.resource * SCENES + r.slot] dim else paint.box k b (clampalpha n.color) dim
       } else if n.kind == Outline && r.tree.vish != 0 then {
-        paint.contour k r.x r.y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
+        paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
       } else if n.kind == GlyphRun && r.tree.vish != 0 then {
-        let run = paint.clipto k r.x r.y n.w n.h
-        let placements = r.tree.text[0..int (n.textsize - n.saidsize)]
-        if r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource run r.x r.y n.em (faded (clampalpha n.color) r.fade) placements dim onto else paint.glyphs.run g run r.x r.y n.em n.weight (clampalpha n.color) placements dim onto
+        let run = paint.clipto k x y n.w n.h
+        let size = int (n.textsize - n.saidsize)
+        if listed < 0 && r.resource >= 0 then paint.emoji.draw g fonts r.resource n.resource run x y n.em (faded (clampalpha n.color) r.fade) r.tree.text[0..size] dim onto else {
+          let placements = if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
+          paint.glyphs.run g run x y n.em n.weight (clampalpha n.color) placements dim onto
+        }
       } else if n.kind == Text && r.tree.vish != 0 then {
         let face = f.faces[r.resource]
         let bytes = r.tree.text[0..int n.textsize]
         var pen = 0
         var offset = 0
-        while offset < bytes.len && r.x + f32 pen < r.clip.x1 {
-          let glyph, next = text.place face bytes offset pen
-          paint.glyph k r.x (r.y + f32 face.baseline) face glyph (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
+        while offset < bytes.len && x + f32 pen < r.clip.x1 {
+          let glyph, after = text.place face bytes offset pen
+          paint.glyph k x (y + f32 face.baseline) face glyph (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
           pen = pen + face.cellw
-          offset = next
+          offset = after
         }
       }
     }

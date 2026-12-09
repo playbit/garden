@@ -1021,7 +1021,7 @@ func units(_ v: Float) -> String {
     return s == "-0" ? "0" : s
 }
 
-let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run", "surface"]
+let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run", "surface", "canvas"]
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
