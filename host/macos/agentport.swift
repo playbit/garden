@@ -32,6 +32,9 @@
 //   - a source operation may say nothing for seconds, an import or a check
 //     of a large tree: 120 seconds between two of its records, as garden
 //     waits for them;
+//   - a file's CLOSE (cell/agent.h, AGENT_FS_CLOSE) waits while sys.fs
+//     hashes the whole file before it seals it: an hour, which a file of
+//     hundreds of GiB takes at the rate the hash goes;
 //   - ACTIVATE restarts the run, which may end it before its DONE: two
 //     seconds, then the resync PING as above, which the next life's gateway
 //     answers; one is also sent after its DONE;
@@ -74,7 +77,7 @@ import Virtualization
 fileprivate let AGENT_RECORD_MAX = 0x100000
 fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17, AGENT_SHOT: UInt32 = 20
 fileprivate let AGENT_ROWS: UInt32 = 21, AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
-fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29
+fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_FS_CLOSE: UInt32 = 37
 fileprivate let AGENT_PONG: UInt32 = 101, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 fileprivate let AGENT_RUN_ASKED: UInt32 = 123
 // vzrun's own record to a client, never the gateway's: a u32, the
@@ -239,6 +242,7 @@ final class AgentPort {
     static let activateSeconds: UInt64 = 2
     static let pingSeconds: UInt64 = 2
     static let otherSeconds: UInt64 = 30
+    static let sealSeconds: UInt64 = 3600
     static let resyncSeconds: UInt64 = 5
     static let holdGapNs: UInt64 = 250_000_000 // garden sends the next ROWS at once
     static let holdSeconds: UInt64 = 5 // a full half-float shot fits in about 32 ROWS
@@ -463,6 +467,7 @@ final class AgentPort {
         case AGENT_SOURCE: return (sourceSeconds * s, sourceSeconds * s)
         case AGENT_START: return (200 * s, 0) // build and up to nine resource lookups
         case AGENT_ACTIVATE: return (activateSeconds * s, 0)
+        case AGENT_FS_CLOSE: return (sealSeconds * s, 0)
         case AGENT_PING: return (pingSeconds * s, 0)
         default: return (otherSeconds * s, otherSeconds * s)
         }

@@ -46,6 +46,7 @@
 #include "cell/clipboard.h"
 #include "cell/init.h"
 #include "cell/gpu.h"
+#include "cell/llm.h"
 #include "cell/quic.h"
 #include "cell/source.h"
 #include "cell/build_cache.h"
@@ -137,6 +138,13 @@ static int64_t       ap_control, ap_selection;  /* AP's SEND to KVR and RECV fro
  * ends of the Channels it serves, each until it is sent to its holder. */
 static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault, fs_vault_pending;
 static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem grant */
+/* The llm cell (docs/llm_plan.md, cell/llm.h): its cell, init's end of
+ * its boot Channel, on which every grant goes, Home's end of its Channel
+ * to the cell until Home's boot carries it (make_home_boot), its end of
+ * its Channel to the GPU's cell until its grant carries it (start_gpu,
+ * start_llm), and init's end of the Channel on which it asks for its model
+ * (llm_model). */
+static int64_t llm_cell = NONE, to_llm, home_llm, llm_gpu, llm_asks;
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Its incarnation, including a start still waiting to be wired, owns it. */
 #define VAULT_CLIENTS 4 /* sys.vault.PROGRAM_SLOTS */
@@ -166,8 +174,8 @@ static int64_t gateway_home; /* gateway's end, delivered after all desktop clien
 static int64_t home_gateway; /* the home's end of its Channel to the gateway, until it is */
                              /* sent (start_gateway, start_home) */
 #define ROLES                                                                                      \
-    13 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
-          clipboard, vault, store_owner */
+    14 /* fs, fs_client, display_owner, gateway, peer, replicator, gpu, source, quic, quic_client, \
+          clipboard, vault, store_owner, llm_cell */
 static int64_t to_display, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
@@ -1085,6 +1093,11 @@ static void roles(void) {
     vault = role("vault=");
     store_owner = role("storeowner=");
     home_cell = role("home="); /* a root's too, as root_binaries wrote the words */
+    llm_cell = role("llm=");
+    if (llm_cell != NONE && (fs == NONE || gpu_cell == NONE))
+        fail(
+            "llm= needs fs= and gpu=: the llm cell reads its model from the filesystem and runs "
+            "it on the GPU");
     if (source_cell != NONE) { /* its label, before system_labels takes the names (start_source) */
         memset(binaries[source_cell].path, 0, sizeof binaries[source_cell].path);
         memcpy(binaries[source_cell].path, "source", 6);
@@ -1108,7 +1121,7 @@ static void roles(void) {
     int64_t plain_peer = peer_cell == source_cell ? NONE : peer_cell;
     int64_t r[ROLES] = {
         display_owner, gateway,   plain_peer, replicator, gpu_cell, source_cell, quic,
-        quic_client,   clipboard, fs,         fs_client,  vault,    store_owner
+        quic_client,   clipboard, fs,         fs_client,  vault,    store_owner, llm_cell
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
@@ -1187,7 +1200,7 @@ static void system_labels(void) {
     }
     int64_t r[ROLES] = {
         display_owner, gateway,   peer_cell, replicator, gpu_cell, source_cell, quic,
-        quic_client,   clipboard, fs,        fs_client,  vault,    store_owner
+        quic_client,   clipboard, fs,        fs_client,  vault,    store_owner, llm_cell
     };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
@@ -1313,7 +1326,8 @@ static void start_replicator(void) {
 static int plain(int64_t k) {
     return binaries[k].present && k != display_owner && k != gateway && k != peer_cell
         && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client
-        && k != clipboard && k != fs && k != fs_client && k != vault && k != store_owner;
+        && k != clipboard && k != fs && k != fs_client && k != vault && k != store_owner
+        && k != llm_cell;
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
@@ -1542,6 +1556,20 @@ static void start_gateway(void) {
         tell_or_fail(to_gateway, SYS_BOOT_TREE, gateway, 0, NULL, tree_read);
     }
     tell_or_fail(to_gateway, SYS_BOOT_INIT, gateway, 0, NULL, theirs);
+    /* The filesystem's root, SEND alone, for the agent port's puts
+     * (cell/sys.h, SYS_BOOT_FS): a root and not a session, so that a put
+     * reaches sys.fs after init restarts it on the same root. */
+    if (fs_root != 0) {
+        struct sys_boot_message     m = { .kind = SYS_BOOT_FS, .cell = (uint32_t)gateway };
+        const struct sys_attachment grant = {
+            (uint64_t)cell_cap_clone(fs_root, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER),
+            SYS_RIGHT_SEND,
+            SYS_CAP_MOVE
+        };
+        if ((int64_t)grant.handle < 0
+            || cell_msg_send_attached(to_gateway, &m, sizeof m, &grant, 1, 0) < 0)
+            fail("the gateway's filesystem root");
+    }
     if (ap_setup && ap_client) {
         int64_t writer = cell_channel_create(
             SYS_CHANNEL_DEPTH,
@@ -1580,13 +1608,15 @@ static void start_gateway(void) {
  * starts, since a cell's record says whether the GPU's cell hears its
  * end: without a compositor every plain binary, which holds its end of the
  * Channel to it as its boot capability; with one the compositor alone,
- * which is sent its end after its DISPLAY (start_compositor). That
- * Channel has depth 0, so that a note of cell/gpu.h's that the other side
- * cannot take yet is a pending send, which a TAKEN ends, and never one
- * more message in a buffer that fills. */
+ * which is sent its end after its DISPLAY (start_compositor); and the llm
+ * cell, which is sent its end in a grant (start_llm). That Channel has
+ * depth 0, so that a note of cell/gpu.h's that the other side cannot take
+ * yet is a pending send, which a TAKEN ends, and never one more message
+ * in a buffer that fills. */
 static void gpu_clients(void) {
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
-        binaries[k].gpu_client = display_owner == NONE ? plain(k) : k == display_owner;
+        binaries[k].gpu_client =
+            (display_owner == NONE ? plain(k) : k == display_owner) || k == llm_cell;
     }
     if (display_owner != NONE && pair_of(0, &gpu_display, &display_gpu) < 0) {
         fail("CHANNEL_CREATE");
@@ -1617,7 +1647,9 @@ static void start_gpu(void) {
     for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         if (binaries[k].gpu_client) {
             int64_t e0 = gpu_display;
-            if (k != display_owner && pair_of(0, &e0, &client_boot[k]) < 0) {
+            if (k != display_owner
+                && pair_of(0, &e0, k == llm_cell ? &llm_gpu : &client_boot[k]) < 0)
+            {
                 fail("CHANNEL_CREATE");
             }
             tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, binaries[k].path, e0);
@@ -1708,8 +1740,8 @@ static void start_clipboard(void) {
  * gives a direct Home its display control and acknowledgement channels, or gives
  * a separate Home its scene channel. The second names the gateway and carries Home's
  * end of that channel (start_gateway), or no capability when there is no gateway.
- * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel and
- * the vault's control channel.
+ * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel,
+ * the vault's control channel and the llm cell's channel.
  * Init then drops its end, which never takes: what the home sends on its boot endpoint is refused.
  * All are sent before the start, into the queue of the cell's end, on which init is counted with
  * no credit so that it never takes them, as sv gives init a port's end (sv/main.c, give_port):
@@ -1751,6 +1783,10 @@ static int64_t make_home_boot(int64_t end, int direct) {
     if (home_vault != 0) {
         tell_or_fail(mine, SYS_BOOT_CLIENT, vault, SYS_BOOT_CLIENT_VAULT, NULL, home_vault);
         home_vault = 0;
+    }
+    if (home_llm != 0) {
+        tell_or_fail(mine, SYS_BOOT_CLIENT, llm_cell, SYS_BOOT_CLIENT_LLM, NULL, home_llm);
+        home_llm = 0;
     }
     drop(mine);
     return child;
@@ -1987,6 +2023,85 @@ static void start_vault(void) {
     say_cell(vault, "is the vault: the unlock source and compartment Channels");
 }
 
+/* A grant to the llm cell on its boot Channel (struct llm_grant): end, an
+ * end of a Channel with SEND and RECV, goes as a clone with SEND and one
+ * with RECV in the slots of the kind and is dropped. 0, or the error with
+ * end dropped all the same. */
+static int64_t llm_grant(int64_t kind, int64_t end) {
+    struct llm_grant g = { .kind = kind };
+    if (kind == LLM_GRANT_GPU)
+        g.gputx.tag = g.gpurx.tag = 1;
+    else if (kind == LLM_GRANT_MODEL)
+        g.asktx.tag = g.askrx.tag = 1;
+    else
+        g.tx.tag = g.rx.tag = 1;
+    int64_t caps[2] = {
+        cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(end, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
+    };
+    int64_t r = caps[0] < 0 ? caps[0] : caps[1] < 0 ? caps[1] : 0;
+    if (r == 0)
+        r = cell_msg_send(to_llm, &g, sizeof g, caps, 2, 0);
+    if (r < 0) {
+        if (caps[0] > 0)
+            drop(caps[0]);
+        if (caps[1] > 0)
+            drop(caps[1]);
+    }
+    drop(end);
+    return r < 0 ? r : 0;
+}
+
+/* Home's Channel to the llm cell: the cell's end in a CLIENT grant, which
+ * replaces the client it had, as after Home's restart, and Home's end in
+ * home_llm until its boot carries it (make_home_boot). Depth half the
+ * queue, as Home's Channel to the gateway (start_gateway). An llm cell
+ * that has ended takes none, nor one whose boot Channel is closed or
+ * full: Home then starts without the Channel, and the run goes on, as
+ * after role_ended. */
+static void llm_client(void) {
+    int64_t end;
+    if (to_llm == 0)
+        return;
+    if (pair_of(SYS_CHANNEL_DEPTH / 2, &home_llm, &end) < 0)
+        fail("CHANNEL_CREATE");
+    if (llm_grant(LLM_GRANT_CLIENT, end) < 0) {
+        drop(home_llm);
+        home_llm = 0;
+        SAY("init: the llm cell took no client: Home has no Channel to it\n");
+    }
+}
+
+/* The llm cell (docs/llm_plan.md): its Channel to the GPU's cell
+ * (start_gpu), the Channel on which it asks for its model, and with a home
+ * Home's Channel, each a struct llm_grant on its boot Channel, before Home
+ * starts. Init takes what comes on the model's Channel (llm_model); the
+ * cell's end is counted with no credit while init holds it. */
+static void start_llm(void) {
+    int64_t child, end;
+    to_llm = boot_channel(&child);
+    if (uncounted(child) < 0)
+        fail("MSG_RECV with no credit on the llm cell's boot endpoint");
+    start_binary(llm_cell, 0, child);
+    if (llm_grant(LLM_GRANT_GPU, llm_gpu) < 0)
+        fail("the llm cell's Channel to the GPU's cell");
+    llm_gpu = 0;
+    llm_asks = cell_channel_create(
+        SYS_CHANNEL_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &end);
+    if (llm_asks < 0 || uncounted(end) < 0 || llm_grant(LLM_GRANT_MODEL, end) < 0)
+        fail("the llm cell's Channel for its model");
+    if (home_cell != NONE)
+        llm_client();
+    say_cell(
+        llm_cell,
+        home_cell != NONE
+            ? "is the llm cell: the GPU, its model's Channel and Home's"
+            : "is the llm cell: the GPU and its model's Channel");
+}
+
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
  * Channel's two directions, the optional setup Channel, Home's account Channel's two
  * and the blob requests in its boot message, then its compartment Channel's
@@ -2117,10 +2232,11 @@ static void connect_home(void) {
     }
 }
 
-/* Introduce a std.fs.Session: the payload's, pinned to its blob, or the
- * source cell's for public blobs. The service receives the Attach on the
- * root. The loader receives just the two session directions. */
-static int64_t fs_session(int64_t root, int source) {
+/* Introduce a std.fs.Session: one pinned to blob, as the payload's is and
+ * the llm cell's model's, or with blob NULL the source cell's for public
+ * blobs. The service receives the Attach on the root. The loader receives
+ * just the two session directions. */
+static int64_t fs_session(int64_t root, const uint8_t* blob) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
     if (r < 0)
@@ -2129,9 +2245,9 @@ static int64_t fs_session(int64_t root, int source) {
         int64_t rx, tx;
         uint8_t pinned, blob[32], pad[7];
         int64_t scope;
-    } attach = { .pinned = !source };
+    } attach = { .pinned = blob != NULL };
     if (attach.pinned)
-        memcpy(attach.blob, fs_payload, sizeof fs_payload);
+        memcpy(attach.blob, blob, sizeof attach.blob);
     int64_t caps[2] = {
         cell_cap_clone(server, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
         cell_cap_clone(server, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
@@ -2152,7 +2268,7 @@ static int64_t fs_session(int64_t root, int source) {
 
 static int64_t fs_payload_boot(int64_t root) {
     int64_t child, caps[2];
-    int64_t client = fs_session(root, 0);
+    int64_t client = fs_session(root, fs_payload);
     if (client < 0)
         fail("fs payload session");
     caps[0] = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
@@ -2169,6 +2285,45 @@ static int64_t fs_payload_boot(int64_t root) {
     drop(boot);
     drop(client);
     return child;
+}
+
+/* An ask of the llm cell's on the model's Channel (struct llm_model_ask):
+ * the answer is a session of the blob it names alone, read-only and
+ * map-only, as fspayload= gives fsclient= one (fs_payload_boot), or both
+ * slots empty while the filesystem is restarting or refuses the session.
+ * Attachments of the cell's are dropped. The answer is sent at once or
+ * not at all: init does not wait on the cell. */
+static void llm_model(const struct sys_event* e) {
+    for (uint32_t i = 0; i < e->ncaps; i++)
+        drop((int64_t)e->caps[i]);
+    struct llm_model_ask ask;
+    if (e->size != sizeof ask || e->ncaps != 0)
+        return;
+    memcpy(&ask, e->payload, sizeof ask);
+    struct llm_model answer = { 0 };
+    int64_t          caps[2] = { 0, 0 };
+    uint32_t         n = 0;
+    int64_t          client = fs_restarting.deadline ? SYS_E_BUSY : fs_session(fs_root, ask.blob);
+    if (client > 0) {
+        caps[0] = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+        caps[1] = cell_cap_clone(client, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        drop(client);
+        if (caps[0] > 0 && caps[1] > 0) {
+            answer.tx.tag = answer.rx.tag = 1;
+            n = 2;
+        }
+    }
+    int sent = cell_msg_send(llm_asks, &answer, sizeof answer, caps, n, SYS_MSG_NOW) >= 0;
+    if (!sent || n == 0) {
+        if (caps[0] > 0)
+            drop(caps[0]);
+        if (caps[1] > 0)
+            drop(caps[1]);
+    }
+    if (sent && n == 2)
+        SAY("init: the llm cell's model: a session of the blob it named\n");
+    else
+        SAY("init: the llm cell's model: no session of the blob it named\n");
 }
 
 static void wire(void) {
@@ -2201,7 +2356,7 @@ static void wire(void) {
         start_binary(fs, 0, boot);
         fs_started = cell_ticks();
         if (source_cell != NONE) {
-            source_asset_session = fs_session(source_fs_root, 1);
+            source_asset_session = fs_session(source_fs_root, NULL);
             if (source_asset_session < 0)
                 fail("source filesystem session");
         }
@@ -2234,6 +2389,9 @@ static void wire(void) {
     }
     if (vault != NONE) {
         start_vault();
+    }
+    if (llm_cell != NONE) {
+        start_llm();
     }
     if (quic != NONE) {
         start_quic();
@@ -3668,14 +3826,14 @@ static int64_t pin_request(const struct init_request* q) {
  * binary that is on screen when nothing else is (src/sys/home.g), the
  * compositor's client as a plain binary is, with a Channel to the gateway
  * (start_home); a test run's line names it with the same word. */
-#define ROOT_ROLES 13
+#define ROOT_ROLES 14
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=",   "replicator=", "source=",   "gpu=",   "home=",      "quic=",
-    "gardenap=",   "clipboard=", "fs=",         "fsclient=", "vault=", "storeowner="
+    "compositor=", "gateway=",   "replicator=", "source=",   "gpu=",   "home=",       "quic=",
+    "gardenap=",   "clipboard=", "fs=",         "fsclient=", "vault=", "storeowner=", "llm="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway",   "replicator", "source",   "gpu",   "home",      "quic",
-    "gardenap",   "clipboard", "fs",         "fsclient", "vault", "storeowner"
+    "compositor", "gateway",   "replicator", "source",   "gpu",   "home",       "quic",
+    "gardenap",   "clipboard", "fs",         "fsclient", "vault", "storeowner", "llm"
 };
 #define ROLE_COMPOSITOR  0
 #define ROLE_GATEWAY     1
@@ -3689,6 +3847,7 @@ static const char* const root_labels[ROOT_ROLES] = {
 #define ROLE_FS_CLIENT   10
 #define ROLE_VAULT       11
 #define ROLE_STORE_OWNER 12
+#define ROLE_LLM         13
 
 struct root_line {
     uint8_t has[ROOT_ROLES];
@@ -3745,7 +3904,8 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
         || (r->has[ROLE_VAULT] && r->has[ROLE_REPLICATOR] && !r->has[ROLE_GARDENAP])
         || (r->has[ROLE_GARDENAP] && !r->has[ROLE_VAULT])
         || (r->has[ROLE_GARDENAP] && !r->has[ROLE_SOURCE])
-        || (r->has[ROLE_STORE_OWNER] && (!r->has[ROLE_GARDENAP] || !r->has[ROLE_REPLICATOR])))
+        || (r->has[ROLE_STORE_OWNER] && (!r->has[ROLE_GARDENAP] || !r->has[ROLE_REPLICATOR]))
+        || (r->has[ROLE_LLM] && (!r->has[ROLE_FS] || !r->has[ROLE_GPU])))
         return SYS_E_INVALID;
     return 0;
 }
@@ -3784,10 +3944,11 @@ static int slot_root(uint32_t k) {
  * fresh, so each object is a new one, and the binary keeps it for its
  * cell's record (start_binary). */
 /* QUIC owns slot 2 in every AP root. The raw replicator owns it on a raw
- * link. A combined root places ordinary KVR after all the AP-only roles. */
+ * link. A combined root places ordinary KVR after all the AP-only roles,
+ * and the llm cell after those. */
 #define ROOT_SLOT_FREE 255
 static const uint8_t root_slot_for_role[ROOT_ROLES] = {
-    0, 1, 2, 3, 4, 5, 2, 6, 7, ROOT_SLOT_FREE, ROOT_SLOT_FREE, 8, ROOT_SLOT_FREE
+    0, 1, 2, 3, 4, 5, 2, 6, 7, ROOT_SLOT_FREE, ROOT_SLOT_FREE, 8, ROOT_SLOT_FREE, ROOT_SLOT_FREE
 };
 _Static_assert(SYS_BOOT_BINARIES_MAX >= 11, "nine slots of fixed roles and the filesystem's two");
 static void root_binaries(void) {
@@ -3811,7 +3972,9 @@ static void root_binaries(void) {
             occupied |= 1u << slots_for_role[k];
     }
     /* Place the whole AP-only root first, including both filesystem roles. */
-    static const uint8_t extra[] = { ROLE_FS, ROLE_FS_CLIENT, ROLE_REPLICATOR, ROLE_STORE_OWNER };
+    static const uint8_t extra[] = {
+        ROLE_FS, ROLE_FS_CLIENT, ROLE_REPLICATOR, ROLE_STORE_OWNER, ROLE_LLM
+    };
     for (uint32_t i = 0; i < sizeof extra; i++) {
         uint32_t k = extra[i];
         if (!r.has[k] || slots_for_role[k] != ROOT_SLOT_FREE)
@@ -4186,6 +4349,8 @@ static void role_ended(int64_t k, int64_t code) {
         say_cell(k, "stopped serving Garden AP, local source stays available");
     } else if (code < 0 && k == vault) {
         say_cell(k, "was the vault: its items stay sealed until the next boot");
+    } else if (k == llm_cell) {
+        say_cell(k, "was the llm cell: Home asks no model until the next boot");
     } else if (code < 0) {
         say_cell(
             k,
@@ -4236,6 +4401,11 @@ static void role_ended(int64_t k, int64_t code) {
         drop(to_vault);
         to_vault = 0;
         vault = NONE;
+    } else if (k == llm_cell) {
+        drop(to_llm);
+        drop(llm_asks);
+        to_llm = llm_asks = 0;
+        llm_cell = NONE;
     } else if (k == home_cell) {
         home_cell = NONE; /* the compositor heard GONE, as of any client */
     } else {
@@ -4453,7 +4623,7 @@ static int64_t try_restart_fs(uint64_t* inc) {
 /* A restarted filesystem gets the source cell a fresh session for public
  * blobs. A failed delivery leaves the next source operation free to retry. */
 static void renew_source_assets(void) {
-    int64_t session = fs_session(source_fs_root, 1);
+    int64_t session = fs_session(source_fs_root, NULL);
     if (session < 0) {
         SAY("init: source filesystem session unavailable\n");
         return;
@@ -4579,6 +4749,7 @@ static void prepare_restart(struct restart* r) {
         if (to_gateway && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
             fail("new Home gateway Channel");
         rebind_account();
+        llm_client();
         restarting.boot = make_home_boot(restarting.boot, desktop_next == 0);
     }
 }
@@ -4746,7 +4917,7 @@ static void exited(const struct sys_boot_message* m) {
     if (!recovering
         && (k == display_owner || k == gateway || k == replicator || k == gpu_cell
             || k == source_cell || k == home_cell || k == quic || k == quic_client || k == clipboard
-            || k == vault))
+            || k == vault || k == llm_cell))
     {
         role_ended(k, m->code);
     }
@@ -4984,13 +5155,13 @@ static int64_t start_request(const struct init_request* q, int* later, uint64_t*
 
 /* Whether cell holds a role of the root's that the gateway may neither
  * stop nor pause: the compositor, the gateway, the replicator, the GPU's
- * cell, the source cell or the home. */
+ * cell, the source cell, the home or another system cell. */
 static int holds_role(uint64_t cell) {
     int64_t c = (int64_t)cell;
     return c >= 0
         && (c == display_owner || c == gateway || c == replicator || c == gpu_cell
             || c == source_cell || c == home_cell || c == quic || c == quic_client || c == clipboard
-            || c == vault);
+            || c == vault || c == llm_cell);
 }
 
 /* Whether the fields the request's kind does not use are zero, and a used
@@ -5223,6 +5394,8 @@ static void lifecycle(const struct sys_event* e) {
                 && !g.rx.tag)
                 clipboard_busy[g.slot] = 0;
         }
+    } else if (e->kind == SYS_EVENT_MESSAGE && llm_asks != 0 && e->endpoint == (uint64_t)llm_asks) {
+        llm_model(e);
     } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)display && display_away) {
         display_away = 0;
         SAY("init: Display loan returned on handle ");

@@ -295,10 +295,9 @@ fn release i int -> std.fs.Status = {
   if code < 0 then status (blobs.failure code) else if cipher < 0 then status (blobs.failure cipher) else std.fs.Ok
 }
 
-fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation blobs.Preparation -> std.fs.Status = {
-  use std.fs
+fn sealstage i int, info ref std.fs.FileInfo, sync bool, created int, now int, preparation blobs.Preparation -> std.fs.Status = {
   let f = ref files[i]
-  if f.writeerror != fs.Ok then return f.writeerror
+  if f.writeerror != std.fs.Ok then return f.writeerror
   if preparation.retained then {
     let code = recordadopt i 0
     if code < 0 then return status (blobs.failure code)
@@ -306,7 +305,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
     let p = try preparation.pin
     info.blob = p.id
     info.descriptor = p.descriptor
-    return fs.Ok
+    return std.fs.Ok
   }
   if f.spilled then {
     let adopted = blobs.adopt i f.size
@@ -327,7 +326,6 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
     }
   }
   let sealed = if let p = preparation.pin then blobs.install p sync else {
-    let created = if fs.hasblob (copy info) then load int info.descriptor 16 else now
     if epocharchive.active () then blobs.finishchecked created now sync info.blob else blobs.finish created now sync
   }
   if sealed.status != blobs.Ok then {
@@ -336,7 +334,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
   }
   info.blob = sealed.pin.id
   info.descriptor = sealed.pin.descriptor
-  fs.Ok
+  std.fs.Ok
 }
 
 -- Validate the current namespace and choose the metadata and IDs for publication.
@@ -386,7 +384,8 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
   use std.fs membership.journal
   let f = ref files[i]
   if f.writeerror != fs.Ok then return fs.Reply { status = f.writeerror }
-  let sync = flags == fs.SYNC
+  let timeless = flags == fs.TIMELESS || flags == fs.SYNC + fs.TIMELESS
+  let sync = flags == fs.SYNC || flags == fs.SYNC + fs.TIMELESS
   var info = fs.FileInfo { filesystem = filesystem }
   var first = 0
   let allowed = checkclose scope f info first
@@ -397,12 +396,12 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
   }
   let bodywrite = f.fields & archive.BODY != 0
   var now = 0
-  if bodywrite then {
+  if bodywrite && !timeless then {
     if epocharchive.active () && !journal.current.pinned then {
       if let t = epocharchive.savetime tree.nodes[scope].id info.file then now = t else return fs.Reply { status = fs.Denied }
     } else now = walltime ()
   }
-  let created = if fs.hasblob info then load int info.descriptor 16 else now
+  let created = if fs.hasblob info && !timeless then load int info.descriptor 16 else now
   var preparation = blobs.Preparation { }
   if f.spilled && (f.size > blobs.EXTENT || epocharchive.active ()) then {
     f.hashstate = Hashing
@@ -421,7 +420,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
       if let p = preparation.pin then info.descriptor = p.descriptor else info.descriptor = fs.blobinfo f.size created now (sha256 stages[i][0..f.size])
       info.blob = sha256 info.descriptor
     } else {
-      let sealed = sealstage i info sync now preparation
+      let sealed = sealstage i info sync created now preparation
       if sealed != fs.Ok then return fs.Reply { status = sealed }
     }
   }
@@ -450,7 +449,8 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
     let allowed = epocharchive.authorize command saved
     if allowed != fs.Ok then return fs.Reply { status = allowed }
     if f.fields & archive.BODY != 0 then {
-      let sealed = sealstage i info sync now preparation
+      let created = if fs.hasblob info then load int info.descriptor 16 else now
+      let sealed = sealstage i info sync created now preparation
       if sealed != fs.Ok then return fs.Reply { status = sealed }
     }
     epocharchive.install saved true
@@ -681,7 +681,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   }
   let grant = tree.nodes[scope].id
   let closing = q.op == fs.CLOSE
-  if closing && q.mode != 0 && q.mode != fs.SYNC && q.mode != fs.DISCARD then return fs.Reply { status = fs.Invalid }
+  if closing && q.mode != 0 && q.mode != fs.SYNC && q.mode != fs.DISCARD && q.mode != fs.TIMELESS && q.mode != fs.SYNC + fs.TIMELESS then return fs.Reply { status = fs.Invalid }
   if q.op == fs.GRANT_INFO || q.op == fs.RETAINED_MAP then {
     if tree.access 0 scope != fs.Ok then return fs.Reply { status = fs.Denied }
     if q.op == fs.GRANT_INFO then return fs.Reply { info = fs.FileInfo { filesystem = filesystem, file = grant } }
@@ -700,7 +700,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
       if saved != 0 then {
         let past = history[saved - 1]
         if past.session == owner && fs.same q.file past.closed then {
-          if past.sync != (q.mode == fs.SYNC) then return fs.Reply { status = fs.Invalid }
+          if past.sync != (q.mode == fs.SYNC || q.mode == fs.SYNC + fs.TIMELESS) then return fs.Reply { status = fs.Invalid }
           return fs.Reply { info = past.info }
         }
       }
@@ -764,6 +764,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     if f.mode == fs.READ && q.mode != 0 then return fs.Reply { status = fs.Invalid }
     if f.mode == fs.READ || q.mode == fs.DISCARD then { return fs.Reply { status = release i } }
     if q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
+    if (q.mode == fs.TIMELESS || q.mode == fs.SYNC + fs.TIMELESS) && (f.fields & archive.BODY == 0 || epocharchive.active () || journal.current.pinned) then return fs.Reply { status = fs.Invalid }
     if receipt grant q.request != 0 then {
       let _ = release i
       return fs.Reply { status = fs.Conflict }

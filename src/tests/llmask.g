@@ -1,0 +1,81 @@
+-- tests.llmask: the llm cell answering asks itself (docs/llm_plan.md 4,
+-- step 11), from a client in Home's place. With home= on the line init
+-- gives this program Home's grants, the llm cell's Channel among them. It
+-- sends three asks at once, which the cell answers in turn: a short one
+-- of Home's kind, a long one past position 2,050 whose message is more
+-- than a Text record holds, and the short one again with max_tokens 8.
+-- Each answer's pieces are printed as they come, between braces, then
+-- its Done: its status, the counts and the times. tools/qwen4/serve.py
+-- gives the same text, counts and finish for the same conversations, at
+-- the same max_tokens, thinking off.
+-- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 home=0 gateway=1 gpu=2 fs=3 llm=4 \
+--   _build/tests/llmask.g.bin _build/apps/gateway.bin _build/apps/gpu.bin _build/apps/fs.g.bin _build/apps/llm.g.bin
+-- run: llmask: ask <id>: {<the answer's text>}
+-- run: llmask: ask <id>: done <status>, <n> tokens read in <ms> ms, <n> written in <ms> ms, <tok/s> a second<, why>
+-- run: llmask: ok
+
+const SYSTEM str = "You write G, the language of the Garden operating system. Reply with one code block holding only the complete definition asked for. Names may be written in full."
+const SHORT str = "In namespace demo.math, add a function clamp that limits x to the range lo to hi, using the functions larger and smaller of the namespace."
+
+-- The long ask's lines: LINES of them, numbered, then its question.
+const LINES int = 110
+
+const LINE str = ": the gpu cell relays each client's frames to vzrun, which runs them on Dawn.\n"
+const QUESTION str = "Add a function lines that counts the lines of the notes above in a str."
+
+fn main = {
+  use std.llm
+  let _, boot = endpoint std.gateway.Boot
+  var first = try recv boot
+  var second = try recv boot
+  let out, inbox = channel std.scene.Msg
+  var h = std.gateway.Home { out = out, inbox = inbox }
+  if !std.gateway.optionalgrants boot (ref h) then fail "a grant of Home's that is none"
+  let link = if let l = h.llm then l else return fail "no Channel to the llm cell: llm= on the line"
+  var c = llm.Client { out = clone link.out }
+  if !llm.ask (ref c) 1 64 || !llm.text (ref c) 1 llm.System SYSTEM || !llm.text (ref c) 1 llm.User SHORT || !llm.complete (ref c) 1 then fail "the first ask"
+  var long = buffer byte
+  for b in "Here are notes on the GPU:\n\n" { push long b }
+  for k in 0..LINES {
+    push long (digit (k / 100))
+    push long (digit (k / 10 % 10))
+    push long (digit (k % 10))
+    for b in LINE { push long b }
+  }
+  push long 10
+  for b in QUESTION { push long b }
+  if !llm.ask (ref c) 2 64 || !llm.text (ref c) 2 llm.System SYSTEM || !llm.text (ref c) 2 llm.User long[0..long.len] || !llm.complete (ref c) 2 then fail "the second ask"
+  if !llm.ask (ref c) 3 8 || !llm.text (ref c) 3 llm.System SYSTEM || !llm.text (ref c) 3 llm.User SHORT || !llm.complete (ref c) 3 then fail "the third ask"
+  print "llmask: three asks sent; the long one's message is " long.len " bytes\n"
+  var done = 0
+  var wrong = 0
+  var open = false
+  for m in link.inbox {
+    let r = if let x = llm.header m then x else return fail "a record that is none"
+    if r.kind == u32 llm.Piece then {
+      if !open then print "llmask: ask " r.id ": {"
+      open = true
+      print (llm.payload m)
+    } else if r.kind == u32 llm.Done then {
+      if open then print "}\n"
+      open = false
+      let d = if let x = llm.done m then x else return fail "a Done that is none"
+      print "llmask: ask " r.id ": done " (u32 d.status) ", " d.prompttokens " tokens read in " (d.promptus / 1000) " ms, " d.tokens " written in " (d.answerus / 1000) " ms, " (u64 (d.tokens - 1) * 1000000 / (d.answerus + 1)) " a second"
+      if (llm.why m).len > 0 then print ", " (llm.why m)
+      print "\n"
+      let want = if r.id == 3 then llm.Length else llm.Stop
+      if d.status != want || r.id == 3 && d.tokens != 8 then wrong = wrong + 1
+      done = done + 1
+      if done == 3 then break
+    }
+  }
+  if wrong != 0 then fail "an answer of another status or length"
+  print "llmask: ok\n"
+  drop first
+  drop second
+}
+
+fn fail why str = {
+  print "llmask: FAILED: " why "\n"
+  exit 1
+}

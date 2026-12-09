@@ -8,7 +8,8 @@
 -- summary too long, is answered with DONE -1 (SYS_E_INVALID).
 --
 --   THREADS       a THREAD a thread, its number, state, messages, how many
---                 of the person's wait for an agent, name, summary, ref
+--                 of the person's wait for an agent (none while the G
+--                 model answers them, sys.home.llm), name, summary, ref
 --                 (data.refname), session (data.sessionname) and the branch
 --                 it was started from (Thread.origin); DONE with the count
 --   THREAD_READ   the thread's messages from the first asked, as many as
@@ -26,7 +27,8 @@
 --
 -- The agent and the activities are what the agents' side says, from the
 -- moment it says it until it says otherwise, and not kept: Home started
--- again knows of no agent until one is named again.
+-- again knows of no agent until one is named again. While the G model
+-- answers, it is the agent, and a name said from outside is not taken.
 
 fn serve g ref std.gateway.Gateway, a std.gateway.Asked = {
   match a {
@@ -38,12 +40,14 @@ fn serve g ref std.gateway.Gateway, a std.gateway.Asked = {
 }
 
 -- Every thread as a THREAD, then DONE with the count.
+-- the G model answers them
 fn threads g ref std.gateway.Gateway = {
   for t in 0..data.threads.len {
     let th = data.threads[t]
     let r = data.refname t
     let s = data.sessionname t
-    if !std.gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 (data.waiting t)) th.name th.summary r s th.origin then print "home: thread " t " was not sent to the gateway\n"
+    let waits = if llm.on then 0 else data.waiting t
+    if !std.gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 waits) th.name th.summary r s th.origin then print "home: thread " t " was not sent to the gateway\n"
   }
   done g std.gateway.MsgThreads data.threads.len
 }
@@ -160,6 +164,7 @@ fn set g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
 -- line and empty for none; the window described anew when it changed. An
 -- activity is cleared for any thread, so that one whose thread was merged
 -- or discarded under the agent can still be taken away.
+-- The G model answers this Home's threads, and is the agent it shows.
 fn told g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
   let t = int q.thread
   let agent = q.which == u32 std.gateway.ThreadAgent
@@ -168,7 +173,7 @@ fn told g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
     done g std.gateway.MsgThreadSet (-1)
     return
   }
-  if agent && !data.same data.agent text then {
+  if agent && llm.on then { } else if agent && !data.same data.agent text then {
     data.agent = buffer 64 byte
     data.add (ref data.agent) text
     std.ui.again ()

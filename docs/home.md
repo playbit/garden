@@ -254,9 +254,14 @@ graph as it is: nothing deletes a ref yet.
 
 An **agent** is whatever answers a thread. The conversation is data in
 Garden, in Home's store, in a form no agent's maker owns: who wrote a
-message, its text, and what was done as Garden operations. Garden
-builds no model loop of its own: an agent runs outside it and reaches
-the threads as it reaches everything else, through the agent port.
+message, its text, and what was done as Garden operations. An agent
+outside Garden reaches the threads as it reaches everything else,
+through the agent port. With the `llm=` role on the line Home answers
+its threads itself: a coroutine for each waiting thread asks the G
+model of the llm cell, puts the G it gets into the thread's session,
+checks and repairs it, commits it and answers as "G model"
+(`sys.home.llm`, [the plan](llm_plan.md)). The agent outside then sees
+no thread waiting.
 
 ```mermaid
 sequenceDiagram
@@ -756,8 +761,9 @@ and it is in one place, init's start of the home.
 A root with `home=` and `gpu=` gives Home the display when it omits
 `compositor=`. Init gives Home a receive end for display-owner grants and a send
 end for the first-frame acknowledgement. Next comes the gateway record,
-then a clipboard channel, an account channel and the vault's control
-channel for each configured service.
+then a clipboard channel, an account channel, the vault's control
+channel and the [llm cell's](llm_plan.md) channel for each configured
+service.
 Init authenticates each scene client when it attaches it. Home
 borrows the Display and writable inspection object. The gateway keeps its
 read-only view. If Home faults, init recovers the loans and restarts Home
@@ -891,7 +897,7 @@ shows what the system answers and leaves the rest out:
 | a merge that conflicts, resolved | a note in the thread that it needs a person: Home opens no merge session |
 
 Further design work includes Data's pages,
-an agent inside Garden and
+the choice of agent per thread and
 Ctrl-Alt-Space to switch display holders. Representing a thread and
 its ref as one graph object also remains open. Home currently derives
 the ref name from the thread number (section 3).
@@ -943,7 +949,7 @@ answers the threads and runs what Run asks for.
    shows that same value before confirmation and beside each installed pin.
 7. Home reaches the system through the gateway, by a Channel from init.
 8. All text is Inter outlines, shaped in the program at the design's one size.
-9. The conversation is Garden's data and an existing harness answers
-   it.
+9. The conversation is Garden's data. An existing harness answers it,
+   or with `llm=` the G model in Garden.
 10. Home describes its window by calls each time it changes, and the
     kit reconciles the changes.

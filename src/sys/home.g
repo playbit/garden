@@ -55,12 +55,14 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
 
 -- Both boot paths run the same UI coroutine. Its parent holds the local
 -- display task for the lifetime of the window.
+-- With the llm cell Home answers its threads with the G model (sys.home.llm).
 fn desktop connection std.gateway.Home, window std.ui.Window = {
   var h = connection
   var w = window
   toggle SOURCEROW
   toggle DATAROW
   if let held = h.gateway then {
+    use std.scene
     var g = held
     data.live = true
     data.begin ()
@@ -73,7 +75,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
       clipport = endpoint
       clip.available = true
     }
-    let idle, unused = channel std.scene.Msg
+    let idle, unused = channel scene.Msg
     var accountout = idle
     var accountin = unused
     if let a = h.account then {
@@ -82,9 +84,9 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
       accountout = clone owner.out
       accountin = clone owner.inbox
     }
-    let tx, rx = channel std.scene.Msg
+    let tx, rx = channel scene.Msg
     let _ = spawn coro accountreplies accountin tx
-    let closed, never = channel std.scene.Msg
+    let closed, never = channel scene.Msg
     var vaultout = closed
     var vaultin = never
     if let k = h.vault then {
@@ -93,9 +95,24 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
       vaultout = clone owner.out
       vaultin = clone owner.inbox
     }
-    let ktx, krx = channel std.scene.Msg
+    let ktx, krx = channel scene.Msg
     let _ = spawn coro accountreplies vaultin ktx
-    serve w (ref g) accountout rx vaultout krx (ref clipport)
+    let unasked, unanswered = channel scene.Msg
+    var llmout = unasked
+    var llmsource = unanswered
+    if let l = h.llm then {
+      var link = l
+      llm.on = true
+      data.agent = buffer 64 byte
+      data.add (ref data.agent) llm.AGENT
+      llmout = clone link.out
+      llmsource = clone link.inbox
+    }
+    let ltx, llmin = channel scene.Msg
+    let _ = spawn coro accountreplies llmsource ltx
+    let poke, poked = channel int 1
+    llm.ends = llm.Ends { out = Some llmout, poke = Some poke }
+    serve w (ref g) accountout rx vaultout krx (ref clipport) llmin poked
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
   data.begin ()
@@ -113,7 +130,8 @@ fn desktop connection std.gateway.Home, window std.ui.Window = {
 
 -- A closed channel does not wake a select. Forward EOF as an empty reply
 -- so loss of the AP, or of the vault, also releases a dialog waiting for
--- its final receipt.
+-- its final receipt, and loss of the llm cell the threads that wait for
+-- the G model (sys.home.llm, gone).
 fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
   for packet in inbox { if !send out packet then return }
   let _ = send out (copy "")
@@ -123,7 +141,9 @@ fn accountreplies inbox rchan std.scene.Msg, out wchan std.scene.Msg = {
 -- described when it is due, else the next message, the compositor's or
 -- the gateway's, whichever comes first.
 -- The vault's request first: a deposit comes before the BEGIN that names it.
-fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, vaultout wchan std.scene.Msg, kept rchan std.scene.Msg, clipboard ref std.clipboard.Link = {
+-- The G model's coroutines are started in the pass and poke it when they
+-- changed what is shown or queued a request (sys.home.llm).
+fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.scene.Msg, inbox rchan std.scene.Msg, vaultout wchan std.scene.Msg, kept rchan std.scene.Msg, clipboard ref std.clipboard.Link, llmin rchan std.scene.Msg, poked rchan int = {
   var frames = 0
   loop {
     if signin.outgoing.len > 0 then {
@@ -140,6 +160,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
     }
     clip.pump clipboard
     sharing.advance ()
+    llm.pump ()
     real.pump g
     if std.ui.due () then {
       draw w
@@ -150,6 +171,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, accountout wchan std.sc
       select {
         recv w.inbox m => std.ui.handle m
         recv g.inbox a => real.take g a
+        recv llmin m => llm.take m
+        recv poked _ => { }
         recv inbox reply => signin.reply reply
         recv kept reply => signin.kept reply
         recv clipboard.inbox packet => clip.reply clipboard packet

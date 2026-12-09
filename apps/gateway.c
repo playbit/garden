@@ -11,6 +11,8 @@
  * asked of the root's home and its answer relayed ("The threads"), the
  * home's RUN goes to the port unasked as RUN_ASKED and the port's RAN back
  * to the home as RUN_OUTCOME (run_pass, owe_ran; cell/agent.h, AGENT_RUN),
+ * the file records (FS_OPEN, FS_WRITE, FS_CLOSE) put a file of the Mac's
+ * into sys.fs through a session of the gateway's own ("Files"),
  * anything else is an ERROR; a cell's end comes back unasked as EXITED. A
  * PUSH's binary goes to init in the gateway's transfer object, and so does a
  * SOURCE's text to the source cell; a BINARIES or ROOTS listing comes back
@@ -1247,6 +1249,326 @@ static int64_t provision_ap(const struct agent_header* h, const uint8_t* p) {
     return result;
 }
 
+/* ---- Files ---------------------------------------------------------------
+ *
+ * A file of the Mac's put into the instance's filesystem, sys.fs
+ * (cell/agent.h, AGENT_FS_OPEN; docs/m6.md 3, "Files"). The gateway is a
+ * client of std.fs (src/std/fs.g) through a session of its own, which it
+ * attaches at each OPEN on the filesystem's root init gave it (cell/sys.h,
+ * SYS_BOOT_FS) and drops at the put's end, so that sys.fs discards the
+ * draft of a put that did not close (src/sys/fs.g, releasehandles). Its
+ * records are std.fs's, mirrored as apps/source_assets.h mirrors them: a
+ * Request's fixed prefix, with a path of more than 15 bytes after it, and a
+ * Reply's prefix through the descriptor. One request is out at a time, and
+ * its reply is pulled with one credit, so that the end of sys.fs's side is
+ * heard as CLOSED and not waited for. */
+struct fs_token {
+    uint64_t epoch[2], serial;
+};
+struct fs_request { /* std.fs.Request */
+    int64_t             op;
+    struct fs_token     file;
+    int64_t             mode, offset, count;
+    struct fs_token     expected, destination;
+    uint8_t             filesystem[16];
+    uint64_t            client, number; /* its RequestId */
+    uint8_t             data[256];
+    struct sys_cap_slot memory; /* a PUT's bytes */
+    uint64_t            path[2];
+};
+struct fs_reply { /* std.fs.Reply, through info.descriptor */
+    uint32_t        status;
+    struct fs_token file;
+    uint8_t         filesystem[16];
+    int64_t         id;
+    struct fs_token revision;
+    uint8_t         blob[32], descriptor[64];
+};
+struct fs_attach { /* std.fs.Attach; its rx and tx go beside, in that order */
+    int64_t rx, tx;
+    uint8_t payload, blob[32], acknowledge, pad[6];
+    int64_t scope;
+};
+_Static_assert(sizeof(struct fs_request) == 424, "std.fs.Request's fixed prefix");
+_Static_assert(sizeof(struct fs_reply) == 176, "std.fs.Reply through the descriptor");
+_Static_assert(sizeof(struct fs_attach) == 64, "std.fs.Attach");
+#define FS_OPEN      1 /* std.fs's ops, */
+#define FS_PUT       3
+#define FS_CLOSE     5
+#define FS_WRITE     2 /* its open modes, */
+#define FS_EXCLUSIVE 4
+#define FS_SYNC      1 /* and its close flags */
+#define FS_TIMELESS  8
+
+static int64_t         fs_root;    /* SEND on sys.fs's root, from FS; 0 with no fs= */
+static int64_t         fs_session; /* the put's session, SEND and RECV; 0 with no put */
+static struct fs_token fs_file;    /* the put's writer */
+static uint64_t        fs_offset;  /* its bytes so far */
+static uint8_t*        fs_window;  /* a WRITE's bytes, for sys.fs to read: made at the first */
+static int64_t         fs_window_mem;
+static uint8_t         fs_wire[sizeof(struct fs_request) + AGENT_FS_PATH_MAX];
+
+/* The put's session dropped, and with it any draft. */
+static void fs_end(void) {
+    if (fs_session != 0 && cell_cap_drop(fs_session) != 0) {
+        fail("CAP_DROP");
+    }
+    fs_session = 0;
+}
+
+/* sys.fs's reply on the session into *r, pulled with one credit given
+ * after the request went, every other event handled as ask_init handles
+ * it: 0, or SYS_E_CLOSED when sys.fs's side ended, and SYS_E_INVALID for a
+ * reply that is not std.fs's. sys.fs is waited for as init is, a role of
+ * the root: one that holds a request holds the port until it answers. */
+static int64_t fs_wait(struct fs_reply* r) {
+    cell_msg_recv(fs_session, 1);
+    for (;;) { /* Bound: sys.fs answers every request, or its side closes */
+        const struct sys_event* e = cell_event_wait();
+        if (aside(e)) {
+            cell_event_done();
+            continue;
+        }
+        if (e->endpoint == (uint64_t)fs_session) {
+            int64_t result = e->kind == SYS_EVENT_CLOSED ? SYS_E_CLOSED : 0;
+            if (result == 0 && (e->kind != SYS_EVENT_MESSAGE || e->size < sizeof *r)) {
+                result = SYS_E_INVALID;
+            }
+            if (result == 0) {
+                memcpy(r, e->payload, sizeof *r);
+            }
+            for (uint32_t j = 0; e->kind == SYS_EVENT_MESSAGE && j < e->ncaps; j++) {
+                if (cell_cap_drop((int64_t)e->caps[j]) != 0) { /* none of these replies has one */
+                    fail("CAP_DROP");
+                }
+            }
+            cell_event_done();
+            return result;
+        }
+        if (e->kind != SYS_EVENT_MESSAGE) {
+            fail("an event that is not a message");
+        }
+        if (e->endpoint != (uint64_t)boot_cap) {
+            fail(
+                e->endpoint == (uint64_t)port
+                    ? "a message from the port while sys.fs answers: no credit was given for it"
+                    : "a message on an endpoint the gateway does not hold");
+        }
+        boot_message(e);
+        cell_event_done();
+    }
+}
+
+/* A request on the put's session, its path after it and a Memory object's
+ * READ clone moved with it when gift is not 0, and sys.fs's reply: 0, or
+ * the error that ended the put, its session dropped. */
+static int64_t fs_ask(
+    struct fs_request* q, const uint8_t* path, uint32_t n, int64_t gift, struct fs_reply* r) {
+    uint32_t size = (uint32_t)sizeof *q;
+    memset(q->path, 0, sizeof q->path);
+    if (n <= 15) { /* a G str: inline, its length in its last byte */
+        memcpy(q->path, path, n);
+        ((uint8_t*)q->path)[15] = (uint8_t)n;
+    } else { /* or after the record, from 16 bytes past the field */
+        q->path[0] = sizeof q->path;
+        q->path[1] = UINT64_C(0x4000000000000000) | n;
+        memcpy(fs_wire + sizeof *q, path, n);
+        size += n;
+    }
+    q->memory.tag = gift != 0;
+    memcpy(fs_wire, q, sizeof *q);
+    int64_t sent = cell_msg_send(
+        fs_session, fs_wire, size, gift != 0 ? &gift : NULL, gift != 0 ? 1 : 0, SYS_MSG_NOW);
+    if (sent != 0 && gift != 0 && cell_cap_drop(gift) != 0) { /* a refused send moves none */
+        fail("CAP_DROP");
+    }
+    int64_t result = sent != 0 ? (sent < 0 ? sent : SYS_E_FULL) : fs_wait(r);
+    if (result != 0) {
+        fs_end();
+    }
+    return result;
+}
+
+/* A session of the gateway's own at the filesystem's root, File ID 1,
+ * admitted: 0, the error, or sys.fs's refusal, a std.fs Status. */
+static int64_t fs_attach(void) {
+    int64_t theirs;
+    int64_t mine = cell_channel_create(
+        1,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &theirs);
+    if (mine < 0) {
+        return mine;
+    }
+    /* Counted on both ends with no credit, as init's pairs are: nothing is
+     * taken here but by a pull, and theirs is dropped below. */
+    hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)mine, 0, 0, 0, 0, 0);
+    hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)theirs, 0, 0, 0, 0, 0);
+    int64_t caps[2] = {
+        cell_cap_clone(theirs, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(theirs, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+    };
+    struct fs_attach a;
+    memset(&a, 0, sizeof a);
+    a.acknowledge = 1;
+    a.scope = 1;
+    int64_t sent = caps[0] < 0 ? caps[0] : caps[1];
+    if (sent >= 0) {
+        sent = cell_msg_send(fs_root, &a, sizeof a, caps, 2, SYS_MSG_NOW);
+    }
+    for (uint32_t j = 0; sent != 0 && j < 2; j++) { /* a refused send moves none */
+        if (caps[j] > 0 && cell_cap_drop(caps[j]) != 0) {
+            fail("CAP_DROP");
+        }
+    }
+    if (cell_cap_drop(theirs) != 0) {
+        fail("CAP_DROP");
+    }
+    fs_session = mine;
+    if (sent != 0) {
+        fs_end();
+        return sent < 0 ? sent : SYS_E_FULL;
+    }
+    struct fs_reply admitted;
+    int64_t         result = fs_wait(&admitted);
+    if (result == 0 && admitted.status != 0) {
+        result = admitted.status;
+    }
+    if (result != 0) {
+        fs_end();
+    }
+    return result;
+}
+
+/* OPEN: a new file at the path, WRITE|EXCLUSIVE, in a new session; the
+ * put open before, if any, dropped with its draft first. */
+static int64_t fs_open(const uint8_t* path, uint32_t n) {
+    fs_end();
+    if (fs_root == 0) {
+        return SYS_E_INVALID; /* no fs= on the line */
+    }
+    int64_t result = fs_attach();
+    if (result != 0) {
+        return result;
+    }
+    struct fs_request q;
+    struct fs_reply   r;
+    memset(&q, 0, sizeof q);
+    q.op = FS_OPEN;
+    q.mode = FS_WRITE | FS_EXCLUSIVE;
+    result = fs_ask(&q, path, n, 0, &r);
+    if (result == 0 && r.status != 0) {
+        result = r.status;
+        fs_end();
+    }
+    if (result == 0) {
+        fs_file = r.file;
+        fs_offset = 0;
+    }
+    return result;
+}
+
+/* WRITE: the bytes at the put's end, through the window's READ clone. */
+static int64_t fs_write(const uint8_t* bytes, uint32_t n) {
+    if (fs_session == 0) {
+        return SYS_E_INVALID; /* no put open */
+    }
+    if (fs_window == NULL) {
+        int64_t m = cell_mem_create(AGENT_RECORD_MAX);
+        fs_window = m < 0 ? NULL : cell_mem_map(m, NULL);
+        if (fs_window == NULL) {
+            if (m >= 0 && cell_cap_drop(m) != 0) {
+                fail("CAP_DROP");
+            }
+            fs_end();
+            return m < 0 ? m : SYS_E_FULL;
+        }
+        fs_window_mem = m;
+    }
+    memcpy(fs_window, bytes, n);
+    int64_t gift = cell_cap_clone(fs_window_mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+    if (gift < 0) {
+        fs_end();
+        return gift;
+    }
+    struct fs_request q;
+    struct fs_reply   r;
+    memset(&q, 0, sizeof q);
+    q.op = FS_PUT;
+    q.file = fs_file;
+    q.offset = (int64_t)fs_offset;
+    q.count = n;
+    int64_t result = fs_ask(&q, NULL, 0, gift, &r);
+    if (result == 0 && r.status != 0) {
+        result = r.status;
+        fs_end();
+    }
+    if (result == 0) {
+        fs_offset += n;
+    }
+    return result;
+}
+
+/* CLOSE: the file sealed with zero times and durable, SYNC|TIMELESS, under
+ * a random request ID (sys.fs refuses one it has a receipt for), and what
+ * was published as a SEALED; the put ends either way. */
+static int64_t fs_close(void) {
+    if (fs_session == 0) {
+        return SYS_E_INVALID;
+    }
+    struct fs_request q;
+    struct fs_reply   r;
+    memset(&q, 0, sizeof q);
+    q.op = FS_CLOSE;
+    q.file = fs_file;
+    q.mode = FS_SYNC | FS_TIMELESS;
+    int64_t result = hcall(SYS_OP_RANDOM, (uint64_t)&q.client, 2 * sizeof q.client, 0, 0, 0, 0);
+    q.client |= 1;
+    q.number |= 1; /* both above zero */
+    if (result == 0) {
+        result = fs_ask(&q, NULL, 0, 0, &r);
+    }
+    if (result == 0 && r.status != 0) {
+        result = r.status;
+    }
+    if (result == 0) {
+        struct agent_fs_sealed s;
+        s.file = r.id;
+        memcpy(s.blob, r.blob, sizeof s.blob);
+        memcpy(s.descriptor, r.descriptor, sizeof s.descriptor);
+        send(AGENT_FS_SEALED, &s, sizeof s);
+        SAY("gateway: put ");
+        put_u64(fs_offset);
+        SAY(" bytes into the filesystem, sealed with zero times\n");
+    }
+    fs_end();
+    return result;
+}
+
+/* The file records, their sizes checked: 1 when h is one. */
+static int fs_record(const struct agent_header* h, const uint8_t* payload) {
+    int ok = 0;
+    switch (h->type) {
+        case AGENT_FS_OPEN:  ok = h->size != 0 && h->size <= AGENT_FS_PATH_MAX; break;
+        case AGENT_FS_WRITE: ok = h->size != 0; break; /* AGENT_RECORD_MAX at most, as any */
+        case AGENT_FS_CLOSE: ok = h->size == 0; break;
+        default:             return 0;
+    }
+    if (!ok) {
+        error(h, AGENT_E_SIZE);
+        return 1;
+    }
+    records_taken++;
+    int64_t result =
+        h->type == AGENT_FS_OPEN ? fs_open(payload, h->size)
+        : h->type == AGENT_FS_WRITE
+            ? fs_write(payload, h->size)
+            : fs_close();
+    done(h->type, result);
+    return 1;
+}
+
 static void record(const struct agent_header* h, const uint8_t* payload) {
     switch (h->type) {
         case AGENT_AP_SELECT:
@@ -1462,7 +1784,7 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             return;
         }
         default:
-            if (!cache_record(h, payload)) {
+            if (!cache_record(h, payload) && !fs_record(h, payload)) {
                 error(h, AGENT_E_TYPE);
             }
             return;
@@ -1508,7 +1830,8 @@ static void feed(const uint8_t* p, uint64_t n) {
  * A root's home holds the other end of a Channel init made (apps/init.c,
  * start_gateway), its second requester beside the agent port. Every
  * message from it is one record, a header and its payload, at most
- * SYS_MSG_MAX bytes, and every record back is one message, a SOURCE's
+ * SYS_MSG_MAX bytes, but for a SOURCE with a long text, which comes in
+ * several (home_serve), and every record back is one message, a SOURCE's
  * output or diagnostics longer than that coming as several records of
  * its type, in order. It is served as the port is, by the same code, but
  * for the records it may not send, which are refused with an ERROR of
@@ -1792,12 +2115,55 @@ static int home_may(const struct agent_header* h, const uint8_t* payload) {
     }
 }
 
-/* The home's message n bytes at msg, one record, served, its answer put
- * into home_out and the first of it sent. */
+/* A record of the home's longer than a message, a SOURCE with a long text
+ * (std.gateway, operation): its first message holds the header and what
+ * fits, and the messages after it the rest, in order, with nothing of the
+ * home's between them. It is assembled here and then served as one, up to
+ * a SOURCE's request with HOME_TEXT_MAX bytes of text, the G model's
+ * longest put (src/sys/home/llm.g). */
+#define HOME_TEXT_MAX (64u << 10)
+static uint8_t
+    home_long[sizeof(struct agent_header) + sizeof(struct source_request) + HOME_TEXT_MAX];
+static uint32_t home_long_have, home_long_want; /* want is 0 while none is being assembled */
+
+/* The home's message n bytes at msg, a record or a piece of a long one;
+ * a whole record served, its answer put into home_out and the first of it
+ * sent. A piece that runs past its record ends the record with an ERROR
+ * of its size, and the piece is dropped. */
 static void home_serve(const uint8_t* msg, uint32_t n) {
+    struct agent_header h = { .type = 0, .size = 0 };
+    if (home_long_want != 0) {
+        uint32_t room = home_long_want - home_long_have;
+        if (n > room) {
+            memcpy(&h, home_long, sizeof h);
+            home_long_want = home_long_have = 0;
+            to_home = 1;
+            home_overflow = 0;
+            SAY("gateway: a message of the home's ran past its long record, dropped with it\n");
+            error(&h, AGENT_E_SIZE);
+            flush();
+            to_home = 0;
+            return;
+        }
+        memcpy(home_long + home_long_have, msg, n);
+        home_long_have += n;
+        if (home_long_have < home_long_want) {
+            return;
+        }
+        home_long_want = 0;
+        msg = home_long;
+        n = home_long_have;
+    } else if (n >= sizeof h) {
+        memcpy(&h, msg, sizeof h);
+        if (h.size > n - sizeof h && h.size <= sizeof home_long - sizeof h) {
+            memcpy(home_long, msg, n);
+            home_long_have = n;
+            home_long_want = (uint32_t)sizeof h + h.size;
+            return;
+        }
+    }
     to_home = 1;
     home_overflow = 0;
-    struct agent_header h = { .type = 0, .size = 0 };
     if (n >= sizeof h) {
         memcpy(&h, msg, sizeof h);
     }
@@ -2120,6 +2486,11 @@ static void boot_message(const struct sys_event* e) {
         case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
         case SYS_BOOT_INPUT:  input = (int64_t)e->caps[0]; break;
         case SYS_BOOT_INIT:   init = (int64_t)e->caps[0]; return;
+        case SYS_BOOT_FS:     /* "Files", above */
+            if (fs_root != 0 || e->ncaps != 1)
+                fail("an FS that is not one root");
+            fs_root = (int64_t)e->caps[0];
+            return;
         case SYS_BOOT_SOURCE:
             source = (int64_t)e->caps[0];
             source_index = m.cell;

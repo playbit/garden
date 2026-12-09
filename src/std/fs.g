@@ -31,6 +31,13 @@ const RETAIN int = 28
 const RETAINED_MAP int = 29
 const GRANT_INFO int = 30
 const HEAD int = 31
+
+-- TIMELESS, alone or with SYNC, closes a content writer with both content
+-- times zero, so that the Blob ID depends on the bytes alone and every
+-- Garden that seals the same bytes so names them alike. A signed or
+-- private mount refuses it.
+const TIMELESS int = 8
+
 const SHARE_EXPORT int = 35
 const SHARE_FETCH int = 36
 const SHARE_MAP int = 37
