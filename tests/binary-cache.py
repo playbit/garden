@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
             assert piece(port, len(other), PIECE, other[PIECE:]) == SYS_E_INVALID  # that push ended
             assert piece(port, len(other), 0, other[:PIECE]) == MORE
             assert piece(port, len(other), PIECE, other[PIECE:] + b"x") == SYS_E_INVALID
-            assert piece(port, 512 * (2 << 20), 0, other[:4096]) == INIT_E_TOOBIG
+            assert piece(port, 160 * (2 << 20) + 1, 0, other[:4096]) == INIT_E_TOOBIG
             # One begun and left: the next takes its place.
             assert piece(port, len(other), 0, other[:PIECE]) == MORE
             assert piece(port, 3, 0, b"abc") == 0
@@ -136,5 +136,5 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
               "collected with its Space. A root booted with a gateway of 2 MiB.")
     finally:
         garden("halt", check=False)
-        for extension in (".store.img", ".sock", ".pid"):
+        for extension in (".store.img", ".sock", ".pid", ".peer.sock", ".vault"):
             (build / (name + extension)).unlink(missing_ok=True)

@@ -67,7 +67,7 @@ lists what is open.
   covers accounts, discovery and Add by hash. The [language](lang_plan.md)
   and [supervisor](sv_plan.md) plans cover porting the runtime and supervisor to G.
 - Other work outside this design includes native code generation, binary
-  sync, binaries larger than one cache entry, debug information, source
+  sync, built binaries of more than a megabyte, debug information, source
   object collection, per-cell replacement on root change, line-level
   merge within a definition and the Pi.
 
@@ -1004,7 +1004,7 @@ sequenceDiagram
 
 - **A binary is stored in a Space its entry names**, the store's own
   rule for what is larger than a value (docs/kv.md 2). So a binary is as
-  large as the RAM a cell may start with, 511 blocks, and a push of one
+  large as init stores in one commit, 160 blocks, and a push of one
   comes in pieces, a megabyte of the agent port's record each
   (docs/m6.md 5). A collection retires a deleted entry's Space.
   [Entries, Spaces and caps](store.md#the-binary-cache)
@@ -1550,8 +1550,8 @@ Open:
    it chooses; the language has no capability types of its own.
 6. **A running Garden runs Garden code;** compiled code is a cache that
    a start fills on a miss, and that can be collected.
-7. **A binary is stored in its entry when it fits and as a space
-   otherwise**, as file systems store small files inline.
+7. **A binary is stored in a Space its entry names**, whatever its
+   size, so that there is one way to store one and one way to read it.
 8. **All persistent data syncs; caches do not.** Binaries may sync between
    compatible Gardens later.
 9. **The host's C compiler is a service `vzrun` offers** until there is
@@ -1592,9 +1592,9 @@ Each of these is open to being overruled:
 22. **An allow-list for `asm`**, over a deny-list (section 10).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
-24. **The binary cache refuses binaries larger than one entry.**
-    The store supports retiring owned spaces in a commit. Using one for a
-    large binary as proposed in decision 7 remains work for init's cache.
+24. **The binary cache stores a binary in one commit**, which bounds
+    one at 160 blocks. A build's result is bounded sooner, at a megabyte,
+    by the build service's transport.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** `sv` stops knowing who the compositor and the gateway are.
     Its exclusion rule for the replicator has no capability to hang on

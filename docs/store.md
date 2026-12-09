@@ -1560,7 +1560,7 @@ refuse. A pin may name a hash the cache does not hold. A binary's entry,
 |---|---|---|---|
 | 0 | 4 | version | 3 |
 | 4 | 4 | flags | zero |
-| 8 | 8 | size | the binary's bytes, 1 to 1,071,644,672: the RAM a cell may start with, 511 blocks (`INIT_BINARY_MAX`) |
+| 8 | 8 | size | the binary's bytes, 1 to 335,544,320: 160 blocks, what one `COMMIT` of init's stores (`INIT_BINARY_MAX`) |
 | 16 | 16 | space | the id of the Space that holds the bytes, not zero |
 
 The Space is `PRIVATE`, owned by the store's own space, and as many
@@ -1591,19 +1591,26 @@ space, and refuses the start or the stage, deleting the entry and
 retiring its Space, when they are not the key's binary or the Space is
 gone, shorter than the entry says or unreadable. A push of the binary
 replaces an entry under its hash unless the entry's Space holds those
-bytes. A value that is not as the table says is not an entry of this
+bytes, or init holds a binary object it filled from that Space, whose
+bytes it hashed then. A value that is not as the table says is not an entry of this
 version: init skips it when listing, refuses to start it, and a
 collection deletes it. Collection follows the roots and edges below for
 valid entries. After an app exits, its last successful start is still
 reachable through its label pin until the pin changes or is removed.
 
-A binary's blocks are dirty together until that one `COMMIT`, so one of
-more blocks than a slot may hold dirty (`SYS_DIRTY_SHARE`, 256) is
-refused for room today: storing one in several commits needs a record of
-the unfinished Space, so that a crash leaves none that nothing names.
-And a running binary's Memory object is charged to init's slot, so the
-binaries that run at once fit init's share of memory together. Both are
-debts of this design and no part of the format.
+A binary's blocks hold writes not yet committed until that one `COMMIT`,
+and `sv` ends a cell that writes more blocks than its slot's share
+before committing (`SYS_DIRTY_SHARE`, 256). So a binary is at most 160
+blocks, the share less the 96 kept for what else init may have written
+meanwhile: its own store through a compaction and the slots of the boot
+space. A larger one is refused before its first byte is stored. A binary
+as large as the RAM a cell may start with, 511 blocks, needs a store of
+several commits, and that a record of the unfinished Space, so that a
+crash leaves none that nothing names. And a running binary's Memory
+object is charged to init's slot, so the binaries that run at once fit
+init's share of memory together, an eighth of the machine's: on a guest
+of 2 GiB a binary of more than 212 MiB is stored and cannot start. Both
+are debts of this design and no part of the format.
 
 The 65-byte compiled key selects this layout. Offsets are bytes.
 
@@ -1642,17 +1649,17 @@ refuses a traversal over 4,096 distinct reachable keys before sweeping. A boot
 without the trusted grant also refuses the sweep when compiled rows exist,
 since it cannot authenticate their edges to other compiled or pushed binaries.
 
-A collection deletes an entry in two steps, sixteen entries at a time:
-the Spaces are retired in one `COMMIT`, then the entries are deleted
-from the map. In that order no Space is ever left that no entry names.
-An entry left naming a retired Space, by a crash between the two, is one
-the next start, stage or push of its hash finds is not its binary, and
-drops.
+A collection deletes sixteen entries at a time, each sixteen in one
+`COMMIT` that publishes the map without them and retires their Spaces.
+So whatever stops the run, no Space is left that no entry names and no
+entry whose Space is gone. The drop of a corrupt entry is the same
+`COMMIT` for one.
 
 The cache has two caps. Its binaries together are at most 1 GiB, the sum
 of the sizes in their entries. And the store itself, which holds the
 entries, the rows and the pins, is at most 32 blocks in use, about
-64 MiB. The caps refuse the writes that add, a binary stored and a pin:
+64 MiB. The caps refuse the writes that add, a binary stored and a pin,
+and not a push of a binary the cache holds:
 at a cap init collects, which compacts the store, when something may
 have become garbage since the last collection (a binary that was
 stored, a pin moved or deleted, a cell started from the cache that

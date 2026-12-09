@@ -2438,6 +2438,14 @@ _Static_assert(sizeof(struct binary_entry) == 32, "an entry is 32 bytes");
  * compaction always has room. */
 #define BINARY_CACHE_BYTES  (SYS_U64(1) << 30)
 #define BINARY_CACHE_BLOCKS 32
+/* What init may hold written and not committed beside a binary being
+ * stored (cell/init.h, INIT_DIRTY_RESERVE): the store at its cap with the
+ * block a write may add, as much again for a compaction's copy, and the
+ * boot space's slots under a STAGE. A built binary's draft is one block,
+ * the first of its Space, which sv counts apart from these. */
+_Static_assert(
+    2 * (BINARY_CACHE_BLOCKS + 1) + SYS_BOOT_SLOTS <= INIT_DIRTY_RESERVE,
+    "init's own writes fit the reserve a binary leaves of the dirty share");
 /* Explicit pins and the app/<label> pin written by START share this table.
  * They root cached binaries alongside running cells and boot slots. */
 #define PINS_MAX 64
@@ -3192,39 +3200,49 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at
     return n;
 }
 
-/* doomed[]'s first n deleted: their Spaces retired in one COMMIT, then the
- * entries in one transaction of the store. In that order no Space is left
- * that no entry names. An entry left naming a retired Space, by an error
- * or a crash between the two, is one a start, a stage or a push finds is
- * not its binary, and drops. 0, or the error with every handle closed. */
+/* doomed[]'s first n deleted: the entries in one transaction of the
+ * store, and that with their Spaces' retirement in one COMMIT, so that
+ * neither a Space is left that no entry names nor an entry whose Space is
+ * gone, whatever stops the run. A COMMIT refused leaves the store as it
+ * was: its meta page is put back, as fs_archive does. 0, or the error with
+ * nothing deleted and every handle closed. */
 static int64_t sweep_delete(struct kv* s, uint32_t n) {
-    int64_t  retire[SYS_TX_DELETES_MAX];
-    uint32_t spaces = 0;
+    static uint8_t before[KV_PAGE_SIZE];
+    int64_t        retire[SYS_TX_DELETES_MAX];
+    uint32_t       spaces = 0;
     for (uint32_t i = 0; i < n; i++) {
         if (doomed[i].space != 0) {
             retire[spaces++] = doomed[i].space;
         }
     }
-    int64_t r = spaces != 0 ? cell_commit_delete(NULL, 0, retire, spaces, 0) : 0;
+    int64_t w = kv_begin_write(s, 0);
+    int64_t r = w;
+    for (uint32_t i = 0; i < n && r >= 0; i++) {
+        r = kv_del(s, w, doomed[i].key, doomed[i].key_len);
+    }
+    if (w >= 0 && r < 0) {
+        (void)kv_abort(s, w);
+        r = store_error(r);
+    }
+    if (r >= 0) {
+        memcpy(before, s->base, sizeof before);
+        cell_assert(kv_commit(s, w) >= 0);
+        int64_t store = cell_store_handle();
+        r = cell_commit_delete(&store, 1, retire, spaces, 0);
+        if (r < 0) {
+            memcpy(s->base, before, sizeof before);
+            w = kv_begin_write(s, 0);
+            cell_assert(w >= 0 && kv_abort(s, w) == 0);
+        }
+    }
     if (r < 0) {
         for (uint32_t i = 0; i < spaces; i++) {
             cell_assert(cell_space_close(retire[i]) == 0);
         }
         return r;
     }
-    int64_t w = kv_begin_write(s, 0);
-    if (w < 0) {
-        return w;
-    }
-    for (uint32_t i = 0; i < n; i++) {
-        r = kv_del(s, w, doomed[i].key, doomed[i].key_len);
-        if (r < 0) {
-            (void)kv_abort(s, w);
-            return store_error(r);
-        }
-    }
-    r = kv_commit(s, w);
-    return r < 0 ? r : 0;
+    dirty = 0; /* the store went with it */
+    return 0;
 }
 
 /* Every 'i' entry that is no root's and that no kept compiled row names
@@ -3617,30 +3635,23 @@ static int64_t object_holding(const uint8_t hash[SHA256_SIZE]) {
     return -1;
 }
 
-/* The entry under hash deleted and its Space retired, after a read found
- * it is not what its key names; the pins stay, since a pin may name a hash
- * the cache does not hold. The Space first, and the entry kept when the
- * Space cannot be retired, so that no Space is left that no entry names.
- * 0, or the error. */
+/* The entry under hash deleted and its Space retired, in one COMMIT
+ * (sweep_delete), after a read found it is not what its key names; the
+ * pins stay, since a pin may name a hash the cache does not hold. No
+ * sweep is under way where a read drops an entry, so doomed[] is free.
+ * 0, or the error with the entry as it was. */
 static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
     struct binary_entry e;
-    uint8_t             key[BINARY_KEY];
-    binary_key(key, hash);
+    binary_key(doomed[0].key, hash);
+    doomed[0].key_len = BINARY_KEY;
     int64_t h = entry_get(hash, &e) == 0 ? cell_space_open(cell_store_handle(), e.space) : 0;
-    int64_t r = h > 0 ? cell_commit_delete(NULL, 0, &h, 1, 0) : h == SYS_E_INVALID ? 0 : h;
-    if (r < 0) {
-        if (h > 0) {
-            cell_assert(cell_space_close(h) == 0);
-        }
-        SAY("init: a corrupt binary entry's Space could not be retired\n");
-        return r;
-    }
-    r = cache_write(key, BINARY_KEY, NULL, 0);
+    doomed[0].space = h > 0 ? h : 0;
+    int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cell_store(), 1);
     if (r < 0 && r != KV_E_NOTFOUND) {
         SAY("init: a corrupt binary entry could not be deleted\n");
         return r;
     }
-    garbage |= r >= 0; /* its pages are a compaction's to free */
+    garbage = 1; /* its pages are a compaction's to free */
     return 0;
 }
 
@@ -3679,9 +3690,9 @@ static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
 /* A binary being stored: a new Space of its size, mapped whole and written
  * from its byte 0 on, each write hashed from init's own copy of it. A Space
  * no COMMIT has named goes with its last handle (cell/sys.h, SPACE_CREATE),
- * so a draft dropped leaves nothing. Its blocks are dirty together until
- * its one COMMIT, so a binary of more blocks than a slot may hold dirty
- * (SYS_DIRTY_SHARE) has no room: storing one in several commits needs a
+ * so a draft dropped leaves nothing. Its blocks hold writes not yet
+ * committed until its one COMMIT, which is what bounds a binary
+ * (cell/init.h, INIT_BINARY_MAX): storing one in several commits needs a
  * record of the draft, so that a crash leaves no Space that nothing names. */
 struct draft {
     int64_t       space; /* its handle; 0 for no draft */
@@ -3705,16 +3716,14 @@ static void draft_drop(struct draft* d) {
 }
 
 /* Draft d of size bytes begun, the one before it dropped: 0, SYS_E_INVALID
- * for no byte, INIT_E_TOOBIG past INIT_BINARY_MAX, room's refusal,
- * SYS_E_FULL when init has no run of slots that long, or sv's error. */
+ * for no byte, INIT_E_TOOBIG past INIT_BINARY_MAX, SYS_E_FULL when init
+ * has no run of slots that long, or sv's error. The caps are met where
+ * the draft is stored (draft_store), once its hash says whether the cache
+ * holds it already. */
 static int64_t draft_begin(struct draft* d, uint64_t size) {
     draft_drop(d);
     if (size == 0 || size > INIT_BINARY_MAX) {
         return size == 0 ? SYS_E_INVALID : INIT_E_TOOBIG;
-    }
-    int64_t r = room(size);
-    if (r < 0) {
-        return r;
     }
     uint64_t blocks = (size - 1) / SYS_BLOCK_SIZE + 1;
     int64_t  h = cell_space_create(cell_store_handle(), blocks, SYS_SPACE_PRIVATE, d->id);
@@ -3786,7 +3795,8 @@ static int64_t draft_commit(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
  * of the draft's size whose object is in the pool, filled from bytes that
  * hashed to it, or whose Space reads as the hash's. Else anything under
  * the hash is dropped first, so that a push repairs, and the draft
- * committed (draft_commit): 0. Or the error with the cache as it was. */
+ * committed (draft_commit) when the caps have room for it (room): 0. Or
+ * the error with the cache as it was. */
 static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
     struct binary_entry e;
     int64_t             r = d->space != 0 && d->at == d->size ? entry_get(hash, &e) : SYS_E_INVALID;
@@ -3805,6 +3815,9 @@ static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
         r = r < 0 ? r : INIT_E_NOBINARY;
     }
     if (r == INIT_E_NOBINARY) {
+        r = room(d->size);
+    }
+    if (r == 0) {
         r = draft_commit(d, hash);
     }
     draft_drop(d);

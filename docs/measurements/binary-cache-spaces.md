@@ -111,12 +111,12 @@ On this change alone. `main` refuses each of these.
   about 1.1 GB a second.
 - The six binaries of 48 MiB were started one after another, each
   exiting before the next. Their Memory objects together are more than
-  init's share of memory, 220 MiB on this guest, so init dropped the
+  init's share of memory, 212 MiB on this guest, so init dropped the
   oldest for the fifth and the sixth, and the seventh start, of the
   first binary again, filled an object again.
-- A binary of 629,145,600 bytes is refused with `SYS_E_FULL` and the
-  instance goes on: its 300 blocks are more than a slot may hold dirty
-  before a commit (docs/store.md, "The binary cache").
+- A binary of more than 160 blocks, 335,544,320 bytes, is refused before
+  a byte of it is stored: the cache stores a binary in one commit
+  (docs/store.md, "The binary cache").
 
 ## `tests/hello`
 

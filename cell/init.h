@@ -144,12 +144,18 @@ _Static_assert(
                               /* source cell or the home, or for a pause init itself: what */
                               /* runs the system is neither stopped nor paused through it */
 
-/* The largest binary the cache holds: the RAM a cell may start with
- * (cell/sys.h, SYS_RAM_BLOCKS_MAX), since sv starts none whose binary does
- * not fit its RAM. The cache keeps a binary in a Space of its own
- * (docs/store.md, "The binary cache"), so nothing of the store's bounds it
- * sooner. */
-#define INIT_BINARY_MAX ((uint64_t)SYS_RAM_BLOCKS_MAX * SYS_BLOCK_SIZE)
+/* The largest binary the cache holds, 160 blocks. The cache keeps a
+ * binary in a Space of its own (docs/store.md, "The binary cache"), whose
+ * blocks hold writes not yet committed until the one COMMIT that stores
+ * it. sv charges them to init's share (cell/sys.h, SYS_DIRTY_SHARE), and
+ * a store past the share ends the cell, so the share less
+ * INIT_DIRTY_RESERVE is the most a binary takes: the reserve is for what
+ * else init may have written and not committed meanwhile, its own store
+ * through a compaction and the boot space's slots (apps/init.c checks the
+ * sum). A binary as large as the RAM a cell may start with needs a store
+ * of several commits. */
+#define INIT_DIRTY_RESERVE 96
+#define INIT_BINARY_MAX    ((uint64_t)(SYS_DIRTY_SHARE - INIT_DIRTY_RESERVE) * SYS_BLOCK_SIZE)
 /* Each transfer object: the longest record of cell/agent.h, which a PUSH's
  * piece comes in, and a listing of 21,000 binaries. */
 #define INIT_TRANSFER_SIZE 0x100000
