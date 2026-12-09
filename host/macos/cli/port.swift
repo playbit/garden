@@ -185,21 +185,14 @@ final class Connection {
 // and a record of a MiB then crosses in 128 pieces, a wake of vzrun's
 // reader for each (docs/measurements/port-pulls.md).
 func connectSocket(_ instance: Instance) throws -> Int32? {
-    guard let fd = try connectPath(instance.socketPath) else { return nil }
-    var size = Int32(AGENT_RECORD_MAX)
-    for name in [SO_SNDBUF, SO_RCVBUF] {
-        if setsockopt(fd, SOL_SOCKET, name, &size, socklen_t(MemoryLayout<Int32>.size)) < 0 {
-            let e = errno
-            close(fd)
-            throw Failure("cannot size the agent socket's buffers: \(String(cString: strerror(e)))")
-        }
-    }
-    return fd
+    try connectPath(instance.socketPath, buffers: Int32(AGENT_RECORD_MAX))
 }
 
 // A connection to a Unix socket at the path: an instance's agent socket, or
 // its peer socket for garden link (docs/kvts.md 5); nil when nothing listens.
-func connectPath(_ path: String) throws -> Int32? {
+// With buffers, the socket holds that many bytes each way, asked for before
+// the connect: a socket whose peer has closed already refuses the option.
+func connectPath(_ path: String, buffers: Int32? = nil) throws -> Int32? {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     if fd < 0 { return nil }
     // Not inherited by a vzrun this process spawns: a copy of the socket in
@@ -213,6 +206,15 @@ func connectPath(_ path: String) throws -> Int32? {
         let e = errno
         close(fd)
         throw Failure("cannot set SO_NOSIGPIPE on a socket: \(String(cString: strerror(e)))")
+    }
+    if var size = buffers {
+        for name in [SO_SNDBUF, SO_RCVBUF] {
+            if setsockopt(fd, SOL_SOCKET, name, &size, socklen_t(MemoryLayout<Int32>.size)) < 0 {
+                let e = errno
+                close(fd)
+                throw Failure("cannot size a socket's buffers: \(String(cString: strerror(e)))")
+            }
+        }
     }
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)

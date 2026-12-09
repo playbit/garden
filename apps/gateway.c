@@ -17,9 +17,10 @@
  * in init's object, and a SOURCE's answers in the source cell's, each made
  * once and mapped once per side for the run (cell/init.h, cell/source.h).
  * The gateway takes the port's
- * messages by pull (docs/mailbox.md 4), only from its main loop and never
- * past the end of the record it is assembling (port_pulls), so that while
- * a request of the port's waits for init's reply the
+ * messages by pull (docs/mailbox.md 4), never past the end of the record
+ * it is assembling (port_pulls) but for the one pull by which a thread
+ * request's relay hears its client give the request up (thread_relay), so
+ * that while any other request of the port's waits for init's reply the
  * port's next bytes wait in the port's queue, under sv's pause, as they did
  * when the gateway called CELL_START itself. The port is a
  * byte stream, so records are reassembled from the messages they arrive
@@ -1480,12 +1481,10 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
  * of the refused payload being dropped, each message being SYS_MSG_MAX
  * bytes at most; one when no record's size is known, as before a header.
  * So the record cannot end before the last of them, and no request of the
- * port's is served while one of these pulls is out: it waits for init, the
- * source cell or the home with none out for the port but the one a thread
- * request's relay gives (thread_relay), and what the port's client sends
- * next stays in the port's queue. A request of the home's may be served
- * with them out: their messages, the same record's, are held meanwhile
- * (aside). */
+ * port's is served while one of these pulls is out: what the port's
+ * client sends next stays in the port's queue, but for the one pull a
+ * thread request's relay gives (thread_relay). A request of the home's may
+ * be served with them out: their messages are held meanwhile (aside). */
 static uint32_t port_pulls(void) {
     const struct agent_header* h = (const struct agent_header*)buf;
     uint64_t                   left = skip;
