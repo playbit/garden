@@ -377,16 +377,43 @@ the model if that changes.
 
 ### 3.8 Backdrop
 
-A backdrop paint draws a function of what is beneath the node, a blur
-first. What is beneath can be another cell's picture, so the pixels stay
-in the scene's cell.
+A backdrop paint fills a box with a function of what the frame has
+under it: a Gaussian blur of the deviation the node gives, with the
+node's color over it (cell/scene.h, `SCENE_PAINT_BACKDROP`). What is
+under a box can be another cell's picture, so the pixels stay in the
+scene's cell.
 
-- A frame with a reader goes to an intermediate target and then to the
-  surface, since a drawable cannot be copied from.
-- The cut is the seam `std.paint.part` makes when its buffer fills.
-- `std.wgpu` gains `copytexturetotexture`, and `host/web/wire.js` its
-  handler.
-- A reader applies its own opacity and is never isolated for it.
+- A frame with a reader is drawn onto a texture of the scene's own, the
+  ground, and that onto the target, since a drawable cannot be read.
+- A reader cuts the frame's draws at the seam `std.paint.part` makes
+  when its buffer fills. What is staged goes onto the ground. A picture
+  of what is under the box is made on two textures of the painter's, a
+  texel for 1 to 16 pixels a side: the mean, then a pass of the
+  Gaussian along each axis. The box is one draw of the frame, which
+  reads the picture.
+- `std.paint.backdrop` stages each of these in a turn of the store's
+  loop and sends nothing, so it adds no place where the loop suspends:
+  a function that can suspend is compiled into each of its callers.
+- The picture is sampled where it was drawn. `std.wgpu` has no copy
+  from one texture to another, and `host/web/wire.js` no handler for
+  one.
+- A reader applies its own opacity and is never isolated for it: a
+  group under which one shows has no texture, and its opacity is on
+  each thing under it.
+- Glass is opaque but for its fade. Its picture is the frame over
+  black, as a display shows it, so nothing under it shows sharp where
+  the frame has no alpha.
+
+`std.ui.Box.backdrop` is the kit's field for it. The gallery's
+Backdrop page is its caller: the design has none.
+[The painter's turns](../src/std/paint.g) ·
+[Its pixels, against the Gaussian](../src/tests/scenebackdrop.g) ·
+[What glass costs](measurements/ui-backdrop.md)
+
+Left for the caller that needs it: a blur that moves by a curve; the
+things of a group after its reader as one texture, where each has the
+group's opacity today; more than 8 readers a frame; and a function of
+what is beneath other than a blur.
 
 ### 3.9 What the scene does without the program
 
@@ -569,11 +596,12 @@ and says which figures move with it.
 | Step | Change | Done when |
 |---|---|---|
 | 9 | Canvas with a WebGPU surface | The gallery's image is drawn with the gallery's own GPU device and read back. Shared textures follow open question 4 |
-| 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
+| 10 | Backdrop (3.8) | The gallery's Backdrop page shows glass over what scrolls under it, on the Mac and the web host |
 
 Step 9 is done to its read back: images, their release, and the
 gallery's image drawn with its own GPU device. Shared textures wait
-for an answer (open question 4), and step 10 for a caller.
+for an answer (open question 4). Step 10 is done, with the gallery for
+its caller: the design has none.
 
 ## 5) Left out, by name
 
