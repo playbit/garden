@@ -106,14 +106,14 @@ then of the binary:
 
 | Program | C before | C after | Binary before | After |
 |---|---:|---:|---:|---:|
-| Home | 12,319,122 | 12,464,685 | 1,513,372 | 1,527,596 |
-| The compositor | 9,255,955 | 9,364,165 | 781,332 | 789,388 |
-| The gallery | 2,242,691 | 2,324,829 | 433,372 | 449,036 |
+| Home | 12,319,122 | 12,472,780 | 1,513,372 | 1,529,548 |
+| The compositor | 9,255,955 | 9,369,629 | 781,332 | 789,500 |
+| The gallery | 2,242,691 | 2,327,387 | 433,372 | 450,380 |
 
 A program's static data grows by what it keeps of lists. A program of
-the kit has 1,183,872 bytes more, the 1 MiB a description's canvases
+the kit has 1,184,128 bytes more, the 1 MiB a description's canvases
 are drawn into, a version for each element and each node sent, and
-what it knows of each canvas: 14,654,768 to 15,838,640 for the
+what it knows of each canvas: 14,654,768 to 15,838,896 for the
 gallery. A program that holds the scene's store, Home or the
 compositor, has that and about 10.6 MiB more: 8.75 MiB the seven
 scenes' lists at 1.25 MiB each, 1 MiB the room a scene's lists are
