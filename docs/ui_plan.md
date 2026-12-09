@@ -419,6 +419,11 @@ Home's first frame on the Mac and the web host, as
 [the float records'](measurements/ui-floats.md) does. The gallery is every
 step's caller. Home follows its design in Figma, the file home.md names.
 
+Step 0, those baselines, is open. It asked for entries from a quiet
+machine, and the Mac was shared when they were taken: a quiet series
+and a window's are owed. The entry gives the load beside each series
+and says which figures move with it.
+
 | Step | Change | Done when |
 |---|---|---|
 | 2 | The split of 3.1: `std.paint`, `std.scene.store`, `std.scene.host` | One scene gives the same pixels run centrally, in a worker cell and in the program |
