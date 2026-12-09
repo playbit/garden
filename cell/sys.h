@@ -184,9 +184,9 @@
  * (sv/main.c, "The cells' limit"); this bounds the table's directory.
  * 131,072: a small cell is 0.40 to 0.44 MiB of the host's memory
  * (docs/measurements/gc-sections.md), so the index space is 51 to
- * 56 GiB of them, more than a host this runs on has; its two
- * descriptors a cell are a quarter of the kernel's default ceiling for a
- * process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
+ * 56 GiB of them, more than a host this runs on has; its three
+ * descriptors a cell are three eighths of the kernel's default ceiling
+ * for a process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
  * 64 slots, is 16 KiB of sv. Not more, since nothing could use it, and a
  * larger number is this line and nothing else. What a host reaches first
  * on the way there is the kernel's count of a process's mappings, 65,530
@@ -319,6 +319,17 @@
 /* MSG_RECV's slot flag, with b = 0: the cell's credits on the endpoint are
  * cleared (docs/mailbox.md 4). */
 #define SYS_RECV_CANCEL 0x1
+/* MSG_RECV's slot flag, with b = 1: the pull follows the latest MSG_SEND
+ * before it in the same doorbell that no MSG_RECV with the flag followed
+ * yet, and is made when that send completes: now when it completed at
+ * once, else as its TAKEN or CLOSED is owed. Behind a refused send, or
+ * none, a slot checked as any MSG_RECV's is no op; a pull made now gives
+ * MSG_RECV's result, which is 0 too when a waiting message used the
+ * credit, and one not made now gives 0 (docs/mailbox.md 4). A runtime
+ * whose sender receives next asks for its answer in the send's doorbell,
+ * and the credit is out from when the sender would have reached its
+ * receive. The next bit after CANCEL. */
+#define SYS_RECV_IF_SENT 0x2
 
 /* ---- Memory objects and the window region ----------------------------- */
 
@@ -567,11 +578,11 @@
  * counter says so and released when the counter says so.
  *
  * The cell writes its slots, advances head, executes "dmb ish", rings
- * through its pipe and waits for sv's reply. sv drains every pending
+ * with its call to sv (cell/task.h) and waits in it for sv's reply. sv drains every pending
  * slot before replying. The cell then reads the results from the slots
  * it wrote. A fault leaves those slots pending. The fault handler can
  * map or unmap a stack range, MAP or GROW a Space, WRITE or PANIC through
- * SYS_FAULT_SLOT_IPA with its own pipe event. The first use of a retired
+ * SYS_FAULT_SLOT_IPA with its own call (TASK_FAULT_CALL). The first use of a retired
  * stack uses that same slot to unmap its tail without flushing a batch.
  * A doorbell with nothing pending is a protocol error and terminates the cell.
  *
@@ -859,7 +870,9 @@
                                   /* right and may step, back as well as forward. */
 #define SYS_OP_MSG_RECV 25        /* a = endpoint handle (RECV), b = credits to   */
                                   /* add, 1..SYS_CQ_ENTRIES; flags =              */
-                                  /* SYS_RECV_CANCEL with b = 0 clears them. The  */
+                                  /* SYS_RECV_CANCEL with b = 0 clears them;     */
+                                  /* SYS_RECV_IF_SENT pulls when the doorbell's  */
+                                  /* send before it completes, if it does. The   */
                                   /* cell is counted on the endpoint from its     */
                                   /* first MSG_RECV (docs/mailbox.md 4). result = */
                                   /* the credits outstanding once what they let   */

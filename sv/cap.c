@@ -1367,6 +1367,8 @@ struct message* queue_push(
     m->sender = sender;
     m->sender_incarnation = sender_incarnation;
     m->sender_handle = sender_handle;
+    m->then_pull = 0;
+    m->then_object = 0;
     if (size != 0) {
         memcpy(m->payload, payload, size);
     }
