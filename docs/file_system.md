@@ -571,7 +571,10 @@ for each block it touches.
 A mapping takes objects from two slots' quotas of 128
 (`SYS_OBJECTS_SHARE`): one Space object for the body, charged to the
 filesystem's slot, and one for each 16 MiB extent, charged to the slot
-whose cell first maps it. Cells that map the same body share them.
+whose cell first opens it. That is the mapping cell's slot, or the
+filesystem's for an extent it read from last and still has open. Cells
+that map the same body share them. Each stays charged where it was made
+until the last cell that maps the body has ended.
 
 The bytes stay mapped until the cell ends, and the runtime holds the
 capabilities for that long. The store keeps every sealed blob today. A
@@ -580,8 +583,9 @@ A mapped read ends the cell where a block fails its hash or the pool has
 no unit to load it into.
 
 The map answers `Full` when the cell has no free run of windows as long
-as the body or no object left for an extent, and `Invalid` for a body one
-of whose 16 MiB extents was never written, which has no block to map. A
+as the body, or when the cell or the filesystem has no object left for
+it, and `Invalid` for a body one of whose 16 MiB extents was never
+written, which has no block to map. A
 part never written inside a written extent reads as zeros. `read` and
 `maprange` serve such a body, and answer `Damaged` for a block that fails
 its hash.
@@ -589,13 +593,16 @@ its hash.
 Three debts are named here. The unit is the store's 2 MiB block, so a
 reader that takes a few bytes from many places loads far more than it
 reads. A cell cannot give a mapping back before it ends: a body's
-windows, of the 2,048 a cell has, and its objects are held until then.
-And the body's Space object stays charged to the filesystem's slot while
-any cell maps it. With 128 different bodies mapped at once the filesystem
-has no object left: a seal answers `Full`, and so does an open or a read
-that needs a record no cell has mapped, until a mapping cell ends.
-Mapping by page, an unmap, and a charge that follows the cell that maps
-each wait for a caller that needs them.
+windows, of the 2,048 a cell has, are its own until then. And a mapped
+body's objects stay charged to the slots that made them while any cell
+maps it: the body's own to the filesystem's slot, and an extent's to its
+first opener's, after that cell has ended too. With 128 different bodies
+mapped at once, or fewer where the filesystem read from their extents
+first, the filesystem has no object left. It then answers `Full` to
+whatever needs one, a seal, a range's Memory, or an open, a read or a map
+of a record it does not have open, until a mapping cell ends. Mapping by
+page, an unmap, and a charge that follows the cell that maps each wait
+for a caller that needs them.
 
 ### Remote retention
 

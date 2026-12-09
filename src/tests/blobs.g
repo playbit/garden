@@ -72,6 +72,7 @@ fn readlarge id std.fs.Digest -> bool = {
     off = off + n
   }
   print "blobs: multi-block read complete\n"
+  mapped id
   true
 }
 
@@ -136,6 +137,27 @@ fn gapped created bool = {
     let code, bytes = recordmap (try space) size
     assert code == -66 && bytes.len == 0
   }
+}
+
+-- An extent record with blocks that were never written inside its two
+-- written extents. It maps, after gapped's refusals, and the blocks nothing
+-- wrote read as zeros.
+fn sparse created bool = {
+  use sys.fs.blobs
+  let key = sha256 "extent record with unwritten blocks"
+  let last = blobs.HEADER + blobs.EXTENT
+  if created then {
+    assert recordedit 0 blobs.HEADER "a" == 0
+    assert recordedit 0 last "z" == 0
+    assert recordadopt 0 (last + 1) == 0
+    assert recordfinish key >= 0
+  }
+  let size, space = recordgrant key
+  assert size == -(last + 1)
+  let code, bytes = recordmap (try space) size
+  assert code == 0 && bytes.len == blobs.EXTENT + 1
+  assert bytes[0] == 97 && bytes[blobs.EXTENT] == 122
+  assert bytes[1] == 0 && bytes[3 * 2097152] == 0 && bytes[blobs.EXTENT - 65] == 0
 }
 
 fn limits pinned ref sys.fs.blobs.Pin = {
@@ -269,7 +291,7 @@ fn main = {
   if readlarge largeid then {
     manifest false
     gapped false
-    mapped largeid
+    sparse false
     let payload = digest "597af32dac9b55da5b5868e0b37323166adc37c2663028a33019efbfdf07c643"
     for attempt in 0..64 {
       let recovery = sha256 (fs.blobinfo 1 0 attempt (sha256 "!"))
@@ -284,6 +306,7 @@ fn main = {
   }
   manifest true
   gapped true
+  sparse true
   limits small.pin
   damage ()
   assert blobs.begin 3 == blobs.Ok

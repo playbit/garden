@@ -114,8 +114,9 @@ all five boots of a build.
 | Second cell's reads: pool units, blocks loaded | no more | no more | no more |
 | Whole boot: blocks loaded from the disk | 81 | 44 | 27 |
 | Memory objects charged to the mapping cells' slot | 0 | 0 | 0 |
-| Objects charged to `sys.fs`'s slot for the mappings, one cell / two | 1 / 2 | 0 / 0 | 0 / 0 |
-| Objects charged to the mapping cells' slot for them | 0 | 2 | 3 |
+| Objects in `sys.fs`'s slot before the first pin / after it | 1 / 3 | 1 / 3 | 1 / 2 |
+| Objects a map adds to `sys.fs`'s slot, first / second | 1 / 1 | 0 / 0 | 0 / 0 |
+| Objects the first map adds to the mapping cells' slot | 0 | 2 | 3 |
 
 Before the change each mapping was a Memory object of 36,864 KiB charged
 to `sys.fs`'s slot for as long as the client held it, 73,728 KiB for two
@@ -138,24 +139,29 @@ through. That memory is the pool's to load other blocks into.
 
 ## Objects
 
-A slot may hold 128 objects (`SYS_OBJECTS_SHARE`). The two object rows
+A slot may hold 128 objects (`SYS_OBJECTS_SHARE`). The three object rows
 above are from two further boots of each build on an `sv` that also
-prints each slot's count. Before the change each mapping was one Memory
-object of `sys.fs`'s. After it the three extents are three Space objects
-of the mapping cells' slot, made at the first map and shared by the
-second. In the map alone column one of the three was `sys.fs`'s already,
-left open by the pin's hash. The record's own Space object is `sys.fs`'s.
-It was there from the pin and stayed, so these boots do not show it as a
-cost of the map.
+prints each slot's count. The pin leaves the record's own Space object in
+`sys.fs`'s slot, and in the two builds whose pin hashes the body one
+more, the last extent the hash read. Before the change each map then
+added one Memory object of `sys.fs`'s. After it a map adds none there: the record's Space object is
+the one the pin left, and it stays `sys.fs`'s while a cell maps the body.
+The three extents are three Space objects of the mapping cells' slot,
+made at the first map and shared by the second. In the map alone column
+one of the three was `sys.fs`'s already, left open by the pin's hash: an
+extent's object is charged to the slot that opens it first.
 
-A scratch test did. One spawned cell mapped 128 different 64-byte bodies
-whole and held them, one run. `sys.fs`'s count rose by one for each, to
-128, and the seal of the next file answered `Full`. An open of a mapped
-file still answered `Ok`. Once the mapping cell had ended the count was 0
-and the refused file sealed. The first seal asked as the cell ended was
-still refused. So a body mapped anywhere keeps one object of `sys.fs`'s
-128 until every cell that maps it has ended, where before the change each
-mapping, not each body, kept one for as long as the client held it.
+These boots map one body, so they do not show the record's own object as
+a cost that grows. A scratch test did. It is not in the tree, and its
+source is in the pull request. One spawned cell mapped 128 different
+64-byte bodies whole and held them, one run. `sys.fs`'s count rose by one
+for each, to 128, and the seal of the next file answered `Full`. An open
+of a mapped file still answered `Ok`. Once the mapping cell had ended the
+count was 0 and the refused file sealed. The first seal asked as the cell
+ended was still refused. So a body mapped anywhere keeps one object of
+`sys.fs`'s 128 until every cell that maps it has ended, where before the
+change each mapping, not each body, kept one for as long as the client
+held it. An extent that `sys.fs` opened first is one more of its own.
 
 ## What this does not show
 
