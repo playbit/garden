@@ -54,7 +54,9 @@
 --     std.ui.cut s str, color u64, along Alignment   a line of text as wide as its parent leaves
 --                                    (FILL), cut with "..." when longer, placed
 --                                    along it at Start, Center or End
+--     std.ui.cuttitle s str, color u64, along Alignment   the same in the weight of a title
 --     std.ui.wide s str -> int           how wide text s is, in units
+--     std.ui.widetitle s str -> int      how wide it is in the weight of a title
 --     std.ui.icon i std.ui.icons.Icon, white bool      icon std.ui.icons.<NAME>, black or white
 --     std.ui.show c u32, dim bool, b std.ui.Box   a box with no children that shows the
 --                                    picture of the client of cell c, which the
@@ -68,6 +70,11 @@
 --                                    so is the caller
 --     std.ui.paint color u64             the colour of the box whose block this is, for
 --                                    a press that says what happened to it
+--     std.ui.menu k int, open ref bool, b std.ui.Box { ... }
+--                                    while open, a box over everything on screen, under
+--                                    the box whose block this is; the compositor ends it
+--                                    at a press outside it or Escape, and open is then
+--                                    false (below, "Menus")
 --     std.ui.states hover u64, pressed u64   the text or icon described before it, in a
 --                                    press: how it looks while the pointer is on that
 --                                    press and while a button holds it, 0 for as it
@@ -107,7 +114,8 @@
 -- its inside across it); pad on every side, padx and pady added to it;
 -- gap between children; along and across, Start, Center or End; color,
 -- straight linear P3 RGBA16Float (std.scene.Node), 0 for none; radius, its
--- corners', in units; border and bordercolor, a band that wide inside its
+-- corners', in units, but those of square, TOP or BOTTOM, which stay
+-- square; border and bordercolor, a band that wide inside its
 -- edge, over its colour; minw, maxw, minh and maxh, which its size stays
 -- within whichever way it got it, 0 for none: of the children that share
 -- what a parent has left, those whose even share is past a maximum or
@@ -136,7 +144,10 @@
 -- of the buttons only: the pointer's coming, going and moving on it
 -- costs the program no turn. watch, for a press, has it told when the
 -- pointer comes and goes, so that its Press says hovered: for a
--- program that does something of its own then.
+-- program that does something of its own then; shadow, the box's shape
+-- in shadowcolor behind it, blurred by a Gaussian of that standard
+-- deviation in units and shadowy units lower, which the box's own clip
+-- does not cut.
 -- std.ui.Press says hovered, for a press that watches, held and clicked; std.ui.Field is the program's
 -- line of text, its bytes in text[0..len], its caret and where its selection
 -- starts. An element is
@@ -246,6 +257,11 @@ const HUG int = 0
 
 const FILL int = -1
 
+-- The corners a box's square names: the two at its top, or at its bottom.
+const TOP u32 = 3
+
+const BOTTOM u32 = 12
+
 fn fill weight int -> int = -weight
 
 -- Where children go in a box, along its axis and across it.
@@ -289,7 +305,11 @@ type Box = rec
   clip bool,
   scroll bool,
   tail bool,
-  overlay bool
+  overlay bool,
+  shadow int,
+  shadowy int,
+  shadowcolor u64,
+  square u32
 
 -- What happened to a pressable since the last description: whether the
 -- pointer is on it, which only one whose box says watch is told;
@@ -369,7 +389,8 @@ type El = rec
   depth int,
   shows bool,
   cell u32,
-  dim bool
+  dim bool,
+  floats bool
 
 global els arr 4096 El = arr 4096 El
 global count int = 0
@@ -787,6 +808,7 @@ fn recall k int, version u64, b Box -> bool = {
     let c = ref keptels[half + e.first + i]
     if c.press && (c.key == hover || c.key == held || c.key == click || c.key == down || c.key == focus) then return false
     if c.key == revealkey && revealkey != 0 then return false
+    if c.floats then { for q in 0..nended { if endedkeys[q] == c.key then return false } }
     if c.kind == TextElement then {
       if latin.taken c.off then return false
       bytes = bytes + latin.keptbytes c.off
@@ -903,8 +925,14 @@ fn paraheight s str, color u64, lineheight int = {
 -- A line of text in color as wide as its parent leaves it, FILL, cut with
 -- "..." where it is longer, and placed along that width at Start, Center
 -- or End where it is not.
-fn cut s str, color u64, along Alignment = {
-  let i = latin.line s color NOWRAP (latin.medium ())
+fn cut s str, color u64, along Alignment = cutat s color along (latin.medium ())
+
+-- A cut line (cut) in the weight of a title.
+fn cuttitle s str, color u64, along Alignment = cutat s color along (latin.semibold ())
+
+-- A cut line (cut) at the weight coord.
+fn cutat s str, color u64, along Alignment, coord int = {
+  let i = latin.line s color NOWRAP coord
   if i < 0 then return
   els[i].cut = true
   els[i].b.w = FILL
@@ -915,6 +943,9 @@ fn cut s str, color u64, along Alignment = {
 -- sizes a box by what it will say. It shapes s, so a program keeps
 -- what it asks often.
 fn wide s str -> int = latin.width s (latin.medium ())
+
+-- How wide text s is as a line in the weight of a title, in units.
+fn widetitle s str -> int = latin.width s (latin.semibold ())
 
 -- Icon i of std.ui.icons, black, or white when white is set.
 fn icon i icons.Icon, white bool = {
@@ -977,6 +1008,95 @@ fn pressed k int, b Box -> Press = {
   if hover == me || held == me || click == me || focus == me then memohot = true
   Press { hovered = hover == me, held = held == me, clicked = click == me }
 }
+
+-- ---- Menus (cell/scene.h, "Surfaces") ----
+
+-- A menu with key k, there while open is true: box b, what the block
+-- describes its children, on a surface of the scene, so over everything
+-- on screen, clipped by nothing but the display and kept on it. It hangs
+-- from the box whose block this is, its anchor, and takes no room in
+-- it: its left edge at the anchor's and its top at the anchor's bottom,
+-- or, for a menu described in a menu, from the anchor's right edge with
+-- its first child level with the anchor. Its width is b's, FILL for the
+-- anchor's, and its height its content's or b's. While a menu is on
+-- screen the compositor gives the pointer and the keys to nothing else:
+-- a press outside it or Escape ends it, as does another menu that is
+-- not in it, any program's. open is then false, and the window is
+-- described once more, for what the program said of it before this
+-- call. An end is read in its turn with the presses and the keys: a
+-- click made before it is read while the menu is there, and one made
+-- after it, on the box that opens the menu say, by the description
+-- after the one that read the end. A menu in a menu that is not open is not described, and its
+-- open stays as the program left it. A row of it is a press like any
+-- other, and the program that reads its click sets open false.
+-- A description shows four menus, the scene's count of surfaces
+-- (cell/scene.h, SCENE_SURFACES_MAX): a fifth, in the order of the
+-- calls, is not shown, its open as the program left it, and the log
+-- says so. When the description's nodes had to be named twice (frame)
+-- the one not shown may be a new menu before the others, and stays so
+-- until the window is next described. A menu whose anchor scrolls hangs from the anchor's place
+-- and not from what scrolls in it: from the group the anchor is in, or
+-- from the anchor's own surface when the anchor is a menu. A menu that
+-- closes goes at once: the exit of its box (exitx, exity) is not
+-- played.
+fn menu k int, open ref bool, b Box, body (fn) = {
+  if sunk > 0 then return
+  if ended k then {
+    if copy open then again ()
+    open = false
+  }
+  if !copy open then return
+  key k
+  enter b
+  float ()
+  body ()
+  leave ()
+}
+
+-- Whether the compositor ended the menu with key k under the box whose
+-- block this is.
+fn ended k int -> bool = {
+  let me = mix els[current].key (u64 k ^ 0x8000000000000000)
+  for e in 0..nended { if endedkeys[e] == me then return true }
+  false
+}
+
+-- The box entered last is a menu: on a surface, and no child that its
+-- parent lays out or counts.
+fn float = {
+  if sunk > 0 then return
+  els[current].floats = true
+  let p = els[current].parent
+  els[p].kids = els[p].kids - 1
+}
+
+-- The menus the compositor ended that this description read, by their
+-- elements' keys (readinputs): each is described no more in it, so that
+-- its surface goes with it, and a menu opened again is a new one. An
+-- end waits its turn with the presses and the keys (inputs), so that a
+-- click before it is read while its menu is there still and one after
+-- it once the menu is gone; one whose menu a description let go before
+-- reading it, which came while that menu closed, goes with it (changes).
+-- Eight: the scene's four surfaces twice over; ends past them are the
+-- next description's.
+global endedkeys arr 8 u64 = arr 8 u64
+
+global nended int = 0
+
+-- The surfaces the scene holds of the last description, and of this
+-- one's menus how many have a surface and how many of those are new to
+-- the scene. A menu past scene.SURFACES is not shown: lostmenus counts
+-- them, and saidmenus is the count the log last said. renaming is that
+-- the description's nodes are named a second time (changes): a menu
+-- whose surface the scene holds has its place then, among those the
+-- first naming kept, and a new one only what they leave.
+global heldmenus int = 0
+
+global nmenus int = 0
+global newmenus int = 0
+global lostmenus int = 0
+global renaming bool = false
+global saidmenus int = 0
 
 -- A field with key k editing f, its text in color: a pressable box that
 -- clips, the text and, while it has the keys, the caret. The keys that
@@ -1123,7 +1243,7 @@ fn hugw i int = {
     els[i].hw = bound (base els[i].b.w (inner + 2 * padw i)) els[i].b.minw els[i].b.maxw
   }
   let p = els[i].parent
-  if p < 0 then return
+  if p < 0 || els[i].floats then return
   let b = els[i].hw
   if els[p].b.row then {
     els[p].cw = els[p].cw + b
@@ -1136,7 +1256,7 @@ fn hugw i int = {
 
 fn widthof i int = {
   let p = els[i].parent
-  if p < 0 then els[i].w = winw else {
+  if p < 0 then els[i].w = winw else if els[i].floats then els[i].w = if els[i].b.w < 0 then bound els[p].w els[i].b.minw els[i].b.maxw else els[i].hw else {
     let n = els[i].b.w
     if els[p].b.row then {
       if n < 0 && !els[i].heldw then {
@@ -1220,7 +1340,7 @@ fn hold p int, wide bool = {
 -- Whether element j is a child of p that shares what p has left along
 -- its axis and is not yet held.
 fn shares j int, p int, wide bool -> bool = {
-  if els[j].parent != p || els[j].b.overlay then return false
+  if els[j].parent != p || els[j].b.overlay || els[j].floats then return false
   if wide then els[j].b.w < 0 && !els[j].heldw else els[j].b.h < 0 && !els[j].heldh
 }
 
@@ -1234,7 +1354,7 @@ fn hugh i int = {
     els[i].hh = bound (base els[i].b.h (inner + 2 * padh i)) els[i].b.minh els[i].b.maxh
   }
   let p = els[i].parent
-  if p < 0 || els[i].b.overlay then return
+  if p < 0 || els[i].b.overlay || els[i].floats then return
   let b = els[i].hh
   if !els[p].b.row then {
     els[p].ch = els[p].ch + b
@@ -1249,7 +1369,7 @@ fn hugh i int = {
 -- for its children that share.
 fn heightof i int = {
   let p = els[i].parent
-  if p < 0 || els[i].b.overlay then els[i].h = winh else {
+  if p < 0 || els[i].b.overlay then els[i].h = winh else if els[i].floats then els[i].h = els[i].hh else {
     let n = els[i].b.h
     if !els[p].b.row then {
       if n < 0 && !els[i].heldh then {
@@ -1269,15 +1389,21 @@ fn heightof i int = {
   }
 }
 
--- An element's place, from its parent's; then where its own children
--- start along its axis, after its padding and as far as its alignment
--- along it moves them in what they leave.
+-- An element's place, from its parent's, a menu's from its anchor's
+-- (menu); then where its own children start along its axis, after its
+-- padding and as far as its alignment along it moves them in what they
+-- leave.
 fn place i int = {
   let p = els[i].parent
   if p < 0 || els[i].b.overlay then {
     if p >= 0 then assert p == 0
     els[i].x = 0
     els[i].y = 0
+  } else if els[i].floats then {
+    var a = p
+    while a > 0 && !els[a].floats { a = els[a].parent }
+    els[i].x = if a > 0 then els[p].x + els[p].w else els[p].x
+    els[i].y = if a > 0 then els[p].y - padh i else els[p].y + els[p].h
   } else if !els[p].b.row then {
     els[i].x = els[p].x + padw p + max 0 (els[p].w - 2 * padw p - els[i].w) * int (u32 els[p].b.across) / 2
     els[i].y = els[p].y + els[p].cursor
@@ -1385,6 +1511,17 @@ fn insert k u64, id u32 = {
   slots[s] = u16 id
 }
 
+-- The node claim would give key k that is there already, or 0.
+fn had k u64 -> u32 = {
+  var key = k
+  var id = find key
+  while id != 0 && sent[int id].stamp == stamp {
+    key = mix key 77
+    id = find key
+  }
+  id
+}
+
 -- The node of key k for element owner in this description: the one it
 -- had, or a new one; 0 when every id is taken. A key named twice in one
 -- description is mixed again, so that the second has a node of its own.
@@ -1431,7 +1568,7 @@ fn update id u32, n scene.Node, bytes str -> bool = {
 
 fn same a scene.Node, b scene.Node -> bool = {
   if a.kind != b.kind || a.parent != b.parent || a.order != b.order || a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h then return false
-  if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags then return false
+  if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags || a.blur != b.blur then return false
   if a.scrollx != b.scrollx || a.scrolly != b.scrolly || a.contentw != b.contentw || a.contenth != b.contenth then return false
   if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.cell != b.cell then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
@@ -1606,7 +1743,11 @@ fn kept j int, p int -> int = {
   if sent[id].shown && int sent[id].n.parent == p then int sent[id].n.order else 0
 }
 
--- Element i's nodes: a box's BOX when it has a colour or a border, is
+-- Element i's nodes: a menu's SURFACE, which the rest of it goes under,
+-- itself under its anchor's group, or, when that scrolls, under the
+-- group the anchor is in;
+-- a box's shadow, a BOX with a blur behind its own; a box's BOX when it
+-- has a colour or a border, is
 -- pressable or names a look, and its GROUP when it clips or scrolls,
 -- which its children go under; a text's GLYPH_RUN nodes, the first of a row saying the row, and
 -- its caret; an icon's BOX, which its image fills. Each under the nearest
@@ -1618,11 +1759,11 @@ fn kept j int, p int -> int = {
 -- of what is in it: its children are not let out under its parent.
 fn emit i int = {
   let p = els[i].parent
-  let parent = if p < 0 then u32 0 else els[p].node
+  var parent = if p < 0 then u32 0 else els[p].node
   let gx = if p < 0 then 0 else els[p].gx
   let gy = if p < 0 then 0 else els[p].gy
-  let x = i32 (els[i].x - gx)
-  let y = i32 (els[i].y - gy)
+  var x = i32 (els[i].x - gx)
+  var y = i32 (els[i].y - gy)
   let me = els[i].key
   els[i].node = parent
   els[i].gx = gx
@@ -1653,18 +1794,59 @@ fn emit i int = {
   }
   let ww = max 0 els[i].w
   let hh = max 0 els[i].h
-  let radii = scene.round (f32 els[i].b.radius)
+  if els[i].floats then {
+    if ww == 0 || hh == 0 || els[i].depth + 1 >= scene.DEPTH_MAX then {
+      els[i].hidden = true
+      return
+    }
+    let old = had (mix me 5)
+    let stays = renaming && old != 0 && sent[int old].shown
+    if !stays && nmenus == scene.SURFACES then {
+      lostmenus = lostmenus + 1
+      els[i].hidden = true
+      return
+    }
+    if els[p].b.scroll && els[p].floats then {
+      parent = find (mix els[p].key 5)
+      x = i32 (els[i].x - els[p].x)
+      y = i32 (els[i].y - els[p].y)
+    } else if els[p].b.scroll then {
+      let q = els[p].parent
+      parent = if q < 0 then u32 0 else els[q].node
+      x = i32 (els[i].x - (if q < 0 then 0 else els[q].gx))
+      y = i32 (els[i].y - (if q < 0 then 0 else els[q].gy))
+    }
+    let s = claim (mix me 5) me
+    if s == 0 then {
+      els[i].hidden = true
+      return
+    }
+    if !stays then nmenus = nmenus + 1
+    if !sent[int s].shown then newmenus = newmenus + 1
+    let _ = queue s scene.Node { kind = scene.Surface, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh } 0 0
+    els[i].depth = els[i].depth + 1
+    els[i].node = s
+    els[i].gx = els[i].x
+    els[i].gy = els[i].y
+    parent = s
+    x = 0
+    y = 0
+  }
+  var radii = scene.round (f32 els[i].b.radius)
+  for c in 0..4 { if els[i].b.square & u32 1 << u32 c != 0 then radii[c] = 0 }
   let bordered = els[i].b.border > 0 && els[i].b.bordercolor != 0
   let grouped = els[i].b.clip || els[i].b.scroll
   let empty = grouped && (ww == 0 || hh == 0)
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   let own = moves || els[i].scoped && !empty
+  let shadowed = els[i].b.shadow > 0 && els[i].b.shadowcolor != 0
+  let apart = els[i].b.scroll || shadowed && grouped
   var under = parent
   var ox = f32 x
   var oy = f32 y
   if own then {
     if els[i].depth + 1 >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll and moving boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
-    let g = if els[i].b.scroll then shell i parent x y else group i parent x y ww hh true
+    let g = if apart then shell i parent x y else group i parent x y ww hh true
     if g == 0 then {
       els[i].hidden = true
       return
@@ -1672,6 +1854,11 @@ fn emit i int = {
     under = g
     ox = 0
     oy = 0
+  }
+  if shadowed then {
+    var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy + f32 els[i].b.shadowy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.shadowcolor, blur = f32 els[i].b.shadow }
+    if moves then motion i (ref n)
+    let _ = queue (claim (mix me 6) me) n 0 0
   }
   if els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0 then {
     let flags = if !els[i].press then 0 else if els[i].b.watch then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
@@ -1687,7 +1874,7 @@ fn emit i int = {
     let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
     let _ = queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
   }
-  if !grouped || own && !els[i].b.scroll then return
+  if !grouped || own && !apart then return
   if empty then {
     els[i].hidden = true
     return
@@ -1696,12 +1883,13 @@ fn emit i int = {
   if g == 0 then els[i].hidden = true
 }
 
--- The group of a box that scrolls and also moves or shows states, under
--- parent at x, y: the box's own, the one that moves, with where the box
--- comes in from and goes out to, and whose states what is under it shows.
--- The box's own BOX and its scroll group go under it, so that what
--- scrolls is the content and not the box. Its id, or 0 when none was
--- free.
+-- The group of a box that scrolls, or clips and has a shadow, and also
+-- moves or shows states, under parent at x, y: the box's own, the one
+-- that moves, with where the box comes in from and goes out to, and
+-- whose states what is under it shows. The box's shadow, its own BOX
+-- and its clip or scroll group go under it, so that what scrolls is the
+-- content and not the box, and its clip does not cut its shadow. Its
+-- id, or 0 when none was free.
 fn shell i int, parent u32, x i32, y i32 -> u32 = {
   let g = claim (mix els[i].key 4) els[i].key
   if g == 0 then return 0
@@ -1877,28 +2065,66 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- program sleeps. A cell's picture under it goes at once, and before
 -- the box's put, which the scene may act on before it has the delete:
 -- a cell has one picture, and the box may be shown again before it has
--- gone. Every such
--- node's id is free again here, an exit's and those of what is under
--- it marked (leaving), and the table of keys is made anew from the
--- nodes left.
-fn sweep send (fn bool, u32, scene.Node) = {
-  for pass in 0..2 {
+-- gone. So does a menu's surface under it: the scene counts a surface
+-- until it is deleted, and the kit knows of none it has no node for
+-- (heldmenus). What is under such a surface goes with it, a menu's menu
+-- and a cell's picture in a menu too, and has no delete of its own,
+-- which the scene would refuse. No node that stays is under one that
+-- goes when a node goes here: the puts moved it, and a sweep that
+-- comes before them (lifts) first puts each such node under the root,
+-- as it was last sent but for that (lifted). What a pass writes for a
+-- node is sweeps' to say, and what the nodes that went leave is
+-- swept's: a function that is given a block is compiled where it is
+-- called, the block in it, so what is written here is compiled twice
+-- for each caller of changes, and those two once.
+fn sweep lifts bool, send (fn bool, u32, scene.Node, str) = {
+  for pass in (if lifts then -1 else 0)..2 {
     for id in 1..sent.len {
-      if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then continue
-      let top = topgone id
-      let exits = sent[top].outx != 0 || sent[top].outy != 0
-      let picture = top != id && exits && sent[id].n.kind == scene.Cell
-      if picture != (pass == 0) || top != id && !picture then continue
-      let goes = picture || !exits
-      if goes then deletes = deletes + 1 else {
-        sent[id].n.x = sent[id].n.x + sent[id].outx
-        sent[id].n.y = sent[id].n.y + sent[id].outy
-        sent[id].n.flags = sent[id].n.flags | scene.NODE_EXIT
-        puts = puts + 1
-      }
-      send goes (u32 id) sent[id].n
+      let does = sweeps pass id
+      if does != NoRecord then send (does == DeleteRecord) (u32 id) sent[id].n (if does == PutRecord then lasttext id else "")
     }
   }
+  swept ()
+}
+
+-- What a pass of sweep writes for a node.
+type Swept = enum#u32 NoRecord#0 | DeleteRecord#1 | PutRecord#2
+
+-- What pass of a sweep writes for node id, whose record is made ready
+-- for it here: pass -1 the put under the root of a node that stays
+-- under one that goes (lifted); pass 0 the delete of a cell's picture
+-- or a surface under a node that goes out by a motion; pass 1 the
+-- delete of a node that goes, or its put where it goes out to.
+fn sweeps pass int, id int -> Swept = {
+  if pass < 0 then {
+    if !lifted id then return NoRecord
+    sent[id].n.parent = 0
+    puts = puts + 1
+    return PutRecord
+  }
+  if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then return NoRecord
+  let top = topgone id
+  let goes = deleting id
+  let picture = goes && top != id
+  if picture != (pass == 0) || top != id && !picture then return NoRecord
+  if goes then {
+    deletes = deletes + 1
+    return DeleteRecord
+  }
+  sent[id].n.x = sent[id].n.x + sent[id].outx
+  sent[id].n.y = sent[id].n.y + sent[id].outy
+  sent[id].n.flags = sent[id].n.flags | scene.NODE_EXIT
+  puts = puts + 1
+  PutRecord
+}
+
+-- Node id's payload as it was last sent.
+fn lasttext id int -> str = senttext[(id - 1) * 256..(id - 1) * 256 + int sent[id].n.textsize]
+
+-- After a sweep's records: the id of every node that went is free
+-- again, an exit's and those of what is under it marked (leaving), and
+-- the table of keys is made anew from the nodes left.
+fn swept = {
   for id in 1..sent.len {
     if sent[id].live && sent[id].stamp != stamp && sent[id].shown then {
       let top = topgone id
@@ -1932,16 +2158,40 @@ fn topgone id int -> int = {
   top
 }
 
--- Whether an ancestor of node id goes in this sweep too.
-fn covered id int -> bool = {
+-- Whether a surface is over node id, under top.
+fn insurface id int, top int -> bool = {
   var a = int sent[id].n.parent
   var steps = 0
-  while a != 0 && steps < 64 {
-    if sent[a].stamp != stamp then return true
+  while a != 0 && a != top && steps < 64 {
+    if sent[a].n.kind == scene.Surface then return true
     a = int sent[a].n.parent
     steps = steps + 1
   }
   false
+}
+
+-- Whether this sweep writes a delete for node id: it goes, and is the
+-- highest of the nodes that go with it, unless that one goes out by a
+-- motion; or it is a cell's picture or a surface under one that does.
+fn deleting id int -> bool = {
+  if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then return false
+  let top = topgone id
+  let exits = sent[top].outx != 0 || sent[top].outy != 0
+  if top == id then return !exits
+  exits && (sent[id].n.kind == scene.Cell || sent[id].n.kind == scene.Surface) && !insurface id top
+}
+
+-- Whether the scene has node id, which this description named, under
+-- a node that goes: its parent there is of no element of this
+-- description. A sweep that comes before the puts first puts such a
+-- node under the root, as it was last sent but for that, with what is
+-- under it: what goes then takes nothing that stays, by its delete, by
+-- its motion's rest, or when its id, free from that sweep on, is put
+-- as another node. The node's own put, with the rest, has it where
+-- this description has it.
+fn lifted id int -> bool = {
+  let p = int sent[id].n.parent
+  sent[id].live && sent[id].stamp == stamp && sent[id].shown && p != 0 && sent[p].live && sent[p].stamp != stamp
 }
 
 -- ---- A frame ----
@@ -1972,12 +2222,23 @@ fn again = {
 -- The description laid out, its nodes compared with what the compositor
 -- holds and what differs sent, then a present.
 -- No id was free for a node while nodes of the last description that
--- are not in this one still held theirs. Those go first, and the
+-- are not in this one still held theirs, or its new menus and the
+-- surfaces the scene still holds are more than the scene takes. Those
+-- go first, and the
 -- description's nodes are named once more, the ones named already by
--- their keys. A group that goes takes what the compositor holds under it,
+-- their keys, and of its menus first the ones whose surfaces that left
+-- in the scene, so that the puts make no surface more than the scene
+-- takes: a new menu that had no id before may be the one not shown,
+-- whichever comes first, and nothing makes the next description due,
+-- which shows the menus by the calls' order again. A node that goes
+-- takes what the compositor holds under it,
 -- and here it goes before this description's puts, which would have
--- moved out what stays: so a node that stays and was under one is put
--- again, whether its record changed or not.
+-- moved out what stays: so what stays under a node that goes is moved
+-- out from under it first (lifted), and nothing of it is made anew: a
+-- box keeps where it was scrolled to and a node its looks. What is in a
+-- box that had no id for a node of its own in the first naming is not
+-- named there (emit): it goes with the rest and is made anew, which
+-- leaves the box's node the ids what is in it held.
 -- An element that went while the pointer was on it or held it is not
 -- hovered or held when it comes back: no message says so of a node
 -- that is gone. A press that went while the button held it ends there,
@@ -2051,20 +2312,27 @@ fn changes write (fn bool, u32, scene.Node, str) = {
   if revealkey != 0 then { for i in 0..count { if els[i].key == revealkey then revealing = i } }
   latin.placed = 0
   scopes ()
+  nmenus = 0
+  newmenus = 0
+  lostmenus = 0
   for i in 0..count { emit i }
-  if dropped > 0 then {
-    for id in 1..sent.len {
-      if sent[id].live && sent[id].stamp == stamp && sent[id].shown && covered id then sent[id].shown = false
-    }
-    sweep { remove id n => write remove id n "" }
+  if dropped > 0 || heldmenus + newmenus > scene.SURFACES then {
+    sweep true { remove id n bytes => write remove id n bytes }
     stamp = stamp + 1
     nout = 0
     dropped = 0
     latin.placed = 0
+    nmenus = nmenus - newmenus
+    newmenus = 0
+    lostmenus = 0
+    renaming = true
     for i in 0..count { emit i }
+    renaming = false
   }
   if dropped > 0 && dropped != saiddropped then print "ui: " dropped " nodes of the description are not shown: the compositor holds 4096 a client\n"
   saiddropped = dropped
+  if lostmenus > 0 && lostmenus != saidmenus then print "ui: more than 4 menus in a description: the last " lostmenus " are not shown\n"
+  saidmenus = lostmenus
   revealkey = 0
   revealing = -1
   rowkey = 0
@@ -2101,7 +2369,16 @@ fn changes write (fn bool, u32, scene.Node, str) = {
       }
     }
   }
-  sweep { remove id n => write remove id n "" }
+  sweep false { remove id n bytes => write remove id n bytes }
+  heldmenus = nmenus
+  var later = 0
+  for q in 0..inputn {
+    if inputs[q].kind == EndedInput && find (mix inputs[q].owner 5) == 0 then continue
+    inputs[later] = inputs[q]
+    later = later + 1
+  }
+  inputn = later
+  nended = 0
   if hover != 0 && find (mix hover 1) == 0 then hover = 0
   if held != 0 && find (mix held 1) == 0 then held = 0
   if down != 0 && find (mix down 1) == 0 then {
@@ -2141,16 +2418,26 @@ fn begin = {
 
 -- What a description reads of the inputs that wait, in the order they
 -- came: when no keys are left and the oldest is the button's, a press
--- (held) and its release, the click when it is one; else the keys up to
+-- (held) and its release, the click when it is one; when it is a menu's
+-- end, that and the ends next to it (endedkeys); else the keys up to
 -- the button's next, at most KEYS, the rest waiting. A description reads
 -- a press or keys, not both: the keys after a press are read once its
 -- description has given the keys to the field it is on, so that keys go
--- where the presses before them gave them.
+-- where the presses before them gave them. And one that read an end
+-- reads nothing after it: what a click after the end opens is a menu
+-- anew, of the description after the one that let the ended one go.
 fn readinputs = {
+  if nended > 0 then return
   var take = 0
-  if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput then {
+  if keyn == 0 && inputn > 0 && inputs[0].kind == EndedInput then {
+    while take < inputn && inputs[take].kind == EndedInput && nended < endedkeys.len {
+      endedkeys[nended] = inputs[take].owner
+      nended = nended + 1
+      take = take + 1
+    }
+  } else if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput then {
     var reading = true
-    while reading && take < inputn && inputs[take].kind != KeyInput {
+    while reading && take < inputn && (inputs[take].kind == PressInput || inputs[take].kind == ReleaseInput) {
       let i = inputs[take]
       take = take + 1
       if i.kind == PressInput then {
@@ -2235,12 +2522,13 @@ global grabbing bool = false
 -- order from the inputs (readinputs).
 global down u64 = 0
 
-type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2
+type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3
 
 -- What no description has read yet: a key; the left button down on a
 -- press, owner its key and x where, in the text the press shows as it
--- was shown, scrolled (latin.scrolled); or the button up, owner the
--- press's key when it is a click, else 0.
+-- was shown, scrolled (latin.scrolled); the button up, owner the
+-- press's key when it is a click, else 0; or a menu the compositor
+-- ended, owner its key.
 type Input = rec
   kind InputKind,
   owner u64,
@@ -2250,22 +2538,29 @@ type Input = rec
   x i32
 
 -- The inputs that wait for descriptions, in the order they came
--- (readinputs). 128: two input writes of SYS_INPUT_WRITE_MAX records, a
--- button down, a button up or a key each; what comes past them is lost,
--- and the log says so once until none wait. A down is kept only with room
--- for its up after it, which the queue holds for it (enqueue), so that a
--- down read always has its up and held ends.
-const INPUTS int = 128
+-- (readinputs). 128 of the buttons and the keys: two input writes of
+-- SYS_INPUT_WRITE_MAX records, a button down, a button up or a key
+-- each; what comes past them is lost, and the log says so once until
+-- none wait. A down is kept only with room for its up after it, which
+-- the queue holds for it (enqueue), so that a down read always has its
+-- up and held ends. And past those, room that only a menu's end takes,
+-- one for each surface a program has: an end is told once, and one lost
+-- would leave its menu open in the program and gone from the display.
+const INPUTS int = 132
 
 global inputs arr INPUTS Input = arr INPUTS Input
 global inputn int = 0
 global saidinputs bool = false
 
 -- An input that came, put after those that wait when there are n free
--- slots for it, past the one a kept down holds for its up, and the window
--- due; else lost, and the log says so.
+-- slots for it, and the window due; else lost, and the log says so. The
+-- buttons and the keys have their 128 slots, less the one a kept down
+-- holds for its up, and the ends theirs: neither takes the other's.
 fn enqueue i Input, n int = {
-  if INPUTS - inputn - (if down != 0 then 1 else 0) >= n then {
+  var ends = 0
+  for q in 0..inputn { if inputs[q].kind == EndedInput then ends = ends + 1 }
+  let room = if i.kind == EndedInput then scene.SURFACES - ends else INPUTS - scene.SURFACES - (inputn - ends) - (if down != 0 then 1 else 0)
+  if room >= n then {
     inputs[inputn] = i
     inputn = inputn + 1
     changed = true
@@ -2279,8 +2574,8 @@ fn enqueue i Input, n int = {
 fn grab = { grabbing = true }
 
 -- A message from the compositor: a frame shown, the tile's new size, the
--- pointer, a key, a scroll group moved, or a refusal, which is a bug of
--- the kit's and ends the cell.
+-- pointer, a key, a scroll group moved, a menu ended, or a refusal,
+-- which is a bug of the kit's and ends the cell.
 fn handle m scene.Msg = {
   if let kind = scene.kind m then {
     if kind == scene.MsgFrame then {
@@ -2306,6 +2601,9 @@ fn handle m scene.Msg = {
           relist = true
         }
       }
+    } else if kind == scene.MsgEnded then {
+      let id = int (try decode scene.Ended m).node
+      if id >= 1 && id < sent.len && sent[id].live && sent[id].n.kind == scene.Surface then enqueue Input { kind = EndedInput, owner = sent[id].owner } 1
     } else if kind == scene.MsgRefused then {
       let r = try decode scene.Refused m
       print "ui: FAILED: the compositor refused " (u32 r.what) " seq " r.seq " for reason " (u32 r.reason) "\n"

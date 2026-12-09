@@ -1,0 +1,26 @@
+500 move 450 50
+700 wheel 0 -50
+900 move 150 150
+1000 wheel 0 -10
+1100 key 30 down
+1150 key 30 up
+1300 down left
+1600 down right
+1700 up left
+1800 up right
+1900 key 48 down
+2200 key 48 up
+2300 key 30 down
+2350 key 30 up
+2400 key 1 down
+2450 key 1 up
+2700 key 30 down
+2750 key 30 up
+3000 key 48 down
+3300 key 48 up
+3400 move 151 150
+3400 down left
+3400 up left
+3400 move 450 50
+3400 down left
+3400 up left

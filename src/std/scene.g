@@ -22,7 +22,7 @@ type Msg = arr byte
 -- The messages of cell/scene.h, as they cross the boot channel: the
 -- leading word says which.
 
-type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11
+type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12
 
 fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 
@@ -107,6 +107,10 @@ type Scrolled = rec
   scrollx f32,
   scrolly f32
 
+-- The compositor ended a surface of the client's (cell/scene.h, "Surfaces"),
+-- struct scene_msg_ended: it shows nothing of the node from now on.
+type Ended = rec kind MessageKind, node u32
+
 type RefusalReason = enum#u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9 | BadColor#10 | BadNumber#11
 type RefusalKind = enum#u32 RefusedRecord#1 | RefusedResource#2 | RefusedRing#3 | RefusedKeys#4
 
@@ -142,7 +146,15 @@ type Record = rec size u32, kind RecordKind, seq u64
 -- The node kinds of cell/scene.h. A Box is a rectangle with four corner
 -- radii, a fill, which is its paint, and a border. Cell embeds the named
 -- client's tree at the node's size and is available only to the home.
-type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRun#6
+-- A Surface's children are drawn over everything, from where it is in
+-- its parent, kept on the display: a menu (cell/scene.h, "Surfaces").
+type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRun#6 | Surface#7
+
+-- How many surfaces a scene holds, and how near a display's edge the
+-- compositor leaves one (cell/scene.h).
+const SURFACES int = 4
+
+const SURFACE_EDGE f32 = 4
 
 -- A glyph of a GlyphRun, whose resource is the sfnt hash, em the em's size
 -- and weight the normalized Inter weight plus 16384, or zero for a color
@@ -238,7 +250,8 @@ type Node = rec
   resource arr 32 byte,
   bounce f32,
   saidsize u32,
-  reserved arr 5 u32
+  blur f32,
+  reserved arr 4 u32
 
 -- The same radius at each corner of a box.
 fn round r f32 -> arr 4 f32 = {

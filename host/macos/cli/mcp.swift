@@ -454,11 +454,11 @@ let tools: [Tool] = [
          description: "What is on screen, as the compositor's scene of its last frame: the first thing to read, since it says what "
              + "is there and exactly where, a line a node, and a picture does not. A header line (the frame, the display's "
              + "size, tiles, clients, the pointer and the node under it, the focus, the grab, buttons, modifiers), then a line per "
-             + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, box, text, cell, outline, glyph-run), its origin on "
+             + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, box, text, cell, outline, glyph-run, surface: what is drawn over everything, a menu), its origin on "
              + "the display, its size, the part the clip leaves visible, in units (a whole number, or one with up to two decimals), "
              + "the color of a box, text, outline or glyph-run node as 16 hex digits (AAAABBBBGGGGRRRR, binary16 linear Display P3), "
              + "\"image\" for a box an image fills, a box's or cell's corner radius (radius r, or radii from the top left clockwise), "
-             + "a box's border (its width and color), a text's string, the text a glyph-run says (the UI kit's first run of a row says the row, "
+             + "a box's border (its width and color), the blur of a box that is a shadow, a text's string, the text a glyph-run says (the UI kit's first run of a row says the row, "
              + "a row of more than 244 bytes going on in the run after; a run that says nothing is how many glyphs it has; either "
              + "between quotes, a quote, a backslash, a control character, a line separator and a character that shows nothing in it escaped with a backslash, as \\u{200b} where it has no letter), "
              + "and its flags (input, scroll, dim). A node is as its client put it; the positions are the compositor's.",

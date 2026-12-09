@@ -29,7 +29,15 @@ count of descriptions stands and its cell does not once leave for sv
 (as it does for the press and the click after), nor when the pointer
 goes on to a page's name, a press with no look of its own, the row is
 pressed, which turns it black
-and its label white, and the button is clicked. Then the first
+and its label white, and the button is clicked; and Menus, whose eight
+shadows the tree has as boxes with a blur: a click opens a menu, a
+surface under its button's left end, Escape ends it, a second click
+shows the frame the first did, a click on its last row opens a menu
+of that row beside it, a click there chooses and closes both, a click
+on another page's name with a menu open ends the menu and the page
+stays, a menu wider than the room to its button's right ends four
+units inside the display's edge, and a click on the other button ends
+it and opens nothing. Then the first
 page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -50,7 +58,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 GARDEN = BUILD / "garden"
-META, MINUS, EQUAL = 125, 12, 13
+META, MINUS, EQUAL, ESCAPE = 125, 12, 13, 1
 # From the scale a boot starts at, 1: down to a half, then up to four.
 # The frame at each scale so reached counts, the boot's first at 1 not.
 STEPS = [MINUS] + [EQUAL] * 7
@@ -156,7 +164,14 @@ PAGES = [
     ("click", "Kept", None), ("click", "Describe the window", None), ("click", "Describe the window", "kept"), ("click", "Change", "kept changed"),
     ("click", "States", None), ("point", "Press", "states button"), ("point", "A row", "states row"), ("point", "Press", "states back"), ("point", "Boxes", "states tab"),
     ("down", "A row", "states pressed"), ("up", "A row", None), ("click", "Press", "states clicked"),
+    ("click", "Menus", "menus"), ("click", "Open a menu", "menu"), ("key", ESCAPE, "menu escaped"), ("click", "Open a menu", "menu again"),
+    ("click", "More", "menu more"), ("click", "Fifth", "menu chosen"), ("click", "Open a menu", None), ("click", "Boxes", "menu left"),
+    ("click", "At the edge", "menu edge"), ("click", "Open a menu", "menu other"),
 ]
+
+# How many surfaces the tree has at each frame of the Menus page.
+SURFACES = {"menus": 0, "menu": 1, "menu escaped": 0, "menu again": 1, "menu more": 2, "menu chosen": 0, "menu left": 0, "menu edge": 1, "menu other": 0}
+SURFACE = re.compile(r"surface at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) ")
 
 # The colors of the States page (src/sys/ui_gallery.g): the button's own, hovered and pressed, and the row's.
 INK, DARK, BLUE, BUBBLE, RULE, WHITE = "3c00000000000000", "3c00340034003400", "3c003b3334cd2800", "3c00362f362f362f", "3c0039c939c939c9", "3c003c003c003c00"
@@ -184,6 +199,44 @@ def looks(name):
         if label == "A row":
             found.append(text[3])
     return tuple(found)
+
+
+def button(tree, label):
+    """The box that takes the pointer under the text `label`: its place and size."""
+    text = re.search(r"glyph-run at \S+ \S+ visible (\d+),(\d+) [^\n]*\"" + re.escape(label) + "\"$", tree, re.M)
+    if text is None:
+        sys.exit(f"ui-gallery: FAILED: no text {label!r} in the tree:\n{tree[-1500:]}")
+    x, y = int(text[1]), int(text[2])
+    boxes = [tuple(float(v) for v in m.groups()) for m in re.finditer(r"box at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) [^\n]*\[input\]", tree)]
+    boxes = [b for b in boxes if b[0] <= x < b[0] + b[2] and b[1] <= y < b[1] + b[3] and b[3] < 100]
+    if not boxes:
+        sys.exit(f"ui-gallery: FAILED: no box that takes input under {label!r}:\n{tree[-1500:]}")
+    return boxes[-1]
+
+
+def menus(name, said, width):
+    """What the tree must say at the frame `said` of the Menus page, on a display `width` units wide."""
+    tree = garden("tree", "-n", name).stdout
+    found = [tuple(float(v) for v in m.groups()) for m in SURFACE.finditer(tree)]
+    if len(found) != SURFACES[said]:
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree has {len(found)} surfaces, not {SURFACES[said]}:\n{tree[-1500:]}")
+    if said == "menus" and len(re.findall(r"^\s*cell/\d+/node/\d+ box at [^\n]* blur ", tree, re.M)) != 8:
+        sys.exit(f"ui-gallery: FAILED: the Menus page does not have its eight shadows, boxes with a blur:\n{tree[-1500:]}")
+    if said == "menu":
+        x, y, w, h = button(tree, "Open a menu")
+        if found[0][:3] != (x, y + h, 200):
+            sys.exit(f"ui-gallery: FAILED: the menu is at {found[0]}, not 200 wide under its button's left end at {x}, {y + h}")
+    if said == "menu more":
+        x, y, w, h = button(tree, "More")
+        if found[1][:3] != (found[0][0] + found[0][2], y - 4, 160):
+            sys.exit(f"ui-gallery: FAILED: the row's menu is at {found[1]}, not 160 wide beside its menu {found[0]}, its first row level with the row at {y}")
+    if said == "menu edge" and (found[0][2] != 320 or found[0][0] + found[0][2] != width - 4):
+        sys.exit(f"ui-gallery: FAILED: the menu wider than the room to its right is at {found[0]}, not ending four units inside a display {width} wide")
+    chosen = {"menu escaped": "none", "menu chosen": "Fifth", "menu left": "Fifth", "menu other": "Fifth"}.get(said)
+    if chosen is not None and len(re.findall(r'glyph-run at [^\n]*"' + chosen + '"$', tree, re.M)) != 1:
+        sys.exit(f"ui-gallery: FAILED: at {said} the page does not say {chosen!r} was chosen, once:\n{tree[-1500:]}")
+    if said == "menu left" and '"Open a menu"' not in tree:
+        sys.exit(f"ui-gallery: FAILED: a press on another page's name with a menu open left the Menus page:\n{tree[-1500:]}")
 
 
 def exits(name):
@@ -231,6 +284,8 @@ def boot(out):
                 low, high = was * (along + label) / (along + 0.5) - 0.5, was * (along + label) / (along - 0.5) + 0.5
                 if len(held) != 3 or held[-1][1] != y + label or not low <= scrolled(name) <= high:
                     sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, {along} along its rail, and the list scrolled {scrolled(name)} from {was}, not {low:.1f} to {high:.1f}")
+            elif what == "key":
+                garden("input", "-n", name, f"key {label} down", f"key {label} up")
             elif what in ("down", "up"):
                 if what == "down":
                     point(name, label, False)
@@ -259,6 +314,8 @@ def boot(out):
                 sys.exit(f"ui-gallery: FAILED: at {said} the gallery's cell had left for sv {exits(name) - left} times since the pointer was on the button: a hover took it a turn")
             if said == "states clicked" and counts(name)[0] != "1":
                 sys.exit(f"ui-gallery: FAILED: a click on the button counted {counts(name)[0]}")
+            if said in SURFACES:
+                menus(name, said, int(FRAME.findall(text)[-1][1]))
             if said == "states clicked" and exits(name) == left:
                 sys.exit("ui-gallery: FAILED: the gallery's cell did not leave for sv through a press and a click: the count says nothing of a hover")
             if said is not None:
@@ -312,6 +369,8 @@ def main():
         sys.exit("ui-gallery: FAILED: the list scrolled away and back is not the list it was, or did not scroll")
     if frame["states button"] != frame["states back"] or frame["states button"] == frame["states row"]:
         sys.exit("ui-gallery: FAILED: the pointer back on the button is not the frame it was there, or the row's hover drew nothing")
+    if frame["menu"] != frame["menu again"] or frame["menu"] == frame["menu escaped"] or frame["menu again"] == frame["menu more"]:
+        sys.exit("ui-gallery: FAILED: a menu opened again is not the frame it first was, or a menu drew nothing")
     if frame["kept"] == frame["kept changed"]:
         sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
     if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):

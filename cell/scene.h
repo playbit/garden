@@ -54,6 +54,12 @@
  * binary32 no longer tells one unit from the next, and within it no sum
  * of a walk SCENE_DEPTH_MAX deep leaves what a binary64 holds exactly. */
 #define SCENE_UNIT_MAX 16777216.0f
+/* A client's surfaces at once, the ended ones too: a menu and the menus
+ * opened from it, three deep. */
+#define SCENE_SURFACES_MAX 4
+/* How far inside the display's edges the compositor keeps a surface, in
+ * units: a menu at an edge is still seen to end. */
+#define SCENE_SURFACE_EDGE 4.0f
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -67,7 +73,11 @@
 #define SCENE_NODE_GROUP 1 /* moves, scrolls and optionally clips its children */
 /* BOX: a rectangle of w x h with four corner radii. Its fill is its paint
  * and its border a band of border units inside its edge, in
- * border_color, over the fill. A radius is cut to half the shorter side. */
+ * border_color, over the fill. A radius is cut to half the shorter side.
+ * A box of a COLOR paint with a blur is that shape seen through a Gaussian
+ * whose standard deviation is blur units, a shadow: each pixel takes the
+ * Gaussian's integral over the shape, so the fill spreads past its edge
+ * and thins inside it. Such a box has no border. */
 #define SCENE_NODE_BOX  2
 #define SCENE_NODE_TEXT 3 /* the text after the record, with a font resource */
 /* CELL: the tree of the client of cell, its origin at the node's, clipped
@@ -84,6 +94,44 @@
 #define SCENE_NODE_CELL      4
 #define SCENE_NODE_OUTLINE   5 /* a prepared quadratic outline at w x h in color */
 #define SCENE_NODE_GLYPH_RUN 6 /* sfnt SHA-256 in resource, em and weight, then placements */
+/* SURFACE: a part of the scene the compositor places over everything it
+ * draws, the other clients' tiles too: a menu. What is under it is drawn
+ * after every tile, from the surface's place, which is its parent's origin
+ * and scroll and its own x, y, as any node's: the group it hangs from is
+ * its parent. Only the display clips it: no group around it, not its
+ * client's tile, nor a CELL node's size and corners. w x h, neither zero,
+ * is the rectangle the compositor keeps on the display: a surface that
+ * would pass an edge is moved to be SCENE_SURFACE_EDGE inside it, the
+ * left and the top edge first when it is longer than the display. What is
+ * under it is not clipped to the rectangle, so a shadow may lie around
+ * it. The rectangle takes the pointer as a node that says INPUT does,
+ * behind the nodes under it that say so. A surface under a surface is
+ * drawn after it: a menu's menu. flags is zero. A client has
+ * SCENE_SURFACES_MAX at most.
+ *
+ * Surfaces. One chain of them is open on a display: a new surface ends
+ * every surface, any client's, that it is not under. An ended surface is
+ * drawn no more, nor what is under it, and takes nothing; its client is
+ * told (SCENE_MSG_ENDED), once, and deletes it. A surface put under an
+ * ended one is ended as it is put, and ends nothing. Put again it is
+ * ended still; deleted and put, it is a new one. An ENDED may cross a
+ * delete and a put of its id: it then names the new surface, which is
+ * not ended. An input that ended a surface has its ENDED sent before
+ * anything of the input after it, so a client hears an end and a press
+ * in the order a person made them. But for an ENDED its client's queue
+ * had no room for: that one is kept, and tried again each time the
+ * compositor next has something to do, after the first thing it does
+ * then, which may be an input's own message to that client.
+ * While the frame on screen shows a surface that is open still, the
+ * pointer and the keys are the chain's: a press outside every surface
+ * ends them all and goes to no client, nor does its release; the
+ * pointer's moves and the wheel reach only what is on a surface, and the
+ * wheel scrolls a group of the surface it is over and no other; a key
+ * pressed goes to no client, nor do its repeats and its release, and
+ * Escape ends them all. A button held since before a surface showed
+ * keeps the pointer until it is up, and a key held since then goes on to
+ * its client (docs/m5.md 4). */
+#define SCENE_NODE_SURFACE 7
 struct scene_placement {
     uint32_t id;
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
@@ -202,7 +250,8 @@ struct scene_node {              /* 192 bytes, then text_size bytes: UTF-8, or g
     uint32_t order;              /* among siblings, lowest first; ties by id */
     float    x, y;               /* from the parent's origin and scroll */
     float    w, h;               /* group: the clip when both are nonzero; box, outline: size; */
-                                 /* glyph run: bounds; cell: the tile */
+                                 /* glyph run: bounds; cell: the tile; surface: what is kept */
+                                 /* on the display */
     float    radii[4];           /* box, cell: the corners' radii, from the top left clockwise */
     uint64_t color;              /* box: a COLOR paint's fill; text, outline, glyph run: the ink */
     uint64_t border_color;       /* box: its border's */
@@ -222,7 +271,9 @@ struct scene_node {              /* 192 bytes, then text_size bytes: UTF-8, or g
     uint8_t  resource[32]; /* IMAGE paint, text font, outline or glyph run: the hash; else zero */
     float    bounce;       /* CURVE_SPRING: -SCENE_BOUNCE_MAX to SCENE_BOUNCE_MAX; else zero */
     uint32_t said_size;    /* glyph run: the payload's last bytes, the UTF-8 it shows; else zero */
-    uint32_t reserved[5];  /* zero: what docs/ui_plan.md's later steps name */
+    float    blur;         /* box, COLOR paint, no border: its Gaussian's standard deviation; */
+                           /* 0 for a box with an edge */
+    uint32_t reserved[4];  /* zero: what docs/ui_plan.md's later steps name */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
@@ -412,6 +463,8 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
  * hears of the frames drawn after its asking came, which while a motion
  * runs may be every other one. */
 #define SCENE_MSG_NEXT 11
+#define SCENE_MSG_ENDED \
+    12 /* compositor to client: a surface of its was ended (SCENE_NODE_SURFACE) */
 
 /* What a client sends the compositor, each kind in one layout, so that a
  * compositor in the language receives them as one record (docs/lang.md 3,
@@ -502,6 +555,11 @@ struct scene_msg_scrolled {      /* 16 bytes */
     float    scroll_x, scroll_y; /* where the compositor put it, clamped to the content */
 };
 
+struct scene_msg_ended { /* 8 bytes */
+    uint32_t kind;       /* SCENE_MSG_ENDED */
+    uint32_t node;       /* the surface */
+};
+
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
 #define SCENE_REFUSED_RESOURCE 2 /* seq is 0; the bytes did not hash to the name */
 #define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made; a RING */
@@ -523,9 +581,10 @@ struct scene_msg_refused {
 #define SCENE_REASON_KIND 3     /* an unknown kind, flag, paint or curve; a field set that the */
                                 /* node's kind does not name                             */
 #define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
-#define SCENE_REASON_TEXT   5 /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
-#define SCENE_REASON_HASH   6 /* the resource's bytes do not hash to its name */
-#define SCENE_REASON_FULL   7 /* no room for one more resource, or for its bytes (SIZE_MAX) */
+#define SCENE_REASON_TEXT 5   /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
+#define SCENE_REASON_HASH 6   /* the resource's bytes do not hash to its name */
+#define SCENE_REASON_FULL 7   /* no room for one more resource, or for its bytes (SIZE_MAX); a */
+                              /* surface more than SCENE_SURFACES_MAX */
 #define SCENE_REASON_SOURCE 8 /* an IMAGE paint's source is empty or outside the image; a glyph */
                               /* run's em, weight or a glyph of it is not the font's       */
 #define SCENE_REASON_CELL 9   /* a CELL node from a client that is no home, of the home's own */
@@ -538,14 +597,15 @@ struct scene_msg_refused {
 
 /* What the compositor sends back, as cell_scene_event hands it over. */
 union scene_reply {
-    uint32_t kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER, _KEY, _SCROLLED, or, to a */
-                   /* client that follows its tile's size, an unasked _INFO        */
+    uint32_t kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER, _KEY, _SCROLLED, _ENDED, or, */
+                   /* to a client that follows its tile's size, an unasked _INFO     */
     struct scene_msg_info     info;
     struct scene_msg_frame    frame;
     struct scene_msg_refused  refused;
     struct scene_msg_pointer  pointer;
     struct scene_msg_key      key;
     struct scene_msg_scrolled scrolled;
+    struct scene_msg_ended    ended;
 };
 
 /* cell_scene_open, once, with the boot info: the ring made and sent, the
@@ -582,6 +642,7 @@ const uint8_t* cell_font(void);
 char cell_key_char(uint32_t code, uint32_t modifiers);
 
 _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
+_Static_assert(offsetof(struct scene_node, blur) == 172, "a node's blur is at 172");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
@@ -593,6 +654,7 @@ _Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 byte
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
+_Static_assert(sizeof(struct scene_msg_ended) == 8, "an ended message is 8 bytes");
 _Static_assert(sizeof(struct scene_tree_header) == 128, "the tree's header is 128 bytes");
 _Static_assert(sizeof(struct scene_tree_node) == 504, "a tree record is 504 bytes");
 _Static_assert(

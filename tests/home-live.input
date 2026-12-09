@@ -54,9 +54,12 @@
 26300 move 1264 20
 26450 down left
 26550 up left
-28300 move 16 20
+28300 move 1264 20
 28450 down left
 28550 up left
-30300 move 48 20
+30300 move 16 20
 30450 down left
 30550 up left
+32300 move 48 20
+32450 down left
+32550 up left

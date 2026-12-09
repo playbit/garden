@@ -5,7 +5,9 @@
  * gradient drawn at half its side; then a present and a wait for the
  * frame that shows it. Then every refusal of docs/m4.md 7 acceptance 7
  * that a record or a resource can earn, each answered and the client
- * alive after it. Run beside the compositor:
+ * alive after it, and surfaces: one that a second ends, which the
+ * compositor says, and one more than a client may have. Run beside the
+ * compositor:
  *   ./run.sh compositor=0 gpu=2 frames=2 _build/apps/compositor.g.bin _build/tests/rects.bin
  * _build/apps/gpu.bin
  * Two of them side by side are the tiling, and the second's images are
@@ -21,6 +23,8 @@ static uint8_t disc_image[DISC * DISC * 4];
 static uint8_t big_image[BIG * BIG * 4];
 static uint8_t font_image[16 * 16 * 4]; /* two cells of 8 x 16: a font, not an image */
 static int64_t compositor;              /* the boot capability */
+#define SURFACE 20                      /* the first surface's id; the others follow it */
+static uint32_t ended;                  /* bit i: the compositor said surface SURFACE + i ended */
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -133,9 +137,25 @@ static void resource_put(struct scene_resource* r, const void* bytes, const char
     SAY(" us\n");
 }
 
+/* The compositor's next answer that is not an ENDED, which is noted. One
+ * may come at any time once this client has a surface: another client's
+ * new surface ends this one's too (cell/scene.h, "Surfaces"). */
+static uint32_t answer(union scene_reply* reply) {
+    for (;;) {
+        uint32_t kind = cell_scene_event(reply);
+        if (kind != SCENE_MSG_ENDED) {
+            return kind;
+        }
+        if (reply->ended.node < SURFACE || reply->ended.node >= SURFACE + SCENE_SURFACES_MAX) {
+            fail("an ENDED that names no surface of this client");
+        }
+        ended |= 1u << (reply->ended.node - SURFACE);
+    }
+}
+
 static void frame_or_fail(const char* what) {
     union scene_reply reply;
-    if (cell_scene_event(&reply) != SCENE_MSG_FRAME) {
+    if (answer(&reply) != SCENE_MSG_FRAME) {
         say(what);
         fail(": the compositor refused something it should have taken");
     }
@@ -152,7 +172,7 @@ static void expect_refusal(const char* what, const struct scene_node* n, uint32_
         fail("PRESENT");
     }
     union scene_reply reply;
-    if (cell_scene_event(&reply) != SCENE_MSG_REFUSED || reply.refused.what != SCENE_REFUSED_RECORD
+    if (answer(&reply) != SCENE_MSG_REFUSED || reply.refused.what != SCENE_REFUSED_RECORD
         || reply.refused.seq != (uint64_t)seq || reply.refused.reason != reason)
     {
         say(what);
@@ -221,6 +241,25 @@ static void refusals(const struct scene_resource* disc) {
     node(&n, 7, 0, SCENE_NODE_BOX);
     n.said_size = 1;
     expect_refusal("text said by a node that is no glyph run", &n, SCENE_REASON_KIND);
+    node(&n, 7, 0, SCENE_NODE_BOX);
+    n.w = 16;
+    n.h = 16;
+    n.blur = 4;
+    n.border = 1;
+    expect_refusal("a blur on a box with a border", &n, SCENE_REASON_KIND);
+    node(&n, 7, 0, SCENE_NODE_BOX);
+    n.w = 16;
+    n.h = 16;
+    n.blur = -1;
+    expect_refusal("a negative blur", &n, SCENE_REASON_NUMBER);
+    node(&n, 7, 0, SCENE_NODE_SURFACE);
+    n.w = 16;
+    n.h = 16;
+    n.flags = SCENE_NODE_INPUT;
+    expect_refusal("a surface with a flag", &n, SCENE_REASON_KIND);
+    node(&n, 7, 0, SCENE_NODE_SURFACE);
+    n.w = 16;
+    expect_refusal("a surface of no height", &n, SCENE_REASON_KIND);
     node(&n, 7, 0, SCENE_NODE_TEXT);
     n.radii[0] = 4;
     expect_refusal(
@@ -345,6 +384,59 @@ static void refusals(const struct scene_resource* disc) {
         "a non-finite image texel", &bad, &texel, sizeof texel, SCENE_REASON_COLOR);
 }
 
+static void surface(uint32_t id, uint32_t parent, float x, float y) {
+    struct scene_node n;
+    node(&n, id, parent, SCENE_NODE_SURFACE);
+    n.x = x;
+    n.y = y;
+    n.w = 120;
+    n.h = 80;
+    put(&n, "a surface");
+}
+
+static void present_frame(const char* what) {
+    if (cell_present() != 0) {
+        fail("PRESENT");
+    }
+    frame_or_fail(what);
+}
+
+/* Surfaces (cell/scene.h, "Surfaces"): one with a shadow and a box under
+ * it, and a second that is not under it, which ends the first: the
+ * compositor says so. Two more, each under the one before, are as many
+ * as a client may have, the ended one too: one more is refused. Then all
+ * are deleted, each with what is under it, and the tree is as it was. */
+static void surfaces(void) {
+    surface(SURFACE, 0, 60, 60);
+    struct scene_node n;
+    node(&n, 30, SURFACE, SCENE_NODE_BOX);
+    n.y = 4;
+    n.w = 120;
+    n.h = 80;
+    n.color = 0x359A000000000000ULL;
+    n.blur = 8;
+    put(&n, "a shadow");
+    box(31, SURFACE, 0, 0, 120, 80, 0x3C002C0A2CC238FAULL);
+    present_frame("a surface");
+    surface(SURFACE + 1, 0, 200, 60);
+    present_frame("a second surface");
+    if ((ended & 1) == 0) {
+        fail("a second surface came and the first was not said to have ended");
+    }
+    SAY("rects: a second surface ended the first, as the compositor said\n");
+    surface(SURFACE + 2, SURFACE + 1, 120, 0);
+    surface(SURFACE + 3, SURFACE + 2, 120, 0);
+    present_frame("a surface under a surface under a surface");
+    node(&n, SURFACE + 4, 0, SCENE_NODE_SURFACE);
+    n.w = 16;
+    n.h = 16;
+    expect_refusal("a surface more than a client may have", &n, SCENE_REASON_FULL);
+    /* The first, with its boxes, and the second, with the two under it. */
+    if (cell_node_delete(SURFACE) <= 0 || cell_node_delete(SURFACE + 1) <= 0) {
+        fail("NODE_DELETE of a surface");
+    }
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     compositor = (int64_t)boot->boot_cap;
     struct scene_msg_info info;
@@ -405,8 +497,9 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     SAY("rects: the boot capability is not a Display\n");
     refusals(&disc);
-    if (cell_present()
-        != 0) { /* the tree as it was, shown once more: the refusals changed nothing */
+    surfaces();
+    if (cell_present() != 0) { /* the tree as it was, shown once more: neither the refusals nor the
+                                  surfaces changed it */
         fail("PRESENT");
     }
     frame_or_fail("the last frame");
