@@ -69,11 +69,11 @@ fn conversation room int = {
         if who == data.Person && m > answered then waits = true
         ui.key m
         if m == opening then {
-          if over then note (data.text m) room else if started then note (whence m) room else note (unanswered ()) room
+          if over then note (data.text m) room else if started then note (whence m) room else waiting room
         } else if who == data.Note then note (data.text m) room else if who == data.Card then card m wide else look.bubble (data.text m) (who == data.Person) wide
       }
     }
-    if working then doing t room else if waits && !over && (started || opening < first) then note (unanswered ()) room
+    if working then doing t room else if waits && !over && (started || opening < first) then waiting room
   }
 }
 
@@ -115,14 +115,21 @@ fn whence m int -> buffer 512 byte = {
 
 -- At the foot of thread t's conversation while the agent works in it:
 -- the agent's name, "The agent" when none is named, and what it said it
--- does, wrapped when long.
+-- does, wrapped when long. It shimmers (std.ui.shimmer), which is the
+-- scene's motion: Home takes no turn for it.
 fn doing t int, room int = {
   var line = buffer 512 byte
   if data.agent.len > 0 then data.addtext (ref line) data.agent else data.addtext (ref line) "The agent"
   data.addtext (ref line) ": "
   data.addtext (ref line) data.activity[t]
-  note line room
+  std.ui.shimmer { note line room }
 }
+
+-- The note that a thread waits (unanswered). It shimmers while an agent
+-- is named, which is while an answer may come.
+fn waiting room int = if data.agent.len > 0 then std.ui.shimmer {
+  note (unanswered ()) room
+} else note (unanswered ()) room
 
 -- The first message of thread t's that the conversation shows: the last
 -- SHOWN_MAX of them at most, and no more of their texts than SHOWN_BYTES,
