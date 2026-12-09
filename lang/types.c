@@ -688,6 +688,44 @@ static int across(const struct checker* ck, uint32_t from, uint32_t to, int want
     return (wanted && ck->types[from].name != 0) || !type_is_numeric(unnamed(ck, from));
 }
 
+/* Whether a value of from is one of to in the same C type: the same type,
+ * across a name, or two opts whose elements are so in turn, so an opt Msg
+ * is an opt arr byte under another opt too. Two named types are not. */
+static int same_bytes(const struct checker* ck, uint32_t from, uint32_t to, int wanted) {
+    const struct type* f = &ck->types[from];
+    const struct type* t = &ck->types[to];
+    if (from == to || across(ck, from, to, wanted)) {
+        return 1;
+    }
+    if (f->kind != TY_OPT || t->kind != TY_OPT || (f->name != 0 && t->name != 0)) {
+        return 0;
+    }
+    return same_bytes(ck, f->a, t->a, wanted); /* bound: a type's depth */
+}
+
+/* Whether an opt of from fits where an opt of to is wanted, from and to the
+ * elements: only where the element keeps its bytes (same_bytes) or is a
+ * capability as cap Any, since an opt goes over as its tag and payload
+ * unchanged (lang/cexpr.c coerce, which copies a capability's handle into
+ * the other struct); or a reference as its link, which only a field's
+ * store makes, None as the offset 0 (lang/cstack.c). Decision (Rasmus
+ * 2026-12-07): any other conversion of the element, an arr as a view, an
+ * int as an opt int, a variant as its packed enum, a channel end as a cap,
+ * is refused rather than made under the tag; the program unwraps the opt
+ * instead. Two named types fit neither way, as in fits. */
+static int opt_keeps(const struct checker* ck, uint32_t from, uint32_t to, int wanted) {
+    if (from == TY_ERR || from == TY_NEVER || to == TY_ERR || same_bytes(ck, from, to, wanted)) {
+        return 1;
+    }
+    const struct type* f = &ck->types[from];
+    const struct type* t = &ck->types[to];
+    if (f->name != 0 && t->name != 0) {
+        return 0;
+    }
+    return (f->kind == TY_CAP && t->kind == TY_CAP && t->a == CAP_ANY)
+        || (f->kind == TY_REF && t->kind == TY_LINK && f->a == t->a);
+}
+
 /* Whether a value of type from may stand where to is expected, with the
  * implicit conversions of lang.md 2: a place at a ref parameter, a sized
  * value as a view of the whole, a T as opt T, a ref T stored into a link T,
@@ -706,7 +744,8 @@ static int fits(struct checker* ck, uint32_t from, uint32_t to, int is_place, in
      * byte; two named types never fit each other. Go's rule for a defined
      * type. Decision: past that, the implicit conversions into a named
      * type are its structure's, so an int fits a named opt int; and an opt
-     * is fitted element to element, so an opt Msg fits an opt arr byte. */
+     * fits an opt across its element's name, so an opt Msg fits an opt arr
+     * byte (opt_keeps). */
     if (f->name != 0 && t->name != 0) {
         return 0;
     }
@@ -716,7 +755,7 @@ static int fits(struct checker* ck, uint32_t from, uint32_t to, int is_place, in
     switch (t->kind) {
         case TY_OPT:
             if (f->kind == TY_OPT) {
-                return fits(ck, f->a, t->a, 0, wanted);
+                return opt_keeps(ck, f->a, t->a, wanted);
             }
             return fits(ck, from, t->a, is_place, wanted);
         case TY_LINK: return (f->kind == TY_REF || f->kind == TY_LINK) && f->a == t->a;
@@ -810,11 +849,15 @@ static int unify_var(struct checker* ck, uint32_t k, uint32_t actual, uint32_t* 
     return 0;
 }
 
-/* unify for a type inside a generic type's arguments, where nothing fits
- * but the type itself: no conversion of a value reaches there, an int as
- * an opt int or an arr as a view, since the instance of the one is another
- * rec than the instance of the other. A variable is bound to the type met,
- * and a variable already bound must be it. */
+/* unify for a part of a type: an element, a channel's message type, a
+ * reference's target, a fn type's parameters and results, a generic type's
+ * arguments. Nothing fits there but the type itself. No conversion of a
+ * value reaches inside, an int as an opt int or an arr as a view: a wchan
+ * int and a wchan opt int hold different bytes, and the instance of the one
+ * is another rec than the instance of the other. A named type is only
+ * itself there: a wchan Msg is no wchan arr byte, and no wchan T of a
+ * structure. A variable is bound to the type met, and a variable already
+ * bound must be it. */
 static int unify_exact(struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings) {
     const struct type* p = &ck->types[pat];
     const struct type* a = &ck->types[actual];
@@ -846,16 +889,16 @@ static int unify_exact(struct checker* ck, uint32_t pat, uint32_t actual, uint32
     }
 }
 
-/* unify where top says whether actual is a value's whole type, where a
- * named type fits across its name (type_fits), or a part of one, where a
- * named type is only itself. */
+/* unify for a value's whole type, which fits as type_fits has it: across
+ * a name, a place at a ref, a sized value at a view or a slice, a ref at a
+ * link, a variant at its packed enum, a T at an opt T. An opt's element is
+ * unified here and then keeps its bytes as fits has it (opt_keeps), and a
+ * tuple's elements are values still; every other part of the type is the
+ * type itself (unify_exact). */
 static int unify(
-    struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place, int top) {
+    struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place) {
     const struct type* p = &ck->types[pat];
     const struct type* a = &ck->types[actual];
-    if (!top && (p->name != 0 || a->name != 0) && pat != actual && p->kind != TY_VAR) {
-        return 0; /* wchan Msg is no wchan arr byte, and no wchan T of a structure */
-    }
     if (!p->has_var) {
         return type_fits(ck, actual, pat, is_place);
     }
@@ -867,42 +910,57 @@ static int unify(
         return 1;
     }
     if (p->kind == TY_VAR) {
-        return unify_var(ck, p->a, actual, bindings, top);
+        return unify_var(ck, p->a, actual, bindings, 1);
     }
     switch (p->kind) {
         case TY_OPT:
             if (a->kind == TY_OPT) {
-                return unify(ck, p->a, a->a, bindings, 0, top);
+                return unify(ck, p->a, a->a, bindings, 0)
+                    && opt_keeps(ck, a->a, type_subst(ck, p->a, bindings), 1);
             }
-            return unify(ck, p->a, actual, bindings, is_place, top);
+            return unify(ck, p->a, actual, bindings, is_place);
         case TY_LINK:
             return (a->kind == TY_REF || a->kind == TY_LINK)
-                && unify(ck, p->a, a->a, bindings, 0, 0);
+                && unify_exact(ck, p->a, a->a, bindings);
         case TY_REF:
             if (a->kind == TY_REF) {
-                return unify(ck, p->a, a->a, bindings, 0, 0);
+                return unify_exact(ck, p->a, a->a, bindings);
             }
-            return is_place && unify(ck, p->a, actual, bindings, 0, 0);
+            return is_place && unify_exact(ck, p->a, actual, bindings);
         case TY_VIEW: {
             uint32_t v = type_through(ck, actual);
             return type_is_sized(ck, v) && ck->types[v].kind != TY_SLICE
-                && unify(ck, p->a, ck->types[v].a, bindings, 0, 0);
+                && unify_exact(ck, p->a, ck->types[v].a, bindings);
         }
         case TY_SLICE: {
             uint32_t v = type_through(ck, actual);
-            return type_is_sized(ck, v) && unify(ck, p->a, ck->types[v].a, bindings, 0, 0);
+            return type_is_sized(ck, v) && unify_exact(ck, p->a, ck->types[v].a, bindings);
         }
-        case TY_PACKED: return a->kind == TY_ENUM && unify(ck, p->a, actual, bindings, 0, 0);
+        case TY_PACKED: return a->kind == TY_ENUM && unify_exact(ck, p->a, actual, bindings);
         case TY_FIX:
         case TY_BOUND:
-            return a->kind == p->kind && a->b == p->b && unify(ck, p->a, a->a, bindings, 0, 0);
+            return a->kind == p->kind && a->b == p->b && unify_exact(ck, p->a, a->a, bindings);
         case TY_FN:
-            return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 0)
-                && unify(ck, p->b, a->b, bindings, 0, 0);
-        case TY_LIST: /* top: a tuple's, whose elements are values, as type_fits has them */
-            return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, top)
-                && unify(ck, p->b, a->b, bindings, 0, top);
-        case TY_TUPLE: return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 1);
+            return a->kind == p->kind && unify_exact(ck, p->a, a->a, bindings)
+                && unify_exact(ck, p->b, a->b, bindings);
+        case TY_TUPLE: {
+            if (a->kind != TY_TUPLE) {
+                return 0;
+            }
+            /* Element with element, each a value wherever it stands, as fits
+             * has a tuple: after the last variable too. */
+            uint32_t pl = p->a;
+            uint32_t al = a->a;
+            /* Bound: both lists are finite. */
+            while (pl != 0 && al != 0) {
+                if (!unify(ck, ck->types[pl].a, ck->types[al].a, bindings, 0)) {
+                    return 0;
+                }
+                pl = ck->types[pl].b;
+                al = ck->types[al].b;
+            }
+            return pl == 0 && al == 0;
+        }
         case TY_ARR:
         case TY_VEC:
         case TY_WCHAN:
@@ -910,7 +968,7 @@ static int unify(
         case TY_TASK:
         case TY_OPEN:
         case TY_OBJ:
-        case TY_PROG:  return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 0);
+        case TY_PROG:  return a->kind == p->kind && unify_exact(ck, p->a, a->a, bindings);
         case TY_REC:
         case TY_ENUM:  {
             /* A generic type's name before arguments with a variable among
@@ -925,7 +983,7 @@ static int unify(
 
 int type_unify(
     struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place) {
-    return unify(ck, pat, actual, bindings, is_place, 1);
+    return unify(ck, pat, actual, bindings, is_place);
 }
 
 /* t with every bound variable replaced. An unbound one stays. */
