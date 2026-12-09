@@ -3,7 +3,8 @@
 -- gives this program Home's grants, the llm cell's Channel among them. It
 -- sends three asks at once, which the cell answers in turn: a short one
 -- of Home's kind, a long one past position 2,050 whose message is more
--- than a Text record holds, and the short one again with max_tokens 8.
+-- than a Text record holds, and the short one again with max_tokens 8,
+-- whose id is the largest a client may choose (LAST).
 -- Once they are answered it asks twice more, each ask asked again (again).
 -- Each answer's pieces are printed as they come, between braces, then
 -- its Done: its status, the counts and the times. tools/qwen4/serve.py
@@ -17,6 +18,9 @@
 
 const SYSTEM str = "You write G, the language of the Garden operating system. Reply with one code block holding only the complete definition asked for. Names may be written in full."
 const SHORT str = "In namespace demo.math, add a function clamp that limits x to the range lo to hi, using the functions larger and smaller of the namespace."
+
+-- The third ask's id: any u32 is a client's to choose.
+const LAST u32 = 0xffffffff
 
 -- The long ask's lines: LINES of them, numbered, then its question.
 const LINES int = 110
@@ -46,7 +50,7 @@ fn main = {
   push long 10
   for b in QUESTION { push long b }
   if !llm.ask (ref c) 2 64 || !llm.text (ref c) 2 llm.System SYSTEM || !llm.text (ref c) 2 llm.User long[0..long.len] || !llm.complete (ref c) 2 then fail "the second ask"
-  if !llm.ask (ref c) 3 8 || !llm.text (ref c) 3 llm.System SYSTEM || !llm.text (ref c) 3 llm.User SHORT || !llm.complete (ref c) 3 then fail "the third ask"
+  if !llm.ask (ref c) LAST 8 || !llm.text (ref c) LAST llm.System SYSTEM || !llm.text (ref c) LAST llm.User SHORT || !llm.complete (ref c) LAST then fail "the third ask"
   print "llmask: three asks sent; the long one's message is " long.len " bytes\n"
   var done = 0
   var wrong = 0
@@ -65,9 +69,10 @@ fn main = {
       print "llmask: ask " r.id ": done " (u32 d.status) ", " d.prompttokens " tokens read in " (d.promptus / 1000) " ms, " d.tokens " written in " (d.answerus / 1000) " ms, " (u64 (d.tokens - 1) * 1000000 / (d.answerus + 1)) " a second"
       if (llm.why m).len > 0 then print ", " (llm.why m)
       print "\n"
-      let want = if r.id >= 3 then llm.Length else llm.Stop
-      if d.status != want || r.id >= 3 && d.tokens != 8 || r.id == 0 || r.id > 5 then wrong = wrong + 1
-      if r.id > 0 && r.id <= 5 then dones[int r.id] = dones[int r.id] + 1
+      let k = if r.id == LAST then 3 else int r.id
+      let want = if k >= 3 then llm.Length else llm.Stop
+      if d.status != want || k >= 3 && d.tokens != 8 || k == 0 || k > 5 then wrong = wrong + 1
+      if k > 0 && k <= 5 then dones[k] = dones[k] + 1
       done = done + 1
       if done == 3 then again (ref c)
       if done == 5 then break

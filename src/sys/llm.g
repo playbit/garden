@@ -159,7 +159,7 @@ fn asked l ref Links, m str = {
   if h.kind == u32 llm.Ask then {
     if m.len != 24 then return
     if i >= 0 then if outs[i].ready then outs[i].refused = true else outs[i] = Out { }
-    let free = place 0xffffffff
+    let free = freeplace ()
     if free < 0 then return answer l h.id llm.Busy "this client has 4 asks out"
     serial = serial + 1
     outs[free] = Out { used = true, client = h.id, serial = serial, maxtokens = load u32 m 16 }
@@ -207,13 +207,18 @@ fn asked l ref Links, m str = {
   }
 }
 
--- The place of the client's ask id, 0xffffffff for a free place; -1 when
+-- The place of the client's ask id, any u32 the client chose; -1 when
 -- there is none. An ask asked again after its Go is no longer the id's.
 fn place id u32 -> int = {
   for i in 0..ASKS {
-    if id == 0xffffffff && !outs[i].used then return i
-    if id != 0xffffffff && outs[i].used && outs[i].client == id && !(outs[i].ready && outs[i].refused) then return i
+    if outs[i].used && outs[i].client == id && !(outs[i].ready && outs[i].refused) then return i
   }
+  -1
+}
+
+-- A place no ask holds; -1 when there is none.
+fn freeplace -> int = {
+  for i in 0..ASKS { if !outs[i].used then return i }
   -1
 }
 

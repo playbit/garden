@@ -246,7 +246,7 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
   var about = buffer 128 byte
   var namespace = buffer 128 byte
   var context = buffer 8192 byte
-  aboutof t (ref about)
+  aboutof t slots[s].heard (ref about)
   if about.len > 0 then {
     if op s std.gateway.SourceShow "" session about "" "" me == 0 then {
       for c in slots[s].out { if context.len < 8192 then push context c }
@@ -520,10 +520,13 @@ fn lastperson t int, heard int -> int = {
 -- The name the person's messages are about: the "About <name>: " the
 -- composer puts before the words (sys.home.panel), of the last message
 -- that has one, since the composer drops what was selected once a message
--- is sent and the thread goes on about it.
-fn aboutof t int, about ref buffer 128 byte = {
+-- is sent and the thread goes on about it. Only the first heard of them
+-- count, those the turn takes: one written since is the next turn's.
+fn aboutof t int, heard int, about ref buffer 128 byte = {
+  var n = 0
   for m in 0..data.messages.len {
-    if data.messages[m].thread == t && data.messages[m].who == data.Person then {
+    if n < heard && data.messages[m].thread == t && data.messages[m].who == data.Person then {
+      n = n + 1
       let text = data.text m
       if text.len >= 8 && data.same text[0..6] "About " then {
         var i = 6
