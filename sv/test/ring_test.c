@@ -1460,7 +1460,9 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->d = out(sizeof(struct sys_program_identity));
             break;
         case SYS_OP_ASSETS_BIND: {
-            uint64_t spaces[2] = { handle(c, SYS_OBJ_SPACE), handle(c, SYS_OBJ_SPACE) };
+            uint64_t spaces[2]; /* one statement each: the stream is read in this order */
+            spaces[0] = handle(c, SYS_OBJ_SPACE);
+            spaces[1] = handle(c, SYS_OBJ_SPACE);
             s->a = handle(c, SYS_OBJ_SYSTEM);
             s->b = handle(c, SYS_OBJ_MEMORY);
             s->c = put(c, spaces, sizeof spaces);
