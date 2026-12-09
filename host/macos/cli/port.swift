@@ -1036,7 +1036,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let visX: Float, visY: Float, visW: Float, visH: Float
     let scrollX: Float, scrollY: Float
     let bar: UInt32 // 0 a client's node; 1, 2: the scene's own scrollbar of node id, along y, x
-    let radii: [Float] // box, cell: from the top left clockwise
+    let radii: [Float] // box, cell, group: from the top left clockwise
     let color: UInt64
     let borderColor: UInt64
     let border: Float
@@ -1056,6 +1056,13 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if flags & 2 != 0 { f.append("scroll") }
         if flags & 4 != 0 { f.append("dim") }
         return f
+    }
+    // A group's opacity, the alpha of its color, where it says it has one (SCENE_NODE_OPACITY), as the
+    // compositor takes it: above 1, an infinity too, is 1, and under 0 or no number is 0.
+    var opacityText: String {
+        if kind != 1 || flags & 0x40 == 0 { return "" }
+        let alpha = Float(Float16(bitPattern: UInt16(truncatingIfNeeded: color >> 48)))
+        return " opacity \(units(alpha > 0 ? min(alpha, 1) : 0))"
     }
     var radiusText: String {
         if radii.allSatisfy({ $0 == 0 }) { return "" }
@@ -1101,7 +1108,8 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
             : shown ? " not visible" : " not shown"
         if (kind == 2 && paint == 0) || kind == 3 || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
         if kind == 2 && paint == 1 { line += " image" }
-        if kind == 2 || kind == 4 { line += radiusText }
+        if kind == 1 || kind == 2 || kind == 4 { line += radiusText }
+        line += opacityText
         if kind == 2 && border != 0 { line += " border \(units(border)) \(String(format: "%016llx", borderColor))" }
         if kind == 2 && blur != 0 { line += " blur \(units(blur))" }
         if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(units(scrollX)),\(units(scrollY))" }

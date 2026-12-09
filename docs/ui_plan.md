@@ -28,10 +28,9 @@ The steps of section 4 are what is not. Namespace names are proposals.
 | Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 192 bytes, in float units | `cell/scene.h` |
 | Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
-| Clip | Rectangles, which the walk trims each quad to, and a CELL node's rounded corners, a number in the instance | m7.md decision 29 |
+| Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
 | Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.paint` |
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
-| Not drawn | Shadows, group opacity, a group's rounded clip | home.md 5 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
 | Structure | Three layers (3.1): the painter, the scenes with their resources and walk, and the host with its clients and protocol. A cell's scenes are named by index and share one table of resources | `std.paint`, `std.scene.store`, `std.scene.host` |
@@ -165,9 +164,10 @@ pointer's messages. Playbit Engine moved its canvas commands from
 integer pixels to `f32` for the reason that matters here: a slow-moving
 disc stepped by whole pixels. Floats also let a host scale a scene. The
 record changed shape once, under the ring magic `RIN3`: a node is 192
-bytes, of which five words are spare and zero. A spring's bounce took the
-seventh and what a glyph run says the sixth. The steps below name the
-rest: a box's blur, a group's opacity, an effect's id and seed. A field a
+bytes, of which four words are spare and zero. A spring's bounce took the
+seventh and what a glyph run says the sixth. A box's blur took the
+fifth, and a group's opacity none: it is its color's alpha. The steps
+below name an effect's id and seed for the rest. A field a
 node's kind does not name is refused unless it is zero, so a client that
 never knew a field never set it.
 
@@ -204,14 +204,14 @@ A box's coverage is one function per pixel: the area of the pixel the
 box covers, round corners included, in closed form (m7.md 7,
 "Coverage"). The walk still trims a quad to
 its rectangular clip, so decision 29 holds. Each instance names at most
-one rounded clip, which today is a CELL node's. A second rounded clip
-around it makes the inner group a layer.
+two rounded clips, a group's or a CELL node's, one inside the other. A
+third around them makes the innermost group a layer (3.5).
 
 ### 3.4 Motion and frames
 
 A node's motion names a curve, a duration and a bounce. It applies to
 every animatable field whose target this put changes: position, size,
-scroll, radii and color. Opacity joins them with the scopes of 3.5.
+scroll, radii and color, a group's opacity among them (3.5).
 
 - **Curves.** A spring by duration and bounce in closed form, and CSS's
   four cubic curves and the straight line.
@@ -237,21 +237,41 @@ and moves with what is in it: the library gives it a group of its own
 
 ### 3.5 Scopes and layers
 
-A GROUP moves, clips and scrolls its children. It gains opacity and a
-corner radius for its clip.
+A GROUP moves, clips and scrolls its children, clips them at its
+corners' radii, and shows them at its opacity as one thing
+(cell/scene.h, "Scopes").
 
 ```mermaid
 flowchart TB
-  G["group with opacity or a rounded clip"] --> Q{"needs a target?"}
-  Q -- "opacity 1, or children<br/>do not overlap" --> I["inline: opacity multiplies<br/>each child's paint"]
-  Q -- "opacity below 1 and<br/>children overlap" --> T["children into a pooled<br/>RGBA16Float target"]
-  T --> K["one texture paint<br/>at the group's opacity"]
+  G["group with an opacity or a rounded clip"] --> Q{"needs a target?"}
+  Q -- "opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
+  Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
+  Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws that show<br/>overlap or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]
+  Q -- "rounded clip inside<br/>two others" --> T
+  T --> K["one texture paint in its place,<br/>at the group's opacity"]
 ```
 
-The decision is made on the snapshot's rows before anything is sent.
-Targets come from a pool with a fixed byte limit. A scope the pool cannot
-serve is drawn inline and the log says so. A frame with no isolated scope
-makes no target and no extra pass.
+The decision is made on the frame's rows before anything is sent
+(`std.scene.store.closescope`). A draw that shows is one under no group
+at 0, and a group in which none shows is no draw that shows either. A
+frame has 16 rounded clips for its groups, a CELL node's apart from
+them, and 8 targets of 64 MiB together, each kept from frame to frame
+while its group's size stays within 64 pixels. They are every scene's,
+first come in the order the nodes are drawn. A group past them is drawn
+with a square clip, or with its opacity on each draw, or cut by the two
+clips around it and not by its own corners nor those of a group in it.
+What a group in it draws onto a target of its own keeps its clips there,
+and the target is cut by those two alone, so a group in it whose own
+rounded clip is inside two, in no other such target, is not cut by the
+corners of its two. The log says each once. What a program draws stays
+inside its CELL node's corners whatever the frame is short of: there
+the node's corners and the nearer of the two cut it, and the target of
+a group in its scene, each once, over what cut that group's things on
+it. A target whose group's rounded clip is inside two others is as
+large as what shows on it, and such a group in which nothing shows has
+none: its corners cut the pointer all the same. A frame with no
+isolated scope makes no target and no extra pass.
+[What a frame with scopes costs](measurements/ui-scopes.md)
 
 ### 3.6 The canvas
 
@@ -294,6 +314,9 @@ and until which tick, and a declared cost per pixel.
 - An effect that draws nothing is not drawn, and one that does not
   animate does not keep the display ticking.
 - A pipeline is built the first time its entry is drawn.
+- An entry's WGSL is a file whose bytes its definition names by a blob
+  constant, as the painter's is ([paint.wgsl](../src/std/paint.wgsl)),
+  and no string in G. The image carries it among its system assets.
 
 A shader a client wrote is not in this plan. Rune's element shaders are
 the model if that changes.
@@ -467,13 +490,12 @@ and says which figures move with it.
 | Step | Change | Done when |
 |---|---|---|
 | 5 | The rest of the scene's own behaviour (3.9): plain text fields (3.10) with the state for focus | They have a gallery page and a scripted input test. A typed character costs the program no turn. Home's composer uses them, and `std.ui`'s own editing is gone |
-| 6 | Scopes (3.5): group opacity and rounded clip | Two overlapping half-opaque children under a half-opaque group give the composite's pixel. A frame without such a group makes no target |
 | 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
 | 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 5 to 8 come next, in any order.
+Steps 5, 7 and 8 come next, in any order.
 
 ## 5) Left out, by name
 

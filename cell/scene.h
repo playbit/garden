@@ -70,7 +70,7 @@
 
 /* ---- Nodes ---------------------------------------------------------------- */
 
-#define SCENE_NODE_GROUP 1 /* moves, scrolls and optionally clips its children */
+#define SCENE_NODE_GROUP 1 /* moves, scrolls, clips and fades its children ("Scopes") */
 /* BOX: a rectangle of w x h with four corner radii. Its fill is its paint
  * and its border a band of border units inside its edge, in
  * border_color, over the fill. A radius is cut to half the shorter side.
@@ -99,15 +99,15 @@
  * after every tile, from the surface's place, which is its parent's origin
  * and scroll and its own x, y, as any node's: the group it hangs from is
  * its parent. Only the display clips it: no group around it, not its
- * client's tile, nor a CELL node's size and corners. w x h, neither zero,
- * is the rectangle the compositor keeps on the display: a surface that
- * would pass an edge is moved to be SCENE_SURFACE_EDGE inside it, the
- * left and the top edge first when it is longer than the display. What is
- * under it is not clipped to the rectangle, so a shadow may lie around
- * it. The rectangle takes the pointer as a node that says INPUT does,
- * behind the nodes under it that say so. A surface under a surface is
- * drawn after it: a menu's menu. flags is zero. A client has
- * SCENE_SURFACES_MAX at most.
+ * client's tile, nor a CELL node's size and corners; and no group around it
+ * fades it (below, "Scopes"). w x h, neither zero, is the rectangle the
+ * compositor keeps on the display: a surface that would pass an edge is
+ * moved to be SCENE_SURFACE_EDGE inside it, the left and the top edge first
+ * when it is longer than the display. What is under it is not clipped to
+ * the rectangle, so a shadow may lie around it. The rectangle takes the
+ * pointer as a node that says INPUT does, behind the nodes under it that
+ * say so. A surface under a surface is drawn after it: a menu's menu. flags
+ * is zero. A client has SCENE_SURFACES_MAX at most.
  *
  * Surfaces. One chain of them is open on a display: a new surface ends
  * every surface, any client's, that it is not under. An ended surface is
@@ -196,22 +196,84 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 #define SCENE_NODE_QUIET 0x10
 /* group: what is under it shows its states together (below, "States"). */
 #define SCENE_NODE_STATES 0x20
+/* group: its color's alpha is its opacity (below, "Scopes"). */
+#define SCENE_NODE_OPACITY 0x40
 
-/* Motion. A put of a node that is already there moves each thing of it
- * the put changes, by the put's curve: its position, its size, its
- * scroll, its radii, and its two colors, which move premultiplied.
- * Whatever the put leaves as it was goes on as it was going. Time is the
- * display's ticks: a tick's number decides what a frame shows, so a
- * frame that came late skips what it missed and stretches nothing. A put
- * to what is moving starts from where it is, and a spring from how fast
- * it is going too. What has come to rest is at the put's value, to the
- * bit, and a scene at rest draws no frame. A new node, and CURVE_NONE,
- * are there at once. A motion carries no number past twice
+/* Scopes. A group shows what is under it inside its clip and at its
+ * opacity.
+ *
+ * A group that clips, w and h both nonzero, clips to its radii too:
+ * each is cut to half the shorter side, as a box's, and in a corner the
+ * radii cut off the pointer reaches what is behind the group, as a
+ * wheel does over a group that scrolls. The radii move with a put's
+ * curve, as a box's do. A group that does not clip has none: its radii
+ * are zero. A group's scroll bars end short of its round corners.
+ *
+ * A group that says SCENE_NODE_OPACITY has an opacity, the alpha of its
+ * color, whose other three numbers are zero; a group that does not say
+ * so has no color. What is under the group, less a SURFACE and what is
+ * under that, is shown as one thing at that opacity: a node that covers
+ * another under the group covers it as it does at full opacity, and
+ * neither shows through the other, as each would were its own color's
+ * alpha lowered. A GLYPH_RUN is one thing of these: where two glyphs of
+ * one run overlap they show through each other, as they do when the
+ * run's own ink has an alpha, unless the group is drawn onto a texture
+ * (below), where they do not. The opacity moves with a put's curve, as
+ * a color does. It changes nothing of the input: a group at opacity 0
+ * takes the pointer as it does at 1.
+ *
+ * What it costs. The compositor draws what is under a group onto a
+ * texture of its own, and that texture in its place, only where the
+ * picture needs it: for a group whose opacity is under 1 and not 0, and
+ * that is under no group whose opacity is 0, when two of the things
+ * under it that draw overlap, or when they are more than 64, which are
+ * taken to, what is under a group at 0 there being none of them, nor
+ * a group in which nothing shows; and for a group whose rounded
+ * clip is inside two others, as it does what a CELL node with radii
+ * shows inside two. Any other group's opacity is multiplied into each
+ * thing under it and its rounded clip into each thing's coverage, and
+ * a frame with no group of the first two kinds has no such texture and
+ * no pass for one.
+ *
+ * The limits are a frame's, for every scene it shows, taken in the
+ * order the nodes are drawn: 16 rounded clips for groups, and 8 such
+ * textures of 64 MiB together. A group past the clips is drawn with a
+ * square clip, and one past the textures with its opacity on each thing
+ * under it, or, where its rounded clip is inside two others, cut by
+ * those two and by its own rectangle, not its corners, and what is
+ * under it by those two and not by the corners of a group it is in
+ * there. A group whose rounded clip is inside two others and in which
+ * nothing shows takes no texture, and its corners cut the pointer all
+ * the same. What a group under one past the textures draws onto a
+ * texture of its own is cut on that texture as it was, and the
+ * texture by those two alone: a group there whose own rounded clip is
+ * inside two, and that is in no other such texture, is not cut by the
+ * corners of the two it is inside. The compositor's log says each
+ * once. A CELL node's rounded clip is not among the 16, and what its
+ * scene draws is inside its corners whatever the frame is short of:
+ * one inside two rounded clips that is past the textures, or under a
+ * group that is, is cut by its own corners and the nearer of the two,
+ * and so is the texture of a group in its scene, by each once, over
+ * what cut that group's things as they were drawn onto it. The
+ * glyphs of a COLOR_FONT are cut by a rounded clip's rectangle and not
+ * by its corners. */
+
+/* Motion. A put of a node that is already there moves each thing of it the
+ * put changes, by the put's curve: its position, its size, its scroll, its
+ * radii, and its two colors, which move premultiplied. Whatever the put
+ * leaves as it was goes on as it was going. Time is the display's ticks: a
+ * tick's number decides what a frame shows, so a frame that came late skips
+ * what it missed and stretches nothing. A put to what is moving starts from
+ * where it is, and a spring from how fast it is going too. What has come to
+ * rest is at the put's value, to the bit, and a scene at rest draws no
+ * frame. A new node, and CURVE_NONE, are there at once, and so is the
+ * position of a node a put gives another parent: where it was under the one
+ * is no place under the other. A motion carries no number past twice
  * SCENE_UNIT_MAX: it is held there. A group clips while neither of its
- * sizes is zero, so one that a motion takes to nothing clips nothing
- * from the tick its size is there, and shows what is in it whole. A
- * group that closes and is to go (SCENE_NODE_EXIT) goes at that tick
- * when its size is the last of its motions to rest.
+ * sizes is zero, so one that a motion takes to nothing clips nothing from
+ * the tick its size is there, and shows what is in it whole. A group that
+ * closes and is to go (SCENE_NODE_EXIT) goes at that tick when its size is
+ * the last of its motions to rest.
  *
  * The cubic curves are CSS's, by their two control points. A spring is
  * given by its duration, the period it would swing with were nothing
@@ -242,24 +304,25 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  *
  * A field that a node's kind does not name below is zero, as a number: a
  * binary32's negative zero is zero. */
-struct scene_node {              /* 192 bytes, then text_size bytes: UTF-8, or glyph placements */
-                                 /* and the said_size bytes they say */
-    uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
-    uint32_t parent;             /* 0 the root, or a node of this client */
-    uint32_t kind;               /* SCENE_NODE_* */
-    uint32_t order;              /* among siblings, lowest first; ties by id */
-    float    x, y;               /* from the parent's origin and scroll */
-    float    w, h;               /* group: the clip when both are nonzero; box, outline: size; */
-                                 /* glyph run: bounds; cell: the tile; surface: what is kept */
-                                 /* on the display */
-    float    radii[4];           /* box, cell: the corners' radii, from the top left clockwise */
-    uint64_t color;              /* box: a COLOR paint's fill; text, outline, glyph run: the ink */
-    uint64_t border_color;       /* box: its border's */
-    float    border;             /* box: the border's width; 0 for none */
-    uint32_t paint;              /* box: SCENE_PAINT_* */
-    float    source[4];          /* IMAGE paint: the part of the image drawn, x, y, w, h */
-                                 /* in its pixels */
-    float    scroll_x, scroll_y; /* group: added to every child's position */
+struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph placements */
+                           /* and the said_size bytes they say */
+    uint32_t id;           /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
+    uint32_t parent;       /* 0 the root, or a node of this client */
+    uint32_t kind;         /* SCENE_NODE_* */
+    uint32_t order;        /* among siblings, lowest first; ties by id */
+    float    x, y;         /* from the parent's origin and scroll */
+    float    w, h;         /* group: the clip when both are nonzero; box, outline: size; */
+                           /* glyph run: bounds; cell: the tile; surface: what is kept */
+                           /* on the display */
+    float    radii[4];     /* box, cell, group: the corners' radii, from the top left clockwise */
+    uint64_t color;        /* box: a COLOR paint's fill; text, outline, glyph run: the ink; */
+                           /* group: with SCENE_NODE_OPACITY, its opacity as the alpha */
+    uint64_t border_color; /* box: its border's */
+    float    border;       /* box: the border's width; 0 for none */
+    uint32_t paint;        /* box: SCENE_PAINT_* */
+    float    source[4];    /* IMAGE paint: the part of the image drawn, x, y, w, h */
+                           /* in its pixels */
+    float    scroll_x, scroll_y;   /* group: added to every child's position */
     float    content_w, content_h; /* SCROLL: the content's size */
     float    em;                   /* glyph run: the em's size in units, 1..256 */
     uint32_t weight;       /* glyph run: Inter's F2DOT14 weight + 16384; 0 for a color font */

@@ -178,7 +178,8 @@ type Paint = enum#u32 ColorPaint#0 | ImagePaint#1
 -- EXIT has the node, and what is under it, go when it has come to rest;
 -- QUIET has a node that takes input hear of the buttons and the wheel
 -- only, not of the pointer's coming, going and moving; STATES has what
--- is under a group show its states together.
+-- is under a group show its states together; OPACITY has a group show
+-- what is under it at the alpha of its color, as one thing.
 const NODE_INPUT u32 = 1
 
 const NODE_SCROLL u32 = 2
@@ -186,6 +187,7 @@ const NODE_DIM u32 = 4
 const NODE_EXIT u32 = 8
 const NODE_QUIET u32 = 16
 const NODE_STATES u32 = 32
+const NODE_OPACITY u32 = 64
 
 -- How a node looks in a state (cell/scene.h, "States"): hovered, while
 -- the pointer is on the node that takes input, or pressed, while a
@@ -253,7 +255,7 @@ type Node = rec
   blur f32,
   reserved arr 4 u32
 
--- The same radius at each corner of a box.
+-- The same radius at each corner, of a box or of a group's clip.
 fn round r f32 -> arr 4 f32 = {
   var a = arr 4 f32
   for i in 0..4 { a[i] = r }
