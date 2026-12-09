@@ -82,4 +82,5 @@ fn module g ref wgpu.Gpu, dev wgpu.Device, stages str -> wgpu.ShaderModule = {
   outline.gpu.module g dev code[0..code.len]
 }
 
-resource PAINT "std/text/colr.wgsl" = v1 "19750ecf2d19985c81bde163e6668e6a1a60491d5b545946ad2acf0b0d435751" 4346
+-- The WGSL is src/std/text/colr.wgsl.
+const PAINT str = blob "FgYjLmkReGyVmRwpfvh1QR19Q1xJKws7Dyz3xYscoMQP"

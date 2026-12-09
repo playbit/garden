@@ -39,13 +39,11 @@ static int offer(struct share_peer* p, uint64_t id, const uint8_t root[32]) {
         return send_frame(p, SHARE_REFUSED, id, NULL, 0);
     p->offering = id;
     for (uint32_t i = 0; i < p->offer.assets.count;) {
-        uint8_t  body[SHARE_BATCH * 40];
+        uint8_t  body[SHARE_BATCH * 32];
         uint32_t n = 0;
         do {
-            const struct share_asset* a = &p->offer.assets.entries[i++];
-            put64(body + n, a->size);
-            memcpy(body + n + 8, a->digest, 32);
-            n += 40;
+            memcpy(body + n, p->offer.assets.entries[i++].id, 32);
+            n += 32;
         } while (n < sizeof body && i < p->offer.assets.count);
         if (!send_frame(p, SHARE_ASSETS, id, body, n))
             return 0;
@@ -87,14 +85,12 @@ static int selection(struct share_peer* p) {
 
 static int assets(struct share_peer* p, const uint8_t* b, uint32_t len) {
     struct share_assets* a = &p->receive.assets;
-    if (p->total || !len || len % 40 || len > SHARE_BATCH * 40
-        || len / 40 > RESOURCES_MAX - a->count)
+    if (p->total || !len || len % 32 || len > SHARE_BATCH * 32 || len / 32 > BLOBS_MAX - a->count)
         return 0;
-    for (uint32_t i = 0; i < len; i += 40) {
-        if (a->count && memcmp(a->entries[a->count - 1].digest, b + i + 8, 32) >= 0)
+    for (uint32_t i = 0; i < len; i += 32) {
+        if (a->count && memcmp(a->entries[a->count - 1].id, b + i, 32) >= 0)
             return 0;
-        a->entries[a->count].size = get64(b + i);
-        memcpy(a->entries[a->count++].digest, b + i + 8, 32);
+        memcpy(a->entries[a->count++].id, b + i, 32);
     }
     return 1;
 }

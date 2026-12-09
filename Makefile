@@ -436,15 +436,15 @@ $(C_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: %.c Makefile
 # changes with each.
 
 ifeq ($(TARGET),web)
-# Compile the same revision-bound entry as the SDK fixture. The browser boots
-# without a source service, so its image also supplies this public shader.
+# Compile the same entry as the SDK fixture, whose blob is this shader. The
+# browser boots without a source service, so its image also supplies it.
 GRADIENT_TREE := $(B)/gradient-src
 GRADIENT_SHADER := $(GRADIENT_FIXTURE)/shaders/day.wgsl
 $(GRADIENT_TREE)/gradient.g: $(GRADIENT_FIXTURE)/gradient.g $(GRADIENT_SHADER) $(GRADIENT_FIXTURE)/slots.txt Makefile _build/lang
 	@mkdir -p $(@D)
 	@for path in src/prelude.g src/std src/std.g src/sys src/sys.g src/tests; do ln -sfn "$(CURDIR)/$$path" $(@D)/; done
-	@awk -v sha="$$(shasum -a 256 $(GRADIENT_SHADER) | cut -d' ' -f1)" -v size="$$(wc -c < $(GRADIENT_SHADER))" \
-	  '/^resource GRADIENT / { printf "%s = v1 \"%s\" %d\n", $$0, sha, size; next } { print }' $< > $@
+	@cp $< $@
+	@printf '0 %s\n' "$$(_build/lang blob $(GRADIENT_SHADER))" | cmp - $(GRADIENT_FIXTURE)/slots.txt
 	@_build/lang assets $(@D) gradient.main | cmp - $(GRADIENT_FIXTURE)/slots.txt
 $(B)/obj/tests/gpugradient.g.c.stamp: $(GRADIENT_TREE)/gradient.g $(SRC_TREE)
 $(B)/obj/tests/gpugradient.g.c.stamp: private G_MAIN := gradient.main
@@ -701,15 +701,15 @@ sv-reachable:
 	@python3 tools/sv-reachable.py $(patsubst $(B)/obj/%.o,%.c,$(filter-out $(SV_S_OBJS),$(SV_OBJS))) \
 	    $(patsubst $(B)/obj/%.o,%.S,$(SV_S_OBJS)) -- $(CC) $(SV_FLAGS)
 
-# Immutable, public assets distributed with the system. Private working-tree
-# resources are served by the source cell under its filesystem grant.
+# Immutable, public blobs distributed with the system. The source cell serves
+# the others from the file system's public blobs.
 SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon-root-ca-4.der \
     src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl src/std/paint/emoji-resolve.wgsl \
     src/std/outline/gpu.wgsl src/std/text/colr.wgsl
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
-$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile
+$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py tools/blobid.py Makefile
 	@mkdir -p $(@D)
 	@python3 tools/system-assets.py $@.tmp $(SYSTEM_ASSETS)
 	@mv $@.tmp $@

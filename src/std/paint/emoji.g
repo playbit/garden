@@ -283,8 +283,11 @@ fn tile g ref wgpu.Gpu, u Draw, glyph wgpu.BindGroup, target wgpu.TextureView = 
   wgpu.commandencoder.release g enc
 }
 
-resource COMPUTE "std/paint/emoji-compute.wgsl" = v1 "cd5c4e784835c5c51989f953a2a88bd856c3eea62b18d3670353dce7e98c2019" 758
-resource RESOLVE "std/paint/emoji-resolve.wgsl" = v1 "3bbe12b6ce79bf308c67bfb9655598c01f9c65a2c97519ab488e9159eb394ddc" 696
+-- The WGSL is src/std/paint/emoji-compute.wgsl.
+const COMPUTE str = blob "CX6ftc5BHCH59Me6G7DPeE5q6pw5BncNzYfuSTtus8zq"
+
+-- The WGSL is src/std/paint/emoji-resolve.wgsl.
+const RESOLVE str = blob "8ZU5anhyJ617LWahoiFEZyNJLPiCPy2RFW2Umzo2ZLPo"
 
 -- The first eight bytes of a font's name in hexadecimal, as a scene's
 -- host says a resource's.

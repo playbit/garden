@@ -3,8 +3,8 @@
 Syntax highlighting for the app language, glang (`.g` files,
 [docs/lang.md](../../docs/lang.md)), plus its comment toggle (`--`),
 indentation, two-space tabs, a ruler at the renderer's 100 columns, and the
-symbol list (Goto Symbol shows every `fn`, `type`, `const`, `global`, `persist`
-and `resource`).
+symbol list (Goto Symbol shows every `fn`, `type`, `const`, `global` and
+`persist`).
 
 Install it by linking this directory into Sublime Text's packages as
 `Garden`, the name the syntax test expects:
@@ -22,9 +22,8 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
   directly before a name) are marked invalid, since the lexer refuses them.
   After the name in a definition's header, outside parentheses, no such
   character is marked, and a number or a string only where the header's
-  rules read one. A `resource` has no header: what follows its name is
-  scoped as an expression. Any other word directly after a decimal number
-  is its unit (`12ms`).
+  rules read one. Any other word directly after a decimal number is its
+  unit (`12ms`).
 - **Type words** follow `lang/parse.c`: the primitives (`prim_types`: `int
   byte float bool i8 ... f32 cell str`) and the type constructors
   (`con_types`, with `arr` and `buffer`). In an expression a constructor is
@@ -45,8 +44,7 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
   ... }` and an argument called `link` in `open s link fs.READ`.
 - **Definitions** are scoped for the symbol list: a function's parameters
   and its parameter types, a record's fields, an enum's variants and their
-  fields. `resource` is no keyword, so it begins a definition only at the
-  start of a line, with a name and a string after it. A definition's header
+  fields. A definition's header
   ends at a `;` or where its line ends after a name, a literal or a closing
   bracket, as the lexer ends it (docs/lang.md 2, "Semicolons").
 

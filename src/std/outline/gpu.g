@@ -2,7 +2,8 @@
 -- Analytical two-axis coverage after Eric Lengyel, GPU-Centered Font Rendering
 -- Directly from Glyph Outlines (JCGT 2017) and the Slug reference shader.
 -- The G preparer splits at extrema, so endpoint signs decide ray eligibility.
-resource COVERAGE "std/outline/gpu.wgsl" = v1 "5ef2b0971c39e5b4e27df1e1034511f84405f41fbb58c9e1aadadec3922c8575" 7587
+-- The WGSL is src/std/outline/gpu.wgsl.
+const COVERAGE str = blob "3EPGpQHSaB3t9bbtWGqWTk5tJyCBvYt6XK9PHi7crRCC"
 
 fn module g ref wgpu.Gpu, device wgpu.Device, stages str -> wgpu.ShaderModule = {
   var code = buffer byte

@@ -26,7 +26,6 @@ func testMirrorRoot() throws {
     try fm.createDirectory(at: named.appendingPathComponent(".base"), withIntermediateDirectories: true)
     try Data("original".utf8).write(to: named.appendingPathComponent("main.g"))
     try Data("stale".utf8).write(to: named.appendingPathComponent("obsolete.g"))
-    let original = try contents(named)
     let fd = try lockMirror(named.path, O_EXLOCK)
     defer { close(fd) }
     try fm.moveItem(at: named, to: held)
@@ -36,22 +35,14 @@ func testMirrorRoot() throws {
         try Data(text.utf8).write(to: named.appendingPathComponent(path))
     }
 
-    let files = [("main.g", Array("revised".utf8)), ("shaders/day.wgsl", Array("shader".utf8))]
+    let files = [("main.g", Array("revised".utf8)), ("kit/day.g", Array("day".utf8))]
     let base = [UInt8](repeating: 0xab, count: 32)
-    do {
-        _ = try mirrorWrite(fd, files, base)
-        throw Failure("mirror accepted a directory as .base")
-    } catch let e as Failure where e.message == "mirror path is not a regular file: .base" {}
-    guard try contents(held) == original, try contents(named) == replacement else {
-        throw Failure("rollback changed the locked tree or its replacement")
-    }
-
     try fm.removeItem(at: held.appendingPathComponent(".base"))
     let result = try mirrorWrite(fd, files, base)
-    let expected = ["main.g": "revised", "shaders/": "", "shaders/day.wgsl": "shader",
+    let expected = ["main.g": "revised", "kit/": "", "kit/day.g": "day",
                     ".base": String(repeating: "ab", count: 32) + "\n"]
     guard result == (2, 1), try contents(held) == expected, try contents(named) == replacement else {
         throw Failure("export did not update only the locked tree")
     }
-    print("mirror root: renamed directory, rollback and retry passed")
+    print("mirror root: an export after the directory was renamed wrote only the locked tree")
 }

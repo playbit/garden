@@ -181,28 +181,10 @@ const in_total int = 3
 --    ^^^^^^^^ entity.name.constant.glang
 --             ^^^ meta.variable.glang storage.type.primitive.glang
 --                   ^ constant.numeric.integer.decimal.glang - meta.variable
-resource DAY "shaders/day.wgsl"
+const DAY str = blob "6aAimRq5oNMUt6HeD2aSKv3iuccuhE2jVBnhsfn37naE"
 -- <- keyword.declaration.constant.glang
---       ^^^ entity.name.constant.glang
---           ^^^^^^^^^^^^^^^^^^ string.quoted.double.glang - meta.variable
-resource NIGHT "night.png" = v1 "00ff" 7
--- <- keyword.declaration.constant.glang
---       ^^^^^ entity.name.constant.glang
---                           ^^ variable.other.glang
-type Tag = enum#u32 A # 1 resource Resource | B # 2 n byte
---                        ^^^^^^^^ variable.other.member.glang
-resource LAST "last.png"
--- <- keyword.declaration.constant.glang - meta.enum
---       ^^^^ entity.name.constant.glang
-fn mid = resource DAY "x"
---       ^^^^^^^^ variable.other.glang
-fn bodyless =
-resource DAY
--- <- variable.other.glang
-type Reply = enum#u32 C # 3 n byte,
---                          ^ variable.other.member.glang
-resource Resource
--- <- meta.enum.glang variable.other.member.glang
+--    ^^^ entity.name.constant.glang
+--                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ string.quoted.double.glang - meta.variable
 fn twice x int -> int = x * 2
 -- <- keyword.declaration.function.glang
 -- ^^^^^ entity.name.function.glang
@@ -275,10 +257,6 @@ fn main = {
 --      ^^^^ keyword.control.flow.glang
 --                                      ^^^^^^ variable.other.member.glang
 --                                                           ^^^^^^ storage.type.glang
-  resource = resource c + resource DAY;
---^^^^^^^^ variable.other.glang
---           ^^^^^^^^ variable.other.glang
---                        ^^^^^^^^ variable.other.glang
   var cur = ref pool[0];
 --          ^^^ storage.modifier.reference.glang
 --                  ^ punctuation.section.brackets.begin.glang

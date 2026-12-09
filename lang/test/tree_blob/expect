@@ -1,7 +1,13 @@
 $ show z.SECOND
-resource SECOND "second.png" = v1 "dd4c304ae960afd50c35cf308520987302c625931894eab912e44046f8dd1806" 7
+const SECOND str = blob "BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF"
 $ assets z.main
-0 z.SECOND dd4c304ae960afd50c35cf308520987302c625931894eab912e44046f8dd1806 7
+0 BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF
+$ assets z.shared
+0 BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF
+$ assets z.both
+0 11111111111111111111111111111111
+1 BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF
+$ assets a.call
 $ assets z.parameter
 = 1
 E008 z.parameter:0 Type a program's root is a function with no parameters, no result and a body
@@ -11,3 +17,4 @@ E008 z.result:0 Type a program's root is a function with no parameters, no resul
 $ assets z.SECOND
 = 1
 E008 z.SECOND:0 Type a program's root is a function with no parameters, no result and a body
+$ cc z.both

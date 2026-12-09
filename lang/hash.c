@@ -78,7 +78,7 @@ enum {
     K_ENUM_TAGS = 7,        /* explicitly tagged, no variant with fields */
     K_ENUM_TAGS_FIELDS = 8, /* explicitly tagged, some variant with fields */
     K_BOUND_PERSIST = 9,
-    K_RESOURCE = 10
+    K_BLOB = 10 /* in a constant, after its type: the 32-byte id of a blob */
 };
 
 /* A type's byte, by the checker's kind. 0: no type is hashed as that kind. */
@@ -1009,18 +1009,15 @@ static void body_def(struct hasher* h, uint32_t d) {
     }
     h->def = 0;
     switch (def->kind) {
-        case D_TYPE:     body_type(h, d); break;
-        case D_RESOURCE: {
-            const struct asset_binding* asset = &ck->u->assets[n->b];
-            put_u8(h, K_RESOURCE);
-            put(h, asset->digest, sizeof asset->digest);
-            put_u64(h, asset->length);
-            break;
-        }
+        case D_TYPE: body_type(h, d); break;
         case D_CONST:
             put_u8(h, K_CONST);
             put_type(h, def->type);
-            if (ck->types[def->type].kind == TY_SLICE) {
+            uint8_t blob[32];
+            if (const_blob(ck, d, blob)) {
+                put_u8(h, K_BLOB);
+                put(h, blob, sizeof blob);
+            } else if (ck->types[def->type].kind == TY_SLICE) {
                 put_tok(h, at(h, (uint32_t)def->value)->tok); /* the literal as written */
             } else if (ck->types[def->type].kind == TY_REC) {
                 put_const_rec(h, d);

@@ -590,8 +590,7 @@ static bool program_read(struct program_binary* p) {
     if (memcmp(p->interface.magic, SYS_PROGRAM_MAGIC, 8) || p->interface.named > 1
         || p->interface.word[SYS_SPAWN_WORD_MAX - 1] || !cell_assets(image, p->size, &manifest))
         return false;
-    if (manifest.count)
-        p->asset_size = cell_asset_memory_size(manifest.bytes);
+    p->asset_table = cell_asset_table_size(manifest.count);
     return true;
 }
 
@@ -602,7 +601,7 @@ void cell_program_load(const char* path) {
     p->object = binary_load(path, &p->size);
     if (!program_read(p))
         binary_dead(path, "invalid program interface or resource layout");
-    if (p->asset_size)
+    if (p->asset_table)
         program_asset_mask |= 1u << program_count;
     if (program_find(p->interface.key.code))
         binary_dead(path, "duplicate program code hash");
@@ -632,7 +631,7 @@ static bool image_assets_fit(const uint8_t* image, uint64_t size, uint32_t bundl
         return true;
     const struct object* assets = object_at(bundle - 1);
     return assets->kind == SYS_OBJ_MEMORY && !assets->writers
-        && assets->size == cell_asset_memory_size(m.bytes);
+        && assets->size >= cell_asset_table_size(m.count);
 }
 
 int64_t cell_prepare(
@@ -1298,7 +1297,7 @@ static int64_t op_spawn_program(struct cell* c, const struct sys_slot* s) {
     const struct program_binary* p = program_find(key.code);
     if (!p || memcmp(p->interface.key.boot, key.boot, sizeof key.boot))
         return SYS_E_INVALID;
-    if (p->asset_size && !p->assets)
+    if (p->asset_table && !p->assets)
         return p->asset_error ? p->asset_error : SYS_E_RIGHTS;
     struct sys_namespace_access access;
     const char*                 names = NULL;
@@ -1645,7 +1644,7 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
     if (asset < 0)
         return asset;
     struct object* o = object_at((uint32_t)asset - 1);
-    if (o->size != p->asset_size)
+    if (o->size < p->asset_table)
         return SYS_E_BOUNDS;
     struct share* target = cell_share(c);
     if (o->owner != c->charged
@@ -1715,7 +1714,7 @@ static int64_t op_program_publish(struct cell* c, const struct sys_slot* s) {
     }
     if (program_count == SYS_PROGRAMS_MAX)
         return SYS_E_FULL;
-    if (!!s->e != !!p.asset_size)
+    if (!!s->e != !!p.asset_table)
         return SYS_E_INVALID;
     if (s->e) {
         int64_t r = program_asset_install(c, &p, s->e);
