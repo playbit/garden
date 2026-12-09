@@ -51,8 +51,15 @@ static int asset_event(const struct sys_event* e) {
  * committing the pin and replying before the source broker's 120 s deadline. */
 static uint64_t install_deadline;
 #define FS_WAIT_NS (10 * UINT64_C(1000000000))
+/* A seal hashes the whole draft, so it may take what the port gives a
+ * request, 120 s (host/macos/agentport.swift, sourceSeconds), less what the
+ * same request may wait before it, FS_WAIT_NS for a session and again for
+ * the last piece, and the time to answer: 90 s with FS_WAIT_NS. A seal
+ * that takes longer is not answered; its blob is kept. */
+#define FS_SEAL_WAIT_NS (80 * UINT64_C(1000000000))
+static uint64_t fs_seal_wait; /* a seal's wait beyond FS_WAIT_NS */
 static uint64_t fs_wait_until(void) {
-    uint64_t until = build_now() + FS_WAIT_NS;
+    uint64_t until = build_now() + FS_WAIT_NS + fs_seal_wait;
     return install_deadline && install_deadline < until ? install_deadline : until;
 }
 
@@ -146,69 +153,100 @@ static int fs_exchange(
     return fs_receive(result, memory, until);
 }
 
-/* The bytes of the blob id and their length: the catalog's, else the file
- * system's public blob, mapped read-only in the Memory *handle and checked
- * against the id. NULL when this instance has no such blob. */
-static const uint8_t* blob_bytes(const uint8_t id[32], uint64_t* length, int64_t* handle) {
-    const uint8_t* bytes = cell_asset(&catalog, id, length);
-    if (bytes || !ensure_asset_session())
-        return bytes;
+/* Whether this instance has the blob id, in the catalog or as a public
+ * blob of the file system's, and its length. No byte of it is read: the
+ * file system's receipt says its body was checked when it was kept. */
+static int blob_have(const uint8_t id[32], uint64_t* length) {
+    if (cell_asset(&catalog, id, length))
+        return 1;
     struct fs_message q = { .op = FSHARE_MAP };
     struct fs_result  r;
-    int64_t           mem = 0;
     memcpy(q.data, id, 32);
-    if (!fs_exchange(&q, &r, &mem, NULL) || r.status || !mem)
-        return NULL;
-    struct sys_mem_info info;
-    bytes = cell_mem_map(mem, &info);
-    uint64_t n = get64(r.descriptor + 8);
-    if (bytes && !(info.rights & SYS_RIGHT_WRITE) && n <= info.size && cell_blob_is(bytes, n, id)) {
-        *length = n;
-        *handle = mem;
-        return bytes;
-    }
-    cell_assert(cell_cap_drop(mem) == 0);
-    return NULL;
+    if (!ensure_asset_session() || !fs_exchange(&q, &r, NULL, NULL) || r.status)
+        return 0;
+    *length = get64(r.descriptor + 8);
+    return 1;
 }
 
 /* Installation checks this instance has every blob of the closure before
- * the installed pin is committed, mapping and releasing each in turn. */
+ * the installed pin is committed. */
 static int verify_local_assets(const struct share_assets* assets) {
     for (uint32_t i = 0; i < assets->count; i++) {
         uint64_t length;
-        int64_t  mem = 0;
-        if (build_now() >= install_deadline || !blob_bytes(assets->entries[i].id, &length, &mem))
+        if (build_now() >= install_deadline || !blob_have(assets->entries[i].id, &length))
             return 0;
-        if (mem)
-            cell_assert(cell_cap_drop(mem) == 0);
     }
     return build_now() < install_deadline;
 }
 
-/* fs's request q with the n bytes as a gifted READ Memory: 1, or 0. */
-static int fs_give(struct fs_message* q, const uint8_t* bytes, uint64_t n, struct fs_result* r) {
-    int64_t  mem = cell_mem_create(cell_asset_memory_size(n));
-    uint8_t* dest = mem < 0 ? NULL : cell_mem_map(mem, NULL);
-    int64_t  gift = 0;
-    if (dest) {
-        memcpy(dest, bytes, n);
-        gift = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+/* A put reaches the file system a piece at a time through this one Memory,
+ * so no cell holds a blob whole. */
+#define FS_PIECE_MAX (UINT64_C(1) << 20)
+_Static_assert(SOURCE_TEXT_MAX <= FS_PIECE_MAX, "a request's text is one piece");
+static struct {
+    int64_t  mem;
+    uint8_t* data;
+} fs_piece_memory;
+
+/* The n bytes, at most FS_PIECE_MAX, as the bytes at offset of the put
+ * tag names, which a piece at offset zero starts: the file system's status,
+ * or -1 with the session retired or no room for the piece. */
+static int fs_piece(uint64_t tag, uint64_t offset, const uint8_t* bytes, uint64_t n) {
+    cell_assert(n <= FS_PIECE_MAX);
+    if (!fs_piece_memory.data) {
+        int64_t mem = cell_mem_create(FS_PIECE_MAX);
+        fs_piece_memory.data = mem < 0 ? NULL : cell_mem_map(mem, NULL);
+        if (!fs_piece_memory.data) {
+            if (mem >= 0)
+                cell_assert(cell_cap_drop(mem) == 0);
+            return -1;
+        }
+        fs_piece_memory.mem = mem;
     }
-    if (mem >= 0)
-        cell_assert(cell_cap_drop(mem) == 0);
-    if (gift <= 0) {
-        out_printf(
-            graph.err,
-            "source: no room to hand the file system %llu bytes\n",
-            (unsigned long long)n);
-        return 0;
+    struct fs_message q = {
+        .op = FSHARE_WRITE, .offset = (int64_t)offset, .count = (int64_t)n, .number = tag
+    };
+    struct fs_result r;
+    int64_t          gift = 0;
+    if (n) {
+        memcpy(fs_piece_memory.data, bytes, n);
+        gift = cell_cap_clone(fs_piece_memory.mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+        if (gift <= 0)
+            return -1;
+        q.memory.tag = 1;
     }
-    q->count = (int64_t)n;
-    q->memory.tag = 1;
-    int ok = fs_exchange(q, r, NULL, &gift);
+    int ok = ensure_asset_session() && fs_exchange(&q, &r, NULL, n ? &gift : NULL);
     if (gift > 0)
         cell_assert(cell_cap_drop(gift) == 0);
-    return ok;
+    return ok ? (int)r.status : -1;
+}
+
+/* The put tag names, of total bytes, sealed: the file system's status with
+ * the Blob ID its bytes make in id, or -1. */
+static int fs_seal(uint64_t tag, uint64_t total, uint8_t id[32]) {
+    struct fs_message q = { .op = FSHARE_PUT, .count = (int64_t)total, .number = tag };
+    struct fs_result  r;
+    fs_seal_wait = FS_SEAL_WAIT_NS;
+    int ok = ensure_asset_session() && fs_exchange(&q, &r, NULL, NULL);
+    fs_seal_wait = 0;
+    if (!ok)
+        return -1;
+    if (!r.status)
+        memcpy(id, r.blob, 32);
+    return (int)r.status;
+}
+
+/* The n bytes this cell has mapped kept as a public blob: 1 with their Blob
+ * ID in id, or 0. */
+static int fs_put(const uint8_t* bytes, uint64_t n, uint8_t id[32]) {
+    uint64_t at = 0, tag = build_now();
+    do { /* Bound: every turn moves at on, and a blob of no bytes is one empty piece */
+        uint64_t step = n - at > FS_PIECE_MAX ? FS_PIECE_MAX : n - at;
+        if (fs_piece(tag, at, bytes + at, step) != FS_OK)
+            return 0;
+        at += step;
+    } while (at < n);
+    return fs_seal(tag, n, id) == FS_OK;
 }
 
 /* The operator names the public audience explicitly. A source hash alone
@@ -216,21 +254,19 @@ static int fs_give(struct fs_message* q, const uint8_t* bytes, uint64_t n, struc
 static int export_public;
 static int export_asset(struct fs_message* q) {
     uint64_t       length;
-    int64_t        mem = 0;
+    uint8_t        id[32];
     const uint8_t* bytes = cell_asset(&catalog, q->data, &length);
-    if (!bytes) {
-        if (!export_public) {
-            out_put(graph.err, "source: publishing these bytes requires --export-public\n");
-            return 0;
-        }
-        bytes = blob_bytes(q->data, &length, &mem);
+    if (!bytes && !export_public) {
+        out_put(graph.err, "source: publishing these bytes requires --export-public\n");
+        return 0;
     }
+    /* The file system uploads what it keeps: the catalog's bytes are put
+     * first, and a public blob is there already. */
     struct fs_result r;
-    int              ok = bytes && fs_give(q, bytes, length, &r) && !r.status;
-    if (bytes && !ok)
+    int              ok = (!bytes || (fs_put(bytes, length, id) && memcmp(id, q->data, 32) == 0))
+                       && fs_exchange(q, &r, NULL, NULL) && !r.status;
+    if (!ok)
         out_put(graph.err, "source: filesystem public export failed\n");
-    if (mem)
-        cell_assert(cell_cap_drop(mem) == 0);
     return ok;
 }
 
@@ -250,48 +286,103 @@ static int transfer_assets(const struct share_assets* assets, int publish) {
     return ok;
 }
 
-/* BLOB_PUT: the text kept as a public blob, its id on OUT. The catalog's
- * bytes are kept already. */
-static int blob_put(const uint8_t* bytes, uint32_t n) {
-    uint8_t digest[32], id[32];
-    char    word[45];
-    sha256(bytes, n, digest);
-    cell_blob_id(n, digest, id);
-    uint64_t length;
-    if (!cell_asset(&catalog, id, &length)) {
-        struct fs_message q = { .op = FSHARE_PUT };
-        struct fs_result  r;
-        memcpy(q.data, id, 32);
-        if (!ensure_asset_session() || !fs_give(&q, bytes, n, &r) || r.status) {
-            out_printf(graph.err, "source: the blob of %u bytes was not kept\n", n);
+/* BLOB_PUT: the text is a source_blob_part and the bytes it places, which
+ * go on to the file system as they come. Every piece but the last answers
+ * SOURCE_CONTINUE, and the last seals the blob, its id on OUT. */
+static int64_t blob_put(const uint8_t* text, uint32_t size) {
+    struct source_blob_part part;
+    if (size < sizeof part)
+        return SYS_E_INVALID;
+    memcpy(&part, text, sizeof part);
+    uint64_t n = size - sizeof part;
+    if (part.offset > part.total || n > part.total - part.offset || (n == 0 && part.total != 0))
+        return SYS_E_INVALID;
+    int     status = fs_piece(part.put, part.offset, text + sizeof part, n);
+    uint8_t id[32];
+    if (status == FS_OK && part.offset + n < part.total)
+        return SOURCE_CONTINUE;
+    if (status == FS_OK) {
+        status = fs_seal(part.put, part.total, id);
+        if (status < 0) {
+            out_printf(
+                graph.err,
+                "source: the file system did not answer the seal of %llu bytes in time; "
+                "the blob may be kept\n",
+                (unsigned long long)part.total);
             return 2;
         }
     }
+    if (status == FS_BUSY) {
+        out_put(graph.err, "source: another put or a fetch has the file system's draft; retry\n");
+        return SYS_E_BUSY;
+    }
+    if (status == FS_CONFLICT) {
+        out_put(graph.err, "source: the put changed under this piece; retry the put\n");
+        return SYS_E_BUSY;
+    }
+    if (status != FS_OK) {
+        out_printf(
+            graph.err,
+            "source: the blob of %llu bytes was not kept\n",
+            (unsigned long long)part.total);
+        return 2;
+    }
+    char word[45];
     base58_encode32(id, word);
     out_printf(graph.out, "%s\n", word);
     return 0;
 }
 
-/* BLOB_READ: the bytes of the blob where names on OUT. */
-static int blob_read(const char* where) {
-    uint8_t id[32];
+/* BLOB_READ: the bytes of the blob where names, from the offset the text
+ * holds, on OUT: at most SOURCE_BLOB_RANGE of them, the file system's a
+ * range at a time. */
+static int blob_read(const char* where, const uint8_t* text, uint32_t size) {
+    uint8_t  id[32];
+    uint64_t offset, length;
+    if (size != sizeof offset)
+        return SYS_E_INVALID;
+    memcpy(&offset, text, sizeof offset);
     if (!base58_decode32(where, (uint32_t)strlen(where), id)) {
         out_put(graph.err, "source: not the base58 of a Blob ID\n");
         return 2;
     }
-    uint64_t       length;
-    int64_t        mem = 0;
-    const uint8_t* bytes = blob_bytes(id, &length, &mem);
-    if (!bytes) {
+    const uint8_t* bytes = cell_asset(&catalog, id, &length);
+    if (!bytes && !blob_have(id, &length)) {
         out_printf(graph.err, "source: this instance has no blob %s\n", where);
         return 2;
     }
-    for (uint64_t at = 0; at < length;) { /* Bound: every turn moves at on */
-        uint32_t step = length - at > (1u << 30) ? 1u << 30 : (uint32_t)(length - at);
-        answer_bytes(AGENT_SOURCE_OUT, (const char*)bytes + at, step);
+    if (offset > length)
+        return SYS_E_INVALID;
+    uint64_t end = length - offset > SOURCE_BLOB_RANGE ? offset + SOURCE_BLOB_RANGE : length;
+    for (uint64_t at = offset; at < end;) { /* Bound: every turn moves at on */
+        uint32_t step = end - at > FS_WINDOW ? FS_WINDOW : (uint32_t)(end - at);
+        if (bytes) {
+            answer_bytes(AGENT_SOURCE_OUT, (const char*)bytes + at, step);
+            at += step;
+            continue;
+        }
+        struct fs_message q = { .op = FSHARE_MAP, .offset = (int64_t)at, .count = step };
+        struct fs_result  r;
+        int64_t           mem = 0;
+        memcpy(q.data, id, 32);
+        struct sys_mem_info info;
+        const char*         range =
+            fs_exchange(&q, &r, &mem, NULL) && !r.status && mem ? cell_mem_map(mem, &info) : NULL;
+        int ok = range && info.size >= step;
+        if (ok)
+            answer_bytes(AGENT_SOURCE_OUT, range, step);
+        if (mem)
+            cell_assert(cell_cap_drop(mem) == 0);
+        if (!ok) {
+            out_printf(
+                graph.err,
+                "source: blob %s was not read at byte %llu of %llu\n",
+                where,
+                (unsigned long long)at,
+                (unsigned long long)length);
+            return 2;
+        }
         at += step;
     }
-    if (mem)
-        cell_assert(cell_cap_drop(mem) == 0);
     return 0;
 }

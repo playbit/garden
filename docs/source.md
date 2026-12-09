@@ -661,18 +661,22 @@ source_request` of 1,376 bytes (`cell/source.h`), the same bytes in the
 agent port's `AGENT_SOURCE` record and on the Channel: the gateway
 checks its size, its text's length and that its kind is an
 operation's and forwards it, and the source cell checks every field. A text, a put's or a replace-all's, a commit's
-message, an import's files or a blob put's bytes, travels in the gateway's transfer object,
+message, an import's files or a piece of a blob put, travels in the gateway's transfer object,
 which carries a push's binary to init too: at most `SOURCE_TEXT_MAX`,
-1,047,200 bytes per request. A larger mirror or blob sends consecutive pieces,
+1,047,200 bytes per request. A larger mirror sends consecutive pieces,
 each with the offset, total length and SHA-256 of the complete byte stream.
 The source cell holds one partial transfer in a private Memory object. Each
-nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph and the file
-system untouched. The final piece must match the digest before the ordinary
-import or put runs.
+nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph
+untouched. The final piece must match the digest before the ordinary
+import runs.
 A new transfer can replace an abandoned one. A writer whose offset or
 digest no longer matches must restart its transfer. The 8 MiB framed limit
-covers the compiler’s full source and all namespace paths. A blob put has
-no such limit.
+covers the compiler’s full source and all namespace paths. A blob put is
+always pieces, each with its offset, the blob's length and a number its
+sender picked for the put, and the source
+cell holds none of them: it hands each to the file system and answers
+`SOURCE_CONTINUE`, and the piece that reaches the length seals the blob
+([Storing and reading](file_system.md#blob-constants-in-g)).
 The answer is agent records, `AGENT_SOURCE_OUT` and
 `_ERR`, what the operation says and what is wrong, through lang's sinks
 (`lang/out.h`), and `_FILE` and `_BASE`, an export's, written into the

@@ -456,7 +456,7 @@ the code hash of every definition that uses the constant.
 | Blob rule | Limit and failure |
 |---|---|
 | Slots | 120 distinct blobs in one program, so that its ids fit one message. More is `E004` when the program is built. A program shared or installed by hash reaches at most 120 together with the programs it names. |
-| Bytes | A public blob is at most 536,870,848 bytes, what the file system copies whole into one Memory when it is put. [Memory bounds a put sooner](file_system.md#blob-constants-in-g). A start copies none: what bounds the blobs of one program is its cell's 2,048 mapping windows of 2 MiB. |
+| Bytes | A put and a read take a blob as large as the store has room for, [a piece at a time](file_system.md#blob-constants-in-g). A start copies none: what bounds the blobs of one program is its cell's objects, one for each 16 MiB of a mapped blob of the 128 its slot has, so a blob of 1.9 GiB maps, and its 2,048 mapping windows of 2 MiB. |
 
 ### Zero values
 

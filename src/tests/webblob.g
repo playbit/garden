@@ -1,9 +1,10 @@
 -- Run as fs= with the web host's blobReadBase pointing at the test origin.
 -- Enter through the ordinary source session to exercise verification and seal.
 fn lookup s ref std.fs.Session, op int, bytes str -> std.fs.Reply = {
-  var req = std.fs.Request { op = op }
-  store req.data 0 (sha256 (std.fs.blobinfo bytes.len 0 0 (sha256 bytes)))
-  std.fs.call s req
+  use std.fs
+  var req = fs.Request { op = op, count = (if op == fs.SHARE_MAP then bytes.len else 0) }
+  store req.data 0 (sha256 (fs.blobinfo bytes.len 0 0 (sha256 bytes)))
+  fs.call s req
 }
 
 fn rejected s ref std.fs.Session, body str = {
