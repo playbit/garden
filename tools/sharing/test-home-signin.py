@@ -25,8 +25,11 @@ pong = adapter.pong
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
-# A dot of a secret field (std.ui.latin): Home draws one for each character of an account key and says none of it.
+# A dot of a secret field (std.ui.latin): Home draws one for each character of an account key that is in view and says none of it.
 DOT = re.compile(r"box at \S+ 5x5 [^\n]*radius 2\.5")
+# The fewest dots the sign-in dialog's field shows of a secret that is
+# wider than it: the field is 246 units and a dot takes 8.
+FIT = 30
 
 
 def valid_account_key(text):
@@ -175,11 +178,18 @@ def run(host, native, network, public_account, dual):
         raise RuntimeError(f"Home did not draw the expected label; tree in {failure}")
 
     def dots(count, timeout=18):
-        """Wait until Home draws a secret of `count` characters as that many dots."""
+        """Wait until Home draws a secret of `count` characters: that many
+        dots, or, when its field shows fewer (the kit puts the dots in
+        view, std.ui.latin), no fewer than FIT and the same at two reads.
+        A secret longer than its field is then known to be there, not
+        how long it is."""
         deadline = time.monotonic() + timeout
+        before = -1
         while time.monotonic() < deadline:
-            if len(DOT.findall(tree())) == count:
+            seen = len(DOT.findall(tree()))
+            if seen == count or FIT <= seen < count and seen == before:
                 return
+            before = seen
             time.sleep(.08)
         failure = private / "last-tree.txt"
         failure.write_text(tree())
