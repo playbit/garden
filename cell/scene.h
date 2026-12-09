@@ -340,9 +340,11 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * deviation of 12 pixels: 8 boxes of a frame at most, in the order they
  * are drawn, a box past them being one of its color, which the log says
  * once. A picture is a texel for 1 to 16 pixels a side, more for a
- * wider blur, on two textures of 32 MiB each; one that would not fit
- * them is made coarser, and is then blurred no less than its texels are
- * wide. A frame with no such box has none of this and no pass for it. */
+ * wider blur, on two textures of 32 MiB each at most, as wide as the
+ * widest picture since a frame with no such box and as tall as the
+ * tallest; one that would have them be more is made coarser, and is
+ * then blurred no less than its texels are wide. A frame with no such
+ * box has none of this and no pass for it. */
 
 /* Motion. A put of a node that is already there moves each thing of it the
  * put changes, by the put's curve: its position, its size, its scroll, its

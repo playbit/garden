@@ -156,16 +156,21 @@ and in the browser tab (headless Chromium 149):
 
 The test's bound is 1,000. A pane of blur 8 over a pane of blur 8 is
 within 1,500 of one blur of their root sum of squares, and one pane of
-8 is 7,000 from it.
+8 is 7,000 from it. A white corner under a pane of blur 8 that begins
+at pixel 58, 11, away from the target's corner and from the picture's
+texels, is within 624 of the product of the two integrals at every
+pixel of the pane. With the picture drawn a texel lower the corner is
+15,197 off, and with it a texel to the right an edge is 19,733 off.
 
 ## Memory
 
 While glass shows the compositor holds the ground, 8 bytes a pixel of
 its target: 7.8 MiB at 1,280 by 800, 112.5 MiB at 5,120 by 2,880. The
-painter's two textures grow to the largest picture made, 32 MiB each
-at most, and a picture that would not fit is made coarser. The first
-frame with no glass gives all three back, which the test reads from
-the store. No figure here is of the GPU's own memory.
+painter's two textures grow to the widest picture made and the
+tallest, 32 MiB each at most, and a picture that would have them be
+more is made coarser. The first frame with no glass gives all three
+back, which the test reads from the store. No figure here is of the
+GPU's own memory.
 
 ## The C
 
