@@ -235,7 +235,9 @@ type PeerCaps = rec
 -- the frame drawn next; heard that the last tick showed a frame that held
 -- a present of its and it has not presented since (waits); listed that a present of its has had a frame
 -- drawn, and so its nodes written to the inspector's tree (hidden); held
--- is the bytes of the resources it sent, and told is the last INFO reply.
+-- is the bytes of the resources it sent, letgo how many of them it has
+-- let go (RELEASE) that a node of its still names, which a present
+-- looks at again (shed), and told is the last INFO reply.
 type Client = rec
   used bool,
   gone bool,
@@ -252,7 +254,8 @@ type Client = rec
   incarnation u64,
   gen int,
   tail u64,
-  held u64
+  held u64,
+  letgo int
 
 -- A client's node under the pointer, held or focused: slot -1 for none.
 -- ox, oy is the node's origin on the display, and ux, uy how many units
@@ -488,6 +491,7 @@ fn receive c ref PeerCaps, w ref Fwd = {
       return
     }
     drain c k
+    if clients[k].letgo != 0 then shed c k
     if k == home then embeds c
     if !clients[k].dropped then {
       clients[k].presented = true
@@ -505,6 +509,10 @@ fn receive c ref PeerCaps, w ref Fwd = {
   }
   if kind == u32 MsgResource then {
     resource c k w
+    return
+  }
+  if kind == u32 MsgRelease then {
+    release c k w.m.resource.hash
     return
   }
   if kind == u32 MsgKeys then {
@@ -681,6 +689,7 @@ fn hold c ref PeerCaps, k int, r store.Resource, o paint.Mapped = {
   }
   if a.how == store.Sent then {
     print ": already held\n"
+    clients[k].letgo = left k
     return
   }
   if a.how == store.Conflicting then {
@@ -718,6 +727,41 @@ fn hold c ref PeerCaps, k int, r store.Resource, o paint.Mapped = {
   }
   if r.kind == u32 ImageResource then print ": an image " else if r.kind == u32 OutlineResource then print ": an outline " else print ": a font "
   print r.w "x" r.h ", hashed in " took " us\n"
+}
+
+-- How many resources client k let go and has yet, for its nodes.
+fn left k int -> int = {
+  var n = 0
+  for i in 0..store.resourcecount {
+    if store.resources[i].used && store.resources[i].sent[k] && store.resources[i].left[k] then n = n + 1
+  }
+  n
+}
+
+-- A RELEASE message (cell/scene.h): the client lets the resource of
+-- that hash go, and one it did not send or has let go is refused. The
+-- client's object of it and its room go when no node of the client's
+-- names it (shed): now, or at a PRESENT of the client's after.
+fn release c ref PeerCaps, k int, hash arr 32 byte = {
+  if store.letgo k hash < 0 then {
+    print "compositor: cell " clients[k].cell " resource " (hex16 hash) ": let go, and not the client's: refused\n"
+    refuse c k RefusedResource 0 BadResource
+    return
+  }
+  shed c k
+}
+
+-- What client k let go and no node of its names goes: its object of the
+-- resource, and the room that held (hold). letgo is how many it let go
+-- and has yet.
+fn shed c ref PeerCaps, k int = {
+  for i in 0..store.resourcecount {
+    if store.resources[i].used && store.resources[i].sent[k] && store.resources[i].left[k] && store.unnamed k i then {
+      clients[k].held = clients[k].held - store.resources[i].r.size
+      unsent c i k
+    }
+  }
+  clients[k].letgo = left k
 }
 
 -- The first 8 bytes of a hash in hexadecimal.

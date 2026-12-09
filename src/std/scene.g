@@ -22,7 +22,7 @@ type Msg = arr byte
 -- The messages of cell/scene.h, as they cross the boot channel: the
 -- leading word says which.
 
-type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12
+type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13
 
 fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 

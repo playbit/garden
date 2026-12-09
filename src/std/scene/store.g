@@ -361,10 +361,11 @@ fn endall = {
   }
 }
 
--- The resource scene k named by that hash, or -1.
+-- The resource scene k may name by that hash, one it sent and has not
+-- let go (letgo), or -1.
 fn resourceof k int, hash arr 32 byte -> int = {
   for i in 0..resourcecount {
-    if resources[i].sent[k] && samename resources[i].r.hash hash then return i
+    if resources[i].sent[k] && !resources[i].left[k] && samename resources[i].r.hash hash then return i
   }
   -1
 }
@@ -677,7 +678,9 @@ type Resource = rec
   hash arr 32 byte
 
 -- A resource, one however many scenes sent it, held while one of them
--- has it; sent says which. serial tells it from every other resource
+-- has it; sent says which, and left which of those let it go and have
+-- it for the nodes that name it yet (letgo). serial tells it from
+-- every other resource
 -- its place in the table held or will hold, which is how the textures
 -- know whose they are (sync).
 -- Base glyph IDs are 16-bit. Admission uses this bitset without retaining a second font handle.
@@ -687,6 +690,7 @@ type Res = rec
   used bool,
   r Resource,
   sent arr 7 bool,
+  left arr 7 bool,
   face text.color.Face,
   serial int
 
@@ -763,7 +767,10 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
     if !resources[i].used || !samename resources[i].r.hash hash then continue
     let other = resources[i].r
     let matches = other.kind == r.kind && other.format == r.format && other.w == r.w && other.h == r.h && other.cellw == r.cellw && other.cellh == r.cellh && other.first == r.first && other.count == r.count
-    if resources[i].sent[k] then return Admit { (if matches then Sent else Conflicting), i, ticks }
+    if resources[i].sent[k] then {
+      if matches then resources[i].left[k] = false
+      return Admit { (if matches then Sent else Conflicting), i, ticks }
+    }
     if matches then held = i
   }
   if !room then return Admit { NoRoom, -1, ticks }
@@ -802,10 +809,32 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
   Admit { Entered, i, ticks }
 }
 
+-- Scene k lets the resource of that hash go (cell/scene.h,
+-- SCENE_MSG_RELEASE): no record of its may name it from here
+-- (resourceof), and it is the scene's again if the scene sends it again
+-- (admit). Its entry, which stays the scene's for the nodes that name it
+-- until a host finds none (unnamed) and takes it out (unsend); or -1
+-- for a hash the scene did not send or has let go.
+fn letgo k int, hash arr 32 byte -> int = {
+  let i = resourceof k hash
+  if i >= 0 then resources[i].left[k] = true
+  i
+}
+
+-- Whether no node of scene k draws from resource i: one going out by a
+-- motion is a node until it is gone.
+fn unnamed k int, i int -> bool = {
+  for j in 0..NODES {
+    if nodes[k * NODES + j].used && int nodes[k * NODES + j].resource == i + 1 then return false
+  }
+  true
+}
+
 -- Scene k has resource i no more; with no sender left the resource is
 -- no more.
 fn unsend i int, k int = {
   resources[i].sent[k] = false
+  resources[i].left[k] = false
   var any = false
   for j in 0..SCENES { if resources[i].sent[j] then any = true }
   if !any then resources[i] = Res { }

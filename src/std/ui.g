@@ -392,7 +392,7 @@ type Ring = rec ring cap Memory, bytes view byte in ring
 
 const ELEMENTS int = 4096
 
-type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | CanvasElement#5
+type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | CanvasElement#5 | ImageElement#6
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the
@@ -420,6 +420,8 @@ type El = rec
   icon icons.Icon,
   white bool,
   resource arr 32 byte,
+  srcw int,
+  srch int,
   hw int,
   hh int,
   w int,
@@ -1928,6 +1930,8 @@ fn update id u32, n scene.Node, bytes str -> bool = {
   true
 }
 
+-- Whether records a and b say one node: every field the kit sets, and
+-- the resource of a node that names one.
 fn same a scene.Node, b scene.Node -> bool = {
   if a.kind != b.kind || a.parent != b.parent || a.order != b.order || a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h then return false
   if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags || a.blur != b.blur then return false
@@ -1935,7 +1939,7 @@ fn same a scene.Node, b scene.Node -> bool = {
   if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.cell != b.cell then return false
   if a.effect != b.effect then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
-  a.kind != scene.Outline && a.kind != scene.GlyphRun || scene.samename a.resource b.resource
+  a.kind != scene.Outline && a.kind != scene.GlyphRun && a.paint != scene.ImagePaint || scene.samename a.resource b.resource
 }
 
 fn sametext i int, bytes str -> bool = {
@@ -2150,6 +2154,13 @@ fn emit i int = {
   }
   if kind == OutlineElement then {
     let n = scene.Node { kind = scene.Outline, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, color = els[i].color, resource = els[i].resource }
+    let _ = queue (claim (mix me 1) me) n 0 0
+    return
+  }
+  if kind == ImageElement then {
+    var n = scene.Node { kind = scene.Box, paint = scene.ImagePaint, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, resource = els[i].resource }
+    n.source[2] = f32 els[i].srcw
+    n.source[3] = f32 els[i].srch
     let _ = queue (claim (mix me 1) me) n 0 0
     return
   }
@@ -2470,11 +2481,12 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- which the scene would refuse. No node that stays is under one that
 -- goes when a node goes here: the puts moved it, and a sweep that
 -- comes before them (lifts) first puts each such node under the root,
--- as it was last sent but for that (lifted). What a pass writes for a
--- node is sweeps' to say, and what the nodes that went leave is
--- swept's: a function that is given a block is compiled where it is
--- called, the block in it, so what is written here is compiled twice
--- for each caller of changes, and those two once.
+-- as it was last sent but for that, or bare if it showed an image
+-- (lifted, sweeps). What a pass writes for a node is sweeps' to say,
+-- and what the nodes that went leave is swept's: a function that is
+-- given a block is compiled where it is called, the block in it, so
+-- what is written here is compiled twice for each caller of changes,
+-- and those two once.
 fn sweep lifts bool, send (fn bool, u32, scene.Node, str) = {
   for pass in (if lifts then -1 else 0)..2 {
     for id in 1..sent.len {
@@ -2493,10 +2505,17 @@ type Swept = enum#u32 NoRecord#0 | DeleteRecord#1 | PutRecord#2
 -- under one that goes (lifted); pass 0 the delete of a cell's picture
 -- or a surface under a node that goes out by a motion; pass 1 the
 -- delete of a node that goes, or its put where it goes out to.
+-- A lifted node is put as it was last sent, and an image's box
+-- (std.ui.image) named the image it showed then, which the
+-- program may have let go since: a record that names one let go is
+-- refused. So that box is lifted bare, a box of its place and size,
+-- and its own put, which follows, has the image it shows now.
 fn sweeps pass int, id int -> Swept = {
   if pass < 0 then {
     if !lifted id then return NoRecord
     sent[id].n.parent = 0
+    let was = sent[id].n
+    if was.paint == scene.ImagePaint && !scene.samename was.resource iconname then sent[id].n = scene.Node { id = was.id, kind = scene.Box, x = was.x, y = was.y, w = was.w, h = was.h, order = was.order }
     puts = puts + 1
     return PutRecord
   }
@@ -2582,11 +2601,12 @@ fn deleting id int -> bool = {
 -- Whether the scene has node id, which this description named, under
 -- a node that goes: its parent there is of no element of this
 -- description. A sweep that comes before the puts first puts such a
--- node under the root, as it was last sent but for that, with what is
--- under it: what goes then takes nothing that stays, by its delete, by
--- its motion's rest, or when its id, free from that sweep on, is put
--- as another node. The node's own put, with the rest, has it where
--- this description has it.
+-- node under the root, as it was last sent but for that (an image's
+-- box bare, as sweeps says), with what is under it: what goes then
+-- takes nothing that stays, by its delete, by its motion's rest, or
+-- when its id, free from that sweep on, is put as another node. The
+-- node's own put, with the rest, has it where this description has
+-- it.
 fn lifted id int -> bool = {
   let p = int sent[id].n.parent
   sent[id].live && sent[id].stamp == stamp && sent[id].shown && p != 0 && sent[p].live && sent[p].stamp != stamp
