@@ -568,13 +568,33 @@ nothing of the body, whatever its size, and a read costs 2 MiB of the pool
 for each block it touches.
 [Measured with a 36 MB body](measurements/blob-map.md)
 
-A mapping takes objects from two slots' quotas of 128
-(`SYS_OBJECTS_SHARE`): one Space object for the body, charged to the
-filesystem's slot, and one for each 16 MiB extent, charged to the slot
-whose cell first opens it. That is the mapping cell's slot, or the
-filesystem's for an extent it read from last and still has open. Cells
-that map the same body share them. Each stays charged where it was made
-until the last cell that maps the body has ended.
+A mapping takes objects from the mapping cell's slot's quota of 128
+(`SYS_OBJECTS_SHARE`): one for its capability to the body's Space, and
+one for each 16 MiB extent's, which its runtime opens under the body's
+and holds as long as the mapping. A Space object is `sv`'s, and what
+pays for it is each capability to it, one object of the share of the
+cell that holds it. The filesystem pays for the record's handles while
+it makes the grant, and for the reply's capability until the client
+takes the reply, which moves that charge to the client's slot. A client
+whose slot has no object left takes the reply with `SYS_E_FULL` in the
+capability's place, the capability released, and the map answers `Full`:
+the filesystem's slot is charged for none of it.
+
+```mermaid
+sequenceDiagram
+    participant C as Client cell
+    participant F as sys.fs
+    participant S as sv
+    C->>F: MAP
+    F->>S: open the record's Space, clone it
+    Note over F,S: sys.fs's slot pays for both handles
+    F->>S: send the clone, close the first
+    Note over F,S: sys.fs's slot pays for the clone in the reply
+    S->>C: the reply is taken
+    Note over S,C: the client's slot pays, or with no room it takes SYS_E_FULL in the capability's place
+    C->>S: open each extent under the body's Space
+    Note over C,S: the client's slot pays one for each
+```
 
 `SHARE_MAP` is not this map. It hashes the whole body and answers with a
 copy of it in one Memory object, of at most `MAP_MAX` bytes. The bytes
@@ -588,28 +608,23 @@ A mapped read ends the cell where a block fails its hash or the pool has
 no unit to load it into.
 
 The map answers `Full` when the cell has no free run of windows as long
-as the body, or when the cell or the filesystem has no object left for
-it, and `Invalid` for a body one of whose 16 MiB extents was never
-written, which has no block to map. A part never written inside a written
-extent reads as zeros. `read` and `maprange` serve such a body, and answer
+as the body, when its slot has no object left for the body's capability
+or an extent's, or when the filesystem's has none for the two handles it
+opens to make the grant, and `Invalid` for a body one of whose 16 MiB
+extents was never written, which has no block to map. A part never
+written inside a written extent reads as zeros. `read` and `maprange` serve such a body, and answer
 `Damaged` for a block that fails its hash.
 
 Three debts are named here. The unit is the store's 2 MiB block, so a
 reader that takes a few bytes from many places loads far more than it
 reads. A cell cannot give a mapping back before it ends: a body's
-windows, of the 2,048 a cell has, are its own until then. And a mapped
-body's objects stay charged to the slots that made them while any cell
-maps it: the body's own to the filesystem's slot, and an extent's to its
-first opener's, after that cell has ended too. With 128 different bodies
-mapped at once, less what else the filesystem holds, such as an extent it
-read from before the map, a range's Memory in a client's hands or an open
-draft, the filesystem has no object left. It then answers `Full` to
-whatever needs one, a seal, a range's Memory, or an open, a read or a map
-of a record it does not have open, until a mapping cell ends. A public
-blob's put and its `SHARE_MAP` are among them, so a program with a blob
-constant from outside the system image does not start then. Mapping by
-page, an unmap, and a charge that follows the cell that maps each wait
-for a caller that needs them.
+windows, of the 2,048 a cell has, are its own until then, and so are its
+slot's objects for the body and its extents, which bound a cell and the
+cells spawned under it to 128 bodies and extents mapped at once, less
+what else they hold. And the charge is a capability's, not a holder's
+for a space: two handles to one space cost two objects, and a cell pays
+for each Space capability another cell sends it until it drops it.
+Mapping by page and an unmap wait for a caller that needs them.
 
 ### Remote retention
 

@@ -1386,20 +1386,31 @@ void space_unheld(uint32_t space) {
 
 /* ---- Handles and ids -------------------------------------------------- */
 
-/* A handle with rights to a space, through the one object for it, made
- * when the space has none: charged to the cell's share for a cell's own op,
- * a spawn's table, or a separate program's heap or store; to sv otherwise. SYS_E_FULL with no slot
- * in the table, before an object is made that nothing would hold, or with no room for the object.
+/* Who pays for a handle new_handle makes (sv/cap.h, struct cap, charged):
+ * the cell, for its own op; for a spawn's heap or store, the spawned
+ * cell when the spawn made the space's object, as spawn_room counted it,
+ * so that what a spawn costs its spawner's share is what it made; sv, for
+ * a start's or init's handles. */
+enum handle_payer { PAYER_SV, PAYER_CELL, PAYER_SPAWN };
+
+/* A handle with rights to a space, through the one object for it, sv's,
+ * made when the space has none. SYS_E_FULL with no slot in the table, or
+ * no room in the share for a handle the cell pays for, before an object
+ * is made that nothing would hold; or with no entry for the object.
  */
-static int64_t new_handle(struct cell* c, uint32_t space, uint32_t rights, int own) {
+static int64_t new_handle(
+    struct cell* c, uint32_t space, uint32_t rights, enum handle_payer payer) {
     int64_t r = cell_cap_reserve(c, 1);
     if (r < 0) {
         return r;
     }
     int64_t obj = object_find_space(space);
+    bool    pays = payer == PAYER_CELL || (payer == PAYER_SPAWN && obj < 0);
+    if (pays && cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
+        return SYS_E_FULL;
+    }
     if (obj < 0) {
-        obj = own ? object_create_space(space, c->charged, cell_share(c))
-                  : object_create_space(space, OBJECT_OWNER_SV, NULL);
+        obj = object_create_space(space);
     }
     if (obj < 0) {
         return obj;
@@ -1409,6 +1420,9 @@ static int64_t new_handle(struct cell* c, uint32_t space, uint32_t rights, int o
         sv_die("bug: a capability slot counted free was not");
     }
     object_hold((uint32_t)obj, rights);
+    if (pays && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) < 0) {
+        sv_die("bug: a share counted with room had none");
+    }
     return h;
 }
 
@@ -1478,7 +1492,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
         c,
         (uint32_t)space,
         SYS_RIGHT_READ | SYS_RIGHT_WRITE | (owner->rights & SYS_RIGHT_DELEGATE),
-        1);
+        PAYER_CELL);
     if (h < 0) {
         sv_die("no room for a handle after the room check");
     }
@@ -1543,7 +1557,7 @@ static int64_t replicator_open(struct cell* c, const uint64_t id[2]) {
         return SYS_E_INVALID;
     }
     uint32_t rights = boot_space_is(id) ? SYS_RIGHT_READ : SYS_RIGHT_READ | SYS_RIGHT_WRITE;
-    return new_handle(c, (uint32_t)space, rights | SYS_RIGHT_DELEGATE, 1);
+    return new_handle(c, (uint32_t)space, rights | SYS_RIGHT_DELEGATE, PAYER_CELL);
 }
 
 static int64_t open_root(struct cell* c, const struct sys_slot* s);
@@ -1575,7 +1589,7 @@ int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
     if (c != sv_replicator_cell && replicator_writes((uint32_t)space)) {
         return SYS_E_BUSY; /* the replicator writes it: no capability meanwhile (docs/kvr.md 2) */
     }
-    return new_handle(c, (uint32_t)space, owner->rights, 1);
+    return new_handle(c, (uint32_t)space, owner->rights, PAYER_CELL);
 }
 
 /* Does the capability in slot cap_index map any of blocks [first, first + count)? */
@@ -2731,7 +2745,7 @@ static int64_t open_root(struct cell* c, const struct sys_slot* s) {
             return SYS_E_INVALID;
         if (object_find_space((uint32_t)space) >= 0)
             return SYS_E_BUSY;
-        int64_t h = new_handle(c, (uint32_t)space, SYS_RIGHT_WRITE, 0);
+        int64_t h = new_handle(c, (uint32_t)space, SYS_RIGHT_WRITE, PAYER_SV);
         if (h >= 0)
             object_at(cap_lookup(&c->caps, (uint64_t)h, SYS_OBJ_SPACE)->object)->retiring_root =
                 true;
@@ -2740,7 +2754,7 @@ static int64_t open_root(struct cell* c, const struct sys_slot* s) {
     int64_t space = label_space(c, name, (int)kind);
     if (space < 0)
         return space;
-    int64_t h = new_handle(c, (uint32_t)space, root_rights, 0);
+    int64_t h = new_handle(c, (uint32_t)space, root_rights, PAYER_SV);
     if (h < 0)
         sv_die("bug: no room for a preflighted start root");
     struct object* o = object_at(cap_lookup(&c->caps, (uint64_t)h, SYS_OBJ_SPACE)->object);
@@ -2876,7 +2890,7 @@ static int64_t boot_grant(
         print_id(fid);
         print_str(SV_STDERR, "\n");
     }
-    int64_t h = new_handle(c, (uint32_t)space, root_rights, 0);
+    int64_t h = new_handle(c, (uint32_t)space, root_rights, PAYER_SV);
     if (h < 0)
         sv_die("no handle for a boot space");
     return h;
@@ -3024,7 +3038,8 @@ static int64_t spawn_install(struct cell* c, struct spawn_space* space, int64_t 
         if (space->index < 0 || store_space_born((uint32_t)space->index) < 0)
             sv_die("store: cannot create an admitted spawn space");
     }
-    int64_t handle = new_handle(c, (uint32_t)space->index, space->rights, space->charged);
+    int64_t handle = new_handle(
+        c, (uint32_t)space->index, space->rights, space->charged ? PAYER_SPAWN : PAYER_SV);
     if (handle < 0)
         sv_die("bug: no handle for an admitted spawn space");
     return handle;

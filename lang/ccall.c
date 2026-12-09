@@ -385,8 +385,8 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
         eline(em, "%s.v = %s.tag ? %s : 0;", out, out, r);
         return;
     }
-    if (strcmp(name, "drop") == 0) {
-        eline(em, "if (%s != 0) {", r);
+    if (strcmp(name, "drop") == 0) { /* a negative handle is a refused one's place: none */
+        eline(em, "if (%s != 0 && (int64_t)%s > 0) {", r, a);
         em->indent++;
         emit_fail(em, "drop failed");
         eclose(em);

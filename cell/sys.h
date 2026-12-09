@@ -221,18 +221,28 @@
 #define SYS_CAP_SLOTS   65536
 #define SYS_OBJECTS_MAX 1024
 /* A slot's share of the table: the objects its cells' ops made (MEM_CREATE
- * one, CHANNEL_CREATE two, SPAWN one and a named spawn's table one, the
- * first capability to a space one) that are not freed yet; an op that
- * would pass it is SYS_E_FULL. An eighth, however many cells there are: the cells of one share do
- * not take the table from the others. Init makes Channels for the cells it wires, each two objects
- * of its own share, so its share is what bounds the cells it wires at once, a SYS_E_FULL it passes
- * on (apps/init.c, INIT_CELLS_MAX). A spawned cell has no share of its own: what it makes is
+ * one, CHANNEL_CREATE two, SPAWN one and a named spawn's table one) that
+ * are not freed yet, and the Space capabilities its cells hold, below; an
+ * op that would pass it is SYS_E_FULL. An eighth, however many cells there are: the cells of one
+ * share do not take the table from the others. Init makes Channels for the cells it wires, each two
+ * objects of its own share, so its share is what bounds the cells it wires at once, a SYS_E_FULL it
+ * passes on (apps/init.c, INIT_CELLS_MAX). A spawned cell has no share of its own: what it makes is
  * charged to the slot its spawner is charged to, for its life, so that a booted or started cell and
  * every cell spawned under it have one share between them, and a program gains nothing by spawning
  * into the slots that are free. A quota and no reservation: the table can still be full when eight
  * slots are at theirs. What sv makes for itself (a cell's binary, its heap's and its binary's
  * store's Space objects, the ports) is charged to no slot; a named spawn's table is the spawner's
- * to have, one a word. */
+ * to have, one a word.
+ * A Space's object is sv's, and what pays for it follows the capabilities to it, not the cell
+ * that first opened it, so that a cell that hands spaces out to be mapped (sys.fs,
+ * docs/file_system.md) is not charged for what its clients hold. Each capability to a space that
+ * a cell's op made (SPACE_CREATE, SPACE_OPEN, CAP_CLONE) or that a cell's message brought is one
+ * object of the share of the cell that holds it, two handles to one space two; one inside a
+ * message is one of the sender's until a cell takes it, so that MSG_SEND and SPAWN are SYS_E_FULL
+ * for a share with no room for one that is lent, or that sv gave the cell and that cost it
+ * nothing (its heap's and store's, a binding), while a moved one takes its charge along. A cell
+ * whose share has no room takes such a capability as SYS_E_FULL in the handle's place, the
+ * capability released (struct sys_event). */
 #define SYS_OBJECTS_SHARE (SYS_OBJECTS_MAX / 8)
 
 /* A handle names a slot of the cell's table: the index in bits 0..15, the
@@ -641,7 +651,9 @@
                                 /* neither a nor its peer, where the message */
                                 /* lands. result = 0 when the send completed at*/
                                 /* once, the message's seq when it is pending*/
-                                /* (docs/mailbox.md 3), or SYS_E_FULL,       */
+                                /* (docs/mailbox.md 3), or SYS_E_FULL (also  */
+                                /* for a share with no room for the Space    */
+                                /* attachments, SYS_OBJECTS_SHARE),          */
                                 /* SYS_E_CLOSED, SYS_E_RIGHTS, SYS_E_BOUNDS. */
 #define SYS_OP_WAIT 9           /* no args. result = the number of unread    */
                                 /* events on the CQ, at least 1 but for the  */
@@ -892,7 +904,8 @@
                                   /* no mapping. SYS_E_RIGHTS for denied rights,  */
                                   /* SYS_E_FULL if the table cannot grow and has */
                                   /* no free slot (SYS_CAP_SLOTS, docs/mailbox.md */
-                                  /* 5).                                          */
+                                  /* 5), or for a Space if the share has no room  */
+                                  /* for the clone (SYS_OBJECTS_SHARE).           */
 #define SYS_OP_SPAWN 27           /* a = the entry index, b = payload IPA, c =    */
                                   /* its size, d = IPA of sys_attachment[e]       */
                                   /* or 0, e = their count, as MSG_SEND's; f = 0, */
@@ -1777,17 +1790,20 @@ struct sys_inspect_space { /* 64 bytes */
  * it only to move an unread entry one place toward the newest ("Protocol").
  * The header is 96 bytes (docs/mailbox.md 7). */
 struct sys_event {
-    uint64_t endpoint; /* the cell's handle of the endpoint a message arrived */
-                       /* on, the sender's for TAKEN and CLOSED, the Cell     */
-                       /* capability for STARTED and ENDED, else 0            */
-    uint32_t size;     /* payload bytes, 0..SYS_MSG_MAX */
-    uint32_t kind;     /* SYS_EVENT_*: what the entry is */
-    uint64_t seq;      /* send order across every endpoint of every cell; 0 */
-                       /* for an event that is not a message */
-    uint32_t ncaps;    /* the handles the receiver now holds, in the sender's */
-    uint32_t reserved; /* order; 0 for an event that is not a message        */
-    uint64_t caps[SYS_MSG_CAPS];
-    uint8_t  payload[SYS_MSG_MAX]; /* the sender's bytes */
+    uint64_t endpoint;            /* the cell's handle of the endpoint a message arrived */
+                                  /* on, the sender's for TAKEN and CLOSED, the Cell     */
+                                  /* capability for STARTED and ENDED, else 0            */
+    uint32_t size;                /* payload bytes, 0..SYS_MSG_MAX */
+    uint32_t kind;                /* SYS_EVENT_*: what the entry is */
+    uint64_t seq;                 /* send order across every endpoint of every cell; 0 */
+                                  /* for an event that is not a message */
+    uint32_t ncaps;               /* the handles the receiver now holds, in the sender's */
+    uint32_t reserved;            /* order; 0 for an event that is not a message        */
+    uint64_t caps[SYS_MSG_CAPS];  /* SYS_E_FULL in the place of a Space capability */
+                                  /* the cell's share had no room for, released    */
+                                  /* (SYS_OBJECTS_SHARE): no handle, nothing to    */
+                                  /* drop                                          */
+    uint8_t payload[SYS_MSG_MAX]; /* the sender's bytes */
 };
 
     #define SYS_EVENT_MESSAGE   1 /* a message from a Channel */

@@ -2272,9 +2272,10 @@ void need_drop_protos(struct emitter* em) {
         &em->decls,
         "/* A Memory capability's drop: the slot retired in sv, its mappings gone\n"
         " * (cell/sys.h, CAP_DROP); a cell's: the cell it names ends, if it still\n"
-        " * runs (docs/mailbox.md 6); 0 is no handle. */\n"
+        " * runs (docs/mailbox.md 6); 0 is no handle, nor a negative one, the\n"
+        " * place of a capability sv refused the cell (cell/sys.h, SYS_EVENT_MESSAGE). */\n"
         "static __attribute__((unused)) void g_cap_drop(int64_t h) {\n"
-        "    if (h != 0 && hcall(SYS_OP_CAP_DROP, (uint64_t)h, 0, 0, 0, 0, 0) != 0) {\n"
+        "    if (h > 0 && hcall(SYS_OP_CAP_DROP, (uint64_t)h, 0, 0, 0, 0, 0) != 0) {\n"
         "        G_FAIL(\"drop failed\\n\");\n"
         "    }\n"
         "}\n");

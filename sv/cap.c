@@ -697,13 +697,51 @@ int64_t object_next_space(uint32_t from) {
     return -1;
 }
 
-int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share) {
-    if (objects_room(share) == 0) {
+int64_t object_create_space(uint32_t space) {
+    if (objects_room(NULL) == 0) {
         return SYS_E_FULL;
     }
-    struct object* o = object_new(SYS_OBJ_SPACE, owner, share);
+    struct object* o = object_new(SYS_OBJ_SPACE, OBJECT_OWNER_SV, NULL);
     o->space = space;
     return object_index(o);
+}
+
+int64_t share_pay(struct share* share, uint32_t n) {
+    locked();
+    if (share == NULL || share->objects > SYS_OBJECTS_SHARE) {
+        bug("a charge to no share, or to one past it");
+    }
+    if (n > SYS_OBJECTS_SHARE - share->objects) {
+        return SYS_E_FULL;
+    }
+    share->objects += n;
+    return 0;
+}
+
+void share_repay(struct share* share, uint32_t n) {
+    locked();
+    if (share == NULL || share->objects < n) {
+        bug("a share's objects below zero");
+    }
+    share->objects -= n;
+}
+
+int64_t cap_charge(struct share* share, struct cap* k) {
+    if (k->generation == 0 || k->charged || objects[k->object].kind != SYS_OBJ_SPACE) {
+        bug("a charge for a free slot, one charged already, or one that is not a Space");
+    }
+    int64_t r = share_pay(share, 1);
+    if (r == 0) {
+        k->charged = true;
+    }
+    return r;
+}
+
+void cap_uncharge(struct share* share, struct cap* k) {
+    if (k->charged) {
+        share_repay(share, 1);
+        k->charged = false;
+    }
 }
 
 /* One of sv's own singletons: the Display, the Input, the System. */
@@ -1358,7 +1396,8 @@ struct message* queue_push(
     }
     struct message* m = &q->msgs[(q->head + q->count) % SYS_CHANNEL_DEPTH];
     m->seq = message_seq_next();
-    m->size = size;
+    m->size = (uint32_t)size;   /* at most SYS_MSG_MAX, checked above */
+    m->payer = OBJECT_OWNER_SV; /* a cell's send names its own (op_msg_send) */
     m->ncaps = ncaps;
     m->pending = 0;
     for (uint32_t i = 0; i < ncaps; i++) { /* Bound: SYS_MSG_CAPS */

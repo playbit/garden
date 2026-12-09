@@ -1201,7 +1201,17 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
-    return cell_cap_give(c, k->object, (uint32_t)s->b);
+    /* A Space capability is one object of the cell's share (sv/cap.h, struct cap). */
+    if (kind == SYS_OBJ_SPACE && cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
+        return SYS_E_FULL;
+    }
+    int64_t h = cell_cap_give(c, k->object, (uint32_t)s->b);
+    if (h > 0 && kind == SYS_OBJ_SPACE
+        && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) < 0)
+    {
+        sv_die("bug: a share with room for a capability had none");
+    }
+    return h;
 }
 
 /* A spawn's word (cell/sys.h, SYS_SPAWN_WORD_MAX), copied from the cell,
@@ -1397,6 +1407,12 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
+    /* Paid for before the spawn's own objects are counted (spawn_room): the
+     * new cell holds the Space ones on this cell's share. */
+    uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
+    if (share_pay(cell_share(c), cost) < 0) {
+        sv_die("bug: a spawn's room in its share, counted by read_handles, was not");
+    }
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     int64_t        object = sv_cell_spawn(
         c,
@@ -1408,6 +1424,7 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
         caps,
         (uint32_t)n);
     if (object < 0) {
+        share_repay(cell_share(c), cost);
         return object;
     }
     int64_t handle = spawn_handle(c, (uint32_t)object);

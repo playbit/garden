@@ -923,6 +923,12 @@ void clipboard_grant_left(struct cell* c, uint64_t handle) {
 
 void clipboard_resume(void) {}
 
+/* A Space handle h of c's that c's share pays for from now on. */
+static int64_t charged(struct cell* c, int64_t h) {
+    CHECK(h > 0 && cap_charge(cell_share(c), &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)]) == 0);
+    return h;
+}
+
 /* The spaces (A4): a Space capability is made, held, moved and dropped,
  * and nothing is behind it. */
 static int64_t space_op(struct cell* c, const struct sys_slot* s) {
@@ -931,14 +937,17 @@ static int64_t space_op(struct cell* c, const struct sys_slot* s) {
     return SYS_E_FULL;
 }
 
+/* As sv/space.c's new_handle for a cell's own op: the object sv's, the
+ * capability paid for by the cell's share. */
 int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     (void)s;
     if (objects_room(cell_share(c)) == 0 || cell_cap_reserve(c, 1) < 0)
         return SYS_E_FULL;
-    int64_t object = object_create_space(m.spaces++, c->charged, cell_share(c));
+    int64_t object = object_create_space(m.spaces++);
     CHECK(object >= 0);
-    return cell_cap_give(
-        c, (uint32_t)object, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE);
+    return charged(
+        c,
+        cell_cap_give(c, (uint32_t)object, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE));
 }
 
 int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
@@ -1664,6 +1673,7 @@ static void count(uint32_t id, uint32_t rights, bool dormant) {
 
 static void audit(void) {
     uint32_t pending[CELLS] = { 0 };
+    uint32_t objects[CELLS] = { 0 }; /* each slot's share: objects, charged Space capabilities */
     memset(want, 0, sizeof want);
     count(m.binary, SYS_RIGHT_READ, false);
     for (uint32_t i = 0; i < CELLS; i++) {
@@ -1677,6 +1687,10 @@ static void audit(void) {
             const struct cap* k = &c->caps.slots[s];
             if (k->generation != 0)
                 count(k->object, k->rights, k->dormant);
+            if (k->generation != 0 && k->charged) {
+                CHECK(m.objects[k->object].kind == SYS_OBJ_SPACE && c->charged < CELLS);
+                objects[c->charged]++;
+            }
         }
         uint32_t records = 0;
         for (struct receiver* r = cap_records_first(&c->caps); r != NULL;
@@ -1691,6 +1705,10 @@ static void audit(void) {
         if (m.objects[id].kind == 0)
             continue;
         alive++;
+        if (m.objects[id].owner != OBJECT_OWNER_SV) {
+            CHECK(m.objects[id].kind != SYS_OBJ_SPACE && m.objects[id].owner < CELLS);
+            objects[m.objects[id].owner]++;
+        }
         if (m.objects[id].kind != SYS_OBJ_CHANNEL)
             continue;
         endpoint_check(id);
@@ -1705,10 +1723,17 @@ static void audit(void) {
                     pending[msg->sender]++;
             }
             CHECK(msg->ncaps <= SYS_MSG_CAPS && msg->size <= SYS_MSG_MAX);
-            for (uint32_t k = 0; k < msg->ncaps; k++)
+            CHECK(msg->payer == OBJECT_OWNER_SV || msg->payer < CELLS);
+            for (uint32_t k = 0; k < msg->ncaps; k++) {
                 count(msg->caps[k].object, msg->caps[k].rights, false);
+                if (msg->payer != OBJECT_OWNER_SV
+                    && m.objects[msg->caps[k].object].kind == SYS_OBJ_SPACE)
+                    objects[msg->payer]++;
+            }
         }
     }
+    for (uint32_t i = 0; i < CELLS; i++) /* nothing charged to a slot is missed */
+        CHECK(sv_cell(i)->share.objects == objects[i]);
     for (uint32_t i = 0; i < CELLS; i++) {
         const struct cell* c = sv_cell(i);
         if (live(c))
@@ -1805,15 +1830,14 @@ static void boot(void) {
         give(root, made(object_create_display()), all);
     give(root, made(object_create_input()), all);
     give(root, made(object_create_clipboard()), all);
+    /* Four that cell 0's ops opened, paid for by its share, and two that
+     * sv gave it and cell 1, a start's, which pay nothing until sent. */
     for (uint32_t i = 0; i < 4; i++)
-        give(root, made(object_create_space(m.spaces++, 0, &root->share)), all);
-    give(
-        root,
-        made(object_create_space(m.spaces++, 0, &root->share)),
-        SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE);
+        charged(root, give(root, made(object_create_space(m.spaces++)), all));
+    give(root, made(object_create_space(m.spaces++)), SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DELEGATE);
     give(root, made(object_create_memory(IMAGE, 0, &root->share, SHARE_BLOCKS)), all);
     give(peer, made(object_create_memory(2 * IMAGE, 1, &peer->share, SHARE_BLOCKS)), all);
-    give(peer, made(object_create_space(m.spaces++, 1, &peer->share)), all);
+    give(peer, made(object_create_space(m.spaces++)), all);
     if ((how & 3) == 0)
         for (uint32_t i = 0; i < 110; i++)
             give(root, e0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
@@ -2290,8 +2314,8 @@ static void send_mail(uint32_t d, uint32_t from, bool now) {
     CHECK(id < MAIL_EVENTS);
     struct letter* l = &mail.sent[id];
     l->sender = from;
-    l->object = made(object_create_space(m.spaces++, from, &c->share));
-    uint64_t              h = give(c, l->object, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+    l->object = made(object_create_space(m.spaces++));
+    uint64_t h = (uint64_t)charged(c, give(c, l->object, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER));
     struct sys_attachment a = {
         .handle = h, .rights = SYS_RIGHT_READ, .disposition = SYS_CAP_MOVE
     };
@@ -2908,11 +2932,115 @@ static void run_start(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_make();
 }
 
+/* One Space capability of c's that its share pays for, with rights. */
+static int64_t space_paid(struct cell* c, uint32_t rights) {
+    return charged(c, give(c, made(object_create_space(m.spaces++)), rights));
+}
+
+/* a sends b the capability h, moved or lent: what MSG_SEND answers. */
+static int64_t send_space(int64_t ah, int64_t h, uint32_t disposition) {
+    struct cell*          a = sv_cell(0);
+    struct sys_attachment at = {
+        .handle = (uint64_t)h, .rights = SYS_RIGHT_READ, .disposition = disposition
+    };
+    m.scratch = 0;
+    return mail_op(
+        0,
+        (struct sys_slot){
+            .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah, .d = put(a, &at, sizeof at), .e = 1 });
+}
+
+/* b takes one message on bh: the handle its event carries. */
+static int64_t take_space(int64_t bh) {
+    struct cell* b = sv_cell(1);
+    b->ring->cq_tail = b->cq_head;
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)bh, .b = 1 }) == 0);
+    const struct sys_event* e = mail_event(b, b->cq_head - 1);
+    CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)bh && e->ncaps == 1);
+    return (int64_t)e->caps[0];
+}
+
+/* A Space capability's charge follows it (sv/cap.h, struct cap, charged):
+ * the sender's share pays while it travels, and the taker's once taken; a
+ * take into a share with no room is refused, SYS_E_FULL in its place,
+ * and the capability released, so that neither share keeps its charge.
+ * A cell at its share cannot clone a Space capability, nor send one that
+ * pays nothing, but a moved one takes its own charge along. */
+static void space_charge_follows(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    for (uint32_t k = 0; k < 2; k++) { /* earlier runs' events read, and what they let in */
+        a->ring->cq_tail = a->cq_head;
+        b->ring->cq_tail = b->cq_head;
+        CHECK(mail_op(k, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
+    }
+    uint32_t left, right;
+    object_create_channel(SYS_CHANNEL_DEPTH, 0, &a->share, &left, &right);
+    int64_t ah = give(a, left, SYS_RIGHT_SEND), bh = give(b, right, SYS_RIGHT_RECV);
+    CHECK(
+        mail_op(
+            1,
+            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)bh, .flags = SYS_RECV_CANCEL })
+        == 0); /* counted, no credit: a message waits for b's pull */
+    struct share*  as = cell_share(a);
+    struct share*  bs = cell_share(b);
+    uint32_t       a0 = as->objects, b0 = bs->objects;
+    const uint32_t moving = SYS_RIGHT_READ | SYS_RIGHT_TRANSFER;
+
+    int64_t h = space_paid(a, moving);
+    CHECK(as->objects == a0 + 1 && send_space(ah, h, SYS_CAP_MOVE) == 0);
+    CHECK(as->objects == a0 + 1 && bs->objects == b0); /* in transit: a's */
+    int64_t taken = take_space(bh);
+    CHECK(taken > 0 && cap_lookup(&b->caps, (uint64_t)taken, SYS_OBJ_SPACE)->charged);
+    CHECK(as->objects == a0 && bs->objects == b0 + 1);
+
+    h = space_paid(a, moving);
+    CHECK(
+        send_space(ah, h, SYS_CAP_LEND) == 0 && as->objects == a0 + 2); /* its own, and the loan */
+    taken = take_space(bh);
+    CHECK(taken > 0 && as->objects == a0 + 1 && bs->objects == b0 + 2);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)taken }) == 0);
+    CHECK(as->objects == a0 + 1 && bs->objects == b0 + 1); /* the loan back, a's own still a's */
+    CHECK(cell_cap_reserve(b, 1) == 0); /* a start's move (sv/main.c, sv_cell_start) */
+    int64_t moved = cell_cap_move(
+        a, cap_lookup(&a->caps, (uint64_t)space_paid(a, SYS_RIGHT_READ), SYS_OBJ_SPACE), b);
+    audit();
+    CHECK(cap_lookup(&b->caps, (uint64_t)moved, SYS_OBJ_SPACE)->charged);
+    CHECK(as->objects == a0 + 1 && bs->objects == b0 + 2);
+
+    while (bs->objects < SYS_OBJECTS_SHARE)
+        (void)space_paid(b, SYS_RIGHT_READ);
+    uint32_t object = cap_lookup(&a->caps, (uint64_t)h, SYS_OBJ_SPACE)->object;
+    CHECK(send_space(ah, h, SYS_CAP_MOVE) == 0 && as->objects == a0 + 1);
+    CHECK(take_space(bh) == SYS_E_FULL); /* refused: released, as a drop */
+    CHECK(as->objects == a0 && bs->objects == SYS_OBJECTS_SHARE && m.objects[object].kind == 0);
+
+    h = space_paid(a, moving | SYS_RIGHT_DUPLICATE);
+    int64_t clone = mail_op(
+        0, (struct sys_slot){ .op = SYS_OP_CAP_CLONE, .a = (uint64_t)h, .b = SYS_RIGHT_READ });
+    CHECK(clone > 0 && cap_lookup(&a->caps, (uint64_t)clone, SYS_OBJ_SPACE)->charged);
+    CHECK(as->objects == a0 + 2);
+    int64_t unpaid = give(a, made(object_create_space(m.spaces++)), moving); /* sv's, a start's */
+    while (as->objects < SYS_OBJECTS_SHARE)
+        (void)space_paid(a, SYS_RIGHT_READ);
+    CHECK(
+        mail_op(
+            0, (struct sys_slot){ .op = SYS_OP_CAP_CLONE, .a = (uint64_t)h, .b = SYS_RIGHT_READ })
+        == SYS_E_FULL);
+    CHECK(send_space(ah, unpaid, SYS_CAP_MOVE) == SYS_E_FULL);
+    CHECK(send_space(ah, h, SYS_CAP_LEND) == SYS_E_FULL);
+    CHECK(send_space(ah, h, SYS_CAP_MOVE) == 0 && as->objects == SYS_OBJECTS_SHARE);
+    CHECK(take_space(bh) == SYS_E_FULL && as->objects == SYS_OBJECTS_SHARE - 1);
+    CHECK(send_space(ah, unpaid, SYS_CAP_MOVE) == 0 && as->objects == SYS_OBJECTS_SHARE);
+    /* left in the queue: the cells' ends discard it, and a's share with it */
+}
+
 static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     run_start(bytes, size, seed);
     mailbox_trace();
     reply_after_completion();
     pull_if_sent();
+    space_charge_follows();
     world_end();
     run_start(bytes, size, seed);
     if (setjmp(m.halted) == 0) {

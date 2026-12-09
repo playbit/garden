@@ -474,7 +474,7 @@ static uint32_t boot_space_object(void) {
     uint32_t space = boot_space_index();
     int64_t  object = object_find_space(space);
     if (object < 0) {
-        object = object_create_space(space, OBJECT_OWNER_SV, NULL);
+        object = object_create_space(space);
     }
     if (object < 0) {
         sv_die("no room for the boot space's object");
@@ -1441,7 +1441,12 @@ int64_t sv_cell_start(
      * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
     uint32_t       named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
     struct object* bundle = cell_asset_charged(assets);
-    if (bundle && held && held->objects >= SYS_OBJECTS_SHARE)
+    /* The objects that come to the slot's share with the cell: the bundle,
+     * and its heap and store where the starter paid for them, whose charge
+     * follows them (sv/mailbox.c, cell_cap_move). */
+    uint32_t moved =
+        (uint32_t)(bundle != NULL) + (uint32_t)heap->charged + (uint32_t)store->charged;
+    if (held && moved > SYS_OBJECTS_SHARE - held->objects)
         return SYS_E_FULL;
     r = start_memory(
         object_at(heap->object)->space,
