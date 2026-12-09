@@ -57,7 +57,9 @@ const ROWS int = 20
 
 global selected int = 0
 global name std.ui.Field = std.ui.Field { }
-global said std.ui.Field = std.ui.Field { }
+global nametext arr 256 byte = arr 256 byte
+global said arr 256 byte = arr 256 byte
+global saidlen int = 0
 global last int = 0
 
 fn screen = {
@@ -98,12 +100,13 @@ fn page = {
     ui.para "Garden Home describes its window anew whenever something changed, by calling the kit: there is no tree of widgets that Home keeps and patches. The kit lays the description out, compares it with what the compositor holds, and sends the node records that differ. A word longer than a line, Supercalifragilisticexpialidociousandthensomemoretomakeitlonger, is broken where the line ends." QUIET
     ui.box ui.Box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
       ui.text "Name" INK
-      if ui.field 1 (ref name) ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
-        said = name
+      if ui.field 1 (ref name) nametext ui.Box { w = ui.FILL, h = 24, padx = 6, pady = 4, color = FIELD } INK then {
+        for i in 0..name.len { said[i] = nametext[i] }
+        saidlen = name.len
         ui.again ()
       }
     }
-    ui.text (if said.len == 0 then "Enter puts what the field holds here" else said.text[0..said.len]) QUIET
+    ui.text (if saidlen == 0 then "Enter puts what the field holds here" else said[0..saidlen]) QUIET
     ui.text (records ()) QUIET
     ui.rule LINE
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, scroll = true, color = WHITE } {

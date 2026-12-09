@@ -990,7 +990,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_DROP] = F_WHERE,
     [SOURCE_PIN_TREE] = F_WHERE,
     [SOURCE_BLOB_PUT] = F_TEXT,
-    [SOURCE_BLOB_READ] = F_WHERE,
+    [SOURCE_BLOB_READ] = F_WHERE | F_TEXT,
 };
 
 static int zero(const void* p, uint32_t n) {
@@ -1018,7 +1018,6 @@ static int request_fields(const struct source_request* q) {
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
         : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE | SOURCE_CHUNK
-        : q->kind == SOURCE_BLOB_PUT                     ? SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                      ? SOURCE_EXPORT_PUBLIC
         : q->kind == SOURCE_EXPORT                       ? SOURCE_EXPORT_TEXT
         : q->kind == SOURCE_COMMIT                       ? SOURCE_IF_ROOT
@@ -1325,8 +1324,8 @@ static void drop_import(void) {
     memset(&incoming, 0, sizeof incoming);
 }
 
-/* A text in parts (SOURCE_CHUNK), an import's or a blob's, of at most max
- * bytes, gathered in incoming: 0 with the whole text there, SOURCE_CONTINUE
+/* An import's text in parts (SOURCE_CHUNK), of at most max bytes, gathered
+ * in incoming: 0 with the whole text there, SOURCE_CONTINUE
  * for the next part, or an error. The caller drops the text once it is used. */
 static int64_t chunk_text(const struct source_request* q, uint32_t max) {
     struct source_import_chunk part;
@@ -1380,18 +1379,6 @@ static int64_t import_files(const struct source_request* q) {
         return result;
     f = (struct files){ incoming.data, incoming.used };
     result = graph_import(&graph, q->session, base, files_load, &f);
-    drop_import();
-    return result;
-}
-
-static int64_t put_blob(const struct source_request* q) {
-    if (!(q->flags & SOURCE_CHUNK))
-        return blob_put(q->text ? (const uint8_t*)transfer : (const uint8_t*)"", q->text);
-    /* A blob is as large as this cell has room to gather. */
-    int64_t result = chunk_text(q, UINT32_MAX);
-    if (result)
-        return result;
-    result = blob_put(incoming.data, incoming.used);
     drop_import();
     return result;
 }
@@ -1472,8 +1459,8 @@ static int64_t run(const struct source_request* q) {
             return 0;
         }
         case SOURCE_APPS:      return graph_apps(g, q->where);
-        case SOURCE_BLOB_PUT:  return put_blob(q);
-        case SOURCE_BLOB_READ: return blob_read(q->where);
+        case SOURCE_BLOB_PUT:  return blob_put((const uint8_t*)transfer, q->text);
+        case SOURCE_BLOB_READ: return blob_read(q->where, (const uint8_t*)transfer, q->text);
     }
     return SYS_E_INVALID;
 }
@@ -1524,9 +1511,6 @@ static void from_gateway(const struct sys_event* e, struct source_request* q) {
     }
 }
 
-/* A load request's Blob IDs, init's on the asset updates channel. */
-static uint8_t load_ids[BLOBS_MAX][32];
-
 /* The gateway's TAKEN after a PART, every other event meanwhile kept or
  * refused: a notice for after the request. */
 static void wait_taken(void) {
@@ -1535,12 +1519,6 @@ static void wait_taken(void) {
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)cell_sync_endpoint()) {
             notice = 1;
             cell_event_done();
-            continue;
-        }
-        uint32_t count;
-        int64_t  load = take_load_request(e, 0, load_ids, &count);
-        if (load) {
-            reply_load(load, load_resources(load_ids, count));
             continue;
         }
         if (asset_event(e) || compiler_event(e) || ap_event(e)) {
@@ -1673,12 +1651,6 @@ void cell_main(const struct sys_boot_info* boot) {
                        : cell_msg_send(reply, &job, sizeof job, NULL, 0, 0);
             if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
                 fail("private build completion");
-            continue;
-        }
-        uint32_t count;
-        int64_t  load = take_load_request(e, 0, load_ids, &count);
-        if (load) {
-            reply_load(load, load_resources(load_ids, count));
             continue;
         }
         if (asset_event(e) || compiler_event(e) || ap_event(e)) {

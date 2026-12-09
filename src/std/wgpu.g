@@ -549,23 +549,30 @@ const FORMAT_RGBA16FLOAT u32 = 40
 const FORMAT_RGBA8UINT u32 = 25
 const FORMAT_BGRA8UNORM u32 = 27
 
--- GPUBindGroupLayoutEntry with a GPUBufferBindingLayout: binding holds a
--- buffer of the GPUBufferBindingType buffer says, BINDING_, seen by the
--- stages visibility says, the STAGE_ flags added together; at an offset
--- each setbindgroupwith gives when dynamicoffset, and of minbindingsize
--- bytes at least, 0 for any.
+-- GPUBindGroupLayoutEntry with a GPUBufferBindingLayout or a
+-- GPUTextureBindingLayout: binding holds a buffer of the
+-- GPUBufferBindingType buffer says, BINDING_, or, buffer 0, a 2D
+-- texture of the GPUTextureSampleType texture says, SAMPLE_, seen by
+-- the stages visibility says, the STAGE_ flags added together. A buffer
+-- is at an offset each setbindgroupwith gives when dynamicoffset, and of
+-- minbindingsize bytes at least, 0 for any.
 type BindGroupLayoutEntry = rec
   binding u32,
   visibility u64,
   buffer u32,
   dynamicoffset bool,
-  minbindingsize u64
+  minbindingsize u64,
+  texture u32
 
 -- GPUBufferBindingType.
 const BINDING_UNIFORM u32 = 2
 
 const BINDING_STORAGE u32 = 3
 const BINDING_READ_ONLY_STORAGE u32 = 4
+
+-- GPUTextureSampleType: "float", what a texture_2d<f32> a shader loads
+-- or filters is.
+const SAMPLE_FLOAT u32 = 2
 
 -- GPUShaderStage.
 const STAGE_VERTEX u64 = 1
@@ -758,7 +765,38 @@ type Note = rec
   mine opt cap Memory,
   theirs opt cap Memory
 
-type NoteKind = enum#u32 NoteQueue#1 | NoteMoved#2 | NoteRefused#3
+type NoteKind = enum#u32 NoteQueue#1 | NoteMoved#2 | NoteRefused#3 | NoteMint#4
+
+-- cell/gpu.h, struct gpu_grant, the answer to a NoteMint on the channel
+-- the note brought: the two ends of a Channel to the gpu cell for the
+-- cell that waits, the one that sends to it and the one its notes come
+-- on; or reason, a GPU_GONE reason there is no stream, and neither.
+type Grant = rec
+  reason u32,
+  pad u32,
+  tx opt wchan Note,
+  rx opt rchan Note
+
+-- cell/gpu.h's GPU_GONE_NO_SERVICE: no stream to be had.
+const GONE_NO_SERVICE u32 = 1
+
+-- A note as a C peer writes it, with its slots' tags.
+type NoteBytes = rec
+  kind u32,
+  head u32,
+  tail u32,
+  stream u32,
+  minetag byte,
+  minepad arr 7 byte,
+  mine u64,
+  theirstag byte,
+  theirspad arr 7 byte,
+  theirs u64
+
+-- The bytes of a NoteMint (cell/gpu.h, GPU_NOTE_MINT), which a client
+-- init named sends the gpu cell by sendraw with the sending handle of
+-- the channel on which the cell it vouches for waits for its Grant.
+fn mintnote -> arr byte = encode NoteBytes { kind = u32 NoteMint, minetag = 1 }
 
 -- cell/gpu.h, struct gpu_frame, the header before every payload, and the
 -- kinds a client sends and is sent.

@@ -31,6 +31,432 @@
 -- run: uilibrary: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move two nodes past the ids showed all but two, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
+-- run: uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was
+-- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in from where its box says
+-- run: uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them, described once more at each and kept between
+-- run: uilibrary: an image of the program's was a box of the image paint with its name and the whole of it for a source, at the size described, in each place that drew it; described again nothing was sent, and with another image each box was put again; and its box lifted from under a group that went was put there bare, with no name of the image it had shown, and by its own put after with the one it shows
+
+-- What waits, in mode 44: a line, a paragraph of several rows, a box
+-- with a shadow and a border and a box in it, a box that fades, a box
+-- in a shimmer's block of its own, which waits whatever is around it,
+-- and one after that block, and a kept block of one version with a box
+-- in it.
+fn waits = {
+  use std.ui
+  ui.text "waits here" INK
+  ui.box ui.Box { w = 60 } { ui.para "one two three four five six seven" INK }
+  ui.box ui.Box { w = 40, h = 20, color = 91, shadow = 4, shadowcolor = 92, border = 1, bordercolor = 93 } {
+    ui.rect ui.Box { w = 5, h = 5, color = 94 }
+  }
+  ui.box ui.Box { w = 40, h = 20, color = 95, fade = 0.5 } { }
+  ui.shimmer { ui.rect ui.Box { w = 5, h = 5, color = 97 } }
+  ui.rect ui.Box { w = 5, h = 5, color = 98 }
+  ui.memo 4400 1 ui.Box { } {
+    keptruns = keptruns + 1
+    ui.rect ui.Box { w = 5, h = 5, color = 89 }
+  }
+}
+
+-- How many times the kept block of waits was described.
+global keptruns int = 0
+
+-- Whether n's paint is the kit's shimmer: the catalog's entry with the
+-- kit's numbers and no seed.
+fn shimmered n std.scene.Node -> bool = n.paint == std.scene.EffectPaint && n.effect == std.scene.EFFECT_SHIMMER && n.seed == 0 && n.source[0] == std.ui.SHIMMER_PERIOD && n.source[1] == std.ui.SHIMMER_WAVE && n.source[2] == std.ui.SHIMMER_LOW && n.source[3] == 1
+
+-- Whether n's paint is a color, with nothing of an effect.
+fn unlit n std.scene.Node -> bool = n.paint == std.scene.ColorPaint && n.effect == 0 && n.seed == 0 && n.source[0] == 0 && n.source[1] == 0 && n.source[2] == 0 && n.source[3] == 0
+
+-- How many glyph runs the last description put, how many of those
+-- shimmer, and how many records it deleted a node with.
+fn runsput -> int, int, int = {
+  var runs = 0
+  var wave = 0
+  var gone = 0
+  for i in 0..count {
+    if records[i].remove then gone = gone + 1 else if records[i].n.kind == std.scene.GlyphRun then {
+      runs = runs + 1
+      if shimmered records[i].n then wave = wave + 1 else if !unlit records[i].n then panic "uilibrary: FAILED: a glyph run is neither a color's nor the kit's shimmer\n"
+    }
+  }
+  runs, wave, gone
+}
+
+fn shimmers = {
+  mode = 44
+  lit = true
+  frame ()
+  let runs, wave, _ = runsput ()
+  if runs < 5 || wave != runs - 1 then {
+    print "uilibrary: of " runs " glyph runs put " wave " shimmer\n"
+    panic "uilibrary: FAILED: not every glyph run but one, of five or more, shimmers\n"
+  }
+  assert shimmered (colored 91) && shimmered (colored 94) && shimmered (colored 95) && unlit (colored 92) && unlit (colored 96)
+  assert shimmered (colored 97) && shimmered (colored 98) && shimmered (colored 89)
+  assert (colored 92).blur == 4 && (colored 91).border == 1 && (colored 91).bordercolor == 93
+  let over = grouped (colored 95).parent
+  assert over.paint == std.scene.ColorPaint && over.effect == 0 && over.source[0] == 0
+  let first = keptruns
+  frame ()
+  assert count == 0 && keptruns == first
+  lit = false
+  frame ()
+  let plainruns, none, left = runsput ()
+  assert count == runs - 1 + 5 && plainruns == runs - 1 && none == 0 && left == 0 && keptruns == first + 1
+  assert unlit (colored 91) && unlit (colored 94) && unlit (colored 95) && (colored 91).border == 1
+  assert unlit (colored 98) && unlit (colored 89)
+  frame ()
+  assert count == 0 && keptruns == first + 1
+  lit = true
+  frame ()
+  let again, back, lost = runsput ()
+  assert count == runs - 1 + 5 && again == runs - 1 && back == again && lost == 0 && keptruns == first + 2
+  assert shimmered (colored 91) && shimmered (colored 94) && shimmered (colored 95) && shimmered (colored 89)
+  print "uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them, described once more at each and kept between\n"
+}
+
+-- The image mode 45 shows.
+global shot std.ui.image.Image
+
+-- An image of the program's (std.ui.image.draw): a box of the image
+-- paint that names it, the whole of it for its source.
+fn images = {
+  shot = std.ui.image.Image { w = 64, h = 32 }
+  shot.name[0] = 7
+  mode = 45
+  frame ()
+  assert imaged () == 2
+  frame ()
+  assert count == 0
+  shot.name[0] = 8
+  frame ()
+  assert count == 2 && imaged () == 2
+  liftedimage ()
+  print "uilibrary: an image of the program's was a box of the image paint with its name and the whole of it for a source, at the size described, in each place that drew it; described again nothing was sent, and with another image each box was put again; and its box lifted from under a group that went was put there bare, with no name of the image it had shown, and by its own put after with the one it shows\n"
+}
+
+-- A sweep before the puts (manymenus) lifts an image's box from under
+-- a clip's group that goes, while the image changes: the program
+-- may have let the old one go by then, and a record that names one
+-- let go is refused. The box's first record is a put under the root
+-- with no image, which the scene takes, and its next has the new
+-- image. The scene of this test has no image's box (taken), so
+-- the bare one is taken out of it again here.
+fn liftedimage = {
+  mode = 46
+  inner = true
+  firstmenu = 0
+  menus = 3
+  for i in 0..5 { opens[i] = true }
+  shot.name[0] = 7
+  frame ()
+  var id = u32 0
+  for i in 0..count {
+    if !records[i].remove && records[i].n.paint == std.scene.ImagePaint then id = records[i].id
+  }
+  assert id != 0
+  shot.name[0] = 9
+  inner = false
+  firstmenu = 3
+  menus = 2
+  frame ()
+  var bare = 0
+  var shows = 0
+  for i in 0..count {
+    if records[i].remove || records[i].id != id then continue
+    let n = records[i].n
+    if n.paint == std.scene.ImagePaint then {
+      assert bare == 1 && n.resource[0] == 9
+      shows = shows + 1
+    } else {
+      assert shows == 0 && n.kind == std.scene.Box && n.parent == 0 && n.w == 40 && n.h == 30 && n.resource[0] == 0 && n.source[2] == 0
+      bare = bare + 1
+    }
+  }
+  assert bare == 1 && shows == 1 && std.scene.store.delete 0 id
+  for i in 0..5 { opens[i] = false }
+  menus = 0
+  frame ()
+}
+
+-- How many of the last description's puts are a box that shows shot:
+-- the first 40 by 30 and the next 20 by 10.
+fn imaged -> int = {
+  var found = 0
+  for i in 0..count {
+    let n = records[i].n
+    if records[i].remove || n.paint != std.scene.ImagePaint then continue
+    assert n.kind == std.scene.Box && std.scene.samename n.resource shot.name && n.source[0] == 0 && n.source[1] == 0 && n.source[2] == 64 && n.source[3] == 32
+    assert found == 0 && n.w == 40 && n.h == 30 || found == 1 && n.w == 20 && n.h == 10
+    found = found + 1
+  }
+  found
+}
+
+-- The put of the GROUP whose id is id, in the last description's
+-- records.
+fn grouped id u32 -> std.scene.Node = {
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].id == id then return records[i].n
+  }
+  panic "uilibrary: FAILED: no group of that id was put\n"
+}
+
+-- A box that fades has a group of its own, with the opacity that is
+-- left as its color's alpha, over its box and what is in it; one that
+-- does not has none. A box that clips has its corners on its clip, and
+-- one that scrolls on its scroll group, each under the group that
+-- fades, which the box's own BOX is under and no clip cuts. A press
+-- with a look that fades says both on its one group, which a clip or
+-- a scroll group of it is under. A fade that changes is one put, of
+-- that group; one that goes to nothing takes the group away and puts
+-- what was under it where the group was, each with the curve it has.
+-- A box that fades with no curve, or with a curve of no duration, or
+-- with a duration and no curve, has no place to come in from or go
+-- out to, whatever it says of one: its group is put once, with no
+-- curve and no duration, and so is the clip of a box that has a
+-- duration and no curve, or a curve and no duration. One that clips
+-- to nothing, for having no height, has no group of its own for its
+-- fade or for a press's looks, and one with no width has no clip and
+-- shows nothing of what is in it. A box of no width that does not
+-- clip shows what is in it, and has a group for its fade as any has.
+-- A box with a curve of no duration has no group of its own either,
+-- nor has one that clips with a duration and no curve, or a curve and
+-- no duration: its BOX and its clip are where a box's with neither
+-- are. A press that says only where it goes out to comes in by one
+-- put. Where a box goes out to is what its last description said,
+-- also one that changed nothing else of the box and sent nothing.
+fn fades = {
+  use std.scene std.ui
+  mode = 42
+  odd = false
+  nofade = false
+  frame ()
+  let faded = (colored 60).parent
+  let half = grouped faded
+  assert half.flags == scene.NODE_OPACITY && half.color == 0x3800000000000000 && half.w == 0 && half.h == 0 && half.radii[0] == 0 && (colored 61).parent == (colored 60).parent
+  assert (colored 62).parent == half.parent && (colored 63).parent == half.parent
+  let shell = grouped (colored 64).parent
+  let clip = grouped (colored 65).parent
+  assert shell.flags == scene.NODE_OPACITY && shell.color == 0x3A00000000000000 && shell.w == 0 && shell.radii[2] == 0 && clip.parent == (colored 64).parent
+  assert clip.flags == 0 && clip.color == 0 && clip.w == 100 && clip.h == 40 && clip.radii[0] == 0 && clip.radii[1] == 0 && clip.radii[2] == 8 && clip.radii[3] == 8
+  let gone = grouped (colored 66).parent
+  let scrolled = grouped (colored 67).parent
+  assert gone.flags == scene.NODE_OPACITY && gone.color == 0 && gone.w == 0 && gone.radii[0] == 0
+  assert scrolled.parent == (colored 66).parent && scrolled.flags == scene.NODE_SCROLL && scrolled.color == 0 && scrolled.w == 100 && scrolled.radii[0] == 6 && scrolled.radii[3] == 6
+  assert deep 67 == 2 && deep 65 == 2 && deep 61 == 1 && deep 69 == 1 && deep 63 == 0 && deep 95 == 1
+  assert deep 101 == 1 && deep 103 == 1 && deep 105 == 1
+  assert deep 71 == 2 && deep 72 == 2 && deep 70 == 1
+  let still = (colored 106).parent
+  let slow = (colored 108).parent
+  assert puts still == 1 && ui.sent[int still].outx == 0 && (grouped still).flags == scene.NODE_OPACITY && (grouped still).curve == scene.NoCurve
+  assert puts slow == 1 && ui.sent[int slow].outx == 0 && (grouped slow).flags == scene.NODE_OPACITY && (grouped slow).curve == scene.NoCurve
+  assert (colored 110).parent == (colored 112).parent && (colored 110).h == 0
+  assert (colored 113).parent == (colored 116).parent && (colored 113).h == 0
+  var narrow = false
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == scene.Box && records[i].n.color == 123 then narrow = true
+  }
+  assert (colored 115).parent == (colored 62).parent && (colored 122).parent == (colored 124).parent && (colored 122).w == 0 && (colored 122).h == 10 && !narrow
+  let timed = (colored 117).parent
+  assert puts timed == 1 && ui.sent[int timed].outx == 0 && ui.sent[int timed].outy == 0 && (grouped timed).flags == scene.NODE_OPACITY && (grouped timed).curve == scene.NoCurve && (grouped timed).duration == 0
+  let trimmed = grouped (colored 121).parent
+  assert trimmed.flags == 0 && trimmed.curve == scene.NoCurve && trimmed.duration == 0 && trimmed.parent == (colored 62).parent && (colored 120).parent == (colored 62).parent
+  assert (grouped (colored 126).parent).curve == scene.NoCurve && (grouped (colored 126).parent).parent == (colored 62).parent && (colored 125).parent == (colored 62).parent
+  let thin = grouped (colored 127).parent
+  assert thin.flags == scene.NODE_OPACITY && thin.parent == (colored 124).parent && (colored 127).w == 0 && (colored 128).parent == (colored 127).parent
+  let presser = (colored 94).parent
+  assert puts presser == 1 && ui.sent[int presser].outx == 40 && ui.sent[int presser].outy == 20 && (grouped presser).flags == scene.NODE_STATES | scene.NODE_OPACITY
+  let square = grouped (colored 69).parent
+  assert square.flags == 0 && square.radii[0] == 0 && square.radii[2] == 0 && (colored 68).parent == half.parent
+  let both = scene.NODE_STATES | scene.NODE_OPACITY
+  let plain = grouped (colored 70).parent
+  let clipped = grouped (colored 71).parent
+  let scrolling = grouped (colored 72).parent
+  assert plain.flags == both && plain.color == 0x3800000000000000 && plain.w == 0 && clipped.flags == both && clipped.color == 0x3800000000000000 && clipped.w == 0
+  assert scrolling.flags == both && scrolling.color == 0x3800000000000000 && scrolling.w == 0
+  let inner = within (colored 71).parent
+  assert inner.flags == 0 && inner.color == 0 && inner.w == 100 && inner.h == 20 && (within (colored 72).parent).flags == scene.NODE_SCROLL
+  let leaves = (colored 73).parent
+  let under = (grouped leaves).parent
+  let mover = (colored 74).parent
+  assert (grouped mover).parent == leaves && (grouped leaves).flags == scene.NODE_OPACITY
+  frame ()
+  assert count == 0 && ui.sent[int presser].outx == 40
+  odd = true
+  frame ()
+  assert count == 1 && !records[0].remove && records[0].id == faded && records[0].n.kind == scene.Group && records[0].n.color == 0x3A00000000000000 && records[0].n.flags == scene.NODE_OPACITY
+  assert ui.sent[int presser].outx == 60 && ui.sent[int presser].outy == 20
+  nofade = true
+  frame ()
+  var deleted = false
+  for i in 0..count { if records[i].remove && records[i].id == leaves then deleted = true }
+  assert count == 3 && deleted && (colored 73).parent == under && (grouped mover).parent == under && (grouped mover).curve == scene.EaseOut && (grouped mover).duration == 300
+  nofade = false
+  print "uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was\n"
+}
+
+-- The group of its own that a box has when it moves, fades or has
+-- looks is one node and its clip another under it, whatever the box
+-- looks like. A box with no fill that clips at round corners and
+-- fades has the corners on its clip and the opacity on its own group.
+-- A cell's picture that fades is under the group that fades and under
+-- no clip of its own corners. A box with a curve that clips has the
+-- curve on its clip too, which goes to a new size as its BOX does and
+-- comes in with the box, having no place of its own to come in from.
+-- Such a box that says where it comes in from is given a fill by one
+-- put, the BOX's, and loses it by one delete: its own group is the
+-- one it had, and nothing comes in or goes out again; so it is when
+-- the box is given a clip or a border, or loses one, and the clip it
+-- is given is put once, where the box is, and so is a scroll group it
+-- is given. A scroll group has no curve,
+-- whatever its box has, and comes in with its box as a clip does, put
+-- once where the box is while the box's own group is put twice, for a
+-- press, for a box that fades and has no fill, and whichever way the
+-- box comes in, from where the box says by x and by y; and neither
+-- has a place to go out to, which the box's own group has at every
+-- description, a press's and that of a box that fades as well. A
+-- press with a look that clips says its states on its own group and
+-- not on its clip, and one that scrolls not on its scroll group. And
+-- what is in a box that fades and clips is two levels down, by the
+-- kit's count as in the scene, and so is what is in a box that moves
+-- and clips or scrolls and in a press that clips or scrolls, where
+-- what is in a box with one of the two groups is one level down: one
+-- that fades, one that moves, a press, a clip or a scroll group
+-- (fades).
+fn shells = {
+  use std.ui std.scene
+  mode = 43
+  odd = false
+  nofade = false
+  frame ()
+  let clip = grouped (colored 75).parent
+  let own = grouped clip.parent
+  assert clip.flags == 0 && clip.w == 100 && clip.h == 40 && clip.radii[0] == 5 && clip.radii[3] == 5 && clip.curve == scene.NoCurve
+  assert own.flags == scene.NODE_OPACITY && own.color == 0x3800000000000000 && own.w == 0 && own.radii[0] == 0
+  assert own.parent == 0 && ui.els[2].kind == ui.BoxElement && ui.els[2].b.color == 75 && ui.els[2].depth == 2
+  var cell = scene.Node { kind = scene.Group }
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == scene.Cell then cell = records[i].n
+  }
+  let over = grouped cell.parent
+  assert cell.kind == scene.Cell && cell.radii[0] == 6 && over.flags == scene.NODE_OPACITY && over.w == 0 && over.radii[0] == 0 && (within cell.parent).radii[0] == 6
+  let comes = grouped (colored 77).parent
+  let mover = comes.parent
+  assert comes.radii[0] == 8 && comes.curve == scene.EaseOut && comes.duration == 300 && comes.x == 0 && comes.y == 0
+  assert (grouped mover).curve == scene.EaseOut && (grouped mover).w == 0
+  let grows = grouped (colored 79).parent
+  assert grows.h == 40 && grows.curve == scene.EaseOut && grows.duration == 300 && grows.parent == (colored 76).parent && (colored 76).curve == scene.EaseOut
+  let scrolls = grouped (colored 81).parent
+  assert scrolls.flags == scene.NODE_SCROLL && scrolls.curve == scene.NoCurve && scrolls.duration == 0 && (grouped scrolls.parent).curve == scene.EaseOut && (colored 80).curve == scene.EaseOut
+  let cut = grouped (colored 83).parent
+  assert cut.flags == 0 && cut.w == 100 && (grouped cut.parent).flags == scene.NODE_STATES && (colored 82).parent == cut.parent
+  let stays = (colored 84).parent
+  assert (grouped stays).parent == 0 && (colored 85).parent == stays
+  let rolls = grouped (colored 88).parent
+  assert rolls.flags == scene.NODE_SCROLL && (grouped rolls.parent).flags == scene.NODE_STATES && (colored 87).parent == rolls.parent
+  assert deep 81 == 2 && deep 88 == 2 && deep 77 == 2 && deep 83 == 2
+  let rolled = (colored 93).parent
+  assert (grouped rolled).flags == scene.NODE_SCROLL && puts rolled == 1 && (grouped rolled).x == 0 && puts (grouped rolled).parent == 2 && ui.sent[int rolled].outx == 0
+  let roller = (grouped rolled).parent
+  let inpress = (colored 88).parent
+  assert ui.sent[int roller].outx == 40 && puts inpress == 1 && puts rolls.parent == 2 && ui.sent[int rolls.parent].outx == 40
+  assert ui.sent[int inpress].outx == 0 && ui.sent[int inpress].outy == 0
+  assert ui.sent[int rolls.parent].outy == 20 && (grouped rolls.parent).x == (settled rolls.parent).x + 40 && (grouped rolls.parent).y == (settled rolls.parent).y + 20
+  frame ()
+  assert count == 0 && ui.sent[int rolled].outx == 0 && ui.sent[int roller].outx == 40 && ui.sent[int rolls.parent].outx == 40
+  assert ui.sent[int inpress].outx == 0 && ui.sent[int inpress].outy == 0 && ui.sent[int rolls.parent].outy == 20
+  odd = true
+  frame ()
+  assert count == 1 && !records[0].remove && records[0].n.kind == scene.Box && records[0].n.color == 78 && records[0].n.parent == mover && untouched mover
+  odd = false
+  frame ()
+  assert count == 1 && records[0].remove && untouched mover
+  nofade = true
+  frame ()
+  assert count == 2 && (colored 76).h == 100 && (colored 76).curve == scene.EaseOut
+  let grown = within (colored 76).parent
+  assert grown.h == 100 && grown.curve == scene.EaseOut && grown.duration == 300 && grown.radii[0] == 8
+  nofade = false
+  frame ()
+  clipped = true
+  frame ()
+  let given = (colored 85).parent
+  assert count > 0 && untouched stays && given != stays && puts given == 1 && (grouped given).x == 0 && (grouped given).parent == stays
+  edged = true
+  frame ()
+  assert count > 0 && untouched stays && puts given == 0
+  clipped = false
+  frame ()
+  assert count > 0 && untouched stays
+  edged = false
+  frame ()
+  assert count > 0 && untouched stays
+  late = true
+  frame ()
+  let turned = (colored 85).parent
+  assert untouched stays && turned != stays && puts turned == 1 && (grouped turned).flags == scene.NODE_SCROLL && (grouped turned).x == 0 && (grouped turned).parent == stays
+  let cuts = (colored 97).parent
+  let comer = (grouped cuts).parent
+  assert puts cuts == 1 && (grouped cuts).x == 0 && (grouped cuts).y == 0 && (grouped cuts).radii[0] == 8 && puts comer == 2
+  assert ui.sent[int cuts].outx == 0 && ui.sent[int cuts].outy == 0 && ui.sent[int comer].outx == 40 && ui.sent[int comer].outy == 20
+  assert (grouped comer).x == (settled comer).x + 40 && (grouped comer).y == (settled comer).y + 20
+  let bare = (colored 98).parent
+  let barer = (grouped bare).parent
+  assert puts bare == 1 && (grouped bare).flags == scene.NODE_SCROLL && (grouped bare).x == 0 && (grouped bare).y == 0 && puts barer == 2 && (grouped barer).flags == scene.NODE_OPACITY
+  assert (grouped barer).x == (settled barer).x + 40 && (grouped barer).y == (settled barer).y + 20
+  assert ui.sent[int bare].outx == 0 && ui.sent[int bare].outy == 0 && ui.sent[int barer].outx == 40 && ui.sent[int barer].outy == 20
+  frame ()
+  assert ui.sent[int bare].outx == 0 && ui.sent[int bare].outy == 0 && ui.sent[int barer].outx == 40 && ui.sent[int barer].outy == 20
+  assert ui.sent[int cuts].outx == 0 && ui.sent[int cuts].outy == 0 && ui.sent[int comer].outx == 40 && ui.sent[int comer].outy == 20
+  late = false
+  print "uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in from where its box says\n"
+}
+
+-- The last put of the GROUP whose id is id in the last description's
+-- records: where a group that came in stays.
+fn settled id u32 -> std.scene.Node = {
+  var n = grouped id
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].id == id then n = records[i].n
+  }
+  n
+}
+
+-- The group a description put under node p.
+fn within p u32 -> std.scene.Node = {
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].n.parent == p then return records[i].n
+  }
+  panic "uilibrary: FAILED: no group was put under that node\n"
+}
+
+-- Whether the last description left the group id alone, neither put
+-- nor deleted, and put nothing that is to go out (NODE_EXIT), and the
+-- kit still has it going out 40 units to the right.
+fn untouched id u32 -> bool = {
+  for i in 0..count {
+    if records[i].id == id || !records[i].remove && records[i].n.flags & std.scene.NODE_EXIT != 0 then return false
+  }
+  std.ui.sent[int id].live && std.ui.sent[int id].shown && std.ui.sent[int id].outx == 40
+}
+
+-- How many times the last description put node id.
+fn puts id u32 -> int = {
+  var times = 0
+  for i in 0..count { if !records[i].remove && records[i].id == id then times = times + 1 }
+  times
+}
+
+-- How many levels down the scene the kit counts the box whose color
+-- is c.
+fn deep c u64 -> int = {
+  use std.ui
+  for i in 0..ui.count {
+    if ui.els[i].kind == ui.BoxElement && ui.els[i].b.color == c then return ui.els[i].depth
+  }
+  panic "uilibrary: FAILED: no box of that color was described\n"
+}
 
 -- A record a description sent. The kit's ids are a ring of 4,096: the
 -- last test takes 4,000, gives them back and takes 4,000 again, which
@@ -49,6 +475,7 @@ global again bool = false
 global room int = 10
 global grabs bool = false
 global typed std.ui.Field
+global typedtext arr 64 byte = arr 64 byte
 global listkey int = 5
 global long buffer 131072 byte = buffer 131072 byte
 global hovers u64 = 32
@@ -73,6 +500,13 @@ global menus int = 0
 global plain bool = false
 global wrap bool = false
 global odd bool = false
+global nofade bool = false
+global clipped bool = false
+global edged bool = false
+global late bool = false
+
+-- Whether mode 44's things are described in a shimmer's block.
+global lit bool = false
 
 -- The surface a description's first record is to be followed by the
 -- end of, as a full ring has the kit hear a message while it writes
@@ -100,6 +534,10 @@ fn main = {
   manymenus ()
   lifts ()
   fifth ()
+  fades ()
+  shells ()
+  shimmers ()
+  images ()
 }
 
 -- A description of the window, its records kept.
@@ -432,6 +870,126 @@ fn more = {
       ui.key 5
       ui.rect ui.Box { w = 1, h = 1, color = 91 }
     }
+  } else if mode == 42 then {
+    ui.box ui.Box { w = 100, pad = 4, color = 60, fade = (if odd then 0.25 else 0.5) } {
+      ui.rect ui.Box { w = 10, h = 10, color = 61 }
+    }
+    ui.box ui.Box { w = 100, pad = 4, color = 62 } { ui.rect ui.Box { w = 10, h = 10, color = 63 } }
+    ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, square = ui.TOP, color = 64, fade = 0.25 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 65 }
+    }
+    ui.box ui.Box { w = 100, h = 40, scroll = true, radius = 6, color = 66, fade = 1 } {
+      ui.rect ui.Box { w = 10, h = 100, color = 67 }
+    }
+    ui.box ui.Box { w = 100, h = 40, clip = true, color = 68 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 69 }
+    }
+    let _ = ui.press 70 ui.Box { w = 100, h = 20, color = 70, hover = 99, fade = 0.5 } { _ => }
+    let _ = ui.press 71 ui.Box { w = 100, h = 20, clip = true, color = 71, hover = 99, fade = 0.5 } { _ => }
+    let _ = ui.press 72 ui.Box { w = 100, h = 20, scroll = true, color = 72, hover = 99, fade = 0.5 } { _ => }
+    ui.box ui.Box { w = 100, pad = 4, color = 73, fade = (if nofade then 0 else 0.5) } {
+      ui.rect ui.Box { w = 10, h = 10, color = 74, curve = scene.EaseOut, duration = 300 }
+    }
+    let _ = ui.press 94 ui.Box { w = 100, h = 20, color = 94, hover = 99, fade = 0.5, curve = scene.EaseOut, duration = 300, exitx = (if odd then 60 else 40), exity = 20 } { _ =>
+      ui.rect ui.Box { w = 4, h = 4, color = 95 }
+    }
+    ui.box ui.Box { w = 100, h = 20, color = 100, curve = scene.EaseOut, duration = 300 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 101 }
+    }
+    let _ = ui.press 102 ui.Box { w = 100, h = 20, color = 102, hover = 99 } { _ =>
+      ui.rect ui.Box { w = 4, h = 4, color = 103 }
+    }
+    ui.box ui.Box { w = 100, h = 20, scroll = true, color = 104 } {
+      ui.rect ui.Box { w = 4, h = 40, color = 105 }
+    }
+    ui.box ui.Box { w = 100, h = 20, color = 106, fade = 0.5, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 107 }
+    }
+    ui.box ui.Box { w = 100, h = 20, color = 108, fade = 0.5, curve = scene.EaseOut, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 109 }
+    }
+    ui.box ui.Box { w = 100, h = 4 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 112 }
+      ui.box ui.Box { w = 100, h = ui.FILL, clip = true, color = 110, fade = 0.5 } {
+        ui.rect ui.Box { w = 4, h = 4, color = 111 }
+      }
+    }
+    ui.box ui.Box { w = 100, h = 4 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 116 }
+      let _ = ui.press 113 ui.Box { w = 100, h = ui.FILL, clip = true, color = 113, hover = 99 } { _ =>
+        ui.rect ui.Box { w = 4, h = 4, color = 114 }
+      }
+    }
+    ui.rect ui.Box { w = 100, h = 20, color = 115, curve = scene.EaseOut }
+    ui.box ui.Box { w = 100, h = 20, color = 117, fade = 0.5, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 118 }
+    }
+    ui.box ui.Box { w = 100, h = 20, clip = true, color = 120, duration = 300 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 121 }
+    }
+    ui.box ui.Box { w = 100, h = 20, clip = true, color = 125, curve = scene.EaseOut } {
+      ui.rect ui.Box { w = 4, h = 4, color = 126 }
+    }
+    ui.box ui.Box { row = true, w = 4, h = 10 } {
+      ui.rect ui.Box { w = 4, h = 10, color = 124 }
+      ui.box ui.Box { w = ui.FILL, h = 10, clip = true, color = 122 } {
+        ui.rect ui.Box { w = 4, h = 4, color = 123 }
+      }
+      ui.box ui.Box { w = ui.FILL, h = 10, color = 127, fade = 0.5 } {
+        ui.rect ui.Box { w = 4, h = 4, color = 128 }
+      }
+    }
+  } else if mode == 45 then {
+    ui.image.draw shot 40 30
+    ui.box ui.Box { w = 20, h = 10 } { ui.image.draw shot 20 10 }
+  } else if mode == 46 then {
+    ui.key 1
+    ui.box ui.Box { w = 200, h = 100, clip = inner } { ui.image.draw shot 40 30 }
+    ui.box ui.Box { w = 100, h = 20, color = 60 } {
+      for m in 0..menus {
+        ui.menu (firstmenu + m + 1) (ref opens[firstmenu + m]) ui.Box { w = 50, color = 42 } {
+          ui.rect ui.Box { w = ui.FILL, h = 10, color = 43 }
+        }
+      }
+    }
+  } else if mode == 44 then {
+    ui.text "plain" INK
+    if lit then ui.shimmer { waits () } else waits ()
+    ui.rect ui.Box { w = 10, h = 10, color = 96 }
+  } else if mode == 43 then {
+    ui.box ui.Box { w = 100, h = 40, clip = true, radius = 5, fade = 0.5 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 75 }
+    }
+    ui.show 7 false ui.Box { w = 20, h = 20, clip = true, radius = 6, fade = 0.5 }
+    ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, color = (if odd then 78 else 0), curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 77 }
+    }
+    ui.box ui.Box { w = 100, h = 40, scroll = true, color = 80, curve = scene.EaseOut, duration = 300 } {
+      ui.rect ui.Box { w = 10, h = 100, color = 81 }
+    }
+    let _ = ui.press 82 ui.Box { w = 100, h = 20, clip = true, color = 82, hover = 99 } { _ =>
+      ui.rect ui.Box { w = 10, h = 10, color = 83 }
+    }
+    let _ = ui.press 87 ui.Box { w = 100, h = 20, scroll = true, color = 87, hover = 99, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } { _ =>
+      ui.rect ui.Box { w = 10, h = 100, color = 88 }
+    }
+    ui.box ui.Box { w = 100, h = 40, scroll = true, color = 92, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 10, h = 100, color = 93 }
+    }
+    ui.box ui.Box { w = 100, h = 40, clip = clipped, scroll = late, border = (if edged then 2 else 0), bordercolor = 86, radius = 8, color = 84, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 85 }
+    }
+    ui.box ui.Box { w = 100, h = (if nofade then 100 else 40), clip = true, radius = 8, color = 76, curve = scene.EaseOut, duration = 300 } {
+      ui.rect ui.Box { w = 10, h = 10, color = 79 }
+    }
+    if late then {
+      ui.box ui.Box { w = 100, h = 40, clip = true, radius = 8, color = 96, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
+        ui.rect ui.Box { w = 10, h = 10, color = 97 }
+      }
+      ui.box ui.Box { w = 100, h = 40, scroll = true, fade = 0.5, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
+        ui.rect ui.Box { w = 10, h = 100, color = 98 }
+      }
+    }
   } else if mode == 23 then {
     ui.text "a label that stays" INK
     ui.text label[0..label.len] INK
@@ -545,7 +1103,7 @@ fn more = {
     grabs = false
     ui.memo 1 version ui.Box { w = 200 } {
       runs = runs + 1
-      let _ = ui.field 3 (ref typed) ui.Box { w = 100, h = 20 } INK
+      let _ = ui.field 3 (ref typed) typedtext ui.Box { w = 100, h = 20 } INK
     }
   } else if mode == 11 then {
     ui.list 20 ui.Box { w = 300, h = 240 } 1000 100 { i =>
@@ -802,7 +1360,10 @@ fn leaves = {
 -- What a kept block stands with: a line cut to its width keeps its
 -- dots and a box its paint, so a description that keeps it sends
 -- nothing; a list in it is asked for rows when the window grows; and a
--- field in it takes the keys a grab gives it.
+-- field in it takes the keys a grab gives it. That description runs
+-- the block twice: for the grab, and once more for the room the field
+-- has, which the layout says the first time it has the keys
+-- (std.ui.edit.roomed).
 fn stands = {
   use std.ui std.scene
   mode = 6
@@ -839,7 +1400,10 @@ fn stands = {
   assert runs == 1 && ui.focus == 0
   grabs = true
   frame ()
-  assert runs == 2 && ui.focus != 0
+  assert runs == 3 && ui.focus != 0
+  frame ()
+  assert runs == 4 && ui.focus != 0
+  ui.letgo ()
   print "uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys\n"
 }
 

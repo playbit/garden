@@ -184,11 +184,30 @@ fn chunk count int, bytes view byte -> arr byte = {
 }
 
 -- The public transfer worker and private filesystem reads can now fetch
--- concurrently. Only one operation may own edit slot 17 across a yield.
+-- concurrently. Only one operation may own edit slot 17 across a yield, and
+-- a put in pieces owns it between its requests too: from its first piece
+-- to its seal, with the tag its client chose for it, its position and the
+-- time of its last piece here.
+type Putting = rec
+  open bool,
+  tag u64,
+  pos int,
+  last MonoTime
+
 global editing bool
+global putting Putting
+
+-- A put whose pieces stopped coming gives the slot up to whoever asks next.
+const PUT_IDLE Duration = 10sec
+
+-- Whether the draft is taken: by a fetch or a seal across its yields, or
+-- by a put whose pieces still come.
+fn taken -> bool = editing && !(putting.open && monotime () - putting.last >= PUT_IDLE)
 
 fn acquire -> bool = {
-  if editing then return false
+  if taken () then return false
+  if putting.open && recordadopt FETCH_SLOT 0 < 0 then return false
+  putting = Putting { }
   editing = true
   true
 }
@@ -214,58 +233,81 @@ fn finishdraft size int, created int, modified int, expected str, live (fn -> bo
   blobs.install verified.pin true
 }
 
--- A public blob: its descriptor's two times are zero, and it is at most
--- MAP_MAX bytes, what SHARE_MAP copies whole.
-fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = fetchlive port id base true {
+-- A public blob: its descriptor's two times are zero. With put at least
+-- zero nothing is fetched: the draft holds a put's put bytes already, and
+-- the result names the blob they make.
+fn fetchpublic port opt wchan Open, id std.fs.Digest, put int -> blobs.Result = fetchlive port id "" true put {
   true
 }
 
 -- With public, only a public blob is fetched: the descriptor is judged
--- before its body is asked for.
-fn fetchlive port wchan Open, id std.fs.Digest, base str, public bool, live (fn -> bool) -> blobs.Status = {
-  if !acquire () then return blobs.Busy
-  let result = fetch port id base public { live () }
+-- before its body is asked for. A put has had the draft since its first
+-- piece, and gives it up here as a fetch does.
+fn fetchlive port opt wchan Open, id std.fs.Digest, base str, public bool, put int, live (fn -> bool) -> blobs.Result = {
+  if put < 0 && !acquire () then return blobs.Result { status = blobs.Busy }
+  let result = fetch port id base public put { live () }
   let cleared = recordadopt FETCH_SLOT 0
   release ()
-  if cleared < 0 then return blobs.failure cleared
+  if cleared < 0 then return blobs.Result { status = blobs.failure cleared }
   result
 }
 
-fn fetch port wchan Open, id std.fs.Digest, base str, public bool, live (fn -> bool) -> blobs.Status = {
-  if !live () then return blobs.Unavailable
+-- A draft with its body in it: the body's size and the blob's two times.
+type Fetched = rec
+  status blobs.Status,
+  size int,
+  created int,
+  modified int
+
+-- The seal of a fetched body and of a put's is this one call: its hash
+-- yields, so each place that calls it carries its own copy of the code.
+fn fetch port opt wchan Open, id std.fs.Digest, base str, public bool, put int, live (fn -> bool) -> blobs.Result = {
+  var got = Fetched { size = put }
+  if put < 0 then {
+    if let provider = port then got = receive provider id base public {
+      live ()
+    } else got.status = blobs.Unavailable
+  }
+  if got.status != blobs.Ok then return blobs.Result { status = got.status }
+  finishdraft got.size got.created got.modified (if put < 0 then id[0..32] else id[0..0]) {
+    live ()
+  }
+}
+
+fn receive port wchan Open, id std.fs.Digest, base str, public bool, live (fn -> bool) -> Fetched = {
+  if !live () then return Fetched { status = blobs.Unavailable }
   var meta = object (clone port) id blobs.HEADER base
-  if meta.status != blobs.Ok then return meta.status
-  if meta.base.len == 0 || base.len != 0 && !blobs.same base meta.base then return blobs.Integrity
+  if meta.status != blobs.Ok then return Fetched { status = meta.status }
+  if meta.base.len == 0 || base.len != 0 && !blobs.same base meta.base then return Fetched { status = blobs.Integrity }
   var d = arr 64 byte
   if let input = meta.body then {
     let read = receivebody input d.len { pos bytes =>
       for i in 0..bytes.len { d[pos + i] = bytes[i] }
       blobs.Ok
     }
-    if read != blobs.Ok then return read
-  } else return blobs.Unavailable
-  if !blobs.same (sha256 d) id || !blobs.same d[0..8] "GRDNBLB1" then return blobs.Integrity
+    if read != blobs.Ok then return Fetched { status = read }
+  } else return Fetched { status = blobs.Unavailable }
+  if !blobs.same (sha256 d) id || !blobs.same d[0..8] "GRDNBLB1" then return Fetched { status = blobs.Integrity }
   let size = load int d 8
-  if size < 0 then return blobs.Integrity
-  if size > blobs.CAPACITY - blobs.HEADER then return blobs.Full
-  if public && (size > MAP_MAX || load int d 16 != 0 || load int d 24 != 0) then return blobs.Integrity
+  if size < 0 then return Fetched { status = blobs.Integrity }
+  if size > blobs.CAPACITY - blobs.HEADER then return Fetched { status = blobs.Full }
+  if public && (load int d 16 != 0 || load int d 24 != 0) then return Fetched { status = blobs.Integrity }
   let digest = try decode std.fs.Digest d[32..64]
-  if !live () then return blobs.Unavailable
+  if !live () then return Fetched { status = blobs.Unavailable }
   var data = object port digest size meta.base
-  if data.status != blobs.Ok then return data.status
-  if !blobs.same meta.base data.base then return blobs.Integrity
+  if data.status != blobs.Ok then return Fetched { status = data.status }
+  if !blobs.same meta.base data.base then return Fetched { status = blobs.Integrity }
   if let input = data.body then {
     let cleared = recordadopt FETCH_SLOT 0
-    if cleared < 0 then return blobs.failure cleared
+    if cleared < 0 then return Fetched { status = blobs.failure cleared }
     let read = receivebody input size { pos bytes =>
       if !live () then return blobs.Unavailable
       let appended = recordedit FETCH_SLOT (blobs.HEADER + pos) bytes
       if appended < 0 then blobs.failure appended else blobs.Ok
     }
-    if read != blobs.Ok then return read
-    return (finishdraft size (load int d 16) (load int d 24) id { live () }).status
+    return Fetched { read, size, load int d 16, load int d 24 }
   }
-  blobs.Unavailable
+  Fetched { status = blobs.Unavailable }
 }
 
 fn receivebody input rchan arr byte, size int, append (fn int, str -> blobs.Status) -> blobs.Status = {

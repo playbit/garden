@@ -60,6 +60,14 @@
 /* How far inside the display's edges the compositor keeps a surface, in
  * units: a menu at an edge is still seen to end. */
 #define SCENE_SURFACE_EDGE 4.0f
+/* A canvas's display list at most, a quarter of the ring: 1,365 boxes, a
+ * chart's marks, in a record the ring takes at any head once the
+ * compositor has read what was before it, with room beside it for the
+ * frame's other records. And the lists of one client's canvases in all,
+ * as much as its ring: what the compositor keeps of each client's draws
+ * beside its nodes. */
+#define SCENE_LIST_MAX   SYS_U64(0x40000)
+#define SCENE_LISTS_SIZE SYS_U64(0x100000)
 
 /* ---- The home ---------------------------------------------------------------
  * The flag of init's CLIENT message to the compositor (cell/sys.h,
@@ -70,7 +78,7 @@
 
 /* ---- Nodes ---------------------------------------------------------------- */
 
-#define SCENE_NODE_GROUP 1 /* moves, scrolls and optionally clips its children */
+#define SCENE_NODE_GROUP 1 /* moves, scrolls, clips and fades its children ("Scopes") */
 /* BOX: a rectangle of w x h with four corner radii. Its fill is its paint
  * and its border a band of border units inside its edge, in
  * border_color, over the fill. A radius is cut to half the shorter side.
@@ -99,15 +107,15 @@
  * after every tile, from the surface's place, which is its parent's origin
  * and scroll and its own x, y, as any node's: the group it hangs from is
  * its parent. Only the display clips it: no group around it, not its
- * client's tile, nor a CELL node's size and corners. w x h, neither zero,
- * is the rectangle the compositor keeps on the display: a surface that
- * would pass an edge is moved to be SCENE_SURFACE_EDGE inside it, the
- * left and the top edge first when it is longer than the display. What is
- * under it is not clipped to the rectangle, so a shadow may lie around
- * it. The rectangle takes the pointer as a node that says INPUT does,
- * behind the nodes under it that say so. A surface under a surface is
- * drawn after it: a menu's menu. flags is zero. A client has
- * SCENE_SURFACES_MAX at most.
+ * client's tile, nor a CELL node's size and corners; and no group around it
+ * fades it (below, "Scopes"). w x h, neither zero, is the rectangle the
+ * compositor keeps on the display: a surface that would pass an edge is
+ * moved to be SCENE_SURFACE_EDGE inside it, the left and the top edge first
+ * when it is longer than the display. What is under it is not clipped to
+ * the rectangle, so a shadow may lie around it. The rectangle takes the
+ * pointer as a node that says INPUT does, behind the nodes under it that
+ * say so. A surface under a surface is drawn after it: a menu's menu. flags
+ * is zero. A client has SCENE_SURFACES_MAX at most.
  *
  * Surfaces. One chain of them is open on a display: a new surface ends
  * every surface, any client's, that it is not under. An ended surface is
@@ -132,6 +140,17 @@
  * keeps the pointer until it is up, and a key held since then goes on to
  * its client (docs/m5.md 4). */
 #define SCENE_NODE_SURFACE 7
+/* CANVAS: a rectangle of w x h that shows what its program draws in it
+ * freely: the draws of its display list, in the list's order, each from
+ * the node's origin, clipped to w x h. The list is the node's, given by
+ * a record of its own (SCENE_RECORD_NODE_LIST) and replaced whole by
+ * the next: a canvas with none draws nothing, and a put of the node
+ * that moves or sizes it keeps the list. A draw has no id, no state and
+ * no motion and takes no input: the canvas takes the pointer by its
+ * rectangle, as a box does, where it says INPUT. A canvas with more
+ * than one draw is taken to draw over itself, so one inside a group
+ * with an opacity is in that group's picture ("Scopes"). */
+#define SCENE_NODE_CANVAS 8
 struct scene_placement {
     uint32_t id;
     int32_t  x, y; /* baseline origin in 26.6 units from the node's top left */
@@ -147,11 +166,37 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * line. No one checks the bytes: whoever shows them quotes them. A program
  * says of a secret what it shows of it. */
 
-/* A box's paint: what fills it. */
+/* A box's or a glyph run's paint: what fills it. */
 #define SCENE_PAINT_COLOR 0 /* color */
-/* The part of an image resource that source names, drawn over the box:
- * each pixel of the display takes the mean of the image's it covers. */
+/* A box's. The part of an image resource that source names, drawn over
+ * the box: each pixel of the display takes the mean of the image's it
+ * covers. */
 #define SCENE_PAINT_IMAGE 1
+/* What the effect that effect names makes of color, of the four numbers
+ * of source, of seed and of the scene's time: a box's with no blur, or
+ * that of a glyph run of Inter's. The scene draws it anew at every tick
+ * of its display while the node shows and the effect changes with time,
+ * and tells the client nothing of that. An effect not of the catalog,
+ * and numbers its entry does not take, are refused. */
+#define SCENE_PAINT_EFFECT 2
+
+/* The catalog of effects (docs/ui_plan.md 3.7).
+ *
+ * Bands of light that go from left to right over the display, a wave,
+ * of which a shape shows what falls on it. The shape is filled with
+ * color at source[2] of its alpha, 0 to 1, and at a band's middle at
+ * source[3] of it, in a straight line between over a quarter of a
+ * wavelength either side: half of the wave is band. The wave is
+ * source[1] units long, 1 to 65,536, and one length of it passes a
+ * point in source[0] seconds, 0.125 to 64, to the nearest whole number
+ * of the display's ticks and one at least, so that its frames are that
+ * many and no more. Where the bands are is the display's and the time's
+ * and no shape's own: a band's middle is at x 0 when a period begins by
+ * the scene's time, so that every shape of one period, length and seed
+ * shows one wave, the rows of a text among them. A seed puts a shape's
+ * wave seed / 2^32 of a length on. With source[2] and source[3] the
+ * same nothing changes with time. */
+#define SCENE_EFFECT_SHIMMER 1
 
 #define SCENE_NODE_INPUT \
     0x1 /* the node and its subtree take pointer and key events (docs/m5.md 4) */
@@ -196,22 +241,84 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 #define SCENE_NODE_QUIET 0x10
 /* group: what is under it shows its states together (below, "States"). */
 #define SCENE_NODE_STATES 0x20
+/* group: its color's alpha is its opacity (below, "Scopes"). */
+#define SCENE_NODE_OPACITY 0x40
 
-/* Motion. A put of a node that is already there moves each thing of it
- * the put changes, by the put's curve: its position, its size, its
- * scroll, its radii, and its two colors, which move premultiplied.
- * Whatever the put leaves as it was goes on as it was going. Time is the
- * display's ticks: a tick's number decides what a frame shows, so a
- * frame that came late skips what it missed and stretches nothing. A put
- * to what is moving starts from where it is, and a spring from how fast
- * it is going too. What has come to rest is at the put's value, to the
- * bit, and a scene at rest draws no frame. A new node, and CURVE_NONE,
- * are there at once. A motion carries no number past twice
+/* Scopes. A group shows what is under it inside its clip and at its
+ * opacity.
+ *
+ * A group that clips, w and h both nonzero, clips to its radii too:
+ * each is cut to half the shorter side, as a box's, and in a corner the
+ * radii cut off the pointer reaches what is behind the group, as a
+ * wheel does over a group that scrolls. The radii move with a put's
+ * curve, as a box's do. A group that does not clip has none: its radii
+ * are zero. A group's scroll bars end short of its round corners.
+ *
+ * A group that says SCENE_NODE_OPACITY has an opacity, the alpha of its
+ * color, whose other three numbers are zero; a group that does not say
+ * so has no color. What is under the group, less a SURFACE and what is
+ * under that, is shown as one thing at that opacity: a node that covers
+ * another under the group covers it as it does at full opacity, and
+ * neither shows through the other, as each would were its own color's
+ * alpha lowered. A GLYPH_RUN is one thing of these: where two glyphs of
+ * one run overlap they show through each other, as they do when the
+ * run's own ink has an alpha, unless the group is drawn onto a texture
+ * (below), where they do not. The opacity moves with a put's curve, as
+ * a color does. It changes nothing of the input: a group at opacity 0
+ * takes the pointer as it does at 1.
+ *
+ * What it costs. The compositor draws what is under a group onto a
+ * texture of its own, and that texture in its place, only where the
+ * picture needs it: for a group whose opacity is under 1 and not 0, and
+ * that is under no group whose opacity is 0, when two of the things
+ * under it that draw overlap, or when they are more than 64, which are
+ * taken to, what is under a group at 0 there being none of them, nor
+ * a group in which nothing shows; and for a group whose rounded
+ * clip is inside two others, as it does what a CELL node with radii
+ * shows inside two. Any other group's opacity is multiplied into each
+ * thing under it and its rounded clip into each thing's coverage, and
+ * a frame with no group of the first two kinds has no such texture and
+ * no pass for one.
+ *
+ * The limits are a frame's, for every scene it shows, taken in the
+ * order the nodes are drawn: 16 rounded clips for groups, and 8 such
+ * textures of 64 MiB together. A group past the clips is drawn with a
+ * square clip, and one past the textures with its opacity on each thing
+ * under it, or, where its rounded clip is inside two others, cut by
+ * those two and by its own rectangle, not its corners, and what is
+ * under it by those two and not by the corners of a group it is in
+ * there. A group whose rounded clip is inside two others and in which
+ * nothing shows takes no texture, and its corners cut the pointer all
+ * the same. What a group under one past the textures draws onto a
+ * texture of its own is cut on that texture as it was, and the
+ * texture by those two alone: a group there whose own rounded clip is
+ * inside two, and that is in no other such texture, is not cut by the
+ * corners of the two it is inside. The compositor's log says each
+ * once. A CELL node's rounded clip is not among the 16, and what its
+ * scene draws is inside its corners whatever the frame is short of:
+ * one inside two rounded clips that is past the textures, or under a
+ * group that is, is cut by its own corners and the nearer of the two,
+ * and so is the texture of a group in its scene, by each once, over
+ * what cut that group's things as they were drawn onto it. The
+ * glyphs of a COLOR_FONT are cut by a rounded clip's rectangle and not
+ * by its corners. */
+
+/* Motion. A put of a node that is already there moves each thing of it the
+ * put changes, by the put's curve: its position, its size, its scroll, its
+ * radii, and its two colors, which move premultiplied. Whatever the put
+ * leaves as it was goes on as it was going. Time is the display's ticks: a
+ * tick's number decides what a frame shows, so a frame that came late skips
+ * what it missed and stretches nothing. A put to what is moving starts from
+ * where it is, and a spring from how fast it is going too. What has come to
+ * rest is at the put's value, to the bit, and a scene at rest draws no
+ * frame. A new node, and CURVE_NONE, are there at once, and so is the
+ * position of a node a put gives another parent: where it was under the one
+ * is no place under the other. A motion carries no number past twice
  * SCENE_UNIT_MAX: it is held there. A group clips while neither of its
- * sizes is zero, so one that a motion takes to nothing clips nothing
- * from the tick its size is there, and shows what is in it whole. A
- * group that closes and is to go (SCENE_NODE_EXIT) goes at that tick
- * when its size is the last of its motions to rest.
+ * sizes is zero, so one that a motion takes to nothing clips nothing from
+ * the tick its size is there, and shows what is in it whole. A group that
+ * closes and is to go (SCENE_NODE_EXIT) goes at that tick when its size is
+ * the last of its motions to rest.
  *
  * The cubic curves are CSS's, by their two control points. A spring is
  * given by its duration, the period it would swing with were nothing
@@ -242,24 +349,25 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  *
  * A field that a node's kind does not name below is zero, as a number: a
  * binary32's negative zero is zero. */
-struct scene_node {              /* 192 bytes, then text_size bytes: UTF-8, or glyph placements */
-                                 /* and the said_size bytes they say */
-    uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
-    uint32_t parent;             /* 0 the root, or a node of this client */
-    uint32_t kind;               /* SCENE_NODE_* */
-    uint32_t order;              /* among siblings, lowest first; ties by id */
-    float    x, y;               /* from the parent's origin and scroll */
-    float    w, h;               /* group: the clip when both are nonzero; box, outline: size; */
-                                 /* glyph run: bounds; cell: the tile; surface: what is kept */
-                                 /* on the display */
-    float    radii[4];           /* box, cell: the corners' radii, from the top left clockwise */
-    uint64_t color;              /* box: a COLOR paint's fill; text, outline, glyph run: the ink */
-    uint64_t border_color;       /* box: its border's */
-    float    border;             /* box: the border's width; 0 for none */
-    uint32_t paint;              /* box: SCENE_PAINT_* */
-    float    source[4];          /* IMAGE paint: the part of the image drawn, x, y, w, h */
-                                 /* in its pixels */
-    float    scroll_x, scroll_y; /* group: added to every child's position */
+struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph placements */
+                           /* and the said_size bytes they say */
+    uint32_t id;           /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
+    uint32_t parent;       /* 0 the root, or a node of this client */
+    uint32_t kind;         /* SCENE_NODE_* */
+    uint32_t order;        /* among siblings, lowest first; ties by id */
+    float    x, y;         /* from the parent's origin and scroll */
+    float    w, h;         /* group: the clip when both are nonzero; box, outline: size; */
+                           /* glyph run: bounds; cell: the tile; surface: what is kept */
+                           /* on the display */
+    float    radii[4];     /* box, cell, group: the corners' radii, from the top left clockwise */
+    uint64_t color;        /* box: a COLOR paint's fill; text, outline, glyph run: the ink; */
+                           /* group: with SCENE_NODE_OPACITY, its opacity as the alpha */
+    uint64_t border_color; /* box: its border's */
+    float    border;       /* box: the border's width; 0 for none */
+    uint32_t paint;        /* box, glyph run: SCENE_PAINT_* */
+    float    source[4];    /* IMAGE paint: the part of the image drawn, x, y, w, h */
+                           /* in its pixels; EFFECT paint: the effect's numbers */
+    float    scroll_x, scroll_y;   /* group: added to every child's position */
     float    content_w, content_h; /* SCROLL: the content's size */
     float    em;                   /* glyph run: the em's size in units, 1..256 */
     uint32_t weight;       /* glyph run: Inter's F2DOT14 weight + 16384; 0 for a color font */
@@ -273,20 +381,25 @@ struct scene_node {              /* 192 bytes, then text_size bytes: UTF-8, or g
     uint32_t said_size;    /* glyph run: the payload's last bytes, the UTF-8 it shows; else zero */
     float    blur;         /* box, COLOR paint, no border: its Gaussian's standard deviation; */
                            /* 0 for a box with an edge */
-    uint32_t reserved[4];  /* zero: what docs/ui_plan.md's later steps name */
+    uint32_t effect;       /* EFFECT paint: SCENE_EFFECT_*; else zero */
+    uint32_t seed;         /* EFFECT paint: what its effect makes of it; else zero */
+    uint32_t reserved[2];  /* zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
  * The compositor writes its whole scene into the first SCENE_PICTURE bytes
- * of the tree object init gave it, after every composite: the header,
- * count records, and the frame number once more right after the last
- * record. A reader takes the header, the records and that trailer; the
- * same frame at both ends is a whole snapshot, else it reads again.
+ * of the tree object init gave it, after every composite but one that
+ * only an effect's time made another frame, which the tree has nothing
+ * of: the header, count records, and the frame number once more right
+ * after the last record. A reader takes the header, the records and
+ * that trailer; the same frame at both ends is a whole snapshot, else it
+ * reads again.
  * While a write is under way the header's frame is 0 and the rest of the
  * header is the last whole tree's, written again just before the frame:
  * a header all zero, as init clears it, is a tree not written yet.
  * Positions are on the display, as the frame drew them: a node's origin
- * after its tile, its ancestors and their scrolls, and its motion. */
+ * after its tile, its ancestors and their scrolls, and its motion. A
+ * canvas is one record, its rectangle: its draws are not in the tree. */
 #define SCENE_TREE_NODES_MAX 8192 /* records that fit SCENE_PICTURE with the header and trailer */
 /* A record's tile for a client the home does not show: it comes after the
  * clients shown, each node not visible, its origin from 0, 0. */
@@ -332,11 +445,18 @@ struct scene_tree_node {   /* 504 bytes */
  * object after the tree: when the scene comes to rest after a frame, the
  * compositor draws it once more, a pixel a unit of the display, and
  * reads it back into the rows, h of them, pitch bytes apart, w * 8 of
- * each the pixels: premultiplied RGBA16Float, linear extended Display P3. Its
+ * each the pixels: premultiplied RGBA16Float, linear extended Display P3.
+ * An effect that changes with time has a frame at every tick while it
+ * shows: the scene rests then when nothing else changes, and its picture
+ * is one of those frames, the effect as it was at it. Its
  * frame is the frame it is a picture of, the tree's numbering, and is 0
- * while the rows are written. A nonzero w with frame 0 means a picture is
- * pending. The compositor publishes that state before presenting offscreen.
- * A reader takes
+ * while the rows are written. A tree written among an effect's frames
+ * for what changed no pixel, the present of a client the home does not
+ * show, gives a picture taken since the last change of a pixel its
+ * frame: the picture is of that frame too, but for the effect's time.
+ * Until that picture is taken the tree is ahead, as after any change.
+ * A nonzero w with frame 0 means a picture is pending. The compositor
+ * publishes that state before presenting offscreen. A reader takes
  * the header, the rows it wants and the frame once more: the same frame
  * both times is a whole picture. Without a window the compositor writes
  * it after every frame when there is a tree; at unit scale it reads the
@@ -346,7 +466,8 @@ struct scene_tree_node {   /* 504 bytes */
 #define SCENE_PICTURE_MAX  (SYS_TREE_SIZE - SCENE_PICTURE_ROWS) /* the rows' bytes at most */
 
 struct scene_picture { /* 32 bytes */
-    uint64_t frame;    /* the frame it is a picture of; 0 while the rows are written */
+    uint64_t frame;    /* the frame it is a picture of, or a later one of the same */
+                       /* pixels but an effect's; 0 while the rows are written   */
     uint32_t w, h;     /* the display: w is 0 while there is no picture */
     uint32_t pitch;    /* bytes from a row to the next: w * 8 up to a multiple of 256 */
     uint32_t reserved;
@@ -366,6 +487,7 @@ struct scene_ring {
 #define SCENE_RECORD_NODE_DELETE 2 /* a uint32_t id: the node and its subtree go */
 #define SCENE_RECORD_PAD         3 /* nothing: fills the ring to its end */
 #define SCENE_RECORD_NODE_STATE  4 /* a struct scene_state: how a node looks in a state */
+#define SCENE_RECORD_NODE_LIST   5 /* a struct scene_list and its draws: what a canvas shows */
 
 /* States. A node that takes input is hovered while the pointer is on it,
  * and pressed while a button that went down on it is held; while one is
@@ -409,6 +531,34 @@ struct scene_state {    /* 40 bytes */
     uint32_t reserved;  /* zero */
     uint64_t color;     /* as a node's */
     float    source[4]; /* as a node's */
+};
+
+/* Display lists. A list is draws alone, in order: what a node is without
+ * an id, a parent, an order and a motion (docs/ui_plan.md 3.2). Each is
+ * a struct scene_node and the text_size bytes after it, the two padded
+ * to 16, so a draw is at a multiple of 16 from the list's start. A draw
+ * is a BOX or a GLYPH_RUN of the bundled face, of a COLOR paint each (a
+ * run that is a node may be of an EFFECT paint, a run's draw not), with
+ * the fields a node of its kind has and those it may carry: its x, y
+ * are from the canvas's origin, and its id, parent, order, flags, curve
+ * and duration_ms are zero, as every field its kind does not name is.
+ * A run is placements alone: its said_size is zero, a draw being in no
+ * record of the tree. The compositor keeps a copy: the record's bytes
+ * are the client's again once it has read them. An empty list, size 0,
+ * is no draws. A canvas's delete, or a put of it as another kind, takes
+ * its list.
+ *
+ * A list that is refused leaves the canvas the list it had. The reason
+ * is ID for a list of no node; KIND for a node that is no canvas, and
+ * for a draw that is no box and no glyph run, or of a paint that is no
+ * COLOR; TEXT for
+ * a list past SCENE_LIST_MAX, one that is no whole number of draws, or
+ * a run that says something; FULL for one that takes the client's lists
+ * past SCENE_LISTS_SIZE; and what a node of a draw's fields would be
+ * refused with. */
+struct scene_list { /* 8 bytes, then size bytes of draws */
+    uint32_t id;    /* the node, which is there and a CANVAS */
+    uint32_t size;  /* the draws' bytes: 0..SCENE_LIST_MAX, a whole number of draws */
 };
 
 struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
@@ -465,24 +615,68 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_NEXT 11
 #define SCENE_MSG_ENDED \
     12 /* compositor to client: a surface of its was ended (SCENE_NODE_SURFACE) */
+/* Client to compositor: the resource whose hash resource.hash is, which
+ * the client sent, is the client's no more. A resource is its bytes: a
+ * RESOURCE of a hash the client holds is the one it holds, and one
+ * RELEASE lets it go however often it was sent. A record of the
+ * client's that names it and is read after the RELEASE, which is at the
+ * client's next PRESENT for every record not read by then, is refused
+ * as naming one the client did not send. The client may send it again,
+ * which makes it the client's as before. The compositor keeps it for
+ * the nodes of the client's that name it already, one that is going out
+ * by a motion among them, and it counts against the client's room
+ * (SCENE_RESOURCE_MAX, SCENE_RESOURCE_SIZE_MAX) until the compositor
+ * finds no such node. It looks at the RELEASE and at each PRESENT of
+ * the client's after, and at no other time: a resource whose last node
+ * went out by a motion is held until the client's next PRESENT. So a
+ * client that shows a new image in an old one's place sends the new,
+ * puts the node with its name, and lets the old go, in any order before
+ * its PRESENT. Both are the client's until that PRESENT, so the two
+ * together fit its room: an image of more than half of
+ * SCENE_RESOURCE_SIZE_MAX is let go, and a frame without it presented,
+ * before the next is sent. A hash the client did not send, or has let
+ * go, is refused (SCENE_REFUSED_RESOURCE, SCENE_REASON_RESOURCE). A
+ * resource the client never lets go is held until its cell is gone. */
+#define SCENE_MSG_RELEASE 13
+/* Client to compositor: a GPU stream of the client's own, please, with
+ * which it draws what it sends as an image (docs/m7.md 4). The message
+ * brings the SEND end of a Channel in its reply slot, and the answer
+ * comes there, a struct gpu_grant (cell/gpu.h), and never among the
+ * compositor's messages: with the client's end of a Channel to the gpu
+ * cell, on which it is a client of that cell as any; or with the reason
+ * there is none. The compositor does not make the stream and never holds
+ * it. It vouches for the client to the gpu cell (GPU_NOTE_MINT), which
+ * answers the client; or it answers itself, with GPU_GONE_NO_SERVICE,
+ * when it has no gpu cell to ask or the client asked before: a client
+ * has one stream in its life, so that the gpu cell's places
+ * (GPU_STREAMS_MAX) are not one client's to take. Neither answer waits
+ * for the client: the gpu cell's pends on the Channel until it is taken,
+ * and the compositor's is lost unless it can be taken at once, as by a
+ * client that stands on its end or has a credit out there, or by a
+ * Channel with room. A GPU with no reply slot is dropped with a line. A
+ * client that ends closes its stream. */
+#define SCENE_MSG_GPU 14
 
 /* What a client sends the compositor, each kind in one layout, so that a
  * compositor in the language receives them as one record (docs/lang.md 3,
  * "Messages are flat"): RING with the ring's object, READ, in the slot;
  * RESOURCE with the resource, and the object that holds its bytes, READ,
- * in the slot; PRESENT, NEXT and the INFO request with the kind alone; KEYS,
+ * in the slot; RELEASE with the resource's hash in resource.hash and the
+ * rest of it zero; PRESENT, NEXT and the INFO request with the kind alone; KEYS,
  * the home's alone (SCENE_CLIENT_HOME), with the cell whose client the
  * keys go to from then on, as a press there would give them, or
  * SCENE_KEYS_HOME for the home: one whose client is not there yet has
  * them when it comes, unless a press gave them elsewhere first, and one
- * the home does not show hears none until it is shown. The rest is
+ * the home does not show hears none until it is shown; GPU with the
+ * Channel its answer goes on, SEND, in the reply slot. The rest is
  * zero. */
 #define SCENE_KEYS_HOME 0xFFFFFFFF
 struct scene_msg_client {
     uint32_t              kind;
     uint32_t              cell;     /* KEYS */
-    struct scene_resource resource; /* RESOURCE */
+    struct scene_resource resource; /* RESOURCE; RELEASE, its hash */
     struct sys_cap_slot   object;   /* RING, RESOURCE: the object, tagged */
+    struct sys_cap_slot   reply;    /* GPU: the Channel the answer goes on, SEND, tagged */
 };
 
 /* The INFO reply, the compositor's first message to a client; and, sent
@@ -561,7 +755,7 @@ struct scene_msg_ended { /* 8 bytes */
 };
 
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
-#define SCENE_REFUSED_RESOURCE 2 /* seq is 0; the bytes did not hash to the name */
+#define SCENE_REFUSED_RESOURCE 2 /* seq is 0; a RESOURCE or a RELEASE, and nothing says which */
 #define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made; a RING */
                                  /* without its object, with one that is no ring of        */
                                  /* SCENE_RING_SIZE, or a second; a PRESENT before the ring */
@@ -580,13 +774,18 @@ struct scene_msg_refused {
                                 /* or a CELL node over children                          */
 #define SCENE_REASON_KIND 3     /* an unknown kind, flag, paint or curve; a field set that the */
                                 /* node's kind does not name                             */
-#define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
+#define SCENE_REASON_RESOURCE 4 /* a hash this client did not send or has let go, or of the */
+                                /* wrong kind                                              */
 #define SCENE_REASON_TEXT 5   /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
+                              /* or, for a list, SCENE_LIST_MAX and a whole number of draws    */
 #define SCENE_REASON_HASH 6   /* the resource's bytes do not hash to its name */
 #define SCENE_REASON_FULL 7   /* no room for one more resource, or for its bytes (SIZE_MAX); a */
-                              /* surface more than SCENE_SURFACES_MAX */
+                              /* surface more than SCENE_SURFACES_MAX; a list that takes the  */
+                              /* client's past SCENE_LISTS_SIZE */
 #define SCENE_REASON_SOURCE 8 /* an IMAGE paint's source is empty or outside the image; a glyph */
-                              /* run's em, weight or a glyph of it is not the font's       */
+                              /* run's em, weight or a glyph of it is not the font's; an    */
+                              /* EFFECT paint's effect is not of the catalog, its source is */
+                              /* not numbers its effect takes, or it is on a color font's run */
 #define SCENE_REASON_CELL 9   /* a CELL node from a client that is no home, of the home's own */
                               /* cell, or of a cell another node of the home's shows   */
 #define SCENE_REASON_COLOR  10 /* non-finite RGB in a node or image */
@@ -643,13 +842,16 @@ char cell_key_char(uint32_t code, uint32_t modifiers);
 
 _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(offsetof(struct scene_node, blur) == 172, "a node's blur is at 172");
+_Static_assert(offsetof(struct scene_node, effect) == 176, "a node's effect is at 176");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
+_Static_assert(sizeof(struct scene_list) == 8, "a list's header is 8 bytes");
 _Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
 _Static_assert(
-    sizeof(struct scene_msg_client) == 96 && offsetof(struct scene_msg_client, object) == 80,
-    "a client's message is a kind, a resource and the slot after them");
+    sizeof(struct scene_msg_client) == 112 && offsetof(struct scene_msg_client, object) == 80
+        && offsetof(struct scene_msg_client, reply) == 96,
+    "a client's message is a kind, a resource and the two slots after them");
 _Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 bytes");
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");

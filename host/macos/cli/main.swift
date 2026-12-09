@@ -563,11 +563,9 @@ do {
         // blob, their Blob ID printed; garden blob read <id>: its bytes on standard output.
         guard rest.count == 2, rest[0] == "put" || rest[0] == "read" else { throw Failure("garden blob put <file> | garden blob read <id>") }
         if rest[0] == "put" {
-            let data: Data? = rest[1] == "-" ? FileHandle.standardInput.readDataToEndOfFile() : FileManager.default.contents(atPath: rest[1])
-            guard let data else { throw Failure("\(rest[1]): cannot read the file") }
-            try withConnection(instance) { c in say(try blobPut(c, [UInt8](data))) }
+            try withConnection(instance) { c in say(try blobPutFile(c, rest[1]).id) }
         } else {
-            try withConnection(instance) { c in FileHandle.standardOutput.write(Data(try blobRead(c, rest[1]))) }
+            try withConnection(instance) { c in try blobRead(c, rest[1]) { FileHandle.standardOutput.write(Data($0)) } }
         }
     case "fs":
         // garden fs put <file> <path>: the file sealed at the path, with zero

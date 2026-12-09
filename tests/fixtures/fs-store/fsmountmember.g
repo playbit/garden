@@ -286,8 +286,9 @@ fn fileclient phase int, tx wchan std.fs.Request, rx rchan std.fs.Reply, ready w
   let attached = try recv rx
   assert attached.status == fs.Ok
   var session = fs.Session { Some tx, Some rx, false }
-  let info = fs.call session fs.Request { op = fs.GRANT_INFO }
-  assert info.status == fs.Ok && info.info.filesystem[0] == 53
+  let root = fs.lookup session 1
+  assert root.status == fs.Ok && root.info.filesystem[0] == 53
+  assert (fs.close session root.file 0 fs.RequestId { }).status == fs.Ok
   if phase == 0 then {
     savereceipt session
     closebounds session

@@ -869,6 +869,55 @@ int endpoint_pair_free(uint32_t endpoint, struct share* share) {
     return 1;
 }
 
+/* The objects bound to each blob table: a list for a Memory, named by the
+ * Memory's bound field, for as long as the Memory lives. A list with no
+ * object is free. */
+static struct {
+    uint32_t count;
+    uint32_t object[SYS_ASSET_OBJECTS_MAX];
+} bound_lists[SYS_ASSET_TABLES_MAX];
+
+int64_t object_bind(uint32_t memory, const uint32_t* objects, uint32_t count) {
+    locked();
+    struct object* o = object_at(memory);
+    if (o->kind != SYS_OBJ_MEMORY || o->bound != 0 || count == 0 || count > SYS_ASSET_OBJECTS_MAX) {
+        bug("object_bind of no Memory, of one bound already, or of no list");
+    }
+    for (uint32_t i = 0; i < SYS_ASSET_TABLES_MAX; i++) {
+        if (bound_lists[i].count != 0) {
+            continue;
+        }
+        bound_lists[i].count = count;
+        for (uint32_t j = 0; j < count; j++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
+            bound_lists[i].object[j] = objects[j];
+            object_hold(objects[j], SYS_RIGHT_READ);
+        }
+        o->bound = i + 1;
+        return 0;
+    }
+    return SYS_E_FULL;
+}
+
+int64_t object_bound(uint32_t memory, uint64_t index) {
+    locked();
+    const struct object* o = object_at(memory);
+    if (o->kind != SYS_OBJ_MEMORY || o->bound == 0 || index >= bound_lists[o->bound - 1].count) {
+        return SYS_E_INVALID;
+    }
+    return bound_lists[o->bound - 1].object[index];
+}
+
+uint32_t object_unbind(uint32_t bound, uint32_t* objects) {
+    locked();
+    if (bound == 0 || bound > SYS_ASSET_TABLES_MAX || bound_lists[bound - 1].count == 0) {
+        bug("object_unbind of no list");
+    }
+    uint32_t count = bound_lists[bound - 1].count;
+    memcpy(objects, bound_lists[bound - 1].object, count * sizeof objects[0]);
+    bound_lists[bound - 1].count = 0;
+    return count;
+}
+
 struct queue* object_queue(uint32_t index) {
     if (index >= SYS_OBJECTS_MAX || objects[index].kind != SYS_OBJ_CHANNEL) {
         bug("object_queue of something that is not an endpoint");

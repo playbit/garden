@@ -37,14 +37,9 @@ fn anchor defs str, d str, p int, coord int -> f32, f32 = {
   x + dx, y + dy
 }
 
-fn attach defs str, d str, p int, lookup int, cov int, gs view Positioned, index int, kind int, coord int -> bool = {
-  var base = index - 1
-  while base >= 0 {
-    if gs[base].invisible == 0x200D then return false
-    if gs[base].invisible == 0 && opentype.eligible defs d lookup gs[base].id && (kind == 6 || opentype.classof defs (opentype.word defs 4) gs[base].id != 3) then break
-    base = base - 1
-  }
-  if base < 0 then return false
+-- The mark at index put on glyph base, which is what it attaches to
+-- (apply), delta being the advances from base up to the mark.
+fn attach defs str, d str, p int, cov int, gs view Positioned, index int, base int, delta int, coord int -> bool = {
   let idx = opentype.coverage d (opentype.rel d p 4) gs[base].id
   if idx < 0 then return false
   let marks = opentype.rel d p 8
@@ -54,15 +49,24 @@ fn attach defs str, d str, p int, lookup int, cov int, gs view Positioned, index
   if offset == 0 then return false
   let bx, by = anchor defs d (bases + offset) coord
   let mx, my = anchor defs d (opentype.rel d marks (4 + 4 * cov)) coord
-  var delta = 0
-  for j in base..index { delta = delta + gs[j].advance }
   gs[index].dx = gs[base].dx + floorunit (bx - mx + 0.5) - delta
   gs[index].dy = gs[base].dy + floorunit (by - my + 0.5)
   true
 }
 
+-- What a mark attaches to is the nearest glyph before it that its
+-- lookup sees and, for a mark on a base (kind 4), that is no mark
+-- itself; a zero width joiner between them leaves it unattached. A
+-- lookup's subtables are of one kind, so one walk over the glyphs
+-- finds it for every mark of a lookup: seen is how far the walk is,
+-- base the glyph found so far, -1 for none, and run the advances from
+-- it up to seen. A walk back from each mark was the square of a run
+-- of marks: 7.7 s for 32,767 of them on one letter.
 fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned, coord int = {
   for lookup in plan.lookups {
+    var seen = 0
+    var base = -1
+    var run = 0
     for index in 0..gs.len {
       if gs[index].invisible != 0 || !opentype.eligible defs d lookup gs[index].id then continue
       for j in 0..opentype.word d (lookup + 4) {
@@ -82,7 +86,15 @@ fn apply defs str, d str, plan ref opentype.Plan, gs view Positioned, coord int 
           if next < gs.len && pair defs d p cov gs index next coord then break
         } else {
           assert (kind == 4 || kind == 6) && opentype.word d p == 1
-          if attach defs d p lookup cov gs index kind coord then break
+          while seen < index {
+            if gs[seen].invisible == 0x200D then base = -1 else if gs[seen].invisible == 0 && opentype.eligible defs d lookup gs[seen].id && (kind == 6 || opentype.classof defs (opentype.word defs 4) gs[seen].id != 3) then {
+              base = seen
+              run = 0
+            }
+            run = run + gs[seen].advance
+            seen = seen + 1
+          }
+          if base >= 0 && attach defs d p cov gs index base run coord then break
         }
       }
     }

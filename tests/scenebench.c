@@ -1,7 +1,11 @@
 /* tests/scenebench: the compositor's numbers (docs/m4.md 7, acceptance 10
- * and 11). Beside the compositor it shows six scenes in turn, twenty
+ * and 11). Beside the compositor it shows ten scenes in turn, twenty
  * frames each: nothing, 100 boxes, 1,000 boxes, a box painted with an
- * image the size of its tile, 50 lines of text, 100 round shadows; the frame messages say what each
+ * image the size of its tile, 50 lines of text, 100 round shadows,
+ * three of groups (cell/scene.h, "Scopes"): the 100 boxes under one at a
+ * half, under one with a rounded clip, and eight at a half of two boxes
+ * that overlap, and the 100 boxes filled by an effect
+ * (SCENE_EFFECT_SHIMMER); the frame messages say what each
  * composite cost, and the clock before each present against the frame's shown time says how long a
  * present takes to reach the screen. It also times 1,000 puts into the ring. With tests/hello
  * beside it as a busy cell, or two of them, the same numbers under load:
@@ -17,6 +21,7 @@
 #define LINES   50
 #define GLYPHS  48
 #define BOX_MAX 1000
+#define HALF    0x3800000000000000ULL /* a group's opacity of a half: its color's alpha */
 
 struct stat {
     uint64_t min, max, sum, n;
@@ -85,14 +90,16 @@ static void put(const struct scene_node* n) {
     }
 }
 
-/* count boxes of 40 x 40 spread over the tile, every other one half
- * transparent, each seen through a Gaussian of blur units with its
- * corners round by as much, a shadow as a menu casts one, or for 0 the
- * box itself. */
-static void boxes(uint32_t count, float blur) {
+/* count boxes of 40 x 40 spread over the tile, under parent, every
+ * other one half transparent, each seen through a Gaussian of blur
+ * units with its corners round by as much, a shadow as a menu casts
+ * one, or for 0 the box itself; each filled by effect, a wave of 400
+ * units that passes in two seconds, or for 0 by its color. */
+static void boxes(uint32_t count, float blur, uint32_t parent, uint32_t effect) {
     for (uint32_t i = 0; i < count; i++) {
         struct scene_node n;
         node(&n, 100 + i, SCENE_NODE_BOX);
+        n.parent = parent;
         n.x = (float)((i * 37) % (info.w - 40));
         n.y = (float)((i * 53) % (info.h - 40));
         n.w = 40;
@@ -101,6 +108,14 @@ static void boxes(uint32_t count, float blur) {
         n.blur = blur;
         for (uint32_t c = 0; c < 4; c++) {
             n.radii[c] = blur;
+        }
+        if (effect != 0) {
+            n.paint = SCENE_PAINT_EFFECT;
+            n.effect = effect;
+            n.source[0] = 2;
+            n.source[1] = 400;
+            n.source[2] = 0.4f;
+            n.source[3] = 1;
         }
         put(&n);
     }
@@ -149,15 +164,15 @@ void cell_main(const struct sys_boot_info* boot) {
     measure("an empty frame");
     /* 2 and 3. Boxes, with the time of their puts: the first thousand
      * touch the ring's pages, the second thousand are the number. */
-    boxes(100, 0);
+    boxes(100, 0, 0, 0);
     measure("100 rects");
     clear_boxes(100);
     uint64_t t0 = cell_ticks();
-    boxes(BOX_MAX, 0);
+    boxes(BOX_MAX, 0, 0, 0);
     uint64_t t1 = cell_ticks();
     clear_boxes(BOX_MAX);
     uint64_t t2 = cell_ticks();
-    boxes(BOX_MAX, 0);
+    boxes(BOX_MAX, 0, 0, 0);
     uint64_t t3 = cell_ticks();
     SAY("scenebench: NODE_PUT: ");
     put_u64((t3 - t2) * 1000000000 / cell_ticks_per_second() / BOX_MAX);
@@ -242,7 +257,66 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     /* 6. Scene 2's boxes as shadows: each fills what its Gaussian reaches,
      * and its corners take the painter's integral over a corner's notch. */
-    boxes(100, 8);
+    boxes(100, 8, 0, 0);
     measure("100 shadows of blur 8, corners of 8");
+    clear_boxes(100);
+    /* 7. Scene 2's boxes under a group at a half: more things than the
+     * compositor looks through for two that overlap, so one picture of
+     * them all, drawn first and then in their place. */
+    node(&n, 3, SCENE_NODE_GROUP);
+    n.flags = SCENE_NODE_OPACITY;
+    n.color = HALF;
+    put(&n);
+    boxes(100, 0, 3, 0);
+    measure("100 rects in a group at a half, one picture");
+    clear_boxes(100);
+    /* 8. The same under a group that clips to the tile with round
+     * corners: no picture, each box names the clip. */
+    node(&n, 3, SCENE_NODE_GROUP);
+    n.w = (float)info.w;
+    n.h = (float)info.h;
+    for (uint32_t c = 0; c < 4; c++) {
+        n.radii[c] = 16;
+    }
+    put(&n);
+    boxes(100, 0, 3, 0);
+    measure("100 rects in a group with a rounded clip");
+    clear_boxes(100);
+    if (cell_node_delete(3) <= 0) {
+        fail("NODE_DELETE of the group");
+    }
+    /* 9. Eight groups at a half, in each two boxes that overlap: eight
+     * pictures, all a frame has. */
+    for (uint32_t i = 0; i < 8; i++) {
+        node(&n, 10 + i, SCENE_NODE_GROUP);
+        n.x = (float)(8 + i * 72);
+        n.y = 8;
+        n.flags = SCENE_NODE_OPACITY;
+        n.color = HALF;
+        put(&n);
+        for (uint32_t k = 0; k < 2; k++) {
+            struct scene_node b;
+            node(&b, 100 + 2 * i + k, SCENE_NODE_BOX);
+            b.parent = 10 + i;
+            b.order = k;
+            b.x = (float)(20 * k);
+            b.y = (float)(20 * k);
+            b.w = 40;
+            b.h = 40;
+            b.color = bench_color(2 * i + k);
+            put(&b);
+        }
+    }
+    measure("8 groups at a half of two rects that overlap, 8 pictures");
+    for (uint32_t i = 0; i < 8; i++) {
+        if (cell_node_delete(10 + i) <= 0) {
+            fail("NODE_DELETE of a group");
+        }
+    }
+    /* 10. Scene 2's boxes, each filled by the catalog's shimmer: the
+     * effect's pipeline draws them, and the display ticks while they
+     * show. */
+    boxes(100, 0, 0, SCENE_EFFECT_SHIMMER);
+    measure("100 rects that shimmer");
     SAY("scenebench: done\n");
 }

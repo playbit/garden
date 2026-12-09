@@ -343,10 +343,10 @@ $(B)/divtest: cell/div.c cell/test/div_test.c $(wildcard cell/*.h lib/*.h) Makef
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
-# The readers of a blob catalog (cell/assets.h, cell/system_assets.h) on
-# the host, under ASan and UBSan: init reads one the source cell made, and
+# The readers of a blob catalog and a blob table (cell/assets.h,
+# cell/system_assets.h, cell/assets.c) on the host, under ASan and UBSan:
 # every G program with a blob reads one at its start.
-$(B)/assetstest: lib/sha256.c cell/test/assets_test.c $(wildcard cell/*.h lib/*.h) Makefile
+$(B)/assetstest: lib/sha256.c cell/assets.c cell/test/assets_test.c $(wildcard cell/*.h lib/*.h) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
@@ -717,8 +717,9 @@ sv-reachable:
 # answers to them, and tests.wgpulimits's shader, so that the tests boot
 # beside the model's store, or by run.sh, without a source cell.
 SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon-root-ca-4.der \
-    src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl src/std/paint/emoji-resolve.wgsl \
-    src/std/outline/gpu.wgsl src/std/text/colr.wgsl \
+    src/std/paint.wgsl src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl \
+    src/std/paint/emoji-resolve.wgsl src/std/outline/gpu.wgsl src/std/text/colr.wgsl \
+    src/std/fx/shimmer.wgsl src/sys/ui_gallery.wgsl \
     src/sys/llm/qwen4.wgsl src/tests/llmengine.ids src/tests/llmtok/corpus.txt \
     src/tests/wgpulimits.wgsl
 ifeq ($(TARGET),web)

@@ -757,19 +757,20 @@ commit may leave a stale ID whose owner has retired. Its next writer reuses
 the slot. A later record read, stage creation or new edit retries an incomplete
 recovery sweep and skips active writers. Reusing a slot consumes
 no archive KV pages. The filesystem permanently retains published blobs, including historical pins.
+The local archive retains physical child bytes until a collector exists.
 General tree discovery skips PRIVATE spaces. In a development fork, an
 inherited binding whose child belongs to the original archive reports
 unavailable. Resealing binds a child owned by the fork. Its children retire
 with it.
 
 A pin checks the descriptor. A whole-payload check, at seal, import and
-fetch, before a durable retention receipt, and where a public blob or a
-retained or saved revision is read by its ID, reads the manifest and one
-payload block at a time through verified snapshots. The SHA-256 covers the complete
-logical payload, including holes. Range reads split at block and extent
-boundaries. The store checks block integrity as it maps each snapshot and
-as it loads a block that a cell reads through a
-[whole-body mapping](file_system.md#mapping-a-whole-body).
+fetch, before a durable retention receipt, reads the manifest and one
+payload block at a time through verified snapshots. A public blob read by
+its ID is not checked whole again: its receipt says it was. The SHA-256 covers the complete logical
+payload, including holes. Range reads split at block and extent
+boundaries. The store checks block integrity as it maps each snapshot
+and as it loads a block that a cell reads through a [whole-body
+mapping](file_system.md#mapping-a-whole-body).
 
 The unencrypted **descriptor v1** is exactly 64 bytes.
 
@@ -819,18 +820,6 @@ and three little-endian 64-bit values to the context for authenticated
 data. They are the plaintext offset, total size and chunk length.
 The reader verifies all chunks and the original file digest before it
 publishes the decoded revision. [Encoder and reader](../src/sys/fs/privateblob.g)
-
-### Retained revisions
-
-A read session can retain the verified descriptor it selected. In the
-filesystem cell's private records the key is SHA-256 of the following
-72 bytes in order: ASCII `GRDNAPK1`, 16-byte filesystem ID, grant root
-File ID and selected File ID (each little-endian i64), and 32-byte descriptor
-ID. The value is the eight bytes `GRDNAPN1`. Reopening that pin requires
-the same live physical grant root. The root may carry an alias to a different
-file or a dangling alias. The descriptor and raw bytes are verified on retrieval.
-The append-only blob store keeps retained revisions across namespace edits.
-The local archive retains physical child bytes until a collector exists.
 
 ## Local file publications
 

@@ -473,10 +473,10 @@ let tools: [Tool] = [
          description: "What is on screen, as the compositor's scene of its last frame: the first thing to read, since it says what "
              + "is there and exactly where, a line a node, and a picture does not. A header line (the frame, the display's "
              + "size, tiles, clients, the pointer and the node under it, the focus, the grab, buttons, modifiers), then a line per "
-             + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, box, text, cell, outline, glyph-run, surface: what is drawn over everything, a menu), its origin on "
+             + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, box, text, cell, outline, glyph-run, surface: what is drawn over everything, a menu, canvas: a rectangle the program draws in freely, whose draws are no nodes), its origin on "
              + "the display, its size, the part the clip leaves visible, in units (a whole number, or one with up to two decimals), "
              + "the color of a box, text, outline or glyph-run node as 16 hex digits (AAAABBBBGGGGRRRR, binary16 linear Display P3), "
-             + "\"image\" for a box an image fills, a box's or cell's corner radius (radius r, or radii from the top left clockwise), "
+             + "\"image\" for a box an image fills, a box's or cell's corner radius, or that of a group's clip (radius r, or radii from the top left clockwise), a group's opacity when it has one (opacity o, 0 to 1), "
              + "a box's border (its width and color), the blur of a box that is a shadow, a text's string, the text a glyph-run says (the UI kit's first run of a row says the row, "
              + "a row of more than 244 bytes going on in the run after; a run that says nothing is how many glyphs it has; either "
              + "between quotes, a quote, a backslash, a control character, a line separator and a character that shows nothing in it escaped with a backslash, as \\u{200b} where it has no letter), "
@@ -1287,14 +1287,41 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file") }
         if op == "put" {
             if try a.string("id") != nil { throw RPCError(-32602, "id: read's, not put's") }
-            guard let data = FileManager.default.contents(atPath: path) else { throw Failure("\(path): cannot read the file") }
-            let put = try blobPut(try connection(try a.instance), [UInt8](data))
-            return ToolResult(lines: ["\(put): \(data.count) bytes of \(path)"], structured: ["id": put, "bytes": data.count])
+            if path == "-" { throw RPCError(-32602, "path: a file of the Mac") }
+            let put = try blobPutFile(try connection(try a.instance), path)
+            return ToolResult(lines: ["\(put.id): \(put.bytes) bytes of \(path)"], structured: ["id": put.id, "bytes": put.bytes])
         }
         guard let id = try a.string("id") else { throw RPCError(-32602, "id: the Blob ID, base58") }
-        let bytes = try blobRead(try connection(try a.instance), id)
-        guard FileManager.default.createFile(atPath: path, contents: Data(bytes)) else { throw Failure("\(path): cannot write the file") }
-        return ToolResult(lines: ["\(path): \(bytes.count) bytes of \(id)"], structured: ["bytes": bytes.count])
+        // Into a file of its own beside the destination, which takes the
+        // destination's place once every byte is there and makes the id: a
+        // read that fails leaves what path held. A link is followed, and a
+        // file that is there keeps its mode and must be one this may write.
+        var target = path
+        if let real = realpath(path, nil) {
+            target = String(cString: real)
+            free(real)
+        }
+        let mask = umask(0)
+        umask(mask)
+        var mode = 0o666 & ~mask
+        var info = stat()
+        if stat(target, &info) == 0 {
+            guard info.st_mode & S_IFMT == S_IFREG, access(target, W_OK) == 0 else { throw Failure("\(path): cannot write the file") }
+            mode = info.st_mode & 0o7777
+        }
+        var part = Array((target + ".XXXXXX").utf8CString)
+        let fd = mkstemp(&part)
+        guard fd >= 0 else { throw Failure("\(path): cannot write the file") }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let count: Int
+        do {
+            count = try blobRead(try connection(try a.instance), id) { try file.write(contentsOf: Data($0)) }
+            guard fchmod(fd, mode) == 0, rename(part, target) == 0 else { throw Failure("\(path): cannot write the file") }
+        } catch {
+            unlink(part)
+            throw error
+        }
+        return ToolResult(lines: ["\(path): \(count) bytes of \(id)"], structured: ["bytes": count])
     case "garden_threads":
         let list = try threads(try connection(try a.instance))
         return ToolResult(lines: list.map { $0.line } + ["\(list.count) threads"], structured: ["threads": list.map { $0.json }])

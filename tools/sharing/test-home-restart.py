@@ -114,6 +114,17 @@ def run(host):
             time.sleep(.1)
         raise RuntimeError(f"Home did not draw {text!r}")
 
+    def dots(count, timeout=30):
+        """Wait until Home draws a secret of `count` characters as that many dots (std.ui.latin), none of it said."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            tree = cli("tree")
+            assert typed not in tree, "account key in the scene"
+            if len(re.findall(r"box at \S+ 5x5 [^\n]*radius 2\.5", tree)) == count:
+                return
+            time.sleep(.1)
+        raise RuntimeError(f"Home did not draw the secret's {count} dots")
+
     try:
         (private / "device.secret").write_bytes(secrets.token_bytes(32))
         boot()
@@ -130,7 +141,7 @@ def run(host):
         press(strokes("alice@example.invalid"))
         label("alice@example.invalid")
         press([f"key {TAB} down", f"key {TAB} up"] + strokes(typed))
-        label("*" * 23)
+        dots(23)
         cli("input", f"key {ENTER} down", f"key {ENTER} up")
         label("alice")
         print("A restarted Home deposited the typed key with the vault and signed in", flush=True)

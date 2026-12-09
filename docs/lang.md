@@ -424,18 +424,19 @@ of a record constant.
 program reaches in bytewise order, one slot each. Two constants of one
 blob share its slot. `lang assets src <program>` prints each slot's number
 and id. The executable records each slot's id. At start init supplies one
-read-only Memory object, a blob catalog: a count, a length and an id for
-each entry, then the entries' bytes
-([layout](source-build.md#executables-with-blob-constants)). When the
+read-only Memory object
+([layouts](source-build.md#executables-with-blob-constants)). When the
 system image's public catalog, the Makefile's `SYSTEM_ASSETS`, holds every
-slot, the program maps that catalog itself. It is copied for no program
+slot, that Memory is the catalog itself: a count, a length and an id for
+each entry, then the entries' bytes. It is copied for no program
 and charged to none, and the program can read all of it: every blob in it
-is public. Otherwise the source service makes a catalog of the
-program's slots from the image's catalog and the file system's public
-blobs, and init checks every entry's bytes against its id. The runtime
-finds each slot in the catalog by its id and lends it as a slice before
+is public. Otherwise the Memory is a one-page blob table that places each
+slot in the catalog or in the file system's store, and the runtime maps
+each store blob where the store keeps it, read-only: a block of it is
+loaded when the program first reads it, and no blob is copied. The runtime
+lends each slot as a slice before
 any global initializer runs. A writable mapping ends the cell with
-`SYS_E_RIGHTS`, and a malformed catalog or one that lacks a slot with
+`SYS_E_RIGHTS`, and a malformed catalog or table or one that lacks a slot with
 `SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and a
 same-binary spawn inherits its parent's.
 [Executable blobs](file_system.md#blob-constants-in-g)
@@ -455,7 +456,7 @@ the code hash of every definition that uses the constant.
 | Blob rule | Limit and failure |
 |---|---|
 | Slots | 120 distinct blobs in one program, so that its ids fit one message. More is `E004` when the program is built. A program shared or installed by hash reaches at most 120 together with the programs it names. |
-| Bytes | All slots of a program share one read-only mapping. A public blob is at most 536,870,848 bytes, what the file system copies whole into one Memory. [Memory bounds it sooner](file_system.md#blob-constants-in-g). |
+| Bytes | A put and a read take a blob as large as the store has room for, [a piece at a time](file_system.md#blob-constants-in-g). A start copies none: what bounds the blobs of one program is its cell's objects, one for each 16 MiB of a mapped blob of the 128 its slot has, so a blob of 1.9 GiB maps, and its 2,048 mapping windows of 2 MiB. |
 
 ### Zero values
 
@@ -900,7 +901,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.start.envelope T` | `opt rchan T` | Init’s marked service-grant channel when one was supplied. The standard service openers read it as `std.gateway.Boot`. A program can also declare its own `endpoint T` for starts that use its protocol. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from the supervisor. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
-| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None` or a Memory gift with READ, DUPLICATE and TRANSFER. The receiver gets a clone with those three rights. Failure to clone ends the sending cell. The gift binding moves and its original mapping stays valid. A closed direction, full peer queue, failed device write or empty message to a port returns `false`. |
+| `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle the supervisor will not carry returns `false`. |
 | `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative supervisor status identifies a refusal. |
 | `std.mailbox.read port dst` | `int, opt cap Memory` | Poll one raw message, consuming its bytes and optional Memory. Returns the byte count, -7 when empty, or another negative error. Refused messages release their attachments. |
 | `std.mailbox.write port bytes gift` | `bool` | Post bytes and an optional transferable Memory. Its receiver gets READ. The call consumes the gift and returns false if the message cannot be queued immediately. |
@@ -1429,7 +1430,7 @@ drops the handles it held.
 | `send tx v`, `recv rx`, `await t`, `map m`, display operations, `select` channel operands | Use the bound handle in place. The sent value transfers any handles it contains. |
 | `clone tx`, `clone rx` | New holder of the same channel side. |
 | `clone m` on `cap Memory` | Requires READ and DUPLICATE. The clone has both rights and retains TRANSFER if `m` has it. A write through its mapping faults. If the supervisor refuses the clone, the cell ends with `clone failed`. |
-| Move or drop Memory | Invalidates borrows of the mapping. A function may return the handle it mapped. A `sendraw` gift keeps the mapping, and an `in` field can carry a view with its handle. |
+| Move or drop Memory | Invalidates borrows of the mapping. A function may return the handle it mapped. A Memory gift of `sendraw` keeps the mapping, and an `in` field can carry a view with its handle. |
 | Move a writable optional field or element | **Take** the value and write `None` in its place. Binding, passing, sending, `if let` and `match` can take. Ordinary parts cannot be moved out separately. |
 | Drop a task | Cancel its coroutine. Drop an unawaited result and its handles when disposed. |
 | Drop a `cell` | Stop the cell if it is still running. A handle to an ended cell is inert. |

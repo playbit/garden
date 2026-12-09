@@ -19,7 +19,9 @@
 -- written by a frame and by nothing else, one writing a frame number,
 -- which is what lets its reader know it read one whole (apps/gateway.c,
 -- tree_reply): so what such a client puts later is in the tree at the
--- next frame drawn.
+-- next frame drawn. While an effect's frames flow that is the next of
+-- them (unseen): it writes the tree and is no change of the pixels, so
+-- the desktop rests through it as through the others.
 fn hidden k int -> bool = home >= 0 && k != home && store.mounts[k].node == 0
 
 -- The tiles may have changed, a client having come or gone, or the
@@ -169,12 +171,14 @@ const TREE_NODES_MAX int = 8192
 type RecordHead = rec size u32, kind u32, seq u64
 
 -- What a client sends, struct scene_msg_client: every kind in one layout,
--- the object of a RING or a RESOURCE in the slot, the cell of a KEYS.
+-- the object of a RING or a RESOURCE in the slot, the cell of a KEYS,
+-- the channel a GPU's answer goes on in the reply slot.
 type Up = rec
   kind u32,
   cell u32,
   resource store.Resource,
-  object opt cap Memory
+  object opt cap Memory,
+  reply opt wchan wgpu.Grant
 
 -- A client's message as its forwarder hands it on: the client's slot, the
 -- slot's generation then, so that a gone client's last messages are not
@@ -225,7 +229,8 @@ type PeerCaps = rec
   stops arr 7 opt wchan bool,
   rings arr 7 opt paint.Mapped,
   res store.Objects,
-  fwdtx wchan Fwd
+  fwdtx wchan Fwd,
+  mint opt wchan wgpu.Note
 
 -- A client: its slot, which orders its tile among the others';
 -- presented that it presented since the last frame was drawn, and asked
@@ -233,7 +238,9 @@ type PeerCaps = rec
 -- the frame drawn next; heard that the last tick showed a frame that held
 -- a present of its and it has not presented since (waits); listed that a present of its has had a frame
 -- drawn, and so its nodes written to the inspector's tree (hidden); held
--- is the bytes of the resources it sent, and told is the last INFO reply.
+-- is the bytes of the resources it sent, letgo how many of them it has
+-- let go (RELEASE) that a node of its still names, which a present
+-- looks at again (shed), and told is the last INFO reply.
 type Client = rec
   used bool,
   gone bool,
@@ -250,7 +257,9 @@ type Client = rec
   incarnation u64,
   gen int,
   tail u64,
-  held u64
+  held u64,
+  letgo int,
+  gpuasked bool
 
 -- A client's node under the pointer, held or focused: slot -1 for none.
 -- ox, oy is the node's origin on the display, and ux, uy how many units
@@ -284,6 +293,12 @@ global seen int = 0
 global gones int = 0
 global resourcecaps int = 0
 global dirty bool = false
+
+-- A client the home does not show presented since whoever draws last
+-- looked (and cleared it): the next frame has rows of its for the
+-- inspector's tree though nothing on the display changed.
+global unseen bool = false
+
 global refusals int = 0
 
 -- Ticks of the cell's counter as microseconds: the whole seconds and the
@@ -480,11 +495,12 @@ fn receive c ref PeerCaps, w ref Fwd = {
       return
     }
     drain c k
+    if clients[k].letgo != 0 then shed c k
     if k == home then embeds c
     if !clients[k].dropped then {
       clients[k].presented = true
       clients[k].heard = false
-      if !hidden k || !clients[k].listed then dirty = true
+      if !hidden k || !clients[k].listed then dirty = true else unseen = true
       clients[k].listed = true
     }
     return
@@ -499,6 +515,10 @@ fn receive c ref PeerCaps, w ref Fwd = {
     resource c k w
     return
   }
+  if kind == u32 MsgRelease then {
+    release c k w.m.resource.hash
+    return
+  }
   if kind == u32 MsgKeys then {
     if k != home then refuse c k RefusedKeys 0 NoReason else keyrequest = Some w.m.cell
     return
@@ -508,7 +528,42 @@ fn receive c ref PeerCaps, w ref Fwd = {
     if !hidden k then dirty = true
     return
   }
+  if kind == u32 MsgGpu then {
+    gpu c k w
+    return
+  }
   print "compositor: cell " clients[k].cell ": a message of an unknown kind, dropped\n"
+}
+
+-- A client asks for a GPU stream of its own (cell/scene.h,
+-- SCENE_MSG_GPU): its message brought the channel the answer goes on.
+-- The host vouches for it to the gpu cell on c.mint, a handle of the
+-- compositor's own Channel to that cell, and the gpu cell makes the
+-- stream and answers the client (cell/gpu.h, GPU_NOTE_MINT): the host
+-- never holds the stream. One ask in a client's life goes on, so that
+-- the gpu cell's places are not one client's to take. The host answers
+-- itself, with the reason and no stream, when the client asked before,
+-- when it has no gpu cell to ask, as a worker's host has none, or when
+-- the note did not go. That answer is never a wait, as no message of
+-- the host's to a client is (tell): the channel is the client's own,
+-- and a send that waited for a client to take it would keep every
+-- other client's frames and input waiting with it. A client that is
+-- not there to take it loses it, with a line.
+fn gpu c ref PeerCaps, k int, w ref Fwd = {
+  if let reply = w.m.reply then {
+    if !clients[k].gpuasked then {
+      clients[k].gpuasked = true
+      if let tx = c.mint then {
+        let went = sendraw tx (wgpu.mintnote ()) (clone reply)
+        c.mint = Some tx
+        if went then return
+      }
+    }
+    select {
+      send reply wgpu.Grant { reason = wgpu.GONE_NO_SERVICE } => { }
+      default => print "compositor: cell " clients[k].cell ": the refusal of a GPU stream did not go: nobody takes it on the channel it asked with\n"
+    }
+  } else print "compositor: cell " clients[k].cell ": asked for a GPU stream with no channel to answer on, dropped\n"
 }
 
 -- ---- The ring ----
@@ -588,6 +643,14 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
     if let st = decode State v[off..off + STATE_BYTES] then return store.state k st
     return BadKind
   }
+  if r.kind == u32 NodeList then {
+    if size < LIST_BYTES then return BadText
+    if let l = decode List v[off..off + LIST_BYTES] then {
+      if int l.size > size - LIST_BYTES then return BadText
+      return store.list k l.id v (off + LIST_BYTES) (int l.size)
+    }
+    return BadKind
+  }
   if r.kind == u32 Pad then return NoReason
   BadKind
 }
@@ -665,6 +728,7 @@ fn hold c ref PeerCaps, k int, r store.Resource, o paint.Mapped = {
   }
   if a.how == store.Sent then {
     print ": already held\n"
+    clients[k].letgo = left k
     return
   }
   if a.how == store.Conflicting then {
@@ -702,6 +766,41 @@ fn hold c ref PeerCaps, k int, r store.Resource, o paint.Mapped = {
   }
   if r.kind == u32 ImageResource then print ": an image " else if r.kind == u32 OutlineResource then print ": an outline " else print ": a font "
   print r.w "x" r.h ", hashed in " took " us\n"
+}
+
+-- How many resources client k let go and has yet, for its nodes.
+fn left k int -> int = {
+  var n = 0
+  for i in 0..store.resourcecount {
+    if store.resources[i].used && store.resources[i].sent[k] && store.resources[i].left[k] then n = n + 1
+  }
+  n
+}
+
+-- A RELEASE message (cell/scene.h): the client lets the resource of
+-- that hash go, and one it did not send or has let go is refused. The
+-- client's object of it and its room go when no node of the client's
+-- names it (shed): now, or at a PRESENT of the client's after.
+fn release c ref PeerCaps, k int, hash arr 32 byte = {
+  if store.letgo k hash < 0 then {
+    print "compositor: cell " clients[k].cell " resource " (hex16 hash) ": let go, and not the client's: refused\n"
+    refuse c k RefusedResource 0 BadResource
+    return
+  }
+  shed c k
+}
+
+-- What client k let go and no node of its names goes: its object of the
+-- resource, and the room that held (hold). letgo is how many it let go
+-- and has yet.
+fn shed c ref PeerCaps, k int = {
+  for i in 0..store.resourcecount {
+    if store.resources[i].used && store.resources[i].sent[k] && store.resources[i].left[k] && store.unnamed k i then {
+      clients[k].held = clients[k].held - store.resources[i].r.size
+      unsent c i k
+    }
+  }
+  clients[k].letgo = left k
 }
 
 -- The first 8 bytes of a hash in hexadecimal.

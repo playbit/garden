@@ -348,28 +348,35 @@ Init recomputes every entry's Blob ID from its bytes once, at boot. A
 program whose slots the catalog all holds is started with the catalog's
 own Memory. The supervisor keeps that Memory and charges it to no slot,
 and every such program maps the same pages.
-Otherwise init sends the program's slot ids to Source, 32 bytes each in one
-message. Source finds each blob by id in the catalog or among the
-filesystem's public blobs. It returns frozen Memory holding a catalog in
-the same layout, an entry for each slot in slot order, and page
-padding. Init recomputes each entry's Blob ID from its bytes before handing
-the cell a READ handle or binding
-the operator's named catalog entry for the boot. The supervisor checks only
+Otherwise init makes a blob table: one frozen page of Memory holding the
+eight-byte magic `GRNBLT1\0` and a u64 slot count, then for each slot in
+slot order an i64 record size and a u64 object index. A slot with a record
+size is a blob in the filesystem's store: the size is its record's, as the
+filesystem's `SHARE_GRANT` answered it, and the index names the Space the
+record is in. A slot with record size zero is in the image's catalog, which
+the index names, or with index `UINT64_MAX` a blob of no bytes. Init binds
+the Spaces and the catalog to the table with `SYS_OP_ASSETS_BIND`, at most
+120 objects, and the supervisor holds them while the table lives. Init
+reads no byte of a store blob.
+[Who vouches for the bytes](file_system.md#blob-constants-in-g)
+The supervisor checks only
 that the Memory is the image's catalog or frozen, and at least as large as
-the table of a catalog of the program's slots. The cell's
-runtime checks the table against the mapping and finds each slot by its
-id. A malformed table or a missing slot ends
-the cell with `SYS_E_BOUNDS` and a writable mapping with `SYS_E_RIGHTS`.
+a table of the program's slots. The cell's
+runtime tells a table from the catalog by its magic. It opens each bound
+object with `SYS_OP_ASSET_OPEN`, maps a Space's record or the catalog, and
+finds a catalog slot by its id. A malformed table or a missing slot ends
+the cell with `SYS_E_BOUNDS`, a writable mapping with `SYS_E_RIGHTS`, and a
+record that cannot be mapped with the error of the map.
 Ordinary function spawns
-inherit their executable's blob Memory. A direct start moves a frozen
-object’s allocation charge from the source service to the target slot after
+inherit their executable's blob Memory. A direct start moves the table's
+allocation charge from init to the target slot after
 admission. A catalog entry charges its single shared allocation to the
 System caller that enrolled it. The image's catalog is charged to no slot. Ordinary capability moves retain their
 original accounting. When an entry is unavailable, its named spawn returns
 that entry’s admission error. Init retries catalog allocations before each boot-line
-program. Once source is running, init tries each entry that needs source once during boot.
+program. Once the filesystem is running, init tries each entry with a blob outside the image's catalog once during boot.
 Gateway starts and filesystem recovery retry pending entries. Gateway controls
-can be served while a recovery lookup waits for source. If an ordinary
+can be served while a recovery lookup waits for the filesystem. If an ordinary
 boot-line program lacks its blobs, init records a failing exit status
 and continues to start the other programs. G installs every slice before
 evaluating globals. An image without blob slots skips the exchange entirely.

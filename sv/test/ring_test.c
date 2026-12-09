@@ -1289,6 +1289,8 @@ static const uint8_t ops[] = {
     SYS_OP_PROGRAM_ASSETS,
     SYS_OP_PROGRAM_RESOLVE,
     SYS_OP_PROGRAM_PUBLISH,
+    SYS_OP_ASSETS_BIND,
+    SYS_OP_ASSET_OPEN,
     SYS_OP_EXIT,
     SYS_OP_PANIC,
     SYS_OP_HALT,
@@ -1457,6 +1459,20 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->c = SYS_PAGE_SIZE;
             s->d = out(sizeof(struct sys_program_identity));
             break;
+        case SYS_OP_ASSETS_BIND: {
+            uint64_t spaces[2]; /* one statement each: the stream is read in this order */
+            spaces[0] = handle(c, SYS_OBJ_SPACE);
+            spaces[1] = handle(c, SYS_OBJ_SPACE);
+            s->a = handle(c, SYS_OBJ_SYSTEM);
+            s->b = handle(c, SYS_OBJ_MEMORY);
+            s->c = put(c, spaces, sizeof spaces);
+            s->d = b % 3u;
+            break;
+        }
+        case SYS_OP_ASSET_OPEN:
+            s->a = handle(c, SYS_OBJ_MEMORY);
+            s->b = b % 4u;
+            break;
         case SYS_OP_CLIPBOARD_OPEN: s->a = handle(c, SYS_OBJ_CLIPBOARD); break;
         case SYS_OP_SPACE_CREATE:
         case SYS_OP_SPACE_OPEN:
@@ -1470,7 +1486,7 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->b = b % 4u;
             break;
         default:
-            s->op = SYS_OP_PROGRAM_PUBLISH + 1u + b;
+            s->op = SYS_OP_ASSET_OPEN + 1u + b;
             s->a = next64();
             s->b = next();
             break;
@@ -1713,6 +1729,16 @@ static void audit(void) {
         const struct cell* c = sv_cell(i);
         if (live(c))
             CHECK(c->pending == pending[i] + c->note_count && c->pending <= SYS_SENDS_PENDING_MAX);
+    }
+    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) { /* sv's holds of what a blob table binds */
+        if (m.objects[id].kind != SYS_OBJ_MEMORY || m.objects[id].bound == 0)
+            continue;
+        for (uint32_t j = 0; j < SYS_ASSET_OBJECTS_MAX; j++) {
+            int64_t bound = object_bound(id, j);
+            if (bound < 0)
+                break;
+            count((uint32_t)bound, SYS_RIGHT_READ, false);
+        }
     }
     CHECK(objects_room(NULL) == SYS_OBJECTS_MAX - alive);
     for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) {
@@ -2789,6 +2815,43 @@ static void reply_after_completion(void) {
     }
 }
 
+/* A blob table (cell/sys.h, SYS_OP_ASSETS_BIND): the holder of the System
+ * binds a Space twice to a frozen Memory, once only; a cell that reads the
+ * table opens it; and sv's two holds of the Space go when the table's last
+ * capability does, not before. The audit after each doorbell counts them. */
+static void blob_table_bound(void) {
+    struct cell* a = sv_cell(0);
+    struct cell* b = sv_cell(1);
+    uint64_t     system = handle(a, SYS_OBJ_SYSTEM);
+    CHECK(cap_lookup(&a->caps, system, SYS_OBJ_SYSTEM) != NULL);
+    uint32_t        table = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
+    uint32_t        space = made(object_create_space(m.spaces++, 0, &a->share));
+    uint64_t        ours = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
+    uint64_t        named = give(a, space, SYS_RIGHT_READ);
+    uint64_t        handles[2] = { named, named };
+    struct sys_slot bind = { .op = SYS_OP_ASSETS_BIND, .a = system, .b = ours, .d = 2 };
+    bind.c = put(a, handles, sizeof handles);
+    CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 3);
+    CHECK(mail_op(0, bind) == SYS_E_INVALID && m.objects[space].holds == 3);
+
+    uint64_t        theirs = give(b, table, SYS_RIGHT_READ);
+    struct sys_slot open = { .op = SYS_OP_ASSET_OPEN, .a = theirs, .b = 2 };
+    CHECK(mail_op(1, open) == SYS_E_INVALID);
+    open.b = 1;
+    int64_t opened = mail_op(1, open);
+    CHECK(opened > 0 && m.objects[space].holds == 4);
+    const struct cap* k = cap_lookup(&b->caps, (uint64_t)opened, SYS_OBJ_SPACE);
+    CHECK(k != NULL && k->object == space && k->rights == SYS_RIGHT_READ);
+
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = ours }) == 0);
+    CHECK(m.objects[table].kind == SYS_OBJ_MEMORY && m.objects[space].holds == 4);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = theirs }) == 0);
+    CHECK(m.objects[table].kind == 0 && m.objects[space].holds == 2);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)opened }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = named }) == 0);
+    CHECK(m.objects[space].kind == 0);
+}
+
 static void mailbox_trace(void) {
     memset(&mail, 0, sizeof mail);
     for (uint32_t i = SENDERS; i < CELLS; i++)
@@ -2912,6 +2975,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     run_start(bytes, size, seed);
     mailbox_trace();
     reply_after_completion();
+    blob_table_bound();
     pull_if_sent();
     world_end();
     run_start(bytes, size, seed);

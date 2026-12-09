@@ -1032,7 +1032,7 @@ func units(_ v: Float) -> String {
     return s == "-0" ? "0" : s
 }
 
-let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run", "surface"]
+let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run", "surface", "canvas"]
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
@@ -1047,12 +1047,13 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let visX: Float, visY: Float, visW: Float, visH: Float
     let scrollX: Float, scrollY: Float
     let bar: UInt32 // 0 a client's node; 1, 2: the scene's own scrollbar of node id, along y, x
-    let radii: [Float] // box, cell: from the top left clockwise
+    let radii: [Float] // box, cell, group: from the top left clockwise
     let color: UInt64
     let borderColor: UInt64
     let border: Float
     let blur: Float // box: its Gaussian's standard deviation, a shadow's; 0 for a box with an edge
-    let paint: UInt32 // box: SCENE_PAINT_*: 0 color, 1 image
+    let paint: UInt32 // box, glyph run: SCENE_PAINT_*: 0 color, 1 image, 2 effect
+    let effect: UInt32 // the effect paint's SCENE_EFFECT_*: 1 shimmer; else 0
     let flags: UInt32
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
     let text: String // a text node's string, or what a glyph run says: empty for one that says nothing
@@ -1067,6 +1068,13 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if flags & 2 != 0 { f.append("scroll") }
         if flags & 4 != 0 { f.append("dim") }
         return f
+    }
+    // A group's opacity, the alpha of its color, where it says it has one (SCENE_NODE_OPACITY), as the
+    // compositor takes it: above 1, an infinity too, is 1, and under 0 or no number is 0.
+    var opacityText: String {
+        if kind != 1 || flags & 0x40 == 0 { return "" }
+        let alpha = Float(Float16(bitPattern: UInt16(truncatingIfNeeded: color >> 48)))
+        return " opacity \(units(alpha > 0 ? min(alpha, 1) : 0))"
     }
     var radiusText: String {
         if radii.allSatisfy({ $0 == 0 }) { return "" }
@@ -1110,9 +1118,12 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if w != 0 || h != 0 { line += " \(units(w))x\(units(h))" }
         line += visW != 0 && visH != 0 ? " visible \(units(visX)),\(units(visY)) \(units(visW))x\(units(visH))"
             : shown ? " not visible" : " not shown"
-        if (kind == 2 && paint == 0) || kind == 3 || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
+        if (kind == 2 && paint != 1) || kind == 3 || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
         if kind == 2 && paint == 1 { line += " image" }
-        if kind == 2 || kind == 4 { line += radiusText }
+        // What an effect makes of the color before it: the catalog's entry by its name, one this reader does not know by its number.
+        if (kind == 2 || kind == 6) && paint == 2 { line += effect == 1 ? " effect shimmer" : " effect \(effect)" }
+        if kind == 1 || kind == 2 || kind == 4 { line += radiusText }
+        line += opacityText
         if kind == 2 && border != 0 { line += " border \(units(border)) \(String(format: "%016llx", borderColor))" }
         if kind == 2 && blur != 0 { line += " blur \(units(blur))" }
         if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(units(scrollX)),\(units(scrollY))" }
@@ -1165,6 +1176,7 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
                     radii: (0..<4).map { f32(p[(n + 32 + 4 * $0)..<(n + 36 + 4 * $0)]) },
                     color: u64(p[(n + 48)..<(n + 56)]), borderColor: u64(p[(n + 56)..<(n + 64)]),
                     border: f32(p[(n + 64)..<(n + 68)]), blur: f32(p[(n + 172)..<(n + 176)]), paint: u32(p[(n + 68)..<(n + 72)]),
+                    effect: u32(p[(n + 176)..<(n + 180)]),
                     flags: u32(p[(n + 112)..<(n + 116)]), shows: u32(p[(n + 128)..<(n + 132)]), text: description,
                     glyphs: glyphs)
 }
@@ -1768,6 +1780,7 @@ let SOURCE_DROP: UInt32 = 25, SOURCE_COLLECT: UInt32 = 26, SOURCE_PIN_TREE: UInt
 let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
 let SOURCE_CHUNK: UInt32 = 0x8, SOURCE_IF_ROOT: UInt32 = 0x10, SOURCE_EXPORT_TEXT: UInt32 = 0x20
 let SOURCE_CONTINUE: Int64 = 4
+let SOURCE_BLOB_RANGE = 8 << 20 // the most bytes one BLOB_READ answers (cell/source.h)
 let SOURCE_IMPORT_MAX = 8 << 20 // cell/source.h: the complete framed file stream
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
 let SOURCE_WORD_SIZE = 72 // its session and where: a name of 64 bytes at most, its NUL, rounded to 8

@@ -1,12 +1,11 @@
--- The field accepting a paste keeps its request number until it loses focus.
+-- A paste goes into the field its chord was typed in, when the
+-- clipboard answers while that field is as it was at the chord (asked).
+-- What a field copied or cut is published at the next pump.
 -- Enumeration never asks a provider for an unselected format.
 global available bool
 
 global copyhash bool
 global wantpaste bool
-global composer u64
-global thread int
-global requested std.ui.Field
 global gesture u32
 global sequence u32
 global pasteid u32
@@ -17,18 +16,57 @@ global item u16
 global format u16
 global received buffer 256 byte
 
+-- The field that asked for the paste that waits: what had the keys at
+-- the chord, which was it, its length, its selection and its version
+-- then, and how many edits the kit had made (std.ui.edit.edits);
+-- whether it is the composer, and then the thread it wrote in.
+global holder u64
+
+global requested std.ui.Field
+global made int
+global composer bool
+global thread int
+
+-- The field worked on asks for a paste, its chord's ticket given: in
+-- the block of that field's own call, where std.ui.edit.ed is what the
+-- field is at the chord, which its record is once its call returns.
 fn requestpaste ticket u32 = {
-  composer = 0
+  use std.ui.edit std.ui
+  composer = false
   wantpaste = true
   signin.pasting = true
   gesture = ticket
+  holder = ui.focus
+  requested = ui.Field { id = edit.ed.key, len = edit.ed.len, caret = edit.ed.head, anchor = edit.ed.anchor, version = edit.ed.version }
+  made = edit.edits
 }
 
 fn draftpaste ticket u32 = {
   requestpaste ticket
-  composer = std.ui.focus
+  composer = true
   thread = current
-  requested = draft
+}
+
+-- Whether f is the field that asked for the paste that waits, as it
+-- was then: it has the keys still, its length and its selection are
+-- what they were, and neither the kit nor Home has written a field's
+-- text since, so a text edited back to the same length is not taken
+-- for the one the paste was asked into.
+fn asked f ref std.ui.Field -> bool = holder != 0 && holder == std.ui.focus && requested.id == f.id && requested.len == f.len && requested.caret == f.caret && requested.anchor == f.anchor && requested.version == f.version && made == std.ui.edit.edits
+
+-- What a field copied or cut, which the next pump publishes.
+global copytext buffer DRAFT byte
+
+global wantcopy bool
+
+-- A field's copy or cut taken for the clipboard: false with no
+-- clipboard to give it to, and a cut then takes nothing out.
+fn publish text str -> bool = {
+  if !available then return false
+  trim copytext
+  for b in text { if copytext.len < DRAFT then push copytext b }
+  wantcopy = true
+  true
 }
 
 fn next -> u32 = {
@@ -49,25 +87,31 @@ fn copied ok bool = {
 }
 
 fn pump out ref std.clipboard.Link = {
+  use std.clipboard
   if !signin.pasting || wantpaste then {
     erasebytes received[0..received.len]
     trim received
   }
   if offer != 0 && (!signin.pasting || wantpaste) then {
-    let _ = std.clipboard.emit out std.clipboard.Head { op = std.clipboard.RELEASE, offer = offer } ""
+    let _ = clipboard.emit out clipboard.Head { op = clipboard.RELEASE, offer = offer } ""
     offer = 0
   }
   if copyhash then {
     copyhash = false
     copyid = next ()
-    if !available || !std.clipboard.publishtext out copyid (look.sourcehash sharing.root) then copied false
+    if !available || !clipboard.publishtext out copyid (look.sourcehash sharing.root) then copied false
+  }
+  if wantcopy then {
+    wantcopy = false
+    let _ = clipboard.publishtext out (next ()) copytext
+    trim copytext
   }
   if wantpaste then {
     wantpaste = false
     pasteid = next ()
     chosen = false
     offer = 0
-    if !available || !std.clipboard.paste out pasteid gesture then {
+    if !available || !clipboard.paste out pasteid gesture then {
       signin.pasting = false
       if sharing.phase == sharing.Entry then sharing.note "Clipboard unavailable. Type the source hash."
     }
@@ -97,19 +141,20 @@ fn reply out ref std.clipboard.Link, packet str = {
     pasteid = next ()
     signin.pasting = chosen && clipboard.emit out clipboard.Head { op = clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
   } else if h.item == item && h.format == format && h.op == clipboard.DATA then {
-    let limit = if composer != 0 then draft.text.len else 254
+    let limit = if composer then DRAFT else 254
     if body.len > limit - received.len then signin.pasting = false else for b in body {
       push received b
     }
   } else if h.item == item && h.format == format && h.op == clipboard.END_DATA then {
-    if composer != 0 then {
-      if composer == std.ui.focus && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current && requested.caret == draft.caret && requested.anchor == draft.anchor && data.same requested.text[0..requested.len] draft.text[0..draft.len] then {
-        let _ = std.ui.latin.insert (ref draft) received
+    if composer then {
+      if asked (ref draft) && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current then {
+        let _ = std.ui.paste (ref draft) drafttext received
       }
     } else if signin.dialog && !signin.pending && signin.editing () then {
-      if signin.second then signin.insert (ref signin.key) received true else signin.insert (ref signin.email) received false
+      if asked (ref signin.key) then signin.insert (ref signin.key) signin.keytext received true
+      if asked (ref signin.email) then signin.insert (ref signin.email) signin.emailtext received false
       signin.error = signin.Clear
-    } else sharing.paste received
+    } else if asked (ref sharing.field) then sharing.paste received
     signin.pasting = false
     erasebytes received[0..received.len]
     trim received

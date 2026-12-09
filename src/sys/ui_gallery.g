@@ -16,14 +16,24 @@ const APP App = App { name = "UI Gallery", about = "What the UI library draws, a
 fn main = {
   use std.ui
   var w = ui.window ()
+  let grant = ui.image.gpu (clone w.out)
+  let asks, todo = channel int 1
+  let done, shown = channel Shown 1
+  let painting = spawn coro images_painter grant (clone w.out) todo done
   var frames = 0
   loop {
     if ui.due () then {
       ui.frame (ref w) { screen () }
       frames = frames + 1
       if frames == 1 then print "gallery: on screen\n"
+      if page == IMAGES && made != wanted then {
+        try send asks wanted
+        show (clone w.out) (try recv shown)
+        ui.again ()
+      }
     } else ui.handle (try recv w.inbox)
   }
+  assert await painting
 }
 
 -- The colours of Home's design (docs/home.md 2): the chrome, a card on
@@ -50,6 +60,7 @@ const BLUE u64 = 0x3C003B3334CD2800
 
 const RED u64 = 0x3C00280030003A00
 const HALFBLUE u64 = 0x38003B3334CD2800
+const HALFRED u64 = 0x3800280030003A00
 
 -- The page shown, and whether the Motion page's things are moved.
 global page int = 0
@@ -57,9 +68,12 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 8
+const PAGES int = 13
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else "Menus"
+-- The Images page's place among them.
+const IMAGES int = 12
+
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else if i == 10 then "Canvas" else if i == 11 then "Effects" else "Images"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -114,7 +128,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else menus ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else if page == 10 then charts () else if page == 11 then effects () else images ()
     }
   }
 }
@@ -568,4 +582,496 @@ fn choose n int = {
   moreopen = false
   edgeopen = false
   std.ui.again ()
+}
+
+-- ---- Canvas ----
+
+-- The Canvas page: which data its chart shows, how many times the
+-- chart was drawn, and whether it is moved aside.
+global chartdata int = 1
+
+global chartdrawn int = 0
+global chartaside bool = false
+
+-- How many values the chart shows.
+const SAMPLES int = 48
+
+-- Value i of data seed, 5 to 100: a walk that a small generator steps.
+fn sample seed int, i int -> int = {
+  var s = seed * 7919 + 17
+  var v = 50
+  for _ in 0..i + 1 {
+    s = (s * 1103515245 + 12345) % 2147483648
+    v = v + s / 65536 % 33 - 16
+    if v < 5 then v = 5
+    if v > 100 then v = 100
+  }
+  v
+}
+
+-- The chart of data seed, 560 by 220: three lines across with what
+-- each stands for, a bar a value, a dot over each bar at the mean of
+-- the four values up to it, and what the bars and dots are.
+fn chart seed int = {
+  use std.ui.draw
+  for q in 0..3 {
+    let y = f32 (190 - q * 80)
+    draw.box 32 y 528 1 0 RULE
+    let _ = draw.text 0 (y - 8) (if q == 0 then "0" else if q == 1 then "50" else "100") GREY
+  }
+  var sum = 0
+  for i in 0..SAMPLES {
+    let v = sample seed i
+    let h = 1.6 * f32 v
+    draw.box (f32 (34 + i * 11)) (190 - h) 8 h 2 BLUE
+    sum = sum + v
+    if i >= 4 then sum = sum - sample seed (i - 4)
+    let n = if i < 4 then i + 1 else 4
+    let mean = f32 sum / f32 n
+    draw.box (f32 (35 + i * 11)) (187 - mean * 1.6) 6 6 3 RED
+  }
+  draw.box 34 204 8 8 2 BLUE
+  let wide = draw.text 48 200 "A value" INK
+  draw.box (f32 (65 + wide)) 205 6 6 3 RED
+  let _ = draw.text (f32 (77 + wide)) 200 "The mean of four" INK
+}
+
+-- Canvas (docs/ui_plan.md 3.6): a rectangle its block draws in freely.
+-- The chart's lines, bars, dots and labels are no elements and no
+-- nodes: the canvas is one node, and they are its display list, which
+-- the scene paints. The block is run when the canvas's version is not
+-- what it was drawn with, here the number of its data, so moving the
+-- chart draws nothing anew: Move puts a spacer before the box the
+-- chart is in, and that box goes to its new place by its curve.
+fn charts = {
+  use std.ui
+  heading "A chart, drawn on a canvas"
+  ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+    if button 600 "New data" then {
+      chartdata = chartdata + 1
+      ui.again ()
+    }
+    if button 601 (if chartaside then "Move back" else "Move") then {
+      chartaside = !chartaside
+      ui.again ()
+    }
+    ui.text "Drawn" GREY
+    ui.text (number chartdrawn) INK
+    ui.text (if chartdrawn == 1 then "time" else "times") GREY
+  }
+  ui.box ui.Box { row = true } {
+    ui.rect ui.Box { w = (if chartaside then 120 else 0) }
+    ui.box ui.Box { curve = std.scene.EaseOut, duration = 300 } {
+      ui.canvas 610 560 220 (u64 chartdata) {
+        chartdrawn = chartdrawn + 1
+        chart chartdata
+      }
+    }
+  }
+}
+
+-- ---- Effects ----
+
+-- The Effects page: whether its agent is still at work, and how many
+-- times the page was described.
+global waiting bool = true
+
+global effectsdescribed int = 0
+
+-- A line of a text not there yet: a grey bar w wide.
+fn bar w int = std.ui.rect std.ui.Box { w = w, h = 10, radius = 5, color = GREY }
+
+-- Effects (docs/ui_plan.md 3.7): what waits shimmers. The scene keeps
+-- the time and draws the frames, so the page is described once and the
+-- program sleeps while the wave goes over it: the count does not grow.
+-- A text of several rows and the bars beside a disc show one wave, a
+-- band where it is on each. With the agent's answer nothing shimmers,
+-- and the display rests.
+fn effects = {
+  use std.ui
+  effectsdescribed = effectsdescribed + 1
+  heading "A shimmer, on what waits"
+  ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+    if button 700 (if waiting then "Answer" else "Wait") then {
+      waiting = !waiting
+      ui.again ()
+    }
+    ui.text "Described" GREY
+    ui.text (number effectsdescribed) INK
+    ui.text (if effectsdescribed == 1 then "time" else "times") GREY
+  }
+  if !waiting then {
+    ui.text "The agent answered." INK
+    return
+  }
+  ui.shimmer {
+    ui.text "The agent: reading what you wrote" INK
+    ui.box ui.Box { w = 440 } {
+      ui.para "A text that waits shimmers as one, however long. Each of its rows shows the same wave, a band at the same place in every row, and the rows are not told apart." GREY
+    }
+    ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+      ui.rect ui.Box { w = 40, h = 40, radius = 20, color = GREY }
+      ui.box ui.Box { gap = 8 } {
+        bar 280
+        bar 360
+        bar 200
+      }
+    }
+  }
+}
+
+-- ---- Images ----
+
+-- The Images page: the image it shows, which one of those it has
+-- made that is, 0 for none yet, and which one it wants.
+global shot std.ui.image.Image
+
+global made int = 0
+global wanted int = 1
+
+-- Whether the image shown was drawn by the gallery's GPU device.
+global bygpu bool = false
+
+-- The image's size in pixels.
+const PW int = 256
+
+const PH int = 160
+
+-- A channel's byte of v, of 255, three quarters of it in a dark square.
+fn shade v int, dark bool -> byte = byte (if dark then v * 3 / 4 else v)
+
+-- The page's image number n as the program fills it: red grows to
+-- the right and green downward, blue steps with each image, and
+-- squares of 16 pixels are darker in turn, the other ones in the next
+-- image.
+fn fill px view byte, n int = {
+  for y in 0..PH {
+    for x in 0..PW {
+      let dark = (x / 16 + y / 16 + n) % 2 == 0
+      let i = (y * PW + x) * 4
+      px[i] = shade (x * 255 / (PW - 1)) dark
+      px[i + 1] = shade (y * 255 / (PH - 1)) dark
+      px[i + 2] = shade (n * 64 % 256) dark
+      px[i + 3] = 255
+    }
+  }
+}
+
+-- The image's shader, src/sys/ui_gallery.wgsl.
+const IMAGE_SHADER str = blob "3MCLPsgwXnCPR77PZa5J1aD1ik693kJGrBPkWViNcur6"
+
+-- The shader's uniform: which image, and its size in pixels.
+type Step = rec
+  n u32,
+  w u32,
+  h u32,
+  pad u32
+
+-- What the gallery draws its image with on a GPU stream of its own
+-- (std.ui.image.gpu): its device's queue, the pipeline of IMAGE_SHADER
+-- with the uniform that says which image, and the texture it renders
+-- into and reads back. ok is false for one that draws nothing.
+type Painter = rec
+  ok bool,
+  queue std.wgpu.Queue,
+  pipeline std.wgpu.RenderPipeline,
+  group std.wgpu.BindGroup,
+  uniform std.wgpu.Buffer,
+  target std.ui.image.Drawn
+
+-- An image the painter made and sent, and whether the GPU drew it.
+type Shown = rec image std.ui.image.Image, drawn bool
+
+-- The gallery's painter, beside its window: for each number that comes
+-- on todo it makes that image, sends it on the scene's channel ch, and
+-- says on done which it is. With the two ends of a GPU stream in grant
+-- it draws with a GPU device of its own (std.wgpu.connect), which it
+-- asks for at the first image, and without it fills the pixels
+-- itself. It is another coroutine than the
+-- window's, since a description is not made inside the block a GPU
+-- stream runs (docs/lang.md, E022: a block shrinks no global).
+fn images_painter grant std.wgpu.Grant, ch wchan std.scene.Msg, todo rchan int, done wchan Shown = {
+  var g = grant
+  if let tx = g.tx then if let rx = g.rx then std.wgpu.connect tx rx false { gpu =>
+    var p = Painter { }
+    var ready = false
+    for n in todo {
+      if !ready then {
+        p = painter gpu
+        ready = true
+      }
+      let object = try memcreate (PW * PH * 4)
+      let px = try map object
+      let drawn = p.ok && paint gpu (ref p) px n
+      if !drawn then fill px n
+      try send done Shown { std.ui.image.send (clone ch) (clone object) px PW PH, drawn }
+    }
+  }
+  for n in todo {
+    let object = try memcreate (PW * PH * 4)
+    let px = try map object
+    fill px n
+    try send done Shown { std.ui.image.send (clone ch) (clone object) px PW PH, false }
+  }
+}
+
+-- The painter on the gallery's stream g, made once. It draws nothing
+-- when the adapter does not, as that of a host without a GPU.
+fn painter g ref std.wgpu.Gpu -> Painter = {
+  use std.wgpu
+  let adapter = try wgpu.requestadapter g
+  if adapter.backend == wgpu.BACKEND_NULL then return Painter { }
+  let dev = try wgpu.adapter.requestdevice g adapter
+  painteron g dev (wgpu.device.getqueue g dev)
+}
+
+-- The painter on a device of stream g and its queue.
+fn painteron g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue -> Painter = {
+  use std.wgpu std.wgpu.device
+  let module = device.createshadermodule g dev IMAGE_SHADER
+  var buffers = arr 1 wgpu.VertexBufferLayout
+  var attributes = arr 1 wgpu.VertexAttribute
+  var targets = arr 1 wgpu.ColorTargetState
+  targets[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_RGBA8UNORM, writemask = wgpu.COLOR_WRITE_ALL }
+  let desc = wgpu.RenderPipelineDescriptor { vertex = module, fragment = module }
+  let pipeline = device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1]
+  let uniform = device.createbuffer g dev wgpu.BufferDescriptor { 16, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
+  let layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0
+  var entries = arr 1 wgpu.BindGroupEntry
+  entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 16 }
+  let group = device.createbindgroup g dev layout entries[0..1]
+  Painter { true, queue, pipeline, group, uniform, std.ui.image.drawn g dev queue PW PH }
+}
+
+-- The page's image number n drawn by the shader into p's texture and
+-- read back into px: the bytes fill makes (tests.gpuask compares
+-- them). False when the pixels did not come back.
+fn paint g ref std.wgpu.Gpu, p ref Painter, px view byte, n int -> bool = {
+  use std.wgpu std.wgpu.renderpass
+  wgpu.queue.writebuffer g p.queue p.uniform 0 (encode Step { u32 n, u32 PW, u32 PH, 0 })
+  let encoder = wgpu.device.createcommandencoder g p.target.device
+  var attachments = arr 1 wgpu.RenderPassColorAttachment
+  attachments[0] = wgpu.RenderPassColorAttachment { p.target.view, wgpu.Color { 0.0, 0.0, 0.0, 0.0 }, wgpu.LOAD_CLEAR, wgpu.STORE_STORE }
+  let pass = wgpu.commandencoder.beginrenderpass g encoder attachments[0..1]
+  renderpass.setpipeline g pass p.pipeline
+  renderpass.setbindgroup g pass 0 p.group
+  renderpass.draw g pass 3 1 0 0
+  renderpass.end g pass
+  let commands = wgpu.commandencoder.finish g encoder
+  wgpu.queue.submit g p.queue commands
+  wgpu.commandbuffer.release g commands
+  renderpass.release g pass
+  wgpu.commandencoder.release g encoder
+  std.ui.image.pixels g (ref p.target) px[0..PW * PH * 4]
+}
+
+-- The image the painter made and sent is the page's from here, after
+-- the description that asked for it, and the window is described again
+-- with it. The one before is let go, which the compositor keeps until
+-- the frame that shows the new one in its place. Every fourth image
+-- has the same bytes, and the same bytes are one image, which one
+-- release lets go: so the one before is let go only when the new one
+-- is another, as it is not after four clicks read in one description.
+fn show ch wchan std.scene.Msg, next Shown = {
+  if made != 0 && !std.scene.samename shot.name next.image.name then std.ui.image.release ch shot
+  shot = next.image
+  made = wanted
+  bygpu = next.drawn
+}
+
+-- Images (docs/ui_plan.md 3.6, step 9): an image of the program's
+-- own, drawn with its own GPU device where it has a stream and read
+-- back, its pixels in a Memory object the compositor reads. One image
+-- is drawn three times: a pixel a unit, at half that, and wider than
+-- it is. Next asks for another: the page shows this one until the next
+-- is made, after the description, and lets this one go then.
+fn images = {
+  use std.ui
+  heading "An image of the program's own"
+  ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+    if button 1300 "Next" then {
+      wanted = wanted + 1
+      ui.again ()
+    }
+    ui.text "Image" GREY
+    ui.text (number made) INK
+    if made != 0 then ui.text (if bygpu then "drawn by the gallery's GPU device" else "filled by the program") GREY
+  }
+  if made != 0 then ui.box ui.Box { row = true, gap = 24 } {
+    ui.image.draw shot PW PH
+    ui.image.draw shot (PW / 2) (PH / 2)
+    ui.image.draw shot 320 80
+  }
+  ui.box ui.Box { w = 440 } {
+    ui.para "The gallery draws the pixels with a GPU device of its own, on a stream the compositor vouched for, reads them back and sends them once. With no such stream it fills them itself, to the same bytes. The compositor draws them in each box that names the image, at the box's size, until the program lets the image go." GREY
+  }
+}
+
+-- ---- Scopes ----
+
+-- The Scopes page: whether its card is faded.
+global dimmed bool = false
+
+-- A red square and a blue one over its right half, in a box that is
+-- faded by fade, with said under them.
+fn pair red u64, blue u64, fade f32, said str = {
+  use std.ui
+  ui.box ui.Box { gap = 6, across = ui.Center } {
+    ui.box ui.Box { row = true, gap = -24, fade = fade } {
+      ui.rect ui.Box { w = 48, h = 48, color = red, radius = 6 }
+      ui.rect ui.Box { w = 48, h = 48, color = blue, radius = 6 }
+    }
+    ui.text said GREY
+  }
+}
+
+-- Scopes (docs/ui_plan.md 3.5): a box's fade takes of the box and of
+-- what is in it as of one thing, so the square behind does not show
+-- through the one in front where a fade is over both, as it does where
+-- each is at half; two that are apart are each faded, which looks the
+-- same and needs no picture of the two. A card fades by its curve. And
+-- a box that clips or scrolls, clips to its round corners, one inside
+-- another to both.
+fn scopes = {
+  use std.ui
+  heading "A fade, of what overlaps as of one thing"
+  swatches {
+    pair HALFRED HALFBLUE 0 "Each at half"
+    pair RED BLUE 0.5 "Faded by half"
+    pair HALFRED HALFBLUE 0.5 "Each at half, faded by half"
+    ui.box ui.Box { gap = 6, across = ui.Center } {
+      ui.box ui.Box { row = true, gap = 8, fade = 0.5 } {
+        ui.rect ui.Box { w = 32, h = 48, color = RED, radius = 6 }
+        ui.rect ui.Box { w = 32, h = 48, color = BLUE, radius = 6 }
+      }
+      ui.text "Apart, faded by half" GREY
+    }
+  }
+  heading "A fade by a curve"
+  ui.box ui.Box { row = true, gap = 16, across = ui.Center } {
+    if button 500 (if dimmed then "Show" else "Fade") then {
+      dimmed = !dimmed
+      ui.again ()
+    }
+    ui.box ui.Box { row = true, h = 40, padx = 12, gap = 8, across = ui.Center, color = BUBBLE, radius = 6, fade = (if dimmed then 0.8 else 0), curve = std.scene.EaseOut, duration = 300 } {
+      ui.icon ui.icons.Circle false
+      ui.text "A card that fades as one" INK
+    }
+  }
+  heading "A clip with round corners"
+  swatches {
+    ui.box ui.Box { gap = 6, across = ui.Center } {
+      ui.box ui.Box { w = 96, h = 64, radius = 16, clip = true, color = BUBBLE } {
+        ui.rect ui.Box { w = ui.FILL, h = 16, color = RED }
+        ui.rect ui.Box { w = ui.FILL, h = 32 }
+        ui.rect ui.Box { w = ui.FILL, h = 16, color = BLUE }
+      }
+      ui.text "A box that clips" GREY
+    }
+    ui.box ui.Box { gap = 6, across = ui.Center } {
+      ui.box ui.Box { w = 96, h = 64, radius = 16, scroll = true, color = BUBBLE } {
+        for i in 0..8 {
+          ui.rect ui.Box { w = ui.FILL, h = 16, color = (if i % 2 == 0 then STRIPE else RULE) }
+        }
+      }
+      ui.text "One that scrolls" GREY
+    }
+    ui.box ui.Box { gap = 6, across = ui.Center } {
+      ui.box ui.Box { w = 96, h = 64, radius = 32, clip = true, color = BUBBLE, pad = 8 } {
+        ui.box ui.Box { w = ui.FILL, h = ui.FILL, radius = 12, clip = true } {
+          ui.rect ui.Box { w = ui.FILL, h = ui.FILL, color = BLUE }
+        }
+      }
+      ui.text "One inside another" GREY
+    }
+  }
+}
+
+-- ---- Fields ----
+
+-- A field's box while its field has the keys.
+const KEYED u64 = 0x3C003B9A3A6639C3
+
+-- The Fields page's three fields, each a record and the text it edits,
+-- which is the gallery's; what the gallery keeps of what a field copied
+-- or cut, which is its own clipboard; the note last sent; and that the
+-- field of many lines takes the keys at its next description.
+global line std.ui.Field = std.ui.Field { }
+
+global linetext arr 256 byte = arr 256 byte
+global secret std.ui.Field = std.ui.Field { flags = std.ui.FIELD_SECRET }
+global secrettext arr 32 byte = arr 32 byte
+global note std.ui.Field = std.ui.Field { flags = std.ui.FIELD_MULTI | std.ui.FIELD_ENTER }
+global notetext arr 1024 byte = arr 1024 byte
+global clip buffer 256 byte = buffer 256 byte
+global sent buffer 1024 byte = buffer 1024 byte
+global tonote bool = false
+
+-- What a field's copy or cut gave, kept as the gallery's clipboard:
+-- false, and nothing kept, when it is more than the clipboard holds,
+-- so that a cut takes out only what a paste can put back.
+fn keep text str -> bool = {
+  if text.len > 256 then return false
+  trim clip
+  for i in 0..text.len { push clip text[i] }
+  true
+}
+
+-- Fields (std.ui, "Fields"): the text a field edits is the program's,
+-- bytes of its own that it hands the field at each description. A
+-- line, which a button puts in capitals where it is, the program
+-- writing its own text and saying so by the field's version; a copy
+-- or a cut in it goes to the gallery's
+-- own clipboard, which a paste's key and a button put in; a secret
+-- line of at most 32 bytes, shown as dots; and a field of many lines
+-- that grows to six rows and gives its text away at Enter, as a
+-- composer does, with a button that gives it the keys.
+fn fields = {
+  use std.ui
+  heading "A line"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
+    let _ = ui.latin.field 1 (ref line) linetext ui.Box { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4, curve = std.scene.EaseOut, duration = 150 } INK "Type here" GREY (ui.latin.medium ()) { what _ text =>
+      if what == ui.edit.PASTE then ui.paste (ref line) linetext clip else keep text
+    }
+    if button 600 "Capitals" then {
+      for i in 0..line.len {
+        if linetext[i] >= 97 && linetext[i] <= 122 then linetext[i] = linetext[i] - 32
+      }
+      line.version = line.version + 1
+      ui.again ()
+    }
+    if button 601 "Paste" then { let _ = ui.paste (ref line) linetext clip }
+    ui.text (number line.len) GREY
+    ui.text "bytes" GREY
+  }
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 6 } {
+    ui.text "copied:" GREY
+    ui.cut clip INK ui.Start
+  }
+  heading "A secret"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
+    let _ = ui.hinted 2 (ref secret) secrettext ui.Box { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4 } INK "At most 32 bytes" GREY
+    ui.text (number secret.len) GREY
+    ui.text "bytes" GREY
+  }
+  heading "Many lines"
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Start } {
+    if tonote then {
+      ui.grab ()
+      tonote = false
+    }
+    let submitted = ui.latin.field 3 (ref note) notetext ui.Box { w = 320, minh = 40, maxh = 118, padx = 8, pady = 11, color = STRIPE, keyed = KEYED, radius = 8 } INK "Write a note. Enter sends it." GREY (ui.latin.medium ()) { what _ text =>
+      if what == ui.edit.PASTE then ui.paste (ref note) notetext clip else keep text
+    }
+    if submitted then {
+      trim sent
+      for i in 0..note.len { push sent notetext[i] }
+      let _ = ui.set (ref note) notetext ""
+    }
+    if button 602 "Give it the keys" then {
+      tonote = true
+      ui.again ()
+    }
+  }
+  if sent.len > 0 then bubble sent
 }

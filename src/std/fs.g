@@ -27,9 +27,6 @@ const COPY_EXPORT int = 19
 const COPY_PREPARE int = 20
 const COPY_IMPORT int = 21
 const COPY_SHALLOW int = 16
-const RETAIN int = 28
-const RETAINED_MAP int = 29
-const GRANT_INFO int = 30
 const HEAD int = 31
 
 -- TIMELESS, alone or with SYNC, closes a content writer with both content
@@ -42,6 +39,8 @@ const SHARE_EXPORT int = 35
 const SHARE_FETCH int = 36
 const SHARE_MAP int = 37
 const SHARE_PUT int = 38
+const SHARE_GRANT int = 39
+const SHARE_WRITE int = 40
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256

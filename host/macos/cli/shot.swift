@@ -31,7 +31,7 @@ enum ShotFormat: UInt32 {
 struct Shot {
     let displayW: Int, displayH: Int
     let frame: UInt64 // the frame it is of, from 1
-    let latest: UInt64 // the frame the desktop is at: frame, or later for a picture of the last rest
+    let latest: UInt64 // the frame the tree is of: later for a picture of the last rest, earlier while an effect's time alone made frames since
     let x: Int, y: Int, w: Int, h: Int
     let format: ShotFormat
     let pixels: [UInt8] // tightly packed rows, top to bottom
@@ -61,9 +61,11 @@ struct Shot {
     }
     // What a picture behind the desktop is: of the last rest. The desktop
     // was in motion while it was waited for, or its display sleeps, when
-    // nothing is drawn and no picture taken.
+    // nothing is drawn and no picture taken. A picture later than the
+    // tree is not behind: it is one of an effect's frames, which the
+    // tree is not written for (cell/scene.h, "The picture").
     var behind: String {
-        latest == frame ? "" : "; the desktop has drawn frame \(latest == 0 ? "?" : String(latest)) since, and no picture of it came in the half second waited: it is in motion, or its display sleeps"
+        latest != 0 && latest <= frame ? "" : "; the desktop has drawn frame \(latest == 0 ? "?" : String(latest)) since, and no picture of it came in the half second waited: it is in motion, or its display sleeps"
     }
     var line: String {
         "garden: frame \(frame), \(w)x\(h) at \(x),\(y) of the display's \(displayW)x\(displayH), read in \(us) us" + behind

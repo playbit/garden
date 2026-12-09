@@ -44,10 +44,11 @@ def main():
                            capture_output=True, timeout=150, check=True)
         return r.stdout
 
-    def boot(*opts, compiler=False, renderer=None, extra=None, filesystem=True):
+    def boot(*opts, compiler=False, renderer=None, extra=None, filesystem=True, source=True):
         screen = ["offscreen=1"] if renderer is None else ["display=640x400", "background=1", "gpu=3"]
-        roles = ["gateway=0", "source=1"] + (["fs=2"] if filesystem else [])
-        binaries = ["_build/apps/gateway.bin", "_build/apps/source.bin"]
+        assert source or (filesystem and renderer is None)
+        roles = ["gateway=0"] + (["source=1"] if source else []) + ([f"fs={1 + source}"] if filesystem else [])
+        binaries = ["_build/apps/gateway.bin"] + (["_build/apps/source.bin"] if source else [])
         binaries += ["_build/apps/fs.g.bin"] if filesystem else []
         if renderer is not None:
             binaries += ["_build/apps/gpu.bin", renderer.resolve().relative_to(ROOT)]
@@ -83,25 +84,91 @@ def main():
         assert len(files) == 1, (out, files)
         return files[0]
 
-    def catalog_quota(temp, base):
-        # The source cell already uses 164 MiB of its slot's share on this
-        # 2 GiB guest. 120 distinct 512 KiB blobs need another 60 MiB in
-        # one Memory. The tiny sibling still fits.
-        tree = temp / "quota"
+    def many_blobs(temp, base):
+        # Every slot a program may have, each from the store: 120 distinct
+        # 512 KiB blobs, 60 MiB that no cell copies. The program reads the
+        # first and the last byte of each where the store's blocks are mapped.
+        tree = temp / "many"
         tree.mkdir()
         (tree / ".base").write_text(base + "\n")
         ids = []
         for i in range(120):
             payload = temp / "payload"
-            payload.write_bytes(i.to_bytes(4, "little") + bytes(512 * 1024 - 4))
+            payload.write_bytes(bytes([i]) + bytes(512 * 1024 - 2) + bytes([255 - i]))
             ids.append(put(payload))
         (tree / "heavy.g").write_text(
             ''.join(f'const R{i} str = blob "{blob}"\n' for i, blob in enumerate(ids))
-            + 'fn main = {\n  let out, _ = endpoint int\n'
-            + ''.join(f'  assert R{i}.len == 524288\n' for i in range(120))
-            + '  try send out 1\n}\n')
+            + 'fn main = {\n'
+            + ''.join(f'  assert R{i}.len == 524288 && int R{i}[0] == {i} && int R{i}[524287] == {255 - i}\n'
+                      for i in range(120))
+            + '  print "heavy: 120 blobs read\\n"\n}\n')
         garden("src", "import", tree)
-        target = sdk("heavy.main", (tree / ".base").read_text().strip())
+        success("run", "heavy.main", (tree / ".base").read_text().strip())
+        wait_log("heavy: 120 blobs read")
+
+    def large_blob(temp, base):
+        # A blob constant past half a GiB, more than one Memory may hold and
+        # what a whole copy once bounded: put in pieces, read back in ranges,
+        # and mapped by a program that reads its ends and each MiB's mark.
+        size = 600 << 20
+        payload = temp / "payload"
+        piece = os.urandom(1 << 20)
+        with payload.open("wb") as f:
+            for i in range(600):
+                f.write(bytes([i % 251]) + piece[1:])
+        sha = hashlib.sha256()
+        with payload.open("rb") as f:
+            while chunk := f.read(1 << 20):
+                sha.update(chunk)
+        # One put at a time: a second, tried while this one runs, is refused
+        # as busy and leaves this one whole.
+        small = temp / "small"
+        small.write_bytes(b"second")
+        putting = subprocess.Popen([BUILD / "garden", "blob", "-n", name, "put", payload], cwd=ROOT,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        busy = 0
+        while putting.poll() is None:
+            if "file system's draft" in garden("blob", "put", small, ok=None):
+                busy += 1
+        blob = putting.communicate(timeout=150)[0].strip()
+        assert putting.returncode == 0 and busy > 0, (putting.returncode, blob, busy)
+        assert put(small) == ident(b"second")
+        assert blob == base58(hashlib.sha256(
+            b"GRDNBLB1" + struct.pack("<QQQ", size, 0, 0) + sha.digest()).digest()), blob
+        back = temp / "back"
+        with back.open("wb") as f:
+            subprocess.run([BUILD / "garden", "blob", "-n", name, "read", blob], cwd=ROOT,
+                           stdout=f, timeout=150, check=True)
+        assert subprocess.run(["cmp", payload, back]).returncode == 0
+        back.unlink()
+        payload.unlink()
+        tree = temp / "large"
+        tree.mkdir()
+        (tree / ".base").write_text(base + "\n")
+        (tree / "large.g").write_text(
+            f'const BODY str = blob "{blob}"\n'
+            'fn main = {\n'
+            f'  assert BODY.len == {size} && int BODY[{size - 1}] == {piece[-1]}\n'
+            '  var i = 0\n'
+            '  while i < 600 {\n'
+            '    assert int BODY[i * 1048576] == i % 251\n'
+            '    i = i + 1\n'
+            '  }\n'
+            '  print "large: 600 MiB mapped\\n"\n}\n')
+        garden("src", "import", tree)
+        success("run", "large.main", (tree / ".base").read_text().strip())
+        wait_log("large: 600 MiB mapped")
+
+    def catalog_refusal(temp, base):
+        # A program of the boot line with a blob this instance lacks.
+        tree = temp / "absent"
+        tree.mkdir()
+        (tree / ".base").write_text(base + "\n")
+        (tree / "absent.g").write_text(
+            f'const GONE str = blob "{ident(b"no instance was given these bytes")}"\n'
+            'fn main = {\n  let out, _ = endpoint int\n  assert GONE.len == 33\n  try send out 1\n}\n')
+        garden("src", "import", tree)
+        target = sdk("absent.main", (tree / ".base").read_text().strip())
         interface = target.read_bytes()[-140:]
         assert interface[:8] == b"GRNPRG1\0"
         # G exposes an optional cell. Use the raw ABI to assert the exact
@@ -110,8 +177,8 @@ def main():
             "static const struct sys_program_key target = {"
             + ", ".join("{" + ",".join(map(str, digest)) + "}"
                         for digest in (interface[8:40], interface[40:72])) + "};\n")
-        caller = temp / "catalog-full.c"
-        shutil.copyfile(ROOT / "tests/fixtures/catalog-full.c", caller)
+        caller = temp / "catalog-refused.c"
+        shutil.copyfile(ROOT / "tests/fixtures/catalog-refused.c", caller)
         subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", caller, temp],
                        cwd=ROOT, check=True)
         return target, temp / "app.bin"
@@ -172,13 +239,13 @@ def main():
             assert put(shader) == shader_id and put(shader) == shader_id
             assert read(shader_id) == first_bytes
             assert put(empty) == ident(b"") and read(ident(b"")) == b""
-            # A blob has no size limit of its own. The source cell's memory
-            # bounds a put: 5 MiB fits this 2 GiB guest and 64 MiB does not.
+            # A put and a read go a piece at a time, so no cell's memory
+            # bounds them: 5 MiB and 64 MiB on this 2 GiB guest.
             large = temp / "large"
             large.write_bytes(os.urandom(5 << 20))
             assert read(put(large)) == large.read_bytes()
             large.write_bytes(bytes(64 << 20))
-            assert "no room for a transfer of 67108864 bytes" in garden("blob", "put", large, ok=False)
+            assert read(put(large)) == bytes(64 << 20)
             large.unlink()
             out = garden("blob", "read", ident(lost.read_bytes()), ok=False)
             assert "has no blob" in out, out
@@ -270,15 +337,17 @@ def main():
             assert revised_render.read_bytes() != original_sdk
             # A build of the old revision still emits its manifest.
             assert sdk("gradient.main", first).read_bytes() == original_sdk
-            large, quota_probe = catalog_quota(temp, second)
+            many_blobs(temp, second)
+            large_blob(temp, second)
+            absent, refusal_probe = catalog_refusal(temp, second)
             garden("halt")
 
             # Cold boot: named programs from the boot line and a cached start.
-            # A named spawn of the entry whose blobs do not fit gets its admission error.
-            boot("prog0=/garden/" + str(large.relative_to(ROOT)),
+            # A named spawn of the entry whose blob is missing gets its admission error.
+            boot("prog0=/garden/" + str(absent.relative_to(ROOT)),
                  "prog1=/garden/" + str(child.relative_to(ROOT)))
-            success("load", quota_probe)
-            wait_log("catalog: named spawn returned FULL")
+            success("load", refusal_probe)
+            wait_log("catalog: named spawn returned RIGHTS")
             success("run", "parent.main", first)
             wait_log("parent: named child read @")
             success("start", cached, "cold-hit")
@@ -287,7 +356,7 @@ def main():
                           "fs=_build/apps/fs.g.bin", "fsclient=" + str(app.relative_to(ROOT)))
             root = re.search(r"staged the root ([0-9a-f]{64})", root)[1]
             garden("halt")
-            # A stored root's boot-line program gets its blobs from source.
+            # A stored root's boot-line program gets its blobs from the filesystem.
             garden("boot", "offscreen=1", "service=0", "buildport=0", "system=" + root,
                    "prog0=/garden/" + str(child.relative_to(ROOT)))
             assert "(booted from it)" in garden("roots")
@@ -302,6 +371,10 @@ def main():
             assert MARK not in log and "probe: verified" not in log
             refused("start", cached, "no-filesystem")
             success("load", sdk("plain.main", first))
+            garden("halt")
+            # The filesystem alone serves a start: no source cell is on its path.
+            boot(source=False)
+            success("start", cached, "no-source")
             garden("halt")
             # A bare run has no source at all.
             solo = subprocess.run(["./run.sh", "incognito=1", app.relative_to(ROOT)], cwd=ROOT,
@@ -339,7 +412,7 @@ def main():
             render(sdk_render, "SDK and in-instance build")
             render(revised_render, "Revised shader")
             print("Blob put and read, checked slots, tampered manifests, a missing blob put late, "
-                  "filesystem restart, cold boot, stored root, no filesystem and bare run passed.", flush=True)
+                  "filesystem restart, 120 mapped blobs, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, capture_output=True, timeout=120)
         (BUILD / (name + ".store.img")).unlink(missing_ok=True)

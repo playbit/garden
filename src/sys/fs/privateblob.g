@@ -202,10 +202,8 @@ fn convertowned domain ref Domain, salt str, inner std.fs.BlobInfo, source ref b
 }
 
 fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = {
-  var phase = Idle
-  let checked = blobs.openpin plain.id phase
+  let checked = local plain
   if checked.status != blobs.Ok then return checked.status, arr 32 byte
-  if !blobs.same checked.pin.descriptor plain.descriptor then return blobs.Integrity, arr 32 byte
   let size = load int plain.descriptor 8
   if size < 0 || size > blobs.CAPACITY - blobs.HEADER || storedsize size > blobs.CAPACITY - blobs.HEADER then return blobs.Full, arr 32 byte
   var salt = arr 32 byte
@@ -222,7 +220,8 @@ fn seal domain ref Domain, plain ref blobs.Pin -> blobs.Status, std.fs.Digest = 
   blobs.Ok, id
 }
 
--- A cached carrier's ID binds its zero times, exact size and raw digest.
+-- Hash the blob's whole payload and require the expected descriptor. A
+-- cached carrier's ID binds its zero times, exact size and raw digest.
 fn local expected ref blobs.Pin -> blobs.Result = locallive expected { true }
 
 fn locallive expected ref blobs.Pin, live (fn -> bool) -> blobs.Result = {
@@ -297,8 +296,8 @@ fn openchecked domain ref Domain, id std.fs.Digest, expected std.fs.BlobInfo, pr
   if got.status == blobs.Unavailable then {
     if let port = provider.out then {
       provider.out = Some (clone port)
-      let fetched = transfer.fetchlive port payload.id base false { live () }
-      if fetched != blobs.Ok then return blobs.Result { status = fetched }
+      let fetched = transfer.fetchlive (Some port) payload.id base false (-1) { live () }
+      if fetched.status != blobs.Ok then return fetched
     } else return got
   } else if got.status != blobs.Ok then return got
   let verified = convert domain bytes[8..40] revision.inner payload false { live () }

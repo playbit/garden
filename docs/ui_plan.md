@@ -1,12 +1,11 @@
 # The scene: a UI system for Garden
 
-Garden's scene protocol draws boxes, outlines and text, and eases a
-node's position. This plan turns it into a UI system: shapes with round
-corners, strokes and shadows, spring motion, group opacity,
-a free drawing canvas, effects, menus and text fields, with the program
-asleep while any of it moves. The scene becomes a library that a
-compositor runs for many programs and a program can run for itself. The
-client library, `std.ui`, is rebuilt on it.
+Garden's scene is a UI system: shapes with round corners, strokes and
+shadows, spring motion, group opacity, a free drawing canvas, effects,
+menus, text fields and images, with the program asleep while any of it
+moves. The scene is a library that a compositor runs for many programs
+and a program can run for itself. The client library, `std.ui`, is
+built on it. This is its design, and the plan of what is left.
 
 The model for paint and motion is [Rune](https://github.com/anomalyco/rune),
 read at `e9233e3` on 2026-11-28 and at `aeba0986` on 2026-12-06. The
@@ -14,24 +13,24 @@ model for the canvas is Playbit Engine's, and for the behaviour of text
 editing, scrolling and menus Archipelago's desktop UI.
 
 Lines marked **Guess** are not checked against code or a measurement.
-Section 6 lists what Rasmus decided on 2026-12-06 and what is open.
-The record, the box and the gallery's first page are built (3.2, 3.3).
-The steps of section 4 are what is not. Namespace names are proposals.
+Section 6 lists what Rasmus decided and what is open. Section 4 has
+the steps that are left; what the others built is described here as it
+is.
 
 [Scene protocol](m4.md) · [Compositor on the GPU](m7.md#7-stage-b-the-compositor) ·
-[Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md)
+[Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md) ·
+[The text steps](ui_text_plan.md)
 
 ## 1) Where Garden stands
 
 | Part | Today | Source |
 |---|---|---|
-| Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 192 bytes, in float units | `cell/scene.h` |
+| Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN, SURFACE, CANVAS. A record is 192 bytes, in float units | `cell/scene.h` |
 | Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
-| Clip | Rectangles, which the walk trims each quad to, and a CELL node's rounded corners, a number in the instance | m7.md decision 29 |
-| Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.paint` |
+| Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
+| Renderer | One pipeline of the painter's own, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. An effect has a pipeline of its own, built when it is first drawn (3.7). Glyph runs and emoji have their own paths | `std.paint`, `std.fx` |
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
-| Not drawn | Shadows, group opacity, a group's rounded clip | home.md 5 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
 | Structure | Three layers (3.1): the painter, the scenes with their resources and walk, and the host with its clients and protocol. A cell's scenes are named by index and share one table of resources | `std.paint`, `std.scene.store`, `std.scene.host` |
@@ -92,7 +91,7 @@ draws. A program has a scene. A compositor hosts many.
 flowchart TB
   U["std.ui, in the program<br/>describe, lay out, reconcile"]
   subgraph lib["the scene, a library"]
-    S["std.scene.store<br/>one tree: nodes, tracks, states,<br/>fields, walk, layer plan"]
+    S["std.scene.store<br/>one tree: nodes, tracks, states,<br/>walk, layer plan"]
     P["std.paint<br/>draws to instances to passes<br/>on a view the caller owns"]
     F["std.fx<br/>effect pipelines"]
     S --> P
@@ -132,9 +131,9 @@ The worker has its program's GPU Channel. The `gpu` cell knows a client
 by its own end of the Channel and has one stream a Channel, so the
 program gives the GPU up, both ends before it used either. That is
 enough for a program that leaves all drawing to its worker. For both to
-draw, the `gpu` cell needs a note that mints a second Channel under the
-same cell: about 100 lines in `apps/gpu.c`, `cell/gpu.h` and `std.wgpu`
-by a spike's estimate, with no change to `sv` or init (open question 3).
+draw, the program would ask the `gpu` cell for a second Channel with
+the note a compositor vouches for its client with (3.6,
+`GPU_NOTE_MINT`). No program does, and none is run.
 
 A worker cannot hold the Display. init lends it to the cell it started
 in the display owner's place, and a send of it to another cell is
@@ -165,9 +164,10 @@ pointer's messages. Playbit Engine moved its canvas commands from
 integer pixels to `f32` for the reason that matters here: a slow-moving
 disc stepped by whole pixels. Floats also let a host scale a scene. The
 record changed shape once, under the ring magic `RIN3`: a node is 192
-bytes, of which five words are spare and zero. A spring's bounce took the
-seventh and what a glyph run says the sixth. The steps below name the
-rest: a box's blur, a group's opacity, an effect's id and seed. A field a
+bytes, of which two words are spare and zero. A spring's bounce took the
+seventh and what a glyph run says the sixth. A box's blur took the
+fifth, an effect's id and its seed the next two, and a group's opacity
+none: it is its color's alpha. A field a
 node's kind does not name is refused unless it is zero, so a client that
 never knew a field never set it.
 
@@ -204,14 +204,14 @@ A box's coverage is one function per pixel: the area of the pixel the
 box covers, round corners included, in closed form (m7.md 7,
 "Coverage"). The walk still trims a quad to
 its rectangular clip, so decision 29 holds. Each instance names at most
-one rounded clip, which today is a CELL node's. A second rounded clip
-around it makes the inner group a layer.
+two rounded clips, a group's or a CELL node's, one inside the other. A
+third around them makes the innermost group a layer (3.5).
 
 ### 3.4 Motion and frames
 
 A node's motion names a curve, a duration and a bounce. It applies to
 every animatable field whose target this put changes: position, size,
-scroll, radii and color. Opacity joins them with the scopes of 3.5.
+scroll, radii and color, a group's opacity among them (3.5).
 
 - **Curves.** A spring by duration and bounce in closed form, and CSS's
   four cubic curves and the straight line.
@@ -237,38 +237,73 @@ and moves with what is in it: the library gives it a group of its own
 
 ### 3.5 Scopes and layers
 
-A GROUP moves, clips and scrolls its children. It gains opacity and a
-corner radius for its clip.
+A GROUP moves, clips and scrolls its children, clips them at its
+corners' radii, and shows them at its opacity as one thing
+(cell/scene.h, "Scopes").
 
 ```mermaid
 flowchart TB
-  G["group with opacity or a rounded clip"] --> Q{"needs a target?"}
-  Q -- "opacity 1, or children<br/>do not overlap" --> I["inline: opacity multiplies<br/>each child's paint"]
-  Q -- "opacity below 1 and<br/>children overlap" --> T["children into a pooled<br/>RGBA16Float target"]
-  T --> K["one texture paint<br/>at the group's opacity"]
+  G["group with an opacity or a rounded clip"] --> Q{"needs a target?"}
+  Q -- "opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
+  Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
+  Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws that show<br/>overlap or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]
+  Q -- "rounded clip inside<br/>two others" --> T
+  T --> K["one texture paint in its place,<br/>at the group's opacity"]
 ```
 
-The decision is made on the snapshot's rows before anything is sent.
-Targets come from a pool with a fixed byte limit. A scope the pool cannot
-serve is drawn inline and the log says so. A frame with no isolated scope
-makes no target and no extra pass.
+The decision is made on the frame's rows before anything is sent
+(`std.scene.store.closescope`). A draw that shows is one under no group
+at 0, and a group in which none shows is no draw that shows either. A
+frame has 16 rounded clips for its groups, a CELL node's apart from
+them, and 8 targets of 64 MiB together, each kept from frame to frame
+while its group's size stays within 64 pixels. They are every scene's,
+first come in the order the nodes are drawn. A group past them is drawn
+with a square clip, or with its opacity on each draw, or cut by the two
+clips around it and not by its own corners nor those of a group in it.
+What a group in it draws onto a target of its own keeps its clips there,
+and the target is cut by those two alone, so a group in it whose own
+rounded clip is inside two, in no other such target, is not cut by the
+corners of its two. The log says each once. What a program draws stays
+inside its CELL node's corners whatever the frame is short of: there
+the node's corners and the nearer of the two cut it, and the target of
+a group in its scene, each once, over what cut that group's things on
+it. A target whose group's rounded clip is inside two others is as
+large as what shows on it, and such a group in which nothing shows has
+none: its corners cut the pointer all the same. A frame with no
+isolated scope makes no target and no extra pass.
+[What a frame with scopes costs](measurements/ui-scopes.md)
 
 ### 3.6 The canvas
 
 A canvas node shows pixels its program draws freely. It has two
 producers.
 
-- **A display list.** Draws in order, replaced whole. The scene paints
-  them into the node's box, or into a texture when the node is masked or
-  faded. This is the stateless path inside the retained tree: a chart, a
-  game board or a code editor's text need no node per mark. Whether the
-  list travels in the ring or in an object of its own is step 7's to
-  settle.
+- **A display list.** Draws in order, replaced whole (cell/scene.h,
+  "Display lists"). The scene keeps the list and paints it in the
+  node's box, cut to it, in the batch its nodes are in, and a canvas of
+  more than one draw under a group with an opacity is in that group's
+  picture (3.5). This is the stateless path inside the retained tree: a
+  chart, a game board or a code editor's text need no node per mark,
+  and the inspector's tree has the canvas and none of its draws. A
+  draw is a box of a color or a run of Inter's glyphs. The list travels
+  in the ring, one record of at most 256 KiB, and a client's lists are
+  1 MiB together. An object of its own would need a capability, and an
+  order with the ring's records that a record has by its place.
+  **Debt:** a draw is a node's record, 192 bytes of which a box uses a
+  third. A record of its own would let a list hold three times the
+  marks.
+  [What a chart costs as a canvas and as nodes](measurements/ui-canvas.md)
 - **A WebGPU surface.** The cell's own device draws into a texture the
-  scene places. This is m7.md 11's surface node.
+  scene places. This is m7.md 11's surface node. Until the two devices
+  share a texture the program reads its texture back and sends the
+  pixels as an image of its own, which a box shows and which it lets
+  go by name when the next one is shown (`std.ui.image`, docs/home.md
+  5, "Images"; docs/m4.md 3).
 
-A canvas nests: a display list can name another canvas's texture as a
-paint.
+A canvas is to nest: a display list names another canvas's texture as a
+paint. No list does yet, since no canvas is a texture, and a draw is no
+image, outline or color font's run either: the gallery's chart asks for
+none.
 
 The spike read both hosts for the second producer and ran nothing. Each
 stream has its own wire server and its own device, and devices share no
@@ -277,23 +312,65 @@ imports each into both devices as shared texture memory and injects the
 textures under ids the two clients reserved, as the window's surface is
 injected today, with a fence between the streams' frames. In the browser
 one device for all streams gives sharing for nothing and gives up
-isolation between them, and a copy per frame on the GPU keeps it. Until
-then a WebGPU canvas reads back and sends an image: about 0.6 ms for
-1 MiB and 9 to 20 ms for a full 2560 by 1600 window, from
-[the buffer measurements](measurements/m7-a2-wgpu.md).
+isolation between them, and a copy per frame on the GPU keeps it.
+
+The read back is measured: on the Mac 0.4 ms for 1 MiB and 3.2 ms for
+a full 2560 by 1600 window at the least, 1.2 to 1.4 and 6.8 to 8.2 ms
+the first time. The hash an image is named by costs more than that,
+0.33 ms a mebibyte in the program and again in the compositor, which
+checks it, and 6.4 ms a mebibyte in the browser tab.
+[What an image costs](measurements/ui-images.md)
+
+A program that is a compositor's client asks the compositor for a GPU
+stream of its own (`SCENE_MSG_GPU`, `std.ui.image.gpu`). Init gives the
+`gpu` cell's Channel to the display's owner alone, so the compositor
+vouches for its client to the `gpu` cell, which makes the stream and
+answers the client (docs/m7.md 4, "A stream at a client's word"). The
+answer brings a Channel's two ends, which a client's inbox of bytes
+cannot take, so the ask brings the channel its answer comes on:
+`sendraw` gives a channel's sending handle for that (docs/lang.md 2).
+The gallery's image is drawn by a shader on such a stream and read
+back, to the bytes its own fill makes, which it falls back to.
 
 ### 3.7 Effects
 
-An effect is a paint: an id from a fixed catalog and four parameters,
-checked like any field. `std.fx` holds the catalog. Each entry is a WGSL
-`shade` function, a packer, a predicate that says whether it animates
-and until which tick, and a declared cost per pixel.
+An effect is a paint: an id from a fixed catalog, four numbers and a
+seed, checked like any field (cell/scene.h, `SCENE_PAINT_EFFECT`). A
+box's fill and a run of Inter's glyphs may have one. `std.fx` holds the
+catalog. Each entry is a WGSL fragment stage, which the painter's own
+shader goes before, the ranges of its four numbers, a predicate that
+says whether it changes with time, and a packer, which makes of the
+numbers, the seed and the scene's time what the stage reads.
 
-- An effect is a pure function of pixel, parameters, time and seed, with
-  integer hashes.
+- An effect is a pure function of pixel, numbers, time and seed, with
+  integer hashes where it needs noise. Time is the scene's tick, so a
+  frame is a function of its tick and the program has no part in it.
+  What an entry does in a time it does in the nearest whole number of
+  ticks, so its frames come round again exactly.
 - An effect that draws nothing is not drawn, and one that does not
-  animate does not keep the display ticking.
-- A pipeline is built the first time its entry is drawn.
+  change with time, or does not show, does not keep the display
+  ticking.
+- A pipeline is built the first time its entry is drawn. The painter's
+  bind groups serve it: their layout is written out, where it was the
+  painter's pipeline's own.
+- An entry's WGSL is a file whose bytes its definition names by a blob
+  constant, as the painter's is ([paint.wgsl](../src/std/paint.wgsl)),
+  and no string in G. The image carries it among its system assets.
+
+The catalog has one entry, a shimmer for what waits: bands of light
+that go from left to right over the display, of which a shape shows
+what falls on it. Where the bands are is the display's and no shape's
+own, since a text is a glyph run a row and more, and a band of each
+run's own would cross each row at its own place and pace.
+`std.ui.shimmer` is the kit's block for it, with Home's lines that wait
+for an agent as its callers.
+[The catalog](../src/std/fx.g) ·
+[Its pixels, and when a display ticks](../src/tests/scenefx.g) ·
+[What a shimmer costs](measurements/ui-effects.md)
+
+Left for the entry that needs it: the tick an effect ends at, which a
+shimmer has not; a cost per pixel, which nothing reads yet; an
+outline, an image and a canvas's draw as an effect's shape.
 
 A shader a client wrote is not in this plan. Rune's element shaders are
 the model if that changes.
@@ -314,25 +391,22 @@ in the scene's cell.
 ### 3.9 What the scene does without the program
 
 The rule is the browser's: what a document declares, the engine does.
-Motion is so by 3.4. Four more follow it.
+Motion is so by 3.4. Three more follow it, a fourth is decided, and
+text fields do not.
 
 **States.** A node may carry a second style for hover, for press and for
 focus. The scene switches between them with the node's motion and tells
 the program only of the click. A hover costs the program no turn. Hover
 and press are in ([the protocol](m4.md), "States"; `std.ui.Box`'s
-`hover` and `pressed`, `std.ui.states`). Focus comes with the text
-fields, where the scene first knows which node has the keys.
+`hover` and `pressed`, `std.ui.states`). Which field has the keys is
+the kit's to know (3.10), and a field's box in its focused look is a
+box the program describes so.
 
 **Scrolling.** A scroll group moves by the wheel with no round trip, as
 today. The scene also draws its scrollbars and takes their drags
 ([the protocol](m5.md), "Scrollbars"). They show from a scroll until
 the pointer leaves the group, since the scene has no clock but its
 frames to hold them a while by.
-
-**Text fields.** A text field is a node kind. The scene shapes and draws
-its text and owns the caret, the selection, an input method's
-composition, undo and redo. One field of a host has the keyboard, and
-the scene is where that is known. Section 3.10 defines it.
 
 **Surfaces and menus.** A client's scene is placed by a host: in its
 tile, or in the box of a mounted cell. A **surface** is a node of that
@@ -352,51 +426,78 @@ docs/m5.md 4). The content is nodes.
 
 Archipelago's menus on macOS are child windows of this kind.
 
+**A selection of shown text** is the scene's as well, decided and not
+built: a label or a message that a flag says is selectable is selected
+by a drag and copied with no turn of the program, and a system action,
+reading aloud or a dictionary's lookup, takes the text from the scene.
+It needs a node flag and, for each glyph of a run, the byte it stands
+for: a change to the protocol.
+
+**Text fields are the program's**, in the kit. A browser's rule holds
+for what a document declares and the engine then owns. A field's text
+is not that: it is in the program's memory before the field shows it
+and it is the result of the program's work, a remembered address, a
+rate that just changed, the cell of a table of a million rows that is
+in view. A copy of it in the scene has to be filled, kept in step with
+the program's and read back, by a protocol of revisions and edits
+moved past each other, for one gain, that a typed character costs the
+program no turn. The text stays where it is instead, the kit edits it
+there, and a key in a field is a turn of the program (3.10).
+
 ### 3.10 Text fields
 
+A field edits text that the program holds: the program hands the kit
+its bytes and a small record of the field's state at each description,
+and the kit edits them in place (`std.ui.field`, `std.ui.edit`).
 Version 1 edits plain text in one style. Each choice below is made so
-that rich text is more data in the same field and not a second kind of
-field. A chat composer and a Markdown editor are the cases it has to
-reach.
+that rich text is more data beside the same bytes and not a second
+kind of field. A chat composer and a Markdown editor are the cases it
+has to reach.
 
 | To define | Version 1 | How rich text extends it |
 |---|---|---|
-| Content | UTF-8 bytes in the scene, one style from the node: font, size, weight, color, line height | A table of **runs** beside the bytes: a byte range and a style from a table the program sent. Paragraph styles are runs over whole lines. No tree |
-| Who styles | The node's one style | The program sets runs with the revision they answer. A Markdown editor restyles on each change. Typed text takes the run at the caret |
-| Things in the text | None | An attachment is one replacement character whose box is a node the program owns: an image, a mention, a chip |
-| Shaping | `std.text` runs in the scene's cell, on font resources. Text that is only shown may still arrive shaped | The same |
-| Lines | One line, or many with wrap. A field has a box and scrolls inside it. It may grow to a maximum height, and the scene tells its content's height for the program's layout | The same |
-| Selection | One, as an anchor and a focus with an affinity. Drag by grapheme, word and paragraph | A list of selections |
-| Keys | A fixed set: movement and deletion by grapheme, word, line and document, select all, cut, copy, paste, undo, redo, and the Emacs keys macOS has | The same |
-| The program's keys | A field declares which chords it leaves to the program: Enter or Cmd-Enter to submit, Tab, Escape, any chord a program names. The scene sends those as keys and does not edit. No round trip decides | Formatting chords are declared the same way and answered with runs |
-| Changes | CHANGED with the revision and the edit as operations: delete a byte range, insert bytes at an offset, on code point boundaries. SUBMIT. FOCUS and BLUR. The selection only if asked for. `std.ui` keeps a copy of the text | CHANGED carries the runs that moved |
-| Setting | The program sends the same operations with the revision they were made against. The scene moves them past edits it made since and applies them, so an edit from elsewhere never loses a race with typing. Replacing the whole text is refused when stale | Runs are set the same way |
-| Proposals | A field may ask that each edit be proposed and wait for an answer, for a custom input method or a filter no limit expresses. That is slower by a round trip | The same |
-| Undo | In the scene, per field, grouped by pauses in typing of 350 ms. A step is operations, not a copy of the text, and undoing applies their inverse moved past what came since. An operation says whether it is the person's or from elsewhere, and only the person's are undone. A program with its own undo declares those chords and sends operations | A step holds runs too |
-| Focus | One field of a host has the keyboard. It moves by a press, by Tab in node order, by the program's request, and to a surface that asks | The same |
-| Clipboard | Plain text through the paste tickets the scene already carries | A second flavor with runs |
-| Composition | The scene holds the marked range and draws it underlined. **Guess:** nothing reaches it yet, since the Mac runner sends key codes and no composed text. The host's port is its own work | The same |
-| Secret | A flag: drawn as dots, left out of the inspector's tree and of pictures | The same |
-| Limits | A length the scene refuses past, one line, a set of characters. 64 KiB a field. **Guess** at the number | The run table has a limit too |
-| Caret anchor | A node or surface placed at the caret or at a range's box, for completion lists and floating tools | A range anchor serves a link's popover |
+| Content | UTF-8 bytes in an array of the program's, and beside it a record the program keeps: the length, the selection, what the field is (one line or many, a secret). One style from the call: size, weight, color | A table of **runs** beside the bytes, the program's too: a byte range and a style. Paragraph styles are runs over whole lines. No tree |
+| Who styles | The call's one style | The program's runs, which the kit moves with each edit. A Markdown editor restyles after a call that changed the text. Typed text takes the run at the caret |
+| Things in the text | None | An attachment is one replacement character whose box is an element the program describes: an image, a mention, a chip |
+| Shaping | `std.text` in the program, as for all of the kit's text. A row's shaped run is kept while the row says the same | The same |
+| Lines | One line, or many with wrap. A field has a box and scrolls inside it: one line left and right to keep its caret in view, and the rows of many are a list, described for the rows in view and scrolled by the scene (3.11). It may grow with its rows to a maximum height. Where the rows break is kept for the fields in view and laid out anew, a paragraph at an edit | The same |
+| Selection | One, as an anchor and a head with an affinity. Drag by grapheme, word and paragraph | A list of selections |
+| Keys | A fixed set: movement and deletion by grapheme, word, row and document, select all, cut, copy, paste, undo, redo, and the Emacs keys macOS has | The same |
+| The program's keys | Enter submits a line, and in a field of many lines either breaks the line or submits, as the field says, with Cmd-Enter and Shift-Enter the other. Tab moves the keys to the next field and Escape lets them go. The call says what happened; the program acts on it in the same turn | Formatting chords are the program's to read |
+| Changes | None to tell: the text is the program's, and the call returns whether it was submitted. A program that filters or completes rewrites its text after the call | The same |
+| Setting | The program writes its bytes and the length and says that it did by the field's version, a number it changes, as `memo`'s is. `std.ui.set` does the three. The kit reads no text to see whether it changed: at another version the rows are laid out anew, the selection is kept within the text and the field's undo steps undo nothing. Next, when a caller wants it: a set that tells the range it changed, the text's common start and end left out, so that an append lays out its own paragraphs and the selection and the steps move with the text | Runs are set the same way |
+| Undo | In the kit: one list of steps for the window's fields, each step its field's. An undo in a field takes out that field's last step, whichever field had the keys or was edited since. Typing is grouped by pauses of 350 ms. A step is an edit, the bytes it took out and put in, not a copy of the text. A program with its own undo reads those chords before the field does | A step holds runs too |
+| Focus | One field of a window has the keys. It moves by a press, by Tab in the order the fields are described, and by the program's request | The same |
+| Clipboard | The program's: the field hands it the text of a copy or a cut and the ticket of a paste, and the program puts in what the clipboard answers | A second flavor with runs |
+| Composition | Composed text is an event of its own, apart from the keys. Garden's own input method and text replacement send it on hardware, and a host sends it where Garden runs under one. The kit holds the marked range and draws it underlined until the text is decided. A key's record carries the text its key made and the logical key, a host's to decide where there is one and a system key map's where there is none, and chords match the logical key. None of it is built: a key's record is the kernel's key code and the modifiers (`cell/scene.h`), and the field reads characters from a US table. Each host's port is its own work | The same |
+| Secret | A flag: drawn as dots, nothing of it shaped or said to the scene, so it is in no inspector's tree, and no undo step is kept of it. A picture shows the dots | The same |
+| Limits | The length of the program's array, to 64 KiB a field, and 4,096 rows. At that size a key is tens of microseconds in text of paragraphs and a frame and more in one paragraph of all of it ([measured](measurements/ui-fields.md)), so the numbers stand until open question 1 is answered. Control characters are refused, a line feed too in a field of one line | The run table has a limit too |
+| Caret anchor | The kit knows the caret's box and a range's, where a menu is hung for a completion list or floating tools. Not built until one is wanted | A range anchor serves a link's popover |
 
 The keys, the selection's shape and the timings are Archipelago's text
 editor's, where they were worked out.
 
-**Collaborative editing** is not in version 1, and three choices above
-are made for it. Edits are operations in both directions, which is what
-an event graph in the manner of eg-walker records and replays. The scene
-moves an incoming operation past its own later edits, a transform
-between two straight lines of edits and no more, while the merge of many
-writers stays with the program and Garden's store. Carets, selections,
-anchors and runs are ranges that every operation moves, so another
-person's caret is a run. The field's revision is a count between one
-scene and one program. Versions of the document are the program's.
+**What a key costs.** A key in a field is a turn of the program: the
+kit edits the bytes, lays out the paragraph the edit is in and
+describes the window, of which the kept blocks and the rows out of
+view are not run (3.11). [Measured](measurements/ui-fields.md): 23 to
+40 µs of editing in 64 KiB of short paragraphs, and 18 to 19 ms where
+the 64 KiB are one paragraph.
 
-What a field is not, in any version: a document too large to hold in the
-scene, several views of one buffer, or an editor with its own layout. A
-code editor draws on a canvas and takes keys. Where the line falls is a
-number to choose with a measurement.
+**Collaborative editing** is not in version 1. With the text in the
+program there is no second copy to keep in step: an edit from
+elsewhere is the program writing its own bytes between two
+descriptions, and the merge of many writers is the program's and
+Garden's store's. What the kit then needs is how the positions moved,
+so that the caret, the selection and the undo steps follow an edit
+from elsewhere where version 1 resets them: a call that tells the
+field an edit as a range and a length. Another person's caret is a
+run.
+
+What a field is not, in any version: a document too large to hold in
+one array and lay out whole, several views of one buffer, or an editor
+with its own layout. A code editor draws on a canvas and takes keys.
+Where the line falls is a number to choose with a measurement.
 
 ### 3.11 The client library
 
@@ -433,8 +534,9 @@ give that API structure ([the kit](home.md#5-the-kit-stdui)):
 
 A control's call still returns what happened to it. Handlers as values
 would need closures that escape, which G's static stacks, no-recursion
-rule and replaceable code argue against. States, fields and menus in the
-scene leave few handlers to want.
+rule and replaceable code argue against. States and menus in the scene,
+and fields whose call returns what happened, leave few handlers to
+want.
 
 Functions nested in a function that read and write its locals and
 cannot outlive them would help in two places: a piece of a description
@@ -466,20 +568,38 @@ and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 5 | The rest of the scene's own behaviour (3.9): plain text fields (3.10) with the state for focus | They have a gallery page and a scripted input test. A typed character costs the program no turn. Home's composer uses them, and `std.ui`'s own editing is gone |
-| 6 | Scopes (3.5): group opacity and rounded clip | Two overlapping half-opaque children under a half-opaque group give the composite's pixel. A frame without such a group makes no target |
-| 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
-| 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |
-| 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
+| 9 | Canvas with a WebGPU surface | The gallery's image is drawn with the gallery's own GPU device and read back. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 5 to 8 come next, in any order.
+Step 9 is done to its read back: images, their release, and the
+gallery's image drawn with its own GPU device. Shared textures wait
+for an answer (open question 4), and step 10 for a caller.
 
 ## 5) Left out, by name
 
+[The text plan](ui_text_plan.md) has steps for five of these: a key's own
+text, composed text, selecting shown text, text on device pixels and a
+large field laid out in slices.
+
 - **Rich text and collaborative editing.** 3.10 leaves room for both.
   Rich text comes after the first apps are written on the library.
-- **The input method's port** from the host to the scene.
+- **Composed text and a key's own text** (3.10, "Composition"): the
+  event, Garden's input method and text replacement, and each host's
+  port.
+- **Selecting shown text** (3.9).
+- **Text on device pixels.** A baseline, a box's bounds and the x where
+  a line's run starts are to be rounded to device pixels, always, and
+  the glyphs' places within the line left as they are. The kit puts
+  them on whole units today, which is that at a whole scale and at
+  rest only.
+- **A large field laid out in slices.** A field's rows are laid out
+  whole when its text is set. Rasmus's proposal is the paragraphs in
+  view at once, an estimate for the rest, and the rest from a queue a
+  few a frame or by a worker, a scrollbar settling as they come.
+- **Undo among several people, and changes of focus as undo steps.** A
+  person's undo should take out that person's own edit and leave what
+  another typed since. The steps are edits and say whose field they
+  are of, which is what both need.
 - **Gradients.** Playbit Engine's linear, radial, conic and mesh
   gradients are the model. They are paints and fit 3.3 when the design
   asks.
@@ -506,10 +626,10 @@ Decided by Rasmus on 2026-12-06:
 - A frame that holds only motion tells no client. Frames on request.
 - A fixed effect catalog for now. A canvas with a 2D producer and a
   WebGPU producer (3.6).
-- Menus are the host's, on surfaces. Text editing, hover states
-  and transitions live in the scene, as a browser's do (3.9).
-- Text fields as 3.10 has them. Rich text comes after the first apps.
-  Collaborative editing comes later.
+- Menus are the host's, on surfaces. Hover states and transitions
+  live in the scene, as a browser's do (3.9).
+- Rich text comes after the first apps. Collaborative editing comes
+  later.
 - The design is Home's in Figma. A gallery program is built, and it is
   `sys.ui_gallery`.
 - This plan is a project of its own.
@@ -523,13 +643,39 @@ Decided by Rasmus on 2026-12-07:
   5): the inspector's tree reads what is on screen as text. The kit's
   first run of a row says the row.
 
+Decided by Rasmus on 2026-12-08:
+
+- A program says that it wrote a field's text, by a version as
+  `memo`'s is, and a setter does that for it (3.10, "Setting").
+- Undo outlives focus (3.10, "Undo").
+- Composed text is an event of its own. Garden has its own input method
+  and text replacement on hardware and takes a host's where it runs
+  under one. A key carries the text it made, as Playbit Engine's
+  keyboard event does (3.10, "Composition").
+- Shown text is selectable where a flag says so, and the scene holds
+  that selection (3.9).
+- Baselines, bounds and the x where a line starts are on device pixels,
+  always, and the glyphs within a line are not (5).
+- Text editing lives in the program, in the kit, and not in the scene:
+  the text a field shows is in the program's memory already and is the
+  result of the program's work (3.9, 3.10).
+
+Decided by Rasmus on 2026-12-09:
+
+- A compositor's client gets a GPU stream of its own from the `gpu`
+  cell, which mints one at the compositor's word. The language changes
+  first, so that the ask can bring the channel its answer comes on
+  (3.6).
+
 Open:
 
 1. **Where a field ends and a canvas begins** (3.10): the size a field
-   holds.
+   holds and lays out whole. Built to 64 KiB and 4,096 rows, where one
+   paragraph of 64 KiB costs a key more than a frame.
 2. **Nested functions in G** (3.11).
 3. **A second GPU Channel for one cell** (3.1), so a program and its
-   worker both draw.
+   worker both draw. The `gpu` cell's note for it is there (3.6) and
+   has no such caller.
 4. **Texture sharing** for a WebGPU canvas (3.6): who may attach whose
    canvas, the fence's order across streams, RGBA16Float IOSurfaces, and
    whether Dawn's wire passes the native features. None of it is run.

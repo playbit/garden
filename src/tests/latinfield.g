@@ -1,13 +1,20 @@
 -- Reconcile real kit descriptions and inspect the same scene bytes that
 -- Home's local display and a remote compositor consume.
-global field std.ui.Field
+global line arr 256 byte
 
+global len int
 global width int = 600
 global index int
 
 fn describe = {
-  std.ui.describe { index = std.ui.latin.line field.text[0..field.len] 0x3C00000000000000 width 0 }
+  std.ui.describe { index = std.ui.latin.line line[0..len] 0x3C00000000000000 width 0 }
   std.ui.changes { _ _ _ _ => }
+}
+
+-- The line is s longer.
+fn typed s str = {
+  for i in 0..s.len { line[len + i] = s[i] }
+  len = len + s.len
 }
 
 -- The line is two packets: the first says the line and has room for
@@ -18,11 +25,11 @@ fn main = {
   use std.ui std.ui.latin std.scene std.text
   var name = arr 32 byte
   ui.start scene.Info { kind = scene.MsgInfo, w = 600, h = 100 } name
-  assert latin.insert (ref field) "iiiiiiiiiiiiiiiiiiiix́->"
+  typed "iiiiiiiiiiiiiiiiiiiix́->"
   describe ()
   assert latin.shapes == 1
   var packets = 0
-  var run = text.shape field.text[0..field.len] 0
+  var run = text.shape line[0..len] 0
   var j = 0
   for i in 0..ui.nout {
     let o = ref ui.outs[i]
@@ -30,8 +37,8 @@ fn main = {
     packets = packets + 1
     let payload = ui.payload o
     let glyphs = payload.len - int o.n.saidsize
-    assert int o.n.saidsize == (if packets == 1 then field.len else 0)
-    for b in glyphs..payload.len { assert payload[b] == field.text[b - glyphs] }
+    assert int o.n.saidsize == (if packets == 1 then len else 0)
+    for b in glyphs..payload.len { assert payload[b] == line[b - glyphs] }
     if packets == 1 then assert glyphs == 19 * scene.PLACEMENT
     for k in 0..glyphs / scene.PLACEMENT {
       let p = k * scene.PLACEMENT
@@ -47,7 +54,7 @@ fn main = {
   let before = ui.els[index].w
   describe ()
   assert ui.records == 0 && latin.shapes == 1
-  assert latin.insert (ref field) "W"
+  typed "W"
   describe ()
   let after = ui.els[index].w
   let last = ref ui.outs[ui.nout - 1]
@@ -59,7 +66,7 @@ fn main = {
   assert latin.shapes == 2 && ui.els[index].h > latin.LINE
   print "latinfield: reflow " ui.els[index].w "x" ui.els[index].h " reused the edited run\n"
   hitbounds ()
-  editboundaries ()
+  stops ()
   var marked = text.shape "->́" 0
   assert text.caretx marked 1 == marked.advance / 2
   assert text.hitbyte marked (marked.advance / 2) == 1
@@ -68,11 +75,6 @@ fn main = {
   let rowend, rownext = latin.wrap spaced next 14
   assert end == 3 && next == 3 && rowend == 4 && rownext == 4
   wrapgrapheme ()
-  var discretionary = ui.Field { }
-  assert latin.insert (ref discretionary) "x­́"
-  discretionary.anchor = text.prevstop discretionary.text[0..discretionary.len] discretionary.caret
-  assert discretionary.anchor == 3 && text.nextstop discretionary.text[0..discretionary.len] 1 == 3
-  assert latin.insert (ref discretionary) "" && discretionary.len == 3 && discretionary.caret == 3
 }
 
 -- Replicate the last narrow line under the scene host and probe its four
@@ -125,21 +127,16 @@ fn hitbounds = {
   print "latinfield: final row " (int n.w) "x" (int n.h) ", four hit edges and malformed placement and said-size refusals passed\n"
 }
 
--- A missing combining glyph still belongs to its Latin base. Rejected
--- multiline pastes preserve the selection and the original UTF-8.
-fn editboundaries = {
-  use std.ui.latin
-  var f = std.ui.Field { }
-  assert latin.insert (ref f) "x⃗"
-  assert std.text.nextstop f.text[0..f.len] 0 == 4
-  f.anchor = std.text.prevstop f.text[0..f.len] f.caret
-  assert f.anchor == 0 && latin.insert (ref f) "" && f.len == 0
-  assert latin.insert (ref f) "abc"
-  f.anchor = 1
-  assert !latin.insert (ref f) "onetwo"
-  assert !latin.insert (ref f) "one two"
-  assert !latin.insert (ref f) "one two"
-  assert f.len == 3 && f.anchor == 1 && f.caret == 3 && latin.identical f.text[0..3] "abc"
+-- A missing combining glyph still belongs to its Latin base, and a
+-- mark after a soft hyphen is a stop of its own.
+fn stops = {
+  use std.text
+  let arrow = "x⃗"
+  let before, _ = text.prevstop arrow 4
+  assert text.nextstop arrow 0 == 4 && before == 0
+  let soft = "x­́"
+  let mark, _ = text.prevstop soft 5
+  assert mark == 3 && text.nextstop soft 1 == 3
 }
 
 -- The bundled face shapes a non-joiner in its own cluster. Editing

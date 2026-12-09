@@ -785,8 +785,9 @@
                                   /* refuses them all with SYS_E_INVALID.       */
 #define SYS_OP_CELL_START 21      /* a = System WRITE, b = start struct IPA,    */
                                   /* c = sizeof(struct sys_cell_start), d =     */
-                                  /* optional blob catalog (READ on the image's, */
-                                  /* else READ and DUPLICATE on a frozen Memory), */
+                                  /* optional blob Memory (READ on the image's  */
+                                  /* catalog, else READ and DUPLICATE on a      */
+                                  /* frozen blob table, cell/assets.h),         */
                                   /* e = 0 or SYS_START_CHECK_IMAGE,            */
                                   /* f = 0. The child gets READ                 */
                                   /* and the starter keeps the handle. A cell   */
@@ -993,7 +994,7 @@
 
 /* System WRITE, b = boot catalog index. With c = 0, d receives the binary length
  * and the return value is a READ handle to its immutable image. With c = a
- * blob catalog as CELL_START takes one and d = 0, bind it once for named
+ * blob Memory as CELL_START takes one and d = 0, bind it once for named
  * spawns. A frozen Memory's single allocation is charged to the catalog
  * owner for the boot.
  * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
@@ -1002,9 +1003,28 @@
 /* RESOLVE(a=key IPA) returns zero for a resident matching target, otherwise
  * a private reply endpoint. Its single int64 is zero on publication.
  * PUBLISH(a=init System WRITE, b=frozen image, c=byte size, d=identity IPA,
- * e=verified blob catalog or zero) returns the immutable catalog index. */
-#define SYS_OP_PROGRAM_RESOLVE   40
-#define SYS_OP_PROGRAM_PUBLISH   41
+ * e=blob Memory as CELL_START takes one, or zero) returns the immutable
+ * catalog index. */
+#define SYS_OP_PROGRAM_RESOLVE 40
+#define SYS_OP_PROGRAM_PUBLISH 41
+/* A blob table's objects (cell/assets.h): what a program's blob constants
+ * are read from when they are not all in the image's catalog.
+ * ASSETS_BIND(a = System WRITE, b = the frozen Memory of a blob table, READ
+ * and DUPLICATE and its only capability, c = IPA of d handles, 1 to
+ * SYS_ASSET_OBJECTS_MAX of them, each a Space with READ or the image's
+ * catalog with READ; e = f = 0) binds the objects to the Memory, in that
+ * order, once: 0, and sv holds each for as long as the Memory lives. The
+ * handles stay the caller's. SYS_E_INVALID for a Memory bound already, a
+ * handle that names neither or a list outside RAM, SYS_E_RIGHTS for a
+ * Memory that is not frozen and held once or a handle without READ,
+ * SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables.
+ * ASSET_OPEN(a = a blob table's Memory, READ, b = which object, c .. f = 0)
+ * = a handle with READ alone to that object, the caller's from here on;
+ * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a
+ * handle without READ, SYS_E_FULL with no room for the capability. A cell
+ * opens what its start needs of boot->assets, each once. */
+#define SYS_OP_ASSETS_BIND       42
+#define SYS_OP_ASSET_OPEN        43
 #define SYS_PROGRAM_SIZE_MAX     0x100000u /* runtime publications fit one init cache entry */
 #define SYS_BOOT_PROGRAM_REQUEST 25        /* path: sys_program_key; one SEND-only reply */
 #define SYS_PROGRAMS_MAX         32        /* resource admission uses a 32-bit catalog mask */
@@ -1368,9 +1388,16 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
      * each, in bytewise order of their ids. Read entries with memcpy: the
      * flat bytes need not be aligned. */
     #define SYS_ASSET_MAGIC "GRNAS02"
-    /* Blob slots per G program. Init asks source for them in one message of
-     * their ids: 120 * 32 bytes is within SYS_MSG_MAX. */
+    /* Blob slots per G program. 120 * 32 bytes of ids is within SYS_MSG_MAX. */
     #define SYS_ASSETS_MAX 120
+    /* The objects of one blob table: a Space for a slot, and the image's
+     * catalog for all the slots it holds. */
+    #define SYS_ASSET_OBJECTS_MAX SYS_ASSETS_MAX
+    /* The blob tables with objects bound at once: one for each cell init
+     * wires (apps/init.c, INIT_CELLS_MAX) and each program of the catalog
+     * (SYS_PROGRAMS_MAX), since a table lives as long as the cells started
+     * with it. sv keeps 484 bytes a table, 46 KiB in all. */
+    #define SYS_ASSET_TABLES_MAX 96
 struct sys_asset_slot {
     uint8_t blob[32]; /* Blob ID: SHA-256 of the blob's descriptor, both times zero */
 };
@@ -1431,8 +1458,9 @@ struct sys_boot_info {
                           /* spawned cell's its spawner's                          */
     uint64_t binding;     /* snapshot-only Space for the bound namespaces, zero without a binding */
     uint64_t boot_rights; /* SEND and/or RECV supplied by the starter */
-    uint64_t assets;      /* read-only Memory of a blob catalog that holds the     */
-                          /* program's slots, or zero (cell/assets.h)             */
+    uint64_t assets;      /* read-only Memory of the program's blobs, or zero: the */
+                          /* image's catalog, which holds every slot, or a blob    */
+                          /* table that places each (cell/assets.h)                */
     uint64_t boot_grants; /* 1 for init's service envelope, 0 for other boot channels */
 };
 
@@ -1675,7 +1703,7 @@ struct sys_boot_slot {
     /* Only booted init marks a service envelope. Its actual start installs just RECV. */
     #define SYS_CELL_GRANTS 32
 /* A nonzero CELL_START d is the image's blob catalog, which is sv's and
- * charged to no slot, or the sole capability to frozen startup Memory, whose
+ * charged to no slot, or the sole capability to a frozen blob table, whose
  * allocation is charged to the new slot after admission. */
 struct sys_cell_start {     /* 328 bytes */
     uint64_t binary;        /* a Memory handle, READ, holding the binary */

@@ -301,7 +301,8 @@ struct agent_shot {
     struct sys_inspect_display display; /* its mode, and the frame the shot is of */
     struct agent_rect          rect;    /* the rectangle taken: the request's, or the display */
     uint64_t latest; /* the frame the desktop is at: the tree's, 0 while it is written, for */
-                     /* a picture, which is behind while it is another; for the Display's */
+                     /* a picture, which is behind while that is later, and is of an */
+                     /* effect's frame since while it is earlier; for the Display's */
                      /* frame, that frame */
     uint32_t format; /* AGENT_SHOT_* pixel format, also used by ROWS */
     uint32_t reserved;

@@ -171,10 +171,10 @@ func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err:
 }
 
 // A request whose text may be more than one record holds after it, an
-// import's files or a blob put's bytes: the text whole when it fits, else
-// in pieces with SOURCE_CHUNK, each a struct source_import_chunk (offset,
-// total, the SHA-256 of all the bytes) and its bytes, every piece but the
-// last answered SOURCE_CONTINUE. The status of the last piece sent.
+// import's files: the text whole when it fits, else in pieces with
+// SOURCE_CHUNK, each a struct source_import_chunk (offset, total, the
+// SHA-256 of all the bytes) and its bytes, every piece but the last
+// answered SOURCE_CONTINUE. The status of the last piece sent.
 func sourceRequestText(_ c: Connection, _ q: SourceRequest, _ text: [UInt8],
                        out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
     var request = q
@@ -203,23 +203,102 @@ func sourceRequestText(_ c: Connection, _ q: SourceRequest, _ text: [UInt8],
 
 // ---- Blobs (docs/lang.md, "Blobs") -------------------------------------------
 
-// garden blob put: the bytes kept in the instance as a public blob, and
-// their Blob ID in base58, which a blob constant names.
-func blobPut(_ c: Connection, _ bytes: [UInt8]) throws -> String {
+// The Blob ID of bytes with this length and SHA-256, base58: the SHA-256 of
+// the 64-byte descriptor of a public blob, both its times zero (docs/file_system.md).
+func blobID(length: Int, sha256: [UInt8]) -> String {
+    hashBase58(Array(SHA256.hash(data: Data(Array("GRDNBLB1".utf8) + le64(UInt64(length)) + le64(0) + le64(0) + sha256))))
+}
+
+// garden blob put: total bytes, which read hands over in order (at most as
+// many as it is asked for, none only at their end), kept in the instance as
+// a public blob, and their Blob ID in base58, which a blob constant names.
+// The bytes go a piece a request (struct source_blob_part: offset, total and
+// a number picked here for this put, then the bytes), hashed as they go, so
+// a file is read once and never held whole; the id the instance answers is
+// checked against that hash.
+func blobPut(_ c: Connection, total: Int, read: (Int) throws -> Data) throws -> String {
+    var hash = SHA256()
     var out: [UInt8] = [], err: [UInt8] = []
-    let status = try sourceRequestText(c, SourceRequest(kind: SOURCE_BLOB_PUT), bytes, out: { out += $0 }, err: { err += $0 })
+    var offset = 0
+    var status: Int64 = 0
+    let put = UInt64.random(in: 1...UInt64.max)
+    repeat { // a blob of no bytes is one piece with none
+        var piece = Data()
+        let want = min(total - offset, SOURCE_TEXT_MAX - 24)
+        while piece.count < want {
+            let more = try read(want - piece.count)
+            if more.isEmpty { throw Failure("the file ended at byte \(offset + piece.count) of the \(total) it had: it changed under the put") }
+            piece.append(more)
+        }
+        hash.update(data: piece)
+        var q = SourceRequest(kind: SOURCE_BLOB_PUT)
+        q.text = le64(UInt64(offset)) + le64(UInt64(total)) + le64(put) + piece
+        status = try sourceRequest(c, q, out: { out += $0 }, err: { err += $0 })
+        offset += piece.count
+        if offset < total && status == 0 { throw Failure("the source cell finished an incomplete put") }
+    } while offset < total && status == SOURCE_CONTINUE
     try blobStatus(c, "put", status, err)
     let id = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    if id.isEmpty { throw Failure("the source cell answered the blob put with no id") }
+    let sent = blobID(length: total, sha256: Array(hash.finalize()))
+    if id != sent { throw Failure("the instance kept a blob \(id.isEmpty ? "with no id" : id), and the bytes sent make \(sent)") }
     return id
 }
 
-// garden blob read: the bytes of the public blob id names, base58.
-func blobRead(_ c: Connection, _ id: String) throws -> [UInt8] {
-    var bytes: [UInt8] = [], err: [UInt8] = []
-    let status = try sourceRequest(c, SourceRequest(kind: SOURCE_BLOB_READ, at: id), out: { bytes += $0 }, err: { err += $0 })
-    try blobStatus(c, "read", status, err)
-    return bytes
+// A file's bytes put (blobPut). Standard input, named -, and what is not a
+// regular file, a pipe, are read whole first for their length. The id and
+// the count of bytes.
+func blobPutFile(_ c: Connection, _ path: String) throws -> (id: String, bytes: Int) {
+    func failed(_ error: Error) -> Failure { Failure("\(path): cannot read the file: \(error.localizedDescription)") }
+    let file: FileHandle
+    if path == "-" { file = FileHandle.standardInput }
+    else if let opened = FileHandle(forReadingAtPath: path) { file = opened }
+    else { throw Failure("\(path): cannot read the file") }
+    defer { if path != "-" { try? file.close() } }
+    var info = stat()
+    if path != "-", fstat(file.fileDescriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG {
+        let total = Int(info.st_size)
+        return (try blobPut(c, total: total) { n in
+            do { return try file.read(upToCount: n) ?? Data() } catch { throw failed(error) }
+        }, total)
+    }
+    let data: Data
+    do { data = try file.readToEnd() ?? Data() } catch { throw failed(error) }
+    var at = 0
+    let id = try blobPut(c, total: data.count) { n in
+        defer { at += n }
+        return data.subdata(in: at..<min(data.count, at + n))
+    }
+    return (id, data.count)
+}
+
+// garden blob read: the bytes of the public blob id names, base58, handed
+// to write in order. How many there were. Each request asks for the bytes
+// from an offset and is answered with at most SOURCE_BLOB_RANGE of them,
+// fewer only at the blob's end, so write sets the pace and nothing is held
+// whole. The bytes are hashed as they pass, and bytes that do not make the
+// id are an error, after the last.
+@discardableResult
+func blobRead(_ c: Connection, _ id: String, write: ([UInt8]) throws -> Void) throws -> Int {
+    var hash = SHA256()
+    var count = 0
+    var got = 0
+    repeat {
+        var err: [UInt8] = [], parts: [[UInt8]] = []
+        var q = SourceRequest(kind: SOURCE_BLOB_READ, at: id)
+        q.text = le64(UInt64(count))
+        let status = try sourceRequest(c, q, out: { parts.append($0) }, err: { err += $0 })
+        try blobStatus(c, "read", status, err)
+        got = 0
+        for part in parts {
+            hash.update(data: part)
+            got += part.count
+            try write(part)
+        }
+        count += got
+    } while got == SOURCE_BLOB_RANGE
+    let made = blobID(length: count, sha256: Array(hash.finalize()))
+    if made != id { throw Failure("the \(count) bytes read make blob \(made), not \(id)") }
+    return count
 }
 
 // A blob operation's status other than 0 thrown, with the cell's diagnostics.
