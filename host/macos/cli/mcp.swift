@@ -527,6 +527,17 @@ func graphRefusal(_ name: String, _ a: Arguments) throws -> String? {
     return nil
 }
 
+// The refusal of an argument the tool's schema does not have, by its name,
+// or nil when it has them all. Ignored, a summary given as summary in
+// place of text was lost without a word; graphRefusal goes first, to say
+// why graph mode leaves out the ones it does.
+func unknownArgument(_ name: String, _ a: Arguments) -> String? {
+    guard let t = tools.first(where: { $0.name == name }) else { return nil }
+    let known = Array(t.properties.keys) + (name == "garden_instances" ? [] : ["instance"])
+    guard let k = a.values.keys.sorted().first(where: { !known.contains($0) }) else { return nil }
+    return "\(k): not an argument of \(name), which takes " + (known.isEmpty ? "none" : known.sorted().joined(separator: ", "))
+}
+
 // A tool's arguments, each checked for its type.
 struct Arguments {
     let values: [String: Any]
@@ -1210,9 +1221,19 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         }
         let text = try a.string("text")
         if text != nil && !["put", "replace-all", "save", "save-file", "save-intent"].contains(op) { throw RPCError(-32602, "this operation does not accept text") }
-        guard let plan = try sourcePlan(op, try a.strings("args") ?? [], text: { Array((text ?? "").utf8) }) else {
-            throw RPCError(-32602, "args: \(op)'s words, " + (sourceForms.first { $0.op == op }?.words ?? "none"))
+        let words = try a.strings("args") ?? []
+        let form = sourceForms.first { $0.op == op }?.words ?? ""
+        // args are the words after the operation. A model often starts them
+        // with the operation itself, which is also a name a session or a ref
+        // may have (docs/source.md 6): a call that fails with it there says so.
+        let repeated = words.first == op ? "args are the words after \(op), without \(op) itself: " + (form.isEmpty ? "none" : form) : nil
+        let plan: SourcePlan?
+        do {
+            plan = try sourcePlan(op, words, text: { Array((text ?? "").utf8) })
+        } catch let e as Failure {
+            throw Failure(e.message + (repeated.map { "; " + $0 } ?? ""))
         }
+        guard let plan else { throw RPCError(-32602, repeated ?? "args: \(op)'s words, " + (form.isEmpty ? "none" : form)) }
         let c = try connection(try a.instance, probe: op != "build")
         var out: [UInt8] = []
         var err: [UInt8] = []
@@ -1224,6 +1245,10 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             while s.hasSuffix("\n") { s.removeLast() }
             lines.append(s)
             structured[key] = s
+        }
+        if status == 2, let r = repeated {
+            lines.append(r)
+            structured["diagnostics"] = (structured["diagnostics"] as? String).map { $0 + "\n" + r } ?? r
         }
         lines.append(status < 0 ? "status \(status): " + sourceRefusal(c, status) : "status \(status)")
         return ToolResult(lines: lines, structured: structured, isError: status == 2 || status < 0)
@@ -1369,6 +1394,7 @@ func callTool(_ params: [String: Any]) throws -> [String: Any] {
     let arguments = Arguments(values: params["arguments"] as? [String: Any] ?? [:])
     do {
         if let no = try graphRefusal(name, arguments) { throw Failure(no) }
+        if let k = unknownArgument(name, arguments) { throw RPCError(-32602, k) }
         let r = try runTool(name, arguments)
         var content: [[String: Any]] = [["type": "text", "text": r.lines.joined(separator: "\n")]]
         if let p = r.png { content.append(["type": "image", "data": Data(p).base64EncodedString(), "mimeType": "image/png"]) }

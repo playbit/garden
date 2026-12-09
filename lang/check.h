@@ -442,7 +442,7 @@ struct place {
     uint32_t def;      /* the global or persist at its root, or 0 */
     uint8_t  is_place; /* a name, a field, an index, an at */
     uint8_t  writable; /* a var, a global, or reached through a reference */
-    uint32_t dep;      /* a deprecated field on its path, its node, or 0 */
+    uint32_t dep;      /* a deprecated field on its path, a range's too, its node, or 0 */
     uint32_t dep_rec;  /* that field's rec */
     uint32_t made;     /* an in field or the handle one names on its path, or 0 */
     uint32_t made_rec; /* that field's rec */
@@ -454,6 +454,7 @@ struct place {
 #define X_TOP           2u  /* a definition's outermost block: its statements are numbered */
 #define X_OBJ_PLACE     8u  /* a field projection or an operation on its ownership */
 #define X_CONST         4u  /* a constant's construction: its buffer n byte fields take strings */
+#define X_READ          32u /* read where it stands, or as a slice: a range here lends nothing */
 
 uint32_t check_expr(
     struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl);
@@ -465,6 +466,9 @@ void     immutable_error(struct checker* ck, const struct place* pl);
 /* A write of a place through a field that is not written, said: a
  * deprecated one (E037), or an in field or the handle one names (E014). */
 void field_write(struct checker* ck, const struct place* pl);
+/* A value of type t at want, the place pl: an array or a buffer at a view,
+ * or at an opt view as its Some, is lent to be written (E037). */
+void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place* pl);
 
 /* ---- lang/call.c ------------------------------------------------------ */
 
