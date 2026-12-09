@@ -136,7 +136,7 @@ type Ring = rec
   head u64,
   pad arr 48 byte
 
-type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3
+type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4
 type Record = rec size u32, kind RecordKind, seq u64
 
 -- The node kinds of cell/scene.h. A Box is a rectangle with four corner
@@ -160,12 +160,35 @@ type Paint = enum#u32 ColorPaint#0 | ImagePaint#1
 -- the keys; SCROLL has the wheel scroll a group along an axis its content
 -- is longer than its clip on, contentw and contenth the content's size;
 -- DIM has a CELL node show its client in grey at half its brightness;
--- EXIT has the node, and what is under it, go when it has come to rest.
+-- EXIT has the node, and what is under it, go when it has come to rest;
+-- QUIET has a node that takes input hear of the buttons and the wheel
+-- only, not of the pointer's coming, going and moving; STATES has what
+-- is under a group show its states together.
 const NODE_INPUT u32 = 1
 
 const NODE_SCROLL u32 = 2
 const NODE_DIM u32 = 4
 const NODE_EXIT u32 = 8
+const NODE_QUIET u32 = 16
+const NODE_STATES u32 = 32
+
+-- How a node looks in a state (cell/scene.h, "States"): hovered, while
+-- the pointer is on the node that takes input, or pressed, while a
+-- button that went down on it is held. fields says which of color and
+-- source the state has in place of the node's own.
+type State = rec
+  id u32,
+  state u32,
+  fields u32,
+  reserved u32,
+  color u64,
+  source arr 4 f32
+
+const STATE_HOVER u32 = 1
+const STATE_PRESS u32 = 2
+const STATE_COLOR u32 = 1
+const STATE_SOURCE u32 = 2
+const STATE_BYTES int = 40
 
 -- How what a put changes of a node that is already there reaches the
 -- put's value (cell/scene.h, "Motion"): at once; over duration
@@ -255,6 +278,18 @@ fn trydelete ring view byte, id u32 -> bool = {
   store ring (RING_HEADER + pos) Record { 32, NodeDelete, seq }
   store ring (RING_HEADER + pos + 16) id
   publish ring pos 4
+  true
+}
+
+-- A record of how a node looks in a state; false, and nothing written,
+-- when the ring has no room, as tryput.
+fn trystate ring view byte, s State -> bool = {
+  let pos = reserve ring STATE_BYTES
+  if pos < 0 then return false
+  seq = seq + 1
+  store ring (RING_HEADER + pos) Record { 64, NodeState, seq }
+  store ring (RING_HEADER + pos + 16) s
+  publish ring pos STATE_BYTES
   true
 }
 

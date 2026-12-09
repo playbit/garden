@@ -41,6 +41,9 @@ const CHIP u64 = 0x3C00283D283D283D
 const RULE u64 = 0x3C0039C939C939C9
 const STRIPE u64 = 0x3C003A663A663A66
 
+-- A dark grey, for a black button the pointer is on.
+const DARK u64 = 0x3C00340034003400
+
 -- A blue and a red, for what has two colours, and the blue at half its
 -- opacity.
 const BLUE u64 = 0x3C003B3334CD2800
@@ -54,9 +57,9 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 6
+const PAGES int = 7
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else "Kept"
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else "States"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -76,6 +79,12 @@ global runs arr 3 int = arr 3 int
 global versions arr 3 u64 = arr 3 u64
 global asked int = 0
 
+-- The States page: how many times its button was clicked, and how many
+-- times the page was described.
+global clicks int = 0
+
+global describes int = 0
+
 -- The window: the chrome, a title and the pages' names on it, of which a
 -- click shows one, and that page on a card.
 fn screen = {
@@ -94,7 +103,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else keeps ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else states ()
     }
   }
 }
@@ -415,5 +424,39 @@ fn keeps = {
     }
     ui.text (number asked) INK
     ui.text "times asked" GREY
+  }
+}
+
+-- States (docs/ui_plan.md 3.9): a button and a row that look one way
+-- while the pointer is on them and another while a button holds them.
+-- The scene shows it: the program says the looks once, and is not told
+-- of the pointer's coming and going, so the count of descriptions
+-- stands while the pointer moves between the two. The button goes from
+-- one look to the next by its curve; the row's label and icon turn
+-- white with it at once.
+fn states = {
+  use std.ui
+  describes = describes + 1
+  heading "Hover and press, shown by the scene"
+  ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+    let p = ui.press 400 ui.Box { row = true, h = 24, padx = 12, across = ui.Center, color = INK, hover = DARK, pressed = BLUE, radius = 12, curve = std.scene.EaseOut, duration = 150 } {
+      ui.text "Press" CARD
+    }
+    if p.clicked then {
+      clicks = clicks + 1
+      ui.again ()
+    }
+    ui.press 401 ui.Box { row = true, h = 24, padx = 8, gap = 6, across = ui.Center, color = BUBBLE, hover = RULE, pressed = INK, radius = 3 } {
+      ui.icon ui.icons.Circle false
+      ui.states 0 1
+      ui.text "A row" INK
+      ui.states 0 CARD
+    }
+  }
+  ui.box ui.Box { row = true, gap = 6 } {
+    ui.text (number clicks) INK
+    ui.text "clicks," GREY
+    ui.text (number describes) INK
+    ui.text "descriptions of this page" GREY
   }
 }

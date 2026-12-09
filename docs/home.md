@@ -456,8 +456,9 @@ children are kept: the block is not run again while `version` is what
 it was at the description before, and the elements it described then
 stand in its place, laid out and compared afresh, so nothing of theirs
 is sent. `version` is the program's word for everything the block
-reads. The block is run all the same while the pointer or a press is
-on something in it or a field in it has the keys or is to take them,
+reads. The block is run all the same while a press holds something in
+it, or the pointer is on a press in it that watches it, or a field in
+it has the keys or is to take them,
 when keys wait to be read, when a list asked for rows or a scrolled
 list in it has lost its node, and when it holds rich text, which is
 shaped anew at each description. A block at
@@ -482,6 +483,25 @@ cell has one. A box shown again while it goes out comes in anew
 beside the one going. A box that moves and also scrolls is two groups,
 the one that moves around the one that scrolls, so that its own
 colour stays while its content scrolls.
+
+**States.** A press may say how it looks while the pointer is on it and
+while a button holds it: its box's `hover` and `pressed` colours, those
+of a box in it, and `std.ui.states hover pressed` after a text or an
+icon in it, which gives a text that colour and an icon its other one.
+The scene shows them (cell/scene.h, "States"). Such a press is a group
+of its own whose nodes show their states together, and the compositor
+goes from one look to the other by the box's curve as the pointer comes
+and goes and the button goes down and up. A press is hovered while the
+pointer is on anything in it, another press too, and pressed while a
+button holds one. A look named in no press is none. The looks go as
+records of their own after a description's nodes, only those that are
+not the ones last sent. Every press takes input quietly: the
+compositor tells the program of the buttons, and not of the pointer's
+coming, going and moving, so the pointer crossing a client's window
+costs that program no turn (a program that owns its display, as Home
+does, is woken to draw the cursor, and no longer describes its window
+for it). A press whose box says `watch` is told, and its `Press` says
+`hovered`: the cell page names the tool the pointer is on that way.
 
 **A frame.** The program's loop is two lines: while `std.ui.due ()` says
 something changed and the last frame is on screen, `std.ui.frame` runs the
@@ -514,9 +534,11 @@ round, known by the cell and not by its place, so that a picture that
 moves is one node.
 Nodes are flat under the nearest group, at
 places relative to it, their order the order of the calls, so the scene
-is never deeper than the scroll groups nest (`SCENE_DEPTH_MAX` is 32).
+is never deeper than the boxes that clip, scroll or move and the
+presses that have looks nest (`SCENE_DEPTH_MAX` is 32).
 Only a pressable's BOX asks for input, so a press on its label lands on
-it. A node whose record did not change is not sent again, and a node
+it, and it asks quietly (`SCENE_NODE_QUIET`) unless the press watches
+the pointer. A node whose record did not change is not sent again, and a node
 keeps the order it was last sent with while that still puts it after
 its predecessor, so that one new node does not move every node after
 it. The kit waits for the compositor's FRAME before it writes past what
@@ -524,8 +546,9 @@ the ring has room for. A description of 2,000 elements is built, laid
 out and reconciled in 2.6 to 2.7 ms when all of it is new and in half a
 millisecond when nothing changed (docs/measurements/home-kit.md).
 
-**Input.** The kit turns POINTER messages into which key is under the
-pointer, which is held and which was clicked, SCROLLED into a scroll
+**Input.** The kit turns POINTER messages into which key is held and
+which was clicked, and for a press that watches which is under the
+pointer, SCROLLED into a scroll
 box's offset, and KEY messages into characters by a table of the US
 layout (the compositor sends key codes; a held key repeats, and the kit
 takes a repeat as a press). One element has the keys: the field that was last pressed,

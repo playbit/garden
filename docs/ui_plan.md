@@ -317,7 +317,10 @@ Motion is so by 3.4. Four more follow it.
 
 **States.** A node may carry a second style for hover, for press and for
 focus. The scene switches between them with the node's motion and tells
-the program only of the click. A hover costs the program no turn.
+the program only of the click. A hover costs the program no turn. Hover
+and press are in ([the protocol](m4.md), "States"; `std.ui.Box`'s
+`hover` and `pressed`, `std.ui.states`). Focus comes with the text
+fields, where the scene first knows which node has the keys.
 
 **Scrolling.** A scroll group moves by the wheel with no round trip, as
 today. The scene also draws its scrollbars and takes their drags.
@@ -452,7 +455,7 @@ and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 5 | The scene's own behaviour (3.9), one at a time: states, scrollbars, child surfaces and menus with a box's shadow, plain text fields (3.10) | Each has a gallery page and a scripted input test. A hover and a typed character cost the program no turn. A shadow's samples match the Gaussian integral. Home's composer and thread menu use them, and `std.ui`'s own editing is gone |
+| 5 | The rest of the scene's own behaviour (3.9), one at a time: scrollbars, child surfaces and menus with a box's shadow, plain text fields (3.10) with the state for focus | Each has a gallery page and a scripted input test. A typed character costs the program no turn. A shadow's samples match the Gaussian integral. Home's composer and thread menu use them, and `std.ui`'s own editing is gone |
 | 6 | Scopes (3.5): group opacity and rounded clip | Two overlapping half-opaque children under a half-opaque group give the composite's pixel. A frame without such a group makes no target |
 | 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
 | 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |

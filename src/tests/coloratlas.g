@@ -26,7 +26,7 @@ fn page = {
   ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = pad, gap = 18, scroll = true, color = PAPER } {
     ui.box ui.Box { row = true, w = ui.FILL, across = ui.Center } {
       ui.cut "Color atlas" INK ui.Start
-      ui.press 101 ui.Box { padx = 14, h = 32, along = ui.Center, color = BUTTON } { p =>
+      ui.press 101 ui.Box { padx = 14, h = 32, along = ui.Center, color = BUTTON, watch = true } { p =>
         if p.hovered || p.held then ui.paint LINE
         if p.clicked then {
           preview = !preview

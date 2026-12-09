@@ -16,7 +16,14 @@ first comes, scrolled a hundred rows down, and back, which must be the
 frame it first came as, the pointer on its first row in view each time,
 since a frame has the cursor in it; and Kept, after the window was described again
 twice, where each block must still say it was described once, and after
-one block's version changed, where that one says twice. Then the first
+one block's version changed, where that one says twice; and States,
+where the pointer goes onto the button, onto the row and back, each
+showing its hover color as the scene's tree has it while the page's
+count of descriptions stands and its cell does not once leave for sv
+(as it does for the press and the click after), nor when the pointer
+goes on to a page's name, a press with no look of its own, the row is
+pressed, which turns it black
+and its label white, and the button is clicked. Then the first
 page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -42,6 +49,7 @@ META, MINUS, EQUAL = 125, 12, 13
 # The frame at each scale so reached counts, the boot's first at 1 not.
 STEPS = [MINUS] + [EQUAL] * 7
 SCALES = ["0.5", "1.0", "1.5", "2.0", "2.5", "3.0", "3.5", "4.0"]
+EXITS = re.compile(r"^cell \d+: [^,\n]*ui_gallery[^,\n]*, \w+, (\d+) exits", re.M)
 FRAME = re.compile(r"sv: frame (\d+): (\d+)x(\d+) sha256 ([0-9a-f]+)")
 SCALE = re.compile(r"compositor: the scale is ([0-9.]+): the display is (\d+)x(\d+)")
 
@@ -123,7 +131,45 @@ PAGES = [
     ("click", "Remove the first", "chips"),
     ("click", "List", None), ("wheel", 0, "list"), ("wheel", -2400, "list far"), ("wheel", 2400, "list back"),
     ("click", "Kept", None), ("click", "Describe the window", None), ("click", "Describe the window", "kept"), ("click", "Change", "kept changed"),
+    ("click", "States", None), ("point", "Press", "states button"), ("point", "A row", "states row"), ("point", "Press", "states back"), ("point", "Boxes", "states tab"),
+    ("down", "A row", "states pressed"), ("up", "A row", None), ("click", "Press", "states clicked"),
 ]
+
+# The colors of the States page (src/sys/ui_gallery.g): the button's own, hovered and pressed, and the row's.
+INK, DARK, BLUE, BUBBLE, RULE, WHITE = "3c00000000000000", "3c00340034003400", "3c003b3334cd2800", "3c00362f362f362f", "3c0039c939c939c9", "3c003c003c003c00"
+# At each frame of the States page: the button's box, the row's box and the row's label, as the scene shows them.
+LOOKS = {
+    "states button": (DARK, BUBBLE, INK), "states row": (INK, RULE, INK), "states back": (DARK, BUBBLE, INK),
+    "states pressed": (INK, INK, WHITE), "states clicked": (DARK, BUBBLE, INK),
+}
+
+
+def looks(name):
+    """The colors of the box under "Press", of the box under "A row" and of that label, from the tree."""
+    tree = garden("tree", "-n", name).stdout
+    found = []
+    for label in ("Press", "A row"):
+        text = re.search(r"text at \S+ visible (\d+),(\d+) \S+ color (\w+) \"" + re.escape(label) + "\"$", tree, re.M)
+        if text is None:
+            sys.exit(f"ui-gallery: FAILED: no text {label!r} in the tree:\n{tree[-1500:]}")
+        x, y = int(text[1]), int(text[2])
+        boxes = [m for m in re.finditer(r"box at \S+ \S+ visible (\d+),(\d+) (\d+)x(\d+) color (\w+)[^\n]*\[input\]", tree)
+                 if int(m[1]) <= x < int(m[1]) + int(m[3]) and int(m[2]) <= y < int(m[2]) + int(m[4]) and int(m[4]) < 100]
+        if not boxes:
+            sys.exit(f"ui-gallery: FAILED: no box that takes input under {label!r}:\n{tree[-1500:]}")
+        found.append(boxes[-1][5])
+        if label == "A row":
+            found.append(text[3])
+    return tuple(found)
+
+
+def exits(name):
+    """How often the gallery's cell has left for sv, which it does at least once a turn it takes."""
+    cells = garden("cells", "-n", name).stdout
+    found = EXITS.search(cells)
+    if found is None:
+        sys.exit(f"ui-gallery: FAILED: the gallery's cell is not among the cells:\n{cells}")
+    return int(found[1])
 
 
 def boot(out):
@@ -139,11 +185,28 @@ def boot(out):
         for what, label, said in steps + PAGES + [("click", "Boxes", None)]:
             if what == "wheel":
                 wheel(name, "A row of the list", label)
+            elif what in ("down", "up"):
+                if what == "down":
+                    point(name, label, False)
+                garden("input", "-n", name, f"{what} left")
             else:
                 point(name, label, what == "click")
             text = rest(name, len(FRAME.findall(text)))
             if said in COUNTS and counts(name) != COUNTS[said]:
                 sys.exit(f"ui-gallery: FAILED: at {said} the kept blocks and the window say {counts(name)}, not {COUNTS[said]}")
+            if said in LOOKS and looks(name) != LOOKS[said]:
+                sys.exit(f"ui-gallery: FAILED: at {said} the button, the row and its label are {looks(name)}, not {LOOKS[said]}")
+            if said == "states button":
+                described = counts(name)[1]
+                left = exits(name)
+            if said in ("states row", "states back") and counts(name)[1] != described:
+                sys.exit(f"ui-gallery: FAILED: at {said} the page was described {counts(name)[1]} times, not the {described} before the pointer moved")
+            if said in ("states row", "states back", "states tab") and exits(name) != left:
+                sys.exit(f"ui-gallery: FAILED: at {said} the gallery's cell had left for sv {exits(name) - left} times since the pointer was on the button: a hover took it a turn")
+            if said == "states clicked" and counts(name)[0] != "1":
+                sys.exit(f"ui-gallery: FAILED: a click on the button counted {counts(name)[0]}")
+            if said == "states clicked" and exits(name) == left:
+                sys.exit("ui-gallery: FAILED: the gallery's cell did not leave for sv through a press and a click: the count says nothing of a hover")
             if said is not None:
                 number, w, h, digest = FRAME.findall(text)[-1]
                 shown.append((said, digest))
@@ -193,6 +256,8 @@ def main():
         sys.exit("ui-gallery: FAILED: the drawer that came and went left the page other than it was, or never showed")
     if frame["list"] != frame["list back"] or frame["list"] == frame["list far"]:
         sys.exit("ui-gallery: FAILED: the list scrolled away and back is not the list it was, or did not scroll")
+    if frame["states button"] != frame["states back"] or frame["states button"] == frame["states row"]:
+        sys.exit("ui-gallery: FAILED: the pointer back on the button is not the frame it was there, or the row's hover drew nothing")
     if frame["kept"] == frame["kept changed"]:
         sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
     if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):

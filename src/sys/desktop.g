@@ -549,7 +549,10 @@ const PICTURE_MAX int = TREE_SIZE - PICTURE_ROWS
 -- grants that preceded that frame.
 fn forget k int, hiddenframe int = {
   use std.scene.host
-  if target.slot == k then target = host.Hit { slot = -1 }
+  if target.slot == k then {
+    target = host.Hit { slot = -1 }
+    told = false
+  }
   if grab.slot == k then grab = host.Hit { slot = -1 }
   if focus.slot == k && (hiddenframe == 0 || grantafter < hiddenframe) then focus = host.Hit { slot = -1 }
 }
@@ -625,11 +628,52 @@ fn pointerhit -> std.scene.host.Hit = {
 fn repoint c ref Caps, h std.scene.host.Hit, time u64, motion bool = {
   let changed = !samehit h target
   if changed then {
-    pointer c target std.scene.PointerLeave 0 0 time
+    if told then pointer c target std.scene.PointerLeave 0 0 time
     target = h
-    pointer c target std.scene.PointerEnter 0 0 time
+    told = target.slot >= 0 && !target.quiet
+    if told then pointer c target std.scene.PointerEnter 0 0 time
   } else target = h
-  if motion || changed then pointer c target std.scene.PointerMove 0 0 time
+  if (motion || changed) && told then pointer c target std.scene.PointerMove 0 0 time
+  restate ()
+}
+
+-- Whether the target's client was told the pointer came onto it: one
+-- that is quiet when the pointer comes (cell/scene.h, SCENE_NODE_QUIET)
+-- is not, and then hears nothing of the pointer's moves or its going
+-- either, whatever it says by then. One that was told hears of both.
+global told bool = false
+
+-- The nodes the scene last showed as hovered and as pressed (cell/scene.h,
+-- "States"): the pointer's target, and the grab.
+global hovered std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
+
+global pressed std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
+
+-- The scene shows the states the pointer and the buttons now give
+-- (std.scene.store.point): each scene that had the node hovered or
+-- pressed, or has it now, is told which of its nodes they are. The
+-- scene moves their looks, and no client hears of it.
+fn restate = {
+  if samehit target hovered && samehit grab pressed then return
+  let a = hovered.slot
+  let b = pressed.slot
+  hovered = target
+  pressed = grab
+  pointat a
+  if b != a then pointat b
+  if hovered.slot != a && hovered.slot != b then pointat hovered.slot
+  if pressed.slot != a && pressed.slot != b && pressed.slot != hovered.slot then pointat pressed.slot
+}
+
+-- Scene k is told the node of its the pointer is on and the one a
+-- button holds, none for one that is no longer that node. A frame is
+-- due when something looks other than it did.
+fn pointat k int = {
+  use std.scene.host
+  if k < 0 then return
+  let h = if hovered.slot == k && host.hitnode hovered >= 0 then hovered.node else 0
+  let p = if pressed.slot == k && host.hitnode pressed >= 0 then pressed.node else 0
+  if std.scene.store.point k h p then host.dirty = true
 }
 
 -- Command with = (and so +, its shift) raises the display's scale a
@@ -731,7 +775,7 @@ fn oninput c ref Caps, r InputRecord = {
       buttonsheld = buttonsheld | u32 1 << r.code
       if grab.slot < 0 then {
         grab = host.pick pointerx pointery (-1)
-        target = grab
+        repoint c grab r.time false
       }
       if grab.slot >= 0 then {
         focus = grab
@@ -739,6 +783,7 @@ fn oninput c ref Caps, r InputRecord = {
         keyswanted = false
       }
       pointer c grab scene.PointerDown r.code 0 r.time
+      restate ()
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
       pointer c grab scene.PointerUp r.code 0 r.time
@@ -998,6 +1043,7 @@ fn localcommand c ref Caps, m std.scene.Msg = {
     std.ui.changes { remove id n bytes =>
       if remove then assert scene.store.delete 0 id else assert scene.store.put 0 n bytes 0 (host.cellcheck 0 n) == scene.NoReason
     }
+    for i in 0..std.ui.nstates { assert scene.store.state 0 std.ui.stateouts[i] == scene.NoReason }
     host.embeds c.peers
     routes ()
     host.clients[0].presented = true

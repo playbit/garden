@@ -76,7 +76,7 @@ fn sidebar = {
   ui.box ui.Box { w = 240, h = ui.FILL, color = SIDEBAR, pad = 8, gap = 2 } {
     ui.text "Garden" QUIET
     for i in 0..ROWS {
-      ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center } { p =>
+      ui.press i ui.Box { row = true, w = ui.FILL, h = 24, padx = 8 + 16 * depth i, gap = 8, across = ui.Center, watch = true } { p =>
         if p.clicked && selected != i then {
           selected = i
           ui.again ()

@@ -254,7 +254,10 @@ type Client = rec
 
 -- A client's node under the pointer, held or focused: slot -1 for none.
 -- ox, oy is the node's origin on the display, and ux, uy how many units
--- of its frame a pixel of the pointer's is (Snapshot).
+-- of its frame a pixel of the pointer's is (Snapshot). quiet is whether
+-- the node, or a node over it, said QUIET in the frame the hit was
+-- found in, which is when a host decides whether to tell it of the
+-- pointer's coming.
 type Hit = rec
   slot int,
   node u32,
@@ -262,7 +265,8 @@ type Hit = rec
   oy f32,
   lifetime u64,
   ux f32,
-  uy f32
+  uy f32,
+  quiet bool
 
 global mode Mode = Mode { }
 
@@ -556,7 +560,8 @@ fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
 }
 
 -- What record r of client k's ring does to its scene: a node put, a
--- node deleted, or nothing for the ring's padding. NoReason, or why it
+-- node deleted, a node's look in a state, or nothing for the ring's
+-- padding. NoReason, or why it
 -- was not taken. A function of its own, which sends nothing, so that
 -- apply has one refusal to send: a function that sends is compiled
 -- into each place that calls it.
@@ -573,8 +578,21 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
     if size < 4 then return BadText
     return if store.delete k (load u32 v off) then NoReason else BadId
   }
+  if r.kind == u32 NodeState then {
+    if size < STATE_BYTES then return BadText
+    if let st = decode State v[off..off + STATE_BYTES] then return store.state k st
+    return BadKind
+  }
   if r.kind == u32 Pad then return NoReason
   BadKind
+}
+
+-- The node a hit names, when it is still that node: its index in the
+-- store, or -1.
+fn hitnode h Hit -> int = {
+  if h.slot < 0 then return -1
+  let i = store.nodeof h.slot h.node
+  if i >= 0 && store.nodes[i].lifetime == h.lifetime then i else -1
 }
 
 -- A CELL node put by client k: NoReason or its refusal reason, which
@@ -714,7 +732,7 @@ fn pickframe f ref Snapshot, x f32, y f32, axis int -> Hit = {
   Hit { slot = -1 }
 }
 
-fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy }
+fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet }
 
 -- Resolve the origin of a retained target even when it no longer wins
 -- the hit test. If the node was removed, its last placement supplies
