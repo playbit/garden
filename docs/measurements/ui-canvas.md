@@ -106,9 +106,9 @@ then of the binary:
 
 | Program | C before | C after | Binary before | After |
 |---|---:|---:|---:|---:|
-| Home | 12,319,122 | 12,466,122 | 1,513,372 | 1,527,772 |
-| The compositor | 9,255,955 | 9,364,804 | 781,332 | 789,388 |
-| The gallery | 2,242,691 | 2,323,505 | 433,372 | 448,780 |
+| Home | 12,319,122 | 12,466,599 | 1,513,372 | 1,527,884 |
+| The compositor | 9,255,955 | 9,365,281 | 781,332 | 789,388 |
+| The gallery | 2,242,691 | 2,323,982 | 433,372 | 448,876 |
 
 A program's static data grows by what it keeps of lists. A program of
 the kit has 1,183,360 bytes more, the 1 MiB a description's canvases
