@@ -1,0 +1,383 @@
+-- tests.scenebackdrop: the backdrop paint (cell/scene.h,
+-- SCENE_PAINT_BACKDROP; std.paint.backdrop), in this program's own
+-- cell: records put into scene 0 of std.scene.store, placed into a
+-- frame, drawn with std.paint onto a target of binary16, whose pixels
+-- are read back as they are. What is under the glass is mostly an edge:
+-- white up to pixel 64 and black after it, which a Gaussian turns into
+-- its own integral, so that each pixel's red says how far the picture
+-- is from the Gaussian asked for. The last frame has the white on
+-- nothing: glass is opaque, its picture what a display shows of the
+-- frame, which is the frame over black. One before it is of scene 1
+-- under a CELL node that dims it.
+--   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenebackdrop.g.bin
+-- run: scenebackdrop: a blur below zero, past 64 and no number, a second number of the source, the paint with a blur of the box's own, on a group, an outline and a glyph run, in a display list and with a state's source were refused
+-- run: scenebackdrop: an edge under glass was the Gaussian's integral at every pixel: by 2 pixels within <n>, by 8 within <n>, by 20 within <n>, by 64 within <n>, and by 4 units at two pixels a unit within <n> hundred-thousandths
+-- run: scenebackdrop: white under glass stayed white to <n> hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first
+-- run: scenebackdrop: under a group at a half the glass was at half over the frame as it was, and the group had no picture though two boxes in it overlap, as it has with glass of no blur; in a group at a half inside that one it was at a quarter and neither had a picture; in three rounded clips it had none either
+-- run: scenebackdrop: of nine panes in a frame eight were glass and the ninth its color; a frame with no glass in view, or glass of no blur, had no texture of the store's or the painter's; glass in a dimmed scene was dimmed once, its tint and what is under it; over a frame with nothing in it glass was opaque, the frame over black
+global frame std.scene.store.Frame
+
+const W int = 128
+const H int = 64
+
+-- The frame's pixels.
+global px arr 65536 byte
+
+const WHITE u64 = 0x3C003C003C003C00
+const BLACK u64 = 0x3C00000000000000
+const RED u64 = 0x3C00000000003C00
+const BLUE u64 = 0x3C003C0000000000
+const HALFRED u64 = 0x3800000000003C00
+const HALF u64 = 0x3800000000000000
+
+-- Pixel x, y's number c as the target has it: red, green, blue, alpha.
+fn pixel x int, y int, c int -> float = {
+  let v = load u64 px[0..65536] (y * 1024 + x * 8)
+  std.scene.store.unhalf (if c == 0 then v & 0xFFFF else if c == 1 then v >> 16 & 0xFFFF else if c == 2 then v >> 32 & 0xFFFF else v >> 48)
+}
+
+fn near a float, b float -> bool = a > b - 0.004 && a < b + 0.004
+fn put n std.scene.Node -> bool = std.scene.store.put 0 n "" 0 std.scene.NoReason == std.scene.NoReason
+fn why n std.scene.Node -> std.scene.RefusalReason = std.scene.store.put 0 n "" 0 std.scene.NoReason
+
+-- A node of scene 1, which a CELL node of scene 0 shows.
+fn within n std.scene.Node -> bool = std.scene.store.put 1 n "" 0 std.scene.NoReason == std.scene.NoReason
+
+-- The f32 whose binary32 bits are v: a NaN, which no literal names.
+fn bits v u32 -> f32 = if let f = decode f32 (encode v) then f else panic "scenebackdrop: FAILED: no f32 of bits\n"
+
+-- The error function, to 1.5e-7, and how much of a Gaussian of
+-- deviation 1 is below z.
+fn erf x float -> float = {
+  let a = if x < 0 then 0 - x else x
+  let t = 1 / (1 + 0.3275911 * a)
+  let y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * std.math.exp (0 - a * a)
+  if x < 0 then 0 - y else y
+}
+
+fn below z float -> float = 0.5 * (1 + erf (z / 1.4142135624))
+
+-- The test ends, saying what and a number of it.
+fn fail what str, n int = {
+  print "scenebackdrop: FAILED: " what " " n "\n"
+  panic "scenebackdrop: FAILED\n"
+}
+
+-- A box of a color, and a pane of glass: a box of the backdrop paint
+-- with that blur and tint, after its siblings that are no glass, which
+-- are what it is over.
+fn fill id u32, x f32, y f32, w f32, h f32, color u64 -> std.scene.Node = std.scene.Node { id = id, kind = std.scene.Box, x = x, y = y, w = w, h = h, color = color }
+
+fn glass id u32, x f32, y f32, w f32, h f32, blur f32, tint u64 -> std.scene.Node = {
+  var n = fill id x y w h tint
+  n.paint = std.scene.BackdropPaint
+  n.source[0] = blur
+  n.order = 1
+  n
+}
+
+-- The scenes emptied: every node the test puts, and scene 1 shown by
+-- none of scene 0.
+fn wipe = {
+  use std.scene.store
+  for id in 1..IDS { let _ = store.delete 0 (u32 (IDS - id)) }
+  store.mounts[1] = store.Mount { }
+  for id in 1..3 { let _ = store.delete 1 (u32 id) }
+}
+
+const IDS int = 120
+
+-- How far the red of rows 8, 32 and 56 is, from pixel x0 to x1, from
+-- an edge at pixel 64 seen through a Gaussian of dev pixels, at most,
+-- in hundred-thousandths.
+fn off dev float, x0 int, x1 int -> int = {
+  var worst = float 0
+  for row in 0..3 {
+    for x in x0..x1 {
+      var d = pixel x (8 + 24 * row) 0 - below ((64 - (float x + 0.5)) / dev)
+      if d < 0 then d = 0 - d
+      if d > worst then worst = d
+    }
+  }
+  int (worst * 100000)
+}
+
+-- What the store refuses of a backdrop paint, and that it takes the
+-- pane the frames below draw.
+fn refusals = {
+  use std.scene std.scene.store
+  var n = glass 1 0 0 64 32 8 0
+  assert why n == scene.NoReason
+  n.source[0] = -1
+  assert why n == scene.BadSource
+  n.source[0] = 64.5
+  assert why n == scene.BadSource
+  n.source[0] = bits 0x7FC00000
+  assert why n != scene.NoReason
+  n.source[0] = 64
+  assert why n == scene.NoReason
+  n.source[1] = 1
+  assert why n == scene.BadKind
+  n.source[1] = 0
+  n.blur = 2
+  assert why n == scene.BadKind
+  n.blur = 0
+  n.kind = scene.Group
+  assert why n == scene.BadKind
+  n.kind = scene.Outline
+  assert why n != scene.NoReason
+  n.kind = scene.GlyphRun
+  assert why n != scene.NoReason
+  n.kind = scene.Box
+  assert why n == scene.NoReason
+  assert store.state 0 scene.State { id = 1, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = RED } == scene.NoReason
+  var sourced = scene.State { id = 1, state = scene.STATE_PRESS, fields = scene.STATE_SOURCE }
+  sourced.source[0] = 4
+  assert store.state 0 sourced == scene.BadSource
+  assert put scene.Node { id = 2, kind = scene.Canvas, w = 64, h = 32 }
+  var draws = arr 256 byte
+  var end = scene.list.add draws[0..256] 0 (fill 0 0 0 8 8 RED) ""
+  assert end > 0 && store.list 0 2 draws[0..256] 0 end == scene.NoReason
+  end = scene.list.add draws[0..256] 0 (glass 0 0 0 8 8 4 0) ""
+  assert end > 0 && store.list 0 2 draws[0..256] 0 end == scene.BadKind
+  wipe ()
+  print "scenebackdrop: a blur below zero, past 64 and no number, a second number of the source, the paint with a blur of the box's own, on a group, an outline and a glyph run, in a display list and with a state's source were refused\n"
+}
+
+-- The frames, one after another.
+const STEPS int = 20
+
+-- The scale each is drawn at.
+fn scale step int -> f32 = if step == 4 then 2 else 1
+
+-- The edge the glass is over: black, and white up to pixel 64, at
+-- scale pixels a unit.
+fn edge scale f32 = {
+  assert put (fill 1 0 0 (f32 W / scale) (f32 H / scale) BLACK)
+  assert put (fill 5 0 0 (64 / scale) (f32 H / scale) WHITE)
+}
+
+-- How far from the Gaussian asked for a pixel of an edge under glass
+-- may be, in hundred-thousandths: twice what the worst was, 442. And
+-- what two blurs by 8 pixels are one of, the root of the sum of their
+-- squares, which a pane over a pane must be within TOLD of and one
+-- pane must not: one is 7,000 off it.
+const WITHIN int = 1000
+
+const TWICE float = 11.3137085
+const TOLD int = 1500
+
+-- Glass of a half red tint over white in a dimmed scene: the white is
+-- grey at a half, the tint grey at half of red's luminance, 0.22897456,
+-- and so 0.05724 at its alpha, over half of the grey. Dimmed as a
+-- whole a second time it would be 0.18224.
+const DIMMED float = 0.30724
+
+-- The edge, and over it a group at a half that holds a pane of glass
+-- of that blur over its upper half and two red boxes that overlap
+-- under it. With deep the pane is in a group at a half of its own in
+-- that group, after the boxes.
+fn grouped blur f32, deep bool = {
+  use std.scene
+  edge 1
+  assert put scene.Node { id = 10, kind = scene.Group, order = 1, flags = scene.NODE_OPACITY, color = HALF }
+  if deep then assert put scene.Node { id = 11, parent = 10, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  var n = glass 2 0 0 (f32 W) 32 blur 0
+  n.parent = if deep then 11 else 10
+  assert put n
+  for i in 0..2 {
+    var b = fill (u32 (3 + i)) (f32 (80 + 8 * i)) 40 16 16 RED
+    b.parent = 10
+    assert put b
+  }
+}
+
+-- What the worst pixel of each edge was off by.
+global offs arr 5 int
+
+global uniform int
+
+-- The scene before frame step is drawn.
+fn before step int = {
+  use std.scene
+  wipe ()
+  if step < 4 then {
+    edge 1
+    assert put (glass 2 0 0 (f32 W) (f32 H) (if step == 0 then 2 else if step == 1 then 8 else if step == 2 then 20 else 64) 0)
+  } else if step == 4 then {
+    edge 2
+    assert put (glass 2 0 0 64 32 4 0)
+  } else if step == 5 then {
+    assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
+    assert put (glass 2 0 0 96 48 8 0)
+    assert put (glass 3 100 4 28 24 2 0)
+    assert put (glass 4 100 36 28 28 40 0)
+  } else if step == 6 then {
+    edge 1
+    assert put (glass 2 0 0 (f32 W) (f32 H) 2 HALFRED)
+  } else if step == 7 then {
+    assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
+    var n = glass 2 32 16 64 32 4 RED
+    n.radii = scene.round 16
+    n.border = 2
+    n.bordercolor = BLUE
+    assert put n
+  } else if step == 8 then {
+    edge 1
+    assert put (glass 2 0 0 (f32 W) (f32 H) 8 0)
+    assert put (glass 3 0 0 (f32 W) (f32 H) 8 0)
+  } else if step == 9 then grouped 8 false else if step == 10 then {
+    edge 1
+    for i in 0..3 {
+      var g = scene.Node { id = u32 (10 + i), kind = scene.Group, order = 1, w = f32 W, h = f32 H, radii = scene.round 4 }
+      if i > 0 then g.parent = u32 (9 + i)
+      assert put g
+    }
+    var n = glass 2 0 0 (f32 W) (f32 H) 8 0
+    n.parent = 12
+    assert put n
+  } else if step == 11 then {
+    assert put (fill 1 0 0 (f32 W) (f32 H) BLACK)
+    for i in 0..64 { assert put (fill (u32 (20 + i)) (f32 (2 * i)) 0 1 (f32 H) WHITE) }
+    for i in 0..9 { assert put (glass (u32 (90 + i)) (f32 (4 + 13 * i)) 8 12 48 4 0) }
+  } else if step == 12 then {
+    edge 1
+    assert put (glass 2 200 0 64 32 8 0)
+  } else if step == 13 then {
+    edge 1
+    assert put (glass 2 0 0 (f32 W) (f32 H) 0 HALFRED)
+  } else if step == 14 then {
+    edge 1
+    assert put (glass 2 0 0 (f32 W) (f32 H) 8 0)
+  } else if step == 15 then edge 1 else if step == 16 then grouped 0 false else if step == 18 then grouped 8 true else if step == 17 then {
+    assert put scene.Node { id = 1, kind = scene.Cell, w = f32 W, h = f32 H, cell = 12, flags = scene.NODE_DIM }
+    scene.store.mounts[1] = scene.store.Mount { 0, 1 }
+    assert within (fill 1 0 0 (f32 W) (f32 H) WHITE)
+    assert within (glass 2 0 0 64 (f32 H) 8 HALFRED)
+  } else {
+    assert put (fill 5 0 0 64 (f32 H) WHITE)
+    assert put (glass 2 0 0 (f32 W) 32 8 0)
+  }
+}
+
+-- What frame step must be.
+fn after step int = {
+  use std.scene.store
+  let made = store.ground.w == W && store.ground.h == H && std.paint.scratch.w != 0
+  if step < 4 then {
+    if !made then panic "scenebackdrop: FAILED: a frame with glass was drawn onto no texture of the store's\n"
+    offs[step] = off (if step == 0 then 2.0 else if step == 1 then 8.0 else if step == 2 then 20.0 else 64.0) 0 W
+    if offs[step] > WITHIN then fail "an edge under glass is not the Gaussian's integral: hundred-thousandths off" offs[step]
+    if step == 1 && off TWICE 0 W <= TOLD then fail "a blur by 8 is not told from one by 8 twice: hundred-thousandths apart" (off TWICE 0 W)
+    for x in 0..W {
+      if !near (pixel x 32 1) (pixel x 32 0) || !near (pixel x 32 2) (pixel x 32 0) || !near (pixel x 32 3) 1 then panic "scenebackdrop: FAILED: white and black under glass are not a grey that is opaque\n"
+    }
+  } else if step == 4 then {
+    offs[4] = off 8 0 W
+    if offs[4] > WITHIN then fail "an edge under glass at two pixels a unit is not the Gaussian's integral: hundred-thousandths off" offs[4]
+  } else if step == 5 then {
+    var worst = float 0
+    for y in 0..H {
+      for x in 0..W {
+        var d = pixel x y 3 - 1
+        if d < 0 then d = 0 - d
+        if d > worst then worst = d
+        if !near (pixel x y 0) 1 then panic "scenebackdrop: FAILED: white under glass is not white\n"
+      }
+    }
+    uniform = int (worst * 100000)
+  } else if step == 6 then {
+    if !near (pixel 10 32 0) 1 || !near (pixel 10 32 1) 0.5 || !near (pixel 10 32 3) 1 then panic "scenebackdrop: FAILED: a tint of half red over white is not white less half its green\n"
+    if !near (pixel 118 32 0) 0.5 || !near (pixel 118 32 1) 0 || !near (pixel 118 32 3) 1 then panic "scenebackdrop: FAILED: a tint of half red over black is not half red\n"
+  } else if step == 7 then {
+    if !near (pixel 64 32 1) 0 || !near (pixel 64 32 0) 1 then panic "scenebackdrop: FAILED: a red tint in a pane's middle is not red\n"
+    if !near (pixel 33 17 1) 1 || !near (pixel 94 46 1) 1 then panic "scenebackdrop: FAILED: a pane's round corner did not cut it\n"
+    if !near (pixel 64 16 2) 1 || !near (pixel 64 16 0) 0 then panic "scenebackdrop: FAILED: a pane's border is not over its glass\n"
+  } else if step == 8 then {
+    let o = off TWICE 0 W
+    if o > TOLD then fail "a pane over a pane is not the edge blurred twice: hundred-thousandths off" o
+  } else if step == 9 || step == 18 then {
+    if frame.scopen != 0 then fail "a group at an opacity with glass in it has a picture: frame" step
+    let part = if step == 9 then 0.5 else 0.25
+    for x in 40..88 {
+      let sharp = if x < 64 then 1.0 else 0.0
+      let want = part * below ((64 - (float x + 0.5)) / 8) + (1 - part) * sharp
+      if !near (pixel x 16 0) want then fail "glass under a group at a half, or two, is not that much of it over the frame, at pixel" x
+    }
+    if !near (pixel 92 48 0) 0.75 || !near (pixel 100 48 0) 0.5 || !near (pixel 92 48 1) 0 then panic "scenebackdrop: FAILED: two boxes that overlap beside glass under a group at a half are not each at a half\n"
+  } else if step == 10 then {
+    for q in 0..frame.scopen {
+      if frame.scopes[q].used then panic "scenebackdrop: FAILED: a group in three rounded clips with glass in it has a picture\n"
+    }
+    if off 8 16 112 > WITHIN then panic "scenebackdrop: FAILED: glass in three rounded clips is not the edge blurred\n"
+  } else if step == 11 then {
+    for i in 0..9 {
+      for x in 0..12 {
+        let a = pixel (4 + 13 * i + x) 32 0
+        let glazed = a > 0.4 && a < 0.6
+        let sharp = near a (if (4 + 13 * i + x) % 2 == 0 then 1.0 else 0.0)
+        if i < 8 && !glazed || i == 8 && !sharp then fail "of nine panes the first eight are not glass and the ninth its color: pane" i
+      }
+    }
+  } else if step == 12 || step == 13 || step == 15 then {
+    if store.ground.w != 0 || std.paint.scratch.w != 0 then fail "a frame with no glass that reads kept a texture for it: frame" step
+    if step == 13 && (!near (pixel 10 32 1) 0.5 || !near (pixel 118 32 0) 0.5 || !near (pixel 66 32 0) 0.5 || !near (pixel 62 32 1) 0.5) then panic "scenebackdrop: FAILED: glass of no blur is not a box of its color\n"
+  } else if step == 14 then {
+    if !made then panic "scenebackdrop: FAILED: glass in view again was drawn onto no texture\n"
+  } else if step == 16 then {
+    if !near (pixel 92 48 0) 0.5 || !near (pixel 100 48 0) 0.5 then panic "scenebackdrop: FAILED: two boxes that overlap in a group at a half with glass of no blur are not one thing at a half: the group has no picture, so that it has none says nothing of glass\n"
+  } else if step == 17 then {
+    if !near (pixel 100 32 0) 0.5 || !near (pixel 100 32 1) 0.5 then panic "scenebackdrop: FAILED: white in a dimmed scene is not grey at a half\n"
+    for c in 0..3 {
+      if !near (pixel 10 32 c) DIMMED then fail "glass in a dimmed scene is not its dimmed tint over what was dimmed under it: thousandths" (int (pixel 10 32 c * 1000))
+    }
+    if !near (pixel 10 32 3) 1 then panic "scenebackdrop: FAILED: glass in a dimmed scene is not opaque\n"
+  } else {
+    for x in 0..W {
+      if !near (pixel x 16 3) 1 then fail "glass over a frame with nothing in it is not opaque, at pixel" x
+      var d = pixel x 16 0 - below ((64 - (float x + 0.5)) / 8)
+      if d < 0 then d = 0 - d
+      if int (d * 100000) > WITHIN then fail "white on nothing under glass is not the Gaussian's integral over black, at pixel" x
+    }
+    if !near (pixel 100 48 3) 0 || !near (pixel 10 48 3) 1 then panic "scenebackdrop: FAILED: beside the glass the frame is not the white box on nothing\n"
+  }
+}
+
+-- A frame of scene 0 at that scale, read back.
+fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, id int, scale f32 = {
+  use std.scene.store std.paint
+  store.open frame id scale 1 1
+  store.advance 0 0
+  store.place frame 0 paint.Clip { 0, 0, f32 W / scale, f32 H / scale, 0 } 0
+  frame.drawn = frame.rows.len
+  store.draw g fonts frame paint.Screen { f32 W, f32 H, scale } target.view
+  paint.part g target.view
+  if !paint.sdr.capture g target px[0..65536] then panic "scenebackdrop: FAILED: the frame was not read back\n"
+}
+
+-- The frames the test shows: main draws each from one place, since
+-- what draws a frame is compiled into every place that calls it.
+fn main = {
+  use std.wgpu
+  wgpu.run { g =>
+    use std.scene.store std.paint
+    let adapter = try wgpu.requestadapter g
+    let device = try wgpu.adapter.requestdevice g adapter
+    paint.start g device (wgpu.device.getqueue g device) wgpu.FORMAT_RGBA16FLOAT
+    let target = paint.sdr.target g (u32 W) (u32 H)
+    store.make 1
+    var objects = arr 1 store.Objects
+    var fonts = paint.emoji.Fonts { }
+    store.sync g objects[0] fonts 1
+    refusals ()
+    for step in 0..STEPS {
+      before step
+      shows g fonts target (step + 1) (scale step)
+      after step
+    }
+    print "scenebackdrop: an edge under glass was the Gaussian's integral at every pixel: by 2 pixels within " offs[0] ", by 8 within " offs[1] ", by 20 within " offs[2] ", by 64 within " offs[3] ", and by 4 units at two pixels a unit within " offs[4] " hundred-thousandths\n"
+    print "scenebackdrop: white under glass stayed white to " uniform " hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first\n"
+    print "scenebackdrop: under a group at a half the glass was at half over the frame as it was, and the group had no picture though two boxes in it overlap, as it has with glass of no blur; in a group at a half inside that one it was at a quarter and neither had a picture; in three rounded clips it had none either\n"
+    print "scenebackdrop: of nine panes in a frame eight were glass and the ninth its color; a frame with no glass in view, or glass of no blur, had no texture of the store's or the painter's; glass in a dimmed scene was dimmed once, its tint and what is under it; over a frame with nothing in it glass was opaque, the frame over black\n"
+  }
+}

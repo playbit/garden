@@ -177,9 +177,15 @@ const PLACEMENT int = 12
 -- What fills a box: its color, or the part of an image resource that
 -- source names, x, y, w, h in the image's pixels, or what the effect
 -- that effect names makes of its color, the four numbers of source,
--- its seed and the scene's time. A glyph run of Inter's is filled with
--- its color or with an effect.
-type Paint = enum#u32 ColorPaint#0 | ImagePaint#1 | EffectPaint#2
+-- its seed and the scene's time, or what the frame has under the box,
+-- seen through a Gaussian of source[0] units' deviation, with its
+-- color over that. A glyph run of Inter's is filled with its color or
+-- with an effect.
+type Paint = enum#u32 ColorPaint#0 | ImagePaint#1 | EffectPaint#2 | BackdropPaint#3
+
+-- The widest Gaussian a backdrop paint may ask for, in units
+-- (cell/scene.h, SCENE_BACKDROP_BLUR_MAX).
+const BACKDROP_BLUR_MAX f32 = 64
 
 -- The catalog of effects (cell/scene.h, SCENE_EFFECT_*; std.fx). A
 -- shimmer's numbers are the seconds a length of its wave takes to pass,
