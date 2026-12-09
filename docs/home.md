@@ -506,13 +506,14 @@ and one whose version stays is drawn once. A canvas whose version is
 another by the second run of a description (`again`), when the first run
 spent the room, shows what the first drew, or what it had, and is drawn
 anew in its turn; one for which that is so at every description is a
-version behind for as long, and one that only a later run describes, at
-every description, is not drawn while the first runs spend the room. The
-draws past a list's size are not drawn, and the log says so once. A
-scene keeps 1 MiB of its canvases' lists, those of canvases that are
-going out by a motion among them until they are gone. A list past that
-is refused: the canvas shows what it had until its next version, the log
-says so once, and the program goes on.
+version behind for as long, and one that only a later run describes, or
+describes at an earlier place than the first, at every description, is
+not drawn while the first runs spend the room. The draws past a list's
+size are not drawn, and the log says so once. A scene keeps 1 MiB of its
+canvases' lists, those of canvases that are going out by a motion among
+them until they are gone. A list past that is refused: the canvas shows
+what it had until its next version, the log says so once, and the
+program goes on.
 
 **Debt:** a canvas in a box that clips it to nothing has no node, so its
 block is run at every description that draws from before it, what it
@@ -525,7 +526,10 @@ it went or it moved, waits until the place has come round, and one that
 is before it every time waits as long as that goes on, as a canvas does
 that is now before and now after a room's worth of canvases that are new
 at every description. The description in which the place comes to the
-end draws what is left and no more.
+end draws what is left and no more. A canvas whose node is made anew by
+a description that ran out of node ids and was sent in two, in a box
+that gained a group of its own in that description, shows nothing for a
+frame: the next description draws it again.
 [The gallery's chart](../src/sys/ui_gallery.g) ·
 [The kit's rules for a canvas](../src/tests/uicanvas.g)
 

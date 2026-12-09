@@ -878,13 +878,14 @@ global redraw bool = false
 -- first that may be drawn and has room, whatever has a new version by
 -- then or draws for no node before it, and the place moves on at every
 -- description that is due, through the description and round again: a
--- canvas that waits, and whose version is the same in each run of a
--- description, is drawn before the place has been round once. One that
--- is at the place and waits undrawn all the same had, in the run that
--- could have drawn it, a version its node has a list of and another by
--- a later run (again), or was described by a later run only: the place
--- does not stay for it. The place is an element's number and no
--- canvas's name: see canvas for what that costs.
+-- canvas that waits, and whose version and place are the same in each
+-- run of a description, is drawn before the place has been round once.
+-- One that is at the place and waits undrawn all the same had, in the
+-- run that could have drawn it, a version its node has a list of and
+-- another by a later run (again), or was not described there, or was at
+-- a later place there: the place does not stay for it. The place is an
+-- element's number and no canvas's name: see canvas for what that
+-- costs.
 global drawfrom int = 0
 
 global drawnext int = -1
@@ -923,20 +924,24 @@ global saidfull bool = false
 -- second run (again), when the first run spent the room, shows what the
 -- first drew, or what it had, and is drawn anew when the place has come
 -- round; one for which that is so at every description is a version
--- behind for as long, and one that only a later run describes, at every
--- description, is not drawn while the first runs spend the room. A
--- canvas that is before the place by the next description, because
--- elements before it went or it moved, waits until the place has come
--- round, and one that is before it every time waits as long as that
--- goes on: a canvas now before and now after a room's worth that are
--- new at every description. A scene keeps 1 MiB of its canvases' lists
+-- behind for as long, and one that only a later run describes, or
+-- describes at an earlier place than the first, at every description,
+-- is not drawn while the first runs spend the room. A canvas that is
+-- before the place by the next description, because elements before it
+-- went or it moved, waits until the place has come round, and one that
+-- is before it every time waits as long as that goes on: a canvas now
+-- before and now after a room's worth that are new at every
+-- description. A scene keeps 1 MiB of its canvases' lists
 -- (cell/scene.h, SCENE_LISTS_SIZE), those of canvases that are going
 -- out by a motion among them until they are gone: the compositor
 -- refuses a list past that, the canvas shows the one it had until its
 -- next version, and the log says so once. A canvas that has no node, in
 -- a box that clips to nothing, is drawn at each description that draws
 -- from before it, and its list goes nowhere: what is hidden the layout
--- says, after the block was run.
+-- says, after the block was run. A canvas whose node is made anew by a
+-- description sent in two passes (frame), in a box that gains a group
+-- of its own in a description that runs out of ids, shows nothing until
+-- the next description, which draws it again.
 fn canvas k int, w int, h int, version u64, body (fn) = {
   key k
   let i = add CanvasElement
