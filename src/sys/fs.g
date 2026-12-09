@@ -162,7 +162,7 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
     reply.info = tree.infoat node history.len
   }
   if !fs.same expected (fs.any ()) && (node < 0 || !fs.same expected reply.info.revision && (mode != fs.EDIT_INFO || target < 0 || !fs.same expected (tree.infoat target history.len).revision)) then reply.status = fs.Conflict
-  if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then reply.status = verifybody i reply.info.blob gate tree.nodes[scope].id false
+  if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then reply.status = verifybody i reply.info.blob gate tree.nodes[scope].id
   if epocharchive.fence != fs.Ok then reply.status = if mode == fs.READ then epocharchive.fence else fs.Conflict
   if reply.status != fs.Ok then f.owner = 0 else reply.file = f.token
   reply
@@ -171,13 +171,13 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
 -- A lazy iterator handle has the same verification and retirement rules as OPEN.
 -- An open or a read checks the descriptor: the payload's digest was checked
 -- when the blob was sealed, imported or fetched, and the store checks each
--- block where it is read. A copy export's hydration hashes the whole body.
-fn verifybody i int, id std.fs.Digest, gate ref membership.journal.Gate, grant int, whole bool -> std.fs.Status = {
+-- block where it is read.
+fn verifybody i int, id std.fs.Digest, gate ref membership.journal.Gate, grant int -> std.fs.Status = {
   let f = ref files[i]
   f.hashstate = Hashing
-  let checked = if whole then blobs.openpin id (ref f.hashstate) else blobs.descriptor id id
+  let checked = blobs.descriptor id id
   var result = status checked.status
-  if checked.status == blobs.Unavailable && membership.journal.current.pinned && f.hashstate != Retired then result = membership.journal.fetchbody gate grant f.token
+  if checked.status == blobs.Unavailable && membership.journal.current.pinned then result = membership.journal.fetchbody gate grant f.token
   let retired = f.hashstate == Retired
   f.hashstate = Idle
   if retired then {
@@ -763,7 +763,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     if selection.status != fs.Ok then return fs.Reply { status = selection.status }
     if q.op == fs.MAP && !fs.hasblob info then return fs.Reply { status = fs.Missing }
     if !f.verified && fs.hasblob info then {
-      let checked = verifybody i info.blob gate grant false
+      let checked = verifybody i info.blob gate grant
       if checked != fs.Ok then return fs.Reply { status = checked }
     }
     if q.op == fs.MAP && q.offset == 0 && q.count == 0 then return mapbody info

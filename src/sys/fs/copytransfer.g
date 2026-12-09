@@ -102,7 +102,7 @@ fn hydrate owner int, scope int, generation int, gate ref membership.journal.Gat
     let i = issue owner node fs.READ generation
     if i < 0 then return fs.Full
     let token = files[i].token
-    let verified = verifybody i (tree.infoat node generation).blob gate tree.nodes[scope].id true
+    let verified = verifybody i (tree.infoat node generation).blob gate tree.nodes[scope].id
     if slot owner token == i then { let _ = release i }
     if verified != fs.Ok then return verified
   }
