@@ -7,7 +7,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 | To look up | Section |
 |---|---|
 | Tokens, line endings and name lookup | [Lexical](#lexical) · [Semicolons](#semicolons) · [Namespaces and files](#namespaces-and-files) |
-| Declarations, values and control flow | [Types](#types) · [Definitions](#definitions) · [Expressions and statements](#expressions-and-statements) · [Units](#units) |
+| Declarations, values and control flow | [Types](#types) · [Definitions](#definitions) · [Resources](#resources) · [Expressions and statements](#expressions-and-statements) · [Units](#units) |
 | Mutation and lifetime | [Evaluation order](#the-order-of-evaluation) · [Binding and references](#binding-and-references) · [Links](#links) · [Slices](#slices) |
 | System operations and data exchange | [Builtins](#the-abi-generated) · [Message layout](#messages-are-flat) · [Persistent roots](#persistent-roots) |
 | Concurrency and ownership | [Coroutines](#coroutines) · [Handles](#handles) · [Channels](#channels) · [Actors](#actors) |
@@ -15,8 +15,8 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 
 ## 1) Program model
 
-- The unit of definition is a function, type, constant, global or persistent
-  root. Definitions resolve independently of file order. The source graph
+- The unit of definition is a function, type, constant, global, persistent
+  root or resource. Definitions resolve independently of file order. The source graph
   stores their canonical text and resolved references.
 - G compiles to C11 against the cell runtime. The compiler specializes generic
   functions and types and checks the whole program. Function calls cannot recurse.
@@ -44,7 +44,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 | Unit | A constant's name directly after a decimal integer or a decimal, as in `12ms`, `2.5cm` and `4KB`. [Units](#units) |
 | Boolean | `true`, `false` |
 | String | Double-quoted bytes on one line. Escapes are `\n`, `\r`, `\t`, `\0`, `\"` and `\\`. Type `str`. UTF-8 is a convention. |
-| Comment | `--` through the end of the line. Write `a - -b` to subtract a negation. |
+| Comment | `--` through the end of the line. Write `a - -b` to subtract a negation and `- -b` to negate one, as the renderer does. |
 
 The lexer reserves the following words.
 
@@ -237,9 +237,16 @@ handle occupies eight bytes. A variable-size field contains its prefix inline.
 
 Implicit conversions depend on the destination. A writable place can supply
 a `ref T` parameter. An array or buffer can supply a `view T` or `slice T`,
-and a view can supply a slice. A `T` can supply `opt T` as `Some`. Two option
-types fit if their element types fit. A reference can initialize a matching
-link, and a variant value can initialize its `packed` enum. Channel ends fit
+and a view can supply a slice. A `T` can supply `opt T` as `Some`, after
+those conversions: an array or buffer can supply `opt view T`, and a writable
+place an `opt ref T` parameter. That `Some` is never made of an option: an
+option fits another option only where its element keeps its bytes, the same
+type, a named type and its structure (under further options too) or a
+capability as `cap Any`, and an `opt ref T` initializes an `opt link T`. No
+other conversion is made under the tag, so an `opt arr 4 byte` is no
+`opt view byte` and an `opt int` no `opt opt int` (`E008`); unwrap the
+option and convert its value. A reference can initialize a matching link,
+and a variant value can initialize its `packed` enum. Channel ends fit
 `cap Channel`. Capabilities and channel ends fit `cap Any`.
 
 ### Definitions
@@ -260,12 +267,9 @@ fn twice x T -> T = x + x
 fn each n int, body (fn int) = { for i in 0..n { body i } }
 ```
 
-- **Resource.** `resource GRADIENT "shaders/day.wgsl"` declares a read-only
-  `slice byte`. The path is relative to the working tree's filesystem grant.
-  The source service binds the raw SHA-256 and length of that revision.
-  `resource` remains available as a local or field name. Checking and hashing
-  a stored declaration use its binding. Before initialization each reachable resource becomes a read-only
-  slice of the exact bound bytes. [Executable resources](file_system.md#g-source-assets-and-resource).
+- **Resource.** `resource GRADIENT "shaders/day.wgsl"` names a file of the
+  source tree. In the program `GRADIENT` is a `str` of that file's bytes.
+  [Resources](#resources)
 - **Function.** `fn f p T, q U -> R = expr`. Commas separate parameters and
   result types. Omit `->` for no result. A function has a body. A [builtin declaration](#the-abi-generated) omits it. A program entry has no parameters and no result.
 - **Generic function.** An untyped parameter introduces a type variable.
@@ -279,9 +283,10 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
 - **Record and enum.** `type R = rec f T, g U` declares fields in order.
   `type E = enum A | B f T` assigns tags in variant order. A record or variant
   field marked `deprecated` after its type is readable. Direct writes, `ref`,
-  mutable arguments, `push`, `trim`, positional construction and explicitly
-  naming that field in a construction are `E037`. Whole-value copies carry
-  the field.
+  a view of it, mutable arguments, `push`, `trim`, positional construction
+  and explicitly naming that field in a construction are `E037`. A range of
+  it is read where a slice is expected and where it is copied, printed,
+  looped over, measured or indexed. Whole-value copies carry the field.
 - **Generic type.** `type Pair A B = rec a A, b B` gives a record or an enum
   parameters, one upper-case letter each and at most eight. In its fields a
   parameter is a type, whatever definition has its letter. `Pair int str` is
@@ -379,6 +384,77 @@ accepts exactly 32 bytes. The hash carries no proof of the program’s existence
 Programs may receive, store, encode and spawn these values. Compiling
 `prog f` embeds the 32-byte hash. Only a function call, `spawn coro` or
 `spawn cell` makes the target's implementation part of the caller's executable.
+
+### Resources
+
+A resource gives a program the bytes of a file, such as a font, a shader or
+a certificate, without copying them into its source or its executable.
+
+```
+resource FONT "std/text/inter.ttf" = v1 "dc044af5e52fb511d42e7e07407a70b9aab288f090595655dab87617893b5f71" 78776
+```
+
+The declaration is the word `resource`, an upper-case name, a string
+literal path and a binding. The path is relative to the root of the source
+tree, `src/` in this repository, and not to the declaring file:
+`src/std/text/inter.g` declares `"std/text/inter.ttf"`. The binding
+`= v1 "DIGEST" LENGTH` records the SHA-256 of the file's raw bytes as 64
+lowercase hexadecimal digits and their length in decimal. `resource` is a
+word only at the start of a top-level definition. Elsewhere it is an
+ordinary name, so `let resource = GRADIENT` and a field named `resource`
+are valid.
+
+**Binding.** The compiler never opens the file. It trusts the binding,
+and a reachable declaration without one is `E007` (`asset needs a bound
+file revision`). A declaration the program does not reach needs no binding.
+Write a new declaration without one. Importing text into the source graph
+binds each of its declarations from the file at its path, and an export
+writes the bound form back. [Local G source resources](running.md#local-g-source-resources).
+A tool that generates the file can write the binding itself, as
+`tools/ui-assets/inter.py` does for `FONT`.
+
+**Value.** A resource is a `str`, a read-only `slice byte`, wherever its
+name is used: index it, slice it, take its `len`, loop over it, pass it, or
+store it in a global or a record. Writing an element is `E014`,
+as for any slice. The bytes are mapped read-only for the life of the cell,
+so the slice never dangles and global initializers can read it. A resource
+is not a constant: `const C str = FONT` is `E010`.
+
+**Slots.** The compiler lists the resources the program reaches in bytewise
+order of their full names, one slot each. Two declarations of one file are
+two slots. `lang assets src <program>` prints each slot's number, full name,
+digest and length. The executable records each slot's digest and length,
+and a binding hash over the program's code hash and its ordered paths.
+At start init supplies one read-only Memory object holding every slot's
+bytes in slot order, checked against the executable. The runtime lends each
+slot as a slice before any global initializer runs. A writable mapping ends
+the cell with `SYS_E_RIGHTS` and one shorter than the slots with
+`SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and a
+same-binary spawn inherits its parent's. Init gets the bytes from the
+source service, which retains each bound revision, or from the system
+image's public catalog, the Makefile's `SYSTEM_ASSETS`.
+[Executable resources](file_system.md#g-source-assets-and-resource)
+
+```mermaid
+flowchart LR
+    D["resource NAME path"] -->|import binds digest and length| G["source graph"]
+    G -->|compile: slots in name order| X["executable manifest"]
+    X -->|start: bytes by digest| I["init"]
+    I -->|one read-only Memory| C["cell: a str per slot"]
+```
+
+**Identity.** A resource's code hash is its digest and length, and its path
+belongs to the text hash. [The two hashes](#the-two-hashes). New bytes
+change the code hash of every definition that uses them. Moving or
+renaming the file keeps the code hash but yields a distinct executable,
+whose binding hash names the new path.
+
+| Resource rule | Limit and failure |
+|---|---|
+| Declarations | 128 in one compiled tree. More is `E004`. |
+| Path | The decoded string is at most 4,096 bytes of valid UTF-8 without NUL. Each `/`-separated component has 1 to 255 bytes and is not `.` or `..`, so a path cannot start or end with `/`. Otherwise `E001`. |
+| Path in the source graph | The file name is not hidden and does not end in `.g`. Each directory is a namespace name, at most eight deep and 64 bytes each. [Mirror rules](running.md#local-g-source-resources) |
+| Bytes | The length is at most 2⁶³ − 1. All slots of a program share one read-only mapping. |
 
 ### Zero values
 
@@ -739,7 +815,7 @@ call have separate lifetimes. [AArch64 stack constraints](https://github.com/ARM
 The parser accepts `raw fn`, `asm "…" operands`, `at address T` and the
 global attributes `align` and `section`. Emitting any of these forms is
 `E031`. The EL0 runtime uses C and assembly for counter reads, memory
-barriers, launcher pipe calls and entry at a fixed address.
+barriers, the call to `sv` (cell/task.h) and entry at a fixed address.
 
 ### The ABI, generated
 
@@ -1437,6 +1513,30 @@ send still receives its completion after the capability moves.
   is no wakeup when sending becomes possible. A blocking select waits on its
   other cases. A receive case with `default` polls the completion queue and
   issues a receive request if needed.
+- **A send and the receive after it.** A send whose next step is a
+  `recv` on a local `rchan` of fixed-size values rides with that receive:
+  the statement after the send begins with the `recv`, reading only
+  integer or bool literals and locals before it, or the send ends the
+  body of `for v in r` where neither `v` nor a binding of the body holds
+  a handle, `v` is of a fixed size, and no buffer of the turn gives its
+  stack back at the turn's end. When the send crosses cells, the
+  receive would wait (its channel crosses, is open, holds nothing that
+  arrived, has no other receiver waiting and no request that waits for
+  an earlier send to complete, and the message moves no
+  channel end whose release would close or drop something in this cell,
+  other than the sending end of the receive's own channel), and nothing else in the cell would run or
+  reach the supervisor first (no coroutine ready, the completion queue
+  empty, no spawn waiting, no newly arrived channel settling, the sender
+  not canceled), the send, the receive's request and the `WAIT` go to the
+  supervisor together, the request made when the send completes, at once
+  or when its message is taken or discarded, as the receive would have
+  made it then (except that, for a pending send, a request another
+  receiver of the channel left unused meanwhile is not reused, so one
+  more value may come and wait for the next receive). A request and its
+  reply then cost each cell one exit, and the supervisor can run the woken peer on
+  the sender's thread. A refused send returns at once; a send that
+  completes leaves the cell asleep where its receive would have slept; a
+  pending send waits for its `TAKEN` as before.
 - **Completion queue.** Apart from polling, explicit yields and spawn completion, the scheduler
   services incoming events when no coroutine is runnable. A message waits at
   the queue head if there is no room to stash it or import its handles. If

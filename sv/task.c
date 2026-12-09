@@ -1,7 +1,17 @@
 /* Each cell is an exec of /cell, a single-threaded Linux task. The kernel
  * seals the launcher before sv grants any app RAM. Every return from vm_run
- * leaves the task stopped or reaped. Even a program that sends a doorbell
- * and continues mutating the ring cannot race the supervisor's drain. */
+ * leaves the task stopped or reaped: held in its call to sv (cell/task.h),
+ * or stopped by SIGSTOP after a kick. A doorbell is that call, which the
+ * task's seccomp filter gives to sv's listener (seccomp_unotify(2)): the
+ * task waits in the kernel until sv answers, so no program can ring and
+ * go on mutating the ring during the drain.
+ *
+ * The listener wakes in synchronous mode (SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP,
+ * Linux kernel/seccomp.c): the call wakes this thread on the task's CPU and
+ * the answer wakes the task on this thread's, so a cell and the thread that
+ * serves it trade one CPU while they talk, and Linux's balancing still
+ * spreads two busy cells. A hand-off (sv/cell.c) brings the woken cell's
+ * task to the lender's CPU the same way. docs/measurements/sync-doorbell.md */
 #include "cell/sys.h"
 #include "cell/task.h"
 #include "sv/linux.h"
@@ -15,12 +25,36 @@ enum {
     NR_pipe2 = 59,
     NR_wait4 = 260,
     NR_pidfd_send_signal = 424,
-    NR_pidfd_open = 434
+    NR_pidfd_open = 434,
+    NR_pidfd_getfd = 438
 };
 
+/* Linux UAPI linux/seccomp.h: the listener's ioctls, _IOWR('!', 0 and 1)
+ * and _IOW('!', 4) of the two structs and a __u64, and the struct of the
+ * call that sv receives and of its answer. */
+#define SECCOMP_IOCTL_NOTIF_RECV           UINT64_C(0xc0502100)
+#define SECCOMP_IOCTL_NOTIF_SEND           UINT64_C(0xc0182101)
+#define SECCOMP_IOCTL_NOTIF_SET_FLAGS      UINT64_C(0x40082104)
+#define SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP 1
+struct seccomp_notif {
+    uint64_t id;
+    uint32_t pid, flags;
+    int32_t  nr;
+    uint32_t arch;
+    uint64_t ip, args[6];
+};
+struct seccomp_notif_resp {
+    uint64_t id;
+    int64_t  val;
+    int32_t  error;
+    uint32_t flags;
+};
+_Static_assert(sizeof(struct seccomp_notif) == 80, "struct seccomp_notif is 80 bytes");
+_Static_assert(sizeof(struct seccomp_notif_resp) == 24, "seccomp_notif_resp is 24 bytes");
+
 int64_t vm_init(void) {
-    /* A dying cell can leave the command pipe without a reader. Account for
-     * that cell's death from write's EPIPE, including when sv runs as PID 1. */
+    /* A write whose reader is gone fails with EPIPE instead of ending sv,
+     * including when sv runs as PID 1. */
     struct linux_sigaction act = { .handler = (void (*)(int32_t))(uintptr_t)1 };
     if (linux_rt_sigaction(13 /* SIGPIPE */, &act) < 0) {
         sv_die("cannot ignore SIGPIPE");
@@ -35,17 +69,15 @@ static void close_fd(int fd) {
 }
 
 static void exec_cell(void* arg) {
-    const int* pipes = arg;
-    /* sv's FD numbers can include 100 and 101. Copy the two input
-     * descriptions out of both destinations before replacing either one. */
-    int64_t rd = linux_call6(
-        NR_fcntl, pipes[0], 1030 /* F_DUPFD_CLOEXEC */, TASK_RESPONSE_FD + 1, 0, 0, 0);
-    int64_t wr = linux_call6(NR_fcntl, pipes[3], 1030, TASK_RESPONSE_FD + 1, 0, 0, 0);
-    if (rd >= 0 && wr >= 0
+    const int* pipe = arg;
+    /* sv's FD numbers can include TASK_SEAL_FD. Copy the description out
+     * of the destination before replacing it. */
+    int64_t wr = linux_call6(
+        NR_fcntl, pipe[1], 1030 /* F_DUPFD_CLOEXEC */, TASK_SEAL_FD + 1, 0, 0, 0);
+    if (wr >= 0
         && linux_call6(436 /* close_range */, 0, UINT32_MAX, 4 /* CLOSE_RANGE_CLOEXEC */, 0, 0, 0)
                == 0
-        && linux_dup3(rd, TASK_COMMAND_FD, 0) == TASK_COMMAND_FD
-        && linux_dup3(wr, TASK_RESPONSE_FD, 0) == TASK_RESPONSE_FD)
+        && linux_dup3(wr, TASK_SEAL_FD, 0) == TASK_SEAL_FD)
     {
         const char* const args[] = { "/cell", NULL };
         const char* const env[] = { NULL };
@@ -93,8 +125,16 @@ void vm_reap_previous(void) {
 }
 
 /* SIGSTOP is unmaskable. A successful kill only queued it; WUNTRACED
- * establishes that all user instructions stopped before the caller returns. */
+ * establishes that all user instructions stopped before the caller returns.
+ * Never for a task held in its call: the stop would wait for the answer
+ * (WAIT_KILLABLE_RECV, linux/cell/launcher.c), which only this thread can
+ * send, so wait4 would never return. A call the task had
+ * made and sv had not yet received is taken back that way, and the task
+ * makes it again when continued (kernel/seccomp.c, -ERESTARTSYS). */
 static int stop_child(struct vm* vm) {
+    if (vm->held) {
+        sv_die("bug: a stop of a task held in its call");
+    }
     if (vm->stopped || vm->reaped) {
         return !vm->reaped;
     }
@@ -130,11 +170,11 @@ void vm_reap(struct vm* vm) {
 
 void vm_destroy(struct vm* vm) {
     vm_reap(vm);
-    close_fd(vm->command);
-    close_fd(vm->response);
+    close_fd(vm->seal);
+    close_fd(vm->listener);
     close_fd(vm->interrupt);
     close_fd(vm->pidfd);
-    *vm = (struct vm){ .command = -1, .response = -1, .interrupt = -1, .pidfd = -1 };
+    *vm = (struct vm){ .seal = -1, .listener = -1, .interrupt = -1, .pidfd = -1 };
 }
 
 static int64_t spawn(struct vm* vm, const char** why) {
@@ -142,39 +182,68 @@ static int64_t spawn(struct vm* vm, const char** why) {
      * and the caller's pipe array only once exec or exit detached the child.
      * CLONE_FILES is deliberately clear, giving the child its own FD table. */
     static _Alignas(16) uint8_t child_stack[8192];
-    int                         p[4] = { -1, -1, -1, -1 };
+    int                         p[2] = { -1, -1 };
     *why = "pipe2 for a cell";
     int64_t r = vm_refuse() ? -LINUX_ENOMEM
                             : linux_call6(NR_pipe2, (intptr_t)p, LINUX_O_CLOEXEC, 0, 0, 0, 0);
     if (r < 0) {
         return r;
     }
-    vm->command = p[1];
+    vm->seal = p[0];
+    *why = "clone for a cell";
     r = vm_refuse()
           ? -LINUX_ENOMEM
-          : linux_call6(NR_pipe2, (intptr_t)(p + 2), LINUX_O_CLOEXEC, 0, 0, 0, 0);
+          : linux_clone_thread(
+                LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
+                child_stack + sizeof child_stack,
+                0,
+                exec_cell,
+                p);
     if (r >= 0) {
-        vm->response = p[2];
-        *why = "clone for a cell";
-        r = vm_refuse()
-              ? -LINUX_ENOMEM
-              : linux_clone_thread(
-                    LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
-                    child_stack + sizeof child_stack,
-                    0,
-                    exec_cell,
-                    p);
-        if (r >= 0) {
-            vm->pid = (int)r;
-        }
+        vm->pid = (int)r;
     }
-    close_fd(p[0]);
-    close_fd(p[3]);
+    close_fd(p[1]);
     return r;
 }
 
+/* The task's call, taken from the listener: the task is held in it from
+ * here until vm_run answers it (resume). 0 where there is none to take
+ * (ENOENT): the task ended, or a kick's SIGSTOP took the call back. Any
+ * other error is sv's or the kernel's, not the cell's. */
+static int receive(struct vm* vm, uint64_t args[3]) {
+    struct seccomp_notif call = { 0 };
+    int64_t              r;
+    do {
+        r = linux_call6(
+            LINUX_NR_ioctl,
+            vm->listener,
+            (int64_t)SECCOMP_IOCTL_NOTIF_RECV,
+            (int64_t)(uintptr_t)&call,
+            0,
+            0,
+            0);
+    } while (r == -LINUX_EINTR);
+    if (r == -LINUX_ENOENT) {
+        return 0;
+    }
+    if (r < 0) {
+        sv_die("SECCOMP_IOCTL_NOTIF_RECV failed on a cell's listener");
+    }
+    if (call.nr != TASK_CALL || call.pid != (uint32_t)vm->pid) {
+        sv_die("a cell's listener gave a call its filter does not send");
+    }
+    vm->held = 1;
+    vm->stopped = 1;
+    vm->call = call.id;
+    for (uint32_t i = 0; i < 3; i++) {
+        args[i] = call.args[i];
+    }
+    return 1;
+}
+
 /* The child cannot reach its app before this record. A failing exec or
- * bootstrap closes the only writer, which makes read return EOF. */
+ * bootstrap closes the only writer, which makes read return EOF. After it
+ * the launcher waits in its first call, which vm_run answers. */
 static int64_t seal(struct vm* vm, const char** why) {
     *why = "pidfd_open for a cell";
     int64_t r = vm_refuse() ? -LINUX_ENOMEM : linux_call6(NR_pidfd_open, vm->pid, 0, 0, 0, 0, 0);
@@ -190,18 +259,56 @@ static int64_t seal(struct vm* vm, const char** why) {
         return r;
     }
     vm->interrupt = (int)r;
-    *why = "fcntl of the cell command pipe";
-    r = linux_call6(NR_fcntl, vm->command, 4 /* F_SETFL */, LINUX_O_NONBLOCK, 0, 0, 0);
-    if (r < 0) {
-        return r;
-    }
     uint8_t msg = 0;
     *why = "the sealed /cell launcher";
     do {
-        r = linux_read(vm->response, &msg, 1);
+        r = linux_read(vm->seal, &msg, 1);
     } while (r == -LINUX_EINTR);
-    if (r != 1 || msg != TASK_SEALED || !stop_child(vm)) {
+    close_fd(vm->seal);
+    vm->seal = -1;
+    if (r != 1 || msg != TASK_SEALED) {
         return r < 0 ? r : -LINUX_ENOEXEC;
+    }
+    *why = "pidfd_getfd of a cell's seccomp listener";
+    r = vm_refuse()
+          ? -LINUX_ENOMEM
+          : linux_call6(NR_pidfd_getfd, vm->pidfd, TASK_LISTENER_FD, 0, 0, 0, 0);
+    if (r < 0) {
+        return r;
+    }
+    vm->listener = (int)r;
+    *why = "SECCOMP_IOCTL_NOTIF_SET_FLAGS on a cell's listener";
+    r = linux_call6(
+        LINUX_NR_ioctl,
+        vm->listener,
+        (int64_t)SECCOMP_IOCTL_NOTIF_SET_FLAGS,
+        SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP,
+        0,
+        0,
+        0);
+    if (r < 0) {
+        return r;
+    }
+    /* The pidfd as well, for a launcher that ends before its call: since
+     * Linux 6.11 the listener hangs up as the task begins to exit (do_exit,
+     * seccomp_filter_release), but before that only at the reap
+     * (release_task). The pidfd is readable once the task has exited. */
+    struct linux_pollfd fds[] = {
+        { .fd = vm->listener, .events = LINUX_POLLIN }, { .fd = vm->pidfd, .events = LINUX_POLLIN }
+    };
+    *why = "ppoll for a sealed cell's first call";
+    do {
+        r = linux_ppoll(fds, 2, NULL);
+    } while (r == -LINUX_EINTR);
+    if (r < 0) {
+        return r;
+    }
+    uint64_t args[3];
+    *why = "the sealed /cell launcher";
+    if (!(fds[0].revents & LINUX_POLLIN) || !receive(vm, args) || args[0] != TASK_SEALED
+        || args[1] != 0 || args[2] != 0)
+    {
+        return -LINUX_ENOEXEC;
     }
     vm->reply = TASK_RESUME;
     return 0;
@@ -231,7 +338,7 @@ int64_t vm_make(
             sv_die("invalid cell entry or initial RAM");
         }
     }
-    *vm = (struct vm){ .command = -1, .response = -1, .interrupt = -1, .pidfd = -1 };
+    *vm = (struct vm){ .seal = -1, .listener = -1, .interrupt = -1, .pidfd = -1 };
     const char* call;
     int64_t     r = spawn(vm, &call);
     if (r >= 0) {
@@ -272,35 +379,64 @@ void vm_unkick(struct vm* vm) {
 }
 
 void vm_deny_fault(struct vm* vm) {
-    if (!vm->stopped || vm->reply != TASK_RESUME) {
-        sv_die("a refused fault has no stopped task");
+    if (!vm->held || vm->reply != TASK_RESUME) {
+        sv_die("a refused fault has no held task");
     }
     vm->reply = TASK_DENIED;
 }
 
-static void read_event(struct vm* vm, struct vm_exit* exit) {
-    struct task_event event;
-    int64_t           r;
-    do {
-        r = linux_read(vm->response, &event, sizeof event);
-    } while (r == -LINUX_EINTR);
-    if (r != sizeof event) {
-        return;
-    }
-    if (event.kind == TASK_DOORBELL && event.address == 0 && event.write == 0) {
+static void classify(struct vm* vm, const uint64_t args[3], struct vm_exit* exit) {
+    uint64_t kind = args[0], write = args[1], address = args[2];
+    if (kind == TASK_DOORBELL && address == 0 && write == 0) {
         exit->kind = VM_EXIT_DOORBELL;
-    } else if (
-        event.kind == TASK_PAGE_FAULT && event.address < (UINT64_C(1) << 48) && event.write <= 1)
-    {
+    } else if (kind == TASK_PAGE_FAULT && address < (UINT64_C(1) << 48) && write <= 1) {
         exit->kind = VM_EXIT_FAULT;
-        exit->addr = event.address;
-        exit->is_write = event.write;
-    } else if (event.kind == TASK_FAULT_CALL && event.address == 0 && event.write == 0) {
+        exit->addr = address;
+        exit->is_write = (uint32_t)write;
+    } else if (kind == TASK_FAULT_CALL && address == 0 && write == 0) {
         exit->kind = VM_EXIT_FAULT_CALL;
     } else {
         return;
     }
     vm->reply = TASK_RESUME;
+}
+
+/* The task out of its stop: the answer to the call it is held in, which
+ * wakes it on this thread's CPU, or SIGCONT after a kick. 0 where it
+ * cannot run again: SEND fails, with ENOENT, only for a task that SIGKILL
+ * ended, since a received call holds the task until a fatal signal
+ * (SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV, linux/cell/launcher.c). */
+static int resume(struct vm* vm) {
+    if (vm->held) {
+        const struct seccomp_notif_resp answer = { .id = vm->call, .val = vm->reply };
+        int64_t                         r;
+        do {
+            r = linux_call6(
+                LINUX_NR_ioctl,
+                vm->listener,
+                (int64_t)SECCOMP_IOCTL_NOTIF_SEND,
+                (int64_t)(uintptr_t)&answer,
+                0,
+                0,
+                0);
+        } while (r == -LINUX_EINTR);
+        vm->held = 0;
+        vm->reply = 0;
+        if (r < 0 && r != -LINUX_ENOENT) {
+            sv_die("SECCOMP_IOCTL_NOTIF_SEND failed on a cell's listener");
+        }
+        if (r < 0) {
+            vm->stopped = 0;
+            (void)stop_child(vm);
+            return 0;
+        }
+    } else if (vm->reply != 0) {
+        sv_die("a reply for a task that is not held in its call");
+    } else if (signal_child(vm, SIGCONT_) < 0) {
+        return 0;
+    }
+    vm->stopped = 0;
+    return 1;
 }
 
 void vm_run(struct vm* vm, struct vm_exit* exit) {
@@ -315,36 +451,28 @@ void vm_run(struct vm* vm, struct vm_exit* exit) {
         exit->kind = VM_EXIT_INTR;
         return;
     }
-    if (vm->reply) {
-        uint8_t msg = (uint8_t)vm->reply;
-        /* A dishonest cell may send events without reading its releases.
-         * A full command pipe ends that cell; the runner must never block. */
-        if (linux_write(vm->command, &msg, 1) != 1) {
-            return;
-        }
-        vm->reply = 0;
-    }
-    if (signal_child(vm, SIGCONT_) < 0) {
+    if (!resume(vm)) {
         return;
     }
-    vm->stopped = 0;
+    /* The pidfd as well as the listener tells that the task ended: the
+     * listener hangs up at do_exit since Linux 6.11, at the reap before
+     * (see seal). */
     struct linux_pollfd fds[] = {
-        { .fd = vm->response, .events = LINUX_POLLIN },
-        { .fd = vm->interrupt, .events = LINUX_POLLIN }
+        { .fd = vm->listener, .events = LINUX_POLLIN },
+        { .fd = vm->interrupt, .events = LINUX_POLLIN },
+        { .fd = vm->pidfd, .events = LINUX_POLLIN }
     };
     int64_t r;
     do {
-        r = linux_ppoll(fds, 2, NULL);
+        r = linux_ppoll(fds, 3, NULL);
     } while (r == -LINUX_EINTR);
     if (r < 0) {
         sv_die("could not wait for a cell event");
     }
-    if (!stop_child(vm)) {
-        return;
-    }
-    if (fds[0].revents & LINUX_POLLIN) {
-        read_event(vm, exit);
-    } else if (fds[1].revents & LINUX_POLLIN) {
+    uint64_t args[3];
+    if ((fds[0].revents & LINUX_POLLIN) && receive(vm, args)) {
+        classify(vm, args, exit);
+    } else if (stop_child(vm) && (fds[1].revents & LINUX_POLLIN)) {
         exit->kind = VM_EXIT_INTR;
     }
 }

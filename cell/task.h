@@ -1,27 +1,33 @@
-/* The two ends of ordinary Linux pipes retained by a sealed cell. Each
- * event is one atomic write. The supervisor stops the task in the kernel
- * before serving even a syntactically valid event. */
+/* A sealed cell's one way to its supervisor: a system call that its seccomp
+ * filter hands to sv (seccomp user notification, linux/cell/launcher.c).
+ * The task waits inside the call, running nothing, until sv answers with
+ * the call's return value. The pipe end is only for the seal itself. */
 #ifndef CELL_TASK_H
 #define CELL_TASK_H
 
-#define TASK_COMMAND_FD  100
-#define TASK_RESPONSE_FD 101
-#define TASK_SEALED      0x73
-#define TASK_RESUME      1
-#define TASK_DENIED      2
-#define TASK_DOORBELL    1
-#define TASK_PAGE_FAULT  2
-#define TASK_FAULT_CALL  3
-#define TASK_EVENT_SIZE  16
+/* The write end of the pipe on which the launcher reports, once, that the
+ * filter is in place (TASK_SEALED). sv closes the read end after it. */
+#define TASK_SEAL_FD 101
+/* The filter's listener: the lowest free descriptor once the launcher has
+ * closed all others (Linux allocates the lowest, fs/file.c alloc_fd). The
+ * launcher closes it once sv has answered TASK_SEALED, by which sv holds
+ * its own copy. */
+#define TASK_LISTENER_FD 0
+/* The call's number, far past the last that asm-generic/unistd.h assigns,
+ * so that it names no Linux system call: the filter sends it to sv before
+ * Linux looks it up. Its arguments are x0 the event kind, x1 the write
+ * flag (TASK_PAGE_FAULT: 0 for a read, 1 for a write) and x2 the address.
+ * Its return value is sv's reply. */
+#define TASK_CALL       4095
+#define TASK_SEALED     0x73
+#define TASK_RESUME     1
+#define TASK_DENIED     2
+#define TASK_DOORBELL   1
+#define TASK_PAGE_FAULT 2
+#define TASK_FAULT_CALL 3
 
 #ifndef __ASSEMBLER__
     #include <stdint.h>
-struct task_event {
-    uint32_t kind;
-    uint32_t write; /* TASK_PAGE_FAULT: 0 for a read, 1 for a write */
-    uint64_t address;
-};
-_Static_assert(sizeof(struct task_event) == TASK_EVENT_SIZE, "cell event");
 void task_doorbell(void);
 void task_fault_call(void);
 /* Use the fault slot for runtime memory operations that must leave a
