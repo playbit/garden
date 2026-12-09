@@ -1270,21 +1270,24 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             return ToolResult(lines: ["\(put.id): \(put.bytes) bytes of \(path)"], structured: ["id": put.id, "bytes": put.bytes])
         }
         guard let id = try a.string("id") else { throw RPCError(-32602, "id: the Blob ID, base58") }
-        // Into a file beside path, renamed over it once every byte is there and
-        // makes the id, so a read that fails leaves what path held.
-        let part = path + ".part"
-        guard FileManager.default.createFile(atPath: part, contents: nil), let file = FileHandle(forWritingAtPath: part) else { throw Failure("\(path): cannot write the file") }
+        // The file is opened, and emptied, when the first bytes are here, so a
+        // read that is refused leaves what path held; one that fails later
+        // leaves the file incomplete and says so.
+        var file: FileHandle?
+        func opened() throws -> FileHandle {
+            if let file { return file }
+            let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+            if fd < 0 { throw Failure("\(path): cannot write the file") }
+            let made = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            file = made
+            return made
+        }
         let count: Int
         do {
-            defer { try? file.close() }
-            count = try blobRead(try connection(try a.instance), id) { try file.write(contentsOf: Data($0)) }
-        } catch {
-            unlink(part)
-            throw error
-        }
-        guard rename(part, path) == 0 else {
-            unlink(part)
-            throw Failure("\(path): cannot write the file")
+            count = try blobRead(try connection(try a.instance), id) { try opened().write(contentsOf: Data($0)) }
+            _ = try opened() // a blob of no bytes
+        } catch let e as Failure where file != nil {
+            throw Failure("\(e.message); \(path) is incomplete", lost: e.lost)
         }
         return ToolResult(lines: ["\(path): \(count) bytes of \(id)"], structured: ["bytes": count])
     case "garden_threads":

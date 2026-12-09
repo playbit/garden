@@ -244,8 +244,8 @@ func blobPut(_ c: Connection, total: Int, read: (Int) throws -> Data) throws -> 
     return id
 }
 
-// A file's bytes put (blobPut). Standard input, named -, and a file that
-// cannot seek, a pipe, are read whole first for their length. The id and
+// A file's bytes put (blobPut). Standard input, named -, and what is not a
+// regular file, a pipe, are read whole first for their length. The id and
 // the count of bytes.
 func blobPutFile(_ c: Connection, _ path: String) throws -> (id: String, bytes: Int) {
     func failed(_ error: Error) -> Failure { Failure("\(path): cannot read the file: \(error.localizedDescription)") }
@@ -254,8 +254,9 @@ func blobPutFile(_ c: Connection, _ path: String) throws -> (id: String, bytes: 
     else if let opened = FileHandle(forReadingAtPath: path) { file = opened }
     else { throw Failure("\(path): cannot read the file") }
     defer { if path != "-" { try? file.close() } }
-    if path != "-", let end = try? file.seekToEnd(), (try? file.seek(toOffset: 0)) != nil {
-        let total = Int(end)
+    var info = stat()
+    if path != "-", fstat(file.fileDescriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG {
+        let total = Int(info.st_size)
         return (try blobPut(c, total: total) { n in
             do { return try file.read(upToCount: n) ?? Data() } catch { throw failed(error) }
         }, total)

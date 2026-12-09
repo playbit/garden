@@ -51,10 +51,12 @@ static int asset_event(const struct sys_event* e) {
  * committing the pin and replying before the source broker's 120 s deadline. */
 static uint64_t install_deadline;
 #define FS_WAIT_NS (10 * UINT64_C(1000000000))
-/* A seal hashes the whole draft, so it may take as long as the port gives a
- * request, 120 s (host/macos/agentport.swift, sourceSeconds), less the time
- * to answer. A seal that takes longer is not answered; its blob is kept. */
-#define FS_SEAL_WAIT_NS (100 * UINT64_C(1000000000))
+/* A seal hashes the whole draft, so it may take what the port gives a
+ * request, 120 s (host/macos/agentport.swift, sourceSeconds), less what the
+ * same request may wait before it, FS_WAIT_NS for a session and again for
+ * the last piece, and the time to answer: 90 s with FS_WAIT_NS. A seal
+ * that takes longer is not answered; its blob is kept. */
+#define FS_SEAL_WAIT_NS (80 * UINT64_C(1000000000))
 static uint64_t fs_seal_wait; /* a seal's wait beyond FS_WAIT_NS */
 static uint64_t fs_wait_until(void) {
     uint64_t until = build_now() + FS_WAIT_NS + fs_seal_wait;

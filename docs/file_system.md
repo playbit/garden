@@ -676,7 +676,7 @@ the seal carry a number their sender picked for the put, so a piece of a
 put that lost the draft is refused and never lands in another's. A put
 whose pieces stop for ten seconds gives the draft up to whoever asks
 next, and its bytes stay in the draft until then. An interrupted put is
-started over. A seal is given 110 seconds, inside what the agent port
+started over. A seal is given 90 seconds, inside what the agent port
 gives a request. A seal that takes longer keeps its blob, and the command is told that
 the seal was not answered in time.
 
