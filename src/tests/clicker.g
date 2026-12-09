@@ -1,6 +1,6 @@
 -- tests.clicker: the twin of tests/clicker.c (docs/m5.md 6), the second app
 -- in the language (docs/lang_plan.md A6c, A6d, A6e). A compositor client: twelve
--- rects that ask for input in a tile; a click turns one on or off, and a
+-- boxes that ask for input in a tile; a click turns one on or off, and a
 -- text line under them says which was clicked last and when, from the
 -- message's time. Every pointer and key message it gets is printed, so
 -- that a scripted run's console is a transcript and its frames are the
@@ -50,18 +50,18 @@ fn main = {
     }
   }
   print CLICKER pointers " pointer messages, " keys " key messages; on:"
-  for i in 0..RECTS { if on[i] then print " " (int FIRST_RECT + i) }
+  for i in 0..BOXES { if on[i] then print " " (int FIRST_BOX + i) }
   print "\n"
   exit 0
 }
 
--- The app: twelve rects in a grid and a line of text under them, what
+-- The app: twelve boxes in a grid and a line of text under them, what
 -- a pointer or a key message does to them, and what is counted for the
 -- last line.
 
 const CLICKER str = "clicker: "
-const RECTS int = 12
-const FIRST_RECT u32 = 10
+const BOXES int = 12
+const FIRST_BOX u32 = 10
 const BACKGROUND_ID u32 = 1
 const LINE_ID u32 = 2
 const BACKGROUND u64 = 0x3C002556247D23B0
@@ -69,7 +69,7 @@ const OFF u64 = 0x3C002F5B2E352D55
 const ON u64 = 0x3C00338A38173058
 const WHITE u64 = 0x3C003C003C003C00
 
-global on arr RECTS bool
+global on arr BOXES bool
 global pointers int
 global keys int
 global first u64
@@ -83,36 +83,36 @@ global height u32
 -- The grid's columns, as many as fit the tile.
 global cols int
 
--- The grid's rows, enough for every rect in those columns.
+-- The grid's rows, enough for every box in those columns.
 global rows int
 
 -- The step from one row of the grid to the next.
 global step int
 
--- The height of a rect: 20 less than the step, at most 80.
+-- The height of a box: 20 less than the step, at most 80.
 global tall int
 
 -- The tile of an INFO laid out: the ground over all of it; the grid in
 -- as many columns 160 apart as fit beside a margin of 40, at most four,
 -- its rows 120 apart, or closer where the tile is too short for them
--- and the line, but never under 30, its rects 20 less than that, at
+-- and the line, but never under 30, its boxes 20 less than that, at
 -- most 80 tall; and the line under them. A tile too short for rows 30
 -- apart, under 460 high with one column down to 190 with four, cuts
 -- off the last rows and the line.
 fn layout ring view byte, info std.scene.Info = {
   width = info.w
   height = info.h
-  std.scene.put ring std.scene.Node { id = BACKGROUND_ID, kind = std.scene.Rect, w = info.w, h = info.h, color = BACKGROUND } ""
+  std.scene.put ring std.scene.Node { id = BACKGROUND_ID, kind = std.scene.Box, w = f32 info.w, h = f32 info.h, color = BACKGROUND } ""
   cols = (int info.w - 40) / 160
   if cols > 4 then cols = 4
   if cols < 1 then cols = 1
-  rows = (RECTS + cols - 1) / cols
+  rows = (BOXES + cols - 1) / cols
   step = 120
   if 60 + rows * step + 40 > int info.h then step = (int info.h - 100) / rows
   if step < 30 then step = 30
   tall = step - 20
   if tall > 80 then tall = 80
-  for i in 0..RECTS { rect ring i }
+  for i in 0..BOXES { box ring i }
   line ring
 }
 
@@ -129,14 +129,20 @@ fn pointer ring view byte, p std.scene.Pointer = {
   use std.scene
   if pointers == 0 then first = p.time
   pointers = pointers + 1
-  print CLICKER "pointer " (what p.what) " node " p.node " at " p.x "," p.y
+  print CLICKER "pointer " (what p.what) " node " p.node " at "
+  units p.x
+  print ","
+  units p.y
   if p.what == scene.PointerDown || p.what == scene.PointerUp then print " button " p.button
-  if p.what == scene.PointerWheel then print " units " p.value
+  if p.what == scene.PointerWheel then {
+    print " units "
+    units p.value
+  }
   print ", t " (p.time / 1000000) " ms\n"
-  if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT && p.node >= FIRST_RECT && p.node < FIRST_RECT + u32 RECTS then {
-    let i = int (p.node - FIRST_RECT)
+  if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT && p.node >= FIRST_BOX && p.node < FIRST_BOX + u32 BOXES then {
+    let i = int (p.node - FIRST_BOX)
     on[i] = !on[i]
-    rect ring i
+    box ring i
     clicked = p.node
     when = (p.time - first + 5000000) / 10000000 * 10
     line ring
@@ -148,17 +154,17 @@ fn key k std.scene.Key = {
   print CLICKER "key " k.code (keyword k.value) " for node " k.node "\n"
 }
 
--- Rect i of the grid, on or off: a node whose unnamed fields are zero.
-fn rect ring view byte, i int = std.scene.put ring std.scene.Node { id = FIRST_RECT + u32 i, kind = std.scene.Rect, x = i32 (40 + i % cols * 160), y = i32 (60 + i / cols * step), w = 120, h = u32 tall, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
+-- Box i of the grid, on or off: a node whose unnamed fields are zero.
+fn box ring view byte, i int = std.scene.put ring std.scene.Node { id = FIRST_BOX + u32 i, kind = std.scene.Box, x = f32 (40 + i % cols * 160), y = f32 (60 + i / cols * step), w = 120, h = f32 tall, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
 
--- The rect clicked last, 0 for none.
+-- The box clicked last, 0 for none.
 global clicked u32
 
 -- When it was clicked: from the first pointer message, to 10 ms, so that
 -- a scripted boot's frames hash the same as the last boot's.
 global when u64
 
--- The line under the grid: which rect was clicked last and when.
+-- The line under the grid: which box was clicked last and when.
 fn line ring view byte = {
   var t = buffer 64 byte
   for c in "clicked: " { push t c }
@@ -170,7 +176,20 @@ fn line ring view byte = {
     digits t (int when)
     for c in " ms" { push t c }
   }
-  std.scene.put ring std.scene.Node { id = LINE_ID, kind = std.scene.Text, x = 40, y = i32 (60 + rows * step + 20), color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
+  std.scene.put ring std.scene.Node { id = LINE_ID, kind = std.scene.Text, x = 40, y = f32 (60 + rows * step + 20), color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
+}
+
+-- A number of units, as tests/clicker.c prints it: whole, or to two
+-- decimals.
+fn units v f32 = {
+  var a = v
+  if a < 0 then {
+    print "-"
+    a = -a
+  }
+  let hundredths = int (a * 100 + 0.5)
+  print (hundredths / 100)
+  if a != f32 (int a) then print "." (hundredths / 10 % 10) (hundredths % 10)
 }
 
 fn digits t ref buffer 64 byte, v int = {

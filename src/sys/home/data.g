@@ -271,6 +271,12 @@ type Ref = rec dir Direction, kind EntryKind, name buffer 128 byte
 global nodeof int = -1
 global nodecomment buffer 512 byte = buffer 512 byte
 global nodetext buffer 16384 byte = buffer 16384 byte
+
+-- How many times the node's text was begun anew: with its length and
+-- the count of its references, what the page's code is kept by
+-- (source.nodepage).
+global nodeserial int = 0
+
 global refs arr 64 Ref = arr 64 Ref
 global nrefs int = 0
 
@@ -284,6 +290,7 @@ fn wantnode i int = {
     nrefs = 0
     nodecomment = buffer 512 byte
     nodetext = buffer 16384 byte
+    nodeserial = nodeserial + 1
     owesfind = false
     oweshash = false
     if !live then {

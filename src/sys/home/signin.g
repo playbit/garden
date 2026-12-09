@@ -298,9 +298,9 @@ fn control = {
   use std.ui
   var pressed = false
   if name.len == 0 then pressed = look.darkbutton 740 (if error == Unconfirmed then "Account" else "Sign in") false else {
-    let p = ui.press 740 ui.Box { w = width (), h = look.ROW, along = ui.Center }
-    ui.cut (title ()) look.WHITE ui.Start
-    ui.close ()
+    let p = ui.press 740 ui.Box { w = width (), h = look.ROW, along = ui.Center } {
+      ui.cut (title ()) look.WHITE ui.Start
+    }
     pressed = p.clicked
   }
   if pressed then {
@@ -314,16 +314,16 @@ fn control = {
 fn entry id int, f ref std.ui.Field, hint str, secret bool = {
   use std.ui
   let focus = second == secret
-  let p = ui.press id ui.Box { w = ui.FILL, h = 28, pad = 1, color = (if focus then look.BLACK else look.LIGHTGREY) }
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 7, along = ui.Center, color = look.WHITE, clip = true }
-  if f.len == 0 then ui.text hint look.GREY else if secret then {
-    var mask = buffer 256 byte
-    for _ in 0..f.len { push mask 42 }
-    ui.text mask look.BLACK
-  } else ui.text f.text[0..f.len] look.BLACK
-  if focus && !pending && ui.sunk == 0 then ui.els[ui.count - 1].caret = ui.textcells f.text[0..f.caret] + 1
-  ui.close ()
-  ui.close ()
+  let p = ui.press id ui.Box { w = ui.FILL, h = 28, pad = 1, color = (if focus then look.BLACK else look.LIGHTGREY), radius = look.ROUND } {
+    ui.box ui.Box { w = ui.FILL, h = ui.FILL, padx = 7, along = ui.Center, color = look.WHITE, clip = true, radius = look.ROUND - 1 } {
+      if f.len == 0 then ui.text hint look.GREY else if secret then {
+        var mask = buffer 256 byte
+        for _ in 0..f.len { push mask 42 }
+        ui.text mask look.BLACK
+      } else ui.text f.text[0..f.len] look.BLACK
+      if focus && !pending && ui.sunk == 0 then ui.els[ui.count - 1].caret = ui.textcells f.text[0..f.caret] + 1
+    }
+  }
   if !pending && p.clicked && !focus then {
     pasting = false
     second = secret
@@ -359,35 +359,35 @@ fn view = {
       }
     }
   }
-  ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 }
-  ui.open ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE }
-  if name.len > 0 then ui.para name look.BLACK else if editing () then {
-    ui.text "Sign in to your Playbit account" look.BLACK
-    ui.box ui.Box { h = 18 }
-    entry 1 (ref email) "Email" false
-    entry 2 (ref key) "Account key" true
+  ui.press 741 ui.Box { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
+    ui.box ui.Box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE, radius = look.CARDROUND } {
+      if name.len > 0 then ui.para name look.BLACK else if editing () then {
+        ui.text "Sign in to your Playbit account" look.BLACK
+        ui.rect ui.Box { h = 18 }
+        entry 1 (ref email) "Email" false
+        entry 2 (ref key) "Account key" true
+      }
+      if needsupdate then ui.para UPDATENOTICE look.BLACK
+      match error {
+        Clear => { }
+        Missing => ui.para "Enter your email and account key." look.BLACK
+        Refused => ui.para "Email or account key was refused." look.BLACK
+        Incompatible => ui.para UPDATENOTICE look.BLACK
+        Offline => ui.para "Sign-in service is unreachable." look.BLACK
+        Unconfirmed => ui.para "Reopen Garden to check your sign-in." look.BLACK
+        Locked => ui.para "This Garden cannot open its vault. Reset the vault to sign in. A reset forgets every secret the vault keeps." look.BLACK
+        ResetPending => ui.para "Your vault was reset. Cleanup is pending." look.BLACK
+        StorageFull => ui.para "Vault storage is unavailable. Try again when space is available." look.BLACK
+        Unkept => ui.para "This Garden has no key to keep a vault with." look.BLACK
+      }
+      ui.box ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
+        if !committing && !depositing && !resetting && look.button 3 "Cancel" true then cancel ()
+        if pending then ui.text (if name.len == 0 || retrydeposit () then "Signing in…" else "Signing out…") look.BLACK else if error == Locked then {
+          if look.button 4 "Reset vault" true then reset ()
+        } else if error != Unconfirmed && error != Incompatible && look.button 4 (if retrydeposit () then "Retry sign-in" else if name.len == 0 then "Sign in" else "Sign out") true then submit ()
+      }
+    }
   }
-  if needsupdate then ui.para UPDATENOTICE look.BLACK
-  match error {
-    Clear => { }
-    Missing => ui.para "Enter your email and account key." look.BLACK
-    Refused => ui.para "Email or account key was refused." look.BLACK
-    Incompatible => ui.para UPDATENOTICE look.BLACK
-    Offline => ui.para "Sign-in service is unreachable." look.BLACK
-    Unconfirmed => ui.para "Reopen Garden to check your sign-in." look.BLACK
-    Locked => ui.para "This Garden cannot open its vault. Reset the vault to sign in. A reset forgets every secret the vault keeps." look.BLACK
-    ResetPending => ui.para "Your vault was reset. Cleanup is pending." look.BLACK
-    StorageFull => ui.para "Vault storage is unavailable. Try again when space is available." look.BLACK
-    Unkept => ui.para "This Garden has no key to keep a vault with." look.BLACK
-  }
-  ui.open ui.Box { row = true, w = ui.FILL, gap = 8, along = ui.End }
-  if !committing && !depositing && !resetting && look.button 3 "Cancel" true then cancel ()
-  if pending then ui.text (if name.len == 0 || retrydeposit () then "Signing in…" else "Signing out…") look.BLACK else if error == Locked then {
-    if look.button 4 "Reset vault" true then reset ()
-  } else if error != Unconfirmed && error != Incompatible && look.button 4 (if retrydeposit () then "Retry sign-in" else if name.len == 0 then "Sign in" else "Sign out") true then submit ()
-  ui.close ()
-  ui.close ()
-  ui.close ()
 }
 
 fn insert f ref std.ui.Field, pasted str, ascii bool = {

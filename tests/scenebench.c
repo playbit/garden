@@ -1,7 +1,7 @@
 /* tests/scenebench: the compositor's numbers (docs/m4.md 7, acceptance 10
  * and 11). Beside the compositor it shows five scenes in turn, twenty
- * frames each: nothing, 100 rects, 1,000 rects, an image the size of its
- * tile, 50 lines of text; the frame messages say what each composite
+ * frames each: nothing, 100 boxes, 1,000 boxes, a box painted with an
+ * image the size of its tile, 50 lines of text; the frame messages say what each composite
  * cost, and the clock before each present against the frame's shown
  * time says how long a present takes to reach the screen. It also times
  * 1,000 puts into the ring. With tests/hello beside it as a busy cell, or
@@ -13,11 +13,11 @@
 #include "cell/cell.h"
 #include "tests/bench_color.h"
 
-#define SAY(s)   cell_write(s, sizeof s - 1)
-#define FRAMES   20 /* presents per scene */
-#define LINES    50
-#define GLYPHS   48
-#define RECT_MAX 1000
+#define SAY(s)  cell_write(s, sizeof s - 1)
+#define FRAMES  20 /* presents per scene */
+#define LINES   50
+#define GLYPHS  48
+#define BOX_MAX 1000
 
 struct stat {
     uint64_t min, max, sum, n;
@@ -86,13 +86,13 @@ static void put(const struct scene_node* n) {
     }
 }
 
-/* count rects of 40 x 40 spread over the tile, every other one half transparent. */
-static void rects(uint32_t count) {
+/* count boxes of 40 x 40 spread over the tile, every other one half transparent. */
+static void boxes(uint32_t count) {
     for (uint32_t i = 0; i < count; i++) {
         struct scene_node n;
-        node(&n, 100 + i, SCENE_NODE_RECT);
-        n.x = (int32_t)((i * 37) % (info.w - 40));
-        n.y = (int32_t)((i * 53) % (info.h - 40));
+        node(&n, 100 + i, SCENE_NODE_BOX);
+        n.x = (float)((i * 37) % (info.w - 40));
+        n.y = (float)((i * 53) % (info.h - 40));
         n.w = 40;
         n.h = 40;
         n.color = i % 2 == 0 ? bench_color(i) : 0x380432D932D932D9ULL;
@@ -100,7 +100,7 @@ static void rects(uint32_t count) {
     }
 }
 
-static void clear_rects(uint32_t count) {
+static void clear_boxes(uint32_t count) {
     for (uint32_t i = 0; i < count; i++) {
         if (cell_node_delete(100 + i) <= 0) {
             fail("NODE_DELETE");
@@ -141,28 +141,28 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     /* 1. Nothing: the tile as the compositor clears it. */
     measure("an empty frame");
-    /* 2 and 3. Rects, with the time of their puts: the first thousand
+    /* 2 and 3. Boxes, with the time of their puts: the first thousand
      * touch the ring's pages, the second thousand are the number. */
-    rects(100);
+    boxes(100);
     measure("100 rects");
-    clear_rects(100);
+    clear_boxes(100);
     uint64_t t0 = cell_ticks();
-    rects(RECT_MAX);
+    boxes(BOX_MAX);
     uint64_t t1 = cell_ticks();
-    clear_rects(RECT_MAX);
+    clear_boxes(BOX_MAX);
     uint64_t t2 = cell_ticks();
-    rects(RECT_MAX);
+    boxes(BOX_MAX);
     uint64_t t3 = cell_ticks();
     SAY("scenebench: NODE_PUT: ");
-    put_u64((t3 - t2) * 1000000000 / cell_ticks_per_second() / RECT_MAX);
+    put_u64((t3 - t2) * 1000000000 / cell_ticks_per_second() / BOX_MAX);
     SAY(" ns per node over 1,000, after ");
-    put_u64((t1 - t0) * 1000000000 / cell_ticks_per_second() / RECT_MAX);
+    put_u64((t1 - t0) * 1000000000 / cell_ticks_per_second() / BOX_MAX);
     SAY(" for the first 1,000 on fresh pages; NODE_DELETE ");
-    put_u64((t2 - t1) * 1000000000 / cell_ticks_per_second() / RECT_MAX);
+    put_u64((t2 - t1) * 1000000000 / cell_ticks_per_second() / BOX_MAX);
     SAY(" ns per node\n");
     measure("1,000 rects");
-    clear_rects(RECT_MAX);
-    /* 4. An image the size of the tile, drawn at its size. */
+    clear_boxes(BOX_MAX);
+    /* 4. A box painted with an image the size of the tile, drawn at its size. */
     uint64_t size = (uint64_t)info.w * info.h * 4;
     int64_t  object = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
     if (object <= 0) {
@@ -198,11 +198,12 @@ void cell_main(const struct sys_boot_info* boot) {
     put_u64((cell_ticks() - t0) * 1000000 / cell_ticks_per_second());
     SAY(" us\n");
     struct scene_node n;
-    node(&n, 2, SCENE_NODE_IMAGE);
-    n.w = info.w;
-    n.h = info.h;
-    n.src_w = info.w;
-    n.src_h = info.h;
+    node(&n, 2, SCENE_NODE_BOX);
+    n.w = (float)info.w;
+    n.h = (float)info.h;
+    n.paint = SCENE_PAINT_IMAGE;
+    n.source[2] = (float)info.w;
+    n.source[3] = (float)info.h;
     memcpy(n.resource, image_r.hash, sizeof n.resource);
     put(&n);
     measure("a full-tile image");
@@ -218,7 +219,7 @@ void cell_main(const struct sys_boot_info* boot) {
         } line;
         node(&line.n, 1000 + i, SCENE_NODE_TEXT);
         line.n.x = 8;
-        line.n.y = (int32_t)(4 + i * 14);
+        line.n.y = (float)(4 + i * 14);
         line.n.color = 0x3C003C003C003C00ULL;
         memcpy(line.n.resource, font, sizeof line.n.resource);
         for (uint32_t k = 0; k < GLYPHS; k++) {

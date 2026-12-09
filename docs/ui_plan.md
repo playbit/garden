@@ -1,8 +1,8 @@
 # The scene: a UI system for Garden
 
-Garden's scene protocol draws rectangles, images, outlines and text, and
-eases a node's position. This plan turns it into a UI system: shapes
-with round corners, strokes and shadows, spring motion, group opacity,
+Garden's scene protocol draws boxes, outlines and text, and eases a
+node's position. This plan turns it into a UI system: shapes with round
+corners, strokes and shadows, spring motion, group opacity,
 a free drawing canvas, effects, menus and text fields, with the program
 asleep while any of it moves. The scene becomes a library that a
 compositor runs for many programs and a program can run for itself. The
@@ -15,7 +15,8 @@ editing, scrolling and menus Archipelago's desktop UI.
 
 Lines marked **Guess** are not checked against code or a measurement.
 Section 6 lists what Rasmus decided on 2026-12-06 and what is open.
-Nothing here is built. Namespace names are proposals.
+The record, the box and the gallery's first page are built (3.2, 3.3).
+The steps of section 4 are what is not. Namespace names are proposals.
 
 [Scene protocol](m4.md) · [Compositor on the GPU](m7.md#7-stage-b-the-compositor) ·
 [Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md)
@@ -24,21 +25,21 @@ Nothing here is built. Namespace names are proposals.
 
 | Part | Today | Source |
 |---|---|---|
-| Node kinds | GROUP, RECT, IMAGE, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 120 bytes | `cell/scene.h` |
-| Motion | `ANIMATE` eases x, y and scroll over a duration, linear or ease-out, counted in composited frames | `std.scene.host.advance` |
-| Geometry | Whole scene units. A unit is 1 to 8 half pixels | `sys.desktop.gpu` |
-| Clip | Rectangles only. The walk trims each quad before writing it | m7.md decision 29 |
-| Renderer | One pipeline, 64-byte integer instances, 4 quad kinds. Glyph runs and emoji have their own paths | `std.canvas` |
+| Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 192 bytes, in float units | `cell/scene.h` |
+| Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
+| Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
+| Clip | Rectangles, which the walk trims each quad to, and a CELL node's rounded corners, a number in the instance | m7.md decision 29 |
+| Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.paint` |
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
-| Not drawn | Round corners, strokes, group opacity | home.md 5 |
+| Not drawn | Shadows, group opacity, a group's rounded clip | home.md 5 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
-| Kit | Describe the window on change, lay out, reconcile by key, send changed records. 1,559 lines in one file | `std.ui` |
-| Structure | The retained nodes, the protocol and the clients are one file. The painter is the desktop's | `std.scene.host`, `sys.desktop.gpu` |
-| Budget | 1,000 rects within a 4 ms compositor turn | m7.md 8, criterion 10 |
+| Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
+| Structure | Three layers (3.1): the painter, the scenes with their resources and walk, and the host with its clients and protocol. A cell's scenes are named by index and share one table of resources | `std.paint`, `std.scene.store`, `std.scene.host` |
+| Budget | 1,000 rects within a 4 ms compositor turn. The draw is 0.20 ms of it, and a frame of them 128,640 bytes of the GPU ring | m7.md 8, criterion 10 · [float records](measurements/ui-floats.md) |
 | `std.wgpu` | Render and compute passes, textures as attachments. No texture-to-texture copy, no async pipeline creation | `src/std/wgpu/` |
 
 A device error ends the compositor, since it sends nothing a client
-chose but numbers it has checked (`sys.desktop.gpu`). This plan keeps
+chose but numbers it has checked (`std.scene.store.put`). This plan keeps
 that property.
 
 ## 2) What Rune shows
@@ -117,22 +118,35 @@ The same scene runs three ways.
 - **Central.** `spawn prog sys.compositor`: the host serves many clients
   on the display, as today. This is the watch-style system that gets
   scene data from programs.
-- **A worker of one's own.** `spawn cell` of a small function that runs a
-  scene for one client over a ring. A full-screen app or a person's own
-  desktop gets a cell for it on another core.
+- **A worker of one's own.** `spawn cell std.scene.worker.serve`: a host
+  for the one program that spawned it, which speaks to it as a
+  compositor's client does, over channels it made. A full-screen app or
+  a person's own desktop gets a cell for it on another core.
 - **In the program.** A game calls the store, or only `std.paint`, in its
   own cell on its own surface.
 
-A spike on 2026-12-06 ran the worker case: a parent moved both ends of
-its GPU Channel into `spawn cell`, and the child drew the test triangle
-with the hash a lone program gives. The `gpu` cell knows a client by its
-own end of the Channel and has one stream a Channel, so the parent gives
-the GPU up. That is enough for a program that leaves all drawing to its
-worker. For both to draw, the `gpu` cell needs a note that mints a
-second Channel under the same cell: about 100 lines in `apps/gpu.c`,
-`cell/gpu.h` and `std.wgpu` by the spike's estimate, with no change to
-`sv` or init. The compositor's own Channel, which arrives as two clones,
-was not run.
+`python3 tests/scene-modes.py` runs one scene the three ways and compares
+the frame.
+
+The worker has its program's GPU Channel. The `gpu` cell knows a client
+by its own end of the Channel and has one stream a Channel, so the
+program gives the GPU up, both ends before it used either. That is
+enough for a program that leaves all drawing to its worker. For both to
+draw, the `gpu` cell needs a note that mints a second Channel under the
+same cell: about 100 lines in `apps/gpu.c`, `cell/gpu.h` and `std.wgpu`
+by a spike's estimate, with no change to `sv` or init (open question 3).
+
+A worker cannot hold the Display. init lends it to the cell it started
+in the display owner's place, and a send of it to another cell is
+refused. Nor can a program hand its worker the boot endpoint init
+speaks on: what init said before the move stays with the program. So
+the display owner as a worker of Home's is not this worker, and a
+worker with no window converts each frame into a Memory object its
+program gave it. It has no display's tick then either, a cell's being
+a Display's frames and a window's ticks, so it draws when its client
+presents or asks for a frame, and a motion is then where the worker's
+own clock has it. Drawing on the window of the Channel it was given,
+at that window's ticks, waits for a run with a window.
 
 The inspector reads the scene, as it reads the compositor's tree today.
 An agent then sees a field's text, an open menu and a hovered node as
@@ -146,16 +160,18 @@ A **display list** is draws alone, in order. `std.paint` consumes both,
 so a retained scene and a free drawing canvas share one painter and one
 set of pixel tests.
 
-Floats replace whole units throughout, in records and instances.
-Playbit Engine moved its canvas commands from integer pixels to `f32`
-for the reason that matters here: a slow-moving disc stepped by whole
-pixels. Floats also let a host scale a scene. The record changes shape
-once, under a new ring magic. `RECT`, `IMAGE`, `ANIMATE`, `easing` and
-`duration_ms` go, with their tests and their words in the docs.
+Floats replaced whole units throughout, in records, instances and the
+pointer's messages. Playbit Engine moved its canvas commands from
+integer pixels to `f32` for the reason that matters here: a slow-moving
+disc stepped by whole pixels. Floats also let a host scale a scene. The
+record changed shape once, under the ring magic `RIN3`: a node is 192
+bytes, of which six words are spare and zero. A spring's bounce took the
+seventh. The steps below name the rest: a box's blur, a group's opacity,
+an effect's id and seed. A field a node's kind does not name is refused
+unless it is zero, so a client that never knew a field never set it.
 
-**Guess:** a node record is about 176 bytes and an instance 128, so a
-part of `std.canvas`'s 393,216 staged bytes holds 3,072 instances in
-place of 6,144.
+An instance is 128 bytes, so a part of `std.paint`'s 393,216 staged
+bytes holds 3,072 instances in place of 6,144.
 
 ### 3.3 Shape, coverage, paint
 
@@ -175,7 +191,7 @@ shape:
 
 | Source | Made by |
 |---|---|
-| Image resource | The client's bytes, as today's IMAGE |
+| Image resource | The client's bytes, as a box's image paint today |
 | Layer | The scene, from a group that needs isolating (3.5) |
 | Another scene | The host, as today's CELL node. The design's cell picture has round corners, which this gives |
 | Canvas | A display list, or a cell's WebGPU surface (3.6) |
@@ -183,28 +199,28 @@ shape:
 This is Playbit Engine's rule that a canvas is a texture usable wherever
 a texture is, applied to every producer of pixels.
 
-A box's coverage is one signed-distance function per pixel. The walk
-still trims a quad to its rectangular clip, so decision 29 holds. Each
-instance names at most one rounded clip. A second rounded clip around it
-makes the inner group a layer.
+A box's coverage is one function per pixel: the area of the pixel the
+box covers, round corners included, in closed form (m7.md 7,
+"Coverage"). The walk still trims a quad to
+its rectangular clip, so decision 29 holds. Each instance names at most
+one rounded clip, which today is a CELL node's. A second rounded clip
+around it makes the inner group a layer.
 
 ### 3.4 Motion and frames
 
 A node's motion names a curve, a duration and a bounce. It applies to
 every animatable field whose target this put changes: position, size,
-scroll, opacity, radii and color.
+scroll, radii and color. Opacity joins them with the scopes of 3.5.
 
-- **Curves.** A spring by duration and bounce in closed form, and a cubic
-  ease.
+- **Curves.** A spring by duration and bounce in closed form, and CSS's
+  four cubic curves and the straight line.
 - **Time.** The display's tick, so a frame that was missed is skipped
-  and a tick's number still decides the picture. `advance` counts
-  composited frames today, which stretches a motion when a frame is
-  late.
-- **Retarget.** A put to a moving node starts from the presented value
-  and velocity.
+  and a tick's number still decides the picture.
+- **Retarget.** A put to a moving node starts from the presented value,
+  and a spring from the velocity too.
 - **Enter.** A node put twice in one present, at its start pose and then
-  at its target with motion. **Guess:** records of one present apply in
-  order, so this needs nothing new.
+  at its target with motion. Records of one present apply in order, so
+  this needed nothing new.
 - **Exit.** A flag on a put: the node goes when its tracks settle. A
   later put to that id cancels the exit.
 - **Rest.** A track knows its settle tick. The scene draws nothing after
@@ -213,6 +229,10 @@ scroll, opacity, radii and color.
   tells no client. A client that draws per frame asks for the next one,
   as `requestAnimationFrame` does, and is told once. A present is still
   answered.
+
+A `std.ui.Box` names a curve for its place, size, corners and colours,
+and moves with what is in it: the library gives it a group of its own
+(3.11).
 
 ### 3.5 Scopes and layers
 
@@ -285,7 +305,7 @@ in the scene's cell.
 
 - A frame with a reader goes to an intermediate target and then to the
   surface, since a drawable cannot be copied from.
-- The cut is the seam `std.canvas.part` makes when its buffer fills.
+- The cut is the seam `std.paint.part` makes when its buffer fills.
 - `std.wgpu` gains `copytexturetotexture`, and `host/web/wire.js` its
   handler.
 - A reader applies its own opacity and is never isolated for it.
@@ -297,7 +317,10 @@ Motion is so by 3.4. Four more follow it.
 
 **States.** A node may carry a second style for hover, for press and for
 focus. The scene switches between them with the node's motion and tells
-the program only of the click. A hover costs the program no turn.
+the program only of the click. A hover costs the program no turn. Hover
+and press are in ([the protocol](m4.md), "States"; `std.ui.Box`'s
+`hover` and `pressed`, `std.ui.states`). Focus comes with the text
+fields, where the scene first knows which node has the keys.
 
 **Scrolling.** A scroll group moves by the wheel with no round trip, as
 today. The scene also draws its scrollbars and takes their drags.
@@ -378,13 +401,24 @@ the program describes its window when state changed, the library lays
 it out, reconciles by key and sends what differs. Layout stays in the
 program, with text it only shows shaped there for measuring. G's
 trailing blocks are statically bound (docs/lang.md), which is enough to
-give that API structure:
+give that API structure ([the kit](home.md#5-the-kit-stdui)):
 
-- A container takes its children as a block, in place of `open` and
-  `close`.
-- A list takes a block per row and runs it only for rows in view.
-- A keyed block whose inputs did not change is not run, and its nodes
-  stay.
+- A container takes its children as a block: `std.ui.box b { ... }`.
+- A list takes a block per row and runs it only for rows in view:
+  `std.ui.list`. Its rows are one height. Rows of their own heights, a
+  conversation's, are still described whole.
+- A keyed block whose version did not change is not run, and its nodes
+  stay: `std.ui.memo`. It holds no rich text yet, which the kit shapes
+  anew at each description, so a conversation's bubbles are not kept.
+- A box with a curve is a group of its own in the scene and moves with
+  what is in it. It says where it comes in from and goes out to, and
+  the scene takes it when it has gone (3.4). **Debt:** a box shown
+  again while it goes out comes in anew beside the one going. The wire
+  lets a put take a going node back, but the kit frees a going node's
+  key at once, since nothing tells it when the scene has taken the
+  node. Taking it back needs the kit to keep such nodes by key for as
+  long as the motion lasts, by its own count of the time.
+- A box's size stays within a minimum and a maximum.
 
 A control's call still returns what happened to it. Handlers as values
 would need closures that escape, which G's static stacks, no-recursion
@@ -408,24 +442,27 @@ whose frames are hashed.
 ## 4) Steps
 
 Each step builds and runs and ends with a measurement entry where it
-touches the compositor's turn. The gallery is every step's caller. Home
-follows its design in Figma, the file home.md names.
+touches the compositor's turn, against
+[the baselines](measurements/ui-baseline.md) of `tests/scenebench` and
+Home's first frame on the Mac and the web host, as
+[the float records'](measurements/ui-floats.md) does. The gallery is every
+step's caller. Home follows its design in Figma, the file home.md names.
+
+Step 0, those baselines, is open. It asked for entries from a quiet
+machine, and the Mac was shared when they were taken: a quiet series
+and a window's are owed. The entry gives the load beside each series
+and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 0 | Baselines: `tests/scenebench` turn and ring bytes, Home's first frame, on the Mac and the web host | The entries exist on a quiet machine |
-| 1 | Float records and instances. Box with radii, fill and border. The gallery starts. Home's rows, cards, bubbles and the cell picture get the design's corners | Corner coverage matches the analytic value at each display scale. A disc moved a tenth of a unit a tick moves every tick. The scene tests of m7.md 8 pass on the new record. `scenebench` stays within 4 ms, or the budget changes in the open |
-| 2 | The split of 3.1: `std.paint`, `std.scene.store`, `std.scene.host` | One scene gives the same pixels run centrally, in a worker cell and in the program |
-| 3 | Motion on the display's tick, and frames on request (3.4) | Presented values equal the closed form at every tick. A retarget is continuous in value and velocity. A late frame does not stretch a motion. The client's cell takes no turn while a track runs. Nothing is drawn after the last settle tick |
-| 4 | The client library of 3.11: blocks, presence, minimum and maximum sizes | Home and the gallery are written on it and `std.ui`'s old surface is gone |
-| 5 | The scene's own behaviour (3.9), one at a time: states, scrollbars, child surfaces and menus with a box's shadow, plain text fields (3.10) | Each has a gallery page and a scripted input test. A hover and a typed character cost the program no turn. A shadow's samples match the Gaussian integral. Home's composer and thread menu use them, and `std.ui`'s own editing is gone |
+| 5 | The rest of the scene's own behaviour (3.9), one at a time: scrollbars, child surfaces and menus with a box's shadow, plain text fields (3.10) with the state for focus | Each has a gallery page and a scripted input test. A typed character costs the program no turn. A shadow's samples match the Gaussian integral. Home's composer and thread menu use them, and `std.ui`'s own editing is gone |
 | 6 | Scopes (3.5): group opacity and rounded clip | Two overlapping half-opaque children under a half-opaque group give the composite's pixel. A frame without such a group makes no target |
 | 7 | Canvas with a display list (3.6) | A gallery page draws a chart through it. The same list drawn by `std.paint` in the program gives the same pixels |
 | 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 1 to 4 go in order. Steps 5 to 8 follow in any order.
+Steps 5 to 8 come next, in any order.
 
 ## 5) Left out, by name
 

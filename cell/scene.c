@@ -128,6 +128,14 @@ int64_t cell_present(void) {
     return cell_msg_send(compositor, &m, sizeof m, NULL, 0, 0);
 }
 
+int64_t cell_next(void) {
+    cell_assert(ring != NULL);
+    struct scene_msg_client m;
+    memset(&m, 0, sizeof m);
+    m.kind = SCENE_MSG_NEXT;
+    return cell_msg_send(compositor, &m, sizeof m, NULL, 0, 0);
+}
+
 int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
     cell_assert(ring != NULL);
     if (r->size == 0 || r->size > SCENE_RESOURCE_SIZE_MAX) {

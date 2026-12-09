@@ -291,7 +291,7 @@ def status(text, cell):
     return m.group(1)
 
 
-TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ text at .* visible (-?\d+),(-?\d+) (\d+)x(\d+).*?"(.*)"$')
+TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ text at .* visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+).*?"(.*)"$')
 
 
 def find_text(nodes, text):
@@ -308,8 +308,8 @@ def find_text(nodes, text):
     m = exact or part
     if not m:
         return None
-    x, y, w, h = (int(m.group(i)) for i in range(1, 5))
-    return x + w // 2, y + h // 2
+    x, y, w, h = (float(m.group(i)) for i in range(1, 5))
+    return round(x + w / 2), round(y + h / 2)
 
 
 def click(inst, x, y):

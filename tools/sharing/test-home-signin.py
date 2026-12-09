@@ -162,9 +162,9 @@ def run(host, native, network, public_account, dual):
         """Where Home drew this text, or a line that starts with it."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            matches = re.findall(r'text at -?\d+,-?\d+.* visible (\d+),(\d+) .* "' + re.escape(text) + ('' if starts else '"'), tree())
+            matches = re.findall(r'text at \S+.* visible (-?[\d.]+),(-?[\d.]+) .* "' + re.escape(text) + ('' if starts else '"'), tree())
             if matches:
-                return tuple(map(int, matches[-1 if last else 0]))
+                return tuple(round(float(v)) for v in matches[-1 if last else 0])
             time.sleep(.08)
         failure = private / "last-tree.txt"
         failure.write_text(tree())

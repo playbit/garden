@@ -16,7 +16,7 @@ from home_clipboard import Clipboard
 
 SAMPLE = "AV office -> x́"
 PARAGRAPH = "A narrow paragraph: office -> x́ with several words and visible ink."
-RUN = re.compile(r"glyph-run at (-?\d+),(-?\d+) (\d+)x(\d+) visible \S+ \S+ color (\w+) (.*)$")
+RUN = re.compile(r"glyph-run at (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) ([\d.]+)x([\d.]+) visible \S+ \S+ color (\w+) (.*)$")
 BLACK = "3c00000000000000"
 WHITE = "3c003c003c003c00"
 
@@ -49,7 +49,7 @@ def runs(tree):
     for line in tree.splitlines():
         m = RUN.search(line)
         if m:
-            x, y, w, h = map(int, m.groups()[:4])
+            x, y, w, h = (round(float(v)) for v in m.groups()[:4])
             glyphs = [tuple(map(int, re.split(r"[@,]", s))) for s in m[6].split()]
             yield x, y, w, h, m[5], glyphs
 
@@ -162,7 +162,7 @@ def exercise(home, name, out):
         cli("input", f"key {code} down", f"key {code} up")
 
     def caret(x):
-        return wait(tree, lambda t: f"rect at {x},755 1x18" in t)
+        return wait(tree, lambda t: f"box at {x},755 1x18" in t)
 
     def focus():
         cli("input", "move 1030 762", "down left", "up left", "move 800 600")
@@ -187,7 +187,7 @@ def exercise(home, name, out):
     cli("input", "key 42 down")
     key(106)
     selected = caret(1105)
-    assert "rect at 1099,755 6x18" in selected
+    assert "box at 1099,755 6x18" in selected
     shot("selected")
     pixel = png(out / "selected.png")
     highlight = pixel(1099, 755)
@@ -221,15 +221,15 @@ def exercise(home, name, out):
     for weight in [400, *range(500, 901, 100), *range(800, 99, -100), 200, 300, 400]:
         if coverage:
             button = "+" if weight > previous else "-"
-            label = re.search(r'text at (\d+),(\d+) [^\n]*"' + re.escape(button) + '"$', tree(), re.M)
+            label = re.search(r'text at (-?[\d.]+),(-?[\d.]+) [^\n]*"' + re.escape(button) + '"$', tree(), re.M)
             assert label, button
-            cli("input", f"move {int(label[1]) + 3} {int(label[2]) + 4}",
+            cli("input", f"move {round(float(label[1])) + 3} {round(float(label[2])) + 4}",
                 "down left", "up left", "move 800 600")
         previous = weight
         ref = shape(font, SAMPLE.encode(), weight=weight)
         advance = sum(g["ax"] for g in ref)
         cx = 1028 + ((advance * 14 * 64 + 1024) // 2048 + 32) // 64
-        shown = wait(tree, lambda t: f'"Weight {weight}"' in t and f"rect at {cx},755 1x18" in t
+        shown = wait(tree, lambda t: f'"Weight {weight}"' in t and f"box at {cx},755 1x18" in t
                      and any(n[4] == WHITE for n in runs(t)))
         verify_row(font, SAMPLE, [n for n in runs(shown) if n[1] == 755], weight)
         ws = shape(font, b"W" * 30, weight=weight)
@@ -318,9 +318,9 @@ def exercise(home, name, out):
 
     # Start a new thread with a full composer. Its 32-byte title boundary
     # falls between the two bytes of é. Verify both objects through the gateway.
-    label = re.search(r'text at (\d+),(\d+) [^\n]*"New thread"', tree())
+    label = re.search(r'text at (-?[\d.]+),(-?[\d.]+) [^\n]*"New thread"', tree())
     assert label
-    cli("input", f"move {int(label[1]) + 3} {int(label[2]) + 5}", "down left", "up left")
+    cli("input", f"move {round(float(label[1])) + 3} {round(float(label[2])) + 5}", "down left", "up left")
     focus()
     key(102)
     cli("input", "key 42 down")

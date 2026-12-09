@@ -205,10 +205,10 @@ fn ending = {
 }
 
 const LONG str = "the quick brown fox jumps over the lazy dog, and then it naps all day"
-const LEFT i32 = 4
-const RIGHT i32 = 110
+const LEFT f32 = 4
+const RIGHT f32 = 110
 
-fn clickat node u32, x i32 = {
+fn clickat node u32, x f32 = {
   use std.scene std.ui
   ui.handle (encode scene.Pointer { kind = scene.MsgPointer, what = scene.PointerDown, node = node, button = scene.BUTTON_LEFT, x = x, y = 4 })
   ui.handle (encode scene.Pointer { kind = scene.MsgPointer, what = scene.PointerUp, node = node, button = scene.BUTTON_LEFT, x = x, y = 4 })
@@ -255,17 +255,17 @@ fn pointer node u32, what std.scene.PointerAction = std.ui.handle (encode std.sc
 fn key code u32 = std.ui.handle (encode std.scene.Key { kind = std.scene.MsgKey, code = code, value = std.scene.KeyDown })
 
 -- A description of the window, and what it sent worked out: the nodes of
--- the button and the fields are the RECTs as wide as each, and a row's
--- press is the RECT as wide as DELETE at its row's place.
+-- the button and the fields are the boxes as wide as each, and a row's
+-- press is the box as wide as DELETE at its row's place.
 fn frame = {
   std.ui.describe { view () }
   std.ui.changes { remove id n _ =>
     use std.scene
-    if !remove && n.kind == scene.Rect && n.w == WIDTH then button = id
-    if !remove && n.kind == scene.Rect && n.w == AWIDTH then fielda = id
-    if !remove && n.kind == scene.Rect && n.w == BWIDTH then fieldb = id
-    if !remove && n.kind == scene.Rect && n.w == LWIDTH then latinfield = id
-    if !remove && n.kind == scene.Rect && n.w == DELETE && n.y >= 0 && int n.y / ROWH < 4 then rowpress[int n.y / ROWH] = id
+    if !remove && n.kind == scene.Box && n.w == f32 WIDTH then button = id
+    if !remove && n.kind == scene.Box && n.w == f32 AWIDTH then fielda = id
+    if !remove && n.kind == scene.Box && n.w == f32 BWIDTH then fieldb = id
+    if !remove && n.kind == scene.Box && n.w == f32 LWIDTH then latinfield = id
+    if !remove && n.kind == scene.Box && n.w == f32 DELETE && n.y >= 0 && int n.y / ROWH < 4 then rowpress[int n.y / ROWH] = id
   }
 }
 
@@ -290,11 +290,10 @@ fn view = {
     var gone = -1
     for i in 0..rown {
       ui.key rows[i]
-      ui.open ui.Box { row = true, w = 200, h = ROWH }
-      let p = ui.press 1 ui.Box { w = int DELETE, h = ROWH }
-      ui.close ()
-      ui.close ()
-      if p.clicked then gone = i
+      ui.box ui.Box { row = true, w = 200, h = ROWH } {
+        let p = ui.press 1 ui.Box { w = int DELETE, h = ROWH } { }
+        if p.clicked then gone = i
+      }
     }
     if gone < 0 then return
     for j in gone + 1..rown { rows[j - 1] = rows[j] }
@@ -303,10 +302,7 @@ fn view = {
     return
   }
   var p = ui.Press { }
-  if !hidebutton then {
-    p = ui.press 1 ui.Box { w = int WIDTH, h = 24 }
-    ui.close ()
-  }
+  if !hidebutton then { p = ui.press 1 ui.Box { w = int WIDTH, h = 24 } { } }
   let _ = ui.field 2 (ref a) ui.Box { w = int AWIDTH, h = 24 } INK
   let _ = ui.field 3 (ref b) ui.Box { w = int BWIDTH, h = 24 } INK
   if !p.clicked then return

@@ -454,9 +454,12 @@ let tools: [Tool] = [
          description: "What is on screen, as the compositor's scene of its last frame: the first thing to read, since it says what "
              + "is there and exactly where, a line a node, and a picture does not. A header line (the frame, the display's "
              + "size, tiles, clients, the pointer and the node under it, the focus, the grab, buttons, modifiers), then a line per "
-             + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, rect, image, text, cell, outline, glyph-run), its origin on "
-             + "the display, its size, the part the clip leaves visible, the color of a rect, text or outline node as 16 hex digits (AAAABBBBGGGGRRRR, binary16 linear Display P3), a text's string, a glyph-run's IDs and baseline origins in 26.6 units, "
-             + "and its flags (animate, input, scroll). A node is as its client put it; the positions are the compositor's.",
+             + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, box, text, cell, outline, glyph-run), its origin on "
+             + "the display, its size, the part the clip leaves visible, in units (a whole number, or one with up to two decimals), "
+             + "the color of a box, text, outline or glyph-run node as 16 hex digits (AAAABBBBGGGGRRRR, binary16 linear Display P3), "
+             + "\"image\" for a box an image fills, a box's or cell's corner radius (radius r, or radii from the top left clockwise), "
+             + "a box's border (its width and color), a text's string, a glyph-run's IDs and baseline origins in 26.6 units, "
+             + "and its flags (input, scroll, dim). A node is as its client put it; the positions are the compositor's.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_screenshot",
          description: "The display as a picture, to look at: the frame the Display's holder presented last, or a rectangle of it; when the "
@@ -480,7 +483,7 @@ let tools: [Tool] = [
              + "as RRGGBB: \"_\" is white, \"#\" black, a letter or digit each other colour. A row begins with its y; above the "
              + "rows a ruler marks every x that is a multiple of ten. Use this to compare a rendered image, glyph "
              + "or clipped edge with an SDR reference pixel for pixel. "
-             + "A rect's colour and size are in garden_tree. It costs about a token a pixel, so it is refused beyond "
+             + "A box's colour and size are in garden_tree. It costs about a token a pixel, so it is refused beyond "
              + "\(textShotW) wide, \(textShotH) high or \(textShotPixels) pixels, and for more than \(textShotMarks.count) colours besides "
              + "white and black (a photograph, a gradient, smoothed text). Read garden_tree first, look with "
              + "garden_screenshot second, and take this of the part still in doubt."
@@ -890,10 +893,17 @@ func spaceJSON(_ s: SpaceInfo) -> [String: Any] {
     return out
 }
 
+// A number of scene units for JSON: a whole one as an integer, another to two decimals.
+func unitsJSON(_ v: Float) -> Any {
+    if !v.isFinite { return NSNull() }
+    if v == v.rounded() && abs(v) < 1e9 { return Int(v) }
+    return (Double(v) * 100).rounded() / 100
+}
+
 func treeHeaderJSON(_ h: TreeHeader) -> [String: Any] {
     func ref(_ cell: UInt32, _ node: UInt32) -> Any { node == 0 ? NSNull() : "cell/\(cell)/node/\(node)" }
     return ["frame": Int(h.frame), "nodes": Int(h.count), "truncated": h.truncated, "display": "\(h.w)x\(h.h)", "tiles": Int(h.tiles),
-            "clients": Int(h.clients), "pointer": [Int(h.pointerX), Int(h.pointerY)], "cursor_shown": h.cursorShown,
+            "clients": Int(h.clients), "pointer": [unitsJSON(h.pointerX), unitsJSON(h.pointerY)], "cursor_shown": h.cursorShown,
             "under": ref(h.underCell, h.underNode), "focus": ref(h.focusCell, h.focusNode), "grab": ref(h.grabCell, h.grabNode),
             "buttons": Int(h.buttons), "modifiers": Int(h.modifiers), "write_us": Int(h.writeUs)]
 }
@@ -1489,8 +1499,8 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "keeps. A "
     + "cell's end arrives as a log notification. Paths are relative to the repository. Instances share the store image: one at "
     + "a time, unless booted incognito, on a clone of it that the instance throws away, as a test should be. "
-    + "Which test apps stay: tests/inputbench stays until a key, with 12 rects of 40x40 at (37i, 53i) that toggle to 3c00338a38173058 on a "
-    + "click (1,000 rects after Enter, key 28), and tests/list stays through its wheel's 25 moves; tests/clicker and tests/typer exit four "
+    + "Which test apps stay: tests/inputbench stays until a key, with 12 boxes of 40x40 at (37i, 53i) that toggle to 3c00338a38173058 on a "
+    + "click (1,000 boxes after Enter, key 28), and tests/list stays through its wheel's 25 moves; tests/clicker and tests/typer exit four "
     + "seconds after their first frame, tests/rects, tests/slide, tests/board and tests/framebuffer after their own scripts, and "
     + "tests/hello is a benchmark that runs thirty seconds without drawing. To drive a short-lived app, load it, send the input "
     + "and read the tree in one turn, as parallel tool calls; the server runs them in order."

@@ -1,4 +1,9 @@
--- Scene protocol state and bounded snapshots shared by display owners.
+-- std.scene.host: a scene of std.scene.store for each client of a display
+-- owner, and the protocol of cell/scene.h with them: their rings and
+-- messages, which CELL node of the home's shows which client, the
+-- resources a client sends admitted against its budget, refusals, the
+-- bounded snapshots of frames, and which client the pointer and the keys
+-- go to. It knows nothing of the display or window it draws on.
 
 -- Whether client k is one the home does not show: with a home, any other
 -- client that no CELL node of the home's names (embeds). Its present is
@@ -15,7 +20,7 @@
 -- which is what lets its reader know it read one whole (apps/gateway.c,
 -- tree_reply): so what such a client puts later is in the tree at the
 -- next frame drawn.
-fn hidden k int -> bool = home >= 0 && k != home && shownby[k] == 0
+fn hidden k int -> bool = home >= 0 && k != home && store.mounts[k].node == 0
 
 -- The tiles may have changed, a client having come or gone, or the
 -- display's size, scale or period: every client that has asked for its
@@ -43,9 +48,9 @@ fn retile c ref PeerCaps = {
 -- told the display's.
 fn info k int -> Info = {
   let cell = clients[k].cell
-  if home >= 0 && k != home && shownby[k] != 0 then {
-    let n = nodes[node home (u32 shownby[k])].n
-    return Info { kind = MsgInfo, w = n.w, h = n.h, cell = cell, period = mode.period }
+  if home >= 0 && k != home && store.mounts[k].node != 0 then {
+    let n = store.nodes[store.node home (u32 store.mounts[k].node)].n
+    return Info { kind = MsgInfo, w = u32 n.w, h = u32 n.h, cell = cell, period = mode.period }
   }
   if home >= 0 && k != home then if let told = clients[k].told then return Info { kind = MsgInfo, w = told.w, h = told.h, cell = cell, period = mode.period }
   if home >= 0 then return Info { kind = MsgInfo, w = mode.w, h = mode.h, cell = cell, period = mode.period }
@@ -66,10 +71,10 @@ fn tiles -> int = {
 fn tiled k int -> bool = clients[k].used && !clients[k].gone && !clients[k].dropped && (home < 0 || k == home)
 
 -- Client k's tile, by its place among the live clients, rank.
-fn tileof k int -> canvas.Clip = {
+fn tileof k int -> paint.Clip = {
   let r = rank k
   let w = int mode.w / tiles ()
-  canvas.Clip { r * w, 0, (r + 1) * w, int mode.h }
+  paint.Clip { f32 (r * w), 0, f32 ((r + 1) * w), f32 mode.h, 0 }
 }
 
 fn rank k int -> int = {
@@ -81,10 +86,6 @@ fn rank k int -> int = {
 
 -- ---- The home's CELL nodes ----
 
--- Which of the home's CELL nodes shows each client, by slot: its id, 0
--- for none (embeds).
-global shownby arr 7 u16 = arr 7 u16
-
 -- The live client of cell, not the home, -1 for none.
 fn clientof cell u32 -> int = {
   for k in 0..CLIENTS {
@@ -93,37 +94,28 @@ fn clientof cell u32 -> int = {
   -1
 }
 
--- The client node id of client k shows, -1 for none: a CELL node of the
--- home's that names a client.
-fn embedded k int, id u32 -> int = {
-  if k != home then return -1
-  let s = clientof nodes[node k id].n.cell
-  if s >= 0 && u32 shownby[s] == id then s else -1
-}
-
 -- Which client each CELL node of the home's shows, found anew whenever
--- the home's tree changed or a client came or went: a node that names a
--- cell that is no client shows nothing, and a client no node names is
--- not drawn and takes no input, losing the pointer and the keys when it
--- is shown no more (forget). Each client whose tile's size so changed is
--- told (retile), and the pointer finds what is under it again.
+-- the home's tree changed or a client came or went, into the store's
+-- mounts, which the walk follows: a node that names a cell that is no
+-- client shows nothing, and a client no node names is not drawn and
+-- takes no input, losing the pointer and the keys when it is shown no
+-- more (forget). Each client whose tile's size so changed is told
+-- (retile), and the pointer finds what is under it again.
 fn embeds c ref PeerCaps = {
   var found = arr 7 u16
   if home >= 0 && !clients[home].dropped then {
-    for j in 0..NODES {
-      let i = home * NODES + j
-      if nodes[i].used && nodes[i].n.kind == Cell then {
-        let s = clientof nodes[i].n.cell
+    for j in 0..store.NODES {
+      let i = home * store.NODES + j
+      if store.nodes[i].used && store.nodes[i].n.kind == Cell then {
+        let s = clientof store.nodes[i].n.cell
         if s >= 0 then found[s] = u16 (j + 1)
       }
     }
   }
   var changed = false
   for k in 0..CLIENTS {
-    if found[k] != shownby[k] then {
-      changed = true
-      shownby[k] = found[k]
-    }
+    if found[k] != store.mounts[k].node then changed = true
+    store.mounts[k] = store.Mount { home, found[k] }
   }
   retile c
   if changed then dirty = true
@@ -167,39 +159,21 @@ type Mode = rec
 -- A frame event: the frame, when it was shown, the period.
 type Shown = rec frame u64, when u64, period u64
 
--- The protocol of cell/scene.h, its numbers under the header's names.
-const CLIENTS int = 7
+-- The protocol of cell/scene.h, its numbers under the header's names: a
+-- client has a scene of the store's.
+const CLIENTS int = store.SCENES
 
-const NODES int = 4096
-const TEXT_MAX int = 256
-const RESOURCES int = 192
-const RESOURCE_SIZE_MAX u64 = 0x4000000
-const IMAGE_SIDE_MAX u32 = 8192
 const TREE_NODES_MAX int = 8192
 
 -- A ring's record header, struct scene_record.
 type RecordHead = rec size u32, kind u32, seq u64
-
--- struct scene_resource: the image or the font atlas, named by the
--- SHA-256 of its bytes.
-type Resource = rec
-  kind u32,
-  w u32,
-  h u32,
-  cellw u32,
-  cellh u32,
-  first u32,
-  count u32,
-  format u32,
-  size u64,
-  hash arr 32 byte
 
 -- What a client sends, struct scene_msg_client: every kind in one layout,
 -- the object of a RING or a RESOURCE in the slot, the cell of a KEYS.
 type Up = rec
   kind u32,
   cell u32,
-  resource Resource,
+  resource store.Resource,
   object opt cap Memory
 
 -- A client's message as its forwarder hands it on: the client's slot, the
@@ -212,8 +186,8 @@ type Fwd = rec
   m Up,
   end bool
 
--- The tree for the inspector (docs/m6.md 6): struct scene_tree_header and
--- struct scene_tree_node.
+-- The tree for the inspector (docs/m6.md 6): struct scene_tree_header,
+-- before a store.TreeNode for each row.
 type TreeHeader = rec
   frame u64,
   count u32,
@@ -222,8 +196,8 @@ type TreeHeader = rec
   h u32,
   tiles u32,
   clients u32,
-  pointerx i32,
-  pointery i32,
+  pointerx f32,
+  pointery f32,
   cursorshown u32,
   buttons u32,
   modifiers u32,
@@ -235,23 +209,6 @@ type TreeHeader = rec
   grabnode u32,
   writeus u32,
   pad arr 48 byte
-
-type TreeNode = rec
-  cell u32,
-  tile u32,
-  x i32,
-  y i32,
-  visx i32,
-  visy i32,
-  visw u32,
-  vish u32,
-  depth u32,
-  scrollx i32,
-  scrolly i32,
-  reserved u32,
-  node scene.Node,
-  text arr 256 byte,
-  incarnation u64
 
 -- ---- The state: globals, but for the handles, which are main's ----
 
@@ -266,46 +223,15 @@ type PeerCaps = rec
   txs arr 7 opt wchan Msg,
   fw arr 7 opt task int,
   stops arr 7 opt wchan bool,
-  rings arr 7 opt Mapped,
-  res arr 1344 opt Mapped,
+  rings arr 7 opt paint.Mapped,
+  res store.Objects,
   fwdtx wchan Fwd
 
--- A Memory object kept mapped: its handle and its view, which go
--- together (docs/lang.md 2, "Binding and references"). A map asks sv
--- and installs the object's pages, so what the compositor reads again
--- it maps once and keeps so: a client's ring, read at every present; the
--- tree object, written at every frame; a resource's object, hashed when
--- it comes and made a texture after.
-type Mapped = rec mem cap Memory, bytes view byte in mem
-
--- A node of a client's tree: the record as the client put it, its place
--- among its siblings, the resource it draws from, and where a motion has
--- it (docs/m4.md 8 step 6).
-type Node = rec
-  n scene.Node,
-  lifetime u64,
-  firstchild u16,
-  nextsibling u16,
-  resource u16,
-  used bool,
-  moving bool,
-  curx i32,
-  cury i32,
-  cursx i32,
-  cursy i32,
-  fromx i32,
-  fromy i32,
-  fromsx i32,
-  fromsy i32,
-  startframe u64,
-  frames u32,
-  text arr 256 byte
-
--- A client: its slot, which orders its tile among the others'; inframe
--- that the frame in flight holds its present or a motion of its nodes,
--- so that it is told of the frame, and presentin that it holds a
--- present; heard that the last tick showed its present and it has not
--- presented since (waits); listed that a present of its has had a frame
+-- A client: its slot, which orders its tile among the others';
+-- presented that it presented since the last frame was drawn, and asked
+-- that it asked for the next one (NEXT), either of which has it told of
+-- the frame drawn next; heard that the last tick showed a frame that held
+-- a present of its and it has not presented since (waits); listed that a present of its has had a frame
 -- drawn, and so its nodes written to the inspector's tree (hidden); held
 -- is the bytes of the resources it sent, and told is the last INFO reply.
 type Client = rec
@@ -315,7 +241,7 @@ type Client = rec
   presented bool,
   heard bool,
   listed bool,
-  moved bool,
+  asked bool,
   hasring bool,
   leaving bool,
   told opt Info,
@@ -324,32 +250,23 @@ type Client = rec
   incarnation u64,
   gen int,
   tail u64,
-  held u64,
-  rootfirst u16
-
--- A resource, one however many clients sent it, held while one of them
--- is there; sent says which. serial tells it from every other resource
--- its place in the table held or will hold, which is how the GPU's
--- renderer knows whose texture it has (sys.desktop.gpu.sync).
--- Base glyph IDs are 16-bit. Admission uses this bitset without retaining a second font handle.
-global colorbases arr RESOURCES arr 8192 byte
-
-type Res = rec
-  used bool,
-  r Resource,
-  sent arr 7 bool,
-  face text.color.Face,
-  serial int
+  held u64
 
 -- A client's node under the pointer, held or focused: slot -1 for none.
+-- ox, oy is the node's origin on the display, and ux, uy how many units
+-- of its frame a pixel of the pointer's is (Snapshot). quiet is whether
+-- the node, or a node over it, said QUIET in the frame the hit was
+-- found in, which is when a host decides whether to tell it of the
+-- pointer's coming.
 type Hit = rec
   slot int,
   node u32,
-  ox int,
-  oy int,
+  ox f32,
+  oy f32,
   lifetime u64,
-  framew u32,
-  frameh u32
+  ux f32,
+  uy f32,
+  quiet bool
 
 global mode Mode = Mode { }
 
@@ -359,31 +276,23 @@ global home int = -1
 
 global clients arr 7 Client = arr 7 Client
 global seen int = 0
-
--- A node keeps its lifetime across same-kind PUTs. A new occupant of its ID gets a fresh one.
-global lastlifetime u64 = 0
-
 global gones int = 0
-global nodes buffer 28672 Node = buffer 28672 Node
-global resources arr 192 Res = arr 192 Res
-global resourcecount int = 0
-global resourcesheld int = 0
 global resourcecaps int = 0
-global resourceserial int = 0
-global composited int = 0
 global dirty bool = false
 global refusals int = 0
-global stillmoving int = 0
 
-fn us t int -> int = t * 1000000 / cpuHz ()
+-- Ticks of the cell's counter as microseconds: the whole seconds and the
+-- rest apart, so that a count of days does not pass what an int holds.
+fn us t int -> int = {
+  let hz = cpuHz ()
+  t / hz * 1000000 + t % hz * 1000000 / hz
+}
 
 fn live -> int = {
   var n = 0
   for i in 0..CLIENTS { if clients[i].used && !clients[i].gone then n = n + 1 }
   n
 }
-
-fn node k int, id u32 -> int = k * NODES + int id - 1
 
 -- ---- Clients ----
 
@@ -414,12 +323,13 @@ fn attach c ref PeerCaps, m ref Boot = {
     if k < 0 then {
       k = seen
       seen = seen + 1
-      for _ in 0..NODES { push nodes Node { n = scene.Node { kind = Group } } }
+      store.make k
     }
     if let t = m.send then c.txs[k] = Some t else fail "a client without its Channel's end, as a SEND and a RECV handle"
     if m.flags & (0xFFFFFFFF ^ BOOT_CLIENT_HOME) != 0 then fail "a CLIENT message of a flag that is not one"
     if m.flags & BOOT_CLIENT_HOME != 0 && home >= 0 then fail "a second home: init names one"
     clients[k] = Client { used = true, cell = m.cell, incarnation = m.clientincarnation, gen = clients[k].gen + 1 }
+    store.stamps[k] = store.Stamp { m.cell, m.clientincarnation, clients[k].gen }
     if m.flags & BOOT_CLIENT_HOME != 0 then home = k
     let stx, srx = channel bool 1
     c.stops[k] = Some stx
@@ -488,10 +398,6 @@ fn forward k int, gen int, rx rchan Up, stop rchan bool, out wchan Fwd -> int = 
 -- end to can send past that, and is not waited for.
 const DRAIN int = 32
 
-fn clearnodes k int = {
-  for i in 0..NODES { nodes[k * NODES + i] = Node { n = scene.Node { kind = Group } } }
-}
-
 -- sv said the client's cell is gone: its tile goes, the others widening
 -- over it (retile), and what it gave is given back. Its tree goes first, so that no node names a
 -- resource; then its handles: its Channel's end, the task that forwards
@@ -502,25 +408,23 @@ fn gone c ref PeerCaps, k int = {
   if home == k then home = -1
   clients[k].presented = false
   revoked[k] = true
-  clients[k].rootfirst = 0
-  clearnodes k
+  store.clearnodes k
   clients[k].hasring = false
   c.txs[k] = None
   c.fw[k] = None
   c.stops[k] = None
   c.rings[k] = None
-  for i in 0..resourcecount { if resources[i].used && resources[i].sent[k] then unsent c i k }
+  for i in 0..store.resourcecount {
+    if store.resources[i].used && store.resources[i].sent[k] then unsent c i k
+  }
 }
 
 -- The client's own object of a resource goes with the client; with no
 -- sender left the resource is no more.
 fn unsent c ref PeerCaps, i int, k int = {
   c.res[i * CLIENTS + k] = None
-  resources[i].sent[k] = false
   resourcecaps = resourcecaps - 1
-  var any = false
-  for j in 0..CLIENTS { if resources[i].sent[j] then any = true }
-  if !any then resources[i] = Res { }
+  store.unsend i k
 }
 
 global revoked arr 7 bool
@@ -556,7 +460,7 @@ fn receive c ref PeerCaps, w ref Fwd = {
     if let h = w.m.object then {
       if let v = map h then {
         if v.len >= RING_SIZE then {
-          c.rings[k] = Some Mapped { mem = h, bytes = v }
+          c.rings[k] = Some paint.Mapped { mem = h, bytes = v }
           clients[k].hasring = true
           return
         }
@@ -592,6 +496,11 @@ fn receive c ref PeerCaps, w ref Fwd = {
   }
   if kind == u32 MsgKeys then {
     if k != home then refuse c k RefusedKeys 0 NoReason else keyrequest = Some w.m.cell
+    return
+  }
+  if kind == u32 MsgNext then {
+    clients[k].asked = true
+    if !hidden k then dirty = true
     return
   }
   print "compositor: cell " clients[k].cell ": a message of an unknown kind, dropped\n"
@@ -638,310 +547,70 @@ fn dropclient c ref PeerCaps, k int = {
   print "compositor: cell " clients[k].cell " dropped: its ring is corrupt\n"
   refuse c k RefusedRing 0 NoReason
   clients[k].dropped = true
-  clients[k].rootfirst = 0
   revoked[k] = true
-  clearnodes k
+  store.clearnodes k
   dirty = true
   embeds c
 }
 
 -- One record, its body of size bytes at off, applied or refused.
 fn apply c ref PeerCaps, k int, r RecordHead, v view byte, off int, size int = {
+  let reason = applied k r v off size
+  if reason != NoReason then refuse c k RefusedRecord r.seq reason
+}
+
+-- What record r of client k's ring does to its scene: a node put, a
+-- node deleted, a node's look in a state, or nothing for the ring's
+-- padding. NoReason, or why it
+-- was not taken. A function of its own, which sends nothing, so that
+-- apply has one refusal to send: a function that sends is compiled
+-- into each place that calls it.
+fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason = {
   if r.kind == u32 NodePut then {
-    if size < NODE_BYTES then {
-      refuse c k RefusedRecord r.seq BadText
-      return
+    if size < NODE_BYTES then return BadText
+    if let n = decode Node v[off..off + NODE_BYTES] then {
+      if NODE_BYTES + int n.textsize > size then return BadText
+      return store.put k n v (off + NODE_BYTES) (cellcheck k n)
     }
-    if let n = decode scene.Node v[off..off + NODE_BYTES] then {
-      if NODE_BYTES + int n.textsize > size then {
-        refuse c k RefusedRecord r.seq BadText
-        return
-      }
-      let reason = put k n v (off + NODE_BYTES)
-      if reason != NoReason then refuse c k RefusedRecord r.seq reason
-    } else refuse c k RefusedRecord r.seq BadKind
-    return
+    return BadKind
   }
   if r.kind == u32 NodeDelete then {
-    if size < 4 then {
-      refuse c k RefusedRecord r.seq BadText
-      return
-    }
-    if !delete k (load u32 v off) then refuse c k RefusedRecord r.seq BadId
-    return
+    if size < 4 then return BadText
+    return if store.delete k (load u32 v off) then NoReason else BadId
   }
-  if r.kind == u32 Pad then return
-  refuse c k RefusedRecord r.seq BadKind
+  if r.kind == u32 NodeState then {
+    if size < STATE_BYTES then return BadText
+    if let st = decode State v[off..off + STATE_BYTES] then return store.state k st
+    return BadKind
+  }
+  if r.kind == u32 Pad then return NoReason
+  BadKind
 }
 
--- ---- The tree ----
-
--- The index of client k's node id in nodes, when id names a node of it,
--- else -1.
-fn nodeof k int, id u32 -> int = {
-  if id == 0 || int id > NODES then return -1
-  let i = node k id
-  if nodes[i].used then i else -1
+-- The node a hit names, when it is still that node: its index in the
+-- store, or -1.
+fn hitnode h Hit -> int = {
+  if h.slot < 0 then return -1
+  let i = store.nodeof h.slot h.node
+  if i >= 0 && store.nodes[i].lifetime == h.lifetime then i else -1
 }
 
--- The first of parent's children; parent 0 is the root.
-fn first k int, parent u32 -> u32 = if parent == 0 then u32 clients[k].rootfirst else u32 nodes[node k parent].firstchild
-
-fn setfirst k int, parent u32, id u32 = if parent == 0 then clients[k].rootfirst = u16 id else nodes[node k parent].firstchild = u16 id
-
-fn unlink k int, id u32 = {
-  let parent = nodes[node k id].n.parent
-  var prev = u32 0
-  var cur = first k parent
-  while cur != 0 && cur != id {
-    prev = cur
-    cur = u32 nodes[node k cur].nextsibling
-  }
-  if cur == id then {
-    let next = u32 nodes[node k id].nextsibling
-    if prev == 0 then setfirst k parent next else nodes[node k prev].nextsibling = u16 next
-  }
-  nodes[node k id].nextsibling = 0
-}
-
--- Into its parent's list by order, then id.
-fn link k int, id u32 = {
-  let parent = nodes[node k id].n.parent
-  let order = nodes[node k id].n.order
-  var prev = u32 0
-  var cur = first k parent
-  while cur != 0 {
-    let o = nodes[node k cur].n.order
-    if o > order || o == order && cur > id then break
-    prev = cur
-    cur = u32 nodes[node k cur].nextsibling
-  }
-  nodes[node k id].nextsibling = u16 cur
-  if prev == 0 then setfirst k parent id else nodes[node k prev].nextsibling = u16 id
-}
-
--- How many nodes from id up to a child of the root, both included: 0 for
--- the root itself.
-fn depthof k int, id u32 -> int = {
-  var d = 0
-  var a = id
-  while a != 0 && d <= DEPTH_MAX {
-    d = d + 1
-    a = nodes[node k a].n.parent
-  }
-  d
-}
-
--- The walks' stack of node ids, and of their depths.
-global stack arr 4096 u16 = arr 4096 u16
-
-global stackdepth arr 4096 u16 = arr 4096 u16
-
--- The longest chain from id down, id included.
-fn heightof k int, id u32 -> int = {
-  var sp = 1
-  var h = 0
-  stack[0] = u16 id
-  stackdepth[0] = 1
-  while sp != 0 {
-    sp = sp - 1
-    let n = u32 stack[sp]
-    let d = int stackdepth[sp]
-    if d > h then h = d
-    var ch = u32 nodes[node k n].firstchild
-    while ch != 0 {
-      stack[sp] = u16 ch
-      stackdepth[sp] = u16 (d + 1)
-      sp = sp + 1
-      ch = u32 nodes[node k ch].nextsibling
-    }
-  }
-  h
-}
-
--- The subtree under id, id included, freed; id is already unlinked.
-fn freesubtree k int, id u32 = {
-  var sp = 1
-  stack[0] = u16 id
-  while sp != 0 {
-    sp = sp - 1
-    let i = node k (u32 stack[sp])
-    var ch = u32 nodes[i].firstchild
-    while ch != 0 {
-      stack[sp] = u16 ch
-      sp = sp + 1
-      ch = u32 nodes[node k ch].nextsibling
-    }
-    nodes[i].used = false
-    nodes[i].firstchild = 0
-    nodes[i].nextsibling = 0
-  }
-}
-
--- The resource this client named by that hash, or -1.
-fn resourceof k int, hash arr 32 byte -> int = {
-  for i in 0..resourcecount {
-    if resources[i].sent[k] && samename resources[i].r.hash hash then return i
-  }
-  -1
-}
-
--- A put, with the record's text at textat in v: NoReason or the reason it is
--- refused for, the tree untouched.
--- The submission ring belongs to the client. Check and retain the same
--- private bytes, leaving the previous node intact on any refusal.
-fn put k int, r scene.Node, v slice byte, textat int -> RefusalReason = {
-  if r.id == 0 || int r.id > NODES then return BadId
-  if r.reserved != 0 then return BadKind
-  if r.kind != Cell && r.cell != 0 then return BadKind
-  if r.kind == Cell then {
-    let reason = cellcheck k r
-    if reason != NoReason then return reason
-  }
-  var resource = 0
-  if r.kind == Image then {
-    let ri = resourceof k r.resource
-    if ri < 0 || resources[ri].r.kind != u32 ImageResource then return BadResource
-    let rw = resources[ri].r.w
-    let rh = resources[ri].r.h
-    if r.srcw == 0 || r.srch == 0 || r.srcw > rw || r.srch > rh || r.srcx > rw - r.srcw || r.srcy > rh - r.srch then return BadSource
-    resource = ri + 1
-  }
-  if r.kind == Outline then {
-    let ri = resourceof k r.resource
-    if ri < 0 || resources[ri].r.kind != u32 OutlineResource then return BadResource
-    resource = ri + 1
-  }
-  if r.kind == Text then {
-    let ri = resourceof k r.resource
-    if ri < 0 || resources[ri].r.kind != u32 FontResource then return BadResource
-    resource = ri + 1
-  }
-  if !finitecolor r.color then return BadColor
-  if r.flags & (0xFFFFFFFF ^ (NODE_ANIMATE | NODE_INPUT | NODE_SCROLL | NODE_DIM)) != 0 then return BadKind
-  if r.flags & NODE_DIM != 0 && r.kind != Cell then return BadKind
-  if int r.textsize > TEXT_MAX || r.kind != Text && r.kind != GlyphRun && r.textsize != 0 then return BadText
-  var payload = arr TEXT_MAX byte
-  if r.textsize != 0 then {
-    if textat < 0 || textat > v.len - int r.textsize then return BadText
-    for t in 0..int r.textsize { payload[t] = v[textat + t] }
-  }
-  if r.kind == GlyphRun then {
-    text.fontinit ()
-    let color = !samename r.resource text.fontname
-    if color then {
-      let ri = resourceof k r.resource
-      if ri < 0 || resources[ri].r.kind != u32 ColorFontResource then return BadResource
-      if r.srch != 0 then return BadSource
-      resource = ri + 1
-    }
-    if r.srcw < 1 || r.srcw > 256 || r.srch > u32 (2 * text.variation.ONE) then return BadSource
-    if r.textsize == 0 || int r.textsize % PLACEMENT != 0 then return BadText
-    for j in 0..int r.textsize / PLACEMENT {
-      let p = j * PLACEMENT
-      let glyph = try decode Placement payload[p..p + PLACEMENT]
-      if color then {
-        if glyph.id > 65535 || colorbases[resource - 1][int glyph.id / 8] & byte 1 << byte (glyph.id % 8) == 0 then return BadSource
-      } else if glyph.id >= u32 text.inter.GLYPHS then return BadSource
-    }
-  }
-  if r.flags & NODE_SCROLL != 0 && (r.kind != Group || r.w == 0 || r.h == 0) then return BadKind
-  if r.parent == r.id || r.parent != 0 && nodeof k r.parent < 0 then return BadParent
-  if r.parent != 0 && nodes[node k r.parent].n.kind == Cell then return BadParent
-  var steps = 0
-  var a = r.parent
-  while a != 0 {
-    steps = steps + 1
-    if a == r.id || steps > DEPTH_MAX then return BadParent
-    a = nodes[node k a].n.parent
-  }
-  let i = node k r.id
-  let below = if nodes[i].used then heightof k r.id else 1
-  if depthof k r.parent + below > DEPTH_MAX then return BadParent
-  if nodes[i].used then unlink k r.id
-  let frames = (u64 r.duration * 1000000 + mode.period - 1) / mode.period
-  if nodes[i].used && r.flags & NODE_ANIMATE != 0 && frames != 0 then {
-    nodes[i].fromx = nodes[i].curx
-    nodes[i].fromy = nodes[i].cury
-    nodes[i].fromsx = nodes[i].cursx
-    nodes[i].fromsy = nodes[i].cursy
-    nodes[i].startframe = u64 composited
-    nodes[i].frames = u32 frames
-    nodes[i].moving = true
-  } else {
-    nodes[i].curx = r.x
-    nodes[i].cury = r.y
-    nodes[i].cursx = r.scrollx
-    nodes[i].cursy = r.scrolly
-    nodes[i].moving = false
-  }
-  if !nodes[i].used || nodes[i].n.kind != r.kind then {
-    lastlifetime = lastlifetime + 1
-    nodes[i].lifetime = lastlifetime
-  }
-  nodes[i].n = r
-  nodes[i].resource = u16 resource
-  if r.textsize != 0 then nodes[i].text = payload
-  nodes[i].used = true
-  link k r.id
-  NoReason
-}
-
--- A CELL node put by client k: NoReason or its refusal reason. Only
--- the home's, and of a cell that is not the home's own nor another of
--- its CELL nodes'; and never over children, since it has none of its
--- own (cell/scene.h).
-fn cellcheck k int, r scene.Node -> RefusalReason = {
+-- A CELL node put by client k: NoReason or its refusal reason, which
+-- store.put returns where its checks reach a CELL node. Only the home's,
+-- and of a cell that is not the home's own nor another of its CELL
+-- nodes' (cell/scene.h). NoReason for a node of another kind, or of an
+-- id the put refuses before.
+fn cellcheck k int, r Node -> RefusalReason = {
+  if r.kind != Cell || r.id == 0 || int r.id > store.NODES then return NoReason
   if k != home || r.cell == clients[k].cell then return BadCell
-  for j in 0..NODES {
-    let o = k * NODES + j
-    if j + 1 != int r.id && nodes[o].used && nodes[o].n.kind == Cell && nodes[o].n.cell == r.cell then return BadCell
+  for j in 0..store.NODES {
+    let o = k * store.NODES + j
+    if j + 1 != int r.id && store.nodes[o].used && store.nodes[o].n.kind == Cell && store.nodes[o].n.cell == r.cell then return BadCell
   }
-  if nodes[node k r.id].used && nodes[node k r.id].firstchild != 0 then return BadParent
   NoReason
-}
-
-fn delete k int, id u32 -> bool = {
-  if nodeof k id < 0 then return false
-  unlink k id
-  freesubtree k id
-  true
 }
 
 -- ---- Resources ----
-
--- A binary16 exponent of all ones denotes infinity or NaN.
-fn finitecolor v u64 -> bool = v & 0x7C00 != 0x7C00 && v >> 16 & 0x7C00 != 0x7C00 && v >> 32 & 0x7C00 != 0x7C00
-
--- Clamp the alpha word before any floating-point operation. Positive
--- binary16 values sort by their bits. Negative values and NaNs map to zero.
-fn clampalpha v u64 -> u64 = {
-  let a = v >> 48
-  if a <= 0x3C00 then return v
-  let rgb = v & 0x0000FFFFFFFFFFFF
-  if a <= 0x7C00 then rgb | 0x3C00000000000000 else rgb
-}
-
--- Whether a resource's header describes bytes of its size: NoReason or its refusal reason.
-fn resourcecheck r Resource -> RefusalReason = {
-  if r.kind == u32 ColorFontResource then {
-    if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w != 0 || r.h != 0 || r.cellw != 0 || r.cellh != 0 || r.first != 0 || r.count != 0 || r.format != 0 then return BadKind
-    return NoReason
-  }
-  if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w == 0 || r.h == 0 || r.w > IMAGE_SIDE_MAX || r.h > IMAGE_SIDE_MAX then return BadKind
-  let bytes = if r.format == FORMAT_RGBA8 then 4 else if r.format == FORMAT_RGBA16F then 8 else 0
-  if r.size != u64 r.w * u64 r.h * u64 bytes then return BadKind
-  if r.kind == u32 ImageResource || r.kind == u32 OutlineResource then {
-    if r.kind == u32 OutlineResource && (r.format != FORMAT_RGBA8 || r.w != u32 outline.WIDTH || r.h > u32 outline.MAX_ROWS) then return BadKind
-    if r.cellw != 0 || r.cellh != 0 || r.first != 0 || r.count != 0 then return BadKind
-    return NoReason
-  }
-  if r.kind == u32 FontResource then {
-    if r.format != FORMAT_RGBA8 || r.cellw == 0 || r.cellh == 0 || r.count == 0 || r.cellw > r.w || r.count > r.w || r.cellw * r.count != r.w || r.cellh != r.h then return BadKind
-    return NoReason
-  }
-  BadKind
-}
 
 -- A RESOURCE message: the object mapped, and refused unless it holds the
 -- bytes its header describes (hold).
@@ -949,7 +618,7 @@ fn resourcecheck r Resource -> RefusalReason = {
 fn resource c ref PeerCaps, k int, w ref Fwd = {
   let r = w.m.resource
   if let h = w.m.object then {
-    let reason = resourcecheck r
+    let reason = store.resourcecheck r
     if reason != NoReason then {
       refuse c k RefusedResource 0 reason
       return
@@ -961,14 +630,14 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
           if let snapshot = memcreate ((n + 4095) / 4096 * 4096) then {
             if let bytes = map snapshot then {
               wgpu.blit bytes 0 v 0 n
-              hold c k r Mapped { mem = snapshot, bytes = bytes }
+              hold c k r paint.Mapped { mem = snapshot, bytes = bytes }
               return
             }
           }
           refuse c k RefusedResource 0 BadFull
           return
         }
-        hold c k r Mapped { mem = h, bytes = v }
+        hold c k r paint.Mapped { mem = h, bytes = v }
         return
       }
     }
@@ -976,97 +645,58 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
   refuse c k RefusedResource 0 BadKind
 }
 
--- A resource's object o, mapped: its bytes hashed and the hash checked
--- against the name before any node may use it, then one resource however
--- many clients send it, each sender's object held, for as long as one of
--- them is there (gone). A client's resources hold RESOURCE_SIZE_MAX bytes
--- in all, at most (cell/scene.h): one more is refused as no room.
-fn hold c ref PeerCaps, k int, r Resource, o Mapped = {
-  use text.color
-  let t0 = cpuTicks ()
-  let hash = sha256 o.bytes[0..int r.size]
-  let took = us (cpuTicks () - t0)
+-- A resource's object o, mapped, into the store's table
+-- (store.admit), each sender's object held, for as long as one of them
+-- is there (gone). A client's resources hold RESOURCE_SIZE_MAX bytes in
+-- all, at most (cell/scene.h): one more is refused as no room.
+fn hold c ref PeerCaps, k int, r store.Resource, o paint.Mapped = {
   print "compositor: cell " clients[k].cell " resource " (hex16 r.hash)
-  if !samename hash r.hash then {
+  let a = store.admit k r o.bytes (resourcecaps != store.RESOURCES && clients[k].held + r.size <= store.RESOURCE_SIZE_MAX)
+  let took = us a.ticks
+  if a.how == store.BadName then {
     print ": the bytes do not hash to the name, refused\n"
     refuse c k RefusedResource 0 BadHash
     return
   }
-  var held = -1
-  for i in 0..resourcecount {
-    if !resources[i].used || !samename resources[i].r.hash hash then continue
-    let other = resources[i].r
-    let matches = other.kind == r.kind && other.format == r.format && other.w == r.w && other.h == r.h && other.cellw == r.cellw && other.cellh == r.cellh && other.first == r.first && other.count == r.count
-    if resources[i].sent[k] then {
-      if matches then print ": already held\n" else {
-        print ": conflicting resource description, refused\n"
-        refuse c k RefusedResource 0 BadResource
-      }
-      return
-    }
-    if matches then held = i
+  if a.how == store.Sent then {
+    print ": already held\n"
+    return
   }
-  if resourcecaps == RESOURCES || clients[k].held + r.size > RESOURCE_SIZE_MAX then {
+  if a.how == store.Conflicting then {
+    print ": conflicting resource description, refused\n"
+    refuse c k RefusedResource 0 BadResource
+    return
+  }
+  if a.how == store.NoRoom then {
     print ": no room, refused\n"
     refuse c k RefusedResource 0 BadFull
     return
   }
-  var face = color.Face { }
-  if r.kind == u32 ColorFontResource && held < 0 then {
-    if let parsed = color.open o.bytes[0..int r.size] then face = parsed else {
-      refuse c k RefusedResource 0 BadResource
-      return
-    }
+  if a.how == store.BadFont then {
+    refuse c k RefusedResource 0 BadResource
+    return
   }
-  if r.kind == u32 OutlineResource && !outline.valid o.bytes[0..int r.size] then {
+  if a.how == store.BadBands then {
     print ": invalid curve bands, refused\n"
     refuse c k RefusedResource 0 BadResource
     return
   }
-  if r.format == FORMAT_RGBA16F then {
-    for i in 0..int (r.size / 8) {
-      let v = load u64 o.bytes (i * 8)
-      if !finitecolor v then {
-        print ": non-finite RGB, refused\n"
-        refuse c k RefusedResource 0 BadColor
-        return
-      }
-      if v >> 48 > 0x3C00 then store o.bytes (i * 8) (clampalpha v)
-    }
+  if a.how == store.BadRgb then {
+    print ": non-finite RGB, refused\n"
+    refuse c k RefusedResource 0 BadColor
+    return
   }
-  if held >= 0 then {
-    print ": already held\n"
-    c.res[held * CLIENTS + k] = Some o
-    resources[held].sent[k] = true
-    resourcecaps = resourcecaps + 1
-    clients[k].held = clients[k].held + r.size
-  } else {
-    var i = 0
-    while i < resourcecount && resources[i].used { i = i + 1 }
-    if i == RESOURCES then fail "more resources than capabilities to them"
-    if i == resourcecount then resourcecount = resourcecount + 1
-    resourceserial = resourceserial + 1
-    if r.kind == u32 ColorFontResource then {
-      let d = o.bytes[face.colr.off..face.colr.off + face.colr.len]
-      colorbases[i] = arr 8192 byte
-      for j in 0..color.u d face.bases 4 {
-        let gid = color.u d (face.bases + 4 + 6 * j) 2
-        colorbases[i][gid / 8] = colorbases[i][gid / 8] | byte 1 << byte (gid % 8)
-      }
-    }
-    resources[i] = Res { used = true, r = r, face = face, serial = resourceserial }
-    resources[i].sent[k] = true
-    c.res[i * CLIENTS + k] = Some o
-    resourcecaps = resourcecaps + 1
-    resourcesheld = resourcesheld + 1
-    clients[k].held = clients[k].held + r.size
-    if r.kind == u32 ColorFontResource then {
-      print ": a COLRv1 font, " r.size " bytes, hashed in " took " us\n"
-      return
-    }
-    if r.kind == u32 ImageResource then print ": an image " else if r.kind == u32 OutlineResource then print ": an outline " else print ": a font "
-    print r.w "x" r.h ", hashed in " took " us\n"
+  if a.how == store.Shared then print ": already held\n"
+  c.res[a.i * CLIENTS + k] = Some o
+  resourcecaps = resourcecaps + 1
+  clients[k].held = clients[k].held + r.size
+  if a.how == store.Shared then return
+  if r.kind == u32 ColorFontResource then {
+    print ": a COLRv1 font, " r.size " bytes, hashed in " took " us\n"
+    return
   }
+  if r.kind == u32 ImageResource then print ": an image " else if r.kind == u32 OutlineResource then print ": an outline " else print ": a font "
+  print r.w "x" r.h ", hashed in " took " us\n"
 }
 
 -- The first 8 bytes of a hash in hexadecimal.
@@ -1080,117 +710,36 @@ fn hex16 h arr 32 byte -> arr 16 byte = {
   s
 }
 
--- ---- The renderer ----
-
--- A node to visit and what its parent gives it: its origin, scroll
--- included, the clip, whether an ancestor asked for input, its depth,
--- and the client whose node it is: the home's or, under a CELL node of
--- the home's, the client it shows, dimmed when the node asks.
-type Walk = rec
-  id u16,
-  ox int,
-  oy int,
-  k canvas.Clip,
-  scrollx int,
-  scrolly int,
-  input bool,
-  depth int,
-  slot int,
-  dim bool
-
--- The walks' stack: a node's next sibling and its first child per level.
-global walks arr 68 Walk = arr 68 Walk
-
 fn max a int, b int -> int = if a > b then a else b
-
--- v as C's int32_t conversion has it, its low 32 bits: a position a
--- client's nodes can carry past an i32 must not end the compositor (a
--- checked conversion would).
-fn wrap v int -> i32 = {
-  var r = v % 4294967296
-  if r < 0 then r = r + 4294967296
-  if r >= 2147483648 then r = r - 4294967296
-  i32 r
-}
-
 fn min a int, b int -> int = if a < b then a else b
-
--- Where t of the motion is, in 16.16: linear, or ease-out, 1 - (1 - t)^2.
-fn eased easing Easing, t int -> int = if easing == EaseOut then 65536 - (65536 - t) * (65536 - t) / 65536 else t
-
-fn between a i32, b i32, e int -> i32 = i32 (int a + (int b - int a) * e / 65536)
-
--- Every moving node of the client at frame f: its position and scroll
--- from where the motion started towards the record's, by the easing; at
--- the motion's last frame they are the record's exactly, and the motion
--- is over. Frames are the clock, so a boot draws the same frames.
-fn advance k int, f int = {
-  for j in 0..NODES {
-    let i = k * NODES + j
-    if nodes[i].used && nodes[i].moving then {
-      var t = int ((u64 f - nodes[i].startframe) * 65536 / u64 nodes[i].frames)
-      if t >= 65536 then {
-        t = 65536
-        nodes[i].moving = false
-      } else stillmoving = stillmoving + 1
-      let e = eased nodes[i].n.easing t
-      nodes[i].curx = between nodes[i].fromx nodes[i].n.x e
-      nodes[i].cury = between nodes[i].fromy nodes[i].n.y e
-      nodes[i].cursx = between nodes[i].fromsx nodes[i].n.scrollx e
-      nodes[i].cursy = between nodes[i].fromsy nodes[i].n.scrolly e
-      clients[k].moved = true
-    }
-  }
-}
 
 -- ---- Input (docs/m5.md 4) ----
 
--- The width of a node for the hit test: text by its glyphs' cells.
-fn hitw i int -> int = if nodes[i].n.kind == Text then int nodes[i].n.textsize * int resources[int nodes[i].resource - 1].r.cellw else int nodes[i].n.w
-
-fn hith i int -> int = if nodes[i].n.kind == Text then int resources[int nodes[i].resource - 1].r.cellh else int nodes[i].n.h
-
 -- Both picking operations use the last frame the display reported shown.
-fn pick x int, y int, axis int -> Hit = pickframe snapshots[visible] x y axis
+fn pick x f32, y f32, axis int -> Hit = pickframe snapshots[visible] x y axis
 
 -- A slot may already belong to the next client while the previous frame is on screen.
 fn onscreen f ref Snapshot, k int -> bool = k >= 0 && f.showing[k] && f.ack[k].gen == clients[k].gen && !clients[k].gone && !clients[k].dropped && !clients[k].leaving
 
--- Prefer the deepest eligible group within the layer. Reverse order breaks ties.
-fn pickframe f ref Snapshot, x int, y int, axis int -> Hit = {
-  var best = -1
-  var layer = -1
-  var j = f.drawn
-  while j > 0 {
-    j = j - 1
-    let row = ref f.rows[j]
-    let t = ref row.tree
-    if x < int t.visx || y < int t.visy || x >= int t.visx + int t.visw || y >= int t.visy + int t.vish then continue
-    if row.embed || layer >= 0 && row.slot != layer then break
-    if axis < 0 then {
-      if !row.input then continue
-      best = j
-      break
-    }
-    let scroll = if axis == 0 then row.scrolly else row.scrollx
-    if row.input || scroll != 0 then layer = row.slot
-    if scroll != 0 && (best < 0 || f.rows[scroll - 1].tree.depth > f.rows[best].tree.depth) then best = scroll - 1
-  }
+-- The client's node in frame f a pick at x, y finds (store.pick), when
+-- that client is on screen.
+fn pickframe f ref Snapshot, x f32, y f32, axis int -> Hit = {
+  let best = store.pick f.frame x y axis
   if best >= 0 then {
-    let r = ref f.rows[best]
+    let r = ref f.frame.rows[best]
     if onscreen f r.slot then return placedhit f r
   }
   Hit { slot = -1 }
 }
 
-fn placedhit f ref Snapshot, r ref Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.w, f.h }
+fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet }
 
 -- Resolve the origin of a retained target even when it no longer wins
 -- the hit test. If the node was removed, its last placement supplies
 -- the coordinate space for the final leave or captured release.
 fn relocate f ref Snapshot, h Hit -> Hit = {
-  for i in 0..f.drawn {
-    let r = ref f.rows[i]
+  for i in 0..f.frame.drawn {
+    let r = ref f.frame.rows[i]
     if r.slot == h.slot && r.tree.node.id == h.node && r.lifetime == h.lifetime then return placedhit f r
   }
   h
@@ -1198,8 +747,8 @@ fn relocate f ref Snapshot, h Hit -> Hit = {
 
 -- Scroll the same live group, using its current viewport and offset.
 fn scrollnode h Hit -> int = {
-  let i = nodeof h.slot h.node
-  if i >= 0 && nodes[i].lifetime == h.lifetime && nodes[i].n.flags & NODE_SCROLL != 0 then i else -1
+  let i = store.nodeof h.slot h.node
+  if i >= 0 && store.nodes[i].lifetime == h.lifetime && store.nodes[i].n.flags & NODE_SCROLL != 0 then i else -1
 }
 
 fn shown c ref PeerCaps, displayed ref Snapshot, f Shown, duration u64 = {
@@ -1211,129 +760,63 @@ fn shown c ref PeerCaps, displayed ref Snapshot, f Shown, duration u64 = {
   }
 }
 
--- A row is one retained node. Glyph instances are expanded only into the bounded canvas batch.
-type Placed = rec
-  tree TreeNode,
-  slot int,
-  lifetime u64,
-  x int,
-  y int,
-  clip canvas.Clip,
-  resource int,
-  scrollx int,
-  scrolly int,
-  input bool,
-  dim bool,
-  embed bool
-
 type Ack = rec
   gen int,
   tail u64,
   owes bool,
   present bool
 
+-- A frame of the store's and what the clients have to do with it: the
+-- display's size in units, w by h, its tiles and live clients; whether
+-- the cursor is drawn and where, px, py in units; which clients it shows
+-- and what each is owed when it is shown (shown).
 type Snapshot = rec
-  id int,
-  rows buffer 28672 Placed,
-  drawn int,
+  frame store.Frame,
   tiles u32,
   clients u32,
   w u32,
   h u32,
-  scale u32,
   cursor bool,
-  px int,
-  py int,
+  px f32,
+  py f32,
   showing arr 7 bool,
-  ack arr 7 Ack,
-  faces arr 192 text.Face
+  ack arr 7 Ack
 
 global snapshots arr 2 Snapshot
 global visible int = 0
 
-fn compose id int, px int, py int, cursor bool, scale u32, inspect bool = {
-  let f = ref snapshots[id % 2]
-  f.id = id
-  f.scale = scale
-  f.w = mode.w
-  f.h = mode.h
-  f.px = px
-  f.py = py
-  f.cursor = cursor
-  f.tiles = u32 (tiles ())
-  f.clients = u32 (live ())
-  trim f.rows
-  stillmoving = 0
-  for k in 0..CLIENTS { if tiled k || shownby[k] != 0 then advance k id }
-  for k in 0..CLIENTS { if tiled k then placeclient f k (tileof k) (u32 (rank k)) }
-  f.drawn = f.rows.len
+-- Frame id frozen (store.Frame): every tiled client's scene placed in
+-- its tile, and under a CELL node of the home's the client it shows;
+-- then, for the inspector, a client the home does not show. tick is
+-- the display's tick the frame is shown at, where the scenes' motions
+-- are advanced to; scale is the display's pixels to a unit; px, py the
+-- pointer in units; and ux, uy how many units a pixel of the pointer's
+-- own is each way. A client that presented or asked for the next frame
+-- since the last one is told of this one, and no other.
+fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy f32, inspect bool = {
+  let s = id % 2
+  store.open snapshots[s].frame id scale ux uy
+  snapshots[s].w = mode.w
+  snapshots[s].h = mode.h
+  snapshots[s].px = px
+  snapshots[s].py = py
+  snapshots[s].cursor = cursor
+  snapshots[s].tiles = u32 (tiles ())
+  snapshots[s].clients = u32 (live ())
+  for k in 0..CLIENTS { if tiled k || store.mounts[k].node != 0 then store.advance k tick }
+  for k in 0..CLIENTS { if tiled k then store.place snapshots[s].frame k (tileof k) (u32 (rank k)) }
+  snapshots[s].frame.drawn = snapshots[s].frame.rows.len
   for k in 0..CLIENTS {
-    if inspect && clients[k].used && !clients[k].gone && !clients[k].dropped && hidden k then placeclient f k canvas.Clip { } TREE_NO_TILE
-    f.showing[k] = clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
-    f.ack[k] = Ack { clients[k].gen, clients[k].tail, clients[k].presented || clients[k].moved, clients[k].presented }
+    if inspect && clients[k].used && !clients[k].gone && !clients[k].dropped && hidden k then store.place snapshots[s].frame k paint.Clip { } TREE_NO_TILE
+    snapshots[s].showing[k] = clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
+    let answers = clients[k].presented || clients[k].asked
+    snapshots[s].ack[k] = Ack { clients[k].gen, clients[k].tail, answers, clients[k].presented }
     clients[k].presented = false
-    clients[k].moved = false
-  }
-  for i in 0..resourcecount {
-    let r = resources[i].r
-    if resources[i].used && r.kind == u32 FontResource then f.faces[i] = text.Face { int r.cellw, int r.cellh, int r.cellh, r.first, r.count }
+    clients[k].asked = false
   }
 }
 
 -- A tree record's tile for a client the home does not show.
 const TREE_NO_TILE u32 = 0xFFFFFFFF
-
--- Client k's tree into the tree object's records after those written,
--- from the origin of the clip tile, which is what is visible of it; under
--- a CELL node of the home's, the tree of the client it shows, a level
--- deeper, as the frame draws it.
-fn placeclient f ref Snapshot, k int, tile canvas.Clip, tileno u32 = {
-  var sp = 1
-  walks[0] = Walk { id = clients[k].rootfirst, ox = tile.x0, oy = tile.y0, k = tile, slot = k }
-  while sp != 0 {
-    sp = sp - 1
-    let e = walks[sp]
-    if e.id == 0 then continue
-    let i = node e.slot (u32 e.id)
-    let x = e.ox + int nodes[i].curx
-    let y = e.oy + int nodes[i].cury
-    let w = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hitw i else int nodes[i].n.w
-    let h = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hith i else int nodes[i].n.h
-    var tr = TreeNode { cell = clients[e.slot].cell, incarnation = clients[e.slot].incarnation, tile = tileno, x = wrap x, y = wrap y, depth = u32 e.depth, scrollx = nodes[i].cursx, scrolly = nodes[i].cursy, node = nodes[i].n }
-    let vx0 = max x e.k.x0
-    let vy0 = max y e.k.y0
-    let vx1 = min (x + w) e.k.x1
-    let vy1 = min (y + h) e.k.y1
-    if vx1 > vx0 && vy1 > vy0 then {
-      tr.visx = i32 vx0
-      tr.visy = i32 vy0
-      tr.visw = u32 (vx1 - vx0)
-      tr.vish = u32 (vy1 - vy0)
-    }
-    for t in 0..int nodes[i].n.textsize { tr.text[t] = nodes[i].text[t] }
-    let mount = nodes[i].n.kind == Cell && embedded e.slot (u32 e.id) >= 0
-    let scroll = tr.node.flags & NODE_SCROLL != 0
-    let sx = if scroll && tr.node.srcw > tr.node.w then f.rows.len + 1 else e.scrollx
-    let sy = if scroll && tr.node.srch > tr.node.h then f.rows.len + 1 else e.scrolly
-    push f.rows Placed { scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = x, y = y, clip = e.k, resource = int nodes[i].resource - 1, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, dim = e.dim, embed = mount }
-    var next = e
-    next.id = nodes[i].nextsibling
-    walks[sp] = next
-    sp = sp + 1
-    if nodes[i].n.kind == Group then {
-      var cl = e.k
-      if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = canvas.clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h)
-      walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, dim = e.dim }
-      sp = sp + 1
-    }
-    if nodes[i].n.kind == Cell then {
-      let s = embedded e.slot (u32 e.id)
-      if s >= 0 then {
-        walks[sp] = Walk { id = clients[s].rootfirst, ox = x, oy = y, k = canvas.clipto e.k x y w h, depth = e.depth + 1, slot = s, dim = e.dim || nodes[i].n.flags & NODE_DIM != 0 }
-        sp = sp + 1
-      }
-    }
-  }
-}
 
 fn cellof h Hit -> u32 = if h.slot >= 0 then clients[h.slot].cell else 0

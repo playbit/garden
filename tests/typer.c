@@ -1,4 +1,4 @@
-/* tests/typer: a client that types (docs/m5.md 6). One field, a rect that
+/* tests/typer: a client that types (docs/m5.md 6). One field, a box that
  * asks for input with a text node in it; a click gives it the focus, and
  * keys become characters through the runtime's keymap, backspace takes
  * one back, and the line is put again on every change. Every key message
@@ -45,7 +45,7 @@ static void put(const struct scene_node* n) {
 }
 
 static void text(
-    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint64_t color, const char* s, uint32_t n) {
+    uint32_t id, uint32_t parent, float x, float y, uint64_t color, const char* s, uint32_t n) {
     struct {
         struct scene_node n;
         char              text[SCENE_TEXT_MAX];
@@ -103,14 +103,14 @@ void cell_main(const struct sys_boot_info* boot) {
     struct scene_node n;
     memset(&n, 0, sizeof n);
     n.id = 1; /* the background */
-    n.kind = SCENE_NODE_RECT;
-    n.w = info.w;
-    n.h = info.h;
+    n.kind = SCENE_NODE_BOX;
+    n.w = (float)info.w;
+    n.h = (float)info.h;
     n.color = 0x3C002556247D23B0ULL;
     put(&n);
     memset(&n, 0, sizeof n);
     n.id = 2; /* the field */
-    n.kind = SCENE_NODE_RECT;
+    n.kind = SCENE_NODE_BOX;
     n.flags = SCENE_NODE_INPUT;
     n.x = 40;
     n.y = 60;

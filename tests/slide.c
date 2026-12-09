@@ -1,12 +1,18 @@
-/* tests/slide: motion in the compositor (docs/m4.md 6). A rect crosses the
+/* tests/slide: motion in the compositor (docs/m4.md 6). A box crosses the
  * tile in one second with ease-out, and a list of twenty lines scrolls up
  * inside a clipping group over two seconds. The client puts the two
- * records, presents once and then only reads frame messages, one per
- * frame of the motion, checking that their numbers are consecutive and
- * their times a period apart; then it puts the rect at its target without
- * motion and presents, so that the frame's hash can be held against the
+ * records and presents once, which one FRAME answers. The compositor
+ * draws the motion by itself and tells nobody of its frames, so the
+ * client asks for each frame it wants to hear of (SCENE_MSG_NEXT) for
+ * 2.2 seconds: it hears of the frames drawn after each asking came, no
+ * frame twice, and its line says how many it heard of how many were
+ * drawn, how far apart at most, and how many whose number and time
+ * disagree with the one before's, which is so many periods later as its
+ * number is higher. Then it puts the box at its target without motion
+ * and presents, so that the frame's hash can be held against the
  * motion's last. With frames=<n> the dumps make every present late, so
- * the times are checked in a run without them:
+ * the count of times that disagree is read in a run without them, where
+ * it is 0:
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/slide.bin
  * _build/apps/gpu.bin
  *   ./run.sh compositor=0 gpu=2 frames=125 _build/apps/compositor.g.bin _build/tests/slide.bin
@@ -15,7 +21,7 @@
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
 #define LINES    20
-#define LINE_H   28  /* a line's pitch; the rect is 24 */
+#define LINE_H   28  /* a line's pitch; the box is 24 */
 #define LIST_H   200 /* the group's clip */
 #define MOVER_W  120
 #define MOVER_H  80
@@ -59,10 +65,9 @@ static void put(const struct scene_node* n) {
     }
 }
 
-static void rect(
-    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t color) {
+static void box(uint32_t id, uint32_t parent, float x, float y, float w, float h, uint64_t color) {
     struct scene_node n;
-    node(&n, id, parent, SCENE_NODE_RECT);
+    node(&n, id, parent, SCENE_NODE_BOX);
     n.x = x;
     n.y = y;
     n.w = w;
@@ -71,15 +76,19 @@ static void rect(
     put(&n);
 }
 
-static uint64_t present_and_wait(void) {
+static uint64_t present_and_wait_reply(union scene_reply* reply) {
     if (cell_present() != 0) {
         fail("PRESENT");
     }
-    union scene_reply reply;
-    if (cell_scene_event(&reply) != SCENE_MSG_FRAME) {
+    if (cell_scene_event(reply) != SCENE_MSG_FRAME) {
         fail("the compositor refused something");
     }
-    return reply.frame.frame;
+    return reply->frame.frame;
+}
+
+static uint64_t present_and_wait(void) {
+    union scene_reply reply;
+    return present_and_wait_reply(&reply);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -87,9 +96,9 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_scene_open(boot, &info) != 0) {
         fail("opening the scene: run with compositor=0 and the compositor first");
     }
-    uint32_t list_w = info.w - 80;
-    rect(1, 0, 0, 0, info.w, info.h, 0x3C00236523652365ULL);    /* the background */
-    rect(2, 0, 0, 40, MOVER_W, MOVER_H, 0x3C002D6E35D53967ULL); /* the mover, at the left */
+    float list_w = (float)(info.w - 80);
+    box(1, 0, 0, 0, (float)info.w, (float)info.h, 0x3C00236523652365ULL); /* the background */
+    box(2, 0, 0, 40, MOVER_W, MOVER_H, 0x3C002D6E35D53967ULL); /* the mover, at the left */
     struct scene_node g; /* the list: a clipping group, its lines below its edge */
     node(&g, 3, 0, SCENE_NODE_GROUP);
     g.flags = SCENE_NODE_SCROLL; /* the wheel scrolls it too (docs/m5.md 4) */
@@ -97,16 +106,15 @@ void cell_main(const struct sys_boot_info* boot) {
     g.y = 160;
     g.w = list_w;
     g.h = LIST_H;
-    g.src_w = list_w;
-    g.src_h = LINES * LINE_H;
+    g.content_w = list_w;
+    g.content_h = LINES * LINE_H;
     put(&g);
     const uint8_t* font = cell_font();
     for (uint32_t i = 0; i < LINES; i++) {
-        rect(
-            10 + i,
+        box(10 + i,
             3,
             0,
-            (int32_t)(i * LINE_H),
+            (float)(i * LINE_H),
             list_w,
             24,
             i % 2 == 0 ? 0x3C0035452F592C07ULL : 0x3C0037F632CD304EULL);
@@ -116,7 +124,7 @@ void cell_main(const struct sys_boot_info* boot) {
         } line;
         node(&line.n, 40 + i, 3, SCENE_NODE_TEXT);
         line.n.x = 8;
-        line.n.y = (int32_t)(i * LINE_H + 4);
+        line.n.y = (float)(i * LINE_H + 4);
         line.n.color = 0x3C003C003C003C00ULL;
         memcpy(line.n.resource, font, sizeof line.n.resource);
         memcpy(line.text, "Line ", 5);
@@ -133,75 +141,72 @@ void cell_main(const struct sys_boot_info* boot) {
     /* The two motions: the mover to the right edge in a second, easing
      * out; the list up by what does not fit, over two seconds. */
     struct scene_node m;
-    node(&m, 2, 0, SCENE_NODE_RECT);
-    m.x = (int32_t)(info.w - MOVER_W);
+    node(&m, 2, 0, SCENE_NODE_BOX);
+    m.x = (float)(info.w - MOVER_W);
     m.y = 40;
     m.w = MOVER_W;
     m.h = MOVER_H;
     m.color = 0x3C002D6E35D53967ULL;
-    m.flags = SCENE_NODE_ANIMATE;
+    m.curve = SCENE_CURVE_EASE_OUT;
     m.duration_ms = 1000;
-    m.easing = SCENE_EASE_OUT;
     put(&m);
-    g.flags = SCENE_NODE_ANIMATE | SCENE_NODE_SCROLL;
+    g.curve = SCENE_CURVE_LINEAR;
     g.duration_ms = 2000;
-    g.easing = SCENE_EASE_LINEAR;
-    g.scroll_y = -(int32_t)(LINES * LINE_H - LIST_H);
+    g.scroll_y = -(float)(LINES * LINE_H - LIST_H);
     put(&g);
-    if (cell_present() != 0) {
-        fail("PRESENT");
-    }
-    uint64_t expected =
-        (2000ull * 1000000 + info.period_ns - 1) / info.period_ns; /* the list's frames */
-    uint64_t last_frame = 0;
-    uint64_t last_ns = 0;
-    uint64_t off = 0; /* frames whose time is not a period after the one before, within 2 ms */
-    uint64_t min_us = 0;
-    uint64_t max_us = 0;
-    for (uint64_t i = 0; i < expected; i++) {
-        union scene_reply reply;
+    /* The present is answered once, with the frame that first holds it.
+     * After that the compositor draws the motion by itself and tells
+     * nobody: a frame is heard of only when it is asked for. */
+    union scene_reply reply;
+    uint64_t          first = present_and_wait_reply(&reply);
+    uint64_t          first_ns = reply.frame.shown_ns;
+    uint64_t          period_ns = reply.frame.period_ns;
+    uint64_t          last_frame = first;
+    uint64_t          last_ns = first_ns;
+    uint64_t          heard = 0;
+    uint64_t          off = 0;   /* frames whose number and time do not agree, within 2 ms */
+    uint64_t          apart = 0; /* the most ticks between two frames heard */
+    while (last_ns - first_ns < 2200ull * 1000000) {
+        if (cell_next() != 0) {
+            fail("NEXT");
+        }
         if (cell_scene_event(&reply) != SCENE_MSG_FRAME) {
             fail("the compositor refused a motion");
         }
-        if (i != 0) {
-            if (reply.frame.frame != last_frame + 1) {
-                fail("the frame numbers are not consecutive");
-            }
-            uint64_t us = (reply.frame.shown_ns - last_ns) / 1000;
-            uint64_t period_us = reply.frame.period_ns / 1000;
-            if (us + 2000 < period_us || us > period_us + 2000) {
-                off++;
-            }
-            if (min_us == 0 || us < min_us) {
-                min_us = us;
-            }
-            if (us > max_us) {
-                max_us = us;
-            }
+        if (reply.frame.frame <= last_frame) {
+            fail("a frame heard twice");
         }
-        if (i < REPORTED || i + 1 == expected) {
+        uint64_t frames = reply.frame.frame - last_frame;
+        uint64_t ns = reply.frame.shown_ns - last_ns;
+        if (ns + 2000000 < frames * period_ns || ns > frames * period_ns + 2000000) {
+            off++;
+        }
+        if (frames > apart) {
+            apart = frames;
+        }
+        if (heard < REPORTED) {
             SAY("slide: frame ");
             put_u64(reply.frame.frame);
             SAY(" at ");
             put_u64(reply.frame.shown_ns / 1000);
             SAY(" us\n");
         }
+        heard++;
         last_frame = reply.frame.frame;
         last_ns = reply.frame.shown_ns;
     }
     SAY("slide: ");
-    put_u64(expected);
-    SAY(" frames of motion, numbers consecutive; intervals ");
-    put_u64(min_us);
-    SAY(" to ");
-    put_u64(max_us);
-    SAY(" us, ");
+    put_u64(heard);
+    SAY(" frames heard of ");
+    put_u64(last_frame - first);
+    SAY(" drawn, each asked for, at most ");
+    put_u64(apart);
+    SAY(" apart; ");
     put_u64(off);
-    SAY(" off the period by more than 2 ms\n");
+    SAY(" whose number and time disagree by more than 2 ms\n");
     /* The mover put at its target without motion: the same frame as the last. */
-    m.flags = 0;
+    m.curve = SCENE_CURVE_NONE;
     m.duration_ms = 0;
-    m.easing = 0;
     put(&m);
     uint64_t rest = present_and_wait();
     SAY("slide: the mover at its target without motion, frame ");

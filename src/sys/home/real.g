@@ -654,6 +654,7 @@ fn entry parent int, kind data.EntryKind, name str, sig str, about str -> int = 
 fn readshow t str = {
   data.nodecomment = buffer 512 byte
   data.nodetext = buffer 16384 byte
+  data.nodeserial = data.nodeserial + 1
   var known = false
   for r in 0..data.nrefs { if data.refs[r].dir == data.RefersTo then known = true }
   var s = 0

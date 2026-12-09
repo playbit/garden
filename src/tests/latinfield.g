@@ -73,10 +73,12 @@ fn main = {
 -- sides. The payload has many more bytes than the line has scene units.
 -- A refused replacement leaves the previously accepted payload intact.
 fn hitbounds = {
-  use std.scene.host std.scene std.ui
+  use std.scene std.scene.host std.ui
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
+  scene.store.setperiod host.mode.period
   host.clients[0] = host.Client { used = true, gen = 1 }
-  for _ in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
+  scene.store.stamps[0] = scene.store.Stamp { gen = 1 }
+  scene.store.make 0
   let o = ref ui.outs[ui.nout - 1]
   let bytes = ui.payload o
   var n = o.n
@@ -87,28 +89,28 @@ fn hitbounds = {
   n.flags = scene.NODE_INPUT
   n.textsize = u32 bytes.len
   var supplied = copy bytes
-  assert host.put 0 n supplied 0 == scene.NoReason
+  assert scene.store.put 0 n supplied 0 scene.NoReason == scene.NoReason
   store supplied 0 (u32 std.text.inter.GLYPHS)
-  host.compose 1 0 0 false 2 false
+  host.compose 1 1 0 0 false 1 1 1 false
   let frame = ref host.snapshots[1]
-  let right = 10 + int n.w
-  let bottom = 20 + int n.h
+  let right = 10 + n.w
+  let bottom = 20 + n.h
   assert (host.pickframe frame 10 20 (-1)).node == 1
-  assert (host.pickframe frame (right - 1) (bottom - 1) (-1)).node == 1
-  assert (host.pickframe frame 9 20 (-1)).slot < 0
+  assert (host.pickframe frame (right - 0.25) (bottom - 0.25) (-1)).node == 1
+  assert (host.pickframe frame 9.75 20 (-1)).slot < 0
   assert (host.pickframe frame right 20 (-1)).slot < 0
-  assert (host.pickframe frame 10 19 (-1)).slot < 0
+  assert (host.pickframe frame 10 19.75 (-1)).slot < 0
   assert (host.pickframe frame 10 bottom (-1)).slot < 0
-  assert host.put 0 n bytes 1 == scene.BadText
-  assert host.put 0 n supplied 0 == scene.BadSource
-  let stored = ref host.nodes[host.node 0 n.id]
+  assert scene.store.put 0 n bytes 1 scene.NoReason == scene.BadText
+  assert scene.store.put 0 n supplied 0 scene.NoReason == scene.BadSource
+  let stored = ref scene.store.nodes[scene.store.node 0 n.id]
   for j in 0..bytes.len { assert stored.text[j] == bytes[j] }
-  n.srch = u32 (2 * std.text.variation.ONE + 1)
-  assert host.put 0 n bytes 0 == scene.BadSource
-  n.srch = o.n.srch
+  n.weight = u32 (2 * std.text.variation.ONE + 1)
+  assert scene.store.put 0 n bytes 0 scene.NoReason == scene.BadSource
+  n.weight = o.n.weight
   n.resource[0] = n.resource[0] ^ 1
-  assert host.put 0 n bytes 0 == scene.BadResource
-  print "latinfield: final row " n.w "x" n.h ", four hit edges and malformed placement refusals passed\n"
+  assert scene.store.put 0 n bytes 0 scene.NoReason == scene.BadResource
+  print "latinfield: final row " (int n.w) "x" (int n.h) ", four hit edges and malformed placement refusals passed\n"
 }
 
 -- A missing combining glyph still belongs to its Latin base. Rejected

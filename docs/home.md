@@ -55,9 +55,8 @@ sidebar goes first, and the panel only once the sidebar is gone, and a
 toggle does nothing while the window has no room for its side. While
 the panel is not shown the keys are the browser's; a character typed
 brings back a panel its toggle collapsed, and is dropped where the
-window has no room for one. Corners are square and all text
-is the kit's one font (section 5): the compositor draws no round corner
-and no other face.
+window has no room for one. All text is the kit's one font (section 5):
+the compositor draws no other face.
 
 - **The top bar**, left to right: the sidebar's toggle, an upright
   rectangle outlined in white and filled while the sidebar is
@@ -396,8 +395,9 @@ values, no map type, and strings are slices of bytes. So:
   for sizes and first to last for places. Nothing walks by recursion.
 - There are no callbacks. A control's call returns what happened to it
   since the last description, one click at a time, the later clicks
-  waiting for the descriptions after it: `let p = std.ui.press k box`,
-  then `if p.clicked then ...`. A waiting click is read by its press's
+  waiting for the descriptions after it: `std.ui.press k box { p => ... }`
+  gives it to the block that describes the press's children, and returns
+  it. A waiting click is read by its press's
   key, after the clicks before it took effect, so a list whose rows a
   click can change keys them (`std.ui.key`).
 - An element's identity is a 64-bit key: its parent's key mixed with
@@ -412,11 +412,12 @@ ring is of `scene`.
 
 **Elements.** Four kinds:
 
-- `box`: a row or a column of children. It has padding, a gap between
-  children, how the children are placed along and across it, a fill
-  colour, and optionally clips or scrolls its content. A box that
-  scrolls is the compositor's scroll group: the wheel moves it with no
-  round trip to Home.
+- `box`: a row or a column of children, which a block describes
+  (`std.ui.box b { ... }`; `std.ui.rect b` has none). It has padding, a
+  gap between children, how the children are placed along and across
+  it, a fill colour, and optionally clips or scrolls its content. A box
+  that scrolls is the compositor's scroll group: the wheel moves it with
+  no round trip to Home.
 - `text`: a run of text in the kit's font and a colour. It may wrap to
   the width it is given, one scene node a line.
 - `icon`: one image of the icon atlas.
@@ -428,16 +429,89 @@ ring is of `scene`.
   only where Home shows it (docs/m4.md 1, "The forest").
 
 **Sizes.** Each axis of an element is `fixed n`, `hug` (its content's
-size) or `fill` (a share of what the parent has left).
+size) or `fill` (a share of what the parent has left). A box may name
+a minimum and a maximum for each, which its size stays within
+whichever way it got it. Of the children that share, those whose even
+share is past a maximum or short of a minimum are given that first and
+the others share the rest; where they leave room, the parent's
+alignment along its axis places them in it, so a column of at most 720
+units centres in a wider row.
+
+**Lists.** `std.ui.list k b n rowh { i => ... }` is a column that
+scrolls, of `n` rows each `rowh` high. Its block describes one row as
+one box and is run for the rows in view and eight before and after
+them: the room of the others is left empty, so a list costs what its
+view does, whatever `n` is. The compositor scrolls it without the
+program, and the kit asks to be described again only when the rows in
+view are no longer the ones it described. `std.ui.rowto i` before a
+list scrolls it, as little as shows it, to have row `i` in view, when
+the list is laid out, so also one that was not shown before. A list is
+at most 16,777,216 units long, 699,050 rows of 24, what a scene's
+numbers go to: past it the log says how many rows are not shown. The
+source browser's columns are lists: a row picked by a key or from a
+link is brought into view so, and its column with it by `std.ui.reveal`.
+
+**Kept blocks.** `std.ui.memo k version b { ... }` is a box whose
+children are kept: the block is not run again while `version` is what
+it was at the description before, and the elements it described then
+stand in its place, laid out and compared afresh, so nothing of theirs
+is sent. `version` is the program's word for everything the block
+reads. The block is run all the same while a press holds something in
+it, or the pointer is on a press in it that watches it, or a field in
+it has the keys or is to take them,
+when keys wait to be read, when a list asked for rows or a scrolled
+list in it has lost its node, and when it holds rich text, which is
+shaped anew at each description. A block at
+whose end the description had run out of room for text or elements is
+not kept: what it described may be short, and the next description may
+have the room. A function's
+code in the source browser is kept, by its text, the count of its
+references, the width it wraps to and the count of elements before it,
+which is where its lines stop.
+
+**Motion.** A box with a `curve` (and a duration, and for a spring a
+bounce) reaches the place, size, corners and colours a later
+description gives it by that curve (cell/scene.h, "Motion"), and takes
+what is in it along: it is a group of its own in the scene, which the
+compositor moves while the program sleeps. Such a box may say where it
+comes in from when a description first has it (`enterx`, `entery`) and
+where it goes out to when one no longer does (`exitx`, `exity`), in
+units from its place. It goes out by itself: the kit puts it there
+with the flag that has the compositor take it when it has come to
+rest, and forgets it. A cell's picture in it goes at once, since a
+cell has one. A box shown again while it goes out comes in anew
+beside the one going. A box that moves and also scrolls is two groups,
+the one that moves around the one that scrolls, so that its own
+colour stays while its content scrolls.
+
+**States.** A press may say how it looks while the pointer is on it and
+while a button holds it: its box's `hover` and `pressed` colours, those
+of a box in it, and `std.ui.states hover pressed` after a text or an
+icon in it, which gives a text that colour and an icon its other one.
+The scene shows them (cell/scene.h, "States"). Such a press is a group
+of its own whose nodes show their states together, and the compositor
+goes from one look to the other by the box's curve as the pointer comes
+and goes and the button goes down and up. A press is hovered while the
+pointer is on anything in it, another press too, and pressed while a
+button holds one. A look named in no press is none. The looks go as
+records of their own after a description's nodes, only those that are
+not the ones last sent. Every press takes input quietly: the
+compositor tells the program of the buttons, and not of the pointer's
+coming, going and moving, so the pointer crossing a client's window
+costs that program no turn (a program that owns its display, as Home
+does, is woken to draw the cursor, and no longer describes its window
+for it). A press whose box says `watch` is told, and its `Press` says
+`hovered`: the cell page names the tool the pointer is on that way.
 
 **A frame.** The program's loop is two lines: while `std.ui.due ()` says
 something changed and the last frame is on screen, `std.ui.frame` runs the
 block that describes the window; otherwise `std.ui.handle` takes the next
 message from the compositor.
 
-1. Inside the block the program calls `std.ui.open` and `std.ui.close`,
-   `std.ui.text`, `std.ui.para`, `std.ui.icon`, `std.ui.rule` and the controls made of
-   them (`std.ui.press`, `std.ui.field`).
+1. Inside the block the program calls `std.ui.box`, each with a block
+   for its children, `std.ui.text`, `std.ui.para`, `std.ui.icon`,
+   `std.ui.rule` and the controls made of them (`std.ui.press`,
+   `std.ui.field`).
 2. A click read during a description that changes what was already
    described calls `std.ui.again`, and the block runs once more before
    anything is sent.
@@ -452,15 +526,19 @@ hint, and a window taken from a Channel the program was handed
 (`std.ui.givekeys`, `std.ui.takekeys`), as when it starts an app, so that a game
 has the keys without a click.
 
-**Scene nodes.** A box with a colour is a RECT; a box that clips or
-scrolls is a GROUP holding its content; text is a TEXT node a line; an
-icon is an IMAGE node; a cell's picture is a CELL node, known by the
-cell and not by its place, so that a picture that moves is one node.
+**Scene nodes.** A box with a colour or a border is a BOX, its corners
+`radius` round; a box that clips or scrolls is a GROUP holding its
+content; text is a TEXT node a line; an icon is a BOX that its image
+fills; a cell's picture is a CELL node, its corners the box's radius
+round, known by the cell and not by its place, so that a picture that
+moves is one node.
 Nodes are flat under the nearest group, at
 places relative to it, their order the order of the calls, so the scene
-is never deeper than the scroll groups nest (`SCENE_DEPTH_MAX` is 32).
-Only a pressable's RECT asks for input, so a press on its label lands on
-it. A node whose record did not change is not sent again, and a node
+is never deeper than the boxes that clip, scroll or move and the
+presses that have looks nest (`SCENE_DEPTH_MAX` is 32).
+Only a pressable's BOX asks for input, so a press on its label lands on
+it, and it asks quietly (`SCENE_NODE_QUIET`) unless the press watches
+the pointer. A node whose record did not change is not sent again, and a node
 keeps the order it was last sent with while that still puts it after
 its predecessor, so that one new node does not move every node after
 it. The kit waits for the compositor's FRAME before it writes past what
@@ -468,8 +546,9 @@ the ring has room for. A description of 2,000 elements is built, laid
 out and reconciled in 2.6 to 2.7 ms when all of it is new and in half a
 millisecond when nothing changed (docs/measurements/home-kit.md).
 
-**Input.** The kit turns POINTER messages into which key is under the
-pointer, which is held and which was clicked, SCROLLED into a scroll
+**Input.** The kit turns POINTER messages into which key is held and
+which was clicked, and for a press that watches which is under the
+pointer, SCROLLED into a scroll
 box's offset, and KEY messages into characters by a table of the US
 layout (the compositor sends key codes; a held key repeats, and the kit
 takes a repeat as a press). One element has the keys: the field that was last pressed,
@@ -587,8 +666,8 @@ Labels and fixed-column controls use the 11-unit Departure Mono atlas.
 Their widths and fallback characters come from `std.text.departure`.
 
 **Icons.** The 16-unit icons of the design in one atlas image, drawn 4
-pixels to a unit (`tools/ui-assets/`), each an IMAGE node of 16 units
-whose source is its 64-pixel cell: the compositor scales it to the
+pixels to a unit (`tools/ui-assets/`), each a BOX of 16 units whose
+image paint's source is its 64-pixel cell: the compositor scales it to the
 display's pixels, so an icon is as sharp as the display at any scale up
 to 4.
 
@@ -597,18 +676,21 @@ node, a ring of 1 MiB, a scene 32 deep. The kit's: 4096 elements and
 262,144 bytes of text a description. Past the elements or the nodes
 what was described last is not shown, and the log says so; a
 description never ends the program for its length. What is described
-last in Home is the thread panel, so Home's lists of any length, the
-columns' rows and a page's lines, stop while the panel has room, by the
-count of elements so far (`sys.home.source`, ROWSTOP and PAGESTOP),
-and say what they left out. The thread panel budgets both physical lines and wrapped scene packets for
+last in Home is the thread panel. A column's rows are a list, which
+describes the rows in view however many the namespace has; a page's
+lines stop while the panel has room, by the count of elements so far
+(`sys.home.source`, PAGESTOP), and the page says what it left out. The thread panel budgets both physical lines and wrapped scene packets for
 each message, reserving room for the composer. It shows the
 newest messages that fit and reports how many earlier messages it omitted.
-The largest namespace of `src/` today, 366
-entries, is shown whole.
 
-**What the compositor does not draw**, and so Home does without: round
-corners, strokes (a rule is a thin RECT), and opacity of a group.
-[The plan that changes this](ui_plan.md)
+**Corners.** The design's: a row and a button 3 units round, a card and
+a cell's picture 6, a bubble and the composer 16, the composer's chip 12
+(`sys.home.look`). A button's outline is its box's border.
+
+**What the compositor does not draw yet**, and so Home does without: a
+rounded clip of a group, so what scrolls in a card is cut square at the
+card's corners, and opacity of a group.
+[The plan that changes this](ui_plan.md) · [The gallery](../src/sys/ui_gallery.g)
 
 ## 6) Home's reach
 
@@ -638,7 +720,7 @@ compositor.
 
 Home's UI applies retained-node changes locally. The display loop composes
 one bounded frame with the client's original node identities, scroll
-positions and clips. The canvas paints its rows. Once shown, the same rows
+positions and clips. The painter draws its rows. Once shown, the same rows
 supply input targets and inspector geometry. Frame replies carry the client
 tail captured at composition. The previous frame survives through readback.
 
@@ -646,8 +728,9 @@ tail captured at composition. The previous frame survives through readback.
 flowchart LR
   UI["Home UI"] --> Host["std.scene.host"]
   Client["Remote scene client"] --> Host
-  Host --> Frame["Composed frame"]
-  Frame --> Paint["std.canvas"]
+  Host --> Store["std.scene.store"]
+  Store --> Frame["Composed frame"]
+  Frame --> Paint["std.paint"]
   Frame --> Pick["Home input routing"]
   Frame --> Tree["Inspection object"]
   Paint --> Present["Home presents"]
