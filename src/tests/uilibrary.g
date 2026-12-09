@@ -1179,7 +1179,10 @@ fn leaves = {
 -- What a kept block stands with: a line cut to its width keeps its
 -- dots and a box its paint, so a description that keeps it sends
 -- nothing; a list in it is asked for rows when the window grows; and a
--- field in it takes the keys a grab gives it.
+-- field in it takes the keys a grab gives it. That description runs
+-- the block twice: for the grab, and once more for the room the field
+-- has, which the layout says the first time it has the keys
+-- (std.ui.edit.roomed).
 fn stands = {
   use std.ui std.scene
   mode = 6
@@ -1216,7 +1219,9 @@ fn stands = {
   assert runs == 1 && ui.focus == 0
   grabs = true
   frame ()
-  assert runs == 2 && ui.focus != 0
+  assert runs == 3 && ui.focus != 0
+  frame ()
+  assert runs == 4 && ui.focus != 0
   ui.letgo ()
   print "uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys\n"
 }
