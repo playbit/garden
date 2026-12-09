@@ -17,14 +17,15 @@ global format u16
 global received buffer 256 byte
 
 -- The field that asked for the paste that waits: what had the keys at
--- the chord, which was it, and its length and selection then; whether
--- it is the composer, and then the thread it wrote in and its text.
+-- the chord, which was it, its length, its selection and its version
+-- then, and how many edits the kit had made (std.ui.edit.edits);
+-- whether it is the composer, and then the thread it wrote in.
 global holder u64
 
 global requested std.ui.Field
+global made int
 global composer bool
 global thread int
-global was arr DRAFT byte
 
 -- The field worked on asks for a paste, its chord's ticket given: in
 -- the block of that field's own call, where std.ui.edit.ed is what the
@@ -36,20 +37,22 @@ fn requestpaste ticket u32 = {
   signin.pasting = true
   gesture = ticket
   holder = ui.focus
-  requested = ui.Field { id = edit.ed.key, len = edit.ed.len, caret = edit.ed.head, anchor = edit.ed.anchor }
+  requested = ui.Field { id = edit.ed.key, len = edit.ed.len, caret = edit.ed.head, anchor = edit.ed.anchor, version = edit.ed.version }
+  made = edit.edits
 }
 
 fn draftpaste ticket u32 = {
   requestpaste ticket
   composer = true
   thread = current
-  for i in 0..requested.len { was[i] = drafttext[i] }
 }
 
 -- Whether f is the field that asked for the paste that waits, as it
--- was then: it has the keys still, and its length and its selection
--- are what they were.
-fn asked f ref std.ui.Field -> bool = holder != 0 && holder == std.ui.focus && requested.id == f.id && requested.len == f.len && requested.caret == f.caret && requested.anchor == f.anchor
+-- was then: it has the keys still, its length and its selection are
+-- what they were, and neither the kit nor Home has written a field's
+-- text since, so a text edited back to the same length is not taken
+-- for the one the paste was asked into.
+fn asked f ref std.ui.Field -> bool = holder != 0 && holder == std.ui.focus && requested.id == f.id && requested.len == f.len && requested.caret == f.caret && requested.anchor == f.anchor && requested.version == f.version && made == std.ui.edit.edits
 
 -- What a field copied or cut, which the next pump publishes.
 global copytext buffer DRAFT byte
@@ -144,7 +147,7 @@ fn reply out ref std.clipboard.Link, packet str = {
     }
   } else if h.item == item && h.format == format && h.op == clipboard.END_DATA then {
     if composer then {
-      if asked (ref draft) && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current && data.same was[0..requested.len] drafttext[0..draft.len] then {
+      if asked (ref draft) && panelshown && !signin.dialog && sharing.phase == sharing.Closed && current == thread && !data.concluded current then {
         let _ = std.ui.paste (ref draft) drafttext received
       }
     } else if signin.dialog && !signin.pending && signin.editing () then {

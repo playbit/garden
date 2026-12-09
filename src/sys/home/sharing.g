@@ -122,6 +122,7 @@ fn validate = {
   trim message
   if !real.queue real.AskPreview generation "" root "" then {
     phase = Entry
+    wantkeys = true
     note "Home is busy. Review this hash again."
   }
   std.ui.again ()
@@ -173,6 +174,7 @@ fn answer a real.Ask, result int, text str, err str = {
   } else if a.kind == real.AskPreview && phase == Checking then {
     if result != 0 then {
       phase = Entry
+      wantkeys = true
       note (if err.len > 0 then err else "This hash does not identify a runnable function.")
     } else {
       localprogram = text.len > 0
