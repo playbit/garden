@@ -10,7 +10,7 @@
 -- run: scenescopes: with 17 rounded groups in the first of two tiles the second kept its corners, a group inside two rounded clips that had no picture was cut by those two, in a tile by the tile's corners, with the picture of a group in it, whose rows kept the corners they had, a picture whose group is itself inside two clips in it losing those two's corners, as one that draws nothing was, and a tile inside two rounded clips was a picture they cut, or without one kept its own corners and the nearer clip's
 -- run: scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box <n> millionths, and a node a put gave another parent was there at once
 -- run: scenescopes: a group that does not clip, of no height or of no width, had no rounded clip, and its box was picked, while a spring had its width under zero in <n> frames, and the box of one that clips was picked in none of the <n> its width was under zero in
--- run: scenescopes: a group at no opacity inside two rounded clips kept its picture and its corners for the pointer, a group at a half after it had its own, a rounded group inside two kept its picture under a group at none, where a box over that picture gave a group at a half around both none, and over one, where its picture showed nothing and gave such a group none either, and around the picture of another such group at none, and an opacity with no picture was put once on a picture that has one in it and once on the picture after
+-- run: scenescopes: a group at no opacity inside two rounded clips kept its picture and its corners for the pointer, a group at a half after it had its own, a rounded group inside two kept its picture under a group at none, where a box over that picture gave a group at a half around both none, and over one, where its picture showed nothing and gave such a group none either, and around the picture of another such group at none, one at a half on which nothing shows was at none, a box that does not show widened no such picture, and an opacity with no picture was put once on a picture that has one in it and once on the picture after
 -- run: scenescopes: two half-opaque boxes that overlap under a half-opaque group were one picture at half, and two that do not were each drawn at half with no picture
 -- run: scenescopes: a group's rounded clip cut its corners, its radii of 1000 cut to half its side, one inside another cut what the other left, and one inside two was a picture that all three cut, for the pointer too
 -- run: scenescopes: a frame with no such group made no target, and an opacity on a box, a group's color beyond its alpha and the radii of a group that does not clip were refused
@@ -354,9 +354,13 @@ fn unclipped = {
 -- and over one, where its picture, in which nothing shows, is at no
 -- opacity itself and as little to a group at a half around it; and it
 -- keeps its picture when all that is in it is the picture of another
--- such group at 0. And an opacity that has no picture is put on the
--- pictures in its group, each once: one with a picture in it, and the
--- one after that.
+-- such group at 0. One with an opacity of its own, a half, on which
+-- nothing shows is at none as well, and with a box that shows its
+-- picture is that box's, no wider for a box in it under a group at 0,
+-- before the box or after it: a box over where the first would be
+-- gives a group at a half around both no picture. And an opacity that
+-- has no picture is put on the pictures in its group, each once: one
+-- with a picture in it, and the one after that.
 fn spared = {
   use std.scene std.scene.store
   assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
@@ -398,12 +402,27 @@ fn spared = {
   assert frame.scopen == 2 && frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1 && frame.scopes[1].used && frame.scopes[1].forced
   assert store.pick frame 12.5 12.5 (-1) < 0 && store.pick frame 50.5 50.5 (-1) >= 0
   cleared ()
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 100, h = 100, radii = scene.round 2 }
+  assert putin 1 scene.Node { id = 7, parent = 2, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 3, parent = 7, kind = scene.Group, x = 10, y = 10, w = 80, h = 80, radii = scene.round 30, flags = scene.NODE_OPACITY, color = HALF }
+  assert putin 1 scene.Node { id = 5, parent = 3, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 1 scene.Node { id = 4, parent = 5, kind = scene.Box, x = 50, y = 30, w = 20, h = 20, color = WHITE }
+  assert putin 1 scene.Node { id = 8, parent = 7, kind = scene.Box, order = 1, x = 65, y = 40, w = 30, h = 20, color = WHITE }
+  placed 1 477
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 1 && frame.rows[frame.rows.len - 1].fade == 0.5
+  assert putin 1 scene.Node { id = 6, parent = 3, kind = scene.Box, order = 1, y = 30, w = 20, h = 20, color = WHITE }
+  assert putin 1 scene.Node { id = 9, parent = 3, kind = scene.Group, order = 2, flags = scene.NODE_OPACITY }
+  assert putin 1 scene.Node { id = 10, parent = 9, kind = scene.Box, x = 30, y = 30, w = 20, h = 20, color = WHITE }
+  placed 1 478
+  assert frame.scopen == 1 && frame.scopes[0].used && frame.scopes[0].forced && frame.scopes[0].fade == 0.75 && frame.scopes[0].px == 10 && frame.scopes[0].pw == 20 && frame.targetbytes == 32768
+  cleared ()
   nested 1
   placed 1 474
   assert frame.scopen == 3 && frame.scopes[0].used && frame.scopes[1].used && frame.scopes[2].used
   assert frame.scopes[0].fade == 0.75 && frame.scopes[1].fade == 0.5 && frame.scopes[2].fade == 0.75 && frame.scopes[2].px == 54 && frame.scopes[2].pw == 15
   cleared ()
-  print "scenescopes: a group at no opacity inside two rounded clips kept its picture and its corners for the pointer, a group at a half after it had its own, a rounded group inside two kept its picture under a group at none, where a box over that picture gave a group at a half around both none, and over one, where its picture showed nothing and gave such a group none either, and around the picture of another such group at none, and an opacity with no picture was put once on a picture that has one in it and once on the picture after\n"
+  print "scenescopes: a group at no opacity inside two rounded clips kept its picture and its corners for the pointer, a group at a half after it had its own, a rounded group inside two kept its picture under a group at none, where a box over that picture gave a group at a half around both none, and over one, where its picture showed nothing and gave such a group none either, and around the picture of another such group at none, one at a half on which nothing shows was at none, a box that does not show widened no such picture, and an opacity with no picture was put once on a picture that has one in it and once on the picture after\n"
 }
 
 -- In scene 1 two rounded groups, one in the other, and in them a

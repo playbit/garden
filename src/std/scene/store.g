@@ -2038,10 +2038,11 @@ fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
 -- which shows nothing. A row or a picture that a group at opacity 0
 -- in it left nothing of is none of the things, but for the scope of a
 -- rounded clip inside two others, whose picture cuts the pointer
--- whatever shows: a picture of that kind in which nothing shows is
--- itself at no opacity, and so none of the things of a group around
--- it. Else the opacity is put on each row in it, and on
--- the picture of each such group, and it is a scope no more. So is a
+-- whatever shows: a picture of that kind is as large as what shows on
+-- it, and one on which nothing shows is itself at no opacity, and so
+-- none of the things of a group around it. Else the opacity is put on
+-- each row in it, and on the picture of each such group, and it is a
+-- scope no more. So is a
 -- scope whose picture would be no pixel wide or high: the bounds are
 -- not empty in units, and at a scale that is no power of two their two
 -- edges can round to one pixel's. A scope the frame has no picture for
@@ -2086,8 +2087,8 @@ fn closescope f ref Frame, s int = {
       j = j + 1
     }
     if d.x1 <= d.x0 || d.y1 <= d.y0 || gone >= 1 && !sc.forced then continue
+    if n == 0 || gone < 1 && !shows then b = d else if gone < 1 || !shows then b = paint.Clip { paint.low b.x0 d.x0, paint.low b.y0 d.y0, paint.high b.x1 d.x1, paint.high b.y1 d.y1, 0 }
     if gone < 1 then shows = true
-    if n == 0 then b = d else b = paint.Clip { paint.low b.x0 d.x0, paint.low b.y0 d.y0, paint.high b.x1 d.x1, paint.high b.y1 d.y1, 0 }
     if !overlap then for q in 0..n {
       if d.x0 < rects[q].x1 && rects[q].x0 < d.x1 && d.y0 < rects[q].y1 && rects[q].y0 < d.y1 then overlap = true
     }

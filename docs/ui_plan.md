@@ -266,8 +266,9 @@ rounded clip is inside two, in no other such target, is not cut by the
 corners of its two. The log says each once. What a program draws stays
 inside its CELL node's corners whatever the frame is short of: there
 the node's corners and the nearer of the two cut it, and the target of
-a group in its scene, each once. A frame with no isolated scope makes
-no target and no extra pass.
+a group in its scene, each once. A target whose group's rounded clip is
+inside two others is as large as what shows on it. A frame with no
+isolated scope makes no target and no extra pass.
 [What a frame with scopes costs](measurements/ui-scopes.md)
 
 ### 3.6 The canvas
