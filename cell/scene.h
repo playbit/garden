@@ -504,16 +504,18 @@ struct scene_state {    /* 40 bytes */
  * are from the canvas's origin, and its id, parent, order, flags, curve
  * and duration_ms are zero, as every field its kind does not name is.
  * A run is placements alone: its said_size is zero, a draw being in no
- * record of the tree. The compositor keeps a copy: the record's bytes are the client's
- * again once it has read them. An empty list, size 0, is no draws. A
- * canvas's delete, or a put of it as another kind, takes its list.
+ * record of the tree. The compositor keeps a copy: the record's bytes
+ * are the client's again once it has read them. An empty list, size 0,
+ * is no draws. A canvas's delete, or a put of it as another kind, takes
+ * its list.
  *
  * A list that is refused leaves the canvas the list it had. The reason
  * is ID for a list of no node; KIND for a node that is no canvas, and
  * for a draw that is no box of a COLOR paint and no glyph run; TEXT for
  * a list past SCENE_LIST_MAX, one that is no whole number of draws, or
- * a run that says something; FULL for one that takes the client's lists past SCENE_LISTS_SIZE; and
- * what a node of a draw's fields would be refused with. */
+ * a run that says something; FULL for one that takes the client's lists
+ * past SCENE_LISTS_SIZE; and what a node of a draw's fields would be
+ * refused with. */
 struct scene_list { /* 8 bytes, then size bytes of draws */
     uint32_t id;    /* the node, which is there and a CANVAS */
     uint32_t size;  /* the draws' bytes: 0..SCENE_LIST_MAX, a whole number of draws */
