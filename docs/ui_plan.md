@@ -253,7 +253,7 @@ flowchart TB
 
 The decision is made on the frame's rows before anything is sent
 (`std.scene.store.closescope`). A draw that shows is one under no group
-at 0, and a target on which none shows is no draw that shows either. A
+at 0, and a group in which none shows is no draw that shows either. A
 frame has 16 rounded clips for its groups, a CELL node's apart from
 them, and 8 targets of 64 MiB together, each kept from frame to frame
 while its group's size stays within 64 pixels. They are every scene's,

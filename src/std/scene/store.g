@@ -1726,7 +1726,9 @@ const GROUP_ROUNDS int = 16
 -- display owner's scene and DEPTH_MAX of one it shows, and for those
 -- it has left that stay: the TARGETS that have a picture, and each
 -- rounded clip inside two others in which nothing shows, which is one
--- of the frame's 23 rounded clips.
+-- of the frame's 23 rounded clips. The most a frame needs is 91
+-- (tests.scenescopes, crowded): the two clips around such a clip are
+-- of the 23, and a home shows six scenes.
 type Frame = rec
   id int,
   rows buffer 28720 Placed,
@@ -2006,11 +2008,15 @@ fn roundsof round int, own int -> int = if round != 0 && round < 256 then own + 
 
 -- What a frame could not give a group or a CELL node, each kind of
 -- lack said once in the compositor's life (kind is its bit): a rounded
--- clip past GROUP_ROUNDS, a picture past TARGETS or TARGET_BYTES, or a
--- scope past the frame's. Such a group is drawn with a square clip, or
--- with its opacity on each thing in it; one whose rounded clip is
+-- clip past GROUP_ROUNDS, for which the group is drawn with a square
+-- clip, or a picture past TARGETS or TARGET_BYTES, for which its
+-- opacity is put on each thing in it, and one whose rounded clip is
 -- inside two others is cut by those two and not by its own corners
--- (closescope).
+-- (closescope). And a scope's record past the frame's. By the count
+-- of its records no frame is short of one (Frame). The walk asks all
+-- the same, so that a count that was wrong would draw such a group
+-- with neither its opacity nor its own corners and say so, and write
+-- past no record.
 global lacked u32 = 0
 
 fn unserved kind u32, what str = {
