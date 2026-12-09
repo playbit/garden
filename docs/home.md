@@ -715,9 +715,23 @@ and `maxh`, and a list of its rows that the scene scrolls. Enter
 submits a field of one line. In one of many lines it breaks the line
 and Cmd-Enter submits, or, with `FIELD_ENTER`, Enter submits and
 Shift-Enter breaks the line, as Home's composer does. A secret
-(`FIELD_SECRET`) is drawn as dots: nothing of it is shaped or said to
-the scene, it is not copied or cut, and no step that undoes it is
-kept.
+(`FIELD_SECRET`) is one line drawn as dots, those in view: nothing of
+it is shaped or said to the scene, it is not copied or cut, no step
+that undoes it is kept, and a second press takes all of it wherever
+it is.
+
+A field is described for the room the layout gave it. The layout says
+that after the description, so a description whose layout gives a
+field of many lines, or a line that has the keys or is scrolled,
+another room than it was described with is run once more, with that
+room and without the keys the first run read: one frame shows the rows
+of the new width and the line scrolled to its caret. The rooms of eight
+such fields are known in a description. A kept block (`std.ui.memo`)
+with a field of many lines in it is described at every description.
+What came in is applied in its order, each press and key to the text
+and the scroll as the ones before it left them: a press that follows a
+key within a frame is placed in the text as the key left it, not as
+the frame before showed it.
 
 The keys are the Mac's, as `std.ui.edit.key` lists them: a grapheme,
 a word, a row and the whole text by the arrows with Alt and Cmd, Shift
@@ -740,7 +754,12 @@ and a cut takes the text out only when the block says it took it, so a
 program with no clipboard loses nothing. A paste's text goes in when
 the clipboard answers (`std.ui.paste`): a field of one line takes it
 without its line feeds, any field as much as it has room for, and none
-of it when it is not text a field holds (`std.ui.edit.holds`).
+of it when it is not text a field holds (`std.ui.edit.holds`). The
+answer comes later, and the kit counts its edits (`std.ui.edit.edits`)
+so that a program can tell that no field's text is another by then:
+Home takes a paste only while the field has the keys, its length, its
+selection and its version are what they were at the chord, and that
+count is.
 
 ```mermaid
 flowchart LR

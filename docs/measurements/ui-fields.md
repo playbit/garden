@@ -71,9 +71,10 @@ records. The least of eight; three boots.
 A description shapes what each field shows, at every description: the
 kit keeps a field's rows and not its glyphs. That is most of the 40 µs
 for this window, at about 0.2 µs a byte shaped (`tests.text`: 64 KiB
-in 12 ms). It was not taken apart further. A field in a block the
+in 12 ms). It was not taken apart further. A line in a block the
 program keeps (`std.ui.memo`) is not described while its version
-stands.
+stands and it has no keys; a field of many lines is described at
+every description, its room being known only after one.
 
 ## A description with no field in it
 
