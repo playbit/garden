@@ -67,7 +67,7 @@ guest tests.
 one-app builds even if another app prevents a full build. After a file of
 the image's catalog (the Makefile's `SYSTEM_ASSETS`) changes,
 `tools/build-app.sh` refuses until a full `gmake` has checked that a
-constant in `src/` holds its id and written the catalog again.
+constant in `src/` holds its id and built the image again.
 
 ```sh
 tools/build-app.sh tests/hello.c       # _build/tests/hello.bin

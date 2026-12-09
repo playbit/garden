@@ -411,7 +411,7 @@ APP_START := 0000000040000000
 # What the script refuses to run after a change of: this file, the sources
 # of the runtime and the compiler, and what the compiler's tests read
 # beside them (_build/lang.ok). It also refuses after a change of one of
-# SYSTEM_ASSETS, until make has written the image's catalog again.
+# SYSTEM_ASSETS, until make has built the image with its catalog again.
 APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS)
 APP_BACKEND := $(B)/app-backend
 APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH SYSTEM_ASSETS
@@ -709,15 +709,16 @@ ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
 # A program names each blob by its id, and init starts it only with the
-# bytes of that id. So a constant in src/ holds the id of each file of the
-# catalog in src/, or init refuses each program that names an older id for
-# the file. Checked before the catalog is written and after each change in
-# src/. The web target's shader has its own check, above.
-$(B)/system-assets.ok: $(SRC_TREE) tools/blobid.py Makefile
+# bytes of that id. So a blob constant in src/ holds the id of each file of
+# the catalog in src/, or init refuses each program that names an older id
+# for the file. Checked before the catalog is written, after each change in
+# src/ and by test-host, which CI runs. After the formatter, which rewrites
+# a file in place. The web target's shader has its own check, above.
+$(B)/system-assets.ok: $(SRC_TREE) tools/blobid.py Makefile | $(FORMAT_G)
 	@mkdir -p $(@D)
 	@set -- $(filter src/%,$(SYSTEM_ASSETS)); ids=$$(python3 tools/blobid.py "$$@") || exit 1; \
 	for id in $$ids; do \
-	  grep -rqF --include='*.g' -e "\"$$id\"" src || { \
+	  grep -rqE --include='*.g' -e "blob[[:space:]]+\"$$id\"" src || { \
 	    echo "Makefile: $$1: no constant in src/ is blob \"$$id\", the id of its bytes, and init would refuse each program that names another id for it than the image's catalog" >&2; \
 	    exit 1; \
 	  }; \
@@ -735,7 +736,7 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 	@python3 tests/fetch-blob.py
 	@touch $@
 
-test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
+test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
     $(B)/captest.ok $(B)/ringtest.ok $(B)/divtest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
