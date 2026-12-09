@@ -106,20 +106,20 @@ then of the binary:
 
 | Program | C before | C after | Binary before | After |
 |---|---:|---:|---:|---:|
-| Home | 12,319,122 | 12,469,803 | 1,513,372 | 1,528,220 |
-| The compositor | 9,255,955 | 9,367,573 | 781,332 | 789,388 |
-| The gallery | 2,242,691 | 2,326,356 | 433,372 | 449,308 |
+| Home | 12,319,122 | 12,466,123 | 1,513,372 | 1,527,772 |
+| The compositor | 9,255,955 | 9,364,805 | 781,332 | 789,388 |
+| The gallery | 2,242,691 | 2,323,506 | 433,372 | 448,780 |
 
 A program's static data grows by what it keeps of lists. A program of
-the kit has 1,183,872 bytes more, the 1 MiB a description's canvases
+the kit has 1,183,360 bytes more, the 1 MiB a description's canvases
 are drawn into, a version for each element and each node sent, and
-what it knows of each canvas: 14,654,768 to 15,838,640 for the
+what it knows of each canvas: 14,654,768 to 15,838,128 for the
 gallery. A program that holds the scene's store, Home or the
 compositor, has that and about 10.6 MiB more: 8.75 MiB the seven
 scenes' lists at 1.25 MiB each, 1 MiB the room a scene's lists are
 packed in when one no longer fits after the last, 256 KiB a list's
 copy while it is checked, and three numbers a node, 688,128 bytes. In
-all 12,290,688 bytes for the compositor, 76,110,688 to 88,401,376:
+all 12,290,704 bytes for the compositor, 76,110,688 to 88,401,392:
 some 66 KiB less than those parts, since its own description keeps
 no block and goes to its store by no ring, so it has no version for
 a kept element and no record numbers of lists.
