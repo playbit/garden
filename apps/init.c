@@ -4471,8 +4471,8 @@ static int64_t try_restart_fs(uint64_t* inc) {
     return restart_slot(&fs_restarting.previous, fs_restarting.boot, fs_restarting.sync, inc, NULL);
 }
 
-/* The private endpoint can only renew the source owner's configured grant.
- * A failed grant delivery leaves the next source operation free to retry. */
+/* A restarted filesystem gets the source cell a fresh session for public
+ * blobs. A failed delivery leaves the next source operation free to retry. */
 static void renew_source_assets(void) {
     int64_t session = fs_session(source_fs_root, 1);
     if (session < 0) {
