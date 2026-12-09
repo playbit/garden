@@ -544,7 +544,11 @@ fn receive c ref PeerCaps, w ref Fwd = {
 -- the gpu cell's places are not one client's to take. The host answers
 -- itself, with the reason and no stream, when the client asked before,
 -- when it has no gpu cell to ask, as a worker's host has none, or when
--- the note did not go.
+-- the note did not go. That answer is never a wait, as no message of
+-- the host's to a client is (tell): the channel is the client's own,
+-- and a send that waited for a client to take it would keep every
+-- other client's frames and input waiting with it. A client that is
+-- not there to take it loses it, with a line.
 fn gpu c ref PeerCaps, k int, w ref Fwd = {
   if let reply = w.m.reply then {
     if !clients[k].gpuasked then {
@@ -555,7 +559,10 @@ fn gpu c ref PeerCaps, k int, w ref Fwd = {
         if went then return
       }
     }
-    if !send reply wgpu.Grant { reason = wgpu.GONE_NO_SERVICE } then print "compositor: cell " clients[k].cell ": the refusal of a GPU stream did not go\n"
+    select {
+      send reply wgpu.Grant { reason = wgpu.GONE_NO_SERVICE } => { }
+      default => print "compositor: cell " clients[k].cell ": the refusal of a GPU stream did not go: nobody takes it on the channel it asked with\n"
+    }
   } else print "compositor: cell " clients[k].cell ": asked for a GPU stream with no channel to answer on, dropped\n"
 }
 

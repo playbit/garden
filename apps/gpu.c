@@ -63,6 +63,7 @@
  * most a cell may have out on an endpoint. */
 #define MINT_CREDITS 8u
 _Static_assert(MINT_CREDITS >= 1 && MINT_CREDITS <= SYS_CQ_ENTRIES, "a pull sv takes");
+_Static_assert(GPU_STREAMS_MAX < SYS_CQ_ENTRIES, "a turn's pulls and a mint's fit one doorbell");
 
 struct client {
     int64_t        send;       /* this cell's end of the Channel to it, SEND */
@@ -92,6 +93,7 @@ struct client {
     uint8_t  closed;        /* host fence received, no old replies can follow */
     uint8_t  gone;          /* the cell ended, or closed its end */
     uint8_t  minted;        /* made at another client's word: init names it never */
+    uint8_t  owed;          /* its notes taken since its credits were last asked for */
 };
 
 static struct client    clients[GPU_STREAMS_MAX]; /* by place: a stream's number minus one */
@@ -320,8 +322,8 @@ static int make_queues(struct client* c) {
  * says so and carries nothing. reply is dropped either way: the one
  * message is all it is for. A grant that did not go, its receiver gone
  * or its queue full, leaves nothing made. A TAKEN for one that is
- * pending names a handle this cell no longer has, and event passes it
- * over. */
+ * pending names no handle, reply having left this cell's table
+ * (cell/sys.h, SYS_EVENT_TAKEN), and event passes it over. */
 static void mint(int64_t reply) {
     const uint32_t   both = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
     struct gpu_grant g = { .reason = GPU_GONE_NO_SERVICE };
@@ -351,6 +353,13 @@ static void mint(int64_t reply) {
         g.send.tag = 1;
         g.recv.tag = 1;
     }
+    if (ok) {
+        /* Counted on the new Channel before the other end is anyone's:
+         * pushed, so that the grant's doorbell takes it first. Asked
+         * after the grant, a note that came between would use no credit
+         * and be given one back (renew). */
+        cell_msg_recv(made[1], MINT_CREDITS);
+    }
     int64_t r = cell_msg_send(reply, &g, sizeof g, ok ? &made[2] : NULL, ok ? 2 : 0, 0);
     (void)cell_cap_drop(reply);
     if (ok && r >= 0) {
@@ -359,7 +368,6 @@ static void mint(int64_t reply) {
         c->unlisted = 1; /* init has no GONE for it: the close echo frees the place */
         c->send = made[0];
         c->recv = made[1];
-        cell_msg_recv(c->recv, MINT_CREDITS); /* counted there from the start: see event */
         mints++;
         say_stream(c, "made for a cell its client vouches for");
         return;
@@ -523,9 +531,10 @@ static void boot_message(const struct sys_event* e) {
  * (boot_message). Of one made at a client's word nobody says anything, and
  * a cell that stands on a Channel is not told that it closed
  * (docs/mailbox.md 2 and 4): so this cell takes that client's notes by
- * credit, MINT_CREDITS out from the Channel's making and one more for
- * each note that came, and the CLOSED its credits become is the client's
- * end. A credit asked after the close becomes that CLOSED too. */
+ * credit, MINT_CREDITS out from before the client has its end (mint)
+ * and one more for each note that came (renew), and the CLOSED its
+ * credits become is the client's end. A credit asked after the close
+ * becomes that CLOSED too. */
 static void event(const struct sys_event* e) {
     struct client* c = NULL; /* a message names the RECV handle, a TAKEN the SEND one */
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
@@ -541,8 +550,8 @@ static void event(const struct sys_event* e) {
         /* a knock of vzrun's: it says only "look" */
     } else if (e->kind == SYS_EVENT_MESSAGE && c != NULL) {
         note(c, e);
-        if (c->minted && !c->gone) {
-            cell_msg_recv(c->recv, 1); /* the credit the note used */
+        if (c->minted && c->owed < MINT_CREDITS) {
+            c->owed++; /* the credit the note used: renew asks for it again */
         }
     } else if (e->kind == SYS_EVENT_TAKEN && c != NULL) {
         uint64_t seq;
@@ -556,6 +565,31 @@ static void event(const struct sys_event* e) {
         for (uint32_t i = 0; i < e->ncaps; i++) {
             (void)cell_cap_drop((int64_t)e->caps[i]);
         }
+    }
+}
+
+/* The credits the notes of this turn used, asked for again: one pull a
+ * client, for as many notes as came from it, so that what is out on its
+ * Channel is MINT_CREDITS again and never more, which sv would refuse
+ * and the runtime end this cell for (cell/hcall.c, cell_ring_doorbell).
+ * The doorbell is rung at once. The runtime holds at most SYS_CQ_ENTRIES
+ * pulls between two doorbells, and a turn of this cell that only reads
+ * and spins rings none: a pull a note, left for the next doorbell, was
+ * past that bound with three clients' notes in one such stretch. Rung,
+ * a turn pushes GPU_STREAMS_MAX at the most, and a client's next note
+ * finds its credit. */
+static void renew(void) {
+    uint32_t pulls = 0;
+    for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
+        struct client* c = &clients[k];
+        if (c->used && c->minted && !c->gone && c->owed != 0) {
+            cell_msg_recv(c->recv, c->owed);
+            c->owed = 0;
+            pulls++;
+        }
+    }
+    if (pulls != 0) {
+        cell_ring_doorbell();
     }
 }
 
@@ -765,6 +799,7 @@ void cell_main(const struct sys_boot_info* boot) {
             event(e);
             cell_event_done();
         }
+        renew();
         if (!ready) {
             if (ring == NULL || port == 0 || gpu_load(&ring->hello.magic) != GPU_MAGIC) {
                 (void)cell_wait(); /* init's messages, then vzrun's knock for the hello */

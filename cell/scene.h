@@ -649,8 +649,12 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
  * answers the client; or it answers itself, with GPU_GONE_NO_SERVICE,
  * when it has no gpu cell to ask or the client asked before: a client
  * has one stream in its life, so that the gpu cell's places
- * (GPU_STREAMS_MAX) are not one client's to take. A GPU with no reply
- * slot is dropped with a line. A client that ends closes its stream. */
+ * (GPU_STREAMS_MAX) are not one client's to take. Neither answer waits
+ * for the client: the gpu cell's pends on the Channel until it is taken,
+ * and the compositor's is lost unless it can be taken at once, as by a
+ * client that stands on its end or has a credit out there, or by a
+ * Channel with room. A GPU with no reply slot is dropped with a line. A
+ * client that ends closes its stream. */
 #define SCENE_MSG_GPU 14
 
 /* What a client sends the compositor, each kind in one layout, so that a

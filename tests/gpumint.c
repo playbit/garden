@@ -13,16 +13,23 @@
  *     and the Channel its note brought closes, so nobody kept it;
  *   - the third closes its end, and an ask is granted again within ASKS:
  *     the gpu cell heard the close, and the place was free once vzrun
- *     had echoed it. The new stream has the number the third had.
+ *     had echoed it. The new stream has the number the third had;
+ *   - every one that has no queues yet asks for them, and then all send
+ *     notes, one of each a round and NOTES rounds, each note taken
+ *     within NOTES_S: more of one client than the gpu cell's credits on
+ *     its Channel, so that it asked for them again, and of more clients
+ *     at once than the cell could ask again for a note at a time.
  * Then it closes every end and exits. The gpu cell's log says "its client
- * is gone" of each of the streams and ends with "no client left": it
- * counted every one it made gone. */
+ * is gone" of each stream that was not over, and ends with "no client
+ * left": it counted every one it made gone. */
 #include "cell/cell.h"
 #include "cell/gpu.h"
 
-#define SAY(s) cell_write(s, sizeof s - 1)
-#define ASKS   2000u /* a millisecond apart: far longer than an echo of vzrun's takes */
-#define MINTS  (GPU_STREAMS_MAX - 1)
+#define SAY(s)  cell_write(s, sizeof s - 1)
+#define ASKS    2000u /* a millisecond apart: far longer than an echo of vzrun's takes */
+#define MINTS   (GPU_STREAMS_MAX - 1)
+#define NOTES   300u /* rounds: a note of each client's in each */
+#define NOTES_S 5u   /* for a round's notes to be taken, which takes microseconds */
 
 struct end {
     int64_t send, recv;
@@ -157,6 +164,48 @@ static void vouch_refused(const struct end* c) {
     (void)cell_cap_drop(answer);
 }
 
+/* A round of notes NOTES times: one of each client's, sent before any is
+ * waited for, saying that nothing moved, which a client with queues may
+ * say as often as it likes; the one whose stream is over is heard and
+ * not answered. Every note is taken, at once or within NOTES_S: a client
+ * whose credit the gpu cell did not ask for again has its ninth pending
+ * for good, and a gpu cell that ended has closed the Channel. The count
+ * of those that were not taken at once. */
+static uint32_t notes(const struct end* made) {
+    struct gpu_note n = { .kind = GPU_NOTE_MOVED };
+    uint32_t        waited = 0;
+    for (uint32_t round = 0; round < NOTES; round++) { /* Bound: NOTES */
+        uint32_t pending = 0;
+        for (uint32_t i = 0; i < MINTS; i++) {
+            int64_t r = cell_msg_send(made[i].send, &n, sizeof n, NULL, 0, 0);
+            if (r < 0) {
+                fail("a minted client's note did not go: the gpu cell ended");
+            }
+            pending += r != 0;
+        }
+        waited += pending;
+        uint64_t t0 = cell_ticks();
+        while (pending != 0) { /* Bound: NOTES_S */
+            const struct sys_event* e = cell_event_next();
+            if (e == NULL) {
+                if (cell_ticks() - t0 > NOTES_S * cell_ticks_per_second()) {
+                    fail(
+                        "a minted client's note was not taken: its credit was not asked for again");
+                }
+                continue;
+            }
+            if (e->kind != SYS_EVENT_TAKEN) {
+                fail(
+                    "a minted client's Channel closed, or brought an answer to a note that has "
+                    "none");
+            }
+            pending--;
+            cell_event_done();
+        }
+    }
+    return waited;
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     struct end made[MINTS];
     struct end over;
@@ -194,6 +243,10 @@ void cell_main(const struct sys_boot_info* boot) {
     if (again != GPU_STREAMS_MAX - 2) {
         fail("the stream made after a close is not in the place that closed");
     }
+    for (uint32_t i = 3; i < MINTS; i++) { /* 0 and 2 have theirs; 1's stream is over */
+        (void)queues(&made[i]);
+    }
+    uint32_t waited = notes(made);
     for (uint32_t i = 0; i < MINTS; i++) {
         (void)cell_cap_drop(made[i].send);
         (void)cell_cap_drop(made[i].recv);
@@ -210,6 +263,12 @@ void cell_main(const struct sys_boot_info* boot) {
     put_u64(again);
     SAY(" was made again at ask ");
     put_u64(asks);
-    SAY("\n");
+    SAY("; then each of the ");
+    put_u64(MINTS);
+    SAY(" sent ");
+    put_u64(NOTES);
+    SAY(" notes, one of each at a time, and every one was taken, ");
+    put_u64(waited);
+    SAY(" not at once\n");
     cell_exit(0);
 }
