@@ -171,7 +171,7 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
 -- A lazy iterator handle has the same verification and retirement rules as OPEN.
 -- An open or a read checks the descriptor: the payload's digest was checked
 -- when the blob was sealed, imported or fetched, and the store checks each
--- block where it is read. A durable receipt hashes the whole body first.
+-- block where it is read. A copy export's hydration hashes the whole body.
 fn verifybody i int, id std.fs.Digest, gate ref membership.journal.Gate, grant int, whole bool -> std.fs.Status = {
   let f = ref files[i]
   f.hashstate = Hashing
@@ -614,7 +614,7 @@ fn writable owner int, q ref std.fs.Request -> bool = {
     let mode = files[i].mode
     return mode != fs.READ && mode != fs.REFS && mode != fs.LIST
   }
-  if op == fs.RECOVER || op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LOOKUP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.GRANT_INFO || op == fs.RETAIN || op == fs.RETAINED_MAP || op == fs.COPY_EXPORT then return false
+  if op == fs.RECOVER || op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LOOKUP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.COPY_EXPORT then return false
   true
 }
 
@@ -624,7 +624,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     if q.op == fs.LOOKUP then return fs.Reply { status = (if q.offset <= 0 || q.mode != 0 then fs.Invalid else epocharchive.fence) }
     if q.op == fs.OPEN then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epocharchive.fence) }
     if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
-    if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT || q.op == fs.GRANT_INFO || q.op == fs.RETAIN then return fs.Reply { status = epocharchive.fence }
+    if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT then return fs.Reply { status = epocharchive.fence }
   }
   if copy resolved < 0 then {
     let access = resolvescope root resolved
@@ -682,11 +682,6 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   let grant = tree.nodes[scope].id
   let closing = q.op == fs.CLOSE
   if closing && q.mode != 0 && q.mode != fs.SYNC && q.mode != fs.DISCARD then return fs.Reply { status = fs.Invalid }
-  if q.op == fs.GRANT_INFO || q.op == fs.RETAINED_MAP then {
-    if tree.access 0 scope != fs.Ok then return fs.Reply { status = fs.Denied }
-    if q.op == fs.GRANT_INFO then return fs.Reply { info = fs.FileInfo { filesystem = filesystem, file = grant } }
-    return assets.mappin owner grant q
-  }
   if q.op == fs.RECOVER then {
     if tree.access 0 scope != fs.Ok then return fs.Reply { status = fs.Denied }
     let saved = receipt grant q.request
@@ -741,24 +736,6 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     alt.descriptor = head.descriptor
     alt.blob = sha256 alt.descriptor
     return fs.Reply { info = alt }
-  }
-  if q.op == fs.RETAIN then {
-    if f.mode != fs.READ then return fs.Reply { status = fs.Denied }
-    let access = current scope f false
-    if access != fs.Ok then return fs.Reply { status = access }
-    if selection.status != fs.Ok then return fs.Reply { status = selection.status }
-    if !fs.hasblob info then return fs.Reply { status = fs.Missing }
-    let checked = verifybody i info.blob gate grant true
-    if checked != fs.Ok then return fs.Reply { status = checked }
-    if journal.current.pinned then {
-      let live = journal.check gate grant false false
-      if live != fs.Ok then return fs.Reply { status = live }
-      if !authorized owner || slot owner q.file != i then return fs.Reply { status = fs.Denied }
-    }
-    if epocharchive.fence != fs.Ok then return fs.Reply { status = epocharchive.fence }
-    let fresh = current scope f false
-    if fresh != fs.Ok then return fs.Reply { status = fresh }
-    return fs.Reply { status = assets.marker (assets.pinkey grant info.file info.blob) "GRDNAPN1", info = info }
   }
   if closing then {
     if f.mode == fs.READ && q.mode != 0 then return fs.Reply { status = fs.Invalid }
@@ -920,17 +897,6 @@ fn leaseindex owner int -> int = {
 fn authorized owner int -> bool = {
   let i = leaseindex owner
   i >= 0 && leases[i].phase != Retired
-}
-
--- A retained or saved revision is hashed whole without a file handle.
--- A directly mounted worker without a session table still yields between blocks.
-fn sessionpin owner int, id std.fs.Digest -> std.fs.Status, blobs.Pin = {
-  var active = Idle
-  let slot = leaseindex owner
-  let phase = if slot < 0 then ref active else ref leases[slot].phase
-  let checked = blobs.openpin id phase
-  if copy phase == Retired then return std.fs.Denied, blobs.Pin { }
-  status checked.status, checked.pin
 }
 
 type Sessions = rec
