@@ -99,9 +99,9 @@ takes a block, with the block, and a function that sends or waits. The
 step gave back about 250,000 bytes by leaving one such place where
 there were several: the kit's write of a record to the ring (one loop
 that flushes, for a put and a delete) and the host's refusal of a
-record (one, after a function that says why). The limit is the next
-thing Home meets; the text fields of step 5 take the kit's own editing
-out of it.
+record (one, after a function that says why). The limit was the next
+thing Home met: [the GPU queue's frame](wgpu-frames.md) gave it three
+megabytes of room the same day.
 
 ## Not measured
 
