@@ -737,7 +737,10 @@ fn shade v int, dark bool -> byte = byte (if dark then v * 3 / 4 else v)
 -- steps with each picture, and squares of 16 pixels are darker in turn,
 -- the other ones in the next picture. The new one is sent and the one
 -- before let go, which the compositor keeps until the frame that shows
--- the new one in its place.
+-- the new one in its place. Every fourth picture has the same bytes,
+-- and the same bytes are one picture, which one release lets go: so
+-- the one before is let go only when the new one is another, as it is
+-- not after four clicks read in one description.
 fn repaint ch wchan std.scene.Msg = {
   let object = try memcreate (PW * PH * 4)
   let px = try map object
@@ -752,7 +755,7 @@ fn repaint ch wchan std.scene.Msg = {
     }
   }
   let next = std.ui.picture.send (clone ch) (clone object) px PW PH
-  if made != 0 then std.ui.picture.release ch shot
+  if made != 0 && !std.scene.samename shot.name next.name then std.ui.picture.release ch shot
   shot = next
   made = wanted
 }

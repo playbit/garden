@@ -897,30 +897,45 @@ after none does (docs/m4.md 3, "A resource is let go by name"), so the
 order of the release and the present that shows the next does not
 matter and no frame shows a hole. Without the release a client's
 pictures hold room until it has 64 MiB of them or the compositor's
-table is full, and the next is refused. A description draws a picture
-only once it is sent and until it is let go: a node that names an
-image the compositor does not have is refused, which ends the program.
-So a program that makes a picture for something it read in a
-description sends it after that description and asks to be described
-again, as the gallery's page does.
+table is full, and the next is refused.
+
+A program minds three things. The compositor refuses what breaks one,
+and the kit takes a refusal for a fault of the program's, which ends
+it.
+
+- **A picture is its bytes.** The same bytes sent twice are one
+  picture, by one name, and one release lets it go. A program that
+  sends a picture in another's place lets the other go only when the
+  two differ (`std.scene.samename`).
+- **A description draws a picture only once it is sent, and until it
+  is let go.** So a program that makes a picture for something it read
+  in a description sends it after that description and asks to be
+  described again, as the gallery's page does.
+- **The old and the new are both the program's until the frame that
+  shows the new.** A picture of more than 32 MiB is let go and shown
+  no more before the next is sent.
+
 [The gallery's Pictures page](../src/sys/ui_gallery.g)
 
-A picture drawn with the program's own GPU device is read back and
-sent as any other: `drawn` makes a texture to render into and the
-buffer it is read back by, and `pixels` reads it into the bytes `send`
-takes. The compositor's device and the program's share no texture
-(docs/ui_plan.md 3.6), so each picture so shown costs its program the
-read back and a hash, and the compositor a hash and an upload: about
-a millisecond a mebibyte together, which is for a small canvas shown
-when it changes and not for a frame a tick.
+A picture drawn with the program's own GPU device is to be read back
+and sent as any other. The compositor's device and the program's share
+no texture (docs/ui_plan.md 3.6), so each picture so shown costs its
+program the read back and a hash, and the compositor a hash and an
+upload: about a millisecond a mebibyte together, which is for a small
+canvas shown when it changes and not for a frame a tick.
 [What a picture costs](measurements/ui-pictures.md) ·
 [The read back](../src/tests/uipicture.g)
 
 **Debt:** a client of a compositor has no GPU stream: init gives the
-`gpu` cell's Channel to the display's owner alone. Until one has, a
-picture drawn with the GPU is a test's, which is the `gpu` cell's
-client and has no compositor, and the gallery's picture is filled by
-the CPU.
+`gpu` cell's Channel to the display's owner alone. Until one has, the
+read back is a test's, which is the `gpu` cell's client and has no
+compositor. The kit has no function for it, and the gallery's picture
+is filled by the CPU.
+
+**Debt:** each picture a program makes in a new Memory object, and
+each the compositor is sent, spends addresses that `sv` does not give
+back, of 256 GiB a cell (docs/m4.md 3, under "A resource is let go by
+name"). Pictures of a mebibyte, ten a second, end in seven hours.
 
 **Debt:** a picture's send and its release are each a message on the
 scene's Channel, which holds 16 that the compositor has not taken

@@ -616,18 +616,25 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_ENDED \
     12 /* compositor to client: a surface of its was ended (SCENE_NODE_SURFACE) */
 /* Client to compositor: the resource whose hash resource.hash is, which
- * the client sent, is the client's no more. A record of the client's
- * that names it and is read after the RELEASE, which is at the client's
- * next PRESENT for every record not read by then, is refused as naming
- * one the client did not send. The client may send it again, which
- * makes it the client's as before. The compositor keeps it for the
- * nodes of the client's that name it already, one that is going out by
- * a motion among them, and it counts against the client's room
+ * the client sent, is the client's no more. A resource is its bytes: a
+ * RESOURCE of a hash the client holds is the one it holds, and one
+ * RELEASE lets it go however often it was sent. A record of the
+ * client's that names it and is read after the RELEASE, which is at the
+ * client's next PRESENT for every record not read by then, is refused
+ * as naming one the client did not send. The client may send it again,
+ * which makes it the client's as before. The compositor keeps it for
+ * the nodes of the client's that name it already, one that is going out
+ * by a motion among them, and it counts against the client's room
  * (SCENE_RESOURCE_MAX, SCENE_RESOURCE_SIZE_MAX) until the compositor
- * finds no such node: at the RELEASE, or at a PRESENT of the client's
- * after. So a client that shows a new image in an old one's place sends
- * the new, puts the node with its name, and lets the old go, in any
- * order before its PRESENT. A hash the client did not send, or has let
+ * finds no such node. It looks at the RELEASE and at each PRESENT of
+ * the client's after, and at no other time: a resource whose last node
+ * went out by a motion is held until the client's next PRESENT. So a
+ * client that shows a new image in an old one's place sends the new,
+ * puts the node with its name, and lets the old go, in any order before
+ * its PRESENT. Both are the client's until that PRESENT, so the two
+ * together fit its room: an image of more than half of
+ * SCENE_RESOURCE_SIZE_MAX is let go, and a frame without it presented,
+ * before the next is sent. A hash the client did not send, or has let
  * go, is refused (SCENE_REFUSED_RESOURCE, SCENE_REASON_RESOURCE). A
  * resource the client never lets go is held until its cell is gone. */
 #define SCENE_MSG_RELEASE 13
@@ -648,7 +655,7 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 struct scene_msg_client {
     uint32_t              kind;
     uint32_t              cell;     /* KEYS */
-    struct scene_resource resource; /* RESOURCE */
+    struct scene_resource resource; /* RESOURCE; RELEASE, its hash */
     struct sys_cap_slot   object;   /* RING, RESOURCE: the object, tagged */
 };
 
@@ -728,7 +735,7 @@ struct scene_msg_ended { /* 8 bytes */
 };
 
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
-#define SCENE_REFUSED_RESOURCE 2 /* seq is 0; a RESOURCE or a RELEASE, for its reason */
+#define SCENE_REFUSED_RESOURCE 2 /* seq is 0; a RESOURCE or a RELEASE, and nothing says which */
 #define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made; a RING */
                                  /* without its object, with one that is no ring of        */
                                  /* SCENE_RING_SIZE, or a second; a PRESENT before the ring */

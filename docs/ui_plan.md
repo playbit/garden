@@ -298,7 +298,7 @@ producers.
   share a texture the program reads its texture back and sends the
   pixels as a picture, an image of its own that a box shows and that it
   lets go by name when the next one is shown (`std.ui.picture`,
-  docs/home.md 3, "Pictures"; docs/m4.md 3).
+  docs/home.md 5, "Pictures"; docs/m4.md 3).
 
 A canvas is to nest: a display list names another canvas's texture as a
 paint. No list does yet, since no canvas is a texture, and a draw is no
@@ -318,13 +318,14 @@ The read back is measured: on the Mac 0.4 ms for 1 MiB and 3.2 ms for
 a full 2560 by 1600 window at the least, 1.3 and 7.9 ms the first
 time. The hash a picture is named by costs more than that, 0.33 ms a
 mebibyte in the program and again in the compositor, which checks it,
-and 6 ms a mebibyte in the browser tab.
+and 6.4 ms a mebibyte in the browser tab.
 [What a picture costs](measurements/ui-pictures.md)
 
 A program that is a compositor's client has no GPU stream to draw
 with: init gives the `gpu` cell's Channel to the display's owner
-alone. The read back has a test for its caller until it has (open
-question 3), and the gallery's picture is filled by the CPU.
+alone. Until it has, the read back is a test's and no function of the
+kit's (open question 3), and the gallery's picture is filled by the
+CPU.
 
 ### 3.7 Effects
 

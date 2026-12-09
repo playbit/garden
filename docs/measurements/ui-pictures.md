@@ -87,8 +87,8 @@ compositor takes 32, a client's 64 MiB, and refuses the next.
 
 `tests.uipicture`, the `gpu` cell's client with no compositor, clears a
 texture with its own device and reads it back into a Memory object
-(`std.ui.picture.pixels`: a copy to a buffer, a map, and the bytes in
-the answer), five times, then hashes the bytes as `send` does.
+(its `pixels`: a copy to a buffer, a map, and the bytes in the
+answer), five times, then hashes the bytes as `send` does.
 Microseconds, two boots.
 
 | | 512 × 512, 1 MiB | 2560 × 1600, 15.6 MiB |
@@ -126,7 +126,7 @@ have no GPU stream (docs/ui_plan.md, open question 3).
 
 One boot of each test in the tab (headless Chromium 149), where the
 compositor draws on the window's surface and a frame's figure is its
-draw alone. The tab's clock steps by 50 µs. Microseconds.
+draw alone. Microseconds.
 
 | | 512 × 512 | 2560 × 1600 |
 |---|---:|---:|
@@ -137,10 +137,13 @@ draw alone. The tab's clock steps by 50 µs. Microseconds.
 | The picture it had | 150 | 150 |
 | Together | 14,881 | 242,478 |
 
-A hash is 6.1 ms a mebibyte there, 19 times the Mac's, and the two are
+A hash is 6.4 ms a mebibyte there, 19 times the Mac's, and the two are
 six sevenths of what a picture costs: 15 ms for a mebibyte, a quarter
-of a second for a window's worth. Why the tab's hash is that much
-slower was not looked into.
+of a second for a window's worth. The tab runs a cell's aarch64 on a
+CPU emulator ([web.md](../web.md)), and `lib/sha256.c` hashes with the
+SHA-256 instructions of the Arm ARM, which the Mac has in hardware and
+the emulator works out in software. That is likely the 19 times, where
+the read back is 3 times the Mac's. It was not measured apart.
 
 ## The C
 
@@ -175,8 +178,9 @@ The change touches nothing that `sv`, the cell runtime or
 - A picture drawn with the GPU and shown, in one program: no client of
   a compositor has a GPU stream.
 - A series in the browser tab: its figures are one boot's.
-- Why a frame after a tick's sleep is slower than one after work, and
-  why the tab's hash is 19 times the Mac's.
+- Why a frame after a tick's sleep is slower than one after work.
+- The tab's hash with a SHA-256 that uses no instruction of its own,
+  which would say whether the emulator's are what cost.
 - A picture on a window's surface, or the Pi.
 - The copy the GPU makes for a read back of a texture that was drawn
   into by more than a clear.
