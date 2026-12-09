@@ -468,8 +468,9 @@ int      object_unheld(uint32_t object);
 void object_free(uint32_t object, struct share* share);
 /* A blob table's objects (cell/sys.h, SYS_OP_ASSETS_BIND). object_bind:
  * count objects, 1 to SYS_ASSET_OBJECTS_MAX, are the Memory's from here
- * on, in that order, sv holding each with READ: 0, or SYS_E_FULL at
- * SYS_ASSET_TABLES_MAX bound Memory objects. A Memory is bound once.
+ * on, after those it has, in that order, sv holding each with READ: 0;
+ * SYS_E_FULL at SYS_ASSET_TABLES_MAX bound Memory objects, SYS_E_INVALID
+ * past SYS_ASSET_OBJECTS_MAX objects a Memory, with nothing held.
  * object_bound: the object at index, or SYS_E_INVALID for a Memory with
  * none there. object_unbind, of what a freed Memory's bound field held:
  * its objects into objects, room for SYS_ASSET_OBJECTS_MAX, and how many;

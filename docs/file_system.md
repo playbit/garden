@@ -696,10 +696,11 @@ that the blob is public. It answers with a READ capability to the Space
 the blob's record is in and the record's size, as a whole-body
 [`map`](#mapping-a-whole-body) does, and with neither for a blob of no bytes.
 It reads none of the body: the body was checked against the descriptor
-when the filesystem kept it. Init reads none either. It writes a blob
-table, one frozen page that places each slot in the image's catalog or in
-a Space, and binds the capabilities to that page in the supervisor
-(`SYS_OP_ASSETS_BIND`), which holds them while the page lives. The
+when the filesystem kept it. Init reads none either. It binds each
+capability to a blob table in the supervisor as it has it
+(`SYS_OP_ASSETS_BIND`) and drops its own, then writes the table, one page
+that places each slot in the image's catalog or in a Space, and freezes
+it. The supervisor holds the capabilities' objects while the page lives. The
 program's start code opens each one (`SYS_OP_ASSET_OPEN`) and maps it:
 the store's own blocks, read-only, loaded and checked against the store's
 hashes at the first read, shared by every cell that maps the blob and
@@ -717,7 +718,7 @@ flowchart LR
     S -->|SHARE_PUT: retain and mark public| F["fs cell"]
     I["init"] -->|SHARE_GRANT by Blob ID| F
     F -->|the record's Space, READ, and its size| I
-    I -->|ASSETS_BIND: the blob table and its Spaces| V["sv"]
+    I -->|ASSETS_BIND: each Space to the blob table| V["sv"]
     I -->|CELL_START with the table| C["G cell"]
     C -->|ASSET_OPEN each Space, map the store's blocks| V
 ```
@@ -729,8 +730,7 @@ most, and is then refused. Each launch's session takes one of the
 filesystem's eight session leases while init asks, and a start is refused
 when none is free. A grant's capability is one object of the filesystem's
 share until init takes the answer, and one of init's until init has bound
-the table and dropped it ([above](#mapping-a-whole-body)), so a start is
-refused with `Full` when init has no room for a program's grants. The
+it and dropped it, one grant at a time ([above](#mapping-a-whole-body)). The
 supervisor's hold of a bound Space is no slot's, and neither is the handle
 a cell opens to one, as its heap's is not; a blob with 16 MiB extents
 costs the cell that maps it one object for each. So no share bounds the

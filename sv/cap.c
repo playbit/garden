@@ -921,22 +921,29 @@ static struct {
 int64_t object_bind(uint32_t memory, const uint32_t* objects, uint32_t count) {
     locked();
     struct object* o = object_at(memory);
-    if (o->kind != SYS_OBJ_MEMORY || o->bound != 0 || count == 0 || count > SYS_ASSET_OBJECTS_MAX) {
-        bug("object_bind of no Memory, of one bound already, or of no list");
+    if (o->kind != SYS_OBJ_MEMORY || count == 0 || count > SYS_ASSET_OBJECTS_MAX) {
+        bug("object_bind of no Memory or of no list");
     }
-    for (uint32_t i = 0; i < SYS_ASSET_TABLES_MAX; i++) {
-        if (bound_lists[i].count != 0) {
-            continue;
+    uint32_t list = o->bound;
+    for (uint32_t i = 0; list == 0 && i < SYS_ASSET_TABLES_MAX; i++) {
+        if (bound_lists[i].count == 0) {
+            list = i + 1;
         }
-        bound_lists[i].count = count;
-        for (uint32_t j = 0; j < count; j++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
-            bound_lists[i].object[j] = objects[j];
-            object_hold(objects[j], SYS_RIGHT_READ);
-        }
-        o->bound = i + 1;
-        return 0;
     }
-    return SYS_E_FULL;
+    if (list == 0) {
+        return SYS_E_FULL;
+    }
+    uint32_t had = bound_lists[list - 1].count; /* 0 for a free list */
+    if (count > SYS_ASSET_OBJECTS_MAX - had) {
+        return SYS_E_INVALID;
+    }
+    for (uint32_t j = 0; j < count; j++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
+        bound_lists[list - 1].object[had + j] = objects[j];
+        object_hold(objects[j], SYS_RIGHT_READ);
+    }
+    bound_lists[list - 1].count = had + count;
+    o->bound = list;
+    return 0;
 }
 
 int64_t object_bound(uint32_t memory, uint64_t index) {

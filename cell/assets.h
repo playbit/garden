@@ -52,8 +52,9 @@ static inline int cell_asset_catalog_read(
 }
 /* A blob table: the magic, a u64 count, then a place a slot in slot order,
  * little-endian. Init makes one for a program with a blob the image's
- * catalog lacks, a frozen Memory, and binds to it the objects the places
- * name (cell/sys.h, SYS_OP_ASSETS_BIND). A cell opens them by number
+ * catalog lacks, binds to it the objects the places name as it has each,
+ * while it writes it (cell/sys.h, SYS_OP_ASSETS_BIND), and freezes it. A
+ * cell opens them by number
  * (SYS_OP_ASSET_OPEN) and copies no byte of a blob. */
 #define CELL_ASSET_TABLE_MAGIC "GRNBLT1"
 #define CELL_ASSET_EMPTY       UINT64_MAX

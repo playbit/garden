@@ -1710,6 +1710,18 @@ static int64_t bindable(struct cell* c, uint64_t handle) {
     return (k->rights & SYS_RIGHT_READ) ? (int64_t)k->object : SYS_E_RIGHTS;
 }
 
+/* One plus the blob table a binder is writing: a Memory of its, with WRITE
+ * and no other capability, which only a frozen copy of starts a cell. */
+static int64_t written_asset(struct cell* c, uint64_t handle) {
+    struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
+    if (!k)
+        return SYS_E_INVALID;
+    const struct object* o = object_at(k->object);
+    if (!(k->rights & SYS_RIGHT_WRITE) || o->holds != 1 || o->owner == OBJECT_OWNER_SV)
+        return SYS_E_RIGHTS;
+    return (int64_t)k->object + 1;
+}
+
 static int64_t op_assets_bind(struct cell* c, const struct sys_slot* s) {
     struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
     if (!system || !s->d || s->d > SYS_ASSET_OBJECTS_MAX || s->e || s->f
@@ -1717,11 +1729,9 @@ static int64_t op_assets_bind(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID;
     if (!(system->rights & SYS_RIGHT_WRITE))
         return SYS_E_RIGHTS;
-    int64_t table = frozen_asset(c, s->b);
+    int64_t table = written_asset(c, s->b);
     if (table < 0)
         return table;
-    if (object_at((uint32_t)table - 1)->bound)
-        return SYS_E_INVALID;
     static uint32_t objects[SYS_ASSET_OBJECTS_MAX]; /* under the lock, as every op is */
     for (uint32_t i = 0; i < s->d; i++) {           /* Bound: SYS_ASSET_OBJECTS_MAX */
         uint64_t handle;

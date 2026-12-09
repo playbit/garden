@@ -355,9 +355,11 @@ size is a blob in the filesystem's store: the size is its record's, as the
 filesystem's `SHARE_GRANT` answered it, and the index names the Space the
 record is in. A slot with record size zero is in the image's catalog, which
 the index names, or with index `UINT64_MAX` a blob of no bytes. Init binds
-the Spaces and the catalog to the table with `SYS_OP_ASSETS_BIND`, at most
-120 objects, and the supervisor holds them while the table lives. Init
-reads no byte of a store blob.
+each Space and the catalog to the table with `SYS_OP_ASSETS_BIND` as it has
+it, while it writes the table, and drops its own handle, so that it holds
+one grant at a time. A table has at most 120 objects. Init then freezes
+the table, and the supervisor holds the objects while the table lives.
+Init reads no byte of a store blob.
 [Who vouches for the bytes](file_system.md#blob-constants-in-g)
 The supervisor checks only
 that the Memory is the image's catalog or frozen, and at least as large as

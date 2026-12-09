@@ -1026,15 +1026,18 @@
 #define SYS_OP_PROGRAM_PUBLISH 41
 /* A blob table's objects (cell/assets.h): what a program's blob constants
  * are read from when they are not all in the image's catalog.
- * ASSETS_BIND(a = System WRITE, b = the frozen Memory of a blob table, READ
- * and DUPLICATE and its only capability, c = IPA of d handles, 1 to
+ * ASSETS_BIND(a = System WRITE, b = the Memory of a blob table being
+ * written, WRITE and its only capability, c = IPA of d handles, 1 to
  * SYS_ASSET_OBJECTS_MAX of them, each a Space with READ or the image's
- * catalog with READ; e = f = 0) binds the objects to the Memory, in that
- * order, once: 0, and sv holds each for as long as the Memory lives. The
- * handles stay the caller's. SYS_E_INVALID for a Memory bound already, a
- * handle that names neither or a list outside RAM, SYS_E_RIGHTS for a
- * Memory that is not frozen and held once or a handle without READ,
- * SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables.
+ * catalog with READ; e = f = 0) binds the objects to the Memory after those
+ * bound to it already, in that order: 0, and sv holds each for as long as
+ * the Memory lives, so that a binder can drop each handle as it binds it
+ * and hold one at a time (SYS_OBJECTS_SHARE). The handles stay the
+ * caller's. Once the Memory is frozen, as CELL_START takes it, its objects
+ * are fixed. SYS_E_INVALID for a handle that names neither, a list outside
+ * RAM or one that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS
+ * for a Memory without WRITE or with another capability or a handle
+ * without READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables.
  * ASSET_OPEN(a = a blob table's Memory, READ, b = which object, c .. f = 0)
  * = a handle with READ alone to that object, the caller's from here on;
  * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a

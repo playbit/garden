@@ -593,12 +593,25 @@ static int64_t grant_blob(int64_t session, const uint8_t id[32], int64_t* record
     return r < 0 ? r : await_service(session, GRANT_REPLY, record);
 }
 
-/* The places of a manifest's slots, and into objects what they name: each
+/* object bound to table, the blob table being written, after the objects
+ * bound to it already, and dropped: the supervisor holds it from here on,
+ * so that init holds one grant at a time, an object of its share
+ * (SYS_OBJECTS_SHARE), and not a program's every one. */
+static int64_t bind_object(int64_t table, int64_t object) {
+    static int64_t handle; /* outside the stack: sv reads the list from RAM */
+    handle = object;
+    int64_t r = hcall(
+        SYS_OP_ASSETS_BIND, (uint64_t)system_, (uint64_t)table, (uintptr_t)&handle, 1, 0, 0);
+    drop(object);
+    return r;
+}
+
+/* The places of a manifest's slots, and bound to table what they name: each
  * slot in the image's catalog, else in the Space sys.fs grants for it on a
  * session of this launch alone, so that no late answer reaches another.
- * How many objects, or the error with none held. */
+ * How many objects, or the error. */
 static int64_t place_blobs(
-    const struct cell_asset_manifest* m, struct cell_asset_place* places, int64_t* objects) {
+    const struct cell_asset_manifest* m, int64_t table, struct cell_asset_place* places) {
     int64_t  session = 0, r = 0;
     uint32_t held = 0;
     uint64_t in_catalog = CELL_ASSET_EMPTY;
@@ -609,10 +622,9 @@ static int64_t place_blobs(
         if (system_catalog && cell_asset(&catalog, id, &length)) {
             if (in_catalog == CELL_ASSET_EMPTY) {
                 r = cell_cap_clone(system_catalog, SYS_RIGHT_READ);
-                if (r < 0)
+                if (r < 0 || (r = bind_object(table, r)) < 0)
                     break;
-                in_catalog = held;
-                objects[held++] = r;
+                in_catalog = held++;
             }
             places[i].object = in_catalog;
             continue;
@@ -631,33 +643,24 @@ static int64_t place_blobs(
                 break;
         }
         r = grant_blob(session, id, &places[i].record);
-        if (r > 0) {
-            places[i].object = held;
-            objects[held++] = r;
-        }
+        if (r > 0 && (r = bind_object(table, r)) == 0)
+            places[i].object = held++;
     }
     if (session > 0)
         drop(session);
-    if (r >= 0)
-        return held;
-    for (uint32_t i = 0; i < held; i++) /* Bound: SYS_ASSET_OBJECTS_MAX */
-        drop(objects[i]);
-    return r;
+    return r < 0 ? r : held;
 }
 
 /* A frozen blob table of the manifest's slots (cell/assets.h), its objects
- * bound: the sole capability to it, as CELL_START takes one. */
+ * bound while it is written: the sole capability to it, as CELL_START takes
+ * one. A table refused drops what was bound with it. */
 static int64_t blob_table(const struct cell_asset_manifest* m) {
     static struct cell_asset_place places[SYS_ASSETS_MAX];
-    static int64_t                 objects[SYS_ASSET_OBJECTS_MAX];
-    int64_t                        held = place_blobs(m, places, objects);
-    if (held < 0)
-        return held;
-    uint64_t count = m->count;
+    uint64_t                       count = m->count;
     int64_t  mem = cell_mem_create(cell_asset_memory_size(cell_asset_least_size(m->count)));
     uint8_t* table = mem < 0 ? NULL : cell_mem_map(mem, NULL);
-    int64_t  r = mem < 0 ? mem : SYS_E_FULL;
-    if (table) {
+    int64_t  r = mem < 0 ? mem : table ? place_blobs(m, mem, places) : SYS_E_FULL;
+    if (r >= 0) {
         memcpy(table, CELL_ASSET_TABLE_MAGIC, 8);
         memcpy(table + 8, &count, 8);
         memcpy(table + 16, places, m->count * sizeof places[0]);
@@ -665,22 +668,6 @@ static int64_t blob_table(const struct cell_asset_manifest* m) {
     }
     if (mem >= 0)
         drop(mem);
-    if (r > 0 && held) {
-        int64_t bound = hcall(
-            SYS_OP_ASSETS_BIND,
-            (uint64_t)system_,
-            (uint64_t)r,
-            (uintptr_t)objects,
-            (uint64_t)held,
-            0,
-            0);
-        if (bound < 0) {
-            drop(r);
-            r = bound;
-        }
-    }
-    for (int64_t i = 0; i < held; i++) /* Bound: SYS_ASSET_OBJECTS_MAX; sv holds each now */
-        drop(objects[i]);
     return r;
 }
 

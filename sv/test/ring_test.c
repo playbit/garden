@@ -2840,9 +2840,11 @@ static void reply_after_completion(void) {
 }
 
 /* A blob table (cell/sys.h, SYS_OP_ASSETS_BIND): the holder of the System
- * binds a Space twice to a frozen Memory, once only; a cell that reads the
- * table opens it; and sv's two holds of the Space go when the table's last
- * capability does, not before. The audit after each doorbell counts them. */
+ * binds a Space to a Memory it is writing and holds alone, once and then
+ * after what it bound, to SYS_ASSET_OBJECTS_MAX and no further, and to no
+ * frozen or shared one; a cell that reads the frozen table opens it; and
+ * sv's holds of the Space go when the table's last capability does, not
+ * before. The audit after each doorbell counts them. */
 static void blob_table_bound(void) {
     struct cell* a = sv_cell(0);
     struct cell* b = sv_cell(1);
@@ -2850,26 +2852,40 @@ static void blob_table_bound(void) {
     CHECK(cap_lookup(&a->caps, system, SYS_OBJ_SYSTEM) != NULL);
     uint32_t table = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
     uint32_t space = made(object_create_space(m.spaces++));
-    uint64_t ours = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
+    uint64_t ours = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
     /* the binder's, as init takes it from sys.fs's SHARE_GRANT: charged */
     uint64_t        named = (uint64_t)charged(a, (int64_t)give(a, space, SYS_RIGHT_READ));
-    uint64_t        handles[2] = { named, named };
+    static uint64_t handles[SYS_ASSET_OBJECTS_MAX];
+    for (uint32_t i = 0; i < SYS_ASSET_OBJECTS_MAX; i++) {
+        handles[i] = named;
+    }
     struct sys_slot bind = { .op = SYS_OP_ASSETS_BIND, .a = system, .b = ours, .d = 2 };
     bind.c = put(a, handles, sizeof handles);
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 3);
-    CHECK(mail_op(0, bind) == SYS_E_INVALID && m.objects[space].holds == 3);
+    bind.d = SYS_ASSET_OBJECTS_MAX - 2;
+    CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 1 + SYS_ASSET_OBJECTS_MAX);
+    bind.d = 1;
+    CHECK(mail_op(0, bind) == SYS_E_INVALID && m.objects[space].holds == 1 + SYS_ASSET_OBJECTS_MAX);
+    /* Frozen: a READ copy, then the writable one dropped. Neither binds. */
+    uint64_t frozen = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
+    CHECK(mail_op(0, bind) == SYS_E_RIGHTS);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = ours }) == 0);
+    bind.b = frozen;
+    CHECK(mail_op(0, bind) == SYS_E_RIGHTS);
+    CHECK(m.objects[table].writers == 0 && m.objects[space].holds == 1 + SYS_ASSET_OBJECTS_MAX);
 
     uint64_t        theirs = give(b, table, SYS_RIGHT_READ);
-    struct sys_slot open = { .op = SYS_OP_ASSET_OPEN, .a = theirs, .b = 2 };
+    struct sys_slot open = { .op = SYS_OP_ASSET_OPEN, .a = theirs, .b = SYS_ASSET_OBJECTS_MAX };
     CHECK(mail_op(1, open) == SYS_E_INVALID);
-    open.b = 1;
+    open.b = SYS_ASSET_OBJECTS_MAX - 1;
     int64_t opened = mail_op(1, open);
-    CHECK(opened > 0 && m.objects[space].holds == 4);
+    CHECK(opened > 0 && m.objects[space].holds == 2 + SYS_ASSET_OBJECTS_MAX);
     const struct cap* k = cap_lookup(&b->caps, (uint64_t)opened, SYS_OBJ_SPACE);
     CHECK(k != NULL && k->object == space && k->rights == SYS_RIGHT_READ);
 
-    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = ours }) == 0);
-    CHECK(m.objects[table].kind == SYS_OBJ_MEMORY && m.objects[space].holds == 4);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = frozen }) == 0);
+    CHECK(m.objects[table].kind == SYS_OBJ_MEMORY);
+    CHECK(m.objects[space].holds == 2 + SYS_ASSET_OBJECTS_MAX);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = theirs }) == 0);
     CHECK(m.objects[table].kind == 0 && m.objects[space].holds == 2);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)opened }) == 0);
