@@ -52,10 +52,18 @@ fn grouped id u32 -> std.scene.Node = {
 -- a scroll group of it is under. A fade that changes is one put, of
 -- that group; one that goes to nothing takes the group away and puts
 -- what was under it where the group was, each with the curve it has.
--- A box that fades with no curve, or with a curve of no duration, has
--- no place to come in from or go out to, whatever it says of one: its
--- group is put once, with no curve. One that clips to nothing has no
--- group of its own for its fade.
+-- A box that fades with no curve, or with a curve of no duration, or
+-- with a duration and no curve, has no place to come in from or go
+-- out to, whatever it says of one: its group is put once, with no
+-- curve and no duration, and so is the clip of a box that has a
+-- duration and no curve, or a curve and no duration. One that clips
+-- to nothing, for having no height, has no group of its own for its
+-- fade or for a press's looks, and one with no width has no clip and
+-- shows nothing of what is in it. A box with a curve of no duration
+-- has no group either. A press that says only where it goes out to
+-- comes in by one put. Where a box goes out to is what its last
+-- description said, also one that changed nothing else of the box
+-- and sent nothing.
 fn fades = {
   use std.scene std.ui
   mode = 42
@@ -82,8 +90,19 @@ fn fades = {
   assert puts still == 1 && ui.sent[int still].outx == 0 && (grouped still).flags == scene.NODE_OPACITY && (grouped still).curve == scene.NoCurve
   assert puts slow == 1 && ui.sent[int slow].outx == 0 && (grouped slow).flags == scene.NODE_OPACITY && (grouped slow).curve == scene.NoCurve
   assert (colored 110).parent == (colored 112).parent && (colored 110).h == 0
+  assert (colored 113).parent == (colored 116).parent && (colored 113).h == 0
+  var narrow = false
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == scene.Box && records[i].n.color == 123 then narrow = true
+  }
+  assert (colored 115).parent == (colored 62).parent && (colored 122).parent == (colored 124).parent && (colored 122).w == 0 && (colored 122).h == 10 && !narrow
+  let timed = (colored 117).parent
+  assert puts timed == 1 && ui.sent[int timed].outx == 0 && ui.sent[int timed].outy == 0 && (grouped timed).flags == scene.NODE_OPACITY && (grouped timed).curve == scene.NoCurve && (grouped timed).duration == 0
+  let trimmed = grouped (colored 121).parent
+  assert trimmed.flags == 0 && trimmed.curve == scene.NoCurve && trimmed.duration == 0 && trimmed.parent == (colored 120).parent
+  assert (grouped (colored 126).parent).curve == scene.NoCurve && (grouped (colored 126).parent).parent == (colored 125).parent
   let presser = (colored 94).parent
-  assert ui.sent[int presser].outx == 40 && (grouped presser).flags == scene.NODE_STATES | scene.NODE_OPACITY
+  assert puts presser == 1 && ui.sent[int presser].outx == 40 && ui.sent[int presser].outy == 20 && (grouped presser).flags == scene.NODE_STATES | scene.NODE_OPACITY
   let square = grouped (colored 69).parent
   assert square.flags == 0 && square.radii[0] == 0 && square.radii[2] == 0 && (colored 68).parent == half.parent
   let both = scene.NODE_STATES | scene.NODE_OPACITY
@@ -103,6 +122,7 @@ fn fades = {
   odd = true
   frame ()
   assert count == 1 && !records[0].remove && records[0].id == faded && records[0].n.kind == scene.Group && records[0].n.color == 0x3A00000000000000 && records[0].n.flags == scene.NODE_OPACITY
+  assert ui.sent[int presser].outx == 60 && ui.sent[int presser].outy == 20
   nofade = true
   frame ()
   var deleted = false
@@ -177,6 +197,7 @@ fn shells = {
   let roller = (grouped rolled).parent
   let inpress = (colored 88).parent
   assert ui.sent[int roller].outx == 40 && puts inpress == 1 && puts rolls.parent == 2 && ui.sent[int rolls.parent].outx == 40
+  assert ui.sent[int inpress].outx == 0 && ui.sent[int inpress].outy == 0
   assert ui.sent[int rolls.parent].outy == 20 && (grouped rolls.parent).x == (settled rolls.parent).x + 40 && (grouped rolls.parent).y == (settled rolls.parent).y + 20
   frame ()
   assert count == 0 && ui.sent[int rolled].outx == 0 && ui.sent[int roller].outx == 40 && ui.sent[int rolls.parent].outx == 40
@@ -699,7 +720,7 @@ fn more = {
     ui.box ui.Box { w = 100, pad = 4, color = 73, fade = (if nofade then 0 else 0.5) } {
       ui.rect ui.Box { w = 10, h = 10, color = 74, curve = scene.EaseOut, duration = 300 }
     }
-    let _ = ui.press 94 ui.Box { w = 100, h = 20, color = 94, hover = 99, fade = 0.5, curve = scene.EaseOut, duration = 300, exitx = 40 } { _ =>
+    let _ = ui.press 94 ui.Box { w = 100, h = 20, color = 94, hover = 99, fade = 0.5, curve = scene.EaseOut, duration = 300, exitx = (if odd then 60 else 40), exity = 20 } { _ =>
       ui.rect ui.Box { w = 4, h = 4, color = 95 }
     }
     ui.box ui.Box { w = 100, h = 20, color = 100, curve = scene.EaseOut, duration = 300 } {
@@ -721,6 +742,28 @@ fn more = {
       ui.rect ui.Box { w = 4, h = 4, color = 112 }
       ui.box ui.Box { w = 100, h = ui.FILL, clip = true, color = 110, fade = 0.5 } {
         ui.rect ui.Box { w = 4, h = 4, color = 111 }
+      }
+    }
+    ui.box ui.Box { w = 100, h = 4 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 116 }
+      let _ = ui.press 113 ui.Box { w = 100, h = ui.FILL, clip = true, color = 113, hover = 99 } { _ =>
+        ui.rect ui.Box { w = 4, h = 4, color = 114 }
+      }
+    }
+    ui.rect ui.Box { w = 100, h = 20, color = 115, curve = scene.EaseOut }
+    ui.box ui.Box { w = 100, h = 20, color = 117, fade = 0.5, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 118 }
+    }
+    ui.box ui.Box { w = 100, h = 20, clip = true, color = 120, duration = 300 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 121 }
+    }
+    ui.box ui.Box { w = 100, h = 20, clip = true, color = 125, curve = scene.EaseOut } {
+      ui.rect ui.Box { w = 4, h = 4, color = 126 }
+    }
+    ui.box ui.Box { row = true, w = 4, h = 10 } {
+      ui.rect ui.Box { w = 4, h = 10, color = 124 }
+      ui.box ui.Box { w = ui.FILL, h = 10, clip = true, color = 122 } {
+        ui.rect ui.Box { w = 4, h = 4, color = 123 }
       }
     }
   } else if mode == 43 then {
