@@ -1531,8 +1531,10 @@ static uint32_t caps_to(const struct cell* c, uint32_t obj, uint32_t rights, uin
 /* Whether a live cell other than c holds a capability to the space, or
  * one waits in a queued message, which its receiver will hold
  * (docs/mailbox.md 2: in transit counts as held). The space's object
- * counts both, a capability in every table and one in transit, nothing of
- * sv's own (struct object, holds; a cell that ends has dropped its every
+ * counts both, a capability in every table and one in transit, and sv's
+ * own hold of a Space bound to a blob table, which a program's cells open
+ * (sv/cap.h, object_bind), nothing else of sv's (struct object, holds; a
+ * cell that ends has dropped its every
  * slot when it is CELL_DONE): another holds it where the count passes c's
  * own capabilities to it. Bound: c's table, the replicator's own, and no
  * other cell's; asked once for each writable map the replicator makes. */

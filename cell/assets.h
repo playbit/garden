@@ -9,8 +9,8 @@ struct cell_asset_manifest {
 };
 /* A blob catalog: the magic, a u64 count, then a length and a Blob ID an
  * entry, then the entries' bytes in order, little-endian. The image's
- * public one (tools/system-assets.py) or one made of a program's slots: the
- * read-only Memory a program finds its blobs in by id. */
+ * public one (tools/system-assets.py): a read-only Memory a program finds
+ * blobs in by id. */
 #define CELL_ASSET_CATALOG_MAGIC "GRNSYS2"
 struct cell_asset_entry {
     uint64_t length;
@@ -49,6 +49,36 @@ static inline int cell_asset_catalog_read(
     }
     *out = (struct cell_asset_catalog){ bytes + 16, bytes + start, offset, (uint32_t)count };
     return 1;
+}
+/* A blob table: the magic, a u64 count, then a place a slot in slot order,
+ * little-endian. Init makes one for a program with a blob the image's
+ * catalog lacks, a frozen Memory, and binds to it the objects the places
+ * name (cell/sys.h, SYS_OP_ASSETS_BIND). A cell opens them by number
+ * (SYS_OP_ASSET_OPEN) and copies no byte of a blob. */
+#define CELL_ASSET_TABLE_MAGIC "GRNBLT1"
+#define CELL_ASSET_EMPTY       UINT64_MAX
+struct cell_asset_place {
+    int64_t record;  /* the size of the store record the blob is in, as sys.fs */
+                     /* grants it and cell_record_map takes it, or 0           */
+    uint64_t object; /* which bound object holds the blob: its record's Space, */
+                     /* or with record 0 a catalog that has its id;            */
+                     /* CELL_ASSET_EMPTY for a blob of no bytes, in no object  */
+};
+_Static_assert(sizeof(struct cell_asset_place) == 16, "a blob table's place: two 64-bit words");
+/* The least bytes of a Memory of count slots: a blob table's, and a
+ * catalog's table is larger. */
+static inline uint64_t cell_asset_least_size(uint32_t count) {
+    return 16 + (uint64_t)count * sizeof(struct cell_asset_place);
+}
+/* The places of the blob table at bytes, of count slots, or NULL: another
+ * magic or count, or a size that does not hold them. */
+static inline const uint8_t* cell_asset_places(
+    const uint8_t* bytes, uint64_t size, uint32_t count) {
+    uint64_t stored;
+    if (size < cell_asset_least_size(count) || __builtin_memcmp(bytes, CELL_ASSET_TABLE_MAGIC, 8))
+        return NULL;
+    __builtin_memcpy(&stored, bytes + 8, 8);
+    return stored == count ? bytes + 16 : NULL;
 }
 /* The catalog's bytes of the blob id and their length, or NULL. */
 static inline const uint8_t* cell_asset(

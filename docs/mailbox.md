@@ -824,7 +824,9 @@ flowchart TB
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`
   of a Memory capability with READ, sent in a `handles[1]`, the gift's
-  own handle kept. What the runtime works around is in lang.md 8:
+  own handle kept; or a channel's sending handle, which goes in the
+  `handles[1]` as a typed message's does. What the runtime works around
+  is in lang.md 8:
   standing from arrival, no event for room, no op that says a
   capability's kind.
 

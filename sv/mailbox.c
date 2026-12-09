@@ -319,6 +319,13 @@ static uint32_t discard_count;
 static uint32_t unheld_list[SYS_OBJECTS_MAX];
 static uint32_t unheld_count;
 
+/* The lists of bound objects whose blob table was freed since the last
+ * mailbox_discard (sv/cap.h, object_bind): sv's hold of each object is
+ * released there, a worklist and no recursion, as for a queue's. A table
+ * is freed once, so a list is here once. */
+static uint32_t unbound_list[SYS_ASSET_TABLES_MAX];
+static uint32_t unbound_count;
+
 /* A capability with rights on object is destroyed: the object's count of
  * holders, the endpoint's counts and the close rule (docs/mailbox.md 2;
  * Decision 2 of docs/mailbox.md 13: close by count, drain then CLOSED, no
@@ -329,7 +336,8 @@ static uint32_t unheld_count;
  * runs after its releases; a space's writes not yet committed go with it
  * (space_discard), and once its object is freed the store's walk may let
  * a new space go (space_unheld). A space still held whose capabilities
- * left are snapshot-only or the replicator's loses those writes too (space_cap_gone). */
+ * left are snapshot-only or the replicator's loses those writes too (space_cap_gone).
+ * A blob table's bound objects are released in mailbox_discard too. */
 static void cap_release(uint32_t object, uint32_t rights) {
     struct object* o = object_at(object);
     if (o->kind == SYS_OBJ_CELL && o->holds == 1 && sv_cell(o->cell)->incarnation == o->incarnation)
@@ -365,6 +373,12 @@ static void cap_release(uint32_t object, uint32_t rights) {
         uint32_t space = o->space;
         if (kind == SYS_OBJ_SPACE) {
             space_discard(space);
+        }
+        if (o->bound != 0) {
+            if (unbound_count == SYS_ASSET_TABLES_MAX) {
+                sv_die("bug: more blob tables freed than there are lists of bound objects");
+            }
+            unbound_list[unbound_count++] = o->bound;
         }
         if (kind == SYS_OBJ_CELL && sv_cell(o->cell)->incarnation == o->incarnation) {
             if (sv_cell(o->cell)->cell_object != object) {
@@ -465,6 +479,16 @@ void mailbox_discard(void) {
             queue_pop(q);
         }
         sv_queue_left(e); /* init's boot queue: what sv owed it goes with its messages */
+    }
+    while (unbound_count != 0) { /* Bound: SYS_ASSET_TABLES_MAX */
+        /* A Space or the image's catalog each (sv/cell.c, op_assets_bind):
+         * no endpoint and no blob table, so a release lists nothing above
+         * and nothing here. */
+        static uint32_t objects[SYS_ASSET_OBJECTS_MAX];
+        uint32_t        count = object_unbind(unbound_list[--unbound_count], objects);
+        for (uint32_t i = 0; i < count; i++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
+            cap_release(objects[i], SYS_RIGHT_READ);
+        }
     }
     while (unheld_count != 0) { /* Bound: SYS_OBJECTS_MAX; a free makes no entry */
         uint32_t e = unheld_list[--unheld_count];

@@ -224,9 +224,12 @@ fn memwrite m cap Memory, offset int, src str -> bool
 -- again, so keep the view. None when the window or the mappings are used up.
 fn map m cap Memory -> opt view byte
 
--- Sends bytes on a channel to another cell, with a Memory gift or None.
--- False when the direction is closed, the peer's queue is full, a device
--- write failed or a port was sent an empty message.
+-- Sends bytes on a channel to another cell, with None or a gift: a
+-- Memory capability, of which a READ clone goes, or a channel's sending
+-- handle, passed bare, which moves, so that the message brings the place
+-- its answer goes to. False when the direction is closed, the peer's
+-- queue is full, a device write failed, a port was sent an empty message
+-- or sv will not carry the handle.
 fn sendraw ch cap Channel, bytes str, gift opt cap Any -> bool
 
 -- The bytes of a flat value without handles, copied: the inverse of decode.

@@ -104,7 +104,11 @@ fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Statu
 -- A public blob, by its Blob ID in q.digest. SHARE_PUT and SHARE_EXPORT keep
 -- the q.count bytes of q.memory, which must be that blob, and SHARE_EXPORT
 -- also uploads them. SHARE_FETCH gets a blob this instance lacks from the
--- provider. SHARE_MAP maps one it has. The receipt marks a blob as public.
+-- provider. SHARE_MAP answers with a copy of one it has, SHARE_GRANT with
+-- the Space its record is in, as a whole-body MAP does (mapbody), for the
+-- caller to hand to the cell that maps it: no byte of the body is read
+-- for it, the receipt saying the body was checked when it was kept, and the
+-- store checks each block a cell reads. The receipt marks a blob as public.
 -- A public blob is at most MAP_MAX bytes, what SHARE_MAP copies whole.
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
@@ -138,7 +142,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
     let exchanged = exchange (q.op == fs.SHARE_EXPORT) pin provider
     if exchanged != blobs.Ok then return fs.Reply { status = status exchanged }
   }
-  let checked = blobs.pin id
+  let checked = if q.op == fs.SHARE_GRANT then blobs.descriptor id id else blobs.pin id
   if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
   let descriptor = checked.pin.descriptor
   let length = load int descriptor 8
@@ -146,6 +150,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   for i in 16..32 { if descriptor[i] != 0 then public = false }
   if !public then return fs.Reply { status = fs.Damaged }
   if q.op == fs.SHARE_MAP then return mapbytes fs.FileInfo { blob = id, descriptor = descriptor } 0 0
+  if q.op == fs.SHARE_GRANT then return mapbody fs.FileInfo { blob = id, descriptor = descriptor }
   if !cached then {
     let kept = assets.marker receipt "GRDNSHR1"
     if kept != fs.Ok then return fs.Reply { status = kept }

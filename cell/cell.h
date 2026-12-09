@@ -67,6 +67,19 @@ int64_t     cell_mem_create(uint64_t size);
 void*       cell_mem_map(int64_t handle, struct sys_mem_info* info);
 const void* cell_mem_frozen(int64_t handle, struct sys_mem_info* info);
 
+/* Where a program's count blob slots are (cell/assets.c): each slot's
+ * bytes and their length, read-only and mapped until the cell ends, found
+ * through assets, the Memory sv gave the cell at its start (struct
+ * sys_boot_info): the image's catalog, or a blob table whose objects the
+ * cell opens, a store record's Space mapped with no copy (cell_record_map).
+ * The cell exits with the error when a slot cannot be mapped. */
+void cell_blobs(
+    uint64_t                     assets,
+    const struct sys_asset_slot* slots,
+    uint32_t                     count,
+    const uint8_t**              bytes,
+    uint64_t*                    length);
+
 /* The Display (docs/m4.md 2; cell/window.c), held by the cell that
  * compositor= names, which finds it as the capability in the first message
  * init sends on its boot endpoint, a struct sys_boot_message of kind

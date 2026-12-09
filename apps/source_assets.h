@@ -1,36 +1,9 @@
 /* The source cell's public blobs (docs/lang.md, "Blobs"), found by Blob ID
  * alone: in the image's catalog, or among the file system's public blobs
  * through the std.fs session init grants source. The session has no
- * working-tree scope. Init asks on the updates channel for a program's
- * slots, and renews the session there. */
-struct fs_token {
-    uint64_t epoch[2], serial;
-};
-struct fs_message {
-    int64_t             op;
-    struct fs_token     file;
-    int64_t             mode, offset, count;
-    struct fs_token     expected, destination;
-    uint8_t             filesystem[16];
-    uint64_t            client, number;
-    uint8_t             data[256]; /* SHARE_*: the Blob ID in its first 32 bytes */
-    struct sys_cap_slot memory;    /* SHARE_PUT and SHARE_EXPORT: the blob's bytes, READ */
-    uint64_t            path[2];
-};
-struct fs_result {
-    uint32_t        status;
-    struct fs_token file;
-    uint8_t         filesystem[16];
-    int64_t         id;
-    struct fs_token revision;
-    uint8_t         blob[32], descriptor[64];
-};
-_Static_assert(sizeof(struct fs_message) == 424, "std.fs.Request fixed prefix");
-_Static_assert(sizeof(struct fs_result) == 176, "std.fs.Reply through descriptor");
-_Static_assert(SYS_ASSETS_MAX == BLOBS_MAX, "a load request names a program's slots");
-/* src/std/fs.g. PUT keeps a public blob, EXPORT also uploads it, FETCH gets
- * one from the provider and MAP maps one the instance has. */
-enum { FSHARE_EXPORT = 35, FSHARE_FETCH = 36, FSHARE_MAP = 37, FSHARE_PUT = 38 };
+ * working-tree scope. Init renews the session on the updates channel. */
+#include "apps/fs_wire.h"
+_Static_assert(SYS_ASSETS_MAX == BLOBS_MAX, "a manifest's slots are the compiler's");
 
 static struct cell_asset_catalog catalog;
 static int64_t                   asset_session, asset_updates;
@@ -44,30 +17,6 @@ static void retire_asset_session(void) {
             fail("drop source asset session");
         asset_session = 0;
     }
-}
-/* A load request from init: a program's slots, 1 to BLOBS_MAX Blob IDs,
- * and one reply capability. Consume the one-shot request and restore
- * credit before calling fs. A renewal can arrive on the same channel. */
-static int64_t take_load_request(
-    const struct sys_event* e, uint32_t index, uint8_t ids[BLOBS_MAX][32], uint32_t* count) {
-    if (!asset_updates || e->endpoint != (uint64_t)asset_updates || e->kind != SYS_EVENT_MESSAGE
-        || e->ncaps != 1 || !e->size || e->size % 32 || e->size > BLOBS_MAX * 32)
-        return 0;
-    int64_t reply = (int64_t)e->caps[0];
-    *count = e->size / 32;
-    memcpy(ids, e->payload, e->size);
-    cell_event_remove(index);
-    cell_msg_recv(asset_updates, 1);
-    return reply;
-}
-static void reply_load(int64_t reply, int64_t mem) {
-    int64_t status = mem < 0 ? mem : 0;
-    if (cell_msg_send(
-            reply, &status, sizeof status, mem < 0 ? NULL : &mem, mem < 0 ? 0 : 1, SYS_MSG_NOW)
-            < 0
-        && mem >= 0)
-        cell_assert(cell_cap_drop(mem) == 0);
-    cell_assert(cell_cap_drop(reply) == 0);
 }
 /* Only init can deliver a replacement session on this private channel:
  * an empty message with the session. */
@@ -130,13 +79,6 @@ static int ensure_asset_session(void) {
                 break;
             if (e->endpoint != (uint64_t)asset_updates)
                 continue;
-            static uint8_t ids[BLOBS_MAX][32];
-            uint32_t       count;
-            int64_t        reply = take_load_request(e, i, ids, &count);
-            if (reply) {
-                reply_load(reply, SYS_E_BUSY);
-                break;
-            }
             asset_event(e);
             cell_event_remove(i);
             return asset_session != 0;
@@ -306,52 +248,6 @@ static int transfer_assets(const struct share_assets* assets, int publish) {
     }
     install_deadline = 0;
     return ok;
-}
-
-/* A started program's slots in one immutable Memory, as init checks it
- * (cell/system_assets.h, cell_assets_are): a catalog of the slots in slot
- * order. The child gets no filesystem channel. */
-static int64_t load_resources(const uint8_t ids[][32], uint32_t count) {
-    static const uint8_t* parts[BLOBS_MAX];
-    static uint64_t       lengths[BLOBS_MAX];
-    static int64_t        handles[BLOBS_MAX];
-    uint64_t              bytes = cell_asset_table_size(count);
-    uint32_t              held = 0;
-    for (; held < count; held++) { /* Bound: count, at most BLOBS_MAX */
-        handles[held] = 0;
-        parts[held] = blob_bytes(ids[held], &lengths[held], &handles[held]);
-        if (!parts[held] || lengths[held] > SYS_MEMORY_SIZE_MAX - bytes)
-            break;
-        bytes += lengths[held];
-    }
-    int64_t result = SYS_E_RIGHTS;
-    if (held == count) {
-        int64_t  mem = cell_mem_create(cell_asset_memory_size(bytes));
-        uint8_t* dst = mem < 0 ? NULL : cell_mem_map(mem, NULL);
-        result = mem < 0 ? mem : SYS_E_FULL;
-        if (dst) {
-            uint64_t entries = count;
-            memcpy(dst, CELL_ASSET_CATALOG_MAGIC, 8);
-            memcpy(dst + 8, &entries, 8);
-            for (uint32_t i = 0; i < count; i++) {
-                struct cell_asset_entry entry = { .length = lengths[i] };
-                memcpy(entry.blob, ids[i], 32);
-                memcpy(dst + 16 + i * sizeof entry, &entry, sizeof entry);
-            }
-            dst += cell_asset_table_size(count);
-            for (uint32_t i = 0; i < count; i++) {
-                memcpy(dst, parts[i], lengths[i]);
-                dst += lengths[i];
-            }
-            result = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
-        }
-        if (mem >= 0)
-            cell_assert(cell_cap_drop(mem) == 0);
-    }
-    for (uint32_t i = 0; i < count && i <= held; i++)
-        if (handles[i])
-            cell_assert(cell_cap_drop(handles[i]) == 0);
-    return result;
 }
 
 /* BLOB_PUT: the text kept as a public blob, its id on OUT. The catalog's

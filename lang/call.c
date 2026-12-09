@@ -538,9 +538,13 @@ static void print_edge(struct checker* ck, const char* name) {
 }
 
 /* The gift of sendraw is a Memory capability, which crosses as a READ clone
- * (lang.md 2, "The ABI, generated"), or None. Decision: a channel's handle
- * goes in a typed message, where it moves and its record follows it
- * (lang.md 4); the raw form carries what a C peer's protocol carries. */
+ * (lang.md 2, "The ABI, generated"), a channel's sending handle, which
+ * moves as in a typed message and whose record follows it (lang.md 4), or
+ * None. Decision: the sending handle alone, where a C peer's protocol
+ * answers: the message brings the place its answer goes to, and the
+ * receiver takes it as the opt wchan T field of the message's type. A
+ * receiving handle has no caller. A channel end is passed bare, since an
+ * opt of one is no opt cap Any (lang/types.c opt_keeps). */
 static void check_gift(struct checker* ck, uint32_t args) {
     uint32_t g = args;
     for (uint32_t i = 0; i < 2 && g != 0; i++) {
@@ -553,10 +557,17 @@ static void check_gift(struct checker* ck, uint32_t args) {
     if (ck->types[t].kind == TY_OPT) {
         t = ck->types[t].a;
     }
+    if (ck->types[t].kind == TY_WCHAN) {
+        return;
+    }
     if (ck->types[t].kind != TY_CAP || ck->types[t].a != CAP_MEMORY) {
         char buf[TYPE_STR_MAX];
         check_error(
-            ck, 8, "Type", "sendraw's gift is a Memory capability, got %s", type_str(ck, t, buf));
+            ck,
+            8,
+            "Type",
+            "sendraw's gift is a Memory capability or a channel's sending handle, got %s",
+            type_str(ck, t, buf));
     }
 }
 

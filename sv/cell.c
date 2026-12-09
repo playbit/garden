@@ -600,7 +600,7 @@ static bool program_read(struct program_binary* p) {
     if (memcmp(p->interface.magic, SYS_PROGRAM_MAGIC, 8) || p->interface.named > 1
         || p->interface.word[SYS_SPAWN_WORD_MAX - 1] || !cell_assets(image, p->size, &manifest))
         return false;
-    p->asset_table = manifest.count ? cell_asset_table_size(manifest.count) : 0;
+    p->asset_table = manifest.count ? cell_asset_least_size(manifest.count) : 0;
     return true;
 }
 
@@ -641,7 +641,7 @@ static bool image_assets_fit(const uint8_t* image, uint64_t size, uint32_t bundl
         return true;
     const struct object* assets = object_at(bundle - 1);
     return assets->kind == SYS_OBJ_MEMORY && !assets->writers
-        && assets->size >= cell_asset_table_size(m.count);
+        && assets->size >= cell_asset_least_size(m.count);
 }
 
 int64_t cell_prepare(
@@ -1667,7 +1667,7 @@ static int64_t frozen_asset(struct cell* c, uint64_t handle) {
 }
 
 /* One plus the Memory a program's blobs are in: the image's catalog, or a
- * frozen one that only handle names. */
+ * frozen blob table that only handle names. */
 static int64_t asset_object(struct cell* c, uint64_t handle) {
     struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
     if (k && k->object == system_assets)
@@ -1696,6 +1696,56 @@ static int64_t program_asset_install(struct cell* c, struct program_binary* p, u
     p->assets = (uint32_t)asset;
     object_hold(p->assets - 1, SYS_RIGHT_READ); /* catalog lives for this boot */
     return 0;
+}
+
+/* The object a blob table may have bound, which a cell of the program
+ * then opens with READ: a Space the binder reads, or the image's catalog. */
+static int64_t bindable(struct cell* c, uint64_t handle) {
+    struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_SPACE);
+    if (!k) {
+        k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
+        if (!k || k->object != system_assets)
+            return SYS_E_INVALID;
+    }
+    return (k->rights & SYS_RIGHT_READ) ? (int64_t)k->object : SYS_E_RIGHTS;
+}
+
+static int64_t op_assets_bind(struct cell* c, const struct sys_slot* s) {
+    struct cap* system = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
+    if (!system || !s->d || s->d > SYS_ASSET_OBJECTS_MAX || s->e || s->f
+        || !cell_in_ram(c, s->c, s->d * sizeof(uint64_t)))
+        return SYS_E_INVALID;
+    if (!(system->rights & SYS_RIGHT_WRITE))
+        return SYS_E_RIGHTS;
+    int64_t table = frozen_asset(c, s->b);
+    if (table < 0)
+        return table;
+    if (object_at((uint32_t)table - 1)->bound)
+        return SYS_E_INVALID;
+    static uint32_t objects[SYS_ASSET_OBJECTS_MAX]; /* under the lock, as every op is */
+    for (uint32_t i = 0; i < s->d; i++) {           /* Bound: SYS_ASSET_OBJECTS_MAX */
+        uint64_t handle;
+        memcpy(&handle, cell_ram_at(c, s->c + i * sizeof handle), sizeof handle);
+        int64_t object = bindable(c, handle);
+        if (object < 0)
+            return object;
+        objects[i] = (uint32_t)object;
+    }
+    return object_bind((uint32_t)table - 1, objects, (uint32_t)s->d);
+}
+
+static int64_t op_asset_open(struct cell* c, const struct sys_slot* s) {
+    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_MEMORY);
+    if (!k || s->c || s->d || s->e || s->f)
+        return SYS_E_INVALID;
+    if (!(k->rights & SYS_RIGHT_READ))
+        return SYS_E_RIGHTS;
+    int64_t object = object_bound(k->object, s->b);
+    if (object < 0)
+        return object;
+    if (cell_cap_reserve(c, 1) < 0)
+        return SYS_E_FULL;
+    return cell_cap_give(c, (uint32_t)object, SYS_RIGHT_READ);
 }
 
 static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
@@ -2270,6 +2320,8 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_PROGRAM_RESOLVE: return op_program_resolve(c, s);
         case SYS_OP_PROGRAM_PUBLISH: return op_program_publish(c, s);
         case SYS_OP_PROGRAM_ASSETS:  return op_program_assets(c, s);
+        case SYS_OP_ASSETS_BIND:     return op_assets_bind(c, s);
+        case SYS_OP_ASSET_OPEN:      return op_asset_open(c, s);
         case SYS_OP_CELL_START:      return op_cell_start(c, s);
         case SYS_OP_CELL_STOP:       return op_cell_stop(c, s);
         case SYS_OP_CELL_PAUSE:      return op_cell_pause(c, s);
