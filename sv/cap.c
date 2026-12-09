@@ -925,6 +925,9 @@ int64_t object_bind(uint32_t memory, const uint32_t* objects, uint32_t count) {
         bug("object_bind of no Memory or of no list");
     }
     uint32_t list = o->bound;
+    if (list != 0 && (list > SYS_ASSET_TABLES_MAX || bound_lists[list - 1].count == 0)) {
+        bug("object_bind to a Memory whose list is not live");
+    }
     for (uint32_t i = 0; list == 0 && i < SYS_ASSET_TABLES_MAX; i++) {
         if (bound_lists[i].count == 0) {
             list = i + 1;

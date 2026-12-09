@@ -2889,6 +2889,13 @@ static void blob_table_bound(void) {
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = theirs }) == 0);
     CHECK(m.objects[table].kind == 0 && m.objects[space].holds == 2);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)opened }) == 0);
+    /* A table dropped while it is written, partly bound, as init drops one
+     * a grant was refused for: sv's holds go with it. */
+    uint32_t partial = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
+    bind.b = give(a, partial, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
+    CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 2);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bind.b }) == 0);
+    CHECK(m.objects[partial].kind == 0 && m.objects[space].holds == 1);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = named }) == 0);
     CHECK(m.objects[space].kind == 0);
 }

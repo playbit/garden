@@ -1036,8 +1036,8 @@
  * caller's. Once the Memory is frozen, as CELL_START takes it, its objects
  * are fixed. SYS_E_INVALID for a handle that names neither, a list outside
  * RAM or one that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS
- * for a Memory without WRITE or with another capability or a handle
- * without READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables.
+ * for a Memory without WRITE, with another capability or sv's own, or a
+ * handle without READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables.
  * ASSET_OPEN(a = a blob table's Memory, READ, b = which object, c .. f = 0)
  * = a handle with READ alone to that object, the caller's from here on;
  * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a
