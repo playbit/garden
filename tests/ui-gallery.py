@@ -302,6 +302,10 @@ def scopes(name, said):
 # At each frame of the Canvas page: how many times the page says its chart was drawn, and how far right of its first place the canvas is.
 DRAWN = {"canvas": ("1", 0), "canvas new": ("2", 0), "canvas moved": ("2", 120), "canvas back": ("2", 0)}
 CANVAS = re.compile(r"^\s*cell/\d+/node/\d+ canvas at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) ", re.M)
+# The frames the display shows at least from a click that moves the Canvas page's canvas to its rest: the move is by a
+# curve of 300 ms (src/sys/ui_gallery.g), 18 ticks of the display's 60 a second, where a put with no curve shows the
+# click's frames and the question's alone.
+MOVING = 12
 # Texts the chart draws: its display list's, so none of the tree's.
 MARKS = re.compile(r"glyph-run at [^\n]*\"(50|100|A value|The mean of four)\"$", re.M)
 
@@ -463,7 +467,10 @@ def boot(out):
                 garden("input", "-n", name, f"{what} left")
             else:
                 point(name, label, what == "click")
-            text = rest(name, len(FRAME.findall(text)))
+            before = len(FRAME.findall(text))
+            text = rest(name, before)
+            if what == "click" and (said == "canvas moved" or label == "Move back") and len(FRAME.findall(text)) - before < MOVING:
+                sys.exit(f"ui-gallery: FAILED: a click on {label} of the Canvas page showed {len(FRAME.findall(text)) - before} frames to its rest, not the {MOVING} or more of a move by its curve")
             if said == "list far" and (len(bars(name)) != 2 or bars(name)[-1][2] != 8):
                 sys.exit(f"ui-gallery: FAILED: after the wheel the list's bar is {bars(name)}, not a band and a thumb 8 wide")
             if said == "list bar" and (len(bars(name)) != 3 or bars(name)[-1][2] != 14):
