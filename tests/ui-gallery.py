@@ -304,8 +304,9 @@ DRAWN = {"canvas": ("1", 0), "canvas new": ("2", 0), "canvas moved": ("2", 120),
 CANVAS = re.compile(r"^\s*cell/\d+/node/\d+ canvas at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) ", re.M)
 # The frames the display shows at least from a click that moves the Canvas page's canvas to its rest: the move is by a
 # curve of 300 ms (src/sys/ui_gallery.g), 18 ticks of the display's 60 a second, and showed 16 and 17 frames where a
-# put with no curve showed 4, the click's and the question's.
-MOVING = 10
+# put with no curve showed 4, the click's and the question's. Twice those 4: a host that is held up shows fewer of a
+# move's frames, since a motion's length is a time, and a question the display refuses adds one to a put's.
+MOVING = 8
 # Texts the chart draws: its display list's, so none of the tree's.
 MARKS = re.compile(r"glyph-run at [^\n]*\"(50|100|A value|The mean of four)\"$", re.M)
 
