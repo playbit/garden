@@ -1524,9 +1524,6 @@ static void from_gateway(const struct sys_event* e, struct source_request* q) {
     }
 }
 
-/* A load request's Blob IDs, init's on the asset updates channel. */
-static uint8_t load_ids[BLOBS_MAX][32];
-
 /* The gateway's TAKEN after a PART, every other event meanwhile kept or
  * refused: a notice for after the request. */
 static void wait_taken(void) {
@@ -1535,12 +1532,6 @@ static void wait_taken(void) {
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)cell_sync_endpoint()) {
             notice = 1;
             cell_event_done();
-            continue;
-        }
-        uint32_t count;
-        int64_t  load = take_load_request(e, 0, load_ids, &count);
-        if (load) {
-            reply_load(load, load_resources(load_ids, count));
             continue;
         }
         if (asset_event(e) || compiler_event(e) || ap_event(e)) {
@@ -1673,12 +1664,6 @@ void cell_main(const struct sys_boot_info* boot) {
                        : cell_msg_send(reply, &job, sizeof job, NULL, 0, 0);
             if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
                 fail("private build completion");
-            continue;
-        }
-        uint32_t count;
-        int64_t  load = take_load_request(e, 0, load_ids, &count);
-        if (load) {
-            reply_load(load, load_resources(load_ids, count));
             continue;
         }
         if (asset_event(e) || compiler_event(e) || ap_event(e)) {

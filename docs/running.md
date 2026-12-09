@@ -252,9 +252,10 @@ _build/lang assets <directory> <program>
 
 The slot listing shows each slot's number and Blob ID. A source mirror
 holds G files alone, so import and export carry the constant and never the
-blob's bytes. On a development boot, include `source=<cell>` and
-`fs=<cell>` so that the source service reaches the filesystem's public
-blobs. A blob of the system image's catalog needs neither.
+blob's bytes. On a development boot, include `fs=<cell>` to start a
+program with a blob the filesystem holds, and `source=<cell>` as well for
+`garden blob put` and `read`. A blob of the system image's catalog needs
+neither.
 [Storing, launch and sharing](file_system.md#blob-constants-in-g)
 
 Run `python3 tests/resource-start.py` on a Mac with a visible
@@ -265,10 +266,11 @@ passes the blob constant to `tests.gpugradient.render`. `garden build`
 executable. It renders that executable and one built after a put of a
 revised shader. Each render measures 1,200 frames and exits zero. The test
 also checks tampered manifests and a program whose blob the instance lacks,
-which starts after a put with no rebuild. It restarts the filesystem, boots
-cold, starts a named child and a filesystem client on a stored-root boot,
-and checks refusals before a global initializer without a filesystem and on
-a bare run.
+which starts after a put with no rebuild. It starts a program that reads
+120 blobs of 512 KiB where the store keeps them. It restarts the filesystem,
+boots cold, starts a named child and a filesystem client on a stored-root
+boot, starts a program with no source cell, and checks refusals before a
+global initializer without a filesystem and on a bare run.
 
 Run `python3 tests/resource-launch.py` to exercise launches
 from the SDK, in-instance compiler, binary cache and program catalog with
