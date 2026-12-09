@@ -183,7 +183,9 @@ let tools: [Tool] = [
                       "input": prop("string", "an input script, replayed from sv's start at its times"),
                       "offscreen": prop("boolean", "no window: the compositor's frames go to sv's Display, in memory; false by default"),
                       "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
-                      "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
+                      "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default"),
+                      "store": prop("integer", "the size in GiB of the store image this boot makes for the instance, sparse, 16 without it; "
+                                    + "refused when the image exists with another size, since a store keeps the size it was formatted at")],
          required: [], readOnly: false),
     Tool(name: "garden_halt",
          description: "End an instance: HALT to its gateway, the VM powers off, vzrun exits. The result has the console's tail.",
@@ -340,7 +342,8 @@ let tools: [Tool] = [
                       "fsclient": prop("string", "binary or hash granted the filesystem root"),
                       "source": prop("string", "the source cell's binary or hash"),
                       "gpu": prop("string", "the GPU cell's binary or hash"),
-                      "home": prop("string", "the home's binary or hash; it can own the display directly")],
+                      "home": prop("string", "the home's binary or hash; it can own the display directly"),
+                      "llm": prop("string", "the llm cell's binary or hash, which needs fs and gpu (docs/llm_plan.md)")],
          required: ["sv", "init", "gateway"], readOnly: false),
     Tool(name: "garden_src",
          description: "An operation on the instance's source graph, which its source cell holds (docs/source.md 6): lang graph's, "
@@ -1107,11 +1110,15 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         spec.offscreen = try a.bool("offscreen") ?? false
         spec.background = try a.bool("background") ?? false
         spec.incognito = try a.bool("incognito") ?? false
+        if let gib = try a.int("store") {
+            if gib < 1 || gib > 65536 { throw RPCError(-32602, "store: GiB, 1 to 65536") }
+            spec.storeGiB = gib
+        }
         let r = try boot(instance, spec)
         if let old = held.removeValue(forKey: instance.name) { close(old.fd) } // to a vzrun that is gone
         held[instance.name] = r.connection
         booted.insert(instance.name)
-        return ToolResult(lines: (r.created.map { ["created \($0), the instance's own store, sparse"] } ?? [])
+        return ToolResult(lines: (r.created.map { ["created \($0), the instance's own store, sparse, \(spec.storeGiB ?? 16) GiB"] } ?? [])
                               + ["\(instance.name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us", "console:"]
                               + consoleTail(instance, 20).map { "  " + $0 },
                           structured: ["instance": instance.name, "pid": Int(r.pid), "boot_ms": Int(r.ms), "pong_us": Int(r.us)])
@@ -1217,7 +1224,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw RPCError(-32602, "sv, init and gateway")
         }
         var roles: [(key: String, binary: String)] = []
-        for k in ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
+        for k in ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner", "llm"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
         let r = try stage(try connection(try a.instance), sv: sv, initBinary: initBinary, roles: roles)
         return ToolResult(lines: r.trial.lines + ["staged the root \(r.trial.root) in \(r.us) us"], structured: ["root": r.trial.root])
     case "garden_src":

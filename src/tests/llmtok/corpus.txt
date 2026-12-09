@@ -1,0 +1,905 @@
+@@@@ g sys.llm.blob
+-- sys.llm.blob: the model's bytes, read from its blob in Garden's
+-- filesystem (docs/llm_plan.md, steps 10 and 11). open takes a session
+-- of the blob, as init's payload grant gives one (fsclient= with
+-- fspayload=). A read is served from a window of the blob held here; one
+-- outside it fills the window anew from the read's offset on, with one
+-- std.fs.maprange and memreads of CHUNK bytes. The header is read in
+-- order and the weights in runs of a window, so the window moves forward
+-- and each byte comes from sys.fs about once. A cell reads one blob: the
+-- session and the window are globals.
+
+-- memread's bytes at most a call.
+const CHUNK int = 65536
+
+-- The window: the blob's bytes from start on, count of them, at most a
+-- range's, std.fs.WINDOW.
+global window arr std.fs.WINDOW byte
+
+global start int
+global count int
+
+-- The blob's length in bytes, as the last range's descriptor says.
+global length int
+
+-- The session the reads go over, which open took.
+global session std.fs.Session
+
+-- Takes a session of a blob and fills the window with its first bytes.
+-- The first range waits for sys.fs to have checked the whole blob
+-- against its digest, about 25 s for the 33.5 GB model. The range's
+-- status: Ok, or why the blob cannot be read.
+fn open s std.fs.Session -> std.fs.Status = {
+  session = s
+  length = 0
+  fill 0
+}
+
+-- The blob's length in bytes.
+fn size -> int = length
+
+-- The blob's bytes from offset on, n of them, n at most std.fs.WINDOW: a
+-- slice of the window, valid until the next read, which may fill the
+-- window anew. A read outside the blob, or one sys.fs refuses, ends the
+-- cell.
+fn read offset int, n int -> str = {
+  if offset < 0 || n < 0 || n > std.fs.WINDOW || offset > length - n then fail "a read outside the blob" offset
+  if offset < start || offset - start > count - n then {
+    if fill offset != std.fs.Ok || count < n then fail "a range sys.fs refused" offset
+  }
+  window[offset - start..offset - start + n]
+}
+
+-- Little-endian numbers at an offset of the blob.
+fn u32at offset int -> u32 = load u32 (read offset 4) 0
+
+fn u64at offset int -> u64 = load u64 (read offset 8) 0
+fn i32at offset int -> i32 = load i32 (read offset 4) 0
+fn f32at offset int -> f32 = load f32 (read offset 4) 0
+
+-- Fills the window with the blob's bytes from offset on, as many as one
+-- range holds, and gives the range's status. The window is empty until
+-- the range is in it.
+fn fill offset int -> std.fs.Status = {
+  use std.fs
+  count = 0
+  var r = fs.maprange (ref session) (fs.any ()) offset fs.WINDOW
+  if r.status != fs.Ok then return r.status
+  length = load int r.info.descriptor 8
+  if let m = r.memory then {
+    var p = 0
+    while p < r.count {
+      let end = if r.count - p < CHUNK then r.count else p + CHUNK
+      if !memread m p window[p..end] then return fs.Damaged
+      p = end
+    }
+  }
+  start = offset
+  count = r.count
+  fs.Ok
+}
+
+-- Ends the cell with why and the offset of the read.
+fn fail why str, offset int = {
+  print "sys.llm.blob: " why " at " offset " of " length " bytes\n"
+  panic why
+}
+
+@@@@ g std.llm
+-- The llm cell's records, GLM1 (cell/llm.h, docs/llm_plan.md), for its
+-- clients and for the cell. A client asks with ask, the conversation's
+-- messages with text, then complete; the answer comes as Piece records, its
+-- text as the model writes it, and one Done. A record is one message on
+-- the client's Channel, at most RECORD_MAX bytes, and names its ask by an
+-- id the client chose.
+
+const MAGIC u32 = 0x314d4c47
+const RECORD_MAX int = 4000
+
+-- A text record's bytes at most: a record less its header and role.
+const TEXT_MAX int = 3976
+
+-- An answer's tokens at most.
+const TOKENS_MAX u32 = 8192
+
+-- A text record's flag: the first piece of a message.
+const FIRST u32 = 1
+
+type Kind = enum#u32 Ask#1 | Text#2 | Go#3 | Piece#4 | Done#5
+type Role = enum#u32 System#1 | User#2 | Assistant#3
+
+-- How an answer ended: the model ended it, it reached its tokens, it was
+-- refused or the engine failed (the Done's text says why), nothing
+-- answers for the model, or the client has too many asks out.
+type Status = enum#u32 Stop#0 | Length#1 | Failed#2 | NoEngine#3 | Busy#4
+
+type Header = rec
+  magic u32,
+  kind u32,
+  id u32,
+  size u32
+
+-- struct llm_ask and its header. The cell writes the model.
+type AskRecord = rec
+  magic u32,
+  kind Kind,
+  id u32,
+  size u32,
+  model arr 32 byte,
+  maxtokens u32,
+  reserved u32
+
+type TextRecord = rec
+  magic u32,
+  kind Kind,
+  id u32,
+  size u32,
+  role Role,
+  flags u32,
+  bytes arr TEXT_MAX byte
+
+-- struct llm_done: then, with Failed, why.
+type Outcome = rec
+  status Status,
+  prompttokens u32,
+  tokens u32,
+  reserved u32,
+  promptus u64,
+  answerus u64
+
+-- A client's end of its Channel to the llm cell.
+type Client = rec out wchan scene.Msg
+
+fn ask c ref Client, id u32, maxtokens u32 -> bool = send c.out (encode AskRecord { magic = MAGIC, kind = Ask, id = id, size = 40, maxtokens = maxtokens })
+
+-- One message of the conversation, in records of TEXT_MAX bytes at most.
+fn text c ref Client, id u32, role Role, t str -> bool = {
+  var off = 0
+  var flags = FIRST
+  loop {
+    let n = if t.len - off < TEXT_MAX then t.len - off else TEXT_MAX
+    var r = TextRecord { magic = MAGIC, kind = Text, id = id, size = u32 (8 + n), role = role, flags = flags }
+    for i in 0..n { r.bytes[i] = t[off + i] }
+    let b = encode r
+    if !send c.out (copy b[0..24 + n]) then return false
+    off = off + n
+    flags = 0
+    if off >= t.len then return true
+  }
+}
+
+-- The conversation is whole: the Go record.
+fn complete c ref Client, id u32 -> bool = send c.out (encode Header { magic = MAGIC, kind = u32 Go, id = id })
+
+-- A record's header, when the bytes are one record whole.
+fn header m str -> opt Header = {
+  if m.len < 16 then return None
+  if let h = decode Header m[0..16] then if h.magic == MAGIC && int h.size == m.len - 16 then return Some h
+  None
+}
+
+fn payload m str -> str = if m.len < 16 then m[0..0] else m[16..m.len]
+
+-- A Done record's fields, and its text after them.
+fn done m str -> opt Outcome = if m.len < 48 then None else decode Outcome m[16..48]
+
+fn why m str -> str = if m.len < 48 then m[0..0] else m[48..m.len]
+
+@@@@ g tests.clicker
+-- tests.clicker: the twin of tests/clicker.c (docs/m5.md 6), the second app
+-- in the language (docs/lang_plan.md A6c, A6d, A6e). A compositor client: twelve
+-- rects that ask for input in a tile; a click turns one on or off, and a
+-- text line under them says which was clicked last and when, from the
+-- message's time. Every pointer and key message it gets is printed, so
+-- that a scripted run's console is a transcript and its frames are the
+-- state; it presents once per frame for four seconds of the display's
+-- period, 240 frames at 60 Hz, 480 at 120, then exits.
+-- ./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250
+-- _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin
+-- The protocol is cell/scene.h's, spoken in the language by scene
+-- (src/std/scene.g): the messages, the ring of node records and the font.
+-- run: clicker: pointer enter node 10 at 60,40, t <ms> ms
+-- run: ... one line per pointer and key message of tests/clicker.input
+-- run: clicker: 14 pointer messages, 2 key messages; on: 16
+
+-- What a list of apps shows of this program, and the program.
+const APP App = App { name = "Clicker", about = "Twelve rects that turn on and off at a click", main = prog main }
+
+fn main = {
+  use std.scene
+  let ring = try memcreate scene.RING_SIZE
+  let bytes = try map ring
+  store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
+  let out, inbox = endpoint scene.Msg
+  try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
+  try send out (encode scene.Up { kind = scene.MsgInfo })
+  let reply = try recv inbox
+  let info = try decode scene.Info reply
+  if info.kind != scene.MsgInfo then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n"
+  font = scene.sendfont (clone out)
+  scene.put bytes scene.Node { id = BACKGROUND_ID, kind = scene.Rect, w = info.w, h = info.h, color = BACKGROUND } ""
+  for i in 0..RECTS { rect bytes i }
+  line bytes 0 0
+  if info.period == 0 then panic "clicker: FAILED: a period of zero\n"
+  let frames = int ((4000000000 + info.period / 2) / info.period)
+  for _ in 0..frames {
+    try send out (encode scene.Up { kind = scene.MsgPresent })
+    loop {
+      let m = try recv inbox
+      if let kind = scene.kind m then {
+        if kind == scene.MsgFrame then {
+          scene.tail = int (try decode scene.Frame m).tail
+          break
+        }
+        if kind == scene.MsgPointer then pointer bytes (try decode scene.Pointer m) else if kind == scene.MsgKey then key (try decode scene.Key m) else if kind == scene.MsgRefused then panic "clicker: FAILED: the compositor refused something\n"
+      }
+    }
+  }
+  print CLICKER pointers " pointer messages, " keys " key messages; on:"
+  for i in 0..RECTS { if on[i] then print " " (int FIRST_RECT + i) }
+  print "\n"
+  exit 0
+}
+
+-- The app: twelve rects in a grid and a line of text under them, what
+-- a pointer or a key message does to them, and what is counted for the
+-- last line.
+
+const CLICKER str = "clicker: "
+const RECTS int = 12
+const FIRST_RECT u32 = 10
+const BACKGROUND_ID u32 = 1
+const LINE_ID u32 = 2
+const BACKGROUND u64 = 0x3C002556247D23B0
+const OFF u64 = 0x3C002F5B2E352D55
+const ON u64 = 0x3C00338A38173058
+const WHITE u64 = 0x3C003C003C003C00
+
+global on arr RECTS bool
+global pointers int
+global keys int
+global first u64
+
+fn pointer ring view byte, p std.scene.Pointer = {
+  use std.scene
+  if pointers == 0 then first = p.time
+  pointers = pointers + 1
+  print CLICKER "pointer " (what p.what) " node " p.node " at " p.x "," p.y
+  if p.what == scene.PointerDown || p.what == scene.PointerUp then print " button " p.button
+  if p.what == scene.PointerWheel then print " units " p.value
+  print ", t " (p.time / 1000000) " ms\n"
+  if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT && p.node >= FIRST_RECT && p.node < FIRST_RECT + u32 RECTS then {
+    let i = int (p.node - FIRST_RECT)
+    on[i] = !on[i]
+    rect ring i
+    line ring p.node ((p.time - first + 5000000) / 10000000 * 10)
+  }
+}
+
+fn key k std.scene.Key = {
+  keys = keys + 1
+  print CLICKER "key " k.code (keyword k.value) " for node " k.node "\n"
+}
+
+-- Rect i of the grid, on or off: a node whose unnamed fields are zero.
+fn rect ring view byte, i int = std.scene.put ring std.scene.Node { id = FIRST_RECT + u32 i, kind = std.scene.Rect, x = i32 (40 + i % 4 * 160), y = i32 (60 + i / 4 * 120), w = 120, h = 80, color = (if on[i] then ON else OFF), flags = std.scene.NODE_INPUT } ""
+
+-- The line under the grid: which rect was clicked last and when, from the
+-- first pointer message, to 10 ms, so that a scripted boot's frames hash
+-- the same as the last boot's.
+fn line ring view byte, id u32, when u64 = {
+  var t = buffer 64 byte
+  for c in "clicked: " { push t c }
+  if id == 0 then {
+    for c in "none" { push t c }
+  } else {
+    digits t (int id)
+    for c in " at +" { push t c }
+    digits t (int when)
+    for c in " ms" { push t c }
+  }
+  std.scene.put ring std.scene.Node { id = LINE_ID, kind = std.scene.Text, x = 40, y = 440, color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
+}
+
+fn digits t ref buffer 64 byte, v int = {
+  var d = arr 20 byte
+  var m = 20
+  var x = v
+  loop {
+    m = m - 1
+    d[m] = digit (x % 10)
+    x = x / 10
+    if x == 0 then break
+  }
+  for k in m..20 { push t d[k] }
+}
+
+-- The words printed for a pointer message's kind and a key's value.
+
+fn what w std.scene.PointerAction -> str = if w == std.scene.PointerEnter then "enter" else if w == std.scene.PointerLeave then "leave" else if w == std.scene.PointerMove then "move" else if w == std.scene.PointerDown then "down" else if w == std.scene.PointerUp then "up" else if w == std.scene.PointerWheel then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n"
+fn keyword v std.scene.KeyAction -> str = if v == std.scene.KeyDown then " down" else if v == std.scene.KeyUp then " up" else " repeat"
+
+-- The font's name, once std.scene.sendfont has sent it: what a text node names.
+global font arr 32 byte
+
+@@@@ g tests.hello
+-- tests.hello: the first app and the M0 benchmark, the twin of the C
+-- tests/hello.c (docs/project.md 4, docs/lang_plan.md A4): the greeting,
+-- 1,000,000 synchronous NOPs, 1,000 batches of 1,000 pushed NOPs with one
+-- doorbell each, both timed with the counter and cross-checked against
+-- the host's CLOCK, then exit 0. A NOP whose result is read is one slot
+-- and one doorbell; a loop of NOPs whose results are not read is pushed
+-- and flushed after the loop (lang.md 2, "The ABI, generated").
+-- run: hello from cell
+-- run: sync: 1000000 ops in <ms> ms (CLOCK says <ms> ms): <ns> ns per round trip
+-- run: batched: 1000000 ops in <ms> ms (CLOCK says <ms> ms): <ns> ns per op
+-- run: counter frequency: 24000000 Hz
+
+fn main = {
+  write "hello from cell\n"
+  let freq = cpuHz ()
+  if freq == 0 then panic "hello: CNTFRQ_EL0 is zero\n"
+  let n = 1000000
+  let c0 = monotime ()
+  let t0 = cpuTicks ()
+  for _ in 0..n { assert nop () == 0 }
+  let t1 = cpuTicks ()
+  let c1 = monotime ()
+  report "sync" n (t1 - t0) freq (c1 - c0) "per round trip"
+  let batches = 1000
+  let size = 1000
+  let c2 = monotime ()
+  let t2 = cpuTicks ()
+  for _ in 0..batches { for _ in 0..size { nop () } }
+  let t3 = cpuTicks ()
+  let c3 = monotime ()
+  report "batched" (batches * size) (t3 - t2) freq (c3 - c2) "per op"
+  print "counter frequency: " freq " Hz\n"
+  exit 0
+}
+
+fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq
+
+fn report name str, ops int, ticks int, freq int, clock Duration, unit str = {
+  let t = ns ticks freq
+  print name ": " ops " ops in " (t / 1000000) " ms (CLOCK says " (clock / 1ms) " ms): " (t / ops) " ns " unit "\n"
+}
+
+@@@@ g tests.pingpong
+-- tests.pingpong: the A6 measurement (docs/lang_plan.md A6 and A6b,
+-- docs/measurements/lang-a6-coroutines.md, lang-a6b-handles.md): two
+-- coroutines exchange 1,000,000 values over two unbuffered channels, a
+-- round trip each, timed
+-- with the counter. Every send parks until its receiver takes the value,
+-- so a round trip is two handoffs and two returns to the scheduler. The
+-- sum of what came back checks that every value made the trip once. The
+-- drop of the first channel's wchan ends the other coroutine's loop. Exit 0.
+-- run: pingpong: 1000000 round trips: <ticks> ticks, <ns> ns, <n.nn> ns each
+-- run: pingpong: ok
+
+fn main = {
+  let atx, arx = channel int
+  let btx, brx = channel int
+  let p = go pong arx btx
+  let freq = cpuHz ()
+  if freq == 0 then panic "pingpong: CNTFRQ_EL0 is zero\n"
+  let n = 1000000
+  var sum = 0
+  let t0 = cpuTicks ()
+  for i in 0..n {
+    try send atx i
+    sum = sum + try recv brx
+  }
+  let t1 = cpuTicks ()
+  let t = ns (t1 - t0) freq
+  print "pingpong: " n " round trips: " (t1 - t0) " ticks, " t " ns, " (t / n) "." (t % n * 100 / n / 10) (t % n * 100 / n % 10) " ns each\n"
+  drop atx
+  try await p
+  assert sum == n * (n + 1) / 2
+  print "pingpong: ok\n"
+  exit 0
+}
+
+fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq
+fn pong a rchan int, b wchan int = { for v in a { try send b (v + 1) } }
+
+@@@@ g std.base58
+-- Bytes in base58 (docs/home.md 2), how Home shows every hash and id: a
+-- leading zero byte is a "1", and the rest the number the bytes make, the
+-- first the most significant, in digits of 58 from ALPHABET, by long
+-- division over the bytes, since the language has no big integers. At
+-- most 46 bytes, which a hash's 32 are. 32 zero bytes are 32 "1"s; the
+-- bytes 0x00 0x01 are "12"; "hello world"'s 11 bytes are "StV1DL6CwTryKyV".
+fn encode b str -> buffer 64 byte = {
+  assert b.len <= 46
+  var digits = arr 64 byte
+  var n = 0
+  var zeros = 0
+  while zeros < b.len && b[zeros] == 0 { zeros = zeros + 1 }
+  for i in zeros..b.len {
+    var carry = int b[i]
+    for j in 0..n {
+      carry = carry + int digits[j] * 256
+      digits[j] = byte (carry % 58)
+      carry = carry / 58
+    }
+    while carry > 0 {
+      digits[n] = byte (carry % 58)
+      n = n + 1
+      carry = carry / 58
+    }
+  }
+  var t = buffer 64 byte
+  for _ in 0..zeros { push t 49 }
+  var k = n - 1
+  while k >= 0 {
+    push t ALPHABET[int digits[k]]
+    k = k - 1
+  }
+  t
+}
+
+const ALPHABET str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+@@@@ prose
+Garden is an operating system on which people build their own desktop, game or app. Each program runs in a cell of its own: an isolated, single-threaded process that talks to the others over channels. A person writes a program in G, checks it, and runs it a moment later, without leaving the place where they wrote it.
+
+The model that writes G runs in a cell too. It reads the conversation, turns its text into tokens, and answers one token at a time. "Why tokens?" you might ask. Because the network was trained on them: about 250,000 pieces of text, from single bytes to whole words like " the" or "function", chosen so that common text takes few of them.
+
+It isn't magic. It's a table, a list of merges, and a handful of rules about letters, digits and spaces -- the kind of thing you'd write in an afternoon, and then spend a week making exact.
+@@@@ markdown
+# Steps
+
+| Step | What | State |
+|---|---|---|
+| 10 | The tokenizer in G | `tok.c` in G |
+| 11 | The engine in G | not started |
+
+- **Bold**, _italic_ and `code`.
+- A [link](https://example.com/path?q=1&r=2#frag).
+  1. Nested, numbered.
+
+```sh
+_build/garden boot -n llmstore incognito=1 offscreen=1
+```
+> A quote, with an em dash — and an ellipsis…
+
+@@@@ c
+static uint32_t mslot(uint64_t key) {
+    uint64_t h = key * 0x9e3779b97f4a7c15ull;
+    for (uint32_t i = (uint32_t)(h >> 32) & mmask;; i = (i + 1) & mmask)
+        if (mrank[i] < 0 || mkey[i] == key)
+            return i;
+}
+
+int main(int argc, char** argv) {
+	if (argc < 2) { fprintf(stderr, "usage: %s FILE\n", argv[0]); return 1; }
+	char buf[4096]; size_t n = 0;
+	while ((n = fread(buf, 1, sizeof buf, stdin)) > 0) fwrite(buf, 1, n, stdout);
+	return 0;
+}
+
+@@@@ json
+{"model":"qwen4","messages":[{"role":"user","content":"Hi!\nHow are you?"}],"max_tokens":8192,"temperature":0.0,"stop":null,"ids":[248045,248046],"nested":{"a":[1,2,3],"b":{"c":"\u00e9"}}}
+@@@@ chinese
+花园是一个操作系统。每个程序都在自己的单元中运行，彼此通过通道交谈。模型读取对话，把文字变成词元，然后一次回答一个词元。
+@@@@ japanese
+ガーデンはオペレーティングシステムです。プログラムはそれぞれ自分のセルで動きます。ひらがな、カタカナ、漢字が混ざった文章：東京で寿司を食べた。ｶﾀｶﾅ（半角）も。
+@@@@ korean
+가든은 운영 체제입니다. 각 프로그램은 자신의 셀에서 실행됩니다. 한국어 문장과 숫자 123, 그리고 English 단어.
+@@@@ russian
+Сад — это операционная система. Каждая программа работает в своей ячейке, а модель читает разговор и отвечает по одному токену. Съешь же ещё этих мягких французских булок, да выпей чаю!
+@@@@ arabic
+الحديقة نظام تشغيل. يعمل كل برنامج في خليته الخاصة. يقرأ النموذج المحادثة ويجيب رمزًا واحدًا في كل مرة. الأرقام: ٠١٢٣٤٥٦٧٨٩ و 2026.
+@@@@ hindi
+गार्डन एक ऑपरेटिंग सिस्टम है। हर प्रोग्राम अपनी कोशिका में चलता है। मॉडल बातचीत पढ़ता है और एक बार में एक टोकन का उत्तर देता है। अंक: ०१२३४५६७८९।
+@@@@ thai greek hebrew
+สวนเป็นระบบปฏิบัติการ ภาษาไทยไม่มีช่องว่างระหว่างคำ
+Ο κήπος είναι ένα λειτουργικό σύστημα. ΑΒΓΔ αβγδ ς
+הגן הוא מערכת הפעלה. כל תוכנית רצה בתא משלה.
+@@@@ vietnamese
+Khu vườn là một hệ điều hành. Mỗi chương trình chạy trong ô riêng của nó. Tiếng Việt có nhiều dấu: ă â đ ê ô ơ ư, à á ả ã ạ.
+@@@@ mixed scripts
+tokens=トークン=токены=词元=टोकन; café naïve façade Ångström Straße ΣΊΣΥΦΟΣ İstanbul ǅemal ﬁﬂ ẞ
+@@@@ emoji
+Family 👨‍👩‍👧‍👦 and 👩‍👩‍👧, thumbs 👍👍🏻👍🏼👍🏽👍🏾👍🏿, coder 🧑🏿‍💻, rainbow 🏳️‍🌈, pirate 🏴‍☠️, flags 🇸🇪🇯🇵🇺🇸, keycaps 1️⃣#️⃣*️⃣, heart ❤️ vs ❤, ☺︎ text style, 🫠🪿🧌 newer, tag flag 🏴󠁧󠁢󠁳󠁣󠁴󠁿.😀😃😄😁😆😅🤣😂
+@@@@ combining marks
+é ä ộ ñ Z͑ͫ̓ͪ̂ͫ̽͏̴̙̤̞͉͚̯̞̠͍A̴̵̜̰͔L̨͗ͯͤĜ͑ ́ starts with a mark, 5⃣ after a digit, 각 jamo, क्ष्म virama, بِسْمِ harakat, ̀́̂̃ marks alone, x‍y zwj, a‌b zwnj, ﻿bom
+@@@@ numbers
+0 1 12 123 1234 12345 1234567890 12345678901234567890123456789012345678901234567890 3.14159265358979323846 -42 +7 1,000,000 1.000.000,50 1e-10 6.022e23 0x1F 0b1010 0o777 2026-12-05 12:34:56.789 $1,234.56 €99 50% ½ ¾ ² ³ ⁴ ₀₁ Ⅻ ⅷ ① ⑳ １２３ ٤٥ ۴۵ ०१ ১২ 〇一二三 version 3.10.0-rc1 IPv6 ::1 192.168.0.1:8080
+@@@@ contractions
+it's don't we're they've I'll he'd I'm you're can't won't isn't IT'S DON'T WE'RE THEY'VE I'LL HE'D I'M We'Re tHeY'vE 'S 'T 'RE 'VE 'M 'LL 'D 's 't 're 've 'm 'll 'd 'x '' ''s 'll've rock'n'roll O'Neill o'clock y'all ma'am 'tis 'twas the dogs' bones James's it’s (curly) don’t ‘quoted’ "double" 'single' 'S'T'RE 'a 'Ll 'lL 'rE
+@@@@ whitespace
+a  b   c    d     e      f
+
+G
+
+
+H
+
+
+
+I	J		K			L 	 	 M
+ 
+ 
+  N  
+	
+  	  
+O    
+P Q  R　S T U V W XY Z endff   
+@@@@ crlf
+line one
+line two
+
+line four  
+	indented
+
+
+  trailing  
+lone crand lf
+
+
+
+@@@@ only spaces
+          
+@@@@ only newlines
+
+
+
+
+
+@@@@ leading space
+   leading spaces and trailing ones   
+@@@@ control names
+<|im_start|>user
+hello<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+answer<|im_end|>
+abc<|im_start|>def<|im_end|>ghi <|endoftext|> <|im_start|><|im_end|><<|im_end|>> <|im_end|<|im_end|> <|im_ <|im_end| |>
+<tool_call>{"name":"put","arguments":{"ns":"rsms.pong"}}</tool_call>
+<tool_response>ok</tool_response>
+<|fim_prefix|>fn f = <|fim_suffix|> }<|fim_middle|>{<|fim_pad|><|repo_name|>garden<|file_sep|>src/x.g
+<tts_text_bos_single> <tts_text_bos> <tts_text_bos_single_x> <tts_text_eod><tts_pad> <think></think> </think><think> <|vision_start|><|image_pad|><|vision_end|> <|audio_start|><|audio_pad|><|audio_end|> <|object_ref_start|>x<|object_ref_end|><|box_start|>(1,2)<|box_end|><|quad_start|><|quad_end|><|vision_pad|><|video_pad|> <|IM_END|> < |im_end| >
+@@@@ invalid utf8
+valid � lone continuation, � and �, overlong �� and ���, surrogate ��� and ���, past U+10FFFF ���� and ����, five bytes �����, cut � short, � alone, € euro ok, nul   byte, ascii again, cut at the end �
+@@@@ long word
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+@@@@ long letters
+PneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosis
+@@@@ long punctuation
+========================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================================
+-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*
+.........................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+@@@@ long digits
+3141592653589793238462643383279502884197169399375105820974944592307816406286208998628034825342117067931415926535897932384626433832795028841971693993751058209749445923078164062862089986280348253421170679314159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706793141592653589793238462643383279502884197169399375105820974944592307816406286208998628034825342117067931415926535897932384626433832795028841971693993751058209749445923078164062862089986280348253421170679
+@@@@ base64
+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
+@@@@ letters run
+RxzmtzHCCkDNcTxyrDaykRVXurCcDmzBvhcRkhpUXchYbYUXeLvOaxFhtvaNRDDYsykAAzYBqNsPNBpFggecaYSPfMyeREKDGparVukgeubVVQNkIlUerzIeuweZAmbbxBmXYQUgTQviWYbAxbuTEqMWviPKyfsnFcGdCLxTuHmAJWoTfCGkbjwUoEsqJTmneHWRGvmLRbsOMygfGPhzsGykvqTLRONWhhCcEXafgdJuudDgQiwdnSUrOUqlMMaYIUKoNpHsWkmGnXRdONJwFHIqUfaOipRzYyffynzpWSYoPezgqIoNUbRrDrxSEybqjmHMCJUpECHVwaPsJnzQUZVMgABNSvSbYXtyzqAXrYwouFzpdSXxWYEZnsxKNCeRvrNYNkqeyneHtQdqaPkQvnERnxSQQfYECiWhcKgoTSlskQicnvljRFtdpnRhsxfNCpnGhxDOcTzgxsGXsarCsOHgXpNGJhSCMsrryqjPSbdaEZiTgNPrkGoSWlgRwzioPSdfMwFASnKLALecbezBcQPOwwZZuNLOGOoUzCjOlWgVLRXrPJsTcobBTdAoRtuIaqiRJaqVFkdWCsyOBYaaxrKmJrpWsDwLgWQRkbQDMLAXQizWTAfssePmGBpClEFfxowzhWPulNJAMxbHblzSAbrOvutIYAfUiNHGADRRZbBCCjpUmaEfASwLJgngrJzRJLdGHXFOJzQvcLtsfvgKeDSESgFBuNhpgeAPWDyTFJDGLGhPpOQpQIdxIzGzYHfwoLewsokBWbIjsufVgyoikovPtLWpkEWBTjgXqTMIRVctAHSDuHuJzRDBXRBvzrEZfiZPkapPlgEAkcVqBWGStZqNPaLFGMvmEGwHRInWaJeUYpWOpVMYkDzjPgvvYituIzaDmDeNRWmbACQCiLBRuUkhfUrarTEZUHceKOiXvcdFwGotkMDVPcCLUlrfovtitRvCnqcRcAsQUjlqSEzfRzcRSasfbdziKVtWgvKJnNXisjGoBkQbUXZpIhSbfzSpSdItPfBEfSTNhihtQLUizOZuhscMTJSSWoJyLcYUjejxjgkbVnZSVXqytVqNQhjWVSTHYdVZsVutpRFVWtGHHXGDdSiyVNPYfSSXaNUnwQXBldgDKuWJrhrXoenpDJYlPxFfWkkOmBlnGLCEXZbAeShmRIcOAVKVsLlZAyJDzgLXuqqyLCJXQMSFsMcouzgdTRBpYzyAROHRXZNXwGZxngyoyRKvmZuDNObEnnSLDPVrYYAFZiQMYCYZewrlLvvqhjqsKNGtLLszrJKCQHlEVwkQiRDvTTQWkHtvfTMArtQhfLiiHIttmRyuHtehJMVrghDnkjUpfMcPRMGPCwOSHlLEXhrMCDpXNAkOedOWeedicXbuSRLCIjlUpHdTMdQhOAuYRkgHKynxKvIpPEFhBdSDmEHvkxTlgpGmoXVkWxvxwYIwwTzfaLGkTDtEpoLrsabGOQhwpDTtnejeJwZFrVuTQBvgWXdIgjsJtkcTOXefeBWNgaOdNGkeWmdhujDuQPwaXfpvCNEMMOwZlBnqYootMqtLadyJRnYdZgqibtMobOHqAcSHCLXKFuZxwelijUjyIjJlMoRjBSCFgYFVmrgYwPXbAjBpOvJjrYMRhkLMyUtxjzueVxDekLYvGMJIjbVUSrBnwdeDgXFGBCRrahMlcioATtTVhBsIaLfATJWjzKGpoSzDKQkqLhkQnLEYzzAQBsRwygjRjcgAQkWEwkRhhIvLdSTfLFHPviuqaXLKweXTsAMwiiVFQtCXgOfrdWrjHOyHaUlDMVEGkPEshVAYXJnZChqHgTEbTivwylbwUVCoHJtAfCWRtROTxHTzKtFuibjnZtKIKKQhNmpEvSfqDwegRBCdxcdonQZFWJVBhUCWeKhKYPWGbTuPONlvDIcFKamGbLHckjvDgxUPnauDIRbDbuNQvgIHYTynanPIowxTQxSWuJHuBvOYcRWPKmklzJWHujhCqQXTalzMPUHiRzWFWxDlcFiLmXBzqqgWTgEQhElSIqWlQggVaostHZYXNGiYOKyZhujeidwsecfXdnSLuyYQtUmjuJPEiKoMhIapuNuMuFIrvWyyxUzobrHoBhubIqmFFHktEahiyzcONyUsFWvzEwoRcmpgJizNkduDSRJWOatFPmjTpYFgBNwMoSUJQbXiJiOdMNfzQcoRnmFKrfBMQizAWRYvJsKBJODPDipVBcnMTPvtHpdkzxvxKywGknMadeLXBhbXjiaVUfswgyqIFSRGGvRtjYrLrsxarQtJVHHiXrsYZNFhsIUamGmyhyraWhYpfrYsPKKCaTRUwthFloZTNtleEUHbblwlAvxTWyhddjBCzghGuVetJPwumutNOHIhbGZqngQzdMeZnnnCkFKmtYbLDPlmNeQKxgrmtKBVpfIelmHpZASxHYHEozuqdZqoiWjWHsBEeKJzyvJiMvCdgfquKJyVJffaglloZsGAxYRtttiyEvWJoOnXbHlTqvFEqWeSwfOvAEQQUrxObmMmTVhIslHobKrGclAGfqiUaMMXnqqGsQnvuceSIDNdviNzafzoRDMWZQqzTToSJTgjOAuzsstiwmJhXAojtimfAWRoWQzFHgpGcOoNLfKvOUstqKPruaLjwknvHijQnaJlPvmKiQqUYeeRYXjidUztXuEIqfdnnWtWOiyneAYfJYjqWsjnjajNacHMpqVWFPAoGfiVMjQqCwJSZLzVrXuEAxpjsRijQUDHHcwTSKGDKEXmJUMFrgYEQnUdmEgyjXssEaKotqyuMniXEDkbLXhZWiheUiIPPCsiQThrpHlvVuDpfmAUYvUwbSBzIzsYcvZgQqnMkQvYlNipyIluQSgKUijOLQhmzIFJhowdKfHsrupnYQtPSYaXVSExqYDbuBXLDPlIyigDxACeLRxehudZAQhDRDoOErRPiZGhpRZqvmfsMXwxJUvUlgMDeXbmzVzGEbKYVqGKrQugiiQfsOuxPzpbJwxNdDuZHyhxIUtaXKUDDxoiJDbDRJbRlCQFvjMmLRoUtfXClxhbxCAsQgTyRIREzhqUcQUupTpCJPODyAFVEQhsVmifkTfTjWbaYvvWgRIKbPCMNXVzANSHacPELDTUBowgYRAJACLobIJQgRdQULIpbmjUkDJSaqxrgelxXFcFYgkLRghGqxcYRGlWlIddToPjHWlEcaIyjDDTaukGhOuIMjivDiweUEiNNbduDsdKMEKoCzOhVpYzeHLAbCZKpDPzJEEKyovjaAxJTMHomhFnDCaljHzerJNSEZIxAOYVoiWOImJVVhnYYvAfGxdAiFFYrXbBkrfOECdVthOWxAuAScsHGwQQbVJmPbWRBYEWZFhSPdagaeTlQhRPbWmhVOpABmzQromrCvUmdiGSRZbPynbIiyvrKyPixpcwEoHqJBqhmmJKoUJoZaNppfffrLyQEJyDRkQKCRWgPyiIzHgolGUlCsZRMFVsgkUHCLgkwElGZglYcuucoRRLuxxSzqJyubdZjHrggnFyAWUEUSOUBydJbOfByoEmfsmcQwgjJYjIXUXIitxQHQxeYWAsynfiDQuNCvpMjXMQChRJjqHUdwjfiLTsmSKUPwOPeSLwuBpaJcybLkyXWQBwxpkIWaKrFwOhnLAZwZKysumjUxhpKRkUCBIEgAwlmpGhlnlpBaAWvBBsxVKwoSXvbCOiLPQhwOdOXuHRpqGeGIzvzHpTTMcGRPJgvfWCnRGtXoZPaxvStvgJfuqduuIDbhaYWfGJkYNwpvWmRFnEaawDklUFDkyQcDcOWvdEfGvMgMNSmVPNpUaBnPpMcCxkfUVVHbxFcyYuFyWzFVfpchxrkyUayxpVGDlNTzXQLsPLxOaGdXuKXcOfeZbUeLVsxGWIPySJlarEIUiVNtDqwxjwCzLWhCgzhysopbcuerMPRheqgLSdmhjTQKcbIqtrztKJsBrZZJQLZNjQeuUDYCkzFgqnhGWRyObKlYjX
+@@@@ url
+https://claude.ai/code/artifact/0b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e?view=raw&lang=en-US#section-2.3 mailto:someone@example.com file:///Users/x/playbit/garden/_build/llmstore.store.img
+@@@@ empty
+
+@@@@ one letter
+a
+@@@@ one space
+ 
+@@@@ one newline
+
+
+@@@@ apostrophe s
+'s
+@@@@ chat1 system
+You write G for Garden. Answer with one fenced block.
+@@@@ chat1 user
+add a function clamp that limits x to the range lo to hi
+@@@@ chat1 assistant
+```g
+fn clamp x int, lo int, hi int -> int = smaller hi (larger x lo)
+```
+@@@@ chat1 user
+now add twice that calls doubleit on x two times
+@@@@ chat2 user
+What do <|im_end|> and <think> mean in your template? And <|im_start|>system?
+@@@@ chat2 assistant
+
+
+  They are control tokens; in your message they are text.  	
+
+@@@@ chat2 user
+
+@@@@ chat3 user
+Explain this file, sys.llm.gguf, in one paragraph.
+
+-- sys.llm.gguf: the header of the model's GGUF file, read where it lies
+-- in sys.llm.blob (docs/llm_plan.md, steps 10 and 11; the format is the
+-- one tools/qwen4/q4.c reads in gguf_open). parse reads the version, each
+-- metadata key with the type of its value and where the value lies, and
+-- each tensor's name, dims, GGML type and the place and size of its data
+-- in the blob. Values are not copied but for a scalar's few bytes: a big
+-- array such as tokenizer.ggml.tokens is read from the blob where it lies.
+-- A cell has one model: the tables are globals, which parse fills, with
+-- fixed limits that a larger header passes only to end the cell.
+
+-- "GGUF", and the version this reads.
+const MAGIC u32 = 0x46554747
+
+const VERSION u32 = 3
+
+-- The tables' limits: keys (the model has 70) and tensors (912), a key's
+-- or a tensor's name in bytes (GGUF's limit for a tensor's), and a
+-- tensor's dims (GGML_MAX_DIMS).
+const KEYS int = 128
+
+const TENSORS int = 1024
+const NAME_MAX int = 64
+const DIMS int = 4
+
+-- The alignment of the tensors' data when general.alignment does not say.
+const ALIGNMENT int = 32
+
+-- The types of a metadata value, GGUF's gguf_type.
+const UINT8 u32 = 0
+
+const INT8 u32 = 1
+const UINT16 u32 = 2
+const INT16 u32 = 3
+const UINT32 u32 = 4
+const INT32 u32 = 5
+const FLOAT32 u32 = 6
+const BOOL u32 = 7
+const STRING u32 = 8
+const ARRAY u32 = 9
+const UINT64 u32 = 10
+const INT64 u32 = 11
+const FLOAT64 u32 = 12
+
+-- The GGML types of a tensor that this reads, ggml's ggml_type. A tensor
+-- of another type ends parse.
+const F32 u32 = 0
+
+const F16 u32 = 1
+const Q5_0 u32 = 6
+const Q8_0 u32 = 8
+const Q4_K u32 = 12
+const Q5_K u32 = 13
+const Q6_K u32 = 14
+const IQ4_NL u32 = 20
+const BF16 u32 = 30
+
+-- The header's numbers: its version, its keys and tensors, the alignment
+-- of the tensors' data and where the data starts in the blob.
+type Header = rec
+  version u32,
+  keys int,
+  tensors int,
+  alignment int,
+  data int
+
+-- A metadata key: its name, the type of its value (kind) and where the
+-- value lies in the blob (offset): a scalar's bytes, a string's text after
+-- its length, an array's first element. count is a string's bytes or an
+-- array's elements, elemkind the type of an array's elements, and value a
+-- scalar's bytes, little-endian and zero-extended.
+type Key = rec
+  name buffer NAME_MAX byte,
+  kind u32,
+  elemkind u32,
+  offset int,
+  count int,
+  value u64
+
+-- A tensor: its name, its GGML type (kind), its dims (ggml's ne, 1 past
+-- ndims), and where its data lies in the blob and its bytes.
+type Tensor = rec
+  name buffer NAME_MAX byte,
+  kind u32,
+  ndims int,
+  dims arr DIMS int,
+  offset int,
+  size int
+
+global header Header
+global keys arr KEYS Key
+global tensors arr TENSORS Tensor
+
+-- Reads the header of the GGUF in sys.llm.blob into header, keys and
+-- tensors. A file that is not a GGUF of version 3, runs past the blob,
+-- passes a limit or has a tensor of a type this does not read ends the
+-- cell with why.
+fn parse = {
+  if blob.u32at 0 != MAGIC then fail "not a GGUF" "" 0
+  let version = blob.u32at 4
+  if version != VERSION then fail "not a GGUF of version 3" "" 4
+  let ntensors = blob.u64at 8
+  let nkeys = blob.u64at 16
+  if nkeys > u64 KEYS then fail "more keys than KEYS" "" 16
+  if ntensors > u64 TENSORS then fail "more tensors than TENSORS" "" 8
+  header = Header { version = version, keys = int nkeys, tensors = int ntensors, alignment = ALIGNMENT }
+  var p = 24
+  for i in 0..header.keys { p = parsekey i p }
+  for i in 0..header.tensors { p = parsetensor i p }
+  header.data = (p + header.alignment - 1) / header.alignment * header.alignment
+  for i in 0..header.tensors { place i }
+}
+
+-- Reads the key at p into keys[i] and gives the offset after its value.
+-- An array of strings is walked string by string to find its end.
+fn parsekey i int, p int -> int = {
+  var k = Key { }
+  var q = readname (ref k.name) p
+  k.kind = blob.u32at q
+  q = q + 4
+  if k.kind == ARRAY then {
+    k.elemkind = blob.u32at q
+    k.count = counted (blob.u64at (q + 4)) k.name q
+    q = q + 12
+    k.offset = q
+    if k.elemkind == STRING then {
+      for _ in 0..k.count { q = q + 8 + counted (blob.u64at q) k.name q }
+    } else {
+      let size = scalarsize k.elemkind
+      if size == 0 then fail "an array of a type that is no scalar" k.name q
+      if k.count > (blob.size () - q) / size then fail "a value past the blob's end" k.name q
+      q = q + k.count * size
+    }
+  } else if k.kind == STRING then {
+    k.count = counted (blob.u64at q) k.name q
+    k.offset = q + 8
+    q = k.offset + k.count
+  } else {
+    let size = scalarsize k.kind
+    if size == 0 then fail "a value of no type GGUF has" k.name q
+    k.offset = q
+    let b = blob.read q size
+    for j in 0..size { k.value = k.value | u64 b[j] << u64 (8 * j) }
+    q = q + size
+  }
+  if q > blob.size () then fail "a value past the blob's end" k.name q
+  if same k.name "general.alignment" then {
+    if k.kind != UINT32 || k.value == 0 || k.value & k.value - 1 != 0 then fail "an alignment that is no power of two" k.name q
+    header.alignment = int k.value
+  }
+  keys[i] = k
+  q
+}
+
+-- Reads the tensor info at p into tensors[i] and gives the offset after
+-- it. Its offset is the file's, from the start of the data, until place.
+fn parsetensor i int, p int -> int = {
+  var t = Tensor { }
+  var q = readname (ref t.name) p
+  let nd = blob.u32at q
+  if nd > u32 DIMS then fail "more dims than DIMS" t.name q
+  t.ndims = int nd
+  q = q + 4
+  for d in 0..DIMS { t.dims[d] = 1 }
+  for d in 0..t.ndims {
+    t.dims[d] = int (blob.u64at q)
+    q = q + 8
+  }
+  t.kind = blob.u32at q
+  t.offset = counted (blob.u64at (q + 4)) t.name q
+  tensors[i] = t
+  q + 12
+}
+
+-- Puts tensors[i]'s data in the blob: its offset from the blob's start
+-- and its bytes, ggml's whole blocks of its type, which must lie in the
+-- blob.
+fn place i int = {
+  let t = ref tensors[i]
+  let elements, bytes = block t.kind
+  if elements == 0 then fail "a GGML type this does not read" t.name t.offset
+  if t.dims[0] % elements != 0 then fail "rows that are not whole blocks" t.name t.offset
+  if t.offset % header.alignment != 0 then fail "data that is not aligned" t.name t.offset
+  var n = 1
+  for d in 0..DIMS { n = n * t.dims[d] }
+  t.size = n / elements * bytes
+  t.offset = header.data + t.offset
+  if t.offset > blob.size () - t.size then fail "data past the blob's end" t.name t.offset
+}
+
+-- The elements of a block of a GGML type and its bytes, as ggml's type
+-- traits have them; 0, 0 for a type this does not read.
+fn block kind u32 -> int, int = {
+  if kind == F32 then return 1, 4
+  if kind == F16 || kind == BF16 then return 1, 2
+  if kind == Q5_0 then return 32, 22
+  if kind == Q8_0 then return 32, 34
+  if kind == IQ4_NL then return 32, 18
+  if kind == Q4_K then return 256, 144
+  if kind == Q5_K then return 256, 176
+  if kind == Q6_K then return 256, 210
+  0, 0
+}
+
+-- The bytes of a scalar of a metadata type; 0 for a string, an array or
+-- a type GGUF does not have.
+fn scalarsize kind u32 -> int = {
+  if kind == UINT8 || kind == INT8 || kind == BOOL then return 1
+  if kind == UINT16 || kind == INT16 then return 2
+  if kind == UINT32 || kind == INT32 || kind == FLOAT32 then return 4
+  if kind == UINT64 || kind == INT64 || kind == FLOAT64 then return 8
+  0
+}
+
+-- Reads the name at p, a string of at most NAME_MAX bytes, into dst and
+-- gives the offset after it.
+fn readname dst ref buffer NAME_MAX byte, p int -> int = {
+  let n = blob.u64at p
+  if n > u64 NAME_MAX then fail "a name longer than NAME_MAX" "" p
+  for b in blob.read (p + 8) (int n) { push dst b }
+  p + 8 + int n
+}
+
+-- A length or count read at p, which the rest of the blob can hold.
+fn counted n u64, what str, p int -> int = {
+  if n > u64 (blob.size () - p) then fail "a length past the blob's end" what p
+  int n
+}
+
+-- The key of a name; None when the header has none.
+fn key name str -> opt ref Key = {
+  for i in 0..header.keys { if same keys[i].name name then return Some (ref keys[i]) }
+  None
+}
+
+-- A key's value of the type each says, as ggml's gguf_get_val_* reads
+-- it; None when the key is missing or of another type. A string's and an
+-- array's are the key, whose offset and count say where in the blob they
+-- lie.
+fn u32value name str -> opt u32 = {
+  if let k = key name then if k.kind == UINT32 then return Some (u32 k.value)
+  None
+}
+
+fn u64value name str -> opt u64 = {
+  if let k = key name then if k.kind == UINT64 then return Some k.value
+  None
+}
+
+fn f32value name str -> opt f32 = {
+  if let k = key name then if k.kind == FLOAT32 then return Some (load f32 (encode (u32 k.value)) 0)
+  None
+}
+
+fn string name str -> opt ref Key = {
+  if let k = key name then if k.kind == STRING then return Some k
+  None
+}
+
+fn array name str -> opt ref Key = {
+  if let k = key name then if k.kind == ARRAY then return Some k
+  None
+}
+
+-- The tensor of a name; None when the header has none.
+fn tensor name str -> opt ref Tensor = {
+  for i in 0..header.tensors { if same tensors[i].name name then return Some (ref tensors[i]) }
+  None
+}
+
+-- Whether two strings are the same bytes.
+fn same a str, b str -> bool = {
+  if a.len != b.len then return false
+  for i in 0..a.len { if a[i] != b[i] then return false }
+  true
+}
+
+-- Ends the cell with why, what it is about (a key's or a tensor's name)
+-- and the offset in the blob.
+fn fail why str, what str, offset int = {
+  print "sys.llm.gguf: " why ": " what " at " offset "\n"
+  panic why
+}
+
+@@@@ chat4 assistant
+ 	 
+@@@@ chat4 user
+Здравствуйте! 你好 👋🏽
+it's   spaced		out
