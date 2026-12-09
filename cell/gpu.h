@@ -526,10 +526,27 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * message's capabilities fill the slots whose tag is 1, in order
  * (docs/lang.md 3). So a note says in its slots what came with it: both
  * tags 1 on the answer to GPU_NOTE_QUEUE, which has the two
- * capabilities, and 0 on every other note, either way, which has none.
+ * capabilities, the first alone on a GPU_NOTE_MINT, which has one, and 0
+ * on every other note, either way, which has none.
  * The sender writes 0 into a slot's other bytes; the receiver takes the
  * capabilities from the message, never the handle's word, and a note
- * whose tags do not say what came with it is no note. */
+ * whose tags do not say what came with it is no note.
+ *
+ * A client that init named may vouch for another cell, which init did
+ * not name to the gpu cell: the compositor does for a client of its own
+ * that asks (cell/scene.h, SCENE_MSG_GPU). It sends a GPU_NOTE_MINT with
+ * the SEND end of a Channel on which the other cell waits. The gpu cell
+ * makes a Channel as init makes a client's, gives its own end a place
+ * and a stream, and sends the other end on the Channel the note brought,
+ * in a struct gpu_grant: to the cell that is to have the stream, which
+ * the voucher never holds. With no place left the grant says so and
+ * carries nothing. The asker hears no answer. From then on the other
+ * cell is a client as any: it asks for its queues and opens its stream.
+ * Its stream ends when it closes its end, and its place is free once the
+ * host has echoed the close. It cannot vouch for another: a GPU_NOTE_MINT
+ * of its own is no note. So the streams one cell can have made are the
+ * places that are free, GPU_STREAMS_MAX less the clients there are, and
+ * it is the voucher's to say who gets one and how many. */
 #define GPU_NOTE_QUEUE 1   /* from a client: its queues, please. From the gpu cell,   */
                            /* with two capabilities: the client's queue, READ and    */
                            /* WRITE, and the gpu cell's, READ; stream is its number,  */
@@ -539,6 +556,9 @@ static inline void gpu_wake(struct gpu_queue* i) {
 #define GPU_NOTE_REFUSED 3 /* from the gpu cell, in place of the queues, or to a    */
                            /* client that sent what is no note before it had them: */
                            /* no stream; head is the GPU_GONE_* reason             */
+#define GPU_NOTE_MINT 4    /* from a client init named, with one capability, the   */
+                           /* SEND end of a Channel: a stream for the cell that     */
+                           /* waits on it, answered there with a struct gpu_grant   */
 struct gpu_slot {          /* a capability's place in a note: an opt of a handle */
     uint8_t  tag;          /* 1: the message has the capability for this slot   */
     uint8_t  pad[7];
@@ -554,14 +574,26 @@ struct gpu_note {
 };
 #define GPU_NOTE_TAIL (GPU_QUEUE / 4)
 
-/* The capabilities a note's slots say it carries, 0 or 2, or -1 for slots
- * that are neither: a receiver takes a note for one only when this is the
- * number of capabilities that came with it. */
+/* The answer to a GPU_NOTE_MINT, on the Channel the note brought: the
+ * other end of the Channel the gpu cell made, as init sends a client's,
+ * SEND and then RECV, both tags 1; or the GPU_GONE_* reason there is no
+ * stream, and nothing. */
+struct gpu_grant {
+    uint32_t        reason;
+    uint32_t        pad;
+    struct gpu_slot send;
+    struct gpu_slot recv;
+};
+
+/* The capabilities a note's slots say it carries, 0, 1 in the first slot
+ * or 2, or -1 for slots that say anything else: a receiver takes a note
+ * for one only when this is the number of capabilities that came with it
+ * and the number its kind has. */
 static inline int gpu_note_slots(const struct gpu_note* n) {
-    if (n->mine.tag == 0 && n->theirs.tag == 0) {
-        return 0;
+    if (n->mine.tag > 1 || n->theirs.tag > n->mine.tag) {
+        return -1;
     }
-    return n->mine.tag == 1 && n->theirs.tag == 1 ? 2 : -1;
+    return n->mine.tag + n->theirs.tag;
 }
 
 _Static_assert(sizeof(struct gpu_queue) == 192, "three cache lines");
@@ -570,6 +602,10 @@ _Static_assert(sizeof(struct gpu_surface) == 28, "the surface, its modes and cur
 _Static_assert(sizeof(struct gpu_vsync) == 16, "a count, flags and the presents");
 _Static_assert(sizeof(struct gpu_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(sizeof(struct gpu_note) == 48, "four words and two slots");
+_Static_assert(
+    sizeof(struct gpu_grant) == 40 && __builtin_offsetof(struct gpu_grant, send) == 8
+        && __builtin_offsetof(struct gpu_grant, recv) == 24,
+    "a grant's slots where the language's layout of two opt handles after two words has them");
 _Static_assert(
     __builtin_offsetof(struct gpu_note, mine) == 16
         && __builtin_offsetof(struct gpu_note, theirs) == 32,
