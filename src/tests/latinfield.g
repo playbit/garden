@@ -75,7 +75,7 @@ fn main = {
 fn hitbounds = {
   use std.scene std.scene.host std.ui
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
-  scene.store.period = host.mode.period
+  scene.store.setperiod host.mode.period
   host.clients[0] = host.Client { used = true, gen = 1 }
   scene.store.stamps[0] = scene.store.Stamp { gen = 1 }
   scene.store.make 0
@@ -91,7 +91,7 @@ fn hitbounds = {
   var supplied = copy bytes
   assert scene.store.put 0 n supplied 0 scene.NoReason == scene.NoReason
   store supplied 0 (u32 std.text.inter.GLYPHS)
-  host.compose 1 0 0 false 1 1 1 false
+  host.compose 1 1 0 0 false 1 1 1 false
   let frame = ref host.snapshots[1]
   let right = 10 + n.w
   let bottom = 20 + n.h

@@ -227,11 +227,11 @@ type PeerCaps = rec
   res store.Objects,
   fwdtx wchan Fwd
 
--- A client: its slot, which orders its tile among the others'; inframe
--- that the frame in flight holds its present or a motion of its nodes,
--- so that it is told of the frame, and presentin that it holds a
--- present; heard that the last tick showed its present and it has not
--- presented since (waits); listed that a present of its has had a frame
+-- A client: its slot, which orders its tile among the others';
+-- presented that it presented since the last frame was drawn, and asked
+-- that it asked for the next one (NEXT), either of which has it told of
+-- the frame drawn next; heard that the last tick showed a frame that held
+-- a present of its and it has not presented since (waits); listed that a present of its has had a frame
 -- drawn, and so its nodes written to the inspector's tree (hidden); held
 -- is the bytes of the resources it sent, and told is the last INFO reply.
 type Client = rec
@@ -241,7 +241,7 @@ type Client = rec
   presented bool,
   heard bool,
   listed bool,
-  moved bool,
+  asked bool,
   hasring bool,
   leaving bool,
   told opt Info,
@@ -277,7 +277,12 @@ global resourcecaps int = 0
 global dirty bool = false
 global refusals int = 0
 
-fn us t int -> int = t * 1000000 / cpuHz ()
+-- Ticks of the cell's counter as microseconds: the whole seconds and the
+-- rest apart, so that a count of days does not pass what an int holds.
+fn us t int -> int = {
+  let hz = cpuHz ()
+  t / hz * 1000000 + t % hz * 1000000 / hz
+}
 
 fn live -> int = {
   var n = 0
@@ -487,6 +492,11 @@ fn receive c ref PeerCaps, w ref Fwd = {
   }
   if kind == u32 MsgKeys then {
     if k != home then refuse c k RefusedKeys 0 NoReason else keyrequest = Some w.m.cell
+    return
+  }
+  if kind == u32 MsgNext then {
+    clients[k].asked = true
+    if !hidden k then dirty = true
     return
   }
   print "compositor: cell " clients[k].cell ": a message of an unknown kind, dropped\n"
@@ -760,10 +770,13 @@ global visible int = 0
 
 -- Frame id frozen (store.Frame): every tiled client's scene placed in
 -- its tile, and under a CELL node of the home's the client it shows;
--- then, for the inspector, a client the home does not show. scale is
--- the display's pixels to a unit; px, py the pointer in units; and ux,
--- uy how many units a pixel of the pointer's own is each way.
-fn compose id int, px f32, py f32, cursor bool, scale f32, ux f32, uy f32, inspect bool = {
+-- then, for the inspector, a client the home does not show. tick is
+-- the display's tick the frame is shown at, where the scenes' motions
+-- are advanced to; scale is the display's pixels to a unit; px, py the
+-- pointer in units; and ux, uy how many units a pixel of the pointer's
+-- own is each way. A client that presented or asked for the next frame
+-- since the last one is told of this one, and no other.
+fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy f32, inspect bool = {
   let s = id % 2
   store.open snapshots[s].frame id scale ux uy
   snapshots[s].w = mode.w
@@ -773,17 +786,16 @@ fn compose id int, px f32, py f32, cursor bool, scale f32, ux f32, uy f32, inspe
   snapshots[s].cursor = cursor
   snapshots[s].tiles = u32 (tiles ())
   snapshots[s].clients = u32 (live ())
-  for k in 0..CLIENTS {
-    if tiled k || store.mounts[k].node != 0 then if store.advance k id then clients[k].moved = true
-  }
+  for k in 0..CLIENTS { if tiled k || store.mounts[k].node != 0 then store.advance k tick }
   for k in 0..CLIENTS { if tiled k then store.place snapshots[s].frame k (tileof k) (u32 (rank k)) }
   snapshots[s].frame.drawn = snapshots[s].frame.rows.len
   for k in 0..CLIENTS {
     if inspect && clients[k].used && !clients[k].gone && !clients[k].dropped && hidden k then store.place snapshots[s].frame k paint.Clip { } TREE_NO_TILE
     snapshots[s].showing[k] = clients[k].used && !clients[k].gone && !clients[k].leaving && !clients[k].dropped && !hidden k
-    snapshots[s].ack[k] = Ack { clients[k].gen, clients[k].tail, clients[k].presented || clients[k].moved, clients[k].presented }
+    let answers = clients[k].presented || clients[k].asked
+    snapshots[s].ack[k] = Ack { clients[k].gen, clients[k].tail, answers, clients[k].presented }
     clients[k].presented = false
-    clients[k].moved = false
+    clients[k].asked = false
   }
 }
 

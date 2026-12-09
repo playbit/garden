@@ -27,7 +27,7 @@ fn main = {
     var fonts = paint.emoji.Fonts { }
     store.sync g objects[0] fonts 1
     store.open frame 1 1 1 1
-    let _ = store.advance 0 1
+    store.advance 0 1
     store.place frame 0 paint.Clip { 0, 0, f32 W, f32 H, 0 } 0
     frame.drawn = frame.rows.len
     store.draw g fonts frame paint.Screen { f32 W, f32 H, 1 } target.view

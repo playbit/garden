@@ -27,9 +27,10 @@
 -- wait for the program to read while the program waits for it to take
 -- its next message.
 --
--- It has no clock either, so it draws a frame when its client presents
--- and at no other time: a motion, which counts frames, moves a frame a
--- present. An error of the GPU's device ends it with a line, as it ends
+-- It has no display's tick either, so it draws a frame when its client
+-- presents, or asks for one (NEXT), and at no other time: a motion is
+-- then where the time since it was put has it, by this cell's clock in
+-- sixtieths of a second. An error of the GPU's device ends it with a line, as it ends
 -- a compositor. It ends with the program, or when the program drops the
 -- cell it spawned. Its host's own lines say "compositor:", and name its
 -- client cell 0: a worker is not told its program's number.
@@ -39,7 +40,7 @@ fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan 
   let px = try map shows
   if px.len < int w * int h * 4 then fail "a Memory smaller than its frame"
   host.mode = host.Mode { w = w, h = h, period = PERIOD }
-  store.period = PERIOD
+  store.setperiod PERIOD
   let fwdtx, fwd = channel host.Fwd
   var peers = host.PeerCaps { fwdtx = fwdtx }
   var client = host.Boot { kind = u32 sys.BootClient, send = Some down, recv = Some up }
@@ -57,7 +58,7 @@ fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan 
       if host.dirty then {
         let next = store.composited + 1
         store.sync g peers.res fonts (next % 2)
-        host.compose next 0 0 false 1 1 1 false
+        host.compose next (u64 (monotime ()) / PERIOD) 0 0 false 1 1 1 false
         let f = ref host.snapshots[next % 2]
         store.draw g fonts f.frame paint.Screen { f32 w, f32 h, 1 } target.view
         paint.part g target.view
@@ -93,6 +94,6 @@ fn said g ref wgpu.Gpu = select {
   default => { }
 }
 
--- The period a worker's frames are counted by, a 60th of a second: a
--- motion's duration is so many of them (std.scene.store.put).
+-- The period a worker's time is counted by, a 60th of a second: the
+-- tick of a frame it draws is its clock's count of them.
 const PERIOD u64 = 16666667

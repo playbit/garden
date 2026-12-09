@@ -6,7 +6,8 @@
 --     _build/programs/sys/ui_gallery.g.bin _build/apps/gpu.bin
 -- python3 tests/ui-gallery.py boots it twice, steps the display's scale
 -- from a half to four and says whether each frame's hash is the same in
--- both boots. It stays until the instance halts.
+-- both boots; then it opens the Motion page, moves it, and hashes each
+-- at rest. It stays until the instance halts.
 -- run: gallery: on screen
 
 -- What a list of apps shows of this program, and the program.
@@ -46,16 +47,30 @@ const BLUE u64 = 0x3C003B3334CD2800
 const RED u64 = 0x3C00280030003A00
 const HALFBLUE u64 = 0x38003B3334CD2800
 
--- The window: the chrome, a title on it, and the page on a card.
+-- The page shown, and whether the Motion page's things are moved.
+global page int = 0
+
+global moved bool = false
+
+-- The window: the chrome, a title and the pages' names on it, of which a
+-- click shows one, and that page on a card.
 fn screen = {
   use std.ui
   ui.open ui.Box { w = ui.FILL, h = ui.FILL, color = CHROME, pad = 8, gap = 8 }
   ui.open ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center }
   ui.text "UI Gallery" ONCHROME
-  ui.text "Boxes" DIMCHROME
+  for i in 0..2 {
+    let p = ui.press (100 + i) ui.Box { row = true, h = 24, padx = 8, across = ui.Center, color = (if i == page then SELECTED else 0), radius = 3 }
+    ui.text (if i == 0 then "Boxes" else "Motion") (if i == page then ONCHROME else DIMCHROME)
+    ui.close ()
+    if p.clicked && page != i then {
+      page = i
+      ui.again ()
+    }
+  }
   ui.close ()
   ui.open ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 }
-  boxes ()
+  if page == 0 then boxes () else motion ()
   ui.close ()
   ui.close ()
 }
@@ -174,4 +189,38 @@ fn tool icon std.ui.icons.Icon, held bool = {
   ui.open ui.Box { w = 32, h = 32, along = ui.Center, across = ui.Center, color = (if held then RULE else 0), radius = 3 }
   ui.icon icon false
   ui.close ()
+}
+
+-- Motion (docs/ui_plan.md 3.4): a box in a lane for each curve, which a
+-- click on Move sends to the lane's other end and the next one back; and
+-- a box whose size, corners and color change together by a spring. The
+-- scene moves them: this program describes where they are to be and
+-- sleeps.
+fn motion = {
+  use std.ui std.scene
+  heading "Curves"
+  let p = ui.press 200 ui.Box { row = true, h = 24, padx = 12, across = ui.Center, color = INK, radius = 12 }
+  ui.text "Move" CARD
+  ui.close ()
+  if p.clicked then {
+    moved = !moved
+    ui.again ()
+  }
+  ui.open ui.Box { w = ui.FILL, gap = 8 }
+  for i in 0..7 {
+    let curve = if i < 2 then scene.Spring else if i == 2 then scene.Linear else if i == 3 then scene.Ease else if i == 4 then scene.EaseIn else if i == 5 then scene.EaseOut else scene.EaseInOut
+    let said = if i == 0 then "spring" else if i == 1 then "spring, bounce 0.4" else if i == 2 then "linear" else if i == 3 then "ease" else if i == 4 then "ease in" else if i == 5 then "ease out" else "ease in out"
+    ui.key i
+    ui.open ui.Box { row = true, w = ui.FILL, h = 32, gap = 12, across = ui.Center }
+    ui.open ui.Box { w = 160 }
+    ui.text said GREY
+    ui.close ()
+    ui.open ui.Box { row = true, w = 480, h = 32, color = BUBBLE, radius = 16, along = (if moved then ui.End else ui.Start) }
+    ui.box ui.Box { w = 32, h = 32, color = BLUE, radius = 16, curve = curve, duration = 600, bounce = (if i == 1 then f32 0.4 else f32 0) }
+    ui.close ()
+    ui.close ()
+  }
+  ui.close ()
+  heading "Size, corners and color"
+  ui.box ui.Box { w = (if moved then 240 else 64), h = 64, color = (if moved then RED else BLUE), radius = (if moved then 32 else 6), curve = scene.Spring, duration = 500, bounce = 0.25 }
 }
