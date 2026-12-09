@@ -55,7 +55,13 @@ whose chart the tree has as one canvas and none of its marks or labels:
 the page says the chart was drawn once, a click on New data draws it
 again, and a click on Move moves the canvas 120 units by a curve and
 one on Move back returns it, the page saying both times that the chart
-was drawn twice and the frame after being the one before it moved.
+was drawn twice and the frame after being the one before it moved; and
+Effects, where what waits shimmers: the display shows a frame at every
+tick, each other than the one before it, while the gallery's cell waits
+and takes no turn and its page's count of descriptions stands. A
+wavelength passes in 90 ticks, so the frames are 90 and no more, and
+the same 90 in the second boot: a tick's frame is the same on two runs.
+A click on Answer ends the shimmer, and the display rests.
 Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -72,6 +78,7 @@ one frame, the one it drew last, and shows it, while the gallery's cell
 waits for a message and takes no turn.
 """
 import argparse
+import hashlib
 import re
 import shutil
 import subprocess
@@ -260,6 +267,7 @@ PAGES = [
     ("click", "Give it the keys", None), ("type", "hi", None), ("key", ENTER, "fields sent"),
     ("click", "Canvas", "canvas"), ("click", "New data", None), ("point", "Move", "canvas new"), ("click", "Move", "canvas moved"),
     ("click", "Move back", None), ("point", "Move", "canvas back"),
+    ("shimmer", "Effects", "effects shimmer"), ("click", "Answer", "effects answered"),
 ]
 
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
@@ -338,6 +346,50 @@ LOOKS = {
 }
 
 
+# The ticks in which a wavelength of the kit's shimmer passes: a second and a half (src/std/ui.g, SHIMMER_PERIOD) of the
+# offscreen display's 60 a second. A frame of the shimmer is a function of its tick in those.
+PHASES = 90
+
+
+def shimmers(name, out):
+    """The Effects page while its shimmer runs: one name for the frames the display shows, the same for the same frames.
+
+    The display must show a frame at every tick it can and each other than the one before it, PHASES of them and no
+    other, however long it is watched: it is watched until it has shown them all and twice as many frames. Through
+    that the gallery's cell must wait and take no turn, and its page say the count of descriptions it said before.
+    The click that opened the page gave the cell turns, so the watch begins again, until the deadline, while the cell
+    is not as it was when the watch began.
+    """
+    deadline = time.monotonic() + 40.0
+    said = "the page had not come"
+    while time.monotonic() < deadline:
+        was, described = gallery(name), counts(name)
+        start = len(FRAME.findall(console(name)))
+        if was is None or was[0] != "waiting" or not described:
+            time.sleep(0.1)
+            continue
+        until = time.monotonic() + 15.0
+        frames = []
+        while time.monotonic() < until and (len(frames) < 2 * PHASES or len({d for _, _, _, d in frames}) < PHASES):
+            time.sleep(0.2)
+            frames = FRAME.findall(console(name))[start:]
+        now = gallery(name)
+        if now != was or counts(name) != described:
+            said = f"the gallery's cell (its state, its exits) was {was} and then {now}, and its page's numbers {described} and then {counts(name)}"
+            continue
+        digests = [d for _, _, _, d in frames]
+        if len(digests) < 2 * PHASES:
+            sys.exit(f"ui-gallery: FAILED: with a shimmer on the page the display showed {len(digests)} frames in 15 seconds: it does not tick while the shimmer shows")
+        if any(a == b for a, b in zip(digests, digests[1:])):
+            sys.exit("ui-gallery: FAILED: two frames in a row of the shimmer are the same: a tick did not move the wave")
+        if len(set(digests)) != PHASES:
+            sys.exit(f"ui-gallery: FAILED: {len(digests)} frames of the shimmer were {len(set(digests))} different ones, not the {PHASES} of a wavelength's ticks")
+        if out is not None:
+            shutil.copy(BUILD / "frames" / f"{frames[-1][0]}.png", out / "gallery-effects-shimmer.png")
+        return hashlib.sha256("".join(sorted(set(digests))).encode()).hexdigest()[:len(digests[0])]
+    sys.exit(f"ui-gallery: FAILED: the Effects page's shimmer did not run with its program asleep: {said}")
+
+
 def looks(name):
     """The colors of the box under "Press", of the box under "A row" and of that label, from the tree."""
     tree = garden("tree", "-n", name).stdout
@@ -406,7 +458,7 @@ def exits(name):
 
 def boot(out):
     name = "uig" + uuid.uuid4().hex[:6]
-    garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=1000", "compositor=0", "gateway=1", "gpu=2",
+    garden("boot", "-n", name, "offscreen=1", "incognito=1", "frames=4000", "compositor=0", "gateway=1", "gpu=2",
            "_build/apps/compositor.g.bin", "_build/apps/gateway.bin", "_build/apps/gpu.bin")
     shown = []
     try:
@@ -467,7 +519,12 @@ def boot(out):
                     point(name, label, False)
                 garden("input", "-n", name, f"{what} left")
             else:
-                point(name, label, what == "click")
+                point(name, label, what in ("click", "shimmer"))
+            if what == "shimmer":
+                # Not asked whether it rests: it must not. The frame the next step rests at is counted from here.
+                shown.append((said, shimmers(name, out)))
+                text = console(name)
+                continue
             before = len(FRAME.findall(text))
             text = rest(name, before)
             if what == "click" and (said == "canvas moved" or label == "Move back") and len(FRAME.findall(text)) - before < MOVING:
@@ -562,13 +619,15 @@ def main():
         sys.exit("ui-gallery: FAILED: two of the Fields page's frames are the same: something typed, written, copied, pasted or sent drew nothing")
     if frame["canvas new"] != frame["canvas back"] or frame["canvas new"] in (frame["canvas"], frame["canvas moved"]):
         sys.exit("ui-gallery: FAILED: the canvas moved and moved back is not the page before it moved, or new data or the move drew nothing")
+    if frame["effects answered"] == frame["canvas back"]:
+        sys.exit("ui-gallery: FAILED: the Effects page with its agent's answer is the Canvas page's frame")
     if frame["kept"] == frame["kept changed"]:
         sys.exit("ui-gallery: FAILED: a kept block's new version changed nothing")
     if len({d for _, d in first[len(want) - len(SCALES):]}) != len(SCALES):
         sys.exit("ui-gallery: FAILED: two scales drew the same frame")
     if not same:
         sys.exit("ui-gallery: FAILED: a frame's hash differs between two boots")
-    print(f"ui-gallery: the Motion page at rest three times, {len(pages)} frames of the library's pages and {len(SCALES)} scales, every frame the same in two boots")
+    print(f"ui-gallery: the Motion page at rest three times, {len(pages) - 1} frames of the library's pages, the {PHASES} frames of a shimmer and {len(SCALES)} scales, every frame the same in two boots")
 
 
 if __name__ == "__main__":
