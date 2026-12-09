@@ -21,7 +21,7 @@ global putpages int
 global replaced int
 
 fn finish elapsed int = {
-  print "cache " hits " " misses " " (us prepareticks) " " (us readticks) " " (us writeticks) " " (us uploadticks) " " uploaded " " peak " " temp " " readbytes " " writtendata " " putpages " " (us elapsed) " " replaced " " sys.desktop.emoji.capacity "\n"
+  print "cache " hits " " misses " " (us prepareticks) " " (us readticks) " " (us writeticks) " " (us uploadticks) " " uploaded " " peak " " temp " " readbytes " " writtendata " " putpages " " (us elapsed) " " replaced " " std.paint.emoji.capacity "\n"
   if inspect == FENCE then print "waited for uploads " (us fenceticks) " us\n"
 }
 fn us t int -> int = t * 1000000 / cpuHz ()

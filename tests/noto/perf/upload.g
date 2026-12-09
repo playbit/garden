@@ -3,7 +3,7 @@ fn cached g ref std.wgpu.Gpu, f ref Font, fontdata str, id int, clip std.text.co
   if slot >= 0 then return stockcached g f fontdata id clip ink slot
   cache.face = f.name
   let fenced = cache.inspect == cache.FENCE
-  if fenced then assert std.wgpu.queue.onsubmittedworkdone g gpu.scene.queue
+  if fenced then assert std.wgpu.queue.onsubmittedworkdone g renderer.queue
   let before = cache.prepareticks + cache.readticks + cache.writeticks
   let start = cpuTicks ()
   let i = stockcached g f fontdata id clip ink slot
@@ -12,7 +12,7 @@ fn cached g ref std.wgpu.Gpu, f ref Font, fontdata str, id int, clip std.text.co
   cache.uploadticks = cache.uploadticks + elapsed - (cache.prepareticks + cache.readticks + cache.writeticks - before)
   if fenced then {
     let submitted = cpuTicks ()
-    assert std.wgpu.queue.onsubmittedworkdone g gpu.scene.queue
+    assert std.wgpu.queue.onsubmittedworkdone g renderer.queue
     cache.fenceticks = cache.fenceticks + cpuTicks () - submitted
   }
   cache.uploaded = cache.uploaded + glyphs[i].bytes

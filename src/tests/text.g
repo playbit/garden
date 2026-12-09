@@ -176,7 +176,7 @@ fn indirectmap = {
 -- An ink-bearing path with all 256 segments and enough distinct crossings
 -- to occupy the last legal resource row. Validate both the bytes and header.
 fn maxoutline = {
-  use std.outline std.scene.host std.scene
+  use std.outline std.scene.store std.scene
   var p = outline.Path { }
   for n in 0..127 {
     let i = n % 23
@@ -193,11 +193,11 @@ fn maxoutline = {
   let rows = (prepared.end + outline.WIDTH - 1) / outline.WIDTH
   let size = rows * outline.WIDTH * 4
   assert p.curves.len == 256 && rows == outline.MAX_ROWS && outline.valid data[0..size]
-  var desc = host.Resource { kind = u32 scene.OutlineResource, w = u32 outline.WIDTH, h = u32 rows, format = scene.FORMAT_RGBA8, size = u64 size }
-  assert host.resourcecheck desc == scene.NoReason
+  var desc = store.Resource { kind = u32 scene.OutlineResource, w = u32 outline.WIDTH, h = u32 rows, format = scene.FORMAT_RGBA8, size = u64 size }
+  assert store.resourcecheck desc == scene.NoReason
   desc.h = desc.h + 1
   desc.size = desc.size + u64 (outline.WIDTH * 4)
-  assert host.resourcecheck desc == scene.BadKind
+  assert store.resourcecheck desc == scene.BadKind
   print "text: maximal outline " prepared.end " words, " rows " rows admitted; one row larger refused\n"
 }
 

@@ -644,7 +644,7 @@ compositor.
 
 Home's UI applies retained-node changes locally. The display loop composes
 one bounded frame with the client's original node identities, scroll
-positions and clips. The canvas paints its rows. Once shown, the same rows
+positions and clips. The painter draws its rows. Once shown, the same rows
 supply input targets and inspector geometry. Frame replies carry the client
 tail captured at composition. The previous frame survives through readback.
 
@@ -652,8 +652,9 @@ tail captured at composition. The previous frame survives through readback.
 flowchart LR
   UI["Home UI"] --> Host["std.scene.host"]
   Client["Remote scene client"] --> Host
-  Host --> Frame["Composed frame"]
-  Frame --> Paint["std.canvas"]
+  Host --> Store["std.scene.store"]
+  Store --> Frame["Composed frame"]
+  Frame --> Paint["std.paint"]
   Frame --> Pick["Home input routing"]
   Frame --> Tree["Inspection object"]
   Paint --> Present["Home presents"]

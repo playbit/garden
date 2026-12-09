@@ -1,12 +1,12 @@
 -- Render two independently supplied font objects with the same glyph ID.
 -- cache.py supplies the small green-square sfnt as fixture.bytes.
 fn register peers ref std.scene.host.PeerCaps, bytes str -> arr 32 byte = {
-  use std.scene.host
+  use std.scene.host std.scene.store
   var asset = std.ui.font.color bytes
   let hash = asset.desc.hash
-  var request = host.Fwd { m = host.Up { kind = u32 std.scene.MsgResource, resource = host.Resource { kind = u32 std.scene.ColorFontResource, hash = hash, size = u64 bytes.len }, object = Some (clone asset.object) } }
+  var request = host.Fwd { m = host.Up { kind = u32 std.scene.MsgResource, resource = store.Resource { kind = u32 std.scene.ColorFontResource, hash = hash, size = u64 bytes.len }, object = Some (clone asset.object) } }
   host.resource peers 0 request
-  assert host.resourceof 0 hash >= 0
+  assert store.resourceof 0 hash >= 0
   -- A client retaining a writable object cannot change the compositor's face.
   let original = try map asset.object
   original[0] = 255
@@ -26,11 +26,11 @@ fn inventory font str = {
   print "color cache: prepared all " n " Noto base glyphs\n"
 }
 
-fn pressure g ref std.wgpu.Gpu, f ref sys.desktop.emoji.Font, bytes str, fonts ref sys.desktop.emoji.Fonts, second arr 32 byte = {
-  use sys.desktop.emoji std.text.color std.scene std.scene.host
+fn pressure g ref std.wgpu.Gpu, f ref std.paint.emoji.Font, bytes str, fonts ref std.paint.emoji.Fonts, second arr 32 byte = {
+  use std.paint.emoji std.text.color std.scene std.scene.store
   let d = bytes[f.face.colr.off..f.face.colr.off+f.face.colr.len]
   let node = scene.Node { kind = scene.GlyphRun, resource = second, w = 48, h = 64, em = 20, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 second, clip = std.canvas.Clip { 0,0,48,64,0 } }
+  var row = store.Placed { tree = store.TreeNode { node = node }, resource = store.resourceof 0 second, clip = std.paint.Clip { 0,0,48,64,0 } }
   store row.tree.text 0 scene.Placement { id = 44, y = 48*64 }
   -- Touch the unsupported glyph after 63 other entries, then admit one more.
   var supported = 0
@@ -57,23 +57,27 @@ fn pressure g ref std.wgpu.Gpu, f ref sys.desktop.emoji.Font, bytes str, fonts r
   print "color cache: evicted and reloaded the oldest glyph\n"
 }
 
-fn draw g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, row ref std.scene.host.Placed = {
-  sys.desktop.emoji.draw g fonts row 0 sys.desktop.gpu.targets[1].view
+-- A glyph run's row as std.scene.store.draw draws it, onto the picture
+-- target.
+fn draw g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, row ref std.scene.store.Placed = {
+  use std.paint
+  let n = ref row.tree.node
+  paint.emoji.draw g fonts row.resource n.resource (paint.clipto row.clip row.x row.y n.w n.h) row.x row.y n.em (std.scene.store.clampalpha n.color) row.tree.text[0..int n.textsize] 0 sys.desktop.gpu.targets[1].view
 }
 
 -- Read back a reference tile in linear Display P3.
-fn reference g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 byte, gid u32, scrolled bool = {
-  use std.scene std.scene.host sys.desktop.gpu sys.desktop.emoji
+fn reference g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, name arr 32 byte, gid u32, scrolled bool = {
+  use std.scene std.scene.store sys.desktop.gpu std.paint.emoji
   let fractional = gid == 37 || gid >= 43 && gid <= 53
   let offset = if scrolled then 16000000 else 0
   let node = scene.Node { kind = scene.GlyphRun, resource = name, w = f32 (50 + offset), h = f32 (48 + offset), em = (if fractional then 20 else 32), color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 name, clip = std.canvas.Clip { 0,0,50,48,0 }, x = f32 (-offset), y = f32 (-offset) }
+  var row = store.Placed { tree = store.TreeNode { node = node }, resource = store.resourceof 0 name, clip = std.paint.Clip { 0,0,50,48,0 }, x = f32 (-offset), y = f32 (-offset) }
   let fraction = if fractional then 8 else 0
   store row.tree.text 0 scene.Placement { id = gid, x = i32 ((6+offset)*64+fraction), y = i32 ((34+offset)*64+fraction) }
-  std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 96,64,1 } norounds[0..0]
+  std.paint.begin g std.paint.Screen { 96,64,1 } norounds[0..0]
   draw g fonts row
   var pixels = arr 49152 byte
-  gpu.capture g gpu.targets[1] pixels
+  assert std.paint.sdr.capture g gpu.targets[1] pixels
   let digits = "0123456789abcdef"
   for y in 0..48 {
     var hex = arr 800 byte
@@ -86,11 +90,11 @@ fn reference g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 
   }
 }
 
-fn overlap g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 byte = {
-  use std.scene std.scene.host sys.desktop.gpu sys.desktop.emoji
+fn overlap g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, name arr 32 byte = {
+  use std.scene std.scene.store sys.desktop.gpu std.paint.emoji
   let node = scene.Node { kind = scene.GlyphRun, resource = name, w = 48, h = 64, em = 20, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 name, clip = std.canvas.Clip { 0,0,48,64,0 } }
-  std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 96,64,1 } norounds[0..0]
+  var row = store.Placed { tree = store.TreeNode { node = node }, resource = store.resourceof 0 name, clip = std.paint.Clip { 0,0,48,64,0 } }
+  std.paint.begin g std.paint.Screen { 96,64,1 } norounds[0..0]
   let count = emoji.preparations
   for pass in 0..3 {
     -- Disjoint masks and a viewport showing just the backdrop both stay cold.
@@ -103,22 +107,22 @@ fn overlap g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 by
   let slot = emoji.lookup name 39
   assert slot >= 0 && emoji.glyphs[slot].ink.box.left == 1024 && emoji.glyphs[slot].ink.box.right == 1536
   var pixels = arr 49152 byte
-  gpu.capture g gpu.targets[1] pixels
+  assert std.paint.sdr.capture g gpu.targets[1] pixels
   assert load u64 pixels (38*768+12*8) >> 48 >= 0x3BFE
   assert load u64 pixels (38*768+5*8) == 0 && load u64 pixels (38*768+20*8) == 0
 }
 
-fn tiles g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 byte = {
-  use std.scene std.scene.host sys.desktop.gpu sys.desktop.emoji
+fn tiles g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, name arr 32 byte = {
+  use std.scene std.scene.store sys.desktop.gpu std.paint.emoji
   gpu.maketarget g gpu.PictureTarget 576 576
-  std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 576,576,1 } norounds[0..0]
+  std.paint.begin g std.paint.Screen { 576,576,1 } norounds[0..0]
   let node = scene.Node { kind = scene.GlyphRun, resource = name, w = 576, h = 576, em = 128, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-  var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 name, clip = std.canvas.Clip { 0,0,576,576,0 } }
+  var row = store.Placed { tree = store.TreeNode { node = node }, resource = store.resourceof 0 name, clip = std.paint.Clip { 0,0,576,576,0 } }
   store row.tree.text 0 scene.Placement { id = 38, x = -64*64, y = 800*64 }
   draw g fonts row
   let memory = try memcreate 2654208
   let pixels = try map memory
-  gpu.capture g gpu.targets[1] pixels
+  assert std.paint.sdr.capture g gpu.targets[1] pixels
   for y in 0..576 {
     for x in 0..576 {
       let a = load u64 pixels (8*(576*y+x)) >> 48
@@ -130,10 +134,12 @@ fn tiles g ref std.wgpu.Gpu, fonts ref sys.desktop.emoji.Fonts, name arr 32 byte
 }
 
 fn main = std.wgpu.runsurface { g _ =>
-  use std.scene.host std.scene std.wgpu sys.desktop sys.desktop.gpu sys.desktop.emoji
+  use std.scene.host std.scene.store std.scene std.wgpu sys.desktop.gpu std.paint.emoji
   host.mode = host.Mode { w = 96, h = 64, period = 16666667 }
+  store.period = host.mode.period
   host.clients[0] = host.Client { used = true, gen = 1 }
-  for _ in 0..host.NODES { push host.nodes host.Node { n = scene.Node { kind = scene.Group } } }
+  store.stamps[0] = store.Stamp { gen = 1 }
+  store.make 0
   let fwd, _ = channel host.Fwd
   var peers = host.PeerCaps { fwdtx = fwd }
   var fonts = emoji.Fonts { }
@@ -147,23 +153,22 @@ fn main = std.wgpu.runsurface { g _ =>
   assert !scene.samename noto square
   let adapter = try wgpu.requestadapter g
   gpu.scene.device = try wgpu.adapter.requestdevice g adapter
-  gpu.scene.queue = wgpu.device.getqueue g gpu.scene.device
-  gpu.scene.renderer = std.canvas.start g gpu.scene.device gpu.scene.queue wgpu.FORMAT_RGBA16FLOAT
+  std.paint.start g gpu.scene.device (wgpu.device.getqueue g gpu.scene.device) wgpu.FORMAT_RGBA16FLOAT
   gpu.maketarget g gpu.PictureTarget 96 64
-  emoji.sync fonts peers
+  store.syncfonts fonts peers.res
   var firstleft = 0
   var firstright = 0
   for pass in 0..2 {
     let em = if pass == 0 then 20 else 40
-    std.canvas.begin g gpu.scene.renderer gpu.batch std.canvas.Screen { 96,64,1 } norounds[0..0]
+    std.paint.begin g std.paint.Screen { 96,64,1 } norounds[0..0]
     for j in 0..2 {
       let hash = if j == 0 then noto else square
       let packet = encode scene.Placement { id = 37, x = 0, y = 48*64 }
       let node = scene.Node { kind = scene.GlyphRun, id = u32 (j+1), resource = hash, w = 48, h = 64, em = f32 em, color = 0x3C00000000000000, textsize = u32 scene.PLACEMENT }
-      let accepted = host.put 0 node packet 0
+      let accepted = store.put 0 node packet 0 scene.NoReason
       if accepted != scene.NoReason then print "glyph run refused " (u32 accepted) "\n"
       assert accepted == scene.NoReason
-      var row = host.Placed { tree = host.TreeNode { node = node }, resource = host.resourceof 0 hash, x = f32 (j*48), clip = std.canvas.Clip { 0,0,96,64,0 } }
+      var row = store.Placed { tree = store.TreeNode { node = node }, resource = store.resourceof 0 hash, x = f32 (j*48), clip = std.paint.Clip { 0,0,96,64,0 } }
       store row.tree.text 0 scene.Placement { id = 37, x = 0, y = 48*64 }
       if pass == 0 then {
         store row.tree.text 0 scene.Placement { id = 37, x = -200*64, y = 48*64 }
@@ -175,7 +180,7 @@ fn main = std.wgpu.runsurface { g _ =>
     }
     assert emoji.preparations == 2 && emoji.uploads == 2
     var pixels = arr 49152 byte
-    gpu.capture g gpu.targets[1] pixels
+    assert std.paint.sdr.capture g gpu.targets[1] pixels
     var left = 0
     var right = 0
     for y in 0..64 {
@@ -193,7 +198,7 @@ fn main = std.wgpu.runsurface { g _ =>
     if pass == 0 then { firstleft = left; firstright = right } else { assert left > 2*firstleft && right > 3*firstright }
     print "color cache: " em " px/em, ink " left " and " right ", preparations " emoji.preparations ", uploads " emoji.uploads "\n"
   }
-  let index = host.resourceof 0 noto
+  let index = store.resourceof 0 noto
   if let file = fonts.active[index] then {
     let f = ref emoji.activefaces[index]
     pressure g f file.bytes[0..f.size] fonts square
@@ -224,4 +229,4 @@ fn main = std.wgpu.runsurface { g _ =>
 }
 
 -- No rounded clip: what every frame here begins with.
-global norounds arr 1 std.canvas.Round
+global norounds arr 1 std.paint.Round

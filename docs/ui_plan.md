@@ -26,20 +26,20 @@ The steps of section 4 are what is not. Namespace names are proposals.
 | Part | Today | Source |
 |---|---|---|
 | Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 192 bytes, in float units | `cell/scene.h` |
-| Motion | A `curve` eases x, y and scroll over a duration, linear or ease-out, counted in composited frames | `std.scene.host.advance` |
-| Geometry | Binary32 scene units. A unit is a half to four pixels | `sys.desktop.gpu` |
+| Motion | A `curve` eases x, y and scroll over a duration, linear or ease-out, counted in composited frames | `std.scene.store.advance` |
+| Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
 | Clip | Rectangles, which the walk trims each quad to, and a CELL node's rounded corners, a number in the instance | m7.md decision 29 |
-| Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.canvas` |
+| Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.paint` |
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
 | Not drawn | Shadows, group opacity, a group's rounded clip | home.md 5 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, lay out, reconcile by key, send changed records, in one file of 1,700 lines | `std.ui` |
-| Structure | The retained nodes, the protocol and the clients are one file. The painter is the desktop's | `std.scene.host`, `sys.desktop.gpu` |
+| Structure | Three layers (3.1): the painter, the scenes with their resources and walk, and the host with its clients and protocol. A cell's scenes are named by index and share one table of resources | `std.paint`, `std.scene.store`, `std.scene.host` |
 | Budget | 1,000 rects within a 4 ms compositor turn. The draw is 0.20 ms of it, and a frame of them 128,640 bytes of the GPU ring | m7.md 8, criterion 10 · [float records](measurements/ui-floats.md) |
 | `std.wgpu` | Render and compute passes, textures as attachments. No texture-to-texture copy, no async pipeline creation | `src/std/wgpu/` |
 
 A device error ends the compositor, since it sends nothing a client
-chose but numbers it has checked (`sys.desktop.gpu`). This plan keeps
+chose but numbers it has checked (`std.scene.store.put`). This plan keeps
 that property.
 
 ## 2) What Rune shows
@@ -118,22 +118,34 @@ The same scene runs three ways.
 - **Central.** `spawn prog sys.compositor`: the host serves many clients
   on the display, as today. This is the watch-style system that gets
   scene data from programs.
-- **A worker of one's own.** `spawn cell` of a small function that runs a
-  scene for one client over a ring. A full-screen app or a person's own
-  desktop gets a cell for it on another core.
+- **A worker of one's own.** `spawn cell std.scene.worker.serve`: a host
+  for the one program that spawned it, which speaks to it as a
+  compositor's client does, over channels it made. A full-screen app or
+  a person's own desktop gets a cell for it on another core.
 - **In the program.** A game calls the store, or only `std.paint`, in its
   own cell on its own surface.
 
-A spike on 2026-12-06 ran the worker case: a parent moved both ends of
-its GPU Channel into `spawn cell`, and the child drew the test triangle
-with the hash a lone program gives. The `gpu` cell knows a client by its
-own end of the Channel and has one stream a Channel, so the parent gives
-the GPU up. That is enough for a program that leaves all drawing to its
-worker. For both to draw, the `gpu` cell needs a note that mints a
-second Channel under the same cell: about 100 lines in `apps/gpu.c`,
-`cell/gpu.h` and `std.wgpu` by the spike's estimate, with no change to
-`sv` or init. The compositor's own Channel, which arrives as two clones,
-was not run.
+`python3 tests/scene-modes.py` runs one scene the three ways and compares
+the frame.
+
+The worker has its program's GPU Channel. The `gpu` cell knows a client
+by its own end of the Channel and has one stream a Channel, so the
+program gives the GPU up, both ends before it used either. That is
+enough for a program that leaves all drawing to its worker. For both to
+draw, the `gpu` cell needs a note that mints a second Channel under the
+same cell: about 100 lines in `apps/gpu.c`, `cell/gpu.h` and `std.wgpu`
+by a spike's estimate, with no change to `sv` or init (open question 3).
+
+A worker cannot hold the Display. init lends it to the cell it started
+in the display owner's place, and a send of it to another cell is
+refused. Nor can a program hand its worker the boot endpoint init
+speaks on: what init said before the move stays with the program. So
+the display owner as a worker of Home's is not this worker, and a
+worker with no window converts each frame into a Memory object its
+program gave it. It has no clock then either, a cell's clocks being a
+Display's frames and a window's ticks, so it draws when its client
+presents. Drawing on the window of the Channel it was given, at that
+window's ticks, waits for a run with a window.
 
 The inspector reads the scene, as it reads the compositor's tree today.
 An agent then sees a field's text, an open menu and a hovered node as
@@ -157,7 +169,7 @@ them: a spring's bounce, a box's blur, a group's opacity, an effect's
 id and seed. A field a node's kind does not name is refused unless it
 is zero, so a client that never knew a field never set it.
 
-An instance is 128 bytes, so a part of `std.canvas`'s 393,216 staged
+An instance is 128 bytes, so a part of `std.paint`'s 393,216 staged
 bytes holds 3,072 instances in place of 6,144.
 
 ### 3.3 Shape, coverage, paint
@@ -290,7 +302,7 @@ in the scene's cell.
 
 - A frame with a reader goes to an intermediate target and then to the
   surface, since a drawable cannot be copied from.
-- The cut is the seam `std.canvas.part` makes when its buffer fills.
+- The cut is the seam `std.paint.part` makes when its buffer fills.
 - `std.wgpu` gains `copytexturetotexture`, and `host/web/wire.js` its
   handler.
 - A reader applies its own opacity and is never isolated for it.
@@ -426,7 +438,6 @@ and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 2 | The split of 3.1: `std.paint`, `std.scene.store`, `std.scene.host` | One scene gives the same pixels run centrally, in a worker cell and in the program |
 | 3 | Motion on the display's tick, and frames on request (3.4) | Presented values equal the closed form at every tick. A retarget is continuous in value and velocity. A late frame does not stretch a motion. The client's cell takes no turn while a track runs. Nothing is drawn after the last settle tick |
 | 4 | The client library of 3.11: blocks, presence, minimum and maximum sizes | Home and the gallery are written on it and `std.ui`'s old surface is gone |
 | 5 | The scene's own behaviour (3.9), one at a time: states, scrollbars, child surfaces and menus with a box's shadow, plain text fields (3.10) | Each has a gallery page and a scripted input test. A hover and a typed character cost the program no turn. A shadow's samples match the Gaussian integral. Home's composer and thread menu use them, and `std.ui`'s own editing is gone |
@@ -436,7 +447,7 @@ and says which figures move with it.
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Steps 2 to 4 go in order. Steps 5 to 8 follow in any order.
+Steps 3 and 4 go in order. Steps 5 to 8 follow in any order.
 
 ## 5) Left out, by name
 
