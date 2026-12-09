@@ -1,4 +1,4 @@
-# 2026-12-09, pictures: what an image of a program's own costs
+# 2026-12-09, images: what an image of a program's own costs
 
 Step 9 of [the UI system](../ui_plan.md): a program shows an image of
 its own, sends each one once and lets it go by name when it shows the
@@ -43,49 +43,50 @@ least and most. A series of 12 rounds before this one said the same.
 What the change adds to a frame that lets nothing go: a compare at a
 client's present, of how many resources it has let go.
 
-## A picture, sent and shown
+## An image, sent and shown
 
-`tests.picturechurn`, a client beside the compositor, shows a picture
+`tests.imagechurn`, a client beside the compositor, shows an image
 in a box of 64 by 32 units, a unit further right in every frame, and
-waits for each frame: twelve frames that each show a new picture, the
-one before let go, and twelve that show the picture they had. The
+waits for each frame: twelve frames that each show a new image, the
+one before let go, and twelve that show the image they had. The
 compositor says what it spent on each frame. Microseconds: the least of
 the twelve, in each of three boots of each compositor, and the
-compositor's hash of a new picture as its log has it, the least and the
-median of 78 pictures.
+compositor's hash of a new image as its log has it, the least and the
+median of 78 images.
 
 | | 512 × 512, 1 MiB | 2560 × 1600, 15.6 MiB |
 |---|---:|---:|
-| A new picture, draw alone | 168 to 174 | 1,988 to 2,021 |
-| The picture it had, draw alone | 41 to 45 | 11 |
-| A new picture, with the read back | 3,500 to 3,677 | 5,492 to 5,608 |
-| The picture it had, with the read back | 2,814 to 3,903 | 2,888 to 2,960 |
-| The compositor's hash of a new picture | 545, 818 | 5,227, 5,263 |
+| A new image, draw alone | 168 to 174 | 1,988 to 2,021 |
+| The image it had, draw alone | 41 to 45 | 11 |
+| A new image, with the read back | 3,500 to 3,677 | 5,492 to 5,608 |
+| The image it had, with the read back | 2,814 to 3,903 | 2,888 to 2,960 |
+| The compositor's hash of a new image | 545, 818 | 5,227, 5,263 |
 
-A new picture costs the frame that first shows it its upload, a
+A new image costs the frame that first shows it its upload, a
 texture made and its bytes written to the GPU's ring: 0.13 ms for a
 mebibyte and 2.0 ms for a window's worth, 0.13 ms a mebibyte. Before
 the frame the compositor hashes the bytes to check the name they were
 sent under, in the turn that takes the message: 0.33 ms a mebibyte for
-the window's worth. A picture shown again costs what an image does.
+the window's worth. Shown again it costs what any box of the image
+paint does.
 
 The mebibyte's hash is 0.5 to 1.2 ms here and not 0.33, and its frames
-are slower than the larger picture's that follow them, 41 µs against 11
-for one that shows the picture it had: the compositor's cell had slept
-a tick before each, and the larger pictures' work kept it running. A
+are slower than the larger image's that follow them, 41 µs against 11
+for one that shows the image it had: the compositor's cell had slept
+a tick before each, and the larger images' work kept it running. A
 run of this test that did not wait for its frames had 333 µs for the
 mebibyte's hash and 75 µs for its frame. Which of a host's cores the
 cell wakes on was not looked at.
 
-The same boot has the client show 400 pictures of 64 by 32, each let
+The same boot has the client show 400 images of 64 by 32, each let
 go as the next is shown, a frame each, and none is refused: the
 compositor's table of 192 resources never fills. Without a release the
-193rd would be refused. Of pictures of 2 MiB that are never let go the
+193rd would be refused. Of images of 2 MiB that are never let go the
 compositor takes 32, a client's 64 MiB, and refuses the next.
 
-## A picture drawn with the GPU, read back
+## An image drawn with the GPU, read back
 
-`tests.uipicture`, the `gpu` cell's client with no compositor, clears a
+`tests.readback`, the `gpu` cell's client with no compositor, clears a
 texture with its own device and reads it back into a Memory object
 (its `pixels`: a copy to a buffer, a map, and the bytes in the
 answer), five times, then hashes the bytes as `send` does.
@@ -100,7 +101,7 @@ Microseconds, two boots.
 [The plan](../ui_plan.md) guessed 0.6 ms for a mebibyte and 9 to 20 ms
 for a full window of 2560 by 1600, from
 [the buffer measurements](m7-a2-wgpu.md). The read back alone is under
-that: 0.4 ms and 3.2 ms at the least. A picture so shown costs more
+that: 0.4 ms and 3.2 ms at the least. An image so shown costs more
 than its read back, though. Each one is hashed by the program and
 again by the compositor and uploaded once:
 
@@ -114,7 +115,7 @@ again by the compositor and uploaded once:
 
 A mebibyte is 1.4 ms and a window 15.6 ms, about a millisecond a
 mebibyte, of which the two hashes are three fifths. A window's worth
-is a whole frame at 60 a second, so a picture read back is for a small
+is a whole frame at 60 a second, so an image read back is for a small
 canvas that is sent when it changes. The copy on the GPU and the
 texture's render are not in these figures: the texture is cleared.
 
@@ -133,12 +134,12 @@ draw alone. Microseconds.
 | Read back, least of five | 1,333 | 25,925 |
 | The program's hash | 6,357 | 99,328 |
 | The compositor's hash | 6,357 | 99,335 |
-| A new picture's frame, least | 984 | 18,040 |
-| The picture it had | 150 | 150 |
+| A new image's frame, least | 984 | 18,040 |
+| The image it had | 150 | 150 |
 | Together | 14,881 | 242,478 |
 
 A hash is 6.4 ms a mebibyte there, 19 times the Mac's, and the two are
-six sevenths of what a picture costs: 15 ms for a mebibyte, a quarter
+six sevenths of what an image costs: 15 ms for a mebibyte, a quarter
 of a second for a window's worth. The tab runs a cell's aarch64 on a
 CPU emulator ([web.md](../web.md)), and `lib/sha256.c` hashes with the
 SHA-256 instructions of the Arm ARM, which the Mac has in hardware and
@@ -158,7 +159,7 @@ Bytes of C, then of the binary:
 Home's C is 981,108 bytes under what the compiler ends a program at
 (`EMIT_CODE_MAX`, 13,631,488). A program of the kit has 196,608 bytes
 more of static data, 16 for each of its 12,288 elements, the 4,096 of
-a description and the 8,192 kept: the size in pixels of the picture
+a description and the 8,192 kept: the size in pixels of the image
 an element shows. The gallery's is 196,736 more in all. A compositor
 has 1,536 more, eight for each of its 192 resources, which say which
 clients let one go, and 56 for its seven clients. `sys.compositor`
@@ -175,13 +176,13 @@ The change touches nothing that `sv`, the cell runtime or
 
 ## Not measured
 
-- A picture drawn with the GPU and shown, in one program: no client of
+- An image drawn with the GPU and shown, in one program: no client of
   a compositor has a GPU stream.
 - A series in the browser tab: its figures are one boot's.
 - Why a frame after a tick's sleep is slower than one after work.
 - The tab's hash with a SHA-256 that uses no instruction of its own,
   which would say whether the emulator's are what cost.
-- A picture on a window's surface, or the Pi.
+- An image on a window's surface, or the Pi.
 - The copy the GPU makes for a read back of a texture that was drawn
   into by more than a clear.
 - A quiet machine: the load is beside the series.

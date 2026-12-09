@@ -2504,11 +2504,11 @@ type Swept = enum#u32 NoRecord#0 | DeleteRecord#1 | PutRecord#2
 -- under one that goes (lifted); pass 0 the delete of a cell's picture
 -- or a surface under a node that goes out by a motion; pass 1 the
 -- delete of a node that goes, or its put where it goes out to.
--- A lifted node is put as it was last sent, and a picture's box
--- (std.ui.picture) named the picture it showed then, which the
+-- A lifted node is put as it was last sent, and an image's box
+-- (std.ui.image) named the image it showed then, which the
 -- program may have let go since: a record that names one let go is
 -- refused. So that box is lifted bare, a box of its place and size,
--- and its own put, which follows, has the picture it shows now.
+-- and its own put, which follows, has the image it shows now.
 fn sweeps pass int, id int -> Swept = {
   if pass < 0 then {
     if !lifted id then return NoRecord
