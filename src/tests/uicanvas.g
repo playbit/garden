@@ -140,7 +140,10 @@ fn view = {
       draw.box (nought / nought) 0 1 1 0 171
       draw.box 0 0 (nought / nought) 1 0 172
       draw.box 20000000 0 1 1 0 173
+      draw.box (-20000000) 0 1 1 0 179
       draw.box 0 (nought / nought) 1 1 0 175
+      draw.box 0 20000000 1 1 0 181
+      draw.box 0 (-20000000) 1 1 0 182
       draw.box 0 0 1 1 0 0x7C00
       draw.box 0 0 1 1 0 0x7C000000
       draw.box 0 0 1 1 0 0x7C0000000000
