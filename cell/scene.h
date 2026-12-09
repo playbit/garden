@@ -228,7 +228,7 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * that is under no group whose opacity is 0, when two of the things
  * under it that draw overlap, or when they are more than 64, which are
  * taken to, what is under a group at 0 there being none of them, nor
- * a texture on which nothing else is; and for a group whose rounded
+ * a group in which nothing shows; and for a group whose rounded
  * clip is inside two others, as it does what a CELL node with radii
  * shows inside two. Any other group's opacity is multiplied into each
  * thing under it and its rounded clip into each thing's coverage, and

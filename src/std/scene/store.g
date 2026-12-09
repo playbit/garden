@@ -1723,8 +1723,10 @@ const GROUP_ROUNDS int = 16
 -- rounds are its rounded clips, the CELL nodes' and then the groups',
 -- roundn of them up to the last one taken. scopes has room for every
 -- group or CELL node the walk can be inside at once, DEPTH_MAX of the
--- display owner's scene and DEPTH_MAX of one it shows, and for the
--- TARGETS it has left that have a picture.
+-- display owner's scene and DEPTH_MAX of one it shows, and for those
+-- it has left that stay: the TARGETS that have a picture, and each
+-- rounded clip inside two others in which nothing shows, which is one
+-- of the frame's 23 rounded clips.
 type Frame = rec
   id int,
   rows buffer 28720 Placed,
@@ -1738,7 +1740,7 @@ type Frame = rec
   roundn int,
   cellrounds int,
   grouprounds int,
-  scopes arr 72 Scope,
+  scopes arr 95 Scope,
   scopen int,
   targetbytes int
 

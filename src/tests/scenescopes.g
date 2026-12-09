@@ -11,6 +11,7 @@
 -- run: scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box <n> millionths, and a node a put gave another parent was there at once
 -- run: scenescopes: a group that does not clip, of no height or of no width, had no rounded clip, and its box was picked, while a spring had its width under zero in <n> frames, and the box of one that clips was picked in none of the <n> its width was under zero in
 -- run: scenescopes: a group at no opacity inside two rounded clips had no picture and kept its corners for the pointer, a group at a half after it had its own, a rounded group inside two had none under a group at none, where a box over it gave a group at a half around both none, nor over one, where nothing shows in it and it gave such a group none either, nor around another such group at none, one at a half in which nothing shows had none, a box that does not show widened no such picture, and an opacity with no picture was put once on a picture that has one in it and once on the picture after
+-- run: scenescopes: 63 groups open at once, through a tile, over fourteen rounded groups inside two others in which nothing shows each had its scope, and the one at no opacity hid its box
 -- run: scenescopes: two half-opaque boxes that overlap under a half-opaque group were one picture at half, and two that do not were each drawn at half with no picture
 -- run: scenescopes: a group's rounded clip cut its corners, its radii of 1000 cut to half its side, one inside another cut what the other left, and one inside two was a picture that all three cut, for the pointer too
 -- run: scenescopes: a frame with no such group made no target, and an opacity on a box, a group's color beyond its alpha and the radii of a group that does not clip were refused
@@ -305,6 +306,7 @@ fn edges = {
   print "scenescopes: 51 groups at fifteen sixteenths, one in the other through a tile, left a box " left " millionths, and a node a put gave another parent was there at once\n"
   unclipped ()
   spared ()
+  crowded ()
 }
 
 -- A group that does not clip, one of its sizes zero, has no rounded
@@ -426,6 +428,47 @@ fn spared = {
   assert frame.scopes[0].fade == 0.75 && frame.scopes[1].fade == 0.5 && frame.scopes[2].fade == 0.75 && frame.scopes[2].px == 54 && frame.scopes[2].pw == 15
   cleared ()
   print "scenescopes: a group at no opacity inside two rounded clips had no picture and kept its corners for the pointer, a group at a half after it had its own, a rounded group inside two had none under a group at none, where a box over it gave a group at a half around both none, nor over one, where nothing shows in it and it gave such a group none either, nor around another such group at none, one at a half in which nothing shows had none, a box that does not show widened no such picture, and an opacity with no picture was put once on a picture that has one in it and once on the picture after\n"
+}
+
+-- A frame has a scope's record for every group the walk is inside at
+-- once beside those it has left that stay. In scene 1 two rounded
+-- groups at fifteen sixteenths, one in the other; in them fourteen
+-- rounded groups with nothing in them, each a rounded clip inside two
+-- others in which nothing shows, which stays a scope; then 29 groups
+-- at fifteen sixteenths, one in the other, down to a rounded CELL
+-- node 32 deep, itself inside two rounded clips. It shows scene 2: 30
+-- such groups, one in the other, a group at opacity 0 in the last and
+-- a box in that. So 63 scopes are open at the box over fourteen that
+-- stay, and the group at 0 has its own: its box is not drawn, and the
+-- CELL node's scope, in which nothing shows then, stays as well.
+fn crowded = {
+  use std.scene std.scene.store
+  let nearly = u64 0x3B80000000000000
+  assert putin 1 scene.Node { id = 1, kind = scene.Group, w = 300, h = 300, radii = scene.round 2, flags = scene.NODE_OPACITY, color = nearly }
+  assert putin 1 scene.Node { id = 2, parent = 1, kind = scene.Group, w = 300, h = 300, radii = scene.round 2, flags = scene.NODE_OPACITY, color = nearly }
+  for q in 0..14 {
+    assert putin 1 scene.Node { id = u32 (60 + q), parent = 2, kind = scene.Group, order = u32 q, x = f32 (q * 12), y = 200, w = 10, h = 10, radii = scene.round 3 }
+  }
+  for i in 2..31 {
+    assert putin 1 scene.Node { id = u32 (i + 1), parent = u32 i, kind = scene.Group, order = 40, flags = scene.NODE_OPACITY, color = nearly }
+  }
+  assert putin 1 scene.Node { id = 32, parent = 31, kind = scene.Cell, w = 100, h = 100, radii = scene.round 20, cell = 12 }
+  for i in 0..30 {
+    assert putin 2 scene.Node { id = u32 (i + 1), parent = u32 i, kind = scene.Group, flags = scene.NODE_OPACITY, color = nearly }
+  }
+  assert putin 2 scene.Node { id = 31, parent = 30, kind = scene.Group, flags = scene.NODE_OPACITY }
+  assert putin 2 scene.Node { id = 32, parent = 31, kind = scene.Box, x = 30, y = 30, w = 10, h = 10, color = WHITE }
+  store.mounts[2] = store.Mount { 1, 32 }
+  placed 1 600
+  var stay = 0
+  for q in 0..frame.scopen {
+    if !frame.scopes[q].used && frame.scopes[q].forced then stay = stay + 1
+  }
+  let box = ref frame.rows[frame.rows.len - 1]
+  assert box.tree.node.kind == scene.Box && box.slot == 2 && box.fade == 1
+  assert stay == 15 && store.lacked & 4 == 0
+  cleared ()
+  print "scenescopes: 63 groups open at once, through a tile, over fourteen rounded groups inside two others in which nothing shows each had its scope, and the one at no opacity hid its box\n"
 }
 
 -- In scene 1 two rounded groups, one in the other, and in them a
