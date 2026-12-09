@@ -1441,11 +1441,20 @@ int64_t sv_cell_start(
      * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
     uint32_t       named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
     struct object* bundle = cell_asset_charged(assets);
-    /* The objects that come to the slot's share with the cell: the bundle,
-     * and its heap and store where the starter paid for them, whose charge
-     * follows them (sv/mailbox.c, cell_cap_move). */
+    /* The objects that come to the slot's share with the cell: the bundle
+     * and the objects bound to it, which no share paid for while it was
+     * written (sv/cap.h, object_bind), and its heap and store where the
+     * starter paid for them, whose charge follows them (sv/mailbox.c,
+     * cell_cap_move). A fresh slot has room for them all. */
+    uint32_t payer;
+    uint32_t bound = bundle ? object_bound_count(assets - 1, &payer) : 0;
+    if (bound != 0 && payer != OBJECT_OWNER_SV) {
+        sv_die("bug: a blob table held once whose objects a share pays for");
+    }
+    _Static_assert(
+        SYS_ASSET_OBJECTS_MAX + 3 <= SYS_OBJECTS_SHARE, "a start's objects fit a fresh share");
     uint32_t moved =
-        (uint32_t)(bundle != NULL) + (uint32_t)heap->charged + (uint32_t)store->charged;
+        (uint32_t)(bundle != NULL) + bound + (uint32_t)heap->charged + (uint32_t)store->charged;
     if (held && moved > SYS_OBJECTS_SHARE - held->objects)
         return SYS_E_FULL;
     r = start_memory(
@@ -1492,6 +1501,8 @@ int64_t sv_cell_start(
     c->share.ram_named = named;
     if (bundle)
         object_adopt_memory(bundle, &sv_cell(bundle->owner)->share, c->index, &c->share);
+    if (bound != 0)
+        object_bound_pay(assets - 1, c->index, &c->share);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     space_start_move(parent, c, heap, store);

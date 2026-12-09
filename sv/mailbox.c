@@ -485,7 +485,11 @@ void mailbox_discard(void) {
          * no endpoint and no blob table, so a release lists nothing above
          * and nothing here. */
         static uint32_t objects[SYS_ASSET_OBJECTS_MAX];
-        uint32_t        count = object_unbind(unbound_list[--unbound_count], objects);
+        uint32_t        payer;
+        uint32_t        count = object_unbind(unbound_list[--unbound_count], objects, &payer);
+        if (payer != OBJECT_OWNER_SV) {
+            share_repay(share_of(payer), count); /* the table's share paid one each */
+        }
         for (uint32_t i = 0; i < count; i++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
             cap_release(objects[i], SYS_RIGHT_READ);
         }

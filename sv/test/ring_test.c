@@ -1748,6 +1748,18 @@ static void audit(void) {
             }
         }
     }
+    uint32_t lent = 0; /* a blob table's bound objects: its payer's, or lent while written */
+    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) {
+        uint32_t payer;
+        uint32_t bound = m.objects[id].kind != 0 ? object_bound_count(id, &payer) : 0;
+        if (bound != 0 && payer == OBJECT_OWNER_SV)
+            lent += bound;
+        else if (bound != 0) {
+            CHECK(payer < CELLS && m.objects[id].writers == 0);
+            objects[payer] += bound;
+        }
+    }
+    CHECK(lent <= SYS_ASSET_OBJECTS_MAX);
     for (uint32_t i = 0; i < CELLS; i++) /* nothing charged to a slot is missed */
         CHECK(sv_cell(i)->share.objects == objects[i]);
     for (uint32_t i = 0; i < CELLS; i++) {
@@ -2842,8 +2854,10 @@ static void reply_after_completion(void) {
 /* A blob table (cell/sys.h, SYS_OP_ASSETS_BIND): the holder of the System
  * binds a Space to a Memory it is writing and holds alone, once and then
  * after what it bound, to SYS_ASSET_OBJECTS_MAX and no further, and to no
- * frozen or shared one; a cell that reads the frozen table opens it; and
- * sv's holds of the Space go when the table's last capability does, not
+ * frozen or shared one, nor past the room sv lends for tables no share
+ * pays for; a cell that reads the frozen table opens it; a share that
+ * takes a table pays one object for each it binds; and sv's holds of the
+ * Space, and that charge, go when the table's last capability does, not
  * before. The audit after each doorbell counts them. */
 static void blob_table_bound(void) {
     struct cell* a = sv_cell(0);
@@ -2866,6 +2880,13 @@ static void blob_table_bound(void) {
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 1 + SYS_ASSET_OBJECTS_MAX);
     bind.d = 1;
     CHECK(mail_op(0, bind) == SYS_E_INVALID && m.objects[space].holds == 1 + SYS_ASSET_OBJECTS_MAX);
+    /* sv lends room for one table's objects while no share pays for them */
+    uint32_t other = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
+    bind.b = give(a, other, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
+    CHECK(mail_op(0, bind) == SYS_E_FULL && m.objects[space].holds == 1 + SYS_ASSET_OBJECTS_MAX);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bind.b }) == 0);
+    CHECK(m.objects[other].kind == 0);
+    bind.b = ours;
     /* Frozen: a READ copy, then the writable one dropped. Neither binds. */
     uint64_t frozen = give(a, table, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
     CHECK(mail_op(0, bind) == SYS_E_RIGHTS);
@@ -2896,6 +2917,20 @@ static void blob_table_bound(void) {
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 2);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bind.b }) == 0);
     CHECK(m.objects[partial].kind == 0 && m.objects[space].holds == 1);
+    /* A frozen table a share takes, as a start or the catalog would: one
+     * object of that share for each bound, given back when it goes. */
+    uint32_t taken = made(object_create_memory(IMAGE, 0, &a->share, SHARE_BLOCKS));
+    bind.b = give(a, taken, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DUPLICATE);
+    bind.d = 2;
+    CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 3);
+    uint64_t done = give(a, taken, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bind.b }) == 0);
+    uint32_t before = a->share.objects;
+    object_bound_pay(taken, a->charged, cell_share(a));
+    CHECK(a->share.objects == before + 2);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = done }) == 0); /* audited */
+    CHECK(m.objects[taken].kind == 0 && m.objects[space].holds == 1);
+    CHECK(a->share.objects == before - 1); /* the table's own object too */
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = named }) == 0);
     CHECK(m.objects[space].kind == 0);
 }

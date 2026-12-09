@@ -241,7 +241,9 @@
  * message is one of the sender's until a cell takes it, so that MSG_SEND and SPAWN are SYS_E_FULL
  * for a share with no room for one that is lent, or that sv gave the cell and that cost it
  * nothing (its heap's and store's, a binding, a blob's from ASSET_OPEN), while a moved one takes
- * its charge along. sv's hold of a Space bound to a blob table (ASSETS_BIND) is no slot's. A cell
+ * its charge along. What a blob table binds (ASSETS_BIND) is one object each of the share that
+ * takes the table, with it: the new slot's at CELL_START, the catalog owner's at PROGRAM_ASSETS
+ * and PROGRAM_PUBLISH; sv lends the room while the binder writes it, for one table's. A cell
  * whose share has no room takes such a capability as SYS_E_FULL in the handle's place, the
  * capability released (struct sys_event). */
 #define SYS_OBJECTS_SHARE (SYS_OBJECTS_MAX / 8)
@@ -1012,8 +1014,9 @@
 /* System WRITE, b = boot catalog index. With c = 0, d receives the binary length
  * and the return value is a READ handle to its immutable image. With c = a
  * blob Memory as CELL_START takes one and d = 0, bind it once for named
- * spawns. A frozen Memory's single allocation is charged to the catalog
- * owner for the boot.
+ * spawns. A frozen Memory's single allocation, and one object for each
+ * object bound to it (ASSETS_BIND), are charged to the catalog owner for
+ * the boot.
  * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
  * SPAWN_PROG returns for this entry until a successful bind. */
 #define SYS_OP_PROGRAM_ASSETS 38
@@ -1034,10 +1037,14 @@
  * the Memory lives, so that a binder can drop each handle as it binds it
  * and hold one at a time (SYS_OBJECTS_SHARE). The handles stay the
  * caller's. Once the Memory is frozen, as CELL_START takes it, its objects
- * are fixed. SYS_E_INVALID for a handle that names neither, a list outside
- * RAM or one that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS
- * for a Memory without WRITE, with another capability or sv's own, or a
- * handle without READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables.
+ * are fixed, and the share that takes it pays one object for each
+ * (SYS_OBJECTS_SHARE); until then none does, and sv lends the room for
+ * SYS_ASSET_OBJECTS_MAX of them across the tables being written.
+ * SYS_E_INVALID for a handle that names neither, a list outside RAM or one
+ * that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS for a Memory
+ * without WRITE, with another capability or sv's own, or a handle without
+ * READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX bound tables or past the room
+ * sv lends.
  * ASSET_OPEN(a = a blob table's Memory, READ, b = which object, c .. f = 0)
  * = a handle with READ alone to that object, the caller's from here on;
  * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a
@@ -1713,7 +1720,8 @@ struct sys_boot_slot {
     #define SYS_CELL_GRANTS 32
 /* A nonzero CELL_START d is the image's blob catalog, which is sv's and
  * charged to no slot, or the sole capability to a frozen blob table, whose
- * allocation is charged to the new slot after admission. */
+ * allocation, and one object for each object bound to it (ASSETS_BIND),
+ * are charged to the new slot after admission. */
 struct sys_cell_start {     /* 328 bytes */
     uint64_t binary;        /* a Memory handle, READ, holding the binary */
     uint64_t size;          /* its bytes */

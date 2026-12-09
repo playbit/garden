@@ -912,11 +912,26 @@ int endpoint_pair_free(uint32_t endpoint, struct share* share) {
 
 /* The objects bound to each blob table: a list for a Memory, named by the
  * Memory's bound field, for as long as the Memory lives. A list with no
- * object is free. */
+ * object is free. Its objects are one each of the payer's share once a
+ * share takes the table (object_bound_pay), and of none while its binder
+ * writes it, when sv lends the room for them (object_bind). */
 static struct {
     uint32_t count;
+    uint32_t payer; /* the slot that pays for the objects, OBJECT_OWNER_SV for none yet */
     uint32_t object[SYS_ASSET_OBJECTS_MAX];
 } bound_lists[SYS_ASSET_TABLES_MAX];
+
+/* The objects bound to tables no share pays for yet. Bound:
+ * SYS_ASSET_TABLES_MAX lists. */
+static uint32_t bound_lent(void) {
+    uint32_t lent = 0;
+    for (uint32_t i = 0; i < SYS_ASSET_TABLES_MAX; i++) {
+        if (bound_lists[i].count != 0 && bound_lists[i].payer == OBJECT_OWNER_SV) {
+            lent += bound_lists[i].count;
+        }
+    }
+    return lent;
+}
 
 int64_t object_bind(uint32_t memory, const uint32_t* objects, uint32_t count) {
     locked();
@@ -925,8 +940,11 @@ int64_t object_bind(uint32_t memory, const uint32_t* objects, uint32_t count) {
         bug("object_bind of no Memory or of no list");
     }
     uint32_t list = o->bound;
-    if (list != 0 && (list > SYS_ASSET_TABLES_MAX || bound_lists[list - 1].count == 0)) {
-        bug("object_bind to a Memory whose list is not live");
+    if (list != 0
+        && (list > SYS_ASSET_TABLES_MAX || bound_lists[list - 1].count == 0
+            || bound_lists[list - 1].payer != OBJECT_OWNER_SV))
+    {
+        bug("object_bind to a Memory whose list is not live, or is paid for");
     }
     for (uint32_t i = 0; list == 0 && i < SYS_ASSET_TABLES_MAX; i++) {
         if (bound_lists[i].count == 0) {
@@ -940,6 +958,10 @@ int64_t object_bind(uint32_t memory, const uint32_t* objects, uint32_t count) {
     if (count > SYS_ASSET_OBJECTS_MAX - had) {
         return SYS_E_INVALID;
     }
+    if (count > SYS_ASSET_OBJECTS_MAX - bound_lent()) {
+        return SYS_E_FULL; /* sv lends room for one table's objects at a time */
+    }
+    bound_lists[list - 1].payer = OBJECT_OWNER_SV;
     for (uint32_t j = 0; j < count; j++) { /* Bound: SYS_ASSET_OBJECTS_MAX */
         bound_lists[list - 1].object[had + j] = objects[j];
         object_hold(objects[j], SYS_RIGHT_READ);
@@ -958,14 +980,44 @@ int64_t object_bound(uint32_t memory, uint64_t index) {
     return bound_lists[o->bound - 1].object[index];
 }
 
-uint32_t object_unbind(uint32_t bound, uint32_t* objects) {
+uint32_t object_bound_count(uint32_t memory, uint32_t* payer) {
+    locked();
+    const struct object* o = object_at(memory);
+    *payer = OBJECT_OWNER_SV;
+    if (o->kind != SYS_OBJ_MEMORY || o->bound == 0) {
+        return 0;
+    }
+    *payer = bound_lists[o->bound - 1].payer;
+    return bound_lists[o->bound - 1].count;
+}
+
+void object_bound_pay(uint32_t memory, uint32_t owner, struct share* share) {
+    locked();
+    share_check(owner, share);
+    const struct object* o = object_at(memory);
+    if (o->kind != SYS_OBJ_MEMORY || o->bound == 0 || o->writers
+        || bound_lists[o->bound - 1].payer != OBJECT_OWNER_SV)
+    {
+        bug("object_bound_pay of no frozen table's list, or of one paid for");
+    }
+    uint32_t count = bound_lists[o->bound - 1].count;
+    if (count > SYS_OBJECTS_SHARE - share->objects) {
+        bug("object_bound_pay of a list the share was not checked for");
+    }
+    share->objects += count;
+    bound_lists[o->bound - 1].payer = owner;
+}
+
+uint32_t object_unbind(uint32_t bound, uint32_t* objects, uint32_t* payer) {
     locked();
     if (bound == 0 || bound > SYS_ASSET_TABLES_MAX || bound_lists[bound - 1].count == 0) {
         bug("object_unbind of no list");
     }
     uint32_t count = bound_lists[bound - 1].count;
     memcpy(objects, bound_lists[bound - 1].object, count * sizeof objects[0]);
+    *payer = bound_lists[bound - 1].payer;
     bound_lists[bound - 1].count = 0;
+    bound_lists[bound - 1].payer = OBJECT_OWNER_SV;
     return count;
 }
 
