@@ -87,7 +87,9 @@ def main():
     def many_blobs(temp, base):
         # Every slot a program may have, each from the store: 120 distinct
         # 512 KiB blobs, 60 MiB that no cell copies. The program reads the
-        # first and the last byte of each where the store's blocks are mapped.
+        # first and the last byte of each where the store's blocks are mapped,
+        # then the first blob's again: a cell keeps 64 extents open, so that
+        # one was closed for a later blob's and is opened once more.
         tree = temp / "many"
         tree.mkdir()
         (tree / ".base").write_text(base + "\n")
@@ -101,6 +103,7 @@ def main():
             + 'fn main = {\n'
             + ''.join(f'  assert R{i}.len == 524288 && int R{i}[0] == {i} && int R{i}[524287] == {255 - i}\n'
                       for i in range(120))
+            + '  assert int R0[0] == 0 && int R0[524287] == 255\n'
             + '  print "heavy: 120 blobs read\\n"\n}\n')
         garden("src", "import", tree)
         success("run", "heavy.main", (tree / ".base").read_text().strip())
