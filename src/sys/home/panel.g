@@ -69,11 +69,11 @@ fn conversation room int = {
         if who == data.Person && m > answered then waits = true
         ui.key m
         if m == opening then {
-          if over then note (data.text m) room else if started then note (whence m) room else note (unanswered ()) room
+          if over then note (data.text m) room else if started then note (whence m) room else waiting room
         } else if who == data.Note then note (data.text m) room else if who == data.Card then card m wide else look.bubble (data.text m) (who == data.Person) wide
       }
     }
-    if working then doing t room else if waits && !over && (started || opening < first) then note (unanswered ()) room
+    if working then doing t room else if waits && !over && (started || opening < first) then waiting room
   }
 }
 
@@ -115,14 +115,20 @@ fn whence m int -> buffer 512 byte = {
 
 -- At the foot of thread t's conversation while the agent works in it:
 -- the agent's name, "The agent" when none is named, and what it said it
--- does, wrapped when long.
+-- does, wrapped when long. It shimmers (lit), which is the scene's
+-- motion: Home takes no turn for it.
 fn doing t int, room int = {
   var line = buffer 512 byte
   if data.agent.len > 0 then data.addtext (ref line) data.agent else data.addtext (ref line) "The agent"
   data.addtext (ref line) ": "
   data.addtext (ref line) data.activity[t]
-  note line room
+  lit line room
 }
+
+-- The note that a thread waits (unanswered). It shimmers while an agent
+-- is named in a Home that is live, which is while an answer may come:
+-- the sample names an agent and has none.
+fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()) room else note (unanswered ()) room
 
 -- The first message of thread t's that the conversation shows: the last
 -- SHOWN_MAX of them at most, and no more of their texts than SHOWN_BYTES,
@@ -353,10 +359,18 @@ const SHOWN_BYTES int = 32768
 
 -- A note in the chrome's grey: each of its lines centred, and wrapped
 -- where it is longer than room.
-fn note s str, room int = {
+fn note s str, room int = noted s look.DIMCHROME room
+
+-- A note that waits, shimmering (std.ui.shimmer): white, which the
+-- shimmer draws at four tenths of its alpha between bands, the note's
+-- own grey, and at all of it in a band. So a line that waits is never
+-- fainter than one that does not.
+fn lit s str, room int = std.ui.shimmer { noted s look.ONCHROME room }
+
+fn noted s str, color u64, room int = {
   use std.ui
   ui.box ui.Box { w = ui.FILL, across = ui.Center } {
-    ui.latin.paragraph s look.DIMCHROME room (ui.latin.medium ())
+    ui.latin.paragraph s color room (ui.latin.medium ())
   }
 }
 

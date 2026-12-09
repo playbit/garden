@@ -19,7 +19,9 @@
 -- written by a frame and by nothing else, one writing a frame number,
 -- which is what lets its reader know it read one whole (apps/gateway.c,
 -- tree_reply): so what such a client puts later is in the tree at the
--- next frame drawn.
+-- next frame drawn. While an effect's frames flow that is the next of
+-- them (unseen): it writes the tree and is no change of the pixels, so
+-- the desktop rests through it as through the others.
 fn hidden k int -> bool = home >= 0 && k != home && store.mounts[k].node == 0
 
 -- The tiles may have changed, a client having come or gone, or the
@@ -284,6 +286,12 @@ global seen int = 0
 global gones int = 0
 global resourcecaps int = 0
 global dirty bool = false
+
+-- A client the home does not show presented since whoever draws last
+-- looked (and cleared it): the next frame has rows of its for the
+-- inspector's tree though nothing on the display changed.
+global unseen bool = false
+
 global refusals int = 0
 
 -- Ticks of the cell's counter as microseconds: the whole seconds and the
@@ -484,7 +492,7 @@ fn receive c ref PeerCaps, w ref Fwd = {
     if !clients[k].dropped then {
       clients[k].presented = true
       clients[k].heard = false
-      if !hidden k || !clients[k].listed then dirty = true
+      if !hidden k || !clients[k].listed then dirty = true else unseen = true
       clients[k].listed = true
     }
     return

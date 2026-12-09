@@ -38,6 +38,9 @@
 --                                    a rectangle the block draws in freely
 --                                    (std.ui.draw): run when version is not what
 --                                    the canvas was last drawn with
+--     std.ui.shimmer { ... }             what the block describes waits: its text and
+--                                    its boxes' fills shimmer, drawn by the scene
+--                                    while the program sleeps
 --     std.ui.memo k int, version u64, b std.ui.Box { ... }
 --                                    a box whose children are kept: the block is not
 --                                    run again while version is what it was at the
@@ -183,7 +186,7 @@
 -- described show it. A block is left at its end, or by a plain return,
 -- which leaves the block and not the function it is in: a return from
 -- the function out of a block (return x from f) would leave the box
--- entered, and ends the program.
+-- entered, or the shimmer's block, and ends the program.
 -- The field last pressed has the keys,
 -- or the one std.ui.grab gave them; a press on anything else leaves them
 -- where they are. std.ui.letgo takes them from the field, and so does Escape
@@ -412,6 +415,7 @@ type El = rec
   shift int,
   dots int,
   drags bool,
+  lit bool,
   color u64,
   icon icons.Icon,
   white bool,
@@ -506,7 +510,7 @@ fn add kind ElementKind -> int = {
   els[p].kids = els[p].kids + 1
   let k = if haskey then mix els[p].key (nextkey ^ 0x8000000000000000) else mix els[p].key (u64 els[p].kids)
   haskey = false
-  els[count] = El { kind = kind, parent = p, key = k, lineheight = latin.LINE }
+  els[count] = El { kind = kind, parent = p, key = k, lineheight = latin.LINE, lit = shimmering }
   count = count + 1
   count - 1
 }
@@ -528,6 +532,49 @@ fn box b Box, body (fn) = {
   enter b
   body ()
   leave ()
+}
+
+-- Whether what is described now shimmers (shimmer).
+global shimmering bool = false
+
+-- The kit's shimmer (cell/scene.h, SCENE_EFFECT_SHIMMER): a wave of
+-- SHIMMER_WAVE units of which a length passes in SHIMMER_PERIOD
+-- seconds, a color at SHIMMER_LOW of its alpha between bands and at
+-- all of it at a band's middle. A band is half the wave, 240 units,
+-- and goes 320 units a second: about a line of text wide, a second and
+-- a half from one to the next.
+const SHIMMER_PERIOD f32 = 1.5
+
+const SHIMMER_WAVE f32 = 480
+const SHIMMER_LOW f32 = 0.4
+
+-- What the block describes, shimmering: each text's glyphs of the
+-- bundled face and each box's fill in it is the scene's shimmer of its
+-- color, for what waits. The scene keeps the time and draws the frames:
+-- the program describes the block once and sleeps, and the display
+-- ticks while any of it shows. Every shimmer of a window is one wave,
+-- so the rows of a paragraph and boxes side by side show its bands
+-- where they are. A shadow, a border, an icon, an outline, an emoji
+-- and a canvas are as they are outside the block. A kept block (memo)
+-- is described again when it comes into a shimmer's block or out of
+-- one.
+fn shimmer body (fn) = {
+  let was = shimmering
+  shimmering = true
+  body ()
+  shimmering = was
+}
+
+-- Node n with the kit's shimmer for its paint.
+fn shimmered n scene.Node -> scene.Node = {
+  var s = n
+  s.paint = scene.EffectPaint
+  s.effect = scene.EFFECT_SHIMMER
+  s.source[0] = SHIMMER_PERIOD
+  s.source[1] = SHIMMER_WAVE
+  s.source[2] = SHIMMER_LOW
+  s.source[3] = 1
+  s
 }
 
 -- A box with no children: a spacer, a swatch.
@@ -795,7 +842,8 @@ type Memo = rec
   rowsn int,
   hot bool,
   painted bool,
-  paint u64
+  paint u64,
+  lit bool
 
 global memos arr 64 Memo = arr 64 Memo
 global keptels arr 8192 El = arr 8192 El
@@ -1026,8 +1074,9 @@ fn listfull = {
 -- node in the scene any more; and when the description has no room
 -- left for its text, or an element before it that the program gave the
 -- same key shaped a line of its text to say something else; and when
--- a canvas waits to be drawn (redraw). A kept block in a kept block is
--- part of it.
+-- a canvas waits to be drawn (redraw); and when the block is in a
+-- shimmer's block and was in none, or the other way about. A kept block
+-- in a kept block is part of it.
 fn memo k int, version u64, b Box, body (fn) = {
   if !recall k version b then {
     body ()
@@ -1049,7 +1098,7 @@ fn recall k int, version u64, b Box -> bool = {
   let me = els[current].key
   var m = -1
   for i in 0..MEMOS { if memos[i].key == me && memos[i].stamp == describing - 1 then m = i }
-  if m < 0 || memos[m].version != version || memos[m].hot || keyn > 0 || waiting || relist || grabbing || unkept then return false
+  if m < 0 || memos[m].version != version || memos[m].lit != shimmering || memos[m].hot || keyn > 0 || waiting || relist || grabbing || unkept then return false
   let e = memos[m]
   if count + e.n > ELEMENTS || nlists + e.rowsn > LISTS then return false
   let half = (describing + 1) % 2 * ELEMENTS
@@ -1133,7 +1182,7 @@ fn retain version u64 = {
         keptliststop = keptliststop + 1
       }
     }
-    memos[m] = Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, rowsat = rowsat, rowsn = keptliststop - rowsat, hot = memohot, painted = memopaint, paint = els[current].b.color }
+    memos[m] = Memo { key = me, version = version, stamp = describing, first = first, n = n, kids = els[current].kids, rowsat = rowsat, rowsn = keptliststop - rowsat, hot = memohot, painted = memopaint, paint = els[current].b.color, lit = shimmering }
   } else if m >= 0 && memos[m].key == me then memos[m] = Memo { }
   memoat = -1
   leave ()
@@ -1884,6 +1933,7 @@ fn same a scene.Node, b scene.Node -> bool = {
   if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags || a.blur != b.blur then return false
   if a.scrollx != b.scrollx || a.scrolly != b.scrolly || a.contentw != b.contentw || a.contenth != b.contenth then return false
   if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.cell != b.cell then return false
+  if a.effect != b.effect then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
   a.kind != scene.Outline && a.kind != scene.GlyphRun || scene.samename a.resource b.resource
 }
@@ -2183,6 +2233,7 @@ fn emit i int = {
   if boxed then {
     let flags = if !els[i].press then 0 else if els[i].b.watch || els[i].drags then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
+    if els[i].lit then n = shimmered n
     if bordered then {
       n.border = f32 els[i].b.border
       n.bordercolor = els[i].b.bordercolor
@@ -2634,7 +2685,7 @@ fn describe body (fn) = {
       begin ()
       t0 = cpuTicks ()
       body ()
-      if current != 0 || sunk != 0 then panic "ui: FAILED: a box not left at the end of a description: a block of it returned from the function it is in\n"
+      if current != 0 || sunk != 0 || shimmering then panic "ui: FAILED: a box or a shimmer's block not left at the end of a description: a block of it returned from the function it is in\n"
       if tolast then {
         tolast = false
         focus = fieldbefore

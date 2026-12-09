@@ -95,7 +95,7 @@ fn createbindgrouplayout g ref Gpu, device Device, entries view BindGroupLayoutE
   put Make { cmd = CmdDeviceCreateBindGroupLayout, self = device.id, result = h } 24
   put BindGroupLayoutDesc { label = nolabel (), entries = u64 entries.len } 32
   for e in entries {
-    put BindGroupLayoutEntryDesc { binding = e.binding, visibility = e.visibility, buffertype = e.buffer, textureview = VIEW_2D, storageview = VIEW_2D } 88
+    put BindGroupLayoutEntryDesc { binding = e.binding, visibility = e.visibility, buffertype = e.buffer, sampletype = e.texture, textureview = VIEW_2D, storageview = VIEW_2D } 88
   }
   done start
   BindGroupLayout { h.id }

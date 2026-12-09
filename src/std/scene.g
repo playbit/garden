@@ -170,8 +170,18 @@ type Placement = rec id u32, x i32, y i32
 const PLACEMENT int = 12
 
 -- What fills a box: its color, or the part of an image resource that
--- source names, x, y, w, h in the image's pixels.
-type Paint = enum#u32 ColorPaint#0 | ImagePaint#1
+-- source names, x, y, w, h in the image's pixels, or what the effect
+-- that effect names makes of its color, the four numbers of source,
+-- its seed and the scene's time. A glyph run of Inter's is filled with
+-- its color or with an effect.
+type Paint = enum#u32 ColorPaint#0 | ImagePaint#1 | EffectPaint#2
+
+-- The catalog of effects (cell/scene.h, SCENE_EFFECT_*; std.fx). A
+-- shimmer's numbers are the seconds a length of its wave takes to pass,
+-- which it does in the nearest whole number of the display's ticks,
+-- that length in units, and the part of its alpha the color is drawn
+-- at between bands and at a band's middle.
+const EFFECT_SHIMMER u32 = 1
 
 -- A node's flags: INPUT has the node and its subtree take the pointer and
 -- the keys; SCROLL has the wheel scroll a group along an axis its content
@@ -255,7 +265,9 @@ type Node = rec
   bounce f32,
   saidsize u32,
   blur f32,
-  reserved arr 4 u32
+  effect u32,
+  seed u32,
+  reserved arr 2 u32
 
 -- The same radius at each corner, of a box or of a group's clip.
 fn round r f32 -> arr 4 f32 = {

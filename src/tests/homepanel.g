@@ -2,6 +2,11 @@
 -- the two actions in Home's signed-out dialog.
 -- Fewer lines fit beside the installed-program rows of the sharing dialog.
 -- Line-heavy and face-switch-heavy bubbles draw on different budgets.
+-- A text of both faces in a shimmer's block (std.ui.shimmer) shimmers
+-- in Inter's runs alone: the scene refuses an effect on a run of the
+-- color font.
+-- Of a thread's notes, what an agent does shimmers and so does the
+-- note that it waits while an agent is named in a live Home; no other.
 fn main = {
   use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing std.ui.latin sys.home.signin
   use std.scene std.text
@@ -148,4 +153,112 @@ fn main = {
   }
   assert lines == 3560 && ui.dropped == 0 && ui.lost == 0
   print "homepanel: 100 fitting signatures and all four 890-line notes fit in " ui.nout " nodes\n"
+  ui.describe { ui.shimmer { ui.text "waits 😀 here" 0x3C00000000000000 } }
+  ui.changes { _ _ _ _ => }
+  var waves = 0
+  var faces = 0
+  for i in 0..ui.nout {
+    let n = ui.outs[i].n
+    if n.kind != scene.GlyphRun then continue
+    if n.weight == 0 then {
+      assert n.paint == scene.ColorPaint && n.effect == 0 && n.seed == 0 && n.source[0] == 0
+      faces = faces + 1
+    } else {
+      assert n.paint == scene.EffectPaint && n.effect == scene.EFFECT_SHIMMER
+      waves = waves + 1
+    }
+  }
+  assert faces == 1 && waves == 2
+  print "homepanel: in a shimmer's block a text's runs of Inter shimmered and its run of the color font, which the scene takes no effect on, did not\n"
+  waits ()
+}
+
+-- Which of a thread's lines shimmer (sys.home.panel, doing and
+-- waiting), in a thread of its own after the others.
+fn waits = {
+  use sys.home.data
+  let t = data.threads.len
+  push data.threads data.Thread { state = data.Open }
+  sys.home.current = t
+  sys.home.signin.dialog = false
+  assert data.post t data.Person 0 "Anne" "Why does it grow?"
+  assert data.post t data.Note 0 "Home" "Started thread from main"
+  data.agent = buffer 64 byte
+  data.live = true
+  assert shimmers () == 0 && notes == 1
+  data.add (ref data.agent) "Claude"
+  assert shimmers () == 1 && samestr waited "Waiting for agent..." && notes == 0
+  data.live = false
+  assert shimmers () == 0 && notes == 1
+  data.live = true
+  data.add128 (ref data.activity[t]) "reading files"
+  assert shimmers () == 1 && samestr waited "Claude: reading files"
+  data.agent = buffer 64 byte
+  assert shimmers () == 1 && samestr waited "The agent: reading files"
+  data.live = false
+  assert shimmers () == 1
+  data.live = true
+  data.activity[t] = buffer 128 byte
+  data.add (ref data.agent) "Claude"
+  assert data.post t data.Agent 0 "Claude" "It keeps every stroke."
+  assert shimmers () == 0
+  assert data.post t data.Person 0 "Anne" "Fix it"
+  assert shimmers () == 1 && samestr waited "Waiting for agent..."
+  data.agent = buffer 64 byte
+  assert shimmers () == 0
+  data.live = false
+  print "homepanel: what an agent does shimmered, named or not, live or in the sample, and the note that a thread waits while an agent was named and Home was live: white, the notes' grey between bands; with no agent named or in the sample the note was still and the notes' grey, and once the agent answered nothing shimmered\n"
+}
+
+-- The text of the one line that shimmered in the panel described last.
+global waited buffer 512 byte = buffer 512 byte
+
+-- How many texts of the panel described last say that the thread
+-- waits, or that no agent is there, and do not shimmer: each is the
+-- notes' grey.
+global notes int = 0
+
+-- The panel described: how many texts of it shimmer. Each of their runs
+-- is the scene's shimmer of white and no other node is an effect's.
+fn shimmers -> int = {
+  use std.ui sys.home.look
+  ui.describe { sys.home.panel.view 280 }
+  ui.changes { _ _ _ _ => }
+  var n = 0
+  notes = 0
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind != ui.TextElement then continue
+    if !e.lit then {
+      if said ui.latin.lines[e.off].run.source "Waiting for agent..." || said ui.latin.lines[e.off].run.source "No agent connected" then {
+        assert e.color == look.DIMCHROME
+        notes = notes + 1
+      }
+      continue
+    }
+    n = n + 1
+    waited = buffer 512 byte
+    for c in ui.latin.lines[e.off].run.source { push waited c }
+  }
+  var runs = 0
+  for i in 0..ui.nout {
+    let o = ui.outs[i].n
+    if o.paint != std.scene.EffectPaint then continue
+    assert o.kind == std.scene.GlyphRun && o.effect == std.scene.EFFECT_SHIMMER && o.color == look.ONCHROME
+    runs = runs + 1
+  }
+  assert runs == 0 == (n == 0)
+  n
+}
+
+fn said a str, b str -> bool = {
+  if a.len != b.len then return false
+  for i in 0..b.len { if a[i] != b[i] then return false }
+  true
+}
+
+fn samestr a buffer 512 byte, b str -> bool = {
+  if a.len != b.len then return false
+  for i in 0..b.len { if a[i] != b[i] then return false }
+  true
 }

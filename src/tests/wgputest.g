@@ -166,7 +166,7 @@ fn triangle g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue, nothi
   let t = cpuTicks ()
   let module = device.createshadermodule g dev TRIANGLE
   var entries = arr 1 wgpu.BindGroupLayoutEntry
-  entries[0] = wgpu.BindGroupLayoutEntry { 0, wgpu.STAGE_FRAGMENT, wgpu.BINDING_UNIFORM }
+  entries[0] = wgpu.BindGroupLayoutEntry { 0, wgpu.STAGE_FRAGMENT, wgpu.BINDING_UNIFORM, 0 }
   let layout = device.createbindgrouplayout g dev entries[0..1]
   var layouts = arr 1 wgpu.BindGroupLayout
   layouts[0] = layout

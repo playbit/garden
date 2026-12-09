@@ -58,9 +58,9 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 11
+const PAGES int = 12
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else "Canvas"
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else if i == 10 then "Canvas" else "Effects"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -115,7 +115,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else charts ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else if page == 10 then charts () else effects ()
     }
   }
 }
@@ -652,6 +652,56 @@ fn charts = {
       ui.canvas 610 560 220 (u64 chartdata) {
         chartdrawn = chartdrawn + 1
         chart chartdata
+      }
+    }
+  }
+}
+
+-- ---- Effects ----
+
+-- The Effects page: whether its agent is still at work, and how many
+-- times the page was described.
+global waiting bool = true
+
+global effectsdescribed int = 0
+
+-- A line of a text not there yet: a grey bar w wide.
+fn bar w int = std.ui.rect std.ui.Box { w = w, h = 10, radius = 5, color = GREY }
+
+-- Effects (docs/ui_plan.md 3.7): what waits shimmers. The scene keeps
+-- the time and draws the frames, so the page is described once and the
+-- program sleeps while the wave goes over it: the count does not grow.
+-- A text of several rows and the bars beside a disc show one wave, a
+-- band where it is on each. With the agent's answer nothing shimmers,
+-- and the display rests.
+fn effects = {
+  use std.ui
+  effectsdescribed = effectsdescribed + 1
+  heading "A shimmer, on what waits"
+  ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+    if button 700 (if waiting then "Answer" else "Wait") then {
+      waiting = !waiting
+      ui.again ()
+    }
+    ui.text "Described" GREY
+    ui.text (number effectsdescribed) INK
+    ui.text (if effectsdescribed == 1 then "time" else "times") GREY
+  }
+  if !waiting then {
+    ui.text "The agent answered." INK
+    return
+  }
+  ui.shimmer {
+    ui.text "The agent: reading what you wrote" INK
+    ui.box ui.Box { w = 440 } {
+      ui.para "A text that waits shimmers as one, however long. Each of its rows shows the same wave, a band at the same place in every row, and the rows are not told apart." GREY
+    }
+    ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+      ui.rect ui.Box { w = 40, h = 40, radius = 20, color = GREY }
+      ui.box ui.Box { gap = 8 } {
+        bar 280
+        bar 360
+        bar 200
       }
     }
   }

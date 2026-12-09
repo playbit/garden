@@ -166,11 +166,37 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * line. No one checks the bytes: whoever shows them quotes them. A program
  * says of a secret what it shows of it. */
 
-/* A box's paint: what fills it. */
+/* A box's or a glyph run's paint: what fills it. */
 #define SCENE_PAINT_COLOR 0 /* color */
-/* The part of an image resource that source names, drawn over the box:
- * each pixel of the display takes the mean of the image's it covers. */
+/* A box's. The part of an image resource that source names, drawn over
+ * the box: each pixel of the display takes the mean of the image's it
+ * covers. */
 #define SCENE_PAINT_IMAGE 1
+/* What the effect that effect names makes of color, of the four numbers
+ * of source, of seed and of the scene's time: a box's with no blur, or
+ * that of a glyph run of Inter's. The scene draws it anew at every tick
+ * of its display while the node shows and the effect changes with time,
+ * and tells the client nothing of that. An effect not of the catalog,
+ * and numbers its entry does not take, are refused. */
+#define SCENE_PAINT_EFFECT 2
+
+/* The catalog of effects (docs/ui_plan.md 3.7).
+ *
+ * Bands of light that go from left to right over the display, a wave,
+ * of which a shape shows what falls on it. The shape is filled with
+ * color at source[2] of its alpha, 0 to 1, and at a band's middle at
+ * source[3] of it, in a straight line between over a quarter of a
+ * wavelength either side: half of the wave is band. The wave is
+ * source[1] units long, 1 to 65,536, and one length of it passes a
+ * point in source[0] seconds, 0.125 to 64, to the nearest whole number
+ * of the display's ticks and one at least, so that its frames are that
+ * many and no more. Where the bands are is the display's and the time's
+ * and no shape's own: a band's middle is at x 0 when a period begins by
+ * the scene's time, so that every shape of one period, length and seed
+ * shows one wave, the rows of a text among them. A seed puts a shape's
+ * wave seed / 2^32 of a length on. With source[2] and source[3] the
+ * same nothing changes with time. */
+#define SCENE_EFFECT_SHIMMER 1
 
 #define SCENE_NODE_INPUT \
     0x1 /* the node and its subtree take pointer and key events (docs/m5.md 4) */
@@ -338,9 +364,9 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
                            /* group: with SCENE_NODE_OPACITY, its opacity as the alpha */
     uint64_t border_color; /* box: its border's */
     float    border;       /* box: the border's width; 0 for none */
-    uint32_t paint;        /* box: SCENE_PAINT_* */
+    uint32_t paint;        /* box, glyph run: SCENE_PAINT_* */
     float    source[4];    /* IMAGE paint: the part of the image drawn, x, y, w, h */
-                           /* in its pixels */
+                           /* in its pixels; EFFECT paint: the effect's numbers */
     float    scroll_x, scroll_y;   /* group: added to every child's position */
     float    content_w, content_h; /* SCROLL: the content's size */
     float    em;                   /* glyph run: the em's size in units, 1..256 */
@@ -355,15 +381,19 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
     uint32_t said_size;    /* glyph run: the payload's last bytes, the UTF-8 it shows; else zero */
     float    blur;         /* box, COLOR paint, no border: its Gaussian's standard deviation; */
                            /* 0 for a box with an edge */
-    uint32_t reserved[4];  /* zero: what docs/ui_plan.md's later steps name */
+    uint32_t effect;       /* EFFECT paint: SCENE_EFFECT_*; else zero */
+    uint32_t seed;         /* EFFECT paint: what its effect makes of it; else zero */
+    uint32_t reserved[2];  /* zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
  * The compositor writes its whole scene into the first SCENE_PICTURE bytes
- * of the tree object init gave it, after every composite: the header,
- * count records, and the frame number once more right after the last
- * record. A reader takes the header, the records and that trailer; the
- * same frame at both ends is a whole snapshot, else it reads again.
+ * of the tree object init gave it, after every composite but one that
+ * only an effect's time made another frame, which the tree has nothing
+ * of: the header, count records, and the frame number once more right
+ * after the last record. A reader takes the header, the records and
+ * that trailer; the same frame at both ends is a whole snapshot, else it
+ * reads again.
  * While a write is under way the header's frame is 0 and the rest of the
  * header is the last whole tree's, written again just before the frame:
  * a header all zero, as init clears it, is a tree not written yet.
@@ -415,11 +445,18 @@ struct scene_tree_node {   /* 504 bytes */
  * object after the tree: when the scene comes to rest after a frame, the
  * compositor draws it once more, a pixel a unit of the display, and
  * reads it back into the rows, h of them, pitch bytes apart, w * 8 of
- * each the pixels: premultiplied RGBA16Float, linear extended Display P3. Its
+ * each the pixels: premultiplied RGBA16Float, linear extended Display P3.
+ * An effect that changes with time has a frame at every tick while it
+ * shows: the scene rests then when nothing else changes, and its picture
+ * is one of those frames, the effect as it was at it. Its
  * frame is the frame it is a picture of, the tree's numbering, and is 0
- * while the rows are written. A nonzero w with frame 0 means a picture is
- * pending. The compositor publishes that state before presenting offscreen.
- * A reader takes
+ * while the rows are written. A tree written among an effect's frames
+ * for what changed no pixel, the present of a client the home does not
+ * show, gives a picture taken since the last change of a pixel its
+ * frame: the picture is of that frame too, but for the effect's time.
+ * Until that picture is taken the tree is ahead, as after any change.
+ * A nonzero w with frame 0 means a picture is pending. The compositor
+ * publishes that state before presenting offscreen. A reader takes
  * the header, the rows it wants and the frame once more: the same frame
  * both times is a whole picture. Without a window the compositor writes
  * it after every frame when there is a tree; at unit scale it reads the
@@ -429,7 +466,8 @@ struct scene_tree_node {   /* 504 bytes */
 #define SCENE_PICTURE_MAX  (SYS_TREE_SIZE - SCENE_PICTURE_ROWS) /* the rows' bytes at most */
 
 struct scene_picture { /* 32 bytes */
-    uint64_t frame;    /* the frame it is a picture of; 0 while the rows are written */
+    uint64_t frame;    /* the frame it is a picture of, or a later one of the same */
+                       /* pixels but an effect's; 0 while the rows are written   */
     uint32_t w, h;     /* the display: w is 0 while there is no picture */
     uint32_t pitch;    /* bytes from a row to the next: w * 8 up to a multiple of 256 */
     uint32_t reserved;
@@ -499,7 +537,8 @@ struct scene_state {    /* 40 bytes */
  * an id, a parent, an order and a motion (docs/ui_plan.md 3.2). Each is
  * a struct scene_node and the text_size bytes after it, the two padded
  * to 16, so a draw is at a multiple of 16 from the list's start. A draw
- * is a BOX of a COLOR paint, or a GLYPH_RUN of the bundled face, with
+ * is a BOX or a GLYPH_RUN of the bundled face, of a COLOR paint each (a
+ * run that is a node may be of an EFFECT paint, a run's draw not), with
  * the fields a node of its kind has and those it may carry: its x, y
  * are from the canvas's origin, and its id, parent, order, flags, curve
  * and duration_ms are zero, as every field its kind does not name is.
@@ -511,7 +550,8 @@ struct scene_state {    /* 40 bytes */
  *
  * A list that is refused leaves the canvas the list it had. The reason
  * is ID for a list of no node; KIND for a node that is no canvas, and
- * for a draw that is no box of a COLOR paint and no glyph run; TEXT for
+ * for a draw that is no box and no glyph run, or of a paint that is no
+ * COLOR; TEXT for
  * a list past SCENE_LIST_MAX, one that is no whole number of draws, or
  * a run that says something; FULL for one that takes the client's lists
  * past SCENE_LISTS_SIZE; and what a node of a draw's fields would be
@@ -698,7 +738,9 @@ struct scene_msg_refused {
                               /* surface more than SCENE_SURFACES_MAX; a list that takes the  */
                               /* client's past SCENE_LISTS_SIZE */
 #define SCENE_REASON_SOURCE 8 /* an IMAGE paint's source is empty or outside the image; a glyph */
-                              /* run's em, weight or a glyph of it is not the font's       */
+                              /* run's em, weight or a glyph of it is not the font's; an    */
+                              /* EFFECT paint's effect is not of the catalog, its source is */
+                              /* not numbers its effect takes, or it is on a color font's run */
 #define SCENE_REASON_CELL 9   /* a CELL node from a client that is no home, of the home's own */
                               /* cell, or of a cell another node of the home's shows   */
 #define SCENE_REASON_COLOR  10 /* non-finite RGB in a node or image */
@@ -755,6 +797,7 @@ char cell_key_char(uint32_t code, uint32_t modifiers);
 
 _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(offsetof(struct scene_node, blur) == 172, "a node's blur is at 172");
+_Static_assert(offsetof(struct scene_node, effect) == 176, "a node's effect is at 176");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_list) == 8, "a list's header is 8 bytes");

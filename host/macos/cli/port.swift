@@ -1041,7 +1041,8 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let borderColor: UInt64
     let border: Float
     let blur: Float // box: its Gaussian's standard deviation, a shadow's; 0 for a box with an edge
-    let paint: UInt32 // box: SCENE_PAINT_*: 0 color, 1 image
+    let paint: UInt32 // box, glyph run: SCENE_PAINT_*: 0 color, 1 image, 2 effect
+    let effect: UInt32 // the effect paint's SCENE_EFFECT_*: 1 shimmer; else 0
     let flags: UInt32
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
     let text: String // a text node's string, or what a glyph run says: empty for one that says nothing
@@ -1106,8 +1107,10 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if w != 0 || h != 0 { line += " \(units(w))x\(units(h))" }
         line += visW != 0 && visH != 0 ? " visible \(units(visX)),\(units(visY)) \(units(visW))x\(units(visH))"
             : shown ? " not visible" : " not shown"
-        if (kind == 2 && paint == 0) || kind == 3 || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
+        if (kind == 2 && paint != 1) || kind == 3 || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
         if kind == 2 && paint == 1 { line += " image" }
+        // What an effect makes of the color before it: the catalog's entry by its name, one this reader does not know by its number.
+        if (kind == 2 || kind == 6) && paint == 2 { line += effect == 1 ? " effect shimmer" : " effect \(effect)" }
         if kind == 1 || kind == 2 || kind == 4 { line += radiusText }
         line += opacityText
         if kind == 2 && border != 0 { line += " border \(units(border)) \(String(format: "%016llx", borderColor))" }
@@ -1162,6 +1165,7 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
                     radii: (0..<4).map { f32(p[(n + 32 + 4 * $0)..<(n + 36 + 4 * $0)]) },
                     color: u64(p[(n + 48)..<(n + 56)]), borderColor: u64(p[(n + 56)..<(n + 64)]),
                     border: f32(p[(n + 64)..<(n + 68)]), blur: f32(p[(n + 172)..<(n + 176)]), paint: u32(p[(n + 68)..<(n + 72)]),
+                    effect: u32(p[(n + 176)..<(n + 180)]),
                     flags: u32(p[(n + 112)..<(n + 116)]), shows: u32(p[(n + 128)..<(n + 132)]), text: description,
                     glyphs: glyphs)
 }
