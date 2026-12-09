@@ -426,8 +426,8 @@ static void adopt_listing(int64_t cap) {
 
 /* A request to init (cell/init.h), with the capability when not 0, which
  * moves; then every event until its reply, into *r: EXITED as it comes.
- * Nothing comes from the port meanwhile: the gateway has no credit out
- * there. The reply's result. */
+ * What comes from the port meanwhile, on pulls that were out when a
+ * request of the home's began, is held (aside). The reply's result. */
 static int64_t ask_init(const struct init_request* q, int64_t cap, struct init_reply* r) {
     if (init == 0) {
         return SYS_E_INVALID; /* no init to ask */
@@ -1554,7 +1554,8 @@ static void feed(const uint8_t* p, uint64_t n) {
  * The two requesters take turns a record at a time: the gateway serves one
  * request whole before it takes another, from either, and while it does,
  * the other's waits in its own queue, the port's bytes with no credit
- * out, the home's messages in the Channel with none either. The home has
+ * out past those the main loop gave before a request of the home's (their
+ * messages are held, aside), the home's messages in the Channel with none. The home has
  * one request in service at most: its next is taken only once every
  * message of the answer before it was sent, into the Channel's buffer or
  * pending behind it, and its requests wait in the Channel's buffer
