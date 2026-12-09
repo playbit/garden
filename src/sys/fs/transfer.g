@@ -195,8 +195,12 @@ global putting Putting
 -- A put whose pieces stopped coming gives the slot up to whoever asks next.
 const PUT_IDLE Duration = 10sec
 
+-- Whether the draft is taken: by a fetch or a seal across its yields, or
+-- by a put whose pieces still come.
+fn taken -> bool = editing && !(putting.open && monotime () - putting.last >= PUT_IDLE)
+
 fn acquire -> bool = {
-  if editing && !(putting.open && monotime () - putting.last >= PUT_IDLE) then return false
+  if taken () then return false
   if putting.open && recordadopt FETCH_SLOT 0 < 0 then return false
   putting = Putting { }
   editing = true

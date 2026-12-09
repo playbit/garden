@@ -27,8 +27,11 @@ type Operation = rec
 
 type Client = rec out opt wchan Operation
 
+-- A put that cannot start is told so now, not once the worker is free:
+-- a seal keeps the worker for as long as its hash takes.
 fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
+  if q.op == fs.SHARE_WRITE && q.offset == 0 && transfer.taken () then return fs.Reply { status = fs.Busy }
   if let port = client.out then {
     client.out = Some (clone port)
     let reply, result = channel fs.Reply 1
