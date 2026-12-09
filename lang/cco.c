@@ -370,7 +370,7 @@ static void args_struct(struct emitter* em, uint32_t g, const char* rn) {
     ebuf_printf(&em->types, "};\n");
 }
 
-/* After SPAWN, its result in r: a cell, for which the coroutine waits for
+/* After CELL_FORK, its result in r: a cell, for which the coroutine waits for
  * its start, or None, for which the k arguments' handles in the record rec
  * are dropped; the opt cell into out. */
 static void spawn_result(
@@ -485,7 +485,7 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
 
 /* spawn cell f a b -> opt cell: the arguments into the record that is the new
  * cell's first message, their handles prepared as its capabilities
- * (g_msg_out by each parameter's message type), then SPAWN of the entry,
+ * (g_msg_out by each parameter's message type), then CELL_FORK of the entry,
  * which is the root's tag in the frames enum: the child is this binary, so
  * its g_enter reads the same number (lang/crtsv.c), with the cell's word
  * when the spawn names it (lang/croot.c, roots_spawn_word). The handles

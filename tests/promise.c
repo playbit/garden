@@ -3,8 +3,8 @@
  * 64 MiB of Memory objects, 16 of 4 MiB, and touches none of it: the
  * host has given nothing yet. Then it spawns cells that
  * take 6 MiB of their RAM and wait, entry 1, each heard before the next,
- * until a SPAWN is refused. Each cell's 10 MiB of .bss is promised at its
- * SPAWN and charged to the tree's share of memory, which holds the 64 MiB
+ * until a CELL_FORK is refused. Each cell's 10 MiB of .bss is promised at its
+ * CELL_FORK and charged to the tree's share of memory, which holds the 64 MiB
  * of objects too (cell/sys.h, SYS_MEMORY_SIZE_MAX), and with three of
  * this binary on a line, or eight, it is the share that refuses first,
  * at 14 cells a tree. With nine it is the machine's room, on 2,048 MiB:
@@ -78,7 +78,7 @@ static void leaf(void) {
     }
 }
 
-/* Cells that wait until a SPAWN is refused: how many, and the refusal. */
+/* Cells that wait until a CELL_FORK is refused: how many, and the refusal. */
 static uint64_t fill(int64_t* refusal) {
     int64_t s;
     int64_t r = cell_channel_create(
@@ -95,14 +95,14 @@ static uint64_t fill(int64_t* refusal) {
         if (clone <= 0) {
             fail("a SEND clone for a leaf");
         }
-        int64_t cell = cell_spawn(1, NULL, 0, &clone, 1);
+        int64_t cell = cell_fork(1, NULL, 0, &clone, 1);
         if (cell < 0) {
             *refusal = cell;
             return cells;
         }
         const struct sys_event* e = cell_event_wait();
-        /* A leaf's STARTED and ENDED, on its Cell handle, let go. */
-        while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        /* A leaf's READY and ENDED, on its Cell handle, let go. */
+        while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             cell_event_done();
             e = cell_event_wait();
         }
@@ -132,14 +132,14 @@ void cell_main(const struct sys_boot_info* boot) {
     uint64_t cells = fill(&refusal);
     SAY("promise: ");
     put_u64(cells);
-    SAY(" cells beside the root, the next SPAWN ");
+    SAY(" cells beside the root, the next CELL_FORK ");
     if (refusal == SYS_E_FULL) {
         SAY("SYS_E_FULL\n");
     } else {
         SAY("another error\n");
     }
     if (refusal != SYS_E_FULL) {
-        fail("the refusal of a SPAWN");
+        fail("the refusal of a CELL_FORK");
     }
     for (uint64_t i = 0; i < PIECES; i++) {
         volatile uint64_t* at = cell_mem_map(held[i], NULL);

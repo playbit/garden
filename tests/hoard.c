@@ -67,11 +67,11 @@ static void litter(void) {
     cell_exit(0);
 }
 
-/* The next event that is not the STARTED or ENDED of the cell it
+/* The next event that is not the READY or ENDED of the cell it
  * spawned, which come on its Cell handle and are let go. */
 static const struct sys_event* event_wait(void) {
     const struct sys_event* e = cell_event_wait();
-    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+    while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
         cell_event_done();
         e = cell_event_wait();
     }
@@ -88,7 +88,7 @@ static void litter_ended(void) {
     if (recv <= 0 || hcall(SYS_OP_MSG_RECV, (uint64_t)recv, 1, 0, 0, 0, 0) != 1) {
         fail("a Channel to the spawned cell");
     }
-    if (cell_spawn(1, NULL, 0, &send, 1) <= 0) {
+    if (cell_fork(1, NULL, 0, &send, 1) <= 0) {
         fail("the spawn");
     }
     const struct sys_event* e = event_wait();

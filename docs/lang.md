@@ -1206,7 +1206,7 @@ when a trim has left the storage object larger. Compatible older object layouts 
 Startup checks that the table generation still matches after copying
 objects. A racing commit can refuse startup. Local edits in the child
 affect its working copy. Later commits by the parent appear in a later
-child's snapshot. Startup drops the binding before reporting STARTED.
+child's snapshot. Startup drops the binding before reporting CELL_READY.
 
 After masking the executable blob flag, the binary declares its
 namespace access with zero (no roots), `SYS_BINARY_ONE_WRITER` (writable
@@ -1559,7 +1559,7 @@ completes, and returns `opt cell`. `f` has no result or block parameters.
 Its parameters must be fixed-size transferable message types. The first
 message carries the argument record and its moved handles. The child opens
 its roots when named, runs its global initializers, verifies the first
-message and signals `STARTED` before executing `f`. Returning from `f` ends the cell
+message and signals `CELL_READY` before executing `f`. Returning from `f` ends the cell
 with status 0. Globals and ordinary memory are private to each cell.
 A passed Memory capability grants access to the same object with its rights.
 
@@ -1614,7 +1614,7 @@ moved argument handles are dropped. A `spawn cell` refused with
 `SYS_E_INVALID` ends the spawner and reports the refusal. Slot or
 object-share exhaustion ends the spawner. A child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an
-already-ended handle. After `STARTED`, a parent can observe channel closure
+already-ended handle. After `CELL_READY`, a parent can observe channel closure
 when the child was its last holder. Spawned cells charge resources to the
 original program’s share, including RAM beyond each cell’s first 2 MiB,
 Memory objects, stack aliases and capability-table growth. Resources become

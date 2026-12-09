@@ -1375,7 +1375,7 @@ flowchart LR
     B --> C["Supervisor program catalog"]
     P --> I["Init resolves P at the active toolchain"]
     I -->|Verified publication| C
-    P --> S["SPAWN_PROG resolves the code hash"]
+    P --> S["CELL_SPAWN resolves the code hash"]
     C --> S
     S --> V["Check the selected binary's boot type, endpoint rights and namespace names"]
     V --> K["Child main with endpoint and committed snapshot"]
@@ -1504,7 +1504,7 @@ Open:
 - Restarting only the cells a new root changes needs a cell replaced in
   place with its capabilities kept, which is also what a reload of the
   compositor waits for (docs/m6.md 5).
-- A cell made by `SPAWN` under a replicator gets no owner Channel since
+- A cell made by `CELL_FORK` under a replicator gets no owner Channel since
   init, which never hears of a spawn. An unnamed one's store is its
   binary's, filled through its parent's while the parent lives; a named
   one's is its table, which its parent never holds, so the replicator

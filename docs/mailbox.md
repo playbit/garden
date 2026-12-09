@@ -1,4 +1,4 @@
-# Mailbox Channels and SPAWN
+# Mailbox Channels and CELL_FORK
 
 Each direction of a Channel has a queue. SEND and RECV capabilities in
 tables and messages determine when it closes. Unbuffered sends complete
@@ -6,7 +6,7 @@ when the receiver takes the message. A receiver can use standing delivery
 or pull credits. Messages can carry moved or loaned capabilities. Spawn
 starts a child with a first grant and returns a Cell handle.
 [Ring ABI](../cell/sys.h) · [Moves and loans](#5-handle-rights-moves-and-loans) ·
-[Start, spawn and ownership](#6-spawn-and-the-cell-object)
+[Start, spawn and ownership](#6-cell_fork-and-the-cell-object)
 
 ## 1) The model
 
@@ -389,7 +389,7 @@ flowchart LR
   R1 -- "next#59; prev back" --> R4
 ```
 - **The event order on a CQ** is the cell's own events first (COMMITTED,
-  FRAME, REVISION, the STARTED and ENDED of section 6, INPUT), then its
+  FRAME, REVISION, the READY and ENDED of section 6, INPUT), then its
   TAKEN and CLOSED events in the order they arose, then messages, oldest
   first. A reply from a receiver therefore never comes before the TAKEN
   for the send it answers. The unread entries are the cell's: it may
@@ -409,7 +409,7 @@ and RECV for access. Either delegation right can be withheld
 from a clone. Separate boot grants to the same store still follow the
 single-writer convention in [M2](m2.md).
 
-`TRANSFER` authorizes each attachment of `MSG_SEND` or `SPAWN`. A
+`TRANSFER` authorizes each attachment of `MSG_SEND` or `CELL_FORK`. A
 `sys_attachment` names the handle, a delivered-rights mask (or
 `SYS_RIGHT_SAME`), and MOVE or LEND. The supervisor checks every
 attachment before accepting any of them. An invalid handle, repeated
@@ -476,7 +476,7 @@ remains available to another taker or is discarded on close.
   keep the event's header at 96 bytes and the payload at 4,000. The
   array is in every event, so a larger number costs every message.
 
-## 6) `SPAWN` and the Cell object
+## 6) `CELL_FORK` and the Cell object
 
 ```mermaid
 sequenceDiagram
@@ -484,13 +484,13 @@ sequenceDiagram
   participant S as sv
   participant K as the new cell
   participant I as init
-  P->>S: SPAWN entry 1, a payload, two handles
+  P->>S: CELL_FORK entry 1, a payload, two handles
   S->>S: a word, or none#59; a name no live named cell holds, or SYS_E_BUSY#59; a free slot or SYS_E_FULL#59; the handles validated#59; RAM from the binary object#59; entry 1 in the boot info, boot_cap 0#59; the admitted program heap, and its default store or the named table
   S->>K: event 0: SYS_EVENT_MESSAGE, endpoint 0, the payload, the two handles in K's table
   S-->>P: a Cell capability, WRITE
   Note over K: its start: cell_init, in the language the globals' initializers and the first message checked too
-  K->>S: STARTED, a doorbell of its own
-  S-->>P: SYS_EVENT_STARTED on the Cell handle
+  K->>S: CELL_READY, a doorbell of its own
+  S-->>P: SYS_EVENT_READY on the Cell handle
   Note over K: runs its entry, boot->entry = 1
   alt K ends: EXIT, a fault, or sv ends it
     S-->>P: SYS_EVENT_ENDED on the Cell handle: its code, and whether it had started
@@ -501,7 +501,7 @@ sequenceDiagram
   end
 ```
 
-- **`SPAWN`** 27: a = the entry index, b = the payload's IPA, c = its
+- **`CELL_FORK`** 27: a = the entry index, b = the payload's IPA, c = its
   size, d = the IPA of `sys_attachment[e]` or 0, e = their count, as
   `MSG_SEND`'s message; f = 0, or the IPA of the cell's word,
   `SYS_SPAWN_WORD_MAX` 64 bytes that hold it and its NUL, in RAM's first
@@ -535,7 +535,7 @@ sequenceDiagram
   name until it ends: `cell_finish` marks it done before it drops its
   capabilities, so a Channel it held closes after its name is free,
   which is how a spawner learns that it may spawn the name again.
-- **`SPAWN_PROG`** 35 selects main in a separately built G binary.
+- **`CELL_SPAWN`** 35 selects main in a separately built G binary.
   Slot word `a` points to the two 32-byte digests for code and boot message type.
   Words `b` and `c` give the address and count of fixed-width namespace names.
   Word `d` holds a Channel capability. Word `e` grants the child exactly one
@@ -569,7 +569,7 @@ sequenceDiagram
   shared heap is the language's business (a program of the language
   touches none of it), as it is for two cells of one binary.
 - **The boot info** has `uint64_t entry` after `sync`: 0 for a
-  booted or loaded cell, the index `SPAWN` was given for a spawned one,
+  booted or loaded cell, the index `CELL_FORK` was given for a spawned one,
   which `cell_main` reads to choose what to run; `boot_cap` is 0 for a
   function-spawned cell, and its `flags` its spawner's `SYS_CELL_DISCARD`, which
   `sv` keeps in the spawner's slot (`struct cell`, `discard`), since the
@@ -606,16 +606,16 @@ sequenceDiagram
   capability valid and inert; the gateway's `STOP` ends a spawned cell as
   any other.
 - **The holder hears the start and the end.** The cell's runtime rings
-  `STARTED` 28 alone once its start is done: a C program's just before
+  `CELL_READY` 28 alone once its start is done: a C program's just before
   `cell_main` (cell/start.S), one in the language just before its entry,
   after its persistent roots and its globals' initializers (lang/emit.c,
   `cell_starts_itself`). The cell whose table then holds the Cell capability
-  gets `SYS_EVENT_STARTED` 8 on it. When the cell ends, by `EXIT`, a fault
+  gets `SYS_EVENT_READY` 8 on it. When the cell ends, by `EXIT`, a fault
   or a stop, the holder gets `SYS_EVENT_ENDED` 9 with a `struct
-  sys_ended`: the code, and `SYS_ENDED_STARTED` when it had rung
-  `STARTED`. Without that flag the cell ended in its start, which is how a
+  sys_ended`: the code, and `SYS_ENDED_READY` when it had rung
+  `CELL_READY`. Without that flag the cell ended in its start, which is how a
   spawner learns that a cell it was given never ran its program. One
-  event waits per Cell object at most: an `ENDED` folds a `STARTED` its
+  event waits per Cell object at most: an `ENDED` folds a `READY` its
   holder has not taken yet. The object keeps the event and its holder's
   slot: a capability in transit takes a waiting event to the table it
   enters, and a dropped one hears nothing, its drop having ended the cell
@@ -623,7 +623,7 @@ sequenceDiagram
   when its CQ has room, so they need no table of their own: the holder
   counts the Cell objects in its table with one waiting, and the delivery
   finds them there. Init hears the same of every cell in its `EXITED`,
-  whose `SYS_BOOT_EXITED_START` says the cell never rang `STARTED`
+  whose `SYS_BOOT_EXITED_START` says the cell never rang `CELL_READY`
   (docs/m6.md 5).
 - **The name** of a spawned cell, in `sv`'s lines, in `EXITED` and in the
   inspector, is its parent's name, `.` and the word for a spawn with
@@ -647,7 +647,7 @@ sequenceDiagram
   life (docs/m6.md decision 5), a
   Space object for the heap or the store when the binary's has none now (a parent under `fork=` runs on
   forks), and the store's table entries for the two; the makers of those
-  die when they cannot, and any cell may `SPAWN`. `CELL_START` is refused
+  die when they cannot, and any cell may `CELL_FORK`. `CELL_START` is refused
   the same way. What a start wires beyond that, a client's Channel to the
   compositor and an owner's to the replicator, its caller makes before it
   asks: init, which answers the gateway's `START` with any failure there,
@@ -671,8 +671,8 @@ and CLOSED.
 | `SYS_OP_MSG_SEND` | 8 | the arguments of section 3 |
 | `SYS_OP_MSG_RECV` | 25 | after `TIME` 24 |
 | `SYS_OP_CAP_CLONE` | 26 | |
-| `SYS_OP_SPAWN` | 27 | |
-| `SYS_OP_STARTED` | 28 | section 6 |
+| `SYS_OP_CELL_FORK` | 27 | |
+| `SYS_OP_CELL_READY` | 28 | section 6 |
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
 | `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
 | `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
@@ -681,7 +681,7 @@ and CLOSED.
 | `SYS_SENDS_PENDING_MAX` | 128 | section 3 |
 | `SYS_EVENT_TAKEN` | 6 | after `SYS_EVENT_REVISION` 5 |
 | `SYS_EVENT_CLOSED` | 7 | |
-| `SYS_EVENT_STARTED` | 8 | section 6 |
+| `SYS_EVENT_READY` | 8 | section 6 |
 | `SYS_EVENT_ENDED` | 9 | section 6; its payload a `struct sys_ended`, 16 bytes |
 | `SYS_OBJ_CELL` | 7 | after `INSTANCE` 6 |
 | `SYS_E_CLOSED` | -8 | after `SYS_E_BUSY` -7 |
@@ -691,7 +691,7 @@ The event, one page, read in place:
 ```mermaid
 flowchart TB
   subgraph page["struct sys_event: 4096 bytes, one CQ entry"]
-    H1["0: endpoint, uint64_t#59; the cell's handle the message arrived on, the sender's for TAKEN and CLOSED or 0 once it has left the table, the Cell handle for STARTED and ENDED, 0 for the rest"]
+    H1["0: endpoint, uint64_t#59; the cell's handle the message arrived on, the sender's for TAKEN and CLOSED or 0 once it has left the table, the Cell handle for READY and ENDED, 0 for the rest"]
     H2["8: size, uint32_t#59; 12: kind, uint32_t"]
     H3["16: seq, uint64_t#59; send order across every endpoint, 0 for an event that is not a message"]
     H4["24: ncaps, uint32_t#59; 28: reserved, 0"]
@@ -787,7 +787,7 @@ flowchart TB
   pull between the two with `SYS_RECV_IF_SENT`;
   `cell_msg_recv(endpoint, credits)`, which
   pushes the `MSG_RECV` with `hcall_push` and lets the next `cell_wait`
-  flush it; `cell_cap_clone(handle, rights)`; `cell_spawn(entry, payload,
+  flush it; `cell_cap_clone(handle, rights)`; `cell_fork(entry, payload,
   size, handles, count)`. A message's handles are `e->caps[0]` on.
 - **`cell/scene.c`:** the ring sent as a READ clone, the client's handle
   kept with its mapping; the tail from the last frame message; a resource
@@ -811,7 +811,7 @@ flowchart TB
   that event comes, so that another receiver that parks meanwhile asks
   for its own), and its WAIT, `cell_msg_send_pull_wait`, when nothing else in the cell would
   run or ring first;
-  `for v in rx` ends on CLOSED; `spawn cell f args` is `SPAWN` with the
+  `for v in rx` ends on CLOSED; `spawn cell f args` is `CELL_FORK` with the
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`
   of a Memory capability with READ, sent in a `handles[1]`, the gift's
@@ -837,7 +837,7 @@ docs/measurements/lang-b2-mailbox.md:
 | ping and pong, counted | the same with `cell_msg_recv(ep, 1)` pushed before each `cell_wait` in both: the pull costs no exit, which the exit counts show |
 | hello | sync and batched, three boots, against the before numbers: the delivery scan at every doorbell is the path |
 | the clicker | `./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250 _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin`, the transcript word for word and frame 200's hash against the C clicker on the same binary |
-| `tests/spawn` | the time from `SPAWN` to the spawned cell's first line, for the record |
+| `tests/spawn` | the time from `CELL_FORK` to the spawned cell's first line, for the record |
 
 ## 11) Acceptance
 
@@ -923,7 +923,7 @@ Each is a `Decision:` comment at the place in the code.
    convention again; the compositor reads the ring only at a present,
    which a frame message answers, so the client loses nothing (section 5).
 8. **`SYS_MSG_CAPS` is 8**, in every event (section 5).
-9. **`SPAWN` needs no Instance handle**, takes an entry index, and gives a
+9. **`CELL_FORK` needs no Instance handle**, takes an entry index, and gives a
    Cell capability with WRITE and TRANSFER, whose drop ends the cell. The heap is
    the binary's, shared, as a second cell of the binary gets it; what an
    entry may touch is the language's (section 6).
@@ -942,7 +942,7 @@ Each is a `Decision:` comment at the place in the code.
     deadlock rule counts a cell about to end as one that can act
     (sections 6 and 8).
 16. **A spawn is refused up front for everything it makes**, since the
-    makers die where they cannot make, and any cell may `SPAWN`; a slot a
+    makers die where they cannot make, and any cell may `CELL_FORK`; a slot a
     cell left, a role cell's too, is reused, the role following the
     capability, not the slot (section 6).
 17. **A pull on a closed, drained direction gets its CLOSED as an event**

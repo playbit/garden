@@ -354,7 +354,7 @@ The design:
   printed name and descendant key travel separately. Same-binary workers
   share the admitted heap. Named workers receive their own durable table.
   A bare development start can fork the heap and store together.
-  [Starts and spawns](mailbox.md#6-spawn-and-the-cell-object)
+  [Starts and spawns](mailbox.md#6-cell_fork-and-the-cell-object)
 - Spaces live in `sv`'s own layout on a block device (a virtio-blk image on the Mac),
   with [v3–v6 read compatibility](store.md#the-device): a space
   is an object, a hash tree of its pages shaped like a page table whose

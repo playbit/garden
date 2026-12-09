@@ -14,7 +14,7 @@ const uint32_t cell_starts_itself = 1;
 static const char word[SYS_SPAWN_WORD_MAX] = "chess";
 
 static int64_t spawn(uint64_t entry, uint32_t bindings) {
-    return hcall_flags(SYS_OP_SPAWN, bindings, entry, 0, 0, 0, 0, (uint64_t)(uintptr_t)word);
+    return hcall_flags(SYS_OP_CELL_FORK, bindings, entry, 0, 0, 0, 0, (uint64_t)(uintptr_t)word);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -37,7 +37,7 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_assert(objva && cell_space_snapshot_at(object, 0, 1, objva, NULL) == 0);
         const volatile uint8_t* value = (const volatile uint8_t*)(uintptr_t)objva;
         cell_assert(*value == 7);
-        cell_started(); /* both snapshots stay pinned across the parent's close and reopen */
+        cell_ready(); /* both snapshots stay pinned across the parent's close and reopen */
         while (cell_event_wait()->kind != SYS_EVENT_REVISION)
             cell_event_done();
         cell_event_done();
@@ -45,7 +45,7 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_assert(cell_space_close(object) == 0 && cell_space_close(h) == 0);
         return;
     }
-    cell_started();
+    cell_ready();
     int64_t  store = (int64_t)boot->store;
     uint8_t* p = cell_space_map(store, 0, 1);
     cell_assert(p != NULL);
@@ -67,7 +67,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(child > 0);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_STARTED) {
+        if (e->kind == SYS_EVENT_READY) {
             cell_assert(e->endpoint == (uint64_t)child && *value == 8);
             cell_assert(cell_space_close(object) == 0);
             object = cell_space_open(store, id);

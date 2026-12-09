@@ -1214,7 +1214,7 @@ static void cells_report(void) {
 }
 
 /* The slots of the line's binaries under init (boot_first), each kept for
- * the CELL_START that names it: a load or a SPAWN while init wires the line
+ * the CELL_START that names it: a load or a CELL_FORK while init wires the line
  * would otherwise take a slot whose binary init has not started yet. They
  * are below init's. */
 static uint8_t reserved[SV_INIT_SLOT];
@@ -1520,7 +1520,7 @@ static int64_t spawn_name(const struct cell* parent, uint64_t entry, const char*
     uint64_t t = 0;
     if (word != NULL) {
         tail[t++] = '.';
-        while (word[t - 1] != 0) { /* Bound: op_spawn checked its NUL within the word */
+        while (word[t - 1] != 0) { /* Bound: op_cell_fork checked its NUL within the word */
             tail[t] = word[t - 1];
             t++;
         }
@@ -1735,7 +1735,7 @@ int64_t sv_cell_spawn(
     if (object < 0) {
         sv_die("bug: an object counted free was not");
     }
-    c->cell_object = (uint32_t)object; /* its STARTED and its end are told there (sv/mailbox.c) */
+    c->cell_object = (uint32_t)object; /* its READY and its end are told there (sv/mailbox.c) */
     slot_run(c);
     return object;
 }
@@ -1974,7 +1974,7 @@ int64_t sv_request_program(struct cell* c, const struct sys_program_key* key) {
 /* c's EXITED into init's boot queue, from what the slot keeps of its cell
  * until the next one starts: 1, or 0 when the queue is full. The fault
  * flag is the code's, as cell/sys.h says and sv_cell_exited checks; the
- * start flag is a cell that never rang STARTED (op_started). */
+ * start flag is a cell that never rang CELL_READY (op_cell_ready). */
 static int exit_tell(const struct cell* c) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
@@ -1982,7 +1982,7 @@ static int exit_tell(const struct cell* c) {
     m.cell = c->index;
     m.code = c->exit_code;
     m.flags = (c->exit_code == SYS_EXIT_FAULTED ? SYS_BOOT_EXITED_FAULT : 0)
-            | (c->started ? 0 : SYS_BOOT_EXITED_START);
+            | (c->ready ? 0 : SYS_BOOT_EXITED_START);
     m.incarnation = (uint32_t)c->incarnation; /* the low 32 bits, as cell/sys.h says */
     uint64_t n = 0;
     while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */

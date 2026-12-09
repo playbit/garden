@@ -264,7 +264,7 @@ identity, and teach collection to follow the new edges. [Store contract](store.m
 
 A8g's `prog=<binary>` publishes a target on a test boot. The supervisor
 copies the binary into private Memory, validates its `GRNPRG1` trailer
-and refuses duplicate code hashes. `SPAWN_PROG` resolves the code hash,
+and refuses duplicate code hashes. `CELL_SPAWN` resolves the code hash,
 then checks the expected boot type, namespace bindings, name and requested
 endpoint rights against the selected binary and the caller's capabilities.
 Publishing a target requires the boot operator's authority.
@@ -289,7 +289,7 @@ pin live entries through collection and start a new catalog on toolchain
 change. A boot line may enroll eight targets. The combined catalog holds up to
 32 immutable targets until shutdown. The caller asks the supervisor to
 resolve a miss, waits on its own reply channel, then uses the ordinary
-`SPAWN_PROG` admission path. Init supplies the verified binary and any
+`CELL_SPAWN` admission path. Init supplies the verified binary and any
 frozen blob Memory through `PROGRAM_PUBLISH`.
 
 **Explicit source build.** `garden src build tests.hello.main` resolves

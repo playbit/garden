@@ -219,11 +219,11 @@ static _Noreturn void leaf(const struct sys_boot_info* boot) {
     }
 }
 
-/* The next event that is not the STARTED or ENDED of a leaf, which come on
+/* The next event that is not the READY or ENDED of a leaf, which come on
  * its Cell handle and are let go. */
 static const struct sys_event* event_wait(void) {
     const struct sys_event* e = cell_event_wait();
-    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+    while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
         cell_event_done();
         e = cell_event_wait();
     }
@@ -251,7 +251,7 @@ static int tree(int64_t m) {
             cell_cap_clone(m, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE),
             cell_cap_clone(send, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE)
         };
-        int64_t c = cell_spawn(1, NULL, 0, handles, 2);
+        int64_t c = cell_fork(1, NULL, 0, handles, 2);
         if (handles[0] <= 0 || handles[1] <= 0 || c <= 0) {
             fail("a leaf's spawn", c);
         }

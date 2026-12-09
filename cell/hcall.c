@@ -272,17 +272,17 @@ int64_t cell_cap_drop(int64_t handle) {
     return hcall(SYS_OP_CAP_DROP, (uint64_t)handle, 0, 0, 0, 0, 0);
 }
 
-int64_t cell_spawn(
+int64_t cell_fork(
     uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count) {
     if (count > SYS_MSG_CAPS || (handles == NULL && count != 0)) {
         return SYS_E_INVALID;
     }
     struct sys_attachment caps[SYS_MSG_CAPS];
     move_handles(caps, handles, count);
-    return cell_spawn_attached(entry, payload, size, caps, count, NULL);
+    return cell_fork_attached(entry, payload, size, caps, count, NULL);
 }
 
-int64_t cell_spawn_attached(
+int64_t cell_fork_attached(
     uint64_t                     entry,
     const void*                  payload,
     uint64_t                     size,
@@ -290,7 +290,7 @@ int64_t cell_spawn_attached(
     uint64_t                     count,
     const char*                  word) {
     return hcall(
-        SYS_OP_SPAWN,
+        SYS_OP_CELL_FORK,
         entry,
         (uint64_t)(uintptr_t)payload,
         size,
@@ -444,16 +444,16 @@ void cell_init(const struct sys_boot_info* boot) {
 
 /* Decision: weak and 0, as cell_stack_count is (cell/stack.c), so that a C
  * app defines nothing and its start ends at cell_init; the C the compiler
- * emits defines it 1 and rings STARTED itself. */
+ * emits defines it 1 and rings CELL_READY itself. */
 __attribute__((weak)) const uint32_t cell_starts_itself = 0;
 
 /* Called from cell/start.S once cell_init is done, or from the program's
- * cell_main once its own start is (cell_starts_itself): STARTED with a
+ * cell_main once its own start is (cell_starts_itself): CELL_READY with a
  * doorbell of its own, so that sv hears it before the program's entry
  * runs, and the holder of the cell's Cell handle with it (cell/sys.h,
- * SYS_OP_STARTED). What ends the cell before this ends it in its start. */
-void cell_started(void) {
-    int64_t r = hcall(SYS_OP_STARTED, 0, 0, 0, 0, 0, 0);
+ * SYS_OP_CELL_READY). What ends the cell before this ends it in its start. */
+void cell_ready(void) {
+    int64_t r = hcall(SYS_OP_CELL_READY, 0, 0, 0, 0, 0, 0);
     cell_assert(r == 0);
 }
 

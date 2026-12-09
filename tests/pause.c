@@ -89,8 +89,8 @@ static void first_message(int64_t* caps, uint32_t n) {
 static void middle(void) {
     int64_t caps[2]; /* the counter's Channel, the report Channel */
     first_message(caps, 2);
-    int64_t counter = cell_spawn(2, NULL, 0, &caps[0], 1);
-    EXPECT(counter > 0, "SPAWN of the counter");
+    int64_t counter = cell_fork(2, NULL, 0, &caps[0], 1);
+    EXPECT(counter > 0, "CELL_FORK of the counter");
     EXPECT(cell_msg_send(caps[1], NULL, 0, &counter, 1, 0) == 0, "the counter's handle sent");
     for (;;) {
         (void)cell_event_wait();
@@ -177,7 +177,7 @@ static void self(void) {
     int64_t caps[2]; /* the report Channel, its endpoint */
     first_message(caps, 2);
     const struct sys_event* e = cell_event_wait();
-    while (e->kind != SYS_EVENT_MESSAGE) { /* its own STARTED may come with its handle */
+    while (e->kind != SYS_EVENT_MESSAGE) { /* its own READY may come with its handle */
         cell_event_done();
         e = cell_event_wait();
     }
@@ -188,11 +188,11 @@ static void self(void) {
     cell_exit(0);
 }
 
-/* The next event that is not a STARTED or an ENDED of a cell whose
+/* The next event that is not a READY or an ENDED of a cell whose
  * handle the parent holds. */
 static const struct sys_event* event_wait(void) {
     const struct sys_event* e = cell_event_wait();
-    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+    while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
         cell_event_done();
         e = cell_event_wait();
     }
@@ -261,17 +261,17 @@ static void refusals(int64_t cell, int64_t rep_r, int64_t rep_s) {
         1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &ss);
     EXPECT(sr > 0, "a Channel to the cell that pauses itself");
     int64_t caps[2] = { send_clone(rep_s), ss };
-    int64_t s = cell_spawn(5, NULL, 0, caps, 2);
-    EXPECT(s > 0, "SPAWN of entry 5");
+    int64_t s = cell_fork(5, NULL, 0, caps, 2);
+    EXPECT(s > 0, "CELL_FORK of entry 5");
     EXPECT(cell_msg_send(sr, NULL, 0, &s, 1, 0) == 0, "its own handle sent to it");
     expect_report(rep_r, 'S', SYS_E_INVALID);
     EXPECT(cell_cap_drop(sr) == 0, "its Channel dropped");
     /* An ended cell, whose handle is inert. */
-    int64_t ended = cell_spawn(6, NULL, 0, NULL, 0);
-    EXPECT(ended > 0, "SPAWN of entry 6");
+    int64_t ended = cell_fork(6, NULL, 0, NULL, 0);
+    EXPECT(ended > 0, "CELL_FORK of entry 6");
     const struct sys_event* e = cell_event_wait();
     while (!(e->kind == SYS_EVENT_ENDED && e->endpoint == (uint64_t)ended)) {
-        EXPECT(e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED, "its ENDED");
+        EXPECT(e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED, "its ENDED");
         cell_event_done();
         e = cell_event_wait();
     }
@@ -298,8 +298,8 @@ static void parent(void) {
         1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &kc_s);
     EXPECT(kc_r > 0, "the counter's Channel");
     int64_t mcaps[2] = { kc_s, send_clone(rep_s) };
-    int64_t mid = cell_spawn(1, NULL, 0, mcaps, 2);
-    EXPECT(mid > 0, "SPAWN of the middle");
+    int64_t mid = cell_fork(1, NULL, 0, mcaps, 2);
+    EXPECT(mid > 0, "CELL_FORK of the middle");
     int64_t k = 0;
     int64_t mem = 0;
     while (k == 0 || mem == 0) {
@@ -357,8 +357,8 @@ static void parent(void) {
         &in_r);
     EXPECT(in_s > 0, "the worker's Channel");
     int64_t bcaps[2] = { in_r, send_clone(rep_s) };
-    int64_t b = cell_spawn(3, NULL, 0, bcaps, 2);
-    EXPECT(b > 0, "SPAWN of the worker");
+    int64_t b = cell_fork(3, NULL, 0, bcaps, 2);
+    EXPECT(b > 0, "CELL_FORK of the worker");
     int64_t rs;
     int64_t rr = cell_channel_create(
         SYS_CHANNEL_DEPTH,
@@ -403,8 +403,8 @@ static void parent(void) {
         &go_r);
     EXPECT(go_s > 0, "the lender's Channel");
     int64_t lcaps[3] = { go_r, send_clone(in_s), send_clone(rep_s) };
-    int64_t l = cell_spawn(4, NULL, 0, lcaps, 3);
-    EXPECT(l > 0, "SPAWN of the lender");
+    int64_t l = cell_fork(4, NULL, 0, lcaps, 3);
+    EXPECT(l > 0, "CELL_FORK of the lender");
     spin(50);
     struct request q = { 300, 10 };
     EXPECT(cell_msg_send(go_s, &q, sizeof q, NULL, 0, 0) == 0, "a request to the lender");

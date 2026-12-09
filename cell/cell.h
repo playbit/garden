@@ -117,7 +117,7 @@ int64_t cell_msg_send_attached(
     const struct sys_attachment* caps,
     uint64_t                     count,
     uint32_t                     flags);
-int64_t cell_spawn_attached(
+int64_t cell_fork_attached(
     uint64_t                     entry,
     const void*                  payload,
     uint64_t                     size,
@@ -160,10 +160,10 @@ int64_t cell_msg_send_pull_wait(
     int64_t                      pull);
 int64_t cell_cap_clone(int64_t handle, uint32_t rights);
 int64_t cell_cap_drop(int64_t handle);
-/* SPAWN (docs/mailbox.md 6): a cell from this binary running cell_main
+/* CELL_FORK (docs/mailbox.md 6): a cell from this binary running cell_main
  * with boot->entry = entry, the payload and the handles its first message,
  * as cell_msg_send takes them; its Cell handle, WRITE, or an error. */
-int64_t cell_spawn(
+int64_t cell_fork(
     uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count);
 /* CELL_PAUSE (cell/sys.h, "Pausing a cell"): the cell a Cell handle names,
  * index 0, or with the Instance handle the cell of that index, paused (how
@@ -468,14 +468,14 @@ void* cell_pool_run(uint32_t pages);
  * the cell exits with code 0. */
 void cell_main(const struct sys_boot_info* boot);
 
-/* Where a cell's start ends (cell/sys.h, SYS_OP_STARTED). With
+/* Where a cell's start ends (cell/sys.h, SYS_OP_CELL_READY). With
  * cell_starts_itself 0, the runtime's weak definition, cell/start.S calls
- * cell_started once cell_init is done, before cell_main. A program whose
- * start goes on in its cell_main defines it 1 and calls cell_started
+ * cell_ready once cell_init is done, before cell_main. A program whose
+ * start goes on in its cell_main defines it 1 and calls cell_ready
  * itself before its entry runs: the C the compiler emits does, after its
  * persistent roots and its globals' initializers (lang/emit.c). */
 extern const uint32_t cell_starts_itself;
-void                  cell_started(void);
+void                  cell_ready(void);
 
 /* Entry and signal handling. The trusted launcher has already supplied the
  * native stack, initial mappings and the saved registers at fault entry. */

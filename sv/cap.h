@@ -175,15 +175,15 @@ struct object {
     uint32_t cell;
     uint64_t incarnation;
     /* What the holder of its capability is told (cell/sys.h,
-     * SYS_EVENT_STARTED and SYS_EVENT_ENDED; sv/mailbox.c, cell_tell): the
+     * SYS_EVENT_READY and SYS_EVENT_ENDED; sv/mailbox.c, cell_tell): the
      * slot of the cell whose table holds the capability, OBJECT_NO_HOLDER
      * while it is in transit, and its handle there, which the events name;
-     * whether the cell rang STARTED, whether it has ended, and its code;
+     * whether the cell rang CELL_READY, whether it has ended, and its code;
      * and whether an event waits for the holder, which goes with the
      * capability to its next table. */
     uint32_t holder;
     uint64_t holder_handle;
-    bool     started;
+    bool     ready;
     bool     ended;
     bool     tell;
     /* Memory and Space: the capabilities with WRITE on the object, in every table and in

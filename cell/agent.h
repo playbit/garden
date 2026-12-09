@@ -329,7 +329,7 @@ struct agent_exited {
 };
 _Static_assert(sizeof(struct agent_exited) == 256, "one agent exit record");
 #define AGENT_EXITED_FAULT 1 /* a fault record ended it; code is SYS_EXIT_FAULTED */
-#define AGENT_EXITED_START 2 /* it ended in its start, before it rang STARTED */
+#define AGENT_EXITED_START 2 /* it ended in its start, before it rang CELL_READY */
 
 struct agent_done {
     uint32_t type;     /* the request's */

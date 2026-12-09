@@ -18,7 +18,7 @@ must be zero, otherwise `SYS_E_INVALID`.
 
 Asynchronous news arrives on the completion queue as a `struct
 sys_event`: messages, `COMMITTED`, `FRAME`, `INPUT`, `REVISION`,
-`TAKEN`, `CLOSED`, `STARTED`, `ENDED` and `RETURNED`. `WAIT` is the one
+`TAKEN`, `CLOSED`, `READY`, `ENDED` and `RETURNED`. `WAIT` is the one
 op that can block. With the queue empty, the cell stops at that slot
 until an event arrives.
 
@@ -109,9 +109,9 @@ what they do.
 
 | op | name | needs | does | more |
 |---|---|---|---|---|
-| 27 | `SPAWN` | — | a new cell from this cell's binary at an entry | [`SPAWN` and the Cell object](mailbox.md#6-spawn-and-the-cell-object) |
-| 35 | `SPAWN_PROG` | — | a new cell from a program in the catalog, by code hash | [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
-| 28 | `STARTED` | — | the runtime says the cell's start is done, once | [`SPAWN` and the Cell object](mailbox.md#6-spawn-and-the-cell-object) |
+| 27 | `CELL_FORK` | — | a new cell from this cell's binary at an entry; nothing of this cell's memory is copied | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
+| 35 | `CELL_SPAWN` | — | a new cell from a program in the catalog, by code hash | [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
+| 28 | `CELL_READY` | — | the runtime says the cell's start is done, once | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 21 | `CELL_START` | Instance, WRITE | starts a binary in a slot | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 22 | `CELL_STOP` | Instance, WRITE | ends a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 29 | `CELL_PAUSE` | Cell or Instance, WRITE | pauses or resumes a cell | [Cells at run time](m6.md#5-cells-at-run-time) |

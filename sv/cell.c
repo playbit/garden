@@ -376,7 +376,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->client = 0;
     c->exit_count = 0;
     c->exit_code = 0;
-    c->started = false;
+    c->ready = false;
     c->unnamed = false; /* sv_cell_spawn marks an unnamed spawn */
     c->named = false;   /* and a named one */
     c->table[0] = 0;    /* sv_cell_spawn's for a named one */
@@ -1296,7 +1296,7 @@ static int64_t op_program_resolve(struct cell* c, const struct sys_slot* s) {
     return sv_request_program(c, &key);
 }
 
-static int64_t op_spawn_program(struct cell* c, const struct sys_slot* s) {
+static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
     uint64_t direction = s->e & ~(uint64_t)SYS_RIGHT_DELEGATE;
     if (direction != SYS_RIGHT_SEND && direction != SYS_RIGHT_RECV)
         return SYS_E_INVALID;
@@ -1354,13 +1354,13 @@ static int64_t op_spawn_program(struct cell* c, const struct sys_slot* s) {
     return handle;
 }
 
-/* SPAWN (docs/mailbox.md 6; Decision 9 of docs/mailbox.md 13: no Instance
+/* CELL_FORK (docs/mailbox.md 6; Decision 9 of docs/mailbox.md 13: no Instance
  * handle, an entry index, a Cell capability with WRITE and TRANSFER whose drop
  * ends the cell): a cell from this cell's binary with the entry a, its
  * first message the payload and the handles as MSG_SEND takes them, named
  * by the word at f when f is not 0; the handles leave this table for the
  * new cell's, and the Cell capability comes back. */
-static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
+static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
     if (s->c > SYS_MSG_MAX) {
         return SYS_E_INVALID;
     }
@@ -2071,7 +2071,7 @@ static int64_t op_instance_halt(struct cell* c, const struct sys_slot* s) {
 
 /* ---- A large mapping's end, ahead of its op ------------------------------
  * A large revoke walks the task's page tables. CAP_DROP, MSG_SEND and
- * SPAWN revoke the named grants outside the lock before moving capabilities.
+ * CELL_FORK revoke the named grants outside the lock before moving capabilities.
  * An op that refuses the move restores any grant whose capability stayed.
  * While vm_busy is set, other cells' changes to this task's space windows
  * wait for reconciliation on this thread before the task can run again.
@@ -2177,7 +2177,7 @@ static void mappings_back(struct cell* c, const struct ahead* a) {
     }
 }
 
-/* CAP_DROP, MSG_SEND and SPAWN, each between the two, for a cell that
+/* CAP_DROP, MSG_SEND and CELL_FORK, each between the two, for a cell that
  * has such a mapping (dispatch): most have none, and their ops are
  * served as they always were, with no handle looked up twice. */
 static int64_t op_leaving(struct cell* c, const struct sys_slot* s) {
@@ -2188,10 +2188,10 @@ static int64_t op_leaving(struct cell* c, const struct sys_slot* s) {
     }
     int64_t r;
     switch (s->op) {
-        case SYS_OP_MSG_SEND: r = op_msg_send(c, s); break;
-        case SYS_OP_SPAWN:    r = op_spawn(c, s); break;
-        case SYS_OP_CAP_DROP: r = op_cap_drop(c, s); break;
-        default:              sv_die("bug: an op that takes no capability out of a table");
+        case SYS_OP_MSG_SEND:  r = op_msg_send(c, s); break;
+        case SYS_OP_CELL_FORK: r = op_cell_fork(c, s); break;
+        case SYS_OP_CAP_DROP:  r = op_cap_drop(c, s); break;
+        default:               sv_die("bug: an op that takes no capability out of a table");
     }
     if (a.count != 0 && c->state != CELL_DONE) {
         mappings_back(c, &a);
@@ -2226,7 +2226,7 @@ static int64_t op_random(struct cell* c, const struct sys_slot* s) {
 
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
     if (s->flags != 0 && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
-        && s->op != SYS_OP_MSG_RECV && s->op != SYS_OP_SPAWN) { /* those check their own */
+        && s->op != SYS_OP_MSG_RECV && s->op != SYS_OP_CELL_FORK) { /* those check their own */
         return SYS_E_INVALID;
     }
     switch (s->op) {
@@ -2281,9 +2281,9 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_MSG_SEND:         return maps_large(c) ? op_leaving(c, s) : op_msg_send(c, s);
         case SYS_OP_MSG_RECV:         return op_msg_recv(c, s);
         case SYS_OP_CAP_CLONE:        return op_cap_clone(c, s);
-        case SYS_OP_SPAWN_PROG:       return op_spawn_program(c, s);
-        case SYS_OP_SPAWN:            return maps_large(c) ? op_leaving(c, s) : op_spawn(c, s);
-        case SYS_OP_STARTED:          return op_started(c, s);
+        case SYS_OP_CELL_SPAWN:       return op_cell_spawn(c, s);
+        case SYS_OP_CELL_FORK:        return maps_large(c) ? op_leaving(c, s) : op_cell_fork(c, s);
+        case SYS_OP_CELL_READY:       return op_cell_ready(c, s);
         case SYS_OP_CAP_DROP:         return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
         case SYS_OP_SPACE_CREATE:     return space_op_create(c, s);
         case SYS_OP_SPACE_OPEN:       return space_op_open(c, s);

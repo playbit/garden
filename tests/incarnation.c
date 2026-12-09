@@ -104,11 +104,11 @@ static void boot_messages(void) {
 }
 
 /* The next EXITED, which must be of slot with the low 32 bits of
- * incarnation, stopped; STARTED and ENDED of the counters' handles passed. */
+ * incarnation, stopped; READY and ENDED of the counters' handles passed. */
 static void exited(uint32_t slot, uint64_t incarnation) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
             cell_event_done();
             continue;
         }
@@ -127,11 +127,11 @@ static void exited(uint32_t slot, uint64_t incarnation) {
 static volatile const uint64_t* spawn_counter(int64_t rep_r, int64_t rep_s, int64_t* cell) {
     int64_t s = cell_cap_clone(rep_s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(s > 0, "a SEND clone");
-    *cell = cell_spawn(1, NULL, 0, &s, 1);
-    EXPECT(*cell > 0, "SPAWN of a counter");
+    *cell = cell_fork(1, NULL, 0, &s, 1);
+    EXPECT(*cell > 0, "CELL_FORK of a counter");
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_STARTED) {
+        if (e->kind == SYS_EVENT_READY) {
             cell_event_done();
             continue;
         }

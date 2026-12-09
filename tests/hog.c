@@ -103,11 +103,11 @@ static void spawned(void) {
     cell_exit(1); /* nothing can wake it: it holds the only SEND end */
 }
 
-/* The next event that is not the STARTED or ENDED of a cell this one
+/* The next event that is not the READY or ENDED of a cell this one
  * spawned, which come on its Cell handle and are let go. */
 static const struct sys_event* event_wait(void) {
     const struct sys_event* e = cell_event_wait();
-    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+    while (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
         cell_event_done();
         e = cell_event_wait();
     }
@@ -126,7 +126,7 @@ static int spawn_one(uint64_t entry, int64_t* cell, int64_t* recv, uint64_t* kib
     if (*recv <= 0 || hcall(SYS_OP_MSG_RECV, (uint64_t)*recv, 2, 0, 0, 0, 0) != 2) {
         return 0;
     }
-    *cell = cell_spawn(entry, NULL, 0, &send, 1);
+    *cell = cell_fork(entry, NULL, 0, &send, 1);
     if (*cell <= 0) {
         return 0;
     }

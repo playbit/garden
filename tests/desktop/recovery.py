@@ -78,7 +78,7 @@ def cell_notices(private):
     guest = subprocess.run(["./run.sh", "incognito=1", "first=1", "_build/tests/counter.bin",
                             str(private.relative_to(ROOT) / "init.bin")], cwd=ROOT, check=True,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, text=True)
-    assert "released Cell with STARTED and ENDED" in guest.stdout, guest.stdout
+    assert "released Cell with READY and ENDED" in guest.stdout, guest.stdout
     root = re.search(r"^sv: cell (\d+): /garden/[^\n]+/init\.bin,", guest.stdout, re.M)
     assert root and "counter: " in guest.stdout, guest.stdout
     assert f"sv: cell {root[1]}: exit 0:" in guest.stdout, guest.stdout

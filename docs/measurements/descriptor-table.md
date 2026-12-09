@@ -183,7 +183,7 @@ and the second of the five rounds and the sixth and seventh of
 | the same in the first sitting, three boots | 29,632 / 29,011 / 29,191 | 29,190 / 28,989 / 30,601 |
 | `apps/hello`, batched, ns per op | 32 / 33 / 32 / 31 / 32 | 39 / 32 / 32 / 33 / 32 |
 | `apps/hello`, exits | 1,001,035, every boot | 1,001,035, every boot |
-| `apps/spawn`, a SPAWN to the child's first doorbell, us, eight boots: the first, into a slot never used, the median and the range | 3,348, 2,958 to 4,333 | 3,608, 3,278 to 5,932 |
+| `apps/spawn`, a CELL_FORK to the child's first doorbell, us, eight boots: the first, into a slot never used, the median and the range | 3,348, 2,958 to 4,333 | 3,608, 3,278 to 5,932 |
 | the second, into the slot the first left | 2,486, 2,008 to 2,714, and one of 30,695 | 2,416, 2,060 to 3,836 |
 | `apps/churn`, a Memory object of 1 MiB made and dropped, ns, 13 boots: the median, the range | 70,702, 66,620 to 105,505 | 70,162, 66,366 to 128,986 |
 | `apps/churn`, a Channel made and dropped, ns, five boots | 89,112 / 123,476 / 94,325 / 89,080 / 95,327 | 89,158 / 93,330 / 89,921 / 88,982 / 111,668 |

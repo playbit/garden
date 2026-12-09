@@ -113,7 +113,7 @@ alternating.
 | growing by 1 MiB, warm RAM | 22.3 to 23.9 µs | 21.4 to 25.6 µs |
 | a trim of 4,096 pages and 8 tables | 472 to 506 µs | 473 to 510 µs |
 | `tests.grow`, 1 MiB of pushes on fresh RAM | 1.907 to 2.052 ms | 1.912 to 1.966 ms |
-| a leaf's `SPAWN` to its byte at the tree's 10th cell (`tests/cells`) | 1,492 to 1,631 µs | 1,562 to 1,680 µs |
+| a leaf's `CELL_FORK` to its byte at the tree's 10th cell (`tests/cells`) | 1,492 to 1,631 µs | 1,562 to 1,680 µs |
 | the same at its 100th | 1,601 to 1,727 µs | 1,640 to 1,813 µs |
 | a tree of 122 cells ended | 46 to 50 ms | 45 to 72 ms |
 | `memset` of 1 MiB (`tests/membench`) | 12.0 to 13.2 µs | 12.0 to 13.2 µs |

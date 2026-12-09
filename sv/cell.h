@@ -85,11 +85,11 @@ struct cell {
     uint32_t        client;     /* 1: started a client of the compositor (inspector) */
     uint32_t        vm_made;    /* its sealed Linux task exists */
     uint32_t        has_thread; /* 1: the slot's thread exists */
-    bool            started;    /* it rang STARTED: its start is done (cell/sys.h) */
-    bool            unnamed;    /* SPAWN gave it no name: its store is its binary's, */
-                                /* and it names no child (docs/mailbox.md 6)        */
-    bool named;                 /* SPAWN gave it a word: its store is its table,    */
-                                /* which no other live named cell holds             */
+    bool            ready;      /* it rang CELL_READY: its start is done (cell/sys.h) */
+    bool            unnamed;    /* CELL_FORK gave it no name: its store is its      */
+                                /* binary's, and it names no child (mailbox.md 6)   */
+    bool named;                 /* CELL_FORK gave it a word: its store is its       */
+                                /* table, which no other live named cell holds      */
     bool discard;               /* its start is a development start: SYS_CELL_DISCARD */
     bool one_writer;            /* its binary's SYS_BINARY_ONE_WRITER, read at its   */
                                 /* start, its spawner's for a spawned cell: a spawn  */
@@ -115,8 +115,9 @@ struct cell {
                           /* block or more: counted as MEM_MAP maps one and as the  */
                           /* capability leaves, so that whether it has one asks no  */
                           /* walk of its table (sv/cell.c, mapping_large)           */
-    uint32_t cell_object; /* the Cell object SPAWN made for it, CELL_NO_OBJECT for */
-                          /* a cell CELL_START or sv started, and once it is freed */
+    uint32_t cell_object; /* the Cell object CELL_FORK made for it, CELL_NO_OBJECT */
+                          /* for a cell CELL_START or sv started, and once it is   */
+                          /* freed                                                 */
     uint32_t loans;       /* active claims plus return events waiting for CQ room */
     uint32_t returned_count;
     uint32_t returned_head;

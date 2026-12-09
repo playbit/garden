@@ -4,7 +4,7 @@
  *
  * The world is CELLS slots. A run boots cells 0 and 1 from one binary and
  * gives them the root capabilities (boot), again whenever no cell is
- * left; the rest start by CELL_START and SPAWN. A cell's RAM is a mapping
+ * left; the rest start by CELL_START and CELL_FORK. A cell's RAM is a mapping
  * of its first GiB in which only what its task was granted can be read or
  * written, so an access by sv past what cell_in_ram admits is a fault
  * here. The threads are steps taken one at a time, in the order the bytes
@@ -72,7 +72,7 @@
  * What the model leaves out, so no run reaches the code behind it: the
  * spaces' ops and windows (A4; SPACE_CREATE makes a capability with
  * nothing behind it), the ports, UDP and the clipboard, the inspector's
- * records, the program catalog (SPAWN_PROG, PROGRAM_ASSETS), init and its
+ * records, the program catalog (CELL_SPAWN, PROGRAM_ASSETS), init and its
  * EXITED messages, RAM past the first GiB, and every interleaving finer
  * than a step: no thread steps where the core gives the lock up inside
  * an op, around a task's reap and a large mapping's end (A4). A thread
@@ -1256,11 +1256,11 @@ static const uint8_t ops[] = {
     SYS_OP_CAP_CLONE,
     SYS_OP_CAP_CLONE,
     SYS_OP_CAP_CLONE,
-    SYS_OP_SPAWN,
-    SYS_OP_SPAWN,
-    SYS_OP_SPAWN,
-    SYS_OP_SPAWN,
-    SYS_OP_STARTED,
+    SYS_OP_CELL_FORK,
+    SYS_OP_CELL_FORK,
+    SYS_OP_CELL_FORK,
+    SYS_OP_CELL_FORK,
+    SYS_OP_CELL_READY,
     SYS_OP_CELL_START,
     SYS_OP_CELL_START,
     SYS_OP_CELL_START,
@@ -1285,7 +1285,7 @@ static const uint8_t ops[] = {
     SYS_OP_SPACE_UNMAP,
     SYS_OP_COMMIT,
     SYS_OP_CLIPBOARD_OPEN,
-    SYS_OP_SPAWN_PROG,
+    SYS_OP_CELL_SPAWN,
     SYS_OP_PROGRAM_ASSETS,
     SYS_OP_PROGRAM_RESOLVE,
     SYS_OP_PROGRAM_PUBLISH,
@@ -1312,7 +1312,7 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
         case SYS_OP_NOP:
         case SYS_OP_CLOCK:
         case SYS_OP_WAIT:
-        case SYS_OP_STARTED: break;
+        case SYS_OP_CELL_READY: break;
         case SYS_OP_EXIT:
         case SYS_OP_PANIC:
         case SYS_OP_INSTANCE_HALT:
@@ -1362,8 +1362,8 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             break;
         }
         case SYS_OP_MSG_SEND:
-        case SYS_OP_SPAWN:
-            s->a = op == SYS_OP_SPAWN ? b % 3u : handle(c, SYS_OBJ_CHANNEL);
+        case SYS_OP_CELL_FORK:
+            s->a = op == SYS_OP_CELL_FORK ? b % 3u : handle(c, SYS_OBJ_CHANNEL);
             s->c = b < 8 ? SYS_MSG_MAX + 1 : b < 16 ? SYS_MSG_MAX : next();
             s->b = s->c != 0 ? out(s->c) : 0;
             s->d = attachments(c, &s->e);
@@ -1441,7 +1441,7 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->d = 1 + next() % 4u;
             s->e = next() % 4u;
             break;
-        case SYS_OP_SPAWN_PROG:
+        case SYS_OP_CELL_SPAWN:
             s->a = out(sizeof(struct sys_program_key));
             s->d = handle(c, SYS_OBJ_CHANNEL);
             s->e = (b & 1) != 0 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;

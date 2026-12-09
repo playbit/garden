@@ -2441,7 +2441,7 @@ _Static_assert(INIT_BINARY_MAX <= INIT_TRANSFER_SIZE, "a binary fits the transfe
  * own size, a READ capability cloned and the WRITE one dropped, so that
  * the object has no writer and sv maps its code into every cell that
  * runs it instead of copying it (sv/cell.c, cell_binary_shared). sv
- * names the object for each cell's life, because a SPAWN starts from it
+ * names the object for each cell's life, because a CELL_FORK starts from it
  * again, and gives a spawned cell its parent's object, which the spawned
  * cell may outlive. So an object is dropped only when no cell runs from
  * it, and sv says so exactly: it holds the object once for every such
@@ -3298,7 +3298,7 @@ static int64_t own_walk(bool count_own) {
 /* object_held filled, by two walks of init's own table: 0, or sv's
  * error. A binary object is held by another exactly while a cell runs
  * from it: sv's own capability to a cell's binary, taken where the cell is
- * made, by CELL_START or by SPAWN from its parent's, and released where it
+ * made, by CELL_START or by CELL_FORK from its parent's, and released where it
  * ends (sv/cell.c, cell_prepare and cell_finish). That is the object's
  * count of capabilities past init's own. The count is read with the
  * object's own record, under sv's lock, so of one moment; a cell spawned
@@ -5357,9 +5357,9 @@ static void lifecycle(const struct sys_event* e) {
             /* A received Cell can put a notice behind its attachment on the
              * CQ. Init tracks its children through EXITED from sv; a notice
              * for a handle it discarded needs no action. */
-            case SYS_EVENT_STARTED:
-            case SYS_EVENT_ENDED:   break;
-            default:                fail("an event init does not expect");
+            case SYS_EVENT_READY:
+            case SYS_EVENT_ENDED: break;
+            default:              fail("an event init does not expect");
         }
     }
 }

@@ -40,11 +40,11 @@ static void ended(int64_t child) {
 
 static int64_t named(int64_t h) {
     struct sys_attachment a = { .handle = (uint64_t)h, .rights = SYS_RIGHT_SAME };
-    return hcall(SYS_OP_SPAWN, 2, 0, 0, (uintptr_t)&a, 1, (uintptr_t)word);
+    return hcall(SYS_OP_CELL_FORK, 2, 0, 0, (uintptr_t)&a, 1, (uintptr_t)word);
 }
 
 static int64_t program(int64_t h) {
-    return hcall(SYS_OP_SPAWN_PROG, (uintptr_t)&target.key, 0, 0, h, SYS_RIGHT_SEND, 0);
+    return hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&target.key, 0, 0, h, SYS_RIGHT_SEND, 0);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -78,7 +78,7 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t second = cell_cap_clone(first, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
     cell_assert(first > 0 && second > 0);
     if (s.flags & SYS_SPACE_NEW)
-        ended(cell_spawn(1, NULL, 0, NULL, 0));
+        ended(cell_fork(1, NULL, 0, NULL, 0));
     cell_assert(named(first) == SYS_E_INVALID && program(second) == SYS_E_INVALID);
     cell_assert(cell_space_open(store, table_id) == SYS_E_INVALID);
     cell_assert(cell_space_open(store, program_id) == SYS_E_INVALID);

@@ -250,7 +250,7 @@ the walk catches up. [Owner tests](../tests/owner.c)
   store owner. One commit publishes the field changes. [Owned fields](lang.md#owned-object-fields)
 - Decision 30. A v3 record can lack the owner or retirement marker
   written by newer code. A first rewrite retains an unmarked allocation.
-  Special lookup rules preserve old named tables. [Store compatibility](store.md) · [Named spawns](mailbox.md#6-spawn-and-the-cell-object)
+  Special lookup rules preserve old named tables. [Store compatibility](store.md) · [Named spawns](mailbox.md#6-cell_fork-and-the-cell-object)
 
 ### What waits, each for its caller
 

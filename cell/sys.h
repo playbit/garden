@@ -169,7 +169,7 @@
  * requires a checked blob manifest even when the trailer was truncated. */
 #define SYS_BINARY_ASSETS 2
 
-#define SYS_NAMESPACE_SLOTS 32 /* one bit per name in SPAWN flags */
+#define SYS_NAMESPACE_SLOTS 32 /* one bit per name in CELL_FORK flags */
 #define SYS_NAMESPACE_NAME  65 /* a G identifier of up to 64 bytes and its NUL */
 
 /* Allocation granularity of sv's backing ranges and Memory windows. */
@@ -221,7 +221,7 @@
 #define SYS_CAP_SLOTS   65536
 #define SYS_OBJECTS_MAX 1024
 /* A slot's share of the table: the objects its cells' ops made (MEM_CREATE
- * one, CHANNEL_CREATE two, SPAWN one and a named spawn's table one, the
+ * one, CHANNEL_CREATE two, CELL_FORK one and a named spawn's table one, the
  * first capability to a space one) that are not freed yet; an op that
  * would pass it is SYS_E_FULL. An eighth, however many cells there are: the cells of one share do
  * not take the table from the others. Init makes Channels for the cells it wires, each two objects
@@ -268,7 +268,8 @@
     6 /* the instance: this running Garden. READ is the inspector, WRITE changes */
       /* what runs (docs/m6.md 1)                                                */
 #define SYS_OBJ_CELL \
-    7 /* a cell SPAWN started: WRITE and TRANSFER, whose drop ends the cell (docs/mailbox.md 6) */
+    7 /* a cell CELL_FORK started: WRITE and TRANSFER, whose drop ends the cell    */
+      /* (docs/mailbox.md 6)                                                       */
 
 #define SYS_OBJ_CLIPBOARD 8 /* host clipboard bridge offered to the root */
 
@@ -562,7 +563,7 @@
  * flush before it is read replacing its generation; a FRAME event
  * (docs/m4.md 2) after it, when a present of the cell's is on screen, a
  * later frame before it is read replacing it; REVISION events; the
- * STARTED and ENDED events of the cells whose Cell capabilities it holds
+ * READY and ENDED events of the cells whose Cell capabilities it holds
  * (docs/mailbox.md 6); INPUT events; then the cell's TAKEN and CLOSED
  * events in the order they arose; then messages, oldest first. WAIT
  * completes once the CQ is not empty, with the number of unread events;
@@ -895,7 +896,7 @@
                                    /* SYS_E_FULL if the table cannot grow and has */
                                    /* no free slot (SYS_CAP_SLOTS, docs/mailbox.md */
                                    /* 5).                                          */
-#define SYS_OP_SPAWN 27            /* a = the entry index, b = payload IPA, c =    */
+#define SYS_OP_CELL_FORK 27        /* a = the entry index, b = payload IPA, c =    */
                                    /* its size, d = IPA of sys_attachment[e]       */
                                    /* or 0, e = their count, as MSG_SEND's; f = 0, */
                                    /* or the IPA of a word, SYS_SPAWN_WORD_MAX     */
@@ -930,14 +931,14 @@
                                    /* replicator window on either space also gives */
                                    /* SYS_E_BUSY (docs/kvr.md 2). The holder of    */
                                    /* the Cell capability, wherever it moves, gets */
-                                   /* SYS_EVENT_STARTED when the cell rings        */
-                                   /* STARTED and SYS_EVENT_ENDED when it ends.    */
-#define SYS_OP_STARTED 28          /* a .. f = 0: the cell's start is done and its */
+                                   /* SYS_EVENT_READY when the cell rings          */
+                                   /* CELL_READY and SYS_EVENT_ENDED when it ends. */
+#define SYS_OP_CELL_READY 28       /* a .. f = 0: the cell's start is done and its */
                                    /* program's entry runs next; the runtime rings */
                                    /* it alone, so that it reaches sv before the   */
                                    /* program runs (docs/mailbox.md 6). The holder */
                                    /* of its Cell capability gets                  */
-                                   /* SYS_EVENT_STARTED, and its EXITED does not   */
+                                   /* SYS_EVENT_READY, and its EXITED does not     */
                                    /* carry SYS_BOOT_EXITED_START. result = 0;     */
                                    /* SYS_E_INVALID for a nonzero argument or      */
                                    /* flag, or the second time.                    */
@@ -978,10 +979,10 @@
 /* Spawn main by code hash, checking the expected boot type. a = IPA of sys_program_key, b = IPA
  * of c zero-padded SYS_NAMESPACE_NAME-byte names (zero for none), d = boot
  * Channel to move (requires TRANSFER), e = granted rights: one of SEND or
- * RECV plus any held delegation rights, f = optional spawn word as SPAWN.
- * Heap and store admission follows SPAWN, including the named writer check.
+ * RECV plus any held delegation rights, f = optional spawn word as CELL_FORK.
+ * Heap and store admission follows CELL_FORK, including the named writer check.
  * No first message. Successful admission returns the ordinary Cell handle. */
-#define SYS_OP_SPAWN_PROG 35
+#define SYS_OP_CELL_SPAWN 35
 #define SYS_PROGRAM_MAGIC "GRNPRG1" /* version of the G binary interface trailer */
 /* Cryptographic entropy for any cell. a = output IPA, b = 1..SYS_RANDOM_MAX
  * bytes, c..f = 0. Returns 0 after filling every byte. */
@@ -999,7 +1000,7 @@
  * spawns. A frozen Memory's single allocation is charged to the catalog
  * owner for the boot.
  * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
- * SPAWN_PROG returns for this entry until a successful bind. */
+ * CELL_SPAWN returns for this entry until a successful bind. */
 #define SYS_OP_PROGRAM_ASSETS 38
 /* RESOLVE(a=key IPA) returns zero for a resident matching target, otherwise
  * a private reply endpoint. Its single int64 is zero on publication.
@@ -1119,7 +1120,7 @@
 #define SYS_BOOT_INPUT 4
 /* EXITED: a cell ended (docs/m6.md 5), the message's cell, code and path
  * saying which, how and what it ran, and its flags whether it faulted and
- * whether it ended in its start, before it rang STARTED (SYS_OP_STARTED),
+ * whether it ended in its start, before it rang CELL_READY (SYS_OP_CELL_READY),
  * as a CELL_START whose binary is refused at its start does; init hears
  * every cell's from sv and tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
@@ -1236,7 +1237,8 @@
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
 #define SYS_BOOT_DISPLAY_GPU  2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
-#define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang STARTED */
+#define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang  */
+                                /* CELL_READY                                          */
 #define SYS_BOOT_CLIENT_CLIPBOARD \
     (1u << 31) /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_COMPARTMENT (1u << 29) /* CLIENT to a program: its private vault port */
@@ -1371,7 +1373,7 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
          + (uint64_t)((unit - SYS_RAM_UNIT_BLOCKS) % SYS_RAM_UNIT_STEP) * (SYS_BLOCK_SIZE << n);
 }
 
-    /* SPAWN_PROG identifies the target by code and checks boot against the
+    /* CELL_SPAWN identifies the target by code and checks boot against the
      * trusted binary's trailer before moving the endpoint. */
     /* Optional flat-image section immediately before the program trailer (or
      * EOF in a standalone image): the blobs a G program reaches, a slot
@@ -1441,9 +1443,9 @@ struct sys_boot_info {
     uint64_t sync;        /* the cell's end of a Channel to the replicator, SEND   */
                           /* and RECV, whose messages are cell/sync.h's and the    */
                           /* runtime's to answer (docs/kvr.md 5); 0 without one    */
-    uint64_t entry;       /* 0 for a booted or loaded cell; the index SPAWN was     */
-                          /* given for a spawned one, whose first event is its     */
-                          /* first message (docs/mailbox.md 6)                     */
+    uint64_t entry;       /* 0 for a booted or loaded cell; the index CELL_FORK was */
+                          /* given for a spawned one, whose first event is its      */
+                          /* first message (docs/mailbox.md 6)                      */
     uint64_t flags;       /* SYS_CELL_DISCARD or 0: how the starter started it; a   */
                           /* spawned cell's its spawner's                          */
     uint64_t binding;     /* snapshot-only Space for the bound namespaces, zero without a binding */
@@ -1558,7 +1560,7 @@ struct sys_display_info {
     uint64_t frame_ns;  /* when it was shown, CLOCK_MONOTONIC */
 };
 
-    /* A capability attached to MSG_SEND or SPAWN. The delivered rights must
+    /* A capability attached to MSG_SEND or CELL_FORK. The delivered rights must
      * include object access. SAME preserves access; a loan always strips
      * TRANSFER and DUPLICATE. */
     #define SYS_CAP_MOVE 0
@@ -1728,11 +1730,11 @@ struct sys_input { /* 32 bytes */
     /* What INSTANCE_INSPECT writes (docs/m6.md 6). */
     #define SYS_E_BUSY (-7)              /* a space the replicator maps with WRITE, or one */
                                          /* another live cell holds when the replicator   */
-                                         /* maps it with WRITE (docs/kvr.md 2); a SPAWN's */
-                                         /* table a live named cell holds; a counted      */
-                                         /* store WRITE in a table or a queued message    */
-                                         /* (SYS_BINARY_ONE_WRITER); the gateway's SHOT:  */
-                                         /* ask again (cell/agent.h)                      */
+                                         /* maps it with WRITE (docs/kvr.md 2); a         */
+                                         /* CELL_FORK's table a live named cell holds; a  */
+                                         /* counted store WRITE in a table or a queued    */
+                                         /* message (SYS_BINARY_ONE_WRITER); the          */
+                                         /* gateway's SHOT: ask again (cell/agent.h)      */
     #define SYS_CELL_STATE_FREE        0 /* no cell in the slot */
     #define SYS_CELL_STATE_RUNNABLE    1
     #define SYS_CELL_STATE_WAITING     2
@@ -1808,7 +1810,7 @@ struct sys_inspect_space { /* 64 bytes */
 struct sys_event {
     uint64_t endpoint; /* the cell's handle of the endpoint a message arrived */
                        /* on, the sender's for TAKEN and CLOSED, the Cell     */
-                       /* capability for STARTED and ENDED, else 0            */
+                       /* capability for READY and ENDED, else 0              */
     uint32_t size;     /* payload bytes, 0..SYS_MSG_MAX */
     uint32_t kind;     /* SYS_EVENT_*: what the entry is */
     uint64_t seq;      /* send order across every endpoint of every cell; 0 */
@@ -1848,11 +1850,11 @@ struct sys_event {
                                   /* the queue is empty: endpoint its last pull's       */
                                   /* handle, the payload 0, its credits cleared         */
                                   /* (docs/mailbox.md 2)                                */
-    #define SYS_EVENT_STARTED 8   /* a cell whose Cell capability this cell holds rang   */
-                                  /* STARTED: endpoint that handle, size 0              */
+    #define SYS_EVENT_READY 8     /* a cell whose Cell capability this cell holds rang   */
+                                  /* CELL_READY: endpoint that handle, size 0           */
     #define SYS_EVENT_ENDED 9     /* that cell ended: endpoint the handle, size 16, a    */
                                   /* struct sys_ended; the handle is inert from here. A */
-                                  /* STARTED not yet on the CQ is folded into it, and   */
+                                  /* READY not yet on the CQ is folded into it, and     */
                                   /* one not yet on the CQ when the handle moves goes   */
                                   /* with it to its next holder (docs/mailbox.md 6)     */
 
@@ -1861,9 +1863,9 @@ struct sys_event {
 /* SYS_EVENT_ENDED's payload. */
 struct sys_ended {
     int64_t  code;  /* its exit code, or SYS_EXIT_STOPPED, SYS_EXIT_FAULTED */
-    uint64_t flags; /* SYS_ENDED_STARTED */
+    uint64_t flags; /* SYS_ENDED_READY */
 };
-    #define SYS_ENDED_STARTED 1 /* it rang STARTED: it ended in its program, not its start */
+    #define SYS_ENDED_READY 1 /* it rang CELL_READY: it ended in its program, not its start */
 
 _Static_assert(
     SYS_CAP_SLOTS <= SYS_U64(1) << SYS_HANDLE_INDEX_BITS, "a slot's index fits a handle's");
