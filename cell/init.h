@@ -95,7 +95,7 @@ _Static_assert(
 #define INIT_UNPIN 6    /* the pin name deleted: 0, or INIT_E_NOBINARY for no such pin; never */
                         /* refused by the cap */
 #define INIT_BINARIES 7 /* the listing into init's object: the count of binaries */
-#define INIT_COLLECT  8 /* mark and sweep of the cache, then a compaction: the count deleted; */
+#define INIT_COLLECT  8 /* mark and sweep of the cache, then a compaction: the binaries deleted; */
                         /* the roots are the pins, the running cells and every hash a slot */
                         /* of the boot space names; SYS_E_INVALID, with nothing deleted, */
                         /* when a slot holds a root this init cannot read, another */

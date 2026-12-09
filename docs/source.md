@@ -978,18 +978,19 @@ sequenceDiagram
 ## 9) The binary cache, boot and the way back
 
 - **The cache is init's default store**, a plain map, not a tree, so
-  the replicator leaves it alone. It is derived data, so init commits
-  it only where it must outlive the run: at a collection and at a halt,
-  and with `SYNC` where a root is staged. A push or a pin makes
-  no commit, so a load meets no flush of the store.
+  the replicator leaves it alone, and a private Space of that store for
+  each binary's bytes. It is derived data: a binary stored is committed
+  with its Space, without `SYNC`, a pin with the next commit, a
+  collection's or a halt's, and a root's binaries with `SYNC` where the
+  root is staged.
 
   | key | value |
   |---|---|
-  | `i`, a hash, a toolchain id | the count and list of program hashes this binary starts, the `sv` hash it requires or zero, the binary |
+  | `i`, a binary's content hash | the binary's size and the id of the Space that holds its bytes |
+  | `i`, a program's code hash, a toolchain id | the content hash of the binary built for it, the count and list of program hashes it starts, the `sv` hash it requires or zero |
   | `p`, a name | a hash retained by a named pin, including `app/<label>`. What the boot space's three slots name needs no pin: a collection reads the slots |
 
-  The hash is a program's code hash with the toolchain id of section
-  10, or a binary's content hash with a zero id.
+  The toolchain id is section 10's.
 - **What init serves**, to the gateway for the agent and to the source
   cell, as records the step's note settles:
 
@@ -1001,15 +1002,15 @@ sequenceDiagram
   | `pin`, `unpin`, `binaries`, `collect` | the pins, the entries, a collection |
   | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
 
-- **A binary is stored in its entry.** A key-value entry holds 1 MiB
-  (docs/kv.md 2); today's largest binary is `tests.wgputest`'s, 600,440
-  bytes. A larger binary is refused with an error that names its size.
-  The design for it is the store's own rule, a space named by the
-  entry. The store can retire those spaces and grow its record table.
-  The binary cache still uses inline entries.
-- **What runs is what was named.** Init hashes an entry's bytes when it
-  fills a binary object from them and refuses an entry whose bytes are
-  not its key's, whoever wrote the store; a push of the true bytes
+- **A binary is stored in a Space its entry names**, the store's own
+  rule for what is larger than a value (docs/kv.md 2). So a binary is as
+  large as the RAM a cell may start with, 511 blocks, and a push of one
+  comes in pieces, a megabyte of the agent port's record each
+  (docs/m6.md 5). A collection retires a deleted entry's Space.
+  [Entries, Spaces and caps](store.md#the-binary-cache)
+- **What runs is what was named.** Init hashes a binary's bytes when it
+  fills a binary object from its Space and refuses an entry whose bytes
+  are not its key's, whoever wrote the store; a push of the true bytes
   replaces it. And a label that a system cell runs under (init, the
   compositor, the gateway, the replicator, the source cell) is not an
   app's: a label names a heap and a default store, and init's is the

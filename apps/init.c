@@ -2417,7 +2417,7 @@ struct binary_entry {
     uint64_t size;     /* the binary's bytes, 1 to INIT_CACHE_BINARY_MAX */
     uint64_t space[2]; /* the id of the Space they are in, from its byte 0 */
 };
-#define ENTRY_VERSION 2
+#define ENTRY_VERSION 3
 #define BINARY_KEY    (1 + SHA256_SIZE)
 _Static_assert(sizeof(struct binary_entry) == 32, "an entry is 32 bytes");
 
@@ -3227,8 +3227,9 @@ static int64_t sweep_delete(struct kv* s, uint32_t n) {
 }
 
 /* Every 'i' entry that is no root's and that no kept compiled row names
- * deleted, with the Space of each binary's entry: the count, or the first
- * error, what was deleted before it staying deleted. An entry whose key
+ * deleted, with the Space of each binary's entry: the count of binaries'
+ * entries deleted, which a compiled row is not, or the first error, what
+ * was deleted before it staying deleted. An entry whose key
  * is not a hash's, or that is not a valid entry of this version, is
  * deleted whatever names it (docs/store.md, "The binary cache"). */
 static int64_t sweep(struct kv* s) {
@@ -3255,7 +3256,9 @@ static int64_t sweep(struct kv* s) {
         if (r < 0) {
             return r;
         }
-        deleted += n;
+        for (int64_t i = 0; i < n; i++) {
+            deleted += doomed[i].key_len == BINARY_KEY;
+        }
     }
     return deleted;
 }
@@ -4013,14 +4016,39 @@ static int64_t resolve_code(const uint8_t hash[32], struct build_result* result)
     return r < 0 ? r : compiled_object(key, result);
 }
 
+/* The binaries that the compiled rows of this toolchain name, marked: a
+ * listing has each of those under its program's hash. The store's error,
+ * or 0; past MARKS_MAX rows the rest are not marked, and are listed. */
+static int64_t mark_built(struct kv* s, int64_t t) {
+    struct kv_cursor c;
+    uint8_t          i = 'i';
+    int64_t          r = kv_seek(s, t, &c, &i, 1);
+    mark_count = 0;
+    for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX && c.key[0] == 'i'; turn++) {
+        struct build_metadata meta;
+        uint8_t               binary[BINARY_KEY];
+        if (c.key_len == COMPILED_KEY && !memcmp(c.key + BINARY_KEY, active_toolchain, 32)
+            && authenticated(c.key, c.value, c.value_len, &meta))
+        {
+            binary_key(binary, meta.binary);
+            (void)mark_key(binary, BINARY_KEY);
+        }
+        r = kv_next(s, &c);
+    }
+    return r == KV_E_NOTFOUND ? 0 : r;
+}
+
 /* The listing into init's object, made at the first BINARIES with its READ
  * clone for the reply: the count of binaries, or SYS_E_FULL when they do not
- * fit, or the error. An entry that is not this version's is not listed. */
+ * fit, or the error. An entry that is not this version's is not listed, nor
+ * is a binary that a listed compiled row names and no pin does: it is
+ * listed as its program. */
 static int64_t list_binaries(struct kv* s, int64_t t, uint64_t* at) {
     struct kv_cursor c;
     uint8_t          i = 'i';
     int64_t          n = 0;
-    int64_t          r = kv_seek(s, t, &c, &i, 1);
+    int64_t          r = mark_built(s, t);
+    r = r < 0 ? r : kv_seek(s, t, &c, &i, 1);
     for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX; turn++) {
         if (c.key[0] != 'i') {
             break;
@@ -4033,7 +4061,9 @@ static int64_t list_binaries(struct kv* s, int64_t t, uint64_t* at) {
             && authenticated(c.key, c.value, c.value_len, &meta);
         if (compiled)
             size = meta.size;
-        if ((c.key_len == BINARY_KEY || compiled) && size > 0) {
+        int built =
+            c.key_len == BINARY_KEY && marked(c.key, BINARY_KEY) && pins_naming(c.key + 1) == 0;
+        if ((c.key_len == BINARY_KEY || compiled) && size > 0 && !built) {
             struct init_binary m = { .size = (uint64_t)size };
             memcpy(m.hash, c.key + 1, SHA256_SIZE);
             m.pins = pins_naming(m.hash);

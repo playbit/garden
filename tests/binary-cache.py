@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""A binary of more than 1 MiB through the binary cache: pushed in pieces,
+started, kept across a killed VM, staged in a root as a role, collected."""
+from pathlib import Path
+import hashlib
+import os
+import re
+import signal
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+import uuid
+
+root = Path(__file__).resolve().parents[1]
+build = root / "_build"
+name = "bincache" + uuid.uuid4().hex[:8]
+disk = build / (name + ".store.img")
+PIECE = (1 << 20) - 16  # AGENT_RECORD_MAX less a struct agent_push
+AGENT_PUSH, AGENT_DONE = 10, 107
+SYS_E_INVALID, INIT_E_TOOBIG = -1, -33
+MORE = 2  # AGENT_PUSH_MORE
+
+
+def garden(op, *args, check=True):
+    result = subprocess.run([build / "garden", op, "-n", name, *args], cwd=root,
+                            capture_output=True, text=True, timeout=120)
+    if check and result.returncode:
+        raise RuntimeError(result.stdout + result.stderr)
+    return result.stdout + result.stderr
+
+
+def boot():
+    garden("boot", "offscreen=1", "service=0", "gateway=0", "_build/apps/gateway.bin")
+
+
+def fixture(directory, source):
+    out = directory / source
+    out.mkdir()
+    subprocess.run([build / "app-backend", "--direct", build / "app.env",
+                    root / "tests/fixtures" / (source + ".c"), out], check=True)
+    return out / "app.bin"
+
+
+def piece(port, total, offset, data):
+    """One PUSH record on the agent port: its DONE's result."""
+    port.sendall(struct.pack("<IIQQ", AGENT_PUSH, 16 + len(data), total, offset) + data)
+    reply = port.makefile("rb")
+    while True:
+        kind, size = struct.unpack("<II", reply.read(8))
+        body = reply.read(size)
+        if kind == AGENT_DONE:
+            return struct.unpack_from("<q", body, 8)[0]
+
+
+def owned(store):
+    """The Spaces the store owns: the cache's binaries."""
+    return sum(1 for line in garden("spaces").splitlines() if line.endswith("owned by " + store))
+
+
+with tempfile.TemporaryDirectory(dir=build) as temp:
+    temp = Path(temp)
+    big = fixture(temp, "binary-cache-big")
+    image = bytearray(big.read_bytes())
+    at = image.index(b"binary-cache-big") + 16
+    fill = 3 << 20
+    image[at:at + fill] = bytes((i * 7 + (i >> 12) * 13 + (i >> 21)) & 0xff for i in range(fill))
+    big.write_bytes(image)
+    digest = hashlib.sha256(image).hexdigest()
+    assert len(image) > 3 << 20
+    gateway = fixture(temp, "binary-cache-gateway")
+    assert gateway.stat().st_size > 2 << 20
+    with disk.open("xb") as f:
+        f.truncate(512 << 20)
+    try:
+        boot()
+        # In pieces: stored, then held; listed at its size; started, and the
+        # cell finds every byte the one pushed.
+        line = garden("push", big)
+        assert digest in line and f"{len(image)} bytes, stored" in line, line
+        assert "held already" in garden("push", big)
+        assert f"binary {digest}: {len(image)} bytes" in garden("binaries")
+        store = re.search(r"owned by ([0-9a-f]{32})", garden("spaces"))[1]
+        assert owned(store) == 1
+        assert "exited with 0" in garden("start", "-w", "30", digest, "big")
+
+        # What a push refuses: a piece that does not begin a binary with none
+        # begun, one out of order, one past the total, a total past what a
+        # cell may start with. A refused push leaves no binary and no Space.
+        with socket.socket(socket.AF_UNIX) as port:
+            port.connect(str(build / (name + ".sock")))
+            other = bytes([7]) * (PIECE + 4096)
+            assert piece(port, len(other), PIECE, other[PIECE:]) == SYS_E_INVALID
+            assert piece(port, len(other), 0, other[:PIECE]) == MORE
+            assert piece(port, len(other), 4096, other[PIECE:]) == SYS_E_INVALID
+            assert piece(port, len(other), PIECE, other[PIECE:]) == SYS_E_INVALID  # that push ended
+            assert piece(port, len(other), 0, other[:PIECE]) == MORE
+            assert piece(port, len(other), PIECE, other[PIECE:] + b"x") == SYS_E_INVALID
+            assert piece(port, 512 * (2 << 20), 0, other[:4096]) == INIT_E_TOOBIG
+            # One begun and left: the next takes its place.
+            assert piece(port, len(other), 0, other[:PIECE]) == MORE
+            assert piece(port, 3, 0, b"abc") == 0
+        listing = garden("binaries")
+        assert hashlib.sha256(b"abc").hexdigest() in listing and "2 binaries" in listing, listing
+        assert owned(store) == 2
+
+        # A push is committed where it is stored: the VM killed, the store
+        # verified, and the binary starts from the store on the next boot.
+        os.kill(int((build / (name + ".pid")).read_text()), signal.SIGKILL)
+        time.sleep(1)
+        subprocess.run([build / "storeverify", disk], check=True, capture_output=True)
+        boot()
+        assert f"binary {digest}: {len(image)} bytes" in garden("binaries")
+        assert "exited with 0" in garden("start", "-w", "30", digest, "big")
+
+        # A root with a role of more than 1 MiB, the gateway that answers here.
+        staged = garden("stage", "sv=_build/sv", "init=_build/apps/init.bin", f"gateway={gateway}")
+        rooted = re.search(r"staged the root ([0-9a-f]{64})", staged)[1]
+        assert "it is current and good" in garden("activate", rooted)
+        role = hashlib.sha256(gateway.read_bytes()).hexdigest()
+        assert f"binary {role}: {gateway.stat().st_size} bytes" in garden("binaries")
+        assert "exited with 0" in garden("start", "-w", "30", digest, "big")
+
+        # Collected once nothing names it, and its Space with it.
+        before = owned(store)
+        garden("unpin", "app/big")
+        assert "2 binaries deleted" in garden("collect")  # the big one, and abc
+        listing = garden("binaries")
+        assert digest not in listing and role in listing, listing
+        assert owned(store) == before - 2
+        assert "runs big" not in garden("start", digest, "big", check=False)
+        garden("halt")
+        subprocess.run([build / "storeverify", disk], check=True, capture_output=True)
+        print("A binary of 3 MiB was pushed in pieces, started, kept across a killed VM and "
+              "collected with its Space. A root booted with a gateway of 2 MiB.")
+    finally:
+        garden("halt", check=False)
+        for extension in (".store.img", ".sock", ".pid"):
+            (build / (name + extension)).unlink(missing_ok=True)
