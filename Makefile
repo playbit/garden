@@ -707,7 +707,23 @@ SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
-$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile
+# A program names each resource by the digest and length its declaration
+# binds, and init starts it only with bytes of that digest. So a declaration
+# in src/ binds each file of the catalog in src/ as it is, or init refuses
+# every program that names the file. Checked before the catalog is written
+# and after each change in src/. The web target's shader is bound by its
+# own rule, above.
+$(B)/system-assets.ok: $(SRC_TREE) Makefile
+	@mkdir -p $(@D)
+	@shasum -a 256 $(filter src/%,$(SYSTEM_ASSETS)) | while read -r digest file; do \
+	  bound="= v1 \"$$digest\" $$(($$(wc -c < "$$file")))"; \
+	  grep -rqF --include='*.g' -e "$$bound" src && continue; \
+	  echo "Makefile: $$file: no declaration in src/ binds it as it is, $$bound, and init would refuse each program that names other bytes than the image's catalog. Its declarations:" >&2; \
+	  grep -rnF --include='*.g' -e "\"$${file#src/}\"" src >&2; \
+	  exit 1; \
+	done
+	@touch $@
+$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile | $(B)/system-assets.ok
 	@mkdir -p $(@D)
 	@python3 tools/system-assets.py $@.tmp $(SYSTEM_ASSETS)
 	@mv $@.tmp $@

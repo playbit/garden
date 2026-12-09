@@ -411,7 +411,10 @@ Write a new declaration without one. Importing text into the source graph
 binds each of its declarations from the file at its path, and an export
 writes the bound form back. [Local G source resources](running.md#local-g-source-resources).
 A tool that generates the file can write the binding itself, as
-`tools/ui-assets/inter.py` does for `FONT`.
+`tools/ui-assets/inter.py` does for `FONT`. `make` does read the files of
+the image's catalog, the Makefile's `SYSTEM_ASSETS`, and stops when no
+declaration in `src/` binds one as it is, since init would refuse every
+program that binds its older bytes.
 
 **Value.** A resource is a `str`, a read-only `slice byte`, wherever its
 name is used: index it, slice it, take its `len`, loop over it, pass it, or
