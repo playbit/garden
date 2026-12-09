@@ -1284,6 +1284,9 @@ void attachment_sent(struct cell* c, struct cap* k, const struct msg_cap* sent) 
  * during the offer is released (refused_in_send). */
 static void send_done_with(
     struct cell* c, struct cap* const* sent, const struct msg_cap* caps, int64_t n) {
+    if (refused_in_send.seq != 0) {
+        sv_die("bug: a send done with while its message is still offered");
+    }
     for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS */
         attachment_sent(c, sent[i], &caps[i]);
     }
@@ -1292,6 +1295,32 @@ static void send_done_with(
         loan_return(&refused_in_send.caps[i].claim);
     }
     refused_in_send.count = 0;
+}
+
+/* The message m, just queued, offered to the peer endpoint's takers: its
+ * Space capabilities paid for by c's share while they travel, before the
+ * offer, which may move each to its taker's (sv/cap.h, struct message,
+ * payer), and what a taker refuses of it kept for send_done_with
+ * (refused_in_send). The objects paid, for a send refused after all. */
+static uint32_t offer_paid(
+    struct cell*          c,
+    struct message*       m,
+    struct cap* const*    sent,
+    const struct msg_cap* caps,
+    int64_t               n,
+    uint32_t              peer) {
+    if (refused_in_send.seq != 0 || refused_in_send.count != 0) {
+        sv_die("bug: a send offered while another's refusals were kept");
+    }
+    uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
+    if (share_pay(cell_share(c), cost) < 0) {
+        sv_die("bug: a send's room in its share, counted by read_handles, was not");
+    }
+    m->payer = c->charged;
+    refused_in_send.seq = m->seq;
+    cell_offer(peer);
+    refused_in_send.seq = 0;
+    return cost;
 }
 
 /* MSG_SEND (docs/mailbox.md 3, 5): the payload at b (c bytes) and the e
@@ -1350,18 +1379,9 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     if (m == NULL) {
         return SYS_E_FULL;
     }
-    /* Its Space capabilities are paid for by this cell's share while they
-     * travel, before the offer, which may move each to its taker's. */
-    uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
-    if (share_pay(cell_share(c), cost) < 0) {
-        sv_die("bug: a send's room in its share, counted by read_handles, was not");
-    }
-    m->payer = c->charged;
     uint64_t seq = m->seq;
-    refused_in_send.seq = seq;
-    cell_offer(peer);
-    refused_in_send.seq = 0;
-    int64_t result = 0;
+    uint32_t cost = offer_paid(c, m, sent, caps, n, peer);
+    int64_t  result = 0;
     if (q->count != 0 && queue_at(q, q->count - 1)->seq == seq && q->count - 1 >= o->depth) {
         /* Still queued, past the buffer: pending, unless the sender asked
          * for now or has too many pending already, in which case the
