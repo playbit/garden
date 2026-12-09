@@ -28,8 +28,9 @@ BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 # A dot of a secret field (std.ui.latin): Home draws one for each character of an account key that is in view and says none of it.
 DOT = re.compile(r"box at \S+ 5x5 [^\n]*radius 2\.5")
 # The fewest dots the sign-in dialog's field shows of a secret that is
-# wider than it: the field is 246 units and a dot takes 8.
-FIT = 30
+# wider than it: the field is 246 units, 7 of them its padding at each
+# side, and a dot takes 8.
+FIT = (246 - 2 * 7) // 8
 
 
 def valid_account_key(text):

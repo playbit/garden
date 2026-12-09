@@ -545,7 +545,9 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
 -- description whose layout gives a field of many lines, or a line that
 -- has the keys or is scrolled, another room than it was described
 -- with is run once more (std.ui.describe): of eight such fields in a
--- description, a ninth having no room known. A kept block
+-- description, a ninth having no room known. A line whose box hugs
+-- its text has another room at each key that makes the text wider or
+-- narrower, so it is run twice at each. A kept block
 -- (std.ui.memo) with a field of many lines in it is described at
 -- every description, the field's room being known only after it.
 fn field k int, f ref Field, t view byte, boxstyle Box, color u64, hint str, hintcolor u64, coord int, clip (fn int, u32, str -> bool) -> bool = {

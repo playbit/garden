@@ -764,12 +764,17 @@ field of many lines, or a line that has the keys or is scrolled,
 another room than it was described with is run once more, with that
 room and without the keys the first run read: one frame shows the rows
 of the new width and the line scrolled to its caret. The rooms of eight
-such fields are known in a description. A kept block (`std.ui.memo`)
+such fields are known in a description. That second run is a field's
+cost the first time it has the keys, when its box changes, and for a
+line whose box hugs its text at every key that makes the text wider or
+narrower: give a line a width. A kept block (`std.ui.memo`)
 with a field of many lines in it is described at every description.
 What came in is applied in its order, each press and key to the text
 and the scroll as the ones before it left them: a press that follows a
 key within a frame is placed in the text as the key left it, not as
-the frame before showed it.
+the frame before showed it. A frame that read keys reads no press after
+them, so the press waits for the next frame, which has the scroll the
+keys left.
 
 The keys are the Mac's, as `std.ui.edit.key` lists them: a grapheme,
 a word, a row and the whole text by the arrows with Alt and Cmd, Shift
