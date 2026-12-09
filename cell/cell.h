@@ -108,7 +108,10 @@ int64_t cell_display_present(int64_t handle, uint32_t buffer);
  * cell_cap_clone: a second handle to the same object with rights, a
  * subset allowed by the object kind. Requires DUPLICATE. cell_cap_drop: retires
  * the handle, its mappings with it; the last SEND or RECV on an endpoint
- * closes its direction, and a Cell's drop ends the cell. */
+ * closes its direction, and a Cell's drop ends the cell. A negative handle,
+ * which an event carries in place of a capability sv refused the cell
+ * (cell/sys.h, SYS_EVENT_MESSAGE), is none: its drop is 0, so that code
+ * dropping a message's capabilities needs no case for it. */
 int64_t cell_channel_create(uint64_t depth, uint32_t rights0, uint32_t rights1, int64_t* endpoint1);
 int64_t cell_msg_send_attached(
     int64_t                      endpoint,
@@ -335,7 +338,9 @@ int64_t    cell_store_prepared(
 int64_t cell_store_handle(void);
 /* A private, single-writer plain KV indexes immutable child spaces. An
  * empty key selects the unpublished stage for reads, or discards it at
- * finish. Read/hash return the record's logical length or an error. */
+ * finish. Read/hash return the record's logical length or an error. A
+ * negative mount handle, SYS_E_FULL where sv refused the cell the
+ * capability (cell/sys.h, SYS_EVENT_MESSAGE), is the mount's answer. */
 int64_t cell_record_mount(int64_t handle);
 int64_t cell_record_edit(int64_t slot, int64_t off, const uint8_t* bytes, int64_t size);
 int64_t cell_record_edit_read(int64_t slot, int64_t off, uint8_t* dst, int64_t size);
@@ -370,7 +375,10 @@ int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags)
  * SYS_E_BOUNDS for a size with no byte past the prefix, SYS_E_IO for a
  * manifest that cannot be read, KV_E_NOTFOUND for a record with a hole, an
  * extent never written, and KV_E_FORMAT for a Space that is not the record
- * size says; the capability is dropped then, with nothing left mapped. */
+ * size says; the capability is dropped then, with nothing left mapped. A
+ * negative space, SYS_E_FULL where sv refused the cell the capability for
+ * want of an object of its share (cell/sys.h, SYS_EVENT_MESSAGE), is the
+ * answer as it is. */
 int64_t cell_record_grant(const uint8_t* key, int64_t key_size, int64_t* size);
 int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes);
 void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store */
