@@ -185,8 +185,8 @@ global blank Texture
 -- pipeline of the painter's (pipeline).
 fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
   var entries = arr 2 wgpu.BindGroupLayoutEntry
-  entries[0] = wgpu.BindGroupLayoutEntry { 0, wgpu.STAGE_VERTEX + wgpu.STAGE_FRAGMENT, wgpu.BINDING_UNIFORM, 0 }
-  entries[1] = wgpu.BindGroupLayoutEntry { 1, wgpu.STAGE_FRAGMENT, 0, wgpu.SAMPLE_FLOAT }
+  entries[0] = wgpu.BindGroupLayoutEntry { binding = 0, visibility = wgpu.STAGE_VERTEX + wgpu.STAGE_FRAGMENT, buffer = wgpu.BINDING_UNIFORM }
+  entries[1] = wgpu.BindGroupLayoutEntry { binding = 1, visibility = wgpu.STAGE_FRAGMENT, texture = wgpu.SAMPLE_FLOAT }
   var layouts = arr 1 wgpu.BindGroupLayout
   layouts[0] = wgpu.device.createbindgrouplayout g device entries[0..2]
   let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 UNIFORM, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }

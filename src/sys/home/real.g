@@ -6,8 +6,10 @@
 
 -- A request: its kind, the cell or the thread it is about, the full name
 -- it is about, a namespace's, empty for the root; where it reads, a ref,
--- and the second ref of an AskDiff or an AskMerge.
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20
+-- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
+-- operation of the G model's, whose fields are in its slot, cell
+-- (sys.home.llm).
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21
 
 type Ask = rec
   kind RequestKind,
@@ -146,6 +148,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskRun then return gateway.run g name where
   if kind == AskPause then return gateway.pause g (u32 asks[i].cell) asks[i].inc
   if kind == AskResume then return gateway.resume g (u32 asks[i].cell) asks[i].inc
+  if kind == AskOp then return llm.sendop g asks[i].cell
   gateway.source g gateway.SourceHash 0 "" where name "" ""
 }
 
@@ -265,6 +268,7 @@ fn finish result int = {
   if a.kind == AskCompare then compared a.cell result
   if a.kind == AskMerge then merged a.cell result
   if a.kind == AskRun then running name result
+  if a.kind == AskOp then llm.finished a.cell result text[0..text.len] err[0..err.len]
   sharing.answer a result text err
   if a.kind == AskPause || a.kind == AskResume then paused a.cell result
   if cut then print "home: a source operation's output past 65536 bytes was cut\n"

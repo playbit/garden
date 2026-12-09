@@ -459,14 +459,25 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=", "gateway=", "peer=",     "replicator=",  "gpu=",
-    "source=",     "home=",    "quic=",     "quic_client=", "gardenap=",
-    "clipboard=",  "fs=",      "fsclient=", "vault=",       "storeowner="
+    "compositor=", "gateway=", "peer=",        "replicator=", "gpu=",       "source=",
+    "home=",       "quic=",    "quic_client=", "gardenap=",   "clipboard=", "fs=",
+    "fsclient=",   "vault=",   "storeowner=",  "llm="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 /* A role's number is a binary's place on the line, of two digits at most. */
 _Static_assert(SYS_BOOT_BINARIES_MAX <= 100, "a role's number has two digits");
-_Static_assert(ROLE_WORDS * (12 + 2 + 1) < SYS_BOOT_PATH_MAX, "all role words fit");
+/* WORDS's path holds every role word, each with a number of two digits
+ * and a space, and the NUL (give_words): the words' bytes, each counted
+ * once here; a word added to the table changes ROLE_WORDS and stops the
+ * build until it is counted. */
+#define ROLE_WORDS_BYTES                                                                          \
+    (sizeof "compositor=" + sizeof "gateway=" + sizeof "peer=" + sizeof "replicator="             \
+     + sizeof "gpu=" + sizeof "source=" + sizeof "home=" + sizeof "quic=" + sizeof "quic_client=" \
+     + sizeof "gardenap=" + sizeof "clipboard=" + sizeof "fs=" + sizeof "fsclient="               \
+     + sizeof "vault=" + sizeof "storeowner=" + sizeof "llm=" - ROLE_WORDS)
+_Static_assert(ROLE_WORDS == 16, "ROLE_WORDS_BYTES counts every role word");
+_Static_assert(
+    ROLE_WORDS_BYTES + ROLE_WORDS * (2 + 1) + 1 <= SYS_BOOT_PATH_MAX, "all role words fit WORDS");
 
 /* The boot space's object (docs/store.md, "The boot space"), which WORDS
  * carries to init with READ and WRITE. */
@@ -483,9 +494,10 @@ static uint32_t boot_space_object(void) {
 }
 
 /* WORDS: the role words of the line, each a key, a number and a space;
- * binaries, the BINARY messages after it. Bound: ROLE_WORDS words of at
- * most 12 + 2 + 1 bytes fit SYS_BOOT_PATH_MAX, a number that names no
- * binary of a line ending the boot here. */
+ * binaries, the BINARY messages after it. Bound: ROLE_WORDS words, each
+ * with a number of two digits at most, fit SYS_BOOT_PATH_MAX
+ * (ROLE_WORDS_BYTES), a number that names no binary of a line ending the
+ * boot here. */
 static void give_words(const char** envp, uint32_t binaries, uint32_t flags) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
