@@ -63,8 +63,11 @@ close and never ends, and ones that keep one, two and eight credits out.
 | Two credits | 273 (238 to 283) | 366 (335 to 387) |
 | Eight credits | 275 (263 to 305) | 352 (334 to 393) |
 
-Nothing separates them: each is inside the others' spread. So the cell
-keeps one credit out, which is what hearing the close takes.
+Nothing separates one credit from more. For the image each figure is
+inside the others' spread, the standing cell's too, and for the clear
+each credit's is inside the other credits' and under the standing
+cell's. So the cell keeps one credit out, which is what hearing the
+close takes.
 
 The doorbell is what makes one enough. A `gpu` cell that asked for the
 credit again without one, so that the request waited for the cell's

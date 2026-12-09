@@ -169,8 +169,8 @@ static void vouch_refused(const struct end* c) {
  * waited for, saying that nothing moved, which a client with queues may
  * say as often as it likes; the one whose stream is over is heard and
  * not answered. Every note is taken, at once or within NOTES_S: a client
- * whose credit the gpu cell did not ask for again has its ninth pending
- * for good, and a gpu cell that ended has closed the Channel. The count
+ * whose credit the gpu cell did not ask for again has its next note
+ * pending for good, and a gpu cell that ended has closed the Channel. The count
  * of those that were not taken at once. */
 static uint32_t notes(const struct end* made) {
     struct gpu_note n = { .kind = GPU_NOTE_MOVED };

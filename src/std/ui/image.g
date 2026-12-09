@@ -61,7 +61,7 @@ fn draw p Image, w int, h int = {
 -- cell's client from then on. With no stream the answer has neither
 -- end and the reason: the compositor has no gpu cell to ask, the
 -- program asked before, since a client has one stream in its life, or
--- every stream of the gpu cell is taken. Ask before the first frame:
+-- the gpu cell has no place to give. Ask before the first frame:
 -- what the compositor sends meanwhile waits unread.
 fn gpu ch wchan scene.Msg -> wgpu.Grant = {
   let reply, answer = channel wgpu.Grant 1

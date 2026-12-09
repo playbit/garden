@@ -579,14 +579,17 @@ static void event(const struct sys_event* e) {
 
 /* The credits the notes of this turn used, asked for again: one pull a
  * client, for as many notes as came from it, so that what is out on its
- * Channel is MINT_CREDITS again and never more, which sv would refuse
- * and the runtime end this cell for (cell/hcall.c, cell_ring_doorbell).
- * The doorbell is rung at once. The runtime holds at most SYS_CQ_ENTRIES
- * pulls between two doorbells, and a turn of this cell that only reads
- * and spins rings none: a pull a note, left for the next doorbell, was
- * past that bound with three clients' notes in one such stretch. Rung,
- * a turn pushes GPU_STREAMS_MAX at the most, and a client's next note
- * finds its credit. */
+ * Channel is MINT_CREDITS again and never more than was asked for
+ * first. Past SYS_CQ_ENTRIES on an endpoint sv refuses a pull, and the
+ * runtime ends this cell for a refused one (cell/hcall.c,
+ * cell_ring_doorbell). The doorbell is rung at once, so that the
+ * client's next note finds its credit: a turn of this cell that only
+ * reads and spins makes no call, and a pull left for the next one that
+ * does kept that note waiting, 50 us on a draw with its read back
+ * (docs/measurements/ui-gpu-stream.md). It also keeps the pulls pushed
+ * between two doorbells, of which the runtime holds SYS_CQ_ENTRIES at
+ * the most, to one turn's, GPU_STREAMS_MAX at the most, whatever
+ * MINT_CREDITS is. */
 static void renew(void) {
     uint32_t pulls = 0;
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
