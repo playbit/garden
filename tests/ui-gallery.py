@@ -117,7 +117,7 @@ def quiet(name, before, deadline, refused=""):
 
     Nor for twice as long as a frame was waited for here, if that is longer: a display that is slow to draw is as
     slow to rest, and the frame it has begun is not to be taken for none. At the deadline the test ends, and says
-    `refused`: why the display was not taken to rest when it was last asked.
+    `refused`: why the display was not taken to rest at the question before the one this wait is for.
     """
     last, since, slowest = -1, time.monotonic(), 0.0
     while time.monotonic() < deadline:
@@ -151,7 +151,7 @@ def rest(name, before, seconds=20.0):
     message and has taken no turn since before the question. A motion under way draws another frame. A click not
     answered has the cell runnable, or brings it a turn. A frame sv is still writing out is not on the display, and
     the gallery has not heard of it. Then the display is waited for and asked again, until the deadline, where the
-    test says which of these it was.
+    test says which of these it was at the question before.
     """
     deadline = time.monotonic() + seconds
     text = quiet(name, before, deadline)
@@ -163,16 +163,16 @@ def rest(name, before, seconds=20.0):
         text = quiet(name, len(shown), deadline, refused)
         again = FRAME.findall(text)
         if len(again) != len(shown) + 1 or again[-1][3] != shown[-1][3]:
-            refused = f": last asked, it drew {len(again) - len(shown)} frames, the last {again[-1][3]} after {shown[-1][3]}"
+            refused = f": at the question before, the frames it drew were {len(again) - len(shown)}, the last {again[-1][3]} after {shown[-1][3]}"
             continue
         onscreen = ONSCREEN.match(garden("tree", "-n", name).stdout)[1]
         if onscreen != again[-1][0]:
-            refused = f": last asked, it drew frame {again[-1][0]} and shows frame {onscreen}"
+            refused = f": at the question before, it drew frame {again[-1][0]} and showed frame {onscreen}"
             continue
         now = gallery(name)
         if was is not None and was[0] == "waiting" and now == was:
             return text
-        refused = f": last asked, the gallery's cell (its state, its exits) was {was} before and {now} after, not waiting with no turn taken"
+        refused = f": at the question before, the gallery's cell (its state, its exits) was {was} before it and {now} after, not waiting with no turn taken"
 
 
 def point(name, label, click):
@@ -342,7 +342,10 @@ def boot(out):
                 deadline = time.monotonic() + 20.0
                 text = quiet(name, len(FRAME.findall(text)), deadline)
                 while HELD.match(garden("tree", "-n", name).stdout) is None:
-                    text = quiet(name, 0, deadline, ": no frame on it has the button held")
+                    if time.monotonic() > deadline:
+                        sys.exit(f"ui-gallery: FAILED: no frame on the display has the button held after a press on the thumb:\n{console(name)[-2000:]}")
+                    time.sleep(0.05)
+                    text = console(name)
                 if scrolled(name) != was:
                     sys.exit(f"ui-gallery: FAILED: a press on the thumb scrolled the list from {was} to {scrolled(name)}")
                 garden("input", "-n", name, f"move {round(x + w / 2)} {round(y + h / 2) + label}")
