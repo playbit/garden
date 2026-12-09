@@ -1,5 +1,5 @@
--- A large file makes both a durable receipt's verification and CLOSE
--- preparation yield. Retirement must leave the active slot reserved until
+-- A large file makes both CLOSE preparation and a fetched draft's
+-- verification yield. Retirement must leave the active slot reserved until
 -- the request returns.
 fn request owner int, op int, file std.fs.Token, mode int, number u64 -> std.fs.Reply = {
   use std.fs
@@ -13,14 +13,14 @@ fn request owner int, op int, file std.fs.Token, mode int, number u64 -> std.fs.
   sys.fs.handle owner 1 scope q "" gate
 }
 
-fn pending owner int, op int, file std.fs.Token -> std.fs.Status = {
-  let reply = request owner op file (if op == std.fs.CLOSE then std.fs.SYNC else std.fs.READ) 2
+fn pending owner int, file std.fs.Token -> std.fs.Status = {
+  let reply = request owner std.fs.CLOSE file std.fs.SYNC 2
   reply.status
 }
 
-fn retire owner int, slot int, op int, file std.fs.Token = {
+fn retire owner int, slot int, file std.fs.Token = {
   use sys.fs
-  let worker = spawn coro pending owner op file
+  let worker = spawn coro pending owner file
   for _ in 0..32 {
     if fs.files[slot].hashstate == fs.Hashing then break
     yield ()
@@ -36,18 +36,7 @@ fn retire owner int, slot int, op int, file std.fs.Token = {
   assert fs.release next == std.fs.Ok
 }
 
-fn iteratorretain = {
-  use std.fs
-  let list = request 5 fs.LIST (fs.any ()) 0 0
-  assert list.status == fs.Ok
-  let next = request 5 fs.NEXT list.file 0 0
-  assert next.status == fs.Ok
-  let file = sys.fs.slot 5 next.file
-  assert file >= 0 && !sys.fs.files[file].verified
-  retire 5 file fs.RETAIN next.file
-}
-
--- Retain an open file, retire the session while its body hashes, then
+-- Close a draft with SYNC, retire the session while its body hashes, then
 -- release the lease on the final worker notice.
 fn sessionlease = {
   use sys.fs sys.fs.membership.journal
@@ -59,13 +48,15 @@ fn sessionlease = {
   fs.admit table custody std.fs.Attach { rx = inbox, tx = out, acknowledge = true, scope = 1 } std.fs.Ok false (clone notify) (clone done)
   let admission = try recv replies
   assert admission.status == std.fs.Ok
-  try send client std.fs.Request { op = std.fs.OPEN, path = "note", mode = std.fs.READ }
+  try send client std.fs.Request { op = std.fs.OPEN, path = "note", mode = std.fs.WRITE, expected = std.fs.any () }
   let opened = try recv replies
   assert opened.status == std.fs.Ok
-  try send client std.fs.Request { op = std.fs.RETAIN, file = opened.file }
+  let edited = fs.writeat (fs.slot 1 opened.file) (fs.blobs.EXTENT + 1) "z"
+  assert edited.status == std.fs.Ok
+  try send client std.fs.Request { op = std.fs.CLOSE, file = opened.file, mode = std.fs.SYNC, request = std.fs.RequestId { 1, 3 } }
   yield ()
   select {
-    recv replies _ => panic "retention finished without yielding"
+    recv replies _ => panic "the close finished without yielding"
     default => { }
   }
   fs.leases[0].bound = true
@@ -118,9 +109,8 @@ fn main = {
   let slot = sys.fs.slot 2 draft.file
   let edited = sys.fs.writeat slot size "y"
   assert edited.status == fs.Ok
-  retire 2 slot fs.CLOSE draft.file
-  iteratorretain ()
+  retire 2 slot draft.file
   retiretransfer ()
   sessionlease ()
-  print "fs: retired hashing reads and writes released their own slots\n"
+  print "fs: retired hashing writes released their own slots\n"
 }
