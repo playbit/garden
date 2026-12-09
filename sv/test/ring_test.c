@@ -1660,10 +1660,13 @@ struct counts {
     uint32_t holds, senders, receivers, writers, snapshots;
     uint32_t active; /* with WRITE, in a slot that is not a lender's or in a message */
 };
-static struct counts want[SYS_OBJECTS_MAX];
+/* More entries than the model's cells make: each slot's share of the
+ * objects, and sv's own. */
+enum { OBJECTS = 4096 };
+static struct counts want[OBJECTS];
 
 static void count(uint32_t id, uint32_t rights, bool dormant) {
-    CHECK(id < SYS_OBJECTS_MAX && m.objects[id].kind != 0 && rights != 0);
+    CHECK(id < objects_made() && m.objects[id].kind != 0 && rights != 0);
     uint32_t       kind = m.objects[id].kind;
     struct counts* n = &want[id];
     n->holds++;
@@ -1703,7 +1706,10 @@ static void audit(void) {
         }
     }
     uint32_t alive = 0;
-    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) {
+    uint32_t free = objects_room(NULL); /* after a step more, where few were free */
+    uint32_t made = objects_made();
+    CHECK(made <= OBJECTS);
+    for (uint32_t id = 0; id < made; id++) {
         if (m.objects[id].kind == 0)
             continue;
         alive++;
@@ -1730,7 +1736,7 @@ static void audit(void) {
         if (live(c))
             CHECK(c->pending == pending[i] + c->note_count && c->pending <= SYS_SENDS_PENDING_MAX);
     }
-    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) { /* sv's holds of what a blob table binds */
+    for (uint32_t id = 0; id < made; id++) { /* sv's holds of what a blob table binds */
         if (m.objects[id].kind != SYS_OBJ_MEMORY || m.objects[id].bound == 0)
             continue;
         for (uint32_t j = 0; j < SYS_ASSET_OBJECTS_MAX; j++) {
@@ -1740,8 +1746,8 @@ static void audit(void) {
             count((uint32_t)bound, SYS_RIGHT_READ, false);
         }
     }
-    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX - alive);
-    for (uint32_t id = 0; id < SYS_OBJECTS_MAX; id++) {
+    CHECK(free == made - alive);
+    for (uint32_t id = 0; id < made; id++) {
         const struct object* o = &m.objects[id];
         const struct counts* n = &want[id];
         if (o->kind == 0) {
@@ -1850,7 +1856,7 @@ static void boot(void) {
 static void world_make(void) {
     static bool once;
     if (!once) {
-        CHECK(cap_tables_init() == 0 && objects_init() == 0);
+        CHECK(cap_tables_init() == 0 && objects_init() == 0 && mailbox_init() == 0);
         cell_host_isa(UINT64_MAX);
         cell_ram_check();
         cell_ram_share = SHARE_BLOCKS;
@@ -1903,7 +1909,7 @@ static void world_end(void) {
     (void)object_release(m.binary, SYS_RIGHT_READ);
     CHECK(object_unheld(m.binary));
     object_free(m.binary, NULL);
-    CHECK(objects_room(NULL) == SYS_OBJECTS_MAX && memory_owed() == 0 && m.promised == 0);
+    CHECK(objects_room(NULL) == objects_made() && memory_owed() == 0 && m.promised == 0);
     for (uint32_t i = 0; i < CELLS; i++) {
         struct cell*        c = sv_cell(i);
         const struct share* s = &c->share;
