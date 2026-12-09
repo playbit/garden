@@ -849,9 +849,9 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       for b in request.path { push prefix b }
       continue
     }
-    if ready == fs.Ok && source && request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_PUT then {
-      reply = shared.call provider request
-    } else if ready == fs.Ok && source || port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
+    if source then {
+      if ready != fs.Ok then reply.status = ready else if request.op >= fs.SHARE_EXPORT && request.op <= fs.SHARE_PUT then reply = shared.call provider request else reply.status = fs.Denied
+    } else if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
         if port.payload then reply = mapbytes owner info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
