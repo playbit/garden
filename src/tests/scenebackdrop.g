@@ -163,8 +163,9 @@ fn edge scale f32 = {
   assert put (fill 5 0 0 (64 / scale) (f32 H / scale) WHITE)
 }
 
--- How far from the Gaussian asked for a pixel of an edge under glass
--- may be, in hundred-thousandths: twice what the worst was, 442. And
+-- How far from the Gaussian asked for a pixel under glass may be, in
+-- hundred-thousandths: the worst of an edge was 442 and of a corner,
+-- which has the error of each way, 624. And
 -- what two blurs by 8 pixels are one of, the root of the sum of their
 -- squares, which a pane over a pane must be within TOLD of and one
 -- pane must not: one is 7,000 off it.
