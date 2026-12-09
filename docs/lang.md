@@ -421,15 +421,20 @@ of a record constant.
 program reaches in bytewise order, one slot each. Two constants of one
 blob share its slot. `lang assets src <program>` prints each slot's number
 and id. The executable records each slot's id. At start init supplies one
-read-only Memory object. It begins with a length for each slot, eight
-bytes little-endian, and holds the slots' bytes after them in slot order.
-Init checks every slot's bytes against its id. The runtime lends each
-slot as a slice before any global initializer runs. A writable mapping
-ends the cell with `SYS_E_RIGHTS` and one shorter than its lengths say
-with `SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and
-a same-binary spawn inherits its parent's. Init gets the bytes from the
-system image's public catalog, the Makefile's `SYSTEM_ASSETS`, or from the
-source service, which maps them from the file system's public blobs.
+read-only Memory object, a blob catalog: a count, a length and an id for
+each entry, then the entries' bytes
+([layout](source-build.md#executables-with-blob-constants)). When the
+system image's public catalog, the Makefile's `SYSTEM_ASSETS`, holds every
+slot, the program maps that catalog itself. It is copied for no program
+and charged to none, and the program can read all of it: every blob in it
+is public. Otherwise the source service makes a catalog of the
+program's slots from the image's catalog and the file system's public
+blobs, and init checks every entry's bytes against its id. The runtime
+finds each slot in the catalog by its id and lends it as a slice before
+any global initializer runs. A writable mapping ends the cell with
+`SYS_E_RIGHTS`, and a malformed catalog or one that lacks a slot with
+`SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and a
+same-binary spawn inherits its parent's.
 [Executable blobs](file_system.md#blob-constants-in-g)
 
 ```mermaid

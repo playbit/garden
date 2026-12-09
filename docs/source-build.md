@@ -344,21 +344,27 @@ Init can satisfy an entire manifest from the verified image catalog.
 The catalog, `/system-assets`, holds the eight-byte magic `GRNSYS2\0` and a
 u64 entry count, then a u64 length and a 32-byte Blob ID for each entry,
 then the payloads in entry order. Integers are little-endian.
-Otherwise it sends the program's slot ids to Source, 32 bytes each in one
+Init recomputes every entry's Blob ID from its bytes once, at boot. A
+program whose slots the catalog all holds is started with the catalog's
+own Memory. The supervisor keeps that Memory and charges it to no slot,
+and every such program maps the same pages.
+Otherwise init sends the program's slot ids to Source, 32 bytes each in one
 message. Source finds each blob by id in the catalog or among the
-filesystem's public blobs. It returns frozen Memory holding a little-endian
-u64 length for each slot, then each slot's bytes in slot order and page
-padding. Init recomputes each slot's Blob ID from its bytes before handing
+filesystem's public blobs. It returns frozen Memory holding a catalog in
+the same layout, an entry for each slot in slot order, and page
+padding. Init recomputes each entry's Blob ID from its bytes before handing
 the cell a READ handle or binding
 the operator's named catalog entry for the boot. The supervisor checks only
-that the Memory exists, is frozen and holds the length table. The cell's
-runtime checks each length against the mapping. A slot past its end ends
+that the Memory is the image's catalog or frozen, and at least as large as
+the table of a catalog of the program's slots. The cell's
+runtime checks the table against the mapping and finds each slot by its
+id. A malformed table or a missing slot ends
 the cell with `SYS_E_BOUNDS` and a writable mapping with `SYS_E_RIGHTS`.
 Ordinary function spawns
-inherit their executable's blob Memory. A direct start moves the frozen
+inherit their executable's blob Memory. A direct start moves a frozen
 object’s allocation charge from the source service to the target slot after
 admission. A catalog entry charges its single shared allocation to the
-System caller that enrolled it. Ordinary capability moves retain their
+System caller that enrolled it. The image's catalog is charged to no slot. Ordinary capability moves retain their
 original accounting. When an entry is unavailable, its named spawn returns
 that entry’s admission error. Init retries catalog allocations before each boot-line
 program. Once source is running, init tries each entry that needs source once during boot.

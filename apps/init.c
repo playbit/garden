@@ -555,44 +555,24 @@ static int64_t request_assets(const struct cell_asset_manifest* m) {
     return await_service(mine, ASSET_REPLY);
 }
 
-static struct system_assets catalog;
-static int64_t              system_catalog, catalog_size;
+static struct cell_asset_catalog catalog;
+static int64_t                   system_catalog, catalog_size;
 
-/* Public boot files may start before source and its filesystem. Give the
- * child precisely the slots it needs, in the executable's order: a length
- * a slot, then the slots' bytes (cell/sys.h, sys_asset_slot). */
-static int64_t public_assets(const struct cell_asset_manifest* m) {
-    const uint8_t* parts[SYS_ASSETS_MAX];
-    uint64_t       lengths[SYS_ASSETS_MAX];
-    uint64_t       bytes = cell_asset_table_size(m->count);
-    for (uint32_t i = 0; i < m->count; i++) {
-        parts[i] = system_asset(
-            &catalog, m->slots + i * sizeof(struct sys_asset_slot), &lengths[i]);
-        if (!parts[i])
-            return SYS_E_RIGHTS;
-        bytes += lengths[i]; /* the catalog's entries all lie within its one Memory */
+/* Whether the image's catalog holds every slot: such a program starts
+ * before source and its filesystem. */
+static bool public_assets(const struct cell_asset_manifest* m) {
+    for (uint32_t i = 0; i < m->count; i++) { /* Bound: SYS_ASSETS_MAX */
+        uint64_t length;
+        if (!cell_asset(&catalog, m->slots + i * sizeof(struct sys_asset_slot), &length))
+            return false;
     }
-    int64_t mem = cell_mem_create(cell_asset_memory_size(bytes));
-    if (mem < 0)
-        return mem;
-    uint8_t* dst = cell_mem_map(mem, NULL);
-    int64_t  grant = SYS_E_FULL;
-    if (dst) {
-        memcpy(dst, lengths, cell_asset_table_size(m->count));
-        dst += cell_asset_table_size(m->count);
-        for (uint32_t i = 0; i < m->count; i++) {
-            memcpy(dst, parts[i], lengths[i]);
-            dst += lengths[i];
-        }
-        grant = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
-    }
-    drop(mem);
-    return grant;
+    return true;
 }
 
-/* The blob Memory of an image, or zero when it names no blob: from the
- * public catalog, else from source, whose bytes are checked against the
- * image's ids before any cell maps them. */
+/* The blob catalog an image is started with, or zero when it names no
+ * blob: the image's public one itself when it holds every slot, else one
+ * source makes of the slots, whose bytes are checked against the image's
+ * ids before any cell maps them. */
 static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry) {
     struct sys_mem_info        info;
     const uint8_t*             image = cell_mem_map(mem, &info);
@@ -601,9 +581,8 @@ static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry)
         return SYS_E_INVALID;
     if (!m.count)
         return 0;
-    int64_t stock = public_assets(&m);
-    if (stock != SYS_E_RIGHTS)
-        return stock;
+    if (public_assets(&m))
+        return cell_cap_clone(system_catalog, SYS_RIGHT_READ);
     private_program_assets |= catalog_entry;
     int64_t grant = request_assets(&m);
     if (grant < 0)

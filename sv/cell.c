@@ -85,8 +85,15 @@ static _Noreturn void binary_dead(const char* path, const char* what) {
     sv_exit(SV_EXIT_SV_ERROR);
 }
 
-uint32_t cell_system_assets(uint64_t* size) {
-    return host_file_load("/system-assets", size, SYS_MEMORY_SIZE_MAX, true);
+/* The image's blob catalog, or UINT32_MAX: sv's own Memory, which every
+ * program whose blobs it holds maps, charged to none of them. */
+static uint32_t system_assets = UINT32_MAX;
+uint32_t        cell_system_assets(uint64_t* size) {
+    system_assets = host_file_load("/system-assets", size, SYS_MEMORY_SIZE_MAX, true);
+    return system_assets;
+}
+struct object* cell_asset_charged(uint32_t assets) {
+    return assets && assets - 1 != system_assets ? object_at(assets - 1) : NULL;
 }
 
 static uint32_t binary_load(const char* path, uint64_t* size) {
@@ -590,7 +597,7 @@ static bool program_read(struct program_binary* p) {
     if (memcmp(p->interface.magic, SYS_PROGRAM_MAGIC, 8) || p->interface.named > 1
         || p->interface.word[SYS_SPAWN_WORD_MAX - 1] || !cell_assets(image, p->size, &manifest))
         return false;
-    p->asset_table = cell_asset_table_size(manifest.count);
+    p->asset_table = manifest.count ? cell_asset_table_size(manifest.count) : 0;
     return true;
 }
 
@@ -1639,22 +1646,33 @@ static int64_t frozen_asset(struct cell* c, uint64_t handle) {
     return (int64_t)k->object + 1;
 }
 
+/* One plus the Memory a program's blobs are in: the image's catalog, or a
+ * frozen one that only handle names. */
+static int64_t asset_object(struct cell* c, uint64_t handle) {
+    struct cap* k = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
+    if (k && k->object == system_assets)
+        return (k->rights & SYS_RIGHT_READ) ? (int64_t)k->object + 1 : SYS_E_RIGHTS;
+    return frozen_asset(c, handle);
+}
+
 static int64_t program_asset_install(struct cell* c, struct program_binary* p, uint64_t handle) {
-    int64_t asset = frozen_asset(c, handle);
+    int64_t asset = asset_object(c, handle);
     if (asset < 0)
         return asset;
     struct object* o = object_at((uint32_t)asset - 1);
     if (o->size < p->asset_table)
         return SYS_E_BOUNDS;
-    struct share* target = cell_share(c);
-    if (o->owner != c->charged
-        && (target->objects >= SYS_OBJECTS_SHARE
-            || !cell_share_fits(
-                target,
-                (uint64_t)cell_ram_limit(target) * SYS_BLOCK_SIZE,
-                object_memory_charge(o))))
-        return SYS_E_FULL;
-    object_adopt_memory(o, share_of(o->owner), c->charged, target);
+    if (cell_asset_charged((uint32_t)asset)) {
+        struct share* target = cell_share(c);
+        if (o->owner != c->charged
+            && (target->objects >= SYS_OBJECTS_SHARE
+                || !cell_share_fits(
+                    target,
+                    (uint64_t)cell_ram_limit(target) * SYS_BLOCK_SIZE,
+                    object_memory_charge(o))))
+            return SYS_E_FULL;
+        object_adopt_memory(o, share_of(o->owner), c->charged, target);
+    }
     p->assets = (uint32_t)asset;
     object_hold(p->assets - 1, SYS_RIGHT_READ); /* catalog lives for this boot */
     return 0;
@@ -1798,7 +1816,7 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
         return SYS_E_RIGHTS;
     uint32_t assets = 0;
     if (s->d) {
-        int64_t asset = frozen_asset(c, s->d);
+        int64_t asset = asset_object(c, s->d);
         if (asset < 0)
             return asset;
         assets = (uint32_t)asset;
@@ -1808,8 +1826,9 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
         if (!blocks || !image_assets_fit(object_at(mem->object)->host, a.size, assets))
             return SYS_E_INVALID;
         uint32_t limit = a.ram_share ? (uint32_t)(a.ram_share / SYS_BLOCK_SIZE) : cell_ram_share;
-        uint64_t charge = assets ? object_memory_charge(object_at(assets - 1)) : 0;
-        uint64_t bytes;
+        const struct object* bundle = cell_asset_charged(assets);
+        uint64_t             charge = bundle ? object_memory_charge(bundle) : 0;
+        uint64_t             bytes;
         return cell_ram_start_room(blocks, NULL, limit, charge, &bytes);
     }
     int64_t r = sv_cell_start(c, mem->object, &a, boot, sync, heap, store, assets);

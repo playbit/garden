@@ -312,7 +312,7 @@ void cell_host_isa(uint64_t hwcap);
 struct program_binary {
     uint32_t           object, blocks, assets; /* assets = one plus frozen object, if installed */
     int32_t            asset_error;            /* last per-entry refusal reported by init */
-    uint64_t           size, asset_table;      /* bytes of its blob slots' lengths, 0 for none */
+    uint64_t           size, asset_table; /* least bytes of a catalog of its slots, 0 for none */
     struct sys_program interface;
 };
 void     cell_program_load(const char* path);
@@ -374,10 +374,15 @@ void cell_cap_close(struct cell* c, struct cap* k);
  * as a sent one does (docs/mailbox.md 5): its handle there. to has room:
  * a cell that is not running yet, whose first step is free. */
 int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to);
+/* The image's blob catalog, /system-assets, in a Memory object of sv's own,
+ * its bytes at *size: the object's index, or UINT32_MAX without the file. */
+uint32_t cell_system_assets(uint64_t* size);
+/* The Memory a start is charged for its blobs, assets being one plus its
+ * object: NULL for none, and for the image's catalog, which is sv's. */
+struct object* cell_asset_charged(uint32_t assets);
 /* The binary at path in a Memory object of the pool, READ for whoever gets
  * it, its bytes at *size: the object's index. Terminates sv with a message
  * when the file cannot be read or does not fit below the boot info page. */
-uint32_t cell_system_assets(uint64_t* size);
 uint32_t cell_binary_load(const char* path, uint64_t* size);
 /* Wake a parked slot or interrupt the borrowed task it is serving. */
 void cell_wake(struct cell* c);
