@@ -52,6 +52,10 @@ fn grouped id u32 -> std.scene.Node = {
 -- a scroll group of it is under. A fade that changes is one put, of
 -- that group; one that goes to nothing takes the group away and puts
 -- what was under it where the group was, each with the curve it has.
+-- A box that fades with no curve, or with a curve of no duration, has
+-- no place to come in from or go out to, whatever it says of one: its
+-- group is put once, with no curve. One that clips to nothing has no
+-- group of its own for its fade.
 fn fades = {
   use std.scene std.ui
   mode = 42
@@ -72,6 +76,12 @@ fn fades = {
   assert scrolled.parent == (colored 66).parent && scrolled.flags == scene.NODE_SCROLL && scrolled.color == 0 && scrolled.w == 100 && scrolled.radii[0] == 6 && scrolled.radii[3] == 6
   assert deep 67 == 2 && deep 65 == 2 && deep 61 == 1 && deep 69 == 1 && deep 63 == 0 && deep 95 == 1
   assert deep 101 == 1 && deep 103 == 1 && deep 105 == 1
+  assert deep 71 == 2 && deep 72 == 2 && deep 70 == 1
+  let still = (colored 106).parent
+  let slow = (colored 108).parent
+  assert puts still == 1 && ui.sent[int still].outx == 0 && (grouped still).flags == scene.NODE_OPACITY && (grouped still).curve == scene.NoCurve
+  assert puts slow == 1 && ui.sent[int slow].outx == 0 && (grouped slow).flags == scene.NODE_OPACITY && (grouped slow).curve == scene.NoCurve
+  assert (colored 110).parent == (colored 112).parent && (colored 110).h == 0
   let presser = (colored 94).parent
   assert ui.sent[int presser].outx == 40 && (grouped presser).flags == scene.NODE_STATES | scene.NODE_OPACITY
   let square = grouped (colored 69).parent
@@ -131,7 +141,7 @@ fn fades = {
 -- that fades, one that moves, a press, a clip or a scroll group
 -- (fades).
 fn shells = {
-  use std.scene std.ui
+  use std.ui std.scene
   mode = 43
   odd = false
   nofade = false
@@ -165,9 +175,12 @@ fn shells = {
   let rolled = (colored 93).parent
   assert (grouped rolled).flags == scene.NODE_SCROLL && puts rolled == 1 && (grouped rolled).x == 0 && puts (grouped rolled).parent == 2 && ui.sent[int rolled].outx == 0
   let roller = (grouped rolled).parent
-  assert ui.sent[int roller].outx == 40 && puts (colored 88).parent == 1 && puts rolls.parent == 2 && ui.sent[int rolls.parent].outx == 40
+  let inpress = (colored 88).parent
+  assert ui.sent[int roller].outx == 40 && puts inpress == 1 && puts rolls.parent == 2 && ui.sent[int rolls.parent].outx == 40
+  assert ui.sent[int rolls.parent].outy == 20 && (grouped rolls.parent).x == (settled rolls.parent).x + 40 && (grouped rolls.parent).y == (settled rolls.parent).y + 20
   frame ()
   assert count == 0 && ui.sent[int rolled].outx == 0 && ui.sent[int roller].outx == 40 && ui.sent[int rolls.parent].outx == 40
+  assert ui.sent[int inpress].outx == 0 && ui.sent[int inpress].outy == 0 && ui.sent[int rolls.parent].outy == 20
   odd = true
   frame ()
   assert count == 1 && !records[0].remove && records[0].n.kind == scene.Box && records[0].n.color == 78 && records[0].n.parent == mover && untouched mover
@@ -210,6 +223,7 @@ fn shells = {
   assert ui.sent[int bare].outx == 0 && ui.sent[int bare].outy == 0 && ui.sent[int barer].outx == 40 && ui.sent[int barer].outy == 20
   frame ()
   assert ui.sent[int bare].outx == 0 && ui.sent[int bare].outy == 0 && ui.sent[int barer].outx == 40 && ui.sent[int barer].outy == 20
+  assert ui.sent[int cuts].outx == 0 && ui.sent[int cuts].outy == 0 && ui.sent[int comer].outx == 40 && ui.sent[int comer].outy == 20
   late = false
   print "uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in from where its box says\n"
 }
@@ -697,6 +711,18 @@ fn more = {
     ui.box ui.Box { w = 100, h = 20, scroll = true, color = 104 } {
       ui.rect ui.Box { w = 4, h = 40, color = 105 }
     }
+    ui.box ui.Box { w = 100, h = 20, color = 106, fade = 0.5, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 107 }
+    }
+    ui.box ui.Box { w = 100, h = 20, color = 108, fade = 0.5, curve = scene.EaseOut, enterx = 40, exitx = 40 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 109 }
+    }
+    ui.box ui.Box { w = 100, h = 4 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 112 }
+      ui.box ui.Box { w = 100, h = ui.FILL, clip = true, color = 110, fade = 0.5 } {
+        ui.rect ui.Box { w = 4, h = 4, color = 111 }
+      }
+    }
   } else if mode == 43 then {
     ui.box ui.Box { w = 100, h = 40, clip = true, radius = 5, fade = 0.5 } {
       ui.rect ui.Box { w = 10, h = 10, color = 75 }
@@ -711,7 +737,7 @@ fn more = {
     let _ = ui.press 82 ui.Box { w = 100, h = 20, clip = true, color = 82, hover = 99 } { _ =>
       ui.rect ui.Box { w = 10, h = 10, color = 83 }
     }
-    let _ = ui.press 87 ui.Box { w = 100, h = 20, scroll = true, color = 87, hover = 99, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } { _ =>
+    let _ = ui.press 87 ui.Box { w = 100, h = 20, scroll = true, color = 87, hover = 99, curve = scene.EaseOut, duration = 300, enterx = 40, entery = 20, exitx = 40, exity = 20 } { _ =>
       ui.rect ui.Box { w = 10, h = 100, color = 88 }
     }
     ui.box ui.Box { w = 100, h = 40, scroll = true, color = 92, curve = scene.EaseOut, duration = 300, enterx = 40, exitx = 40 } {
