@@ -192,6 +192,8 @@ def extent_recovery(temp):
                 data[pos + 8] ^= 1
             broken = boot(damaged, "", program="fsextentdamage")
             assert "damaged extent rejected and historical pin intact" in broken and "fails its hash" in broken
+            # The reader that mapped the damaged body ended at its first read of the block.
+            assert len(re.findall(r"ended at a load from 0x[0-9a-f]+: block 0 of space [0-9a-f]+ cannot be read here", broken)) == 1, broken[-6000:]
             assert subprocess.run([BUILD / "storeverify", damaged], capture_output=True).returncode != 0
         print(f"extent replacement {name}: {expected}", flush=True)
 
@@ -276,6 +278,7 @@ def main():
                 print(full.group())
             elif marker.startswith("reopened"):
                 assert refused and f"{marker} at {refused}" in log
+                assert "multi-block map complete" in log
             print(marker, flush=True)
             subprocess.run([BUILD / "storeverify", disk], check=True)
             if marker == "durable after seal":

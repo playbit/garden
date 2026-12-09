@@ -740,6 +740,24 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         consume(em, args);
         return;
     }
+    if (strcmp(bi->name, "recordmap") == 0) {
+        /* The length or the error, then the bytes: the capability is the
+         * runtime's from here on, mapped or dropped (cell/record.c). */
+        char size[CX_MAX];
+        char bytes[CX_MAX];
+        char length[CX_MAX];
+        char call[CX_MAX * 3 + 32];
+        xoperand(em, args, may_run(em, at(em, args)->next), v);
+        xemit(em, at(em, args)->next, size);
+        temp_c(em, "const uint8_t*", "(void*)0", bytes);
+        snprintf(call, sizeof call, "cell_record_map(%s, %s, &%s)", v, size, bytes);
+        temp_c(em, "int64_t", call, length);
+        temp_new(em, ntype(em, n), out);
+        eline(em, "%s.r0 = %s < 0 ? %s : 0;", out, length, length);
+        eline(em, "%s.r1 = g_slice_lend(%s, %s < 0 ? 0 : %s);", out, bytes, length, length);
+        consume(em, args);
+        return;
+    }
     if (strncmp(bi->name, "std.replica.", 12) == 0) {
         char values[FN_PARAMS_MAX][CX_MAX];
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
@@ -825,7 +843,13 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         const char* a = values[0];
         const char* b = values[1];
         const char* c = values[2];
-        if (strcmp(bi->name, "recordstage") == 0)
+        if (strcmp(bi->name, "recordgrant") == 0) {
+            /* The size with the capability, the error with None. */
+            eline(em, "%s.r0 = 0;", out);
+            eline(em, "%s.r1.v = cell_record_grant(%s.data, %s.len, &%s.r0);", out, a, a, out);
+            eline(em, "%s.r1.tag = %s.r1.v > 0;", out, out);
+            eline(em, "if (!%s.r1.tag) { %s.r0 = %s.r1.v; %s.r1.v = 0; }", out, out, out, out);
+        } else if (strcmp(bi->name, "recordstage") == 0)
             eline(em, "%s = cell_record_stage(%s);", out, a);
         else if (strcmp(bi->name, "recordedit") == 0)
             eline(em, "%s = cell_record_edit(%s, %s, %s.data, %s.len);", out, a, b, c, c);

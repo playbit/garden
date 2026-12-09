@@ -162,17 +162,20 @@ fn opened owner int, scope int, node int, mode int, expected std.fs.Token, prefi
     reply.info = tree.infoat node history.len
   }
   if !fs.same expected (fs.any ()) && (node < 0 || !fs.same expected reply.info.revision && (mode != fs.EDIT_INFO || target < 0 || !fs.same expected (tree.infoat target history.len).revision)) then reply.status = fs.Conflict
-  if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then reply.status = verifybody i reply.info.blob gate tree.nodes[scope].id
+  if reply.status == fs.Ok && mode != fs.EDIT_INFO && fs.hasblob reply.info then reply.status = verifybody i reply.info.blob gate tree.nodes[scope].id false
   if epocharchive.fence != fs.Ok then reply.status = if mode == fs.READ then epocharchive.fence else fs.Conflict
   if reply.status != fs.Ok then f.owner = 0 else reply.file = f.token
   reply
 }
 
 -- A lazy iterator handle has the same verification and retirement rules as OPEN.
-fn verifybody i int, id std.fs.Digest, gate ref membership.journal.Gate, grant int -> std.fs.Status = {
+-- An open or a read checks the descriptor: the payload's digest was checked
+-- when the blob was sealed, imported or fetched, and the store checks each
+-- block where it is read. A durable receipt hashes the whole body first.
+fn verifybody i int, id std.fs.Digest, gate ref membership.journal.Gate, grant int, whole bool -> std.fs.Status = {
   let f = ref files[i]
   f.hashstate = Hashing
-  let checked = blobs.openpin id (ref f.hashstate)
+  let checked = if whole then blobs.openpin id (ref f.hashstate) else blobs.descriptor id id
   var result = status checked.status
   if checked.status == blobs.Unavailable && membership.journal.current.pinned && f.hashstate != Retired then result = membership.journal.fetchbody gate grant f.token
   let retired = f.hashstate == Retired
@@ -456,6 +459,21 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
   fs.Reply { info = saved.info }
 }
 
+-- A whole body is the client's to map: a capability to the record's own
+-- Space, with the size that names its placement, and no byte read here.
+fn mapbody info std.fs.FileInfo -> std.fs.Reply = {
+  use std.fs
+  let n = load int info.descriptor 8
+  if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
+  if n == 0 then return fs.Reply { info = info }
+  let size, space = recordgrant info.blob
+  if let body = space then {
+    if size != n + blobs.HEADER && size != -(n + blobs.HEADER) then return fs.Reply { status = fs.Damaged }
+    return fs.Reply { info = info, count = size, space = Some body }
+  }
+  fs.Reply { status = status (blobs.failure size) }
+}
+
 -- Every read fills this scratch before the same worker copies it into
 -- its own Memory. There is no suspension point between those operations.
 global mapchunk arr blobs.CHUNK byte
@@ -730,7 +748,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     if access != fs.Ok then return fs.Reply { status = access }
     if selection.status != fs.Ok then return fs.Reply { status = selection.status }
     if !fs.hasblob info then return fs.Reply { status = fs.Missing }
-    let checked = verifybody i info.blob gate grant
+    let checked = verifybody i info.blob gate grant true
     if checked != fs.Ok then return fs.Reply { status = checked }
     if journal.current.pinned then {
       let live = journal.check gate grant false false
@@ -768,9 +786,10 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     if selection.status != fs.Ok then return fs.Reply { status = selection.status }
     if q.op == fs.MAP && !fs.hasblob info then return fs.Reply { status = fs.Missing }
     if !f.verified && fs.hasblob info then {
-      let checked = verifybody i info.blob gate grant
+      let checked = verifybody i info.blob gate grant false
       if checked != fs.Ok then return fs.Reply { status = checked }
     }
+    if q.op == fs.MAP && q.offset == 0 && q.count == 0 then return mapbody info
     if q.op == fs.MAP then return mapbytes owner info q.offset q.count
   }
   if q.op != fs.GET && q.op != fs.PUT then return fs.Reply { status = fs.Invalid }
@@ -834,9 +853,9 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   if ready == fs.Ok && !source then ready = journal.check keeper port.scope port.payload false
   if ready == fs.Ok && !port.payload && !source then ready = resolvescope port.scope scope
   if ready == fs.Ok && port.payload then {
-    let verified, pin = sessionpin owner port.blob
-    ready = verified
-    info = fs.FileInfo { blob = port.blob, descriptor = pin.descriptor }
+    let found = blobs.descriptor port.blob port.blob
+    ready = status found.status
+    info = fs.FileInfo { blob = port.blob, descriptor = found.pin.descriptor }
   }
   var prefix = buffer fs.PART byte
   let admission = ready
@@ -854,7 +873,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     } else if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
       let access = journal.check keeper port.scope port.payload (writable owner request)
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
-        if port.payload then reply = mapbytes owner info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
+        if port.payload && request.offset == 0 && request.count == 0 then reply = mapbody info else if port.payload then reply = mapbytes owner info request.offset request.count else reply = handle owner port.scope scope request prefix keeper
       }
       if keeper.owner != 0 && !authorized owner then {
         keeper.retired = true
@@ -903,7 +922,7 @@ fn authorized owner int -> bool = {
   i >= 0 && leases[i].phase != Retired
 }
 
--- Retained revisions and payload grants can be read without a file handle.
+-- A retained or saved revision is hashed whole without a file handle.
 -- A directly mounted worker without a session table still yields between blocks.
 fn sessionpin owner int, id std.fs.Digest -> std.fs.Status, blobs.Pin = {
   var active = Idle

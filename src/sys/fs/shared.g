@@ -105,7 +105,7 @@ fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Statu
 -- the q.count bytes of q.memory, which must be that blob, and SHARE_EXPORT
 -- also uploads them. SHARE_FETCH gets a blob this instance lacks from the
 -- provider. SHARE_MAP maps one it has. The receipt marks a blob as public.
--- A public blob is at most MAP_MAX bytes, what a map gives whole.
+-- A public blob is at most MAP_MAX bytes, what SHARE_MAP copies whole.
 fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   use std.fs
   let id = q.digest

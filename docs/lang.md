@@ -455,7 +455,7 @@ the code hash of every definition that uses the constant.
 | Blob rule | Limit and failure |
 |---|---|
 | Slots | 120 distinct blobs in one program, so that its ids fit one message. More is `E004` when the program is built. A program shared or installed by hash reaches at most 120 together with the programs it names. |
-| Bytes | All slots of a program share one read-only mapping. A public blob is at most 536,870,848 bytes, what the file system maps whole. [Memory bounds it sooner](file_system.md#blob-constants-in-g). |
+| Bytes | All slots of a program share one read-only mapping. A public blob is at most 536,870,848 bytes, what the file system copies whole into one Memory. [Memory bounds it sooner](file_system.md#blob-constants-in-g). |
 
 ### Zero values
 
@@ -919,6 +919,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `recordhashstep slot key off size state` | `int` | Hash up to 2 MiB of the range per call. Use a private edit slot and empty key, or slot −1 and a retained key. Start with 40 zero bytes and keep the source and range fixed between calls. Returns cumulative bytes hashed or a negative error. At completion the first 32 state bytes hold the digest. |
 | `recordpublish key` | `int` | Publish the private stage and its index entry with an ordinary local commit. A 32-byte key selects the record. |
 | `recordfinish key` | `int` | Empty key discards the stage. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
+| `recordgrant key` | `int, opt cap Space` | A capability to the Space of the retained record with the 32-byte key, for another cell to map: READ and TRANSFER alone. With it, the record's size, negative for a record kept as extents. With `None`, a negative space/KV error. |
+| `recordmap space size` | `int, str` | Map the record that `space` names, as `recordgrant` gave it with `size`: its bytes from byte 64 on, read-only, each 2 MiB block loaded at its first read and shared with every cell that maps it. Nothing is copied. The call consumes the capability and the bytes stay mapped until the cell ends. Zero and the bytes, or a negative error and none: no run of free windows that long or no object left for an extent, a record with an extent never written, or a Space that is not the record `size` says. Reading a block the store cannot verify ends the cell. |
 | `sha256 bytes` | `arr 32 byte` | SHA-256 of a `str`. |
 | `std.display.info T d` | `opt T` | Read mode and last frame from a Display into a fixed-size flat, handle-free 40-byte `T` with the layout of `sys_display_info`. Refusal gives `None`. |
 | `std.atomic.load T bytes off` | `T` | Read an integer of type `T` from a `str` in one [atomic](#atomics) step. |

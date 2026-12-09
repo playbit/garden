@@ -1,5 +1,6 @@
--- A large file makes both OPEN verification and CLOSE preparation yield.
--- Retirement must leave the active slot reserved until the request returns.
+-- A large file makes both a durable receipt's verification and CLOSE
+-- preparation yield. Retirement must leave the active slot reserved until
+-- the request returns.
 fn request owner int, op int, file std.fs.Token, mode int, number u64 -> std.fs.Reply = {
   use std.fs
   var q = fs.Request { op = op, file = file, mode = mode, request = fs.RequestId { 1, number } }
@@ -7,7 +8,6 @@ fn request owner int, op int, file std.fs.Token, mode int, number u64 -> std.fs.
     q.expected = fs.any ()
     q.path = "note"
   }
-  if op == fs.GET || op == fs.MAP then q.count = 1
   var scope = 0
   var gate = sys.fs.membership.journal.Gate { }
   sys.fs.handle owner 1 scope q "" gate
@@ -36,7 +36,7 @@ fn retire owner int, slot int, op int, file std.fs.Token = {
   assert fs.release next == std.fs.Ok
 }
 
-fn iteratorread op int = {
+fn iteratorretain = {
   use std.fs
   let list = request 5 fs.LIST (fs.any ()) 0 0
   assert list.status == fs.Ok
@@ -44,10 +44,10 @@ fn iteratorread op int = {
   assert next.status == fs.Ok
   let file = sys.fs.slot 5 next.file
   assert file >= 0 && !sys.fs.files[file].verified
-  retire 5 file op next.file
+  retire 5 file fs.RETAIN next.file
 }
 
--- Map an already verified file, retire the session during its copy, then
+-- Retain an open file, retire the session while its body hashes, then
 -- release the lease on the final worker notice.
 fn sessionlease = {
   use sys.fs sys.fs.membership.journal
@@ -62,10 +62,10 @@ fn sessionlease = {
   try send client std.fs.Request { op = std.fs.OPEN, path = "note", mode = std.fs.READ }
   let opened = try recv replies
   assert opened.status == std.fs.Ok
-  try send client std.fs.Request { op = std.fs.MAP, file = opened.file }
+  try send client std.fs.Request { op = std.fs.RETAIN, file = opened.file }
   yield ()
   select {
-    recv replies _ => panic "whole-file map finished without yielding"
+    recv replies _ => panic "retention finished without yielding"
     default => { }
   }
   fs.leases[0].bound = true
@@ -74,7 +74,6 @@ fn sessionlease = {
   assert fs.leases[0].owner == 1 && fs.leases[0].phase == fs.Retired && !fs.authorized 1
   var refused = try recv replies
   assert refused.status == std.fs.Denied
-  if let _ = refused.memory then panic "retired map returned a Memory"
   let slot = try recv done
   assert slot == 0 && fs.finish table slot == 0 && fs.leases[0].owner == 0
   drop client
@@ -120,8 +119,7 @@ fn main = {
   let edited = sys.fs.writeat slot size "y"
   assert edited.status == fs.Ok
   retire 2 slot fs.CLOSE draft.file
-  retire 3 0 fs.OPEN (fs.any ())
-  for n in 0..3 { iteratorread (if n == 0 then fs.GET else if n == 1 then fs.MAP else fs.RETAIN) }
+  iteratorretain ()
   retiretransfer ()
   sessionlease ()
   print "fs: retired hashing reads and writes released their own slots\n"

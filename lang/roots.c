@@ -2864,6 +2864,14 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         xwalk(st, args, P_VALUE | P_MOVE, &xa[0]);
         return;
     }
+    if (!strcmp(bi->name, "recordmap")) {
+        /* Decision: the bytes are mapped until the cell ends, so they are
+         * static data, and the handle is the runtime's: moved in. */
+        xwalk(st, args, P_VALUE | P_MOVE, &xa[0]);
+        xwalk(st, at(st, args)->next, P_VALUE, &xa[1]);
+        out->root = root_of(R_STATIC, 0);
+        return;
+    }
     if (!strncmp(bi->name, "std.mailbox.", 12) || !strncmp(bi->name, "std.replica.", 12)
         || !strcmp(bi->name, "recordread") || !strcmp(bi->name, "recordhash")
         || !strcmp(bi->name, "recordhashstep"))

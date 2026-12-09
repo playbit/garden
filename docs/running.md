@@ -657,13 +657,27 @@ the private archive. With `fsclient=`, init hands just that cell a root
 endpoint. Adding `fspayload=<64 hexadecimal digits>` selects a retained
 Blob ID and grants the client a map-only session. A root holder can also
 delegate such a session with `std.fs.pin`. Both `session` and `pin` return an
-admission status and an optional session. A pin verifies its selected body
+admission status and an optional session. A pin checks its blob's descriptor
 before admission. A session has one owner. Lend the same session by reference
 or move it to the next owner. Obtain a fresh session for an independent
 caller. An overlapping call returns `Busy`. A send or receive with uncertain
 delivery retires that session and releases its handles. Reconnect through the
 root and use `recover` for a close, move, copy or delete whose reply was lost. A payload-only caller
 can obtain a fresh grant from its issuer.
+
+`tests.fsmap` times two cells that each pin and map one 36,174,296-byte
+file whole and read 256 KiB of it. A disk's first boot writes the file and
+ends. Each later boot prints the time of every step.
+
+```sh
+truncate -s 1G _build/fsmap.img
+words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/fsmap.g.bin /apps/init.bin"
+boot="console=hvc0 driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/fsmap.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/fsmap.img
+```
+
+[Mapping a whole body](file_system.md#mapping-a-whole-body) · [Measured](measurements/blob-map.md)
 
 Provision disjoint File ID ranges for each writable replica of one filesystem.
 Keep its allocation ledger on the host outside guest disks, backups used for
@@ -764,16 +778,19 @@ publication, including a default-mode move to the same binding. A retry that
 returns its saved receipt uses the original publication. A writer spills its 512 KiB inline buffer into private 16 MiB
 extents. Inline reads and writes return at most 256 bytes per request.
 Use `std.fs.writememory` and `std.fs.maprange` for windows up to 2 MiB.
-An empty writer also accepts a whole-body Memory gift at close. Whole-body
-close and map retain their 536,870,848-byte limit. A larger mapping
-returns `Full` and the reader can request ranges on the same pin. A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
+An empty writer also accepts a whole-body Memory gift at close, of at
+most 536,870,848 bytes. A whole-body map answers `Full` for a body longer
+than the cell's free windows, where the reader can request ranges on the
+same pin, and when the cell or the filesystem has
+[no object left for it](file_system.md#mapping-a-whole-body). A mount epoch and generation together identify a revision, including on a writable clone. Writes start with an empty private body and
 zero-fill gaps. To append, read a pinned base, stage its bytes and suffix,
 and pass its revision at open. A competing publication makes close return
 `Conflict`. Use distinct nonzero (client, sequence) pairs for successful
 mutations under the same grant root. Reconnect under that root to recover
 the exact saved revision. The service selects the receipt namespace from
-the granted File ID when admitting the session. A read-only mapping contains
-zero padding to a page boundary. Its descriptor supplies the logical byte length.
+the granted File ID when admitting the session. A range's Memory contains
+zero padding to a page boundary, and its reply supplies the byte count. A
+whole-body mapping has the body's exact length.
 
 ### Multi-extent local blobs
 
