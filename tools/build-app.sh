@@ -193,6 +193,16 @@ if [ -z "$sdk" ]; then
   [ -z "$newer" ] || die "$newer is newer than $record, as after a build that did not finish: $cure"
   newer="$(find $APP_WATCH -not -name '.*' -newer "$since" 2> /dev/null | head -n 1)"
   [ -z "$newer" ] || die "$newer changed since the whole build that wrote $record began: $cure"
+  # Init starts a program only with the bytes it binds, from the catalog
+  # in the image (Makefile, SYSTEM_ASSETS). After one of its files changed,
+  # a program that binds the new bytes starts only on an image the whole
+  # build made since, which also checks the binding. With no catalog there
+  # is no image yet to be behind.
+  catalog=$b/system-assets
+  if [ -f "$catalog" ]; then
+    newer="$(find $SYSTEM_ASSETS -newer "$catalog" 2> /dev/null | head -n 1)"
+    [ -z "$newer" ] || die "$newer changed since make wrote the image's catalog, $catalog: run make, the whole build, which checks the file's binding and builds the image again"
+  fi
 else
   # By itself. The tree and the directory are made whole paths before the
   # script enters the SDK, whose record names what it holds from there.

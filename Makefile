@@ -410,10 +410,11 @@ APP_OBJCOPY := $(OBJCOPY)
 APP_START := 0000000040000000
 # What the script refuses to run after a change of: this file, the sources
 # of the runtime and the compiler, and what the compiler's tests read
-# beside them (_build/lang.ok).
+# beside them (_build/lang.ok). It also refuses after a change of one of
+# SYSTEM_ASSETS, until make has written the image's catalog again.
 APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS)
 APP_BACKEND := $(B)/app-backend
-APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH
+APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH SYSTEM_ASSETS
 # When this make began, for the record to say: a source saved while the
 # build runs, after its object was made, is older than the record and
 # newer than this.

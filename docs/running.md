@@ -64,7 +64,10 @@ Run `gmake test-lang-docs` locally to check the G examples in
 guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
 `gmake _build/app.env` rebuilds the prerequisites and tests needed for
-one-app builds even if another app prevents a full build.
+one-app builds even if another app prevents a full build. After a file of
+the image's catalog (the Makefile's `SYSTEM_ASSETS`) changes,
+`tools/build-app.sh` refuses until a full `gmake` has checked its binding
+and written the catalog again.
 
 ```sh
 tools/build-app.sh tests/hello.c       # _build/tests/hello.bin
