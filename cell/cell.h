@@ -258,11 +258,35 @@ uint64_t cell_space_reserve(int64_t handle, uint64_t count);
 int64_t  cell_space_map_at(
     int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info);
 void cell_space_unmap(int64_t handle);
-/* count slots at va, of a run reserved for the handle from and with no
- * block in them, are the handle to's from here on: one run for a record
- * whose extents are spaces of their own, side by side (cell/record.c,
- * cell_record_map). */
-void cell_space_hand(uint64_t va, uint64_t count, int64_t from, int64_t to);
+/* A body kept as count spaces side by side, each of each blocks and the
+ * body blocks long in all, the last space's blocks past it left out: a
+ * run of addresses in the extent range (cell/sys.h, SYS_EXTENT_VA), at
+ * *va, that lasts until the cell ends. Nothing is opened or mapped here.
+ * A touch of an extent that is not open opens its space, whose id is the
+ * two words at ids[2 * i], under owner, and maps its blocks with owner's rights, in the fault
+ * handler; with CELL_EXTENTS_OPEN_MAX open, or when sv has no object or window left for one more,
+ * the extent opened longest ago is closed first, and its blocks leave the block pool with their
+ * last window. So a body of any length takes at most that many objects and that many times each
+ * windows. ids is read at every such touch and must be memory that never
+ * faults, cell RAM or a mapped Memory object, and stay; the id of a body
+ * of one space is copied. An extent sv will not open or map, or one that
+ * is not each blocks, ends the cell at the touch with a line that says
+ * which, then the fault record. 0, or SYS_E_FULL with
+ * CELL_EXTENT_RUNS_MAX bodies kept or no run of addresses left. */
+/* 64 extents of 16 MiB are a GiB mapped at once, the least block pool
+ * (cell/sys.h, SYS_BLOCK_POOL_LEAST): a body the pool holds whole is read
+ * again with no load. They are half the objects of a slot
+ * (SYS_OBJECTS_SHARE) and a quarter of a cell's windows. */
+#define CELL_EXTENTS_OPEN_MAX 64
+/* A program's blob slots (SYS_ASSETS_MAX, 120) and a few bodies more. */
+#define CELL_EXTENT_RUNS_MAX 128
+int64_t cell_space_extents(
+    int64_t         owner,
+    const uint64_t* ids,
+    uint64_t        count,
+    uint64_t        each,
+    uint64_t        blocks,
+    uint64_t*       va);
 /* The same mapping at the committed revision (docs/kvr.md 2): read-only
  * whatever the handle's rights and pinned there; SYS_EVENT_REVISION on
  * the completion queue says when the space committed a newer one, which
@@ -486,6 +510,7 @@ extern volatile _Bool cell_handling_fault;
 void                  cell_stack_init(void);
 int64_t               cell_stack_fault(uint64_t far);
 int64_t               cell_space_fault(uint64_t far, uint32_t write);
+int64_t               cell_extent_fault(uint64_t far, uint32_t write);
 
 extern int64_t cell_heap;
 void           cell_heap_init(int64_t handle);
