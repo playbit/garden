@@ -589,8 +589,6 @@ int graph_session_put(struct graph* g, const struct session* s) {
         return 0;
     }
     int64_t r = kv_put(g->s, w, key, session_key(key, s->name), v, SESSION_HEAD + ref_len);
-    if (r >= 0 && g->save_assets && !g->save_assets(g, w, s))
-        r = -1;
     if (r < 0 || kv_commit(g->s, w) < 0) {
         out_printf(
             g->err, "lang: the store refused the session %s (%lld)\n", s->name, (long long)r);
@@ -1442,8 +1440,6 @@ int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32
      * input. Admit only a canonical tree the next operation can read. */
     if (!model_from_unit(g, g->m, FMT_STORED))
         return 0;
-    if (u->asset_count)
-        return graph_edit_read(g, 1) == 0 && graph_mirror_valid(g, 0);
     return unit_make(g) && parse(u) == 0;
 }
 
@@ -1524,47 +1520,8 @@ int graph_edit_read(struct graph* g, int resolve) {
     return 0;
 }
 
-/* The mirror reads every nonhidden directory as a G namespace and
- * distinguishes resource leaves from source files by their exact suffix. */
-static int mirror_asset_path(const char* path) {
-    const char* part = path;
-    const char* slash;
-    uint32_t    depth = 0;
-    while ((slash = strchr(part, '/')) != NULL) {
-        uint32_t len = (uint32_t)(slash - part);
-        if (++depth > NS_DEPTH_MAX || !ns_word((const uint8_t*)part, len)
-            || (depth == 1 && len == 7 && memcmp(part, "prelude", 7) == 0))
-            return 0;
-        part = slash + 1;
-    }
-    size_t len = strlen(part);
-    return len != 0 && part[0] != '.' && !(len >= 2 && strcmp(part + len - 2, ".g") == 0);
-}
-
-/* Host discovery counts every directory before tree_finish removes those
- * holding only raw files. Use that same budget, including shared prefixes.
- * The scratch namespaces and their names end with this check. */
-static int mirror_directories(struct unit* u, char paths[][ASSET_PATH_MAX + 1]) {
-    uint32_t namespaces = u->ns_count;
-    uint32_t names = u->paths_len;
-    uint32_t ns = NS_ROOT;
-    for (uint32_t i = 0; ns && i < u->asset_count; i++) {
-        ns = NS_ROOT;
-        const char* part = paths[i];
-        const char* slash;
-        while ((slash = strchr(part, '/')) != NULL) {
-            ns = tree_ns(u, ns, part, (uint32_t)(slash - part), paths[i]);
-            if (!ns)
-                break;
-            part = slash + 1;
-        }
-    }
-    tree_trim(u, namespaces, names);
-    return ns != 0;
-}
-
 /* A mirror import frames one complete file, including its UTF-8 path and
- * zero padding. Bindings can advertise lengths much larger than the stream. */
+ * zero padding. */
 static int mirror_charge(uint64_t* total, size_t path, uint64_t bytes) {
     if (bytes > SOURCE_IMPORT_MAX)
         return 0;
@@ -1582,77 +1539,19 @@ static void binary_path(
     strcat(path, ".binary.g");
 }
 
-/* A resource and a namespace can both need a directory of the same name.
- * Only leaves must be distinct from all directories. Two declarations for
- * the same leaf may coexist when they select the same bytes. */
-int graph_mirror_valid(struct graph* g, int exporting) {
+/* A mirror is every namespace's file and a .binary.g file a binary
+ * namespace, each framed within one import. */
+int graph_mirror_valid(struct graph* g) {
     struct unit* u = &g->u;
-    /* No rendering is live. Decode each declaration once into its own slot. */
-    _Static_assert(RESOURCES_MAX * (ASSET_PATH_MAX + 1u) <= OUT_MAX, "asset path scratch");
-    char (*paths)[ASSET_PATH_MAX + 1] = (void*)u->out;
-    uint64_t bytes = 0;
-    for (uint32_t f = 0; f < u->file_count; f++) {
-        for (uint32_t n = u->files[f].entries; n; n = u->nodes[n].next) {
-            const struct node* def = &u->nodes[n];
-            if (def->kind == N_RESOURCE
-                && (!asset_path(u, def, paths[def->b]) || !mirror_asset_path(paths[def->b])))
-            {
-                out_put(g->err, "source: unsupported mirror asset path\n");
-                return 0;
-            }
-        }
-    }
-    for (uint32_t i = 0; i < u->asset_count; i++) {
-        const char* path = paths[i];
-        size_t      len = strlen(path);
-        int         seen = 0;
-        /* Canonical G files all end in .g, which a resource leaf cannot. */
-        for (uint32_t f = 0; f < u->file_count; f++) {
-            const char* file = u->paths + u->files[f].path;
-            if (strncmp(file, path, len) == 0 && file[len] == '/') {
-                out_printf(g->err, "source: mirror file %s is also a directory\n", path);
-                return 0;
-            }
-        }
-        for (uint32_t j = 0; j < u->asset_count; j++) {
-            if (strncmp(paths[j], path, len) != 0)
-                continue;
-            if (paths[j][len] == '/') {
-                out_printf(g->err, "source: mirror file %s is also a directory\n", path);
-                return 0;
-            }
-            const struct asset_binding *a = &u->assets[i], *b = &u->assets[j];
-            if (paths[j][len] != 0)
-                continue;
-            if (exporting && (a->length != b->length || memcmp(a->digest, b->digest, 32))) {
-                out_printf(g->err, "source: mirror file %s has conflicting revisions\n", path);
-                return 0;
-            }
-            if (j < i)
-                seen = 1;
-        }
-        if (!seen && !mirror_charge(&bytes, len, u->assets[i].length))
-            goto large;
-    }
+    uint64_t     bytes = 0;
     for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
         if (!u->nss[n].is_binary)
             continue;
         char file[PATH_BYTES + sizeof ".binary.g"];
         binary_path(u, n, file);
-        for (uint32_t i = 0; i < u->asset_count; i++) {
-            size_t len = strlen(paths[i]);
-            if (!strncmp(file, paths[i], len) && file[len] == '/') {
-                out_printf(g->err, "source: mirror file %s is also a directory\n", paths[i]);
-                return 0;
-            }
-        }
         if (!mirror_charge(&bytes, strlen(file), 65))
             goto large;
     }
-    if (!mirror_directories(u, paths))
-        return 0;
-    /* The paths scratch is free. Render the same resolved text as export:
-     * a short declaration grew its digest and length during binding. */
     for (uint32_t f = 0; f < u->file_count; f++) {
         fmt_file(u, f, FMT_SHORT);
         if (u->out_overflow
@@ -1662,9 +1561,7 @@ int graph_mirror_valid(struct graph* g, int exporting) {
     return 1;
 large:
     out_printf(
-        g->err,
-        "source: canonical resource mirror exceeds the %u-byte import limit\n",
-        SOURCE_IMPORT_MAX);
+        g->err, "source: canonical mirror exceeds the %u-byte import limit\n", SOURCE_IMPORT_MAX);
     return 0;
 }
 
@@ -1674,51 +1571,13 @@ int graph_tree_for_commit(struct graph* g, const uint8_t root[32]) {
     int status = graph_tree_read(g, root, 0);
     if (status)
         return status;
-    if (!g->u.asset_count) {
-        uint32_t n = NS_ROOT + 1;
-        while (n < g->u.ns_count && !g->u.nss[n].is_binary)
-            n++;
-        if (n == g->u.ns_count)
-            return 0;
-    }
+    uint32_t n = NS_ROOT + 1;
+    while (n < g->u.ns_count && !g->u.nss[n].is_binary)
+        n++;
+    if (n == g->u.ns_count)
+        return 0;
     resolve_all(g->ck, NULL, NULL);
-    return !g->ck->errors && graph_mirror_valid(g, 0) && check_begin(g->ck, &g->u) == 0 ? 0 : 2;
-}
-
-/* Authoring starts from the physical file named by each declaration. Only
- * freshly supplied text is rebound; stored definitions retain their bytes. */
-static int bind_assets(struct graph* g, const struct session* s, const char* edited_ns) {
-    struct unit* u = &g->u;
-    for (uint32_t f = 0; f < u->file_count; f++) {
-        for (uint32_t n = u->files[f].entries; n; n = u->nodes[n].next) {
-            const struct node* def = &u->nodes[n];
-            if (def->kind != N_RESOURCE)
-                continue;
-            char path[ASSET_PATH_MAX + 1];
-            if (!asset_path(u, def, path) || !mirror_asset_path(path)) {
-                out_put(g->err, "source: unsupported mirror asset path\n");
-                return 0;
-            }
-            char        ns[DEF_STR_MAX], name[DEF_STR_MAX];
-            const char* prefix = edited_ns ? edited_ns : ns_str(u, u->files[f].ns, ns, sizeof ns);
-            const struct tok* t = &u->toks[def->tok];
-            int               size = snprintf(
-                name,
-                sizeof name,
-                "%s%s%.*s",
-                prefix,
-                *prefix ? "." : "",
-                (int)t->len,
-                u->src + t->off);
-            if (size < 0 || (size_t)size >= sizeof name || !g->bind_asset
-                || !g->bind_asset(s->ref, s->name, name, path, &u->assets[def->b]))
-            {
-                out_put(g->err, "source: cannot bind asset under the working-tree grant\n");
-                return 0;
-            }
-        }
-    }
-    return 1;
+    return !g->ck->errors && graph_mirror_valid(g) && check_begin(g->ck, &g->u) == 0 ? 0 : 2;
 }
 
 /* The objects of the unit, parsed and resolved, into the store, those it
@@ -1745,9 +1604,7 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed) {
     } else {
         g->changed = 1;
     }
-    if (g->stage_assets)
-        return g->stage_assets(g, s, root);
-    if (base_changed || g->save_assets || memcmp(root, s->root, 32) != 0) {
+    if (base_changed || memcmp(root, s->root, 32) != 0) {
         memcpy(s->root, root, 32);
         if (!graph_session_put(g, s)) {
             return 2;
@@ -2043,8 +1900,7 @@ int graph_abort(struct graph* g, const char* session) {
     }
     int64_t w = kv_begin_write(g->s, 1);
     if (w < 0 || kv_del(g->s, w, key, session_key(key, session)) < 0
-        || !graph_conflicts_delete(g, w, session) || (g->save_assets && !g->save_assets(g, w, &s))
-        || kv_commit(g->s, w) < 0)
+        || !graph_conflicts_delete(g, w, session) || kv_commit(g->s, w) < 0)
     {
         if (w >= 0) {
             kv_abort(g->s, w);
@@ -2061,8 +1917,7 @@ int graph_abort(struct graph* g, const char* session) {
 /* A text a put or a replace-all brings, parsed alone as a file of the root
  * namespace into g->text, each definition as its author wrote it: 0, or
  * 1 having said why it does not parse, 2 for anything else. */
-static int text_read(
-    struct graph* g, const char* session, const char* path, const char* text, uint32_t len) {
+static int text_read(struct graph* g, const char* text, uint32_t len) {
     struct unit* u = &g->u;
     uint32_t     room = 0;
     run_unit(u, g->unit_mem, 0, g->err);
@@ -2078,11 +1933,6 @@ static int text_read(
     }
     if (parse(u) != 0) {
         return 1;
-    }
-    if (u->asset_count) {
-        struct session s;
-        if (!graph_session_named(g, session, &s) || !bind_assets(g, &s, path))
-            return 2;
     }
     return model_from_unit(g, g->text, FMT_WRITTEN) ? 0 : 2;
 }
@@ -2163,7 +2013,7 @@ static int put(
     uint32_t      len,
     const char*   after) {
     struct session s;
-    int            status = text_read(g, session, path, text, len);
+    int            status = text_read(g, text, len);
     if (status != 0 || text_twice(g, g->text)) {
         return status != 0 ? status : 1;
     }
@@ -2263,7 +2113,7 @@ static uint32_t deleted_line(
 static int replace_all(
     struct graph* g, const char* session, const char* path, const char* text, uint32_t len) {
     struct session s;
-    int            status = text_read(g, session, path, text, len);
+    int            status = text_read(g, text, len);
     if (status != 0) {
         return status;
     }
@@ -2577,12 +2427,7 @@ static int import(
         if (!graph_commit_get(g, g->r0, s.base, &was) || !graph_commit_get(g, g->r0, base, &to)) {
             return 2;
         }
-        int private_dirty = g->private_edits ? g->private_edits(g, &s, NULL) : 0;
-        if (private_dirty < 0)
-            return 2;
-        if (private_dirty || memcmp(s.other, graph_zero_hash, 32) != 0
-            || memcmp(was.root, s.root, 32) != 0)
-        {
+        if (memcmp(s.other, graph_zero_hash, 32) != 0 || memcmp(was.root, s.root, 32) != 0) {
             char a[65];
             char b[65];
             graph_hex(base, a);
@@ -2609,11 +2454,6 @@ static int import(
     if (!graph_source_resolve(g)) {
         return g->ck->errors ? 1 : 2;
     }
-    if (!bind_assets(g, &s, NULL))
-        return 2;
-    /* The staged editor publication clears import conflicts alongside its receipt. */
-    if (g->stage_assets)
-        return graph_session_store(g, &s, base_changed);
     int status = graph_session_store(g, &s, base_changed);
     if (status != 0) {
         return status;
@@ -2679,31 +2519,12 @@ static int commit(
         memset(head, 0, 32);
     }
     int moved = memcmp(head, s.base, 32) != 0;
-    int private_dirty = g->private_edits ? g->private_edits(g, &s, NULL) : 0;
-    if (private_dirty < 0)
-        return 2;
-    struct commit latest;
-    if (moved && has_base && private_dirty
-        && (!graph_commit_get(g, g->r0, head, &latest) || g->private_edits(g, &s, latest.root) < 0))
-        return 2;
     /* a merge session's root may be its base's: it kept that side whole */
     if (has_base && !merging) {
         if (!graph_commit_get(g, g->r0, s.base, &base)) {
             return 2;
         }
         if (memcmp(base.root, s.root, 32) == 0) {
-            /* A different FileRef can bind the same bytes. Checkpoint the
-             * session's private changes without inventing a public commit. */
-            if (private_dirty && g->save_assets) {
-                if (moved) {
-                    memcpy(s.base, head, 32);
-                    memcpy(s.root, latest.root, 32);
-                }
-                if (!graph_session_put(g, &s))
-                    return 2;
-                graph_print_hash(g, s.base);
-                return 0;
-            }
             out_put(g->err, "lang: nothing to commit: the session's root is its base's\n");
             return 2;
         }
@@ -2972,24 +2793,14 @@ int graph_export(
     enum graph_export_kind kind,
     graph_file_fn          file,
     void*                  arg,
-    uint8_t                base[32],
-    uint8_t                tree[32]) {
+    uint8_t                base[32]) {
     struct where w;
     int          status = graph_begin(g) ? where_tree(g, where, 1, &w) : 2;
     if (status != 0) {
         return graph_end(g, status);
     }
-    if (kind == GRAPH_EXPORT_MIRROR) {
-        if (g->u.asset_count && !g->bind_asset) {
-            out_put(
-                g->err, "lang: export resources through the instance's source filesystem grant\n");
-            return graph_end(g, 2);
-        }
-        if (!graph_mirror_valid(g, 1))
-            return graph_end(g, 2);
-    }
-    if (tree)
-        memcpy(tree, w.root, 32);
+    if (kind == GRAPH_EXPORT_MIRROR && !graph_mirror_valid(g))
+        return graph_end(g, 2);
     memcpy(base, w.commit, 32);
     struct unit* u = &g->u;
     for (uint32_t f = 0; f < u->file_count; f++) {

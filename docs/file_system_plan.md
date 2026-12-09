@@ -14,17 +14,15 @@ the existing namespace and blob protocols. [Filesystem specification](file_syste
 | 5. Paired sync | Two explicitly paired instances validate author, scope, birth interval, digest and causal base. Replay after a power cut or lost acknowledgment preserves the namespace and indexes. | [Paired sync and crash recovery](running.md#paired-filesystem-sync) |
 | 6. Retained blobs | The local provider accepts authenticated, resumable uploads. After a durable receipt a fresh, signed-out reader can fetch the verified blob with the publisher offline. Independently verifiable remote ranges remain open. | [Two-store acceptance](../ap/guest.md#retained-blob-acceptance) · [Retention contract](../ap/protocol.md#retained-blobs) |
 
-### G resource integration
+### G blob constants
 
-Source binds a resource declaration to its byte digest and length.
-An editor saves through two durable publications. The file receipt pins
-the saved revision while Source conditionally rebinds its dependents.
-A rebind conflict preserves the file save. Init verifies the executable's
-ordered resource slots before startup. Installing by source hash pins
-the closure after the filesystem retains every exported asset.
-[Save and retry](file_system.md#saving-a-file-and-rebinding-its-dependents) ·
-[Local editing and launch tests](running.md#local-g-source-resources) ·
-[Offline installation](running.md#install-a-resource-bearing-program-offline)
+A G blob constant names a public blob by its Blob ID. A put retains the
+bytes and marks them public on the instance. Init verifies the executable's
+ordered blob slots before startup. Installing by source hash pins
+the closure after the filesystem retains every exported blob.
+[Storing, launch and sharing](file_system.md#blob-constants-in-g) ·
+[Launch tests](running.md#programs-with-blob-constants) ·
+[Offline installation](running.md#install-a-program-with-blob-constants-offline)
 
 ## 7. Share an encrypted filesystem between accounts
 

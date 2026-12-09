@@ -272,7 +272,7 @@ int graph_model_load(struct graph* g, uint32_t n, const uint8_t hash[32]);
  * the renderers. 0, or the status said. */
 int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve);
 /* Whether the resolved canonical unit can be published or exported as one mirror. */
-int graph_mirror_valid(struct graph* g, int exporting);
+int graph_mirror_valid(struct graph* g);
 /* A tree ready for a commit check, with its mirror limits validated. */
 int graph_tree_for_commit(struct graph* g, const uint8_t root[32]);
 /* After graph_tree_read, a read-only build needs just the unit, checker and

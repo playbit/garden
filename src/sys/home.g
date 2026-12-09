@@ -5,7 +5,7 @@
 -- and without a gateway, before it:
 -- run: home: no gateway on the line: the sample's data (sys.home.sample)
 
-resource NOTO_EMOJI "sys/noto-emoji.ttf" = v1 "b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c" 5038236
+const NOTO_EMOJI str = blob "8UcKnREaoXjdjYmsr65AW7ja4nFpeD3grX7r5Sssgpni"
 
 -- The browser has the keys at the start, and the composer once it is
 -- pressed or typed into (docs/home.md 5).

@@ -513,15 +513,14 @@ flowchart LR
   when the move brings a nearer namespace into scope. Export uses the
   shortest unambiguous spelling for resolved definitions.
   The namespace destination must be vacant and outside the subtree. A swap
-  takes three moves through a free name, then one commit. The live mirror
-  transfers moved resource declarations' private bindings with its session root.
+  takes three moves through a free name, then one commit.
 
   ```mermaid
   flowchart LR
     A["Resolve session tree"] --> B["Render references using destination names"]
     B --> C["Reparent and rename subtree"]
     C --> D["Read and validate edited tree"]
-    D --> E["Publish session root and resource bindings"]
+    D --> E["Publish session root"]
   ```
 - **The store's pages.** A write copies the pages it changes and frees
   none (docs/kv.md), so the store grows with every operation whatever
@@ -662,16 +661,18 @@ source_request` of 1,376 bytes (`cell/source.h`), the same bytes in the
 agent port's `AGENT_SOURCE` record and on the Channel: the gateway
 checks its size, its text's length and that its kind is an
 operation's and forwards it, and the source cell checks every field. A text, a put's or a replace-all's, a commit's
-message or an import's files, travels in the gateway's transfer object,
+message, an import's files or a blob put's bytes, travels in the gateway's transfer object,
 which carries a push's binary to init too: at most `SOURCE_TEXT_MAX`,
-1,047,200 bytes per request. A larger mirror sends consecutive pieces,
-each with the offset, total length and SHA-256 of the complete file stream.
-The source cell holds one partial import in a private Memory object. Each
-nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph untouched.
-The final piece must match the digest before the ordinary import runs.
+1,047,200 bytes per request. A larger mirror or blob sends consecutive pieces,
+each with the offset, total length and SHA-256 of the complete byte stream.
+The source cell holds one partial transfer in a private Memory object. Each
+nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph and the file
+system untouched. The final piece must match the digest before the ordinary
+import or put runs.
 A new transfer can replace an abandoned one. A writer whose offset or
 digest no longer matches must restart its transfer. The 8 MiB framed limit
-covers the compiler’s full source and all namespace paths.
+covers the compiler’s full source and all namespace paths. A blob put has
+no such limit.
 The answer is agent records, `AGENT_SOURCE_OUT` and
 `_ERR`, what the operation says and what is wrong, through lang's sinks
 (`lang/out.h`), and `_FILE` and `_BASE`, an export's, written into the
@@ -715,12 +716,7 @@ to the port.
 - **A commit is refused** when the session does not check, with the
   diagnostics; while it holds conflicts; and when its root is its
   base's and it is not a merge session, since there is nothing to
-  commit. The local mirror can checkpoint private binding changes with the
-  same public root. If its ref advanced, it takes the newer head when the
-  privately edited declarations still match. A changed selection keeps
-  the private edits pending. Importing an exact historical checkout into
-  a clean mirror establishes that commit's working proofs. The public ref
-  keeps its head. Nothing is changed by a refusal. When the ref no longer holds
+  commit. Nothing is changed by a refusal. When the ref no longer holds
   the session's base, the commit is written beside it and merged into
   the ref.
 - **On the Mac** the operations are `lang graph <store> <operation>`,
@@ -733,9 +729,8 @@ to the port.
   session's name first ([The source graph](lang.md#the-source-graph)); `apps` is
   built with the index it reads, and `lang apps <directory>` is its scan
   of a directory, the same lines with nothing written.
-  Offline `lang graph` import and export accept a trailing `--source` for
-  a G-only projection. This round-trips declarations already bound to
-  immutable contents. The Garden mirror also transfers the resource files.
+  Offline `lang graph` export accepts a trailing `--source`, which also
+  writes a tree too large for one import.
   A merge that made a merge session ends with status 3, done and
   waiting for a person, on which the store is written as on 0.
 - **In a Garden** they are `garden src <operation>` with `lang graph`'s
@@ -744,6 +739,10 @@ to the port.
   as they come, and the status as the exit status. Every operation but
   `build` is served (G2), and `import` and `export` are the mirror's
   (section 7).
+- **Two requests are not the graph's.** `SOURCE_BLOB_PUT` and
+  `SOURCE_BLOB_READ`, `garden blob put` and `garden blob read`, keep and
+  read a public blob of the instance's file system and touch no session
+  ([Blob constants in G](file_system.md#blob-constants-in-g)).
 
 ## 7) The mirror
 
@@ -767,20 +766,13 @@ to the port.
   no mechanism of its own: both are loops over section 6's operations,
   the directory read and written by `garden` (host/macos/cli/source.swift)
   by the rules `lang/dir.c` and `lang/mirror.c` follow on the Mac.
-- **What each touches.** Import reads G files plus the relative files named by
-  their resource declarations. The instance binds each named file under the
-  `mirror` session's explicit grant on `main`. Export writes the retained
-  bytes for the selected revision. An editor can select a subset of a file's
-  declarations. A mirror export requires all declarations at a single path to
-  agree on digest and length. The source-text projection preserves both bindings. An edit that needs the same name for a file and a
-  directory is refused before its root is published. Export checks the physical
-  grant root and the pin recorded for it, even if the root now carries an alias. After
-  a filesystem timeout, the next asset operation can renew the same grant
-  through init. The Mac CLI keeps the locked directory descriptor through
+- **What each touches.** Import reads G files and export writes them. A
+  blob constant travels as its text, and the mirror carries no blob's bytes.
+  An edit that needs the same name for a file and a
+  directory is refused before its root is published. The Mac CLI keeps the locked directory descriptor through
   publication, stale file removal and rollback, including when the directory
-  is renamed during export. Other non-G files remain under the user's
-  control. The standalone `lang graph` mirror requires the instance for
-  resource I/O. [Resource recipe](running.md#local-g-source-resources)
+  is renamed during export. Files that are not G files remain under the user's
+  control. [Blob recipe](running.md#programs-with-blob-constants)
 
   An export writes
   every namespace's file, removes a `.g` file and a directory left
@@ -897,7 +889,7 @@ sequenceDiagram
   tables from that label. `SYS_OP_CELL_START` takes the binary, both Space
   grants, the key, a printed name, boot and sync endpoints, flags and slot
   parameters in its 328-byte struct. The ring carries the struct size in
-  word `c` and the optional frozen resource Memory handle in `d`. The Space
+  word `c` and the optional frozen blob Memory handle in `d`. The Space
   and endpoint grants move on success. A change of binary can therefore
   keep the same data. Init then sends the child
   its capabilities as boot messages. The compositor and the replicator
@@ -1081,7 +1073,7 @@ sequenceDiagram
   root older than good is staged again from its
   parts; keeping the last few activated waits for a use.
 - **Replacing an app.** A label names its heap and default store.
-  Init prepares the executable and its resources. At a live label it asks
+  Init prepares the executable and its blobs. At a live label it asks
   the supervisor to check the image for this CPU, its direct entry and its
   RAM share before stopping the previous cell by slot and incarnation.
   Init drops its temporary heap and store grants before waiting for exit.
@@ -1099,7 +1091,7 @@ sequenceDiagram
       participant Init
       participant Old as Previous cell
       Caller->>Init: START hash, label, wiring
-      Init->>Init: Verify build, resources and pin capacity
+      Init->>Init: Verify build, blobs and pin capacity
       opt Label is live
           Init->>Old: STOP slot and incarnation
           Old-->>Init: EXITED
@@ -1369,7 +1361,7 @@ flowchart LR
   a private catalog. The boot operator can pre-enroll a binary with
   `run.sh prog=<binary>`. For a runtime miss the supervisor asks init.
   Init verifies the (code hash, toolchain ID) binding or builds it, then
-  publishes frozen executable and resource Memory. The supervisor checks
+  publishes frozen executable and blob Memory. The supervisor checks
   the program identity, expected boot type and binary hash before publication.
 
   ```mermaid

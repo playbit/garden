@@ -7,7 +7,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 | To look up | Section |
 |---|---|
 | Tokens, line endings and name lookup | [Lexical](#lexical) · [Semicolons](#semicolons) · [Namespaces and files](#namespaces-and-files) |
-| Declarations, values and control flow | [Types](#types) · [Definitions](#definitions) · [Resources](#resources) · [Expressions and statements](#expressions-and-statements) · [Units](#units) |
+| Declarations, values and control flow | [Types](#types) · [Definitions](#definitions) · [Blobs](#blobs) · [Expressions and statements](#expressions-and-statements) · [Units](#units) |
 | Mutation and lifetime | [Evaluation order](#the-order-of-evaluation) · [Binding and references](#binding-and-references) · [Links](#links) · [Slices](#slices) |
 | System operations and data exchange | [Builtins](#the-abi-generated) · [Message layout](#messages-are-flat) · [Persistent roots](#persistent-roots) |
 | Concurrency and ownership | [Coroutines](#coroutines) · [Handles](#handles) · [Channels](#channels) · [Actors](#actors) |
@@ -16,7 +16,7 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 ## 1) Program model
 
 - The unit of definition is a function, type, constant, global, persistent
-  root or resource. Definitions resolve independently of file order. The source graph
+  root. Definitions resolve independently of file order. The source graph
   stores their canonical text and resolved references.
 - G compiles to C11 against the cell runtime. The compiler specializes generic
   functions and types and checks the whole program. Function calls cannot recurse.
@@ -267,9 +267,6 @@ fn twice x T -> T = x + x
 fn each n int, body (fn int) = { for i in 0..n { body i } }
 ```
 
-- **Resource.** `resource GRADIENT "shaders/day.wgsl"` names a file of the
-  source tree. In the program `GRADIENT` is a `str` of that file's bytes.
-  [Resources](#resources)
 - **Function.** `fn f p T, q U -> R = expr`. Commas separate parameters and
   result types. Omit `->` for no result. A function has a body. A [builtin declaration](#the-abi-generated) omits it. A program entry has no parameters and no result.
 - **Generic function.** An untyped parameter introduces a type variable.
@@ -360,7 +357,7 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
 - **Constant.** `const NAME T = expr` has no address. For scalar `T` (including
   a named scalar), fold literals, constants and operators with checked
   arithmetic. Overflow, zero division and invalid shifts are `E010`. A `str`
-  constant takes a string literal. Constant dependencies must be acyclic,
+  constant takes a string literal or a [blob](#blobs). Constant dependencies must be acyclic,
   including paths through globals. A constant with a lower-case name, such
   as `ms`, can be named only as a [unit](#units).
 - **Record constant.** Each field must be scalar, `buffer n byte` or `prog T`.
@@ -385,79 +382,75 @@ Programs may receive, store, encode and spawn these values. Compiling
 `prog f` embeds the 32-byte hash. Only a function call, `spawn coro` or
 `spawn cell` makes the target's implementation part of the caller's executable.
 
-### Resources
+### Blobs
 
-A resource gives a program the bytes of a file, such as a font, a shader or
-a certificate, without copying them into its source or its executable.
+A blob constant gives a program the bytes of a blob, such as a font, a
+shader or a certificate, without copying them into its source or its
+executable.
 
 ```
-resource FONT "std/text/inter.ttf" = v1 "dc044af5e52fb511d42e7e07407a70b9aab288f090595655dab87617893b5f71" 78776
+const FONT str = blob "AvmUQ4BE3LAWMBDcMzjSmEqddYZ4FzDPZM5tJh5DX7mm"
 ```
 
-The declaration is the word `resource`, an upper-case name, a string
-literal path and a binding. The path is relative to the root of the source
-tree, `src/` in this repository, and not to the declaring file:
-`src/std/text/inter.g` declares `"std/text/inter.ttf"`. The binding
-`= v1 "DIGEST" LENGTH` records the SHA-256 of the file's raw bytes as 64
-lowercase hexadecimal digits and their length in decimal. `resource` is a
-word only at the start of a top-level definition. Elsewhere it is an
-ordinary name, so `let resource = GRADIENT` and a field named `resource`
-are valid.
+The value of the constant is the word `blob` and a string literal holding
+a Blob ID in base58, the spelling of every hash and id a person sees.
+[Hashes in Home](home.md#2-the-window). `blob` is a word here alone,
+directly after the `=` of a constant and before a string literal.
+Elsewhere it is an ordinary name. The constant's type is a `str`. Another
+type is `E008`, and a string that is not the base58 of exactly 32 bytes
+is `E010`.
 
-**Binding.** The compiler never opens the file. It trusts the binding,
-and a reachable declaration without one is `E007` (`asset needs a bound
-file revision`). A declaration the program does not reach needs no binding.
-Write a new declaration without one. Importing text into the source graph
-binds each of its declarations from the file at its path, and an export
-writes the bound form back. [Local G source resources](running.md#local-g-source-resources).
-A tool that generates the file can write the binding itself, as
-`tools/ui-assets/inter.py` does for `FONT`. `make` does read the files of
-the image's catalog, the Makefile's `SYSTEM_ASSETS`, and stops when no
-declaration in `src/` binds one as it is, since init would refuse every
-program that binds its older bytes.
+**The id.** A Blob ID is SHA-256 of the blob's 64-byte descriptor, which
+holds its length and the SHA-256 of its bytes.
+[Descriptor v1](store.md#private-records-and-local-blobs). A blob
+constant names a public blob, whose descriptor has both times zero, so
+the id follows from the bytes alone. `lang blob <file>` prints the id of a
+file's bytes without an instance, and `garden blob put <file>` stores the
+bytes in the instance and prints the same id. The source names no file,
+and the compiler never reads the bytes. `make` does read the files of the
+image's catalog, the Makefile's `SYSTEM_ASSETS`, and stops when no
+constant in `src/` has the id of one, since init would refuse each program
+that names the file's older id.
 
-**Value.** A resource is a `str`, a read-only `slice byte`, wherever its
-name is used: index it, slice it, take its `len`, loop over it, pass it, or
-store it in a global or a record. Writing an element is `E014`,
-as for any slice. The bytes are mapped read-only for the life of the cell,
-so the slice never dangles and global initializers can read it. A resource
-is not a constant: `const C str = FONT` is `E010`.
+**Value.** A blob constant is a `str`, a read-only `slice byte`, wherever
+its name is used: index it, slice it, take its `len`, loop over it, pass
+it, or store it in a global or a record. Writing an element is `E014`, as
+for any slice. The bytes are mapped read-only for the life of the cell, so
+the slice never dangles and global initializers can read it. The compiler
+does not hold the bytes, so a blob constant fills no `buffer n byte` field
+of a record constant.
 
-**Slots.** The compiler lists the resources the program reaches in bytewise
-order of their full names, one slot each. Two declarations of one file are
-two slots. `lang assets src <program>` prints each slot's number, full name,
-digest and length. The executable records each slot's digest and length,
-and a binding hash over the program's code hash and its ordered paths.
-At start init supplies one read-only Memory object holding every slot's
-bytes in slot order, checked against the executable. The runtime lends each
-slot as a slice before any global initializer runs. A writable mapping ends
-the cell with `SYS_E_RIGHTS` and one shorter than the slots with
-`SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and a
-same-binary spawn inherits its parent's. Init gets the bytes from the
-source service, which retains each bound revision, or from the system
-image's public catalog, the Makefile's `SYSTEM_ASSETS`.
-[Executable resources](file_system.md#g-source-assets-and-resource)
+**Slots.** The compiler lists the distinct ids of the blob constants the
+program reaches in bytewise order, one slot each. Two constants of one
+blob share its slot. `lang assets src <program>` prints each slot's number
+and id. The executable records each slot's id. At start init supplies one
+read-only Memory object. It begins with a length for each slot, eight
+bytes little-endian, and holds the slots' bytes after them in slot order.
+Init checks every slot's bytes against its id. The runtime lends each
+slot as a slice before any global initializer runs. A writable mapping
+ends the cell with `SYS_E_RIGHTS` and one shorter than its lengths say
+with `SYS_E_BOUNDS`. A named spawn uses its enrolled program's mapping and
+a same-binary spawn inherits its parent's. Init gets the bytes from the
+system image's public catalog, the Makefile's `SYSTEM_ASSETS`, or from the
+source service, which maps them from the file system's public blobs.
+[Executable blobs](file_system.md#blob-constants-in-g)
 
 ```mermaid
 flowchart LR
-    D["resource NAME path"] -->|import binds digest and length| G["source graph"]
-    G -->|compile: slots in name order| X["executable manifest"]
-    X -->|start: bytes by digest| I["init"]
+    F["file bytes"] -->|lang blob or garden blob put| D["const NAME str = blob id"]
+    D -->|compile: slots in id order| X["executable manifest"]
+    X -->|start: bytes by id| I["init"]
     I -->|one read-only Memory| C["cell: a str per slot"]
 ```
 
-**Identity.** A resource's code hash is its digest and length, and its path
-belongs to the text hash. [The two hashes](#the-two-hashes). New bytes
-change the code hash of every definition that uses them. Moving or
-renaming the file keeps the code hash but yields a distinct executable,
-whose binding hash names the new path.
+**Identity.** A blob constant's code hash is its type and the id.
+[The two hashes](#the-two-hashes). New bytes are a new id, which changes
+the code hash of every definition that uses the constant.
 
-| Resource rule | Limit and failure |
+| Blob rule | Limit and failure |
 |---|---|
-| Declarations | 128 in one compiled tree. More is `E004`. |
-| Path | The decoded string is at most 4,096 bytes of valid UTF-8 without NUL. Each `/`-separated component has 1 to 255 bytes and is not `.` or `..`, so a path cannot start or end with `/`. Otherwise `E001`. |
-| Path in the source graph | The file name is not hidden and does not end in `.g`. Each directory is a namespace name, at most eight deep and 64 bytes each. [Mirror rules](running.md#local-g-source-resources) |
-| Bytes | The length is at most 2⁶³ − 1. All slots of a program share one read-only mapping. |
+| Slots | 120 distinct blobs in one program, so that its ids fit one message. More is `E004` when the program is built. A program shared or installed by hash reaches at most 120 together with the programs it names. |
+| Bytes | All slots of a program share one read-only mapping. A public blob is at most 536,870,848 bytes, what the file system maps whole. [Memory bounds it sooner](file_system.md#blob-constants-in-g). |
 
 ### Zero values
 
@@ -864,8 +857,7 @@ only `memread`, `memwrite`, `yield` and `recordhashstep`, copy those four
 declarations from `src/prelude.g` into the working ref and commit the edit.
 For a historical commit with that prelude, export a G source copy with
 `lang graph STORE export COMMIT DIR --source`, add the declarations to
-`DIR/prelude.g` and build the directory. To include bound resource files,
-use the [Garden source mirror](running.md#local-g-source-resources).
+`DIR/prelude.g` and build the directory.
 The matching compiler can build the original revision directly.
 
 Device bindings are bodyless functions in `std.display`, `std.input` and
@@ -1208,7 +1200,7 @@ objects. A racing commit can refuse startup. Local edits in the child
 affect its working copy. Later commits by the parent appear in a later
 child's snapshot. Startup drops the binding before reporting STARTED.
 
-After masking the executable resource flag, the binary declares its
+After masking the executable blob flag, the binary declares its
 namespace access with zero (no roots), `SYS_BINARY_ONE_WRITER` (writable
 default table), or an aligned address of a namespace header. Each entry
 has 32-bit read and write masks. Bit zero names the default table. The
@@ -1731,7 +1723,6 @@ root for a line that names none (`?`).
   - a qualified name or a `use` path in a standalone text, which can make
     no namespace
   - a full name after `cap`, which no kind has
-  - a missing asset revision
   - a printer that `print` expands to
 
   A local does not hide a namespace in a type or a unit, so `sub.T` there
@@ -1914,7 +1905,7 @@ In the graph it also preserves the bound source hash and tree root.
 | Named type | Underlying structure. Distinct names with identical structure can share a code hash. |
 | `prog T`, `prog f` | Type kind alone for `prog T`. The expression `prog f` includes the referenced program instance. |
 | Constant | Its type and folded value. Record constants use field order and referenced program instances. Counts use their numeric value. |
-| Resource | Kind 10, raw SHA-256 (32 bytes), and byte length (little-endian u64). The logical path belongs to the text hash. |
+| Blob constant | Its type, kind 10 and the 32-byte Blob ID. |
 | Function | Bare name and body, including the placement of runtime checks. A template has no standalone code hash (`-`). |
 | Generic type | An instance hashes as a written type of its fields does, the arguments filled. Two instances whose arguments have one structure share a code hash. The generic type itself has none (`-`). |
 | Global, persistent root | Full name and type, plus a global’s initializer or the root’s storage namespace and schema hash. The latter includes field and variant names, excluding the type’s own name. |

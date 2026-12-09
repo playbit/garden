@@ -486,7 +486,8 @@ uint32_t str_literal_tok(struct checker* ck, uint32_t n) {
     if (d == 0 || ck->defs[d].kind != D_CONST || ck->types[ck->defs[d].type].kind != TY_SLICE) {
         return 0;
     }
-    return at(ck, (uint32_t)ck->defs[d].value)->tok; /* its value is its literal */
+    const struct node* v = at(ck, (uint32_t)ck->defs[d].value);
+    return v->kind == N_STR ? v->tok : 0; /* its literal; a blob's bytes are not the compiler's */
 }
 
 /* A print whose arguments are all such literals, which is one write of

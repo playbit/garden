@@ -290,7 +290,7 @@ change. A boot line may enroll eight targets. The combined catalog holds up to
 32 immutable targets until shutdown. The caller asks the supervisor to
 resolve a miss, waits on its own reply channel, then uses the ordinary
 `SPAWN_PROG` admission path. Init supplies the verified binary and any
-frozen resource allocation through `PROGRAM_PUBLISH`.
+frozen blob Memory through `PROGRAM_PUBLISH`.
 
 **Explicit source build.** `garden src build tests.hello.main` resolves
 the name at `main` and holds that graph snapshot through the reply. An
@@ -318,50 +318,53 @@ sequenceDiagram
 [Backend](../tools/app-backend.c) · [Host worker](../host/macos/buildport.swift) ·
 [Byte counts and elapsed time](measurements/g2-explicit-build.md)
 
-## Resource-bearing executables
+## Executables with blob constants
 
-Both build paths use the checked program identity P and the order printed by
-`lang assets`. Each reachable declaration contributes a 40-byte slot, ordered
-by qualified name, with a little-endian 64-bit byte length and raw SHA-256.
-The 48-byte footer contains the eight-byte magic `GRNAS01\0`, the 32-bit slot
-count (1–128), a zero reserved word and a SHA-256 of P followed by the ordered
-NUL-terminated logical paths. Changing a logical path can preserve P and still
-produce a different executable hash B. The section immediately precedes the
-optional named-program trailer. New builds set bit 1 in the binary flags to
-require the section. Earlier builds have the same section layout.
+Both build paths use the order printed by `lang assets`. Each distinct Blob
+ID the program reaches contributes a 32-byte slot, `struct sys_asset_slot`,
+in bytewise order of the ids. Init, the supervisor and the Mac CLI read
+ids out of that order as no manifest. The 16-byte footer contains the eight-byte
+magic `GRNAS02\0`, the 32-bit slot count (1–120) and a zero reserved word.
+The executable records no length and no path. The section immediately
+precedes the optional named-program trailer. Bit 1 in the binary flags,
+`SYS_BINARY_ASSETS`, requires the section.
 
 For GBD1, source checks the hash B of the complete compiler reply and
 verifies its manifest against the live checker before returning the binary.
-For an SDK build, source exports the immutable namespace root of the
-selected revision. After linking, the operator SDK supplies B and the manifest
-hash to source, which checks that same root. Source records the length, payload
-hash and logical path hash in a 72-byte private record for each slot under B.
 Building by an installed source hash checks the exact local program closure.
-For a local installation, Source checks each reachable resource in the
-public catalog, retained public blobs or under the current working-tree
-grant. For a shared installation, Source reconstructs the closure and
-matches its asset inventory. The filesystem verifies and retains every
-required public blob before Source commits the program pin and asset roots.
-An Add budgets 90 seconds for its resource checks. Failed attempts preserve
+For a local installation, Source checks each reachable blob in the
+public catalog or the filesystem's public blobs. For a shared installation,
+Source reconstructs the closure and
+matches its blob inventory. The filesystem verifies and retains every
+required public blob before Source commits the program pin.
+An Add budgets 90 seconds for its blob checks. Failed attempts preserve
 existing installations. [Source sharing protocol](source-pack.md)
 
-Init can satisfy an entire manifest from the verified image catalog. For
-other slots, it asks Source by executable hash B. A program pin and public
-filesystem receipt authorize a shared slot. Private slots require the live
-authoring grant, filesystem identity, path hash and pinned descriptor.
-Source returns frozen Memory holding only the checked slices and page padding.
-Init rehashes each slice before handing the cell a READ handle or binding
-the operator's named catalog entry for the boot. Ordinary function spawns
-inherit their executable's resource Memory. A direct start moves the frozen
+Init can satisfy an entire manifest from the verified image catalog.
+The catalog, `/system-assets`, holds the eight-byte magic `GRNSYS2\0` and a
+u64 entry count, then a u64 length and a 32-byte Blob ID for each entry,
+then the payloads in entry order. Integers are little-endian.
+Otherwise it sends the program's slot ids to Source, 32 bytes each in one
+message. Source finds each blob by id in the catalog or among the
+filesystem's public blobs. It returns frozen Memory holding a little-endian
+u64 length for each slot, then each slot's bytes in slot order and page
+padding. Init recomputes each slot's Blob ID from its bytes before handing
+the cell a READ handle or binding
+the operator's named catalog entry for the boot. The supervisor checks only
+that the Memory exists, is frozen and holds the length table. The cell's
+runtime checks each length against the mapping. A slot past its end ends
+the cell with `SYS_E_BOUNDS` and a writable mapping with `SYS_E_RIGHTS`.
+Ordinary function spawns
+inherit their executable's blob Memory. A direct start moves the frozen
 object’s allocation charge from the source service to the target slot after
 admission. A catalog entry charges its single shared allocation to the
 System caller that enrolled it. Ordinary capability moves retain their
 original accounting. When an entry is unavailable, its named spawn returns
-that entry’s admission error. Init retries public allocations before each boot-line
-program. Once source is running, init tries each private entry once during boot.
+that entry’s admission error. Init retries catalog allocations before each boot-line
+program. Once source is running, init tries each entry that needs source once during boot.
 Gateway starts and filesystem recovery retry pending entries. Gateway controls
 can be served while a recovery lookup waits for source. If an ordinary
-boot-line program lacks its resources, init records a failing exit status
+boot-line program lacks its blobs, init records a failing exit status
 and continues to start the other programs. G installs every slice before
-evaluating globals. A resource-free image skips the exchange entirely.
-[Filesystem launch sequence](file_system.md#g-source-assets-and-resource) · [Run the fixture](running.md#local-g-source-resources)
+evaluating globals. An image without blob slots skips the exchange entirely.
+[Filesystem launch sequence](file_system.md#blob-constants-in-g) · [Run the fixture](running.md#programs-with-blob-constants)

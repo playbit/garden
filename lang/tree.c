@@ -231,12 +231,6 @@ uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const
     return child;
 }
 
-void tree_trim(struct unit* u, uint32_t ns_count, uint32_t paths_len) {
-    u->ns_count = ns_count;
-    u->paths_len = paths_len;
-    ns_reindex(u);
-}
-
 int tree_binary(
     struct unit* u,
     uint32_t     parent,

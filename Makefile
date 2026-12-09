@@ -437,15 +437,15 @@ $(C_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: %.c Makefile
 # changes with each.
 
 ifeq ($(TARGET),web)
-# Compile the same revision-bound entry as the SDK fixture. The browser boots
-# without a source service, so its image also supplies this public shader.
+# Compile the same entry as the SDK fixture, whose blob is this shader. The
+# browser boots without a source service, so its image also supplies it.
 GRADIENT_TREE := $(B)/gradient-src
 GRADIENT_SHADER := $(GRADIENT_FIXTURE)/shaders/day.wgsl
 $(GRADIENT_TREE)/gradient.g: $(GRADIENT_FIXTURE)/gradient.g $(GRADIENT_SHADER) $(GRADIENT_FIXTURE)/slots.txt Makefile _build/lang
 	@mkdir -p $(@D)
 	@for path in src/prelude.g src/std src/std.g src/sys src/sys.g src/tests; do ln -sfn "$(CURDIR)/$$path" $(@D)/; done
-	@awk -v sha="$$(shasum -a 256 $(GRADIENT_SHADER) | cut -d' ' -f1)" -v size="$$(wc -c < $(GRADIENT_SHADER))" \
-	  '/^resource GRADIENT / { printf "%s = v1 \"%s\" %d\n", $$0, sha, size; next } { print }' $< > $@
+	@cp $< $@
+	@printf '0 %s\n' "$$(_build/lang blob $(GRADIENT_SHADER))" | cmp - $(GRADIENT_FIXTURE)/slots.txt
 	@_build/lang assets $(@D) gradient.main | cmp - $(GRADIENT_FIXTURE)/slots.txt
 $(B)/obj/tests/gpugradient.g.c.stamp: $(GRADIENT_TREE)/gradient.g $(SRC_TREE)
 $(B)/obj/tests/gpugradient.g.c.stamp: private G_MAIN := gradient.main
@@ -702,29 +702,29 @@ sv-reachable:
 	@python3 tools/sv-reachable.py $(patsubst $(B)/obj/%.o,%.c,$(filter-out $(SV_S_OBJS),$(SV_OBJS))) \
 	    $(patsubst $(B)/obj/%.o,%.S,$(SV_S_OBJS)) -- $(CC) $(SV_FLAGS)
 
-# Immutable, public assets distributed with the system. Private working-tree
-# resources are served by the source cell under its filesystem grant.
+# Immutable, public blobs distributed with the system. The source cell serves
+# the others from the file system's public blobs.
 SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon-root-ca-4.der
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
-# A program names each resource by the digest and length its declaration
-# binds, and init starts it only with bytes of that digest. So a declaration
-# in src/ binds each file of the catalog in src/ as it is, or init refuses
-# every program that names the file. Checked before the catalog is written
-# and after each change in src/. The web target's shader is bound by its
-# own rule, above.
-$(B)/system-assets.ok: $(SRC_TREE) Makefile
+# A program names each blob by its id, and init starts it only with the
+# bytes of that id. So a constant in src/ holds the id of each file of the
+# catalog in src/, or init refuses each program that names an older id for
+# the file. Checked before the catalog is written and after each change in
+# src/. The web target's shader has its own check, above.
+$(B)/system-assets.ok: $(SRC_TREE) tools/blobid.py Makefile
 	@mkdir -p $(@D)
-	@shasum -a 256 $(filter src/%,$(SYSTEM_ASSETS)) | while read -r digest file; do \
-	  bound="= v1 \"$$digest\" $$(($$(wc -c < "$$file")))"; \
-	  grep -rqF --include='*.g' -e "$$bound" src && continue; \
-	  echo "Makefile: $$file: no declaration in src/ binds it as it is, $$bound, and init would refuse each program that names other bytes than the image's catalog. Its declarations:" >&2; \
-	  grep -rnF --include='*.g' -e "\"$${file#src/}\"" src >&2; \
-	  exit 1; \
+	@set -- $(filter src/%,$(SYSTEM_ASSETS)); ids=$$(python3 tools/blobid.py "$$@") || exit 1; \
+	for id in $$ids; do \
+	  grep -rqF --include='*.g' -e "\"$$id\"" src || { \
+	    echo "Makefile: $$1: no constant in src/ is blob \"$$id\", the id of its bytes, and init would refuse each program that names another id for it than the image's catalog" >&2; \
+	    exit 1; \
+	  }; \
+	  shift; \
 	done
 	@touch $@
-$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py Makefile | $(B)/system-assets.ok
+$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py tools/blobid.py Makefile | $(B)/system-assets.ok
 	@mkdir -p $(@D)
 	@python3 tools/system-assets.py $@.tmp $(SYSTEM_ASSETS)
 	@mv $@.tmp $@

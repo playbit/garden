@@ -355,6 +355,16 @@ static void xconst(struct emitter* em, uint32_t d, char* out) {
             def_str(em->ck, d, name));
         return;
     }
+    uint8_t blob[32];
+    if (const_blob(em->ck, d, blob)) {
+        /* a blob constant: the slice its slot was lent at the cell's start */
+        uint32_t slot = 0;
+        while (slot < em->blob_count && memcmp(em->blobs[slot], blob, 32) != 0) {
+            slot++;
+        }
+        snprintf(out, CX_MAX, "g_blob_%u", slot);
+        return;
+    }
     if (ty(em, t)->kind == TY_SLICE) {
         xstr(em, (uint32_t)def->value, out); /* a string constant: its literal */
         return;
@@ -373,10 +383,6 @@ static void xname(struct emitter* em, uint32_t n, char* out, int borrow) {
     char     name[40];
     if (tok_kind(em, tok) == T_UPPER) {
         uint32_t d = names_lookup(em->ck, tok);
-        if (d && em->ck->defs[d].kind == D_RESOURCE) {
-            snprintf(out, CX_MAX, "g_asset_%u", at(em, em->ck->defs[d].node)->b);
-            return;
-        }
         if (d != 0 && em->ck->defs[d].kind == D_CONST) {
             xconst(em, d, out);
             return;

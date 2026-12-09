@@ -1776,10 +1776,12 @@ static void emit_prologue(struct emitter* em) {
     }
 }
 
+/* The blob slots (lang.md 2, "Blobs"): the manifest the image carries, an id
+ * a slot, and the slices lent before any global's initializer. The Memory
+ * init supplies starts with a length a slot, eight bytes each, and holds
+ * the slots' bytes after them in order (cell/sys.h, sys_asset_slot). */
 static void emit_assets(struct emitter* em) {
-    if (!em->ck->u->asset_count)
-        return;
-    uint32_t slots[RESOURCES_MAX], count = asset_slots(em->ck, slots);
+    uint32_t count = em->blob_count;
     if (!count)
         return;
     em->has_assets = 1;
@@ -1790,48 +1792,26 @@ static void emit_assets(struct emitter* em) {
         "g_manifest __attribute__((used,section(\".garden.assets\"))) = {{\n",
         count);
     for (uint32_t i = 0; i < count; i++) {
-        const struct node*          n = at(em, em->ck->defs[slots[i]].node);
-        const struct asset_binding* asset = &em->ck->u->assets[n->b];
-        char                        digest[161];
-        hash_literal(asset->digest, digest);
-        ebuf_printf(&em->decls, "{%lluULL,{%s}},\n", (unsigned long long)asset->length, digest);
+        char id[161];
+        hash_literal(em->blobs[i], id);
+        ebuf_printf(&em->decls, "{{%s}},\n", id);
     }
-    uint32_t root = em->ck->root;
-    if (!em->ck->executable
-        && hash_code(em->hs, em->ck, root, em->ck->program_hash[root]) != HASH_OK)
-    {
-        refuse(em, 4, "Limit", "resource program identity");
-        return;
-    }
-    uint8_t binding[32];
-    if (!asset_binding_hash(em->ck, slots, count, binding)) {
-        refuse(em, 4, "Resource", "invalid resource path");
-        return;
-    }
-    char literal[161];
-    hash_literal(binding, literal);
-    ebuf_printf(&em->decls, "},{SYS_ASSET_MAGIC,%u,0,{%s}}};\n", count, literal);
+    ebuf_printf(&em->decls, "},{SYS_ASSET_MAGIC,%u,0}};\n", count);
     eline(em, "struct sys_mem_info asset_info;");
     eline(em, "const uint8_t* asset_bytes = cell_mem_map(boot->assets, &asset_info);");
     eline(
         em, "if (!asset_bytes || (asset_info.rights & SYS_RIGHT_WRITE)) cell_exit(SYS_E_RIGHTS);");
-    eline(em, "uint64_t asset_offset = 0;");
+    eline(em, "if (asset_info.size < %uu) cell_exit(SYS_E_BOUNDS);", count * 8);
+    eline(em, "uint64_t asset_offset = %uu, asset_length;", count * 8);
     for (uint32_t i = 0; i < count; i++) {
-        uint32_t asset = at(em, em->ck->defs[slots[i]].node)->b;
-        ebuf_printf(&em->decls, "static struct g_slice g_asset_%u;\n", asset);
+        ebuf_printf(&em->decls, "static struct g_slice g_blob_%u;\n", i);
+        eline(em, "__builtin_memcpy(&asset_length, asset_bytes + %uu, 8);", i * 8);
+        eline(em, "if (asset_length > asset_info.size - asset_offset) cell_exit(SYS_E_BOUNDS);");
         eline(
-            em,
-            "if (g_manifest.slots[%u].size > asset_info.size - asset_offset) "
-            "cell_exit(SYS_E_BOUNDS);",
-            i);
-        eline(
-            em,
-            "g_asset_%u = g_slice_lend(asset_bytes + asset_offset, g_manifest.slots[%u].size);",
-            asset,
-            i);
+            em, "g_blob_%u = g_slice_lend(asset_bytes + asset_offset, (int64_t)asset_length);", i);
         // Last offset has no later reader.
         if (i + 1 < count)
-            eline(em, "asset_offset += g_manifest.slots[%u].size;", i);
+            eline(em, "asset_offset += asset_length;");
     }
 }
 
@@ -1946,6 +1926,14 @@ uint32_t emit(
     em->frame_count = 1;
     memset(&em->frames[0], 0, sizeof em->frames[0]);
     inst_number(em);
+    /* The blob slots, before any use of a blob constant is written. */
+    em->blob_count = blob_slots(ck, em->blobs);
+    if (em->blob_count > BLOBS_MAX) {
+        em->blob_count = 0;
+        ck->def = 0;
+        check_error(ck, 4, "Limit", "more than %u blobs in a program", BLOBS_MAX);
+        return ck->errors - errors;
+    }
     /* The program's root: the function named on the command line, or the
      * main of a text (lang/run.c). */
     uint32_t d = ck->root;

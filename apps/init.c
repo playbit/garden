@@ -119,7 +119,7 @@ static int           hex_digit(char c);
 static uint8_t       fs_payload[32];
 static char          fs_consent[80]; /* immutable local instruction, outside peer traffic */
 static int           fs_pinned;
-static int64_t       source_asset_scope, source_asset_session, source_asset_updates, fs_root;
+static int64_t       source_asset_session, source_asset_updates, fs_root;
 static int64_t       blob_provider, blob_requests, source_fs_root, source_fs_accept;
 static int64_t       blob_read_port;
 static int64_t       fs_number(const char** cursor);
@@ -534,7 +534,7 @@ static int64_t await_service(int64_t mine, enum service_reply kind) {
 
 /* Each reply endpoint belongs to this one launch. A timeout or service
  * restart cannot deliver stale bytes to a later start. */
-static int64_t request_assets(const uint8_t binary[32]) {
+static int64_t request_assets(const struct cell_asset_manifest* m) {
     if (!source_asset_updates || fs_restarting.deadline || source_cell == NONE
         || !cell_of(source_cell) || !cell_of(source_cell)->live)
         return SYS_E_RIGHTS;
@@ -542,7 +542,11 @@ static int64_t request_assets(const uint8_t binary[32]) {
     int64_t r = pair_of(1, &mine, &reply);
     if (r < 0)
         return r;
-    r = cell_msg_send(source_asset_updates, binary, 32, &reply, 1, SYS_MSG_NOW);
+    /* The image is mapped outside the RAM a message's payload is read from. */
+    static uint8_t ids[SYS_ASSETS_MAX * sizeof(struct sys_asset_slot)];
+    uint32_t       size = m->count * sizeof(struct sys_asset_slot);
+    memcpy(ids, m->slots, size);
+    r = cell_msg_send(source_asset_updates, ids, size, &reply, 1, SYS_MSG_NOW);
     if (r < 0) {
         drop(mine);
         drop(reply);
@@ -555,25 +559,30 @@ static struct system_assets catalog;
 static int64_t              system_catalog, catalog_size;
 
 /* Public boot files may start before source and its filesystem. Give the
- * child precisely the slots it needs, in the executable's order. */
+ * child precisely the slots it needs, in the executable's order: a length
+ * a slot, then the slots' bytes (cell/sys.h, sys_asset_slot). */
 static int64_t public_assets(const struct cell_asset_manifest* m) {
-    const uint8_t*        parts[SYS_ASSETS_MAX];
-    struct sys_asset_slot slots[SYS_ASSETS_MAX];
-    memcpy(slots, m->slots, m->count * sizeof *slots);
+    const uint8_t* parts[SYS_ASSETS_MAX];
+    uint64_t       lengths[SYS_ASSETS_MAX];
+    uint64_t       bytes = cell_asset_table_size(m->count);
     for (uint32_t i = 0; i < m->count; i++) {
-        parts[i] = system_asset(&catalog, slots[i].size, slots[i].digest);
+        parts[i] = system_asset(
+            &catalog, m->slots + i * sizeof(struct sys_asset_slot), &lengths[i]);
         if (!parts[i])
             return SYS_E_RIGHTS;
+        bytes += lengths[i]; /* the catalog's entries all lie within its one Memory */
     }
-    int64_t mem = cell_mem_create(cell_asset_memory_size(m->bytes));
+    int64_t mem = cell_mem_create(cell_asset_memory_size(bytes));
     if (mem < 0)
         return mem;
     uint8_t* dst = cell_mem_map(mem, NULL);
     int64_t  grant = SYS_E_FULL;
     if (dst) {
+        memcpy(dst, lengths, cell_asset_table_size(m->count));
+        dst += cell_asset_table_size(m->count);
         for (uint32_t i = 0; i < m->count; i++) {
-            memcpy(dst, parts[i], slots[i].size);
-            dst += slots[i].size;
+            memcpy(dst, parts[i], lengths[i]);
+            dst += lengths[i];
         }
         grant = cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     }
@@ -581,6 +590,9 @@ static int64_t public_assets(const struct cell_asset_manifest* m) {
     return grant;
 }
 
+/* The blob Memory of an image, or zero when it names no blob: from the
+ * public catalog, else from source, whose bytes are checked against the
+ * image's ids before any cell maps them. */
 static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry) {
     struct sys_mem_info        info;
     const uint8_t*             image = cell_mem_map(mem, &info);
@@ -593,26 +605,12 @@ static int64_t binary_assets(int64_t mem, uint64_t size, uint32_t catalog_entry)
     if (stock != SYS_E_RIGHTS)
         return stock;
     private_program_assets |= catalog_entry;
-    uint8_t hash[32];
-    sha256(image, size, hash);
-    int64_t grant = request_assets(hash);
+    int64_t grant = request_assets(&m);
     if (grant < 0)
         return grant;
     const uint8_t* bytes = cell_mem_frozen(grant, &info);
-    if (bytes && info.size == cell_asset_memory_size(m.bytes)) {
-        uint64_t off = 0;
-        uint32_t i = 0;
-        for (; i < m.count; i++) {
-            struct sys_asset_slot slot;
-            memcpy(&slot, m.slots + i * sizeof slot, sizeof slot);
-            sha256(bytes + off, slot.size, hash);
-            if (memcmp(hash, slot.digest, sizeof hash))
-                break;
-            off += slot.size;
-        }
-        if (i == m.count)
-            return grant;
-    }
+    if (bytes && cell_assets_are(bytes, info.size, &m))
+        return grant;
     drop(grant);
     return SYS_E_INVALID;
 }
@@ -916,15 +914,6 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             build_port = cap;
             memcpy(source_digest, m->path, sizeof source_digest);
             return;
-        case SYS_BOOT_SOURCE_ASSETS: {
-            const char* p = m->path;
-            if (cap || source_asset_scope || m->path[sizeof m->path - 1])
-                fail("invalid source asset grant");
-            source_asset_scope = fs_number(&p);
-            if (*p || source_asset_scope <= 0)
-                fail("sourceassets= needs a positive working-tree File ID");
-            return;
-        }
         case SYS_BOOT_SYSTEM_ASSETS:
             if (system_catalog || e->ncaps != 1 || m->code <= 0
                 || !system_assets_open(&catalog, cap, (uint64_t)m->code))
@@ -1112,8 +1101,6 @@ static void roles(void) {
     replicator = role("replicator=");
     gpu_cell = role("gpu=");
     source_cell = role("source=");
-    if (source_asset_scope && (source_cell == NONE || fs == NONE))
-        fail("sourceassets= needs source= and fs=");
     quic = role("quic=");
     quic_client = role("quic_client=");
     vault = role("vault=");
@@ -1481,7 +1468,7 @@ static void start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
     if (source_asset_session) {
-        struct sys_boot_message m = { .kind = SYS_BOOT_SOURCE_ASSETS, .code = source_asset_scope };
+        struct sys_boot_message m = { .kind = SYS_BOOT_SOURCE_ASSETS };
         int64_t                 updates;
         source_asset_updates = cell_channel_create(
             1,
@@ -2151,9 +2138,10 @@ static void connect_home(void) {
     }
 }
 
-/* Introduce an already scoped std.fs.Session. The service receives the
- * Attach on the root. The loader receives just the two session directions. */
-static int64_t fs_scoped_session(int64_t root, int64_t scope, int source) {
+/* Introduce a std.fs.Session: the payload's, pinned to its blob, or the
+ * source cell's for public blobs. The service receives the Attach on the
+ * root. The loader receives just the two session directions. */
+static int64_t fs_session(int64_t root, int source) {
     int64_t server, client;
     int64_t r = pair(&server, &client);
     if (r < 0)
@@ -2162,7 +2150,7 @@ static int64_t fs_scoped_session(int64_t root, int64_t scope, int source) {
         int64_t rx, tx;
         uint8_t pinned, blob[32], pad[7];
         int64_t scope;
-    } attach = { .pinned = !source && !scope, .scope = scope };
+    } attach = { .pinned = !source };
     if (attach.pinned)
         memcpy(attach.blob, fs_payload, sizeof fs_payload);
     int64_t caps[2] = {
@@ -2185,7 +2173,7 @@ static int64_t fs_scoped_session(int64_t root, int64_t scope, int source) {
 
 static int64_t fs_payload_boot(int64_t root) {
     int64_t child, caps[2];
-    int64_t client = fs_scoped_session(root, 0, 0);
+    int64_t client = fs_session(root, 0);
     if (client < 0)
         fail("fs payload session");
     caps[0] = cell_cap_clone(client, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
@@ -2234,7 +2222,7 @@ static void wire(void) {
         start_binary(fs, 0, boot);
         fs_started = cell_ticks();
         if (source_cell != NONE) {
-            source_asset_session = fs_scoped_session(source_fs_root, source_asset_scope, 1);
+            source_asset_session = fs_session(source_fs_root, 1);
             if (source_asset_session < 0)
                 fail("source filesystem session");
         }
@@ -4486,20 +4474,12 @@ static int64_t try_restart_fs(uint64_t* inc) {
 /* The private endpoint can only renew the source owner's configured grant.
  * A failed grant delivery leaves the next source operation free to retry. */
 static void renew_source_assets(void) {
-    int64_t session = fs_scoped_session(source_fs_root, source_asset_scope, 1);
+    int64_t session = fs_session(source_fs_root, 1);
     if (session < 0) {
         SAY("init: source filesystem session unavailable\n");
         return;
     }
-    if (cell_msg_send(
-            source_asset_updates,
-            &source_asset_scope,
-            sizeof source_asset_scope,
-            &session,
-            1,
-            SYS_MSG_NOW)
-        < 0)
-    {
+    if (cell_msg_send(source_asset_updates, NULL, 0, &session, 1, SYS_MSG_NOW) < 0) {
         drop(session);
         SAY("init: source filesystem session delivery refused\n");
     }

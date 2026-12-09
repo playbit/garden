@@ -166,7 +166,7 @@
  * declaration, main's default WRITE bit carries the same reservation. */
 #define SYS_BINARY_ONE_WRITER 1
 /* Bit 1 is free in compact flags and aligned namespace addresses. Its presence
- * requires a checked resource manifest even when the trailer was truncated. */
+ * requires a checked blob manifest even when the trailer was truncated. */
 #define SYS_BINARY_ASSETS 2
 
 #define SYS_NAMESPACE_SLOTS 32 /* one bit per name in SPAWN flags */
@@ -992,7 +992,7 @@
 
 /* System WRITE, b = boot catalog index. With c = 0, d receives the binary length
  * and the return value is a READ handle to its immutable image. With c = a
- * private frozen resource Memory and d = 0, bind it once for named spawns.
+ * frozen blob Memory and d = 0, bind it once for named spawns.
  * Its single allocation is charged to the catalog owner for the boot.
  * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
  * SPAWN_PROG returns for this entry until a successful bind. */
@@ -1181,11 +1181,10 @@
 #define SYS_BOOT_FS_MOUNT                                                   \
     20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
         */
-#define SYS_BOOT_SOURCE_ASSETS                                                                  \
-    22 /* sv names an optional authoring root. Init supplies the source session (zero scope for \
-          public assets alone) and the private channel for renewing                             \
-          that grant. */
-#define SYS_BOOT_SYSTEM_ASSETS 23 /* immutable public asset catalog, code is the byte length */
+#define SYS_BOOT_SOURCE_ASSETS                                                             \
+    22 /* init to source: its filesystem session for public blobs, and the private channel \
+          on which init asks for a program's blobs and renews that session */
+#define SYS_BOOT_SYSTEM_ASSETS 23 /* immutable public blob catalog, code is the byte length */
 #define SYS_BOOT_FS_PEER       24 /* path: NUL-terminated paired test grants, validated by init */
 /* VAULT, to init on a line or root that names vault=, when the host has an
  * unlock source: the cell's end of the Channel whose peer is the vault
@@ -1352,22 +1351,24 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
     /* SPAWN_PROG identifies the target by code and checks boot against the
      * trusted binary's trailer before moving the endpoint. */
     /* Optional flat-image section immediately before the program trailer (or
-     * EOF in a standalone image). Read entries with memcpy: the flat bytes
-     * need not be aligned. The binary digest authenticates their order. */
-    #define SYS_ASSET_MAGIC "GRNAS01"
-    #define SYS_ASSETS_MAX  128 /* reachable resource declarations per G unit */
+     * EOF in a standalone image): the blobs a G program reaches, a slot
+     * each, in bytewise order of their ids. Read entries with memcpy: the
+     * flat bytes need not be aligned. */
+    #define SYS_ASSET_MAGIC "GRNAS02"
+    /* Blob slots per G program. Init asks source for them in one message of
+     * their ids: 120 * 32 bytes is within SYS_MSG_MAX. */
+    #define SYS_ASSETS_MAX 120
 struct sys_asset_slot {
-    uint64_t size;
-    uint8_t  digest[32];
+    uint8_t blob[32]; /* Blob ID: SHA-256 of the blob's descriptor, both times zero */
 };
 struct sys_asset_footer {
     char     magic[8];
     uint32_t count, reserved;
-    uint8_t  binding[32]; /* SHA-256 of the G code hash and the ordered NUL-terminated paths */
 };
 _Static_assert(
-    sizeof(struct sys_asset_slot) == 40 && sizeof(struct sys_asset_footer) == 48,
-    "flat image resource layout");
+    sizeof(struct sys_asset_slot) == 32 && sizeof(struct sys_asset_footer) == 16
+        && SYS_ASSETS_MAX * sizeof(struct sys_asset_slot) <= SYS_MSG_MAX,
+    "flat image blob layout");
 
 struct sys_program_key {
     uint8_t code[32], boot[32]; /* semantic code hash and structural boot type hash */
@@ -1417,7 +1418,8 @@ struct sys_boot_info {
                           /* spawned cell's its spawner's                          */
     uint64_t binding;     /* snapshot-only Space for the bound namespaces, zero without a binding */
     uint64_t boot_rights; /* SEND and/or RECV supplied by the starter */
-    uint64_t assets;      /* read-only Memory of the ordered resource payloads, or zero */
+    uint64_t assets;      /* read-only Memory of the blob slots, or zero: a u64 length */
+                          /* a slot, then the slots' bytes in order               */
     uint64_t boot_grants; /* 1 for init's service envelope, 0 for other boot channels */
 };
 

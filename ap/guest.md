@@ -65,7 +65,7 @@ private key containing both its seed and its expanded form. `--dual`
 independently selects the account proof used for sign-in and blob upload.
 
 Garden’s AP client defaults to `ap.playbit.garden:443`. It requests Amazon
-Root CA 4 (P-384) from the initramfs asset catalog. It anchors both the AP
+Root CA 4 (P-384) from the initramfs blob catalog. It anchors both the AP
 and the blob.garden read origin. The QUIC provider resolves the
 hostname with the DNS server from the guest's DHCP lease and checks the
 server's certificate chain and hostname. The AP client signs that same name
