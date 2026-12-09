@@ -14,18 +14,18 @@ fn view w int = {
   use std.ui
   coord = std.text.variation.coord weight
   data.wantthreads ()
-  ui.open ui.Box { w = w, h = ui.FILL, color = look.CHROME }
-  if menu then {
-    ui.key 1
-    threads w
+  ui.box ui.Box { w = w, h = ui.FILL, color = look.CHROME } {
+    if menu then {
+      ui.key 1
+      threads w
+    }
+    ui.key 2
+    conversation (w - 32)
+    ui.key 3
+    refused ()
+    ui.key 4
+    composer ()
   }
-  ui.key 2
-  conversation (w - 32)
-  ui.key 3
-  refused ()
-  ui.key 4
-  composer ()
-  ui.close ()
 }
 
 -- ---- The conversation ----
@@ -44,43 +44,43 @@ fn conversation room int = {
   use std.ui
   let t = current
   if data.threads[t].state == data.Branch then {
-    ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, along = ui.Center, gap = 4 }
-    var line = buffer 64 byte
-    data.add (ref line) data.threads[t].name
-    data.add (ref line) " has no conversation of its own."
-    note line room
-    note "Ask here, and a new thread starts from it." room
-    ui.close ()
+    ui.box ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, along = ui.Center, gap = 4 } {
+      var line = buffer 64 byte
+      data.add (ref line) data.threads[t].name
+      data.add (ref line) " has no conversation of its own."
+      note line room
+      note "Ask here, and a new thread starts from it." room
+    }
     return
   }
   let wide = room * 8 / 9
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.End, scroll = true, tail = true }
-  var answered = -1
-  for m in 0..data.messages.len {
-    let who = data.messages[m].who
-    if data.messages[m].thread == t && (who == data.Agent || who == data.Card) then answered = m
-  }
-  let working = data.activity[t].len > 0
-  let over = data.concluded t
-  let started = answered >= 0 || working
-  let opening = startnote t
-  let first = shownfrom t room
-  var earlier = 0
-  for m in 0..first { if data.messages[m].thread == t then earlier = earlier + 1 }
-  if earlier > 0 then note (look.num2 earlier (if earlier == 1 then " earlier message is not shown" else " earlier messages are not shown")) room
-  var waits = false
-  for m in first..data.messages.len {
-    if data.messages[m].thread == t then {
+  ui.box ui.Box { w = ui.FILL, h = ui.FILL, padx = 16, pady = 16, gap = 16, along = ui.End, scroll = true, tail = true } {
+    var answered = -1
+    for m in 0..data.messages.len {
       let who = data.messages[m].who
-      if who == data.Person && m > answered then waits = true
-      ui.key m
-      if m == opening then {
-        if over then note (data.text m) room else if started then note (whence m) room else note (unanswered ()) room
-      } else if who == data.Note then note (data.text m) room else if who == data.Card then card m wide else look.bubble (data.text m) (who == data.Person) wide
+      if data.messages[m].thread == t && (who == data.Agent || who == data.Card) then answered = m
     }
+    let working = data.activity[t].len > 0
+    let over = data.concluded t
+    let started = answered >= 0 || working
+    let opening = startnote t
+    let first = shownfrom t room
+    var earlier = 0
+    for m in 0..first { if data.messages[m].thread == t then earlier = earlier + 1 }
+    if earlier > 0 then note (look.num2 earlier (if earlier == 1 then " earlier message is not shown" else " earlier messages are not shown")) room
+    var waits = false
+    for m in first..data.messages.len {
+      if data.messages[m].thread == t then {
+        let who = data.messages[m].who
+        if who == data.Person && m > answered then waits = true
+        ui.key m
+        if m == opening then {
+          if over then note (data.text m) room else if started then note (whence m) room else note (unanswered ()) room
+        } else if who == data.Note then note (data.text m) room else if who == data.Card then card m wide else look.bubble (data.text m) (who == data.Person) wide
+      }
+    }
+    if working then doing t room else if waits && !over && (started || opening < first) then note (unanswered ()) room
   }
-  if working then doing t room else if waits && !over && (started || opening < first) then note (unanswered ()) room
-  ui.close ()
 }
 
 -- The note Home writes when a thread starts (data.say), which the
@@ -314,37 +314,33 @@ fn note s str, room int = {
     ui.para s look.DIMCHROME
     return
   }
-  ui.open ui.Box { row = true, w = ui.FILL, along = ui.Center }
-  ui.text s look.DIMCHROME
-  ui.close ()
+  ui.box ui.Box { row = true, w = ui.FILL, along = ui.Center } { ui.text s look.DIMCHROME }
 }
 
 -- An agent's card, wide wide: what it asks to do, then the action and Not
 -- now.
 fn card m int, wide int = {
   use std.ui
-  ui.open ui.Box { w = wide, padx = 12, pady = 10, gap = 10, color = look.DARKGREY, radius = look.BUBBLEROUND }
-  ui.para (data.text m) look.ONCHROME
-  ui.open ui.Box { row = true, gap = look.GAP }
-  if look.darkbutton 1 "Reload" true then {
-    data.answer m true
-    ui.again ()
+  ui.box ui.Box { w = wide, padx = 12, pady = 10, gap = 10, color = look.DARKGREY, radius = look.BUBBLEROUND } {
+    ui.para (data.text m) look.ONCHROME
+    ui.box ui.Box { row = true, gap = look.GAP } {
+      if look.darkbutton 1 "Reload" true then {
+        data.answer m true
+        ui.again ()
+      }
+      if look.darkbutton 2 "Not now" false then {
+        data.answer m false
+        ui.again ()
+      }
+    }
   }
-  if look.darkbutton 2 "Not now" false then {
-    data.answer m false
-    ui.again ()
-  }
-  ui.close ()
-  ui.close ()
 }
 
 -- Over the composer, why the last message was not kept, when it was
 -- not: the store is full. The draft stays in the field.
 fn refused = if data.refusal.len > 0 then {
   use std.ui
-  ui.open ui.Box { w = ui.FILL, padx = 16, pady = 8 }
-  ui.para data.refusal look.ONCHROME
-  ui.close ()
+  ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.refusal look.ONCHROME }
 }
 
 -- ---- The menu of threads ----
@@ -364,26 +360,26 @@ fn threads w int = {
       n = n + 1
     }
   }
-  ui.open ui.Box { row = true, w = ui.FILL }
-  ui.box ui.Box { w = 5 }
-  ui.open ui.Box { w = look.max 0 (w - 37), pady = 4, color = look.SELCHROME, radius = look.CARDROUND }
-  if n > 0 then {
-    ui.open ui.Box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true }
-    for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
-    ui.close ()
-    ui.rule look.CHROME
+  ui.box ui.Box { row = true, w = ui.FILL } {
+    ui.rect ui.Box { w = 5 }
+    ui.box ui.Box { w = look.max 0 (w - 37), pady = 4, color = look.SELCHROME, radius = look.CARDROUND } {
+      if n > 0 then {
+        ui.box ui.Box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true } {
+          for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
+        }
+        ui.rule look.CHROME
+      }
+      ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.Center, radius = look.ROUND } { p =>
+        if p.hovered then ui.paint look.DARKGREY
+        if p.clicked then {
+          menu = false
+          choose PageSource
+        }
+        ui.rect ui.Box { w = 8 + 2 * look.ICON + 2 * MENUGAP }
+        ui.text "Review changes" look.ONCHROME
+      }
+    }
   }
-  let p = ui.press 9999 ui.Box { row = true, w = ui.FILL, h = MENUROW, across = ui.Center, radius = look.ROUND }
-  if p.hovered then ui.paint look.DARKGREY
-  if p.clicked then {
-    menu = false
-    choose PageSource
-  }
-  ui.box ui.Box { w = 8 + 2 * look.ICON + 2 * MENUGAP }
-  ui.text "Review changes" look.ONCHROME
-  ui.close ()
-  ui.close ()
-  ui.close ()
 }
 
 -- A row of the menu's list, and what parts its icons and its name.
@@ -396,14 +392,14 @@ const MENUGAP int = 6
 -- changes. A press makes it current.
 fn threadrow t int = {
   use std.ui
-  let p = ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.Center, radius = look.ROUND }
-  if p.clicked then pickthread t
-  if p.hovered then ui.paint look.DARKGREY
-  if t == current then ui.icon ui.icons.Checkmark true else look.blank ()
-  ui.icon ui.icons.Things true
-  ui.cut data.threads[t].name look.ONCHROME ui.Start
-  if data.changecount t > 0 then look.dot true else look.blank ()
-  ui.close ()
+  ui.press (t + 1) ui.Box { row = true, w = ui.FILL, h = MENUROW, padx = 8, gap = MENUGAP, across = ui.Center, radius = look.ROUND } { p =>
+    if p.clicked then pickthread t
+    if p.hovered then ui.paint look.DARKGREY
+    if t == current then ui.icon ui.icons.Checkmark true else look.blank ()
+    ui.icon ui.icons.Things true
+    ui.cut data.threads[t].name look.ONCHROME ui.Start
+    if data.changecount t > 0 then look.dot true else look.blank ()
+  }
 }
 
 -- ---- The composer ----
@@ -423,57 +419,57 @@ fn composer = {
   use std.ui
   if data.concluded current then {
     if ui.focus != 0 then ui.letgo ()
-    ui.open ui.Box { w = ui.FILL, padx = 16, pady = 8 }
-    ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
-    ui.close ()
-    ui.box ui.Box { h = 12 }
+    ui.box ui.Box { w = ui.FILL, padx = 16, pady = 8 } {
+      ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
+    }
+    ui.rect ui.Box { h = 12 }
     return
   }
-  ui.open ui.Box { w = ui.FILL, padx = 16 }
-  ui.open ui.Box { w = ui.FILL, pad = 4, color = look.LIGHTGREY, radius = look.BUBBLEROUND }
-  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 8, gap = 6, across = ui.Center }
-  ui.text (look.num "Weight " weight) look.BLACK
-  if look.darkbutton 1 "-" false && weight > std.text.variation.MIN then {
-    weight = weight - 100
-    ui.again ()
-  }
-  if look.darkbutton 2 "+" false && weight < std.text.variation.MAX then {
-    weight = weight + 100
-    ui.again ()
-  }
-  ui.close ()
-  if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
-  let submit = ui.latin.field 1 (ref draft) ui.Box { w = ui.FILL, h = 40, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { ticket =>
-    clip.draftpaste ticket
-  }
-  if submit then {
-    if draft.len > 0 then {
-      var about = buffer 512 byte
-      if !nochip && selected == PageNode then {
-        let full = data.fullname path[depth - 1]
-        data.addtext (ref about) "About "
-        data.addtext (ref about) full
-        data.addtext (ref about) ": "
-      } else if !nochip && selected == PageCell && data.cellindex selcell >= 0 then {
-        let cell = look.num "About cell " selcell
-        data.addtext (ref about) cell
-        data.addtext (ref about) ", "
-        data.addtext (ref about) data.cells[data.cellindex selcell].label
-        data.addtext (ref about) ": "
+  ui.box ui.Box { w = ui.FILL, padx = 16 } {
+    ui.box ui.Box { w = ui.FILL, pad = 4, color = look.LIGHTGREY, radius = look.BUBBLEROUND } {
+      ui.box ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 8, gap = 6, across = ui.Center } {
+        ui.text (look.num "Weight " weight) look.BLACK
+        if look.darkbutton 1 "-" false && weight > std.text.variation.MIN then {
+          weight = weight - 100
+          ui.again ()
+        }
+        if look.darkbutton 2 "+" false && weight < std.text.variation.MAX then {
+          weight = weight + 100
+          ui.again ()
+        }
       }
-      let q = data.say current draft.text[0..draft.len] about
-      if q >= 0 then {
-        current = q
-        draft = ui.latin.Field { }
-        nochip = true
-        menu = false
+      if !nochip && (selected == PageNode || selected == PageCell && data.cellindex selcell >= 0) then chip ()
+      let submit = ui.latin.field 1 (ref draft) ui.Box { w = ui.FILL, h = 40, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY coord { ticket =>
+        clip.draftpaste ticket
+      }
+      if submit then {
+        if draft.len > 0 then {
+          var about = buffer 512 byte
+          if !nochip && selected == PageNode then {
+            let full = data.fullname path[depth - 1]
+            data.addtext (ref about) "About "
+            data.addtext (ref about) full
+            data.addtext (ref about) ": "
+          } else if !nochip && selected == PageCell && data.cellindex selcell >= 0 then {
+            let cell = look.num "About cell " selcell
+            data.addtext (ref about) cell
+            data.addtext (ref about) ", "
+            data.addtext (ref about) data.cells[data.cellindex selcell].label
+            data.addtext (ref about) ": "
+          }
+          let q = data.say current draft.text[0..draft.len] about
+          if q >= 0 then {
+            current = q
+            draft = ui.latin.Field { }
+            nochip = true
+            menu = false
+          }
+        }
+        ui.again ()
       }
     }
-    ui.again ()
   }
-  ui.close ()
-  ui.close ()
-  ui.box ui.Box { h = 12 }
+  ui.rect ui.Box { h = 12 }
 }
 
 -- What is selected, on dark grey: the node's icon and path, or the
@@ -481,28 +477,28 @@ fn composer = {
 -- right end takes it off the composer.
 fn chip = {
   use std.ui
-  ui.open ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY, radius = look.CHIPROUND }
-  var name = buffer 64 byte
-  if selected == PageNode then {
-    let e = path[depth - 1]
-    ui.icon (look.kindicon data.entries[e].kind) true
-    name = look.path (data.fullname e)
-  } else {
-    let c = data.cellindex selcell
-    ui.icon ui.icons.Circle true
-    if c >= 0 then {
-      data.add (ref name) data.cells[c].label
-      data.add (ref name) " on "
-      data.add (ref name) data.machines[data.cells[c].machine].name
+  ui.box ui.Box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY, radius = look.CHIPROUND } {
+    var name = buffer 64 byte
+    if selected == PageNode then {
+      let e = path[depth - 1]
+      ui.icon (look.kindicon data.entries[e].kind) true
+      name = look.path (data.fullname e)
+    } else {
+      let c = data.cellindex selcell
+      ui.icon ui.icons.Circle true
+      if c >= 0 then {
+        data.add (ref name) data.cells[c].label
+        data.add (ref name) " on "
+        data.add (ref name) data.machines[data.cells[c].machine].name
+      }
+    }
+    ui.cut name look.ONCHROME ui.Start
+    ui.press 1 ui.Box { w = look.ICON, h = look.ICON } { p =>
+      if p.clicked then {
+        nochip = true
+        ui.again ()
+      }
+      ui.icon ui.icons.Cross true
     }
   }
-  ui.cut name look.ONCHROME ui.Start
-  let p = ui.press 1 ui.Box { w = look.ICON, h = look.ICON }
-  if p.clicked then {
-    nochip = true
-    ui.again ()
-  }
-  ui.icon ui.icons.Cross true
-  ui.close ()
-  ui.close ()
 }

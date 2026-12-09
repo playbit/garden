@@ -290,11 +290,10 @@ fn view = {
     var gone = -1
     for i in 0..rown {
       ui.key rows[i]
-      ui.open ui.Box { row = true, w = 200, h = ROWH }
-      let p = ui.press 1 ui.Box { w = int DELETE, h = ROWH }
-      ui.close ()
-      ui.close ()
-      if p.clicked then gone = i
+      ui.box ui.Box { row = true, w = 200, h = ROWH } {
+        let p = ui.press 1 ui.Box { w = int DELETE, h = ROWH } { }
+        if p.clicked then gone = i
+      }
     }
     if gone < 0 then return
     for j in gone + 1..rown { rows[j - 1] = rows[j] }
@@ -303,10 +302,7 @@ fn view = {
     return
   }
   var p = ui.Press { }
-  if !hidebutton then {
-    p = ui.press 1 ui.Box { w = int WIDTH, h = 24 }
-    ui.close ()
-  }
+  if !hidebutton then { p = ui.press 1 ui.Box { w = int WIDTH, h = 24 } { } }
   let _ = ui.field 2 (ref a) ui.Box { w = int AWIDTH, h = 24 } INK
   let _ = ui.field 3 (ref b) ui.Box { w = int BWIDTH, h = 24 } INK
   if !p.clicked then return

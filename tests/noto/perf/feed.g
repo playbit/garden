@@ -20,34 +20,34 @@ fn main mode int, frames int, changed bool = {
   for f in 0..frames {
     let start = cpuTicks ()
     ui.frame (ref w) {
-      ui.open ui.Box { row = true, w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, color = tests.textfeed.PAPER }
-      for col in 0..2 {
-        ui.open ui.Box { w = ui.FILL, gap = 4, clip = true }
-        ui.latin.line (if col == 0 then "Build activity" else "Test results") tests.textfeed.INK ui.NOWRAP bold
-        ui.box ui.Box { h = 6 }
-        for row in 0..tests.textfeed.ROWS {
-          let n = col * tests.textfeed.ROWS + row
-          let text = tests.textfeed.entry f n
-          var line = buffer 128 byte
-          if mode == 0 || n >= 4 then push line 42 else if n == 3 then {
-            let cp = if mode == 2 then 0x1F600 + f else 0x1F600
-            push line 240
-            push line (byte (128 + (cp / 4096) % 64))
-            push line (byte (128 + (cp / 64) % 64))
-            push line (byte (128 + cp % 64))
-          } else {
-            let code = (f + n) % 3
-            let icon = if mode == 3 then (if code == 0 then "🙂" else if code == 1 then "👍🏽" else "❤️") else (if code == 0 then "🔮" else if code == 1 then "🇸🇪" else "🇪🇨")
-            for b in icon { push line b }
+      ui.box ui.Box { row = true, w = ui.FILL, h = ui.FILL, pad = 16, gap = 24, color = tests.textfeed.PAPER } {
+        for col in 0..2 {
+          ui.box ui.Box { w = ui.FILL, gap = 4, clip = true } {
+            ui.latin.line (if col == 0 then "Build activity" else "Test results") tests.textfeed.INK ui.NOWRAP bold
+            ui.rect ui.Box { h = 6 }
+            for row in 0..tests.textfeed.ROWS {
+              let n = col * tests.textfeed.ROWS + row
+              let text = tests.textfeed.entry f n
+              var line = buffer 128 byte
+              if mode == 0 || n >= 4 then push line 42 else if n == 3 then {
+                let cp = if mode == 2 then 0x1F600 + f else 0x1F600
+                push line 240
+                push line (byte (128 + (cp / 4096) % 64))
+                push line (byte (128 + (cp / 64) % 64))
+                push line (byte (128 + cp % 64))
+              } else {
+                let code = (f + n) % 3
+                let icon = if mode == 3 then (if code == 0 then "🙂" else if code == 1 then "👍🏽" else "❤️") else (if code == 0 then "🔮" else if code == 1 then "🇸🇪" else "🇪🇨")
+                for b in icon { push line b }
+              }
+              push line 32
+              for b in text { push line b }
+              let strong = (n + f / 24) % 5 == 0
+              ui.latin.line line (if strong then tests.textfeed.EMPHASIS else tests.textfeed.INK) ui.NOWRAP (if strong then bold else regular)
+            }
           }
-          push line 32
-          for b in text { push line b }
-          let strong = (n + f / 24) % 5 == 0
-          ui.latin.line line (if strong then tests.textfeed.EMPHASIS else tests.textfeed.INK) ui.NOWRAP (if strong then bold else regular)
         }
-        ui.close ()
       }
-      ui.close ()
     }
     let sent = cpuTicks ()
     var composite = 0

@@ -39,6 +39,7 @@ const SELECTED u64 = 0x3C002DD02DD02DD0
 const BUBBLE u64 = 0x3C00362F362F362F
 const CHIP u64 = 0x3C00283D283D283D
 const RULE u64 = 0x3C0039C939C939C9
+const STRIPE u64 = 0x3C003A663A663A66
 
 -- A blue and a red, for what has two colours, and the blue at half its
 -- opacity.
@@ -52,42 +53,65 @@ global page int = 0
 
 global moved bool = false
 
+-- The pages, and the name of each.
+const PAGES int = 6
+
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else "Kept"
+
+-- The Presence page: its chips, each by its number, the number the next
+-- one gets, and whether the drawer is out.
+global chips buffer 12 int = buffer 12 int
+
+global nextchip int = 0
+global drawer bool = false
+
+-- The List page: how many rows the last description ran its block for.
+global described int = 0
+
+-- The Kept page: how many times each block was described, the version
+-- each is kept by, and how many times the window was asked to be
+-- described again.
+global runs arr 3 int = arr 3 int
+
+global versions arr 3 u64 = arr 3 u64
+global asked int = 0
+
 -- The window: the chrome, a title and the pages' names on it, of which a
 -- click shows one, and that page on a card.
 fn screen = {
   use std.ui
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, color = CHROME, pad = 8, gap = 8 }
-  ui.open ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center }
-  ui.text "UI Gallery" ONCHROME
-  for i in 0..2 {
-    let p = ui.press (100 + i) ui.Box { row = true, h = 24, padx = 8, across = ui.Center, color = (if i == page then SELECTED else 0), radius = 3 }
-    ui.text (if i == 0 then "Boxes" else "Motion") (if i == page then ONCHROME else DIMCHROME)
-    ui.close ()
-    if p.clicked && page != i then {
-      page = i
-      ui.again ()
+  ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CHROME, pad = 8, gap = 8 } {
+    ui.box ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center } {
+      ui.text "UI Gallery" ONCHROME
+      for i in 0..PAGES {
+        let p = ui.press (100 + i) ui.Box { row = true, h = 24, padx = 8, across = ui.Center, color = (if i == page then SELECTED else 0), radius = 3 } {
+          ui.text (pagename i) (if i == page then ONCHROME else DIMCHROME)
+        }
+        if p.clicked && page != i then {
+          page = i
+          ui.again ()
+        }
+      }
+    }
+    ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else keeps ()
     }
   }
-  ui.close ()
-  ui.open ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 }
-  if page == 0 then boxes () else motion ()
-  ui.close ()
-  ui.close ()
 }
 
 -- A part of a page: its title over what the caller describes next.
 fn heading title str = std.ui.text title INK
 
--- A row of swatches, open: the caller closes it.
-fn swatches = std.ui.open std.ui.Box { row = true, w = std.ui.FILL, gap = 16 }
+-- A row of swatches, which the block describes.
+fn swatches body (fn) = std.ui.box std.ui.Box { row = true, w = std.ui.FILL, gap = 16 } { body () }
 
 -- A swatch b with what it shows said under it.
 fn swatch b std.ui.Box, said str = {
   use std.ui
-  ui.open ui.Box { gap = 6, across = ui.Center }
-  ui.box b
-  ui.text said GREY
-  ui.close ()
+  ui.box ui.Box { gap = 6, across = ui.Center } {
+    ui.rect b
+    ui.text said GREY
+  }
 }
 
 -- v in decimal.
@@ -112,83 +136,81 @@ fn number v int -> buffer 16 byte = {
 fn boxes = {
   use std.ui
   heading "Corners"
-  swatches ()
-  for i in 0..7 {
-    let r = if i == 0 then 0 else if i == 1 then 3 else if i == 2 then 6 else if i == 3 then 12 else if i == 4 then 16 else if i == 5 then 24 else 32
-    ui.key i
-    swatch ui.Box { w = 64, h = 64, color = INK, radius = r } (number r)
+  swatches {
+    for i in 0..7 {
+      let r = if i == 0 then 0 else if i == 1 then 3 else if i == 2 then 6 else if i == 3 then 12 else if i == 4 then 16 else if i == 5 then 24 else 32
+      ui.key i
+      swatch ui.Box { w = 64, h = 64, color = INK, radius = r } (number r)
+    }
+    ui.key 7
+    swatch ui.Box { w = 128, h = 64, color = INK, radius = 32 } "32"
+    ui.key 8
+    swatch ui.Box { w = 24, h = 64, color = INK, radius = 32 } "32"
   }
-  ui.key 7
-  swatch ui.Box { w = 128, h = 64, color = INK, radius = 32 } "32"
-  ui.key 8
-  swatch ui.Box { w = 24, h = 64, color = INK, radius = 32 } "32"
-  ui.close ()
   heading "Borders"
-  swatches ()
-  for i in 0..4 {
-    let b = if i == 0 then 1 else if i == 1 then 2 else if i == 2 then 4 else 8
-    ui.key i
-    swatch ui.Box { w = 64, h = 64, color = CARD, radius = 12, border = b, bordercolor = INK } (number b)
+  swatches {
+    for i in 0..4 {
+      let b = if i == 0 then 1 else if i == 1 then 2 else if i == 2 then 4 else 8
+      ui.key i
+      swatch ui.Box { w = 64, h = 64, color = CARD, radius = 12, border = b, bordercolor = INK } (number b)
+    }
+    ui.key 4
+    swatch ui.Box { w = 64, h = 64, radius = 12, border = 2, bordercolor = BLUE } "no fill"
+    ui.key 5
+    swatch ui.Box { w = 64, h = 64, color = RED, radius = 12, border = 8, bordercolor = HALFBLUE } "half"
+    ui.key 6
+    swatch ui.Box { w = 64, h = 64, color = BLUE, border = 4, bordercolor = INK } "square"
+    ui.key 7
+    swatch ui.Box { w = 64, h = 64, color = BLUE, radius = 32, border = 4, bordercolor = INK } "disc"
   }
-  ui.key 4
-  swatch ui.Box { w = 64, h = 64, radius = 12, border = 2, bordercolor = BLUE } "no fill"
-  ui.key 5
-  swatch ui.Box { w = 64, h = 64, color = RED, radius = 12, border = 8, bordercolor = HALFBLUE } "half"
-  ui.key 6
-  swatch ui.Box { w = 64, h = 64, color = BLUE, border = 4, bordercolor = INK } "square"
-  ui.key 7
-  swatch ui.Box { w = 64, h = 64, color = BLUE, radius = 32, border = 4, bordercolor = INK } "disc"
-  ui.close ()
   heading "Home"
-  ui.open ui.Box { row = true, w = ui.FILL, gap = 16 }
-  ui.open ui.Box { w = 320, color = CHROME, radius = 6, pad = 8, gap = 0 }
-  row "Crash Reporter" false
-  row "City Builder" true
-  row "Notes" false
-  ui.close ()
-  ui.open ui.Box { w = 320, color = CHROME, radius = 6, pad = 16, gap = 12 }
-  ui.open ui.Box { row = true, w = ui.FILL, along = ui.End }
-  ui.open ui.Box { w = 256, padx = 12, pady = 8, color = BUBBLE, radius = 16 }
-  ui.para "Why does City Builder's memory keep growing?" INK
-  ui.close ()
-  ui.close ()
-  ui.open ui.Box { w = ui.FILL, h = 72, color = BUBBLE, radius = 16, pad = 4, gap = 8 }
-  ui.open ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 6, across = ui.Center, color = CHIP, radius = 12 }
-  ui.icon ui.icons.Circle true
-  ui.text "City Builder on MacBook M5" ONCHROME
-  ui.close ()
-  ui.open ui.Box { padx = 8 }
-  ui.text "Let's make something" GREY
-  ui.close ()
-  ui.close ()
-  ui.close ()
-  ui.open ui.Box { gap = 12 }
-  ui.open ui.Box { row = true, gap = 0, color = CARD, radius = 6, border = 1, bordercolor = RULE, pad = 4 }
-  tool ui.icons.BookOpen false
-  tool ui.icons.Reload true
-  tool ui.icons.Trash false
-  ui.close ()
-  ui.close ()
-  ui.close ()
+  ui.box ui.Box { row = true, w = ui.FILL, gap = 16 } {
+    ui.box ui.Box { w = 320, color = CHROME, radius = 6, pad = 8, gap = 0 } {
+      row "Crash Reporter" false
+      row "City Builder" true
+      row "Notes" false
+    }
+    ui.box ui.Box { w = 320, color = CHROME, radius = 6, pad = 16, gap = 12 } {
+      ui.box ui.Box { row = true, w = ui.FILL, along = ui.End } {
+        ui.box ui.Box { w = 256, padx = 12, pady = 8, color = BUBBLE, radius = 16 } {
+          ui.para "Why does City Builder's memory keep growing?" INK
+        }
+      }
+      ui.box ui.Box { w = ui.FILL, h = 72, color = BUBBLE, radius = 16, pad = 4, gap = 8 } {
+        ui.box ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 6, across = ui.Center, color = CHIP, radius = 12 } {
+          ui.icon ui.icons.Circle true
+          ui.text "City Builder on MacBook M5" ONCHROME
+        }
+        ui.box ui.Box { padx = 8 } { ui.text "Let's make something" GREY }
+      }
+    }
+    ui.box ui.Box { gap = 12 } {
+      ui.box ui.Box { row = true, gap = 0, color = CARD, radius = 6, border = 1, bordercolor = RULE, pad = 4 } {
+        tool ui.icons.BookOpen false
+        tool ui.icons.Reload true
+        tool ui.icons.Trash false
+      }
+    }
+  }
 }
 
 -- A row of Home's sidebar on the chrome, 24 high: the selected one on a
 -- box whose corners are 3 round.
 fn row said str, selected bool = {
   use std.ui
-  ui.open ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if selected then SELECTED else 0), radius = 3 }
-  ui.icon ui.icons.Circle true
-  ui.text said ONCHROME
-  ui.close ()
+  ui.box ui.Box { row = true, w = ui.FILL, h = 24, padx = 8, gap = 8, across = ui.Center, color = (if selected then SELECTED else 0), radius = 3 } {
+    ui.icon ui.icons.Circle true
+    ui.text said ONCHROME
+  }
 }
 
 -- A button of a card's tools, 32 a side, its corners 3 round: the one
 -- held down on grey.
 fn tool icon std.ui.icons.Icon, held bool = {
   use std.ui
-  ui.open ui.Box { w = 32, h = 32, along = ui.Center, across = ui.Center, color = (if held then RULE else 0), radius = 3 }
-  ui.icon icon false
-  ui.close ()
+  ui.box ui.Box { w = 32, h = 32, along = ui.Center, across = ui.Center, color = (if held then RULE else 0), radius = 3 } {
+    ui.icon icon false
+  }
 }
 
 -- Motion (docs/ui_plan.md 3.4): a box in a lane for each curve, which a
@@ -199,28 +221,199 @@ fn tool icon std.ui.icons.Icon, held bool = {
 fn motion = {
   use std.ui std.scene
   heading "Curves"
-  let p = ui.press 200 ui.Box { row = true, h = 24, padx = 12, across = ui.Center, color = INK, radius = 12 }
-  ui.text "Move" CARD
-  ui.close ()
+  let p = ui.press 200 ui.Box { row = true, h = 24, padx = 12, across = ui.Center, color = INK, radius = 12 } {
+    ui.text "Move" CARD
+  }
   if p.clicked then {
     moved = !moved
     ui.again ()
   }
-  ui.open ui.Box { w = ui.FILL, gap = 8 }
-  for i in 0..7 {
-    let curve = if i < 2 then scene.Spring else if i == 2 then scene.Linear else if i == 3 then scene.Ease else if i == 4 then scene.EaseIn else if i == 5 then scene.EaseOut else scene.EaseInOut
-    let said = if i == 0 then "spring" else if i == 1 then "spring, bounce 0.4" else if i == 2 then "linear" else if i == 3 then "ease" else if i == 4 then "ease in" else if i == 5 then "ease out" else "ease in out"
-    ui.key i
-    ui.open ui.Box { row = true, w = ui.FILL, h = 32, gap = 12, across = ui.Center }
-    ui.open ui.Box { w = 160 }
-    ui.text said GREY
-    ui.close ()
-    ui.open ui.Box { row = true, w = 480, h = 32, color = BUBBLE, radius = 16, along = (if moved then ui.End else ui.Start) }
-    ui.box ui.Box { w = 32, h = 32, color = BLUE, radius = 16, curve = curve, duration = 600, bounce = (if i == 1 then f32 0.4 else f32 0) }
-    ui.close ()
-    ui.close ()
+  ui.box ui.Box { w = ui.FILL, gap = 8 } {
+    for i in 0..7 {
+      let curve = if i < 2 then scene.Spring else if i == 2 then scene.Linear else if i == 3 then scene.Ease else if i == 4 then scene.EaseIn else if i == 5 then scene.EaseOut else scene.EaseInOut
+      let said = if i == 0 then "spring" else if i == 1 then "spring, bounce 0.4" else if i == 2 then "linear" else if i == 3 then "ease" else if i == 4 then "ease in" else if i == 5 then "ease out" else "ease in out"
+      ui.key i
+      ui.box ui.Box { row = true, w = ui.FILL, h = 32, gap = 12, across = ui.Center } {
+        ui.box ui.Box { w = 160 } { ui.text said GREY }
+        ui.box ui.Box { row = true, w = 480, h = 32, color = BUBBLE, radius = 16, along = (if moved then ui.End else ui.Start) } {
+          ui.rect ui.Box { w = 32, h = 32, color = BLUE, radius = 16, curve = curve, duration = 600, bounce = (if i == 1 then f32 0.4 else f32 0) }
+        }
+      }
+    }
   }
-  ui.close ()
   heading "Size, corners and color"
-  ui.box ui.Box { w = (if moved then 240 else 64), h = 64, color = (if moved then RED else BLUE), radius = (if moved then 32 else 6), curve = scene.Spring, duration = 500, bounce = 0.25 }
+  ui.rect ui.Box { w = (if moved then 240 else 64), h = 64, color = (if moved then RED else BLUE), radius = (if moved then 32 else 6), curve = scene.Spring, duration = 500, bounce = 0.25 }
+}
+
+-- A black pill with said on it, keyed k: true when clicked.
+fn button k int, said str -> bool = {
+  use std.ui
+  let p = ui.press k ui.Box { row = true, h = 24, padx = 12, across = ui.Center, color = INK, radius = 12 } {
+    ui.text said CARD
+  }
+  p.clicked
+}
+
+-- A share of a row, as b says, with said in its middle.
+fn share b std.ui.Box, said str = {
+  use std.ui
+  var bb = b
+  bb.row = true
+  bb.along = ui.Center
+  bb.across = ui.Center
+  bb.radius = 3
+  ui.box bb { ui.text said ONCHROME }
+}
+
+-- A bubble as wide as its text up to 200 units, where the text wraps.
+fn bubble said str = {
+  std.ui.box std.ui.Box { maxw = 200, padx = 12, pady = 8, color = BUBBLE, radius = 16 } {
+    std.ui.para said INK
+  }
+}
+
+-- Sizes (docs/ui_plan.md 3.11): a box's size within its minimum and
+-- maximum, whichever way it got it. Shares of a row that stop at a
+-- maximum or start from a minimum, the others taking what that leaves;
+-- a column no wider than its maximum, placed by its parent's alignment
+-- in what it leaves; text that is as wide as it is long up to a width
+-- and wraps there; and the same along a column's height.
+fn sizes = {
+  use std.ui
+  heading "Shares of 600 units"
+  ui.box ui.Box { row = true, w = 600, h = 40, gap = 4, pad = 4, color = BUBBLE, radius = 6 } {
+    share ui.Box { w = ui.FILL, h = ui.FILL, maxw = 120, color = BLUE } "at most 120"
+    share ui.Box { w = ui.FILL, h = ui.FILL, color = INK } "what is left"
+    share ui.Box { w = ui.FILL, h = ui.FILL, minw = 280, color = RED } "at least 280"
+  }
+  heading "At most 320, in the middle, at the end"
+  ui.box ui.Box { row = true, w = 600, h = 40, pad = 4, along = ui.Center, color = BUBBLE, radius = 6 } {
+    share ui.Box { w = ui.FILL, h = ui.FILL, maxw = 320, color = INK } "320"
+  }
+  ui.box ui.Box { row = true, w = 600, h = 40, pad = 4, along = ui.End, color = BUBBLE, radius = 6 } {
+    share ui.Box { w = ui.FILL, h = ui.FILL, maxw = 320, color = INK } "320"
+  }
+  heading "As wide as the text, up to 200"
+  ui.box ui.Box { row = true, w = 600, gap = 12 } {
+    bubble "Short"
+    bubble "A little longer"
+    bubble "Long enough that it does not fit on one line of two hundred units"
+  }
+  heading "Shares of 120 units of height"
+  ui.box ui.Box { row = true, gap = 12 } {
+    ui.box ui.Box { w = 160, h = 120, gap = 4, pad = 4, color = BUBBLE, radius = 6 } {
+      share ui.Box { w = ui.FILL, h = ui.FILL, maxh = 24, color = BLUE } "at most 24"
+      share ui.Box { w = ui.FILL, h = ui.FILL, color = INK } "what is left"
+    }
+    ui.box ui.Box { w = 160, h = 120, gap = 4, pad = 4, along = ui.Center, color = BUBBLE, radius = 6 } {
+      share ui.Box { w = ui.FILL, h = ui.FILL, maxh = 48, color = INK } "in the middle"
+    }
+    ui.box ui.Box { w = 160, minh = 120, pad = 4, color = BUBBLE, radius = 6 } {
+      share ui.Box { w = ui.FILL, h = 24, color = RED } "at least 120"
+    }
+  }
+}
+
+-- Presence (docs/ui_plan.md 3.4, 3.11): what comes into a description
+-- comes in from somewhere, and what leaves it goes out to somewhere, by
+-- its box's curve, and the boxes beside it move to their new places by
+-- theirs. The scene moves all of it: a chip that left is not described
+-- again, and goes when it has slid out under the lane's clip.
+fn presence = {
+  use std.ui
+  if nextchip == 0 then {
+    for c in 1..4 { push chips c }
+    nextchip = 4
+  }
+  heading "Chips"
+  ui.box ui.Box { row = true, gap = 8 } {
+    if button 300 "Add" && chips.len < 12 then {
+      push chips nextchip
+      nextchip = nextchip + 1
+      ui.again ()
+    }
+    if button 301 "Remove the first" && chips.len > 0 then {
+      var rest = buffer 12 int
+      for i in 1..chips.len { push rest chips[i] }
+      chips = rest
+      ui.again ()
+    }
+  }
+  ui.box ui.Box { row = true, w = 720, h = 48, pad = 8, gap = 8, color = BUBBLE, radius = 6, clip = true } {
+    for c in chips {
+      ui.key c
+      ui.box ui.Box { row = true, w = 48, h = 32, along = ui.Center, across = ui.Center, color = BLUE, radius = 16, curve = std.scene.Spring, duration = 400, bounce = 0.2, entery = 48, exity = 48 } {
+        ui.text (number c) ONCHROME
+      }
+    }
+  }
+  heading "A drawer"
+  if button 302 (if drawer then "Close" else "Open") then {
+    drawer = !drawer
+    ui.again ()
+  }
+  ui.box ui.Box { row = true, w = 720, h = 120, color = BUBBLE, radius = 6, clip = true } {
+    ui.box ui.Box { w = ui.FILL, h = ui.FILL, pad = 12 } {
+      ui.para "The drawer comes in from the right edge of this box and goes out to it, under the box's clip." INK
+    }
+    if drawer then {
+      ui.key 1
+      ui.box ui.Box { w = 240, h = ui.FILL, pad = 12, color = CHROME, curve = std.scene.EaseOut, duration = 250, enterx = 240, exitx = 240 } {
+        ui.text "Drawer" ONCHROME
+      }
+    }
+  }
+}
+
+-- List (docs/ui_plan.md 3.11): ten thousand rows, of which the block is
+-- run for those in view and a few beside them. The line under it says
+-- for how many.
+fn rows = {
+  use std.ui
+  heading "Ten thousand rows"
+  described = 0
+  ui.list 1 ui.Box { w = 480, h = ui.FILL, color = BUBBLE, radius = 6, pady = 4 } 10000 24 { i =>
+    described = described + 1
+    ui.box ui.Box { row = true, padx = 12, gap = 12, across = ui.Center, color = (if i % 2 == 1 then STRIPE else 0) } {
+      ui.box ui.Box { w = 48 } { ui.text (number i) GREY }
+      ui.text "A row of the list" INK
+    }
+  }
+  ui.box ui.Box { row = true, gap = 6 } {
+    ui.text (number described) INK
+    ui.text "rows described" GREY
+  }
+}
+
+-- Kept (docs/ui_plan.md 3.11): three blocks, each kept by a version. A
+-- block says how many times it was described: Change raises its
+-- version, which describes it once more, and describing the window
+-- again, by its button or by the pointer coming over a button, runs
+-- none of them.
+fn keeps = {
+  use std.ui
+  heading "Kept by a version"
+  ui.box ui.Box { row = true, gap = 16 } {
+    for k in 0..3 {
+      ui.box ui.Box { gap = 8 } {
+        ui.memo k versions[k] ui.Box { w = 180, h = 72, pad = 12, gap = 6, color = BUBBLE, radius = 6 } {
+          runs[k] = runs[k] + 1
+          ui.text "described" GREY
+          ui.text (number runs[k]) INK
+        }
+        if button (310 + k) "Change" then {
+          versions[k] = versions[k] + 1
+          ui.again ()
+        }
+      }
+    }
+  }
+  ui.box ui.Box { row = true, gap = 8, across = ui.Center } {
+    if button 320 "Describe the window" then {
+      asked = asked + 1
+      ui.again ()
+    }
+    ui.text (number asked) INK
+    ui.text "times asked" GREY
+  }
 }
