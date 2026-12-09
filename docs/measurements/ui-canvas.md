@@ -102,19 +102,28 @@ then of the binary:
 
 | Program | C before | C after | Binary before | After |
 |---|---:|---:|---:|---:|
-| Home | 12,321,698 | 12,455,014 | 1,513,364 | 1,526,084 |
-| The compositor | 9,255,955 | 9,357,127 | 781,332 | 787,876 |
-| The gallery | 2,243,092 | 2,307,992 | 433,700 | 445,364 |
+| Home | 12,319,122 | 12,463,101 | 1,513,372 | 1,527,628 |
+| The compositor | 9,255,955 | 9,362,801 | 781,332 | 789,388 |
+| The gallery | 2,242,691 | 2,322,558 | 433,372 | 448,860 |
 
 A program's static data grows by what it keeps of lists. A program of
-the kit has 1,084,496 bytes more, the 1 MiB a description's canvases
-are drawn into and what it knows of each: 14,654,592 to 15,739,088 for
-the gallery. A program that holds the scene's store, Home or the
-compositor, has that and 8.9 MiB more: 7 MiB the seven scenes' lists
-at 1 MiB each, 1 MiB the room a scene's lists are packed in when one
-no longer fits after the last, 256 KiB a list's copy while it is
-checked, and three numbers a node, 688,128 bytes. In all 10,423,424
-bytes for the compositor: 76,110,688 to 86,534,112.
+the kit has 1,183,360 bytes more, the 1 MiB a description's canvases
+are drawn into, a version for each element and each node sent, and
+what it knows of each canvas: 14,654,768 to 15,838,128 for the
+gallery. A program that holds the scene's store, Home or the
+compositor, has that and about 10.6 MiB more: 8.75 MiB the seven
+scenes' lists at 1.25 MiB each, 1 MiB the room a scene's lists are
+packed in when one no longer fits after the last, 256 KiB a list's
+copy while it is checked, and three numbers a node, 688,128 bytes. In
+all 12,290,688 bytes for the compositor: 76,110,688 to 88,401,376.
+
+A cell's static data is charged to its slot's share of RAM from its
+start. `tests.uilibrary`, the kit and a scene's store in one cell with
+64 data stacks, needs 204 MiB of a share that is 210 to 218 MiB in a
+machine of 2 GiB, by what the machine holds when `sv` starts; it
+needed 200 MiB before this step. With the scenes' lists at 2 MiB each
+it needed more than 210 and ended in a data abort on the boots whose
+share was 210, which is why the room is no more than 1.25 MiB.
 
 ## `tests/hello`
 
