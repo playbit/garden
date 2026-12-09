@@ -2,6 +2,9 @@
 -- the two actions in Home's signed-out dialog.
 -- Fewer lines fit beside the installed-program rows of the sharing dialog.
 -- Line-heavy and face-switch-heavy bubbles draw on different budgets.
+-- A text of both faces in a shimmer's block (std.ui.shimmer) shimmers
+-- in Inter's runs alone: the scene refuses an effect on a run of the
+-- color font.
 fn main = {
   use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing std.ui.latin sys.home.signin
   use std.scene std.text
@@ -148,4 +151,21 @@ fn main = {
   }
   assert lines == 3560 && ui.dropped == 0 && ui.lost == 0
   print "homepanel: 100 fitting signatures and all four 890-line notes fit in " ui.nout " nodes\n"
+  ui.describe { ui.shimmer { ui.text "waits 😀 here" 0x3C00000000000000 } }
+  ui.changes { _ _ _ _ => }
+  var waves = 0
+  var faces = 0
+  for i in 0..ui.nout {
+    let n = ui.outs[i].n
+    if n.kind != scene.GlyphRun then continue
+    if n.weight == 0 then {
+      assert n.paint == scene.ColorPaint && n.effect == 0 && n.seed == 0 && n.source[0] == 0
+      faces = faces + 1
+    } else {
+      assert n.paint == scene.EffectPaint && n.effect == scene.EFFECT_SHIMMER
+      waves = waves + 1
+    }
+  }
+  assert faces == 1 && waves == 2
+  print "homepanel: in a shimmer's block a text's runs of Inter shimmered and its run of the color font, which the scene takes no effect on, did not\n"
 }
