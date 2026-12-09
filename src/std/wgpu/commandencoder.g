@@ -28,6 +28,13 @@ fn renderpass g ref Gpu, encoder CommandEncoder, attachments view RenderPassColo
   RenderPassEncoder { h.id }
 }
 
+-- CommandEncoderClearBufferTransfer: size bytes of buffer from offset
+-- zeroed, both multiples of 4.
+fn clearbuffer g ref Gpu, encoder CommandEncoder, buffer Buffer, offset u64, size u64 = {
+  room 40
+  put ClearBuffer { 40, CmdCommandEncoderClearBuffer, encoder.id, buffer.id, 0, offset, size } 40
+}
+
 -- CommandEncoderCopyBufferToBufferTransfer.
 fn copybuffertobuffer g ref Gpu, encoder CommandEncoder, source Buffer, sourceoffset u64, destination Buffer, destinationoffset u64, size u64 = {
   room 56

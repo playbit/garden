@@ -111,6 +111,16 @@ static uint8_t  home_stash[SYS_CQ_ENTRIES][SYS_MSG_MAX];
 static uint32_t home_stash_size[SYS_CQ_ENTRIES];
 static uint32_t home_stash_first, home_stashed;
 static uint8_t  home_msg[SYS_MSG_MAX]; /* the one being served */
+/* A record of the home's longer than a message, a SOURCE with a long text
+ * (std.gateway, operation): its first message holds the header and what
+ * fits, and the messages after it the rest, in order, with nothing of the
+ * home's between them. It is assembled here and then served as one, up to
+ * a SOURCE's request with HOME_TEXT_MAX bytes of text, the G model's
+ * longest put (src/sys/home/llm.g). */
+#define HOME_TEXT_MAX (64u << 10)
+static uint8_t
+    home_long[sizeof(struct agent_header) + sizeof(struct source_request) + HOME_TEXT_MAX];
+static uint32_t home_long_have, home_long_want; /* want is 0 while none is being assembled */
 /* The answers to the home, a record a message, from home_out_head to
  * home_out_tail, sent as the home takes them; a record that does not fit
  * is dropped and the request's DONE says SYS_E_FULL. Two of the source
@@ -1535,7 +1545,8 @@ static void feed(const uint8_t* p, uint64_t n) {
  * A root's home holds the other end of a Channel init made (apps/init.c,
  * start_gateway), its second requester beside the agent port. Every
  * message from it is one record, a header and its payload, at most
- * SYS_MSG_MAX bytes, and every record back is one message, a SOURCE's
+ * SYS_MSG_MAX bytes, but for a SOURCE with a long text, which comes in
+ * several (home_serve), and every record back is one message, a SOURCE's
  * output or diagnostics longer than that coming as several records of
  * its type, in order. It is served as the port is, by the same code, but
  * for the records it may not send, which are refused with an ERROR of
@@ -1587,6 +1598,7 @@ static void home_close(void) {
     home_credit = 0;
     home_stashed = home_stash_first = 0;
     home_out_head = home_out_tail = 0;
+    home_long_have = home_long_want = 0;
     relay_owed = 0;
     home_owes_cells = home_owes_source = home_owes_share = 0;
     SAY("gateway: the home's Channel closed\n");
@@ -1820,12 +1832,44 @@ static int home_may(const struct agent_header* h, const uint8_t* payload) {
     }
 }
 
-/* The home's message n bytes at msg, one record, served, its answer put
- * into home_out and the first of it sent. */
+/* The home's message n bytes at msg, a record or a piece of a long one;
+ * a whole record served, its answer put into home_out and the first of it
+ * sent. A piece that runs past its record ends the record with an ERROR
+ * of its size, and the piece is dropped. */
 static void home_serve(const uint8_t* msg, uint32_t n) {
+    struct agent_header h = { .type = 0, .size = 0 };
+    if (home_long_want != 0) {
+        uint32_t room = home_long_want - home_long_have;
+        if (n > room) {
+            memcpy(&h, home_long, sizeof h);
+            home_long_want = home_long_have = 0;
+            to_home = 1;
+            home_overflow = 0;
+            SAY("gateway: a message of the home's ran past its long record, dropped with it\n");
+            error(&h, AGENT_E_SIZE);
+            flush();
+            to_home = 0;
+            return;
+        }
+        memcpy(home_long + home_long_have, msg, n);
+        home_long_have += n;
+        if (home_long_have < home_long_want) {
+            return;
+        }
+        home_long_want = 0;
+        msg = home_long;
+        n = home_long_have;
+    } else if (n >= sizeof h) {
+        memcpy(&h, msg, sizeof h);
+        if (h.size > n - sizeof h && h.size <= sizeof home_long - sizeof h) {
+            memcpy(home_long, msg, n);
+            home_long_have = n;
+            home_long_want = (uint32_t)sizeof h + h.size;
+            return;
+        }
+    }
     to_home = 1;
     home_overflow = 0;
-    struct agent_header h = { .type = 0, .size = 0 };
     if (n >= sizeof h) {
         memcpy(&h, msg, sizeof h);
     }

@@ -1267,6 +1267,7 @@
     (1u << 31) /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_COMPARTMENT (1u << 29) /* CLIENT to a program: its private vault port */
 #define SYS_BOOT_CLIENT_VAULT   (1u << 30) /* CLIENT to Home: its control Channel to the vault */
+#define SYS_BOOT_CLIENT_LLM     (1u << 28) /* CLIENT to Home: its Channel to the llm cell */
 #define SYS_BOOT_INPUT_WRITE    1          /* INPUT: the capability has WRITE, not READ */
 #define SYS_BOOT_WORDS_AP_SETUP 2          /* explicitly enable AP provisioning through the agent */
 #define SYS_BOOT_WORDS_ROOT     1          /* WORDS: a boot from the boot space; cell is the slot */
@@ -1281,7 +1282,9 @@
  * binary at SYS_BOOT_SLOT_SV, init's binary at SYS_BOOT_SLOT_INIT, each zero
  * after its size. Init writes it (STAGE, ACTIVATE, GOOD of cell/init.h);
  * sv reads it at a boot with no binary, checks every field, looks in the
- * line for a word gpu= and no further, and writes the
+ * line for the role words whose ports and grants it gives init (gpu=,
+ * vault= and the like; sv/main.c, give_init) and no further, and
+ * writes the
  * attempts of current while its root is not the one good holds. A root's hash is SHA-256 over the 8
  * bytes "GRDNROOT", a uint32_t SYS_ROOT_VERSION, the sv binary's hash, init's, the line's length as
  * a uint32_t and the line, little-endian. */
@@ -1299,10 +1302,11 @@
 #define SYS_BOOT_SLOT_INIT_MAX SYS_U64(0x100000) /* its region: 1 MiB, the rest of the block */
 #define SYS_ROOT_MAGIC         SYS_U64(0x544F4F524E445247) /* "GRDNROOT" little-endian */
 #define SYS_ROOT_VERSION       1
-/* A root's line with its NUL, the slot's field: 13 words of the longest
- * role, 11 bytes, a hash in 64 hex digits and a space each, where five
- * roles take 365 bytes, so that the line holds every role init gains
- * while a root is init and a line (docs/source.md 8). */
+/* A root's line with its NUL, the slot's field: a word per role, at most
+ * SYS_BOOT_BINARIES_MAX of them, each of the longest role, 11 bytes, a
+ * hash in 64 hex digits and a space, 836 bytes, where five roles take 365
+ * bytes, so that the line holds every role init gains while a root is
+ * init and a line (docs/source.md 8). */
 #define SYS_BOOT_LINE_MAX 1024
 /* How many boots of current without a GOOD sv makes before it boots good. */
 #define SYS_BOOT_ATTEMPTS_MAX 2
