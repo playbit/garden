@@ -760,10 +760,13 @@ inherited binding whose child belongs to the original archive reports
 unavailable. Resealing binds a child owned by the fork. Its children retire
 with it.
 
-A pin reads the manifest and one payload block at a time through verified
-snapshots. The SHA-256 covers the complete logical payload, including holes.
-Range reads reuse that pin and split at block and extent boundaries. The
-store checks block integrity as it maps each snapshot.
+A pin checks the descriptor. A whole-payload check, at seal, import, fetch
+and before a durable retention receipt, reads the manifest and one payload
+block at a time through verified snapshots. The SHA-256 covers the complete
+logical payload, including holes. Range reads split at block and extent
+boundaries. The store checks block integrity as it maps each snapshot and
+as it loads a block that a cell reads through a
+[whole-body mapping](file_system.md#mapping-a-whole-body).
 
 The unencrypted **descriptor v1** is exactly 64 bytes.
 

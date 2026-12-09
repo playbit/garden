@@ -152,7 +152,6 @@ def main():
         digest.update(b"x")
         assert "fs: sparse close digest " + digest.hexdigest() in log, log[-5000:]
         assert "concurrent closes preserved file IDs and receipts" in log, log[-5000:]
-        assert "observer ran during read and write opens" in log, log[-5000:]
         assert "sparse body refused at the map and read in ranges" in log, log[-5000:]
         assert "stale close and occupied exclusive close refused before hashing" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", sparse], check=True)

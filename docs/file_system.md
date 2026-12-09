@@ -502,8 +502,13 @@ Blob ID reuses its retained record. The filesystem then publishes the file
 revision and request receipt. Recovery retires abandoned manifest owners
 and their descendants, including incomplete or damaged edits.
 
-A pin checks the descriptor ID, length and complete raw digest before
-serving ranges. `std.fs.read` copies small ranges. `std.fs.maprange`
+A pin or an open checks the descriptor's ID and length before serving
+ranges. The complete raw digest was checked when the blob was sealed,
+imported or fetched. It is checked again before a durable retention
+receipt, and where a retained, saved or shared revision is read without a
+file handle. The store checks each 2 MiB block against its hash where it
+is read, and a block that fails answers `Damaged`. `std.fs.read` copies
+small ranges. `std.fs.maprange`
 returns up to 2 MiB of a pinned body in one Memory object and reports
 the exact byte count at EOF. Long-lived readers can use `memread` on each
 reply without consuming mapping addresses. A caller can reuse a 2 MiB input window with
@@ -523,7 +528,7 @@ flowchart LR
     T --> F[Publish file revision and receipt]
     M --> F
     H -->|existing verified Blob ID| F
-    F --> P[Open and verify full digest]
+    F --> P[Open and check descriptor]
     P --> R[Read bounded ranges]
     E -->|abandoned| D[Recovery retires owner and extents]
 ```

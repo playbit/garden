@@ -713,7 +713,7 @@ the private archive. With `fsclient=`, init hands just that cell a root
 endpoint. Adding `fspayload=<64 hexadecimal digits>` selects a retained
 Blob ID and grants the client a map-only session. A root holder can also
 delegate such a session with `std.fs.pin`. Both `session` and `pin` return an
-admission status and an optional session. A pin verifies its selected body
+admission status and an optional session. A pin checks its blob's descriptor
 before admission. A session has one owner. Lend the same session by reference
 or move it to the next owner. Obtain a fresh session for an independent
 caller. An overlapping call returns `Busy`. A send or receive with uncertain
