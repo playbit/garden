@@ -407,7 +407,10 @@ constant names a public blob, whose descriptor has both times zero, so
 the id follows from the bytes alone. `lang blob <file>` prints the id of a
 file's bytes without an instance, and `garden blob put <file>` stores the
 bytes in the instance and prints the same id. The source names no file,
-and the compiler never reads the bytes.
+and the compiler never reads the bytes. `make` does read the files of the
+image's catalog that are in `src/` (the Makefile's `SYSTEM_ASSETS`), and
+stops when no blob constant in `src/` has the id of one, since init would
+refuse each program that names the file's older id.
 
 **Value.** A blob constant is a `str`, a read-only `slice byte`, wherever
 its name is used: index it, slice it, take its `len`, loop over it, pass

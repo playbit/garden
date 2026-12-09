@@ -410,10 +410,11 @@ APP_OBJCOPY := $(OBJCOPY)
 APP_START := 0000000040000000
 # What the script refuses to run after a change of: this file, the sources
 # of the runtime and the compiler, and what the compiler's tests read
-# beside them (_build/lang.ok).
+# beside them (_build/lang.ok). It also refuses after a change of one of
+# SYSTEM_ASSETS, until make has built the image with its catalog again.
 APP_WATCH := Makefile tools/app-backend.c cell lib lang $(G_BINDINGS)
 APP_BACKEND := $(B)/app-backend
-APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH
+APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH SYSTEM_ASSETS
 # When this make began, for the record to say: a source saved while the
 # build runs, after its object was made, is older than the record and
 # newer than this.
@@ -707,7 +708,31 @@ SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/noto-emoji.ttf src/sys/ap/amazon
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
-$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py tools/blobid.py Makefile
+# A program names each blob by its id, and init starts it only with the
+# bytes of that id. So a blob constant in src/ holds the id of each file of
+# the catalog in src/, or init refuses each program that names an older id
+# for the file. The definition, its type written str or slice byte, is
+# matched from the start of its line, as the formatter writes it, so that no
+# comment counts; another spacing, or an alias for the type, is refused. Only
+# in the files the compiler reads, whose names and directories' names do not
+# begin with a dot: grep takes the last of its rules that matches a name, so
+# the excludes stay after the include. Checked before
+# the catalog is written, after each change in src/ and by test-host, which
+# CI runs. After the formatter, which rewrites a file in place. The web
+# target's shader has its own check, above.
+$(B)/system-assets.ok: $(SRC_TREE) tools/blobid.py Makefile | $(FORMAT_G)
+	@mkdir -p $(@D)
+	@set -- $(filter src/%,$(SYSTEM_ASSETS)); ids=$$(python3 tools/blobid.py "$$@") || exit 1; \
+	for id in $$ids; do \
+	  grep -rqE --include='*.g' --exclude='.*' --exclude-dir='.*' \
+	    -e "^const[[:space:]]+[A-Za-z0-9_]+[[:space:]]+(str|slice[[:space:]]+byte)[[:space:]]*=[[:space:]]*blob[[:space:]]*\"$$id\"" src || { \
+	    echo "Makefile: $$1: no constant in src/ is blob \"$$id\", the id of its bytes, and init would refuse each program that names another id for it than the image's catalog" >&2; \
+	    exit 1; \
+	  }; \
+	  shift; \
+	done
+	@touch $@
+$(B)/system-assets: $(SYSTEM_ASSETS) tools/system-assets.py tools/blobid.py Makefile | $(B)/system-assets.ok
 	@mkdir -p $(@D)
 	@python3 tools/system-assets.py $@.tmp $(SYSTEM_ASSETS)
 	@mv $@.tmp $@
@@ -718,7 +743,7 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 	@python3 tests/fetch-blob.py
 	@touch $@
 
-test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok \
+test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
     $(B)/captest.ok $(B)/ringtest.ok $(B)/divtest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/sv
