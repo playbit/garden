@@ -727,18 +727,6 @@ read-only through `setinfo`.
    publication's request identity on retry.
    A failed durability barrier cannot be reported as a successful durable close.
 
-A `SYNC_SAVE` close is a synchronous body close that also pins the
-published revision for its request ID. Its receipt identifies the written
-`FileRef`, exact descriptor `BlobId`, verified raw digest and byte length.
-The caller can recover the same receipt under its grant by request ID after
-a lost reply or restart, even if another writer has replaced or deleted the
-file. `VERIFY_SAVE` (32) checks the published descriptor and payload
-through the current grant. `COMPLETE_SAVE` (34) marks the request completed
-and keeps its pin. `RELEASE_SAVE` (33) releases it. `std.fs.writebyref`
-issues a conditional `LOOKUP` with mode `WRITE`, the filesystem ID, File ID
-and expected revision. It returns a writer for the physical file under the
-current grant.
-
 A logical append reads a pinned revision, stages its bytes plus the suffix,
 and publishes against that revision token. After a conflict the caller
 reopens the current revision before retrying. Storage may reuse immutable

@@ -693,10 +693,9 @@ The backlink guest compares a root query with queries from two subtree
 sessions. It keeps a reverse iterator open across rename, content replacement
 and alias detach, removes an alias through recursive deletion, and checks
 the same visible memberships on a second boot of the disk.
-A separate disk starts with all six legacy layouts and a scoped `GRDNFSP1`
-save. The guest checks a scoped replacement, move, type and copy, writes a
-pinned v7 replacement of the v1 file, then reopens the mixed archive and
-verifies both save receipts under their respective grants.
+A separate disk starts with all six legacy layouts. The guest checks a
+scoped replacement, move, type and copy, writes a v7 replacement of the v1
+file, then reopens the mixed archive and verifies its receipt.
 The v4 admission fixture appends a raw edit to copies of a known generation.
 It checks a valid move, source and destination scope, a cycle, a duplicate
 receipt and a generation mismatch. A raw v5 control changes only the type.

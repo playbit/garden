@@ -4,7 +4,7 @@ const HEADER int = 144
 
 fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp, sync bool -> std.fs.Status = {
   var header = arr HEADER byte
-  store header 0 (load u64 (if saved.savepin then "GRDNFSP7" else "GRDNFIL7") 0)
+  store header 0 (load u64 "GRDNFIL7" 0)
   store header 8 saved.request
   store header 24 filesystem
   store header 40 c.stamp
@@ -63,11 +63,9 @@ fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref b
   if size < HEADER then return fs.Damaged
   let read = archive.readexact k 0 header size
   if read != fs.Ok then return read
-  if !blobs.same header[24..40] filesystem || !blobs.same header[0..8] "GRDNFIL7" && !blobs.same header[0..8] "GRDNFSP7" then return fs.Damaged
+  if !blobs.same header[24..40] filesystem || !blobs.same header[0..8] "GRDNFIL7" then return fs.Damaged
   saved = Saved { request = try decode fs.RequestId header[8..24], grant = load int header 64, op = load int header 72 }
   c = publication.Command { stamp = try decode fs.Token header[40..64], file = load int header 80, parent = load int header 88, flags = load int header 96, prior = try decode fs.Token header[104..128] }
-  saved.savepin = blobs.same header[0..8] "GRDNFSP7"
-  if saved.savepin && (saved.op != 0 || c.flags != int archive.BODY) then return fs.Damaged
   let deps = int (load u32 header 128)
   let count = int (load u32 header 132)
   let members = int (load u32 header 136)

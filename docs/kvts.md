@@ -227,8 +227,6 @@ the granted subtree and author epoch. Both sides use
 a volatile KVT with key `SHA256("GRDNFSI1" || filesystem[16] || epoch[16] ||
 scope_le64)`. Each leaf key is the big-endian uint64 author sequence followed
 by SHA-256 of the complete namespace record. Its fixed tag is `GRDNFIL7`.
-A local `GRDNFSP7` editor save uses the namespace tag for hashing and transfer.
-The author's archive retains its original record and request-owned pin state.
 Each leaf has clock 1 and an empty value.
 Distinct contents at one sequence produce separate keys so the owner can
 detect an identity conflict. The puller collects the missing keys in sequence

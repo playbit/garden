@@ -813,7 +813,7 @@ data. They are the plaintext offset, total size and chunk length.
 The reader verifies all chunks and the original file digest before it
 publishes the decoded revision. [Encoder and reader](../src/sys/fs/privateblob.g)
 
-### Retained revisions and save pins
+### Retained revisions
 
 A read session can retain the verified descriptor it selected. In the
 filesystem cell's private records the key is SHA-256 of the following
@@ -823,24 +823,6 @@ ID. The value is the eight bytes `GRDNAPN1`. Reopening that pin requires
 the same live physical grant root. The root may carry an alias to a different
 file or a dangling alias. The descriptor and raw bytes are verified on retrieval.
 The append-only blob store keeps retained revisions across namespace edits.
-
-A writer that closes with `SYNC_SAVE` (5) asks for a request-owned pin.
-The filesystem writes a v7 resolver group tagged `GRDNFSP7`. Replay admits
-this tag only for a close that assigns the body alone. The authored result
-restores the nonzero 16-byte request ID, physical grant root, filesystem ID,
-File ID, opaque revision, 32-byte descriptor ID and 64-byte descriptor.
-The descriptor supplies the verified raw SHA-256 and byte length. Grouped
-births use the ordinary content close's revision. A later visible head
-can differ from the pinned result. Older `GRDNFSP1` records use the v5
-metadata layout with its body flag set and restore the same receipt and pin.
-
-The filesystem stores a pin's terminal state at SHA-256 of the 48 bytes
-`GRDNSRL1`, filesystem ID, little-endian grant root, and request ID.
-A missing marker holds the pin for the pending request. The eight bytes
-`GRDNSCP1` mark the request completed and keep the pin. `GRDNSRL1` releases it.
-A release may precede a delayed close. These immutable markers are
-idempotent for the same outcome. A retained map checks every matching
-grant/file/descriptor proof so another pin can keep the same revision.
 The local archive retains physical child bytes until a collector exists.
 
 ## Local file publications
@@ -1018,7 +1000,7 @@ The record owns all variable bytes. All integers are little-endian.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
-| 0 | 8 | ASCII `GRDNFIL7`, or `GRDNFSP7` for a request-pinned body close |
+| 0 | 8 | ASCII `GRDNFIL7` |
 | 8 | 16 | Request ID, nonzero client and sequence |
 | 24 | 16 | Full destination filesystem ID |
 | 40 | 24 | Publication identity, both uint64 words of the author’s mount epoch followed by its positive uint64 sequence |
@@ -1350,7 +1332,7 @@ The originating device stores the encrypted writer group under SHA-256 of
 ASCII `garden.fs.local.group.v1`, the 16-byte filesystem ID and the
 32-byte signed statement prefix digest. This write precedes the journal
 record containing the local receipt. A later close of the membership epoch
-can withdraw the file while the original group and save pin remain available.
+can withdraw the file while the original group remains available.
 If a signed close arrived before its groups, the mounted filesystem checks
 its retained envelopes when a client requests access. For each missing publication it opens the addressed historical
 roster and envelope, matches the signed epoch, publication ID and digest
@@ -1370,7 +1352,7 @@ block integrity and atomic, synchronous publication. Blob descriptors refer
 to separately retained immutable bytes.
 
 All integers are little-endian. Each record has a 96-byte header, the payload
-for its kind, and a 40-byte local receipt suffix.
+for its kind, and a 32-byte local receipt suffix.
 
 | Offset | Size | Header |
 | ---: | ---: | --- |
@@ -1429,8 +1411,8 @@ A present descriptor is the 64-byte GRDNBLB1 representation. Its SHA-256
 is the Blob ID. Empty body values have zero descriptor bytes. File and
 parent IDs are local to the record's filesystem. Only the in-memory resolver
 uses numeric domain slots. The suffix holds int64 grant root and subject
-File IDs, the two uint64 words of the request ID and a uint64 save-pin flag
-(0 or 1). Received evidence has 40 zero bytes. A local publishing close can
+File IDs and the two uint64 words of the request ID. Received evidence has
+32 zero bytes. A local publishing close can
 record its own receipt in that commit. On an enrolled writer's device, the
 service hashes the private draft, preserves the file's creation time and
 uses the close time for its modification time. A new file uses that time
@@ -1447,7 +1429,7 @@ original generation.
 
 An unchanged local metadata close has kind 3. It carries the selected
 membership head, a zero digest, the 24-byte previous revision token and a
-local receipt with the save-pin flag clear. Replay checks the grant, file
+local receipt. Replay checks the grant, file
 and previous revision at this position. It restores the receipt without
 changing the shared namespace. A peer cannot supply this local record.
 The 1,024-slot archive reserves 81 slots for membership evidence, leaving
@@ -1538,26 +1520,25 @@ flowchart TD
 #### Local signed delete receipt (GRDNDEL1)
 
 A local delete slot starts with the eight ASCII bytes `GRDNDEL1`, followed
-by a complete `GRDNEPC1` statement (kind 2) and its 40-byte local receipt.
-The receipt names a positive physical grant and deleted File ID and has a
-zero save-pin flag. The signed statement lists the observed File IDs.
+by a complete `GRDNEPC1` statement (kind 2) and its 32-byte local receipt.
+The receipt names a positive physical grant and deleted File ID. The signed statement lists the observed File IDs.
 The writer retains the encrypted group before committing this record. Replay
 checks those IDs against the preceding local view and restores the original
 entry metadata for retries. A recipient stores the ordinary verified statement
 with a zero receipt. Existing journals can append the new local record after
-any supported membership history. The maximum wrapped record is 65,584
+any supported membership history. The maximum wrapped record is 65,576
 bytes. A reader supporting only `GRDNEPC1` stops at the first `GRDNDEL1`.
 
 #### Local signed copy receipt (GRDNCPR1)
 
 A successful import commits `GRDNCPR1`, the kind-2 `GRDNEPC1` event and
-the same 40-byte suffix. The positive grant and request ID identify the
-retry. The File ID names the first birth and the save-pin flag is zero.
+the same 32-byte suffix. The positive grant and request ID identify the
+retry. The File ID names the first birth.
 The receiver retains the verified bodies, their encrypted descriptors and
 payloads, then the encrypted signed group, before committing the slot.
 Replay validates the subtree births and any leaf replacement against the
 preceding view, then restores the original root File ID and revision.
-The size limit is 65,584 bytes. Earlier readers stop at this version.
+The size limit is 65,576 bytes. Earlier readers stop at this version.
 
 ## The binary cache
 

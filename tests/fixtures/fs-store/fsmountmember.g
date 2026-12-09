@@ -63,7 +63,7 @@ fn savereceipt session ref std.fs.Session = {
   var revision = fs.Token { }
   for attempt in 0..3 {
     sys.fs.membership.journal.pending = attempt == 0
-    let saved = fs.close session opened.file fs.SYNC_SAVE id
+    let saved = fs.close session opened.file fs.SYNC id
     if attempt == 0 then assert saved.status == fs.Denied else {
       assert saved.status == fs.Ok && saved.info.file == 2
       if attempt == 1 then revision = saved.info.revision else assert fs.same saved.info.revision revision
@@ -139,8 +139,8 @@ fn deletesubtree session ref std.fs.Session = {
   let k = sys.fs.key (sys.fs.epocharchive.records.len + sys.fs.epocharchive.receipts)
   var bytes = arr 40 byte
   let size = recordread k 0 bytes
-  assert size >= 144 && sys.fs.blobs.same bytes[0..16] "GRDNDEL1GRDNEPC1" && load u64 bytes 32 == 2
-  assert recordread k (size - 40) bytes == size && load int bytes 8 == parent.info.file && load u64 bytes 32 == 0
+  assert size >= 136 && sys.fs.blobs.same bytes[0..16] "GRDNDEL1GRDNEPC1" && load u64 bytes 32 == 2
+  assert recordread k (size - 32) bytes[0..32] == size && load int bytes 8 == parent.info.file
 }
 
 -- Exclusion changes the projected namespace. The original encrypted writer
@@ -265,19 +265,15 @@ fn mounted phase int, link std.vault.Link -> int = {
 fn recovery session ref std.fs.Session = {
   use std.fs
   assert (fs.open session "new" fs.WRITE (fs.any ())).status == fs.Denied
-  let id = fs.RequestId { 7, 1 }
   var prior = fs.Token { }
   for n in 1..3 {
     let saved = fs.recover session fs.RequestId { 7, u64 n }
     assert saved.status == fs.Ok && saved.info.file == 2
     if n == 1 then prior = saved.info.revision else assert fs.same saved.info.revision prior
+    assert load int saved.info.descriptor 8 == 5 && sys.fs.blobs.same saved.info.descriptor[32..64] (sha256 "draft")
   }
   let deleted = fs.recover session fs.RequestId { 7, 91 }
   assert deleted.status == fs.Ok && deleted.info.file == 3
-  let pinned = fs.call session fs.Request { op = fs.VERIFY_SAVE, request = id }
-  assert pinned.status == fs.Ok && load int pinned.info.descriptor 8 == 5 && sys.fs.blobs.same pinned.info.descriptor[32..64] (sha256 "draft")
-  let refused = fs.call session fs.Request { op = fs.RELEASE_SAVE, request = id }
-  assert refused.status == fs.Denied
   let root = fs.lookup session 1
   assert root.status == fs.Ok && (fs.info session root.file).info.file == 1
   assert (fs.close session root.file 0 fs.RequestId { }).status == fs.Ok
