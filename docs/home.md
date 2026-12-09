@@ -769,11 +769,11 @@ another room than it was described with is run once more, with that
 room and without the keys the first run read: one frame shows the rows
 of the new width and the line scrolled to its caret. The rooms of eight
 such fields are known in a description. That second run is a field's
-cost when its box changes; a line's the first time it has the keys; a
-field of many lines' the first time it is described, and again once
-eight others were described since; and for a line whose box hugs its
-text at every key that makes the text wider or narrower: give a line a
-width. A kept block (`std.ui.memo`)
+cost when its box changes; the first time a line has the keys or a
+field of many lines is described, and for either again once eight
+other fields were given their rooms since; and for a line whose box
+hugs its text at every key that makes the text wider or narrower: give
+a line a width. A kept block (`std.ui.memo`)
 with a field of many lines in it is described at every description.
 What came in is applied in its order, each press and key to the text
 and the scroll as the ones before it left them: a press that follows a
