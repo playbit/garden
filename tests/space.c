@@ -287,11 +287,13 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(
         ((volatile uint64_t*)(uintptr_t)EXTENT(SYS_EXTENT_BLOCKS - 1))[BLOCK_WORDS - 1]
             == ((volatile uint64_t*)(uintptr_t)SLOT(9))[2 * BLOCK_WORDS - 1],
-        "a read there, the block the slots show");
+        "a read there is served, zeros as the slots show");
 
     /* The fault slot (cell/sys.h, "Protocol") carries a SPACE_OPEN by id
-     * under an owner and a CAP_DROP of a Space capability, and neither
-     * op in another form. */
+     * under an owner and a CAP_DROP of a Space capability. A Memory's
+     * drop is refused there and served by the ring. SPACE_OPEN's other
+     * forms are refused there as the ring refuses them to this cell:
+     * only init or the replicator could tell sv's two refusals apart. */
     int64_t page = cell_mem_create(SYS_PAGE_SIZE);
     EXPECT(page > 0, "a Memory object");
     EXPECT(

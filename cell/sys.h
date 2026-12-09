@@ -592,8 +592,9 @@
  * with its call to sv (cell/task.h) and waits in it for sv's reply. sv drains every pending
  * slot before replying. The cell then reads the results from the slots
  * it wrote. A fault leaves those slots pending. The fault handler can
- * map or unmap a stack range, OPEN, MAP or GROW a Space, drop a Space
- * capability (CAP_DROP), WRITE or PANIC through
+ * map or unmap a stack range, OPEN a Space by its id under an owner
+ * (a != 0, d = 0), MAP or GROW a Space, drop a Space capability and no
+ * other (CAP_DROP), WRITE or PANIC through
  * SYS_FAULT_SLOT_IPA with its own call (TASK_FAULT_CALL). The first use of a retired
  * stack uses that same slot to unmap its tail without flushing a batch.
  * A doorbell with nothing pending is a protocol error and terminates the cell.
