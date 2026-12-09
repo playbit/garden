@@ -316,6 +316,7 @@ global again bool = false
 global room int = 10
 global grabs bool = false
 global typed std.ui.Field
+global typedtext arr 64 byte = arr 64 byte
 global listkey int = 5
 global long buffer 131072 byte = buffer 131072 byte
 global hovers u64 = 32
@@ -921,7 +922,7 @@ fn more = {
     grabs = false
     ui.memo 1 version ui.Box { w = 200 } {
       runs = runs + 1
-      let _ = ui.field 3 (ref typed) ui.Box { w = 100, h = 20 } INK
+      let _ = ui.field 3 (ref typed) typedtext ui.Box { w = 100, h = 20 } INK
     }
   } else if mode == 11 then {
     ui.list 20 ui.Box { w = 300, h = 240 } 1000 100 { i =>
@@ -1178,7 +1179,10 @@ fn leaves = {
 -- What a kept block stands with: a line cut to its width keeps its
 -- dots and a box its paint, so a description that keeps it sends
 -- nothing; a list in it is asked for rows when the window grows; and a
--- field in it takes the keys a grab gives it.
+-- field in it takes the keys a grab gives it. That description runs
+-- the block twice: for the grab, and once more for the room the field
+-- has, which the layout says the first time it has the keys
+-- (std.ui.edit.roomed).
 fn stands = {
   use std.ui std.scene
   mode = 6
@@ -1215,7 +1219,10 @@ fn stands = {
   assert runs == 1 && ui.focus == 0
   grabs = true
   frame ()
-  assert runs == 2 && ui.focus != 0
+  assert runs == 3 && ui.focus != 0
+  frame ()
+  assert runs == 4 && ui.focus != 0
+  ui.letgo ()
   print "uilibrary: a kept block kept a cut line's dots and its box's paint, described its list again when the window grew, and gave its field the keys\n"
 }
 

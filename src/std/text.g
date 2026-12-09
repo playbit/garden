@@ -137,6 +137,12 @@ fn fontinit = {
   posplan = opentype.plan inter.FONT[positioning.off..positioning.off + positioning.len] 0x454E4720 pos
 }
 
+-- Whether a Hangul jamo or syllable of class g joins the one of class
+-- prev before it (UAX #29, GB6 to GB8).
+fn hangul prev u32, g u32 -> bool = {
+  prev == unicode.L && (g == unicode.L || g == unicode.V || g == unicode.LV || g == unicode.LVT) || (prev == unicode.LV || prev == unicode.V) && (g == unicode.V || g == unicode.T) || (prev == unicode.LVT || prev == unicode.T) && g == unicode.T
+}
+
 -- One extended grapheme, from a known boundary (Unicode 16, UAX #29).
 fn nextstop s str, index int -> int = {
   if index >= s.len then return s.len
@@ -155,8 +161,7 @@ fn nextstop s str, index int -> int = {
     let g = unicode.grapheme c f
     let ic = f >> 15 & 3
     if g == unicode.CONTROL then break
-    let hangul = prev == unicode.L && (g == unicode.L || g == unicode.V || g == unicode.LV || g == unicode.LVT) || (prev == unicode.LV || prev == unicode.V) && (g == unicode.V || g == unicode.T) || (prev == unicode.LVT || prev == unicode.T) && g == unicode.T
-    if !hangul && g != unicode.EXTEND && g != unicode.ZWJ && g != unicode.SPACING && prev != unicode.PREPEND && !(indic == 2 && ic == 1) && !(joined && f & unicode.PICTOGRAPH != 0) && !(odd && g == unicode.RI) then break
+    if !hangul prev g && g != unicode.EXTEND && g != unicode.ZWJ && g != unicode.SPACING && prev != unicode.PREPEND && !(indic == 2 && ic == 1) && !(joined && f & unicode.PICTOGRAPH != 0) && !(odd && g == unicode.RI) then break
     joined = pict && g == unicode.ZWJ
     pict = f & unicode.PICTOGRAPH != 0 || pict && g == unicode.EXTEND
     if ic == 1 then indic = 1 else if ic == 2 && indic != 0 then indic = 2 else if ic != 3 then indic = 0
@@ -167,14 +172,64 @@ fn nextstop s str, index int -> int = {
   b
 }
 
-fn prevstop s str, index int -> int = {
-  var b = 0
+-- Where the code point of s that ends at b starts, -1 where none ends
+-- there: s is not UTF-8 before b.
+fn pointbefore s str, b int -> int = {
+  var k = b - 1
+  while k > 0 && b - k < 4 && s[k] & 0xC0 == 0x80 { k = k - 1 }
+  let cp, n = codepoint s k
+  if cp == 0xFFFFFFFF || k + n != b then -1 else k
+}
+
+-- Whether a grapheme ends between the code point of s at d and the next
+-- one, at b, whatever is before d: one of the two is a control, or no
+-- rule joins the two and none that reads further back could. Those are
+-- a pictograph after a joiner, a regional indicator after another, and
+-- an Indic consonant after a linker or a mark of its conjunct: false
+-- for them, though a grapheme may end there (nextstop).
+fn settled s str, d int, b int -> bool = {
+  let p, _ = codepoint s d
+  let c, _ = codepoint s b
+  let pf = unicode.properties p
+  let f = unicode.properties c
+  let prev = unicode.grapheme p pf
+  let g = unicode.grapheme c f
+  if prev == unicode.CONTROL || g == unicode.CONTROL then return p != 13 || c != 10
+  if g == unicode.EXTEND || g == unicode.ZWJ || g == unicode.SPACING || prev == unicode.PREPEND then return false
+  if prev == unicode.ZWJ && f & unicode.PICTOGRAPH != 0 || prev == unicode.RI && g == unicode.RI then return false
+  let conjunct = pf >> 15 & 3
+  if f >> 15 & 3 == 1 && (conjunct == 2 || conjunct == 3) then return false
+  !hangul prev g
+}
+
+-- The grapheme's edge before index, and where the walk to it began:
+-- the nearest edge before index that is one whatever is before it
+-- (settled), looked for a code point at a time back from index, and
+-- the text's start where there is none or the text is not UTF-8 on the
+-- way. The graphemes from there are stepped over to the last before
+-- index. In text of letters that is a code point or two; it is as far
+-- as a grapheme is long, as a run of regional indicators is, which
+-- pair from its start, and at the most the text.
+fn prevstop s str, index int -> int, int = {
+  if index <= 0 then return 0, 0
+  var began = pointbefore s index
+  while began > 0 {
+    let d = pointbefore s began
+    if d < 0 then {
+      began = 0
+      break
+    }
+    if settled s d began then break
+    began = d
+  }
+  if began < 0 then began = 0
+  var b = began
   while b < index {
     let next = nextstop s b
-    if next >= index then return b
+    if next >= index then return b, began
     b = next
   }
-  b
+  b, began
 }
 
 fn shape s str, coord int -> Run = {
@@ -262,11 +317,64 @@ fn caretx r ref Run, index int -> int = {
   r.advance
 }
 
+-- The grapheme edge of run r nearest x, as a byte of its source: the
+-- edges from the run's start, each at the x caretx gives it, until one
+-- is past x. It is one walk of the run's glyphs and three of its text
+-- however many graphemes a cluster holds: i..j are the glyphs of the
+-- cluster the walk is in, whose stops are counted once, when an edge
+-- first falls inside it, and seen..end is what of it the edges have
+-- not come to, with before the stops they have passed.
 fn hitbyte r ref Run, x int -> int = {
   var b = 0
+  var left = caretx r 0
+  var i = 0
+  var j = 0
+  var end = 0
+  var stops = -1
+  var seen = 0
+  var before = 0
   while b < r.source.len {
     let next = nextstop r.source b
-    if 2 * x < caretx r b + caretx r next then return b
+    var right = r.advance
+    while i < r.glyphs.len {
+      if j == i then {
+        j = i + 1
+        while j < r.glyphs.len && r.glyphs[j].cluster == r.glyphs[i].cluster { j = j + 1 }
+        end = if j == r.glyphs.len then r.source.len else r.glyphs[j].cluster
+        stops = -1
+      }
+      let g = r.glyphs[i]
+      if next <= g.cluster then {
+        right = g.pen
+        break
+      }
+      if next < end then {
+        if stops < 0 then {
+          stops = 0
+          seen = g.cluster
+          while seen < end {
+            let cp, _ = codepoint r.source seen
+            seen = nextstop r.source seen
+            if unicode.properties cp & unicode.IGNORABLE == 0 then stops = stops + 1
+          }
+          seen = g.cluster
+          before = 0
+        }
+        while seen < end {
+          let cp, _ = codepoint r.source seen
+          let stop = nextstop r.source seen
+          if stop > next then break
+          if unicode.properties cp & unicode.IGNORABLE == 0 then before = before + 1
+          seen = stop
+        }
+        let after = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
+        right = if stops == 0 then g.pen else g.pen + (after - g.pen) * before / stops
+        break
+      }
+      i = j
+    }
+    if 2 * x < left + right then return b
+    left = right
     b = next
   }
   b
