@@ -489,11 +489,10 @@ reads, as a kept block's is. A draw is a box of a colour with round
 corners or a line of Inter in a colour, and every draw is one the
 scene takes: a box's width, height or radius below nothing is none,
 and a draw with a number or a colour that is none is not drawn. A
-canvas takes no
-pointer: the box it is in may be a press. Its key is its own in its
-box, since its list goes by it: a canvas with the key of an element
-before it ends the program with a line, as a block that describes an
-element does.
+canvas takes no pointer: the box it is in may be a press. Its key is
+its own in its box, since its list goes by it: a canvas with the key
+of an element before it ends the program with a line, as a block that
+describes an element does.
 
 A description's canvases draw into 1 MiB of the kit's, 64 of them at
 most, a list 256 KiB or 1,365 boxes. A canvas the description had no
