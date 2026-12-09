@@ -129,8 +129,10 @@ fn persons t int -> int = {
   n
 }
 
+-- Whether a turn of thread t's has not ended: its slot may still put
+-- the tries back into the thread's session (putback).
 fn running t int -> bool = {
-  for s in 0..SLOTS { if slots[s].used && slots[s].thread == t then return true }
+  for s in 0..SLOTS { if slots[s].used && !slots[s].ended && slots[s].thread == t then return true }
   false
 }
 

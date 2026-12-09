@@ -40,13 +40,14 @@ fn serve g ref std.gateway.Gateway, a std.gateway.Asked = {
 }
 
 -- Every thread as a THREAD, then DONE with the count. None waits for an
--- agent while the G model answers them.
+-- agent while the G model answers them, nor one whose turn has not ended,
+-- after the model went, since the turn may still change its session.
 fn threads g ref std.gateway.Gateway = {
   for t in 0..data.threads.len {
     let th = data.threads[t]
     let r = data.refname t
     let s = data.sessionname t
-    let waits = if llm.on then 0 else data.waiting t
+    let waits = if llm.on || llm.running t then 0 else data.waiting t
     if !std.gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 waits) th.name th.summary r s th.origin then print "home: thread " t " was not sent to the gateway\n"
   }
   done g std.gateway.MsgThreads data.threads.len
