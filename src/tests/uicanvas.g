@@ -13,7 +13,7 @@
 -- run: uicanvas: a chart of 1000 marks as elements: 1000 nodes, <n> us and <n> bytes all new, <n> us and <n> bytes with new data, <n> us when nothing changed
 -- run: uicanvas: a canvas new in a description that was sent in two passes, for want of ids, had its list by the second, and nothing more was due
 -- run: uicanvas: a canvas whose key was a box's came back where four others took a description's room, and had its list from the next; one after four canvases, and after 64, that have no node and took a description's room had its list from the next, which ran no block but its own, and nothing more was due
--- run: uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later; and where a description that ran twice had another version for each of eight by its second run, the four it drew had what it drew, the one after the eight its list at the third, and each of the eight a list every other description, so too where every other description ran twice
+-- run: uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later; and where a description that ran twice had another version for each of eight by its second run, the four it drew had what it drew, the one after the eight its list at the third, and each of the eight a list every other description, so too where every other description ran twice; and a canvas before the eight whose version was one its node had in a description's first run and another by its second, drawn once, did not keep the place: each of the eight was drawn three times in nine descriptions
 const INK u64 = 0x3C00000000000000
 
 -- What the window shows: 0 one canvas, 1 five, 2 one in a kept block, 3
@@ -34,7 +34,9 @@ const INK u64 = 0x3C00000000000000
 -- aside, draws more than a list holds, whether the next description
 -- asks to be run again, whether there is a sixth canvas, whether the
 -- run after one that asked for it has the next version, and whether a
--- box has the canvas's key.
+-- box has the canvas's key. With flips, modes 14 and 15 have a small
+-- canvas before the others whose version is 1 in a description's first
+-- run of two (first) and 2 otherwise.
 global mode int = 0
 
 global version u64 = 1
@@ -56,6 +58,8 @@ global runs arr 8 int = arr 8 int
 global ran arr 200 int = arr 200 int
 
 global fresh int = 0
+global flips bool = false
+global first bool = false
 global wide int = 0
 global puts int = 0
 global lists int = 0
@@ -72,6 +76,7 @@ fn high i int -> int = 1 + (i * 7 + int version * 13) % 97
 
 fn view = {
   use std.ui std.ui.draw
+  first = twice
   if twice then {
     twice = false
     ui.again ()
@@ -220,6 +225,12 @@ fn view = {
       draw.box 0 0 5 5 0 193
     }
   } else if mode == 14 || mode == 15 then {
+    if flips then {
+      ui.canvas 9 6 6 (if first then 1 else 2) {
+        runs[7] = runs[7] + 1
+        draw.box 0 0 2 2 0 200
+      }
+    }
     for q in 0..(if mode == 14 then 8 else 4) {
       ui.canvas (10 + q) 40 35 version {
         ran[q] = ran[q] + 1
@@ -683,7 +694,14 @@ fn waits = {
 -- four, each of the eight every other time. So too where every other
 -- description runs twice: the four that are only ever drawn at a
 -- version they have no longer by the description's end have a list each
--- time all the same.
+-- time all the same. Last, a small canvas before the eight whose
+-- version is 1 in the first run of every description and 2 in its
+-- second: the first description draws it at 1, and from then on its
+-- node has that list in every first run and the eight spend the room,
+-- so it waits at every description's end and is never drawn at 2. It is
+-- the first that waits undrawn after the start, so the place comes to
+-- it, and does not stay: the description after draws from the fifth of
+-- the eight, and each of the eight is drawn every third description.
 fn turns = {
   use std.scene.store std.ui
   mode = 5
@@ -758,7 +776,22 @@ fn turns = {
   assert store.nodes[sized 20].listn == 1
   mode = 5
   frame ()
-  print "uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later; and where a description that ran twice had another version for each of eight by its second run, the four it drew had what it drew, the one after the eight its list at the third, and each of the eight a list every other description, so too where every other description ran twice\n"
+  runs[0] = 0
+  runs[7] = 0
+  for q in 0..8 { ran[q] = 0 }
+  mode = 14
+  flips = true
+  for _ in 0..9 {
+    twice = true
+    bump = true
+    frame ()
+  }
+  flips = false
+  assert runs[7] == 1 && runs[0] == 1 && store.nodes[sized 20].listn == 1
+  for q in 0..8 { assert ran[q] >= 3 }
+  mode = 5
+  frame ()
+  print "uicanvas: of 200 canvases new at every description and one after them whose version stayed, a description drew 64 from where the last ended: the one that stayed had its list at the fourth and was drawn once, and every other was drawn by then and twice by the eighth; of eight of 1041 draws, four a description, and one after them it had its list at the third; one that waited before a canvas with another key at every description was drawn at the next and that canvas with it, and nothing more was due; and one after two that were a canvas and a box in turn was drawn at the next, and the canvas of the two with it or a description later; and where a description that ran twice had another version for each of eight by its second run, the four it drew had what it drew, the one after the eight its list at the third, and each of the eight a list every other description, so too where every other description ran twice; and a canvas before the eight whose version was one its node had in a description's first run and another by its second, drawn once, did not keep the place: each of the eight was drawn three times in nine descriptions\n"
 }
 
 fn main = {

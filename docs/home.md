@@ -504,12 +504,13 @@ their places, however many canvases have a new version at every
 description and whatever their lists' sizes, each is drawn in its turn,
 and one whose version stays is drawn once. A canvas whose version is
 another by the second run of a description (`again`), when the first run
-spent the room, shows what the first drew and is drawn anew in its turn.
-The draws past a list's size are not drawn, and the log says so once. A
-scene keeps 1 MiB of its canvases' lists, those of canvases that are
-going out by a motion among them until they are gone. A list past that
-is refused: the canvas shows what it had until its next version, the log
-says so once, and the program goes on.
+spent the room, shows what the first drew, or what it had, and is drawn
+anew in its turn; one for which that is so at every description is a
+version behind for as long. The draws past a list's size are not drawn,
+and the log says so once. A scene keeps 1 MiB of its canvases' lists,
+those of canvases that are going out by a motion among them until they
+are gone. A list past that is refused: the canvas shows what it had
+until its next version, the log says so once, and the program goes on.
 
 **Debt:** a canvas in a box that clips it to nothing has no node, so its
 block is run at every description that draws from before it, what it

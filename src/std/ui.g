@@ -840,9 +840,10 @@ const DRAWBYTES int = 1048576
 -- keeps what the runs before drew, so that a canvas is drawn once for
 -- a version, and one in a block the later run kept has the list the
 -- earlier drew. A list of a version its canvas no longer has, the
--- program having another by the later run, gets no node and is not
--- sent. After changes, drawns[0..ndrawn] are the lists to send, each
--- after its node's put (frame).
+-- program having another by the later run, is sent only when none of
+-- the version it has was drawn and its node has none of it (listfor).
+-- After changes, drawns[0..ndrawn] are the lists to send, each after
+-- its node's put (frame).
 type Drawn = rec
   key u64,
   id u32,
@@ -871,13 +872,19 @@ global redraw bool = false
 -- While canvases wait, each with a node and no list of its version
 -- (listfor), a description draws from a place in its own order on:
 -- canvases before element drawfrom are not drawn. The last changes set
--- it to the first canvas at or after the place it had that waited and
--- that its description had not drawn (drawnext, -1 for none), and to
--- the start when there was none further on. So the canvas there is the
--- first drawn and has room, whatever has a new version by then or draws
--- for no node before it, and the place goes through the description and
--- round again while any wait. It is an element's number and no canvas's
--- name: see canvas for what that costs.
+-- it to the first canvas after the place it had that waited and that
+-- its description had not drawn (drawnext, -1 for none), and to the
+-- start when there was none further on. So the canvas there is the
+-- first that may be drawn and has room, whatever has a new version by
+-- then or draws for no node before it, and the place moves on at every
+-- description that is due, through the description and round again: a
+-- canvas that waits, and whose version is the same in each run of a
+-- description, is drawn before the place has been round once. One that
+-- is at the place and waits undrawn all the same had, in the run that
+-- could have drawn it, a version its node has a list of, and another by
+-- a later run (again): the place does not stay for it. The place is an
+-- element's number and no canvas's name: see canvas for what that
+-- costs.
 global drawfrom int = 0
 
 global drawnext int = -1
@@ -914,19 +921,20 @@ global saidfull bool = false
 -- sizes, each is drawn in its turn, and one whose version stays is
 -- drawn once. A canvas whose version is another by a description's
 -- second run (again), when the first run spent the room, shows what the
--- first drew and is drawn anew when the place has come round. A canvas
--- that is before the place by the next description, because elements
--- before it went or it moved, waits until the place has come round, and
--- one that is before it every time waits as long as that goes on: a
--- canvas now before and now after a room's worth that are new at every
--- description. A scene keeps 1 MiB of its canvases' lists
--- (cell/scene.h, SCENE_LISTS_SIZE), those of canvases that are going
--- out by a motion among them until they are gone: the compositor
--- refuses a list past that, the canvas shows the one it had until its
--- next version, and the log says so once. A canvas that has no node, in
--- a box that clips to nothing, is drawn at each description that draws
--- from before it, and its list goes nowhere: what is hidden the layout
--- says, after the block was run.
+-- first drew, or what it had, and is drawn anew when the place has come
+-- round; one for which that is so at every description is a version
+-- behind for as long. A canvas that is before the place by the next
+-- description, because elements before it went or it moved, waits until
+-- the place has come round, and one that is before it every time waits
+-- as long as that goes on: a canvas now before and now after a room's
+-- worth that are new at every description. A scene keeps 1 MiB of its
+-- canvases' lists (cell/scene.h, SCENE_LISTS_SIZE), those of canvases
+-- that are going out by a motion among them until they are gone: the
+-- compositor refuses a list past that, the canvas shows the one it had
+-- until its next version, and the log says so once. A canvas that has
+-- no node, in a box that clips to nothing, is drawn at each description
+-- that draws from before it, and its list goes nowhere: what is hidden
+-- the layout says, after the block was run.
 fn canvas k int, w int, h int, version u64, body (fn) = {
   key k
   let i = add CanvasElement
@@ -963,9 +971,9 @@ fn haslist id u32, version u64 -> bool = {
 -- the next description due, which keeps no block. Such a canvas that
 -- this description drew all the same, at a version it had before the
 -- description's last run (again), has that list until its own: what a
--- block drew is not thrown away. One that it did not draw, the first at
--- or after the place this description drew from, is where the next
--- draws from (drawnext).
+-- block drew is not thrown away. One that it did not draw, the first
+-- after the place this description drew from, is where the next draws
+-- from (drawnext).
 fn listfor i int, id u32 = {
   var had = -1
   for j in 0..ndrawn {
@@ -980,7 +988,7 @@ fn listfor i int, id u32 = {
   if haslist id els[i].version then return
   redraw = true
   changed = true
-  if had >= 0 then drawns[had].id = id else if drawnext < 0 && i >= drawfrom then drawnext = i
+  if had >= 0 then drawns[had].id = id else if drawnext < 0 && i > drawfrom then drawnext = i
 }
 
 -- The record just written to the ring is a list's (frame).
