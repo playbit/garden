@@ -454,8 +454,8 @@ Open:
   for the begin and end pairs of A4. Named debt: a race in the shell is
   outside every check here, and the cure is a checker that runs threads.
 - The port of `sv` to G beyond C0's trial, and the shell in any form.
-- `sv` inside the Linux kernel. A doorbell is two pipe exchanges today,
-  22 µs, and would be a trap there. Against it: Linux's interfaces
+- `sv` inside the Linux kernel. A doorbell is a seccomp-notified call
+  today, a switch on one CPU, and would be a trap there. Against it: Linux's interfaces
   inside the kernel change with every release where its system calls do
   not, and `sv` runs on two kernels with the Pi's to come; code there is
   GPL-2.0-only, as `linux/task-map.inc` is; a fault in the shell would

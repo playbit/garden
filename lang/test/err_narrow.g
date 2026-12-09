@@ -2,7 +2,7 @@
 -- expect: E008 later:3 Type expected cap Memory, got opt cap Memory
 -- expect: E008 mutable:2 Type expected cap Memory, got opt cap Memory
 -- expect: E008 through:1 Type expected cap Memory, got opt cap Memory
--- expect: E008 twice:1 Type expected opt int, got opt opt int
+-- expect: E008 twice:1 Type expected opt opt int, got opt int
 -- Narrowing holds in the branch it guards, not after it (lang.md 2), for
 -- a field as for a name; and a field is narrowed only when it is reached
 -- from a let or a parameter through no reference, not in a var, which
