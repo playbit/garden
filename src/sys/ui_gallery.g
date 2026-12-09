@@ -671,10 +671,14 @@ global clip buffer 256 byte = buffer 256 byte
 global sent buffer 1024 byte = buffer 1024 byte
 global tonote bool = false
 
--- What a field's copy or cut gave, kept as the gallery's clipboard.
-fn keep text str = {
+-- What a field's copy or cut gave, kept as the gallery's clipboard:
+-- false, and nothing kept, when it is more than the clipboard holds,
+-- so that a cut takes out only what a paste can put back.
+fn keep text str -> bool = {
+  if text.len > 256 then return false
   trim clip
-  for i in 0..text.len { if i < 256 then push clip text[i] }
+  for i in 0..text.len { push clip text[i] }
+  true
 }
 
 -- Fields (std.ui, "Fields"): the text a field edits is the program's,
@@ -691,8 +695,7 @@ fn fields = {
   heading "A line"
   ui.box ui.Box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
     let _ = ui.latin.field 1 (ref line) linetext ui.Box { w = 280, padx = 8, pady = 6, color = STRIPE, keyed = KEYED, radius = 4, curve = std.scene.EaseOut, duration = 150 } INK "Type here" GREY (ui.latin.medium ()) { what _ text =>
-      if what == ui.edit.PASTE then { let _ = ui.paste (ref line) linetext clip } else keep text
-      true
+      if what == ui.edit.PASTE then ui.paste (ref line) linetext clip else keep text
     }
     if button 600 "Capitals" then {
       for i in 0..line.len {
@@ -722,8 +725,7 @@ fn fields = {
       tonote = false
     }
     let submitted = ui.latin.field 3 (ref note) notetext ui.Box { w = 320, minh = 40, maxh = 118, padx = 8, pady = 11, color = STRIPE, keyed = KEYED, radius = 8 } INK "Write a note. Enter sends it." GREY (ui.latin.medium ()) { what _ text =>
-      if what == ui.edit.PASTE then { let _ = ui.paste (ref note) notetext clip } else keep text
-      true
+      if what == ui.edit.PASTE then ui.paste (ref note) notetext clip else keep text
     }
     if submitted then {
       trim sent
