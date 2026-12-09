@@ -143,13 +143,17 @@ draw alone. Microseconds.
 | The image it had | 150 | 150 |
 | Together | 14,882 | 243,204 |
 
+Together is the read back, the two hashes and what a new image's
+frame takes over one that shows the image it had, the upload.
+
 A hash is 6.4 ms a mebibyte there, 19 times the Mac's, and the two are
 six sevenths of what an image costs: 15 ms for a mebibyte, a quarter
 of a second for a window's worth. The tab runs a cell's aarch64 on a
 CPU emulator ([web.md](../web.md)), and `lib/sha256.c` hashes with the
 SHA-256 instructions of the Arm ARM, which the Mac has in hardware and
 the emulator works out in software. That is likely the 19 times, where
-the read back is 3 times the Mac's. It was not measured apart.
+the read back is 3.6 times the Mac's for a mebibyte and 8 times for a
+window's worth. It was not measured apart.
 
 ## The C
 
@@ -173,8 +177,8 @@ is both, 198,272.
 
 ## `tests/hello`
 
-Three boots of the build at this change's code: 1,136, 1,137 and
-1,146 ns a round trip, 5 to 6 ns a batched op.
+Four boots of the build at this change's code: 1,136, 1,137, 1,146
+and 1,151 ns a round trip, 5 to 6 ns a batched op.
 [The README's row](README.md) is 1,115 to 1,202 ns and 5 to 6 ns.
 The change touches nothing that `sv`, the cell runtime or
 `tests/hello` is built from.

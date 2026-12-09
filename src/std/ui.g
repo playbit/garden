@@ -2481,11 +2481,12 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- which the scene would refuse. No node that stays is under one that
 -- goes when a node goes here: the puts moved it, and a sweep that
 -- comes before them (lifts) first puts each such node under the root,
--- as it was last sent but for that (lifted). What a pass writes for a
--- node is sweeps' to say, and what the nodes that went leave is
--- swept's: a function that is given a block is compiled where it is
--- called, the block in it, so what is written here is compiled twice
--- for each caller of changes, and those two once.
+-- as it was last sent but for that, or bare if it showed an image
+-- (lifted, sweeps). What a pass writes for a node is sweeps' to say,
+-- and what the nodes that went leave is swept's: a function that is
+-- given a block is compiled where it is called, the block in it, so
+-- what is written here is compiled twice for each caller of changes,
+-- and those two once.
 fn sweep lifts bool, send (fn bool, u32, scene.Node, str) = {
   for pass in (if lifts then -1 else 0)..2 {
     for id in 1..sent.len {
@@ -2600,11 +2601,12 @@ fn deleting id int -> bool = {
 -- Whether the scene has node id, which this description named, under
 -- a node that goes: its parent there is of no element of this
 -- description. A sweep that comes before the puts first puts such a
--- node under the root, as it was last sent but for that, with what is
--- under it: what goes then takes nothing that stays, by its delete, by
--- its motion's rest, or when its id, free from that sweep on, is put
--- as another node. The node's own put, with the rest, has it where
--- this description has it.
+-- node under the root, as it was last sent but for that (an image's
+-- box bare, as sweeps says), with what is under it: what goes then
+-- takes nothing that stays, by its delete, by its motion's rest, or
+-- when its id, free from that sweep on, is put as another node. The
+-- node's own put, with the rest, has it where this description has
+-- it.
 fn lifted id int -> bool = {
   let p = int sent[id].n.parent
   sent[id].live && sent[id].stamp == stamp && sent[id].shown && p != 0 && sent[p].live && sent[p].stamp != stamp
