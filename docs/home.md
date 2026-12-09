@@ -309,7 +309,10 @@ sequenceDiagram
   it when one is named. At the conversation's foot is what the agent
   does there, "`<agent>`: `<activity>`", or, when a person's message
   waits after the agent's last, the first note's words for waiting,
-  unless the first note says them already. A concluded thread waits for
+  unless the first note says them already. What the agent does shimmers
+  (`std.ui.shimmer`), and so does "Waiting for agent...", while an
+  agent is named: Home takes no turn for it, and the display ticks
+  while the line shows. A concluded thread waits for
   nothing: its first note reads as it is kept, "Started thread from
   `<ref>`", and its foot says no wait.
 - A home that does not answer cannot hold the agent port, and one that
@@ -532,6 +535,20 @@ that gained a group of its own in that description, shows nothing for a
 frame: the next description draws it again.
 [The gallery's chart](../src/sys/ui_gallery.g) ·
 [The kit's rules for a canvas](../src/tests/uicanvas.g)
+
+**What waits shimmers.** `std.ui.shimmer { ... }` describes its block
+with the scene's shimmer for a paint (docs/m4.md 4): each text's glyphs
+of Inter and each box's fill in it is its colour at four tenths of its
+alpha, with bands of all of it that go from left to right, 240 units
+wide and a second and a half apart. The scene keeps the time and draws
+the frames. The program describes the block once and sleeps, and the
+display ticks for as long as any of it shows and its colour has an
+alpha. Every shimmer of a display is one wave, so the rows of a
+paragraph and boxes side by side show its bands where they are. A
+shadow, a border, an icon, an outline, an emoji and a canvas in the
+block are as they are outside it. A kept block in it is kept with the
+shimmer it was described with, so its version says whether it waits.
+[The gallery's Effects page](../src/sys/ui_gallery.g)
 
 **Motion.** A box with a `curve` (and a duration, and for a spring a
 bounce) reaches the place, size, corners and colours a later

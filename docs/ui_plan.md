@@ -315,19 +315,40 @@ then a WebGPU canvas reads back and sends an image: about 0.6 ms for
 
 ### 3.7 Effects
 
-An effect is a paint: an id from a fixed catalog and four parameters,
-checked like any field. `std.fx` holds the catalog. Each entry is a WGSL
-`shade` function, a packer, a predicate that says whether it animates
-and until which tick, and a declared cost per pixel.
+An effect is a paint: an id from a fixed catalog, four numbers and a
+seed, checked like any field (cell/scene.h, `SCENE_PAINT_EFFECT`). A
+box's fill and a run of Inter's glyphs may have one. `std.fx` holds the
+catalog. Each entry is a WGSL fragment stage, which the painter's own
+shader goes before, the ranges of its four numbers, a predicate that
+says whether it changes with time, and a packer, which makes of the
+numbers, the seed and the scene's time what the stage reads.
 
-- An effect is a pure function of pixel, parameters, time and seed, with
-  integer hashes.
+- An effect is a pure function of pixel, numbers, time and seed, with
+  integer hashes where it needs noise. Time is the scene's tick, so a
+  frame is a function of its tick and the program has no part in it.
 - An effect that draws nothing is not drawn, and one that does not
-  animate does not keep the display ticking.
-- A pipeline is built the first time its entry is drawn.
+  change with time, or does not show, does not keep the display
+  ticking.
+- A pipeline is built the first time its entry is drawn. The painter's
+  bind groups serve it: their layout is written out, where it was the
+  painter's pipeline's own.
 - An entry's WGSL is a file whose bytes its definition names by a blob
   constant, as the painter's is ([paint.wgsl](../src/std/paint.wgsl)),
   and no string in G. The image carries it among its system assets.
+
+The catalog has one entry, a shimmer for what waits: bands of light
+that go from left to right over the display, of which a shape shows
+what falls on it. Where the bands are is the display's and no shape's
+own, since a text is a glyph run a row and more, and a band of each
+run's own would cross each row at its own place and pace.
+`std.ui.shimmer` is the kit's block for it, with Home's lines that wait
+for an agent as its callers.
+[The catalog](../src/std/fx.g) ·
+[Its pixels, and when a display ticks](../src/tests/scenefx.g)
+
+Left for the entry that needs it: the tick an effect ends at, which a
+shimmer has not; a cost per pixel, which nothing reads yet; an
+outline, an image and a canvas's draw as an effect's shape.
 
 A shader a client wrote is not in this plan. Rune's element shaders are
 the model if that changes.
@@ -525,11 +546,10 @@ and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 8 | `std.fx` and the effect paint (3.7), with one entry, a shimmer for Home's line that waits for an agent | The program sleeps while it runs. The display ticks only while it is shown. A tick's frame hashes the same on two runs |
 | 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Step 8 comes next.
+Step 9 comes next.
 
 ## 5) Left out, by name
 
