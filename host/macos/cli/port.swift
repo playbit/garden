@@ -199,6 +199,17 @@ func connectPath(_ path: String) throws -> Int32? {
         close(fd)
         throw Failure("cannot set SO_NOSIGPIPE on a socket: \(String(cString: strerror(e)))")
     }
+    // A whole record each way: macOS gives a Unix stream socket 8 KiB, and
+    // a record of a MiB then crosses in 128 pieces, a wake of vzrun's
+    // reader for each (docs/measurements/port-pulls.md).
+    var size = Int32(AGENT_RECORD_MAX)
+    for name in [SO_SNDBUF, SO_RCVBUF] {
+        if setsockopt(fd, SOL_SOCKET, name, &size, socklen_t(MemoryLayout<Int32>.size)) < 0 {
+            let e = errno
+            close(fd)
+            throw Failure("cannot size a socket's buffers: \(String(cString: strerror(e)))")
+        }
+    }
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
     let bytes = Array(path.utf8)
