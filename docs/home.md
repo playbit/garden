@@ -260,8 +260,10 @@ through the agent port. With the `llm=` role on the line Home answers
 its threads itself: a coroutine for each waiting thread asks the G
 model of the llm cell, puts the G it gets into the thread's session,
 checks and repairs it, commits it and answers as "G model"
-(`sys.home.llm`, [the plan](llm_plan.md)). The agent outside then sees
-no thread waiting.
+(`sys.home.llm`, [the plan](llm_plan.md)). A turn takes the person's
+messages there are when it starts. One written meanwhile starts the next
+turn, and a turn that failed is not tried again until the person writes.
+The agent outside then sees no thread waiting, until the llm cell ends.
 
 ```mermaid
 sequenceDiagram

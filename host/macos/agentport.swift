@@ -65,6 +65,12 @@
 // (host/macos/cli/shot.swift). Its rows would be of another picture than
 // the one its SHOT took, of the same size and so passing every check.
 //
+// A put of a file (cell/agent.h, AGENT_FS_OPEN) is likewise the gateway's
+// one at a time, and another OPEN ends it. Its records come a turn each,
+// between other clients' records, so vzrun keeps whose OPEN the open put
+// is, and answers a WRITE or a CLOSE of any other client's itself: DONE
+// with SYS_E_BUSY. Its bytes would go into the other client's file.
+//
 // The bounds: 32 clients at once, a connection past them closed at once; 16
 // records waiting in a client's queue, past which its reader waits; 64 MiB
 // of answers waiting for a client that does not read, past which it is cut
@@ -77,7 +83,8 @@ import Virtualization
 fileprivate let AGENT_RECORD_MAX = 0x100000
 fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17, AGENT_SHOT: UInt32 = 20
 fileprivate let AGENT_ROWS: UInt32 = 21, AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
-fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_FS_CLOSE: UInt32 = 37
+fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29
+fileprivate let AGENT_FS_OPEN: UInt32 = 35, AGENT_FS_WRITE: UInt32 = 36, AGENT_FS_CLOSE: UInt32 = 37
 fileprivate let AGENT_PONG: UInt32 = 101, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 fileprivate let AGENT_RUN_ASKED: UInt32 = 123
 // vzrun's own record to a client, never the gateway's: a u32, the
@@ -222,6 +229,7 @@ final class AgentPort {
     var holdEnd: UInt64 = 0 // the hold ends then whatever comes
     var holdRows: UInt64 = 0 // the shot's rows, which SHOT's DONE counted
     var shotOwner: AgentClient? = nil // sent the last SHOT, whose picture the gateway keeps: ROWS are its alone
+    var putOwner: AgentClient? = nil // sent the last FS_OPEN, whose put the gateway holds: WRITE and CLOSE are its alone
     var runner: AgentClient? = nil // said RUNNER: RUN_ASKED goes to it
     var runOut: [UInt8]? = nil // the id of the RUN_ASKED the runner was given and has sent no RAN for
     var own: [[UInt8]] = [] // vzrun's own records for the guest, a RAN, first in the round
@@ -376,6 +384,7 @@ final class AgentPort {
         }
         if holder === c { holder = nil }
         if shotOwner === c { shotOwner = nil }
+        if putOwner === c { putOwner = nil }
         lock.broadcast()
         lock.unlock()
         c.ended() // the writer writes what waits, and ends
@@ -399,6 +408,7 @@ final class AgentPort {
             // get a bridge error: only the guest can attest the outcome.
             holder = nil
             shotOwner = nil
+            putOwner = nil
             if !closing {
                 if let t = turn, let c = t.client, !c.gone {
                     if t.type == AGENT_SOURCE {
@@ -530,7 +540,15 @@ final class AgentPort {
                 lock.unlock()
                 continue
             }
+            if type == AGENT_FS_WRITE || type == AGENT_FS_CLOSE, let c = next!.client, c !== putOwner {
+                // another client's OPEN ended the put this one opened (above)
+                if !c.give(record(AGENT_DONE, le32(type) + le32(0) + le64(UInt64(bitPattern: SYS_E_BUSY)))) { cutOff(c) }
+                lock.broadcast()
+                lock.unlock()
+                continue
+            }
             if type == AGENT_SHOT { shotOwner = next!.client }
+            if type == AGENT_FS_OPEN { putOwner = next!.client }
             let l = AgentPort.limits(type)
             turn = AgentTurn(client: next!.client, type: type, deadline: now() + l.first, extends: l.extends)
             turn!.building = isSourceBuild(bytes)

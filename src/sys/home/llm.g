@@ -26,13 +26,16 @@ const TRIED_MAX int = 32768
 -- What the model was trained to be told (tools/qwen4).
 const SYSTEM str = "You write G, the language of the Garden operating system. Reply with one code block holding only the complete definition asked for. Names may be written in full."
 
--- A conversation's slot: its thread; the ask out to the llm cell and its
--- answer as it comes; the source operation out to the gateway and its
+-- A conversation's slot: its thread, how many of its person's messages
+-- earlier turns answered (since) and how many this one takes (heard); the
+-- ask out to the llm cell and its answer as it comes; the source operation out to the gateway and its
 -- answer; the coroutine's wake-up channel and its task.
 type Slot = rec
   used bool,
   ended bool,
   thread int,
+  since int,
+  heard int,
   id u32,
   answer buffer ANSWER_MAX byte,
   tokens int,
@@ -82,26 +85,30 @@ type Ends = rec out opt wchan std.scene.Msg, poke opt wchan int
 global ends Ends
 global nextid u32
 
--- A thread's count of messages when the model last took it: it is not
--- taken again until the person writes.
-global tried arr 64 int
+-- How many of a thread's person's messages the model was last given: it
+-- is not taken again until the person writes more, whatever its turn
+-- added. 0 until Home's first turn in the thread, which waits for an
+-- agent's answer.
+global heard arr 64 int
 
 -- Each pass of Home's loop: the slots whose coroutine ended freed, and a
--- coroutine started for each open thread whose person's messages wait,
--- unless the model took it at this count, while a slot is free.
+-- coroutine started, while a slot is free, for each open thread with a
+-- person's message the model was not given.
 fn pump = {
   if !on then return
   let e = ref ends
   for s in 0..SLOTS { if slots[s].used && slots[s].ended then slots[s] = Slot { } }
   for t in 2..data.threads.len {
-    if data.threads[t].state == data.Open && data.waiting t > 0 && tried[t] != data.count t && !running t then {
+    let n = persons t
+    if data.threads[t].state == data.Open && n > heard[t] && (heard[t] > 0 || data.waiting t > 0) && !running t then {
       var s = -1
       for i in 0..SLOTS { if s < 0 && !slots[i].used then s = i }
       if s < 0 then return
       let wake, woken = channel int 1
-      slots[s] = Slot { used = true, thread = t }
+      let since = if heard[t] > 0 then heard[t] else n - data.waiting t
+      slots[s] = Slot { used = true, thread = t, since = since, heard = n }
       slots[s].wake = Some wake
-      tried[t] = data.count t
+      heard[t] = n
       if let o = e.out then if let p = e.poke then {
         let out = clone o
         let poke = clone p
@@ -111,6 +118,15 @@ fn pump = {
       }
     }
   }
+}
+
+-- How many messages thread t has of its person's.
+fn persons t int -> int = {
+  var n = 0
+  for m in 0..data.messages.len {
+    if data.messages[m].thread == t && data.messages[m].who == data.Person then n = n + 1
+  }
+  n
 }
 
 fn running t int -> bool = {
@@ -202,12 +218,11 @@ fn wake s int = {
 -- into the session, checked and repaired, committed, and the answer said:
 -- the model's words as the agent's message, and what became of them as a
 -- note, which is never given back to the model. An answer that does not
--- check in TRIES is taken out of the session, so that the thread's next
--- turn starts from source that checks; one the model repeats ends the
+-- check in TRIES, or a repair with no G, has the tries taken out of the
+-- session, so that the thread's next turn starts from source that checks; one the model repeats ends the
 -- repairs, since the same conversation gets the same answer. The source
 -- given with the request is what the thread's "About <name>: " names.
 fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> int = {
-  use std.gateway
   var me = Me { link = std.llm.Client { out = out }, woken = woken, poke = poke }
   let t = slots[s].thread
   activity t "reading the thread"
@@ -220,10 +235,10 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
   var context = buffer 8192 byte
   aboutof t (ref about)
   if about.len > 0 then {
-    if op s gateway.SourceShow "" session about "" "" me == 0 then {
+    if op s std.gateway.SourceShow "" session about "" "" me == 0 then {
       for c in slots[s].out { if context.len < 8192 then push context c }
       namespace = parent about
-    } else if op s gateway.SourceList "" session about "" "" me == 0 then {
+    } else if op s std.gateway.SourceList "" session about "" "" me == 0 then {
       for c in slots[s].out { if context.len < 8192 then push context c }
       namespace = about
     }
@@ -241,6 +256,7 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
     }
     let code, n = fenced (answerof s)
     if n == 0 || namespace.len == 0 then {
+      if slots[s].ntries > 0 then putback s t session r me
       say t data.Agent AGENT (answerof s) ""
       if n > 0 then say t data.Note AGENT "Select a namespace or a definition in the browser and ask again to put this into it." ""
       return end s me
@@ -251,12 +267,12 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
     if put s session namespace code n me == 0 then {
       activity t "checking"
       nudge me
-      if op s gateway.SourceCheck "" session "" "" "" me == 0 then {
+      if op s std.gateway.SourceCheck "" session "" "" "" me == 0 then {
         activity t "committing"
         nudge me
         var message = buffer 128 byte
-        request t (ref message)
-        let c = op s gateway.SourceCommit session "" "" AGENT message[0..message.len] me
+        request t slots[s].heard (ref message)
+        let c = op s std.gateway.SourceCommit session "" "" AGENT message[0..message.len] me
         data.rediff t
         say t data.Agent AGENT (answerof s) ""
         if c != 0 then say t data.Note AGENT "It checks, and the commit was refused." "" else if attempt == 0 then say t data.Note AGENT "It checks, and it is committed to the thread's ref." "" else say t data.Note AGENT (look.num2 (attempt + 1) " tries: it checks, and it is committed.") ""
@@ -270,15 +286,21 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
       keep s (answerof s) fix[0..fix.len]
     }
   }
-  let _ = op s gateway.SourceAbort session "" "" "" "" me
-  let _ = op s gateway.SourceOpen session r "" "" "" me
-  data.rediff t
+  putback s t session r me
   let k = slots[s].ntries - 1
   if k >= 0 then {
     say t data.Agent AGENT (triedanswer s k) ""
     say t data.Note AGENT "It does not check, so it is not in the source. The compiler says:\n" (triedfix s k)
   }
   end s me
+}
+
+-- The tries' edits taken out of the thread's session, which starts again
+-- from its ref r.
+fn putback s int, t int, session str, r str, me ref Me = {
+  let _ = op s std.gateway.SourceAbort session "" "" "" "" me
+  let _ = op s std.gateway.SourceOpen session r "" "" "" me
+  data.rediff t
 }
 
 -- An answer that did not check, and the compiler's lines on it, kept in
@@ -390,10 +412,12 @@ fn wait s int, me ref Me -> int = {
 -- The answer as it is so far, or whole once its Done came.
 fn answerof s int -> str = slots[s].answer[0..slots[s].answer.len]
 
--- The model asked, and its answer waited for: the system's words, the
--- thread's messages, a person's as the user's and an agent's as the
--- assistant's, with the source the last is about after it, then each
--- answer this turn tried and the compiler's lines on it. A message's text
+-- The model asked, and its answer waited for: the system's words; the
+-- thread's messages earlier turns answered, a person's as the user's,
+-- and every agent's, as the assistant's; the person's messages this turn
+-- takes, with the source the last is about after it, so that one written
+-- during the last turn follows that turn's answer; then each answer this
+-- turn tried and the compiler's lines on it. A message's text
 -- is copied before it is sent, since a send suspends and the store of
 -- texts may grow meanwhile. False when the llm cell is gone.
 fn ask s int, t int, context str, me ref Me -> bool = {
@@ -405,10 +429,23 @@ fn ask s int, t int, context str, me ref Me -> bool = {
   let id = nextid
   if !llm.ask me.link id TOKENS then return false
   if !llm.text me.link id llm.System SYSTEM then return false
-  let final = lastperson t
+  let final = lastperson t slots[s].heard
+  var nth = 0
   for m in 0..data.messages.len {
     if data.messages[m].thread == t then {
       if data.messages[m].who == data.Person then {
+        nth = nth + 1
+        if nth <= slots[s].since then if !llm.text me.link id llm.User (copy data.text m) then return false
+      } else if data.messages[m].who == data.Agent then {
+        if !llm.text me.link id llm.Assistant (copy data.text m) then return false
+      }
+    }
+  }
+  nth = 0
+  for m in 0..final + 1 {
+    if data.messages[m].thread == t && data.messages[m].who == data.Person then {
+      nth = nth + 1
+      if nth > slots[s].since then {
         if m == final && context.len > 0 then {
           var whole = buffer 12288 byte
           for c in data.text m { if whole.len < 12288 then push whole c }
@@ -416,8 +453,6 @@ fn ask s int, t int, context str, me ref Me -> bool = {
           for c in context { if whole.len < 12288 then push whole c }
           if !llm.text me.link id llm.User whole[0..whole.len] then return false
         } else if !llm.text me.link id llm.User (copy data.text m) then return false
-      } else if data.messages[m].who == data.Agent then {
-        if !llm.text me.link id llm.Assistant (copy data.text m) then return false
       }
     }
   }
@@ -437,12 +472,17 @@ fn ask s int, t int, context str, me ref Me -> bool = {
   true
 }
 
-fn lastperson t int -> int = {
-  var last = -1
+-- Where the heard-th of thread t's person's messages is, the last a turn
+-- takes: -1 when there are fewer.
+fn lastperson t int, heard int -> int = {
+  var n = 0
   for m in 0..data.messages.len {
-    if data.messages[m].thread == t && data.messages[m].who == data.Person then last = m
+    if data.messages[m].thread == t && data.messages[m].who == data.Person then {
+      n = n + 1
+      if n == heard then return m
+    }
   }
-  last
+  -1
 }
 
 -- The name the person's messages are about: the "About <name>: " the
@@ -475,9 +515,10 @@ fn parent full str -> buffer 128 byte = {
 }
 
 -- The person's request in a commit's message: the first line of the last
--- of their messages after "About <name>: ", 64 bytes at most.
-fn request t int, message ref buffer 128 byte = {
-  let m = lastperson t
+-- of their messages the turn took (heard) after "About <name>: ", 64
+-- bytes at most.
+fn request t int, heard int, message ref buffer 128 byte = {
+  let m = lastperson t heard
   if m < 0 then return
   let text = data.text m
   var i = 0
