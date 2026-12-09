@@ -267,12 +267,13 @@ fn fade v f32 = { batch.fade = v }
 
 -- The pipeline that draws every box and contour from now on, one that
 -- pipeline made, and the four numbers its stage reads as the
--- instance's source: the zero pipeline, the painter's own, for which
--- the numbers are nothing. An image and a glyph of a fixed-cell face
--- read their source for themselves and are the painter's own always.
+-- instance's source: the zero pipeline, the painter's own, reads no
+-- numbers. An image and a glyph of a fixed-cell face
+-- read their source for themselves: none is drawn while a pipeline is
+-- named.
 fn shade p wgpu.RenderPipeline, numbers arr 4 f32 = {
   batch.pipeline = p
-  for i in 0..4 { batch.numbers[i] = if p.id == 0 then 0 else numbers[i] }
+  batch.numbers = numbers
 }
 
 -- A texture of w by h pixels that a frame is painted onto (beginat, then
@@ -358,8 +359,8 @@ fn quad k Clip, x f32, y f32, w f32, h f32, q Instance, group wgpu.BindGroup -> 
   v.h = h
   v.round = u32 k.round
   v.fade = batch.fade
-  let shaded = batch.pipeline.id != 0 && v.kind & 3 == u32 BoxQuad
-  if shaded then {
+  assert batch.pipeline.id == 0 || v.kind & 3 == u32 BoxQuad
+  if batch.pipeline.id != 0 then {
     v.srcx = batch.numbers[0]
     v.srcy = batch.numbers[1]
     v.stepx = batch.numbers[2]
@@ -367,7 +368,7 @@ fn quad k Clip, x f32, y f32, w f32, h f32, q Instance, group wgpu.BindGroup -> 
   }
   store batch.staged[0..STAGED] (batch.count * INSTANCE) v
   batch.groups[batch.count] = group
-  batch.pipes[batch.count] = if shaded then batch.pipeline else wgpu.RenderPipeline { }
+  batch.pipes[batch.count] = batch.pipeline
   batch.count = batch.count + 1
   true
 }

@@ -8,9 +8,10 @@
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenefx.g.bin
 -- run: scenefx: an effect not of the catalog, a shimmer's numbers out of their ranges, an effect or a seed without the paint, the paint with a blur, on a group, an outline and a run of a color font, and a draw of it in a display list were refused
 -- run: scenefx: a shimmering box was its color's box times the wave at every pixel, with a band at its middle, past it and at its edge, the same pixels a period later, after it was put again and for a seed of a half: frame <n>
--- run: scenefx: a shimmer kept the display ticking while it showed, one for each that did, two boxes showing one band where it is, and not with bands as what is between them, with a color of no alpha, out of the frame's clip or under a group at no opacity
+-- run: scenefx: a shimmer kept the display ticking while it showed, one for each that did, two boxes showing one band where it is, and not with bands as what is between them, with a color of no alpha inside a border that showed, out of the frame's clip or under a group at no opacity
 -- run: scenefx: under a group at a half a shimmering box was at half the wave, in the group's picture too, at two pixels a unit the band was at the same unit, and a border was not the wave's
 -- run: scenefx: a shimmering run of two glyphs was its color's run times the wave at each of <n> inked pixels, and so it was between boxes of a color and one that shimmers
+-- run: scenefx: a wave half as long, of which a length passes in twice the time, had its band a quarter as far on and half as wide, and the next band a length after it
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -135,6 +136,10 @@ fn refusals = {
   assert why n == scene.BadSource
   n.source = numbers 1 128 0 1.5
   assert why n == scene.BadSource
+  n.source = numbers 1 128 1.5 1
+  assert why n == scene.BadSource
+  n.source = numbers 1 128 0 (-0.1)
+  assert why n == scene.BadSource
   n.source = numbers (bits 0x7FC00000) 128 0 1
   assert why n == scene.BadNumber
   n.source = numbers 0.125 65536 0 1
@@ -155,6 +160,9 @@ fn refusals = {
   assert why n == scene.BadKind
   n = box 1 0
   n.reserved[0] = 1
+  assert why n == scene.BadKind
+  n = box 1 0
+  n.reserved[1] = 1
   assert why n == scene.BadKind
   n = box 1 0
   n.kind = scene.Group
@@ -216,16 +224,16 @@ fn run shaded bool, order u32 = {
   assert scene.store.put 0 n places[0..places.len] 0 scene.NoReason == scene.NoReason
 }
 
-const STEPS int = 19
+const STEPS int = 20
 
 -- The display's tick of frame step, and its pixels a unit.
-fn tick step int -> u64 = if step == 2 || step == 6 then 52 else if step == 3 then 4 else if step == 4 then 84 else if step == 14 then 10 else if step >= 16 then 35 else 20
+fn tick step int -> u64 = if step == 2 || step == 6 then 52 else if step == 3 then 4 else if step == 4 then 84 else if step == 14 then 10 else if step == 19 then 24 else if step >= 16 then 35 else 20
 
 fn scale step int -> f32 = if step == 14 then 2 else 1
 
 -- The scene of frame step.
 fn before step int = {
-  use std.scene std.scene.store
+  use std.scene.store std.scene
   if step == 0 then {
     var n = box 1 0
     n.paint = scene.ColorPaint
@@ -241,6 +249,8 @@ fn before step int = {
   } else if step == 8 then {
     var n = box 1 0
     n.color = 0x00003C003C003C00
+    n.border = 2
+    n.bordercolor = WHITE
     assert put n
   } else if step == 9 then {
     var n = box 1 0
@@ -294,6 +304,11 @@ fn before step int = {
     assert put n
     assert put scene.Node { id = 3, kind = scene.Box, x = 104, y = 4, w = 16, h = 4, color = WHITE }
     assert put scene.Node { id = 4, kind = scene.Box, order = 3, x = 104, y = 60, w = 16, h = 4, color = WHITE }
+  } else if step == 19 then {
+    assert store.delete 0 4 && store.delete 0 3 && store.delete 0 2 && store.delete 0 1
+    var n = box 1 0
+    n.source = numbers 2 64 (f32 LOW) (f32 HIGH)
+    assert put n
   }
 }
 
@@ -308,7 +323,9 @@ fn before step int = {
 -- side of it (14). The run has a band's middle at 70 (17). A box of
 -- the painter's own pipeline, the run, a shimmering box and another of
 -- the painter's own, drawn in that order in one part, are each as they
--- are alone (18).
+-- are alone (18). A wave of 64 units of which a length passes in two
+-- seconds has a band's middle at 12 at tick 24, three sixteenths of a
+-- length on, the band 16 either side of it, and the next 64 on (19).
 fn after step int = {
   use std.scene.store
   if step == 0 then {
@@ -332,7 +349,8 @@ fn after step int = {
   } else if step == 7 then {
     assert near (alpha 8 12) 0.5 && near (alpha 40 12) 0.5 && store.stillmoving == 0
   } else if step == 8 then {
-    for x in 0..W { assert alpha x 12 == 0 }
+    for x in 10..70 { assert alpha x 12 == 0 }
+    assert near (alpha 8 12) 1 && near (alpha 9 12) 1 && near (alpha 70 12) 1 && near (alpha 71 12) 1 && near (alpha 40 9) 1
     assert store.stillmoving == 0
   } else if step == 9 then {
     assert near (alpha 40 12) 0 && store.stillmoving == 0
@@ -342,7 +360,7 @@ fn after step int = {
     assert store.stillmoving == 2 && near (alpha 40 12) 0.98828125 && near (alpha 40 40) 0.98828125 && near (alpha 56 40) 0.61328125 && near (alpha 72 40) LOW
   } else if step == 12 then {
     assert near (alpha 40 12) 0 && store.stillmoving == 0
-    print "scenefx: a shimmer kept the display ticking while it showed, one for each that did, two boxes showing one band where it is, and not with bands as what is between them, with a color of no alpha, out of the frame's clip or under a group at no opacity\n"
+    print "scenefx: a shimmer kept the display ticking while it showed, one for each that did, two boxes showing one band where it is, and not with bands as what is between them, with a color of no alpha inside a border that showed, out of the frame's clip or under a group at no opacity\n"
   } else if step == 13 then {
     assert frame.scopen == 1 && frame.scopes[0].used && store.stillmoving == 2
     assert near (alpha 40 10) 0.494140625 && near (alpha 8 10) 0.130859375 && near (alpha 40 30) 0.494140625
@@ -362,6 +380,10 @@ fn after step int = {
     let wrong, _ = amiss 8 60 70
     assert wrong == 0 && store.stillmoving == 2 && near (alpha 40 2) 0.30859375 && near (alpha 110 6) 1 && near (alpha 110 62) 1 && near (alpha 110 2) 0
     print "scenefx: a shimmering run of two glyphs was its color's run times the wave at each of " runink " inked pixels, and so it was between boxes of a color and one that shimmers\n"
+  } else if step == 19 then {
+    assert near (alpha 12 12) 0.9765625 && near (alpha 11 12) 0.9765625 && near (alpha 20 12) 0.6015625 && near (alpha 28 12) LOW && near (alpha 44 12) LOW && near (alpha 68 12) 0.6484375
+    assert store.stillmoving == 1
+    print "scenefx: a wave half as long, of which a length passes in twice the time, had its band a quarter as far on and half as wide, and the next band a length after it\n"
   }
 }
 
