@@ -893,6 +893,31 @@ static int deliver_note(struct cell* c, struct sys_event* e) {
     return 1;
 }
 
+/* The capabilities a taker refused (take_cap) of the message whose send
+ * is offering it (op_msg_send): kept until the send has made a loan's
+ * lender dormant and a narrowed move's hold (attachment_sent), with the
+ * sender's table still holding what the message carries until then, and
+ * released after them, as a drop would release them. One send at a time,
+ * under sv's lock. */
+static struct {
+    uint64_t       seq; /* the message its send offers; 0 for none */
+    uint32_t       count;
+    struct msg_cap caps[SYS_MSG_CAPS];
+} refused_in_send;
+
+/* A capability no taker will hold: its hold released, a loan returned. */
+static void refuse_cap(const struct message* m, const struct msg_cap* sent) {
+    if (m->seq != refused_in_send.seq) {
+        cap_release(sent->object, sent->rights);
+        loan_return(&sent->claim);
+        return;
+    }
+    if (refused_in_send.count == SYS_MSG_CAPS) {
+        sv_die("bug: more refused capabilities than one message carries");
+    }
+    refused_in_send.caps[refused_in_send.count++] = *sent;
+}
+
 /* A message's capability into c's table at its take: its handle. A Space
  * capability of a cell's message is paid for by c's share from now on, not
  * the sender's; with no room there it is released, as a drop would, and
@@ -904,8 +929,7 @@ static int64_t take_cap(struct cell* c, const struct message* m, const struct ms
     if (pays) {
         share_repay(share_of(m->payer), 1);
         if (cell_share(c)->objects >= SYS_OBJECTS_SHARE) {
-            cap_release(sent->object, sent->rights);
-            loan_return(&sent->claim);
+            refuse_cap(m, sent);
             return SYS_E_FULL;
         }
     }
@@ -1254,6 +1278,22 @@ void attachment_sent(struct cell* c, struct cap* k, const struct msg_cap* sent) 
     }
 }
 
+/* The handles leave after the offer, so that a refusal leaves them where
+ * they were; a cell that took its own message just now was checked for
+ * room with them still here (docs/mailbox.md 5). Then what a taker refused
+ * during the offer is released (refused_in_send). */
+static void send_done_with(
+    struct cell* c, struct cap* const* sent, const struct msg_cap* caps, int64_t n) {
+    for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS */
+        attachment_sent(c, sent[i], &caps[i]);
+    }
+    for (uint32_t i = 0; i < refused_in_send.count; i++) { /* Bound: SYS_MSG_CAPS */
+        cap_release(refused_in_send.caps[i].object, refused_in_send.caps[i].rights);
+        loan_return(&refused_in_send.caps[i].claim);
+    }
+    refused_in_send.count = 0;
+}
+
 /* MSG_SEND (docs/mailbox.md 3, 5): the payload at b (c bytes) and the e
  * handles at d queue at the peer endpoint and go to its takers; then each
  * handle leaves this cell's table, so that a refused send moves nothing.
@@ -1318,13 +1358,18 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     }
     m->payer = c->charged;
     uint64_t seq = m->seq;
+    refused_in_send.seq = seq;
     cell_offer(peer);
+    refused_in_send.seq = 0;
     int64_t result = 0;
     if (q->count != 0 && queue_at(q, q->count - 1)->seq == seq && q->count - 1 >= o->depth) {
         /* Still queued, past the buffer: pending, unless the sender asked
          * for now or has too many pending already, in which case the
          * message leaves the tail and the handles stay where they are. */
         if ((s->flags & SYS_MSG_NOW) != 0 || c->pending == SYS_SENDS_PENDING_MAX) {
+            if (refused_in_send.count != 0) {
+                sv_die("bug: a message still queued had a take refused");
+            }
             queue_pop_last(q);
             share_repay(cell_share(c), cost);
             return SYS_E_FULL;
@@ -1335,12 +1380,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         c->send_waits_seq = seq;
         result = (int64_t)seq;
     }
-    /* The handles leave after the offer, so that a refusal leaves them
-     * where they were; a cell that took its own message just now was
-     * checked for room with them still here (docs/mailbox.md 5). */
-    for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS */
-        attachment_sent(c, sent[i], &caps[i]);
-    }
+    send_done_with(c, sent, caps, n);
     mailbox_discard();
     return result;
 }

@@ -2960,6 +2960,41 @@ static int64_t take_space(int64_t bh) {
     return (int64_t)e->caps[0];
 }
 
+/* b, at its share and waiting on bh with a credit, takes what a sends
+ * during the send's own offer, before the send has made a loan's lender
+ * dormant or a narrowed move's hold (sv/mailbox.c, attachment_sent): the
+ * refusal is released after them, so that the sole writer's object goes
+ * as a drop would take it and the loan comes back. */
+static void refused_in_the_send(int64_t ah, int64_t bh) {
+    struct cell*   a = sv_cell(0);
+    struct cell*   b = sv_cell(1);
+    const uint32_t moving = SYS_RIGHT_READ | SYS_RIGHT_TRANSFER;
+    int64_t        sole = space_paid(a, moving | SYS_RIGHT_WRITE);
+    uint32_t       object = cap_lookup(&a->caps, (uint64_t)sole, SYS_OBJ_SPACE)->object;
+    for (uint32_t k = 0; k < 2; k++) {
+        b->ring->cq_tail = b->cq_head;
+        CHECK(
+            mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)bh, .b = 1 })
+            == 1); /* the credit, nothing queued */
+        uint32_t heads = b->cq_head;
+        int64_t  h = k == 0 ? sole : space_paid(a, moving);
+        uint32_t loans = a->loans;
+        a->ring->cq_tail = a->cq_head;
+        CHECK(send_space(ah, h, k == 0 ? SYS_CAP_MOVE : SYS_CAP_LEND) == 0);
+        audit();
+        CHECK(b->cq_head == heads + 1); /* taken in the send */
+        const struct sys_event* e = mail_event(b, b->cq_head - 1);
+        CHECK(e->kind == SYS_EVENT_MESSAGE && e->caps[0] == (uint64_t)SYS_E_FULL);
+        if (k == 0) {
+            CHECK(m.objects[object].kind == 0); /* READ of its sole READ|WRITE: gone */
+        } else {
+            CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
+            CHECK(a->loans == loans && cap_lookup(&a->caps, (uint64_t)h, SYS_OBJ_SPACE) != NULL);
+            CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h }) == 0);
+        }
+    }
+}
+
 /* A Space capability's charge follows it (sv/cap.h, struct cap, charged):
  * the sender's share pays while it travels, and the taker's once taken; a
  * take into a share with no room is refused, SYS_E_FULL in its place,
@@ -3014,6 +3049,8 @@ static void space_charge_follows(void) {
     CHECK(send_space(ah, h, SYS_CAP_MOVE) == 0 && as->objects == a0 + 1);
     CHECK(take_space(bh) == SYS_E_FULL); /* refused: released, as a drop */
     CHECK(as->objects == a0 && bs->objects == SYS_OBJECTS_SHARE && m.objects[object].kind == 0);
+    refused_in_the_send(ah, bh);
+    CHECK(as->objects == a0 && bs->objects == SYS_OBJECTS_SHARE);
 
     h = space_paid(a, moving | SYS_RIGHT_DUPLICATE);
     int64_t clone = mail_op(
