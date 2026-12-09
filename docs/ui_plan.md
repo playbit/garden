@@ -431,6 +431,11 @@ Home's first frame on the Mac and the web host, as
 [the float records'](measurements/ui-floats.md) does. The gallery is every
 step's caller. Home follows its design in Figma, the file home.md names.
 
+Step 0, those baselines, is open. It asked for entries from a quiet
+machine, and the Mac was shared when they were taken: a quiet series
+and a window's are owed. The entry gives the load beside each series
+and says which figures move with it.
+
 | Step | Change | Done when |
 |---|---|---|
 | 3 | Motion on the display's tick, and frames on request (3.4) | Presented values equal the closed form at every tick. A retarget is continuous in value and velocity. A late frame does not stretch a motion. The client's cell takes no turn while a track runs. Nothing is drawn after the last settle tick |
