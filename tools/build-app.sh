@@ -66,6 +66,7 @@ program_paths() {
       boot["sys.ap"] = "gardenap"
       boot["sys.quic"] = "quicprovider"
       boot["sys.vault"] = "vault"
+      boot["sys.llm"] = "llm"
     }
     NF {
       ns = $0

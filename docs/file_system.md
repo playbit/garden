@@ -568,13 +568,33 @@ nothing of the body, whatever its size, and a read costs 2 MiB of the pool
 for each block it touches.
 [Measured with a 36 MB body](measurements/blob-map.md)
 
-A mapping takes objects from two slots' quotas of 128
-(`SYS_OBJECTS_SHARE`): one Space object for the body, charged to the
-filesystem's slot, and one for each 16 MiB extent, charged to the slot
-whose cell first opens it. That is the mapping cell's slot, or the
-filesystem's for an extent it read from last and still has open. Cells
-that map the same body share them. Each stays charged where it was made
-until the last cell that maps the body has ended.
+A mapping takes objects from the mapping cell's slot's quota of 128
+(`SYS_OBJECTS_SHARE`): one for its capability to the body's Space, and
+one for each 16 MiB extent's, which its runtime opens under the body's
+and holds as long as the mapping. A Space object is `sv`'s, and what
+pays for it is each capability to it, one object of the share of the
+cell that holds it. The filesystem pays for the record's handles while
+it makes the grant, and for the reply's capability until the client
+takes the reply, which moves that charge to the client's slot. A client
+whose slot has no object left takes the reply with `SYS_E_FULL` in the
+capability's place, the capability released, and the map answers `Full`:
+the filesystem's slot is charged for none of it.
+
+```mermaid
+sequenceDiagram
+    participant C as Client cell
+    participant F as sys.fs
+    participant S as sv
+    C->>F: MAP
+    F->>S: open the record's Space, clone it
+    Note over F,S: sys.fs's slot pays for both handles
+    F->>S: send the clone, close the first
+    Note over F,S: sys.fs's slot pays for the clone in the reply
+    S->>C: the reply is taken
+    Note over S,C: the client's slot pays, or with no room it takes SYS_E_FULL in the capability's place
+    C->>S: open each extent under the body's Space
+    Note over C,S: the client's slot pays one for each
+```
 
 `SHARE_GRANT` (39) is this map for a public blob named by its Blob ID. The
 bytes of a [blob constant](#blob-constants-in-g) that the system image
@@ -591,33 +611,23 @@ A mapped read ends the cell where a block fails its hash or the pool has
 no unit to load it into.
 
 The map answers `Full` when the cell has no free run of windows as long
-as the body, or when the cell or the filesystem has no object left for
-it, and `Invalid` for a body one of whose 16 MiB extents was never
-written, which has no block to map. A part never written inside a written
-extent reads as zeros. `read` and `maprange` serve such a body, and answer
+as the body, when its slot has no object left for the body's capability
+or an extent's, or when the filesystem's has none for the two handles it
+opens to make the grant, and `Invalid` for a body one of whose 16 MiB
+extents was never written, which has no block to map. A part never
+written inside a written extent reads as zeros. `read` and `maprange` serve such a body, and answer
 `Damaged` for a block that fails its hash.
 
 Three debts are named here. The unit is the store's 2 MiB block, so a
 reader that takes a few bytes from many places loads far more than it
 reads. A cell cannot give a mapping back before it ends: a body's
-windows, of the 2,048 a cell has, are its own until then. And a mapped
-body's objects stay charged to the slots that made them while any cell
-maps it: the body's own to the filesystem's slot, and an extent's to its
-first opener's, after that cell has ended too. With 128 different bodies
-mapped at once, less what else the filesystem holds, such as an extent it
-read from before the map, a range's Memory in a client's hands or an open
-draft, the filesystem has no object left. It then answers `Full` to
-whatever needs one, a seal, a range's Memory, or an open, a read or a map
-of a record it does not have open, until a mapping cell ends. A public
-blob's put, its `SHARE_MAP` and its `SHARE_GRANT` are among them, so a
-program with a blob constant from outside the system image does not start
-then. Each distinct store blob of a program is one of those bodies,
-read or not, from when init places it: for a started program until its
-last cell ends, and for a program of the boot line or one published by
-name for the rest of the boot, with no cell of it running. Programs that
-name the same blob share its object. Mapping by
-page, an unmap, and a charge that follows the cell that maps each wait
-for a caller that needs them.
+windows, of the 2,048 a cell has, are its own until then, and so are its
+slot's objects for the body and its extents, which bound a cell and the
+cells spawned under it to 128 bodies and extents mapped at once, less
+what else they hold. And the charge is a capability's, not a holder's
+for a space: two handles to one space cost two objects, and a cell pays
+for each Space capability another cell sends it until it drops it.
+Mapping by page and an unmap wait for a caller that needs them.
 
 ### Remote retention
 
@@ -698,10 +708,11 @@ that the blob is public. It answers with a READ capability to the Space
 the blob's record is in and the record's size, as a whole-body
 [`map`](#mapping-a-whole-body) does, and with neither for a blob of no bytes.
 It reads none of the body: the body was checked against the descriptor
-when the filesystem kept it. Init reads none either. It writes a blob
-table, one frozen page that places each slot in the image's catalog or in
-a Space, and binds the capabilities to that page in the supervisor
-(`SYS_OP_ASSETS_BIND`), which holds them while the page lives. The
+when the filesystem kept it. Init reads none either. It binds each
+capability to a blob table in the supervisor as it has it
+(`SYS_OP_ASSETS_BIND`) and drops its own, then writes the table, one page
+that places each slot in the image's catalog or in a Space, and freezes
+it. The supervisor holds the capabilities' objects while the page lives. The
 program's start code opens each one (`SYS_OP_ASSET_OPEN`) and maps it:
 the store's own blocks, read-only, loaded and checked against the store's
 hashes at the first read, shared by every cell that maps the blob and
@@ -719,12 +730,12 @@ flowchart LR
     S -->|SHARE_WRITE: a piece#59; SHARE_PUT: seal and mark public| F["fs cell"]
     I["init"] -->|SHARE_GRANT by Blob ID| F
     F -->|the record's Space, READ, and its size| I
-    I -->|ASSETS_BIND: the blob table and its Spaces| V["sv"]
+    I -->|ASSETS_BIND: each Space to the blob table| V["sv"]
     I -->|CELL_START with the table| C["G cell"]
     C -->|ASSET_OPEN each Space, map the store's blocks| V
 ```
 
-Five debts are named here. One put or fetch runs at a time, so a small
+Six debts are named here. One put or fetch runs at a time, so a small
 put waits out a large one: it is refused as busy until that one is sealed.
 A private file whose body must be recovered opens through the same draft
 and the same worker, so while a put has the draft that open is refused as
@@ -732,12 +743,35 @@ full, and a recovery that keeps the worker for ten seconds ends a put
 under way.
 Each launch's session takes one of the filesystem's eight session leases
 while init asks, one round trip for each slot outside the catalog, and a
-start is refused when none is free. A blob's Space object is
-charged to the filesystem's slot while a program has it
-([above](#mapping-a-whole-body)), so about a hundred distinct store blobs can
-be in started, boot-line and published programs at once. And the supervisor
-binds at most 96 blob tables at a time (`SYS_ASSET_TABLES_MAX`), one for
-each started, boot-line or published program with a blob outside the catalog.
+start is refused when none is free. A grant's capability is one object of
+the filesystem's share until init takes the answer, and one of init's
+until init has bound it and dropped it, one grant at a time
+([above](#mapping-a-whole-body)). Each object bound to a table is then one
+object of the share that takes the table, with it: the started cell's
+slot, until the table goes or, once that cell has ended, a later start or
+the catalog takes it, or init's for a boot-line or published program, for
+the boot. While init writes a table, no share pays for its objects; the
+supervisor lends the room for one table's, 60. A cell maps a blob through
+its extents, one Space for each 16 MiB, each an object of its slot, so a
+store blob costs the slot a program starts in two objects at least. A
+program has at most 60 store blobs (`SYS_ASSETS_MAX`): with its table,
+heap and store they take 123 of the slot's 128. A start brings the table
+and what is bound to it, and passes over a free slot without room for
+them. Every cell maps its program's store blobs when it starts, and a
+spawned cell's objects are its spawner's slot's, so each cell a program
+spawns costs that slot an object at least for each store blob again: a
+program of 60 store blobs has no room to spawn one. This is a debt.
+Init's share bounds the
+store blobs of boot-line and published programs, together with init's
+own objects. Init publishes a program when a cell's named spawn asks for
+one outside the catalog, so a cell that spawns programs with many store
+blobs can leave init without the two objects a role restart's Channel
+pair needs, and init then ends the run. This is a debt. Before the charge,
+the same end came through the supervisor's 1,024 objects. The handle a
+cell opens to a bound Space is no slot's, as its heap's is not. And the
+supervisor binds at most 96 blob tables at a time
+(`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published
+program with a blob outside the catalog.
 
 A put, a read and a fetch take a blob as large as the store has room for.
 A program maps one of up to about 2 GiB, and one of 1.9 GiB on a guest of

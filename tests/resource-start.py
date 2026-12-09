@@ -85,14 +85,14 @@ def main():
         return files[0]
 
     def many_blobs(temp, base):
-        # Every slot a program may have, each from the store: 120 distinct
-        # 512 KiB blobs, 60 MiB that no cell copies. The program reads the
+        # Every slot a program may have, each from the store: 60 distinct
+        # 512 KiB blobs, 30 MiB that no cell copies. The program reads the
         # first and the last byte of each where the store's blocks are mapped.
         tree = temp / "many"
         tree.mkdir()
         (tree / ".base").write_text(base + "\n")
         ids = []
-        for i in range(120):
+        for i in range(60):
             payload = temp / "payload"
             payload.write_bytes(bytes([i]) + bytes(512 * 1024 - 2) + bytes([255 - i]))
             ids.append(put(payload))
@@ -100,11 +100,11 @@ def main():
             ''.join(f'const R{i} str = blob "{blob}"\n' for i, blob in enumerate(ids))
             + 'fn main = {\n'
             + ''.join(f'  assert R{i}.len == 524288 && int R{i}[0] == {i} && int R{i}[524287] == {255 - i}\n'
-                      for i in range(120))
-            + '  print "heavy: 120 blobs read\\n"\n}\n')
+                      for i in range(60))
+            + '  print "heavy: 60 blobs read\\n"\n}\n')
         garden("src", "import", tree)
         success("run", "heavy.main", (tree / ".base").read_text().strip())
-        wait_log("heavy: 120 blobs read")
+        wait_log("heavy: 60 blobs read")
 
     def large_blob(temp, base):
         # A blob constant past half a GiB, more than one Memory may hold and
@@ -412,7 +412,7 @@ def main():
             render(sdk_render, "SDK and in-instance build")
             render(revised_render, "Revised shader")
             print("Blob put and read, checked slots, tampered manifests, a missing blob put late, "
-                  "filesystem restart, 120 mapped blobs, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
+                  "filesystem restart, 60 mapped blobs, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, capture_output=True, timeout=120)
         (BUILD / (name + ".store.img")).unlink(missing_ok=True)

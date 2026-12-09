@@ -1,4 +1,4 @@
--- Home's scene, gateway, account, vault and clipboard channels.
+-- Home's scene, gateway, account, vault, llm and clipboard channels.
 -- A request sends one record. Its ordered reply ends in MsgDone or MsgError
 -- (ping replies with MsgPong). Read both channels in the same select.
 -- Before consuming an answer, handle incoming thread requests (asked) and
@@ -11,6 +11,7 @@ type Home = rec
   gateway opt Gateway,
   account opt Gateway,
   vault opt Gateway,
+  llm opt Gateway,
   clipboard opt clipboard.Link
 
 -- The Channel to the gateway.
@@ -51,11 +52,12 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
   if optionalgrants boot home then Some home else None
 }
 
--- Init queues the optional account, vault and clipboard grants before
--- starting either Home. The vault's is its control Channel, whose packets
--- are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
+-- Init queues the optional account, vault, llm and clipboard grants
+-- before starting either Home. The vault's is its control Channel, whose
+-- packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT). The llm
+-- cell's carries cell/llm.h's records, one a packet (SYS_BOOT_CLIENT_LLM).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
-  for _ in 0..3 {
+  for _ in 0..4 {
     select {
       recv boot next => {
         var grant = next
@@ -64,6 +66,8 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
           if let tx = grant.gpusend then if let rx = grant.gpurecv then home.clipboard = Some clipboard.Link { out = tx, inbox = rx }
         } else if grant.flags == 0x40000000 then {
           if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
+        } else if grant.flags == 0x10000000 then {
+          if let tx = grant.send then if let rx = grant.recv then home.llm = Some Gateway { out = tx, inbox = rx }
         } else if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
       }
       default => { }
@@ -221,6 +225,11 @@ type AskSource = rec
 
 const TEXT_MAX int = 2616
 
+-- A request's text at most in all: what fits its first message, TEXT_MAX,
+-- and the messages after it, which the gateway assembles (apps/gateway.c,
+-- HOME_TEXT_MAX).
+const LONG_TEXT_MAX int = 65536
+
 -- The source graph's operations, a request's kind, and its flags
 -- (cell/source.h), which say which fields each uses.
 type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplaceAll#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourceApps#21 | SourcePublish#22 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29
@@ -235,19 +244,27 @@ const SOURCE_SESSION u32 = 4
 fn source g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str -> bool = operation g kind flags session where name other text 0
 
 -- source with a SHOW's width, the columns its text is laid out at, 20 to
--- 400, or 0 for the canonical form; 0 for every other kind.
+-- 400, or 0 for the canonical form; 0 for every other kind. A text past
+-- TEXT_MAX goes on in the messages after the first, 4000 bytes each.
 fn operation g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32 -> bool = {
   var a = AskSource { kind = MsgSource, op = kind, flags = flags, text = u32 text.len, columns = columns }
-  if session.len >= 72 || where.len >= 72 || name.len >= 592 || other.len >= 592 || text.len > TEXT_MAX then return false
+  if session.len >= 72 || where.len >= 72 || name.len >= 592 || other.len >= 592 || text.len > LONG_TEXT_MAX then return false
   for i in 0..session.len { a.session[i] = session[i] }
   for i in 0..where.len { a.where[i] = where[i] }
   for i in 0..name.len { a.name[i] = name[i] }
   for i in 0..other.len { a.other[i] = other[i] }
-  for i in 0..text.len { a.bytes[i] = text[i] }
-  let n = 8 + 1376 + text.len
-  a.size = u32 (n - 8)
+  let first = if text.len < TEXT_MAX then text.len else TEXT_MAX
+  for i in 0..first { a.bytes[i] = text[i] }
+  a.size = u32 (1376 + text.len)
   let b = encode a
-  send g.out (copy b[0..n])
+  if !send g.out (copy b[0..8 + 1376 + first]) then return false
+  var off = first
+  while off < text.len {
+    let n = if text.len - off < 4000 then text.len - off else 4000
+    if !send g.out (copy text[off..off + n]) then return false
+    off = off + n
+  }
+  true
 }
 
 fn list g ref Gateway, where str, namespace str -> bool = source g SourceList 0 "" where namespace "" ""
