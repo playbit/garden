@@ -1258,10 +1258,14 @@ fn localcommand c ref Caps, m std.scene.Msg = {
   use std.scene.host std.scene
   let cmd = try decode scene.Up m
   if cmd.kind == scene.MsgPresent then {
-    std.ui.changes { remove id n bytes =>
+    use std.ui
+    ui.changes { remove id n bytes =>
       if remove then assert scene.store.delete 0 id else assert scene.store.put 0 n bytes 0 (host.cellcheck 0 n) == scene.NoReason
     }
-    for i in 0..std.ui.nstates { assert scene.store.state 0 std.ui.stateouts[i] == scene.NoReason }
+    for i in 0..ui.nstates { assert scene.store.state 0 ui.stateouts[i] == scene.NoReason }
+    for i in 0..ui.ndrawn {
+      assert scene.store.list 0 ui.drawns[i].id (ui.drawnbytes i) 0 ui.drawns[i].len == scene.NoReason
+    }
     host.embeds c.peers
     routes ()
     host.clients[0].presented = true
