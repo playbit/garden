@@ -3,10 +3,11 @@
 Garden seals a local blob from staged bytes and metadata. Its ID is the
 SHA-256 of the canonical descriptor, which includes the payload digest.
 A blob's payload digest is checked when it is sealed, imported or
-fetched, and where a public blob is read by its ID. The store checks each 2 MiB block where it is read. A pin
-checks the descriptor. It then serves bounded range reads, and maps the
-whole body into the pinning cell with no copy made: the store's own
-blocks, loaded as they are read and shared by every cell that maps them.
+fetched, and where a public blob is read by its ID. The store checks
+each 2 MiB block where it is read. A pin checks the descriptor. It then
+serves bounded range reads, and maps the whole body into the pinning
+cell with no copy made: the store's own blocks, loaded as they are read
+and shared by every cell that maps them.
 The current local record store keeps sealed blobs after a pin is released.
 [Seal and read](file_system.md#local-seal-and-read) · [Mapping a whole body](file_system.md#mapping-a-whole-body) · [Stored format](store.md#private-records-and-local-blobs)
 
