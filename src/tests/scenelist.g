@@ -7,7 +7,7 @@
 -- as nodes under a group with the canvas's box, for the same pixels.
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.bin _build/tests/scenelist.g.bin
 -- run: scenelist: a list for no node and for a box, of half a draw, past a list's size, of a group, a canvas, a draw with an id, a parent, an order, a flag or a curve, an image, a scroll, a number and a color that are none, a box with text, a run cut short of its placements, and a run of another face, of no size, of no glyph, of a glyph the face has not and one that says something, was refused, and the canvas kept its two draws; a canvas with a color was no node
--- run: scenelist: four canvases had 1365 draws each once another's list went, a fifth had room for one draw and not for two, and the lists were whole after 12000 lists of one draw beside the four packed them twice; a canvas put as a box had none, one put elsewhere kept its own, and a scene that ended left the next its room
+-- run: scenelist: four canvases had 1365 draws each once another's list went, a fifth had room for one draw and not for two, and the lists were whole after 12000 lists of one draw beside the four packed them eight times; a canvas put as a box had none, one put elsewhere kept its own, and a scene that ended left the next its room
 -- run: scenelist: a canvas showed its list cut to its box, <n> pixels inked, the list drawn by std.paint in this program was the same pixels, and so were its draws put as nodes under a group with that box
 -- run: scenelist: a canvas put elsewhere showed the list it had there, pixel for pixel
 -- run: scenelist: a canvas of two draws that overlap under a group at a half was one picture at a half, and one of a single draw under a canvas with no list was drawn at a half with no picture
@@ -183,10 +183,10 @@ fn refusals = {
 -- with canvas 1's two draws kept, three canvases have the longest
 -- list and the fourth is refused; with canvas 1 gone it is taken. The
 -- bytes of a list that went stay until the room is wanted: the 1,584 of
--- the five lists canvas 1 was given. The room is twice what the
--- lists may be, so the lists are packed once for a megabyte of lists
+-- the five lists canvas 1 was given. The room is a list's more than
+-- the lists may be, so the lists are packed once for a list's bytes
 -- put: 12,000 lists of one draw for a canvas beside four that have
--- the longest pack them twice, not 12,000 times, and each list is
+-- the longest pack them eight times, not 12,000, and each list is
 -- whole after. A canvas put as another kind has no list; one put
 -- again as a canvas has the one it had; a scene with no canvas has no
 -- byte of a list; and a scene that ended leaves its room whole to the
@@ -217,9 +217,9 @@ fn rooms = {
     if store.lists[0].end < last then packs = packs + 1
     last = store.lists[0].end
   }
-  if packs != 2 then {
+  if packs != 8 then {
     print "scenelist: 12000 lists of one draw beside four of the longest packed the scene's lists " packs " times\n"
-    panic "scenelist: FAILED: a scene's lists were not packed once for a megabyte of lists\n"
+    panic "scenelist: FAILED: a scene's lists were not packed once for a list's bytes put\n"
   }
   assert store.lists[0].live == 4 * LONGEST + 192
   assert give 10 == scene.NoReason && store.lists[0].live == 3 * LONGEST + 384
@@ -241,7 +241,7 @@ fn rooms = {
   }
   assert store.lists[0].live == 4 * LONGEST && store.lists[0].end == 4 * LONGEST
   store.clearnodes 0
-  print "scenelist: four canvases had 1365 draws each once another's list went, a fifth had room for one draw and not for two, and the lists were whole after 12000 lists of one draw beside the four packed them twice; a canvas put as a box had none, one put elsewhere kept its own, and a scene that ended left the next its room\n"
+  print "scenelist: four canvases had 1365 draws each once another's list went, a fifth had room for one draw and not for two, and the lists were whole after 12000 lists of one draw beside the four packed them eight times; a canvas put as a box had none, one put elsewhere kept its own, and a scene that ended left the next its room\n"
 }
 
 -- The list of the first frames: a red box with round corners, a white

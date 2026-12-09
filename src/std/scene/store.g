@@ -534,11 +534,14 @@ const LISTS int = 1048576
 -- end, each where its node says, and how many of those bytes are a
 -- canvas's still, live: a list that was replaced, or whose canvas
 -- went, stays where it was until the room is wanted (pack). The room
--- is twice what the lists may be: a pack leaves at least LISTS bytes
--- of it, so the megabyte is copied once for a megabyte of lists put,
--- whatever their sizes, and no client makes each of its records cost
--- one.
-type Lists = rec bytes arr 2097152 byte, end int, live int
+-- is what the lists may be and one list's more (LISTS + LIST_MAX): a
+-- pack leaves a list's room or more, so the list after it fits, and
+-- more than a list's longest is put for every two packs. The megabyte
+-- is copied at most once for 128 KiB of lists put, whatever their
+-- sizes, and no client makes each of its records cost that copy. The
+-- room is static data, a cell's RAM from its start for every scene
+-- whether it has a canvas or not, so it is no more than this.
+type Lists = rec bytes arr 1310720 byte, end int, live int
 
 global lists arr 7 Lists
 
