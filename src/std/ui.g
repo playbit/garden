@@ -186,7 +186,7 @@
 -- described show it. A block is left at its end, or by a plain return,
 -- which leaves the block and not the function it is in: a return from
 -- the function out of a block (return x from f) would leave the box
--- entered, and ends the program.
+-- entered, or the shimmer's block, and ends the program.
 -- The field last pressed has the keys,
 -- or the one std.ui.grab gave them; a press on anything else leaves them
 -- where they are. std.ui.letgo takes them from the field, and so does Escape
@@ -2685,7 +2685,7 @@ fn describe body (fn) = {
       begin ()
       t0 = cpuTicks ()
       body ()
-      if current != 0 || sunk != 0 then panic "ui: FAILED: a box not left at the end of a description: a block of it returned from the function it is in\n"
+      if current != 0 || sunk != 0 || shimmering then panic "ui: FAILED: a box or a shimmer's block not left at the end of a description: a block of it returned from the function it is in\n"
       if tolast then {
         tolast = false
         focus = fieldbefore

@@ -184,8 +184,9 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
       if capturing || wavepicture then beginpicture c visible.w visible.h else if offscreenpicture then beginpicture c host.mode.w host.mode.h
       var t0 = cpuTicks ()
       if draw then {
-        waved = !host.dirty
-        if host.dirty then changed = store.composited + 1
+        waved = !host.dirty && !host.unseen
+        host.unseen = false
+        if !waved then changed = store.composited + 1
         store.sync g c.peers.res c.fonts ((store.composited + 1) % 2)
         let scale = f32 halves / 2
         let ux = f32 pixelw / f32 displayw / scale
@@ -477,8 +478,9 @@ global quiet int = 0
 -- Frames that flow for an effect alone: whether the frame composited
 -- last showed an effect that changes with time, so that the next tick
 -- has a frame to draw with nothing dirty; whether the frame drawn last
--- was such a one; and the last frame that was not, which is the one a
--- picture has to be as late as.
+-- was such a one and no more, with no present in it of a client the
+-- home does not show, whose rows are the tree's alone; and the last
+-- frame that was not, which is the one a picture has to be as late as.
 global waving bool = false
 
 global waved bool = false

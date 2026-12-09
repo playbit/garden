@@ -244,8 +244,13 @@ def scrolled(name):
 
 
 def lit(name):
-    """The kinds of the tree's nodes that say they are of the shimmer, in its order."""
-    return re.findall(r"^\s*cell/\d+/node/\d+ (\S+) at [^\n]* color [0-9a-f]{16} effect shimmer\b", garden("tree", "-n", name).stdout, re.M)
+    """The tree's nodes that say they are of the shimmer, in its order: each one's kind and, for a run that says a text, the text."""
+    return re.findall(r"^\s*cell/\d+/node/\d+ (\S+) at [^\n]* color [0-9a-f]{16} effect shimmer\b[^\n\"]*(?:\"([^\n]*)\")?", garden("tree", "-n", name).stdout, re.M)
+
+
+# What the Effects page describes in its shimmer's block: a line and a paragraph, whose rows the tree says one after another.
+WAITS = ("The agent: reading what you wrote A text that waits shimmers as one, however long. Each of its rows shows the same wave, "
+         "a band at the same place in every row, and the rows are not told apart.")
 
 
 def counts(name):
@@ -391,9 +396,11 @@ def shimmers(name, out):
             sys.exit("ui-gallery: FAILED: two frames in a row of the shimmer are the same: a tick did not move the wave")
         if len(set(digests)) != PHASES:
             sys.exit(f"ui-gallery: FAILED: {len(digests)} frames of the shimmer were {len(set(digests))} different ones, not the {PHASES} of a wavelength's ticks")
-        kinds = lit(name)
-        if kinds.count("box") != 4 or kinds.count("glyph-run") < 4 or len(kinds) != kinds.count("box") + kinds.count("glyph-run"):
-            sys.exit(f"ui-gallery: FAILED: the tree says the shimmer of {kinds}, not of the page's disc, its three bars and its rows of text alone")
+        waits = lit(name)
+        kinds = [kind for kind, _ in waits]
+        rows = " ".join(" ".join(text for kind, text in waits if kind == "glyph-run").split())
+        if kinds.count("box") != 4 or len(kinds) != kinds.count("box") + kinds.count("glyph-run") or rows != WAITS:
+            sys.exit(f"ui-gallery: FAILED: the tree says the shimmer of {waits}, not of the page's disc, its three bars and the rows of its line and its paragraph alone")
         if out is not None:
             shutil.copy(BUILD / "frames" / f"{frames[-1][0]}.png", out / "gallery-effects-shimmer.png")
         return hashlib.sha256("".join(sorted(set(digests))).encode()).hexdigest()[:len(digests[0])]

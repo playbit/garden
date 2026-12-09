@@ -315,7 +315,11 @@ sequenceDiagram
   the display ticks while the line shows. The sample names an agent
   that never answers, and its note stands still. A line that shimmers
   is white, which the shimmer draws at the notes' grey between its
-  bands, so it is never fainter than a note that does not. A concluded
+  bands, so it is never fainter than a note that does not. **Debt:** a
+  name and an activity stand until Home is told otherwise, so an agent
+  that goes without saying so, its service ended, leaves its line
+  shimmering and the display ticking until Home starts anew: Home does
+  not hear that the agents' side is gone. A concluded
   thread waits for nothing: its first note reads as it is kept,
   "Started thread from `<ref>`", and its foot says no wait.
 - A home that does not answer cannot hold the agent port, and one that

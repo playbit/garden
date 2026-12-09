@@ -284,6 +284,12 @@ global seen int = 0
 global gones int = 0
 global resourcecaps int = 0
 global dirty bool = false
+
+-- A client the home does not show presented since whoever draws last
+-- looked (and cleared it): the next frame has rows of its for the
+-- inspector's tree though nothing on the display changed.
+global unseen bool = false
+
 global refusals int = 0
 
 -- Ticks of the cell's counter as microseconds: the whole seconds and the
@@ -484,7 +490,7 @@ fn receive c ref PeerCaps, w ref Fwd = {
     if !clients[k].dropped then {
       clients[k].presented = true
       clients[k].heard = false
-      if !hidden k || !clients[k].listed then dirty = true
+      if !hidden k || !clients[k].listed then dirty = true else unseen = true
       clients[k].listed = true
     }
     return
