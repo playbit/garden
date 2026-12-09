@@ -1,12 +1,11 @@
 # The scene: a UI system for Garden
 
-Garden's scene protocol draws boxes, outlines and text, and eases a
-node's position. This plan turns it into a UI system: shapes with round
-corners, strokes and shadows, spring motion, group opacity,
-a free drawing canvas, effects, menus and text fields, with the program
-asleep while any of it moves. The scene becomes a library that a
-compositor runs for many programs and a program can run for itself. The
-client library, `std.ui`, is rebuilt on it.
+Garden's scene is a UI system: shapes with round corners, strokes and
+shadows, spring motion, group opacity, a free drawing canvas, effects,
+menus, text fields and images, with the program asleep while any of it
+moves. The scene is a library that a compositor runs for many programs
+and a program can run for itself. The client library, `std.ui`, is
+built on it. This is its design, and the plan of what is left.
 
 The model for paint and motion is [Rune](https://github.com/anomalyco/rune),
 read at `e9233e3` on 2026-11-28 and at `aeba0986` on 2026-12-06. The
@@ -14,9 +13,9 @@ model for the canvas is Playbit Engine's, and for the behaviour of text
 editing, scrolling and menus Archipelago's desktop UI.
 
 Lines marked **Guess** are not checked against code or a measurement.
-Section 6 lists what Rasmus decided on 2026-12-06 and what is open.
-The record, the box and the gallery's first page are built (3.2, 3.3).
-The steps of section 4 are what is not. Namespace names are proposals.
+Section 6 lists what Rasmus decided and what is open. Section 4 has
+the steps that are left; what the others built is described here as it
+is.
 
 [Scene protocol](m4.md) · [Compositor on the GPU](m7.md#7-stage-b-the-compositor) ·
 [Home and the kit](home.md#5-the-kit-stdui) · [Text](text_plan.md)
@@ -25,11 +24,11 @@ The steps of section 4 are what is not. Namespace names are proposals.
 
 | Part | Today | Source |
 |---|---|---|
-| Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN. A record is 192 bytes, in float units | `cell/scene.h` |
+| Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN, SURFACE, CANVAS. A record is 192 bytes, in float units | `cell/scene.h` |
 | Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
 | Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
-| Renderer | One pipeline, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. Glyph runs and emoji have their own paths | `std.paint` |
+| Renderer | One pipeline of the painter's own, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. An effect has a pipeline of its own, built when it is first drawn (3.7). Glyph runs and emoji have their own paths | `std.paint`, `std.fx` |
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
