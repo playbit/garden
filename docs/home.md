@@ -422,7 +422,7 @@ values, no map type, and strings are slices of bytes. So:
 A program has one window: the kit's state is globals of `std.ui`, as the
 ring is of `scene`.
 
-**Elements.** Five kinds:
+**Elements.** Six kinds:
 
 - `box`: a row or a column of children, which a block describes
   (`std.ui.box b { ... }`; `std.ui.rect b` has none). It has padding, a
@@ -443,6 +443,8 @@ ring is of `scene`.
   only where Home shows it (docs/m4.md 1, "The forest").
 - `canvas`: a rectangle of a fixed size that a block draws in freely
   (below, "Canvases").
+- `picture`: an image of the program's own at the size it is given
+  (below, "Pictures").
 
 **Sizes.** Each axis of an element is `fixed n`, `hug` (its content's
 size) or `fill` (a share of what the parent has left). A box may name
@@ -881,6 +883,52 @@ pixels to a unit (`tools/ui-assets/`), each a BOX of 16 units whose
 image paint's source is its 64-pixel cell: the compositor scales it to the
 display's pixels, so an icon is as sharp as the display at any scale up
 to 4.
+
+**Pictures.** `std.ui.picture` shows an image of the program's own: its
+pixels in a Memory object, four bytes a pixel, sent to the compositor
+once (`send`, which gives the picture's name, the hash of its bytes),
+drawn in as many boxes as name it (`draw p w h`, a BOX of the image
+paint whose source is the whole picture, scaled to the box), and let go
+when the program shows it no more (`release`). A picture that changes
+is a new one each time: send the new, describe it, let the old go. The
+compositor keeps a picture that was let go for as long as a node of
+the client's names it, and no longer than the client's next present
+after none does (docs/m4.md 3, "A resource is let go by name"), so the
+order of the release and the present that shows the next does not
+matter and no frame shows a hole. Without the release a client's
+pictures hold room until it has 64 MiB of them or the compositor's
+table is full, and the next is refused. A description draws a picture
+only once it is sent and until it is let go: a node that names an
+image the compositor does not have is refused, which ends the program.
+So a program that makes a picture for something it read in a
+description sends it after that description and asks to be described
+again, as the gallery's page does.
+[The gallery's Pictures page](../src/sys/ui_gallery.g)
+
+A picture drawn with the program's own GPU device is read back and
+sent as any other: `drawn` makes a texture to render into and the
+buffer it is read back by, and `pixels` reads it into the bytes `send`
+takes. The compositor's device and the program's share no texture
+(docs/ui_plan.md 3.6), so each picture so shown costs its program the
+read back and a hash, and the compositor a hash and an upload: about
+a millisecond a mebibyte together, which is for a small canvas shown
+when it changes and not for a frame a tick.
+[What a picture costs](measurements/ui-pictures.md) ·
+[The read back](../src/tests/uipicture.g)
+
+**Debt:** a client of a compositor has no GPU stream: init gives the
+`gpu` cell's Channel to the display's owner alone. Until one has, a
+picture drawn with the GPU is a test's, which is the `gpu` cell's
+client and has no compositor, and the gallery's picture is filled by
+the CPU.
+
+**Debt:** a picture's send and its release are each a message on the
+scene's Channel, which holds 16 that the compositor has not taken
+(docs/lang.md 4, "Channels across cells"), and the kit does not wait
+for room: a program that sends or lets go more than that in one turn
+ends at the one too many. One picture shown anew at each change is two
+messages a frame.
+[Pictures shown and let go beside a compositor](../src/tests/picturechurn.g)
 
 **Limits.** The compositor's: 4096 nodes a client, 256 bytes a text
 node, a ring of 1 MiB, a scene 32 deep. The kit's: 4096 elements and

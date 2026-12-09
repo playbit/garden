@@ -34,6 +34,7 @@
 -- run: uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was
 -- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in from where its box says
 -- run: uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them, described once more at each and kept between
+-- run: uilibrary: a picture of the program's was a box of the image paint with its name and the whole of it for a source, at the size described, in each place that drew it; described again nothing was sent, and with another picture each box was put again
 
 -- What waits, in mode 44: a line, a paragraph of several rows, a box
 -- with a shadow and a border and a box in it, a box that fades, a box
@@ -112,6 +113,39 @@ fn shimmers = {
   assert count == runs - 1 + 5 && again == runs - 1 && back == again && lost == 0 && keptruns == first + 2
   assert shimmered (colored 91) && shimmered (colored 94) && shimmered (colored 95) && shimmered (colored 89)
   print "uilibrary: in a shimmer's block each row of a text and each box's fill was the scene's shimmer with the kit's numbers, after a block in it too, and a shadow, a group that fades and what is outside the block were not; the block taken away and put back was one put a node and no delete, a kept block's box of the same version among them, described once more at each and kept between\n"
+}
+
+-- The picture mode 45 shows.
+global shot std.ui.picture.Picture
+
+-- A picture of the program's (std.ui.picture.draw): a box of the image
+-- paint that names it, the whole of it for its source.
+fn pictures = {
+  shot = std.ui.picture.Picture { w = 64, h = 32 }
+  shot.name[0] = 7
+  mode = 45
+  frame ()
+  assert pictured () == 2
+  frame ()
+  assert count == 0
+  shot.name[0] = 8
+  frame ()
+  assert count == 2 && pictured () == 2
+  print "uilibrary: a picture of the program's was a box of the image paint with its name and the whole of it for a source, at the size described, in each place that drew it; described again nothing was sent, and with another picture each box was put again\n"
+}
+
+-- How many of the last description's puts are a box that shows shot:
+-- the first 40 by 30 and the next 20 by 10.
+fn pictured -> int = {
+  var found = 0
+  for i in 0..count {
+    let n = records[i].n
+    if records[i].remove || n.paint != std.scene.ImagePaint then continue
+    assert n.kind == std.scene.Box && std.scene.samename n.resource shot.name && n.source[0] == 0 && n.source[1] == 0 && n.source[2] == 64 && n.source[3] == 32
+    assert found == 0 && n.w == 40 && n.h == 30 || found == 1 && n.w == 20 && n.h == 10
+    found = found + 1
+  }
+  found
 }
 
 -- The put of the GROUP whose id is id, in the last description's
@@ -458,6 +492,7 @@ fn main = {
   fades ()
   shells ()
   shimmers ()
+  pictures ()
 }
 
 -- A description of the window, its records kept.
@@ -859,6 +894,9 @@ fn more = {
         ui.rect ui.Box { w = 4, h = 4, color = 128 }
       }
     }
+  } else if mode == 45 then {
+    ui.picture.draw shot 40 30
+    ui.box ui.Box { w = 20, h = 10 } { ui.picture.draw shot 20 10 }
   } else if mode == 44 then {
     ui.text "plain" INK
     if lit then ui.shimmer { waits () } else waits ()

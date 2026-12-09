@@ -63,7 +63,10 @@ wavelength passes in 90 ticks, so the frames are 90 and no more, and
 the same 90 in the second boot: a tick's frame is the same on two runs.
 The tree says the shimmer of the page's disc, its three bars and its
 rows of text and of nothing else. A click on Answer ends the shimmer,
-the tree says it of nothing, and the display rests.
+the tree says it of nothing, and the display rests. The Pictures page
+shows a picture the program filled in three boxes, and after Next the
+next one in its place: the tree has the three boxes of an image at
+their sizes, and the display the pixels of the picture the page says.
 Then the first page again, and the display's scale is
 stepped down from 1 to a half, then up a half at a time to four, with
 the compositor's own keys, Command with - and =: eight scales, each
@@ -280,6 +283,7 @@ PAGES = [
     ("click", "Canvas", "canvas"), ("click", "New data", None), ("point", "Move", "canvas new"), ("click", "Move", "canvas moved"),
     ("click", "Move back", None), ("point", "Move", "canvas back"),
     ("shimmer", "Effects", "effects shimmer"), ("click", "Answer", "effects answered"),
+    ("click", "Pictures", "pictures"), ("click", "Next", "pictures next"),
 ]
 
 # At each frame of the Fields page: which of the texts it is given the tree has, in its order, and its two counts of bytes.
@@ -329,6 +333,28 @@ CANVAS = re.compile(r"^\s*cell/\d+/node/\d+ canvas at (-?[\d.]+),(-?[\d.]+) ([\d
 MOVING = 8
 # Texts the chart draws: its display list's, so none of the tree's.
 MARKS = re.compile(r"glyph-run at [^\n]*\"(50|100|A value|The mean of four)\"$", re.M)
+
+
+# The Pictures page: which picture each of its frames shows, and a box of the tree that shows an image.
+PICTURED = {"pictures": "1", "pictures next": "2"}
+IMAGE = re.compile(r" box at (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) visible [^\n]*? image\b")
+
+
+def pictures(name, said):
+    """What the tree and the display must say at the frame `said` of the Pictures page."""
+    tree = garden("tree", "-n", name).stdout
+    found = [tuple(float(v) for v in m.groups()) for m in IMAGE.finditer(tree)]
+    made = PICTURED[said]
+    if [f[2:] for f in found] != [(256, 160), (128, 80), (320, 80)] or counts(name) != [made]:
+        sys.exit(f"ui-gallery: FAILED: at {said} the tree's boxes of an image are {found} and its numbers {counts(name)}, not one picture at 256x160, 128x80 and 320x80 and {[made]}")
+    # The picture's squares of 16 pixels are darker in turn, the other ones in the next picture (src/sys/ui_gallery.g,
+    # repaint). The first box shows it a pixel a unit: two pixels across the edge between its last two squares, 150 down,
+    # are a dark one and a light one in the first picture, and a light one and a dark one in the second.
+    lines = garden("pixels", "-n", name, str(round(found[0][0]) + 239), str(round(found[0][1]) + 150), "2", "1").stdout.splitlines()
+    colors = dict(part.split("=") for part in lines[-1].split())
+    light = [sum(int(colors[c][i:i + 2], 16) for i in (0, 2, 4)) for c in lines[3][6:]]
+    if len(light) != 2 or (light[0] < light[1] - 60) != (made == "1") or (light[1] < light[0] - 60) != (made == "2"):
+        sys.exit(f"ui-gallery: FAILED: at {said} the pixels across the last two squares of the picture are {lines[3][6:]!r} of {lines[-1]!r}: not picture {made}'s")
 
 
 def canvas(name, said, first):
@@ -573,6 +599,8 @@ def boot(out):
                 menus(name, said, int(FRAME.findall(text)[-1][1]))
             if said in OPACITIES:
                 scopes(name, said)
+            if said in PICTURED:
+                pictures(name, said)
             if said in FIELDS:
                 fields(name, said)
             if said in DRAWN:

@@ -615,12 +615,29 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_NEXT 11
 #define SCENE_MSG_ENDED \
     12 /* compositor to client: a surface of its was ended (SCENE_NODE_SURFACE) */
+/* Client to compositor: the resource whose hash resource.hash is, which
+ * the client sent, is the client's no more. A record of the client's
+ * that names it and is read after the RELEASE, which is at the client's
+ * next PRESENT for every record not read by then, is refused as naming
+ * one the client did not send. The client may send it again, which
+ * makes it the client's as before. The compositor keeps it for the
+ * nodes of the client's that name it already, one that is going out by
+ * a motion among them, and it counts against the client's room
+ * (SCENE_RESOURCE_MAX, SCENE_RESOURCE_SIZE_MAX) until the compositor
+ * finds no such node: at the RELEASE, or at a PRESENT of the client's
+ * after. So a client that shows a new image in an old one's place sends
+ * the new, puts the node with its name, and lets the old go, in any
+ * order before its PRESENT. A hash the client did not send, or has let
+ * go, is refused (SCENE_REFUSED_RESOURCE, SCENE_REASON_RESOURCE). A
+ * resource the client never lets go is held until its cell is gone. */
+#define SCENE_MSG_RELEASE 13
 
 /* What a client sends the compositor, each kind in one layout, so that a
  * compositor in the language receives them as one record (docs/lang.md 3,
  * "Messages are flat"): RING with the ring's object, READ, in the slot;
  * RESOURCE with the resource, and the object that holds its bytes, READ,
- * in the slot; PRESENT, NEXT and the INFO request with the kind alone; KEYS,
+ * in the slot; RELEASE with the resource's hash in resource.hash and the
+ * rest of it zero; PRESENT, NEXT and the INFO request with the kind alone; KEYS,
  * the home's alone (SCENE_CLIENT_HOME), with the cell whose client the
  * keys go to from then on, as a press there would give them, or
  * SCENE_KEYS_HOME for the home: one whose client is not there yet has
@@ -711,7 +728,7 @@ struct scene_msg_ended { /* 8 bytes */
 };
 
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
-#define SCENE_REFUSED_RESOURCE 2 /* seq is 0; the bytes did not hash to the name */
+#define SCENE_REFUSED_RESOURCE 2 /* seq is 0; a RESOURCE or a RELEASE, for its reason */
 #define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made; a RING */
                                  /* without its object, with one that is no ring of        */
                                  /* SCENE_RING_SIZE, or a second; a PRESENT before the ring */
@@ -730,7 +747,8 @@ struct scene_msg_refused {
                                 /* or a CELL node over children                          */
 #define SCENE_REASON_KIND 3     /* an unknown kind, flag, paint or curve; a field set that the */
                                 /* node's kind does not name                             */
-#define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
+#define SCENE_REASON_RESOURCE 4 /* a hash this client did not send or has let go, or of the */
+                                /* wrong kind                                              */
 #define SCENE_REASON_TEXT 5   /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
                               /* or, for a list, SCENE_LIST_MAX and a whole number of draws    */
 #define SCENE_REASON_HASH 6   /* the resource's bytes do not hash to its name */

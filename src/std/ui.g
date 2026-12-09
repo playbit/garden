@@ -392,7 +392,7 @@ type Ring = rec ring cap Memory, bytes view byte in ring
 
 const ELEMENTS int = 4096
 
-type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | CanvasElement#5
+type ElementKind = enum#u32 EmptyElement#0 | BoxElement#1 | TextElement#2 | IconElement#3 | OutlineElement#4 | CanvasElement#5 | ImageElement#6
 
 -- An element of the description: what the call said, then what the
 -- layout made of it. Sizes and places are in units, places on the
@@ -420,6 +420,8 @@ type El = rec
   icon icons.Icon,
   white bool,
   resource arr 32 byte,
+  srcw int,
+  srch int,
   hw int,
   hh int,
   w int,
@@ -1928,6 +1930,8 @@ fn update id u32, n scene.Node, bytes str -> bool = {
   true
 }
 
+-- Whether records a and b say one node: every field the kit sets, and
+-- the resource of a node that names one.
 fn same a scene.Node, b scene.Node -> bool = {
   if a.kind != b.kind || a.parent != b.parent || a.order != b.order || a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h then return false
   if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags || a.blur != b.blur then return false
@@ -1935,7 +1939,7 @@ fn same a scene.Node, b scene.Node -> bool = {
   if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.cell != b.cell then return false
   if a.effect != b.effect then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
-  a.kind != scene.Outline && a.kind != scene.GlyphRun || scene.samename a.resource b.resource
+  a.kind != scene.Outline && a.kind != scene.GlyphRun && a.paint != scene.ImagePaint || scene.samename a.resource b.resource
 }
 
 fn sametext i int, bytes str -> bool = {
@@ -2150,6 +2154,13 @@ fn emit i int = {
   }
   if kind == OutlineElement then {
     let n = scene.Node { kind = scene.Outline, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, color = els[i].color, resource = els[i].resource }
+    let _ = queue (claim (mix me 1) me) n 0 0
+    return
+  }
+  if kind == ImageElement then {
+    var n = scene.Node { kind = scene.Box, paint = scene.ImagePaint, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, resource = els[i].resource }
+    n.source[2] = f32 els[i].srcw
+    n.source[3] = f32 els[i].srch
     let _ = queue (claim (mix me 1) me) n 0 0
     return
   }

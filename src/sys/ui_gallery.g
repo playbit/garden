@@ -22,6 +22,10 @@ fn main = {
       ui.frame (ref w) { screen () }
       frames = frames + 1
       if frames == 1 then print "gallery: on screen\n"
+      if page == PICTURES && made != wanted then {
+        repaint (clone w.out)
+        ui.again ()
+      }
     } else ui.handle (try recv w.inbox)
   }
 }
@@ -58,9 +62,12 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 12
+const PAGES int = 13
 
-fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else if i == 10 then "Canvas" else "Effects"
+-- The Pictures page's place among them.
+const PICTURES int = 12
+
+fn pagename i int -> str = if i == 0 then "Boxes" else if i == 1 then "Motion" else if i == 2 then "Sizes" else if i == 3 then "Presence" else if i == 4 then "List" else if i == 5 then "Kept" else if i == 6 then "States" else if i == 7 then "Menus" else if i == 8 then "Scopes" else if i == 9 then "Fields" else if i == 10 then "Canvas" else if i == 11 then "Effects" else "Pictures"
 
 -- The Presence page: its chips, each by its number, the number the next
 -- one gets, and whether the drawer is out.
@@ -115,7 +122,7 @@ fn screen = {
       }
     }
     ui.box ui.Box { w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, pad = 24, gap = 24 } {
-      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else if page == 10 then charts () else effects ()
+      if page == 0 then boxes () else if page == 1 then motion () else if page == 2 then sizes () else if page == 3 then presence () else if page == 4 then rows () else if page == 5 then keeps () else if page == 6 then states () else if page == 7 then menus () else if page == 8 then scopes () else if page == 9 then fields () else if page == 10 then charts () else if page == 11 then effects () else pictures ()
     }
   }
 }
@@ -704,6 +711,75 @@ fn effects = {
         bar 200
       }
     }
+  }
+}
+
+-- ---- Pictures ----
+
+-- The Pictures page: the picture it shows, which one of those it has
+-- made that is, 0 for none yet, and which one it wants.
+global shot std.ui.picture.Picture
+
+global made int = 0
+global wanted int = 1
+
+-- The picture's size in pixels.
+const PW int = 256
+
+const PH int = 160
+
+-- A channel's byte of v, of 255, three quarters of it in a dark square.
+fn shade v int, dark bool -> byte = byte (if dark then v * 3 / 4 else v)
+
+-- The page's picture made anew, after the description that asked for
+-- it, since it takes the scene's channel, and the window is described
+-- again with it: red grows to the right and green downward, blue
+-- steps with each picture, and squares of 16 pixels are darker in turn,
+-- the other ones in the next picture. The new one is sent and the one
+-- before let go, which the compositor keeps until the frame that shows
+-- the new one in its place.
+fn repaint ch wchan std.scene.Msg = {
+  let object = try memcreate (PW * PH * 4)
+  let px = try map object
+  for y in 0..PH {
+    for x in 0..PW {
+      let dark = (x / 16 + y / 16 + wanted) % 2 == 0
+      let i = (y * PW + x) * 4
+      px[i] = shade (x * 255 / (PW - 1)) dark
+      px[i + 1] = shade (y * 255 / (PH - 1)) dark
+      px[i + 2] = shade (wanted * 64 % 256) dark
+      px[i + 3] = 255
+    }
+  }
+  let next = std.ui.picture.send (clone ch) (clone object) px PW PH
+  if made != 0 then std.ui.picture.release ch shot
+  shot = next
+  made = wanted
+}
+
+-- Pictures (docs/ui_plan.md 3.6, step 9): an image of the program's
+-- own, its pixels in a Memory object the compositor reads. One picture
+-- is drawn three times: a pixel a unit, at half that, and wider than
+-- it is. Next asks for another: the page shows this one until the next
+-- is made, after the description, and lets this one go then.
+fn pictures = {
+  use std.ui
+  heading "A picture of the program's own"
+  ui.box ui.Box { row = true, gap = 12, across = ui.Center } {
+    if button 1300 "Next" then {
+      wanted = wanted + 1
+      ui.again ()
+    }
+    ui.text "Picture" GREY
+    ui.text (number made) INK
+  }
+  if made != 0 then ui.box ui.Box { row = true, gap = 24 } {
+    ui.picture.draw shot PW PH
+    ui.picture.draw shot (PW / 2) (PH / 2)
+    ui.picture.draw shot 320 80
+  }
+  ui.box ui.Box { w = 440 } {
+    ui.para "The program fills the pixels and sends them once. The compositor draws them in each box that names the picture, at the box's size, until the program lets the picture go." GREY
   }
 }
 

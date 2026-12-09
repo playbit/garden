@@ -294,12 +294,16 @@ producers.
   marks.
   [What a chart costs as a canvas and as nodes](measurements/ui-canvas.md)
 - **A WebGPU surface.** The cell's own device draws into a texture the
-  scene places. This is m7.md 11's surface node.
+  scene places. This is m7.md 11's surface node. Until the two devices
+  share a texture the program reads its texture back and sends the
+  pixels as a picture, an image of its own that a box shows and that it
+  lets go by name when the next one is shown (`std.ui.picture`,
+  docs/home.md 3, "Pictures"; docs/m4.md 3).
 
 A canvas is to nest: a display list names another canvas's texture as a
-paint. No list does yet, since no canvas is a texture until step 9, and
-a draw is no image, outline or color font's run either: the gallery's
-chart asks for none.
+paint. No list does yet, since no canvas is a texture, and a draw is no
+image, outline or color font's run either: the gallery's chart asks for
+none.
 
 The spike read both hosts for the second producer and ran nothing. Each
 stream has its own wire server and its own device, and devices share no
@@ -308,10 +312,19 @@ imports each into both devices as shared texture memory and injects the
 textures under ids the two clients reserved, as the window's surface is
 injected today, with a fence between the streams' frames. In the browser
 one device for all streams gives sharing for nothing and gives up
-isolation between them, and a copy per frame on the GPU keeps it. Until
-then a WebGPU canvas reads back and sends an image: about 0.6 ms for
-1 MiB and 9 to 20 ms for a full 2560 by 1600 window, from
-[the buffer measurements](measurements/m7-a2-wgpu.md).
+isolation between them, and a copy per frame on the GPU keeps it.
+
+The read back is measured: on the Mac 0.4 ms for 1 MiB and 3.2 ms for
+a full 2560 by 1600 window at the least, 1.3 and 7.9 ms the first
+time. The hash a picture is named by costs more than that, 0.33 ms a
+mebibyte in the program and again in the compositor, which checks it,
+and 6 ms a mebibyte in the browser tab.
+[What a picture costs](measurements/ui-pictures.md)
+
+A program that is a compositor's client has no GPU stream to draw
+with: init gives the `gpu` cell's Channel to the display's owner
+alone. The read back has a test for its caller until it has (open
+question 3), and the gallery's picture is filled by the CPU.
 
 ### 3.7 Effects
 
@@ -549,10 +562,11 @@ and says which figures move with it.
 
 | Step | Change | Done when |
 |---|---|---|
-| 9 | Canvas with a WebGPU surface | A small canvas works by readback first. Shared textures follow open question 4 |
+| 9 | Canvas with a WebGPU surface | The gallery's picture is drawn with the gallery's own GPU device and read back, which waits for a client's GPU stream (open question 3). Shared textures follow open question 4 |
 | 10 | Backdrop (3.8) | It has no caller in the design and waits for one |
 
-Step 9 comes next.
+Step 9 has its pictures, their release and the read back. What is left
+of it waits for an answer, and step 10 for a caller.
 
 ## 5) Left out, by name
 
@@ -642,7 +656,8 @@ Open:
    paragraph of 64 KiB costs a key more than a frame.
 2. **Nested functions in G** (3.11).
 3. **A second GPU Channel for one cell** (3.1), so a program and its
-   worker both draw.
+   worker both draw, and a GPU Channel for a compositor's client at
+   all (3.6), so it draws a picture with a device of its own.
 4. **Texture sharing** for a WebGPU canvas (3.6): who may attach whose
    canvas, the fence's order across streams, RGBA16Float IOSurfaces, and
    whether Dawn's wire passes the native features. None of it is run.
