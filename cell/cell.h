@@ -258,21 +258,6 @@ uint64_t cell_space_reserve(int64_t handle, uint64_t count);
 int64_t  cell_space_map_at(
     int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info);
 void cell_space_unmap(int64_t handle);
-/* A body kept as count spaces side by side, each of each blocks and the
- * body blocks long in all, the last space's blocks past it left out: a
- * run of addresses in the extent range (cell/sys.h, SYS_EXTENT_VA), at
- * *va, that lasts until the cell ends. Nothing is opened or mapped here.
- * A touch of an extent that is not open opens its space, whose id is the
- * two words at ids[2 * i], under owner, and maps its blocks with owner's rights, in the fault
- * handler; with CELL_EXTENTS_OPEN_MAX open, or when sv has no object or window left for one more,
- * the extent opened longest ago is closed first, and its blocks leave the block pool with their
- * last window. So a body of any length takes at most that many objects and that many times each
- * windows. ids is read at every such touch and must be memory that never
- * faults, cell RAM or a mapped Memory object, and stay; the id of a body
- * of one space is copied. An extent sv will not open or map, or one that
- * is not each blocks, ends the cell at the touch with a line that says
- * which, then the fault record. 0, or SYS_E_FULL with
- * CELL_EXTENT_RUNS_MAX bodies kept or no run of addresses left. */
 /* 64 extents of 16 MiB are a GiB mapped at once, the least block pool
  * (cell/sys.h, SYS_BLOCK_POOL_LEAST): a body the pool holds whole is read
  * again with no load. They are half the objects of a slot
@@ -280,6 +265,24 @@ void cell_space_unmap(int64_t handle);
 #define CELL_EXTENTS_OPEN_MAX 64
 /* A program's blob slots (SYS_ASSETS_MAX, 120) and a few bodies more. */
 #define CELL_EXTENT_RUNS_MAX 128
+/* A body kept as count spaces side by side, each of each blocks and the
+ * body blocks long in all, the last space's blocks past it left out: a
+ * run of addresses in the extent range (cell/sys.h, SYS_EXTENT_VA), at
+ * *va, that lasts until the cell ends. Nothing is opened or mapped here.
+ * A touch of an extent that is not open opens its space, whose id is the
+ * two words at ids[2 * i], under owner, and maps its blocks with owner's
+ * rights, in the fault handler. With CELL_EXTENTS_OPEN_MAX open, over
+ * every such body, the extent opened longest ago is closed first, and
+ * its blocks leave the block pool with their last window. So is it when
+ * sv has no object or window left for one more and two or more are open.
+ * So a body of any length takes at most that many objects, and that many
+ * times each windows.
+ * ids is read at every such touch and must be memory that never faults,
+ * cell RAM or a mapped Memory object, and stay. The id of a body of one
+ * space is copied. An extent sv will not open or map, or one that is not
+ * each blocks, ends the cell at the touch with a line that says which,
+ * then the fault record. 0, or SYS_E_FULL with CELL_EXTENT_RUNS_MAX
+ * bodies kept or no run of addresses left. */
 int64_t cell_space_extents(
     int64_t         owner,
     const uint64_t* ids,
@@ -385,16 +388,19 @@ int64_t cell_record_finish(const uint8_t* key, int64_t key_size, uint32_t flags)
  * size, negative for an extent manifest; or a negative error. It is the
  * caller's to send. cell_record_map, in the cell that received it: the
  * record's bytes from byte 64 on (RECORD_PREFIX, where a blob's payload
- * starts) in one run of slots, read-only and live, so that sv loads a
- * block at its first touch and every cell that maps it shares the unit
+ * starts) at one run of addresses, read-only and live, so that sv loads
+ * a block at its first touch and every cell that maps it shares the unit
  * (cell/sys.h, SYS_OP_SPACE_MAP); their address at bytes, and how many
- * they are. The mapping lasts until the cell ends: the call takes the
- * capability, and holds an extent's beside it. SYS_E_FULL when the cell
- * has no run of slots that long or no object left for an extent,
- * SYS_E_BOUNDS for a size with no byte past the prefix, SYS_E_IO for a
- * manifest that cannot be read, KV_E_NOTFOUND for a record with a hole, an
- * extent never written, and KV_E_FORMAT for a Space that is not the record
- * size says; the capability is dropped then, with nothing left mapped. */
+ * they are. A record in one Space is mapped in a run of slots here. One
+ * kept as extents has its run in the extent range, and each extent is
+ * opened at its first touch (cell_space_extents). The mapping lasts until
+ * the cell ends: the call takes the capability. SYS_E_FULL when the cell
+ * has no run of slots, or of the extent range, that long, or no object
+ * left for the extents' ids, SYS_E_BOUNDS for a size with no byte past
+ * the prefix, SYS_E_IO for a manifest that cannot be read, KV_E_NOTFOUND
+ * for a record with a hole, an extent never written, and KV_E_FORMAT for a
+ * Space that is not the record size says; the capability is dropped then,
+ * with nothing left mapped. */
 int64_t cell_record_grant(const uint8_t* key, int64_t key_size, int64_t* size);
 int64_t cell_record_map(int64_t space, int64_t size, const uint8_t** bytes);
 void    cell_store_id(uint64_t id[2]); /* its space's id, which names the store */

@@ -540,9 +540,16 @@ pinned revision as read-only bytes. Nothing is copied and no byte of the
 body is read to do it. The filesystem answers with a capability to the
 Space its record store keeps the blob in, holding READ and TRANSFER
 alone, and the record's size. The client's runtime maps that Space into
-its own windows (`recordmap`). A body kept as 16 MiB extents takes one run
-of windows with each extent's blocks after the last's, so the bytes are
-contiguous in either placement.
+its own windows (`recordmap`). A body kept as 16 MiB extents, as every
+blob put or fetched is, takes a run of addresses as long as it is, with
+each extent's blocks after the last's, so the bytes are contiguous in
+either placement. The run is in a TiB of addresses kept for such bodies
+(`SYS_EXTENT_VA`), and nothing of the body is opened at the map. The
+runtime's fault handler opens an extent's Space and maps its blocks when
+the cell first touches it. A cell keeps at most 64 extents open, 1 GiB,
+over every body it maps: one more closes the extent it opened longest
+ago, which opens again at its next touch. So a body larger than a cell's
+windows, or than the guest's memory, maps whole.
 
 ```mermaid
 sequenceDiagram
@@ -552,8 +559,10 @@ sequenceDiagram
     C->>F: MAP, the whole body
     F->>S: open the record's Space, clone it with READ and TRANSFER
     F-->>C: reply with the capability and the record's size
-    C->>S: map the Space's blocks, live and read-only
-    Note over C,S: nothing is loaded yet
+    C->>S: read the extents' ids from the manifest
+    Note over C,S: the body has its addresses#59; nothing is open or loaded
+    C->>S: first touch of an extent faults: open its Space, map its 8 blocks
+    Note over C,S: with 64 open, the one opened longest ago is closed first
     C->>S: first read of a block faults
     S->>S: load 2 MiB from the store, check its hash, keep it in the block pool
     S-->>C: the read continues
@@ -570,11 +579,14 @@ for each block it touches.
 
 A mapping takes objects from two slots' quotas of 128
 (`SYS_OBJECTS_SHARE`): one Space object for the body, charged to the
-filesystem's slot, and one for each 16 MiB extent, charged to the slot
-whose cell first opens it. That is the mapping cell's slot, or the
-filesystem's for an extent it read from last and still has open. Cells
-that map the same body share them. Each stays charged where it was made
-until the last cell that maps the body has ended.
+filesystem's slot, and one for each 16 MiB extent a cell has open, at
+most 64 for a cell whatever it maps, charged to the slot whose cell first
+opens it. That is the mapping cell's slot, or the filesystem's for an
+extent it read from last and still has open. Cells that map the same body
+share them. The body's stays charged until the last cell that maps it has
+ended, and an extent's until the last cell that has it open closes it or
+ends. A body of two or more extents takes one small Memory object of the
+mapping cell's too, where the fault handler reads the extents' ids.
 
 `SHARE_GRANT` (39) is this map for a public blob named by its Blob ID. The
 bytes of a [blob constant](#blob-constants-in-g) that the system image
@@ -584,26 +596,38 @@ object, for the source cell's `garden blob read`, or with the descriptor
 alone for a count of zero, for its installation checks. Neither waits
 for a transfer, and neither hashes the body.
 
-The bytes stay mapped until the cell ends, and the runtime holds the
-capabilities for that long. The store keeps every sealed blob today. A
-Space it retires keeps the mappings of its open handles until they close.
-A mapped read ends the cell where a block fails its hash or the pool has
-no unit to load it into.
+The addresses stay the body's until the cell ends, and the runtime holds
+the body's capability for that long. The store keeps every sealed blob
+today. A Space it retires keeps the mappings of its open handles until
+they close. A mapped read ends the cell where a block fails its hash or
+the pool has no unit to load it into, and where sv will not open or map
+the extent it touches: the cell has no object or no window left for it
+with fewer than two extents open, or the Space is not an extent of
+16 MiB. The cell's log then says which extent, before its fault record.
 
-The map answers `Full` when the cell has no free run of windows as long
-as the body, or when the cell or the filesystem has no object left for
-it, and `Invalid` for a body one of whose 16 MiB extents was never
-written, which has no block to map. A part never written inside a written
-extent reads as zeros. `read` and `maprange` serve such a body, and answer
-`Damaged` for a block that fails its hash.
+The map answers `Full` when the filesystem has no object left for the
+body, when the cell has mapped 128 bodies kept as extents, and when less
+of the TiB is left than the body is long. It answers `Invalid` for a body
+one of whose 16 MiB extents was never written, which has no block to map.
+A part never written inside a written extent reads as zeros. `read` and
+`maprange` serve such a body, and answer `Damaged` for a block that fails
+its hash.
 
 Three debts are named here. The unit is the store's 2 MiB block, so a
 reader that takes a few bytes from many places loads far more than it
 reads. A cell cannot give a mapping back before it ends: a body's
-windows, of the 2,048 a cell has, are its own until then. And a mapped
-body's objects stay charged to the slots that made them while any cell
-maps it: the body's own to the filesystem's slot, and an extent's to its
-first opener's, after that cell has ended too. With 128 different bodies
+addresses, and one of the 128 runs a cell has, are its own until then.
+An extent a cell closes takes its blocks out of the block pool when no
+other cell has it open, so a cell that reads through more than 64 extents
+over and over, a body past 1 GiB read whole each time, loads every block
+from the store each time, about a millisecond a block, whatever the pool
+could have held. What a cell closes is the extent it opened first, not
+the one it used least: the runtime sees an extent's faults, not its
+reads. [Measured](measurements/blob-lazy-extents.md) And a mapped
+body's objects stay charged to the slots that made them: the body's own
+to the filesystem's slot while any cell maps it, and an extent's to its
+first opener's while any cell has it open, after that cell has ended
+too. With 128 different bodies
 mapped at once, less what else the filesystem holds, such as an extent it
 read from before the map, a range's Memory in a client's hands or an open
 draft, the filesystem has no object left. It then answers `Full` to
@@ -739,11 +763,12 @@ be in started, boot-line and published programs at once. And the supervisor
 binds at most 96 blob tables at a time (`SYS_ASSET_TABLES_MAX`), one for
 each started, boot-line or published program with a blob outside the catalog.
 
-A put, a read and a fetch take a blob as large as the store has room for.
-A program maps one of up to about 2 GiB, and one of 1.9 GiB on a guest of
-2 GiB: each 16 MiB extent of a mapped body is an object of the mapping
-cell's slot, which has 128 ([the map's bounds](#mapping-a-whole-body)).
-[Measured](measurements/blob-stream.md)
+A put, a read and a fetch take a blob as large as the store has room for,
+[measured with 5 GiB](measurements/blob-stream.md). A program maps one as
+large too, up to the TiB of addresses its mapped blobs share: a blob of
+5 GiB was mapped and read through on a guest of 2 GiB
+([the map's bounds](#mapping-a-whole-body),
+[measured](measurements/blob-lazy-extents.md)).
 
 #### Sharing and retention
 

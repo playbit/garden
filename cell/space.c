@@ -420,7 +420,10 @@ static void extent_close_oldest(void) {
 
 /* Extent index of run r open and its blocks mapped: 0, or sv's error with
  * nothing of it kept. sv's SYS_E_FULL, no object for the space or no
- * window for its blocks, closes the oldest and asks again. */
+ * window for its blocks, closes the oldest and asks again, while that
+ * leaves another open: an access that lies across two extents needs both
+ * at once, and a cell with room for one would open each in turn for
+ * ever. */
 static int64_t extent_open(uint64_t run, uint64_t index) {
     const struct extent_run*     r = &extent_runs[run];
     static struct sys_space_info info; /* sv writes the report into RAM */
@@ -428,7 +431,7 @@ static int64_t extent_open(uint64_t run, uint64_t index) {
         extent_close_oldest();
     }
     int64_t h = cell_space_open(r->owner, r->ids + 2 * index);
-    while (h == SYS_E_FULL && extent_count != 0) { /* Bound: CELL_EXTENTS_OPEN_MAX */
+    while (h == SYS_E_FULL && extent_count > 1) { /* Bound: CELL_EXTENTS_OPEN_MAX */
         extent_close_oldest();
         h = cell_space_open(r->owner, r->ids + 2 * index);
     }
@@ -439,7 +442,7 @@ static int64_t extent_open(uint64_t run, uint64_t index) {
     uint64_t n = r->blocks - at < r->each ? r->blocks - at : r->each;
     uint64_t va = SYS_EXTENT_VA + (r->first + at) * SYS_BLOCK_SIZE;
     int64_t  m = hcall(SYS_OP_SPACE_MAP, (uint64_t)h, 0, n, IPA(&info), 0, va);
-    while (m == SYS_E_FULL && extent_count != 0) { /* Bound: CELL_EXTENTS_OPEN_MAX */
+    while (m == SYS_E_FULL && extent_count > 1) { /* Bound: CELL_EXTENTS_OPEN_MAX */
         extent_close_oldest();
         m = hcall(SYS_OP_SPACE_MAP, (uint64_t)h, 0, n, IPA(&info), 0, va);
     }
@@ -456,6 +459,25 @@ static int64_t extent_open(uint64_t run, uint64_t index) {
     o->handle = h;
     extent_count++;
     return 0;
+}
+
+/* sv did not open or map extent index of a body: the line, before the
+ * fault record. */
+static void extent_refused(uint64_t index, int64_t r) {
+    static const char name[] = "cell: a mapped body";
+    const char*       text =
+        r == SYS_E_FULL
+            ? ": the cell has no object or window left for its extent "
+            : ": sv refused its extent ";
+    char     line[80];
+    uint64_t n = 0;
+    for (const char* s = text; *s != 0; s++) { /* Bound: the text */
+        line[n++] = *s;
+    }
+    n += put_dec(line + n, index);
+    line[n++] = '\n';
+    cell_write(name, sizeof name - 1);
+    cell_write(line, n);
 }
 
 static int extent_is_open(uint64_t run, uint64_t index) {
@@ -481,18 +503,12 @@ int64_t cell_extent_fault(uint64_t far, uint32_t write) {
             continue;
         }
         uint64_t index = (block - r->first) / r->each;
-        if (!extent_is_open(i, index) && extent_open(i, index) < 0) {
-            static const char name[] = "cell: a mapped body";
-            char              line[64];
-            uint64_t          n = 0;
-            for (const char* s = ": sv refused its extent "; *s != 0; s++) { /* Bound: the text */
-                line[n++] = *s;
+        if (!extent_is_open(i, index)) {
+            int64_t opened = extent_open(i, index);
+            if (opened < 0) {
+                extent_refused(index, opened);
+                return 1;
             }
-            n += put_dec(line + n, index);
-            line[n++] = '\n';
-            cell_write(name, sizeof name - 1);
-            cell_write(line, n);
-            return 1;
         }
         break;
     }
