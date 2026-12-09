@@ -11,7 +11,6 @@ MARKERS = (
     "vaultmember: replaced both device keys and received fresh historical wraps",
     "vaultmember: continuing reader imported and replayed its successor wrap",
     "vaultmember: reopened encrypted rosters offline and required a fresh session after signing back in",
-    "vaultmember: Source acquired its configured grant after sign-in and renewed its retired session",
 )
 
 

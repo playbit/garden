@@ -281,7 +281,7 @@ Init grants the filesystem a receive channel. Its first message carries the
 vault RPC ends. When an account selection retires, the vault wakes this
 channel. The filesystem rereads the live stamp, closes idle private sessions
 bound to the retired selection and releases their handles. A source session
-keeps its public receipt operations.
+is bound to no selection.
 
 ## Requests on the wire
 

@@ -386,7 +386,7 @@ STORE_FIXTURE_INPUTS := $(STORE_FIXTURE_HELPERS) tests/fixtures/fs-store/fsclose
 STORE_FIXTURE_APPS := $(addprefix tests/,$(notdir $(STORE_FIXTURES))) tests/fsclosedgroups/receipt.g
 STORE_FIXTURE_TREE := $(B)/store-fixture-src
 $(STORE_FIXTURE_TREE)/.ready: Makefile tests/fixtures/ap-store tests/fixtures/fs-store $(STORE_FIXTURES) $(STORE_FIXTURE_INPUTS)
-	@mkdir -p $(@D)/tests
+	@rm -rf $(@D)/tests && mkdir -p $(@D)/tests
 	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
 	@for path in $(STORE_FIXTURES) $(STORE_FIXTURE_HELPERS); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
 	@touch $@

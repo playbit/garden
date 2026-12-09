@@ -753,7 +753,7 @@ fn commit keeper ref std.vault.Link, subject Subject, owner int, grant int, clos
   let head = f.membership
   let records = epocharchive.records.len
   info.revision = std.fs.Token { author filesystem subject.id epoch, closing.file.serial }
-  var saved = Saved { info = info, request = closing.id, grant = grant, session = owner, closed = closing.file, sync = closing.flags != 0, savepin = closing.flags == std.fs.SYNC_SAVE }
+  var saved = Saved { info = info, request = closing.id, grant = grant, session = owner, closed = closing.file, sync = closing.flags != 0 }
   var event = buffer byte
   let proposed = propose i first saved event
   if proposed != std.fs.Ok then return proposed

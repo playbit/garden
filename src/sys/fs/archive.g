@@ -51,7 +51,6 @@ fn replaymeta wire str, saved ref Saved -> std.fs.Status = {
   let scope = tree.byid saved.grant
   if scope < 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
   let flags = load u64 wire 192
-  if saved.savepin && flags != BODY then return fs.Damaged
   if flags > ALIAS then return fs.Damaged
   let kindlen = load int wire 224
   if kindlen < 0 || kindlen > 255 || kindlen > wire.len - META_HEADER then return fs.Damaged
@@ -144,7 +143,7 @@ fn restore limit int -> std.fs.Status = {
       continue
     }
     if epocharchive.active () then return fs.Damaged
-    if blobs.same wire[0..8] "GRDNFIL7" || blobs.same wire[0..8] "GRDNFSP7" then {
+    if blobs.same wire[0..8] "GRDNFIL7" then {
       let result = groupwire.replay k n
       if result != fs.Ok then return result
       continue
@@ -160,8 +159,7 @@ fn restore limit int -> std.fs.Status = {
     var saved = Saved { grant = 1 }
     saved.request = try decode fs.RequestId wire[8..24]
     if saved.request.client == 0 || saved.request.number == 0 then return fs.Damaged
-    saved.savepin = blobs.same wire[0..8] "GRDNFSP1"
-    if saved.savepin || blobs.same wire[0..8] "GRDNFIL5" then {
+    if blobs.same wire[0..8] "GRDNFIL5" then {
       if replaymeta wire[0..n] saved != fs.Ok then return fs.Damaged
       continue
     }

@@ -696,10 +696,9 @@ The backlink guest compares a root query with queries from two subtree
 sessions. It keeps a reverse iterator open across rename, content replacement
 and alias detach, removes an alias through recursive deletion, and checks
 the same visible memberships on a second boot of the disk.
-A separate disk starts with all six legacy layouts and a scoped `GRDNFSP1`
-save. The guest checks a scoped replacement, move, type and copy, writes a
-pinned v7 replacement of the v1 file, then reopens the mixed archive and
-verifies both save receipts under their respective grants.
+A separate disk starts with all six legacy layouts. The guest checks a
+scoped replacement, move, type and copy, writes a v7 replacement of the v1
+file, then reopens the mixed archive and verifies its receipt.
 The v4 admission fixture appends a raw edit to copies of a known generation.
 It checks a valid move, source and destination scope, a cycle, a duplicate
 receipt and a generation mismatch. A raw v5 control changes only the type.
@@ -1105,24 +1104,22 @@ python3 -B tests/fs-epochs.py
 python3 -B tests/vault-membership.py
 ```
 
-The vault membership fixture boots one disposable disk six times with
+The vault membership fixture boots one disposable disk five times with
 2,112 MiB for the vault and its mounted test child.
 The first boot opens a file, writes and closes it through a writer session,
 retries the close and reads the result before persisting a signed rotation.
 The second recovers the rotation to reader and opens the original encrypted
 writer group with the previous epoch key. The reader recovers its withdrawn
-save and verifies its pinned descriptor. Releasing the pin still requires
-write access. The third boot replaces both device keys and receives fresh
+save and its descriptor. The third boot replaces both device keys and receives fresh
 wraps for the earlier epochs. The fourth applies a removal notice as a
 continuing reader, replays it and opens a new encrypted file. On the fifth
 boot the reader recovers all four rosters and reopens that file offline.
 A separate cell fills all
 eight private session slots and leaves one root handle open in each. Sign-out
 closes every idle reply channel. After sign-in to the same account, a fresh
-session opens and reads all sixteen available file handles. On the sixth boot,
-Source attaches before sign-in and acquires its configured subtree on the same
-channel after sign-in. It stays idle across sign-out and sign-in to the same
-account. The old session reports `Stale`, and a fresh session recovers the grant.
+session opens and reads all sixteen available file handles. Last, the vault
+fills every ordinary row within each program's quota, and the filesystem
+still uses every row reserved for it.
 
 Two more boots use a fresh disk and a signed close that lists a child before
 its parent. With only the child available, the archive makes no progress.
@@ -1164,10 +1161,12 @@ A move that carries different bytes under B1's body stamp is refused when
 its assigning statement is present. If B1 arrives after the successor close
 has been journaled, the disk retains B1 and restores the completed earlier
 head at generation 2. The ordinary client reports a damaged successor.
-In both delivery orders a Source session opens while waiting and queries its
-File ID 2 grant again on the same channel after the missing member arrives.
-Its first private write returns `Conflict` while the close waits. A damaged
-close also conflicts with a private write.
+In both delivery orders a root session opens while the close waits. Its
+private write returns `Conflict` and it stays open while the missing member
+arrives. On that channel File ID 2 then opens when the close completes.
+When the close is damaged, a lookup answers `Damaged` and a write still
+returns `Conflict`. A File ID 2 grant
+attached after the member arrives is admitted, or refused with `Damaged`.
 A consistent successor that still lacks A2 keeps current access unavailable
 across reboot, then installs generation 3 when A2 arrives.
 

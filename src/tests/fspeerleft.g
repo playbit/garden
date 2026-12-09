@@ -37,10 +37,7 @@ fn main = {
   fsbranches.remove (ref t) "Other" 13
   let writer = fsclient.opened (ref t) "body" fs.WRITE (fs.any ())
   fsclient.put (ref t) writer 0 "left body"
-  let closed = fsclient.closeok (ref t) writer fs.SYNC_SAVE 14
-  let pin = fs.result (fs.call (ref t) fs.Request { op = fs.VERIFY_SAVE, request = fsclient.id 14 })
-  assert pin.status == fs.Ok && pin.info.file == closed.file
-  assert (fs.result (fs.call (ref t) fs.Request { op = fs.RELEASE_SAVE, request = fsclient.id 14 })).status == fs.Ok
+  fsclient.closeok (ref t) writer fs.SYNC 14
   fsclient.save (ref t) "twins.txt" "left twin" 15
   move (ref t) "A" "B/A" 16
   fsaliases.metadata (ref t) "mix" fs.EDIT_INFO (fsaliases.kind "note") 17

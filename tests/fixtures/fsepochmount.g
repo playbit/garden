@@ -232,16 +232,16 @@ fn witnessedclose known bool = {
 
 fn finishwitness known bool = {
   use std.fs sys.fs.epocharchive fsresolver.epochs sys.fs.blobs sys.fs.publication
+  let done, retired = channel int 1
   let tx, requests = channel fs.Request 1
   let answers, rx = channel fs.Reply 1
-  let done, retired = channel int 1
-  let port = fs.Attach { rx = requests, tx = answers, scope = 2, acknowledge = true }
-  let worker = spawn coro sys.fs.serve 1 9002 port fs.Ok sys.fs.shared.Client { } sys.fs.membership.journal.Gate { } true done
+  let port = fs.Attach { rx = requests, tx = answers, scope = 1, acknowledge = true }
+  let worker = spawn coro sys.fs.serve 1 9002 port fs.Ok sys.fs.shared.Client { } sys.fs.membership.journal.Gate { } false (clone done)
   let attach = try recv rx
   assert attach.status == fs.Ok
-  var source = fs.Session { Some tx, Some rx, false }
-  if epocharchive.fence != fs.Ok then assert (fs.open (ref source) "child" fs.WRITE (fs.any ())).status == fs.Conflict
-  let before = fs.call (ref source) fs.Request { op = fs.GRANT_INFO }
+  var root = fs.Session { Some tx, Some rx, false }
+  if epocharchive.fence != fs.Ok then assert (fs.open (ref root) "child" fs.WRITE (fs.any ())).status == fs.Conflict
+  let before = fs.call (ref root) fs.Request { op = fs.GRANT_INFO }
   assert before.status == epocharchive.fence
   let missing = if known then births 0 1 (epochs.genesis ()) else event 1
   assert deliver missing == fs.Ok
@@ -251,14 +251,24 @@ fn finishwitness known bool = {
   assert sys.fs.history.len == 2 && epocharchive.records.len == (if known then 5 else 6) && sys.fs.projection.check ()
   let row = publication.rows[sys.fs.resolver.rowof publication.rows (publication.file 2)]
   assert blobs.same row.name "report" && blobs.same row.fields.body.bytes (epochs.descriptor "draft")
-  let info = fs.call (ref source) fs.Request { op = fs.GRANT_INFO }
-  assert info.status == epocharchive.fence
-  if known then {
-    assert info.info.file == 2 && (fs.lookup (ref source) 2).status == fs.Ok
-    assert (fs.lookup (ref source) 1).status == fs.Missing
-  } else assert (fs.open (ref source) "child" fs.WRITE (fs.any ())).status == fs.Conflict
-  source = fs.Session { }
+  assert (fs.lookup (ref root) 2).status == (if known then fs.Ok else fs.Damaged)
+  if !known then assert (fs.open (ref root) "child" fs.WRITE (fs.any ())).status == fs.Conflict
+  root = fs.Session { }
   assert try recv retired == 1 && try await worker == 0
+  let tx2, requests2 = channel fs.Request 1
+  let answers2, rx2 = channel fs.Reply 1
+  let port2 = fs.Attach { rx = requests2, tx = answers2, scope = 2, acknowledge = true }
+  let reworker = spawn coro sys.fs.serve 1 9003 port2 fs.Ok sys.fs.shared.Client { } sys.fs.membership.journal.Gate { } false done
+  let reattach = try recv rx2
+  assert reattach.status == epocharchive.fence
+  var report = fs.Session { Some tx2, Some rx2, false }
+  if known then {
+    let info = fs.call (ref report) fs.Request { op = fs.GRANT_INFO }
+    assert info.status == fs.Ok && info.info.file == 2 && (fs.lookup (ref report) 2).status == fs.Ok
+    assert (fs.lookup (ref report) 1).status == fs.Missing
+  }
+  report = fs.Session { }
+  assert try recv retired == 1 && try await reworker == 0
   print "epoch: preserved predecessor at generation 2 journal " epocharchive.records.len "\n"
 }
 

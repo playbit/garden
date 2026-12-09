@@ -14,15 +14,6 @@ fn main = {
     assert bundle.status == fs.Ok && report.status == fs.Unavailable || bundle.status == fs.Unavailable && report.status == fs.Ok
     if bundle.status == fs.Ok then fsclient.reads (ref t) bundle.file "bundle" else fsclient.reads (ref t) report.file "right report"
     assert (fs.open t "bundle/external" fs.READ (fs.any ())).status == fs.Denied
-    if (fs.recover t (fsclient.id 14)).status == fs.Ok then {
-      let check = fs.result (fs.call t fs.Request { op = fs.VERIFY_SAVE, request = fsclient.id 14 })
-      assert check.status == fs.Missing
-      if bundle.status == fs.Unavailable then {
-        let complete = fs.result (fs.call t fs.Request { op = fs.COMPLETE_SAVE, request = fsclient.id 14 })
-        assert complete.status == fs.Missing
-      }
-      print "fspeer: save receipt recovered without an editor pin\n"
-    }
     print "fspeer: retained and unavailable bodies, offline external alias verified\n"
   }
   if (fs.recover t (fsclient.id 18)).status == fs.Ok && (fs.recover t (fsclient.id 27)).status == fs.Ok then {
