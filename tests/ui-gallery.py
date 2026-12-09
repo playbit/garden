@@ -64,7 +64,8 @@ the same 90 in the second boot: a tick's frame is the same on two runs.
 The tree says the shimmer of the page's disc, its three bars and its
 rows of text and of nothing else. A click on Answer ends the shimmer,
 the tree says it of nothing, and the display rests. The Images page
-shows an image the program filled in three boxes, and after Next the
+shows an image the gallery drew with its own GPU device, on a stream
+the compositor vouched for, in three boxes, and after Next the
 next one in its place: the tree has the three boxes of an image at
 their sizes, and the display the pixels of the image the page says.
 Then the first page again, and the display's scale is
@@ -347,6 +348,10 @@ def images(name, said):
     made = IMAGED[said]
     if [f[2:] for f in found] != [(256, 160), (128, 80), (320, 80)] or counts(name) != [made]:
         sys.exit(f"ui-gallery: FAILED: at {said} the tree's boxes of an image are {found} and its numbers {counts(name)}, not one image at 256x160, 128x80 and 320x80 and {[made]}")
+    # The gallery asked the compositor for a GPU stream of its own and drew the image with it (std.ui.image.gpu): the
+    # page says which, and with no stream, or pixels that did not come back, it says the program filled them.
+    if '"drawn by the gallery\'s GPU device"' not in tree:
+        sys.exit(f"ui-gallery: FAILED: at {said} the page does not say that the gallery's GPU device drew the image:\n{tree}")
     # The image's squares of 16 pixels are darker in turn, the other ones in the next image (src/sys/ui_gallery.g,
     # repaint). The first box shows it a pixel a unit: two pixels across the edge between its last two squares, 150 down,
     # are a dark one and a light one in the first image, and a light one and a dark one in the second.

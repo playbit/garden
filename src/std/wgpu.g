@@ -687,7 +687,38 @@ type Note = rec
   mine opt cap Memory,
   theirs opt cap Memory
 
-type NoteKind = enum#u32 NoteQueue#1 | NoteMoved#2 | NoteRefused#3
+type NoteKind = enum#u32 NoteQueue#1 | NoteMoved#2 | NoteRefused#3 | NoteMint#4
+
+-- cell/gpu.h, struct gpu_grant, the answer to a NoteMint on the channel
+-- the note brought: the two ends of a Channel to the gpu cell for the
+-- cell that waits, the one that sends to it and the one its notes come
+-- on; or reason, a GPU_GONE reason there is no stream, and neither.
+type Grant = rec
+  reason u32,
+  pad u32,
+  tx opt wchan Note,
+  rx opt rchan Note
+
+-- cell/gpu.h's GPU_GONE_NO_SERVICE: no stream to be had.
+const GONE_NO_SERVICE u32 = 1
+
+-- A note as a C peer writes it, with its slots' tags.
+type NoteBytes = rec
+  kind u32,
+  head u32,
+  tail u32,
+  stream u32,
+  minetag byte,
+  minepad arr 7 byte,
+  mine u64,
+  theirstag byte,
+  theirspad arr 7 byte,
+  theirs u64
+
+-- The bytes of a NoteMint (cell/gpu.h, GPU_NOTE_MINT), which a client
+-- init named sends the gpu cell by sendraw with the sending handle of
+-- the channel on which the cell it vouches for waits for its Grant.
+fn mintnote -> arr byte = encode NoteBytes { kind = u32 NoteMint, minetag = 1 }
 
 -- cell/gpu.h, struct gpu_frame, the header before every payload, and the
 -- kinds a client sends and is sent.

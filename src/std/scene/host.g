@@ -171,12 +171,14 @@ const TREE_NODES_MAX int = 8192
 type RecordHead = rec size u32, kind u32, seq u64
 
 -- What a client sends, struct scene_msg_client: every kind in one layout,
--- the object of a RING or a RESOURCE in the slot, the cell of a KEYS.
+-- the object of a RING or a RESOURCE in the slot, the cell of a KEYS,
+-- the channel a GPU's answer goes on in the reply slot.
 type Up = rec
   kind u32,
   cell u32,
   resource store.Resource,
-  object opt cap Memory
+  object opt cap Memory,
+  reply opt wchan wgpu.Grant
 
 -- A client's message as its forwarder hands it on: the client's slot, the
 -- slot's generation then, so that a gone client's last messages are not
@@ -227,7 +229,8 @@ type PeerCaps = rec
   stops arr 7 opt wchan bool,
   rings arr 7 opt paint.Mapped,
   res store.Objects,
-  fwdtx wchan Fwd
+  fwdtx wchan Fwd,
+  mint opt wchan wgpu.Note
 
 -- A client: its slot, which orders its tile among the others';
 -- presented that it presented since the last frame was drawn, and asked
@@ -255,7 +258,8 @@ type Client = rec
   gen int,
   tail u64,
   held u64,
-  letgo int
+  letgo int,
+  gpuasked bool
 
 -- A client's node under the pointer, held or focused: slot -1 for none.
 -- ox, oy is the node's origin on the display, and ux, uy how many units
@@ -524,7 +528,42 @@ fn receive c ref PeerCaps, w ref Fwd = {
     if !hidden k then dirty = true
     return
   }
+  if kind == u32 MsgGpu then {
+    gpu c k w
+    return
+  }
   print "compositor: cell " clients[k].cell ": a message of an unknown kind, dropped\n"
+}
+
+-- A client asks for a GPU stream of its own (cell/scene.h,
+-- SCENE_MSG_GPU): its message brought the channel the answer goes on.
+-- The host vouches for it to the gpu cell on c.mint, a handle of the
+-- compositor's own Channel to that cell, and the gpu cell makes the
+-- stream and answers the client (cell/gpu.h, GPU_NOTE_MINT): the host
+-- never holds the stream. One ask in a client's life goes on, so that
+-- the gpu cell's places are not one client's to take. The host answers
+-- itself, with the reason and no stream, when the client asked before,
+-- when it has no gpu cell to ask, as a worker's host has none, or when
+-- the note did not go. That answer is never a wait, as no message of
+-- the host's to a client is (tell): the channel is the client's own,
+-- and a send that waited for a client to take it would keep every
+-- other client's frames and input waiting with it. A client that is
+-- not there to take it loses it, with a line.
+fn gpu c ref PeerCaps, k int, w ref Fwd = {
+  if let reply = w.m.reply then {
+    if !clients[k].gpuasked then {
+      clients[k].gpuasked = true
+      if let tx = c.mint then {
+        let went = sendraw tx (wgpu.mintnote ()) (clone reply)
+        c.mint = Some tx
+        if went then return
+      }
+    }
+    select {
+      send reply wgpu.Grant { reason = wgpu.GONE_NO_SERVICE } => { }
+      default => print "compositor: cell " clients[k].cell ": the refusal of a GPU stream did not go: nobody takes it on the channel it asked with\n"
+    }
+  } else print "compositor: cell " clients[k].cell ": asked for a GPU stream with no channel to answer on, dropped\n"
 }
 
 -- ---- The ring ----

@@ -22,7 +22,7 @@ type Msg = arr byte
 -- The messages of cell/scene.h, as they cross the boot channel: the
 -- leading word says which.
 
-type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13
+type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14
 
 fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 
@@ -32,16 +32,21 @@ fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKin
 const KEYS_HOME u32 = 0xFFFFFFFF
 
 -- A message to the compositor, struct scene_msg_client: every kind in one
--- layout, the cell of a KEYS, the resource's fields for a RESOURCE, and the
--- slot of the object a RING or a RESOURCE brings, whose tag is 1 then. The
--- object itself goes beside the bytes, by sendraw.
+-- layout, the cell of a KEYS, the resource's fields for a RESOURCE, the
+-- slot of the object a RING or a RESOURCE brings, whose tag is 1 then,
+-- and the slot of the channel a GPU's answer goes on, replytag 1 then.
+-- The object or the channel's sending handle goes beside the bytes, by
+-- sendraw.
 type Up = rec
   kind MessageKind,
   cell u32,
   resource Resource,
   tag byte,
   pad arr 7 byte,
-  handle u64
+  handle u64,
+  replytag byte,
+  replypad arr 7 byte,
+  reply u64
 
 type Info = rec
   kind MessageKind,
