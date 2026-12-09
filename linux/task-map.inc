@@ -99,7 +99,11 @@ static long garden_task_ioctl(struct file *file, unsigned int op, unsigned long 
 	rcu_read_lock();
 	ret = same_thread_group(rcu_dereference(task->real_parent), current) ? 0 : -EPERM;
 	rcu_read_unlock();
-	if (!ret && seccomp_mode(&task->seccomp) != SECCOMP_MODE_STRICT)
+	/* Confined: the launcher's one seccomp filter (linux/cell/launcher.c).
+	 * A task can add filters but never remove one, and that filter refuses
+	 * seccomp itself, so a count of one is the launcher's alone. */
+	if (!ret && (seccomp_mode(&task->seccomp) != SECCOMP_MODE_FILTER ||
+		     atomic_read(&task->seccomp.filter_count) != 1))
 		ret = -EPERM;
 	mm = ret ? ERR_PTR(ret) : mm_access(task, PTRACE_MODE_ATTACH_REALCREDS);
 	put_task_struct(task);
