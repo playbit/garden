@@ -255,7 +255,7 @@ fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, asktx wchan Model
     }
   }
   drop renderer
-  quit "the model did not load on the GPU"
+  quit "the model did not load on the GPU, or the GPU's Channel ended"
   0
 }
 
@@ -289,8 +289,9 @@ fn quit why str = {
 -- client's: not ended, replaced or asked again.
 fn mine k int, serial u32 -> bool = outs[k].used && outs[k].serial == serial && !outs[k].refused
 
--- A job's place freed when it still holds the job's ask, one asked again
--- after its Go, which nothing else frees.
+-- A job's place freed when it still holds the job's ask: one asked again
+-- after its Go, which nothing else frees, or one whose client took no
+-- record. A place a new ask took meanwhile is its own.
 fn release k int, serial u32 = {
   if outs[k].used && outs[k].serial == serial then outs[k] = Out { }
 }
@@ -381,7 +382,7 @@ fn piece j ref Job, id u32, x u32 -> bool = {
   for b in head { push r b }
   for b in text { if r.len < 512 then push r b }
   if send j.out (copy r[0..r.len]) then return true
-  outs[j.place] = Out { }
+  release j.place j.serial
   false
 }
 

@@ -1566,6 +1566,7 @@ static int fs_record(const struct agent_header* h, const uint8_t* payload) {
         default:             return 0;
     }
     if (!ok) {
+        fs_end(); /* a refused request ends the put (cell/agent.h), an OPEN's too */
         error(h, AGENT_E_SIZE);
         return 1;
     }

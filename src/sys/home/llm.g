@@ -99,8 +99,8 @@ fn pump = {
   let e = ref ends
   for s in 0..SLOTS { if slots[s].used && slots[s].ended then slots[s] = Slot { } }
   for t in 2..data.threads.len {
-    let n = persons t
-    if data.threads[t].state == data.Open && n > heard[t] && (heard[t] > 0 || data.waiting t > 0) && !running t then {
+    let n = if data.threads[t].state == data.Open && !running t then persons t else 0
+    if n > heard[t] && (heard[t] > 0 || data.waiting t > 0) then {
       var s = -1
       for i in 0..SLOTS { if s < 0 && !slots[i].used then s = i }
       if s < 0 then return
@@ -218,8 +218,8 @@ fn wake s int = {
 -- into the session, checked and repaired, committed, and the answer said:
 -- the model's words as the agent's message, and what became of them as a
 -- note, which is never given back to the model. An answer that does not
--- check in TRIES, or a repair with no G, has the tries taken out of the
--- session, so that the thread's next turn starts from source that checks; one the model repeats ends the
+-- check in TRIES, or a repair with no G or no answer, has the tries taken
+-- out of the session, so that the thread's next turn starts from source that checks; one the model repeats ends the
 -- repairs, since the same conversation gets the same answer. The source
 -- given with the request is what the thread's "About <name>: " names.
 fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> int = {
@@ -249,8 +249,12 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
   for attempt in 0..TRIES {
     if attempt == 0 then activity t "writing G" else activity t (look.num2 (attempt + 1) " tries: fixing the G")
     nudge me
-    if !ask s t context me then return end s me
+    if !ask s t context me then {
+      if slots[s].ntries > 0 then putback s t session r me
+      return end s me
+    }
     if slots[s].status > 1 then {
+      if slots[s].ntries > 0 then putback s t session r me
       say t data.Note AGENT "The G model did not answer: " slots[s].why[0..slots[s].why.len]
       return end s me
     }
