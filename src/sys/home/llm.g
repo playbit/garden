@@ -264,7 +264,7 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
     nudge me
     if !ask s t context me then {
       if slots[s].ntries > 0 then putback s t session r me
-      if on then say t data.Note AGENT "The G model was not asked: its Channel took no more." ""
+      if on then say t data.Note AGENT "The G model was not asked: the llm cell's Channel refused the request, full or closed." ""
       return end s me
     }
     if slots[s].status > 1 then {
