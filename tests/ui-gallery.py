@@ -14,7 +14,13 @@ Presence, where the drawer comes in and goes out again, after which the
 frame must be the one before it came, and a chip leaves; List, as it
 first comes, scrolled a hundred rows down, and back, which must be the
 frame it first came as, the pointer on its first row in view each time,
-since a frame has the cursor in it; and Kept, after the window was described again
+since a frame has the cursor in it; between them the wheel shows the
+list's scrollbar, the scene's own, the pointer on its thumb widens it
+over a rail, a drag of the thumb by 200 units has the thumb where the
+pointer is and the list scrolled, and with the list wheeled back to its
+top and the pointer gone from it the bar has gone too, and a wheel
+sideways on the row under the list shows that row's bar along its
+lower edge; and Kept, after the window was described again
 twice, where each block must still say it was described once, and after
 one block's version changed, where that one says twice; and States,
 where the pointer goes onto the button, onto the row and back, each
@@ -118,6 +124,22 @@ def wheel(name, label, dy):
 COUNTS = {"kept": ["1", "1", "1", "2"], "kept changed": ["2", "1", "1", "2"]}
 
 
+BAR = re.compile(r"scrollbar at (-?[\d.]+),(-?[\d.]+) (\d+)x(\d+)")
+BARX = re.compile(r"scrollbar-x at ")
+SCROLL = re.compile(r" scroll 0,(-?[\d.]+) \[scroll\]")
+
+
+def bars(name):
+    """The scrollbar's rows in the tree, each its place and size: the band that takes the pointer, the rail when the bar is wide, and last the thumb."""
+    return [tuple(float(v) for v in m.groups()) for m in BAR.finditer(garden("tree", "-n", name).stdout)]
+
+
+def scrolled(name):
+    """How far the page's list is scrolled, in units: 0 at its top."""
+    found = SCROLL.search(garden("tree", "-n", name).stdout)
+    return -float(found[1]) if found else 0.0
+
+
 def counts(name):
     """The texts of the tree that are whole numbers, in its order."""
     tree = garden("tree", "-n", name).stdout
@@ -129,7 +151,8 @@ PAGES = [
     ("click", "Sizes", "sizes"),
     ("click", "Presence", None), ("point", "Open", "drawer in"), ("click", "Open", "drawer out"), ("click", "Close", "drawer back"),
     ("click", "Remove the first", "chips"),
-    ("click", "List", None), ("wheel", 0, "list"), ("wheel", -2400, "list far"), ("wheel", 2400, "list back"),
+    ("click", "List", None), ("wheel", 0, "list"), ("wheel", -2400, "list far"), ("thumb", None, "list bar"), ("drag", 200, "list dragged"),
+    ("wheel", 2400000, None), ("point", "List", None), ("wheel", 0, "list back"), ("sideways", -300, "list sideways"), ("point", "List", None),
     ("click", "Kept", None), ("click", "Describe the window", None), ("click", "Describe the window", "kept"), ("click", "Change", "kept changed"),
     ("click", "States", None), ("point", "Press", "states button"), ("point", "A row", "states row"), ("point", "Press", "states back"), ("point", "Boxes", "states tab"),
     ("down", "A row", "states pressed"), ("up", "A row", None), ("click", "Press", "states clicked"),
@@ -185,6 +208,29 @@ def boot(out):
         for what, label, said in steps + PAGES + [("click", "Boxes", None)]:
             if what == "wheel":
                 wheel(name, "A row of the list", label)
+            elif what == "sideways":
+                point(name, "Sideways", False)
+                garden("input", "-n", name, f"wheel {label} 0")
+            elif what == "thumb":
+                x, y, w, h = bars(name)[-1]
+                garden("input", "-n", name, f"move {round(x + w / 2)} {round(y + h / 2)}")
+            elif what == "drag":
+                rail, (x, y, w, h) = bars(name)[-2:]
+                was = scrolled(name)
+                garden("input", "-n", name, f"move {round(x + w / 2)} {round(y + h / 2)}", "down left")
+                text = rest(name, len(FRAME.findall(text)))
+                if scrolled(name) != was:
+                    sys.exit(f"ui-gallery: FAILED: a press on the thumb scrolled the list from {was} to {scrolled(name)}")
+                garden("input", "-n", name, f"move {round(x + w / 2)} {round(y + h / 2) + label}")
+                text = rest(name, len(FRAME.findall(text)))
+                held = bars(name)
+                garden("input", "-n", name, "up left")
+                # The thumb was `along` its rail, to half a pixel, with the list scrolled `was`, and is `label` further exactly:
+                # the list is scrolled as much further as that is of `along`, to the half pixels and the scroll's own rounding.
+                along = y - (rail[1] + 1)
+                low, high = was * (along + label) / (along + 0.5) - 0.5, was * (along + label) / (along - 0.5) + 0.5
+                if len(held) != 3 or held[-1][1] != y + label or not low <= scrolled(name) <= high:
+                    sys.exit(f"ui-gallery: FAILED: the thumb dragged {label} units is at {held[-1] if held else None} from {y}, {along} along its rail, and the list scrolled {scrolled(name)} from {was}, not {low:.1f} to {high:.1f}")
             elif what in ("down", "up"):
                 if what == "down":
                     point(name, label, False)
@@ -192,6 +238,14 @@ def boot(out):
             else:
                 point(name, label, what == "click")
             text = rest(name, len(FRAME.findall(text)))
+            if said == "list far" and (len(bars(name)) != 2 or bars(name)[-1][2] != 8):
+                sys.exit(f"ui-gallery: FAILED: after the wheel the list's bar is {bars(name)}, not a band and a thumb 8 wide")
+            if said == "list bar" and (len(bars(name)) != 3 or bars(name)[-1][2] != 14):
+                sys.exit(f"ui-gallery: FAILED: under the pointer the list's bar is {bars(name)}, not a band, a rail and a thumb 14 wide")
+            if said == "list sideways" and (len(BARX.findall(garden("tree", "-n", name).stdout)) != 2):
+                sys.exit(f"ui-gallery: FAILED: after the wheel sideways the row has no bar along its lower edge:\n{garden('tree', '-n', name).stdout[-1200:]}")
+            if said == "list back" and (bars(name) or scrolled(name) != 0):
+                sys.exit(f"ui-gallery: FAILED: with the pointer gone and back the list still has a bar, {bars(name)}, or is scrolled {scrolled(name)}")
             if said in COUNTS and counts(name) != COUNTS[said]:
                 sys.exit(f"ui-gallery: FAILED: at {said} the kept blocks and the window say {counts(name)}, not {COUNTS[said]}")
             if said in LOOKS and looks(name) != LOOKS[said]:

@@ -257,7 +257,10 @@ type Client = rec
 -- of its frame a pixel of the pointer's is (Snapshot). quiet is whether
 -- the node, or a node over it, said QUIET in the frame the hit was
 -- found in, which is when a host decides whether to tell it of the
--- pointer's coming.
+-- pointer's coming. With bar not 0 the hit is the scene's own bar of
+-- that node, a scroll group, along the axis bar is one more than, and
+-- ox, oy the origin of the band along the group's edge that takes the
+-- pointer for it.
 type Hit = rec
   slot int,
   node u32,
@@ -266,7 +269,8 @@ type Hit = rec
   lifetime u64,
   ux f32,
   uy f32,
-  quiet bool
+  quiet bool,
+  bar int
 
 global mode Mode = Mode { }
 
@@ -587,10 +591,10 @@ fn applied k int, r RecordHead, v view byte, off int, size int -> RefusalReason 
   BadKind
 }
 
--- The node a hit names, when it is still that node: its index in the
--- store, or -1.
+-- The node a hit names, when it is still that node and the hit is not
+-- of a bar of it: its index in the store, or -1.
 fn hitnode h Hit -> int = {
-  if h.slot < 0 then return -1
+  if h.slot < 0 || h.bar != 0 then return -1
   let i = store.nodeof h.slot h.node
   if i >= 0 && store.nodes[i].lifetime == h.lifetime then i else -1
 }
@@ -732,7 +736,7 @@ fn pickframe f ref Snapshot, x f32, y f32, axis int -> Hit = {
   Hit { slot = -1 }
 }
 
-fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet }
+fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.node.id, r.x, r.y, r.lifetime, f.frame.ux, f.frame.uy, r.quiet, int r.tree.bar }
 
 -- Resolve the origin of a retained target even when it no longer wins
 -- the hit test. If the node was removed, its last placement supplies
@@ -740,7 +744,7 @@ fn placedhit f ref Snapshot, r ref store.Placed -> Hit = Hit { r.slot, r.tree.no
 fn relocate f ref Snapshot, h Hit -> Hit = {
   for i in 0..f.frame.drawn {
     let r = ref f.frame.rows[i]
-    if r.slot == h.slot && r.tree.node.id == h.node && r.lifetime == h.lifetime then return placedhit f r
+    if r.slot == h.slot && r.tree.node.id == h.node && r.lifetime == h.lifetime && int r.tree.bar == h.bar then return placedhit f r
   }
   h
 }
@@ -803,7 +807,9 @@ fn compose id int, tick u64, px f32, py f32, cursor bool, scale f32, ux f32, uy 
   snapshots[s].cursor = cursor
   snapshots[s].tiles = u32 (tiles ())
   snapshots[s].clients = u32 (live ())
-  for k in 0..CLIENTS { if tiled k || store.mounts[k].node != 0 then store.advance k tick }
+  for k in 0..CLIENTS {
+    if tiled k || store.mounts[k].node != 0 then store.advance k tick else store.barsdrop k
+  }
   for k in 0..CLIENTS { if tiled k then store.place snapshots[s].frame k (tileof k) (u32 (rank k)) }
   snapshots[s].frame.drawn = snapshots[s].frame.rows.len
   for k in 0..CLIENTS {

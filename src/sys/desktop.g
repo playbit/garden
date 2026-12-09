@@ -553,7 +553,10 @@ fn forget k int, hiddenframe int = {
     target = host.Hit { slot = -1 }
     told = false
   }
-  if grab.slot == k then grab = host.Hit { slot = -1 }
+  if grab.slot == k then {
+    grab = host.Hit { slot = -1 }
+    barheld = false
+  }
   if focus.slot == k && (hiddenframe == 0 || grantafter < hiddenframe) then focus = host.Hit { slot = -1 }
 }
 
@@ -591,19 +594,160 @@ const CURSOR str = "#          ##         #.#        #..#       #...#      #....
 -- The wheel over a scroll group that scrolls along its axis: moved by
 -- delta units, clamped so that the content's far edge never passes the
 -- clip's, and its client told when it moved. What it cannot take goes
--- nowhere: a group at its end moves no other.
-fn wheel c ref Caps, h std.scene.host.Hit, axis u32, delta f32 = {
-  use std.scene.store std.scene
-  let i = scene.host.scrollnode h
+-- nowhere: a group at its end moves no other. Its bars show in place of
+-- any other group's, but not while the pointer is on a bar of that one or
+-- a button holds one: the band is over what the wheel scrolls there, and
+-- a drag goes on wherever the pointer is. A group with no bar, a thin
+-- row, takes no other's place: the bars that show stay.
+fn wheel h std.scene.host.Hit, axis u32, delta f32 = {
+  use std.scene.store std.scene std.scene.host
+  let i = host.scrollnode h
   if i < 0 then return
   let cur = store.nodes[i].cur[if axis == 0 then store.SY else store.SX]
   let clip = if axis == 0 then store.nodes[i].n.h else store.nodes[i].n.w
   let content = if axis == 0 then store.nodes[i].n.contenth else store.nodes[i].n.contentw
   let got = std.paint.low (std.paint.high (cur + delta) (clip - content)) 0
   if got == cur then return
-  store.scrollto i (int axis) got
-  scene.host.dirty = true
-  tellinput c h.slot (encode scene.Scrolled { kind = scene.MsgScrolled, node = h.node, scrollx = store.nodes[i].cur[store.SX], scrolly = store.nodes[i].cur[store.SY] })
+  scrolled h i (int axis) got
+  let scale = host.snapshots[host.visible].frame.scale
+  if !((store.rail i 0 false scale).span > 0) && !((store.rail i 1 false scale).span > 0) then return
+  if !samegroup h barsat then {
+    if target.bar != 0 && samegroup target barsat then return
+    unbar ()
+    barsat = h
+    barsat.bar = 0
+  }
+  store.barshow i
+}
+
+-- Scroll group i, which hit h names, is scrolled to got along axis, 0
+-- for y: there at once, a frame due, and its client to be told
+-- (scrolltell), which the record's handler does once, after: what
+-- sends is compiled into each place that calls it.
+fn scrolled h std.scene.host.Hit, i int, axis int, got f32 = {
+  std.scene.store.scrollto i axis got
+  std.scene.host.dirty = true
+  scrolltold = h
+}
+
+-- The scroll group an input record scrolled, whose client is to hear
+-- of it, slot -1 for none.
+global scrolltold std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
+
+-- The client of the group the record scrolled is told where it is.
+fn scrolltell c ref Caps = {
+  use std.scene.store std.scene
+  if scrolltold.slot < 0 then return
+  let h = scrolltold
+  scrolltold = scene.host.Hit { slot = -1 }
+  let i = scene.host.scrollnode h
+  if i >= 0 then tellinput c h.slot (encode scene.Scrolled { kind = scene.MsgScrolled, node = h.node, scrollx = store.nodes[i].cur[store.SX], scrolly = store.nodes[i].cur[store.SY] })
+}
+
+-- ---- Scrollbars (cell/scene.h, "Scrollbars") ----
+
+-- The scroll group whose bars show, slot -1 for none: the one the wheel
+-- last scrolled or whose bar the pointer came back onto as it went,
+-- while the pointer stays on it.
+-- Whether the left button holds the bar the grab is of, from its press
+-- on the bar to its release, whatever other button is held by then.
+-- And where on the thumb that drag holds it, in units from the thumb's
+-- start.
+global barsat std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
+
+global barheld bool = false
+global bargrab f32 = 0
+
+-- Whether two hits are of one node, a bar of it or not.
+fn samegroup a std.scene.host.Hit, b std.scene.host.Hit -> bool = a.slot == b.slot && a.node == b.node && a.lifetime == b.lifetime
+
+-- Whether h, the scroll group a pick found, is the group whose bars
+-- show or one inside it: the pointer over a list in a list is on the
+-- outer one still.
+fn onbars h std.scene.host.Hit -> bool = h.slot == barsat.slot && std.scene.host.scrollnode h >= 0 && std.scene.store.inside h.slot barsat.node h.node
+
+-- The bars that show go, and none shows.
+fn unbar = {
+  use std.scene.host
+  if barsat.slot < 0 then return
+  let i = host.scrollnode barsat
+  if i >= 0 then std.scene.store.barhide i
+  barsat = host.Hit { slot = -1 }
+  host.dirty = true
+}
+
+-- The bars that show, after the pointer or what is under it changed:
+-- they go when the pointer is no longer on their group and drags
+-- neither, and say which of them the pointer is on and which it drags.
+-- A bar that is going still takes the pointer, and the pointer on one
+-- shows its group's bars again, in place of any that showed: a person
+-- who went past the edge and came back finds the bar they reached for,
+-- and one grabbed while it goes stays for its drag.
+fn rebar = {
+  use std.scene.host std.scene.store
+  if target.bar != 0 && !samegroup target barsat && host.scrollnode target >= 0 then {
+    unbar ()
+    barsat = target
+    barsat.bar = 0
+    store.barshow (host.scrollnode target)
+    host.dirty = true
+  }
+  if barsat.slot < 0 then return
+  let i = host.scrollnode barsat
+  if i < 0 then {
+    barsat = host.Hit { slot = -1 }
+    return
+  }
+  let held = if barheld && grab.bar != 0 && samegroup grab barsat then grab.bar else 0
+  let hot = if target.bar != 0 && samegroup target barsat then target.bar else 0
+  if held == 0 && hot == 0 && !onbars (host.pick pointerx pointery 0) && !onbars (host.pick pointerx pointery 1) then {
+    unbar ()
+    return
+  }
+  if store.barpoint i hot held then host.dirty = true
+}
+
+-- A press of the left button on a bar: the thumb is held where the
+-- pointer is on it, which scrolls nothing, or by its middle when the
+-- press is on the rail beside it, which brings the thumb there.
+fn barpress = {
+  use std.scene.host
+  let i = host.scrollnode grab
+  if i < 0 then return
+  let axis = grab.bar - 1
+  let r = std.scene.store.rail i axis true host.snapshots[host.visible].frame.scale
+  let p = if axis == 0 then localy grab else localx grab
+  if p >= r.place && p < r.place + r.thumb then {
+    bargrab = p - r.place
+    return
+  }
+  bargrab = r.thumb / 2
+  bardrag ()
+}
+
+-- The bar held is dragged to where the pointer is: its group scrolled
+-- as far along what it may go as the thumb is along its rail, on whole
+-- pixels, but at the rail's end to the end the wheel takes it to, which
+-- need be no whole pixel, and never further than the wheel does, by
+-- the record's size where the group's is in motion. A thumb with less
+-- than a pixel of its rail to go along, a short edge's, scrolls nothing.
+fn bardrag = {
+  use std.scene.store std.scene std.scene.host std.paint
+  let i = host.scrollnode grab
+  if i < 0 then return
+  let axis = grab.bar - 1
+  let scale = host.snapshots[host.visible].frame.scale
+  let r = store.rail i axis true scale
+  if !(r.span > 0) then return
+  let p = if axis == 0 then localy grab else localx grab
+  let room = r.span - r.thumb
+  if !(room * scale >= 1) then return
+  let done = paint.low 1 (paint.high 0 ((p - bargrab - r.start) / room))
+  let clip = if axis == 0 then store.nodes[i].n.h else store.nodes[i].n.w
+  let content = if axis == 0 then store.nodes[i].n.contenth else store.nodes[i].n.contentw
+  let most = paint.high 0 (paint.low r.more (content - clip))
+  let got = if done < 1 then -paint.low most (store.snap (done * r.more) scale) else -most
+  if got != store.nodes[i].cur[if axis == 0 then store.SY else store.SX] then scrolled grab i axis got
 }
 
 -- A wheel record's pixels of the screen as units of the display, at the
@@ -614,7 +758,7 @@ fn wheelunits pixels i32 -> f32 = {
   if scale == 0 then 0 else f32 pixels / scale
 }
 
-fn samehit a std.scene.host.Hit, b std.scene.host.Hit -> bool = a.slot == b.slot && a.node == b.node && a.lifetime == b.lifetime
+fn samehit a std.scene.host.Hit, b std.scene.host.Hit -> bool = a.slot == b.slot && a.node == b.node && a.lifetime == b.lifetime && a.bar == b.bar
 
 -- Physical motion and the shown frame both route to the grab or the hit.
 fn pointerhit -> std.scene.host.Hit = {
@@ -630,11 +774,12 @@ fn repoint c ref Caps, h std.scene.host.Hit, time u64, motion bool = {
   if changed then {
     if told then pointer c target std.scene.PointerLeave 0 0 time
     target = h
-    told = target.slot >= 0 && !target.quiet
+    told = target.slot >= 0 && !target.quiet && target.bar == 0
     if told then pointer c target std.scene.PointerEnter 0 0 time
   } else target = h
   if (motion || changed) && told then pointer c target std.scene.PointerMove 0 0 time
   restate ()
+  rebar ()
 }
 
 -- Whether the target's client was told the pointer came onto it: one
@@ -739,7 +884,7 @@ fn localx h std.scene.host.Hit -> f32 = f32 rawx * h.ux - h.ox
 fn localy h std.scene.host.Hit -> f32 = f32 rawy * h.uy - h.oy
 
 fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, button u32, value f32, time u64 = {
-  if h.slot < 0 then return
+  if h.slot < 0 || h.bar != 0 then return
   tellinput c h.slot (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = h.node, button = button, x = localx h, y = localy h, value = value, buttons = buttonsheld, time = time })
 }
 
@@ -754,6 +899,12 @@ fn modifier code u32, down bool = {
 -- target follow; a button makes the target the grab and the focus; a key
 -- goes to the focus; the wheel to the target.
 fn oninput c ref Caps, r InputRecord = {
+  input c r
+  scrolltell c
+}
+
+-- oninput's record, but for telling a client of a scroll.
+fn input c ref Caps, r InputRecord = {
   use std.scene.host std.scene
   lastinput = r.time
   inputrecords = inputrecords + 1
@@ -765,6 +916,7 @@ fn oninput c ref Caps, r InputRecord = {
   if r.kind == Move then {
     host.dirty = true
     if inputdirtyns == 0 then inputdirtyns = r.time
+    if barheld then bardrag ()
     repoint c (pointerhit ()) r.time true
     return
   }
@@ -773,24 +925,31 @@ fn oninput c ref Caps, r InputRecord = {
     if r.code < scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then host.fail "a button that is not one"
     if r.value != 0 then {
       buttonsheld = buttonsheld | u32 1 << r.code
-      if grab.slot < 0 then {
+      let free = grab.slot < 0
+      if free then {
         grab = host.pick pointerx pointery (-1)
         repoint c grab r.time false
       }
-      if grab.slot >= 0 then {
+      if grab.slot >= 0 && grab.bar == 0 then {
         focus = grab
         grantafter = -1
         keyswanted = false
       }
+      if free && grab.bar != 0 && r.code == scene.BUTTON_LEFT then {
+        barheld = true
+        barpress ()
+      }
       pointer c grab scene.PointerDown r.code 0 r.time
       restate ()
+      rebar ()
     } else {
       buttonsheld = buttonsheld & (0xFFFFFFFF ^ u32 1 << r.code)
+      if r.code == scene.BUTTON_LEFT then barheld = false
       pointer c grab scene.PointerUp r.code 0 r.time
       if buttonsheld == 0 then {
         grab = host.Hit { slot = -1 }
         repoint c (pointerhit ()) r.time false
-      }
+      } else rebar ()
     }
     return
   }
@@ -800,7 +959,7 @@ fn oninput c ref Caps, r InputRecord = {
     if moved == 0 then return
     let sc = host.pick pointerx pointery (int r.code)
     if sc.slot >= 0 then {
-      wheel c sc r.code moved
+      wheel sc r.code moved
       if host.dirty && inputdirtyns == 0 then inputdirtyns = r.time
       return
     }

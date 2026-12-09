@@ -1035,6 +1035,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let w: Float, h: Float
     let visX: Float, visY: Float, visW: Float, visH: Float
     let scrollX: Float, scrollY: Float
+    let bar: UInt32 // 0 a client's node; 1, 2: the scene's own scrollbar of node id, along y, x
     let radii: [Float] // box, cell: from the top left clockwise
     let color: UInt64
     let borderColor: UInt64
@@ -1043,7 +1044,10 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let flags: UInt32
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
     let text: String
-    var kindName: String { Int(kind) < nodeKinds.count ? nodeKinds[Int(kind)] : "kind \(kind)" }
+    var kindName: String {
+        if bar != 0 { return bar == 1 ? "scrollbar" : "scrollbar-x" }
+        return Int(kind) < nodeKinds.count ? nodeKinds[Int(kind)] : "kind \(kind)"
+    }
     var flagNames: [String] {
         var f: [String] = []
         if flags & 1 != 0 { f.append("input") }
@@ -1106,7 +1110,7 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
                     depth: u32(p[32..<36]), x: f32(p[8..<12]), y: f32(p[12..<16]),
                     w: f32(p[(n + 24)..<(n + 28)]), h: f32(p[(n + 28)..<(n + 32)]),
                     visX: f32(p[16..<20]), visY: f32(p[20..<24]), visW: f32(p[24..<28]), visH: f32(p[28..<32]),
-                    scrollX: f32(p[36..<40]), scrollY: f32(p[40..<44]),
+                    scrollX: f32(p[36..<40]), scrollY: f32(p[40..<44]), bar: u32(p[44..<48]),
                     radii: (0..<4).map { f32(p[(n + 32 + 4 * $0)..<(n + 36 + 4 * $0)]) },
                     color: u64(p[(n + 48)..<(n + 56)]), borderColor: u64(p[(n + 56)..<(n + 64)]),
                     border: f32(p[(n + 64)..<(n + 68)]), paint: u32(p[(n + 68)..<(n + 72)]),

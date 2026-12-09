@@ -1,0 +1,71 @@
+500 move 150 150
+600 wheel 0 -50
+800 move 292 150
+900 wheel -10 0
+1000 down right
+1100 move 150 150
+1200 down left
+1300 up right
+1400 up left
+1500 move 292 150
+1600 down left
+1700 down right
+1800 up left
+1900 move 292 200
+2000 up right
+2100 move 292 150
+2200 down left
+2300 move 292 200
+2400 up left
+2500 move 350 150
+2550 move 292 150
+2600 down left
+3000 move 292 200
+3100 up left
+3200 move 150 150
+3300 move 420 20
+3400 wheel 0 -10
+3600 move 692 250
+3800 move 420 250
+4000 move 500 100
+4200 move 420 250
+4400 move 687 100
+4420 wheel 0 -20
+4500 move 680 100
+4600 move 692 250
+4700 down left
+4750 up left
+4800 move 200 410
+4820 wheel 0 -10
+5000 move 442 410
+5100 down left
+5200 move 442 414
+5300 up left
+5400 move 200 480
+5420 wheel 0 -10
+5600 move 442 480
+5700 down left
+5800 move 442 600
+5900 up left
+6000 move 50 450
+6100 down right
+6150 up right
+6200 move 550 420
+6220 wheel 0 -10
+6400 move 792 420
+6500 down left
+6600 move 792 700
+6700 up left
+6750 move 792 420
+6800 wheel 0 -500
+7000 move 900 450
+7020 wheel 0 -10
+7200 move 1142 490
+7300 down left
+7400 up left
+7500 move 430 150
+7520 wheel 0 10
+7700 wheel -10 0
+8100 move 692 150
+8200 down left
+8250 up left

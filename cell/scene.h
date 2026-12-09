@@ -98,8 +98,27 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
 
 #define SCENE_NODE_INPUT \
     0x1 /* the node and its subtree take pointer and key events (docs/m5.md 4) */
-/* group: the wheel scrolls it along an axis its content is longer than */
-/* its clip on; content_w, content_h are the content's size (docs/m5.md 4) */
+/* group: the wheel scrolls it along an axis its content is longer than
+ * its clip on; content_w, content_h are the content's size (docs/m5.md 4).
+ *
+ * Scrollbars. The scene draws such a group's bars itself, and they are no
+ * nodes of the client's: along the far edge of each axis that scrolls, a
+ * thumb as much of the edge as the clip is of the content, as far along it
+ * as the scroll is along what it may go. A group less than two of the bands
+ * below wide or high has no bars: a band is half of its group at most each
+ * way. They show from when the wheel scrolls the group until the pointer
+ * leaves it, a group inside it being part of it, or the wheel scrolls
+ * another group that has bars, one inside it too, whose bars show in their
+ * place, and then go; the pointer on one as it goes shows them again. While
+ * a bar is there, a band along that edge takes the pointer in place of what
+ * is under it: the wheel on it scrolls what it would with no band, the bars
+ * that show staying, and one that scrolls nothing is no node's. A press of
+ * the left button on the thumb holds it and one beside it brings the thumb's
+ * middle there, and until that button's release the pointer drags it, the
+ * group scrolled as by the wheel (SCENE_MSG_SCROLLED). The client hears
+ * nothing of the pointer on a bar, nor of a button pressed on one or of any
+ * other while that one is held. A group that says SCROLL no more has no
+ * bars. */
 #define SCENE_NODE_SCROLL 0x2
 /* CELL: the client's picture in grey at half its brightness, its alpha
  * kept: over black, which a home's ground is, the picture at half its
@@ -238,7 +257,8 @@ struct scene_tree_node {   /* 504 bytes */
     uint32_t depth; /* 0 for a child of the client's root */
     float    scroll_x,
         scroll_y; /* GROUP: its scroll as the frame drew it, the wheel's and the motion's */
-    uint32_t          reserved;
+    uint32_t bar; /* 0: a client's node. 1, 2: the scene's own, a part of the scrollbar
+                   * of the group node.id along y, x: a BOX as the scene drew it */
     struct scene_node node; /* as the client put it; payload: text_size bytes in text */
     uint8_t           text[SCENE_TEXT_MAX];
     uint64_t          incarnation; /* dynamic CLIENT from init, zero for a boot client */
