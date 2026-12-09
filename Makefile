@@ -711,16 +711,19 @@ endif
 # A program names each blob by its id, and init starts it only with the
 # bytes of that id. So a blob constant in src/ holds the id of each file of
 # the catalog in src/, or init refuses each program that names an older id
-# for the file. The definition is matched from the start of its line, as
-# the formatter writes it, so that no comment counts; another spacing is
-# refused. Checked before the catalog is written, after each change in src/
-# and by test-host, which CI runs. After the formatter, which rewrites a
-# file in place. The web target's shader has its own check, above.
+# for the file. The definition, of a str or a slice byte, is matched from
+# the start of its line, as the formatter writes it, so that no comment
+# counts; another spacing is refused. Only in the files the compiler reads,
+# whose names and directories' names do not begin with a dot. Checked before
+# the catalog is written, after each change in src/ and by test-host, which
+# CI runs. After the formatter, which rewrites a file in place. The web
+# target's shader has its own check, above.
 $(B)/system-assets.ok: $(SRC_TREE) tools/blobid.py Makefile | $(FORMAT_G)
 	@mkdir -p $(@D)
 	@set -- $(filter src/%,$(SYSTEM_ASSETS)); ids=$$(python3 tools/blobid.py "$$@") || exit 1; \
 	for id in $$ids; do \
-	  grep -rqE --include='*.g' -e "^const[[:space:]]+[A-Za-z0-9_]+[[:space:]]+str[[:space:]]*=[[:space:]]*blob[[:space:]]*\"$$id\"" src || { \
+	  grep -rqE --include='*.g' --exclude='.*' --exclude-dir='.*' \
+	    -e "^const[[:space:]]+[A-Za-z0-9_]+[[:space:]]+(str|slice[[:space:]]+byte)[[:space:]]*=[[:space:]]*blob[[:space:]]*\"$$id\"" src || { \
 	    echo "Makefile: $$1: no constant in src/ is blob \"$$id\", the id of its bytes, and init would refuse each program that names another id for it than the image's catalog" >&2; \
 	    exit 1; \
 	  }; \
