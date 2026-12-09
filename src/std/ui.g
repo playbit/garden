@@ -2414,6 +2414,7 @@ fn present w ref Window = {
 fn describe body (fn) = {
   var t0 = cpuTicks ()
   var t1 = t0
+  keysread = false
   for pass in 0..2 {
     for _ in 0..4 {
       begin ()
@@ -2593,6 +2594,10 @@ fn begin = {
 -- where the presses before them gave them. And one that read an end
 -- reads nothing after it: what a click after the end opens is a menu
 -- anew, of the description after the one that let the ended one go.
+-- A frame that read keys reads no press after them, however often its
+-- description is run: the press waits for the next frame, which is
+-- due, and is placed by the scroll the keys left, which a field has of
+-- what was sent (latin.field).
 fn readinputs = {
   if nended > 0 then return
   var take = 0
@@ -2602,7 +2607,7 @@ fn readinputs = {
       nended = nended + 1
       take = take + 1
     }
-  } else if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput then {
+  } else if keyn == 0 && inputn > 0 && inputs[0].kind != KeyInput && !keysread then {
     var reading = true
     while reading && take < inputn && (inputs[take].kind == PressInput || inputs[take].kind == ReleaseInput || inputs[take].kind == MoveInput) {
       let i = inputs[take]
@@ -2628,6 +2633,7 @@ fn readinputs = {
       keyn = keyn + 1
       take = take + 1
     }
+    if keyn > 0 then keysread = true
   }
   for q in take..inputn { inputs[q - take] = inputs[q] }
   inputn = inputn - take
@@ -2709,6 +2715,9 @@ global fieldkeyed bool = false
 global wraps arr 8 int = arr 8 int
 global wrapids arr 8 u64 = arr 8 u64
 global nwraps int = 0
+
+-- Whether this frame's description read keys (readinputs).
+global keysread bool = false
 
 -- The press the left button holds now, as the compositor said: its
 -- release on it is a click, unless the press's node went before it
