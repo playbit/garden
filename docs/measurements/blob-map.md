@@ -144,8 +144,9 @@ above are from two further boots of each build on an `sv` that also
 prints each slot's count. The pin leaves the record's own Space object in
 `sys.fs`'s slot, and in the two builds whose pin hashes the body one
 more, the last extent the hash read. Before the change each map then
-added one Memory object of `sys.fs`'s. After it a map adds none there: the record's Space object is
-the one the pin left, and it stays `sys.fs`'s while a cell maps the body.
+added one Memory object of `sys.fs`'s. After it a map adds none there:
+the record's Space object is the one the pin left, and it stays
+`sys.fs`'s while a cell maps the body.
 The three extents are three Space objects of the mapping cells' slot,
 made at the first map and shared by the second. In the map alone column
 one of the three was `sys.fs`'s already, left open by the pin's hash: an
@@ -154,9 +155,13 @@ extent's object is charged to the slot that opens it first.
 These boots map one body, so they do not show the record's own object as
 a cost that grows. A scratch test did. It is not in the tree, and its
 source is in the pull request. One spawned cell mapped 128 different
-64-byte bodies whole and held them, one run. `sys.fs`'s count rose by one
-for each, to 128, and the seal of the next file answered `Full`. An open
-of a mapped file still answered `Ok`. Once the mapping cell had ended the
+64-byte bodies whole and held them, one run, on a freshly formatted disk.
+`sys.fs`'s slot held no object when it began. The one it holds before the
+first pin in the rows above is, as far as reading `open_journal` in
+`cell/record_extent.c` tells, the journal of extent drafts, which that
+disk has and a fresh one does not. The count rose by one for each body,
+to 128, and the seal of the next file answered `Full`. An open of a
+mapped file still answered `Ok`. Once the mapping cell had ended the
 count was 0 and the refused file sealed. The first seal asked as the cell
 ended was still refused. So a body mapped anywhere keeps one object of
 `sys.fs`'s 128 until every cell that maps it has ended, where before the

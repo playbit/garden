@@ -215,7 +215,7 @@ fn finishdraft size int, created int, modified int, expected str, live (fn -> bo
 }
 
 -- A public blob: its descriptor's two times are zero, and it is at most
--- what a map gives whole.
+-- MAP_MAX bytes, what SHARE_MAP copies whole.
 fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = fetchlive port id base true {
   true
 }

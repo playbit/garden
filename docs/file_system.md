@@ -505,8 +505,8 @@ and their descendants, including incomplete or damaged edits.
 A pin or an open checks the descriptor's ID and length before serving
 ranges. The complete raw digest was checked when the blob was sealed,
 imported or fetched. It is checked again before a durable retention
-receipt, and where a retained, saved or shared revision is read without a
-file handle. The store checks each 2 MiB block against its hash where it
+receipt, and where a public blob or a retained or saved revision is read
+without a file handle. The store checks each 2 MiB block against its hash where it
 is read, and a block that fails answers `Damaged`. `std.fs.read` copies
 small ranges. `std.fs.maprange`
 returns up to 2 MiB of a pinned body in one Memory object and reports
@@ -576,6 +576,11 @@ filesystem's for an extent it read from last and still has open. Cells
 that map the same body share them. Each stays charged where it was made
 until the last cell that maps the body has ended.
 
+`RETAINED_MAP` and `SHARE_MAP` are not this map. Each hashes the whole
+body and answers with a copy of it in one Memory object, of at most
+`MAP_MAX` bytes. The bytes of a [blob constant](#blob-constants-in-g)
+that the system image does not hold reach a program that way.
+
 The bytes stay mapped until the cell ends, and the runtime holds the
 capabilities for that long. The store keeps every sealed blob today. A
 Space it retires keeps the mappings of its open handles until they close.
@@ -585,10 +590,9 @@ no unit to load it into.
 The map answers `Full` when the cell has no free run of windows as long
 as the body, or when the cell or the filesystem has no object left for
 it, and `Invalid` for a body one of whose 16 MiB extents was never
-written, which has no block to map. A
-part never written inside a written extent reads as zeros. `read` and
-`maprange` serve such a body, and answer `Damaged` for a block that fails
-its hash.
+written, which has no block to map. A part never written inside a written
+extent reads as zeros. `read` and `maprange` serve such a body, and answer
+`Damaged` for a block that fails its hash.
 
 Three debts are named here. The unit is the store's 2 MiB block, so a
 reader that takes a few bytes from many places loads far more than it
@@ -597,10 +601,13 @@ windows, of the 2,048 a cell has, are its own until then. And a mapped
 body's objects stay charged to the slots that made them while any cell
 maps it: the body's own to the filesystem's slot, and an extent's to its
 first opener's, after that cell has ended too. With 128 different bodies
-mapped at once, or fewer where the filesystem read from their extents
-first, the filesystem has no object left. It then answers `Full` to
+mapped at once, less what else the filesystem holds, such as an extent it
+read from before the map, a range's Memory in a client's hands or an open
+draft, the filesystem has no object left. It then answers `Full` to
 whatever needs one, a seal, a range's Memory, or an open, a read or a map
-of a record it does not have open, until a mapping cell ends. Mapping by
+of a record it does not have open, until a mapping cell ends. A public
+blob's put and its `SHARE_MAP` are among them, so a program with a blob
+constant from outside the system image does not start then. Mapping by
 page, an unmap, and a charge that follows the cell that maps each wait
 for a caller that needs them.
 
@@ -639,8 +646,9 @@ to keep them with `SHARE_PUT` (38). The filesystem checks the bytes against
 the id, retains them and marks the blob public on this instance. It uploads
 nothing. A repeated put of the same bytes gives the same id.
 A public blob is at most `MAP_MAX`, 536,870,848 bytes, what the filesystem
-maps whole: a put, an export and a fetch refuse a longer one, a fetch before
-it asks for the body. Memory bounds a blob sooner. A put gathers the bytes in
+copies whole into one Memory: a put, an export and a fetch refuse a longer
+one, a fetch before it asks for the body. Memory bounds a blob sooner. A
+put gathers the bytes in
 the source cell and copies them once more to hand them over, and a start
 copies a program's blobs into one Memory there, so what bounds both is that
 cell's share of memory beside its compiler tables: with the default 2 GiB of

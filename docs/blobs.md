@@ -3,7 +3,8 @@
 Garden seals a local blob from staged bytes and metadata. Its ID is the
 SHA-256 of the canonical descriptor, which includes the payload digest.
 A blob's payload digest is checked when it is sealed, imported or
-fetched, and the store checks each 2 MiB block where it is read. A pin
+fetched, and where a public blob or a retained or saved revision is read
+by its ID. The store checks each 2 MiB block where it is read. A pin
 checks the descriptor. It then serves bounded range reads, and maps the
 whole body into the pinning cell with no copy made: the store's own
 blocks, loaded as they are read and shared by every cell that maps them.
@@ -18,9 +19,10 @@ persists a pending job and releases its upload pin when it records the receipt.
 
 Reader and offline-use pins have separate lifetimes. Large media also need a way
 to fetch and verify ranges without first reading the whole object. A mapped
-body is a read-only G `str` that lasts until its cell ends. A mapping that a
-cell can give back sooner is open. A G blob constant is a `str` of a public
-blob's bytes, mapped read-only for the life of the cell.
-[Blob constants](lang.md#blobs) Source closures
+body is a read-only G `str` that lasts until its cell ends. A G blob
+constant is a `str` too, read-only for the life of the cell: a public
+blob's bytes, copied into the Memory its program starts with.
+[Blob constants](lang.md#blobs)
+A mapping that a cell can give back sooner is open. Source closures
 already have their own pins and whole-object verification.
 [Remote retention](file_system.md#remote-retention) · [Source sharing](sharing.md#follow-one-hash)
