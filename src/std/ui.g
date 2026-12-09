@@ -412,6 +412,7 @@ type El = rec
   shift int,
   dots int,
   drags bool,
+  lit bool,
   color u64,
   icon icons.Icon,
   white bool,
@@ -506,7 +507,7 @@ fn add kind ElementKind -> int = {
   els[p].kids = els[p].kids + 1
   let k = if haskey then mix els[p].key (nextkey ^ 0x8000000000000000) else mix els[p].key (u64 els[p].kids)
   haskey = false
-  els[count] = El { kind = kind, parent = p, key = k, lineheight = latin.LINE }
+  els[count] = El { kind = kind, parent = p, key = k, lineheight = latin.LINE, lit = shimmering }
   count = count + 1
   count - 1
 }
@@ -528,6 +529,49 @@ fn box b Box, body (fn) = {
   enter b
   body ()
   leave ()
+}
+
+-- Whether what is described now shimmers (shimmer).
+global shimmering bool = false
+
+-- The kit's shimmer (cell/scene.h, SCENE_EFFECT_SHIMMER): a wave of
+-- SHIMMER_WAVE units of which a length passes in SHIMMER_PERIOD
+-- seconds, a color at SHIMMER_LOW of its alpha between bands and at
+-- all of it at a band's middle. A band is half the wave, 240 units,
+-- and goes 320 units a second: about a line of text wide, a second and
+-- a half from one to the next.
+const SHIMMER_PERIOD f32 = 1.5
+
+const SHIMMER_WAVE f32 = 480
+const SHIMMER_LOW f32 = 0.4
+
+-- What the block describes, shimmering: each text's glyphs of the
+-- bundled face and each box's fill in it is the scene's shimmer of its
+-- color, for what waits. The scene keeps the time and draws the frames:
+-- the program describes the block once and sleeps, and the display
+-- ticks while any of it shows. Every shimmer of a window is one wave,
+-- so the rows of a paragraph and boxes side by side show its bands
+-- where they are. A shadow, a border, an icon, an outline, an emoji
+-- and a canvas are as they are outside the block. A kept block (memo)
+-- in it is kept with the shimmer it was described with: its version
+-- says whether it waits.
+fn shimmer body (fn) = {
+  let was = shimmering
+  shimmering = true
+  body ()
+  shimmering = was
+}
+
+-- Node n with the kit's shimmer for its paint.
+fn shimmered n scene.Node -> scene.Node = {
+  var s = n
+  s.paint = scene.EffectPaint
+  s.effect = scene.EFFECT_SHIMMER
+  s.source[0] = SHIMMER_PERIOD
+  s.source[1] = SHIMMER_WAVE
+  s.source[2] = SHIMMER_LOW
+  s.source[3] = 1
+  s
 }
 
 -- A box with no children: a spacer, a swatch.
@@ -1884,6 +1928,7 @@ fn same a scene.Node, b scene.Node -> bool = {
   if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags || a.blur != b.blur then return false
   if a.scrollx != b.scrollx || a.scrolly != b.scrolly || a.contentw != b.contentw || a.contenth != b.contenth then return false
   if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.cell != b.cell then return false
+  if a.effect != b.effect then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
   a.kind != scene.Outline && a.kind != scene.GlyphRun || scene.samename a.resource b.resource
 }
@@ -2183,6 +2228,7 @@ fn emit i int = {
   if boxed then {
     let flags = if !els[i].press then 0 else if els[i].b.watch || els[i].drags then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
+    if els[i].lit then n = shimmered n
     if bordered then {
       n.border = f32 els[i].b.border
       n.bordercolor = els[i].b.bordercolor

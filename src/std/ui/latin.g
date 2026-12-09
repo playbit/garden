@@ -341,7 +341,8 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   if said < 0 || placed - off + said > scene.store.TEXT_MAX then said = 0
   for b in 0..said { placements[placed + b] = r.source[shown + b] }
   placed = placed + said
-  let node = scene.Node { kind = scene.GlyphRun, parent = parent, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname), saidsize = u32 said }
+  var node = scene.Node { kind = scene.GlyphRun, parent = parent, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.emoji then 0 else u32 (r.coord + std.text.variation.ONE)), color = els[i].color, resource = (if first.emoji then std.text.noto.name () else std.text.fontname), saidsize = u32 said }
+  if els[i].lit && !first.emoji then node = shimmered node
   if queue id node off (placed - off) then want i
 }
 
