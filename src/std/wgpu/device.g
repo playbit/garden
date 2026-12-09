@@ -39,12 +39,17 @@ fn createshadermodule g ref Gpu, device Device, code str -> ShaderModule = {
 -- and the entry point's name: the pipeline of module's entrypoint, with
 -- the layout "auto", which Dawn derives from the shader and
 -- std.wgpu.computepipeline.getbindgrouplayout gives.
-fn createcomputepipeline g ref Gpu, device Device, module ShaderModule, entrypoint str -> ComputePipeline = {
+fn createcomputepipeline g ref Gpu, device Device, module ShaderModule, entrypoint str -> ComputePipeline = createcomputepipelinewith g device PipelineLayout { 0 } module entrypoint
+
+-- createcomputepipeline with layout, one createpipelinelayout made, which
+-- the pipelines of a module's entry points that share bind groups share;
+-- the zero value is "auto".
+fn createcomputepipelinewith g ref Gpu, device Device, layout PipelineLayout, module ShaderModule, entrypoint str -> ComputePipeline = {
   room (88 + pad8 entrypoint.len)
   let start = len
   let h = newid g ObjComputePipeline
   put Make { cmd = CmdDeviceCreateComputePipeline, self = device.id, result = h } 24
-  put ComputePipelineDesc { label = nolabel (), stage = Stage { module = module.id, entry = Str { 1, u64 entrypoint.len } } } 64
+  put ComputePipelineDesc { label = nolabel (), layout = layout.id, stage = Stage { module = module.id, entry = Str { 1, u64 entrypoint.len } } } 64
   text entrypoint
   done start
   ComputePipeline { h.id }
@@ -95,7 +100,7 @@ fn createbindgrouplayout g ref Gpu, device Device, entries view BindGroupLayoutE
   put Make { cmd = CmdDeviceCreateBindGroupLayout, self = device.id, result = h } 24
   put BindGroupLayoutDesc { label = nolabel (), entries = u64 entries.len } 32
   for e in entries {
-    put BindGroupLayoutEntryDesc { binding = e.binding, visibility = e.visibility, buffertype = e.buffer, textureview = VIEW_2D, storageview = VIEW_2D } 88
+    put BindGroupLayoutEntryDesc { binding = e.binding, visibility = e.visibility, buffertype = e.buffer, dynamicoffset = (if e.dynamicoffset then 1 else 0), minbindingsize = e.minbindingsize, textureview = VIEW_2D, storageview = VIEW_2D } 88
   }
   done start
   BindGroupLayout { h.id }
@@ -171,6 +176,19 @@ fn lost g ref Gpu, device Device = {
     if g.gone != 0 then gone g
     if !take g (nowhere ()) then idle g
   }
+}
+
+-- GPUDevice.features and GPUDevice.limits, as Dawn's server said them
+-- with the device: the features of FEATURE_ it has, added together, and
+-- its limits.
+fn features g ref Gpu, device Device -> u64 = {
+  if device.id != g.lostdevice then fail "features: a device other than the connection's"
+  g.devicefeatures
+}
+
+fn limits g ref Gpu, device Device -> Limits = {
+  if device.id != g.lostdevice then fail "limits: a device other than the connection's"
+  g.devicelimits
 }
 
 fn release g ref Gpu, device Device = unregister g ObjDevice device.id
