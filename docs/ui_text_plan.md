@@ -499,13 +499,13 @@ list that has it.
   T10's design says where a glyph's blocks are first read. By
   `docs/file_system.md`, a mapped read ends the cell where a block fails
   its hash or the pool has no unit to load it into. A map takes objects
-  from two slots' shares of 128: the body's from `sys.fs`'s, and each 16
-  MiB extent's from the cell's that first opens it.
-  [playbit/garden#123](https://github.com/playbit/garden/pull/123), open
-  and labelled READY on 2026-12-09, charges each capability to the cell
-  that holds it instead. A first map of this face, one body in three
-  extents, then costs the mapping cell 4 objects and `sys.fs` none, and
-  a cell keeps them until it ends.
+  from the mapping cell's share of 128: one for the body, one small
+  Memory for a body of two or more extents, and one for each 16 MiB
+  extent while the cell has it open, from its first touch. A first map
+  of this face, one body in three extents, then costs the mapping cell 2
+  objects and up to 3 more as it reads, and `sys.fs` none. The cell
+  keeps the first two until it ends, and an extent's until it has no
+  object left for another.
 - **How the face gets to a program.** It is published once as a regular
   public blob, and an instance fetches it by its ID at first need and
   keeps it (choice 14). A program maps it read-only when it first meets

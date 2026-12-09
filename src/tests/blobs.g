@@ -115,10 +115,9 @@ fn manifest created bool = {
   assert code == -5 && bytes.len == 0
 }
 
--- An extent record whose second extent was never written. A map opens and
--- places the first extent before it meets the hole, so every refusal has
--- that extent's handle and its 8 windows to give back. A cell that kept
--- them would have none of its 2,048 windows left by round 256.
+-- An extent record whose second extent was never written. A map reads the
+-- manifest through a window before it meets the hole, and opens no extent.
+-- Every refusal gives that window and the capability back, 300 times over.
 fn gapped created bool = {
   use sys.fs.blobs
   let key = sha256 "extent record with a hole"

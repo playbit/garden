@@ -3083,14 +3083,33 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     vm_deny_fault(&c->vm);
 }
 
+/* Whether the fault slot may carry s. A SPACE_OPEN there is by id under
+ * an owner, an extent the runtime opens at its first touch
+ * (cell/space.c, cell_extent_fault), and no other form: init's by label
+ * can wait for a flush outside the lock. A CAP_DROP there is of a Space
+ * capability alone, the extent closed to open another: a Memory
+ * object's revoke walks the task's page tables outside the lock
+ * (op_leaving), which a doorbell serves and a fault's call does not. */
+static bool fault_op(struct cell* c, const struct sys_slot* s) {
+    switch (s->op) {
+        case SYS_OP_SPACE_OPEN:  return s->a != 0 && s->d == 0;
+        case SYS_OP_SPACE_MAP:
+        case SYS_OP_SPACE_GROW:
+        case SYS_OP_WRITE:
+        case SYS_OP_PANIC:
+        case SYS_OP_STACK_MAP:
+        case SYS_OP_STACK_UNMAP: return true;
+        case SYS_OP_CAP_DROP:    return cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE) != NULL;
+        default:                 return false;
+    }
+}
+
 /* A fault or reuse of a stack can occur with a batch pending. Service only
  * the runtime's request in the fault slot, with the ordinary checks. */
 static void cell_fault_call(struct cell* c) {
     struct sys_slot* slot = (void*)cell_ram_at(c, SYS_FAULT_SLOT_IPA);
     struct sys_slot  s = *slot; /* the task is stopped and the address is fixed */
-    if (s.op != SYS_OP_SPACE_MAP && s.op != SYS_OP_SPACE_GROW && s.op != SYS_OP_WRITE
-        && s.op != SYS_OP_PANIC && s.op != SYS_OP_STACK_MAP && s.op != SYS_OP_STACK_UNMAP)
-    {
+    if (!fault_op(c, &s)) {
         slot->result = SYS_E_INVALID;
         return;
     }
