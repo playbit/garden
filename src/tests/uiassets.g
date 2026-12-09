@@ -108,7 +108,7 @@ fn grid white bool = {
 }
 
 -- The icon has one resource at two sizes and in two inks. The label uses
--- the default face's nominal advances at Home's 11-unit design size.
+-- the default face's nominal advances at 11 units.
 fn assets ch wchan std.scene.Msg = {
   use std.text.truetype std.ui.vector
   var glass = vector.magnifier ()
