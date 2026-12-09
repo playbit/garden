@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Start programs with blob constants on disposable instances, including a real GPU surface."""
 import hashlib
+import os
 from pathlib import Path
 import re
 import shutil
@@ -171,6 +172,14 @@ def main():
             assert put(shader) == shader_id and put(shader) == shader_id
             assert read(shader_id) == first_bytes
             assert put(empty) == ident(b"") and read(ident(b"")) == b""
+            # A blob has no size limit of its own. The source cell's memory
+            # bounds a put: 5 MiB fits this 2 GiB guest and 64 MiB does not.
+            large = temp / "large"
+            large.write_bytes(os.urandom(5 << 20))
+            assert read(put(large)) == large.read_bytes()
+            large.write_bytes(bytes(64 << 20))
+            assert "no room for a transfer of 67108864 bytes" in garden("blob", "put", large, ok=False)
+            large.unlink()
             out = garden("blob", "read", ident(lost.read_bytes()), ok=False)
             assert "has no blob" in out, out
             garden("src", "import", tree)

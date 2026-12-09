@@ -214,23 +214,23 @@ fn finishdraft size int, created int, modified int, expected str, live (fn -> bo
   blobs.install verified.pin true
 }
 
--- A public blob of at most limit bytes: its descriptor's two times are zero.
-fn fetchpublic port wchan Open, id std.fs.Digest, base str, limit int -> blobs.Status = fetchlive port id base limit {
+-- A public blob: its descriptor's two times are zero.
+fn fetchpublic port wchan Open, id std.fs.Digest, base str -> blobs.Status = fetchlive port id base true {
   true
 }
 
--- With limit at least zero, only a public blob of at most limit bytes is
--- fetched: the descriptor is judged before its body is asked for.
-fn fetchlive port wchan Open, id std.fs.Digest, base str, limit int, live (fn -> bool) -> blobs.Status = {
+-- With public, only a public blob is fetched: the descriptor is judged
+-- before its body is asked for.
+fn fetchlive port wchan Open, id std.fs.Digest, base str, public bool, live (fn -> bool) -> blobs.Status = {
   if !acquire () then return blobs.Busy
-  let result = fetch port id base limit { live () }
+  let result = fetch port id base public { live () }
   let cleared = recordadopt FETCH_SLOT 0
   release ()
   if cleared < 0 then return blobs.failure cleared
   result
 }
 
-fn fetch port wchan Open, id std.fs.Digest, base str, limit int, live (fn -> bool) -> blobs.Status = {
+fn fetch port wchan Open, id std.fs.Digest, base str, public bool, live (fn -> bool) -> blobs.Status = {
   if !live () then return blobs.Unavailable
   var meta = object (clone port) id blobs.HEADER base
   if meta.status != blobs.Ok then return meta.status
@@ -247,7 +247,7 @@ fn fetch port wchan Open, id std.fs.Digest, base str, limit int, live (fn -> boo
   let size = load int d 8
   if size < 0 then return blobs.Integrity
   if size > blobs.CAPACITY - blobs.HEADER then return blobs.Full
-  if limit >= 0 && (size > limit || load int d 16 != 0 || load int d 24 != 0) then return blobs.Integrity
+  if public && (load int d 16 != 0 || load int d 24 != 0) then return blobs.Integrity
   let digest = try decode std.fs.Digest d[32..64]
   if !live () then return blobs.Unavailable
   var data = object port digest size meta.base

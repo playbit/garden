@@ -671,7 +671,8 @@ system untouched. The final piece must match the digest before the ordinary
 import or put runs.
 A new transfer can replace an abandoned one. A writer whose offset or
 digest no longer matches must restart its transfer. The 8 MiB framed limit
-covers the compiler’s full source and all namespace paths.
+covers the compiler’s full source and all namespace paths. A blob put has
+no such limit.
 The answer is agent records, `AGENT_SOURCE_OUT` and
 `_ERR`, what the operation says and what is wrong, through lang's sinks
 (`lang/out.h`), and `_FILE` and `_BASE`, an export's, written into the

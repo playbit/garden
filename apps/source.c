@@ -1325,29 +1325,28 @@ static void drop_import(void) {
     memset(&incoming, 0, sizeof incoming);
 }
 
-/* A text in parts (SOURCE_CHUNK), an import's or a blob's, gathered in
- * incoming: 0 with the whole text there, SOURCE_CONTINUE for the next part,
- * or an error. The caller drops the text once it is used. */
-static int64_t chunk_text(const struct source_request* q) {
+/* A text in parts (SOURCE_CHUNK), an import's or a blob's, of at most max
+ * bytes, gathered in incoming: 0 with the whole text there, SOURCE_CONTINUE
+ * for the next part, or an error. The caller drops the text once it is used. */
+static int64_t chunk_text(const struct source_request* q, uint32_t max) {
     struct source_import_chunk part;
     if (q->text <= sizeof part)
         return SYS_E_INVALID;
     memcpy(&part, transfer, sizeof part);
     uint32_t n = q->text - sizeof part;
-    if (part.total <= SOURCE_TEXT_MAX || part.total > SOURCE_IMPORT_MAX || part.offset > part.total
+    if (part.total <= SOURCE_TEXT_MAX || part.total > max || part.offset > part.total
         || n > part.total - part.offset)
         return SYS_E_INVALID;
     if (part.offset == 0) {
         drop_import();
         uint64_t size = (part.total + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1);
         int64_t  mem = cell_mem_create(size);
-        if (mem < 0)
-            return mem;
-        incoming.mem = mem;
-        incoming.data = cell_mem_map(mem, NULL);
+        incoming.mem = mem < 0 ? 0 : mem;
+        incoming.data = mem < 0 ? NULL : cell_mem_map(mem, NULL);
         if (!incoming.data) {
             drop_import();
-            return SYS_E_FULL;
+            out_printf(&sink_err, "source: no room for a transfer of %u bytes\n", part.total);
+            return mem < 0 ? mem : SYS_E_FULL;
         }
         incoming.total = part.total;
         memcpy(incoming.digest, part.digest, sizeof part.digest);
@@ -1376,7 +1375,7 @@ static int64_t import_files(const struct source_request* q) {
     struct files   f = { (const uint8_t*)transfer, q->text };
     if (!(q->flags & SOURCE_CHUNK))
         return graph_import(&graph, q->session, base, files_load, &f);
-    int64_t result = chunk_text(q);
+    int64_t result = chunk_text(q, SOURCE_IMPORT_MAX);
     if (result)
         return result;
     f = (struct files){ incoming.data, incoming.used };
@@ -1388,7 +1387,8 @@ static int64_t import_files(const struct source_request* q) {
 static int64_t put_blob(const struct source_request* q) {
     if (!(q->flags & SOURCE_CHUNK))
         return blob_put(q->text ? (const uint8_t*)transfer : (const uint8_t*)"", q->text);
-    int64_t result = chunk_text(q);
+    /* A blob is as large as this cell has room to gather. */
+    int64_t result = chunk_text(q, UINT32_MAX);
     if (result)
         return result;
     result = blob_put(incoming.data, incoming.used);

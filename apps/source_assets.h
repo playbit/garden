@@ -356,7 +356,7 @@ static int blob_put(const uint8_t* bytes, uint32_t n) {
         struct fs_result  r;
         memcpy(q.data, id, 32);
         if (!ensure_asset_session() || !fs_give(&q, bytes, n, &r) || r.status) {
-            out_put(graph.err, "source: the file system did not keep the blob\n");
+            out_printf(graph.err, "source: the file system did not keep the blob of %u bytes\n", n);
             return 2;
         }
     }

@@ -49,7 +49,7 @@ the filesystem to fetch anything. An empty REFUSED ends the attempt.
 A Blob ID is the public blob locator, SHA-256 of the 64-byte filesystem descriptor:
 `GRDNBLB1`, the little-endian u64 length, sixteen zero bytes for the two
 timestamps and the raw SHA-256. The separate retained blob protocol carries
-payloads of 0 through 4 MiB each. Source packs carry neither payload bytes
+the payloads. Source packs carry neither payload bytes
 nor author filesystem IDs, file IDs, private descriptor IDs or keys.
 [Blob descriptor](store.md#private-records-and-local-blobs) · [Sharing and retention](file_system.md#sharing-and-retention)
 

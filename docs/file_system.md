@@ -562,6 +562,11 @@ the instance's source cell and prints their Blob ID. Source asks `sys.fs`
 to keep them with `SHARE_PUT` (38). The filesystem checks the bytes against
 the id, retains them and marks the blob public on this instance. It uploads
 nothing. A repeated put of the same bytes gives the same id.
+A blob has no size limit of its own. A put gathers the bytes in the source
+cell's memory, and a start copies a program's blobs into one Memory there, so
+what bounds both is that cell's share of memory beside its compiler tables:
+with the default 2 GiB of guest memory a 6 MiB blob is kept and starts a
+program, and an 8 MiB put is refused.
 `garden blob read <id>` writes a blob's bytes to standard output. Source
 finds a blob by id in the system image's public catalog, else among the
 filesystem's public blobs. The MCP tool `garden_blob` offers both

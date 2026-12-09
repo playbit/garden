@@ -24,9 +24,6 @@ type Operation = rec
   reply wchan std.fs.Reply,
   assigned opt Assignment
 
--- Source-pack slot payloads occupy one mapped Memory object (docs/source-pack.md).
-const ASSET_MAX int = 4194304
-
 type Client = rec out opt wchan Operation
 
 fn call client ref Client, q ref std.fs.Request -> std.fs.Reply = {
@@ -99,7 +96,7 @@ fn exchange upload bool, pin ref blobs.Pin, provider ref Provider -> blobs.Statu
   if upload then return put pin provider (arr 16 byte)
   if let port = provider.out then {
     provider.out = Some (clone port)
-    return transfer.fetchpublic port pin.id "" ASSET_MAX
+    return transfer.fetchpublic port pin.id ""
   }
   blobs.Unavailable
 }
@@ -121,7 +118,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   if !cached && found != -66 then return fs.Reply { status = fs.Damaged }
   var pin = blobs.Pin { id = id }
   if q.op == fs.SHARE_EXPORT || q.op == fs.SHARE_PUT then {
-    if q.count < 0 || q.count > ASSET_MAX then return fs.Reply { status = fs.Invalid }
+    if q.count < 0 then return fs.Reply { status = fs.Invalid }
     if let mem = q.memory then {
       if let bytes = map mem then {
         if q.count > bytes.len then return fs.Reply { status = fs.Invalid }
@@ -144,7 +141,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
   if checked.status != blobs.Ok then return fs.Reply { status = status checked.status }
   let descriptor = checked.pin.descriptor
   let length = load int descriptor 8
-  var public = blobs.same descriptor[0..8] "GRDNBLB1" && length >= 0 && length <= ASSET_MAX
+  var public = blobs.same descriptor[0..8] "GRDNBLB1" && length >= 0
   for i in 16..32 { if descriptor[i] != 0 then public = false }
   if !public then return fs.Reply { status = fs.Damaged }
   if q.op == fs.SHARE_MAP then return mapbytes 0 fs.FileInfo { blob = id, descriptor = descriptor } 0 0
