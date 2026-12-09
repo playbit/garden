@@ -264,9 +264,10 @@ identity, and teach collection to follow the new edges. [Store contract](store.m
 
 A8g's `prog=<binary>` publishes a target on a test boot. The supervisor
 copies the binary into private Memory, validates its `GRNPRG1` trailer
-and refuses duplicate code hashes. `CELL_SPAWN` resolves the code hash,
-then checks the expected boot type, namespace bindings, name and requested
-endpoint rights against the selected binary and the caller's capabilities.
+and refuses duplicate code hashes. A child's `CELL_SPAWN` resolves the
+code hash in its `struct sys_cell_spawn`, then checks the expected boot
+type, namespace bindings, name and requested endpoint rights against the
+selected binary and the caller's capabilities.
 Publishing a target requires the boot operator's authority.
 [Lookup and admission](source.md#11-apps-what-a-person-or-an-agent-can-pick)
 

@@ -514,7 +514,7 @@ sequenceDiagram
   host cannot start its task or supply its thread or RAM, the handles then
   still in the caller's table (docs/m6.md 5), `SYS_E_BUSY`
   when the replicator writes the selected heap or store (docs/kvr.md 2,
-  as `CELL_START` refuses), `SYS_E_INVALID`
+  as `CELL_SPAWN` refuses), `SYS_E_INVALID`
   or `SYS_E_BOUNDS` as `MSG_SEND` refuses and for a word not there,
   and `SYS_E_INVALID` when the spawned name would not fit
   `SYS_BOOT_PATH_MAX`, for a word that is none, and for a word from a
@@ -536,12 +536,18 @@ sequenceDiagram
   capabilities, so a Channel it held closes after its name is free,
   which is how a spawner learns that it may spawn the name again.
 - **`CELL_SPAWN`** 35 selects main in a separately built G binary.
-  Slot word `a` points to the two 32-byte digests for code and boot message type.
-  Words `b` and `c` give the address and count of fixed-width namespace names.
-  Word `d` holds a Channel capability. Word `e` grants the child exactly one
+  Slot word `a` points to a `struct sys_cell_spawn`, 448 bytes, word `b`
+  gives its size, and words `c` to `f` are zero. Its `instance` 0 makes a
+  child, under the caller; the same op with the Instance handle with
+  WRITE there makes a root, under the instance, from a binary (docs/m6.md
+  5), and a root's fields are zero for a child.
+  The child's `key` holds the two 32-byte digests for code and boot message type.
+  `names` and `names_count` give the address and count of fixed-width namespace names.
+  `boot` moves a Channel endpoint, as an attachment of `MSG_SEND`, and grants the child exactly one
   of SEND and RECV and optionally DUPLICATE and TRANSFER. The caller must
-  hold TRANSFER and every right it grants. Word `f` optionally points to the
-  naming word. Flags are zero. Under the lock the supervisor resolves the
+  hold TRANSFER and every right it grants. `name` holds the child's word
+  under its caller's name, or is empty for the program's own word or
+  none. Flags are zero. Under the lock the supervisor resolves the
   code hash to a trusted binary, checks the
   expected boot message type against its trailer, matches the
   supplied names against main's reads and writes, and checks the spawner's
@@ -550,11 +556,12 @@ sequenceDiagram
   `boot_rights`. Its heap key covers the parent chain, word and program
   hash. A named table uses the existing parent-chain and word rule.
   Its Cell object, startup notification and resource share follow the
-  function-spawn path. [Program lookup](source.md#11-apps-what-a-person-or-an-agent-can-pick)
+  function-spawn path, and `sv` writes the child's slot and incarnation
+  to `index` and `incarnation`. [Program lookup](source.md#11-apps-what-a-person-or-an-agent-can-pick)
 - **A pristine copy of the binary.** Every cell's binary lives in a Memory
   object of `sv`'s, kept in `struct cell` with its size: `cell_create`
-  loads the file into one at boot, and `CELL_START` has one already (its
-  caller's). A function-spawned cell shares its parent's binary object,
+  loads the file into one at boot, and a root's `CELL_SPAWN` has one
+  already (its caller's). A function-spawned cell shares its parent's binary object,
   through `sv_cell_spawn` and `cell_prepare`: a free slot, its RAM
   cleared, and the binary in it. While the object has no writer, its
   `.text` and `.rodata` are the object's own pages, mapped read and
@@ -579,7 +586,9 @@ sequenceDiagram
   before a cell's first instruction).
 - **The Cell object**, `SYS_OBJ_CELL` 7, records the slot and its
   **incarnation**, a counter `sv` bumps every time a cell starts in the
-  slot, so that a drop after the slot was reused is a no-op. The
+  slot, so that a drop after the slot was reused is a no-op. Every cell
+  made at run time has one: its spawner holds a spawned cell's, init a
+  root's (docs/m6.md 5). The
   Instance's holder names a cell by it too: the inspector's record says
   it, and `CELL_STOP` and `CELL_PAUSE` by index take it and refuse a cell
   of another (cell/sys.h). Its
@@ -647,11 +656,12 @@ sequenceDiagram
   life (docs/m6.md decision 5), a
   Space object for the heap or the store when the binary's has none now (a parent under `fork=` runs on
   forks), and the store's table entries for the two; the makers of those
-  die when they cannot, and any cell may `CELL_FORK`. `CELL_START` is refused
+  die when they cannot, and any cell may `CELL_FORK`. `CELL_SPAWN` is refused
   the same way. What a start wires beyond that, a client's Channel to the
   compositor and an owner's to the replicator, its caller makes before it
   asks: init, which answers the gateway's `START` with any failure there,
-  `SYS_E_FULL` or `SYS_E_CLOSED`, the cell stopped if it had started, and
+  `SYS_E_FULL` or `SYS_E_CLOSED`, the cell ended by the drop of its Cell
+  handle if it had started, and
   refuses a client when no compositor runs with `SYS_E_INVALID`. A slot a
   cell left, a role cell's included, is free for the next start or spawn:
   the Display's and the Input's holders follow their capabilities, the
@@ -764,9 +774,9 @@ flowchart TB
 - **`sv/main.c`.** The boot Channel, init's boot endpoint and the ports
   on `object_create_channel`, `sv`'s boot messages on `queue_push`;
   `sv` counts as a holder of SEND, never RECV, on the ends it keeps. The
-  binaries into Memory objects at `cell_create`; `sv_cell_spawn` starts a
-  spawn: the binary object, the entry, the first message, the
-  name, no client, no fork. `sv/inspect.c` names the Cell kind.
+  binaries into Memory objects at `cell_create`; `sv_cell_spawn` starts
+  every cell made at run time, a root or a spawn: the binary object, the
+  entry, the first message, the name, no client, no fork. `sv/inspect.c` names the Cell kind.
 - **Fixed limits, static allocation.** The counts, the lists' heads and
   the cursors are in the object table; the receivers' records, with the
   credits and pull handles, in each cell's capability table, as many as
