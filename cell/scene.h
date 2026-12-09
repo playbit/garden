@@ -689,8 +689,8 @@ struct scene_msg_refused {
 #define SCENE_REASON_KIND 3     /* an unknown kind, flag, paint or curve; a field set that the */
                                 /* node's kind does not name                             */
 #define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
-#define SCENE_REASON_TEXT 5   /* text past SCENE_TEXT_MAX, or a size that does not fit the record; */
-                              /* a list past SCENE_LIST_MAX or of no whole number of draws */
+#define SCENE_REASON_TEXT 5   /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
+                              /* or, for a list, SCENE_LIST_MAX and a whole number of draws    */
 #define SCENE_REASON_HASH 6   /* the resource's bytes do not hash to its name */
 #define SCENE_REASON_FULL 7   /* no room for one more resource, or for its bytes (SIZE_MAX); a */
                               /* surface more than SCENE_SURFACES_MAX; a list that takes the  */
