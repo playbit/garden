@@ -638,6 +638,20 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
  * go, is refused (SCENE_REFUSED_RESOURCE, SCENE_REASON_RESOURCE). A
  * resource the client never lets go is held until its cell is gone. */
 #define SCENE_MSG_RELEASE 13
+/* Client to compositor: a GPU stream of the client's own, please, with
+ * which it draws what it sends as an image (docs/m7.md 4). The message
+ * brings the SEND end of a Channel in its reply slot, and the answer
+ * comes there, a struct gpu_grant (cell/gpu.h), and never among the
+ * compositor's messages: with the client's end of a Channel to the gpu
+ * cell, on which it is a client of that cell as any; or with the reason
+ * there is none. The compositor does not make the stream and never holds
+ * it. It vouches for the client to the gpu cell (GPU_NOTE_MINT), which
+ * answers the client; or it answers itself, with GPU_GONE_NO_SERVICE,
+ * when it has no gpu cell to ask or the client asked before: a client
+ * has one stream in its life, so that the gpu cell's places
+ * (GPU_STREAMS_MAX) are not one client's to take. A GPU with no reply
+ * slot is dropped with a line. A client that ends closes its stream. */
+#define SCENE_MSG_GPU 14
 
 /* What a client sends the compositor, each kind in one layout, so that a
  * compositor in the language receives them as one record (docs/lang.md 3,
@@ -649,7 +663,8 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
  * keys go to from then on, as a press there would give them, or
  * SCENE_KEYS_HOME for the home: one whose client is not there yet has
  * them when it comes, unless a press gave them elsewhere first, and one
- * the home does not show hears none until it is shown. The rest is
+ * the home does not show hears none until it is shown; GPU with the
+ * Channel its answer goes on, SEND, in the reply slot. The rest is
  * zero. */
 #define SCENE_KEYS_HOME 0xFFFFFFFF
 struct scene_msg_client {
@@ -657,6 +672,7 @@ struct scene_msg_client {
     uint32_t              cell;     /* KEYS */
     struct scene_resource resource; /* RESOURCE; RELEASE, its hash */
     struct sys_cap_slot   object;   /* RING, RESOURCE: the object, tagged */
+    struct sys_cap_slot   reply;    /* GPU: the Channel the answer goes on, SEND, tagged */
 };
 
 /* The INFO reply, the compositor's first message to a client; and, sent
@@ -829,8 +845,9 @@ _Static_assert(sizeof(struct scene_list) == 8, "a list's header is 8 bytes");
 _Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
 _Static_assert(
-    sizeof(struct scene_msg_client) == 96 && offsetof(struct scene_msg_client, object) == 80,
-    "a client's message is a kind, a resource and the slot after them");
+    sizeof(struct scene_msg_client) == 112 && offsetof(struct scene_msg_client, object) == 80
+        && offsetof(struct scene_msg_client, reply) == 96,
+    "a client's message is a kind, a resource and the two slots after them");
 _Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 bytes");
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
