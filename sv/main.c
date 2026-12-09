@@ -1243,9 +1243,10 @@ static bool slot_share_held(uint32_t i) {
 }
 
 /* The objects that come to a start's slot with the cell: a blob table
- * charged to a slot, and the objects bound to it (sv/cap.h, object_bind),
- * from no share or the starter's or the slot of a cell started with it
- * that has ended, and the heap and store where the starter paid for them,
+ * charged to a slot, the starter's or that of a cell started with it that
+ * has ended, and the objects bound to it (sv/cap.h, object_bind), on no
+ * share yet or on that ended cell's slot, and the heap and store where
+ * the starter paid for them,
  * whose charge follows them (sv/mailbox.c, cell_cap_move). None of them
  * is on the slot the start takes already: a slot whose share holds the
  * table's bytes is passed over (slot_share_held). */

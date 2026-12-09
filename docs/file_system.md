@@ -732,9 +732,9 @@ when none is free. A grant's capability is one object of the filesystem's
 share until init takes the answer, and one of init's until init has bound
 it and dropped it, one grant at a time ([above](#mapping-a-whole-body)).
 Each object bound to a table is then one object of the share that takes
-the table, with it: the started cell's slot, until the table goes or a
-later start takes it, or init's for a boot-line or published program, for
-the boot. While init writes a table, no share pays for its objects; the
+the table, with it: the started cell's slot, until the table goes or,
+once that cell has ended, a later start or the catalog takes it, or
+init's for a boot-line or published program, for the boot. While init writes a table, no share pays for its objects; the
 supervisor lends the room for one table's, 120. So a program with 120
 store blobs takes 121 of its slot's 128 objects when it starts, and a
 start passes over a free slot without that room. Init's share bounds the
