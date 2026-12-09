@@ -80,15 +80,15 @@ Microseconds.
 
 | | |
 |---|---:|
-| The ask | 78 |
+| The ask | 95 |
 | The second ask | 39 |
-| The stream's queues, an adapter and a device | 566 |
-| A texture of 64 × 32 cleared and read back, the first and the least of five | 98 and 93 |
-| The gallery's image drawn and read back, the first and the least of four | 483 and 379 |
+| The stream's queues, an adapter and a device | 615 |
+| A texture of 64 × 32 cleared and read back, the first and the least of five | 99 and 94 |
+| The gallery's image drawn and read back, the first and the least of four | 536 and 381 |
 | The same image filled by the program | 1,517 |
 
 The tab runs a cell's aarch64 on a CPU emulator
-([web.md](../web.md)), so the fill is 38 times the Mac's, and the GPU
+([web.md](../web.md)), so the fill is 40 times the Mac's, and the GPU
 draws the image in a quarter of the fill's time. The shader's bytes are
 the fill's there too.
 
@@ -101,19 +101,19 @@ language's runtime that this one is built on
 
 | Program | C before | C after | Binary before | After |
 |---|---:|---:|---:|---:|
-| Home | 12,654,689 | 12,704,551 | | |
-| The compositor | 9,556,743 | 9,601,607 | 803,364 | 810,916 |
+| Home | 12,654,689 | 12,677,796 | | |
+| The compositor | 9,556,743 | 9,572,929 | 803,364 | 809,180 |
 | The gallery | 2,387,245 | 2,958,292 | 465,260 | 537,956 |
 
-Home's C is 926,937 bytes under what the compiler ends a program at
+Home's C is 953,692 bytes under what the compiler ends a program at
 (`EMIT_CODE_MAX`, 13,631,488). The gallery has `std.wgpu` now. Home's
 binary is left out: the images' entry has a scratch build's, and the
-image's own is 1,032,164 bytes at this change.
+image's own is 1,030,228 bytes at this change.
 
 ## `tests/hello`
 
-Six boots of the build at this change's code: 1,126, 1,131, 1,132,
-1,134, 1,138 and 1,148 ns a round trip, 5 to 6 ns a batched op.
+Six boots of builds of this change's code: 1,095, 1,100, 1,100, 1,113,
+1,115 and 1,119 ns a round trip, 5 ns a batched op.
 [The README's row](README.md) is 1,115 to 1,202 ns and 5 to 6 ns. The
 change touches nothing that `sv` or `tests/hello` is built from.
 
