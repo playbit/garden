@@ -5,8 +5,9 @@
  * which moves the list where the put says, and after three more it
  * exits. The 22nd leaves the list at its end, where a wheel moves
  * nothing and says nothing, and the script's wheels after it come for
- * half a minute: the three after the put are the three counted however
- * late a loaded host lets the put land, and the run ends with the cell.
+ * half a minute: the three after the put are the three counted if a
+ * loaded host lets the put land before the last three, and the run ends
+ * with the cell.
  *   ./run.sh compositor=0 gpu=2 input=tests/list.input frames=60 _build/apps/compositor.g.bin
  * _build/tests/list.bin _build/apps/gpu.bin */
 #include "cell/cell.h"
