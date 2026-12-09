@@ -299,6 +299,29 @@ int64_t cell_fork_attached(
         (uint64_t)(uintptr_t)word);
 }
 
+int64_t cell_spawn(
+    const struct sys_program_key* key,
+    const char*                   word,
+    const void*                   names,
+    uint64_t                      count,
+    int64_t                       endpoint,
+    uint32_t                      rights) {
+    /* Static: sv reads the struct in RAM and writes its out fields there,
+     * and a caller's stack may be a window outside it (lang/crtsv). */
+    static struct sys_cell_spawn a;
+    memset(&a, 0, sizeof a);
+    memcpy(&a.key, key, sizeof a.key);
+    a.boot = (struct sys_attachment){ .handle = (uint64_t)endpoint, .rights = rights };
+    a.names = (uint64_t)(uintptr_t)names;
+    a.names_count = count;
+    a.slot = SYS_CELL_ANY;
+    /* A word past the limit keeps no NUL within it, which sv refuses. */
+    for (uint32_t i = 0; word != NULL && word[i] != 0 && i < SYS_SPAWN_WORD_MAX; i++) {
+        a.name[i] = word[i]; /* Bound: SYS_SPAWN_WORD_MAX */
+    }
+    return hcall(SYS_OP_CELL_SPAWN, (uint64_t)(uintptr_t)&a, sizeof a, 0, 0, 0, 0);
+}
+
 int64_t cell_pause(int64_t handle, uint64_t index, uint64_t how) {
     return hcall(SYS_OP_CELL_PAUSE, (uint64_t)handle, index, how, 0, 0, 0);
 }

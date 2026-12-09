@@ -1214,7 +1214,7 @@ static void cells_report(void) {
 }
 
 /* The slots of the line's binaries under init (boot_first), each kept for
- * the CELL_START that names it: a load or a CELL_FORK while init wires the line
+ * the CELL_SPAWN that names it: a load or a CELL_FORK while init wires the line
  * would otherwise take a slot whose binary init has not started yet. They
  * are below init's. */
 static uint8_t reserved[SV_INIT_SLOT];
@@ -1270,7 +1270,7 @@ static int64_t free_slot(bool start) {
     return (int64_t)sv_cell_count; /* a slot never used */
 }
 
-/* The index a CELL_START names when a cell may start there: a slot in use
+/* The index a root's CELL_SPAWN names when a cell may start there: a slot in use
  * that is free, or the next never used, SYS_E_FULL when that is one more
  * than the limit or a free slot whose share is held still
  * (slot_share_held); SYS_E_INVALID otherwise. */
@@ -1399,116 +1399,6 @@ static bool store_writer_refuses(
         ", and its program keeps persistent roots, so that the store has one writer "
         "(docs/kv.md 5)\n");
     return true;
-}
-
-int64_t sv_cell_start(
-    struct cell*                 parent,
-    uint32_t                     binary_object,
-    const struct sys_cell_start* a,
-    struct cap*                  boot,
-    struct cap*                  sync,
-    struct cap*                  heap,
-    struct cap*                  store,
-    uint32_t                     assets) {
-    if (!sv_locked()) {
-        sv_die("bug: a cell started without the lock");
-    }
-    if ((a->flags & SYS_CELL_REPLICATOR) != 0 && cell_live(sv_replicator_cell)) {
-        return SYS_E_INVALID; /* one replicator: the exclusion rule names one cell */
-    }
-    /* Size RAM and check the store reservation before allocating a slot.
-     * cell_prepare rechecks the reservation on the private image. */
-    uint32_t flags;
-    uint32_t blocks = cell_binary_blocks(binary_object, a->size, &flags);
-    if (blocks == 0) {
-        return SYS_E_INVALID; /* before the host is asked for anything */
-    }
-    int64_t r = space_start_check(heap->object, store->object, a->name);
-    if (r < 0)
-        return r;
-    if ((flags & SYS_BINARY_ONE_WRITER)
-        && store_writer_refuses(store->object, parent, store, -1, a->name))
-        return SYS_E_BUSY;
-    int64_t index = a->slot == SYS_CELL_ANY ? free_slot(true) : named_slot(a->slot);
-    if (index < 0) {
-        return index;
-    }
-    /* The slot's share: what cells it started or spawned still hold, if
-     * the slot was made before; a cell started in it begins there. */
-    const struct share* held =
-        (uint32_t)index < sv_cell_count ? &sv_cell((uint32_t)index)->share : NULL;
-    /* Its share of RAM: what the start names, for the cell and every cell
-     * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
-    uint32_t       named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
-    struct object* bundle = cell_asset_charged(assets);
-    if (bundle && held && held->objects >= SYS_OBJECTS_SHARE)
-        return SYS_E_FULL;
-    r = start_memory(
-        object_at(heap->object)->space,
-        binary_object,
-        a->size,
-        blocks,
-        held,
-        named != 0 ? named : cell_ram_share,
-        bundle ? object_memory_charge(bundle) : 0);
-    if (r < 0) {
-        return r;
-    }
-    struct cell* c;
-    r = slot_at((uint32_t)index, &c);
-    if (r < 0) {
-        return r;
-    }
-    r = slot_thread(c);
-    if (r < 0) {
-        return r;
-    }
-    char by[32];
-    by_cell(by, "started by cell ", parent->index);
-    r = cell_prepare(
-        c,
-        c->index,
-        binary_object,
-        a->size,
-        blocks,
-        (struct cell_entry){ .one_writer = !!flags, .assets = assets },
-        a->name,
-        by);
-    if (r < 0) {
-        return r; /* the host refused: the slot is free, and nothing has moved */
-    }
-    /* This start's, whatever one before it in the slot named, and this
-     * cell's and its spawned cells' alone: a start passes over a slot
-     * whose share a live cell is still charged to (slot_share_held). Set
-     * past the last call the host can refuse, so that a start that came to
-     * nothing leaves the slot as it found it. Nothing reads the limit
-     * between start_memory, which was given this start's, and the cell's
-     * first touch (cell_ram_limit). */
-    c->share.ram_named = named;
-    if (bundle)
-        object_adopt_memory(bundle, &sv_cell(bundle->owner)->share, c->index, &c->share);
-    _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
-    memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
-    space_start_move(parent, c, heap, store);
-    if (boot != NULL) { /* checked by op_cell_start before anything moved */
-        cell_set_boot_cap(c, cell_cap_move(parent, boot, c), (a->flags & SYS_CELL_GRANTS) != 0);
-    }
-    if (sync != NULL) {
-        cell_set_sync(c, cell_cap_move(parent, sync, c));
-    }
-    if (c->index < SV_INIT_SLOT) {
-        reserved[c->index] = 0; /* named or not: the slot is a cell's now */
-    }
-    c->client = (a->flags & SYS_CELL_CLIENT) != 0;
-    c->one_writer = (flags & SYS_BINARY_ONE_WRITER) != 0;
-    if ((a->flags & SYS_CELL_DISCARD) != 0) {
-        cell_set_discard(c);
-    }
-    if ((a->flags & SYS_CELL_REPLICATOR) != 0) {
-        sv_replicator_cell = c;
-    }
-    slot_run(c);
-    return (int64_t)c->index;
 }
 
 /* A spawned cell's name into name (docs/mailbox.md 6): without a word,
@@ -1647,54 +1537,186 @@ static void program_heap_name(
     program_heap[1 + 2 * sizeof hash] = 0;
 }
 
-int64_t sv_cell_spawn(
-    struct cell*          parent,
-    struct cell_entry     entry,
-    const char*           word,
-    uint32_t              binding,
-    const uint8_t*        payload,
-    uint64_t              size,
-    const struct msg_cap* caps,
-    uint32_t              ncaps) {
-    if (!sv_locked()) {
-        sv_die("bug: a cell spawned without the lock");
+/* What admission settled of a new cell before a slot is made for it:
+ * what it is called, the slot, the image, and the share and limit its
+ * first memory is held against; then a root's, and a child's. */
+struct admitted {
+    char                name[SYS_BOOT_PATH_MAX];
+    char                by[32];
+    int64_t             index;
+    uint32_t            binary;
+    uint64_t            size;
+    uint32_t            blocks;
+    int64_t             heap_space;
+    const struct share* share; /* NULL for a root in a slot never used */
+    uint32_t            limit;
+    uint64_t            charge; /* a root's blob table, charged at its start */
+    struct cell_entry   entry;
+    uint32_t            binary_flags; /* a root's */
+    uint32_t            ram_named;
+    struct object*      bundle;
+    uint64_t            id[2]; /* a child's */
+    const uint64_t*     table;
+    char                program_heap[SYS_BOOT_PATH_MAX];
+    const char*         program;
+    struct spawn_data   data;
+};
+
+/* A root's own checks, in the order a refusal is cheapest: the one
+ * replicator, the binary's size, its spaces, the one writer of its store,
+ * its slot, and room in the slot's share for its Cell object and for a
+ * blob table it adopts. Nothing is made or moved. */
+static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struct admitted* a) {
+    const struct sys_cell_spawn* s = d->root;
+    if ((s->flags & SYS_CELL_REPLICATOR) != 0 && cell_live(sv_replicator_cell)) {
+        return SYS_E_INVALID; /* one replicator: the exclusion rule names one cell */
     }
-    char              name[SYS_BOOT_PATH_MAX];
-    uint64_t          id[2];
-    const uint64_t*   table;
-    char              program_heap[SYS_BOOT_PATH_MAX] = { 0 };
-    const char*       program = NULL;
-    struct spawn_data data;
-    if (entry.program) {
-        program_heap_name(parent, word, entry.program->interface.key.code, program_heap);
-        program = program_heap;
+    /* Size RAM and check the store reservation before allocating a slot.
+     * cell_prepare rechecks the reservation on the private image. */
+    a->blocks = cell_binary_blocks(d->binary, s->size, &a->binary_flags);
+    if (a->blocks == 0) {
+        return SYS_E_INVALID; /* before the host is asked for anything */
     }
-    int64_t r = spawn_check(parent, entry, program, word, name, id, &table, &data);
+    int64_t r = space_start_check(d->heap->object, d->store->object, s->name);
     if (r < 0) {
         return r;
     }
-    int64_t index = free_slot(false);
-    if (index < 0) {
-        return index;
+    if ((a->binary_flags & SYS_BINARY_ONE_WRITER)
+        && store_writer_refuses(d->store->object, parent, d->store, -1, s->name))
+    {
+        return SYS_E_BUSY;
     }
-    /* The blocks the parent's start read of the binary's word, not the word
-     * now, which a cell holding the binary with WRITE may have changed. */
-    uint32_t blocks = entry.program ? entry.program->blocks : parent->ram_start;
-    uint32_t binary = entry.program ? entry.program->object : parent->binary_object;
-    uint64_t size_bytes = entry.program ? entry.program->size : parent->binary_size;
-    r = start_memory(
-        data.heap.index,
-        binary,
-        size_bytes,
-        blocks,
-        cell_share(parent),
-        cell_ram_limit(cell_share(parent)),
-        0);
+    a->index = s->slot == SYS_CELL_ANY ? free_slot(true) : named_slot(s->slot);
+    if (a->index < 0) {
+        return a->index;
+    }
+    /* The slot's share: what cells it started or spawned still hold, if
+     * the slot was made before; a cell started in it begins there. */
+    a->share = (uint32_t)a->index < sv_cell_count ? &sv_cell((uint32_t)a->index)->share : NULL;
+    /* Its share of RAM: what the spawn names, for the cell and every cell
+     * spawned under it, or the default (cell/sys.h, struct sys_cell_spawn). */
+    a->ram_named = (uint32_t)(s->ram_share / SYS_BLOCK_SIZE);
+    a->bundle = cell_asset_charged(d->assets);
+    uint32_t charged = 1 + (a->bundle != NULL); /* the Cell object, and the table */
+    if (objects_room(NULL) == 0 || (a->share ? a->share->objects : 0) + charged > SYS_OBJECTS_SHARE)
+    {
+        return SYS_E_FULL;
+    }
+    a->limit = a->ram_named != 0 ? a->ram_named : cell_ram_share;
+    a->charge = a->bundle ? object_memory_charge(a->bundle) : 0;
+    a->heap_space = object_at(d->heap->object)->space;
+    a->binary = d->binary;
+    a->size = s->size;
+    a->entry = (struct cell_entry){ .one_writer = !!a->binary_flags, .assets = d->assets };
+    memcpy(a->name, s->name, sizeof a->name);
+    by_cell(a->by, "started by cell ", parent->index);
+    return 0;
+}
+
+/* A child's own checks: its name, table and spaces, and a slot. The image
+ * is the catalog's or the parent's: the blocks the parent's start read of
+ * the binary's word, not the word now, which a cell holding the binary
+ * with WRITE may have changed. Its memory is held against the parent's
+ * share. Nothing is made or moved. */
+static int64_t child_admit(struct cell* parent, const struct cell_spawn* d, struct admitted* a) {
+    const struct program_binary* p = d->entry.program;
+    a->program = NULL;
+    if (p) {
+        program_heap_name(parent, d->word, p->interface.key.code, a->program_heap);
+        a->program = a->program_heap;
+    }
+    int64_t r = spawn_check(
+        parent, d->entry, a->program, d->word, a->name, a->id, &a->table, &a->data);
+    if (r < 0) {
+        return r;
+    }
+    a->index = free_slot(false);
+    if (a->index < 0) {
+        return a->index;
+    }
+    a->blocks = p ? p->blocks : parent->ram_start;
+    a->binary = p ? p->object : parent->binary_object;
+    a->size = p ? p->size : parent->binary_size;
+    a->heap_space = a->data.heap.index;
+    a->share = cell_share(parent);
+    a->limit = cell_ram_limit(cell_share(parent));
+    a->charge = 0;
+    /* Decision 10 of docs/mailbox.md 13: the binary's Memory object, its
+     * shared pages mapped and the rest copied, kept per cell; no file is
+     * read twice. */
+    a->entry = d->entry;
+    a->entry.assets = p ? p->assets : parent->assets;
+    by_cell(a->by, "spawned by cell ", parent->index);
+    return 0;
+}
+
+/* A root's own in its slot, past the last call the host can refuse, so
+ * that a spawn that came to nothing leaves the slot as it found it: its
+ * share's limit, this spawn's whatever one before it in the slot named,
+ * and this cell's and its children's alone, since a root passes over a
+ * slot whose share a live cell is still charged to (slot_share_held);
+ * nothing reads the limit between start_memory, which was given this
+ * spawn's, and the cell's first touch (cell_ram_limit). Then its blob
+ * table, its descendants' key, its heap and store, which move, and what
+ * its flags say. */
+static void root_install(
+    struct cell* parent, struct cell* c, const struct cell_spawn* d, const struct admitted* a) {
+    const struct sys_cell_spawn* s = d->root;
+    c->share.ram_named = a->ram_named;
+    if (a->bundle) {
+        object_adopt_memory(a->bundle, &sv_cell(a->bundle->owner)->share, c->index, &c->share);
+    }
+    _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
+    memcpy(c->spawn_root, s->spawn_root, sizeof c->spawn_root);
+    space_start_move(parent, c, d->heap, d->store);
+    if (c->index < SV_INIT_SLOT) {
+        reserved[c->index] = 0; /* named or not: the slot is a cell's now */
+    }
+    c->client = (s->flags & SYS_CELL_CLIENT) != 0;
+    c->one_writer = (a->binary_flags & SYS_BINARY_ONE_WRITER) != 0;
+    if ((s->flags & SYS_CELL_DISCARD) != 0) {
+        cell_set_discard(c);
+    }
+    if ((s->flags & SYS_CELL_REPLICATOR) != 0) {
+        sv_replicator_cell = c;
+    }
+}
+
+/* A child's own in its slot. One share for a cell and all it spawns
+ * (cell/sys.h, SYS_MEMORY_SIZE_MAX): the spawner's, which is its own
+ * spawner's, and so the share of the root. cell_prepare gave the cell its
+ * slot's. Then its spaces, the store it reads names through, and a
+ * function's first message. */
+static void child_install(
+    struct cell* parent, struct cell* c, const struct cell_spawn* d, struct admitted* a) {
+    charged_share(c)->cells--; /* live since cell_prepare: counted on its slot's */
+    cell_ram_recharge(c, charged_share(c), cell_share(parent));
+    c->charged = parent->charged;
+    charged_share(c)->cells++;
+    spawn_spaces(c, parent, a->table, a->entry, a->program, &a->data);
+    if (d->binding != CELL_NO_OBJECT) {
+        cell_set_binding(c, d->binding);
+    }
+    if (!d->entry.program) {
+        cell_first_message(c, d->payload, d->size, d->caps, d->ncaps);
+    }
+}
+
+int64_t sv_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell spawned without the lock");
+    }
+    struct admitted a;
+    int64_t         r = d->root ? root_admit(parent, d, &a) : child_admit(parent, d, &a);
+    if (r < 0) {
+        return r;
+    }
+    r = start_memory(a.heap_space, a.binary, a.size, a.blocks, a.share, a.limit, a.charge);
     if (r < 0) {
         return r;
     }
     struct cell* c;
-    r = slot_at((uint32_t)index, &c);
+    r = slot_at((uint32_t)a.index, &c);
     if (r < 0) {
         return r;
     }
@@ -1702,36 +1724,26 @@ int64_t sv_cell_spawn(
     if (r < 0) {
         return r;
     }
-    char by[32];
-    by_cell(by, "spawned by cell ", parent->index);
-    /* Decision 10 of docs/mailbox.md 13: the binary's Memory object, its
-     * shared pages mapped and the rest copied, kept per cell; no file is
-     * read twice. */
-    entry.assets = entry.program ? entry.program->assets : parent->assets;
-    r = cell_prepare(c, c->index, binary, size_bytes, blocks, entry, name, by);
+    r = cell_prepare(c, c->index, a.binary, a.size, a.blocks, a.entry, a.name, a.by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
-
-    /* One share for a cell and all it spawns (cell/sys.h, SYS_MEMORY_SIZE_MAX):
-     * the spawner's, which is its own spawner's, and so the share of the
-     * cell that was started. cell_prepare gave the cell its slot's. */
     if (c->charged != c->index || c->state != CELL_RUNNABLE) {
         sv_die("bug: a prepared cell that is not charged to its own slot, or not live");
     }
-    charged_share(c)->cells--; /* live since cell_prepare: counted on its slot's */
-    cell_ram_recharge(c, charged_share(c), cell_share(parent));
-    c->charged = parent->charged;
-    charged_share(c)->cells++;
-    spawn_spaces(c, parent, table, entry, program, &data);
-    if (binding != CELL_NO_OBJECT)
-        cell_set_binding(c, binding);
-    if (entry.program)
-        cell_program_endpoint(c, caps);
-    else
-        cell_first_message(c, payload, size, caps, ncaps);
-    int64_t object = object_create_cell(
-        c->index, c->incarnation, parent->charged, cell_share(parent));
+    if (d->root) {
+        root_install(parent, c, d, &a);
+    } else {
+        child_install(parent, c, d, &a);
+    }
+    if (d->boot != NULL) { /* checked by the op before anything moved */
+        bool grants = d->root != NULL && (d->root->flags & SYS_CELL_GRANTS) != 0;
+        cell_set_boot_cap(c, cell_endpoint_enter(c, d->boot), grants);
+    }
+    if (d->sync != NULL) {
+        cell_set_sync(c, cell_endpoint_enter(c, d->sync));
+    }
+    int64_t object = object_create_cell(c->index, c->incarnation, c->charged, charged_share(c));
     if (object < 0) {
         sv_die("bug: an object counted free was not");
     }

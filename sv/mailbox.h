@@ -24,6 +24,13 @@ int64_t read_handles(
     const struct cap* ep,
     struct cap**      sent,
     struct msg_cap*   caps);
+int64_t check_handles(
+    struct cell*                 c,
+    const struct sys_attachment* handles,
+    uint64_t                     e,
+    const struct cap*            ep,
+    struct cap**                 sent,
+    struct msg_cap*              caps);
 void attachment_sent(struct cell* c, struct cap* k, const struct msg_cap* sent);
 void mailbox_discard(void);
 void mailbox_deliver(struct cell* c);

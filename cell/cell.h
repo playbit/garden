@@ -165,6 +165,19 @@ int64_t cell_cap_drop(int64_t handle);
  * as cell_msg_send takes them; its Cell handle, WRITE, or an error. */
 int64_t cell_fork(
     uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count);
+/* CELL_SPAWN of a child (cell/sys.h, struct sys_cell_spawn): main of the
+ * catalog's program key under this cell, endpoint moved with rights as its
+ * boot capability, named by word under this cell's name, or NULL for the
+ * program's own word or none, reading the count names at names through
+ * this cell's store, or NULL and 0. Its Cell handle, WRITE and TRANSFER,
+ * or an error, with nothing moved. */
+int64_t cell_spawn(
+    const struct sys_program_key* key,
+    const char*                   word,
+    const void*                   names,
+    uint64_t                      count,
+    int64_t                       endpoint,
+    uint32_t                      rights);
 /* CELL_PAUSE (cell/sys.h, "Pausing a cell"): the cell a Cell handle names,
  * index 0, or with the Instance handle the cell of that index, paused (how
  * SYS_PAUSE) or resumed (SYS_RESUME): 0, 1 when it was so already, or an

@@ -211,7 +211,7 @@ func inputCommand(_ instance: Instance) throws {
 // (docs/lang.md 3, "A type that changed"), and the share of memory of the
 // cell's slot, for it and the cells spawned under it, their RAM, their
 // Memory objects and their capability tables together, where the default
-// is an eighth of the machine (cell/sys.h, struct sys_cell_start).
+// is an eighth of the machine (cell/sys.h, struct sys_cell_spawn).
 func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: Bool, clipboard: Bool, vault: Bool, ramMiB: UInt32) {
     var client = false
     var discard = false

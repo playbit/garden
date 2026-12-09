@@ -22,10 +22,10 @@
  * request's relay hears its client give the request up, which the relay
  * may end with out (thread_relay). So while a request of the port's waits
  * for init's reply the port's next bytes wait in the port's queue, under
- * sv's pause, as they did when the gateway called CELL_START itself, or
- * one message of them is held on that pull (aside). The port is a
- * byte stream, so records are reassembled from the messages they arrive
- * in, and a record too long to hold is skipped after its ERROR. Nothing
+ * sv's pause, or one message of them is held on that pull (aside). The
+ * port is a byte stream, so records are reassembled from the messages
+ * they arrive in, and a record too long to hold is skipped after its
+ * ERROR. Nothing
  * on the port is trusted: every size is checked. A root's home is a
  * second requester, on a Channel init gives both ends of, served the same
  * records but those it may not send, a record a message ("The home",

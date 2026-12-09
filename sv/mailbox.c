@@ -1130,31 +1130,23 @@ void cell_offer(uint32_t endpoint) {
     run_delivery(NULL, endpoint);
 }
 
-/* Validate the e distinct attachment handles at d before moving any.
- * MSG_SEND excludes its sending handle and every handle to the destination
- * endpoint. A different handle to the sending endpoint may travel. A last
- * RECV in its own queue would keep the direction open (docs/mailbox.md 3).
- * CELL_FORK has no sending handle. */
-int64_t read_handles(
-    struct cell*      c,
-    uint64_t          d,
-    uint64_t          e,
-    const struct cap* ep,
-    struct cap**      sent,
-    struct msg_cap*   caps) {
-    if (e > SYS_MSG_CAPS || (d == 0) != (e == 0)) {
+/* Validate e distinct attachments, already copied from the cell, before
+ * moving any. MSG_SEND excludes its sending handle and every handle to the
+ * destination endpoint. A different handle to the sending endpoint may
+ * travel. A last RECV in its own queue would keep the direction open
+ * (docs/mailbox.md 3). CELL_FORK and CELL_SPAWN have no sending handle. */
+int64_t check_handles(
+    struct cell*                 c,
+    const struct sys_attachment* handles,
+    uint64_t                     e,
+    const struct cap*            ep,
+    struct cap**                 sent,
+    struct msg_cap*              caps) {
+    if (e > SYS_MSG_CAPS) {
         return SYS_E_INVALID;
     }
-    if (e == 0) {
-        return 0;
-    }
-    if (!cell_in_ram(c, d, e * sizeof(struct sys_attachment))) {
-        return SYS_E_BOUNDS;
-    }
-    struct sys_attachment handles[SYS_MSG_CAPS];
-    uint32_t              loans = c->loans;
-    memcpy(handles, cell_ram_at(c, d), e * sizeof(handles[0])); /* a copy: untrusted */
-    for (uint64_t i = 0; i < e; i++) {                          /* Bound: SYS_MSG_CAPS */
+    uint32_t loans = c->loans;
+    for (uint64_t i = 0; i < e; i++) { /* Bound: SYS_MSG_CAPS */
         struct cap* k = cap_lookup(&c->caps, handles[i].handle, 0);
         if (k == NULL || k == ep || (ep != NULL && k->object == object_at(ep->object)->peer)) {
             return SYS_E_INVALID;
@@ -1198,6 +1190,29 @@ int64_t read_handles(
         }
     }
     return (int64_t)e;
+}
+
+/* The e attachments at d in the cell's memory, which is untrusted: a copy,
+ * then check_handles. */
+int64_t read_handles(
+    struct cell*      c,
+    uint64_t          d,
+    uint64_t          e,
+    const struct cap* ep,
+    struct cap**      sent,
+    struct msg_cap*   caps) {
+    if (e > SYS_MSG_CAPS || (d == 0) != (e == 0)) {
+        return SYS_E_INVALID;
+    }
+    if (e == 0) {
+        return 0;
+    }
+    if (!cell_in_ram(c, d, e * sizeof(struct sys_attachment))) {
+        return SYS_E_BOUNDS;
+    }
+    struct sys_attachment handles[SYS_MSG_CAPS];
+    memcpy(handles, cell_ram_at(c, d), e * sizeof(handles[0]));
+    return check_handles(c, handles, e, ep, sent, caps);
 }
 
 /* Called under the same lock as delivery after the operation can no longer
@@ -1391,11 +1406,12 @@ int64_t op_cell_ready(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
-void cell_program_endpoint(struct cell* c, const struct msg_cap* boot) {
-    int64_t h = cap_enter(c, boot->object, boot->rights);
-    if (h < 0)
-        sv_die("bug: no slot for a spawned program's endpoint");
-    cell_set_boot_cap(c, h, false);
+int64_t cell_endpoint_enter(struct cell* c, const struct msg_cap* endpoint) {
+    int64_t h = cap_enter(c, endpoint->object, endpoint->rights);
+    if (h < 0) {
+        sv_die("bug: no slot in a fresh table for a new cell's endpoint");
+    }
+    return h;
 }
 
 void cell_first_message(

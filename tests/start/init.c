@@ -15,12 +15,34 @@ static int64_t root(const char* label, uint32_t kind) {
         0);
 }
 
-static int64_t start(struct sys_cell_start* a) {
-    return hcall(SYS_OP_CELL_START, instance_, (uintptr_t)a, sizeof *a, 0, 0, 0);
+/* The Cell handle of the root this starter made in each slot, kept until
+ * its EXITED is read: its drop ends the cell. */
+static int64_t made[SYS_BOOT_BINARIES_MAX];
+
+static int64_t spawn(struct sys_cell_spawn* a) {
+    return hcall(SYS_OP_CELL_SPAWN, (uintptr_t)a, sizeof *a, 0, 0, 0, 0);
 }
 
-static struct sys_cell_start args(uint32_t bin, int64_t heap, int64_t store) {
-    return (struct sys_cell_start){
+/* A root from a: its index, with its handle kept, or sv's error with both
+ * out fields as they were. */
+static int64_t start(struct sys_cell_spawn* a) {
+    int64_t r = spawn(a);
+    if (r < 0) {
+        cell_assert(!a->index && !a->incarnation);
+        return r;
+    }
+    cell_assert(r > 0 && a->index < SYS_BOOT_BINARIES_MAX && !made[a->index] && a->incarnation);
+    made[a->index] = r;
+    return (int64_t)a->index;
+}
+
+static struct sys_attachment moved(int64_t handle) {
+    return (struct sys_attachment){ .handle = (uint64_t)handle, .rights = SYS_RIGHT_SAME };
+}
+
+static struct sys_cell_spawn args(uint32_t bin, int64_t heap, int64_t store) {
+    return (struct sys_cell_spawn){
+        .instance = (uint64_t)instance_,
         .binary = (uint64_t)binaries[bin].mem,
         .size = binaries[bin].size,
         .heap = (uint64_t)heap,
@@ -38,8 +60,11 @@ static int64_t exit_code(uint32_t slot, uint32_t incarnation) {
             struct sys_boot_message m;
             boot_message(e, &m);
             cell_event_done();
-            if (m.kind == SYS_BOOT_EXITED && m.cell == slot && m.incarnation == incarnation)
+            if (m.kind == SYS_BOOT_EXITED && m.cell == slot && m.incarnation == incarnation) {
+                drop(made[slot]); /* inert by now, or dropped already: 0 */
+                made[slot] = 0;
                 return m.code;
+            }
         } else {
             cell_event_done();
         }
@@ -62,6 +87,64 @@ static void open_arguments(void) {
     cell_assert(hcall_flags(SYS_OP_SPACE_OPEN, 1, instance_, at, 1, 1, 0, 0) == SYS_E_INVALID);
 }
 
+/* What the struct's kind refuses, on a root's arguments that would start:
+ * a child with a root's field, a root with a child's, an out field set, a
+ * lent or absent endpoint with rights, and an Instance without WRITE. Each
+ * leaves a as it was. */
+static void kinds(struct sys_cell_spawn* a) {
+    struct sys_cell_spawn b = *a;
+    b.instance = 0;
+    cell_assert(start(&b) == SYS_E_RIGHTS);
+    b = *a;
+    b.names_count = 1;
+    cell_assert(start(&b) == SYS_E_INVALID);
+    b = *a;
+    b.key.code[31] = 1;
+    cell_assert(start(&b) == SYS_E_INVALID);
+    b = *a;
+    b.index = 1;
+    cell_assert(spawn(&b) == SYS_E_INVALID && b.index == 1 && !b.incarnation);
+    b = *a;
+    b.incarnation = 1;
+    cell_assert(spawn(&b) == SYS_E_INVALID && !b.index && b.incarnation == 1);
+    b = *a;
+    b.boot.disposition = SYS_CAP_LEND;
+    cell_assert(start(&b) == SYS_E_INVALID);
+    b = *a;
+    b.sync = (struct sys_attachment){ .rights = SYS_RIGHT_SAME };
+    cell_assert(start(&b) == SYS_E_INVALID);
+    b = *a;
+    b.sync = b.boot; /* one endpoint twice */
+    cell_assert(start(&b) == SYS_E_INVALID);
+    b = *a;
+    b.flags = SYS_CELL_GRANTS; /* a service envelope's endpoint is RECV alone */
+    cell_assert(start(&b) == SYS_E_INVALID);
+    int64_t reader = cell_cap_clone(instance_, SYS_RIGHT_READ);
+    cell_assert(reader > 0);
+    b = *a;
+    b.instance = (uint64_t)reader;
+    cell_assert(start(&b) == SYS_E_RIGHTS);
+    drop(reader);
+}
+
+/* A root ends at the drop of its Cell handle, as a child does. */
+static void dropped(void) {
+    int64_t boot, sending, sync, other;
+    pair_or_fail(&sending, &boot);
+    pair_or_fail(&other, &sync);
+    struct sys_cell_spawn a = args(
+        0, root("heap B", SYS_SPACE_OPEN_HEAP), root("store B", SYS_SPACE_OPEN_DEFAULT_STORE));
+    a.boot = moved(boot);
+    a.sync = moved(sync);
+    cell_assert(start(&a) == 0);
+    drop(made[0]);
+    made[0] = 0;
+    cell_assert(exit_code(0, (uint32_t)a.incarnation) == SYS_EXIT_STOPPED);
+    drop(sending);
+    drop(other);
+    SAY("start: a root ended at the drop of its Cell handle\n");
+}
+
 static void move_and_retry(void) {
     int64_t heap = root("heap A", SYS_SPACE_OPEN_HEAP);
     int64_t store = root("store A", SYS_SPACE_OPEN_DEFAULT_STORE);
@@ -72,57 +155,58 @@ static void move_and_retry(void) {
     int64_t boot, sending, sync, other;
     pair_or_fail(&sending, &boot);
     pair_or_fail(&other, &sync);
-    struct sys_cell_start a = args(0, heap, store);
-    a.boot = (uint64_t)boot;
-    a.sync = (uint64_t)sync;
-    cell_assert(hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, 0, 0, 0, 0) == SYS_E_INVALID);
-    cell_assert(
-        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, a.boot, 0, 0) == SYS_E_INVALID
-        && !a.incarnation);
+    struct sys_cell_spawn a = args(0, heap, store);
+    a.boot = moved(boot);
+    a.sync = moved(sync);
+    cell_assert(hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, 0, 0, 0, 0, 0) == SYS_E_INVALID);
+    cell_assert(hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 1, 0, 0, 0) == SYS_E_INVALID);
+    kinds(&a);
+    a.assets = a.boot.handle; /* a Channel is no blob table */
+    cell_assert(start(&a) == SYS_E_INVALID);
     int64_t writable = cell_mem_create(SYS_PAGE_SIZE);
     int64_t frozen = cell_cap_clone(writable, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
     cell_assert(writable > 0 && frozen > 0);
-    cell_assert(
-        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_RIGHTS
-        && !a.incarnation);
+    a.assets = (uint64_t)frozen;
+    cell_assert(start(&a) == SYS_E_RIGHTS);
     drop(writable);
-    /* The pre-B1 handle in word c is never a valid struct size. */
+    /* A handle in word b is never the struct's size. */
     cell_assert(
-        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, frozen, 0, 0, 0) == SYS_E_INVALID
+        hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, (uint64_t)frozen, 0, 0, 0, 0) == SYS_E_INVALID
         && !a.incarnation);
     int64_t reader = cell_cap_clone(frozen, SYS_RIGHT_READ);
     cell_assert(reader > 0);
-    cell_assert(
-        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_RIGHTS
-        && !a.incarnation);
+    cell_assert(start(&a) == SYS_E_RIGHTS);
     drop(reader);
     /* The private copy declares no resources, so even a frozen payload is refused. */
-    cell_assert(
-        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, frozen, 0, 0) == SYS_E_INVALID
-        && !a.incarnation);
+    cell_assert(start(&a) == SYS_E_INVALID);
     drop(frozen);
+    a.assets = 0;
     a.store = a.heap;
     cell_assert(start(&a) == SYS_E_INVALID && !a.incarnation);
     int64_t clone = cell_cap_clone(store, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     cell_assert(clone > 0);
     a.store = (uint64_t)clone;
     cell_assert(start(&a) == SYS_E_RIGHTS && !a.incarnation);
-    a.store = a.boot;
+    a.store = a.boot.handle;
     cell_assert(start(&a) == SYS_E_INVALID && !a.incarnation);
     drop(clone);
     a.store = (uint64_t)clone;
     cell_assert(start(&a) == SYS_E_INVALID && !a.incarnation);
     a.store = (uint64_t)store;
-    cell_assert(
-        hcall(SYS_OP_CELL_START, instance_, (uintptr_t)&a, sizeof a, 0, SYS_START_CHECK_IMAGE, 0)
-            == 0
-        && !a.incarnation);
+    a.flags = SYS_CELL_CHECK;
+    cell_assert(spawn(&a) == 0 && !a.index && !a.incarnation);
+    a.flags = 0;
     cell_msg_recv(sending, 1);
     cell_assert(start(&a) == 0 && a.incarnation);
     cell_assert(cell_cap_drop(heap) == SYS_E_INVALID && cell_cap_drop(store) == SYS_E_INVALID);
     cell_assert(cell_cap_drop(boot) == SYS_E_INVALID && cell_cap_drop(sync) == SYS_E_INVALID);
     cell_assert(cell_msg_send(sending, NULL, 0, &instance_, 1, 0) == 0);
     const struct sys_event* e = cell_event_wait();
+    while (e->kind == SYS_EVENT_READY) { /* the worker's, on its Cell handle */
+        cell_assert(e->endpoint == (uint64_t)made[0]);
+        cell_event_done();
+        e = cell_event_wait();
+    }
     cell_assert(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)sending && e->ncaps == 1);
     instance_ = (int64_t)e->caps[0];
     cell_event_done();
@@ -135,14 +219,15 @@ static void move_and_retry(void) {
         "42\n");
 }
 
-static void run(struct sys_cell_start* a) {
+static void run(struct sys_cell_spawn* a) {
     cell_assert(start(a) == (int64_t)a->slot && a->incarnation);
     wait_exit((uint32_t)a->slot, (uint32_t)a->incarnation);
+    a->index = a->incarnation = 0; /* its out fields, for the next spawn from a */
 }
 
 static void writers(void) {
     static const char     label[] = "writer store";
-    struct sys_cell_start a = args(
+    struct sys_cell_spawn a = args(
         0, root("G heap", SYS_SPACE_OPEN_HEAP), root(label, SYS_SPACE_OPEN_DEFAULT_STORE));
     run(&a);
     int64_t store = root(label, SYS_SPACE_OPEN_DEFAULT_STORE);
@@ -151,12 +236,12 @@ static void writers(void) {
     cell_assert(store > 0 && other > 0 && reader > 0);
     a = args(0, root("G heap", SYS_SPACE_OPEN_HEAP), store);
     memcpy(a.name, "other label", sizeof "other label");
-    cell_assert(start(&a) == SYS_E_BUSY && !a.incarnation);
+    cell_assert(start(&a) == SYS_E_BUSY);
     int64_t sender, receiver;
     pair_or_fail(&sender, &receiver);
     cell_assert(cell_msg_send(sender, NULL, 0, &other, 1, 0) == 0);
     cell_assert(start(&a) == SYS_E_BUSY && !a.incarnation);
-    struct sys_cell_start unflagged = args(1, root("C heap", SYS_SPACE_OPEN_HEAP), store);
+    struct sys_cell_spawn unflagged = args(1, root("C heap", SYS_SPACE_OPEN_HEAP), store);
     run(&unflagged);
     a.store = (uint64_t)root(label, SYS_SPACE_OPEN_DEFAULT_STORE);
     drop(receiver);
@@ -188,7 +273,7 @@ static void no_room(void) {
     char label[] = "no room A";
     for (char i = 'A'; i <= 'Z'; i++) {
         label[sizeof label - 2] = i;
-        uint64_t inc = 0;
+        struct started none;
         cell_assert(
             cell_start(
                 SYS_BOOT_BINARIES_MAX + 1,
@@ -199,13 +284,13 @@ static void no_room(void) {
                 0,
                 0,
                 0,
-                &inc,
+                &none,
                 NULL,
                 NULL,
                 NULL,
                 SYS_SPACE_OPEN_DEFAULT_STORE)
                 == SYS_E_FULL
-            && !inc);
+            && !none.incarnation && !none.handle);
         check_new(root(label, SYS_SPACE_OPEN_HEAP));
         check_new(root(label, SYS_SPACE_OPEN_DEFAULT_STORE));
     }
@@ -230,7 +315,7 @@ static void owned_store(const struct sys_boot_info* boot) {
         memcpy(id, saved, sizeof id);
         store = cell_space_open((int64_t)boot->store, id);
     }
-    struct sys_cell_start a = args(0, root("worker", SYS_SPACE_OPEN_HEAP), store);
+    struct sys_cell_spawn a = args(0, root("worker", SYS_SPACE_OPEN_HEAP), store);
     run(&a);
     store = root("other", SYS_SPACE_OPEN_DEFAULT_STORE);
     uint8_t* mark = cell_space_map(store, 0, 1);
@@ -246,8 +331,8 @@ static const uint64_t fred_id[2] = { 0xc1f32793cffc0cb8ull, 0x53e7c1a29d4500e5ul
 static void spawn_expect(int64_t heap, int64_t store, int64_t expected) {
     int64_t peer, control;
     pair_or_fail(&peer, &control);
-    struct sys_cell_start a = args(0, heap, store);
-    a.boot = (uint64_t)control;
+    struct sys_cell_spawn a = args(0, heap, store);
+    a.boot = moved(control);
     cell_assert(start(&a) == 0);
     cell_assert(!cell_msg_send(peer, &expected, sizeof expected, NULL, 0, 0));
     wait_exit(0, (uint32_t)a.incarnation);
@@ -262,9 +347,9 @@ static void spawn_admission(const struct sys_boot_info* boot) {
     cell_assert(table > 0);
     int64_t peer, control;
     pair_or_fail(&peer, &control);
-    struct sys_cell_start holder = args(0, root("holder", SYS_SPACE_OPEN_HEAP), table);
+    struct sys_cell_spawn holder = args(0, root("holder", SYS_SPACE_OPEN_HEAP), table);
     holder.slot = 4;
-    holder.boot = (uint64_t)control;
+    holder.boot = moved(control);
     cell_assert(start(&holder) == 4);
     spawn_expect(root("parent", SYS_SPACE_OPEN_HEAP), owner, SYS_E_BUSY);
     cell_assert(!cell_msg_send(peer, NULL, 0, NULL, 0, 0));
@@ -277,7 +362,7 @@ static void spawn_admission(const struct sys_boot_info* boot) {
 
     uint64_t              id[2];
     int64_t               store = cell_space_create((int64_t)boot->store, 1, 0, id);
-    struct sys_cell_start a = args(0, root("parent", SYS_SPACE_OPEN_HEAP), store);
+    struct sys_cell_spawn a = args(0, root("parent", SYS_SPACE_OPEN_HEAP), store);
     run(&a);
 }
 
@@ -286,16 +371,16 @@ static void old_tables(void) {
     static const char key[] = "garden table root\0/garden/app.bin";
     uint8_t           digest[SHA256_SIZE];
     sha256(key, sizeof key - 1, digest);
-    struct sys_cell_start a = args(
+    struct sys_cell_spawn a = args(
         0, root(path, SYS_SPACE_OPEN_HEAP), root(path, SYS_SPACE_OPEN_DEFAULT_STORE));
     memcpy(a.spawn_root, digest, sizeof a.spawn_root);
     run(&a);
     int64_t signal, control;
     pair_or_fail(&signal, &control);
-    struct sys_cell_start holder = args(
+    struct sys_cell_spawn holder = args(
         0, root(path, SYS_SPACE_OPEN_HEAP), root(path, SYS_SPACE_OPEN_DEFAULT_STORE));
     memcpy(holder.spawn_root, digest, sizeof holder.spawn_root);
-    holder.boot = (uint64_t)control;
+    holder.boot = moved(control);
     cell_msg_recv(signal, 1);
     cell_assert(start(&holder) == 0);
     for (;;) {
@@ -315,7 +400,7 @@ static void old_tables(void) {
     int64_t send = cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
     cell_assert(send > 0);
     drop(end);
-    a.boot = (uint64_t)send;
+    a.boot = moved(send);
     a.slot = 4; /* the holder and its named child occupy 0 and 1 */
     run(&a);
     cell_assert(cell_msg_send(signal, NULL, 0, NULL, 0, 0) == 0);
@@ -364,7 +449,7 @@ static void old_owner(void) {
     uint8_t expected[SHA256_SIZE];
     sha256(hex_label, sizeof hex_label - 1, expected);
     cell_assert(!memcmp(info.id, expected, sizeof info.id) && !cell_space_close(h));
-    struct sys_cell_start a = args(
+    struct sys_cell_spawn a = args(
         0, root(label, SYS_SPACE_OPEN_HEAP), root(label, SYS_SPACE_OPEN_DEFAULT_STORE));
     run(&a);
 }
@@ -389,14 +474,14 @@ void cell_main(const struct sys_boot_info* boot) {
     } else if (!memcmp(name, "spawncount.g.bin", sizeof "spawncount.g.bin")) {
         /* Reopen the table created by admission.bin as the G parent's heap. */
         int64_t               owner = root("admission owner", SYS_SPACE_OPEN_DEFAULT_STORE);
-        struct sys_cell_start a = args(0, cell_space_open(owner, fred_id), owner);
+        struct sys_cell_spawn a = args(0, cell_space_open(owner, fred_id), owner);
         cell_assert(start(&a) == 0 && exit_code(0, (uint32_t)a.incarnation) == SYS_EXIT_FAULTED);
     } else if (!memcmp(name, "admission.bin", sizeof "admission.bin")) {
         spawn_admission(boot);
     } else if (!memcmp(name, "owned.bin", 10)) {
         owned_store(boot);
     } else if (!memcmp(name, "orphan.bin", sizeof "orphan.bin")) {
-        struct sys_cell_start a = args(
+        struct sys_cell_spawn a = args(
             0,
             root("inspector", SYS_SPACE_OPEN_HEAP),
             root("inspector", SYS_SPACE_OPEN_DEFAULT_STORE));
@@ -407,7 +492,7 @@ void cell_main(const struct sys_boot_info* boot) {
     } else if (!memcmp(name, "owner.bin", 10)) {
         old_owner();
     } else if (!memcmp(name, "spawnbinding.bin", 17) || !memcmp(name, "snaproots.g.bin", 16)) {
-        struct sys_cell_start a = args(
+        struct sys_cell_spawn a = args(
             0, root(name, SYS_SPACE_OPEN_HEAP), root(name, SYS_SPACE_OPEN_DEFAULT_STORE));
         uint8_t digest[SHA256_SIZE];
         sha256(name, length(name, SYS_BOOT_PATH_MAX), digest);
@@ -416,5 +501,6 @@ void cell_main(const struct sys_boot_info* boot) {
     } else {
         open_arguments();
         move_and_retry();
+        dropped();
     }
 }
