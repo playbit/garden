@@ -32,7 +32,7 @@
 -- run: ui: more than 4 menus in a description: the last 1 are not shown
 -- run: uilibrary: with every id taken and four menus open, a fifth described before them was the one not shown, and no fifth surface was put; at the next description the last was
 -- run: uilibrary: a box that fades had a group of its own whose alpha is what is left, over its box and what is in it, and one that does not had none; a clip had its box's corners and a scroll's its, each under the group that fades, the box's own beside it; a press with a look that fades said both on one group; another fade was one put; and a fade that went to nothing took its group and put what was under it where the group was
--- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in
+-- run: uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in from where its box says
 
 -- The put of the GROUP whose id is id, in the last description's
 -- records.
@@ -53,7 +53,7 @@ fn grouped id u32 -> std.scene.Node = {
 -- that group; one that goes to nothing takes the group away and puts
 -- what was under it where the group was, each with the curve it has.
 fn fades = {
-  use std.scene
+  use std.scene std.ui
   mode = 42
   odd = false
   nofade = false
@@ -71,7 +71,9 @@ fn fades = {
   assert gone.flags == scene.NODE_OPACITY && gone.color == 0 && gone.w == 0 && gone.radii[0] == 0
   assert scrolled.parent == (colored 66).parent && scrolled.flags == scene.NODE_SCROLL && scrolled.color == 0 && scrolled.w == 100 && scrolled.radii[0] == 6 && scrolled.radii[3] == 6
   assert deep 67 == 2 && deep 65 == 2 && deep 61 == 1 && deep 69 == 1 && deep 63 == 0 && deep 95 == 1
-  assert std.ui.sent[int (colored 94).parent].outx == 40 && (grouped (colored 94).parent).flags == scene.NODE_STATES | scene.NODE_OPACITY
+  assert deep 101 == 1 && deep 103 == 1 && deep 105 == 1
+  let presser = (colored 94).parent
+  assert ui.sent[int presser].outx == 40 && (grouped presser).flags == scene.NODE_STATES | scene.NODE_OPACITY
   let square = grouped (colored 69).parent
   assert square.flags == 0 && square.radii[0] == 0 && square.radii[2] == 0 && (colored 68).parent == half.parent
   let both = scene.NODE_STATES | scene.NODE_OPACITY
@@ -87,7 +89,7 @@ fn fades = {
   let mover = (colored 74).parent
   assert (grouped mover).parent == leaves && (grouped leaves).flags == scene.NODE_OPACITY
   frame ()
-  assert count == 0
+  assert count == 0 && ui.sent[int presser].outx == 40
   odd = true
   frame ()
   assert count == 1 && !records[0].remove && records[0].id == faded && records[0].n.kind == scene.Group && records[0].n.color == 0x3A00000000000000 && records[0].n.flags == scene.NODE_OPACITY
@@ -117,14 +119,16 @@ fn fades = {
 -- whatever its box has, and comes in with its box as a clip does, put
 -- once where the box is while the box's own group is put twice, for a
 -- press, for a box that fades and has no fill, and whichever way the
--- box comes in; and neither has a place to go out to, which the box's
--- own group has at every description. A
+-- box comes in, from where the box says by x and by y; and neither
+-- has a place to go out to, which the box's own group has at every
+-- description, a press's and that of a box that fades as well. A
 -- press with a look that clips says its states on its own group and
 -- not on its clip, and one that scrolls not on its scroll group. And
 -- what is in a box that fades and clips is two levels down, by the
 -- kit's count as in the scene, and so is what is in a box that moves
 -- and clips or scrolls and in a press that clips or scrolls, where
--- what is in a box with one of the two groups is one level down
+-- what is in a box with one of the two groups is one level down: one
+-- that fades, one that moves, a press, a clip or a scroll group
 -- (fades).
 fn shells = {
   use std.scene std.ui
@@ -163,7 +167,7 @@ fn shells = {
   let roller = (grouped rolled).parent
   assert ui.sent[int roller].outx == 40 && puts (colored 88).parent == 1 && puts rolls.parent == 2 && ui.sent[int rolls.parent].outx == 40
   frame ()
-  assert count == 0 && ui.sent[int rolled].outx == 0 && ui.sent[int roller].outx == 40
+  assert count == 0 && ui.sent[int rolled].outx == 0 && ui.sent[int roller].outx == 40 && ui.sent[int rolls.parent].outx == 40
   odd = true
   frame ()
   assert count == 1 && !records[0].remove && records[0].n.kind == scene.Box && records[0].n.color == 78 && records[0].n.parent == mover && untouched mover
@@ -197,12 +201,26 @@ fn shells = {
   let cuts = (colored 97).parent
   let comer = (grouped cuts).parent
   assert puts cuts == 1 && (grouped cuts).x == 0 && (grouped cuts).radii[0] == 8 && puts comer == 2 && ui.sent[int cuts].outx == 0 && ui.sent[int comer].outx == 40
+  assert (grouped comer).x == (settled comer).x + 40 && (grouped comer).y == (settled comer).y
   let bare = (colored 98).parent
   let barer = (grouped bare).parent
-  assert puts bare == 1 && (grouped bare).flags == scene.NODE_SCROLL && (grouped bare).x == 0 && puts barer == 2 && (grouped barer).flags == scene.NODE_OPACITY
+  assert puts bare == 1 && (grouped bare).flags == scene.NODE_SCROLL && (grouped bare).x == 0 && (grouped bare).y == 0 && puts barer == 2 && (grouped barer).flags == scene.NODE_OPACITY
+  assert (grouped barer).x == (settled barer).x + 40 && (grouped barer).y == (settled barer).y + 20
+  assert ui.sent[int bare].outx == 0 && ui.sent[int bare].outy == 0 && ui.sent[int barer].outx == 40 && ui.sent[int barer].outy == 20
+  frame ()
   assert ui.sent[int bare].outx == 0 && ui.sent[int bare].outy == 0 && ui.sent[int barer].outx == 40 && ui.sent[int barer].outy == 20
   late = false
-  print "uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in\n"
+  print "uilibrary: a box's own group was one node and its clip another under it: a clip with no fill had its corners under the group that fades, a cell's picture that fades was under no clip of its corners, a clip moved by its box's curve to a new size and a scroll group by none, a press that clips or scrolls said its states on its own group, what is in a box that fades and clips, in one that moves and scrolls and in a press that scrolls was two levels down, and a fill, a clip or a border given to a box that comes in, or taken, left its own group as it was, the clip put once where the box is, as a scroll group it was given was; and a clip and a scroll group that came with a new box were each put once where the box is, with nowhere to go out to, while the box's own group came in from where its box says\n"
+}
+
+-- The last put of the GROUP whose id is id in the last description's
+-- records: where a group that came in stays.
+fn settled id u32 -> std.scene.Node = {
+  var n = grouped id
+  for i in 0..count {
+    if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].id == id then n = records[i].n
+  }
+  n
 }
 
 -- The group a description put under node p.
@@ -668,6 +686,15 @@ fn more = {
     }
     let _ = ui.press 94 ui.Box { w = 100, h = 20, color = 94, hover = 99, fade = 0.5, curve = scene.EaseOut, duration = 300, exitx = 40 } { _ =>
       ui.rect ui.Box { w = 4, h = 4, color = 95 }
+    }
+    ui.box ui.Box { w = 100, h = 20, color = 100, curve = scene.EaseOut, duration = 300 } {
+      ui.rect ui.Box { w = 4, h = 4, color = 101 }
+    }
+    let _ = ui.press 102 ui.Box { w = 100, h = 20, color = 102, hover = 99 } { _ =>
+      ui.rect ui.Box { w = 4, h = 4, color = 103 }
+    }
+    ui.box ui.Box { w = 100, h = 20, scroll = true, color = 104 } {
+      ui.rect ui.Box { w = 4, h = 40, color = 105 }
     }
   } else if mode == 43 then {
     ui.box ui.Box { w = 100, h = 40, clip = true, radius = 5, fade = 0.5 } {
